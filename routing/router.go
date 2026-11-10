@@ -364,11 +364,12 @@ func (route *Route) answered() []string {
 
 func (route *Route) info() web.Route {
 	return web.Route{
-		Name:    route.name,
-		URI:     route.uri,
-		Domain:  route.domain,
-		Methods: route.answered(),
-		Handler: route.action,
+		Name:     route.name,
+		URI:      route.uri,
+		Domain:   route.domain,
+		Methods:  route.answered(),
+		Handler:  route.action,
+		Standard: route.raw,
 	}
 }
 

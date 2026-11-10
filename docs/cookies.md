@@ -102,6 +102,8 @@ The cookies that the `cookie` package builds are `HttpOnly`. When Laravel sends 
 
 A cookie's value may hold any text. Laravel percent-encodes it when it sends the cookie and decodes it when the browser sends it back.
 
+Browsers ignore a cookie over 4096 bytes, counting its name and its encoded value. When a cookie grows past that, Laravel fails the request in [debug mode](errors.md#debug-mode) and in tests, and otherwise reports the error, so you find out before visitors lose the cookie.
+
 <a name="deleting-cookies"></a>
 ### Deleting cookies
 
@@ -129,7 +131,7 @@ The `EncryptCookies` middleware, the first in the `web` middleware group, encryp
 
 Each value is encrypted for its own cookie, so a visitor can't copy one cookie's value into another.
 
-Encryption makes a value about twice as long, and browsers ignore a cookie over 4096 bytes. When an encrypted cookie grows past that, Laravel fails the request in development and reports the error in production, so you find out before visitors lose the cookie.
+Encryption makes a value about twice as long, so an encrypted cookie reaches the [4096-byte limit](#cookie-attributes) of browsers sooner.
 
 > [!WARNING]
 > `EncryptCookies` encrypts only the cookies on the response that passes back through it. A middleware that runs outside it, such as a global middleware, sends its cookies unencrypted.

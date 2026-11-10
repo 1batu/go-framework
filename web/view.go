@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
@@ -92,11 +93,19 @@ func (r *Request) render(name, fragment string, data any) ([]byte, error) {
 	return html.Bytes(), nil
 }
 
-// viewHelpers are the functions every view may call. Parsing a view needs
-// only their names, so views parse with helpers bound to no request, and
-// each render binds them to its own with [helpersFor].
-func viewHelpers() template.FuncMap {
-	return helpersFor(nil)
+// newViewEngine returns the engine for the application's views, or nil when
+// it has none. Parsing a view needs only the helpers' names, so views parse
+// with helpers bound to no request, and each render binds them to its own
+// with [helpersFor].
+func (k *Kernel) newViewEngine() *view.Engine {
+	if k.Views == nil {
+		return nil
+	}
+
+	funcs := helpersFor(nil)
+	maps.Copy(funcs, k.ViewFuncs)
+
+	return &view.Engine{FS: k.Views, Funcs: funcs, Reload: k.Config.App.Debug}
 }
 
 // helpersFor returns the view helpers bound to r.
@@ -148,6 +157,17 @@ func helpersFor(r *Request) template.FuncMap {
 			}
 			return r.Session().Get(key)
 		},
+		"vite": func(entries ...string) (template.HTML, error) {
+			tags, err := r.Vite().Tags(entries...)
+			// Without a build, a page still renders, as in the
+			// application's tests, with a comment that says why.
+			if errors.Is(err, vite.ErrNoManifest) {
+				r.state.kernel.logger().Warn("Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
+				return "<!-- Vite manifest not found -->", nil
+			}
+			return tags, err
+		},
+		"viteReactRefresh": func() template.HTML { return r.Vite().ReactRefresh() },
 	}
 }
 
@@ -212,19 +232,6 @@ func (k *Kernel) errorView(r *Request, status int, message string) *Response {
 	}
 
 	return res.WithStatus(status)
-}
-
-// viteTags is the views' vite helper. Without a build, it logs why and
-// leaves a comment, so a page still renders before the first npm run build,
-// as in the application's tests.
-func (k *Kernel) viteTags(entries ...string) (template.HTML, error) {
-	tags, err := k.assets.Tags(entries...)
-	if errors.Is(err, vite.ErrNoManifest) {
-		k.logger().Warn("Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
-		return "<!-- Vite manifest not found -->", nil
-	}
-
-	return tags, err
 }
 
 // Vite returns the application's Vite assets: the build in the public
