@@ -147,6 +147,19 @@ func (rt *Router) redirect(from, to string, status int) *Route {
 	return route
 }
 
+// View registers a GET route that renders a view, for a page that needs no
+// handler of its own:
+//
+//	route.View("/about", "about")
+func (rt *Router) View(uri, name string) *Route {
+	route := rt.Get(uri, func(*web.Request) (*web.Response, error) {
+		return web.View(name, nil), nil
+	})
+	route.action = "view " + name
+
+	return route
+}
+
 // Fallback registers the handler for requests that match no route. In a
 // router with a prefix or a domain, it answers only requests under that
 // prefix or on that domain. A file in the public directory is served first.

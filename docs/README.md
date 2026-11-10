@@ -26,6 +26,7 @@ import (
 | `session`, `cookie`, `csrf` | Sessions, cookies, and CSRF protection. |
 | `urls` | URL generation and signed URLs. |
 | `validation`, `validation/rule` | Validation and its rules. |
+| `view` | The engine that renders views. |
 | `crypt` | Encryption. |
 | `config` | Configuration and environment variables. |
 | `webtest`, `laraveltest` | The test client. |
@@ -60,6 +61,11 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Error handling](errors.md)
 - [Logging](logging.md)
 
+## Frontend
+
+- [Views](views.md)
+- [Templates](templates.md)
+
 ## Security
 
 - [Encryption](encryption.md)
@@ -71,10 +77,10 @@ Examples also assume your own application's packages. The skeleton's module is n
 <a name="whats-next"></a>
 ## What's next
 
-Laravel for Go is new, and these guides cover everything it has today: the HTTP layer and validation. Some features aren't built yet:
+Laravel for Go is new, and these guides cover everything it has today: the HTTP layer, validation, and views. Some features aren't built yet:
 
 - Validation rules that query a database, such as a unique email address. For now, write a [custom rule](validation.md#custom-rules).
-- Views, Inertia, and Vite. For now, a handler renders HTML with Go's `html/template` package, as the skeleton's welcome page does.
+- Inertia and Vite.
 - A database layer, models, and model binding in routes.
 - Authentication, authorization, and rate limiting.
 - Database and Redis session stores. For now, sessions use cookies, files, or [a store of your own](session.md#session-stores-of-your-own).

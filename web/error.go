@@ -245,7 +245,9 @@ func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
 	var res *Response
 	if r.ExpectsJSON() {
 		res = JSON(errorJSON(err, message, status, debugging))
-	} else {
+	} else if debugging && status >= 500 {
+		res = HTML(errorPage(err, message, status, debugging))
+	} else if res = k.errorView(r, status, message); res == nil {
 		res = HTML(errorPage(err, message, status, debugging))
 	}
 	res.Status = status

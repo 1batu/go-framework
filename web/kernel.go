@@ -6,8 +6,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"html/template"
 	"io"
+	"io/fs"
 	"log/slog"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -22,6 +25,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/urls"
+	"github.com/laravel/go-framework/view"
 )
 
 // A Kernel is the outermost layer of an application: an [http.Handler] that
@@ -58,11 +62,17 @@ type Kernel struct {
 	// Stop is closed when the server begins to shut down, which ends event
 	// streams.
 	Stop <-chan struct{}
+	// Views holds the views that [View] renders. Nil means there are none.
+	Views fs.FS
+	// ViewFuncs are functions of the application's own that every view may
+	// call, alongside Laravel's helpers.
+	ViewFuncs template.FuncMap
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
 	encrypterErr error
 	generator    *urls.Generator
+	viewEngine   *view.Engine
 }
 
 func (k *Kernel) config() *config.Config {
@@ -113,6 +123,12 @@ func (k *Kernel) init() {
 			PreviousKeys: app.PreviousKeys,
 			Ignore:       app.SignedURLIgnore,
 			Lookup:       k.Routes,
+		}
+
+		if k.Views != nil {
+			funcs := viewHelpers()
+			maps.Copy(funcs, k.ViewFuncs)
+			k.viewEngine = &view.Engine{FS: k.Views, Funcs: funcs, Reload: app.Debug}
 		}
 	})
 }

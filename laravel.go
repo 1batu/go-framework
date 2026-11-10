@@ -24,6 +24,8 @@ package laravel
 import (
 	"errors"
 	"fmt"
+	"html/template"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -62,6 +64,11 @@ type Options struct {
 	// Logger receives the request log and reported errors. Nil logs to
 	// standard error as LOG_LEVEL and LOG_FORMAT say.
 	Logger *slog.Logger
+	// Views holds the views, such as an embed.FS for a binary that carries
+	// its own. Nil reads them from resources/views in BasePath.
+	Views fs.FS
+	// ViewFuncs are functions of your own that every view may call.
+	ViewFuncs template.FuncMap
 }
 
 // Routes are an application's routes.
@@ -139,6 +146,11 @@ func New(options Options) (*App, error) {
 		logger = newLogger(cfg.Log)
 	}
 
+	views := options.Views
+	if views == nil {
+		views = os.DirFS(filepath.Join(cfg.App.BasePath, "resources", "views"))
+	}
+
 	stop := make(chan struct{})
 
 	return &App{
@@ -152,6 +164,9 @@ func New(options Options) (*App, error) {
 			Routes:  router.Lookup,
 			Public:  public,
 			Stop:    stop,
+
+			Views:     views,
+			ViewFuncs: options.ViewFuncs,
 		},
 		router: router,
 		logger: logger,

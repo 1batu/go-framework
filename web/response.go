@@ -33,6 +33,7 @@ type Response struct {
 	flash   []flashed
 	pending []func(r *Request, res *Response) error
 	err     error
+	view    *viewRender
 }
 
 type flashed struct {
