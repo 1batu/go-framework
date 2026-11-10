@@ -91,7 +91,6 @@ type App struct {
 	kernel *web.Kernel
 	router *routing.Router
 	logger *slog.Logger
-	env    *config.Env
 	// root is the directory that holds the .env file.
 	root string
 
@@ -107,7 +106,7 @@ func New(options Options) (*App, error) {
 		return nil, err
 	}
 
-	cfg, env, err := loadConfig(options.Config, root)
+	cfg, err := loadConfig(options.Config, root)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +178,6 @@ func New(options Options) (*App, error) {
 		},
 		router: router,
 		logger: logger,
-		env:    env,
 		root:   root,
 		stop:   sync.OnceFunc(func() { close(stop) }),
 	}, nil
@@ -251,16 +249,14 @@ func rootPath(basePath string) (string, error) {
 }
 
 // loadConfig returns the application's configuration with an absolute base
-// path, and the environment it was read from when it wasn't given.
-func loadConfig(given *config.Config, root string) (*config.Config, *config.Env, error) {
-	var env *config.Env
-
-	cfg := given
-	if cfg == nil {
-		env = config.ReadEnv(root)
+// path.
+func loadConfig(given *config.Config, root string) (*config.Config, error) {
+	var cfg *config.Config
+	if given == nil {
+		env := config.ReadEnv(root)
 		cfg = config.FromEnv(env)
 		if err := env.Err(); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	} else {
 		own := *given
@@ -271,7 +267,7 @@ func loadConfig(given *config.Config, root string) (*config.Config, *config.Env,
 		cfg.App.BasePath = filepath.Join(root, cfg.App.BasePath)
 	}
 
-	return cfg, env, nil
+	return cfg, nil
 }
 
 // sessionStore returns the store SESSION_DRIVER names. Nil is the cookie

@@ -355,6 +355,35 @@ func running(t *testing.T, app *App) (url string, stop func(), done <-chan error
 	return url, cancel, finished, rest
 }
 
+func TestRunSetsTheDotEnvInTheProcessEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".env"), "BILLING_REGION=eu\n")
+	t.Setenv("BILLING_REGION", "")
+
+	args, logger := os.Args, slog.Default()
+	t.Cleanup(func() {
+		os.Args = args
+		slog.SetDefault(logger)
+	})
+	os.Args = []string{"app", "--unknown"}
+
+	for name, cfg := range map[string]*config.Config{"read from .env": nil, "given": config.Default()} {
+		os.Unsetenv("BILLING_REGION")
+
+		app, err := New(Options{BasePath: dir, Config: cfg})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.Run(t.Context()); !errors.As(err, new(usageError)) {
+			t.Fatalf("Run returned %v, want a usage error", err)
+		}
+
+		if got := os.Getenv("BILLING_REGION"); got != "eu" {
+			t.Errorf("with the configuration %s, BILLING_REGION is %q, want eu", name, got)
+		}
+	}
+}
+
 func TestServeAnswersRequestsUntilStopped(t *testing.T) {
 	url, stop, done, _ := running(t, application(t, t.TempDir(), nil))
 
