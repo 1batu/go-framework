@@ -9,7 +9,9 @@ import (
 	"strings"
 )
 
-// Insert inserts rows. Every row must have the same columns.
+// Insert inserts rows. Every row must have the same columns. Each value is
+// one bound parameter, and a statement may bind at most 65,535 on PostgreSQL
+// and MySQL and 32,766 on SQLite, so split a larger insert into several calls.
 func (q *Query) Insert(ctx context.Context, rows ...Values) error {
 	_, err := q.insert(ctx, "insert into", "", rows)
 

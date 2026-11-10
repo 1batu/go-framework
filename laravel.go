@@ -56,6 +56,10 @@ type Options struct {
 	Errors web.Errors
 	// Logger receives the request log and reported errors. Nil logs to
 	// standard error as LOG_LEVEL and LOG_FORMAT say.
+	//
+	// The request log has one info line per request, with its status and
+	// duration. A request whose client left before the response was ready
+	// shows nginx's status 499, which no client receives.
 	Logger *slog.Logger
 	// Views holds the views, such as an embed.FS for a binary that carries
 	// its own. Nil reads them from resources/views in the base path.
@@ -83,10 +87,14 @@ type Routes struct {
 	// middleware: encrypted cookies, sessions, and CSRF protection.
 	Web func(route *routing.Router)
 	// API registers the stateless routes, under /api. They run the API
-	// middleware and answer errors as JSON.
+	// middleware and answer errors as JSON. A path under /api that matches
+	// no route answers with a JSON 404.
 	API func(route *routing.Router)
-	// Health is the path of the health check, such as /up. It answers
-	// without running any middleware. Empty means there is none.
+	// Health is the path of the health check, such as /up. It answers GET
+	// requests with a 200 before any middleware runs, on any host, and logs
+	// them at the debug level. A GET route at the same path could never run,
+	// so it's an error when the application starts. Empty means there is
+	// none.
 	Health string
 }
 

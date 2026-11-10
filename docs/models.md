@@ -78,6 +78,8 @@ func Index(r *web.Request) *web.Response {
 
 `Get` returns a `[]models.Post`. When no post matches, it's an empty slice, so the JSON is `[]` rather than `null`.
 
+The shorter examples on the rest of this page run in a handler like this one, with the same imports. Examples that name `db.Values` or `*db.DB` also import `github.com/laravel/go-framework/db`.
+
 <a name="declaring-models"></a>
 ## Declaring models
 
@@ -122,7 +124,7 @@ The key may be a `string` instead, or a type of your own, such as a UUID type. T
 
 When a model has fields for the `created_at` and `updated_at` columns, such as `CreatedAt` and `UpdatedAt`, `Create` sets both, and every update sets `UpdatedAt`, so you don't need to set them yourself. The fields may be `time.Time` or `*time.Time`. Laravel writes them in UTC, to the second.
 
-A create that sets a timestamp itself keeps your value, which lets an import keep the original times. `Save` and `Update` set `UpdatedAt` to the current time, unless the values you pass to `Update` name the `updated_at` column.
+A create that sets a timestamp itself keeps your value, which lets an import keep the original times.
 
 <a name="database-defaults"></a>
 ### Database defaults
@@ -142,7 +144,7 @@ type Order struct {
 
 A create that sets the field, such as `Order{Status: "paid"}`, writes it. The tag may follow a column name, as in `db:"state,default"`.
 
-A create can't tell a zero value you chose from a field you left unset, so it never writes `false` or `""` to a field tagged `db:",default"`. When the zero value is one you need to write, such as an account that starts inactive when the `active` column defaults to true, make the field a pointer. A nil `Active *bool` takes the default, and a pointer to `false` writes `false`.
+A create can't tell a zero value you chose from a field you left unset, so it never writes `false` or `""` to a field tagged `db:",default"`. When you need to write the zero value, such as an inactive account when the `active` column defaults to true, make the field a pointer. A nil `Active *bool` takes the default, and a pointer to `false` writes `false`.
 
 <a name="retrieving-models"></a>
 ## Retrieving models
@@ -176,7 +178,7 @@ To handle a missing row yourself, such as in code that skips a post someone dele
 titles, err := model.Query[models.Post](r.DB()).OrderBy("title").Pluck[string](r.Context(), "title")
 ```
 
-A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to group rows, or to map them into another type, start with `conn.Table` instead.
+A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to group rows, or to map them into another type, start with [`conn.Table`](queries.md) instead.
 
 Like the query builder's queries, a model query is a value. Each clause returns a new query, so you may keep one and build several queries from it.
 
@@ -189,7 +191,7 @@ A clause names its columns as strings, such as `"votes"`. A model query checks e
 model: Post has no column "vots": its columns are id, user_id, title, body, votes, published_at, created_at, updated_at
 ```
 
-A typo is a mistake in your code, not in a request, so the first test that runs the query finds it. Pass only column names your code chose, not names from input, such as a sort parameter. Compare a sort parameter with the columns you allow first.
+A typo is a mistake in your code, so the first test that runs the query finds it. Because a column from a request could panic too, check a sort parameter against the columns you allow before you pass it to a clause.
 
 To filter by another table, join it and name its columns with the table. A column without a table is the model's:
 
@@ -313,9 +315,9 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-`Find` parses the key to the type of the model's `ID` field. A key with no row responds with a 404, and so does a key that doesn't parse, such as `/posts/hello` or a number too large for an `int64`. A query's `Find` method does the same, so `model.Query[models.Post](r.DB()).Scope(models.Published).Find(r.Context(), r.PathValue("post"))` finds only a published post.
+`Find` parses the key to the type of the model's `ID` field. A key with no row responds with a 404, and so does a key that doesn't parse, such as `/posts/hello`. A query's `Find` method does the same, so `model.Query[models.Post](r.DB()).Scope(models.Published).Find(r.Context(), r.PathValue("post"))` finds only a published post.
 
-Only a string key is parsed. When you already have the ID as a number, such as a post's `UserID`, pass it as it is: `model.Find[models.User](r.Context(), r.DB(), post.UserID)`.
+When you already have the ID as a number, such as a post's `UserID`, pass it as it is: `model.Find[models.User](r.Context(), r.DB(), post.UserID)`.
 
 <a name="creating-models"></a>
 ## Creating models
@@ -330,8 +332,6 @@ if err := model.Create(r.Context(), r.DB(), &post); err != nil {
 
 return web.RedirectRoute("posts.show", urls.Params{"post": post.ID})
 ```
-
-On PostgreSQL and SQLite, the insert returns the stored row. On MySQL and MariaDB, `Create` reads the row back by its ID, in a second query.
 
 When a write breaks a unique index, such as a second user with an email address that's taken, the error matches `db.IsUniqueViolation(err)`, so a handler can tell the user instead of failing.
 
@@ -476,7 +476,7 @@ func ImportProducts(ctx context.Context, conn *db.DB) error {
 
 `Upsert` inserts a product with a new SKU and sets both timestamps. For a SKU that exists, it updates `name`, `price`, and `updated_at`, and keeps the rest of the row. Without update columns, it updates every column but the ID and `created_at`. The identifying columns need a unique index, as with the query builder's `Upsert`.
 
-`Upsert` writes the rows without reading them back, so the models you pass keep a zero ID. It returns the number of rows affected, as the database counts them: MySQL counts an updated row twice.
+`Upsert` writes the rows without reading them back, so the models you pass keep a zero ID.
 
 <a name="updating-models"></a>
 ## Updating models

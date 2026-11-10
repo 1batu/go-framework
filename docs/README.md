@@ -1,6 +1,6 @@
 # Laravel for Go documentation
 
-Welcome to Laravel for Go! It's a web framework built on Go's `net/http` package, with routing, middleware, validation, sessions, encrypted cookies, a database query builder, and a test client.
+Welcome to Laravel for Go! It's a web framework built on Go's `net/http` package, with routing, middleware, validation, sessions, encrypted cookies, a database layer with models and migrations, a cache, and a test client.
 
 If you're new here, start with [Installation](installation.md), then read [Routing](routing.md).
 
@@ -34,12 +34,13 @@ import (
 | `crypt` | Encryption. |
 | `db` | Database connections, raw queries, transactions, the query builder, the schema builder, and migrations. |
 | `db/postgres`, `db/mysql`, `db/sqlite` | The database drivers. |
+| `model` | Models, which read and write a table's rows as structs. |
 | `config` | Configuration and environment variables. |
 | `webtest`, `laraveltest` | The test client. |
 
 Each section's first example shows its imports, and the shorter examples after it assume them.
 
-Examples also assume your own application's packages. The skeleton's module is named `app`, so its handlers are in packages such as `app/handlers/users`, and a route file refers to them as `users.Show`. Some examples that load data call an `app/store` package, which stands for however your application reads its data, such as the [query builder](queries.md).
+Examples also assume your own application's packages. The skeleton's module is named `app`, so its handlers are in packages such as `app/handlers/users`, and a route file refers to them as `users.Show`. Examples that load data use the skeleton's [models](models.md) in `app/models`, such as `models.User`. A few call an `app/store` package, which stands for code of your own that the example doesn't need to show, such as signing a user in or placing an order.
 
 ## Getting started
 

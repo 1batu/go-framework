@@ -32,9 +32,7 @@ go run . make:migration create_posts_table
 
 The command also adds the migration to the `All` list in `database/migrations/migrations.go`, which is how your application finds it. [Registering migrations](#registering-migrations) explains the list.
 
-`make:migration` uses the migration's name to guess the table and whether the migration creates it. A name such as `create_posts_table` or `create_posts` starts the migration with a new `posts` table that has an `id` and timestamps, ready for your columns. A name such as `add_slug_to_posts_table` starts it with an empty `Alter` of `posts` for you to fill in, because Laravel takes the table from after the last `_to_`, `_from_`, or `_in_` in the name.
-
-When the name doesn't say which table, the migration starts empty. You may also name the table yourself, with `--create=posts` for a new table or `--table=posts` for an existing one.
+`make:migration` uses the migration's name to guess the table and whether the migration creates it. A name such as `create_posts_table` starts the migration with a new `posts` table that has an `id` and timestamps, ready for your columns. A name such as `add_slug_to_posts_table` starts it with an empty `Alter` of `posts` for you to fill in. When the name doesn't say which table, you may name it yourself, with `--create=posts` for a new table or `--table=posts` for an existing one.
 
 <a name="migration-structure"></a>
 ## Migration structure
@@ -68,7 +66,7 @@ The schema builder guide covers every column type, index, and foreign key you ca
 
 `tx` is a transaction, and Laravel records the migration in that same transaction. On PostgreSQL and SQLite, a failed migration leaves neither its changes nor its record behind, so you can fix the migration and run it again.
 
-MySQL and MariaDB commit the transaction when they run a statement that changes a table, such as `CREATE TABLE`, and each statement after it commits as it runs. On those databases, a failed migration can leave its earlier changes behind for you to undo by hand, so give each table change its own migration.
+MySQL and MariaDB commit the transaction when they run a statement that changes a table, such as `CREATE TABLE`. On those databases, a failed migration can leave its earlier changes behind for you to undo by hand, so give each table change its own migration.
 
 <a name="changing-a-migration-that-has-run"></a>
 ### Changing a migration that has run
@@ -148,14 +146,12 @@ go run . migrate
 
 `migrate` creates the `migrations` table the first time, then runs the pending migrations in name order. If a migration fails, `migrate` stops and prints the database's error with the SQL that caused it. The migrations before it stay applied, so once you fix the failing migration, run `migrate` again to run the rest.
 
-`migrate` locks the database while it runs, so when several servers deploy at once, each migration still runs only once. The others wait for the lock, then find nothing left to run.
+`migrate` locks the database while it runs, so when several servers deploy at once, each migration still runs only once.
 
 <a name="creating-a-missing-database"></a>
 ### Creating a missing database
 
-On a new machine, `DATABASE_URL` may name a database that doesn't exist yet. On PostgreSQL, MySQL, and MariaDB, `migrate` and `migrate:fresh` offer to create it, and `--force` creates it without asking. Laravel creates the database with the URL's credentials, so the URL's user needs permission to create databases.
-
-SQLite creates the database file itself when it opens it, so a SQLite database is never missing.
+On a new machine, `DATABASE_URL` may name a database that doesn't exist yet. `migrate` and `migrate:fresh` offer to create it, and `--force` creates it without asking. Laravel creates the database with the URL's credentials, so the URL's user needs permission to create databases. A SQLite database is never missing, because SQLite creates the file when it opens it.
 
 <a name="checking-which-migrations-have-run"></a>
 ### Checking which migrations have run
@@ -195,7 +191,7 @@ Some migrations destroy data, such as one that drops a column. To protect your p
 ./app migrate --force
 ```
 
-When the command can't ask, because no one is at a terminal, it stops instead, so a deploy script without `--force` fails rather than waiting.
+Without a terminal to ask at, the command stops, so a deploy script without `--force` fails rather than waiting.
 
 <a name="registering-migrations"></a>
 ## Registering migrations

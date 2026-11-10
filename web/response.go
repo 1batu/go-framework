@@ -181,6 +181,8 @@ func (res *Response) WithHeader(key, value string) *Response {
 //
 // When the response is sent, a cookie without a Path, Domain, or SameSite
 // takes the session cookie's, and it is Secure when the session cookie is.
+// Browsers ignore a cookie over 4096 bytes, so a larger one fails the
+// request in debug mode and in tests, and is reported otherwise.
 func (res *Response) WithCookie(cookie *http.Cookie) *Response {
 	res.cookies = slices.DeleteFunc(res.cookies, func(existing *http.Cookie) bool {
 		return existing.Name == cookie.Name && existing.Path == cookie.Path && existing.Domain == cookie.Domain

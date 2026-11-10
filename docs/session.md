@@ -16,7 +16,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-HTTP doesn't remember a visitor from one request to the next. A session does: it keeps a small set of values for one visitor, such as who is signed in, what is in their cart, or the message to show after a form succeeds.
+HTTP doesn't remember a visitor from one request to the next, so an application that needs to know who is signed in, what is in their cart, or which message to show after a form succeeds keeps those values in a session. A session holds a small set of values for one visitor, and Laravel loads it with each of their requests.
 
 Routes in the `web` [middleware group](middleware.md#middleware-groups) have a session, which the `StartSession` middleware loads before your handler runs and saves afterward. Routes in the `api` group don't, because an API's clients identify themselves with each request.
 
@@ -32,9 +32,7 @@ Routes in the `web` [middleware group](middleware.md#middleware-groups) have a s
 | `database` | In a [table](#the-database-session-table) in the database that `DATABASE_URL` names. |
 | `memory` | In the process's memory, where it is lost on restart. Tests use this driver. |
 
-The `cookie` driver suits small sessions, because a browser keeps at most 4096 bytes in a cookie. When a session grows past that, Laravel fails the request in development and reports the error in production, so you find out before visitors lose their data. Use the `database` driver for larger sessions and for applications that must be able to end a session from the server.
-
-The `file` driver keeps sessions on one machine's disk. When your application runs on several servers, use the `database` driver, which every server shares.
+The `cookie` driver suits small sessions, because a browser keeps at most 4096 bytes in a cookie. When a session grows past that, Laravel fails the request in development and reports the error in production, so you find out before visitors lose their data. Use the `database` driver for larger sessions, for applications that must be able to end a session from the server, and for applications that run on several servers, which can't share the `file` driver's disk.
 
 These variables configure the session and its cookie. The framework reads them once at startup into [`cfg.Session`](configuration.md#the-built-in-settings):
 
@@ -85,7 +83,7 @@ Then select the driver:
 SESSION_DRIVER=database
 ```
 
-The driver writes each session's data and the time of its latest request. It leaves `user_id`, `ip_address`, and `user_agent` null, and the table keeps them for when you record who each session belongs to, such as to show users the devices they're signed in on. You don't need to schedule a cleanup, because Laravel deletes the sessions that have been idle longer than `SESSION_LIFETIME` on about one request in fifty.
+The driver writes each session's data and the time of its latest request, and leaves `user_id`, `ip_address`, and `user_agent` null. You don't need to schedule a cleanup, because Laravel deletes the sessions that have been idle longer than `SESSION_LIFETIME` for you.
 
 <a name="interacting-with-the-session"></a>
 ## Interacting with the session
@@ -128,10 +126,10 @@ cart, ok := session.Value[store.Cart](r.Session(), "cart")
 ```go
 s := r.Session()
 
-s.Get("status")        // any
-s.Has("status")        // true when the key holds a value other than nil
-s.Exists("status")     // true when the key is present, even when its value is nil
-s.All()                // a copy of everything in the session
+s.Get("status")    // any
+s.Has("status")    // true when the key holds a value other than nil
+s.Exists("status") // true when the key is present, even when its value is nil
+s.All()            // a copy of everything in the session
 ```
 
 Keys are dot paths, so `"cart.items"` reads the `items` key of the `cart` map.
@@ -152,7 +150,9 @@ r.Session().Put("locale", "fr")
 r.Session().Put("cart.items", []string{"keyboard", "mouse"})
 ```
 
-`Put` stores a copy, and `Get` and `session.Value` return copies, so changing a slice or map you stored or read leaves the session alone until you `Put` it again. Store values that JSON can encode: strings, numbers, booleans, slices, maps, and structs with exported fields. `Put` panics on a value JSON can't encode, such as a channel. Keep the session small. It is loaded and saved with every request, and it isn't the place for data that belongs in your database.
+Store values that JSON can encode: strings, numbers, booleans, slices, maps, and structs with exported fields. `Put` stores a copy, and `Get` and `session.Value` return copies, so changing a slice or map you stored or read leaves the session alone until you `Put` it again.
+
+Keep the session small. It is loaded and saved with every request, and it isn't the place for data that belongs in your database.
 
 <a name="flash-data"></a>
 ### Flash data
@@ -225,8 +225,6 @@ Both methods also give the session a new CSRF token. With a server-side driver, 
 
 Each request reads the session when it starts and saves the whole session when it finishes. When two requests for the same session overlap, such as a page's parallel API calls, the request that finishes last overwrites the other's changes. Keep data that overlapping requests change, such as a shopping cart, in your database.
 
-Within one request, a session is safe to use from several goroutines.
-
 <a name="session-stores-of-your-own"></a>
 ## Session stores of your own
 
@@ -273,11 +271,9 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=redis`. Laravel rejects an unknown driver only while a `StartSession` without a store is left. A `StartSession` without a store keeps sessions in cookies, so when you build your own middleware group, keep the `StartSession` the `web` group starts with, or give yours a store: under any `SESSION_DRIVER` but `cookie`, a `StartSession` without one fails its requests rather than quietly keep sessions in cookies.
+Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=redis`. When `SESSION_ENCRYPT` is `true`, Laravel encrypts the payload before it reaches your store.
 
-A store that can't expire sessions by itself, such as a directory of files, may implement `session.GarbageCollector`. Laravel then calls its `CollectGarbage` method on about one request in fifty.
-
-When `SESSION_ENCRYPT` is `true`, Laravel encrypts the payload before it reaches your store.
+A store that can't expire sessions by itself, such as a directory of files, may implement `session.GarbageCollector`. Laravel then calls its `CollectGarbage` method now and then to delete the expired sessions.
 
 <a name="testing"></a>
 ## Testing

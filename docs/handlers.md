@@ -19,66 +19,61 @@ Instead of writing all of your request handling as function literals in your rou
 <a name="basic-handlers"></a>
 ### Basic handlers
 
-A handler reads what it needs from the [request](requests.md) and returns a [response](responses.md). When something fails, it returns `web.Fail(err)`. Here's a `users` package that lists users, shows one user, and creates a user from a form, with the [query builder](queries.md):
+A handler reads what it needs from the [request](requests.md) and returns a [response](responses.md). When something fails, it returns `web.Fail(err)`. Here's a `posts` package that lists posts, shows one, and updates its title from a form, with the `Post` [model](models.md):
 
 ```go
-// handlers/users/users.go
-package users
+// handlers/posts/posts.go
+package posts
 
 import (
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
+
+	"app/models"
 )
 
-type User struct {
-	ID    int64  `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
-}
-
 func Index(r *web.Request) *web.Response {
-	var users []User
-	if err := r.DB().Table("users").OrderBy("name").Get(r.Context(), &users); err != nil {
-		return web.Fail(err)
-	}
-
-	return web.JSON(users)
-}
-
-func Show(r *web.Request) *web.Response {
-	id, err := r.PathInt("user")
+	posts, err := model.Query[models.Post](r.DB()).Latest("created_at").Get(r.Context())
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	var user User
-	if err := r.DB().Table("users").Find(r.Context(), &user, id); err != nil {
+	return web.JSON(posts)
+}
+
+func Show(r *web.Request) *web.Response {
+	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	if err != nil {
 		return web.Fail(err)
 	}
 
-	return web.JSON(user)
+	return web.JSON(post)
 }
 
-func Store(r *web.Request) *web.Response {
+func Update(r *web.Request) *web.Response {
+	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	var input struct {
-		Name  string `json:"name"`
-		Email string `json:"email"`
+		Title string `json:"title"`
 	}
 	if err := r.Bind(&input); err != nil {
 		return web.Fail(err)
 	}
 
-	id, err := r.DB().Table("users").InsertGetID(r.Context(), db.Values{"name": input.Name, "email": input.Email})
-	if err != nil {
+	if err := model.Update(r.Context(), r.DB(), &post, db.Values{"title": input.Title}); err != nil {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("users.show", urls.Params{"user": id})
+	return web.RedirectRoute("posts.show", urls.Params{"post": post.ID})
 }
 ```
 
-`Show` reads the user's ID from the [route's parameter](routing.md#route-parameters), and answers with a `404` when no user has it. `Store` [binds the request's input](requests.md#binding-input-to-a-struct) to a struct, creates the user, and redirects to the new user's page.
+`Show` reads the post's ID from the [route's parameter](routing.md#route-parameters), and `model.Find` answers with a `404` when no post has it. `Update` [binds the request's input](requests.md#binding-input-to-a-struct) to a struct, saves the new title, and redirects to the post's page.
 
 Every handler has the same signature, `func(r *web.Request) *web.Response`. The request embeds Go's `*http.Request`, so `r.Context()`, `r.Header`, `r.URL`, and `r.PathValue` are the standard ones. Pass `r.Context()` to anything that waits, such as a query, so the work stops [when the request ends](context.md#when-a-request-ends).
 
@@ -94,59 +89,55 @@ package routes
 import (
 	"github.com/laravel/go-framework/routing"
 
-	"app/handlers/users"
+	"app/handlers/posts"
 )
 
 func Web(route *routing.Router) {
-	route.Get("/users", users.Index).Name("users.index")
-	route.Post("/users", users.Store).Name("users.store")
-	route.Get("/users/{user}", users.Show).Name("users.show")
+	route.Get("/posts", posts.Index).Name("posts.index")
+	route.Get("/posts/{post}", posts.Show).Name("posts.show")
+	route.Put("/posts/{post}", posts.Update).Name("posts.update")
 }
 ```
 
-Name each package for what it handles, in the plural, and each function for its action, so a route reads `users.Show` and `orders.Store`. When a package holds the conventional seven actions, [`route.Resource`](routing.md#resource-routes) registers them together.
+Name each package for what it handles, in the plural, and each function for its action, so a route reads `posts.Show` and `orders.Store`. When a package holds the conventional seven actions, [`route.Resource`](routing.md#resource-routes) registers them together.
 
 <a name="returning-errors"></a>
 ### Returning errors
 
-When something goes wrong, pass the error to `web.Fail` and return the response it makes. Laravel turns the error into a page or JSON, logs it when it's a server error, and shows the details only in [debug mode](errors.md#debug-mode). An error you don't recognize becomes a `500`.
+When something goes wrong, pass the error to `web.Fail` and return the response it makes. Laravel turns the error into a page or JSON, logs it when it's a server error, and shows the details only in [debug mode](errors.md#debug-mode). An error that Laravel doesn't recognize becomes a `500`.
 
-To answer with another status, use `web.Abort` with a status code, or `web.Abortf` to add a message for the visitor:
+To answer with another status, use `web.Abort` with a status code, or `web.Abortf` to add a message for the visitor. This `Show` hides posts that haven't been published yet:
 
 ```go
 import (
-	"errors"
 	"net/http"
 
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
 
-	"app/store"
+	"app/models"
 )
 
 func Show(r *web.Request) *web.Response {
-	id, err := r.PathInt("user")
+	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	user, err := store.FindUser(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
+	if post.PublishedAt == nil {
 		return web.Abort(http.StatusNotFound)
 	}
-	if err != nil {
-		return web.Fail(err)
-	}
 
-	return web.JSON(user)
+	return web.JSON(post)
 }
 ```
 
-Your own error types may choose their status too, which saves the `errors.Is` check in every handler. The [error handling guide](errors.md) shows how.
+Your own error types may choose their status too, which saves the same check in every handler. The [error handling guide](errors.md) shows how.
 
 <a name="handlers-with-dependencies"></a>
 ## Handlers with dependencies
 
-Many handlers need something that outlives a request, such as a payment provider's client or a search index. Laravel has no registry to fetch these from. The code that starts your application builds them and hands them to the handlers that use them, so you can see what each handler depends on by reading its package.
+Many handlers need something that outlives a request, such as a payment provider's client or a search index. Laravel has no registry to fetch these from. Instead, the code that starts your application builds them and hands them to the handlers that use them.
 
 Give the handlers a struct that holds their dependencies, and make each handler a method:
 
@@ -212,11 +203,7 @@ func Options(client *billing.Client) laravel.Options {
 }
 ```
 
-Your tests call the same function, so a test passes a client made for the test, and nothing global has to be swapped and restored. The testing guide shows a test that [replaces a dependency](testing.md#replacing-dependencies) this way:
-
-```go
-client := laraveltest.New(t, bootstrap.Options(billing.NewClient("sk_test_key", "usd")))
-```
+Your tests call the same function with a client made for the test, so nothing global has to be swapped and restored. The testing guide shows a test that [replaces a dependency](testing.md#replacing-dependencies) this way.
 
 When an application has many dependencies, collect them in one struct, pass that struct to `Options`, and let each route file pick out what its handlers need.
 
@@ -239,14 +226,14 @@ func Web(route *routing.Router) {
 }
 ```
 
-The route still runs its middleware, so you may put a standard handler behind `auth.Required{}`. The handler writes straight to the connection and reads the request's body itself, so Laravel doesn't parse the body for it, and middleware can add headers and cookies to its response but can't see its status or body.
+The route still runs its middleware, so you may put a standard handler behind a middleware that checks for a signed-in visitor. The handler reads the request's body itself, and Laravel leaves the body alone for it.
 
-To mount a standard handler for one method, such as a webhook, start the pattern with the method, as an `http.ServeMux` pattern does:
+To mount a standard handler for one method, such as the `webhook` handler that a payment provider's library gives you, start the pattern with the method, as an `http.ServeMux` pattern does:
 
 ```go
 route.Handle("POST /webhooks/stripe", webhook)
 ```
 
-Don't mount one with `route.Post` and `web.WrapHandler`. A route registered with `route.Post` reads a form's body before its handler runs, so a standard handler there finds a multipart body already read. To use standard middleware, see [standard middleware](middleware.md#standard-middleware).
+Use `route.Handle` rather than `route.Post` for a standard handler, because a `route.Post` route reads a form's body before its handler runs. To use standard middleware, see [standard middleware](middleware.md#standard-middleware).
 
-Your application is itself an `http.Handler`. The value that `laravel.New` returns has a `ServeHTTP` method, so you may serve it with your own `http.Server` or mount it inside a larger program.
+Your application is itself an `http.Handler`, so you may serve the value that `laravel.New` returns with your own `http.Server`, or mount it inside a larger program.

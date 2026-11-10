@@ -31,6 +31,13 @@ import (
 // and a form goes back to its page with the errors, while a request that
 // expects JSON gets a 422.
 //
+// A value that doesn't fit its field's type fails the rule the type stands
+// for, and the field's other rules don't run: string for a string, integer
+// for an integer type, or min for a negative number in an unsigned one,
+// numeric for a float, boolean for a bool, array for a struct or a map,
+// list for a slice, file for an upload, and invalid for a type with an
+// UnmarshalText method, such as time.Time.
+//
 // Validate panics when a rule names a field the struct doesn't have.
 func (r *Request) Validate(dst any, more ...validation.Rules) error {
 	return r.ValidateIn("", dst, more...)

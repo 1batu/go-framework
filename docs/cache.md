@@ -98,14 +98,12 @@ func createCacheTable(ctx context.Context, tx *db.DB) error {
 }
 ```
 
-`DB_CACHE_TABLE` and `DB_CACHE_LOCK_TABLE` name other tables. The store deletes expired rows about once an hour, so you don't need to schedule a cleanup.
-
-The store rounds each lifetime up to a whole second, because the table records expiry times in seconds.
+`DB_CACHE_TABLE` and `DB_CACHE_LOCK_TABLE` name other tables. The store deletes expired rows for you, so you don't need to schedule a cleanup.
 
 <a name="using-the-cache"></a>
 ## Using the cache
 
-Handlers reach the cache with `r.Cache()`. Code that runs outside a request, such as a command, uses `app.Cache()`. Both return a `*cache.Cache`, and every method takes a context, which is the request's in a handler.
+Handlers reach the cache with `r.Cache()`. Code that runs outside a request, such as a program in your `cmd` directory, uses the `Cache` method of the application that `laravel.New` returns. Both return a `*cache.Cache`, and every method takes a context, which is the request's in a handler.
 
 <a name="retrieving-items"></a>
 ### Retrieving items
@@ -118,7 +116,7 @@ name, ok, err := r.Cache().Get[string](r.Context(), "user:42:name")
 has, err := r.Cache().Has(r.Context(), "user:42:name")
 ```
 
-The cache stores values as JSON, so you may cache anything that `encoding/json` can encode, and read it back as any type it decodes into. When `Get` finds a value it can't decode as the type you ask for, it returns an error.
+The cache stores values as JSON, so you may cache anything that `encoding/json` can encode, and read it back as any type it decodes into. A value that doesn't decode as the type you ask for is an error.
 
 <a name="retrieve-and-store"></a>
 ### Retrieve and store
@@ -134,9 +132,7 @@ titles, err := r.Cache().Remember(r.Context(), "posts:titles", time.Hour, func(c
 })
 ```
 
-When the function fails, `Remember` returns its error and caches nothing. A cached value that doesn't decode as the function's type counts as missing, so `Remember` keeps working after a deploy changes a cached struct.
-
-When several requests miss at the same time, each of them calls the function. If the work must happen only once, use a [lock](#atomic-locks).
+When the function fails, `Remember` returns its error and caches nothing. When several requests miss at the same time, each of them calls the function, so if the work must happen only once, use a [lock](#atomic-locks).
 
 <a name="storing-items"></a>
 ### Storing items
@@ -229,7 +225,7 @@ func Generate(r *web.Request) *web.Response {
 }
 ```
 
-Release a lock you take. A lock you don't release stays held until its time runs out, so choose a time longer than the work the lock protects. `Release` releases the lock only while you still hold it, so a lock that expired and that another process took isn't released by mistake.
+Release a lock you take. A lock you don't release stays held until its time runs out, so choose a time longer than the work the lock protects.
 
 <a name="waiting-for-a-lock"></a>
 ### Waiting for a lock
@@ -258,7 +254,7 @@ To protect a database transaction with a lock, take the lock first and run the t
 <a name="managing-locks-across-processes"></a>
 ### Managing locks across processes
 
-Sometimes you take a lock in one process and release it in another, such as a handler that takes a lock and a command that releases it when the work is done. `Owner` returns the token that identifies the lock's holder. Pass it to the other process, which restores the lock with `RestoreLock` and releases it:
+Sometimes you take a lock in one request and release it in another, such as a handler that starts a video encoding and the webhook handler that the encoding service calls when it's done. `Owner` returns the token that identifies the lock's holder. Pass it along, and the other side restores the lock with `RestoreLock`:
 
 ```go
 lock := r.Cache().Lock("processing", 2*time.Minute)
@@ -270,12 +266,14 @@ if err != nil {
 if acquired {
 	owner := lock.Owner()
 
-	// Hand owner to the code that finishes the work...
+	// Send owner to the encoding service, which passes it back to your webhook...
 }
 ```
 
+The webhook handler reads the owner from the request and releases the lock:
+
 ```go
-released, err := app.Cache().RestoreLock("processing", owner).Release(ctx)
+released, err := r.Cache().RestoreLock("processing", r.String("lock_owner")).Release(r.Context())
 ```
 
 To release a lock whoever holds it, call `ForceRelease`.
@@ -298,7 +296,7 @@ type Store interface {
 }
 ```
 
-`Get` returns `nil` and no error for a missing or expired key. `CompareAndSwap` writes only when the key holds `old`, or has no value when `old` is `nil`, in one step: `Add` and [rate limiting](rate-limiting.md) depend on it.
+Each method's Go doc comment says what it must do. `CompareAndSwap` must check and write in one step, because `Add` and [rate limiting](rate-limiting.md) depend on it.
 
 Give the store to your application in the `Cache` option of `bootstrap/app.go`. Laravel adds the prefix, and handlers reach the store through `r.Cache()` as before. In this example, `redis` is the client that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
 

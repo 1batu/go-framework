@@ -18,7 +18,13 @@ import (
 
 // Params are the values for a route's parameters, by name. Values that match
 // no parameter become the URL's query string. A nil value is left out, as
-// if it weren't given.
+// if it weren't given, and so is an empty value for an optional parameter.
+//
+// Each value is formatted as [fmt.Sprint] does, so a type with a String
+// method decides how it appears, and then escaped, so a value with a space
+// or a slash can't change the URL's shape. A wildcard parameter keeps its
+// slashes. A slice in the query string repeats its key, as in
+// tags[]=go&tags[]=web. A domain parameter appears in lowercase.
 type Params map[string]any
 
 // A Route is what the generator needs to know about a named route.

@@ -52,7 +52,7 @@ The skeleton keeps the tests that send requests beside the route files, in `rout
 
 Each call to `laraveltest.New` builds a new application. Tests share no sessions, cookies, or configuration, so one test can't change what another sees, and tests may run in parallel with `t.Parallel()`.
 
-An assertion that fails reports the failure on the test, with what it expected and what it got, and the test carries on. The failure describes the response too: its status, where it redirects, its body, and the validation errors it carries. When validation sends a form back, the failure lists the errors. Each assertion returns the response, so assertions chain:
+An assertion that fails reports the failure on the test, with what it expected and the response it got, and the test carries on. Each assertion returns the response, so assertions chain:
 
 ```go
 client.Get("/").AssertOK().AssertSee("Laravel").AssertHeader("Content-Type", "text/html; charset=utf-8")
@@ -75,7 +75,7 @@ To run one test, name its package and pass a pattern that matches the test's nam
 go test ./routes -run TestTheWelcomePageRenders
 ```
 
-The application under test logs to the test, and `go test` prints a test's log when the test fails. So a failing test shows each request it sent, with its status, and each error the application reported. Pass `-v` to see the log of passing tests too.
+The application under test logs to the test, so a failing test shows each request it sent and each error the application reported. Pass `-v` to see the log of passing tests too.
 
 Add `-race` on your CI server. It runs your tests with Go's race detector, which finds handlers that share data without a lock.
 
@@ -126,7 +126,7 @@ client.Delete("/users/1")
 `WithHeader` returns a client that sends a header with every request:
 
 ```go
-client := laraveltest.New(t, bootstrap.Options()).WithHeader("Authorization", "Bearer "+token)
+client := laraveltest.New(t, bootstrap.Options()).WithHeader("Authorization", "Bearer test-token")
 
 client.GetJSON("/api/user").AssertOK()
 ```
@@ -167,6 +167,11 @@ Pass `nil` to send no input.
 ```go
 import "github.com/laravel/go-framework/webtest"
 
+png, err := os.ReadFile("testdata/avatar.png")
+if err != nil {
+	t.Fatal(err)
+}
+
 client.Upload("/profile/avatar", url.Values{"caption": {"Me"}}, webtest.File{
 	Field:   "avatar",
 	Name:    "avatar.png",
@@ -199,7 +204,7 @@ client.Post("/cart", url.Values{"product": {"42"}}).
 	AssertSessionHas("status", "Added to your cart.")
 ```
 
-`WithCookie` returns a client that also sends a cookie of your choosing, and shares the session with the client it came from. Give it the plain value. The handler reads that value whether or not the route [encrypts its cookies](cookies.md#cookies-and-encryption), and `AssertCookie` checks a cookie's value as your application set it, before encryption:
+`WithCookie` returns a client that also sends a cookie of your choosing, and shares the session with the client it came from. Give it the plain value, even when the route [encrypts its cookies](cookies.md#cookies-and-encryption). `AssertCookie` checks a cookie's value as your application set it, before encryption:
 
 ```go
 client.WithCookie("theme", "dark").Get("/settings").AssertSee("Dark mode")
@@ -341,7 +346,7 @@ Because the application under test runs in debug mode and logs to the test, a `5
 <a name="testing-the-database"></a>
 ## Testing the database
 
-A test that signs a user up or places an order needs a database with your tables in it, and with no rows left over from the tests before it. Laravel gives each test a database that your migrations built, and rolls back what the test wrote.
+A test that signs a user up or publishes a post needs a database with your tables in it, and with no rows left over from the tests before it. Laravel gives each test a database that your migrations built, and rolls back what the test wrote.
 
 <a name="refreshing-the-database"></a>
 ### Refreshing the database
@@ -349,7 +354,19 @@ A test that signs a user up or places an order needs a database with your tables
 To give a test a database, pass `laraveltest.RefreshDatabase` to `laraveltest.New`:
 
 ```go
-func TestPublishingAPostSchedulesIt(t *testing.T) {
+package routes_test
+
+import (
+	"net/url"
+	"testing"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
+func TestPublishingAPostSavesIt(t *testing.T) {
 	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 
 	client.Post("/posts", url.Values{"title": {"Hello"}}).AssertRedirect("/posts")
@@ -358,9 +375,9 @@ func TestPublishingAPostSchedulesIt(t *testing.T) {
 }
 ```
 
-Tests don't run against the database that `DATABASE_URL` names, because they would change your development data. They use a test database beside it, whose name adds `_test`: when `DATABASE_URL` is `postgres://postgres@127.0.0.1/laravel`, tests use `laravel_test`. `RefreshDatabase` reads `DATABASE_URL` from the process's environment or your `.env` file, even though the rest of the test's configuration ignores them, and it creates the test database when it's missing, so the URL's user needs permission to create databases. A name that already ends in `_test` is used as it is.
+Tests don't run against the database that `DATABASE_URL` names, because they would change your development data. They use a test database beside it, whose name adds `_test`: when `DATABASE_URL` is `postgres://postgres@127.0.0.1/laravel`, tests use `laravel_test`. `RefreshDatabase` reads `DATABASE_URL` from your `.env` file or the process's environment, even though the rest of the test's configuration ignores them, and creates the test database when it's missing.
 
-To use another database, set its URL in the test's configuration, and `RefreshDatabase` uses that URL as it is:
+To use another database, such as on your CI server, set its URL in the test's configuration, and `RefreshDatabase` uses that URL as it is:
 
 ```go
 options := bootstrap.Options()
@@ -370,39 +387,50 @@ options.Config.Database.URL = "postgres://postgres@127.0.0.1/blog_ci"
 client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 ```
 
-`RefreshDatabase` runs your [migrations](migrations.md) before the first test that asks for it, and once for each test binary. `go test ./...` runs a binary for each package at the same time, and the binaries wait on the lock that `migrate` takes, so the migrations still run once. With a SQLite `DATABASE_URL`, each client gets a new database in memory instead, and the migrations run for each one.
-
-Each client runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests read and write through the transaction: [`r.DB()`](database.md#running-queries) returns it, and a handler's `Transaction` is a savepoint inside it. A statement that fails, such as an insert of an email that's taken, fails alone, and the test's later queries run as they would outside a test. Keep these differences in mind:
+`RefreshDatabase` runs your [migrations](migrations.md) before the first test that asks for it. Each client then runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests read and write through the transaction, so [`r.DB()`](database.md#running-queries) in your handlers sees what the test wrote. Keep two differences in mind:
 
 - Auto-increment IDs keep counting from one test to the next, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
 - Create tables in migrations, not in tests. On MySQL, a statement such as `CREATE TABLE` commits the transaction.
-- Rows that a test writes aren't visible to other processes, or to other clients in the same test.
-- Tests that run in parallel each have a transaction of their own. A test that inserts a unique value that a running test has already inserted waits for that test to finish.
 
-To give a test the rows it needs, write them with the client's `DB`, which returns the client's transaction:
+To give a test the rows it needs, create them with the client's `DB`, which returns the client's transaction:
 
 ```go
-client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+package routes_test
 
-id, err := client.DB().Table("posts").InsertGetID(t.Context(), db.Values{"title": "Hello"})
-if err != nil {
-	t.Fatal(err)
+import (
+	"fmt"
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/model"
+
+	"app/bootstrap"
+	"app/models"
+)
+
+func TestThePostPageShowsThePost(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+
+	post := models.Post{Title: "Hello"}
+	if err := model.Create(t.Context(), client.DB(), &post); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Get(fmt.Sprintf("/posts/%d", post.ID)).AssertOK().AssertSee("Hello")
 }
-
-client.Get(fmt.Sprintf("/posts/%d", id)).AssertOK().AssertSee("Hello")
 ```
 
 <a name="database-assertions"></a>
 ### Database assertions
 
-To check what your application wrote, use `AssertDatabaseHas` and the other database assertions on the client. Each one reads the table through the client's database:
+To check what your application wrote, use `AssertDatabaseHas` and the other database assertions on the client. Each one reads the table through the client's transaction:
 
 ```go
-client.Post("/imports/7/cancel", nil).AssertRedirect("/imports")
+client.Delete(fmt.Sprintf("/posts/%d", post.ID)).AssertRedirect("/posts")
 
-client.AssertDatabaseHas("imports", db.Values{"id": 7, "status": "failed"})
-client.AssertDatabaseMissing("imports", db.Values{"id": 7, "failed_at": nil})
-client.AssertDatabaseCount("import_chunks", 0)
+client.AssertDatabaseMissing("posts", db.Values{"id": post.ID})
+client.AssertDatabaseHas("posts", db.Values{"title": "Draft", "published_at": nil})
+client.AssertDatabaseCount("posts", 1)
 ```
 
 | Assertion | Asserts |
@@ -411,7 +439,7 @@ client.AssertDatabaseCount("import_chunks", 0)
 | `AssertDatabaseMissing(table, values)` | That no row has all the given column values |
 | `AssertDatabaseCount(table, count)` | That the table has exactly `count` rows |
 
-A nil value matches NULL. When an assertion fails, it shows the table's first five rows, so you can see what the application wrote instead.
+A nil value matches NULL. When `AssertDatabaseHas` fails, it shows the table's first rows, so you can see what the application wrote instead.
 
 <a name="replacing-dependencies"></a>
 ## Replacing dependencies

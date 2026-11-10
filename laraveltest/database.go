@@ -27,15 +27,24 @@ type Option func(t testing.TB, options *laravel.Options)
 //
 // The database is a test database beside the one DATABASE_URL names, in the
 // process's environment or the .env file: postgres://127.0.0.1/laravel tests
-// on laravel_test, which RefreshDatabase creates when it's missing. A URL that
-// options.Config sets is used as it is. On SQLite, each client gets a new
-// database in memory.
+// on laravel_test, which RefreshDatabase creates when it's missing, so the
+// URL's user needs permission to create databases. A name that already ends
+// in _test is used as it is, and so is a URL that options.Config sets. On
+// SQLite, each client gets a new database in memory, and the migrations run
+// for each client.
 //
 // The migrations run once per test binary, behind the lock that migrate
 // takes, so packages that run their tests at once don't run them twice. The
 // application's requests, r.DB(), and the client's database assertions all
 // use the client's transaction, and a handler's Transaction is a savepoint
-// in it.
+// in it. A statement that fails, such as an insert that breaks a unique
+// index, fails alone, and the test's later statements run as they would
+// outside a test.
+//
+// Rows the client writes aren't visible to other connections, including
+// another client's in the same test. Tests that run in parallel each have a
+// transaction of their own, so a test that inserts a unique value that a
+// running test has already inserted waits for that test to end.
 func RefreshDatabase(t testing.TB, options *laravel.Options) {
 	t.Helper()
 
@@ -147,7 +156,8 @@ type Client struct {
 }
 
 // AssertDatabaseHas asserts that a row of the table has every one of the
-// values. A nil value matches NULL.
+// values. A nil value matches NULL. A failure shows the table's first five
+// rows.
 func (c *Client) AssertDatabaseHas(table string, values db.Values) *Client {
 	c.t.Helper()
 
