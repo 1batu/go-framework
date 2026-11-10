@@ -41,6 +41,7 @@ type CacheHeaders struct {
 	Immutable bool
 	// ETag adds an ETag header made from the body, and answers with an
 	// empty 304 when the request's If-None-Match header already has it.
+	// An ETag that the handler set itself is kept and compared instead.
 	// Files and streams, and bodies over 1 MiB, get none.
 	ETag bool
 }
@@ -60,13 +61,19 @@ func (m CacheHeaders) Handle(r *web.Request, next web.Next) *web.Response {
 		res.Header.Set("Cache-Control", control)
 	}
 
-	if !m.ETag || status != http.StatusOK || res.Body == nil || len(res.Body) > etagLimit || res.Header.Get("ETag") != "" {
+	if !m.ETag || status != http.StatusOK || res.Body == nil {
 		return res
 	}
 
-	sum := sha256.Sum256(res.Body)
-	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
-	res.Header.Set("ETag", etag)
+	etag := res.Header.Get("ETag")
+	if etag == "" {
+		if len(res.Body) > etagLimit {
+			return res
+		}
+		sum := sha256.Sum256(res.Body)
+		etag = `"` + hex.EncodeToString(sum[:16]) + `"`
+		res.Header.Set("ETag", etag)
+	}
 
 	if hasETag(r.Header.Get("If-None-Match"), etag) {
 		res.Status, res.Body = http.StatusNotModified, nil
@@ -102,6 +109,7 @@ func (m CacheHeaders) control() string {
 // hasETag reports whether an If-None-Match header lists etag. The header
 // compares weakly, so a W/ prefix is ignored.
 func hasETag(header, etag string) bool {
+	etag = strings.TrimPrefix(etag, "W/")
 	for tag := range strings.SplitSeq(header, ",") {
 		tag = strings.TrimPrefix(strings.TrimSpace(tag), "W/")
 		if tag == "*" || tag == etag {

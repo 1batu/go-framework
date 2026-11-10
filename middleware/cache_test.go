@@ -65,6 +65,9 @@ func TestAnETagAnswersARepeatedReadWithA304(t *testing.T) {
 
 		route.Get("/large", text(strings.Repeat("a", 1<<20+1))).Middleware(middleware.CacheHeaders{ETag: true})
 		route.Get("/plain", text("plans")).Middleware(middleware.CacheHeaders{Public: true})
+		route.Get("/versioned", func(*web.Request) *web.Response {
+			return web.Text("plans").WithHeader("ETag", `W/"v7"`)
+		}).Middleware(middleware.CacheHeaders{ETag: true})
 	})
 
 	etag := client.Get("/pricing").AssertOK().AssertSee("plans").Header.Get("ETag")
@@ -89,4 +92,11 @@ func TestAnETagAnswersARepeatedReadWithA304(t *testing.T) {
 
 	client.Get("/large").AssertOK().AssertHeaderMissing("ETag")
 	client.Get("/plain").AssertOK().AssertHeaderMissing("ETag")
+
+	for _, sent := range []string{`W/"v7"`, `"v7"`} {
+		client.WithHeader("If-None-Match", sent).Get("/versioned").
+			AssertStatus(http.StatusNotModified).
+			AssertHeader("ETag", `W/"v7"`)
+	}
+	client.WithHeader("If-None-Match", `"v6"`).Get("/versioned").AssertOK().AssertSee("plans")
 }
