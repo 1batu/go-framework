@@ -9,6 +9,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"errors"
 	"fmt"
 	"math"
@@ -40,7 +41,7 @@ func (driver) Open(cfg db.Config) (*sql.DB, db.Dialect, error) {
 	if _, set := config.RuntimeParams["timezone"]; !set {
 		config.RuntimeParams["timezone"] = "UTC"
 	}
-	pool := stdlib.OpenDB(*config, stdlib.OptionAfterConnect(encodeExactly))
+	pool := sql.OpenDB(connector{stdlib.GetConnector(*config, stdlib.OptionAfterConnect(encodeExactly))})
 	cfg.Apply(pool)
 
 	return pool, db.Postgres, nil
@@ -100,13 +101,51 @@ func (p encodePlan) Encode(value any, buf []byte) ([]byte, error) {
 	return p(value, buf)
 }
 
-func (driver) Failure(err error) db.Failure {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
-		return db.OtherFailure
+// connector reports a connection that failed by its last attempt. pgx
+// tries TLS first and then the fallback without it, and a server without TLS
+// refuses the first attempt before the second says what's wrong.
+type connector struct{ sqldriver.Connector }
+
+func (c connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	connectErr, ok := errors.AsType[*pgconn.ConnectError](err)
+	if !ok {
+		return conn, err
+	}
+	if joined, ok := connectErr.Unwrap().(interface{ Unwrap() []error }); ok {
+		attempts := joined.Unwrap()
+		err = lastAttempt{connectErr, attempts[len(attempts)-1]}
 	}
 
-	switch pgErr.Code {
+	return conn, err
+}
+
+type lastAttempt struct {
+	*pgconn.ConnectError
+	last error
+}
+
+func (e lastAttempt) Error() string {
+	return fmt.Sprintf("failed to connect to `user=%s database=%s`: %v", e.Config.User, e.Config.Database, e.last)
+}
+
+func (e lastAttempt) Unwrap() error {
+	return e.ConnectError
+}
+
+func (driver) Failure(err error) db.Failure {
+	var code string
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		code = pgErr.Code
+	}
+	if _, ok := errors.AsType[*pgconn.ConnectError](err); ok {
+		if code == "3D000" {
+			return db.MissingDatabase
+		}
+		return db.ConnectionFailure
+	}
+
+	switch code {
 	case "23505":
 		return db.UniqueViolation
 	case "23503":
@@ -115,8 +154,6 @@ func (driver) Failure(err error) db.Failure {
 		return db.Deadlock
 	case "55P03":
 		return db.LockTimeout
-	case "3D000":
-		return db.MissingDatabase
 	}
 
 	return db.OtherFailure

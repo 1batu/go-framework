@@ -89,6 +89,9 @@ func (driver) Failure(err error) db.Failure {
 	case 5, 6, 517: // SQLITE_BUSY, SQLITE_LOCKED, SQLITE_BUSY_SNAPSHOT
 		return db.LockTimeout
 	}
+	if sqliteErr.Code()&0xff == 14 { // SQLITE_CANTOPEN and its extended codes
+		return db.ConnectionFailure
+	}
 
 	return db.OtherFailure
 }

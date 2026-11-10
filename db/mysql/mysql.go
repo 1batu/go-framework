@@ -14,6 +14,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -83,8 +84,12 @@ func (driver) Open(cfg db.Config) (*sql.DB, db.Dialect, error) {
 }
 
 func (driver) Failure(err error) db.Failure {
-	var mysqlErr *driverpkg.MySQLError
-	if !errors.As(err, &mysqlErr) {
+	// The driver returns the network's error only when it dials.
+	if _, ok := errors.AsType[*net.OpError](err); ok {
+		return db.ConnectionFailure
+	}
+	mysqlErr, ok := errors.AsType[*driverpkg.MySQLError](err)
+	if !ok {
 		return db.OtherFailure
 	}
 
@@ -99,6 +104,8 @@ func (driver) Failure(err error) db.Failure {
 		return db.LockTimeout
 	case 1049:
 		return db.MissingDatabase
+	case 1044, 1045: // access denied to the database, or for the user
+		return db.ConnectionFailure
 	}
 
 	return db.OtherFailure

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -576,6 +577,48 @@ func TestOpenNamesTheMissingDriver(t *testing.T) {
 	_, err = db.Open(db.Config{URL: "127.0.0.1/app"}, drivers...)
 	if err == nil || !strings.Contains(err.Error(), "isn't a database URL") {
 		t.Errorf("got %v, want an error about the URL", err)
+	}
+}
+
+func TestConnectionFailuresLeaveOutTheSQL(t *testing.T) {
+	type unreachable struct {
+		name string
+		url  string
+		want db.Failure
+	}
+	cases := []unreachable{
+		{"sqlite in a missing directory", "sqlite://" + t.TempDir() + "/missing/database.sqlite", db.ConnectionFailure},
+	}
+	for _, env := range []string{"OMEGA_TEST_POSTGRES_URL", "OMEGA_TEST_MYSQL_URL"} {
+		u, err := url.Parse(os.Getenv(env))
+		if err != nil || u.Host == "" {
+			continue
+		}
+		missing, refused := *u, *u
+		missing.Path = "/dbtest_missing"
+		refused.Host = "127.0.0.1:1"
+		cases = append(cases,
+			unreachable{u.Scheme + " database that doesn't exist", missing.String(), db.MissingDatabase},
+			unreachable{u.Scheme + " server that isn't listening", refused.String(), db.ConnectionFailure},
+		)
+	}
+
+	for _, c := range cases {
+		conn, err := db.Open(db.Config{URL: c.url}, drivers...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = conn.Exec(t.Context(), "select 1")
+		_ = conn.Close()
+
+		if db.FailureOf(err) != c.want {
+			t.Errorf("%s: failure %v from %v, want %v", c.name, db.FailureOf(err), err, c.want)
+		}
+		// pgx tries TLS first, which a server without it refuses before the
+		// attempt that explains the failure.
+		if err != nil && (strings.Contains(err.Error(), "(SQL:") || strings.Contains(err.Error(), "TLS")) {
+			t.Errorf("%s: got %q, want the connection's error alone", c.name, err)
+		}
 	}
 }
 

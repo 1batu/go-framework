@@ -91,6 +91,9 @@ const (
 	LockTimeout
 	// MissingDatabase is a connection to a database that doesn't exist.
 	MissingDatabase
+	// ConnectionFailure is any other connection that couldn't open, such as
+	// to a server that's down, or with a password it refused.
+	ConnectionFailure
 )
 
 // Config describes a connection.
@@ -356,7 +359,8 @@ func (d *DB) wrap(query string, err error) error {
 }
 
 // QueryError is a query that failed. Its message has the SQL, without the
-// values bound to it.
+// values bound to it, unless the query failed connecting, before the SQL
+// reached the database.
 type QueryError struct {
 	SQL     string
 	Err     error
@@ -364,6 +368,10 @@ type QueryError struct {
 }
 
 func (e *QueryError) Error() string {
+	if e.Failure == ConnectionFailure || e.Failure == MissingDatabase {
+		return e.Err.Error()
+	}
+
 	return fmt.Sprintf("%v (SQL: %s)", e.Err, e.SQL)
 }
 
