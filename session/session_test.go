@@ -30,8 +30,10 @@ func TestSessionReadsAndWritesDotPaths(t *testing.T) {
 }
 
 func TestValueConvertsStoredJSONTypes(t *testing.T) {
-	// A stored session holds JSON types: the number is a float64.
-	s := session.New("", map[string]any{"user_id": float64(7), "name": "Taylor"})
+	// The session keeps the number as a float64.
+	s := session.New("", nil)
+	s.Put("user_id", 7)
+	s.Put("name", "Taylor")
 
 	id, ok := session.Value[int](s, "user_id")
 	if !ok || id != 7 {

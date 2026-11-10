@@ -25,40 +25,68 @@ import (
 
 const (
 	idLength    = 40
-	tokenKey    = "_token"
-	flashNew    = "_flash.new"
-	flashOld    = "_flash.old"
 	oldInputKey = "_old_input"
 	errorsKey   = "errors"
-	previousURL = "_previous.url"
 	alphabet    = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 )
+
+// lenient replaces text that isn't UTF-8, which any client can send, rather
+// than failing to encode it.
+var lenient = jsontext.AllowInvalidUTF8(true)
 
 // A Session is one visitor's data. Keys are dot paths, so "cart.items" reads
 // the items key of the cart map. A Session is safe for concurrent use.
 type Session struct {
 	mu        sync.Mutex
 	id        string
-	data      map[string]any
 	destroyed []string
+	payload   payload
 }
 
-// New returns the session with the given ID and data. An ID that [NewID]
-// couldn't have made is replaced, so a visitor can't choose their own.
-func New(id string, data map[string]any) *Session {
+// payload is what a store keeps for a session: everything but its ID.
+type payload struct {
+	Token string         `json:"token"`
+	Data  map[string]any `json:"data"`
+	// FlashNew are the keys of Data that the next request still reads, and
+	// FlashOld are the keys this request removes when it ends.
+	FlashNew    []string `json:"flash_new"`
+	FlashOld    []string `json:"flash_old"`
+	PreviousURL string   `json:"previous_url"`
+}
+
+// New returns the session with the given ID and the payload that
+// [Session.Encode] returned for it. An ID that [NewID] couldn't have made is
+// replaced, so a visitor can't choose their own. A payload that doesn't
+// decode, such as nil, starts the session empty.
+func New(id string, encoded []byte) *Session {
 	if !ValidID(id) {
 		id = NewID()
 	}
-	if data == nil {
-		data = map[string]any{}
-	}
 
-	s := &Session{id: id, data: data}
-	if s.Token() == "" {
-		s.RegenerateToken()
+	s := &Session{id: id}
+	if json.Unmarshal(encoded, &s.payload) != nil {
+		s.payload = payload{}
+	}
+	if s.payload.Data == nil {
+		s.payload.Data = map[string]any{}
+	}
+	if s.payload.Token == "" {
+		s.payload.Token = random(idLength)
 	}
 
 	return s
+}
+
+// Encode returns the session's payload for its store. It holds everything
+// but the session's ID.
+func (s *Session) Encode() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// The data holds only JSON values, so encoding it can't fail.
+	encoded, _ := json.Marshal(s.payload, lenient)
+
+	return encoded
 }
 
 // NewID returns a random session ID.
@@ -109,7 +137,7 @@ func (s *Session) Get(key string) any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	value, _ := dot.Get(s.data, key)
+	value, _ := dot.Get(s.payload.Data, key)
 
 	return jsonCopy(value)
 }
@@ -150,7 +178,7 @@ func (s *Session) Exists(key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	_, ok := dot.Get(s.data, key)
+	_, ok := dot.Get(s.payload.Data, key)
 
 	return ok
 }
@@ -163,15 +191,13 @@ func (s *Session) Put(key string, value any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	dot.Set(s.data, key, value)
+	dot.Set(s.payload.Data, key, value)
 }
 
 // jsonCopy returns value as a later request reads it back, and shares
-// nothing with the caller, so changing either leaves the other alone. Text
-// that isn't UTF-8, which any client can send, has its invalid bytes
-// replaced rather than failing the request.
+// nothing with the caller, so changing either leaves the other alone.
 func jsonCopy(value any) any {
-	encoded, err := json.Marshal(value, jsontext.AllowInvalidUTF8(true))
+	encoded, err := json.Marshal(value, lenient)
 	if err != nil {
 		panic(fmt.Sprintf("session: a %T can't be stored: %v", value, err))
 	}
@@ -187,8 +213,8 @@ func (s *Session) Pull(key string) any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	value, _ := dot.Get(s.data, key)
-	dot.Forget(s.data, key)
+	value, _ := dot.Get(s.payload.Data, key)
+	dot.Forget(s.payload.Data, key)
 
 	return value
 }
@@ -199,7 +225,7 @@ func (s *Session) Forget(keys ...string) {
 	defer s.mu.Unlock()
 
 	for _, key := range keys {
-		dot.Forget(s.data, key)
+		dot.Forget(s.payload.Data, key)
 	}
 }
 
@@ -209,11 +235,7 @@ func (s *Session) Flush() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	token, ok := s.data[tokenKey]
-	s.data = map[string]any{}
-	if ok {
-		s.data[tokenKey] = token
-	}
+	s.payload = payload{Token: s.payload.Token, Data: map[string]any{}}
 }
 
 // All returns a copy of the session's data.
@@ -221,7 +243,7 @@ func (s *Session) All() map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return dot.Clone(s.data)
+	return dot.Clone(s.payload.Data)
 }
 
 // Flash stores value at key for the next request only.
@@ -231,9 +253,9 @@ func (s *Session) Flash(key string, value any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	dot.Set(s.data, key, value)
-	s.setKeys(flashNew, appendUnique(s.keys(flashNew), key))
-	s.setKeys(flashOld, without(s.keys(flashOld), key))
+	dot.Set(s.payload.Data, key, value)
+	s.payload.FlashNew = appendUnique(s.payload.FlashNew, key)
+	s.payload.FlashOld = without(s.payload.FlashOld, key)
 }
 
 // Now stores value at key for the current request only.
@@ -243,8 +265,8 @@ func (s *Session) Now(key string, value any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	dot.Set(s.data, key, value)
-	s.setKeys(flashOld, appendUnique(s.keys(flashOld), key))
+	dot.Set(s.payload.Data, key, value)
+	s.payload.FlashOld = appendUnique(s.payload.FlashOld, key)
 }
 
 // Reflash keeps all flash data for one more request.
@@ -252,8 +274,8 @@ func (s *Session) Reflash() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.setKeys(flashNew, appendUnique(s.keys(flashNew), s.keys(flashOld)...))
-	s.setKeys(flashOld, nil)
+	s.payload.FlashNew = appendUnique(s.payload.FlashNew, s.payload.FlashOld...)
+	s.payload.FlashOld = nil
 }
 
 // Keep keeps the given flash keys for one more request.
@@ -261,8 +283,8 @@ func (s *Session) Keep(keys ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.setKeys(flashNew, appendUnique(s.keys(flashNew), keys...))
-	s.setKeys(flashOld, without(s.keys(flashOld), keys...))
+	s.payload.FlashNew = appendUnique(s.payload.FlashNew, keys...)
+	s.payload.FlashOld = without(s.payload.FlashOld, keys...)
 }
 
 // AgeFlash removes the flash data the previous request left and marks this
@@ -272,11 +294,10 @@ func (s *Session) AgeFlash() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for _, key := range s.keys(flashOld) {
-		dot.Forget(s.data, key)
+	for _, key := range s.payload.FlashOld {
+		dot.Forget(s.payload.Data, key)
 	}
-	s.setKeys(flashOld, s.keys(flashNew))
-	s.setKeys(flashNew, nil)
+	s.payload.FlashOld, s.payload.FlashNew = s.payload.FlashNew, nil
 }
 
 // passwordFields are left out of old input, so a password is never written
@@ -333,25 +354,28 @@ func (s *Session) ErrorBags() map[string]map[string][]string {
 
 // Token returns the session's CSRF token.
 func (s *Session) Token() string {
-	token, _ := s.Get(tokenKey).(string)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-	return token
+	return s.payload.Token
 }
 
 // RegenerateToken replaces the session's CSRF token.
 func (s *Session) RegenerateToken() {
-	s.Put(tokenKey, random(idLength))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.payload.Token = random(idLength)
 }
 
 // Regenerate gives the session a new ID and CSRF token, and keeps its data.
 // Call it when a visitor signs in, so an ID an attacker planted stops
 // working.
 func (s *Session) Regenerate() {
-	s.RegenerateToken()
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	s.payload.Token = random(idLength)
 	s.destroyed = append(s.destroyed, s.id)
 	s.id = NewID()
 }
@@ -375,39 +399,18 @@ func (s *Session) Destroyed() []string {
 
 // PreviousURL returns the URL of the last page the visitor loaded, or "".
 func (s *Session) PreviousURL() string {
-	url, _ := s.Get(previousURL).(string)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-	return url
+	return s.payload.PreviousURL
 }
 
 // SetPreviousURL records the URL of the page the visitor loaded.
 func (s *Session) SetPreviousURL(url string) {
-	s.Put(previousURL, url)
-}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-func (s *Session) keys(path string) []string {
-	value, _ := dot.Get(s.data, path)
-	switch value := value.(type) {
-	case []string:
-		return value
-	case []any:
-		keys := make([]string, 0, len(value))
-		for _, item := range value {
-			if key, ok := item.(string); ok {
-				keys = append(keys, key)
-			}
-		}
-		return keys
-	}
-
-	return nil
-}
-
-func (s *Session) setKeys(path string, keys []string) {
-	if keys == nil {
-		keys = []string{}
-	}
-	dot.Set(s.data, path, keys)
+	s.payload.PreviousURL = url
 }
 
 func appendUnique(keys []string, more ...string) []string {
@@ -421,7 +424,7 @@ func appendUnique(keys []string, more ...string) []string {
 }
 
 func without(keys []string, remove ...string) []string {
-	return slices.DeleteFunc(slices.Clone(keys), func(key string) bool {
+	return slices.DeleteFunc(keys, func(key string) bool {
 		return slices.Contains(remove, key)
 	})
 }

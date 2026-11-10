@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -91,7 +92,7 @@ func (m StartSession) encrypter(r *web.Request) (*crypt.Encrypter, error) {
 // cookiePayload is a whole session, as the cookie driver keeps it.
 type cookiePayload struct {
 	ID      string         `json:"id"`
-	Data    map[string]any `json:"data"`
+	Session jsontext.Value `json:"session"`
 	Expires int64          `json:"expires"`
 }
 
@@ -102,7 +103,7 @@ func (m StartSession) load(r *web.Request, sent string, encrypter *crypt.Encrypt
 			return session.New("", nil), nil
 		}
 
-		return session.New(payload.ID, payload.Data), nil
+		return session.New(payload.ID, payload.Session), nil
 	}
 
 	if !session.ValidID(sent) {
@@ -120,28 +121,17 @@ func (m StartSession) load(r *web.Request, sent string, encrypter *crypt.Encrypt
 		}
 	}
 
-	return session.New(sent, decode(stored, encrypter)), nil
-}
-
-// decode returns a stored session's data. A payload that can't be read,
-// such as one encrypted with a key the application no longer has, is an
-// empty session.
-func decode(stored []byte, encrypter *crypt.Encrypter) map[string]any {
 	if encrypter != nil {
+		// A payload encrypted with a key the application no longer has
+		// starts the session empty.
 		decrypted, err := encrypter.DecryptString(string(stored))
-		if err != nil {
-			return nil
-		}
-
 		stored = []byte(decrypted)
+		if err != nil {
+			stored = nil
+		}
 	}
 
-	var data map[string]any
-	if json.Unmarshal(stored, &data) != nil {
-		return nil
-	}
-
-	return data
+	return session.New(sent, stored), nil
 }
 
 // save stores the session and returns the value of its cookie.
@@ -151,7 +141,7 @@ func (m StartSession) save(r *web.Request, s *session.Session, encrypter *crypt.
 	if m.Store == nil {
 		payload, err := json.Marshal(cookiePayload{
 			ID:      s.ID(),
-			Data:    s.All(),
+			Session: s.Encode(),
 			Expires: time.Now().Add(cfg.Session.Lifetime).Unix(),
 		})
 		if err != nil {
@@ -167,10 +157,7 @@ func (m StartSession) save(r *web.Request, s *session.Session, encrypter *crypt.
 		}
 	}
 
-	payload, err := json.Marshal(s.All())
-	if err != nil {
-		return "", err
-	}
+	payload := s.Encode()
 	if encrypter != nil {
 		encrypted, err := encrypter.EncryptString(string(payload))
 		if err != nil {
