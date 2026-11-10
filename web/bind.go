@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"encoding"
 	"fmt"
 	"reflect"
@@ -120,14 +121,14 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 			b.fail(path, "must be an object")
 		}
 	case reflect.Slice:
-		items, ok := list(value)
+		keys, items, ok := list(value)
 		if !ok {
 			b.fail(path, "must be a list")
 			return
 		}
 		target.Set(reflect.MakeSlice(target.Type(), len(items), len(items)))
 		for i, item := range items {
-			b.decode(target.Index(i), item, join(path, strconv.Itoa(i)))
+			b.decode(target.Index(i), item, join(path, keys[i]))
 		}
 	case reflect.Map:
 		fields, ok := value.(map[string]any)
@@ -225,29 +226,32 @@ func float(value any) (float64, bool) {
 	return 0, false
 }
 
-// list returns value as a list. A form sends items[0], items[1] as a map
-// keyed by index, which is a list in everything but shape.
-func list(value any) ([]any, bool) {
+// list returns value as a list, with the key of each item in the input. A
+// form sends items[0], items[1] as a map keyed by index, which is a list in
+// everything but shape, and its keys name the rows the form has.
+func list(value any) (keys []string, items []any, ok bool) {
 	switch value := value.(type) {
 	case []any:
-		return value, true
+		for i := range value {
+			keys = append(keys, strconv.Itoa(i))
+		}
+		return keys, value, true
 	case map[string]any:
-		indexes := make([]int, 0, len(value))
+		indexes := map[string]int{}
 		for key := range value {
 			index, err := strconv.Atoi(key)
 			if err != nil {
-				return nil, false
+				return nil, nil, false
 			}
-			indexes = append(indexes, index)
+			keys, indexes[key] = append(keys, key), index
 		}
-		slices.Sort(indexes)
+		slices.SortFunc(keys, func(a, b string) int { return cmp.Compare(indexes[a], indexes[b]) })
 
-		items := make([]any, len(indexes))
-		for i, index := range indexes {
-			items[i] = value[strconv.Itoa(index)]
+		for _, key := range keys {
+			items = append(items, value[key])
 		}
-		return items, true
+		return keys, items, true
 	}
 
-	return nil, false
+	return nil, nil, false
 }

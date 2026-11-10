@@ -565,6 +565,43 @@ func TestBindDecodesInputAndNamesInvalidFields(t *testing.T) {
 	}
 }
 
+// bindErrors binds a form to dst and returns the errors by field, or nil when
+// it binds.
+func bindErrors(t *testing.T, dst any, form url.Values, files ...webtest.File) map[string][]string {
+	t.Helper()
+
+	c := client(t, func(r *web.Request) *web.Response {
+		if err := r.Bind(dst); err != nil {
+			return web.Fail(err)
+		}
+
+		return nil
+	}).WithHeader("Accept", "application/json")
+
+	var body struct {
+		Errors map[string][]string `json:"errors"`
+	}
+	if res := c.Upload("/", form, files...); res.Status != http.StatusNoContent {
+		res.JSON(&body)
+	}
+
+	return body.Errors
+}
+
+func TestBindNamesTheRowThatAFormSent(t *testing.T) {
+	var form struct {
+		Items []struct {
+			Quantity int `json:"quantity"`
+		} `json:"items"`
+	}
+
+	got := bindErrors(t, &form, url.Values{"items[0][quantity]": {"1"}, "items[2][quantity]": {"abc"}})
+	want := map[string][]string{"items.2.quantity": {"The items.2.quantity field must be an integer."}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
+
 func TestBodyAndFieldLimits(t *testing.T) {
 	handler := web.Handler(func(r *web.Request) *web.Response {
 		if err := r.ParseInput(); err != nil {
