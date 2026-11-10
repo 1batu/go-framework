@@ -17,6 +17,14 @@
 //
 //	err = conn.Table("users").Where("votes", ">", 100).OrderBy("name").Get(ctx, &users)
 //
+// A ? inside quotes is part of the string, so 'why?' stays as it is. Write ??
+// for a question mark outside quotes, such as PostgreSQL's ? operator for
+// jsonb columns.
+//
+// Times are written and read in UTC, whatever their location, and each
+// connection's session uses UTC, so a column that defaults to the current
+// time holds the same clock as the times an application writes.
+//
 // The drivers live in their own packages, db/postgres, db/mysql, and
 // db/sqlite, so an application compiles only the ones it lists.
 package db

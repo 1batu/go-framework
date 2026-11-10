@@ -8,7 +8,9 @@
 //
 // sqlite:storage/database.sqlite is relative to the application's base
 // path, sqlite:///var/data/app.sqlite is absolute, and sqlite::memory: is a
-// database in memory that lasts as long as the pool.
+// database in memory that lasts as long as the pool. An in-memory database's
+// pool has one connection, so while a transaction holds it, a query outside
+// the transaction waits until its context ends.
 package sqlite
 
 import (

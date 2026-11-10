@@ -15,6 +15,10 @@ import (
 //		table.String("airline")
 //		table.Timestamps()
 //	})
+//
+// The function passed to [Schema.Create] and [Schema.Alter] only describes
+// the change. A mistake in the description, such as a foreign key without a
+// table, returns an error before any SQL runs.
 type Schema struct {
 	db *DB
 }
@@ -51,9 +55,14 @@ func (s *Schema) Create(ctx context.Context, table string, define func(table *Bl
 //		table.DropColumn("legacy_flags")
 //	})
 //
-// SQLite can't make some changes in place, such as changing a column or
-// adding a foreign key. For those, Alter rebuilds the table with its rows,
-// indexes, and triggers.
+// SQLite adds a nullable column, renames a column, and adds or drops an index
+// in place. For any other change, such as changing or dropping a column or
+// adding a foreign key, Alter rebuilds the table with its rows, indexes, and
+// triggers. A rebuild needs SQLite's foreign key checks off, or it would
+// delete or orphan the rows of tables that refer to it. Migrations turn them
+// off and check every reference before they commit, and Alter turns them off
+// itself on the pool. In a transaction with the checks on, Alter refuses to
+// rebuild a table that another table refers to.
 func (s *Schema) Alter(ctx context.Context, table string, define func(table *Blueprint)) error {
 	b, err := s.blueprint(table, false, define)
 	if err != nil {
