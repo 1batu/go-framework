@@ -204,38 +204,6 @@ func (f failing) Driver() driver.Driver { return f }
 
 func (f failing) Open(string) (driver.Conn, error) { return nil, f.err }
 
-// inUTC returns args with each time in UTC. PostgreSQL's driver writes a
-// time to a timestamp column as its wall clock in its own location, and
-// times read back in UTC, so a time in another location would move.
-func inUTC(args []any) []any {
-	var out []any
-	for i, arg := range args {
-		var utc any
-		switch t := arg.(type) {
-		case time.Time:
-			utc = t.UTC()
-		case *time.Time:
-			if t == nil {
-				continue
-			}
-			converted := t.UTC()
-			utc = &converted
-		default:
-			continue
-		}
-		if out == nil {
-			// The caller's slice stays as it was.
-			out = slices.Clone(args)
-		}
-		out[i] = utc
-	}
-	if out == nil {
-		return args
-	}
-
-	return out
-}
-
 // Close closes the pool. Closing a transaction does nothing: commit it or
 // roll it back.
 func (d *DB) Close() error {
@@ -306,7 +274,6 @@ func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 
 	var result sql.Result
 	var err error
-	args = inUTC(args)
 	if d.tx != nil {
 		result, err = d.tx.ExecContext(ctx, query, args...)
 	} else {
@@ -325,7 +292,6 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 
 	var rows *sql.Rows
 	var err error
-	args = inUTC(args)
 	if d.tx != nil {
 		rows, err = d.tx.QueryContext(ctx, query, args...)
 	} else {
@@ -345,8 +311,6 @@ func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sq
 	}
 	start := time.Now()
 	defer func() { _ = d.finish(ctx, query, start, nil) }()
-
-	args = inUTC(args)
 
 	if d.tx != nil {
 		return d.tx.QueryRowContext(ctx, query, args...)

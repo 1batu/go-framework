@@ -262,6 +262,12 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 		if _, err := posts.Where("votes", "drop table", 1).Count(ctx); err == nil || !strings.Contains(err.Error(), "isn't an operator") {
 			t.Errorf("an unknown operator returned %v, want an error naming it", err)
 		}
+
+		// PostgreSQL types the parameter as the integer column's type, so
+		// the value must not lose its fraction on the way there.
+		if below, err := posts.Where("votes", "<", 12.5).Count(ctx); err == nil && below != 1 {
+			t.Errorf("votes < 12.5 counted %d, want 1 or an error", below)
+		}
 	})
 }
 
@@ -526,17 +532,26 @@ func TestTimesInAnyLocationRoundTrip(t *testing.T) {
 		}
 		local := time.Date(2026, 11, 10, 9, 0, 0, 0, chicago)
 
-		posts := conn.Table("dbtest_posts")
-		if _, err := posts.Where("title", "=", "Draft").Update(t.Context(), db.Values{"published_at": local}); err != nil {
-			t.Fatal(err)
-		}
+		draft := conn.Table("dbtest_posts").Where("title", "=", "Draft")
+		for _, value := range []any{local, &local, sql.NullTime{Time: local, Valid: true}} {
+			if _, err := draft.Update(t.Context(), db.Values{"published_at": value}); err != nil {
+				t.Fatal(err)
+			}
 
-		var stored time.Time
-		if err := posts.Where("title", "=", "Draft").Value(t.Context(), "published_at", &stored); err != nil {
-			t.Fatal(err)
-		}
-		if !stored.Equal(local) {
-			t.Errorf("stored %v, want %v", stored.UTC(), local.UTC())
+			var stored time.Time
+			if err := draft.Value(t.Context(), "published_at", &stored); err != nil {
+				t.Fatal(err)
+			}
+			if !stored.Equal(local) {
+				t.Errorf("a %T stored %v, want %v", value, stored.UTC(), local.UTC())
+			}
+
+			// SQLite compares times as text, so every time must be written
+			// in one location.
+			within, err := draft.WhereBetween("published_at", local.Add(-time.Minute), local.Add(time.Minute)).Exists(t.Context())
+			if err != nil || !within {
+				t.Errorf("a %T isn't between a minute before and after it (%v)", value, err)
+			}
 		}
 	})
 }

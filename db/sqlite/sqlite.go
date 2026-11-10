@@ -35,7 +35,8 @@ func (driver) Schemes() []string {
 // Open creates the database file when it doesn't exist, but not its
 // directory. Connections enforce foreign keys, wait up to five seconds for
 // a lock, and start transactions that write with a write lock, so two
-// transactions don't deadlock upgrading their locks.
+// transactions don't deadlock upgrading their locks. Times are written in
+// UTC, since SQLite compares them as text.
 func (driver) Open(cfg db.Config) (*sql.DB, db.Dialect, error) {
 	rest := strings.TrimPrefix(cfg.URL[len("sqlite:"):], "//")
 	path, query, _ := strings.Cut(rest, "?")
@@ -47,6 +48,7 @@ func (driver) Open(cfg db.Config) (*sql.DB, db.Dialect, error) {
 	params.Add("_pragma", "foreign_keys(1)")
 	params.Add("_pragma", "busy_timeout(5000)")
 	params.Set("_time_format", "sqlite")
+	params.Set("_timezone", "UTC")
 	params.Set("_txlock", "immediate")
 
 	memory := path == ":memory:"

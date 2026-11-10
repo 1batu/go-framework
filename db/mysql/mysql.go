@@ -33,15 +33,18 @@ func (driver) Schemes() []string {
 }
 
 // Open reads mysql://user:password@host:3306/app?tls=true. Times are read
-// and written in UTC, and the URL's query may set the driver's other
-// options, such as tls or timeout.
+// and written in UTC, and the session's time zone is UTC, so
+// CURRENT_TIMESTAMP is the time that Go reads back. An update counts the
+// rows it matches, as PostgreSQL and SQLite do, not only the rows it
+// changes. The URL's query may set the driver's other options, such as tls
+// or timeout.
 func (driver) Open(cfg db.Config) (*sql.DB, db.Dialect, error) {
 	u, err := url.Parse(cfg.URL)
 	if err != nil {
 		return nil, 0, fmt.Errorf("db: the MySQL URL isn't valid: %w", errors.Unwrap(err))
 	}
 
-	params := url.Values{"parseTime": {"true"}, "loc": {"UTC"}}
+	params := url.Values{"parseTime": {"true"}, "loc": {"UTC"}, "time_zone": {"'+00:00'"}, "clientFoundRows": {"true"}}
 	for key, values := range u.Query() {
 		params[key] = values
 	}
