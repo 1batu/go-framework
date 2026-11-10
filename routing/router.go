@@ -33,10 +33,10 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-// A Router registers routes. [Router.Prefix], [Router.Domain],
-// [Router.Middleware], and [Router.Without] each return a router that
-// registers into the same table with one more setting, so a group of routes
-// is a variable:
+// A Router registers routes. [Router.Prefix], [Router.Name],
+// [Router.Domain], [Router.Middleware], and [Router.Without] each return a
+// router that registers into the same table with one more setting, so a
+// group of routes is a variable:
 //
 //	api := route.Prefix("/api").Middleware(throttle)
 //	api.Get("/users", users.Index)
@@ -56,6 +56,7 @@ type table struct {
 // scope is what a router adds to the routes registered through it.
 type scope struct {
 	prefix     string
+	names      string
 	domain     string
 	middleware []web.Middleware
 	without    []web.Middleware
@@ -208,6 +209,19 @@ func (rt *Router) Prefix(prefix string) *Router {
 	return scoped
 }
 
+// Name returns a router whose routes' names start with prefix, after any
+// prefix the router already has, so a group's names don't collide with the
+// rest of the application's:
+//
+//	admin := route.Prefix("/admin").Name("admin.")
+//	admin.Get("/", dashboard.Show).Name("dashboard") // admin.dashboard
+func (rt *Router) Name(prefix string) *Router {
+	scoped := rt.derive()
+	scoped.scope.names = rt.scope.names + prefix
+
+	return scoped
+}
+
 // Domain returns a router whose routes answer only on the given host. A
 // label in braces is a parameter, read with PathValue as a path's are:
 //
@@ -291,11 +305,12 @@ type Route struct {
 	at       string
 }
 
-// Name names the route, so URLs can be generated to it:
+// Name names the route, after its router's name prefix, so URLs can be
+// generated to it:
 //
 //	route.Get("/users/{user}", users.Show).Name("users.show")
 func (route *Route) Name(name string) *Route {
-	route.name = name
+	route.name = route.names + name
 
 	return route
 }

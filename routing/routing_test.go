@@ -230,6 +230,9 @@ func TestResourcesRegisterTheConventionalRoutes(t *testing.T) {
 	})
 	router.Resource("people", routing.Resource{Show: say("show", "person")})
 	router.Resource("categories", routing.Resource{Show: say("show", "slug"), Parameter: "slug"})
+	admin := router.Prefix("/admin").Name("admin.")
+	admin.Resource("people", routing.Resource{Index: say("admin people")})
+	admin.Name("reports.").Get("/reports", say("reports")).Name("index")
 
 	var got []string
 	for _, route := range router.Routes() {
@@ -245,6 +248,8 @@ func TestResourcesRegisterTheConventionalRoutes(t *testing.T) {
 		"DELETE /blog-posts/{blog_post} blog-posts.destroy",
 		"GET|HEAD /people/{person} people.show",
 		"GET|HEAD /categories/{slug} categories.show",
+		"GET|HEAD /admin/people admin.people.index",
+		"GET|HEAD /admin/reports admin.reports.index",
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("routes (-want +got):\n%s", diff)
@@ -258,6 +263,7 @@ func TestResourcesRegisterTheConventionalRoutes(t *testing.T) {
 	client.Get("/blog-posts/create").AssertSee("create")
 	client.Patch("/blog-posts/7", nil).AssertSee("update blog_post=7")
 	client.Delete("/blog-posts/7").AssertSee("destroy blog_post=7")
+	client.Get("/admin/people").AssertSee("admin people")
 }
 
 func TestNamedRoutesGenerateURLs(t *testing.T) {
