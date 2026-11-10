@@ -84,7 +84,13 @@ func (d *DatabaseStore) CompareAndSwap(ctx context.Context, key string, old, val
 		return true, nil
 	}
 
-	live := d.conn.Table(d.table).Where("key", "=", key).Where("value", "=", string(old)).Where("expiration", ">", now.Unix())
+	// A MySQL text column compares by its collation, which may ignore case
+	// and accents, and the swap must match the exact bytes.
+	var current any = string(old)
+	if dialect := d.conn.Dialect(); dialect == db.MySQL || dialect == db.MariaDB {
+		current = db.Raw("cast(? as binary)", string(old))
+	}
+	live := d.conn.Table(d.table).Where("key", "=", key).Where("value", "=", current).Where("expiration", ">", now.Unix())
 	swapped, err := live.Update(ctx, values)
 	if err != nil || swapped > 0 || !bytes.Equal(old, value) {
 		return swapped > 0, err
