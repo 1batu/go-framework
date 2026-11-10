@@ -188,16 +188,13 @@ func TestKeyGenerateSetsTheKeyInDotEnv(t *testing.T) {
 				t.Fatalf("key:generate printed %q and %q with error %v", stdout, stderr, err)
 			}
 
-			env, err := config.Load(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := crypt.New(env.App.Key, crypt.AES256CBC); err != nil {
+			key := config.FromEnv(config.ReadEnv(dir)).App.Key
+			if _, err := crypt.New(key, crypt.AES256CBC); err != nil {
 				t.Errorf("the key in .env doesn't work: %v", err)
 			}
 
 			contents, _ := os.ReadFile(filepath.Join(dir, ".env"))
-			if want := test.want(env.App.Key); string(contents) != want {
+			if want := test.want(key); string(contents) != want {
 				t.Errorf(".env is %q, want %q", contents, want)
 			}
 		})
