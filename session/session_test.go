@@ -79,7 +79,7 @@ func TestKeepAndReflashExtendFlashData(t *testing.T) {
 	}
 }
 
-func TestRegenerateChangesTheIDAndKeepsData(t *testing.T) {
+func TestRegenerateChangesTheIDAndTokenAndKeepsData(t *testing.T) {
 	s := session.New("", nil)
 	s.Put("name", "Taylor")
 	old, token := s.ID(), s.Token()
@@ -89,16 +89,35 @@ func TestRegenerateChangesTheIDAndKeepsData(t *testing.T) {
 	if s.ID() == old || !session.ValidID(s.ID()) {
 		t.Errorf("ID = %q, want a new valid ID", s.ID())
 	}
-	if s.Get("name") != "Taylor" || s.Token() != token {
+	if s.Token() == token || len(s.Token()) != 40 {
+		t.Errorf("Token = %q, want a new token", s.Token())
+	}
+	if s.Get("name") != "Taylor" {
 		t.Error("Regenerate changed the session's data")
 	}
 	if diff := cmp.Diff([]string{old}, s.Destroyed()); diff != "" {
 		t.Errorf("Destroyed (-want +got):\n%s", diff)
 	}
 
+	token = s.Token()
 	s.Invalidate()
 	if s.Exists("name") || s.Token() == token || len(s.Token()) != 40 {
 		t.Error("Invalidate should clear the data and issue a new token")
+	}
+}
+
+func TestFlushKeepsTheToken(t *testing.T) {
+	s := session.New("", nil)
+	s.Put("name", "Taylor")
+	token := s.Token()
+
+	s.Flush()
+
+	if s.Exists("name") {
+		t.Error("Flush kept the session's data")
+	}
+	if s.Token() != token {
+		t.Errorf("Token = %q after Flush, want %q, so open forms still submit", s.Token(), token)
 	}
 }
 

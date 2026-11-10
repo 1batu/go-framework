@@ -180,12 +180,17 @@ func (s *Session) Forget(keys ...string) {
 	}
 }
 
-// Flush removes everything from the session.
+// Flush removes everything from the session except its CSRF token, so the
+// visitor's open forms still submit.
 func (s *Session) Flush() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	token, ok := s.data[tokenKey]
 	s.data = map[string]any{}
+	if ok {
+		s.data[tokenKey] = token
+	}
 }
 
 // All returns a copy of the session's data.
@@ -282,9 +287,12 @@ func (s *Session) RegenerateToken() {
 	s.Put(tokenKey, random(idLength))
 }
 
-// Regenerate gives the session a new ID and keeps its data. Call it when a
-// visitor signs in, so an ID an attacker planted stops working.
+// Regenerate gives the session a new ID and CSRF token, and keeps its data.
+// Call it when a visitor signs in, so an ID an attacker planted stops
+// working.
 func (s *Session) Regenerate() {
+	s.RegenerateToken()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -292,11 +300,11 @@ func (s *Session) Regenerate() {
 	s.id = NewID()
 }
 
-// Invalidate removes the session's data and gives it a new ID.
+// Invalidate removes the session's data and gives it a new ID and CSRF
+// token, as when a visitor signs out.
 func (s *Session) Invalidate() {
 	s.Flush()
 	s.Regenerate()
-	s.RegenerateToken()
 }
 
 // Destroyed returns the IDs this session had before [Session.Regenerate] or
