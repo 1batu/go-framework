@@ -284,9 +284,14 @@ func sessionStore(cfg *config.Config) (session.Store, error) {
 // StartSession without a store, which keeps each session in a cookie.
 func keepsCookieSessions(m *Middleware) bool {
 	return slices.ContainsFunc(slices.Concat(m.Global, m.Web, m.API), func(mw web.Middleware) bool {
-		start, ok := mw.(middleware.StartSession)
+		switch start := mw.(type) {
+		case middleware.StartSession:
+			return start.Store == nil
+		case *middleware.StartSession:
+			return start.Store == nil
+		}
 
-		return ok && start.Store == nil
+		return false
 	})
 }
 

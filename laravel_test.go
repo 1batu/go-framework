@@ -301,6 +301,13 @@ func TestNewReportsWhatIsWrong(t *testing.T) {
 			want:    []string{`SESSION_DRIVER is set to "memcached"`},
 		},
 		{
+			name: "an unknown session driver under a StartSession pointer",
+			options: laravel.Options{Config: unknownDriver, Middleware: func(m *laravel.Middleware, _ *config.Config) {
+				m.Replace(&middleware.StartSession{})
+			}},
+			want: []string{`SESSION_DRIVER is set to "memcached"`},
+		},
+		{
 			name: "a proxy that isn't an address",
 			options: laravel.Options{Config: laraveltest.Config(), Middleware: func(m *laravel.Middleware, _ *config.Config) {
 				m.Proxies = []string{"load-balancer"}
