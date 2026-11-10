@@ -249,6 +249,12 @@ func (k *Kernel) renderError(r *Request, err error) *Response {
 	return res
 }
 
+// Report reports an error without failing the request: it is logged and
+// passed to the application's report hook, as a returned server error is.
+func (r *Request) Report(err error) {
+	r.state.kernel.report(r, err)
+}
+
 func (k *Kernel) report(r *Request, err error) {
 	if k.Errors.Ignore != nil && k.Errors.Ignore(err) {
 		return

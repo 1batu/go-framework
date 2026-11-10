@@ -220,6 +220,15 @@ func (r *Request) IP() string {
 	return r.state.ip
 }
 
+// Hostname returns the request's host without its port, such as example.com.
+func (r *Request) Hostname() string {
+	if u, err := url.Parse("//" + r.Host); err == nil {
+		return u.Hostname()
+	}
+
+	return r.Host
+}
+
 // Root returns the scheme and host of the request, such as
 // https://example.com.
 func (r *Request) Root() string {
