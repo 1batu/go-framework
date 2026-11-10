@@ -22,7 +22,7 @@
 <a name="creating-responses"></a>
 ## Creating responses
 
-Every [handler](handlers.md) returns a `*web.Response`. The `web` package has a function for each kind of response, and each returns a value you may keep changing before you return it.
+Every [handler](handlers.md) returns a `*web.Response`, whether it shows a page, answers an API client with JSON, or sends a file. The `web` package has a function for each kind of response, and each returns a value you may keep changing before you return it.
 
 <a name="text-and-json"></a>
 ### Text and JSON
@@ -30,19 +30,26 @@ Every [handler](handlers.md) returns a `*web.Response`. The `web` package has a 
 `web.Text` returns plain text, and `web.JSON` encodes any value as JSON:
 
 ```go
-package users
+package posts
 
-import "github.com/laravel/go-framework/web"
+import (
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
 
 func Show(r *web.Request) *web.Response {
-	return web.JSON(map[string]any{
-		"name":  "Taylor",
-		"roles": []string{"admin"},
-	})
+	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(post)
 }
 ```
 
-`web.JSON` encodes structs by their `json` tags, as Go's `encoding/json` does, so a handler usually passes the value it loaded.
+`web.JSON` encodes structs by their `json` tags, so a handler usually passes the model it loaded. A map works too, as in `web.JSON(map[string]any{"status": "ok"})`.
 
 <a name="html"></a>
 ### HTML
@@ -56,7 +63,7 @@ return web.HTML("<p>Your order has shipped.</p>")
 `web.HTML` sends the string as it is, so escape any value you put in it. For a whole page, return a [view](views.md), which escapes every value for you, or an [Inertia page](inertia.md), as the skeleton's welcome page does:
 
 ```go
-return web.View("orders.show", map[string]any{"order": order})
+return web.View("posts.show", map[string]any{"post": post})
 ```
 
 <a name="created-and-no-content"></a>
@@ -65,7 +72,7 @@ return web.View("orders.show", map[string]any{"order": order})
 An API that stores something new answers with a `201`, and one that has nothing to say answers with a `204`:
 
 ```go
-return web.Created(user)
+return web.Created(post)
 
 return web.NoContent()
 ```
@@ -78,12 +85,12 @@ Chain `WithStatus` and `WithHeader` onto any response:
 ```go
 import "net/http"
 
-return web.JSON(report).
+return web.JSON(post).
 	WithStatus(http.StatusAccepted).
-	WithHeader("X-Report-Id", report.ID)
+	WithHeader("X-Post-Version", "2")
 ```
 
-To answer with an error status, return `web.Abort(http.StatusNotFound)` or `web.Fail(err)`, and let Laravel render the error. The [error handling guide](errors.md) explains why that's better than building the response yourself.
+To answer with an error status, return `web.Abort(http.StatusNotFound)` or `web.Fail(err)`, and let Laravel render the [error](errors.md) as a page or JSON, whichever the request expects.
 
 To set caching headers on a route, use the [`CacheHeaders` middleware](middleware.md#cache-headers).
 
@@ -109,12 +116,10 @@ return web.Redirect("/dashboard")
 return web.Back()
 ```
 
-`web.Back` uses the request's `Referer` header, then the last page the [session](session.md) saw, then the home page.
-
 <a name="redirecting-to-routes"></a>
 ### Redirecting to routes
 
-Redirect to a [named route](routing.md#named-routes) so the redirect follows the route when its path changes:
+Redirect to a [named route](routing.md#named-routes) so the redirect follows the route when its path changes. Pass `nil` for a route without parameters:
 
 ```go
 import (
@@ -122,10 +127,10 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-return web.RedirectRoute("users.show", urls.Params{"user": user.ID})
+return web.RedirectRoute("posts.show", urls.Params{"post": post.ID})
 ```
 
-Pass `nil` for a route without parameters. `WithFragment` adds the part of the URL after `#`:
+`WithFragment` adds the part of the URL after `#`:
 
 ```go
 return web.RedirectRoute("posts.show", urls.Params{"post": post.ID}).WithFragment("comments")
@@ -143,6 +148,8 @@ return web.RedirectRoute("profile.edit", nil).With("status", "Profile saved.")
 The next page reads the message from the session:
 
 ```go
+import "github.com/laravel/go-framework/session"
+
 status, _ := session.Value[string](r.Session(), "status")
 ```
 
@@ -152,7 +159,7 @@ When a form fails, `WithInput` flashes what the visitor typed, so the form can [
 return web.Back().WithInput(r.All()).With("error", "That email is taken.")
 ```
 
-Both need a route with a session, so use them on `web` routes.
+Both need a session, so use them on `web` routes.
 
 <a name="redirect-status-codes"></a>
 ### Redirect status codes
@@ -175,15 +182,7 @@ return web.Redirect("/pricing").WithStatus(http.StatusMovedPermanently)
 return web.Download("storage/invoices/2026-11.pdf", "invoice.pdf")
 ```
 
-A relative path starts at your application's [base path](configuration.md#the-base-path). A file that doesn't exist is a `404`.
-
-To delete a temporary file once it has been sent, register the removal with the request:
-
-```go
-r.OnFinish(func() { os.Remove(path) })
-
-return web.Download(path, "export.csv")
-```
+A relative path starts at your application's [base path](configuration.md#the-base-path), and a file that doesn't exist is a `404`.
 
 <a name="file-responses"></a>
 ### File responses
@@ -194,7 +193,7 @@ return web.Download(path, "export.csv")
 return web.File("storage/reports/summary.pdf")
 ```
 
-Both `web.File` and `web.Download` take the content type from the file's extension. They answer range and conditional requests, so a browser can cache the file, seek within a video, and resume a download that was cut off.
+Both `web.File` and `web.Download` take the content type from the file's extension, and answer range requests, so a browser can seek within a video and resume a download that was cut off.
 
 > [!WARNING]
 > Don't build a path from input without checking it. A path made from `r.PathValue("name")` can name any file your application can read. Look the file up by an ID you stored, or check the name against the files the visitor owns.
@@ -202,130 +201,134 @@ Both `web.File` and `web.Download` take the content type from the file's extensi
 <a name="downloads-of-generated-content"></a>
 ### Downloads of generated content
 
-When the content doesn't exist as a file, such as an export you build for the request, `web.Attachment` sends any `io.Reader` as a download. Laravel sends the content as it reads it, so the export doesn't have to fit in memory:
+When the content isn't a file on disk, `web.Attachment` sends any `io.Reader` as a download. This handler passes on an invoice PDF that a billing service returns, and Laravel closes the service's response body once it has sent it:
 
 ```go
 import (
-	"bytes"
-	"encoding/csv"
+	"net/http"
 
 	"github.com/laravel/go-framework/web"
 )
 
-func Export(r *web.Request) *web.Response {
-	var buffer bytes.Buffer
-
-	rows := csv.NewWriter(&buffer)
-	rows.Write([]string{"name", "email"})
-	rows.Write([]string{"Taylor", "taylor@example.com"})
-	rows.Flush()
-
-	return web.Attachment("users.csv", &buffer)
-}
-```
-
-When the reader is also an `io.Closer`, such as a file or an HTTP response's body, Laravel closes it after sending.
-
-<a name="streamed-responses"></a>
-## Streamed responses
-
-Some responses are made over time, such as an AI model's answer that arrives word by word. `web.Stream` takes a function that writes the body, and Laravel sends each write to the visitor right away:
-
-```go
-package chat
-
-import (
-	"fmt"
-	"io"
-
-	"github.com/laravel/go-framework/web"
-)
-
-func Answer(r *web.Request) *web.Response {
-	words, err := assistant.Ask(r.Context(), r.String("question"))
+func Download(r *web.Request) *web.Response {
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "https://billing.example.com/invoices/7.pdf", nil)
 	if err != nil {
 		return web.Fail(err)
 	}
 
+	invoice, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Attachment("invoice.pdf", invoice.Body)
+}
+```
+
+<a name="streamed-responses"></a>
+## Streamed responses
+
+Some responses are too large to build in memory, such as an export of every post, or are made over time. `web.Stream` takes a function that writes the body, and Laravel sends each write to the visitor as it happens:
+
+```go
+package posts
+
+import (
+	"encoding/csv"
+	"io"
+	"strconv"
+
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Export(r *web.Request) *web.Response {
+	posts := model.Query[models.Post](r.DB()).LazyByID(r.Context(), 1000)
+
 	return web.Stream(func(w io.Writer) error {
-		for word := range words {
-			if _, err := fmt.Fprint(w, word, " "); err != nil {
+		rows := csv.NewWriter(w)
+		for post, err := range posts {
+			if err != nil {
+				return err
+			}
+			if err := rows.Write([]string{strconv.FormatInt(post.ID, 10), post.Title}); err != nil {
 				return err
 			}
 		}
 
-		return nil
-	})
+		rows.Flush()
+
+		return rows.Error()
+	}).WithHeader("Content-Type", "text/csv")
 }
 ```
 
-Laravel calls the function after your handler has returned and the middleware has finished. Three things follow from that order:
+Laravel calls the function after your handler has returned and the middleware has finished, so keep these in mind:
 
-- Do everything that can fail before you return the stream. Once the function runs, the status and headers have been sent, so a later error can't become an error page. Laravel reports the error and cuts the response short.
-- Change the session in the handler, not in the function. The session has been saved by the time the function runs.
+- Once the function runs, the status and headers have been sent, so an error can't become an error page. Laravel reports it and cuts the response short. Check what you can, such as the visitor's permissions, before you return the stream.
+- Change the session in the handler, not in the function, because the session has been saved by the time the function runs.
 - A write fails once the visitor has gone. Return the write's error, as the example does, and the work stops.
 
-The route's [timeout](routing.md#timeouts) covers the handler and not the stream, so a stream may run as long as it has something to send. The response is `text/plain` unless you set the `Content-Type` header.
+The route's [timeout](routing.md#timeouts) covers the handler and not the stream, so a stream may run as long as it has something to send.
 
 <a name="streamed-json-responses"></a>
 ### Streamed JSON responses
 
-A long list doesn't have to fit in memory to be sent as JSON. `web.StreamJSON` takes an iterator and sends a JSON array one item at a time:
+A long list doesn't have to fit in memory to be sent as JSON. `web.StreamJSON` takes an iterator and sends a JSON array one item at a time. Here, `store.EachUser` returns an `iter.Seq[models.User]`:
 
 ```go
 import (
-	"iter"
-
 	"github.com/laravel/go-framework/web"
+
+	"app/store"
 )
 
 func Index(r *web.Request) *web.Response {
-	var users iter.Seq[store.User] = store.EachUser(r.Context())
-
-	return web.StreamJSON(users)
+	return web.StreamJSON(store.EachUser(r.Context()))
 }
 ```
 
 <a name="event-streams"></a>
 ### Event streams
 
-Server-sent events let a page receive updates over one long-lived connection, which the browser reads with `EventSource`. `web.Events` takes an iterator of events:
+Server-sent events let a page receive updates over one long-lived connection, such as a dashboard that shows how many posts there are as writers publish them. The browser reads them with `EventSource`, and `web.Events` takes an iterator of events:
 
 ```go
-package tasks
+package posts
 
 import (
-	"iter"
+	"time"
 
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
+
+	"app/models"
 )
 
-func Updates(r *web.Request) *web.Response {
-	added := board.Subscribe(r.Context())
-
+func Count(r *web.Request) *web.Response {
 	return web.Events(func(yield func(web.Event) bool) {
-		for task := range added {
-			if !yield(web.Event{Name: "task-added", Data: task}) {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+
+		for {
+			count, err := model.Query[models.Post](r.DB()).Count(r.Context())
+			if err != nil || !yield(web.Event{Name: "count", Data: count}) {
 				return
+			}
+
+			select {
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
 			}
 		}
 	})
 }
 ```
 
-An event's `Data` is sent as it is when it's a string or a `[]byte`, and as JSON otherwise. An event without a `Name` is named `update`. `ID` sets the browser's last event ID, which the browser sends back when it reconnects.
-
-The stream ends when the events run out, the visitor leaves, or the server shuts down. Make the iterator stop when `r.Context()` is done, which the example does by subscribing with that context, or the handler's goroutine outlives the request.
-
-When the events run out, Laravel sends one last `update` event whose data is `</stream>`, which tells the page that the stream is complete. While no event is being sent, it sends a comment every 15 seconds so that proxies keep the connection open. To change either, build a `web.EventStream` in place of calling `web.Events`. `End` sets the last event, and `NoEnd` sends none:
-
-```go
-return web.EventStream{
-	Events:    events,
-	KeepAlive: 30 * time.Second,
-	NoEnd:     true,
-}.Response()
-```
+An event's `Data` is sent as it is when it's a string or a `[]byte`, and as JSON otherwise. The stream ends when the iterator returns. Make the iterator stop when `r.Context()` is done, as the example does, or it keeps running after the visitor leaves.
 
 <a name="testing"></a>
 ## Testing
@@ -358,4 +361,4 @@ func TestSavingTheProfileRedirectsBack(t *testing.T) {
 }
 ```
 
-A streamed response is read to its end before the client returns, so `AssertSee` works on a stream's whole body.
+The client reads a streamed response to its end before it returns, so `AssertSee` checks a stream's whole body.
