@@ -281,6 +281,17 @@ func TestRules(t *testing.T) {
 			want:  map[string][]string{"email": {"The email field must be an integer."}},
 		},
 		{
+			name:  "integer fails leading zeros and numbers past int64, as PHP's filter_var does",
+			rules: validation.Rules{"tags.*": {rule.Integer}},
+			data:  map[string]any{"tags": []any{"0", "-0", "+42", "-7", "042", "00", "-042", 1e20, 42.0}},
+			want: map[string][]string{
+				"tags.4": {"The tags.4 field must be an integer."},
+				"tags.5": {"The tags.5 field must be an integer."},
+				"tags.6": {"The tags.6 field must be an integer."},
+				"tags.7": {"The tags.7 field must be an integer."},
+			},
+		},
+		{
 			name:  "accepted passes a checked box",
 			rules: validation.Rules{"agree": {rule.Accepted}},
 			data:  map[string]any{"agree": "on"},

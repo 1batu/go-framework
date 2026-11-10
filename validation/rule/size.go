@@ -17,16 +17,20 @@ var (
 		_, ok := f.Number()
 		return ok
 	}}
-	// Integer passes a whole number, or text that holds one.
+	// Integer passes a whole number that fits an int64, or text that holds
+	// one without leading zeros, as Laravel's does: 42 and "-7" pass, and
+	// "042" fails.
 	Integer validation.Rule = check{name: "integer", passes: func(f validation.Field) bool {
 		switch value := f.Value.(type) {
 		case int64:
 			return true
 		case float64:
-			return value == math.Trunc(value)
+			return value == math.Trunc(value) && value >= math.MinInt64 && value < math.MaxInt64
 		case string:
-			_, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-			return err == nil
+			text := strings.TrimSpace(value)
+			_, err := strconv.ParseInt(text, 10, 64)
+			digits := strings.TrimLeft(text, "+-")
+			return err == nil && (digits == "0" || !strings.HasPrefix(digits, "0"))
 		}
 		return false
 	}}
