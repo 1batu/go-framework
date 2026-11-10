@@ -119,11 +119,21 @@ func (rt *Router) Match(methods []string, uri string, handler web.Handler) *Rout
 	return route
 }
 
-// Handle registers a standard handler for every method, such as a metrics
-// endpoint or a file server. The handler writes straight to the connection
-// and reads the request's body itself.
-func (rt *Router) Handle(uri string, handler http.Handler) *Route {
-	route := rt.Any(uri, web.WrapHandler(handler))
+// Handle registers a standard handler, such as a metrics endpoint or a file
+// server, for every method. A pattern that starts with a method, as an
+// [http.ServeMux] pattern may, registers it for that method alone:
+//
+//	route.Handle("POST /webhooks/stripe", webhook)
+//
+// The handler writes straight to the connection and reads the request's
+// body itself.
+func (rt *Router) Handle(pattern string, handler http.Handler) *Route {
+	var methods []string
+	if method, uri, ok := strings.Cut(pattern, " "); ok {
+		methods, pattern = []string{method}, strings.TrimSpace(uri)
+	}
+
+	route := rt.Match(methods, pattern, web.WrapHandler(handler))
 	route.action = fmt.Sprintf("%T", handler)
 	route.raw = true
 

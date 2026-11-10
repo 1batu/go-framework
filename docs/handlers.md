@@ -236,6 +236,12 @@ func Web(route *routing.Router) {
 
 The route still runs its middleware, so you may put a standard handler behind `auth.Required{}`. The handler writes straight to the connection and reads the request's body itself, so Laravel doesn't parse the body for it, and middleware can add headers and cookies to its response but can't see its status or body.
 
-Mount a standard handler with `route.Handle`, not with `route.Post` and `web.WrapHandler`. A route registered for a method reads a form's body before its handler runs, so a standard handler there finds a multipart body already read. To use standard middleware, see [standard middleware](middleware.md#standard-middleware).
+To mount a standard handler for one method, such as a webhook, start the pattern with the method, as an `http.ServeMux` pattern does:
+
+```go
+route.Handle("POST /webhooks/stripe", webhook)
+```
+
+Don't mount one with `route.Post` and `web.WrapHandler`. A route registered with `route.Post` reads a form's body before its handler runs, so a standard handler there finds a multipart body already read. To use standard middleware, see [standard middleware](middleware.md#standard-middleware).
 
 Your application is itself an `http.Handler`. The value that `laravel.New` returns has a `ServeHTTP` method, so you may serve it with your own `http.Server` or mount it inside a larger program.

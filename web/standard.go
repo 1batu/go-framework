@@ -12,7 +12,8 @@ import (
 // its body.
 //
 // Mount a standard handler with the router's Handle, which leaves the body
-// for it to read. A route for a method reads a form's body first.
+// for it to read, for every method or for one, as in "POST /webhooks". A
+// route registered with Post reads a form's body first.
 func WrapHandler(handler http.Handler) Handler {
 	return func(r *Request) *Response {
 		res := newResponse("", nil)

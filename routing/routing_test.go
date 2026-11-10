@@ -1,11 +1,15 @@
 package routing_test
 
 import (
+	"bytes"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -460,6 +464,31 @@ func TestStandardHandlersMountAsRoutes(t *testing.T) {
 
 	client.Post("/metrics", url.Values{"a": {"b"}}).
 		AssertStatus(http.StatusAccepted).AssertSee("metrics a=b").AssertHeader("X-Ran", "outer")
+}
+
+func TestAStandardHandlerForOneMethodReadsTheBodyItself(t *testing.T) {
+	router := routing.New()
+	router.Handle("POST /webhooks/stripe", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("event " + r.FormValue("type")))
+	}))
+	handler, err := router.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := webtest.New(t, kernel(handler, router))
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	form.WriteField("type", "charge.succeeded")
+	form.Close()
+	request := httptest.NewRequest(http.MethodPost, "/webhooks/stripe", &body)
+	request.Header.Set("Content-Type", form.FormDataContentType())
+
+	client.Do(request).AssertOK().AssertSee("event charge.succeeded")
+	client.Get("/webhooks/stripe").AssertStatus(http.StatusMethodNotAllowed)
+	if got := router.Routes()[0]; got.URI != "/webhooks/stripe" || !slices.Equal(got.Methods, []string{"POST"}) {
+		t.Errorf("the route lists as %v %s, want [POST] /webhooks/stripe", got.Methods, got.URI)
+	}
 }
 
 func TestEveryProblemIsReportedWhenTheHandlerIsBuilt(t *testing.T) {
