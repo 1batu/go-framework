@@ -248,8 +248,9 @@ func TestMakeMigrationWritesTheFileAndListsIt(t *testing.T) {
 		t.Errorf("migrations.go lists %v, want %s:\n%s", got, want, list)
 	}
 
-	// A name that's taken, or that can't be a Go function, fails.
-	for _, name := range []string{"create_flights_table", "2fa_codes", "type"} {
+	// A name that's taken, that can't be a Go function, or that would make
+	// the file a test file, fails.
+	for _, name := range []string{"create_flights_table", "2fa_codes", "type", "create_ab_test"} {
 		if _, _, err := runCommand(t, app, "make:migration", name); err == nil {
 			t.Errorf("make:migration %s succeeded", name)
 		}

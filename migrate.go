@@ -223,6 +223,9 @@ func (a *App) makeMigration(out *console.Output, name, create, table string) err
 	if !regexp.MustCompile(`^[a-z][a-z0-9_]*$`).MatchString(name) || token.IsKeyword(function) {
 		return fmt.Errorf("migration name `%s` needs to start with a letter and have only letters, digits, and underscores", name)
 	}
+	if strings.HasSuffix(name, "_test") {
+		return fmt.Errorf("migration name `%s` can't end in `_test`, since Go builds a file whose name ends in `_test.go` only for tests", name)
+	}
 
 	dir := filepath.Join(a.Config().App.BasePath, migrationsDir)
 	existing, _ := filepath.Glob(filepath.Join(dir, "*_"+name+".go"))
