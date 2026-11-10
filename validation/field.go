@@ -190,7 +190,8 @@ func (f Field) Items() []Field {
 		value, _ := childOf(f.Value, key)
 		items[i] = Field{Path: f.Path + "." + key, Value: value, Present: true, pattern: f.pattern + ".*", stars: append(f.stars[:len(f.stars):len(f.stars)], key), run: f.run}
 		if f.typ != nil {
-			items[i].typ, _, _ = walk(f.typ, "*")
+			place, _ := walk(f.typ, "*")
+			items[i].typ = place.typ
 		}
 	}
 
@@ -213,7 +214,8 @@ func (f Field) Other(path string) Field {
 	other := Field{Path: concrete, pattern: path, stars: f.stars, run: f.run}
 	if f.run != nil {
 		other.Value, other.Present = lookup(f.run.data, concrete)
-		other.typ, _, _ = walk(f.run.root, concrete)
+		place, _ := walk(f.run.root, concrete)
+		other.typ = place.typ
 	}
 
 	return other

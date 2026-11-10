@@ -139,7 +139,7 @@ func (v Validator) Validate(ctx context.Context, in Input) ([]FieldError, error)
 	}
 
 	for _, pattern := range slices.Sorted(maps.Keys(v.Rules)) {
-		typ, _, ok := walk(in.Type, pattern)
+		place, ok := walk(in.Type, pattern)
 		if !ok {
 			panic(fmt.Sprintf("validation: the rules name %q, which isn't a field of %s: rule keys are the fields' json names", pattern, in.Type))
 		}
@@ -149,7 +149,7 @@ func (v Validator) Validate(ctx context.Context, in Input) ([]FieldError, error)
 				continue
 			}
 
-			field := Field{Path: found.path, Value: found.value, Present: found.present, pattern: pattern, stars: found.stars, typ: typ, run: run}
+			field := Field{Path: found.path, Value: found.value, Present: found.present, pattern: pattern, stars: found.stars, typ: place.typ, run: run}
 			messages, err := run.check(ctx, field, v.Rules[pattern])
 			if err != nil {
 				return nil, err
@@ -328,8 +328,8 @@ func withFiles(in Input) map[string]any {
 
 	data := dot.Clone(in.Data)
 	for path, files := range in.Files {
-		typ, _, _ := walk(in.Type, path)
-		if len(files) > 1 || kindOfType(typ) == List {
+		place, _ := walk(in.Type, path)
+		if len(files) > 1 || kindOfType(place.typ) == List {
 			list := make([]any, len(files))
 			for i, file := range files {
 				list[i] = file
@@ -346,8 +346,8 @@ func withFiles(in Input) map[string]any {
 func (r *run) ordered(failed map[string][]string) []FieldError {
 	keys := make(map[string][]part, len(failed))
 	for path := range failed {
-		_, key, _ := walk(r.root, path)
-		keys[path] = key
+		place, _ := walk(r.root, path)
+		keys[path] = place.key
 	}
 
 	paths := slices.SortedFunc(maps.Keys(failed), func(a, b string) int {
