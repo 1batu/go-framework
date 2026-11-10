@@ -1,9 +1,12 @@
 package csrf_test
 
 import (
+	"bytes"
 	"encoding/base64"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -34,6 +37,9 @@ func serve(t *testing.T, protect csrf.Protect) *webtest.Client {
 	route.Get("/profile", saved)
 	route.Post("/profile", saved)
 	route.Post("/webhooks/stripe", saved)
+	route.Handle("POST /uploads", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("uploaded " + r.FormValue("name")))
+	}))
 
 	handler, err := router.Handler()
 	if err != nil {
@@ -61,6 +67,28 @@ func TestRequestsThatChangeStateNeedTheSessionsToken(t *testing.T) {
 	client.Post("/profile", url.Values{"_token": {token}}).AssertOK().AssertSee("saved")
 	client.PostJSON("/profile", map[string]string{"_token": token}).AssertOK()
 	client.WithHeader("X-CSRF-TOKEN", token).Post("/profile", nil).AssertOK()
+}
+
+func TestProtectLeavesAStandardHandlersBodyUnread(t *testing.T) {
+	client := serve(t, csrf.Protect{})
+	token := token(client)
+	upload := func(fields map[string]string) *http.Request {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		for name, value := range fields {
+			form.WriteField(name, value)
+		}
+		form.Close()
+		request := httptest.NewRequest(http.MethodPost, "/uploads", &body)
+		request.Header.Set("Content-Type", form.FormDataContentType())
+
+		return request
+	}
+
+	client.WithHeader("X-CSRF-TOKEN", token).Do(upload(map[string]string{"name": "avatar.png"})).
+		AssertOK().
+		AssertSee("uploaded avatar.png")
+	client.Do(upload(map[string]string{"name": "avatar.png", "_token": token})).AssertStatus(419)
 }
 
 func TestTheTokenCookieIsReadableByJavaScriptAndAcceptedBackEncrypted(t *testing.T) {

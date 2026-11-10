@@ -25,6 +25,9 @@ type input struct {
 // The router calls it before a route's handler runs, so a body that is
 // malformed or too large fails the request before your code sees it. It is
 // safe to call again.
+//
+// On a route that a standard handler answers, the body is the handler's to
+// read, so only the query string is input.
 func (r *Request) ParseInput() error {
 	in := &r.state.input
 	if in.loaded {

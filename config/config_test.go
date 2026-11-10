@@ -170,21 +170,6 @@ func TestBlankValuesCountAsUnset(t *testing.T) {
 	}
 }
 
-func TestRequireReportsAMissingVariableOnce(t *testing.T) {
-	env := config.NewEnv(map[string]string{"STRIPE_KEY": "sk_test"})
-
-	if got := env.Require("STRIPE_KEY"); got != "sk_test" {
-		t.Errorf("Require = %q, want sk_test", got)
-	}
-	env.Require("STRIPE_SECRET")
-	env.Require("STRIPE_SECRET")
-
-	want := "config: STRIPE_SECRET is required, but isn't set"
-	if err := env.Err(); err == nil || err.Error() != want {
-		t.Errorf("Err() = %v, want %q", err, want)
-	}
-}
-
 func TestLaravelCloud(t *testing.T) {
 	tests := []struct {
 		name string

@@ -67,6 +67,27 @@ func ReadEnv(dir string) *Env {
 	return env
 }
 
+// Root returns the application's root directory, which holds its .env file
+// and is where Laravel reads it: the directory of the go.mod at or above the
+// working directory, so that a process started in a subdirectory of the
+// source finds it, or the working directory when there is none, as on a
+// server that has only the binary.
+func Root() string {
+	working, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+
+	for dir := working; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		if dir == filepath.Dir(dir) {
+			return working
+		}
+	}
+}
+
 // Export sets the .env file's variables in the process's environment, without
 // replacing variables that are already set, so that libraries that read the
 // process's environment see them too.
@@ -157,17 +178,6 @@ func Value[T any](env *Env, name string, fallback T, parse func(string) (T, erro
 		env.record(name, fmt.Errorf("config: %s is set to %q, which %w", name, raw, err))
 
 		return fallback
-	}
-
-	return value
-}
-
-// Require records a problem when the variable isn't set, for a setting the
-// application can't start without.
-func (e *Env) Require(name string) string {
-	value, ok := e.Lookup(name)
-	if !ok {
-		e.record(name, fmt.Errorf("config: %s is required, but isn't set", name))
 	}
 
 	return value

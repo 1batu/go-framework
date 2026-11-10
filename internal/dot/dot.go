@@ -2,6 +2,7 @@
 package dot
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -94,4 +95,29 @@ func cloneValue(value any) any {
 	default:
 		return value
 	}
+}
+
+// Name returns the segment that names a struct field in a path: its json
+// tag, or its Go name without one, so an embedded Tags []string is "Tags".
+// An embedded struct or struct pointer without a tag has the name "", since
+// its fields belong to the struct around it. Name reports false for a field
+// tagged "-" or one that isn't exported.
+func Name(field reflect.StructField) (string, bool) {
+	tag, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+	if !field.IsExported() || tag == "-" {
+		return "", false
+	}
+	if tag != "" {
+		return tag, true
+	}
+
+	t := field.Type
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if field.Anonymous && t.Kind() == reflect.Struct {
+		return "", true
+	}
+
+	return field.Name, true
 }

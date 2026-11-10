@@ -17,7 +17,8 @@ import (
 )
 
 // Params are the values for a route's parameters, by name. Values that match
-// no parameter become the URL's query string.
+// no parameter become the URL's query string. A nil value is left out, as
+// if it weren't given.
 type Params map[string]any
 
 // A Route is what the generator needs to know about a named route.
@@ -83,7 +84,7 @@ func (g *Generator) Route(name string, params Params) (string, error) {
 
 	query := url.Values{}
 	for key, value := range params {
-		if !hasParameter(route.Domain+route.URI, key) {
+		if value != nil && !hasParameter(route.Domain+route.URI, key) {
 			addQuery(query, key, value)
 		}
 	}
@@ -144,9 +145,9 @@ func withHost(root, host string) string {
 }
 
 // fill replaces each {name}, {name?}, and {name...} in a route's path with
-// its value from params. An empty value is a missing one, and an optional
-// parameter can't have a value when one before it doesn't, since the path
-// would put the value in the wrong place.
+// its value from params. A nil or empty value is a missing one, and an
+// optional parameter can't have a value when one before it doesn't, since
+// the path would put the value in the wrong place.
 func fill(pattern string, params Params) (string, error) {
 	segments := strings.Split(pattern, "/")
 	filled := make([]string, 0, len(segments))
@@ -206,8 +207,8 @@ func fillDomain(pattern string, params Params) (string, error) {
 
 // valueOf returns a parameter's value as text, and whether it has one.
 func valueOf(params Params, name string) (string, bool) {
-	value, ok := params[name]
-	if !ok {
+	value := params[name]
+	if value == nil {
 		return "", false
 	}
 

@@ -471,6 +471,42 @@ func TestCookiesArriveUnescaped(t *testing.T) {
 	c.Do(request).AssertSee("dark; mode 2 " + http.ErrNoCookie.Error())
 }
 
+func TestACookieTooLargeForBrowsersFailsUntilProduction(t *testing.T) {
+	// Browsers keep a cookie whose name, =, and value fit in 4096 bytes.
+	fits := strings.Repeat("x", 4096-len("preferences="))
+
+	for _, test := range []struct {
+		env      config.Environment
+		value    string
+		status   int
+		reported bool
+	}{
+		{config.Testing, fits, http.StatusNoContent, false},
+		{config.Testing, fits + "x", http.StatusInternalServerError, true},
+		{config.Production, fits + "x", http.StatusNoContent, true},
+	} {
+		k, _ := kernel(func(*web.Request) *web.Response {
+			return web.NoContent().WithCookie(&http.Cookie{Name: "preferences", Value: test.value})
+		})
+		k.Config = config.Default()
+		k.Config.App.Env = test.env
+		var reported error
+		k.Errors.Report = func(_ *web.Request, err error) { reported = err }
+
+		res := webtest.New(t, k).Get("/")
+
+		if res.Status != test.status {
+			t.Errorf("%s with a %d-byte value: the status is %d, want %d", test.env, len(test.value), res.Status, test.status)
+		}
+		if sent := res.Header.Get("Set-Cookie") != ""; sent != (test.status == http.StatusNoContent) {
+			t.Errorf("%s with a %d-byte value: the cookie was sent: %t", test.env, len(test.value), sent)
+		}
+		if got := reported != nil && strings.Contains(reported.Error(), "preferences cookie"); got != test.reported {
+			t.Errorf("%s with a %d-byte value: reported %v, want a report that names the cookie: %t", test.env, len(test.value), reported, test.reported)
+		}
+	}
+}
+
 func TestHealthCheckSkipsTheHandler(t *testing.T) {
 	k, logs := kernel(func(*web.Request) *web.Response { return web.Text("handled") })
 	k.Health = "/up"

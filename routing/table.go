@@ -239,16 +239,13 @@ func (route *Route) pipeline() web.Handler {
 	stack := web.Stack(slices.Clone(route.middleware))
 	stack.Remove(route.without...)
 
-	handler := route.handler
-	if !route.raw {
-		handler = func(r *web.Request) *web.Response {
-			if err := r.ParseInput(); err != nil {
-				return web.Fail(err)
-			}
-
-			return route.handler(r)
+	handler := web.Handler(func(r *web.Request) *web.Response {
+		if err := r.ParseInput(); err != nil {
+			return web.Fail(err)
 		}
-	}
+
+		return route.handler(r)
+	})
 	handler = route.within(handler.Through(stack...))
 	info := route.info()
 

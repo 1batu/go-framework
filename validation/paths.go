@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/laravel/go-framework/internal/dot"
 )
 
 // A part is one segment of a field's place among the struct's fields: a
@@ -80,37 +82,24 @@ func walk(t reflect.Type, path string) (place, bool) {
 	return p, true
 }
 
-// fieldNamed finds the struct field that input names, by its json tag as
-// Bind matches it. The fields of an embedded struct without a tag belong to
-// the struct around it. The field's Index leads to it from t.
+// fieldNamed finds the struct field that input names, as Bind matches it.
+// The field's Index leads to it from t.
 func fieldNamed(t reflect.Type, name string) (reflect.StructField, bool) {
 	for i := range t.NumField() {
 		field := t.Field(i)
-		if !field.IsExported() {
-			continue
-		}
-
-		tag, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		tag, ok := dot.Name(field)
 		switch {
-		case tag == "-":
-			continue
-		case tag == "" && field.Anonymous:
+		case !ok:
+		case tag == "":
 			embedded := field.Type
-			for embedded.Kind() == reflect.Pointer {
+			if embedded.Kind() == reflect.Pointer {
 				embedded = embedded.Elem()
 			}
-			if embedded.Kind() == reflect.Struct {
-				if inner, ok := fieldNamed(embedded, name); ok {
-					inner.Index = append([]int{i}, inner.Index...)
-					return inner, true
-				}
+			if inner, ok := fieldNamed(embedded, name); ok {
+				inner.Index = append([]int{i}, inner.Index...)
+				return inner, true
 			}
-			continue
-		case tag == "":
-			tag = field.Name
-		}
-
-		if tag == name {
+		case tag == name:
 			field.Index = []int{i}
 			return field, true
 		}

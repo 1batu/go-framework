@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -21,7 +22,10 @@ type inertiaPage struct {
 	DeferredProps map[string][]string `json:"deferredProps"`
 }
 
-const pageScript = `<script data-page="app" type="application/json">`
+// pageScript matches the script element that holds a full visit's page. As
+// the Inertia client does, it finds the element by its data-page attribute,
+// whatever the element's other attributes and their order.
+var pageScript = regexp.MustCompile(`(?is)<script\s(?:[^>]*\s)?data-page(?:[\s=][^>]*)?>(.*?)</script>`)
 
 // page returns the Inertia page the response carries: the JSON body of an
 // Inertia visit, or the page in a full visit's HTML.
@@ -30,13 +34,12 @@ func (res *Response) page() (*inertiaPage, bool) {
 
 	body := res.Body
 	if res.Header.Get("X-Inertia") == "" {
-		start := strings.Index(body, pageScript)
-		end := strings.Index(body[max(start, 0):], "</script>")
-		if start < 0 || end < 0 {
+		match := pageScript.FindStringSubmatch(body)
+		if match == nil {
 			res.fail("the response isn't an Inertia page")
 			return nil, false
 		}
-		body = body[start+len(pageScript) : start+end]
+		body = match[1]
 	}
 
 	var page inertiaPage

@@ -60,6 +60,8 @@ An HTML form sends the token in a hidden `_token` field. In a [view](views.md), 
 
 When you render HTML some other way, such as with a templ component, `r.Session().Token()` returns the token for you to put in the field yourself.
 
+The middleware doesn't look for the field on a route that a [standard handler](handlers.md#standard-handlers) answers, because that handler reads the body itself. A form posted to one passes only the origin check, so send its token in a [header](#javascript) instead.
+
 <a name="javascript"></a>
 ### JavaScript
 

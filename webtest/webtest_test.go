@@ -187,3 +187,21 @@ func TestAssertValidFailsOnA422WithoutJSONErrors(t *testing.T) {
 		t.Errorf("%d assertions failed, want 2", len(failing.failures))
 	}
 }
+
+func TestAssertInertiaFindsThePageByItsDataPageAttribute(t *testing.T) {
+	html := func(body string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `<html><head><script type="module" src="/build/app.js"></script></head><body>`+body+`</body></html>`)
+		})
+	}
+	page := `<script type="application/json" data-page="app">{"component":"Users/Show","props":{"user":{"name":"Taylor"}}}</script><div id="app"></div>`
+
+	webtest.New(t, html(page)).Get("/users/1").AssertInertia("Users/Show").AssertProp("user.name", "Taylor")
+
+	failing := &recorder{TB: t}
+	webtest.New(failing, html(`<div id="app"></div>`)).Get("/users/1").AssertInertia("Users/Show")
+
+	if len(failing.failures) != 1 || !strings.HasPrefix(failing.failures[0], "the response isn't an Inertia page") {
+		t.Errorf("the failures are %q, want one that the response isn't an Inertia page", failing.failures)
+	}
+}
