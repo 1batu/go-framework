@@ -110,7 +110,7 @@ func (g *Generator) Route(name string, params Params) (string, error) {
 		return "", fmt.Errorf("urls: route %q: %w", name, err)
 	}
 
-	root := normalizeRoot(g.Root)
+	root := g.Root
 	if route.Domain != "" {
 		host, err := fillDomain(route.Domain, params)
 		if err != nil {
@@ -119,8 +119,7 @@ func (g *Generator) Route(name string, params Params) (string, error) {
 		root = withHost(root, host)
 	}
 
-	// The home page's URL is the root alone, which is the form Verify checks.
-	link := root + strings.TrimRight(path, "/")
+	link := join(root, path)
 	if len(query) > 0 {
 		link += "?" + query.Encode()
 	}
@@ -201,7 +200,7 @@ func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
 		return ErrInvalidSignature
 	}
 
-	link := normalizeRoot(g.Root) + strings.TrimRight(path, "/")
+	link := join(g.Root, path)
 	if len(kept) > 0 {
 		link += "?" + strings.Join(kept, "&")
 	}
@@ -261,6 +260,12 @@ func normalizeRoot(root string) string {
 	}
 
 	return root
+}
+
+// join puts path on root in the one form that a route's URL is signed and
+// verified in, without a trailing slash, so the home page is the root alone.
+func join(root, path string) string {
+	return normalizeRoot(root) + strings.TrimRight(path, "/")
 }
 
 // withHost swaps the host in root for host, keeping the scheme and the port.
