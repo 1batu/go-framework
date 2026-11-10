@@ -114,6 +114,12 @@ type Config struct {
 	// Logger receives each query at the debug level, with its SQL and how
 	// long it took, but not its values. Nil logs nothing.
 	Logger *slog.Logger
+	// StatementSavepoints runs each statement of a PostgreSQL transaction
+	// after a savepoint, so a statement that fails leaves the transaction
+	// usable, as it does on MySQL and SQLite. It costs a round trip a
+	// statement. laraveltest.RefreshDatabase sets it, so a test carries on
+	// after a write that fails on purpose.
+	StatementSavepoints bool
 }
 
 // Apply sets the pool's limits from cfg. Drivers call it from Open.
@@ -143,8 +149,9 @@ type DB struct {
 	logger  *slog.Logger
 	err     error
 
-	tx    *sql.Tx
-	depth int
+	tx                  *sql.Tx
+	depth               int
+	statementSavepoints bool
 }
 
 // Open returns the database that cfg.URL names, using the driver among
@@ -164,7 +171,7 @@ func Open(cfg Config, drivers ...Driver) (*DB, error) {
 				return nil, err
 			}
 
-			return &DB{pool: pool, dialect: dialect, driver: driver, logger: cfg.Logger}, nil
+			return &DB{pool: pool, dialect: dialect, driver: driver, logger: cfg.Logger, statementSavepoints: cfg.StatementSavepoints && dialect == Postgres}, nil
 		}
 		schemes = append(schemes, driver.Schemes()...)
 	}
@@ -278,6 +285,7 @@ func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 	var result sql.Result
 	var err error
 	if d.tx != nil {
+		d.guard(ctx)
 		result, err = d.tx.ExecContext(ctx, query, args...)
 	} else {
 		result, err = d.pool.ExecContext(ctx, query, args...)
@@ -296,6 +304,7 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 	var rows *sql.Rows
 	var err error
 	if d.tx != nil {
+		d.guard(ctx)
 		rows, err = d.tx.QueryContext(ctx, query, args...)
 	} else {
 		rows, err = d.pool.QueryContext(ctx, query, args...)
@@ -316,6 +325,7 @@ func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sq
 	defer func() { _ = d.finish(ctx, query, start, nil) }()
 
 	if d.tx != nil {
+		d.guard(ctx)
 		return d.tx.QueryRowContext(ctx, query, args...)
 	}
 
@@ -328,6 +338,7 @@ func (d *DB) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error
 		return nil, d.err
 	}
 	if d.tx != nil {
+		d.guard(ctx)
 		return d.tx.PrepareContext(ctx, query)
 	}
 

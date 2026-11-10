@@ -69,7 +69,7 @@ func (d *DB) Begin(ctx context.Context) (*DB, error) {
 	}
 
 	if d.tx != nil {
-		tx := &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: d.tx, depth: d.depth + 1}
+		tx := &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: d.tx, depth: d.depth + 1, statementSavepoints: d.statementSavepoints}
 		if _, err := d.ExecContext(ctx, "savepoint "+tx.savepoint()); err != nil {
 			return nil, err
 		}
@@ -82,7 +82,7 @@ func (d *DB) Begin(ctx context.Context) (*DB, error) {
 		return nil, d.finish(ctx, "begin", time.Now(), err)
 	}
 
-	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: sqlTx, depth: 1}, nil
+	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: sqlTx, depth: 1, statementSavepoints: d.statementSavepoints}, nil
 }
 
 // Commit commits a transaction from [DB.Begin], or releases a savepoint.
@@ -118,4 +118,19 @@ func (d *DB) Rollback(ctx context.Context) error {
 
 func (d *DB) savepoint() string {
 	return fmt.Sprintf("laravel_%d", d.depth)
+}
+
+// guard sets the savepoint that keeps a statement's failure to that
+// statement, when d has StatementSavepoints. A savepoint fails when the
+// transaction is aborted, so the last statement failed: rolling back to the
+// savepoint before it ends the aborted state. The last statement's error may
+// arrive only as its rows are read, which is why the check runs before the
+// next statement rather than after each one.
+func (d *DB) guard(ctx context.Context) {
+	if !d.statementSavepoints {
+		return
+	}
+	if _, err := d.tx.ExecContext(ctx, "savepoint laravel_statement"); err != nil {
+		_, _ = d.tx.ExecContext(ctx, "rollback to savepoint laravel_statement")
+	}
 }

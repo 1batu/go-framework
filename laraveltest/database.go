@@ -43,7 +43,7 @@ func RefreshDatabase(t testing.TB, options *laravel.Options) {
 	cfg.Database.URL = testDatabaseURL(t, options)
 	options.Config = &cfg
 
-	conn, err := db.Open(db.Config{URL: cfg.Database.URL, Logger: options.Logger}, options.Drivers...)
+	conn, err := db.Open(db.Config{URL: cfg.Database.URL, Logger: options.Logger, StatementSavepoints: true}, options.Drivers...)
 	if err != nil {
 		t.Fatal(err)
 	}

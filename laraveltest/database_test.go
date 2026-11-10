@@ -118,6 +118,23 @@ func TestAHandlersTransactionIsASavepointInTheTestsTransaction(t *testing.T) {
 	})
 }
 
+func TestATestCarriesOnAfterAStatementFails(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, databaseURL string) {
+		client := laraveltest.New(t, flights(databaseURL), laraveltest.RefreshDatabase)
+
+		client.PostJSON("/api/flights", map[string]any{"name": "LAX"}).AssertNoContent()
+		client.PostJSON("/api/flights", map[string]any{"name": "LAX"}).AssertStatus(500)
+		client.AssertDatabaseCount("laraveltest_flights", 1)
+
+		_, err := client.DB().Table("laraveltest_flights").InsertGetID(t.Context(), db.Values{"name": "LAX"})
+		if !db.IsUniqueViolation(err) {
+			t.Fatalf("inserting a taken name returned %v, want a unique violation", err)
+		}
+		client.PostJSON("/api/flights", map[string]any{"name": "JFK"}).AssertNoContent()
+		client.AssertDatabaseCount("laraveltest_flights", 2)
+	})
+}
+
 func TestRefreshDatabaseTestsOnATestDatabaseItCreates(t *testing.T) {
 	serverURL := os.Getenv("OMEGA_TEST_POSTGRES_URL")
 	if serverURL == "" {
