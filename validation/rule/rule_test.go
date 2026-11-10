@@ -227,6 +227,15 @@ func TestRules(t *testing.T) {
 			want:  map[string][]string{"anything": {"The anything field must have 2 decimal places."}},
 		},
 		{
+			name:  "numeric fails text that isn't a finite number",
+			rules: validation.Rules{"anything": {rule.Numeric}, "name": {rule.Numeric}},
+			data:  map[string]any{"anything": "Infinity", "name": "NaN"},
+			want: map[string][]string{
+				"anything": {"The anything field must be a number."},
+				"name":     {"The name field must be a number."},
+			},
+		},
+		{
 			name:  "accepted passes a checked box",
 			rules: validation.Rules{"agree": {rule.Accepted}},
 			data:  map[string]any{"agree": "on"},

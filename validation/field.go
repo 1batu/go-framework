@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -117,14 +118,14 @@ func (f Field) String() string {
 }
 
 // Number returns the field's value as a number, from a JSON number or from
-// text such as "42.5".
+// text such as "42.5". Text such as "NaN" or "Infinity" isn't a number.
 func (f Field) Number() (float64, bool) {
 	switch value := f.Value.(type) {
 	case float64:
 		return value, true
 	case string:
 		number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		return number, err == nil
+		return number, err == nil && !math.IsNaN(number) && !math.IsInf(number, 0)
 	}
 
 	return 0, false
