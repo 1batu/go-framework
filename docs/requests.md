@@ -235,8 +235,8 @@ A field the request doesn't send keeps its zero value. A value of the wrong type
 
 ```go
 if input.Email == "" {
-	return web.Fail(&web.InputError{Fields: map[string][]string{
-		"email": {"The email field is required."},
+	return web.Fail(&web.InputError{Fields: validation.Errors{
+		{Field: "email", Messages: []string{"The email field is required."}},
 	}})
 }
 ```

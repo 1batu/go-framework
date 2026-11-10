@@ -186,8 +186,8 @@ When input fails [validation](validation.md), or is the wrong type for [`r.Bind`
 
 ```go
 if store.EmailTaken(r.Context(), input.Email) {
-	return web.Fail(&web.InputError{Fields: map[string][]string{
-		"email": {"That email is already registered."},
+	return web.Fail(&web.InputError{Fields: validation.Errors{
+		{Field: "email", Messages: []string{"That email is already registered."}},
 	}})
 }
 ```
