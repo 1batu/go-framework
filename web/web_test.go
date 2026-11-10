@@ -700,6 +700,21 @@ func TestPathPatterns(t *testing.T) {
 	}
 }
 
+func TestAPathPatternTakesLinearTimeOnALongPath(t *testing.T) {
+	// The visitor chooses the path, so a pattern's cost on a long one
+	// mustn't grow faster than its length.
+	path := "/api" + strings.Repeat("/users/", 16_000)
+	r := web.NewRequest(httptest.NewRequest(http.MethodGet, path, nil))
+
+	started := time.Now()
+	if r.Is("api/*/users/*/posts") {
+		t.Error("the pattern matched a path without posts")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Errorf("matching a %d byte path took %s", len(path), elapsed)
+	}
+}
+
 func TestStandardMiddlewareWrapsTheResponse(t *testing.T) {
 	shout := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
