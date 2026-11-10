@@ -1,6 +1,7 @@
 package laravel_test
 
 import (
+	"strings"
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
@@ -40,9 +41,10 @@ func TestQueriesWithoutADatabaseURLSayToSetIt(t *testing.T) {
 func TestAnApplicationWithoutTheURLsDriverDoesntStart(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Database.URL = "postgres://postgres@127.0.0.1/laravel"
+	cfg.Cache.Store = "redis"
 
 	_, err := laravel.New(laravel.Options{Config: cfg, Drivers: []db.Driver{sqlite.Driver}})
-	if err == nil {
-		t.Fatal("the application started without a driver for its database URL")
+	if err == nil || !strings.Contains(err.Error(), "add the driver for postgres") || !strings.Contains(err.Error(), "CACHE_STORE") {
+		t.Fatalf("New returned %v, want an error about both the missing driver and CACHE_STORE", err)
 	}
 }

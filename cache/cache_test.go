@@ -174,6 +174,13 @@ func TestCompareAndSwapWritesOnlyOverTheExpectedValue(t *testing.T) {
 			t.Errorf("the key holds %d, want 2", got)
 		}
 
+		if err := c.Put(ctx, "status", "Pending", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if swapped, err := c.CompareAndSwap(ctx, "status", "pending", "shipped", time.Minute); swapped || err != nil {
+			t.Errorf("a swap over a value that differs only in case returned %v, %v, want false", swapped, err)
+		}
+
 		expire()
 		if swapped, err := c.CompareAndSwap(ctx, "version", 2, 3, time.Minute); swapped || err != nil {
 			t.Errorf("a swap over an expired value returned %v, %v, want false", swapped, err)
@@ -213,6 +220,13 @@ func TestIncrementsThatRaceAddUp(t *testing.T) {
 		expire()
 		if total, err := c.IncrementOrAdd(ctx, "hits", 1, time.Minute); total != 1 || err != nil {
 			t.Errorf("an expired counter started again at %d (%v), want 1", total, err)
+		}
+
+		if total, err := c.IncrementOrAdd(ctx, "gone", 4, 0); total != 4 || err != nil {
+			t.Errorf("a counter added for no time returned %d (%v), want 4", total, err)
+		}
+		if has, err := c.Has(ctx, "gone"); has || err != nil {
+			t.Errorf("a counter added for no time was stored (%v)", err)
 		}
 	})
 }
@@ -307,6 +321,12 @@ func TestALockHasOneOwnerAtATime(t *testing.T) {
 		expire()
 		if ok, err := second.Acquire(ctx); !ok || err != nil {
 			t.Errorf("acquiring an expired lock returned %v, %v, want true", ok, err)
+		}
+
+		disconnected, cancel := context.WithCancel(ctx)
+		cancel()
+		if released, err := second.Release(disconnected); !released || err != nil {
+			t.Errorf("releasing a lock after its request was cancelled returned %v, %v, want true", released, err)
 		}
 	})
 }
