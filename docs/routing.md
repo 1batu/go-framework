@@ -14,6 +14,7 @@
 - [Route groups](#route-groups)
     - [Prefixes](#prefixes)
     - [Middleware](#middleware)
+    - [Route name prefixes](#route-name-prefixes)
     - [Domain routing](#domain-routing)
 - [Resource routes](#resource-routes)
 - [Fallback routes](#fallback-routes)
@@ -280,7 +281,7 @@ When you change the route's path later, every link follows. Route names must be 
 <a name="route-groups"></a>
 ## Route groups
 
-Routes often share a prefix, middleware, or a domain. Rather than repeat the setting on each route, ask the router for another router that has the setting. `Prefix`, `Middleware`, `Domain`, and the other settings each return a new router that registers into the same application, so a group of routes is a variable:
+Routes often share a prefix, middleware, or a domain. Rather than repeat the setting on each route, ask the router for another router that has the setting. `Prefix`, `Name`, `Middleware`, `Domain`, and the other settings each return a new router that registers into the same application, so a group of routes is a variable:
 
 ```go
 admin := route.Prefix("/admin").Middleware(auth.Required{})
@@ -330,6 +331,19 @@ account.Get("/invoices", invoices.Index)
 route.Without(csrf.Protect{}).Post("/webhooks/stripe", webhooks.Stripe)
 ```
 
+<a name="route-name-prefixes"></a>
+### Route name prefixes
+
+An admin area often has routes that mirror the public ones, such as a list of users in each. Their names would collide, so `Name` puts a prefix in front of the name of every route in the group. Laravel adds the prefix exactly as you write it, so end it with a `.`:
+
+```go
+admin := route.Prefix("/admin").Name("admin.")
+
+admin.Get("/users", adminusers.Index).Name("users.index") // Named admin.users.index.
+```
+
+A nested group adds its prefix to its parent's.
+
 <a name="domain-routing"></a>
 ### Domain routing
 
@@ -347,7 +361,7 @@ route.Domain("{account}.example.com").Group(func(route *routing.Router) {
 
 A domain parameter matches one label, so `{account}.example.com` matches `acme.example.com` and not `eu.acme.example.com`.
 
-Laravel tries routes with a domain before routes without one, in the order that their domains first appear in your route file. Register a specific host, such as `admin.example.com`, before a pattern that also matches it. A route without a domain answers on every host.
+Laravel tries routes with a domain before routes without one, and a domain with fewer parameters before one with more, so `admin.example.com` reaches its own routes even when you register `{account}.example.com` first. A route without a domain answers on every host.
 
 In production, Laravel only answers the hosts it trusts, which by default are the host of `APP_URL` and its subdomains. If your domain routes use other hosts, [add them](middleware.md#trusting-hosts).
 
@@ -395,7 +409,17 @@ route.Resource("categories", routing.Resource{
 })
 ```
 
-To give a resource middleware or a prefix, register it on a [group](#route-groups).
+To give a resource middleware or a prefix, register it on a [group](#route-groups). A [name prefix](#route-name-prefixes) keeps its route names apart from another resource of the same name, and nests one resource under another:
+
+```go
+route.Prefix("/admin").Name("admin.").Resource("photos", routing.Resource{
+	Index: adminphotos.Index, // GET /admin/photos, named admin.photos.index.
+})
+
+route.Prefix("/photos/{photo}").Name("photos.").Resource("comments", routing.Resource{
+	Show: comments.Show, // GET /photos/{photo}/comments/{comment}, named photos.comments.show.
+})
+```
 
 <a name="fallback-routes"></a>
 ## Fallback routes
@@ -486,7 +510,7 @@ The `SERVER_MAX_INPUT_VARS` and `SERVER_MAX_FILE_UPLOADS` environment variables 
 <a name="timeouts"></a>
 ## Timeouts
 
-A handler that waits forever on a slow query holds a connection, and enough of them leave no room for other visitors. Each route has 30 seconds to answer. When it takes longer, the visitor gets a `503 Service Unavailable`, and Laravel reports the error with the route's name.
+A handler that waits forever on a slow query holds a connection, and enough of them leave no room for other visitors. Each route has 30 seconds to answer. When it takes longer, the visitor gets a `503 Service Unavailable`, and Laravel reports an error that names the route's methods and path, such as `routing: POST /reports took longer than 30s to answer`.
 
 Change the timeout for a route or a group with `Timeout`:
 
