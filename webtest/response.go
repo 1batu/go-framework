@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,6 +166,20 @@ func (res *Response) AssertInvalid(fields ...string) *Response {
 		if len(errors[field]) == 0 {
 			res.t.Errorf("no error for %q; the errors are %v", field, errors)
 		}
+	}
+
+	return res
+}
+
+// AssertInvalidMessage checks that validation failed with an error for the
+// field whose message contains text, from a 422's JSON or a form's session
+// as [Response.AssertInvalid] reads them.
+func (res *Response) AssertInvalidMessage(field, text string) *Response {
+	res.t.Helper()
+
+	messages := res.validationErrors()[field]
+	if !slices.ContainsFunc(messages, func(message string) bool { return strings.Contains(message, text) }) {
+		res.t.Errorf("no error for %q contains %q\n%s", field, text, res.summary())
 	}
 
 	return res

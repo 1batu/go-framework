@@ -95,9 +95,10 @@ func TestAssertRedirectFailsForAnotherPath(t *testing.T) {
 	}
 }
 
-func TestAFailedAssertionDescribesTheResponse(t *testing.T) {
-	failing := &recorder{TB: t}
-	client := laraveltest.New(failing, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router) {
+// blog returns a client for an application whose posts need a title and
+// whose reports fail.
+func blog(t testing.TB) *webtest.Client {
+	return laraveltest.New(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router) {
 		route.Post("/posts", func(r *web.Request) *web.Response {
 			var post struct {
 				Title string `json:"title"`
@@ -111,6 +112,11 @@ func TestAFailedAssertionDescribesTheResponse(t *testing.T) {
 			return web.Fail(errors.New("the reports database refused the connection"))
 		})
 	}}})
+}
+
+func TestAFailedAssertionDescribesTheResponse(t *testing.T) {
+	failing := &recorder{TB: t}
+	client := blog(failing)
 
 	client.Post("/posts", nil).AssertRedirect("/posts")
 	client.Get("/reports").AssertOK()
@@ -126,5 +132,19 @@ func TestAFailedAssertionDescribesTheResponse(t *testing.T) {
 		if !strings.Contains(failing.failures[i], text) {
 			t.Errorf("failure %d is %q, want it to contain %q", i, failing.failures[i], text)
 		}
+	}
+}
+
+func TestAssertInvalidMessageReadsFormsAndJSON(t *testing.T) {
+	client := blog(t)
+
+	client.Post("/posts", nil).AssertInvalidMessage("title", "is required")
+	client.PostJSON("/posts", map[string]any{}).AssertInvalidMessage("title", "The title field is required.")
+
+	failing := &recorder{TB: t}
+	blog(failing).Post("/posts", nil).AssertInvalidMessage("title", "too long").AssertInvalidMessage("body", "is required")
+
+	if len(failing.failures) != 2 {
+		t.Errorf("%d assertions failed, want 2", len(failing.failures))
 	}
 }

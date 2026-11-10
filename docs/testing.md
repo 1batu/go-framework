@@ -231,6 +231,7 @@ When the test doesn't know the destination in advance, read it from the response
 | `AssertForbidden()` | A `403`. |
 | `AssertNotFound()` | A `404`. |
 | `AssertInvalid(fields...)` | Validation failed with an error for each field: a `422`, or a redirect that flashed the errors. |
+| `AssertInvalidMessage(field, text)` | A validation error for the field whose message contains the text. |
 | `AssertValid(fields...)` | Validation passed, or none of the fields has an error. |
 | `AssertRedirect(location)` | A redirect to the path or URL. |
 | `AssertHeader(key, value)` | A header's value. |
@@ -313,10 +314,12 @@ if len(body.Data) != 2 {
 }
 ```
 
-`AssertInvalid` checks that the application rejected the input and reported an error for each field you name. It reads the errors from a `422`'s JSON, or from the session when a form was sent back. `AssertValid` checks the opposite:
+`AssertInvalid` checks that the application rejected the input and reported an error for each field you name. It reads the errors from a `422`'s JSON, or from the session when a form was sent back. `AssertInvalidMessage` checks that one of a field's messages contains some text, and `AssertValid` checks the opposite of `AssertInvalid`:
 
 ```go
-client.PostJSON("/api/users", map[string]any{"name": ""}).AssertInvalid("name", "email")
+client.PostJSON("/api/users", map[string]any{"name": ""}).
+	AssertInvalid("name", "email").
+	AssertInvalidMessage("email", "The email field is required.")
 ```
 
 <a name="testing-errors"></a>
