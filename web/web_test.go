@@ -719,6 +719,26 @@ func TestNewRequestWrapsAStandardRequestForAUnitTest(t *testing.T) {
 	}
 }
 
+func TestAFailedResponseHasItsErrorsStatusBeforeItIsRendered(t *testing.T) {
+	show := func(r *web.Request) *web.Response {
+		if _, err := r.PathInt("user"); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.Fail(errors.New("the database is down"))
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/users/abc", nil)
+	if res := show(web.NewRequest(request)); res.Status != http.StatusNotFound {
+		t.Errorf("a missing user's status is %d, want 404", res.Status)
+	}
+
+	request.SetPathValue("user", "7")
+	if res := show(web.NewRequest(request)); res.Status != http.StatusInternalServerError {
+		t.Errorf("a failure's status is %d, want 500", res.Status)
+	}
+}
+
 func TestPathPatterns(t *testing.T) {
 	r := web.NewRequest(httptest.NewRequest(http.MethodGet, "/admin/users/7/edit", nil))
 

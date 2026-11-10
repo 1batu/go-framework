@@ -44,13 +44,16 @@ type Error struct {
 //	if err != nil {
 //		return web.Fail(err)
 //	}
+//
+// A test that calls a handler itself gets the response before it is
+// rendered: its Status is [StatusOf] err, and [Response.Cause] returns err.
 func Fail(err error) *Response {
 	if err == nil {
 		err = errors.New("web: Fail needs an error, but it was given nil")
 	}
 
 	res := newResponse("", nil)
-	res.err = err
+	res.Status, res.err = StatusOf(err), err
 
 	return res
 }
