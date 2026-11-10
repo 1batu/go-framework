@@ -95,7 +95,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-`Validate` checks the input against the rules, then fills the struct. When the input fails, it returns an error that you pass to `web.Fail` as it is, and Laravel answers as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
+`Validate` fills the struct and checks the input against the rules. When the input fails, it returns an error that you pass to `web.Fail` as it is, and Laravel answers as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
 
 A `string` field accepts only text, and an `int` field accepts only whole numbers, so you don't need rules for the type. A value of the wrong type, such as `age=abc`, fails with a message such as "The age field must be an integer.", and the field's rules don't run.
 
@@ -509,7 +509,7 @@ Like the built-in rules, a custom rule doesn't run on a field that's missing or 
 <a name="testing"></a>
 ## Testing
 
-`AssertInvalid` checks that validation failed for each of the fields, whether the response is a `422` or a redirect back to a form. `AssertValid` checks that it passed:
+`AssertInvalid` checks that validation failed for each of the fields, whether the response is a `422` or a redirect back to a form, and `AssertInvalidMessage` checks that one of a field's messages contains the text. `AssertValid` checks that validation passed:
 
 ```go
 package posts_test
@@ -528,6 +528,7 @@ func TestPostsNeedATitle(t *testing.T) {
 
 	client.Post("/posts", url.Values{"body": {"A post about Go."}}).
 		AssertInvalid("title").
+		AssertInvalidMessage("title", "is required").
 		AssertValid("body")
 
 	client.PostJSON("/posts", map[string]any{"title": ""}).
