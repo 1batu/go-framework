@@ -12,6 +12,10 @@ import (
 	"strings"
 )
 
+// ErrShutdown is the cause of a request's context ending when the server's
+// shutdown deadline passes with the request still in progress.
+var ErrShutdown = errors.New("web: the server shut down while the request was in progress")
+
 // An Error is an error with an HTTP status. Return one from a handler to
 // respond with that status:
 //

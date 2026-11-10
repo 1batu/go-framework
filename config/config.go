@@ -63,6 +63,9 @@ type App struct {
 	// BasePath is the application's root directory, from APP_BASE_PATH.
 	// Relative paths, such as public, resolve against it.
 	BasePath string
+	// Cloud says the application runs on Laravel Cloud, which sets
+	// LARAVEL_CLOUD. The application then trusts Cloud's proxies.
+	Cloud bool
 }
 
 // An Environment names where the application runs. Any name is an
@@ -102,7 +105,7 @@ func (s Server) Addr() string {
 // Path, Domain, Secure, and SameSite.
 type Session struct {
 	// Driver is where session data is kept, from SESSION_DRIVER: cookie,
-	// file, memory, or a name the application registers.
+	// file, or memory.
 	Driver string
 	// Lifetime is how long an idle session lasts, from SESSION_LIFETIME in
 	// minutes.
@@ -180,6 +183,7 @@ func FromEnv(env *Env) *Config {
 			Cipher:          Value(env, "APP_CIPHER", crypt.AES256CBC, parseCipher),
 			SignedURLIgnore: env.List("APP_SIGNED_URL_IGNORE"),
 			BasePath:        env.String("APP_BASE_PATH", "."),
+			Cloud:           env.Bool("LARAVEL_CLOUD", false),
 		},
 		Server: serverFromEnv(env),
 		Session: Session{

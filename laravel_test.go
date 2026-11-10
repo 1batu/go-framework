@@ -1,0 +1,271 @@
+package laravel_test
+
+import (
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/csrf"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+)
+
+func text(body string) web.Handler {
+	return func(*web.Request) (*web.Response, error) {
+		return web.Text(body), nil
+	}
+}
+
+func remember(r *web.Request) (*web.Response, error) {
+	r.Session().Put("name", r.String("name"))
+
+	return web.NoContent(), nil
+}
+
+func recall(r *web.Request) (*web.Response, error) {
+	if !r.HasSession() {
+		return web.Text("no session"), nil
+	}
+
+	name, _ := r.Session().Get("name").(string)
+
+	return web.Text("name: " + name), nil
+}
+
+func forbid(*web.Request) (*web.Response, error) {
+	return nil, web.Abort(http.StatusForbidden)
+}
+
+func routes() laravel.Routes {
+	return laravel.Routes{
+		Web: func(route *routing.Router) {
+			route.Post("/name", remember)
+			route.Get("/name", recall)
+			route.Get("/secret", forbid)
+		},
+		API: func(route *routing.Router) {
+			route.Post("/name", text("stored"))
+			route.Get("/name", recall)
+			route.Get("/secret", forbid)
+		},
+		Health: "/up",
+	}
+}
+
+func TestWebRoutesKeepASessionAndAPIRoutesDoNot(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: routes()})
+
+	client.Post("/name", url.Values{"name": {"  Taylor  "}}).AssertNoContent()
+
+	client.Get("/name").AssertOK().AssertSee("name: Taylor")
+	client.Get("/api/name").AssertOK().AssertSee("no session").AssertHeaderMissing("Set-Cookie")
+}
+
+func TestWebRoutesRejectCrossSiteWritesAndAPIRoutesDoNot(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: routes()}).WithHeader("Sec-Fetch-Site", "cross-site")
+
+	client.Post("/name", url.Values{"name": {"Taylor"}}).AssertStatus(419)
+	client.Post("/api/name", nil).AssertOK().AssertSee("stored")
+}
+
+func TestAPIRoutesAnswerErrorsAsJSON(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: routes()})
+
+	client.Get("/api/secret").AssertForbidden().AssertJSON(map[string]any{"message": "Forbidden"})
+	client.Get("/secret").AssertForbidden().AssertHeader("Content-Type", "text/html; charset=utf-8")
+}
+
+func TestTheHealthRouteSkipsMiddleware(t *testing.T) {
+	refuse := web.MiddlewareFunc(func(*web.Request, web.Next) (*web.Response, error) {
+		return nil, web.Abort(http.StatusServiceUnavailable)
+	})
+
+	client := laraveltest.New(t, laravel.Options{
+		Routes: routes(),
+		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.Global.Prepend(refuse)
+		},
+	})
+
+	client.Get("/name").AssertStatus(http.StatusServiceUnavailable)
+	client.Get("/up").AssertOK()
+}
+
+func TestMiddlewareOptionChangesTheDefaults(t *testing.T) {
+	tag := func(name string) web.Middleware {
+		return web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+			res := next(r)
+			res.Header.Add("X-Ran", name)
+
+			return res, nil
+		})
+	}
+
+	client := laraveltest.New(t, laravel.Options{
+		Routes: routes(),
+		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Global.Append(tag("global"))
+			m.Web.Append(tag("web"))
+			m.API.Append(tag("api"))
+			m.Remove(csrf.Protect{})
+			m.Replace(middleware.TrimStrings{Except: []string{"name"}})
+		},
+	}).WithHeader("Sec-Fetch-Site", "cross-site")
+
+	client.Post("/name", url.Values{"name": {" Taylor "}}).AssertNoContent()
+
+	res := client.Get("/name").AssertOK().AssertSee("name:  Taylor ")
+	if got, want := strings.Join(res.Header.Values("X-Ran"), ","), "web,global"; got != want {
+		t.Errorf("web route ran %q, want %q", got, want)
+	}
+
+	res = client.Get("/api/name").AssertOK()
+	if got, want := strings.Join(res.Header.Values("X-Ran"), ","), "api,global"; got != want {
+		t.Errorf("API route ran %q, want %q", got, want)
+	}
+}
+
+func TestProxiesAreTrustedOnlyWhenListed(t *testing.T) {
+	scheme := laravel.Routes{Web: func(route *routing.Router) {
+		route.Get("/scheme", func(r *web.Request) (*web.Response, error) {
+			return web.Text(r.Root()), nil
+		})
+	}}
+
+	untrusted := laraveltest.New(t, laravel.Options{Routes: scheme}).WithHeader("X-Forwarded-Proto", "https")
+	untrusted.Get("/scheme").AssertSee("http://")
+
+	trusted := laraveltest.New(t, laravel.Options{
+		Routes: scheme,
+		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.Proxies = []string{"*"}
+		},
+	}).WithHeader("X-Forwarded-Proto", "https")
+	trusted.Get("/scheme").AssertSee("https://")
+
+	cloud := laraveltest.Config()
+	cloud.App.Cloud = true
+	onCloud := laraveltest.New(t, laravel.Options{Routes: scheme, Config: cloud}).WithHeader("X-Forwarded-Proto", "https")
+	onCloud.Get("/scheme").AssertSee("https://")
+}
+
+func TestPublicFilesAreServedWhenNoRouteMatches(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "public", "robots.txt"), "User-agent: *")
+	write(t, filepath.Join(dir, "public", "name"), "a file")
+	write(t, filepath.Join(dir, ".env"), "APP_NAME=Ignored")
+
+	client := laraveltest.New(t, laravel.Options{BasePath: dir, Routes: routes()})
+
+	client.Get("/robots.txt").AssertOK().AssertSee("User-agent: *")
+	client.Get("/name").AssertOK().AssertSee("name: ")
+	client.Get("/.env").AssertNotFound()
+}
+
+func TestConfigurationComesFromTheBasePath(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, ".env"), "APP_NAME=Bookings\nSESSION_DRIVER=file\n")
+
+	app, err := laravel.New(laravel.Options{BasePath: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := app.Config().App.Name; got != "Bookings" {
+		t.Errorf("App.Name = %q, want Bookings", got)
+	}
+	if got := app.Config().App.BasePath; got != dir {
+		t.Errorf("App.BasePath = %q, want %q", got, dir)
+	}
+}
+
+func TestTheFileSessionDriverKeepsSessionsInStorage(t *testing.T) {
+	dir := t.TempDir()
+	cfg := laraveltest.Config()
+	cfg.Session.Driver = "file"
+
+	client := laraveltest.New(t, laravel.Options{BasePath: dir, Config: cfg, Routes: routes()})
+	client.Post("/name", url.Values{"name": {"Taylor"}}).AssertNoContent()
+	client.Get("/name").AssertSee("name: Taylor")
+
+	sessions, err := os.ReadDir(filepath.Join(dir, "storage", "framework", "sessions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 1 {
+		t.Errorf("found %d session files, want 1", len(sessions))
+	}
+}
+
+func TestNewReportsWhatIsWrong(t *testing.T) {
+	invalidEnv := t.TempDir()
+	write(t, filepath.Join(invalidEnv, ".env"), "APP_DEBUG=maybe\nSERVER_PORT=web\n")
+
+	unknownDriver := laraveltest.Config()
+	unknownDriver.Session.Driver = "memcached"
+
+	tests := []struct {
+		name    string
+		options laravel.Options
+		want    []string
+	}{
+		{
+			name:    "every invalid variable",
+			options: laravel.Options{BasePath: invalidEnv},
+			want:    []string{"APP_DEBUG", "SERVER_PORT"},
+		},
+		{
+			name:    "an unknown session driver",
+			options: laravel.Options{Config: unknownDriver},
+			want:    []string{`SESSION_DRIVER is set to "memcached"`},
+		},
+		{
+			name: "a proxy that isn't an address",
+			options: laravel.Options{Config: laraveltest.Config(), Middleware: func(m *laravel.Middleware, _ *config.Config) {
+				m.Proxies = []string{"load-balancer"}
+			}},
+			want: []string{"load-balancer"},
+		},
+		{
+			name: "routes that conflict",
+			options: laravel.Options{Config: laraveltest.Config(), Routes: laravel.Routes{Web: func(route *routing.Router) {
+				route.Get("/posts/{post}", text("post"))
+				route.Get("/posts/{slug}", text("slug"))
+			}}},
+			want: []string{"/posts/{post}", "/posts/{slug}"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := laravel.New(test.options)
+			if err == nil {
+				t.Fatal("New succeeded, want an error")
+			}
+
+			for _, want := range test.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q doesn't mention %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func write(t *testing.T, path, contents string) {
+	t.Helper()
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

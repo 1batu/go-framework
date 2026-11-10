@@ -80,7 +80,7 @@ func override(base, limits web.Limits) web.Limits {
 }
 
 // within returns handler, answering with a 503 when it takes longer than
-// the route's timeout.
+// the route's timeout or is still running at the server's shutdown deadline.
 func (route *Route) within(handler web.Handler) web.Handler {
 	timeout := cmp.Or(route.timeout, DefaultTimeout)
 	if timeout == noTimeout {
@@ -103,13 +103,14 @@ func (route *Route) within(handler web.Handler) web.Handler {
 		case res := <-answered:
 			return res, nil
 		case <-ctx.Done():
-			if context.Cause(ctx) != timedOut {
-				// The visitor left or the server is stopping, and the
-				// handler's answer is still the one to log.
+			cause := context.Cause(ctx)
+			if cause != timedOut && cause != web.ErrShutdown {
+				// The visitor left, and the handler's answer is still the
+				// one to log.
 				return <-answered, nil
 			}
 
-			return nil, &web.Error{Status: http.StatusServiceUnavailable, Err: timedOut}
+			return nil, &web.Error{Status: http.StatusServiceUnavailable, Err: cause}
 		}
 	}
 }

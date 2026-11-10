@@ -210,15 +210,15 @@ func TestResourcesRegisterTheConventionalRoutes(t *testing.T) {
 		got = append(got, strings.Join(route.Methods, "|")+" "+route.URI+" "+route.Name)
 	}
 	want := []string{
-		"GET /blog-posts blog-posts.index",
-		"GET /blog-posts/create blog-posts.create",
+		"GET|HEAD /blog-posts blog-posts.index",
+		"GET|HEAD /blog-posts/create blog-posts.create",
 		"POST /blog-posts blog-posts.store",
-		"GET /blog-posts/{blog_post} blog-posts.show",
-		"GET /blog-posts/{blog_post}/edit blog-posts.edit",
+		"GET|HEAD /blog-posts/{blog_post} blog-posts.show",
+		"GET|HEAD /blog-posts/{blog_post}/edit blog-posts.edit",
 		"PUT|PATCH /blog-posts/{blog_post} blog-posts.update",
 		"DELETE /blog-posts/{blog_post} blog-posts.destroy",
-		"GET /people/{person} people.show",
-		"GET /categories/{slug} categories.show",
+		"GET|HEAD /people/{person} people.show",
+		"GET|HEAD /categories/{slug} categories.show",
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("routes (-want +got):\n%s", diff)

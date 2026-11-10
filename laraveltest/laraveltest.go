@@ -1,0 +1,68 @@
+// Package laraveltest builds an application for tests.
+//
+// [New] returns a client for the application that the given options
+// describe, with a configuration made for tests in place of the
+// environment and .env:
+//
+//	func TestWelcome(t *testing.T) {
+//		client := laraveltest.New(t, bootstrap.Options())
+//
+//		client.Get("/").AssertOK().AssertSee("Laravel")
+//	}
+package laraveltest
+
+import (
+	"log/slog"
+	"testing"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
+)
+
+// New returns a client that sends requests to the application that options
+// describe. Each call builds a new application, so tests share no sessions
+// or other state.
+//
+// Unless options sets them, the application uses [Config] and logs to the
+// test, so a failing test shows the errors its requests reported.
+func New(t testing.TB, options laravel.Options) *webtest.Client {
+	t.Helper()
+
+	if options.Config == nil {
+		options.Config = Config()
+	}
+	if options.Logger == nil {
+		options.Logger = slog.New(web.LogHandler(slog.NewTextHandler(t.Output(), nil)))
+	}
+
+	app, err := laravel.New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return webtest.New(t, app)
+}
+
+// Config returns the configuration of an application under test. It
+// ignores the process's environment and .env, so a test behaves the same
+// on every machine: the environment is testing, debug mode is on, the key
+// is a new one, and sessions are kept in memory.
+//
+// Change the result to test another setting:
+//
+//	options := bootstrap.Options()
+//	options.Config = laraveltest.Config()
+//	options.Config.App.Name = "Bookings"
+//
+//	client := laraveltest.New(t, options)
+func Config() *config.Config {
+	return config.FromEnv(config.NewEnv(map[string]string{
+		"APP_ENV":        string(config.Testing),
+		"APP_DEBUG":      "true",
+		"APP_KEY":        crypt.GenerateKey(crypt.AES256CBC),
+		"SESSION_DRIVER": "memory",
+	}))
+}

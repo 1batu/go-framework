@@ -72,7 +72,8 @@ type Route struct {
 	URI string
 	// Domain is the route's host as registered, or "".
 	Domain string
-	// Methods are the methods the route answers. None means all of them.
+	// Methods are the methods the route answers, with HEAD for a GET
+	// route. None means all of them.
 	Methods []string
 	// Handler is the name of the route's handler, such as
 	// app/handlers/users.Show.

@@ -287,8 +287,7 @@ func (route *Route) Without(middleware ...web.Middleware) *Route {
 	return route
 }
 
-// String returns the route as route:list shows it, such as
-// "GET /users/{user}".
+// String returns the route's methods and URI, such as "GET /users/{user}".
 func (route *Route) String() string {
 	methods := "ANY"
 	if len(route.methods) > 0 {
@@ -298,12 +297,23 @@ func (route *Route) String() string {
 	return methods + " " + route.domain + route.uri
 }
 
+// answered returns the methods the route answers, which include HEAD for
+// a GET route.
+func (route *Route) answered() []string {
+	index := slices.Index(route.methods, http.MethodGet)
+	if index < 0 || slices.Contains(route.methods, http.MethodHead) {
+		return route.methods
+	}
+
+	return slices.Insert(slices.Clone(route.methods), index+1, http.MethodHead)
+}
+
 func (route *Route) info() web.Route {
 	return web.Route{
 		Name:    route.name,
 		URI:     route.uri,
 		Domain:  route.domain,
-		Methods: route.methods,
+		Methods: route.answered(),
 		Handler: route.action,
 	}
 }
