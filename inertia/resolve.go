@@ -44,27 +44,34 @@ type onceProp struct {
 // the request's partial reload headers ask.
 type resolver struct {
 	r       *web.Request
-	partial bool
+	reload  *reload
 	inertia bool
-	only    []string
-	except  []string
 	reset   []string
 	loaded  []string
 
 	meta metadata
 }
 
+// reload is what a partial reload of the page asks for. A nil only asks
+// for every prop.
+type reload struct {
+	only   []string
+	except []string
+}
+
 func newResolver(r *web.Request, component string) *resolver {
-	return &resolver{
+	rs := &resolver{
 		r:       r,
-		partial: r.Header.Get(headerPartialComponent) == component,
 		inertia: r.Header.Get(headerInertia) != "",
-		only:    list(r.Header.Get(headerPartialData)),
-		except:  list(r.Header.Get(headerPartialExcept)),
 		reset:   list(r.Header.Get(headerReset)),
 		loaded:  list(r.Header.Get(headerExceptOnce)),
 		meta:    metadata{DeferredProps: map[string][]string{}, OnceProps: map[string]onceProp{}},
 	}
+	if r.Header.Get(headerPartialComponent) == component {
+		rs.reload = &reload{only: list(r.Header.Get(headerPartialData)), except: list(r.Header.Get(headerPartialExcept))}
+	}
+
+	return rs
 }
 
 func list(header string) []string {
@@ -108,62 +115,69 @@ func (rs *resolver) props(ctx context.Context, props map[string]any, prefix stri
 			path = prefix + "." + key
 		}
 
-		value := props[key]
-		prop, isProp := value.(*Prop)
-		if rs.partial && !(isProp && prop.always) && !parentResolved && !rs.wanted(path) {
-			continue
-		}
-		if !rs.partial && isProp && rs.skipsFullVisit(prop, path) {
+		raw := props[key]
+		prop := asProp(raw)
+		if rs.reload != nil && !prop.always && !parentResolved && !rs.reload.wants(path) {
 			continue
 		}
 
-		resolved, err := rs.value(ctx, value)
+		value, ok, err := rs.prop(ctx, prop, path)
 		if err != nil {
-			if isProp && prop.rescue {
-				rs.r.Report(err)
-				rs.meta.RescuedProps = append(rs.meta.RescuedProps, path)
-				continue
-			}
 			return nil, err
 		}
-
-		// A Func may return a Prop, which then takes part like one.
-		if inner, ok := resolved.(*Prop); ok {
-			prop, isProp = inner, true
-			if !rs.partial && rs.skipsFullVisit(prop, path) {
-				continue
-			}
-			if resolved, err = rs.value(ctx, prop); err != nil {
-				return nil, err
-			}
-		}
-		if isProp {
-			rs.collect(prop, path)
+		if !ok {
+			continue
 		}
 
-		if nested, ok := asMap(resolved); ok {
-			_, wasMap := asMap(value)
+		if nested, ok := asMap(value); ok {
+			// A reload takes a Func's map whole.
+			_, wasMap := asMap(raw)
 			if result[key], err = rs.props(ctx, nested, path, parentResolved || !wasMap); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		result[key] = resolved
+		result[key] = value
 	}
 
 	return result, nil
 }
 
-// value runs a Func and unwraps a Prop, once.
-func (rs *resolver) value(ctx context.Context, value any) (any, error) {
-	if prop, ok := value.(*Prop); ok {
-		value = prop.value
-	}
-	if fn, ok := asFunc(value); ok {
-		return fn(ctx)
+// prop returns the prop's value, running its Func, and reports false when
+// the page leaves it out.
+func (rs *resolver) prop(ctx context.Context, prop Prop, path string) (any, bool, error) {
+	if rs.reload == nil && rs.skipsFullVisit(prop, path) {
+		return nil, false, nil
 	}
 
-	return value, nil
+	value := prop.value
+	if fn, ok := asFunc(value); ok {
+		var err error
+		if value, err = fn(ctx); err != nil {
+			if !prop.rescue {
+				return nil, false, err
+			}
+			rs.r.Report(err)
+			rs.meta.RescuedProps = append(rs.meta.RescuedProps, path)
+			return nil, false, nil
+		}
+	}
+	// A Func may return a Prop, which then takes part like one.
+	if inner, ok := value.(*Prop); ok {
+		return rs.prop(ctx, *inner, path)
+	}
+	rs.collect(prop, path)
+
+	return value, true, nil
+}
+
+// asProp returns value as a Prop, which has no behaviors for a plain value.
+func asProp(value any) Prop {
+	if prop, ok := value.(*Prop); ok {
+		return *prop
+	}
+
+	return Prop{value: value}
 }
 
 func asFunc(value any) (Func, bool) {
@@ -190,14 +204,13 @@ func asMap(value any) (map[string]any, bool) {
 
 // skipsFullVisit reports whether a full visit leaves the prop out, and
 // records what the client needs to know about it.
-func (rs *resolver) skipsFullVisit(prop *Prop, path string) bool {
+func (rs *resolver) skipsFullVisit(prop Prop, path string) bool {
 	switch {
-	case prop.skipsFirstLoad():
+	case prop.optional || prop.deferred:
 		if prop.deferred && !rs.alreadyLoaded(prop, path) {
 			rs.meta.DeferredProps[prop.group] = append(rs.meta.DeferredProps[prop.group], path)
 		}
-		rs.collectMerge(prop, path)
-		rs.collectOnce(prop, path)
+		rs.collect(prop, path)
 		return true
 	case rs.inertia && rs.alreadyLoaded(prop, path):
 		rs.collectOnce(prop, path)
@@ -207,35 +220,35 @@ func (rs *resolver) skipsFullVisit(prop *Prop, path string) bool {
 	return false
 }
 
-func (rs *resolver) alreadyLoaded(prop *Prop, path string) bool {
+func (rs *resolver) alreadyLoaded(prop Prop, path string) bool {
 	return prop.once && !prop.fresh && slices.Contains(rs.loaded, path)
 }
 
-func (rs *resolver) collect(prop *Prop, path string) {
-	rs.collectMerge(prop, path)
-	rs.collectOnce(prop, path)
-}
-
-func (rs *resolver) collectMerge(prop *Prop, path string) {
-	if prop.merge == noMerge || slices.Contains(rs.reset, path) || rs.partial && !rs.inMetadata(path) {
+// collect records how the client merges and keeps the prop. A partial
+// reload describes only the props it asks for.
+func (rs *resolver) collect(prop Prop, path string) {
+	if rs.reload != nil && !rs.reload.asksFor(path) {
 		return
 	}
 
-	switch prop.merge {
-	case appendItems:
-		rs.meta.MergeProps = append(rs.meta.MergeProps, path)
-	case prependItems:
-		rs.meta.PrependProps = append(rs.meta.PrependProps, path)
-	case deepMerge:
-		rs.meta.DeepMergeProps = append(rs.meta.DeepMergeProps, path)
+	if prop.merge != noMerge && !slices.Contains(rs.reset, path) {
+		switch prop.merge {
+		case appendItems:
+			rs.meta.MergeProps = append(rs.meta.MergeProps, path)
+		case prependItems:
+			rs.meta.PrependProps = append(rs.meta.PrependProps, path)
+		case deepMerge:
+			rs.meta.DeepMergeProps = append(rs.meta.DeepMergeProps, path)
+		}
+		for _, field := range prop.matchOn {
+			rs.meta.MatchPropsOn = append(rs.meta.MatchPropsOn, path+"."+field)
+		}
 	}
-	for _, field := range prop.matchOn {
-		rs.meta.MatchPropsOn = append(rs.meta.MatchPropsOn, path+"."+field)
-	}
+	rs.collectOnce(prop, path)
 }
 
-func (rs *resolver) collectOnce(prop *Prop, path string) {
-	if !prop.once || rs.partial && !rs.inMetadata(path) {
+func (rs *resolver) collectOnce(prop Prop, path string) {
+	if !prop.once {
 		return
 	}
 
@@ -247,20 +260,20 @@ func (rs *resolver) collectOnce(prop *Prop, path string) {
 	rs.meta.OnceProps[path] = once
 }
 
-// wanted reports whether a partial reload asks for the prop at path, or for
-// a prop inside it.
-func (rs *resolver) wanted(path string) bool {
-	if rs.only != nil && !within(path, rs.only) && !slices.ContainsFunc(rs.only, func(only string) bool {
+// wants reports whether the reload asks for the prop at path or for a prop
+// inside it.
+func (p *reload) wants(path string) bool {
+	leads := slices.ContainsFunc(p.only, func(only string) bool {
 		return strings.HasPrefix(only, path+".")
-	}) {
-		return false
-	}
+	})
 
-	return rs.except == nil || !within(path, rs.except)
+	return (p.only == nil || within(path, p.only) || leads) && !within(path, p.except)
 }
 
-func (rs *resolver) inMetadata(path string) bool {
-	return (rs.only == nil || within(path, rs.only)) && (rs.except == nil || !within(path, rs.except))
+// asksFor reports whether the reload asks for the prop at path, or for a
+// prop it is inside.
+func (p *reload) asksFor(path string) bool {
+	return (p.only == nil || within(path, p.only)) && !within(path, p.except)
 }
 
 // within reports whether path is one of the paths or inside one.
