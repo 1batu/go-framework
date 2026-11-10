@@ -145,6 +145,9 @@ func pathOf(location string) string {
 	if err != nil {
 		return location
 	}
+	if parsed.Host != "" && parsed.Path == "" {
+		parsed.Path = "/"
+	}
 	parsed.Scheme, parsed.Host = "", ""
 
 	return parsed.String()

@@ -1,0 +1,44 @@
+package webtest_test
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/laravel/go-framework/webtest"
+)
+
+// recorder is a testing.TB that counts the failures reported to it, to
+// test assertions that should fail.
+type recorder struct {
+	testing.TB
+	failures int
+}
+
+func (r *recorder) Errorf(string, ...any) { r.failures++ }
+
+func redirectTo(location string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, location, http.StatusFound)
+	})
+}
+
+func TestAssertRedirectMatchesThePathOnAnyHost(t *testing.T) {
+	webtest.New(t, redirectTo("http://example.com/dashboard?tab=posts")).Get("/").AssertRedirect("/dashboard?tab=posts")
+	webtest.New(t, redirectTo("http://example.com/dashboard")).Get("/").AssertRedirect("http://example.com/dashboard")
+}
+
+func TestAssertRedirectMatchesTheHomePage(t *testing.T) {
+	webtest.New(t, redirectTo("http://example.com")).Get("/").AssertRedirect("/")
+	webtest.New(t, redirectTo("http://example.com?page=2")).Get("/").AssertRedirect("/?page=2")
+}
+
+func TestAssertRedirectFailsForAnotherPath(t *testing.T) {
+	failing := &recorder{TB: t}
+
+	webtest.New(failing, redirectTo("http://example.com")).Get("/").AssertRedirect("/dashboard")
+	webtest.New(failing, redirectTo("http://example.com/dashboard")).Get("/").AssertRedirect("/")
+
+	if failing.failures != 2 {
+		t.Errorf("%d assertions failed, want 2", failing.failures)
+	}
+}
