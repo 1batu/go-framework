@@ -196,7 +196,7 @@ client.Post("/cart", url.Values{"product": {"42"}}).
 	AssertSessionHas("status", "Added to your cart.")
 ```
 
-`WithCookie` returns a client that also sends a cookie of your choosing. Give it the plain value. The handler reads that value whether or not the route [encrypts its cookies](cookies.md#cookies-and-encryption), and `AssertCookie` checks a cookie's value as your application set it, before encryption:
+`WithCookie` returns a client that also sends a cookie of your choosing, and shares the session with the client it came from. Give it the plain value. The handler reads that value whether or not the route [encrypts its cookies](cookies.md#cookies-and-encryption), and `AssertCookie` checks a cookie's value as your application set it, before encryption:
 
 ```go
 client.WithCookie("theme", "dark").Get("/settings").AssertSee("Dark mode")

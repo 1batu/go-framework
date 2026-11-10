@@ -1,6 +1,7 @@
 package webtest_test
 
 import (
+	"fmt"
 	"html/template"
 	"io"
 	"net/http"
@@ -56,6 +57,21 @@ func TestAssertJSONPathReadsAListBody(t *testing.T) {
 	}))
 
 	client.Get("/").AssertJSONPath("1.name", "Abigail").AssertJSONPath("0.roles.0", "admin")
+}
+
+func TestAClientWithACookieKeepsTheCookiesItsResponsesSet(t *testing.T) {
+	client := webtest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := r.Cookie("session"); err != nil {
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc"})
+		}
+		for _, sent := range r.Cookies() {
+			fmt.Fprintf(w, "%s=%s;", sent.Name, sent.Value)
+		}
+	}))
+
+	client.WithCookie("theme", "dark").Get("/").AssertSee("theme=dark;")
+
+	client.Get("/").AssertSee("session=abc;").AssertDontSee("theme")
 }
 
 func TestAssertRedirectFailsForAnotherPath(t *testing.T) {

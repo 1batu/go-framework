@@ -36,14 +36,11 @@ type Client struct {
 	t       testing.TB
 	handler http.Handler
 	header  http.Header
-	cookies map[string]sentCookie
-}
-
-// A sentCookie is a cookie the client sends: one a response set, as the
-// browser would hold it, or a plain value from [Client.WithCookie].
-type sentCookie struct {
-	value string
-	plain bool
+	// cookies holds the plain cookies from [Client.WithCookie], escaped.
+	cookies map[string]string
+	// jar holds the cookies that responses set, as the browser holds them.
+	// Every client made from the same [New] shares it.
+	jar map[string]string
 }
 
 // New returns a client for handler that reports failures to t.
@@ -56,7 +53,8 @@ func New(t testing.TB, handler http.Handler) *Client {
 		t:       t,
 		handler: handler,
 		header:  http.Header{"Sec-Fetch-Site": {"same-origin"}},
-		cookies: map[string]sentCookie{},
+		cookies: map[string]string{},
+		jar:     map[string]string{},
 	}
 }
 
@@ -70,13 +68,14 @@ func (c *Client) WithHeader(key, value string) *Client {
 	return &clone
 }
 
-// WithCookie returns a client that sends the cookie with every request,
-// along with a copy of the cookies c holds. The handler reads the value as
-// given, whether or not its route decrypts cookies.
+// WithCookie returns a client that sends the cookie with every request. The
+// handler reads the value as given, whether or not its route decrypts
+// cookies. The new client shares the cookies that responses set with c, so
+// a session it starts carries over.
 func (c *Client) WithCookie(name, value string) *Client {
 	clone := *c
 	clone.cookies = maps.Clone(c.cookies)
-	clone.cookies[name] = sentCookie{value: cookie.Escape(value), plain: true}
+	clone.cookies[name] = cookie.Escape(value)
 
 	return &clone
 }
@@ -201,14 +200,16 @@ func (c *Client) Do(request *http.Request) *Response {
 			request.Header[key] = values
 		}
 	}
+	sent := maps.Clone(c.jar)
+	maps.Copy(sent, c.cookies)
 	var plain []string
-	for name, sent := range c.cookies {
+	for name, value := range sent {
 		if _, err := request.Cookie(name); err == nil {
 			continue
 		}
 
-		request.AddCookie(&http.Cookie{Name: name, Value: sent.value})
-		if sent.plain {
+		request.AddCookie(&http.Cookie{Name: name, Value: value})
+		if _, given := c.cookies[name]; given {
 			plain = append(plain, name)
 		}
 	}
@@ -220,9 +221,9 @@ func (c *Client) Do(request *http.Request) *Response {
 	result := recorder.Result()
 	for _, set := range result.Cookies() {
 		if set.MaxAge < 0 {
-			delete(c.cookies, set.Name)
+			delete(c.jar, set.Name)
 		} else {
-			c.cookies[set.Name] = sentCookie{value: set.Value}
+			c.jar[set.Name] = set.Value
 		}
 	}
 
