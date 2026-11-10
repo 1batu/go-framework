@@ -1,0 +1,171 @@
+package db_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/pagination"
+)
+
+func postTitles(posts []Post) []string {
+	titles := make([]string, len(posts))
+	for i, post := range posts {
+		titles[i] = post.Title
+	}
+
+	return titles
+}
+
+func TestPaginateCountsEveryRowAndReadsOnePage(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		// The page replaces the query's limit, and the count leaves it out.
+		posts := conn.Table("dbtest_posts").OrderBy("votes").Limit(1)
+
+		second, err := posts.Paginate[Post](ctx, pagination.Page{Number: 2, Size: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := postTitles(second.Items()); !cmp.Equal(got, []string{"Draft"}) || second.Total() != 3 || second.LastPage() != 2 {
+			t.Errorf("page 2 holds %v of %d on %d pages, want [Draft] of 3 on 2", got, second.Total(), second.LastPage())
+		}
+
+		past, err := posts.Paginate[Post](ctx, pagination.Page{Number: 9, Size: 2})
+		if err != nil || len(past.Items()) != 0 || past.Total() != 3 {
+			t.Errorf("page 9 holds %v of %d (%v), want nothing of 3", past.Items(), past.Total(), err)
+		}
+
+		groups, err := conn.Table("dbtest_posts").Select("user_id").GroupBy("user_id").OrderBy("user_id").Paginate[int64](ctx, pagination.Page{Size: 10})
+		if err != nil || groups.Total() != 1 || len(groups.Items()) != 1 {
+			t.Errorf("grouped rows paginate as %v of %d (%v), want one group", groups.Items(), groups.Total(), err)
+		}
+
+		first, err := posts.SimplePaginate[Post](ctx, pagination.Page{Number: 1, Size: 2})
+		if err != nil || !cmp.Equal(postTitles(first.Items()), []string{"Hello", "Popular"}) || !first.HasMorePages() {
+			t.Errorf("simple page 1 holds %v, more: %v (%v)", postTitles(first.Items()), first.HasMorePages(), err)
+		}
+		last, err := posts.SimplePaginate[Post](ctx, pagination.Page{Number: 2, Size: 2})
+		if err != nil || !cmp.Equal(postTitles(last.Items()), []string{"Draft"}) || last.HasMorePages() {
+			t.Errorf("simple page 2 holds %v, more: %v (%v)", postTitles(last.Items()), last.HasMorePages(), err)
+		}
+	})
+}
+
+func TestCursorPaginateWalksTiedRowsForwardAndBack(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		var user int64
+		if err := conn.Table("dbtest_users").Value(ctx, "id", &user); err != nil {
+			t.Fatal(err)
+		}
+		for _, post := range []struct {
+			title string
+			at    time.Time
+		}{{"A", published}, {"B", published.Add(-time.Hour)}, {"C", published.Add(-time.Hour)}, {"D", published.Add(time.Hour)}} {
+			insert(t, conn, "dbtest_posts", db.Values{"user_id": user, "title": post.title, "published_at": post.at})
+		}
+		ids := map[string]int64{}
+		var all []Post
+		if err := conn.Table("dbtest_posts").Get(ctx, &all); err != nil {
+			t.Fatal(err)
+		}
+		for _, post := range all {
+			ids[post.Title] = post.ID
+		}
+
+		// Hello, Popular, and A share a time, and B and C share another, so
+		// the id decides their order. A and C have larger ids than the posts
+		// they tie with.
+		posts := conn.Table("dbtest_posts").WhereNotNull("published_at").OrWhere("title", "=", "nothing").Latest("published_at").OrderByDesc("id")
+		read := func(cursor pagination.Cursor) *pagination.CursorPaginator[Post] {
+			t.Helper()
+			// A cursor reaches the next request as text in a URL.
+			parsed, err := pagination.ParseCursor(cursor.String())
+			if !cursor.IsZero() && err != nil {
+				t.Fatal(err)
+			}
+			page, err := posts.CursorPaginate[Post](ctx, pagination.Page{Size: 2, Cursor: parsed})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return page
+		}
+
+		var forward [][]string
+		page := read(pagination.Cursor{})
+		for {
+			forward = append(forward, postTitles(page.Items()))
+			if !page.HasMorePages() {
+				break
+			}
+			page = read(page.NextCursor())
+		}
+		want := [][]string{{"D", "A"}, {"Popular", "Hello"}, {"C", "B"}}
+		if diff := cmp.Diff(want, forward); diff != "" {
+			t.Fatalf("pages forward differ (-want +got):\n%s", diff)
+		}
+		if page.NextPageURL() != "" || page.OnFirstPage() {
+			t.Errorf("the last page links to %q, and is first: %v", page.NextPageURL(), page.OnFirstPage())
+		}
+		if got := page.PreviousCursor(); got.Values["id"] != ids["C"] || !got.Before {
+			t.Errorf("the last page's previous cursor is %+v, want C's values pointing back", got)
+		}
+
+		var back [][]string
+		for !page.OnFirstPage() {
+			page = read(page.PreviousCursor())
+			back = append(back, postTitles(page.Items()))
+			if !page.HasMorePages() {
+				t.Errorf("page %v read back has no next page", postTitles(page.Items()))
+			}
+		}
+		if diff := cmp.Diff([][]string{{"Popular", "Hello"}, {"D", "A"}}, back); diff != "" {
+			t.Errorf("pages back differ (-want +got):\n%s", diff)
+		}
+		if !strings.Contains(read(pagination.Cursor{}).NextPageURL(), "/?cursor=") {
+			t.Errorf("the next page's URL is %q", read(pagination.Cursor{}).NextPageURL())
+		}
+	})
+}
+
+func TestCursorPaginateNeedsColumnsWithoutNull(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		posts := conn.Table("dbtest_posts")
+		page := pagination.Page{Size: 10}
+
+		if _, err := posts.Latest("published_at").CursorPaginate[Post](ctx, page); err == nil || !strings.Contains(err.Error(), "NULL") {
+			t.Errorf("ordering by a column with NULL returned %v, want an error", err)
+		}
+		if _, err := posts.OrderByRaw("votes * 2").CursorPaginate[Post](ctx, page); err == nil || !strings.Contains(err.Error(), "columns only") {
+			t.Errorf("a raw order returned %v, want an error", err)
+		}
+		if _, err := posts.Select("title").OrderBy("votes").CursorPaginate[struct{ Title string }](ctx, page); err == nil || !strings.Contains(err.Error(), "no field") {
+			t.Errorf("a row without the ordered column returned %v, want an error", err)
+		}
+
+		// A query without an order pages by id, and a cursor of another
+		// order reads the first page.
+		other := pagination.Cursor{Values: map[string]any{"title": "Hello"}}
+		first, err := posts.CursorPaginate[Post](ctx, pagination.Page{Size: 2, Cursor: other})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := postTitles(first.Items()); !cmp.Equal(got, []string{"Hello", "Popular"}) || !first.OnFirstPage() {
+			t.Errorf("a cursor of another order read %v, want the first page", got)
+		}
+
+		titles, err := posts.Select("title").OrderBy("title").CursorPaginate[string](ctx, pagination.Page{Size: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := posts.Select("title").OrderBy("title").CursorPaginate[string](ctx, pagination.Page{Size: 2, Cursor: titles.NextCursor()})
+		if err != nil || !cmp.Equal(next.Items(), []string{"Popular"}) {
+			t.Errorf("single values page as %v then %v (%v)", titles.Items(), next.Items(), err)
+		}
+	})
+}

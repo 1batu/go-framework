@@ -2,10 +2,12 @@ package inertia
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	"github.com/laravel/go-framework/pagination"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -19,6 +21,7 @@ const (
 	headerReset            = "X-Inertia-Reset"
 	headerErrorBag         = "X-Inertia-Error-Bag"
 	headerExceptOnce       = "X-Inertia-Except-Once-Props"
+	headerScrollIntent     = "X-Inertia-Infinite-Scroll-Merge-Intent"
 	headerLocation         = "X-Inertia-Location"
 	headerRedirect         = "X-Inertia-Redirect"
 )
@@ -33,6 +36,16 @@ type metadata struct {
 	DeferredProps  map[string][]string `json:"deferredProps,omitempty"`
 	RescuedProps   []string            `json:"rescuedProps,omitempty"`
 	OnceProps      map[string]onceProp `json:"onceProps,omitempty"`
+	ScrollProps    map[string]scroll   `json:"scrollProps,omitempty"`
+}
+
+// scroll is where an infinite scroll prop's page sits among its pages.
+type scroll struct {
+	PageName     string `json:"pageName"`
+	PreviousPage any    `json:"previousPage"`
+	NextPage     any    `json:"nextPage"`
+	CurrentPage  any    `json:"currentPage"`
+	Reset        bool   `json:"reset"`
 }
 
 type onceProp struct {
@@ -65,7 +78,7 @@ func newResolver(r *web.Request, component string) *resolver {
 		inertia: r.Header.Get(headerInertia) != "",
 		reset:   list(r.Header.Get(headerReset)),
 		loaded:  list(r.Header.Get(headerExceptOnce)),
-		meta:    metadata{DeferredProps: map[string][]string{}, OnceProps: map[string]onceProp{}},
+		meta:    metadata{DeferredProps: map[string][]string{}, OnceProps: map[string]onceProp{}, ScrollProps: map[string]scroll{}},
 	}
 	if r.Header.Get(headerPartialComponent) == component {
 		rs.reload = &reload{only: list(r.Header.Get(headerPartialData)), except: list(r.Header.Get(headerPartialExcept))}
@@ -166,6 +179,16 @@ func (rs *resolver) prop(ctx context.Context, prop Prop, path string) (any, bool
 	if inner, ok := value.(*Prop); ok {
 		return rs.prop(ctx, *inner, path)
 	}
+	if prop.scroll {
+		page, ok := value.(interface {
+			ScrollMetadata() pagination.ScrollMetadata
+		})
+		if !ok {
+			return nil, false, fmt.Errorf("inertia: the scroll prop %s is a %T, which isn't a page of items: pass a paginator, such as a query's CursorPaginate returns", path, value)
+		}
+		m := page.ScrollMetadata()
+		rs.meta.ScrollProps[path] = scroll{m.PageName, m.PreviousPage, m.NextPage, m.CurrentPage, slices.Contains(rs.reset, path)}
+	}
 	rs.collect(prop, path)
 
 	return value, true, nil
@@ -231,13 +254,17 @@ func (rs *resolver) collect(prop Prop, path string) {
 		return
 	}
 
-	if prop.merge != noMerge && !slices.Contains(rs.reset, path) {
-		switch prop.merge {
-		case appendItems:
+	if (prop.merge != noMerge || prop.scroll) && !slices.Contains(rs.reset, path) {
+		switch {
+		case prop.scroll && rs.r.Header.Get(headerScrollIntent) == "prepend":
+			rs.meta.PrependProps = append(rs.meta.PrependProps, path+".data")
+		case prop.scroll:
+			rs.meta.MergeProps = append(rs.meta.MergeProps, path+".data")
+		case prop.merge == appendItems:
 			rs.meta.MergeProps = append(rs.meta.MergeProps, path)
-		case prependItems:
+		case prop.merge == prependItems:
 			rs.meta.PrependProps = append(rs.meta.PrependProps, path)
-		case deepMerge:
+		case prop.merge == deepMerge:
 			rs.meta.DeepMergeProps = append(rs.meta.DeepMergeProps, path)
 		}
 		for _, field := range prop.matchOn {

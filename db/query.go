@@ -36,7 +36,7 @@ type Query struct {
 	wheres   []condition
 	groups   []string
 	havings  []condition
-	orders   []Expr
+	orders   []order
 	// limit is the most rows to read, or nil for every row.
 	limit  *int
 	offset int
@@ -49,6 +49,14 @@ type Query struct {
 
 type condition struct {
 	boolean string
+	Expr
+}
+
+// An order sorts the rows by its SQL. For cursor pagination, column and
+// desc name what an OrderBy sorts by. A raw order has no column.
+type order struct {
+	column string
+	desc   bool
 	Expr
 }
 
@@ -341,17 +349,17 @@ func (q *Query) HavingRaw(sql string, args ...any) *Query {
 // OrderBy sorts the rows by the column, smallest first. Each later OrderBy
 // sorts the rows the earlier ones leave tied.
 func (q *Query) OrderBy(column string) *Query {
-	return q.order(Expr{SQL: q.db.quote(column) + " asc"})
+	return q.order(order{column, false, Expr{SQL: q.db.quote(column) + " asc"}})
 }
 
 // OrderByDesc sorts the rows by the column, largest first.
 func (q *Query) OrderByDesc(column string) *Query {
-	return q.order(Expr{SQL: q.db.quote(column) + " desc"})
+	return q.order(order{column, true, Expr{SQL: q.db.quote(column) + " desc"}})
 }
 
 // OrderByRaw sorts the rows by raw SQL.
 func (q *Query) OrderByRaw(sql string, args ...any) *Query {
-	return q.order(Raw(sql, args...))
+	return q.order(order{Expr: Raw(sql, args...)})
 }
 
 // Latest sorts the rows by the column, newest first.
@@ -364,9 +372,9 @@ func (q *Query) Oldest(column string) *Query {
 	return q.OrderBy(column)
 }
 
-func (q *Query) order(order Expr) *Query {
+func (q *Query) order(o order) *Query {
 	c := q.clone()
-	c.orders = append(c.orders, order)
+	c.orders = append(c.orders, o)
 
 	return c
 }

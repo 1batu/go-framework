@@ -222,6 +222,8 @@ To show the newest rows first, pass a timestamp column to `Latest`. `Oldest` sor
 posts, err := model.Query[models.Post](r.DB()).Latest("created_at").Limit(10).Get(r.Context())
 ```
 
+To show a list a page at a time, with links to the other pages, [paginate](pagination.md) the query with `Paginate` in place of `Get`.
+
 <a name="scopes"></a>
 ### Scopes
 

@@ -83,6 +83,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 
 - [Getting started](database.md)
 - [Query builder](queries.md)
+- [Pagination](pagination.md)
 - [Schema builder](schema.md)
 - [Migrations](migrations.md)
 - [Models](models.md)

@@ -209,6 +209,7 @@ A function prop runs after your handler returns, when the page renders, and rece
 | `inertia.Always(value)` | Sent with every response, even partial reloads that didn't ask for it. |
 | `inertia.Merge(value)` | Appended to its value on the page, as in "load more" lists. `.Prepend()` puts the new items first, and `.MatchOn("id")` replaces the items the page already has. |
 | `inertia.DeepMerge(value)` | Merged into its value on the page at every depth. |
+| `inertia.Scroll(fn)` | A page of a [paginated](pagination.md#infinite-scroll) list for Inertia's `<InfiniteScroll>` component, which loads each next page into the list. |
 | `inertia.Once(value)` | Resolved once and kept by the page across visits. `.Until(t)` makes the page load it again after `t`. |
 
 The methods combine, so `inertia.Defer(fn).Merge()` is a deferred prop that merges. When a function prop returns an error, the page fails as if your handler had passed the error to `web.Fail`. To keep a deferred prop that fails from failing the whole page, mark it `.Rescue()`. Laravel reports the error, the page receives the other props, and Inertia's client learns that this one failed:

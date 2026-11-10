@@ -1,0 +1,264 @@
+package db
+
+import (
+	"context"
+	"database/sql/driver"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/laravel/go-framework/pagination"
+)
+
+// Paginate reads the page of rows that page asks for, as T, and counts
+// every matching row, so the paginator links to every page:
+//
+//	subscribers, err := conn.Table("subscribers").OrderBy("email").Paginate[Subscriber](ctx, r.Page(15))
+//
+// Order the query, so each row appears on one page. The page sets the
+// query's limit and offset, and the count leaves them out.
+func (q *Query) Paginate[T any](ctx context.Context, page pagination.Page) (*pagination.Paginator[T], error) {
+	return q.PaginateFunc(ctx, page, getRows[T])
+}
+
+// PaginateFunc paginates as [Query.Paginate] does, with get reading the
+// page's rows from the query for the page. A package that reads rows its
+// own way passes its own get, as the model package does to read models.
+func (q *Query) PaginateFunc[T any](ctx context.Context, page pagination.Page, get func(context.Context, *Query) ([]T, error)) (*pagination.Paginator[T], error) {
+	counted := q.clone()
+	counted.limit, counted.offset = nil, 0
+	total, err := counted.Count(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	items := []T{}
+	if offset := page.Offset(); offset < total {
+		if items, err = get(ctx, q.Offset(offset).Limit(max(page.Size, 1))); err != nil {
+			return nil, err
+		}
+	}
+
+	return pagination.New(items, total, page), nil
+}
+
+// SimplePaginate reads the page of rows that page asks for, as T, and one
+// row more to learn whether another page follows, instead of counting
+// every row. It suits large tables and "load more" lists.
+func (q *Query) SimplePaginate[T any](ctx context.Context, page pagination.Page) (*pagination.SimplePaginator[T], error) {
+	return q.SimplePaginateFunc(ctx, page, getRows[T])
+}
+
+// SimplePaginateFunc paginates as [Query.SimplePaginate] does, with get
+// reading the page's rows from the query for the page.
+func (q *Query) SimplePaginateFunc[T any](ctx context.Context, page pagination.Page, get func(context.Context, *Query) ([]T, error)) (*pagination.SimplePaginator[T], error) {
+	items, err := get(ctx, q.Offset(page.Offset()).Limit(max(page.Size, 1)+1))
+	if err != nil {
+		return nil, err
+	}
+
+	return pagination.NewSimple(items, page), nil
+}
+
+// CursorPaginate reads the page of rows after page.Cursor, or before it
+// for a cursor that points back, as T. Each page links to the next and
+// previous pages with the cursor of its last or first row: the values
+// that row holds in the columns the query is ordered by.
+//
+//	posts, err := conn.Table("posts").Latest("created_at").Latest("id").CursorPaginate[Post](ctx, r.Page(15))
+//
+// Unlike Paginate, a page doesn't skip rows with an offset, so a page deep
+// in a large table is as fast as the first, and rows added while someone
+// reads don't shift the pages. Order by columns that together hold a
+// different value for each row, such as a time and then the id, and that
+// hold no NULL. A query without an order is ordered by id. Each row needs
+// a field for every ordered column, and the order must name columns, not
+// raw SQL or select aliases. A cursor from another order reads the first
+// page.
+func (q *Query) CursorPaginate[T any](ctx context.Context, page pagination.Page) (*pagination.CursorPaginator[T], error) {
+	return q.CursorPaginateFunc(ctx, page, getRows[T])
+}
+
+// CursorPaginateFunc paginates as [Query.CursorPaginate] does, with get
+// reading the page's rows from the query for the page.
+func (q *Query) CursorPaginateFunc[T any](ctx context.Context, page pagination.Page, get func(context.Context, *Query) ([]T, error)) (*pagination.CursorPaginator[T], error) {
+	orders := q.orders
+	if len(orders) == 0 {
+		orders = q.OrderBy(q.qualify("id")).orders
+	}
+	for _, o := range orders {
+		if o.column == "" {
+			return nil, fmt.Errorf("db: CursorPaginate orders by columns only, but the query orders by %s", o.SQL)
+		}
+	}
+
+	cursor := page.Cursor
+	if slices.ContainsFunc(orders, func(o order) bool { _, ok := cursor.Values[o.column]; return !ok }) {
+		cursor = pagination.Cursor{}
+	}
+	backwards := !cursor.IsZero() && cursor.Before
+	page.Cursor = cursor
+
+	size := max(page.Size, 1)
+	rows, err := get(ctx, q.cursorPage(orders, cursor, backwards, size))
+	if err != nil {
+		return nil, err
+	}
+
+	hasMore := len(rows) > size
+	if hasMore {
+		rows = rows[:size]
+	}
+	if backwards {
+		slices.Reverse(rows)
+	}
+
+	values := make([]map[string]any, len(rows))
+	for i, row := range rows {
+		if values[i], err = cursorValues(row, orders); err != nil {
+			return nil, err
+		}
+	}
+
+	// A page read back from a cursor always has a page after it, and a page
+	// read forward from one always has a page before it.
+	var previous, next pagination.Cursor
+	if len(rows) > 0 {
+		if !cursor.IsZero() && (!backwards || hasMore) {
+			previous = pagination.Cursor{Values: values[0], Before: true}
+		}
+		if backwards || hasMore {
+			next = pagination.Cursor{Values: values[len(values)-1]}
+		}
+	}
+
+	return pagination.NewCursor(rows, page, previous, next), nil
+}
+
+// cursorPage returns q limited to one row more than a page, past cursor in
+// the order, or before it when backwards, which reads the order reversed.
+func (q *Query) cursorPage(orders []order, cursor pagination.Cursor, backwards bool, size int) *Query {
+	page := q.grouped().clone()
+	if !cursor.IsZero() {
+		page = page.WhereGroup(func(g *Query) *Query {
+			return past(g, orders, cursor.Values, backwards)
+		})
+	}
+
+	page.orders = make([]order, len(orders))
+	for i, o := range orders {
+		if o.desc != backwards {
+			page.orders[i] = order{o.column, true, Expr{SQL: q.db.quote(o.column) + " desc"}}
+		} else {
+			page.orders[i] = order{o.column, false, Expr{SQL: q.db.quote(o.column) + " asc"}}
+		}
+	}
+	page.offset = 0
+
+	return page.Limit(size + 1)
+}
+
+// past adds the condition that a row comes past values in the order: past
+// the first column's value, or equal to it and past the rest.
+func past(q *Query, orders []order, values map[string]any, backwards bool) *Query {
+	o := orders[0]
+	operator := ">"
+	if o.desc != backwards {
+		operator = "<"
+	}
+	q = q.Where(o.column, operator, values[o.column])
+	if len(orders) == 1 {
+		return q
+	}
+
+	return q.OrWhereGroup(func(g *Query) *Query {
+		return g.Where(o.column, "=", values[o.column]).WhereGroup(func(g *Query) *Query {
+			return past(g, orders[1:], values, backwards)
+		})
+	})
+}
+
+func getRows[T any](ctx context.Context, q *Query) ([]T, error) {
+	rows := []T{}
+	err := q.Get(ctx, &rows)
+
+	return rows, err
+}
+
+// cursorValues returns the values a row holds in the ordered columns, for
+// a cursor. A struct row holds a column in its field for the column, and
+// any other row is the value of its only column.
+func cursorValues(row any, orders []order) (map[string]any, error) {
+	v := reflect.ValueOf(row)
+	var fields []Field
+	if v.Kind() == reflect.Struct && v.Type() != timeType {
+		fields = Fields(v.Type())
+		addressable := reflect.New(v.Type()).Elem()
+		addressable.Set(v)
+		v = addressable
+	} else if len(orders) > 1 {
+		return nil, fmt.Errorf("db: CursorPaginate orders by %d columns, so each row must be a struct with a field for each, but a row is a %s", len(orders), v.Type())
+	}
+
+	values := make(map[string]any, len(orders))
+	for _, o := range orders {
+		value := v
+		if fields != nil {
+			column := o.column[strings.LastIndex(o.column, ".")+1:]
+			i := slices.IndexFunc(fields, func(f Field) bool { return f.Column == column })
+			if i < 0 {
+				return nil, fmt.Errorf("db: CursorPaginate reads %s from each row for its cursor, but %s has no field for it", o.column, v.Type())
+			}
+			value = fields[i].Value(v)
+		}
+
+		cursorValue, err := cursorValueOf(value)
+		if err != nil {
+			return nil, fmt.Errorf("db: CursorPaginate can't order by %s: %w", o.column, err)
+		}
+		values[o.column] = cursorValue
+	}
+
+	return values, nil
+}
+
+// cursorValueOf returns a column's value as a cursor holds it. NULL is an
+// error, since a cursor can't place a row past it.
+func cursorValueOf(v reflect.Value) (any, error) {
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return nil, errNullCursor
+		}
+		v = v.Elem()
+	}
+
+	value := v.Interface()
+	if valuer, ok := value.(driver.Valuer); ok {
+		var err error
+		if value, err = valuer.Value(); err != nil {
+			return nil, err
+		}
+		if value == nil {
+			return nil, errNullCursor
+		}
+		v = reflect.ValueOf(value)
+	}
+
+	switch value.(type) {
+	case time.Time, []byte:
+		return value, nil
+	}
+	switch v.Kind() {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return value, nil
+	}
+
+	return nil, fmt.Errorf("a cursor can't hold a %s", v.Type())
+}
+
+var errNullCursor = fmt.Errorf("a row holds NULL in it, and a cursor can't place a row past NULL: order by columns that can't be NULL")
