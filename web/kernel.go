@@ -10,11 +10,13 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -70,6 +72,8 @@ type Kernel struct {
 	ViewFuncs template.FuncMap
 	// DB is the application's database. Nil means it has none.
 	DB *db.DB
+	// Connections are the application's other databases, by name.
+	Connections map[string]*db.DB
 	// Cache is the application's cache. Nil means a memory cache of the
 	// kernel's own.
 	Cache *cache.Cache
@@ -365,4 +369,17 @@ type capture struct {
 // were sent, though they aren't encrypted. The webtest package uses it.
 func Capture(hr *http.Request, into **Request, plainCookies ...string) *http.Request {
 	return hr.WithContext(context.WithValue(hr.Context(), captureKey{}, capture{into, plainCookies}))
+}
+
+// Connection returns the kernel's database connection named name. It panics
+// when the kernel has none by that name.
+func (k *Kernel) Connection(name string) *db.DB {
+	if conn, ok := k.Connections[name]; ok {
+		return conn
+	}
+	if len(k.Connections) == 0 {
+		panic(fmt.Sprintf("web: the application has no database connection named %q: add it to config.Database.Connections", name))
+	}
+
+	panic(fmt.Sprintf("web: the application has no database connection named %q: its connections are %s", name, strings.Join(slices.Sorted(maps.Keys(k.Connections)), ", ")))
 }

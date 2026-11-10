@@ -18,6 +18,7 @@
     - [Handling deadlocks](#handling-deadlocks)
     - [Managing a transaction yourself](#managing-a-transaction-yourself)
 - [Queries outside a request](#queries-outside-a-request)
+- [Using more than one database](#using-more-than-one-database)
 - [Logging queries](#logging-queries)
 - [Using database/sql directly](#using-databasesql-directly)
 - [Testing](#testing)
@@ -518,6 +519,51 @@ func main() {
 ```
 
 `laravel.New` reads your `.env` file and opens the pool, and `app.Close` closes it.
+
+<a name="using-more-than-one-database"></a>
+## Using more than one database
+
+Some applications read from a second database, such as a reporting database that another system fills. Give each extra database a named connection in `config.Database.Connections`. Build the configuration in `bootstrap/app.go`, and read each connection's URL from a variable of your choosing:
+
+```go
+// bootstrap/app.go
+func Options() laravel.Options {
+	env := config.ReadEnv(config.Root())
+	cfg := config.FromEnv(env)
+	cfg.Database.Connections = map[string]config.Connection{
+		"reporting": {URL: env.String("REPORTING_DATABASE_URL", ""), MaxConnections: 20},
+	}
+
+	return laravel.Options{
+		Config:  cfg,
+		Drivers: []db.Driver{postgres.Driver},
+		// ...
+	}
+}
+```
+
+A connection uses the drivers in `Options.Drivers`, so list the driver for each URL's scheme. Like the default database, a connection doesn't connect until its first query. A connection whose URL is empty, such as when the variable isn't set on your machine, fails each query with an error that says so.
+
+In a handler, `r.Connection` returns the connection by name. It's a `*db.DB`, so raw SQL, the [query builder](queries.md), [models](models.md), and transactions all work on it:
+
+```go
+func Totals(r *web.Request) *web.Response {
+	var totals []struct {
+		Region string `json:"region"`
+		Total  int64  `json:"total"`
+	}
+	err := r.Connection("reporting").Select(r.Context(), &totals, "select region, sum(total) as total from sales group by region")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(totals)
+}
+```
+
+Outside a request, `app.Connection("reporting")` returns the same connection, and `app.Close` closes it with the default database. A name that isn't in `config.Database.Connections` panics with the names that are, since a misspelled name is a mistake in the program.
+
+[`laraveltest.RefreshDatabase`](#testing) gives a test a transaction on the default database only. Point a named connection at a database for your tests, so a test can't write to the one you develop with.
 
 <a name="logging-queries"></a>
 ## Logging queries

@@ -159,6 +159,17 @@ func (r *Request) DB() *db.DB {
 	return db.Unavailable(errors.New("web: the application has no database: set DATABASE_URL"))
 }
 
+// Connection returns the application's database connection named name, one
+// of the connections in config.Database.Connections:
+//
+//	err := r.Connection("reporting").Select(r.Context(), &totals, "select region, sum(total) from sales group by region")
+//
+// It panics when the configuration has no connection named name, since
+// connection names are part of the program.
+func (r *Request) Connection(name string) *db.DB {
+	return r.state.kernel.Connection(name)
+}
+
 // Cache returns the application's cache, which CACHE_STORE picks:
 //
 //	count, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
