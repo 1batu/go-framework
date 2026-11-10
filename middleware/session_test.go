@@ -166,3 +166,36 @@ func TestASessionTooLargeForACookieFails(t *testing.T) {
 	cfg.App.Env = config.Production
 	client.Post("/cart", large).AssertRedirect("/cart")
 }
+
+func TestOldInputNeverKeepsPasswords(t *testing.T) {
+	forms := func(route *routing.Router) {
+		route = route.Middleware(middleware.EncryptCookies{}, middleware.StartSession{})
+
+		route.Post("/register", func(r *web.Request) (*web.Response, error) {
+			return web.Redirect("/register").WithInput(r.All()), nil
+		})
+		route.Get("/register", func(r *web.Request) (*web.Response, error) {
+			return web.JSON(map[string]any{
+				"email":                 r.Session().OldInput("email"),
+				"password":              r.Session().OldInput("password"),
+				"password_confirmation": r.Session().OldInput("password_confirmation"),
+				"current_password":      r.Session().OldInput("current_password"),
+			}), nil
+		})
+	}
+	client := serve(t, settings(), forms)
+
+	client.Post("/register", url.Values{
+		"email":                 {"taylor@example.com"},
+		"password":              {"secret"},
+		"password_confirmation": {"secret"},
+		"current_password":      {"older"},
+	}).AssertRedirect("/register")
+
+	client.Get("/register").AssertJSON(map[string]any{
+		"email":                 "taylor@example.com",
+		"password":              nil,
+		"password_confirmation": nil,
+		"current_password":      nil,
+	})
+}

@@ -247,10 +247,21 @@ func (s *Session) AgeFlash() {
 	s.setKeys(flashNew, nil)
 }
 
+// passwordFields are left out of old input, so a password is never written
+// to the session's store or sent back in a form.
+var passwordFields = []string{"password", "password_confirmation", "current_password"}
+
 // FlashInput flashes input, so the next request can show a form with what
-// the visitor typed.
+// the visitor typed. Password fields are left out.
 func (s *Session) FlashInput(input map[string]any) {
-	s.Flash(oldInputKey, input)
+	kept := make(map[string]any, len(input))
+	for key, value := range input {
+		if !slices.Contains(passwordFields, key) {
+			kept[key] = value
+		}
+	}
+
+	s.Flash(oldInputKey, kept)
 }
 
 // OldInput returns the value at key in the input the previous request
