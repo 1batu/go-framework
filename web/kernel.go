@@ -82,7 +82,9 @@ func (k *Kernel) config() *config.Config {
 	return k.Config
 }
 
-func (k *Kernel) encrypter() (*crypt.Encrypter, error) {
+// Encrypter returns the application's encrypter. It fails when the
+// application has no APP_KEY, or one that isn't valid for its cipher.
+func (k *Kernel) Encrypter() (*crypt.Encrypter, error) {
 	k.init()
 
 	return k.appEncrypter, k.encrypterErr

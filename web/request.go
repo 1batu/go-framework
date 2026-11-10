@@ -139,7 +139,7 @@ func (r *Request) Config() *config.Config {
 // Encrypter returns the application's encrypter. It fails when the
 // application has no valid key.
 func (r *Request) Encrypter() (*crypt.Encrypter, error) {
-	return r.state.kernel.encrypter()
+	return r.state.kernel.Encrypter()
 }
 
 // URLs returns a generator for URLs on the host this request arrived at.
