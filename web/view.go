@@ -19,9 +19,9 @@ import (
 //
 //	return web.View("posts.create", map[string]any{"tags": tags})
 //
-// The view renders when the response is sent, so middleware may still
-// change the response. A view that doesn't exist or fails to render makes
-// the response a 500.
+// The view renders right after the handler returns, before the middleware
+// around the route sees the response. A view that doesn't exist or fails to
+// render makes the response a 500.
 func View(name string, data any) *Response {
 	res := HTML("")
 	res.view = &viewRender{name: name, data: data}
@@ -32,7 +32,8 @@ func View(name string, data any) *Response {
 	return res
 }
 
-// Component returns a response that renders c, such as a templ component.
+// Component returns a response that renders c, such as a templ component,
+// with the request's context right after the handler returns.
 func Component(c interface {
 	Render(ctx context.Context, w io.Writer) error
 }) *Response {

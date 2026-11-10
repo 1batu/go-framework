@@ -176,7 +176,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-The component renders with the request's context when the response is sent, as a view does.
+The component renders with the request's context right after your handler returns, as a view does.
 
 <a name="testing-views"></a>
 ## Testing views

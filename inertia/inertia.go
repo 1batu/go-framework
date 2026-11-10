@@ -251,9 +251,9 @@ type page struct {
 // which is resources/js/pages/Users/Show.tsx, with its props.
 //
 // A full visit receives the root view with the page in it, and an Inertia
-// visit receives the page as JSON. The props resolve when the response is
-// sent, so a partial reload runs only the [Func] props it asks for. A route
-// without the [Middleware] makes the response a 500.
+// visit receives the page as JSON. The props resolve right after the
+// handler returns, and a partial reload runs only the [Func] props it asks
+// for. A route without the [Middleware] makes the response a 500.
 func Render(component string, props Props) *web.Response {
 	return web.HTML("").Then(func(r *web.Request, res *web.Response) error {
 		return render(r, res, component, props)
