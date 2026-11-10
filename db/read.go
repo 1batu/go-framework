@@ -23,6 +23,9 @@ func (q *Query) compileSelect() (string, []any, error) {
 	if q.err != nil {
 		return "", nil, q.err
 	}
+	if q.limitPer != "" && (q.limit != nil || q.offset > 0) {
+		return q.compileLimitPer()
+	}
 
 	var sb strings.Builder
 	var args []any
@@ -72,6 +75,65 @@ func (q *Query) compileSelect() (string, []any, error) {
 	sb.WriteString(q.lockSQL())
 
 	return sb.String(), args, nil
+}
+
+// compileLimitPer numbers each group's rows in the query's order, and keeps
+// the rows whose numbers fall in the limit and offset.
+func (q *Query) compileLimitPer() (string, []any, error) {
+	over := "partition by " + q.db.quote(q.limitPer)
+	var orderArgs []any
+	for i, order := range q.orders {
+		if i == 0 {
+			over += " order by "
+		} else {
+			over += ", "
+		}
+		over += order.SQL
+		orderArgs = append(orderArgs, order.Args...)
+	}
+
+	// The outer select names the query's columns, so a read of one column,
+	// such as Pluck's, doesn't read laravel_row too. Whole tables and raw
+	// expressions can't be named, so their rows have it.
+	outer := []string{}
+	for _, column := range q.columns {
+		name := column.SQL
+		if _, alias, ok := cutAlias(name); ok {
+			name = alias
+		} else if i := strings.LastIndex(name, "."); i >= 0 {
+			name = name[i+1:]
+		}
+		if name == "*" || strings.ContainsAny(name, "( ") {
+			outer = []string{}
+			break
+		}
+		outer = append(outer, name)
+	}
+	if len(outer) == 0 {
+		outer = []string{"*"}
+	}
+
+	inner := q.clone()
+	inner.limitPer, inner.limit, inner.offset, inner.orders, inner.lock = "", nil, 0, nil, ""
+	if len(inner.columns) == 0 {
+		table := q.table
+		if _, alias, ok := cutAlias(table); ok {
+			table = alias
+		}
+		inner.columns = []Expr{{SQL: q.db.quote(table) + ".*"}}
+	}
+	inner.columns = append(inner.columns, Expr{SQL: "row_number() over (" + over + ") as laravel_row", Args: orderArgs})
+	sql, args, err := inner.compileSelect()
+
+	var rows []string
+	if q.offset > 0 {
+		rows = append(rows, fmt.Sprintf("laravel_row > %d", q.offset))
+	}
+	if q.limit != nil {
+		rows = append(rows, fmt.Sprintf("laravel_row <= %d", q.offset+*q.limit))
+	}
+
+	return "select " + strings.Join(outer, ", ") + " from (" + sql + ") as laravel_table where " + strings.Join(rows, " and ") + " order by laravel_row", args, err
 }
 
 func (q *Query) conditionSQL(conditions []condition) (string, []any) {
