@@ -94,8 +94,13 @@ func TestToKeepsFullURLs(t *testing.T) {
 	if got := g.To("posts/1"); got != "https://example.com/posts/1" {
 		t.Errorf("To = %q", got)
 	}
-	if got := g.To("https://laravel.com/docs"); got != "https://laravel.com/docs" {
-		t.Errorf("To of a URL = %q", got)
+	if got := g.To("/login?next=https://example.com/billing"); got != "https://example.com/login?next=https://example.com/billing" {
+		t.Errorf("To of a path with a URL in its query = %q", got)
+	}
+	for _, link := range []string{"https://laravel.com/docs", "mailto:taylor@laravel.com", "//cdn.example.com/app.js", "#comments"} {
+		if got := g.To(link); got != link {
+			t.Errorf("To(%q) = %q, want it unchanged", link, got)
+		}
 	}
 }
 

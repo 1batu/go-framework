@@ -69,10 +69,11 @@ func (g *Generator) WithRoot(root string) *Generator {
 	return &clone
 }
 
-// To returns the URL to path. A path that is already a URL is returned
-// unchanged.
+// To returns the URL to path. A path that is already a URL, such as
+// https://laravel.com, //cdn.example.com/app.js, mailto:taylor@laravel.com,
+// or #comments, is returned unchanged.
 func (g *Generator) To(path string) string {
-	if strings.Contains(path, "://") || strings.HasPrefix(path, "//") || strings.HasPrefix(path, "#") {
+	if link, err := url.Parse(path); err == nil && (link.Scheme != "" || link.Host != "") || strings.HasPrefix(path, "#") {
 		return path
 	}
 

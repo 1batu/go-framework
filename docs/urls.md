@@ -130,7 +130,7 @@ When you have a path and no route name, such as a file in your `public` director
 r.URLs().To("/images/logo.png")   // "http://example.com/images/logo.png"
 ```
 
-`To` returns a value that is already a URL unchanged, so you may pass it a link that came from your data without checking which kind it is.
+`To` returns a value that is already a URL, such as `https://laravel.com/docs` or `mailto:taylor@laravel.com`, unchanged, so you may pass it a link that came from your data without checking which kind it is.
 
 To build URLs for another host, such as a link from your application to your marketing site, take a copy of the generator with another root:
 
