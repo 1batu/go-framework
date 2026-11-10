@@ -91,11 +91,6 @@ func (q *Query) fail(err error) *Query {
 	return c
 }
 
-// TableName returns the query's table.
-func (q *Query) TableName() string {
-	return q.table
-}
-
 // Select names the columns to read, which may have aliases, as in
 // "users.name as author". A query without Select reads every column.
 func (q *Query) Select(columns ...string) *Query {
