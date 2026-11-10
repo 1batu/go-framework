@@ -1,0 +1,496 @@
+package db_test
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/db"
+)
+
+// eachDatabase runs test on a SQLite file, and on PostgreSQL and MySQL when
+// OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL are set. Unlike each, it
+// creates no tables, so a test makes its own with names no other test uses.
+func eachDatabase(t *testing.T, test func(t *testing.T, conn *db.DB)) {
+	t.Helper()
+
+	for _, u := range databaseURLs(t) {
+		t.Run(u.name, func(t *testing.T) {
+			if u.url == "" {
+				t.Skip("no database URL is set")
+			}
+
+			test(t, open(t, u.url))
+		})
+	}
+}
+
+// eachIsolatedDatabase runs test on a database of its own, for a test that
+// drops every table or reads the migrations table: a new SQLite file, and a
+// new database on the PostgreSQL and MySQL servers, dropped afterward.
+func eachIsolatedDatabase(t *testing.T, test func(t *testing.T, conn *db.DB, url string)) {
+	t.Helper()
+
+	for _, u := range databaseURLs(t) {
+		t.Run(u.name, func(t *testing.T) {
+			if u.url == "" {
+				t.Skip("no database URL is set")
+			}
+
+			isolated := u.url
+			if u.name != "sqlite" {
+				isolated = createDatabase(t, u.url)
+			}
+			test(t, open(t, isolated), isolated)
+		})
+	}
+}
+
+func databaseURLs(t *testing.T) []struct{ name, url string } {
+	return []struct{ name, url string }{
+		{"sqlite", "sqlite:" + t.TempDir() + "/database.sqlite"},
+		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+	}
+}
+
+func open(t *testing.T, url string) *db.DB {
+	t.Helper()
+
+	conn, err := db.Open(db.Config{URL: url}, drivers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	return conn
+}
+
+// createDatabase creates a database with a new name on the server that
+// serverURL names, and drops it when the test ends.
+func createDatabase(t *testing.T, serverURL string) string {
+	t.Helper()
+
+	u, err := url.Parse(serverURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("%s_%d", strings.TrimPrefix(u.Path, "/"), time.Now().UnixNano())
+	u.Path = "/" + name
+
+	if err := db.CreateDatabase(t.Context(), db.Config{URL: u.String()}, drivers...); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		server := open(t, serverURL)
+		drop := "drop database if exists " + server.Dialect().Quote(name)
+		if server.Dialect() == db.Postgres {
+			drop += " with (force)"
+		}
+		if _, err := server.Exec(context.Background(), drop); err != nil {
+			t.Error(err)
+		}
+	})
+
+	return u.String()
+}
+
+func create(t *testing.T, conn *db.DB, table string, define func(table *db.Blueprint)) {
+	t.Helper()
+
+	ctx := t.Context()
+	if err := conn.Schema().DropIfExists(ctx, table); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Schema().Create(ctx, table, define); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Schema().DropIfExists(context.Background(), table) })
+}
+
+func TestCreatedTablesKeepEveryColumnTypesValues(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		create(t, conn, "schematest_columns", func(table *db.Blueprint) {
+			table.ID()
+			table.String("title").Length(100)
+			table.Char("code").Length(3)
+			table.Text("body").Nullable()
+			table.Integer("votes")
+			table.BigInteger("views").Unsigned()
+			table.SmallInteger("rank")
+			table.TinyInteger("level")
+			table.Float("ratio")
+			table.Double("score")
+			table.Decimal("price", 8, 2)
+			table.Boolean("published")
+			table.Enum("status", "draft", "published")
+			table.JSON("tags")
+			table.Date("published_on")
+			table.Time("starts_at")
+			table.DateTime("happens_at")
+			table.Timestamp("seen_at").Nullable()
+			table.Year("vintage")
+			table.Binary("avatar")
+			table.UUID("uuid")
+			table.ULID("ulid")
+			table.IPAddress("ip")
+			table.MACAddress("mac")
+			table.Timestamps()
+		})
+
+		at := time.Date(2026, 11, 10, 9, 30, 15, 0, time.UTC)
+		values := db.Values{
+			"title": "Hello", "code": "abc", "votes": -3, "views": 9_000_000_000, "rank": 7, "level": 1,
+			"ratio": 0.5, "score": 1.25, "price": "19.99", "published": true, "status": "published", "tags": `["go"]`,
+			"published_on": "2026-11-10", "starts_at": "09:30:15", "happens_at": at, "vintage": 2026,
+			"avatar": []byte{0, 1, 2}, "uuid": "8a1d4e1c-7a8f-4d5b-9f3e-2c6b1a0e9d47", "ulid": "01JCDX0000000000000000ABCD",
+			"ip": "192.168.0.1", "mac": "08:00:2b:01:02:03",
+		}
+		id, err := conn.Table("schematest_columns").InsertGetID(t.Context(), values)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var row struct {
+			Title     string
+			Code      string
+			Body      *string
+			Votes     int64
+			Views     int64
+			Price     string
+			Published bool
+			Status    string
+			HappensAt time.Time
+			SeenAt    *time.Time
+			Vintage   int64
+			Avatar    []byte
+			Ulid      string
+			CreatedAt *time.Time
+		}
+		if err := conn.Table("schematest_columns").Find(t.Context(), &row, id); err != nil {
+			t.Fatal(err)
+		}
+		if row.Title != "Hello" || row.Code != "abc" || row.Body != nil || row.Votes != -3 || row.Views != 9_000_000_000 ||
+			row.Price != "19.99" || !row.Published || row.Status != "published" || !row.HappensAt.Equal(at) ||
+			row.SeenAt != nil || row.Vintage != 2026 || string(row.Avatar) != "\x00\x01\x02" || row.Ulid != "01JCDX0000000000000000ABCD" {
+			t.Errorf("read back %+v", row)
+		}
+
+		// Columns are not null unless they're nullable, and an enum refuses
+		// a value it doesn't list.
+		missing := db.Values{}
+		for column, value := range values {
+			missing[column] = value
+		}
+		delete(missing, "title")
+		if _, err := conn.Table("schematest_columns").InsertGetID(t.Context(), missing); err == nil {
+			t.Error("a row without its title was inserted")
+		}
+		values["status"] = "archived"
+		if _, err := conn.Table("schematest_columns").InsertGetID(t.Context(), values); err == nil {
+			t.Error("an enum took a value it doesn't list")
+		}
+	})
+}
+
+func TestDefaultsFillColumnsThatAnInsertLeavesOut(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		create(t, conn, "schematest_defaults", func(table *db.Blueprint) {
+			table.ID()
+			table.String("name")
+			table.String("status").Default("it's scheduled")
+			table.Integer("seats").Default(180)
+			table.Boolean("international").Default(false)
+			table.Boolean("charter").Default(true)
+			table.JSON("movies").Default("[]")
+			table.Timestamp("booked_at").UseCurrent()
+			table.Date("flown_on").Default(db.Raw("(current_date)"))
+		})
+
+		id, err := conn.Table("schematest_defaults").InsertGetID(t.Context(), db.Values{"name": "LAX"})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var row struct {
+			Status        string
+			Seats         int64
+			International bool
+			Charter       bool
+			Movies        string
+			BookedAt      time.Time
+			FlownOn       time.Time
+		}
+		if err := conn.Table("schematest_defaults").Find(t.Context(), &row, id); err != nil {
+			t.Fatal(err)
+		}
+		if row.Status != "it's scheduled" || row.Seats != 180 || row.International || !row.Charter || row.Movies != "[]" {
+			t.Errorf("defaults are %+v", row)
+		}
+		if since := time.Since(row.BookedAt); since < -time.Minute || since > time.Minute || row.FlownOn.IsZero() {
+			t.Errorf("booked_at is %v and flown_on %v, want about now", row.BookedAt, row.FlownOn)
+		}
+	})
+}
+
+func TestUniqueIndexesAndForeignKeys(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		_ = conn.Schema().DropIfExists(ctx, "schematest_comments")
+		create(t, conn, "schematest_categories", func(table *db.Blueprint) {
+			table.ID()
+			table.String("slug").Unique()
+		})
+		create(t, conn, "schematest_comments", func(table *db.Blueprint) {
+			table.ID()
+			table.ForeignID("schematest_category_id").Constrained().CascadeOnDelete()
+			table.String("body")
+			table.Index("schematest_category_id", "body")
+		})
+
+		category, err := conn.Table("schematest_categories").InsertGetID(ctx, db.Values{"slug": "go"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Table("schematest_categories").InsertGetID(ctx, db.Values{"slug": "go"}); !db.IsUniqueViolation(err) {
+			t.Errorf("a second slug failed with %v, want a unique violation", err)
+		}
+		if err := conn.Table("schematest_comments").Insert(ctx, db.Values{"schematest_category_id": category, "body": "Nice"}); err != nil {
+			t.Fatal(err)
+		}
+		err = conn.Table("schematest_comments").Insert(ctx, db.Values{"schematest_category_id": category + 100, "body": "Orphan"})
+		if db.FailureOf(err) != db.ForeignKeyViolation {
+			t.Errorf("an orphan failed with %v, want a foreign key violation", err)
+		}
+
+		if _, err := conn.Table("schematest_categories").Where("id", "=", category).Delete(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if count, err := conn.Table("schematest_comments").Count(ctx); err != nil || count != 0 {
+			t.Errorf("%d comments (%v) outlived their category, want them deleted with it", count, err)
+		}
+
+		// The index names are conventional, so they can be dropped by name.
+		err = conn.Schema().Alter(ctx, "schematest_categories", func(table *db.Blueprint) {
+			table.DropUnique("schematest_categories_slug_unique")
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Table("schematest_categories").Insert(ctx, db.Values{"slug": "go"}, db.Values{"slug": "go"}); err != nil {
+			t.Errorf("two slugs failed after dropping the unique index: %v", err)
+		}
+
+		err = conn.Schema().Alter(ctx, "schematest_comments", func(table *db.Blueprint) {
+			table.RenameIndex("schematest_comments_schematest_category_id_body_index", "schematest_comments_lookup")
+			table.DropConstrainedForeignID("schematest_category_id")
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has, err := conn.Schema().HasColumn(ctx, "schematest_comments", "schematest_category_id"); err != nil || has {
+			t.Errorf("HasColumn = %t (%v) after dropping the foreign ID", has, err)
+		}
+	})
+}
+
+func TestAlterChangesTablesWithRows(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		create(t, conn, "schematest_users", func(table *db.Blueprint) {
+			table.ID()
+			table.String("name").Length(20)
+			table.String("bio")
+			table.String("legacy").Index()
+		})
+		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "Taylor", "bio": "Laravel", "legacy": "x"}); err != nil {
+			t.Fatal(err)
+		}
+
+		err := conn.Schema().Alter(ctx, "schematest_users", func(table *db.Blueprint) {
+			table.Integer("votes").Default(5)
+			table.String("email").Nullable().Unique()
+			table.String("name").Length(100).Nullable().Change()
+			table.RenameColumn("bio", "about")
+			table.DropColumn("legacy")
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var users []struct {
+			Name  *string
+			About string
+			Votes int64
+			Email *string
+		}
+		if err := conn.Table("schematest_users").Get(ctx, &users); err != nil {
+			t.Fatal(err)
+		}
+		want := "Taylor"
+		if diff := cmp.Diff([]struct {
+			Name  *string
+			About string
+			Votes int64
+			Email *string
+		}{{Name: &want, About: "Laravel", Votes: 5}}, users); diff != "" {
+			t.Errorf("rows differ (-want +got):\n%s", diff)
+		}
+		if has, err := conn.Schema().HasColumn(ctx, "schematest_users", "legacy"); err != nil || has {
+			t.Errorf("HasColumn(legacy) = %t (%v), want it dropped", has, err)
+		}
+
+		// The changed column takes NULL and longer names now.
+		long := strings.Repeat("a", 60)
+		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": long, "about": "-"}, db.Values{"name": nil, "about": "-"}); err != nil {
+			t.Errorf("the changed column refused a value it should take: %v", err)
+		}
+		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "a", "about": "-", "email": "a@b.c"}, db.Values{"name": "b", "about": "-", "email": "a@b.c"}); !db.IsUniqueViolation(err) {
+			t.Errorf("a second email failed with %v, want a unique violation", err)
+		}
+	})
+}
+
+func TestRenameAndDropTables(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		_ = conn.Schema().DropIfExists(ctx, "schematest_articles")
+		create(t, conn, "schematest_drafts", func(table *db.Blueprint) {
+			table.ID()
+			table.Text("body")
+		})
+
+		if err := conn.Schema().Rename(ctx, "schematest_drafts", "schematest_articles"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Schema().DropIfExists(context.Background(), "schematest_articles") })
+		for table, want := range map[string]bool{"schematest_drafts": false, "schematest_articles": true} {
+			if has, err := conn.Schema().HasTable(ctx, table); err != nil || has != want {
+				t.Errorf("HasTable(%s) = %t (%v), want %t", table, has, err, want)
+			}
+		}
+
+		if err := conn.Schema().Drop(ctx, "schematest_articles"); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Schema().Drop(ctx, "schematest_articles"); err == nil {
+			t.Error("Drop of a table that doesn't exist succeeded")
+		}
+		if err := conn.Schema().DropIfExists(ctx, "schematest_articles"); err != nil {
+			t.Errorf("DropIfExists of a table that doesn't exist failed: %v", err)
+		}
+	})
+}
+
+func TestSQLiteRebuildsKeepTheRowsThatReferToTheTable(t *testing.T) {
+	conn := open(t, "sqlite:"+t.TempDir()+"/rebuild.sqlite")
+	ctx := t.Context()
+	create(t, conn, "posts", func(table *db.Blueprint) {
+		table.ID()
+		table.ForeignID("parent_id").Nullable().References("posts").NullOnDelete()
+		table.String("title").Index()
+	})
+	create(t, conn, "comments", func(table *db.Blueprint) {
+		table.ID()
+		table.ForeignID("post_id").Constrained().CascadeOnDelete()
+	})
+	if _, err := conn.Exec(ctx, "create view titles as select title from posts"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Table("posts").Insert(ctx, db.Values{"id": 1, "parent_id": nil, "title": "First"}, db.Values{"id": 2, "parent_id": 1, "title": "Second"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Table("comments").Insert(ctx, db.Values{"post_id": 1}, db.Values{"post_id": 2}); err != nil {
+		t.Fatal(err)
+	}
+
+	// In a transaction with the checks on, dropping posts would delete the
+	// comments, so the rebuild refuses.
+	err := conn.Transaction(ctx, func(tx *db.DB) error {
+		return tx.Schema().Alter(ctx, "posts", func(table *db.Blueprint) {
+			table.String("title").Length(50).Change()
+		})
+	})
+	if err == nil || !strings.Contains(err.Error(), "`comments` refers to it") {
+		t.Errorf("the rebuild with checks on failed with %v", err)
+	}
+
+	err = conn.Schema().Alter(ctx, "posts", func(table *db.Blueprint) {
+		table.String("title").Length(50).Nullable().Change()
+		table.Timestamp("published_at").UseCurrent()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var counts struct {
+		Comments int64
+		Posts    int64
+		Titles   int64
+		Indexes  int64
+	}
+	err = conn.SelectOne(ctx, &counts, `select (select count(*) from comments) as comments, (select count(*) from posts where published_at is not null) as posts,
+		(select count(*) from titles) as titles, (select count(*) from sqlite_master where type = 'index' and name = 'posts_title_index') as indexes`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts != (struct{ Comments, Posts, Titles, Indexes int64 }{2, 2, 2, 1}) {
+		t.Errorf("after the rebuild: %+v, want 2 comments, 2 posts, 2 titles, and the index", counts)
+	}
+
+	// The foreign keys still hold, both ways.
+	if err := conn.Table("comments").Insert(ctx, db.Values{"post_id": 99}); db.FailureOf(err) != db.ForeignKeyViolation {
+		t.Errorf("an orphan comment failed with %v, want a foreign key violation", err)
+	}
+	if _, err := conn.Table("posts").Where("id", "=", 1).Delete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var parent *int64
+	if err := conn.Table("posts").Where("id", "=", 2).Value(ctx, "parent_id", &parent); err != nil || parent != nil {
+		t.Errorf("the second post's parent is %v (%v), want it set to NULL", parent, err)
+	}
+}
+
+func TestSQLiteRebuildsFailWhenTheyLeaveOrphans(t *testing.T) {
+	conn := open(t, "sqlite:"+t.TempDir()+"/orphans.sqlite")
+	ctx := t.Context()
+	create(t, conn, "users", func(table *db.Blueprint) { table.ID() })
+	create(t, conn, "posts", func(table *db.Blueprint) {
+		table.ID()
+		table.ForeignID("user_id")
+	})
+	if err := conn.Table("posts").Insert(ctx, db.Values{"user_id": 7}); err != nil {
+		t.Fatal(err)
+	}
+
+	err := conn.Schema().Alter(ctx, "posts", func(table *db.Blueprint) {
+		table.Foreign("user_id").References("users")
+	})
+	if err == nil || !strings.Contains(err.Error(), "leaves rows in `posts` that refer to rows missing from `users`") {
+		t.Errorf("adding a foreign key that rows break failed with %v", err)
+	}
+	if has, _ := conn.Schema().HasTable(ctx, "__temp__posts"); has {
+		t.Error("the failed rebuild left its table behind")
+	}
+}
+
+func TestBlueprintMistakesFailBeforeAnySQL(t *testing.T) {
+	conn := open(t, "sqlite::memory:")
+
+	err := conn.Schema().Create(t.Context(), "schematest_mistakes", func(table *db.Blueprint) {
+		table.ID()
+		table.Foreign("user_id")
+	})
+	if err == nil || !strings.Contains(err.Error(), "`schematest_mistakes_user_id_foreign` references no table") {
+		t.Errorf("a foreign key without a table failed with %v", err)
+	}
+	if has, _ := conn.Schema().HasTable(t.Context(), "schematest_mistakes"); has {
+		t.Error("the table was created anyway")
+	}
+}
