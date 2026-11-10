@@ -107,7 +107,7 @@ func TestAnEncryptedCookieTooLargeForBrowsersFails(t *testing.T) {
 
 	client.Post("/preferences", nil).
 		AssertStatus(http.StatusInternalServerError).
-		AssertSee("the encrypted preferences cookie is")
+		AssertSee("the preferences cookie is")
 
 	cfg.App.Debug = false
 	cfg.App.Env = config.Production

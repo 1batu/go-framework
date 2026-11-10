@@ -175,6 +175,9 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 	default:
 		res = k.Handler.Respond(r)
 	}
+	if err := r.ensureBrowsersKeep(res.cookies); err != nil {
+		res = k.renderError(r, err)
+	}
 
 	if res.Header.Get(RequestIDHeader) == "" {
 		res.Header.Set(RequestIDHeader, r.ID())

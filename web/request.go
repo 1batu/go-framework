@@ -491,6 +491,32 @@ func (r *Request) finishCookie(c *http.Cookie) *http.Cookie {
 	return &sent
 }
 
+// browserCookieLimit is the largest cookie browsers keep, in bytes.
+const browserCookieLimit = 4096
+
+// ensureBrowsersKeep fails when a cookie is too large for a browser to keep,
+// which would silently lose it, such as a session the cookie driver keeps.
+// In production the failure is only reported, so one large cookie doesn't
+// take a page down.
+func (r *Request) ensureBrowsersKeep(cookies []*http.Cookie) error {
+	for _, c := range cookies {
+		size := len(c.Name) + len("=") + len(cookie.Escape(c.Value))
+		if size <= browserCookieLimit {
+			continue
+		}
+
+		err := fmt.Errorf(
+			"web: the %s cookie is %d bytes, and browsers ignore cookies over %d bytes, so they won't keep it: store less in it, or, for the session cookie, choose another session driver",
+			c.Name, size, browserCookieLimit)
+		if cfg := r.Config(); cfg.App.Debug || cfg.App.Env == config.Testing {
+			return err
+		}
+		r.Report(err)
+	}
+
+	return nil
+}
+
 // HasValidSignature reports whether the request's URL carries a signature
 // that matches it and hasn't expired.
 func (r *Request) HasValidSignature() bool {
