@@ -15,6 +15,7 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
@@ -258,6 +259,22 @@ func TestTheFileSessionDriverKeepsSessionsInStorage(t *testing.T) {
 	if len(sessions) != 1 {
 		t.Errorf("found %d session files, want 1", len(sessions))
 	}
+}
+
+func TestASessionStoreOfYourOwnTakesAnyDriverName(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Session.Driver = "redis"
+
+	client := laraveltest.New(t, laravel.Options{
+		Config: cfg,
+		Routes: routes(),
+		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Replace(middleware.StartSession{Store: session.NewMemoryStore(cfg.Session.Lifetime)})
+		},
+	})
+
+	client.Post("/name", url.Values{"name": {"Taylor"}}).AssertNoContent()
+	client.Get("/name").AssertSee("name: Taylor")
 }
 
 func TestNewReportsWhatIsWrong(t *testing.T) {

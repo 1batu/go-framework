@@ -110,14 +110,15 @@ func New(options Options) (*App, error) {
 		return nil, err
 	}
 
-	store, err := sessionStore(cfg)
-	if err != nil {
-		return nil, err
-	}
-
+	store, storeErr := sessionStore(cfg)
 	m := defaultMiddleware(cfg, store)
 	if options.Middleware != nil {
 		options.Middleware(m, cfg)
+	}
+	// An unknown driver is fine once the app has replaced StartSession
+	// with one that has its own store.
+	if !keepsCookieSessions(m) {
+		storeErr = nil
 	}
 
 	router := routing.New()
@@ -143,7 +144,7 @@ func New(options Options) (*App, error) {
 
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 	handler, routesErr := router.Handler()
-	if err := errors.Join(proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+	if err := errors.Join(storeErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
 		return nil, err
 	}
 
@@ -285,6 +286,16 @@ func sessionStore(cfg *config.Config) (session.Store, error) {
 	default:
 		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, or memory, or replace the StartSession middleware with one that has your store", driver)
 	}
+}
+
+// keepsCookieSessions reports whether the middleware still has a
+// StartSession without a store, which keeps each session in a cookie.
+func keepsCookieSessions(m *Middleware) bool {
+	return slices.ContainsFunc(slices.Concat(m.Global, m.Web, m.API), func(mw web.Middleware) bool {
+		start, ok := mw.(middleware.StartSession)
+
+		return ok && start.Store == nil
+	})
 }
 
 func newLogger(cfg *config.Config) *slog.Logger {
