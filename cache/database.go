@@ -1,7 +1,6 @@
 package cache
 
 import (
-	"bytes"
 	"context"
 	"sync/atomic"
 	"time"
@@ -92,13 +91,8 @@ func (d *DatabaseStore) CompareAndSwap(ctx context.Context, key string, old, val
 	}
 	live := d.conn.Table(d.table).Where("key", "=", key).Where("value", "=", current).Where("expiration", ">", now.Unix())
 	swapped, err := live.Update(ctx, values)
-	if err != nil || swapped > 0 || !bytes.Equal(old, value) {
-		return swapped > 0, err
-	}
 
-	// MySQL counts only the rows an update changes, so a swap that writes
-	// what the row already holds counts none.
-	return live.Exists(ctx)
+	return swapped > 0, err
 }
 
 // Increment runs in a transaction that locks the row, as Laravel's
@@ -155,13 +149,8 @@ func (d *DatabaseStore) AcquireLock(ctx context.Context, name, owner string, ttl
 			return q.Where("owner", "=", owner).OrWhere("expiration", "<=", now.Unix())
 		}).
 		Update(ctx, db.Values{"owner": owner, "expiration": expires})
-	if err != nil {
+	if err != nil || taken == 0 {
 		return false, err
-	}
-	if taken == 0 {
-		// MySQL counts only the rows an update changes, so an owner that
-		// takes its own lock again within a second counts none.
-		return d.conn.Table(d.lockTable).Where("key", "=", name).Where("owner", "=", owner).Where("expiration", "=", expires).Exists(ctx)
 	}
 	d.prune(ctx, now)
 
