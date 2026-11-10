@@ -85,6 +85,7 @@ func TestDomainRoutesKeepTheRootsSchemeAndPort(t *testing.T) {
 		"https://localhost:8443": "https://acme.example.com:8443/dashboard",
 		"http://[::1]:8000":      "http://acme.example.com:8000/dashboard",
 		"http://[::1]":           "http://acme.example.com/dashboard",
+		"HTTPS://Localhost:443/": "https://acme.example.com/dashboard",
 	} {
 		got, err := generator().WithRoot(root).Route("tenant.home", Params{"account": "acme"})
 		if err != nil || got != want {
@@ -223,16 +224,26 @@ func TestPreviousKeysVerifyButNeverSign(t *testing.T) {
 	}
 }
 
-func TestSignedHomeRouteVerifies(t *testing.T) {
-	g := generator()
+func TestSignedRoutesVerifyOnTheirOwnHost(t *testing.T) {
+	g := generator().WithRoot("https://localhost:8443")
 
-	link, err := g.SignedRoute("home", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	for _, test := range []struct {
+		name   string
+		params Params
+		root   string
+		path   string
+	}{
+		{"home", nil, "https://localhost:8443", "/"},
+		{"tenant.home", Params{"account": "Acme"}, "https://ACME.example.com:8443", "/dashboard/"},
+	} {
+		link, err := g.SignedRoute(test.name, test.params)
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	_, query, _ := strings.Cut(link, "?")
-	if err := g.Verify("/", query); err != nil {
-		t.Errorf("Verify(%q) = %v, want nil", link, err)
+		_, query, _ := strings.Cut(link, "?")
+		if err := g.WithRoot(test.root).Verify(test.path, query); err != nil {
+			t.Errorf("Verify(%q) from %s = %v, want nil", link, test.root, err)
+		}
 	}
 }
