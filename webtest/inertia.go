@@ -33,7 +33,7 @@ func (res *Response) page() (*inertiaPage, bool) {
 		start := strings.Index(body, pageScript)
 		end := strings.Index(body[max(start, 0):], "</script>")
 		if start < 0 || end < 0 {
-			res.t.Errorf("the response isn't an Inertia page\n%s", res.summary())
+			res.fail("the response isn't an Inertia page")
 			return nil, false
 		}
 		body = body[start+len(pageScript) : start+end]
@@ -41,7 +41,7 @@ func (res *Response) page() (*inertiaPage, bool) {
 
 	var page inertiaPage
 	if err := json.Unmarshal([]byte(body), &page); err != nil {
-		res.t.Errorf("the response's Inertia page isn't valid JSON: %v\n%s", err, res.summary())
+		res.fail("the response's Inertia page isn't valid JSON: %v", err)
 		return nil, false
 	}
 
@@ -54,7 +54,7 @@ func (res *Response) AssertInertia(component string) *Response {
 	res.t.Helper()
 
 	if page, ok := res.page(); ok && page.Component != component {
-		res.t.Errorf("the Inertia page is %q, want %q", page.Component, component)
+		res.fail("the Inertia page is %q, want %q", page.Component, component)
 	}
 
 	return res
@@ -72,11 +72,11 @@ func (res *Response) AssertProp(path string, want any) *Response {
 
 	got, found := dot.Get(page.Props, path)
 	if !found {
-		res.t.Errorf("the Inertia page has no prop %q; its props are %v", path, page.Props)
+		res.fail("the Inertia page has no prop %q; its props are %v", path, page.Props)
 		return res
 	}
 	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
-		res.t.Errorf("Inertia prop %q differs (-want +got):\n%s", path, diff)
+		res.fail("Inertia prop %q differs (-want +got):\n%s", path, diff)
 	}
 
 	return res
@@ -89,7 +89,7 @@ func (res *Response) AssertPropMissing(path string) *Response {
 
 	if page, ok := res.page(); ok {
 		if got, found := dot.Get(page.Props, path); found {
-			res.t.Errorf("the Inertia page has %v at %q, want nothing", got, path)
+			res.fail("the Inertia page has %v at %q, want nothing", got, path)
 		}
 	}
 
@@ -106,14 +106,17 @@ func (res *Response) AssertDeferred(props ...string) *Response {
 		return res
 	}
 
+	var deferred, missing []string
+	for _, group := range page.DeferredProps {
+		deferred = append(deferred, group...)
+	}
 	for _, prop := range props {
-		deferred := false
-		for _, group := range page.DeferredProps {
-			deferred = deferred || slices.Contains(group, prop)
+		if !slices.Contains(deferred, prop) {
+			missing = append(missing, prop)
 		}
-		if !deferred {
-			res.t.Errorf("the Inertia page doesn't defer %q; it defers %v", prop, page.DeferredProps)
-		}
+	}
+	if len(missing) > 0 {
+		res.fail("the Inertia page doesn't defer %q; it defers %v", missing, page.DeferredProps)
 	}
 
 	return res

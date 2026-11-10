@@ -6,14 +6,16 @@ import (
 	"strings"
 )
 
-// Get returns the value at path and whether it exists. A numeric segment
-// indexes a slice.
-func Get(data map[string]any, path string) (any, bool) {
-	if value, ok := data[path]; ok {
-		return value, true
+// Get returns the value at path in data, a map or a slice, and whether it
+// exists. A numeric segment indexes a slice.
+func Get(data any, path string) (any, bool) {
+	if fields, ok := data.(map[string]any); ok {
+		if value, ok := fields[path]; ok {
+			return value, true
+		}
 	}
 
-	var current any = data
+	current := data
 	for segment := range strings.SplitSeq(path, ".") {
 		switch node := current.(type) {
 		case map[string]any:
