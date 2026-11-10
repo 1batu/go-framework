@@ -31,6 +31,7 @@ type Config struct {
 	Server   Server
 	Session  Session
 	Database Database
+	Cache    Cache
 	Log      Log
 	Inertia  Inertia
 }
@@ -44,6 +45,22 @@ type Database struct {
 	// MaxConnections is the most connections the pool opens at once, from
 	// DB_MAX_CONNECTIONS.
 	MaxConnections int
+}
+
+// Cache holds the cache's settings.
+type Cache struct {
+	// Store is where cached values are kept, from CACHE_STORE: memory,
+	// database, or discard.
+	Store string
+	// Prefix goes in front of every key, from CACHE_PREFIX, so applications
+	// that share a store don't read each other's values. The default comes
+	// from the application's name, such as laravel_cache_.
+	Prefix string
+	// Table is the database store's table, from DB_CACHE_TABLE.
+	Table string
+	// LockTable is the database store's table for locks, from
+	// DB_CACHE_LOCK_TABLE.
+	LockTable string
 }
 
 // App holds the settings that describe the application itself.
@@ -108,8 +125,10 @@ type Server struct {
 // Path, Domain, Secure, and SameSite.
 type Session struct {
 	// Driver is where session data is kept, from SESSION_DRIVER: cookie,
-	// file, or memory.
+	// file, database, or memory.
 	Driver string
+	// Table is the database driver's table, from SESSION_TABLE.
+	Table string
 	// Lifetime is how long an idle session lasts, from SESSION_LIFETIME in
 	// minutes.
 	Lifetime time.Duration
@@ -191,6 +210,7 @@ func FromEnv(env *Env) *Config {
 		Server: serverFromEnv(env, cloud),
 		Session: Session{
 			Driver:        strings.ToLower(env.String("SESSION_DRIVER", "cookie")),
+			Table:         env.String("SESSION_TABLE", "sessions"),
 			Lifetime:      time.Duration(Value(env, "SESSION_LIFETIME", 120, parseCount)) * time.Minute,
 			ExpireOnClose: env.Bool("SESSION_EXPIRE_ON_CLOSE", false),
 			Encrypt:       env.Bool("SESSION_ENCRYPT", false),
@@ -204,6 +224,12 @@ func FromEnv(env *Env) *Config {
 		Database: Database{
 			URL:            env.String("DATABASE_URL", ""),
 			MaxConnections: Value(env, "DB_MAX_CONNECTIONS", 10, parseCount),
+		},
+		Cache: Cache{
+			Store:     strings.ToLower(env.String("CACHE_STORE", "memory")),
+			Prefix:    env.String("CACHE_PREFIX", slug(name)+"_cache_"),
+			Table:     env.String("DB_CACHE_TABLE", "cache"),
+			LockTable: env.String("DB_CACHE_LOCK_TABLE", "cache_locks"),
 		},
 		Log: Log{
 			Level:  Value(env, "LOG_LEVEL", slog.LevelInfo, parseLevel),

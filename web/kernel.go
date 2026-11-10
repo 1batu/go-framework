@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
@@ -69,6 +70,9 @@ type Kernel struct {
 	ViewFuncs template.FuncMap
 	// DB is the application's database. Nil means it has none.
 	DB *db.DB
+	// Cache is the application's cache. Nil means a memory cache of the
+	// kernel's own.
+	Cache *cache.Cache
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
@@ -113,6 +117,9 @@ func (k *Kernel) init() {
 	k.once.Do(func() {
 		if k.Config == nil {
 			k.Config = config.Default()
+		}
+		if k.Cache == nil {
+			k.Cache = cache.New(cache.NewMemoryStore(), "")
 		}
 
 		app := k.Config.App

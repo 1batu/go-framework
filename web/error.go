@@ -24,8 +24,9 @@ var ErrShutdown = errors.New("web: the server shut down while the request was in
 //	return &web.Error{Status: http.StatusNotFound}
 //
 // A handler responds with a status directly with [Abort]. Any error can
-// choose its status by having a StatusCode() int method. An error without
-// one is a 500.
+// choose its status by having a StatusCode() int method, and add headers to
+// its response with a Header() http.Header method. An error without a
+// status is a 500.
 type Error struct {
 	// Status is the response's status code.
 	Status int
@@ -234,6 +235,14 @@ func (k *Kernel) renderError(r *Request, err error) *Response {
 	}
 
 	res := k.errorResponse(r, err)
+	// An error with a Header method, such as a rate limit's, adds its
+	// headers to whichever response renders it.
+	if withHeader, ok := errors.AsType[interface {
+		error
+		Header() http.Header
+	}](err); ok {
+		maps.Copy(res.Header, withHeader.Header())
+	}
 	if k.Errors.Respond != nil {
 		res = k.Errors.Respond(r, res, err)
 	}

@@ -42,6 +42,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/dot"
 )
 
@@ -153,6 +154,9 @@ type Input struct {
 	// the rule each fails, such as integer for text in an int field. Their
 	// rules don't run.
 	Invalid map[string]Failure
+	// DB is the database that rules such as rule.Unique query. r.Validate
+	// passes the request's.
+	DB *db.DB
 }
 
 // A Validator checks input against rules.
@@ -169,7 +173,7 @@ type Validator struct {
 // Validate panics when a rule's key names no field of in.Type, such as a
 // misspelled field, because the rules can never pass as written.
 func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
-	run := &run{validator: v, data: withFiles(in), root: in.Type, counts: map[string]map[string]int{}}
+	run := &run{validator: v, data: withFiles(in), root: in.Type, db: in.DB, counts: map[string]map[string]int{}}
 	failed := map[string][]string{}
 	for path, failure := range in.Invalid {
 		failed[path] = []string{run.message(run.field(path), &failure)}
@@ -205,6 +209,7 @@ type run struct {
 	validator Validator
 	data      map[string]any
 	root      reflect.Type
+	db        *db.DB
 	// counts holds each pattern's values, counted the first time a rule
 	// asks whether one is repeated.
 	counts map[string]map[string]int

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
@@ -156,6 +157,17 @@ func (r *Request) DB() *db.DB {
 	}
 
 	return db.Unavailable(errors.New("web: the application has no database: set DATABASE_URL"))
+}
+
+// Cache returns the application's cache, which CACHE_STORE picks:
+//
+//	count, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int64, error) {
+//		return r.DB().Table("users").Count(ctx)
+//	})
+func (r *Request) Cache() *cache.Cache {
+	r.state.kernel.init()
+
+	return r.state.kernel.Cache
 }
 
 // Encrypter returns the application's encrypter. It fails when the

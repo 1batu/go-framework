@@ -1,0 +1,82 @@
+package middleware
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/web"
+)
+
+// Throttle limits how many requests each client may make to the routes it
+// runs on, counted in the application's cache:
+//
+//	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(60)}).
+//		Post("/messages", messages.Store)
+//
+// It counts each client by IP address, as the trusted proxies report it. A
+// request over the limit doesn't reach the handler: it gets a 429 with a
+// Retry-After header. Every response says how many requests are left, in
+// X-RateLimit-Limit and X-RateLimit-Remaining.
+//
+// Routes with the same limits share each client's count, unless their
+// throttles have different buckets.
+type Throttle struct {
+	// Limit is how many requests a client may make. The zero Limit is 60
+	// a minute.
+	Limit rate.Limit
+	// And are more limits that a request must also be within, such as
+	// rate.PerDay(1000) on top of a per-minute Limit. A request over one of
+	// them counts against none.
+	And []rate.Limit
+	// Bucket gives the routes a count of their own, apart from other
+	// routes with the same limits.
+	Bucket string
+	// Global counts every client's requests together, rather than each
+	// client's on its own. Give a global throttle a Bucket too, so it
+	// doesn't share its count with another route's.
+	Global bool
+}
+
+func (m Throttle) Handle(r *web.Request, next web.Next) *web.Response {
+	limit := m.Limit
+	if limit == (rate.Limit{}) {
+		limit = rate.PerMinute(60)
+	}
+
+	quota, err := rate.Attempt(r.Context(), r.Cache(), m.key(r, limit), limit, m.And...)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	res := next(r)
+
+	// An inner throttle, or the handler's own rate limit, may have left
+	// fewer requests than this one, and the client should see the fewest.
+	if reported, err := strconv.Atoi(res.Header.Get("X-RateLimit-Remaining")); err == nil && reported <= quota.Remaining {
+		return res
+	}
+	res.Header.Set("X-RateLimit-Limit", strconv.Itoa(quota.Limit))
+	res.Header.Set("X-RateLimit-Remaining", strconv.Itoa(quota.Remaining))
+
+	return res
+}
+
+// key names whose requests count together.
+func (m Throttle) key(r *web.Request, limit rate.Limit) string {
+	var key strings.Builder
+	key.WriteString("throttle:" + limit.String())
+	for _, more := range m.And {
+		key.WriteString(":" + more.String())
+	}
+	if m.Bucket != "" {
+		key.WriteString("|bucket:" + strconv.Quote(m.Bucket))
+	}
+	if m.Global {
+		key.WriteString("|global")
+	} else {
+		key.WriteString("|ip:" + r.IP())
+	}
+
+	return key.String()
+}

@@ -1,0 +1,187 @@
+package cache
+
+import (
+	"bytes"
+	"context"
+	"sync/atomic"
+	"time"
+
+	"github.com/laravel/go-framework/db"
+)
+
+// DatabaseStore keeps values in a database table that every server shares,
+// and locks in a second table. The tables have Laravel's columns: key,
+// value, and expiration for values, and key, owner, and expiration for
+// locks, where expiration is a Unix time in seconds. A lifetime rounds up
+// to the next whole second.
+//
+// The store deletes expired rows about once an hour.
+type DatabaseStore struct {
+	conn      *db.DB
+	table     string
+	lockTable string
+	// pruned is when expired rows were last deleted, in Unix seconds.
+	pruned atomic.Int64
+}
+
+// NewDatabaseStore returns a store that keeps values in table and locks in
+// lockTable, such as cache and cache_locks.
+func NewDatabaseStore(conn *db.DB, table, lockTable string) *DatabaseStore {
+	d := &DatabaseStore{conn: conn, table: table, lockTable: lockTable}
+	d.pruned.Store(time.Now().Unix())
+
+	return d
+}
+
+// expiration returns the Unix second at which a value written now with ttl
+// expires. It rounds up, so a value lives at least ttl.
+func expiration(now time.Time, ttl time.Duration) int64 {
+	return now.Add(ttl + time.Second - 1).Unix()
+}
+
+func (d *DatabaseStore) Get(ctx context.Context, key string) ([]byte, error) {
+	var rows []struct {
+		Value      string
+		Expiration int64
+	}
+	err := d.conn.Table(d.table).Select("value", "expiration").Where("key", "=", key).Get(ctx, &rows)
+	if err != nil || len(rows) == 0 || rows[0].Expiration <= time.Now().Unix() {
+		return nil, err
+	}
+
+	return []byte(rows[0].Value), nil
+}
+
+func (d *DatabaseStore) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	now := time.Now()
+	row := db.Values{"key": key, "value": string(value), "expiration": expiration(now, ttl)}
+	if _, err := d.conn.Table(d.table).Upsert(ctx, []db.Values{row}, []string{"key"}, nil); err != nil {
+		return err
+	}
+	d.prune(ctx, now)
+
+	return nil
+}
+
+func (d *DatabaseStore) CompareAndSwap(ctx context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {
+	now := time.Now()
+	expires := expiration(now, ttl)
+	values := db.Values{"value": string(value), "expiration": expires}
+
+	if old == nil {
+		inserted, err := d.conn.Table(d.table).InsertOrIgnore(ctx, db.Values{"key": key, "value": string(value), "expiration": expires})
+		if err != nil || inserted > 0 {
+			return inserted > 0, err
+		}
+
+		// The key has a row, which may have expired and may be replaced.
+		replaced, err := d.conn.Table(d.table).Where("key", "=", key).Where("expiration", "<=", now.Unix()).Update(ctx, values)
+		if err != nil || replaced == 0 {
+			return false, err
+		}
+		d.prune(ctx, now)
+
+		return true, nil
+	}
+
+	live := d.conn.Table(d.table).Where("key", "=", key).Where("value", "=", string(old)).Where("expiration", ">", now.Unix())
+	swapped, err := live.Update(ctx, values)
+	if err != nil || swapped > 0 || !bytes.Equal(old, value) {
+		return swapped > 0, err
+	}
+
+	// MySQL counts only the rows an update changes, so a swap that writes
+	// what the row already holds counts none.
+	return live.Exists(ctx)
+}
+
+// Increment runs in a transaction that locks the row, as Laravel's
+// database store does, so increments that race add up.
+func (d *DatabaseStore) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
+	var total int64
+	var found bool
+	err := d.conn.Transaction(ctx, func(tx *db.DB) error {
+		var rows []string
+		err := tx.Table(d.table).Where("key", "=", key).Where("expiration", ">", time.Now().Unix()).LockForUpdate().Pluck(ctx, "value", &rows)
+		if err != nil || len(rows) == 0 {
+			return err
+		}
+
+		value, n, err := incremented([]byte(rows[0]), by)
+		if err != nil {
+			return err
+		}
+		total, found = n, true
+		_, err = tx.Table(d.table).Where("key", "=", key).Update(ctx, db.Values{"value": string(value)})
+
+		return err
+	})
+
+	return total, found, err
+}
+
+func (d *DatabaseStore) Forget(ctx context.Context, key string) error {
+	_, err := d.conn.Table(d.table).Where("key", "=", key).Delete(ctx)
+
+	return err
+}
+
+func (d *DatabaseStore) Flush(ctx context.Context) error {
+	_, err := d.conn.Table(d.table).Delete(ctx)
+
+	return err
+}
+
+// AcquireLock inserts the lock's row, or takes over a row whose lock has
+// expired or that owner already holds.
+func (d *DatabaseStore) AcquireLock(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
+	now := time.Now()
+	expires := expiration(now, ttl)
+
+	inserted, err := d.conn.Table(d.lockTable).InsertOrIgnore(ctx, db.Values{"key": name, "owner": owner, "expiration": expires})
+	if err != nil || inserted > 0 {
+		return inserted > 0, err
+	}
+
+	taken, err := d.conn.Table(d.lockTable).
+		Where("key", "=", name).
+		WhereGroup(func(q *db.Query) *db.Query {
+			return q.Where("owner", "=", owner).OrWhere("expiration", "<=", now.Unix())
+		}).
+		Update(ctx, db.Values{"owner": owner, "expiration": expires})
+	if err != nil {
+		return false, err
+	}
+	if taken == 0 {
+		// MySQL counts only the rows an update changes, so an owner that
+		// takes its own lock again within a second counts none.
+		return d.conn.Table(d.lockTable).Where("key", "=", name).Where("owner", "=", owner).Where("expiration", "=", expires).Exists(ctx)
+	}
+	d.prune(ctx, now)
+
+	return true, nil
+}
+
+func (d *DatabaseStore) ReleaseLock(ctx context.Context, name, owner string) (bool, error) {
+	q := d.conn.Table(d.lockTable).Where("key", "=", name).Where("expiration", ">", time.Now().Unix())
+	if owner != "" {
+		q = q.Where("owner", "=", owner)
+	}
+	deleted, err := q.Delete(ctx)
+
+	return deleted > 0, err
+}
+
+// prune deletes expired values and locks when an hour has passed since it
+// last did. Of several writes that find the hour has passed, one prunes.
+// Pruning is housekeeping that the write it follows doesn't depend on, so
+// a failure waits for the next hour's try rather than failing the write.
+func (d *DatabaseStore) prune(ctx context.Context, now time.Time) {
+	last := d.pruned.Load()
+	if now.Unix()-last < 3600 || !d.pruned.CompareAndSwap(last, now.Unix()) {
+		return
+	}
+
+	_, _ = d.conn.Table(d.table).Where("expiration", "<=", now.Unix()).Delete(ctx)
+	_, _ = d.conn.Table(d.lockTable).Where("expiration", "<=", now.Unix()).Delete(ctx)
+}

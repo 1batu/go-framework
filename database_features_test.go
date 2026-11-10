@@ -1,0 +1,342 @@
+package laravel_test
+
+import (
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"time"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/mysql"
+	"github.com/laravel/go-framework/db/postgres"
+	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
+)
+
+// eachDatabase runs test with a configuration for a SQLite file, and for
+// PostgreSQL and MySQL when OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL
+// are set, and a connection on which the tables already exist.
+func eachDatabase(t *testing.T, test func(t *testing.T, cfg *config.Config, conn *db.DB)) {
+	t.Helper()
+
+	for _, u := range []struct{ name, url string }{
+		{"sqlite", "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")},
+		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+	} {
+		t.Run(u.name, func(t *testing.T) {
+			if u.url == "" {
+				t.Skip("no database URL is set")
+			}
+			conn, err := db.Open(db.Config{URL: u.url}, databaseDrivers...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+			createFeatureTables(t, conn)
+
+			cfg := laraveltest.Config()
+			cfg.Database.URL = u.url
+			cfg.Session.Table = "apptest_sessions"
+			cfg.Cache.Table, cfg.Cache.LockTable = "apptest_cache", "apptest_cache_locks"
+			test(t, cfg, conn)
+		})
+	}
+}
+
+var databaseDrivers = []db.Driver{sqlite.Driver, postgres.Driver, mysql.Driver}
+
+func createFeatureTables(t *testing.T, conn *db.DB) {
+	t.Helper()
+
+	id, text := "integer primary key autoincrement", "text"
+	switch conn.Dialect() {
+	case db.Postgres:
+		id = "bigserial primary key"
+	case db.MySQL, db.MariaDB:
+		id, text = "bigint unsigned auto_increment primary key", "mediumtext"
+	}
+	key := conn.Dialect().Quote("key")
+
+	for _, statement := range []string{
+		"drop table if exists apptest_users",
+		"drop table if exists apptest_teams",
+		"drop table if exists apptest_sessions",
+		"drop table if exists apptest_cache",
+		"drop table if exists apptest_cache_locks",
+		"create table apptest_teams (id " + id + ", name varchar(255) not null)",
+		"create table apptest_users (id " + id + ", email varchar(255) not null unique)",
+		"create table apptest_sessions (id varchar(255) primary key, user_id bigint null, ip_address varchar(45) null, user_agent text null, payload " + text + " not null, last_activity integer not null)",
+		"create table apptest_cache (" + key + " varchar(255) primary key, value " + text + " not null, expiration bigint not null)",
+		"create table apptest_cache_locks (" + key + " varchar(255) primary key, owner varchar(255) not null, expiration bigint not null)",
+		"insert into apptest_teams (name) values ('Laravel')",
+		"insert into apptest_users (email) values ('taylor@laravel.com')",
+		"insert into apptest_users (email) values ('abigail@laravel.com')",
+	} {
+		if _, err := conn.Exec(t.Context(), statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+}
+
+type joinTeam struct {
+	Email  string `json:"email"`
+	TeamID int64  `json:"team_id"`
+}
+
+func (joinTeam) Rules() validation.Rules {
+	return validation.Rules{
+		"email":   {rule.Required, rule.Email, rule.Unique("apptest_users", "email")},
+		"team_id": {rule.Required, rule.Exists("apptest_teams", "id")},
+	}
+}
+
+type updateEmail struct {
+	Email string `json:"email"`
+}
+
+func membershipRoutes(route *routing.Router) {
+	route.Post("/members", func(r *web.Request) *web.Response {
+		var form joinTeam
+		if err := r.Validate(&form); err != nil {
+			return web.Fail(err)
+		}
+		return web.NoContent()
+	})
+	route.Put("/users/{user}/email", func(r *web.Request) *web.Response {
+		id, err := r.PathInt("user")
+		if err != nil {
+			return web.Fail(err)
+		}
+		var form updateEmail
+		if err := r.Validate(&form, validation.Rules{
+			"email": {rule.Required, rule.Unique("apptest_users", "email").Ignore(id)},
+		}); err != nil {
+			return web.Fail(err)
+		}
+		return web.NoContent()
+	})
+}
+
+func TestUniqueAndExistsQueryTheRequestsDatabase(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		client := laraveltest.New(t, laravel.Options{
+			Config:  cfg,
+			Drivers: databaseDrivers,
+			Routes:  laravel.Routes{API: membershipRoutes},
+		})
+
+		client.PostJSON("/api/members", map[string]any{"email": "taylor@laravel.com", "team_id": 99}).
+			AssertStatus(422).
+			AssertInvalidMessage("email", "The email has already been taken.").
+			AssertInvalidMessage("team_id", "The selected team id is invalid.")
+
+		client.PostJSON("/api/members", map[string]any{"email": "jess@laravel.com", "team_id": 1}).AssertNoContent()
+
+		// A form sends the team as text.
+		client.Post("/api/members", url.Values{"email": {"jess@laravel.com"}, "team_id": {"1"}}).AssertNoContent()
+		client.Post("/api/members", url.Values{"email": {"jess@laravel.com"}, "team_id": {"2"}}).
+			AssertInvalidMessage("team_id", "The selected team id is invalid.")
+
+		// Each user's own address is ignored, but not another user's.
+		client.PutJSON("/api/users/1/email", map[string]any{"email": "taylor@laravel.com"}).AssertNoContent()
+		client.PutJSON("/api/users/2/email", map[string]any{"email": "taylor@laravel.com"}).
+			AssertInvalidMessage("email", "The email has already been taken.")
+	})
+}
+
+func TestTheDatabaseSessionDriverKeepsSessionsInTheTable(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		cfg.Session.Driver = "database"
+		client := laraveltest.New(t, laravel.Options{
+			Config:  cfg,
+			Drivers: databaseDrivers,
+			Routes: laravel.Routes{Web: func(route *routing.Router) {
+				route.Get("/remember", func(r *web.Request) *web.Response {
+					r.Session().Put("locale", r.URL.Query().Get("locale"))
+					return web.Text("remembered")
+				})
+				route.Get("/recall", func(r *web.Request) *web.Response {
+					locale, _ := session.Value[string](r.Session(), "locale")
+					return web.Text("locale: " + locale)
+				})
+			}},
+		})
+
+		client.Get("/remember?locale=fr").AssertOK()
+		client.Get("/recall").AssertSee("locale: fr")
+
+		var count int64
+		if err := conn.SelectOne(t.Context(), &count, "select count(*) from apptest_sessions where payload like ?", `%"locale":"fr"%`); err != nil || count != 1 {
+			t.Fatalf("the sessions table has %d rows holding the locale (%v), want 1", count, err)
+		}
+
+		// A session idle past its lifetime is gone.
+		stale := time.Now().Add(-cfg.Session.Lifetime - time.Minute).Unix()
+		if _, err := conn.Exec(t.Context(), "update apptest_sessions set last_activity = ?", stale); err != nil {
+			t.Fatal(err)
+		}
+		client.Get("/recall").AssertSee("locale: ").AssertDontSee("fr")
+	})
+}
+
+func TestTheDatabaseCacheStoreIsSharedByApplications(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		cfg.Cache.Store = "database"
+		visits := func(route *routing.Router) {
+			route.Get("/visits", func(r *web.Request) *web.Response {
+				total, err := r.Cache().IncrementOrAdd(r.Context(), "visits", 1, time.Hour)
+				if err != nil {
+					return web.Fail(err)
+				}
+				return web.Text(strconv.FormatInt(total, 10))
+			})
+		}
+		options := laravel.Options{Config: cfg, Drivers: databaseDrivers, Routes: laravel.Routes{API: visits}}
+
+		first, second := laraveltest.New(t, options), laraveltest.New(t, options)
+		first.Get("/api/visits").AssertSee("1")
+		second.Get("/api/visits").AssertSee("2")
+
+		var value string
+		if err := conn.SelectOne(t.Context(), &value, "select value from apptest_cache where "+conn.Dialect().Quote("key")+" = ?", "laravel_cache_visits"); err != nil || value != "2" {
+			t.Errorf("the cache table holds %q (%v) under the prefixed key, want 2", value, err)
+		}
+	})
+}
+
+func throttledRoutes(route *routing.Router) {
+	ok := func(*web.Request) *web.Response { return web.Text("ok") }
+	minute := rate.PerMinute(3)
+
+	route.Middleware(middleware.Throttle{Limit: minute}).Group(func(route *routing.Router) {
+		route.Get("/messages", ok)
+		route.Get("/comments", ok)
+	})
+	route.Middleware(middleware.Throttle{Limit: minute, Bucket: "uploads"}).Get("/uploads", ok)
+	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(10), Bucket: "signups", Global: true}).Get("/signups", ok)
+	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(10), And: []rate.Limit{rate.PerHour(2)}}).Get("/exports", ok)
+	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(10)}).Get("/invites", func(r *web.Request) *web.Response {
+		if _, err := rate.Attempt(r.Context(), r.Cache(), "invites", rate.PerHour(1)); err != nil {
+			return web.Fail(err)
+		}
+		return web.Text("sent")
+	})
+}
+
+// from sends a GET request from another client's address.
+func from(client *webtest.Client, ip, path string) *webtest.Response {
+	request := httptest.NewRequest("GET", path, nil)
+	request.RemoteAddr = ip + ":1234"
+	request.Header.Set("Accept", "application/json")
+
+	return client.Do(request)
+}
+
+func TestThrottleLimitsEachClientsRequests(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: throttledRoutes}})
+
+	for remaining := 2; remaining >= 0; remaining-- {
+		client.GetJSON("/api/messages").AssertOK().
+			AssertHeader("X-RateLimit-Limit", "3").
+			AssertHeader("X-RateLimit-Remaining", strconv.Itoa(remaining))
+	}
+
+	// Three a minute gives one back every 20 seconds.
+	client.GetJSON("/api/messages").
+		AssertStatus(429).
+		AssertJSONPath("message", "Too Many Attempts.").
+		AssertHeader("Retry-After", "20").
+		AssertHeader("X-RateLimit-Remaining", "0")
+
+	// Routes with the same limit share the count, unless a bucket keeps
+	// them apart, and another client has a count of its own.
+	client.GetJSON("/api/comments").AssertStatus(429)
+	client.GetJSON("/api/uploads").AssertOK().AssertHeader("X-RateLimit-Remaining", "2")
+	from(client, "203.0.113.7", "/api/messages").AssertOK().AssertHeader("X-RateLimit-Remaining", "2")
+}
+
+func TestAGlobalThrottleCountsEveryClientTogether(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: throttledRoutes}})
+
+	client.GetJSON("/api/signups").AssertHeader("X-RateLimit-Remaining", "9")
+	from(client, "203.0.113.7", "/api/signups").AssertHeader("X-RateLimit-Remaining", "8")
+}
+
+func TestARequestMustBeWithinEveryLimitOfAThrottle(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: throttledRoutes}})
+
+	client.GetJSON("/api/exports").AssertOK().AssertHeader("X-RateLimit-Limit", "2").AssertHeader("X-RateLimit-Remaining", "1")
+	client.GetJSON("/api/exports").AssertOK()
+	client.GetJSON("/api/exports").AssertStatus(429).AssertHeader("Retry-After", "1800")
+}
+
+func TestAHandlersOwnRateLimitRespondsWithItsHeaders(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: throttledRoutes}})
+
+	client.GetJSON("/api/invites").AssertOK().AssertHeader("X-RateLimit-Remaining", "9")
+	client.GetJSON("/api/invites").
+		AssertStatus(429).
+		AssertHeader("Retry-After", "3600").
+		AssertHeader("X-RateLimit-Limit", "1").
+		AssertHeader("X-RateLimit-Remaining", "0")
+}
+
+func TestThrottleCountsInTheDatabaseStore(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		cfg.Cache.Store = "database"
+		options := laravel.Options{Config: cfg, Drivers: databaseDrivers, Routes: laravel.Routes{API: throttledRoutes}}
+
+		// Two applications on one database share the counts, as two
+		// servers would.
+		first, second := laraveltest.New(t, options), laraveltest.New(t, options)
+		first.GetJSON("/api/messages").AssertOK()
+		second.GetJSON("/api/messages").AssertOK()
+		first.GetJSON("/api/messages").AssertOK().AssertHeader("X-RateLimit-Remaining", "0")
+		second.GetJSON("/api/messages").AssertStatus(429)
+	})
+}
+
+func TestAStoreOfTheApplicationsOwnReplacesCacheStore(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Cache.Store = "redis"
+	own := cache.NewMemoryStore()
+
+	client := laraveltest.New(t, laravel.Options{Config: cfg, Cache: own, Routes: laravel.Routes{API: func(route *routing.Router) {
+		route.Get("/remember", func(r *web.Request) *web.Response {
+			if err := r.Cache().Put(r.Context(), "theme", "dark", time.Minute); err != nil {
+				return web.Fail(err)
+			}
+			return web.NoContent()
+		})
+	}}})
+	client.Get("/api/remember").AssertNoContent()
+
+	if value, _ := own.Get(t.Context(), "laravel_cache_theme"); string(value) != `"dark"` {
+		t.Errorf("the application's store holds %q under the prefixed key, want \"dark\"", value)
+	}
+}
+
+func TestAnUnknownCacheStoreStopsTheApplication(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Cache.Store = "redis"
+
+	_, err := laravel.New(laravel.Options{Config: cfg})
+	if err == nil || err.Error() != `laravel: CACHE_STORE is set to "redis", which isn't a cache store: use memory, database, or discard, or set Options.Cache to a store of your own` {
+		t.Errorf("New returned %v", err)
+	}
+}

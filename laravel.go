@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/csrf"
 	"github.com/laravel/go-framework/db"
@@ -64,6 +65,9 @@ type Options struct {
 	// Drivers are the database drivers the application may connect with,
 	// such as postgres.Driver. DATABASE_URL's scheme picks one.
 	Drivers []db.Driver
+	// Cache is the store the cache keeps its values in, such as a Redis
+	// store of your own. Nil uses the store that CACHE_STORE names.
+	Cache cache.Store
 }
 
 // Routes are an application's routes.
@@ -96,7 +100,19 @@ type App struct {
 func New(options Options) (*App, error) {
 	root := config.Root()
 	cfg, envErr := loadConfig(options.Config, root)
-	m, sessionsErr := newMiddleware(cfg, options.Middleware)
+
+	logger := options.Logger
+	if logger == nil {
+		logger = newLogger(cfg)
+	}
+
+	conn, err := openDatabase(cfg, logger, options.Drivers)
+	if err != nil {
+		return nil, err
+	}
+
+	appCache, cacheErr := cacheStore(cfg, conn, options.Cache)
+	m, sessionsErr := newMiddleware(cfg, conn, options.Middleware)
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 
 	router := routing.New()
@@ -121,23 +137,14 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(envErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+	if err := errors.Join(envErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+		_ = conn.Close()
 		return nil, err
-	}
-
-	logger := options.Logger
-	if logger == nil {
-		logger = newLogger(cfg)
 	}
 
 	views := options.Views
 	if views == nil {
 		views = os.DirFS(filepath.Join(cfg.App.BasePath, "resources", "views"))
-	}
-
-	conn, err := openDatabase(cfg, logger, options.Drivers)
-	if err != nil {
-		return nil, err
 	}
 
 	stop := make(chan struct{})
@@ -157,6 +164,7 @@ func New(options Options) (*App, error) {
 			Views:     views,
 			ViewFuncs: options.ViewFuncs,
 			DB:        conn,
+			Cache:     appCache,
 		},
 		router: router,
 		root:   root,
@@ -178,6 +186,12 @@ func (a *App) Config() *config.Config {
 // request, such as a command. Handlers use [web.Request.DB].
 func (a *App) DB() *db.DB {
 	return a.kernel.DB
+}
+
+// Cache returns the application's cache, for code that runs outside a
+// request, such as a command. Handlers use [web.Request.Cache].
+func (a *App) Cache() *cache.Cache {
+	return a.kernel.Cache
 }
 
 // Close closes the application's database connections.
@@ -291,8 +305,8 @@ func (m *Middleware) Remove(middleware ...web.Middleware) {
 
 // newMiddleware returns Laravel's default middleware as the Middleware
 // option changes it.
-func newMiddleware(cfg *config.Config, change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
-	store, err := sessionStore(cfg)
+func newMiddleware(cfg *config.Config, conn *db.DB, change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
+	store, err := sessionStore(cfg, conn)
 	m := &Middleware{
 		Global: web.Stack{
 			middleware.TrustHosts{},
@@ -323,12 +337,33 @@ func newMiddleware(cfg *config.Config, change func(m *Middleware, cfg *config.Co
 	return m, err
 }
 
+// cacheStore returns the cache with the application's own store, or else
+// the store CACHE_STORE names.
+func cacheStore(cfg *config.Config, conn *db.DB, own cache.Store) (*cache.Cache, error) {
+	store := own
+	switch name := cfg.Cache.Store; {
+	case store != nil:
+	case name == "memory":
+		store = cache.NewMemoryStore()
+	case name == "database":
+		store = cache.NewDatabaseStore(conn, cfg.Cache.Table, cfg.Cache.LockTable)
+	case name == "discard":
+		store = cache.DiscardStore{}
+	default:
+		return nil, fmt.Errorf("laravel: CACHE_STORE is set to %q, which isn't a cache store: use memory, database, or discard, or set Options.Cache to a store of your own", name)
+	}
+
+	return cache.New(store, cfg.Cache.Prefix), nil
+}
+
 // sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
 // driver, which keeps each session in its own cookie.
-func sessionStore(cfg *config.Config) (session.Store, error) {
+func sessionStore(cfg *config.Config, conn *db.DB) (session.Store, error) {
 	switch driver := cfg.Session.Driver; driver {
 	case "cookie":
 		return nil, nil
+	case "database":
+		return session.NewDatabaseStore(conn, cfg.Session.Table, cfg.Session.Lifetime), nil
 	case "file":
 		dir := filepath.Join(cfg.App.BasePath, "storage", "framework", "sessions")
 
@@ -336,7 +371,7 @@ func sessionStore(cfg *config.Config) (session.Store, error) {
 	case "memory":
 		return session.NewMemoryStore(cfg.Session.Lifetime), nil
 	default:
-		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, or memory, or replace the StartSession middleware with one that has your store", driver)
+		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, database, or memory, or replace the StartSession middleware with one that has your store", driver)
 	}
 }
 
