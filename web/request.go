@@ -53,11 +53,18 @@ type state struct {
 
 // finish runs the registered cleanup. Cleanup registered afterward runs at
 // once.
-func (st *state) finish() {
+//
+// The server holds a short response back until the kernel returns, so finish
+// flushes it first: the visitor doesn't wait for the cleanup.
+func (st *state) finish(w http.ResponseWriter) {
 	st.finishing.Lock()
 	cleanup := st.cleanup
 	st.cleanup, st.finished = nil, true
 	st.finishing.Unlock()
+
+	if len(cleanup) > 0 {
+		http.NewResponseController(w).Flush()
+	}
 
 	for _, clean := range cleanup {
 		clean()

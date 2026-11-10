@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -714,4 +715,33 @@ func TestTheLogReportsTheStatusThatWasSent(t *testing.T) {
 	if !strings.Contains(logs.String(), "GET / 304") {
 		t.Errorf("the log doesn't report the 304:\n%s", logs)
 	}
+}
+
+func TestCleanupDoesNotDelayTheResponse(t *testing.T) {
+	received := make(chan struct{})
+	k, _ := kernel(func(r *web.Request) (*web.Response, error) {
+		r.OnFinish(func() {
+			select {
+			case <-received:
+			case <-time.After(2 * time.Second):
+				t.Error("the visitor waited for OnFinish before getting the response")
+			}
+		})
+
+		return web.Text("done"), nil
+	})
+
+	server := httptest.NewServer(k)
+	defer server.Close()
+
+	res, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+
+	if body, _ := io.ReadAll(res.Body); string(body) != "done" {
+		t.Errorf("body = %q, want %q", body, "done")
+	}
+	close(received)
 }

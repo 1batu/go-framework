@@ -122,10 +122,12 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 	level := slog.LevelInfo
 
 	defer func() {
-		r.state.cancel()
-		r.state.finish()
-
+		// Cleanup happens after the visitor has the response, so it stays
+		// out of the duration.
 		elapsed := time.Since(started)
+		r.state.cancel()
+		r.state.finish(w)
+
 		k.logger().Log(r.Context(), level, fmt.Sprintf("%s %s %d", r.Method, r.URL.Path, status),
 			"status", status,
 			"duration_ms", float64(elapsed.Microseconds())/1000,
