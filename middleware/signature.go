@@ -19,7 +19,7 @@ type ValidateSignature struct {
 }
 
 func (m ValidateSignature) Handle(r *web.Request, next web.Next) *web.Response {
-	switch err := r.URLs().Verify(r.URL.EscapedPath(), r.URL.RawQuery, m.Ignore...); {
+	switch err := r.URLs().Verify(r.URL, m.Ignore...); {
 	case errors.Is(err, urls.ErrExpired):
 		return web.Fail(&web.Error{Status: http.StatusForbidden, Message: "This link has expired.", Err: err})
 	case errors.Is(err, urls.ErrInvalidSignature):

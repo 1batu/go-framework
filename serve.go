@@ -2,6 +2,7 @@ package laravel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/internal/console"
 	"github.com/laravel/go-framework/web"
 )
@@ -20,7 +22,15 @@ import (
 // requests in progress the shutdown timeout to finish. A request still
 // running at that deadline has its context canceled with [web.ErrShutdown],
 // and a handler that fails because of it answers with a 503.
+//
+// An APP_KEY that is set but isn't valid stops serve before it listens,
+// since every encrypted cookie would fail. A missing key doesn't, so an
+// application that encrypts nothing needs none.
 func (a *App) serve(ctx context.Context, addr string, out *console.Output) error {
+	if _, err := a.kernel.Encrypter(); err != nil && !errors.Is(err, crypt.ErrMissingKey) {
+		return err
+	}
+
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -39,7 +49,7 @@ func (a *App) serve(ctx context.Context, addr string, out *console.Output) error
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		BaseContext:       func(net.Listener) context.Context { return requests },
-		ErrorLog:          slog.NewLogLogger(a.logger.Handler(), slog.LevelWarn),
+		ErrorLog:          slog.NewLogLogger(a.kernel.Logger.Handler(), slog.LevelWarn),
 	}
 
 	served := make(chan error, 1)

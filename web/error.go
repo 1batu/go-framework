@@ -9,8 +9,9 @@ import (
 	"maps"
 	"net/http"
 	"runtime/debug"
-	"slices"
 	"strings"
+
+	"github.com/laravel/go-framework/validation"
 )
 
 // ErrShutdown is the cause of a request's context ending when the server's
@@ -40,7 +41,8 @@ type Error struct {
 
 // Fail returns the response for err: the error page, the JSON error, or a
 // form's redirect back, as [Handler.Respond] renders any error. A server
-// error is reported. Use it to return an error from a handler:
+// error is reported, unless it is an [Error] without a cause, which is a
+// status the handler chose. Use it to return an error from a handler:
 //
 //	if err != nil {
 //		return web.Fail(err)
@@ -100,32 +102,22 @@ func (e *Error) StatusCode() int {
 // A browser on a route with a session is sent back to the form, with the
 // errors and its input flashed to the session.
 type InputError struct {
-	// Fields maps a field's dot path to its messages.
-	Fields map[string][]string
-	// Message sums up the errors. Empty means the first field's first
-	// message, and a count of the others.
-	Message string
+	// Fields are the invalid fields with their messages, in the order the
+	// form declares them.
+	Fields validation.Errors
 	// Bag names the form whose errors these are, on a page with several.
 	// Empty means the default bag.
 	Bag string
 }
 
+// Error returns the first message and a count of the rest, such as "The
+// title field is required. (and 2 more errors)".
 func (e *InputError) Error() string {
-	if e.Message != "" {
-		return e.Message
-	}
-
 	var messages []string
-	for _, field := range slices.Sorted(maps.Keys(e.Fields)) {
-		messages = append(messages, e.Fields[field]...)
+	for _, field := range e.Fields {
+		messages = append(messages, field.Messages...)
 	}
 
-	return summarize(messages)
-}
-
-// summarize returns the first message and a count of the rest, such as
-// "The title field is required. (and 2 more errors)".
-func summarize(messages []string) string {
 	switch len(messages) {
 	case 0:
 		return "The given data was invalid."
@@ -180,9 +172,9 @@ type Responder interface {
 // field is optional.
 type Errors struct {
 	// Ignore reports whether err should go unreported. Only server errors
-	// are reported to begin with.
+	// are reported to begin with, and not an [Error] without a cause.
 	Ignore func(err error) bool
-	// Report is called with each server error, after it is logged. Send it
+	// Report is called with each reported error, after it is logged. Send it
 	// to your error tracker here.
 	Report func(r *Request, err error)
 	// Render returns the response for err, or nil to use the default.
@@ -229,32 +221,42 @@ func (k *Kernel) renderError(r *Request, err error) *Response {
 		// The error is the request ending, which is the fault, if any, of
 		// what ended it: a route's timeout reports itself, and a visitor
 		// leaving or the server shutting down isn't one.
-		if cause := context.Cause(ctx); cause != context.Canceled {
-			return k.respondError(r, &Error{Status: http.StatusServiceUnavailable, Err: cause})
+		cause := context.Cause(ctx)
+		if cause == context.Canceled {
+			res := newResponse("", nil)
+			res.Status = statusClientClosed
+
+			return res
 		}
-
-		res := newResponse("", nil)
-		res.Status = statusClientClosed
-
-		return res
-	}
-
-	if StatusOf(err) >= 500 {
+		err = &Error{Status: http.StatusServiceUnavailable, Err: cause}
+	} else if isFault(err) {
 		k.report(r, err)
 	}
 
-	return k.respondError(r, err)
-}
-
-// respondError returns the response for err, as the application's Respond
-// hook leaves it.
-func (k *Kernel) respondError(r *Request, err error) *Response {
 	res := k.errorResponse(r, err)
 	if k.Errors.Respond != nil {
 		res = k.Errors.Respond(r, res, err)
 	}
 
 	return res
+}
+
+// isFault reports whether err is the application's fault, and so is
+// reported: a server error, other than an [Error] without a cause, whose
+// status the handler chose with [Abort].
+func isFault(err error) bool {
+	var withStatus *Error
+	if errors.As(err, &withStatus) && withStatus.Err == nil {
+		return false
+	}
+
+	return StatusOf(err) >= 500
+}
+
+// Report reports an error without failing the request: it is logged and
+// passed to the application's report hook, as a returned server error is.
+func (r *Request) Report(err error) {
+	r.state.kernel.report(r, err)
 }
 
 func (k *Kernel) report(r *Request, err error) {
@@ -294,22 +296,27 @@ func (k *Kernel) errorResponse(r *Request, err error) *Response {
 	}
 
 	status := StatusOf(err)
-	debugging := k.config().App.Debug
 	message := PublicMessage(r, err)
-	var withStatus *Error
-	errors.As(err, &withStatus)
+	var detail *errorDetail
+	if status >= 500 && k.config().App.Debug {
+		detail = detailOf(err)
+	}
 
 	var res *Response
-	if r.ExpectsJSON() {
-		res = JSON(errorJSON(err, message, status, debugging))
-	} else if debugging && status >= 500 {
-		res = HTML(errorPage(err, message, status, debugging))
-	} else if res = k.errorView(r, status, message); res == nil {
-		res = HTML(errorPage(err, message, status, debugging))
+	switch {
+	case r.ExpectsJSON():
+		res = JSON(errorJSON(err, message, detail))
+	case detail != nil:
+		res = HTML(errorPage(status, message, detail))
+	default:
+		if res = k.errorView(r, status, message); res == nil {
+			res = HTML(errorPage(status, message, nil))
+		}
 	}
 	res.Status = status
 	res.cause = err
-	if withStatus != nil {
+	var withStatus *Error
+	if errors.As(err, &withStatus) {
 		maps.Copy(res.Header, withStatus.Header)
 	}
 
@@ -319,7 +326,7 @@ func (k *Kernel) errorResponse(r *Request, err error) *Response {
 // redirectInvalid sends a form back where it came from, with its errors and
 // input flashed, so the form shows both.
 func redirectInvalid(r *Request, invalid *InputError) *Response {
-	r.Session().FlashErrors(invalid.Bag, invalid.Fields)
+	r.Session().FlashErrors(invalid.Bag, maps.Collect(invalid.Fields.All()))
 	r.Session().FlashInput(r.All())
 
 	// The previous URL comes from a header or the session, which can't
@@ -344,7 +351,23 @@ func PublicMessage(r *Request, err error) string {
 	return err.Error()
 }
 
-func errorJSON(err error, message string, status int, debugging bool) map[string]any {
+// errorDetail is what debug mode shows of a server error.
+type errorDetail struct {
+	kind  string
+	stack string
+}
+
+func detailOf(err error) *errorDetail {
+	detail := &errorDetail{kind: fmt.Sprintf("%T", err)}
+	var panicked *PanicError
+	if errors.As(err, &panicked) {
+		detail.stack = string(panicked.Stack)
+	}
+
+	return detail
+}
+
+func errorJSON(err error, message string, detail *errorDetail) map[string]any {
 	body := map[string]any{"message": message}
 
 	var invalid *InputError
@@ -352,11 +375,10 @@ func errorJSON(err error, message string, status int, debugging bool) map[string
 		body["errors"] = invalid.Fields
 	}
 
-	if debugging && status >= 500 {
-		body["exception"] = fmt.Sprintf("%T", err)
-		var panicked *PanicError
-		if errors.As(err, &panicked) {
-			body["trace"] = strings.Split(strings.TrimSpace(string(panicked.Stack)), "\n")
+	if detail != nil {
+		body["exception"] = detail.kind
+		if detail.stack != "" {
+			body["trace"] = strings.Split(strings.TrimSpace(detail.stack), "\n")
 		}
 	}
 
@@ -390,7 +412,7 @@ pre { padding: 1rem; overflow: auto; font-size: .8125rem; color: #111827; backgr
 </html>
 `))
 
-func errorPage(err error, message string, status int, debugging bool) string {
+func errorPage(status int, message string, detail *errorDetail) string {
 	page := struct {
 		Status                     int
 		Title, Detail, Type, Stack string
@@ -399,12 +421,8 @@ func errorPage(err error, message string, status int, debugging bool) string {
 	if message != page.Title {
 		page.Detail = message
 	}
-	if debugging && status >= 500 {
-		page.Type = fmt.Sprintf("%T", err)
-		var panicked *PanicError
-		if errors.As(err, &panicked) {
-			page.Stack = string(panicked.Stack)
-		}
+	if detail != nil {
+		page.Type, page.Stack = detail.kind, detail.stack
 	}
 
 	var html strings.Builder

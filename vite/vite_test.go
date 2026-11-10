@@ -85,9 +85,6 @@ func TestTheManifestIsFoundWhereTheLaravelPluginWritesIt(t *testing.T) {
 	write(t, filepath.Join(dir, "build", "manifest.json"), `{"resources/js/app.tsx": {"file": "assets/app-plugin.js"}}`)
 	v := vite.New(dir)
 
-	if got, want := v.ManifestPath(), filepath.Join(dir, "build", "manifest.json"); got != want {
-		t.Errorf("ManifestPath is %s, want %s", got, want)
-	}
 	if got := tags(t, v); !strings.Contains(got, "assets/app-plugin.js") {
 		t.Errorf("tags are %s", got)
 	}

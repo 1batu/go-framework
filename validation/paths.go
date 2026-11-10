@@ -17,15 +17,26 @@ type part struct {
 	isText bool
 }
 
-// walk follows path through a type. It returns the type at the end, nil
-// when it's unknown, as below an interface; the place of each segment; and
-// whether the type has the path at all. A * segment stands for any index or
-// key.
-func walk(t reflect.Type, path string) (reflect.Type, []part, bool) {
-	var key []part
+// A place is where a path leads in a type.
+type place struct {
+	// typ is the type at the end, nil when it's unknown, as below an
+	// interface.
+	typ reflect.Type
+	// key holds the place of each segment among the struct's fields.
+	key []part
+	// stars are the segments that stand for an item of a list or map, as a
+	// * would in a rule's key.
+	stars []string
+}
+
+// walk follows path through a type, and reports whether the type has the
+// path at all. A * segment stands for any index or key. A path the type
+// doesn't have leads to a nil type.
+func walk(t reflect.Type, path string) (place, bool) {
+	var p place
 	for segment := range strings.SplitSeq(path, ".") {
 		if t == nil {
-			key = append(key, part{text: segment, isText: true})
+			p.key = append(p.key, part{text: segment, isText: true})
 			continue
 		}
 		for t.Kind() == reflect.Pointer {
@@ -36,34 +47,37 @@ func walk(t reflect.Type, path string) (reflect.Type, []part, bool) {
 		case reflect.Struct:
 			field, ok := fieldNamed(t, segment)
 			if !ok {
-				return nil, key, false
+				return p, false
 			}
 			for _, index := range field.Index {
-				key = append(key, part{number: index})
+				p.key = append(p.key, part{number: index})
 			}
 			t = field.Type
 		case reflect.Slice, reflect.Array:
 			index, err := strconv.Atoi(segment)
 			if segment != "*" && (err != nil || index < 0) {
-				return nil, key, false
+				return p, false
 			}
-			key = append(key, part{number: index})
+			p.key = append(p.key, part{number: index})
+			p.stars = append(p.stars, segment)
 			t = t.Elem()
 		case reflect.Map:
 			if t.Key().Kind() != reflect.String {
-				return nil, key, false
+				return p, false
 			}
-			key = append(key, part{text: segment, isText: true})
+			p.key = append(p.key, part{text: segment, isText: true})
+			p.stars = append(p.stars, segment)
 			t = t.Elem()
 		case reflect.Interface:
-			key = append(key, part{text: segment, isText: true})
+			p.key = append(p.key, part{text: segment, isText: true})
 			t = nil
 		default:
-			return nil, key, false
+			return p, false
 		}
 	}
+	p.typ = t
 
-	return t, key, true
+	return p, true
 }
 
 // fieldNamed finds the struct field that input names, by its json tag as

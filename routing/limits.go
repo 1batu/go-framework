@@ -2,9 +2,7 @@ package routing
 
 import (
 	"cmp"
-	"context"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/laravel/go-framework/web"
@@ -87,30 +85,5 @@ func (route *Route) within(handler web.Handler) web.Handler {
 		return handler
 	}
 
-	return func(r *web.Request) *web.Response {
-		timedOut := fmt.Errorf("routing: %s took longer than %s to answer", route, timeout)
-
-		// The context stays live after an answer in time, since a streamed
-		// body is sent after the handler returns.
-		ctx, cancel := context.WithCancelCause(r.Context())
-		timer := time.AfterFunc(timeout, func() { cancel(timedOut) })
-		defer timer.Stop()
-
-		answered := make(chan *web.Response, 1)
-		go func() { answered <- handler.Respond(r.WithContext(ctx)) }()
-
-		select {
-		case res := <-answered:
-			return res
-		case <-ctx.Done():
-			cause := context.Cause(ctx)
-			if cause != timedOut && cause != web.ErrShutdown {
-				// The visitor left, and the handler's answer is still the
-				// one to log.
-				return <-answered
-			}
-
-			return web.Fail(&web.Error{Status: http.StatusServiceUnavailable, Err: cause})
-		}
-	}
+	return handler.Within(timeout, fmt.Errorf("routing: %s took longer than %s to answer", route, timeout))
 }

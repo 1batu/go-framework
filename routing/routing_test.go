@@ -1,11 +1,15 @@
 package routing_test
 
 import (
+	"bytes"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -266,6 +270,35 @@ func TestResourcesRegisterTheConventionalRoutes(t *testing.T) {
 	client.Get("/admin/people").AssertSee("admin people")
 }
 
+func TestRoutesDescribeTheirHandlers(t *testing.T) {
+	router := routing.New()
+	router.Get("/users/{user}", showUser).Name("users.show")
+	router.Domain("{account}.example.com").Post("/", say("closure"))
+	router.Handle("/metrics", http.NotFoundHandler())
+	router.Redirect("/here", "/there")
+	router.View("/about", "about")
+	router.Inertia("/pricing", "Pricing")
+	router.Fallback(say("fallback"))
+	router.Prefix("/api").Fallback(showUser)
+
+	got := router.Routes()
+	want := []web.Route{
+		{Name: "users.show", URI: "/users/{user}", Methods: []string{"GET", "HEAD"}, Handler: "github.com/laravel/go-framework/routing_test.showUser"},
+		{URI: "/", Domain: "{account}.example.com", Methods: []string{"POST"}, Handler: "github.com/laravel/go-framework/routing_test.say.func1"},
+		{URI: "/metrics", Handler: "http.HandlerFunc"},
+		{URI: "/here", Handler: "redirect to /there"},
+		{URI: "/about", Methods: []string{"GET", "HEAD"}, Handler: "view about"},
+		{URI: "/pricing", Methods: []string{"GET", "HEAD"}, Handler: "inertia Pricing"},
+		{URI: "/{fallback...}", Handler: "github.com/laravel/go-framework/routing_test.say.func1"},
+		{URI: "/api/{fallback...}", Handler: "github.com/laravel/go-framework/routing_test.showUser"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("routes (-want +got):\n%s", diff)
+	}
+}
+
+func showUser(*web.Request) *web.Response { return web.Text("user") }
+
 func TestNamedRoutesGenerateURLs(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
 		route.Get("/users/{user}", say("show")).Name("users.show")
@@ -351,16 +384,20 @@ func TestJSONRoutersAnswerErrorsAsJSON(t *testing.T) {
 func TestFallbacksAnswerUnmatchedRequestsUnderTheirPrefix(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
 		route.Get("/users", say("users"))
-		route.Fallback(say("site fallback"))
-		route.Prefix("/api").Middleware(tag("api")).Fallback(say("api fallback"))
+		route.Fallback(say("site fallback", "fallback"))
+		route.Prefix("/api").Middleware(tag("api")).Fallback(say("api fallback", "fallback"))
 		route.Domain("{account}.example.com").Fallback(say("account fallback", "account"))
 		route.Prefix("/teams/{team}").Fallback(say("team fallback", "team"))
+		route.Prefix("/docs/{version?}").Fallback(say("docs fallback", "version"))
 	})
 
-	client.Get("/nope").AssertSee("site fallback")
-	client.Get("/api/nope").AssertSee("api fallback").AssertHeader("X-Ran", "api")
-	client.Get("/api").AssertSee("api fallback")
-	client.Get("/apinope").AssertSee("site fallback")
+	client.Get("/docs").AssertSee("docs fallback version=")
+	client.Get("/docs/12/missing").AssertSee("docs fallback version=12")
+
+	client.Get("/nope/again").AssertSee("site fallback fallback=nope/again")
+	client.Get("/api/users/7").AssertSee("api fallback fallback=users/7").AssertHeader("X-Ran", "api")
+	client.Get("/api").AssertSee("api fallback fallback=")
+	client.Get("/apinope").AssertSee("site fallback fallback=apinope")
 	client.Delete("/users").AssertStatus(http.StatusMethodNotAllowed)
 
 	client.Get("/teams/7/nope").AssertSee("team fallback team=7")
@@ -429,6 +466,31 @@ func TestStandardHandlersMountAsRoutes(t *testing.T) {
 		AssertStatus(http.StatusAccepted).AssertSee("metrics a=b").AssertHeader("X-Ran", "outer")
 }
 
+func TestAStandardHandlerForOneMethodReadsTheBodyItself(t *testing.T) {
+	router := routing.New()
+	router.Handle("POST /webhooks/stripe", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("event " + r.FormValue("type")))
+	}))
+	handler, err := router.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := webtest.New(t, kernel(handler, router))
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	form.WriteField("type", "charge.succeeded")
+	form.Close()
+	request := httptest.NewRequest(http.MethodPost, "/webhooks/stripe", &body)
+	request.Header.Set("Content-Type", form.FormDataContentType())
+
+	client.Do(request).AssertOK().AssertSee("event charge.succeeded")
+	client.Get("/webhooks/stripe").AssertStatus(http.StatusMethodNotAllowed)
+	if got := router.Routes()[0]; got.URI != "/webhooks/stripe" || !slices.Equal(got.Methods, []string{"POST"}) {
+		t.Errorf("the route lists as %v %s, want [POST] /webhooks/stripe", got.Methods, got.URI)
+	}
+}
+
 func TestEveryProblemIsReportedWhenTheHandlerIsBuilt(t *testing.T) {
 	router := routing.New()
 	router.Get("/users/{user}", say("a")).Name("users.show")
@@ -445,6 +507,10 @@ func TestEveryProblemIsReportedWhenTheHandlerIsBuilt(t *testing.T) {
 	router.Redirect("/old/{slug}", "/new/{id}")
 	router.Get("/nil", nil)
 	router.Get("/fine", say("fine"))
+	router.Prefix("/teams/{team}/{team}").Fallback(say("l"))
+	router.Domain("{team}.example.com").Prefix("/teams/{team}").Fallback(say("m"))
+	router.Prefix("/nil").Fallback(nil)
+	router.Fallback(say("fine"))
 
 	_, err := router.Handler()
 	if err == nil {
@@ -452,7 +518,7 @@ func TestEveryProblemIsReportedWhenTheHandlerIsBuilt(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"routing: 11 of the routes can't be registered",
+		"routing: 14 of the routes can't be registered",
 		`routing_test.go`,
 		`GET /users/{id}: pattern "GET /users/{id}" conflicts with pattern "GET /users/{user}"`,
 		`GET /teams/all/{view}: pattern "GET /teams/all/{view}" conflicts with pattern "GET /teams/{team}/new"`,
@@ -465,6 +531,9 @@ func TestEveryProblemIsReportedWhenTheHandlerIsBuilt(t *testing.T) {
 		`the domain "https://example.com" must be host labels or {parameters}`,
 		`it redirects to "/new/{id}", but the route has no "id" parameter`,
 		`GET /nil: the handler is nil`,
+		`ANY /teams/{team}/{team}/{fallback...}: the parameter "team" appears twice`,
+		`ANY {team}.example.com/teams/{team}/{fallback...}: the parameter "team" is in both the domain and the path`,
+		`ANY /nil/{fallback...}: the handler is nil`,
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error doesn't mention %q:\n%v", want, err)

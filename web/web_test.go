@@ -23,6 +23,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
@@ -224,6 +225,88 @@ func TestAHandlerThatOutlivesItsTimeoutIsReportedOnce(t *testing.T) {
 	}
 }
 
+func TestOnlyServerErrorsWithACauseAreReported(t *testing.T) {
+	refused := errors.New("dial tcp 10.0.0.9:443: connection refused")
+	k, logs := kernel(func(r *web.Request) *web.Response {
+		switch r.URL.Path {
+		case "/importing":
+			return web.Fail(&web.Error{
+				Status:  http.StatusServiceUnavailable,
+				Message: "We're importing your data. Check back in a minute.",
+				Header:  http.Header{"Retry-After": {"60"}},
+			})
+		case "/abort":
+			return web.Abort(http.StatusServiceUnavailable)
+		case "/abortf":
+			return web.Abortf(http.StatusServiceUnavailable, "Down for %d minutes.", 5)
+		case "/abortf-cause":
+			return web.Abortf(http.StatusBadGateway, "The mail service is down: %w", refused)
+		}
+
+		return web.Fail(&web.Error{Status: http.StatusBadGateway, Err: refused})
+	})
+	var reported []string
+	k.Errors.Report = func(_ *web.Request, err error) { reported = append(reported, err.Error()) }
+	c := webtest.New(t, k)
+
+	c.Get("/importing").AssertStatus(http.StatusServiceUnavailable).AssertHeader("Retry-After", "60")
+	c.Get("/abort").AssertStatus(http.StatusServiceUnavailable)
+	c.Get("/abortf").AssertStatus(http.StatusServiceUnavailable)
+	c.Get("/abortf-cause").AssertStatus(http.StatusBadGateway)
+	c.Get("/cause").AssertStatus(http.StatusBadGateway)
+
+	want := []string{
+		"The mail service is down: dial tcp 10.0.0.9:443: connection refused",
+		"Bad Gateway: dial tcp 10.0.0.9:443: connection refused",
+	}
+	if diff := cmp.Diff(want, reported); diff != "" {
+		t.Errorf("reported errors differ (-want +got):\n%s", diff)
+	}
+	if got := strings.Count(logs.String(), "level=ERROR"); got != 2 {
+		t.Errorf("logged %d errors, want 2:\n%s", got, logs)
+	}
+}
+
+func TestAHandlerPastItsDeadlineCantChangeTheRequestThatAnswers(t *testing.T) {
+	wroteLate := make(chan struct{})
+	slow := web.Handler(func(r *web.Request) *web.Response {
+		if r.URL.Path == "/fast" {
+			r.SetSession(session.New("", nil))
+			if err := r.ParseInput(); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Text("in time")
+		}
+
+		<-r.Context().Done()
+		r.SetSession(session.New("", nil))
+		close(wroteLate)
+
+		return web.Text("late")
+	}).Through(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		limits := r.Limits()
+		limits.Body = 8
+		r.SetLimits(limits)
+
+		return next(r)
+	})).Within(10*time.Millisecond, errors.New("too slow"))
+
+	sees := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		res := next(r)
+		if r.URL.Path == "/slow" {
+			<-wroteLate
+		}
+
+		return res.WithHeader("X-Session", fmt.Sprint(r.HasSession()))
+	})
+	c := client(t, slow.Through(sees)).WithHeader("Accept", "application/json")
+
+	c.Get("/slow").AssertStatus(http.StatusServiceUnavailable).AssertHeader("X-Session", "false")
+	c.Get("/fast").AssertOK().AssertHeader("X-Session", "true")
+	c.Post("/fast", url.Values{"name": {"Taylor Otwell"}}).AssertStatus(http.StatusRequestEntityTooLarge)
+}
+
 func TestAnHTTPErrorsCauseIsLoggedAndNotShown(t *testing.T) {
 	k, logs := kernel(func(r *web.Request) *web.Response {
 		if r.URL.Path == "/missing" {
@@ -257,12 +340,18 @@ func TestDebugModeShowsServerErrors(t *testing.T) {
 	k.Config = config.Default()
 	k.Config.App.Debug = true
 
-	res := webtest.New(t, k).GetJSON("/").AssertStatus(http.StatusInternalServerError)
+	c := webtest.New(t, k)
+	res := c.GetJSON("/").AssertStatus(http.StatusInternalServerError)
 
 	res.AssertJSONPath("message", "panic: boom").AssertJSONPath("exception", "*web.PanicError")
 	if !strings.Contains(res.Body, "web_test.go") {
 		t.Errorf("the trace doesn't name this file:\n%s", res.Body)
 	}
+
+	c.Get("/").AssertStatus(http.StatusInternalServerError).
+		AssertSee("<p>panic: boom</p>").
+		AssertSee("<code>*web.PanicError</code>").
+		AssertSee("web_test.go")
 }
 
 func TestClientErrorsAreShownAndNotReported(t *testing.T) {
@@ -344,6 +433,42 @@ func TestTheRequestIDStaysAtTheTopOfAGroupedLogger(t *testing.T) {
 	if diff := cmp.Diff(want, line); diff != "" {
 		t.Errorf("log line differs (-want +got):\n%s", diff)
 	}
+}
+
+func TestFlashWithoutASessionIsDroppedWithAWarning(t *testing.T) {
+	saved := web.Handler(func(*web.Request) *web.Response {
+		return web.Redirect("/cart").With("status", "Saved.")
+	})
+	passThrough := func(next http.Handler) http.Handler { return next }
+
+	for name, handler := range map[string]web.Handler{
+		"handler":             saved,
+		"standard middleware": saved.Through(web.WrapMiddleware(passThrough)),
+	} {
+		k, logs := kernel(handler)
+		webtest.New(t, k).Get("/").AssertRedirect("/cart")
+
+		if got := strings.Count(logs.String(), "level=WARN"); got != 1 || !strings.Contains(logs.String(), "StartSession") {
+			t.Errorf("%s: want one warning that names StartSession:\n%s", name, logs)
+		}
+	}
+}
+
+func TestCookiesArriveUnescaped(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		theme, err := r.Cookie("theme")
+		if err != nil {
+			return web.Fail(err)
+		}
+		_, missing := r.Cookie("nope")
+
+		return web.Text(fmt.Sprintf("%s %d %v", theme.Value, len(r.Cookies()), missing))
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.AddCookie(&http.Cookie{Name: "theme", Value: "dark%3B%20mode"})
+	request.AddCookie(&http.Cookie{Name: "locale", Value: "fr"})
+	c.Do(request).AssertSee("dark; mode 2 " + http.ErrNoCookie.Error())
 }
 
 func TestHealthCheckSkipsTheHandler(t *testing.T) {
@@ -435,6 +560,35 @@ func TestInputMergesTheQueryWithTheBody(t *testing.T) {
 
 	c.Post("/?page=2", url.Values{"user[name]": {"Taylor"}, "tags[]": {"go", "php"}}).
 		AssertJSON(map[string]any{"page": "2", "user": map[string]any{"name": "Taylor"}, "tags": []string{"go", "php"}})
+}
+
+func TestJSONIntegersPast2To53StayExact(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		return web.JSON(map[string]any{"all": r.All(), "string": r.String("id"), "int": r.Int("id")})
+	})
+
+	body := `{"id": 9007199254740993, "ids": [-9007199254740993, 9007199254740992], "price": 9.5, "big": 1e30}`
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+
+	type echoed struct {
+		All struct {
+			ID    int64   `json:"id"`
+			IDs   []int64 `json:"ids"`
+			Price float64 `json:"price"`
+			Big   float64 `json:"big"`
+		} `json:"all"`
+		String string `json:"string"`
+		Int    int    `json:"int"`
+	}
+	var got echoed
+	c.Do(request).AssertOK().JSON(&got)
+
+	want := echoed{String: "9007199254740993", Int: 9007199254740993}
+	want.All.ID, want.All.IDs, want.All.Price, want.All.Big = 9007199254740993, []int64{-9007199254740993, 9007199254740992}, 9.5, 1e30
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("input differs (-want +got):\n%s", diff)
+	}
 }
 
 func TestInputAccessors(t *testing.T) {

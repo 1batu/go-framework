@@ -30,8 +30,10 @@ func TestSessionReadsAndWritesDotPaths(t *testing.T) {
 }
 
 func TestValueConvertsStoredJSONTypes(t *testing.T) {
-	// A stored session holds JSON types: the number is a float64.
-	s := session.New("", map[string]any{"user_id": float64(7), "name": "Taylor"})
+	// The session keeps the number as a float64.
+	s := session.New("", nil)
+	s.Put("user_id", 7)
+	s.Put("name", "Taylor")
 
 	id, ok := session.Value[int](s, "user_id")
 	if !ok || id != 7 {
@@ -42,6 +44,29 @@ func TestValueConvertsStoredJSONTypes(t *testing.T) {
 	}
 	if _, ok := session.Value[string](s, "missing"); ok {
 		t.Error("Value of a missing key should report false")
+	}
+}
+
+func TestValuesReadFromTheSessionAreCopies(t *testing.T) {
+	s := session.New("", nil)
+	items := []string{"book"}
+	s.Put("cart", map[string]any{"items": items})
+	items[0] = "changed after Put"
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		cart, _ := session.Value[map[string]any](s, "cart")
+		cart["coupon"] = "SAVE10"
+	})
+	wg.Go(func() {
+		cart, _ := s.Get("cart").(map[string]any)
+		cart["items"] = nil
+	})
+	wg.Go(func() { s.All() })
+	wg.Wait()
+
+	if got := s.Get("cart"); !cmp.Equal(got, map[string]any{"items": []any{"book"}}) {
+		t.Errorf("Get(cart) = %v, want the cart as it was put", got)
 	}
 }
 

@@ -77,7 +77,7 @@ func Show(r *web.Request) *web.Response {
 <a name="retrieving-data"></a>
 ### Retrieving data
 
-Session data is stored as JSON between requests, so a value read on a later request has the type JSON gave it: a number you stored as an `int` comes back as a `float64`, and a struct comes back as a map. `session.Value` converts the value back to the type you ask for, and reports `false` when the key is missing or holds something else:
+The session keeps its data as JSON, so a value you read has the type JSON gave it: a number you stored as an `int` comes back as a `float64`, and a struct comes back as a map. `session.Value` converts the value back to the type you ask for, and reports `false` when the key is missing or holds something else:
 
 ```go
 visits, ok := session.Value[int](r.Session(), "visits")
@@ -85,7 +85,7 @@ visits, ok := session.Value[int](r.Session(), "visits")
 cart, ok := session.Value[store.Cart](r.Session(), "cart")
 ```
 
-`Get` returns the value as it is stored, or `nil` when there is none, which is enough for a string you only print:
+`Get` returns the value with its JSON type, or `nil` when there is none, which is enough for a string you only print:
 
 ```go
 s := r.Session()
@@ -114,7 +114,7 @@ r.Session().Put("locale", "fr")
 r.Session().Put("cart.items", []string{"keyboard", "mouse"})
 ```
 
-Store values that JSON can encode: strings, numbers, booleans, slices, maps, and structs with exported fields. Keep the session small. It is loaded and saved with every request, and it isn't the place for data that belongs in your database.
+`Put` stores a copy, and `Get` and `session.Value` return copies, so changing a slice or map you stored or read leaves the session alone until you `Put` it again. Store values that JSON can encode: strings, numbers, booleans, slices, maps, and structs with exported fields. `Put` panics on a value JSON can't encode, such as a channel. Keep the session small. It is loaded and saved with every request, and it isn't the place for data that belongs in your database.
 
 <a name="flash-data"></a>
 ### Flash data
@@ -235,7 +235,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=redis`. Laravel rejects an unknown driver only while a `StartSession` without a store is left.
+Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=redis`. Laravel rejects an unknown driver only while a `StartSession` without a store is left. A `StartSession` without a store keeps sessions in cookies, so when you build your own middleware group, keep the `StartSession` the `web` group starts with, or give yours a store: under any `SESSION_DRIVER` but `cookie`, a `StartSession` without one fails its requests rather than quietly keep sessions in cookies.
 
 A store that can't expire sessions by itself, such as a directory of files, may implement `session.GarbageCollector`. Laravel then calls its `CollectGarbage` method on about one request in fifty.
 

@@ -1,0 +1,280 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// readBody reads the body by its content type. Any other type has no input,
+// and its body is left for the handler to read.
+func (r *Request) readBody() (map[string]any, error) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return nil, nil
+	}
+
+	mediaType, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	switch {
+	case isJSON(mediaType):
+		return r.readJSON()
+	case mediaType == "application/x-www-form-urlencoded":
+		return r.readForm()
+	case mediaType == "multipart/form-data":
+		return r.readMultipart(params["boundary"])
+	}
+
+	return nil, nil
+}
+
+// buffer reads the whole body and leaves it readable again, so a handler can
+// still verify a webhook's signature against the raw bytes.
+func (r *Request) buffer() ([]byte, error) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, bodyError(err)
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+
+	return raw, nil
+}
+
+func bodyError(err error) error {
+	var withStatus *Error
+	if errors.As(err, &withStatus) {
+		return err
+	}
+
+	return &Error{Status: http.StatusBadRequest, Message: "The request body could not be read.", Err: err}
+}
+
+func (r *Request) readJSON() (map[string]any, error) {
+	raw, err := r.buffer()
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return nil, err
+	}
+
+	var value any
+	if err := json.Unmarshal(raw, &value, exactIntegers); err != nil {
+		return nil, &Error{Status: http.StatusBadRequest, Message: "The request body is not valid JSON.", Err: err}
+	}
+
+	// Only an object has fields. An array or a scalar is still valid JSON,
+	// and a handler can decode it from the body itself.
+	object, _ := value.(map[string]any)
+
+	return object, nil
+}
+
+// exactIntegers decodes a whole number that a float64 can't hold exactly,
+// such as an ID past 2^53 from another system, as an int64. Every other
+// number is a float64.
+var exactIntegers = json.WithUnmarshalers(json.UnmarshalFromFunc(func(dec *jsontext.Decoder, value *any) error {
+	if dec.PeekKind() != '0' {
+		return errors.ErrUnsupported
+	}
+
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	if integer, err := strconv.ParseInt(string(raw), 10, 64); err == nil && (integer > 1<<53 || integer < -1<<53) {
+		*value = integer
+		return nil
+	}
+
+	number, err := strconv.ParseFloat(string(raw), 64)
+	*value = number
+
+	return err
+}))
+
+func (r *Request) readForm() (map[string]any, error) {
+	raw, err := r.buffer()
+	if err != nil {
+		return nil, err
+	}
+	if limit := r.state.limits.Fields; limit >= 0 && bytes.Count(raw, []byte("&")) >= limit {
+		return nil, tooManyFields(limit)
+	}
+
+	values, err := url.ParseQuery(string(raw))
+	if err != nil {
+		return nil, &Error{Status: http.StatusBadRequest, Message: "The request body is not a valid form.", Err: err}
+	}
+
+	return nest(values), nil
+}
+
+func (r *Request) readMultipart(boundary string) (map[string]any, error) {
+	if boundary == "" {
+		return nil, &Error{Status: http.StatusBadRequest, Message: "The multipart body has no boundary."}
+	}
+
+	limits := *r.state.limits
+	reader := multipart.NewReader(r.Body, boundary)
+	values := url.Values{}
+	files := map[string][]*Upload{}
+	fields, uploads := 0, 0
+	var text int64
+
+	for {
+		part, err := reader.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, bodyError(err)
+		}
+
+		if part.FileName() == "" {
+			if isFileInput(part) {
+				// A browser sends a file input left empty as a file
+				// without a name, which is no file.
+				continue
+			}
+			if fields++; limits.Fields >= 0 && fields > limits.Fields {
+				return nil, tooManyFields(limits.Fields)
+			}
+			// Text fields are held in memory, so together they get the
+			// body limit, not the larger one for uploads.
+			var field io.Reader = part
+			if limits.Body >= 0 {
+				field = io.LimitReader(part, limits.Body-text+1)
+			}
+			value, err := io.ReadAll(field)
+			if err != nil {
+				return nil, bodyError(err)
+			}
+			if text += int64(len(value)); limits.Body >= 0 && text > limits.Body {
+				return nil, tooLarge(limits.Body)
+			}
+			values.Add(part.FormName(), string(value))
+			continue
+		}
+
+		if uploads++; limits.Files >= 0 && uploads > limits.Files {
+			return nil, &Error{Status: http.StatusRequestEntityTooLarge, Message: fmt.Sprintf("The request may not upload more than %s.", count(limits.Files, "file"))}
+		}
+		file, err := r.saveUpload(part)
+		if err != nil {
+			return nil, err
+		}
+		key := strings.Join(segments(part.FormName()), ".")
+		key = strings.TrimSuffix(key, ".")
+		files[key] = append(files[key], file)
+	}
+
+	r.state.input.files = files
+
+	return nest(values), nil
+}
+
+func isFileInput(part *multipart.Part) bool {
+	_, params, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+	_, named := params["filename"]
+
+	return named
+}
+
+// saveUpload copies an uploaded file to a temporary file, which is removed
+// once the response has been sent.
+func (r *Request) saveUpload(part *multipart.Part) (*Upload, error) {
+	temp, err := os.CreateTemp("", "laravel-upload-*")
+	if err != nil {
+		return nil, err
+	}
+	r.OnFinish(func() { os.Remove(temp.Name()) })
+
+	size, err := io.Copy(temp, part)
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, bodyError(err)
+	}
+
+	// The client chooses the name, so only its last element is kept.
+	name := filepath.Base(strings.ReplaceAll(part.FileName(), `\`, "/"))
+
+	return &Upload{Name: name, Size: size, path: temp.Name()}, nil
+}
+
+func tooManyFields(limit int) error {
+	return &Error{Status: http.StatusRequestEntityTooLarge, Message: fmt.Sprintf("The request may not have more than %s.", count(limit, "field"))}
+}
+
+func count(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+
+	return strconv.Itoa(n) + " " + noun + "s"
+}
+
+// limitedBody enforces the request's body limit as the body is read. It
+// reads the limit late, so middleware on the matched route can still raise
+// or lower it.
+type limitedBody struct {
+	body   io.ReadCloser
+	limits *Limits
+	read   int64
+	form   bool
+	err    error
+}
+
+func (b *limitedBody) limit() int64 {
+	if b.form {
+		return b.limits.Uploads
+	}
+
+	return b.limits.Body
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+
+	n, err := b.body.Read(p)
+	b.read += int64(n)
+	if limit := b.limit(); limit >= 0 && b.read > limit {
+		// The bytes past the limit are withheld, so a parser that buffers
+		// its reads can't finish the body before it sees the error.
+		n -= int(min(b.read-limit, int64(n)))
+		b.err = tooLarge(limit)
+
+		return n, b.err
+	}
+
+	return n, err
+}
+
+func tooLarge(limit int64) error {
+	return &Error{Status: http.StatusRequestEntityTooLarge, Message: fmt.Sprintf("The request body may not be larger than %s.", size(limit))}
+}
+
+func (b *limitedBody) Close() error {
+	return b.body.Close()
+}
+
+func size(bytes int64) string {
+	switch {
+	case bytes >= 1<<20 && bytes%(1<<20) == 0:
+		return fmt.Sprintf("%d MB", bytes>>20)
+	case bytes >= 1<<10 && bytes%(1<<10) == 0:
+		return fmt.Sprintf("%d KB", bytes>>10)
+	}
+
+	return fmt.Sprintf("%d bytes", bytes)
+}

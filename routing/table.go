@@ -18,26 +18,29 @@ import (
 // one error: a path that doesn't parse, two routes that match the same
 // requests, or a name used twice.
 func (rt *Router) Handler() (web.Handler, error) {
-	table := rt.table
-	dispatcher := &dispatcher{static: table.static, anyHost: newHost("", nil)}
+	dispatcher := &dispatcher{static: rt.table.static, anyHost: newHost("", &domain{})}
 	names := map[string]*Route{}
 	var problems []error
 
-	for _, route := range table.routes {
+	for _, route := range rt.table.routes {
 		if err := dispatcher.add(route); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %s: %w", route.at, route, err))
 			continue
 		}
+		if route.name == "" {
+			continue
+		}
 
-		if other, taken := names[route.name]; taken && route.name != "" {
+		if other, taken := names[route.name]; taken {
 			problems = append(problems, fmt.Errorf("%s: %s: the name %q already belongs to %s", route.at, route, route.name, other))
+			continue
 		}
 		names[route.name] = route
 	}
 
-	for _, fallback := range table.fallbacks {
+	for _, fallback := range rt.table.fallbacks {
 		if err := dispatcher.addFallback(fallback); err != nil {
-			problems = append(problems, fmt.Errorf("%s: fallback: %w", fallback.at, err))
+			problems = append(problems, fmt.Errorf("%s: %s: %w", fallback.at, fallback, err))
 		}
 	}
 	if len(problems) > 0 {
@@ -45,11 +48,9 @@ func (rt *Router) Handler() (web.Handler, error) {
 	}
 
 	slices.SortStableFunc(dispatcher.hosts, func(a, b *host) int {
-		return cmp.Compare(len(a.domain.params()), len(b.domain.params()))
+		return cmp.Compare(len(a.domain.params), len(b.domain.params))
 	})
-
-	delete(names, "")
-	table.names = names
+	rt.table.names = names
 
 	return dispatcher.dispatch, nil
 }
@@ -65,11 +66,12 @@ func (rt *Router) Lookup(name string) (urls.Route, bool) {
 	return urls.Route{URI: route.uri, Domain: route.domain}, true
 }
 
-// Routes returns the registered routes in the order they were registered.
+// Routes returns the registered routes in the order they were registered,
+// then the fallbacks.
 func (rt *Router) Routes() []web.Route {
-	routes := make([]web.Route, len(rt.table.routes))
-	for i, route := range rt.table.routes {
-		routes[i] = route.info()
+	var routes []web.Route
+	for _, route := range slices.Concat(rt.table.routes, rt.table.fallbacks) {
+		routes = append(routes, route.info())
 	}
 
 	return routes
@@ -114,28 +116,12 @@ func newHost(pattern string, domain *domain) *host {
 }
 
 func (d *dispatcher) add(route *Route) error {
-	if route.handler == nil {
-		return errors.New("the handler is nil")
-	}
-
-	paths, params, err := expand(route.uri)
+	host, paths, params, err := d.place(route, route.uri)
 	if err != nil {
 		return err
 	}
-
-	host, err := d.host(route.domain)
-	if err != nil {
+	if err := checkDestination(route.redirect, params); err != nil {
 		return err
-	}
-	params, err = host.withParams(params)
-	if err != nil {
-		return err
-	}
-
-	if route.redirect != "" {
-		if err := checkDestination(route.redirect, params); err != nil {
-			return err
-		}
 	}
 
 	// A pattern without a method answers them all.
@@ -157,19 +143,9 @@ func (d *dispatcher) add(route *Route) error {
 }
 
 func (d *dispatcher) addFallback(route *Route) error {
-	if route.handler == nil {
-		return errors.New("the handler is nil")
-	}
-
-	prefixes, params, err := expand(route.uri)
+	// A fallback answers its router's prefix and every path under it.
+	host, prefixes, _, err := d.place(route, join(route.prefix, "/"))
 	if err != nil {
-		return err
-	}
-	host, err := d.host(route.domain)
-	if err != nil {
-		return err
-	}
-	if _, err := host.withParams(params); err != nil {
 		return err
 	}
 
@@ -185,7 +161,7 @@ func (d *dispatcher) addFallback(route *Route) error {
 			if err := register(host.fallbacks, prefix, matched); err != nil {
 				return err
 			}
-			if err := register(host.fallbacks, prefix+"/", matched); err != nil {
+			if err := register(host.fallbacks, prefix+"/{fallback...}", matched); err != nil {
 				return err
 			}
 		}
@@ -194,20 +170,29 @@ func (d *dispatcher) addFallback(route *Route) error {
 	return nil
 }
 
-// withParams returns a route's path parameters with the host's.
-func (h *host) withParams(params []string) ([]string, error) {
-	if h.domain == nil {
-		return params, nil
+// place returns the host that answers a route's domain, the paths uri
+// stands for, and their parameters with the domain's.
+func (d *dispatcher) place(route *Route, uri string) (*host, []string, []string, error) {
+	if route.handler == nil {
+		return nil, nil, nil, errors.New("the handler is nil")
 	}
 
-	for _, name := range h.domain.params() {
+	paths, params, err := expand(uri)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	host, err := d.host(route.domain)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	for _, name := range host.domain.params {
 		if slices.Contains(params, name) {
-			return nil, fmt.Errorf("the parameter %q is in both the domain and the path", name)
+			return nil, nil, nil, fmt.Errorf("the parameter %q is in both the domain and the path", name)
 		}
-		params = append(params, name)
 	}
 
-	return params, nil
+	return host, paths, append(params, host.domain.params...), nil
 }
 
 func (d *dispatcher) host(pattern string) (*host, error) {
@@ -363,6 +348,8 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 			return host.serve(r, matched.handler)
 		}
 		if host.fallback != nil {
+			r.SetPathValue("fallback", strings.TrimPrefix(r.URL.Path, "/"))
+
 			return host.serve(r, host.fallback)
 		}
 	}

@@ -129,8 +129,11 @@ func TestURLsAreRootedAtTheApplicationURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, query, _ := strings.Cut(strings.TrimPrefix(signed, "https://example.com"), "?")
-	if err := app.URLs().Verify(path, query); err != nil {
+	request, err := url.Parse(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.URLs().Verify(request); err != nil {
 		t.Errorf("the signed URL %s doesn't verify: %v", signed, err)
 	}
 }
@@ -218,19 +221,21 @@ func TestPublicFilesAreServedWhenNoRouteMatches(t *testing.T) {
 	write(t, filepath.Join(dir, "public", "robots.txt"), "User-agent: *")
 	write(t, filepath.Join(dir, "public", "name"), "a file")
 	write(t, filepath.Join(dir, ".env"), "APP_NAME=Ignored")
+	t.Chdir(dir)
 
-	client := laraveltest.New(t, laravel.Options{BasePath: dir, Routes: routes()})
+	client := laraveltest.New(t, laravel.Options{Routes: routes()})
 
 	client.Get("/robots.txt").AssertOK().AssertSee("User-agent: *")
 	client.Get("/name").AssertOK().AssertSee("name: ")
 	client.Get("/.env").AssertNotFound()
 }
 
-func TestConfigurationComesFromTheBasePath(t *testing.T) {
+func TestConfigurationComesFromTheRootDirectory(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, ".env"), "APP_NAME=Bookings\nSESSION_DRIVER=file\n")
+	t.Chdir(dir)
 
-	app, err := laravel.New(laravel.Options{BasePath: dir})
+	app, err := laravel.New(laravel.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,8 +252,9 @@ func TestTheFileSessionDriverKeepsSessionsInStorage(t *testing.T) {
 	dir := t.TempDir()
 	cfg := laraveltest.Config()
 	cfg.Session.Driver = "file"
+	t.Chdir(dir)
 
-	client := laraveltest.New(t, laravel.Options{BasePath: dir, Config: cfg, Routes: routes()})
+	client := laraveltest.New(t, laravel.Options{Config: cfg, Routes: routes()})
 	client.Post("/name", url.Values{"name": {"Taylor"}}).AssertNoContent()
 	client.Get("/name").AssertSee("name: Taylor")
 
@@ -278,26 +284,40 @@ func TestASessionStoreOfYourOwnTakesAnyDriverName(t *testing.T) {
 }
 
 func TestNewReportsWhatIsWrong(t *testing.T) {
-	invalidEnv := t.TempDir()
-	write(t, filepath.Join(invalidEnv, ".env"), "APP_DEBUG=maybe\nSERVER_PORT=web\n")
-
 	unknownDriver := laraveltest.Config()
 	unknownDriver.Session.Driver = "memcached"
 
 	tests := []struct {
 		name    string
+		env     string
 		options laravel.Options
 		want    []string
 	}{
 		{
-			name:    "every invalid variable",
-			options: laravel.Options{BasePath: invalidEnv},
-			want:    []string{"APP_DEBUG", "SERVER_PORT"},
+			name: "every invalid variable",
+			env:  "APP_DEBUG=maybe\nSERVER_PORT=web\n",
+			want: []string{"APP_DEBUG", "SERVER_PORT"},
+		},
+		{
+			name: "an invalid variable and a route that conflicts",
+			env:  "APP_DEBUG=maybe\n",
+			options: laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router) {
+				route.Get("/posts/{post}", text("post"))
+				route.Get("/posts/{slug}", text("slug"))
+			}}},
+			want: []string{"APP_DEBUG", "/posts/{post}"},
 		},
 		{
 			name:    "an unknown session driver",
 			options: laravel.Options{Config: unknownDriver},
 			want:    []string{`SESSION_DRIVER is set to "memcached"`},
+		},
+		{
+			name: "an unknown session driver under a StartSession pointer",
+			options: laravel.Options{Config: unknownDriver, Middleware: func(m *laravel.Middleware, _ *config.Config) {
+				m.Replace(&middleware.StartSession{})
+			}},
+			want: []string{`SESSION_DRIVER is set to "memcached"`},
 		},
 		{
 			name: "a proxy that isn't an address",
@@ -326,6 +346,10 @@ func TestNewReportsWhatIsWrong(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, ".env"), test.env)
+			t.Chdir(dir)
+
 			_, err := laravel.New(test.options)
 			if err == nil {
 				t.Fatal("New succeeded, want an error")

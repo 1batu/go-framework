@@ -8,13 +8,10 @@
 //	encrypter, err := crypt.New(key, crypt.AES256CBC)
 //	payload, err := encrypter.EncryptString("secret")
 //	secret, err := encrypter.DecryptString(payload)
-//
-// In a request, [FromContext] returns the application's encrypter.
 package crypt
 
 import (
 	"bytes"
-	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -153,7 +150,7 @@ func parseKey(key string, cipher Cipher) ([]byte, error) {
 	}
 
 	if len(raw) != cipher.KeySize() {
-		return nil, fmt.Errorf("crypt: the application encryption key is %d bytes, but %s needs %d; run `go run . key:generate` to create a new one", len(raw), cipher, cipher.KeySize())
+		return nil, fmt.Errorf("crypt: the application encryption key is %d bytes, but %s needs %d; run `go run . key:generate --force` to replace it", len(raw), cipher, cipher.KeySize())
 	}
 
 	return raw, nil
@@ -379,29 +376,4 @@ func unpad(plaintext []byte) ([]byte, error) {
 	}
 
 	return plaintext[:len(plaintext)-n], nil
-}
-
-type contextKey struct{}
-
-// service is what the context holds: the encrypter, or why there isn't one.
-type service struct {
-	encrypter *Encrypter
-	err       error
-}
-
-// NewContext returns a context that carries the application's encrypter, or
-// the error that explains why the application has none.
-func NewContext(ctx context.Context, e *Encrypter, err error) context.Context {
-	return context.WithValue(ctx, contextKey{}, service{e, err})
-}
-
-// FromContext returns the application's encrypter. It fails when the
-// application has no valid APP_KEY.
-func FromContext(ctx context.Context) (*Encrypter, error) {
-	s, ok := ctx.Value(contextKey{}).(service)
-	if !ok {
-		return nil, ErrMissingKey
-	}
-
-	return s.encrypter, s.err
 }

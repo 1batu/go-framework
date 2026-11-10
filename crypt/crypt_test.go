@@ -337,19 +337,3 @@ func TestParsesCipherNames(t *testing.T) {
 		t.Errorf("String = %q, want AES-128-GCM", got)
 	}
 }
-
-func TestContextCarriesTheEncrypter(t *testing.T) {
-	e := encrypter(t, crypt.AES256CBC)
-
-	got, err := crypt.FromContext(crypt.NewContext(t.Context(), e, nil))
-	if err != nil || got != e {
-		t.Errorf("FromContext = %v, %v, want the encrypter", got, err)
-	}
-
-	if _, err := crypt.FromContext(crypt.NewContext(t.Context(), nil, crypt.ErrMissingKey)); !errors.Is(err, crypt.ErrMissingKey) {
-		t.Errorf("FromContext without a key: error = %v, want %v", err, crypt.ErrMissingKey)
-	}
-	if _, err := crypt.FromContext(t.Context()); !errors.Is(err, crypt.ErrMissingKey) {
-		t.Errorf("FromContext outside an application: error = %v, want %v", err, crypt.ErrMissingKey)
-	}
-}

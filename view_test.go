@@ -155,10 +155,10 @@ func TestViewsLoadTheViteBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	fsys := fstest.MapFS{"app.html": {Data: []byte(`{{viteReactRefresh}}{{vite "resources/js/app.tsx"}}`)}}
+	t.Chdir(dir)
 	options := laravel.Options{
-		BasePath: dir,
-		Config:   laraveltest.Config(),
-		Views:    fsys,
+		Config: laraveltest.Config(),
+		Views:  fsys,
 		Routes: laravel.Routes{Web: func(route *routing.Router) {
 			route.View("/", "app")
 		}},

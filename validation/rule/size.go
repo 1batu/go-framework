@@ -20,6 +20,8 @@ var (
 	// Integer passes a whole number, or text that holds one.
 	Integer validation.Rule = check{name: "integer", passes: func(f validation.Field) bool {
 		switch value := f.Value.(type) {
+		case int64:
+			return true
 		case float64:
 			return value == math.Trunc(value)
 		case string:

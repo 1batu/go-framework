@@ -30,9 +30,12 @@ package validation
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"reflect"
 	"slices"
@@ -104,6 +107,39 @@ type FieldError struct {
 	Messages []string
 }
 
+// Errors are the fields that failed, in the order the struct declares them.
+// As JSON, they are an object that maps each field's path to its messages,
+// in the same order.
+type Errors []FieldError
+
+// All returns each field's path and messages, in order.
+func (e Errors) All() iter.Seq2[string, []string] {
+	return func(yield func(string, []string) bool) {
+		for _, field := range e {
+			if !yield(field.Field, field.Messages) {
+				return
+			}
+		}
+	}
+}
+
+// MarshalJSONTo writes the errors as one JSON object.
+func (e Errors) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	for _, field := range e {
+		if err := enc.WriteToken(jsontext.String(field.Field)); err != nil {
+			return err
+		}
+		if err := json.MarshalEncode(enc, field.Messages); err != nil {
+			return err
+		}
+	}
+
+	return enc.WriteToken(jsontext.EndObject)
+}
+
 // Input is what a [Validator] checks.
 type Input struct {
 	// Data is the request's input: the query and the body, merged.
@@ -113,9 +149,10 @@ type Input struct {
 	// Type is the struct the input binds to. Every rule's key must name one
 	// of its fields. Nil allows any key.
 	Type reflect.Type
-	// Invalid holds the messages of fields whose values are the wrong type
-	// for Type. Their rules don't run.
-	Invalid map[string][]string
+	// Invalid holds the fields whose values don't fit Type, by path, with
+	// the rule each fails, such as integer for text in an int field. Their
+	// rules don't run.
+	Invalid map[string]Failure
 }
 
 // A Validator checks input against rules.
@@ -131,15 +168,15 @@ type Validator struct {
 //
 // Validate panics when a rule's key names no field of in.Type, such as a
 // misspelled field, because the rules can never pass as written.
-func (v Validator) Validate(ctx context.Context, in Input) ([]FieldError, error) {
+func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 	run := &run{validator: v, data: withFiles(in), root: in.Type, counts: map[string]map[string]int{}}
-	failed := maps.Clone(in.Invalid)
-	if failed == nil {
-		failed = map[string][]string{}
+	failed := map[string][]string{}
+	for path, failure := range in.Invalid {
+		failed[path] = []string{run.message(run.field(path), &failure)}
 	}
 
 	for _, pattern := range slices.Sorted(maps.Keys(v.Rules)) {
-		typ, _, ok := walk(in.Type, pattern)
+		place, ok := walk(in.Type, pattern)
 		if !ok {
 			panic(fmt.Sprintf("validation: the rules name %q, which isn't a field of %s: rule keys are the fields' json names", pattern, in.Type))
 		}
@@ -149,7 +186,7 @@ func (v Validator) Validate(ctx context.Context, in Input) ([]FieldError, error)
 				continue
 			}
 
-			field := Field{Path: found.path, Value: found.value, Present: found.present, pattern: pattern, stars: found.stars, typ: typ, run: run}
+			field := Field{Path: found.path, Value: found.value, Present: found.present, pattern: pattern, stars: found.stars, typ: place.typ, run: run}
 			messages, err := run.check(ctx, field, v.Rules[pattern])
 			if err != nil {
 				return nil, err
@@ -171,6 +208,14 @@ type run struct {
 	// counts holds each pattern's values, counted the first time a rule
 	// asks whether one is repeated.
 	counts map[string]map[string]int
+}
+
+// field returns the field at a path of the input.
+func (r *run) field(path string) Field {
+	place, _ := walk(r.root, path)
+	value, present := lookup(r.data, path)
+
+	return Field{Path: path, Value: value, Present: present, pattern: path, stars: place.stars, typ: place.typ, run: r}
 }
 
 func (r *run) check(ctx context.Context, field Field, rules []Rule) ([]string, error) {
@@ -293,9 +338,9 @@ func (m Messages) find(path, rule string) (string, bool) {
 	return text, ok
 }
 
-// For returns the label of the field at path: its label, or else its path
+// of returns the label of the field at path: its label, or else its path
 // with spaces for underscores, so last_name reads "last name".
-func (l Labels) For(path string) string {
+func (l Labels) of(path string) string {
 	if label, ok := l[path]; ok {
 		return label
 	}
@@ -328,8 +373,8 @@ func withFiles(in Input) map[string]any {
 
 	data := dot.Clone(in.Data)
 	for path, files := range in.Files {
-		typ, _, _ := walk(in.Type, path)
-		if len(files) > 1 || kindOfType(typ) == List {
+		place, _ := walk(in.Type, path)
+		if len(files) > 1 || kindOfType(place.typ) == List {
 			list := make([]any, len(files))
 			for i, file := range files {
 				list[i] = file
@@ -343,18 +388,18 @@ func withFiles(in Input) map[string]any {
 	return data
 }
 
-func (r *run) ordered(failed map[string][]string) []FieldError {
+func (r *run) ordered(failed map[string][]string) Errors {
 	keys := make(map[string][]part, len(failed))
 	for path := range failed {
-		_, key, _ := walk(r.root, path)
-		keys[path] = key
+		place, _ := walk(r.root, path)
+		keys[path] = place.key
 	}
 
 	paths := slices.SortedFunc(maps.Keys(failed), func(a, b string) int {
 		return cmp.Or(compareKeys(keys[a], keys[b]), strings.Compare(a, b))
 	})
 
-	fields := make([]FieldError, len(paths))
+	fields := make(Errors, len(paths))
 	for i, path := range paths {
 		fields[i] = FieldError{Field: path, Messages: failed[path]}
 	}

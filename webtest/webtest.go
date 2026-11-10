@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/web"
@@ -220,7 +221,7 @@ func (c *Client) Do(request *http.Request) *Response {
 
 	result := recorder.Result()
 	for _, set := range result.Cookies() {
-		if set.MaxAge < 0 {
+		if removes(set) {
 			delete(c.jar, set.Name)
 		} else {
 			c.jar[set.Name] = set.Value
@@ -236,4 +237,10 @@ func (c *Client) Do(request *http.Request) *Response {
 		client:  c,
 		t:       c.t,
 	}
+}
+
+// removes reports whether the cookie a response sets removes it from the
+// browser: with Max-Age=0, or with only an Expires that has passed.
+func removes(set *http.Cookie) bool {
+	return set.MaxAge < 0 || set.MaxAge == 0 && !set.Expires.IsZero() && !set.Expires.After(time.Now())
 }

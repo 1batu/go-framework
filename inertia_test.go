@@ -31,6 +31,7 @@ type inertiaOptions struct {
 	cfg        func(*config.Config)
 	middleware inertia.Middleware
 	routes     func(route *routing.Router)
+	errors     web.Errors
 }
 
 func inertiaApp(t *testing.T, o inertiaOptions) *webtest.Client {
@@ -49,6 +50,7 @@ func inertiaApp(t *testing.T, o inertiaOptions) *webtest.Client {
 			m.Web.Append(o.middleware)
 		},
 		Routes: laravel.Routes{Web: o.routes},
+		Errors: o.errors,
 	})
 }
 
@@ -102,6 +104,29 @@ func TestAPagesNestedPropsJoinTheSharedOnes(t *testing.T) {
 		AssertJSONPath("sharedProps", []string{"app", "auth", "errors"})
 }
 
+func TestANestedPropJoinsASharedFunc(t *testing.T) {
+	var runs atomic.Int32
+	client := inertiaApp(t, inertiaOptions{
+		middleware: inertia.Middleware{Share: func(*web.Request) (inertia.Props, error) {
+			return inertia.Props{"auth": inertia.Func(func(context.Context) (any, error) {
+				runs.Add(1)
+				return map[string]any{"user": "Taylor"}, nil
+			})}, nil
+		}},
+		routes: func(route *routing.Router) {
+			route.Get("/posts", func(*web.Request) *web.Response {
+				return inertia.Render("Posts/Index", inertia.Props{"auth.can": []string{"create"}, "posts": []int{1}})
+			})
+		},
+	})
+
+	page := client.Get("/posts").AssertOK().AssertProp("auth", map[string]any{"user": "Taylor", "can": []string{"create"}})
+	page.ReloadOnly("posts").AssertPropMissing("auth")
+	if got := runs.Load(); got != 1 {
+		t.Errorf("the shared Func ran %d times, want only for the full visit", got)
+	}
+}
+
 func TestAnInertiaVisitReceivesThePageAsJSON(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
 		route.Inertia("/about", "About")
@@ -120,13 +145,18 @@ func TestAnInertiaVisitReceivesThePageAsJSON(t *testing.T) {
 		})
 }
 
-func TestAChangedAssetVersionReloadsThePageAndKeepsItsFlashData(t *testing.T) {
+func TestFlashDataLastsUntilAPageShowsIt(t *testing.T) {
+	var renders atomic.Int32
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
 		route.Post("/posts", func(r *web.Request) *web.Response {
 			inertia.Flash(r, "message", "Saved")
 			return web.Redirect("/posts")
 		})
-		route.Inertia("/posts", "Posts/Index")
+		route.Get("/posts", func(*web.Request) *web.Response {
+			renders.Add(1)
+			return inertia.Render("Posts/Index", nil)
+		})
+		route.Get("/articles", func(*web.Request) *web.Response { return web.Redirect("/posts") })
 	}})
 
 	client.Post("/posts", nil).AssertRedirect("/posts")
@@ -135,6 +165,10 @@ func TestAChangedAssetVersionReloadsThePageAndKeepsItsFlashData(t *testing.T) {
 		AssertStatus(http.StatusConflict).
 		AssertHeader("X-Inertia-Location", "http://example.com/posts?page=2").
 		AssertHeader("X-Inertia-Version", "v1")
+	if got := renders.Load(); got != 0 {
+		t.Errorf("the handler ran %d times for a stale version, want 0", got)
+	}
+	client.Get("/articles").AssertRedirect("/posts")
 
 	res := client.Get("/posts").AssertOK().AssertSee(`"flash":{"message":"Saved"}`)
 	res.AssertSessionMissing("inertia.flash_data")
@@ -265,6 +299,38 @@ func TestMergeAndOncePropsDescribeThemselvesToTheClient(t *testing.T) {
 
 	// A reset reload replaces the merged prop.
 	visit(client).WithHeader("X-Inertia-Reset", "posts").Get("/feed").AssertDontSee(`"mergeProps"`).AssertDontSee(`"matchPropsOn"`)
+}
+
+func TestAFuncPropMayReturnAPropOrMap(t *testing.T) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+		route.Get("/feed", func(r *web.Request) *web.Response {
+			return inertia.Render("Feed", inertia.Props{
+				"posts": inertia.Func(func(context.Context) (any, error) { return inertia.Merge([]int{1}), nil }),
+				"later": inertia.Func(func(context.Context) (any, error) {
+					return inertia.Defer(func(context.Context) (any, error) { return 2, nil }), nil
+				}),
+				"filters": inertia.Func(func(context.Context) (any, error) {
+					return map[string]any{"role": "admin", "sort": "name"}, nil
+				}),
+				"plans": inertia.Once([]string{"pro"}),
+			})
+		})
+	}})
+
+	page := client.Get("/feed").AssertOK().
+		AssertProp("posts", []int{1}).
+		AssertPropMissing("later").
+		AssertSee(`"mergeProps":["posts"]`).
+		AssertSee(`"deferredProps":{"default":["later"]}`)
+
+	// The children of a Func's map aren't filtered.
+	page.ReloadOnly("filters.role").AssertProp("filters", map[string]any{"role": "admin", "sort": "name"}).
+		AssertDontSee(`"mergeProps"`).
+		AssertDontSee(`"onceProps"`)
+	page.ReloadOnly("later").AssertProp("later", 2)
+
+	// Only an Inertia visit leaves out a once prop the client has.
+	client.WithHeader("X-Inertia-Except-Once-Props", "plans").Get("/feed").AssertProp("plans", []string{"pro"})
 }
 
 func TestValidationErrorsReachThePageThatSentTheForm(t *testing.T) {
@@ -403,10 +469,18 @@ func TestServerSideRenderingFillsTheRootView(t *testing.T) {
 		t.Errorf("the SSR server received %q", received)
 	}
 
-	// An SSR server that is down leaves the page to the browser.
+	// An SSR server that is down or misnamed leaves the page to the browser,
+	// and the failure is reported.
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
-	inertiaApp(t, inertiaOptions{cfg: enable(down.URL), routes: routes}).Get("/").AssertOK().
-		AssertSee(`<script data-page="app" type="application/json">{"component":"Welcome"`).
-		AssertInertia("Welcome")
+	for _, url := range []string{down.URL, "127.0.0.1:13714"} {
+		var reported error
+		hooks := web.Errors{Report: func(_ *web.Request, err error) { reported = err }}
+		inertiaApp(t, inertiaOptions{cfg: enable(url), routes: routes, errors: hooks}).Get("/").AssertOK().
+			AssertSee(`<script data-page="app" type="application/json">{"component":"Welcome"`).
+			AssertInertia("Welcome")
+		if reported == nil || !strings.Contains(reported.Error(), "server-side rendering at "+url) {
+			t.Errorf("for the SSR server at %s, the report was %v", url, reported)
+		}
+	}
 }

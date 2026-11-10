@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/laraveltest"
@@ -84,6 +85,25 @@ func TestAClientWithACookieKeepsTheCookiesItsResponsesSet(t *testing.T) {
 	client.Get("/").AssertSee("session=abc;").AssertDontSee("theme")
 }
 
+func TestACookieSetToExpireInThePastIsRemoved(t *testing.T) {
+	client := webtest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login":
+			http.SetCookie(w, &http.Cookie{Name: "remember", Value: "abc"})
+		case "/logout":
+			http.SetCookie(w, &http.Cookie{Name: "remember", Expires: time.Unix(0, 0)})
+		}
+		for _, sent := range r.Cookies() {
+			fmt.Fprintf(w, "%s=%s;", sent.Name, sent.Value)
+		}
+	}))
+
+	client.Get("/login")
+	client.Get("/logout").AssertCookieExpired("remember")
+
+	client.Get("/").AssertDontSee("remember")
+}
+
 func TestAssertRedirectFailsForAnotherPath(t *testing.T) {
 	failing := &recorder{TB: t}
 
@@ -120,10 +140,16 @@ func TestAFailedAssertionDescribesTheResponse(t *testing.T) {
 
 	client.Post("/posts", nil).AssertRedirect("/posts")
 	client.Get("/reports").AssertOK()
+	client.Get("/reports").AssertHeader("Content-Type", "application/json")
+	client.Post("/post", nil).AssertSessionHas("status", "Published.")
+	client.Post("/posts", nil).AssertInvalid("body", "slug")
 
 	want := []string{
 		"redirecting to http://example.com/\nvalidation errors: map[title:[The title field is required.]]",
 		"<p>the reports database refused the connection</p>",
+		"<p>the reports database refused the connection</p>",
+		"the response is 404 Not Found",
+		`["body" "slug"]`,
 	}
 	if len(failing.failures) != len(want) {
 		t.Fatalf("the failures are %q, want %d", failing.failures, len(want))

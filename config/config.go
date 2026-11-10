@@ -161,6 +161,7 @@ func Default() *Config {
 // afterward for the settings that are invalid.
 func FromEnv(env *Env) *Config {
 	name := env.String("APP_NAME", "Laravel")
+	cloud := env.Bool("LARAVEL_CLOUD", false)
 
 	return &Config{
 		App: App{
@@ -173,9 +174,9 @@ func FromEnv(env *Env) *Config {
 			Cipher:          Value(env, "APP_CIPHER", crypt.AES256CBC, parseCipher),
 			SignedURLIgnore: env.List("APP_SIGNED_URL_IGNORE"),
 			BasePath:        env.String("APP_BASE_PATH", "."),
-			Cloud:           env.Bool("LARAVEL_CLOUD", false),
+			Cloud:           cloud,
 		},
-		Server: serverFromEnv(env),
+		Server: serverFromEnv(env, cloud),
 		Session: Session{
 			Driver:        strings.ToLower(env.String("SESSION_DRIVER", "cookie")),
 			Lifetime:      time.Duration(Value(env, "SESSION_LIFETIME", 120, parseCount)) * time.Minute,
@@ -201,9 +202,9 @@ func FromEnv(env *Env) *Config {
 
 // serverFromEnv listens where Laravel Cloud expects, on every interface and
 // Cloud's PORT, unless SERVER_HOST or SERVER_PORT say otherwise.
-func serverFromEnv(env *Env) Server {
+func serverFromEnv(env *Env, cloud bool) Server {
 	host, port := "127.0.0.1", 8000
-	if env.Bool("LARAVEL_CLOUD", false) {
+	if cloud {
 		host = "::"
 		// PORT is Cloud's to set, not the application's, so an invalid one
 		// keeps the default instead of stopping the application.

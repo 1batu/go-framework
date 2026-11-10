@@ -99,20 +99,15 @@ if errors.Is(context.Cause(r.Context()), web.ErrShutdown) {
 <a name="what-the-context-carries"></a>
 ## What the context carries
 
-Along with cancellation, the context holds the two values that code far from the handler needs most:
+Along with cancellation, the context holds the request's ID, which `web.RequestID(ctx)` returns. It returns `""` when the context doesn't belong to a request.
 
-| Function | What it returns |
-| --- | --- |
-| `web.RequestID(ctx)` | The [request's ID](logging.md#request-ids), or `""` when the context doesn't belong to a request. |
-| `crypt.FromContext(ctx)` | The application's [encrypter](encryption.md), or an error when the application has no valid `APP_KEY`. |
-
-The logger reads the request's ID from the context too. When you log with one of `slog`'s context functions, the line carries the ID without your code naming it:
+The logger reads the [request's ID](logging.md#request-ids) from the context too. When you log with one of `slog`'s context functions, the line carries the ID without your code naming it:
 
 ```go
 slog.InfoContext(ctx, "Order placed.", "order", order.ID)
 ```
 
-Everything else about a request stays on the request: its input, its session, its cookies, and its route. When a function away from the handler needs one of these, read the value in the handler and pass it as an argument.
+Everything else about a request stays on the request: its input, its session, its cookies, and its route. When a function away from the handler needs one of these, read the value in the handler and pass it as an argument. The application's dependencies, such as its [encrypter](encryption.md#outside-a-handler), aren't in the context either. Code that needs one receives it as an argument or a field.
 
 <a name="adding-values-of-your-own"></a>
 ### Adding values of your own

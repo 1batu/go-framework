@@ -119,11 +119,21 @@ func (rt *Router) Match(methods []string, uri string, handler web.Handler) *Rout
 	return route
 }
 
-// Handle registers a standard handler for every method, such as a metrics
-// endpoint or a file server. The handler writes straight to the connection
-// and reads the request's body itself.
-func (rt *Router) Handle(uri string, handler http.Handler) *Route {
-	route := rt.Any(uri, web.WrapHandler(handler))
+// Handle registers a standard handler, such as a metrics endpoint or a file
+// server, for every method. A pattern that starts with a method, as an
+// [http.ServeMux] pattern may, registers it for that method alone:
+//
+//	route.Handle("POST /webhooks/stripe", webhook)
+//
+// The handler writes straight to the connection and reads the request's
+// body itself.
+func (rt *Router) Handle(pattern string, handler http.Handler) *Route {
+	var methods []string
+	if method, uri, ok := strings.Cut(pattern, " "); ok {
+		methods, pattern = []string{method}, strings.TrimSpace(uri)
+	}
+
+	route := rt.Match(methods, pattern, web.WrapHandler(handler))
 	route.action = fmt.Sprintf("%T", handler)
 	route.raw = true
 
@@ -185,10 +195,12 @@ func (rt *Router) Inertia(uri, component string) *Route {
 // Fallback registers the handler for requests that match no route. In a
 // router with a prefix or a domain, it answers only requests under that
 // prefix or on that domain, and reads their parameters with PathValue. The
-// longest prefix wins, and a fallback with a domain wins over one without.
-// A file in the public directory is served first.
+// rest of the path is its fallback parameter, so a fallback under /api reads
+// users/7 for /api/users/7. The longest prefix wins, and a fallback with a
+// domain wins over one without. A file in the public directory is served
+// first.
 func (rt *Router) Fallback(handler web.Handler) *Route {
-	route := rt.route(nil, "/", handler)
+	route := rt.route(nil, "{fallback...}", handler)
 	route.action = functionName(handler)
 	rt.table.fallbacks = append(rt.table.fallbacks, route)
 

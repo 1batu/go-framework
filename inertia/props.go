@@ -148,8 +148,3 @@ func (p *Prop) Rescue() *Prop {
 
 	return p
 }
-
-// skipsFirstLoad reports whether a full visit leaves the prop out.
-func (p *Prop) skipsFirstLoad() bool {
-	return p.optional || p.deferred
-}
