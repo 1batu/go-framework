@@ -57,14 +57,20 @@ func (q *Query) InsertGetID(ctx context.Context, values Values) (int64, error) {
 // Upsert inserts rows, and updates the rows that already exist instead.
 // unique names the columns that identify a row, which need a unique index,
 // and update names the columns to update from the incoming row. Nil update
-// updates every column that isn't in unique. It returns the rows affected,
-// as the database counts them.
+// updates every column that isn't in unique, and an empty update leaves the
+// rows that exist as they are. It returns the rows affected as the database
+// counts them, which on MySQL and MariaDB is two for each row it updates.
 func (q *Query) Upsert(ctx context.Context, rows []Values, unique, update []string) (int64, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
+	sql, args, err := q.insertSQL("insert into", rows)
+	if err != nil {
+		return 0, err
+	}
+	columns := slices.Sorted(maps.Keys(rows[0]))
 	if update == nil {
-		for _, column := range slices.Sorted(maps.Keys(rows[0])) {
+		for _, column := range columns {
 			if !slices.Contains(unique, column) {
 				update = append(update, column)
 			}
@@ -72,29 +78,37 @@ func (q *Query) Upsert(ctx context.Context, rows []Values, unique, update []stri
 	}
 
 	sets := make([]string, len(update))
-	var suffix string
-	switch q.db.dialect {
-	case MySQL:
+	switch {
+	case len(update) == 0 && (q.db.dialect == MySQL || q.db.dialect == MariaDB):
+		// MySQL can't do nothing on a duplicate, but setting a column to
+		// itself changes nothing.
+		noop := q.db.quote(columns[0])
+		sql += " on duplicate key update " + noop + " = " + noop
+	case len(update) == 0:
+		sql += " on conflict (" + q.db.quoteAll(unique) + ") do nothing"
+	case q.db.dialect == MySQL:
 		for i, column := range update {
 			sets[i] = q.db.quote(column) + " = " + q.db.quote("laravel_upsert."+column)
 		}
-		suffix = " as " + q.db.quote("laravel_upsert") + " on duplicate key update " + strings.Join(sets, ", ")
-	case MariaDB:
+		sql += " as " + q.db.quote("laravel_upsert") + " on duplicate key update " + strings.Join(sets, ", ")
+	case q.db.dialect == MariaDB:
 		for i, column := range update {
 			sets[i] = q.db.quote(column) + " = values(" + q.db.quote(column) + ")"
 		}
-		suffix = " on duplicate key update " + strings.Join(sets, ", ")
+		sql += " on duplicate key update " + strings.Join(sets, ", ")
 	default:
 		for i, column := range update {
 			sets[i] = q.db.quote(column) + " = " + q.db.quote("excluded."+column)
 		}
-		suffix = " on conflict (" + q.db.quoteAll(unique) + ") do update set " + strings.Join(sets, ", ")
-		if len(update) == 0 {
-			suffix = " on conflict (" + q.db.quoteAll(unique) + ") do nothing"
-		}
+		sql += " on conflict (" + q.db.quoteAll(unique) + ") do update set " + strings.Join(sets, ", ")
 	}
 
-	return q.insert(ctx, "insert into", suffix, rows)
+	result, err := q.db.ExecContext(ctx, q.db.rebind(sql), args...)
+	if err != nil {
+		return 0, err
+	}
+
+	return result.RowsAffected()
 }
 
 func (q *Query) insert(ctx context.Context, verb, suffix string, rows []Values) (int64, error) {

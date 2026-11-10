@@ -514,9 +514,6 @@ func (Follow) TableName() string { return "modeltest_follows" }
 
 func TestUpsertWithNothingToUpdateKeepsTheRow(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		if conn.Dialect() == db.MySQL || conn.Dialect() == db.MariaDB {
-			t.Skip("db.Upsert writes invalid SQL on MySQL and MariaDB when no column is to be updated")
-		}
 		ctx := t.Context()
 
 		for _, follow := range []Follow{{UserID: 1, FollowedID: 2, CreatedAt: published}, {UserID: 1, FollowedID: 2}} {

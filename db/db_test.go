@@ -305,8 +305,22 @@ func TestTheBuilderWrites(t *testing.T) {
 			t.Errorf("names after the upsert differ (-want +got):\n%s", diff)
 		}
 
+		_, err = users.Upsert(ctx, []db.Values{{"name": "Ignored", "email": "taylor@laravel.com"}}, []string{"email"}, []string{})
+		if err != nil {
+			t.Errorf("an upsert with nothing to update returned %v", err)
+		}
+		var name string
+		if err := users.Where("email", "=", "taylor@laravel.com").Value(ctx, "name", &name); err != nil || name != "Taylor Otwell" {
+			t.Errorf("after an upsert with nothing to update, the name is %q (%v), want Taylor Otwell", name, err)
+		}
+
+		changed, err := users.Where("email", "=", "jess@laravel.com").Update(ctx, db.Values{"name": "Jess"})
+		if err != nil || changed != 1 {
+			t.Errorf("an update that writes the row's own values counted %d (%v), want 1", changed, err)
+		}
+
 		posts := conn.Table("dbtest_posts")
-		changed, err := posts.Where("title", "=", "Hello").Update(ctx, db.Values{"votes": db.Raw("votes * ?", 2), "body": "Hi"})
+		changed, err = posts.Where("title", "=", "Hello").Update(ctx, db.Values{"votes": db.Raw("votes * ?", 2), "body": "Hi"})
 		if err != nil || changed != 1 {
 			t.Fatalf("Update changed %d (%v), want 1", changed, err)
 		}
