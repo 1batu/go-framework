@@ -537,12 +537,12 @@ _, err := conn.Table("flights").Upsert(ctx,
 )
 ```
 
-The identifying columns need a unique index. Pass `nil` as the last argument to update every column that isn't one of them. `Upsert` returns the number of rows affected, as each database counts them: MySQL counts an updated row twice.
+The identifying columns need a unique index. Pass `nil` as the last argument to update every column that isn't one of them, or an empty list to leave the rows that exist as they are. `Upsert` returns the number of rows affected as each database counts them, which on MySQL and MariaDB is two for each row it updates.
 
 <a name="updates"></a>
 ## Updates
 
-`Update` sets columns on the matching rows, and returns how many rows it changed. A value may be a `db.Raw` expression, so it may refer to the row's own columns:
+`Update` sets columns on the matching rows, and returns how many rows matched, including rows that already held the new values. A value may be a `db.Raw` expression, so it may refer to the row's own columns:
 
 ```go
 changed, err := conn.Table("users").

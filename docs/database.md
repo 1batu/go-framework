@@ -120,7 +120,7 @@ DATABASE_URL=postgres://app:secret@db.internal/app?sslmode=require
 DATABASE_URL=mysql://app:secret@db.internal/app?tls=true
 ```
 
-PostgreSQL takes the same parameters as its `psql` tool, such as `sslmode` and `connect_timeout`. MySQL and MariaDB take the [options of Go's MySQL driver](https://github.com/go-sql-driver/mysql#parameters), such as `tls` and `timeout`. Laravel reads and writes MySQL's times in UTC.
+PostgreSQL takes the same parameters as its `psql` tool, such as `sslmode` and `connect_timeout`. MySQL and MariaDB take the [options of Go's MySQL driver](https://github.com/go-sql-driver/mysql#parameters), such as `tls` and `timeout`.
 
 A password with characters such as `@`, `/`, or `:` must be percent-encoded in the URL, so `p@ss` becomes `p%40ss`.
 
@@ -240,6 +240,10 @@ var nickname *string // nil, so the column becomes NULL
 _, err := conn.Exec(ctx, "update users set nickname = ?, updated_at = ? where id = ?", nickname, time.Now(), 42)
 ```
 
+Laravel writes every time in UTC, whatever its location, and reads times back in UTC. Connections use UTC as their time zone too, so a column that defaults to `CURRENT_TIMESTAMP` holds the same clock as the times you write.
+
+PostgreSQL gives a placeholder the type of the column it's compared with. When that's an integer, a value with a fraction fails with an error, so `where votes < ?` with `12.5` returns an error rather than comparing with `12`.
+
 A `?` inside quotes is part of the string, so `'why?'` stays as it is. Write `??` for a question mark outside quotes, such as PostgreSQL's `?` operator for `jsonb` columns.
 
 A slice doesn't spread into a list, so `where id in (?)` with a `[]int64` fails. Use the query builder's [`WhereIn`](queries.md#lists-nulls-and-ranges), which binds one value per item.
@@ -267,7 +271,7 @@ Watch for names that Go capitalizes inside a word: `GitHubLogin` reads `git_hub_
 
 Mapping ignores columns that have no field. A field that no column matches keeps its zero value without an error, so a misspelled tag leaves a field empty. A `NULL` in a field that isn't a pointer fails with an error such as `converting NULL to string is unsupported`.
 
-An embedded struct adds its fields, so several structs may share a set of columns:
+An embedded struct, or a pointer to one, adds its fields, so several structs may share a set of columns:
 
 ```go
 type Timestamps struct {
@@ -410,7 +414,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-For other failures, `db.FailureOf(err)` returns the kind, such as `db.ForeignKeyViolation` for a row whose foreign key matches nothing.
+For other failures, `db.FailureOf(err)` returns the kind, such as `db.ForeignKeyViolation` for a row whose foreign key matches nothing, or `db.ConnectionFailure` for a database that's down.
 
 <a name="transactions"></a>
 ## Transactions
@@ -443,7 +447,7 @@ func Transfer(ctx context.Context, conn *db.DB, from, to, amount int64) error {
 
 `Transaction` returns the function's error as it is, so a `*db.NotFoundError` inside still responds with a `404`, and `errors.Is` still matches your own errors.
 
-A query on `conn` instead of `tx` runs outside the transaction. It doesn't see the transaction's writes, and its own writes don't roll back with them. On an in-memory SQLite database, whose pool has a single connection, it waits for the transaction to end, which never happens.
+A query on `conn` instead of `tx` runs outside the transaction. It doesn't see the transaction's writes, and its own writes don't roll back with them. On an in-memory SQLite database, whose pool has a single connection that the transaction holds, it waits until its context ends.
 
 Because a `*db.DB` is either the pool or a transaction, a function that takes one works in both. `accounts.Transfer` runs its own transaction when a handler calls it with `r.DB()`. Called with a `tx`, its `Transaction` creates a savepoint inside the caller's transaction: when its function fails, only its writes roll back, and the outer transaction carries on.
 
@@ -466,6 +470,8 @@ err := conn.TransactionWithAttempts(ctx, 3, func(tx *db.DB) error {
 ```
 
 Other errors, such as a unique violation, don't retry. Keep work that can't run twice, such as sending an email, out of the function, and do it after `TransactionWithAttempts` returns `nil`.
+
+Inside another transaction, `TransactionWithAttempts` runs the function once. MySQL rolls back the whole transaction on a deadlock, so only the outermost transaction can run again, and that's the one to give the attempts.
 
 <a name="managing-a-transaction-yourself"></a>
 ### Managing a transaction yourself

@@ -165,7 +165,8 @@ func (q *Query) insertSQL(verb string, rows []Values) (string, []any, error) {
 }
 
 // Update sets the columns of every matching row and returns how many rows
-// it changed. A value may be an [Expr], such as db.Raw("votes + 1").
+// matched, including rows that already held the values. A value may be an
+// [Expr], such as db.Raw("votes + 1").
 func (q *Query) Update(ctx context.Context, values Values) (int64, error) {
 	if len(values) == 0 {
 		return 0, nil
@@ -188,7 +189,7 @@ func (q *Query) Update(ctx context.Context, values Values) (int64, error) {
 
 // Increment adds by to the column of every matching row, in the database,
 // so two requests that increment at once don't overwrite each other. It
-// returns how many rows it changed.
+// returns how many rows matched.
 func (q *Query) Increment(ctx context.Context, column string, by int64) (int64, error) {
 	return q.Update(ctx, Values{column: Raw(q.db.quote(column)+" + ?", by)})
 }
