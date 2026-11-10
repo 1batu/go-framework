@@ -219,7 +219,7 @@ The methods combine, so `inertia.Defer(fn).Merge()` is a deferred prop that merg
 <a name="shared-data"></a>
 ## Shared data
 
-Some data belongs on every page, such as the signed-in user in your navigation bar. Instead of passing it from every handler, return it from the middleware's `Share` function, and every page receives it along with its own props. A page's own prop replaces a shared prop with the same name. Every response carries the shared props, so share only what most pages use:
+Some data belongs on every page, such as the signed-in user in your navigation bar. Instead of passing it from every handler, return it from the middleware's `Share` function, and every page receives it along with its own props. A page's own prop replaces a shared prop with the same name, and a key with dots adds to one, so a page's `auth.can` joins a shared `auth`, even when `auth` is a function. Every response carries the shared props, so share only what most pages use:
 
 ```go
 func share(r *web.Request) (inertia.Props, error) {

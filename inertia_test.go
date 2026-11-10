@@ -102,6 +102,29 @@ func TestAPagesNestedPropsJoinTheSharedOnes(t *testing.T) {
 		AssertJSONPath("sharedProps", []string{"app", "auth", "errors"})
 }
 
+func TestANestedPropJoinsASharedFunc(t *testing.T) {
+	var runs atomic.Int32
+	client := inertiaApp(t, inertiaOptions{
+		middleware: inertia.Middleware{Share: func(*web.Request) (inertia.Props, error) {
+			return inertia.Props{"auth": inertia.Func(func(context.Context) (any, error) {
+				runs.Add(1)
+				return map[string]any{"user": "Taylor"}, nil
+			})}, nil
+		}},
+		routes: func(route *routing.Router) {
+			route.Get("/posts", func(*web.Request) *web.Response {
+				return inertia.Render("Posts/Index", inertia.Props{"auth.can": []string{"create"}, "posts": []int{1}})
+			})
+		},
+	})
+
+	page := client.Get("/posts").AssertOK().AssertProp("auth", map[string]any{"user": "Taylor", "can": []string{"create"}})
+	page.ReloadOnly("posts").AssertPropMissing("auth")
+	if got := runs.Load(); got != 1 {
+		t.Errorf("the shared Func ran %d times, want only for the full visit", got)
+	}
+}
+
 func TestAnInertiaVisitReceivesThePageAsJSON(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
 		route.Inertia("/about", "About")

@@ -159,14 +159,22 @@ func (rs *resolver) value(ctx context.Context, value any) (any, error) {
 	if prop, ok := value.(*Prop); ok {
 		value = prop.value
 	}
-	if fn, ok := value.(Func); ok {
-		return fn(ctx)
-	}
-	if fn, ok := value.(func(context.Context) (any, error)); ok {
+	if fn, ok := asFunc(value); ok {
 		return fn(ctx)
 	}
 
 	return value, nil
+}
+
+func asFunc(value any) (Func, bool) {
+	switch value := value.(type) {
+	case Func:
+		return value, true
+	case func(context.Context) (any, error):
+		return value, true
+	}
+
+	return nil, false
 }
 
 func asMap(value any) (map[string]any, bool) {
@@ -272,24 +280,49 @@ func unpack(props Props) map[string]any {
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(props)) {
-		if !strings.Contains(key, ".") {
-			continue
+		if strings.Contains(key, ".") {
+			set(result, strings.Split(key, "."), props[key])
 		}
-
-		segments := strings.Split(key, ".")
-		node := result
-		for _, segment := range segments[:len(segments)-1] {
-			next, ok := asMap(node[segment])
-			if !ok {
-				next = map[string]any{}
-			} else {
-				next = maps.Clone(next)
-			}
-			node[segment] = next
-			node = next
-		}
-		node[segments[len(segments)-1]] = props[key]
 	}
 
 	return result
+}
+
+// set sets value at the path of segments inside node. It copies the maps on
+// the path, so the props a handler passed stay as they were. A Func on the
+// path keeps its laziness: the value joins its result when it runs.
+func set(node map[string]any, segments []string, value any) {
+	key := segments[0]
+	if len(segments) == 1 {
+		node[key] = value
+		return
+	}
+
+	if fn, ok := asFunc(node[key]); ok {
+		node[key] = Func(func(ctx context.Context) (any, error) {
+			resolved, err := fn(ctx)
+			if err != nil {
+				return nil, err
+			}
+			nested := branch(resolved)
+			set(nested, segments[1:], value)
+
+			return nested, nil
+		})
+		return
+	}
+
+	nested := branch(node[key])
+	node[key] = nested
+	set(nested, segments[1:], value)
+}
+
+// branch returns a copy of value to set nested props in when it is a map,
+// and an empty map when it isn't.
+func branch(value any) map[string]any {
+	if m, ok := asMap(value); ok && m != nil {
+		return maps.Clone(m)
+	}
+
+	return map[string]any{}
 }
