@@ -227,9 +227,9 @@ func (rt *Router) Name(prefix string) *Router {
 //
 //	route.Domain("{account}.example.com").Get("/", accounts.Show)
 //
-// Routes with a domain are tried before routes without one, in the order
-// their domains were first used, so register a specific host before a
-// pattern that also matches it.
+// Routes with a domain are tried before routes without one, and a domain
+// with fewer parameters before one with more, so admin.example.com answers
+// before {account}.example.com whatever the order of registration.
 func (rt *Router) Domain(domain string) *Router {
 	scoped := rt.derive()
 	scoped.scope.domain = domain

@@ -361,7 +361,7 @@ route.Domain("{account}.example.com").Group(func(route *routing.Router) {
 
 A domain parameter matches one label, so `{account}.example.com` matches `acme.example.com` and not `eu.acme.example.com`.
 
-Laravel tries routes with a domain before routes without one, in the order that their domains first appear in your route file. Register a specific host, such as `admin.example.com`, before a pattern that also matches it. A route without a domain answers on every host.
+Laravel tries routes with a domain before routes without one, and a domain with fewer parameters before one with more, so `admin.example.com` reaches its own routes even when you register `{account}.example.com` first. A route without a domain answers on every host.
 
 In production, Laravel only answers the hosts it trusts, which by default are the host of `APP_URL` and its subdomains. If your domain routes use other hosts, [add them](middleware.md#trusting-hosts).
 

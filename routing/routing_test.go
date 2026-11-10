@@ -176,11 +176,11 @@ func TestWithoutSkipsMiddlewareByType(t *testing.T) {
 
 func TestDomainsRouteByHost(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
-		route.Domain("admin.example.com").Get("/", say("admin"))
 		route.Domain("{account}.example.com").Group(func(route *routing.Router) {
 			route.Get("/", say("account", "account"))
 			route.Get("/users/{user}", say("account user", "account", "user")).Name("accounts.users.show")
 		})
+		route.Domain("admin.example.com").Get("/", say("admin"))
 		route.Get("/", say("home"))
 		route.Get("/about", say("about"))
 	})
@@ -191,7 +191,7 @@ func TestDomainsRouteByHost(t *testing.T) {
 		return client.Do(request)
 	}
 
-	on("admin.example.com", "/").AssertSee("admin")
+	on("admin.example.com", "/").AssertSee("admin").AssertDontSee("account")
 	on("Acme.Example.com:8080", "/").AssertSee("account account=acme")
 	on("acme.example.com", "/users/7").AssertSee("account user account=acme user=7")
 	on("example.com", "/").AssertSee("home")
