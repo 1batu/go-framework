@@ -407,7 +407,8 @@ func IsUniqueViolation(err error) bool {
 }
 
 // NotFoundError is the error for a query that found no row. It responds with
-// a 404, and errors.Is matches it with [sql.ErrNoRows].
+// a 404, which says "Not Found" outside debug mode, and errors.Is matches
+// it with [sql.ErrNoRows].
 type NotFoundError struct {
 	// Table is the table the query read, or "".
 	Table string

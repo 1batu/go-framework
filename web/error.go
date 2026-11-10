@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"html/template"
@@ -347,7 +348,9 @@ func redirectInvalid(r *Request, invalid *InputError) *Response {
 }
 
 // PublicMessage returns the message an error's response shows the visitor:
-// the error's text, or "Server Error" for a server error outside debug mode.
+// the error's text, or outside debug mode, "Server Error" for a server error
+// and "Not Found" for a database row that isn't found, whose text names the
+// table.
 func PublicMessage(r *Request, err error) string {
 	var withStatus *Error
 	switch {
@@ -355,6 +358,8 @@ func PublicMessage(r *Request, err error) string {
 		return "Server Error"
 	case errors.As(err, &withStatus):
 		return cmp.Or(withStatus.Message, statusText(withStatus.Status))
+	case errors.Is(err, sql.ErrNoRows) && !r.Config().App.Debug:
+		return statusText(http.StatusNotFound)
 	}
 
 	return err.Error()

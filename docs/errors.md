@@ -106,7 +106,7 @@ if err != nil {
 }
 ```
 
-The [database](database.md#handling-errors) works this way: a query that finds no row returns a `*db.NotFoundError`, which responds with a `404`.
+The [database](database.md#handling-errors) works this way: a query that finds no row returns a `*db.NotFoundError`, which responds with a `404`. Its message names the table, so outside debug mode the visitor sees only "Not Found".
 
 `web.StatusOf(err)` returns the status that an error responds with, which is `500` for an error without the method.
 

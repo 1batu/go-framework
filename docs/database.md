@@ -370,7 +370,7 @@ A query that fails returns a `*db.QueryError`. Its message includes the SQL, but
 
 Two failures need something else, and `db` recognizes both on every database:
 
-- When `SelectOne` finds no row, it returns a `*db.NotFoundError`. It responds with a `404`, so a handler that shows a record needs no check of its own. `errors.Is(err, sql.ErrNoRows)` matches it too.
+- When `SelectOne` finds no row, it returns a `*db.NotFoundError`. It responds with a `404`, so a handler that shows a record needs no check of its own. Outside debug mode, the response says "Not Found", and in debug mode it names the table. `errors.Is(err, sql.ErrNoRows)` matches it too.
 - When a write breaks a unique index, such as a second account with one email address, `db.IsUniqueViolation(err)` reports it.
 
 This handler subscribes an email address to a newsletter, and answers a duplicate as invalid input:
