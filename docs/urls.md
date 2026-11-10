@@ -130,7 +130,7 @@ When you have a path and no route name, such as a file in your `public` director
 r.URLs().To("/images/logo.png")   // "http://example.com/images/logo.png"
 ```
 
-`To` returns a value that is already a URL unchanged, so you may pass it a link that came from your data without checking which kind it is.
+`To` returns a value that is already a URL, such as `https://laravel.com/docs` or `mailto:taylor@laravel.com`, unchanged, so you may pass it a link that came from your data without checking which kind it is.
 
 To build URLs for another host, such as a link from your application to your marketing site, take a copy of the generator with another root:
 
@@ -215,6 +215,8 @@ link, err := r.URLs().TemporarySignedRoute("invoices.download", 30*time.Minute, 
 
 // "http://example.com/invoices/7/download?expires=1794268800&signature=9b3c..."
 ```
+
+A signed URL keeps the `signature` and `expires` query parameters for itself, so both methods return an error when `urls.Params` has a value with either name.
 
 The signature covers the scheme, the host, the path, and the query string. A signed URL proves that your application made the link. It doesn't hide what's in it, so don't put a secret in a parameter.
 

@@ -2,9 +2,12 @@ package urls
 
 import (
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/laravel/go-framework/crypt"
 )
 
 func generator() *Generator {
@@ -38,6 +41,8 @@ func TestRoute(t *testing.T) {
 		{"home", Params{"page": 2}, "http://localhost?page=2"},
 		{"users.show", Params{"user": 7}, "http://localhost/users/7"},
 		{"users.show", Params{"user": "a b/c", "tab": "posts"}, "http://localhost/users/a%20b%2Fc?tab=posts"},
+		{"home", Params{"ids": []int{1, 2}}, "http://localhost?ids%5B%5D=1&ids%5B%5D=2"},
+		{"home", Params{"ip": net.ParseIP("10.0.0.1")}, "http://localhost?ip=10.0.0.1"},
 		{"archive", nil, "http://localhost/archive"},
 		{"archive", Params{"year": 2026}, "http://localhost/archive/2026"},
 		{"archive", Params{"year": 2026, "month": 11}, "http://localhost/archive/2026/11"},
@@ -94,8 +99,13 @@ func TestToKeepsFullURLs(t *testing.T) {
 	if got := g.To("posts/1"); got != "https://example.com/posts/1" {
 		t.Errorf("To = %q", got)
 	}
-	if got := g.To("https://laravel.com/docs"); got != "https://laravel.com/docs" {
-		t.Errorf("To of a URL = %q", got)
+	if got := g.To("/login?next=https://example.com/billing"); got != "https://example.com/login?next=https://example.com/billing" {
+		t.Errorf("To of a path with a URL in its query = %q", got)
+	}
+	for _, link := range []string{"https://laravel.com/docs", "mailto:taylor@laravel.com", "//cdn.example.com/app.js", "#comments"} {
+		if got := g.To(link); got != link {
+			t.Errorf("To(%q) = %q, want it unchanged", link, got)
+		}
 	}
 }
 
@@ -171,6 +181,29 @@ func TestVerifyIgnoresListedParametersButNeverTheExpiry(t *testing.T) {
 	later := strings.Replace(query, "expires=1900003600", "expires=9999999999", 1)
 	if err := g.Verify("/invoices/1", later); !errors.Is(err, ErrInvalidSignature) {
 		t.Errorf("a changed expiry: Verify = %v, want ErrInvalidSignature", err)
+	}
+}
+
+func TestSignedURLsReserveTheirOwnParameters(t *testing.T) {
+	g := generator()
+
+	if _, err := g.SignedRoute("invoices", Params{"invoice": 1, "expires": "2026-12-01"}); err == nil || !strings.Contains(err.Error(), `"expires" is reserved`) {
+		t.Errorf("SignedRoute with an expires parameter: err = %v", err)
+	}
+	if _, err := g.TemporarySignedRoute("invoices", time.Hour, Params{"invoice": 1, "expires": 0}); err == nil || !strings.Contains(err.Error(), `"expires" is reserved`) {
+		t.Errorf("TemporarySignedRoute with an expires parameter: err = %v", err)
+	}
+	if _, err := g.SignedRoute("invoices", Params{"invoice": 1, "signature": "abc"}); err == nil || !strings.Contains(err.Error(), `"signature" is reserved`) {
+		t.Errorf("SignedRoute with a signature parameter: err = %v", err)
+	}
+}
+
+func TestSigningNeedsAKey(t *testing.T) {
+	g := generator()
+	g.Key = ""
+
+	if _, err := g.SignedRoute("invoices", Params{"invoice": 1}); !errors.Is(err, crypt.ErrMissingKey) {
+		t.Errorf("SignedRoute without a key: err = %v, want crypt.ErrMissingKey", err)
 	}
 }
 
