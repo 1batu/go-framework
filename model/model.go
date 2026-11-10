@@ -61,7 +61,7 @@ func schemaOf[T any]() *schema {
 		panic(fmt.Sprintf("model: a model is a struct with an ID field, but %s is a %s", t, t.Kind()))
 	}
 
-	s := &schema{name: t.Name(), table: tableName(t)}
+	s := &schema{name: t.Name(), table: db.TableName(t.Name())}
 	if named, ok := any(new(T)).(interface{ TableName() string }); ok {
 		s.table = named.TableName()
 	}
@@ -89,49 +89,6 @@ func schemaOf[T any]() *schema {
 	}
 
 	return s
-}
-
-// tableName is a type's name in snake case, with its last word made plural.
-func tableName(t reflect.Type) string {
-	name := db.ColumnName(t.Name())
-	i := strings.LastIndex(name, "_") + 1
-
-	return name[:i] + plural(name[i:])
-}
-
-var irregular = map[string]string{
-	"person": "people", "child": "children", "man": "men", "woman": "women",
-	"mouse": "mice", "foot": "feet", "tooth": "teeth", "goose": "geese",
-}
-
-var uncountable = []string{"data", "equipment", "information", "media", "metadata", "news", "series", "sheep", "species", "staff"}
-
-// plural returns an English word's plural, for the common cases. A model
-// whose table doesn't follow them has a TableName method.
-func plural(word string) string {
-	if p, ok := irregular[word]; ok {
-		return p
-	}
-	if slices.Contains(uncountable, word) {
-		return word
-	}
-	for suffix, p := range irregular {
-		if strings.HasSuffix(word, suffix) && len(suffix) > 3 {
-			return strings.TrimSuffix(word, suffix) + p
-		}
-	}
-
-	switch {
-	case strings.HasSuffix(word, "sis"):
-		return strings.TrimSuffix(word, "is") + "es"
-	case strings.HasSuffix(word, "y") && len(word) > 1 && !strings.ContainsRune("aeiou", rune(word[len(word)-2])):
-		return strings.TrimSuffix(word, "y") + "ies"
-	case strings.HasSuffix(word, "s"), strings.HasSuffix(word, "x"), strings.HasSuffix(word, "z"),
-		strings.HasSuffix(word, "ch"), strings.HasSuffix(word, "sh"):
-		return word + "es"
-	}
-
-	return word + "s"
 }
 
 // check panics when column isn't one of the model's, naming the columns it

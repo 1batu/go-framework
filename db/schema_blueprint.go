@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -710,9 +711,7 @@ func (c *Column) Using(expression string) *Column {
 // table its name implies: user_id references users. Use [Column.References]
 // for another table or column.
 func (c *Column) Constrained() *ForeignKey {
-	table := strings.TrimSuffix(c.name, "_id")
-
-	return c.References(plural(table))
+	return c.References(TableName(strings.TrimSuffix(c.name, "_id")))
 }
 
 // References adds a foreign key on the column that references the columns
@@ -835,32 +834,49 @@ func (f *ForeignKey) setOnUpdate(action string) *ForeignKey {
 	return f
 }
 
-// plural returns the plural of an English noun in snake case, such as
-// categories for category, for the table a foreign key implies.
-func plural(word string) string {
-	head, last := "", word
-	if i := strings.LastIndex(word, "_"); i >= 0 {
-		head, last = word[:i+1], word[i+1:]
-	}
+// TableName returns the table that a name implies: the name in snake case,
+// with its last word plural, so BlogPost and blog_post are blog_posts. A
+// model's table and the table that [Column.Constrained] references are
+// named this way.
+func TableName(name string) string {
+	name = ColumnName(name)
+	i := strings.LastIndex(name, "_") + 1
 
-	if irregular, ok := irregularPlurals[last]; ok {
-		return head + irregular
-	}
-
-	switch {
-	case strings.HasSuffix(last, "y") && len(last) > 1 && !strings.ContainsRune("aeiou", rune(last[len(last)-2])):
-		return head + last[:len(last)-1] + "ies"
-	case strings.HasSuffix(last, "s"), strings.HasSuffix(last, "x"), strings.HasSuffix(last, "z"),
-		strings.HasSuffix(last, "ch"), strings.HasSuffix(last, "sh"):
-		return head + last + "es"
-	}
-
-	return head + last + "s"
+	return name[:i] + plural(name[i:])
 }
 
 var irregularPlurals = map[string]string{
 	"person": "people", "child": "children", "man": "men", "woman": "women",
-	"mouse": "mice", "goose": "geese", "foot": "feet", "tooth": "teeth",
-	"sheep": "sheep", "fish": "fish", "series": "series", "species": "species",
-	"news": "news", "data": "data", "media": "media",
+	"mouse": "mice", "foot": "feet", "tooth": "teeth", "goose": "geese",
+}
+
+var uncountable = []string{"data", "equipment", "fish", "information", "media", "metadata", "news", "series", "sheep", "species", "staff"}
+
+// plural returns an English word's plural, for the common cases.
+func plural(word string) string {
+	if p, ok := irregularPlurals[word]; ok {
+		return p
+	}
+	if slices.Contains(uncountable, word) {
+		return word
+	}
+	// An irregular word longer than three letters also ends compounds,
+	// such as salesperson, but man doesn't, as human shows.
+	for suffix, p := range irregularPlurals {
+		if strings.HasSuffix(word, suffix) && len(suffix) > 3 {
+			return strings.TrimSuffix(word, suffix) + p
+		}
+	}
+
+	switch {
+	case strings.HasSuffix(word, "sis"):
+		return strings.TrimSuffix(word, "is") + "es"
+	case strings.HasSuffix(word, "y") && len(word) > 1 && !strings.ContainsRune("aeiou", rune(word[len(word)-2])):
+		return strings.TrimSuffix(word, "y") + "ies"
+	case strings.HasSuffix(word, "s"), strings.HasSuffix(word, "x"), strings.HasSuffix(word, "z"),
+		strings.HasSuffix(word, "ch"), strings.HasSuffix(word, "sh"):
+		return word + "es"
+	}
+
+	return word + "s"
 }

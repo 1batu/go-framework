@@ -498,6 +498,24 @@ func TestSQLiteRebuildsFailWhenTheyLeaveOrphans(t *testing.T) {
 	}
 }
 
+func TestConstrainedFindsTheTableFromTheColumnsName(t *testing.T) {
+	conn := open(t, "sqlite::memory:")
+	ctx := t.Context()
+	for table, column := range map[string]string{"analyses": "analysis_id", "staff": "staff_id", "salespeople": "salesperson_id"} {
+		create(t, conn, table, func(table *db.Blueprint) { table.ID() })
+		create(t, conn, "schematest_"+table+"_notes", func(table *db.Blueprint) {
+			table.ForeignID(column).Constrained()
+		})
+
+		if err := conn.Table(table).Insert(ctx, db.Values{"id": 1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Table("schematest_"+table+"_notes").Insert(ctx, db.Values{column: 1}); err != nil {
+			t.Errorf("a row of %s's notes failed: %v", table, err)
+		}
+	}
+}
+
 func TestBlueprintMistakesFailBeforeAnySQL(t *testing.T) {
 	conn := open(t, "sqlite::memory:")
 

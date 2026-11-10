@@ -580,6 +580,8 @@ type Address struct{ ID int64 }
 
 type HTTPLog struct{ ID int64 }
 
+type Fish struct{ ID int64 }
+
 func TestTablesAreTheTypesPluralSnakeCaseName(t *testing.T) {
 	conn := db.Unavailable(nil)
 	for want, query := range map[string]interface{ ToSQL() (string, []any, error) }{
@@ -588,6 +590,7 @@ func TestTablesAreTheTypesPluralSnakeCaseName(t *testing.T) {
 		"people":          model.Query[Person](conn),
 		"addresses":       model.Query[Address](conn),
 		"http_logs":       model.Query[HTTPLog](conn),
+		"fish":            model.Query[Fish](conn),
 		"modeltest_posts": model.Query[Post](conn),
 	} {
 		sql, _, err := query.ToSQL()
