@@ -2,6 +2,7 @@ package middleware_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -198,4 +199,23 @@ func TestOldInputNeverKeepsPasswords(t *testing.T) {
 		"password_confirmation": nil,
 		"current_password":      nil,
 	})
+}
+
+func TestTextThatIsNotUTF8StillSaves(t *testing.T) {
+	forms := func(route *routing.Router) {
+		route = route.Middleware(middleware.EncryptCookies{}, middleware.StartSession{})
+
+		route.Post("/register", func(r *web.Request) *web.Response {
+			return web.Redirect("/register").WithInput(r.All())
+		})
+		route.Get("/register", func(r *web.Request) *web.Response {
+			return web.JSON(map[string]any{"email": r.Session().OldInput("email")})
+		})
+	}
+	client := serve(t, settings(), forms)
+
+	client.Post("/register", url.Values{"email": {"taylor\xff@example.com"}}).AssertRedirect("/register")
+	client.Get("/register").AssertJSON(map[string]any{"email": "taylor\uFFFD@example.com"})
+
+	client.Do(httptest.NewRequest(http.MethodGet, "/register?q=\xff", nil)).AssertOK()
 }

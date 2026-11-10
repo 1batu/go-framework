@@ -14,6 +14,7 @@ package session
 import (
 	"cmp"
 	"crypto/rand"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"slices"
@@ -166,9 +167,11 @@ func (s *Session) Put(key string, value any) {
 }
 
 // jsonCopy returns value as a later request reads it back, and shares
-// nothing with the caller, so changing either leaves the other alone.
+// nothing with the caller, so changing either leaves the other alone. Text
+// that isn't UTF-8, which any client can send, has its invalid bytes
+// replaced rather than failing the request.
 func jsonCopy(value any) any {
-	encoded, err := json.Marshal(value)
+	encoded, err := json.Marshal(value, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		panic(fmt.Sprintf("session: a %T can't be stored: %v", value, err))
 	}
