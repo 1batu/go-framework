@@ -120,7 +120,7 @@ The key may be a `string` instead, or a type of your own, such as a UUID type. T
 <a name="timestamps"></a>
 ### Timestamps
 
-When a model has `CreatedAt` and `UpdatedAt` fields, `Create` sets both, and every update sets `UpdatedAt`, so you don't need to set them yourself. The fields may be `time.Time` or `*time.Time`. Laravel writes them in UTC, to the second.
+When a model has fields for the `created_at` and `updated_at` columns, such as `CreatedAt` and `UpdatedAt`, `Create` sets both, and every update sets `UpdatedAt`, so you don't need to set them yourself. The fields may be `time.Time` or `*time.Time`. Laravel writes them in UTC, to the second.
 
 A create that sets a timestamp itself keeps your value, which lets an import keep the original times. `Save` and `Update` set `UpdatedAt` to the current time, unless the values you pass to `Update` name the `updated_at` column.
 
@@ -141,6 +141,8 @@ type Order struct {
 ```
 
 A create that sets the field, such as `Order{Status: "paid"}`, writes it. The tag may follow a column name, as in `db:"state,default"`.
+
+A create can't tell a zero value you chose from a field you left unset, so it never writes `false` or `""` to a field tagged `db:",default"`. When the zero value is one you need to write, such as an account that starts inactive when the `active` column defaults to true, make the field a pointer. A nil `Active *bool` takes the default, and a pointer to `false` writes `false`.
 
 <a name="retrieving-models"></a>
 ## Retrieving models
