@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Rate limits keep one client from using more than its share: they stop a bot from guessing passwords, keep a busy API client from slowing down everyone else, and keep your application within a mail provider's sending limits. A rate limit allows a number of attempts within a span of time, such as 60 requests a minute.
+Sooner or later, a client asks more of your application than it should. A bot guesses passwords on your login form, or one busy API client slows the site down for everyone else. A rate limit allows each client a number of attempts within a span of time, such as 60 requests a minute, and turns away the attempts over it.
 
 The `middleware.Throttle` middleware limits the requests to a route, and the functions in the `rate` package limit any code you write.
 
@@ -92,7 +92,7 @@ A throttle counts each client by IP address, as your [trusted proxies](middlewar
 <a name="several-limits"></a>
 ### Several limits
 
-To require several limits at once, list the others in `And`. A request must be within every limit, and a request that one of them refuses counts against none:
+To require several limits at once, list the others in `And`. A request must be within every limit:
 
 ```go
 route.Prefix("/exports").
@@ -156,7 +156,7 @@ X-RateLimit-Limit: 60
 X-RateLimit-Remaining: 42
 ```
 
-A request over the limit doesn't reach the handler. It gets a `429 Too Many Requests` instead, with a `Retry-After` header that gives the number of seconds until the client may try again, and an `X-RateLimit-Reset` header with the Unix time when it may.
+A request over the limit doesn't reach the handler. It gets a `429 Too Many Requests` instead, with a `Retry-After` header that gives the number of seconds until the client may try again.
 
 The `429` is a `*rate.TooManyAttempts` [error](errors.md), so it renders as JSON for requests that expect JSON, and as an error page otherwise. To show your own page, check for it in the `Errors.Render` option. Laravel adds the rate limit headers to your response:
 
@@ -170,7 +170,7 @@ Errors: web.Errors{
 
 		seconds := int(tooMany.RetryAfter.Round(time.Second) / time.Second)
 
-		return web.View("errors/too-many-attempts", map[string]any{"Seconds": max(seconds, 1)}).WithStatus(429)
+		return web.View("errors.too-many-attempts", map[string]any{"seconds": max(seconds, 1)}).WithStatus(429)
 	},
 },
 ```
@@ -199,9 +199,9 @@ import (
 )
 
 func Store(r *web.Request) *web.Response {
-	userID, _ := session.Value[string](r.Session(), "user_id")
+	userID, _ := session.Value[int64](r.Session(), "user_id")
 
-	_, err := rate.Attempt(r.Context(), r.Cache(), "comments:"+userID, rate.PerMinute(5))
+	_, err := rate.Attempt(r.Context(), r.Cache(), fmt.Sprintf("comments:%d", userID), rate.PerMinute(5))
 	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
 		seconds := math.Ceil(tooMany.RetryAfter.Seconds())
 		message := fmt.Sprintf("You're commenting too often. Try again in %.0f seconds.", seconds)
@@ -287,7 +287,7 @@ func Store(r *web.Request) *web.Response {
 <a name="outside-a-request"></a>
 ### Outside a request
 
-Outside a handler, such as in a command that sends a newsletter, pass `app.Cache()`, and check the error yourself. `RetryAfter` says how long to wait before the next attempt is allowed. This loop sends at most 14 emails a second:
+Code that runs outside a request, such as a [program of your own](database.md#queries-outside-a-request) that sends a newsletter, passes the cache of the application that `laravel.New` returns, and checks the error itself. `RetryAfter` says how long to wait before the next attempt is allowed. This loop sends at most 14 emails a second:
 
 ```go
 for _, subscriber := range subscribers {
