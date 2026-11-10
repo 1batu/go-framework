@@ -1,0 +1,140 @@
+package urls
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/laravel/go-framework/crypt"
+)
+
+var (
+	// ErrInvalidSignature means a URL's signature is missing or doesn't
+	// match the URL.
+	ErrInvalidSignature = errors.New("urls: invalid signature")
+	// ErrExpired means a signed URL is intact but past its expiry.
+	ErrExpired = errors.New("urls: signed URL has expired")
+)
+
+// SignedRoute returns the URL to a named route with a signature. The
+// ValidateSignature middleware rejects the URL once anything in it changes.
+// It fails as Route does, when params has a value named signature or
+// expires, which a signed URL keeps for itself, and with
+// [crypt.ErrMissingKey] when there is no Key.
+func (g *Generator) SignedRoute(name string, params Params) (string, error) {
+	return g.signedRoute(name, params, Params{})
+}
+
+// TemporarySignedRoute returns a signed URL that stops working after lifetime.
+func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, params Params) (string, error) {
+	return g.signedRoute(name, params, Params{"expires": g.time().Add(lifetime).Unix()})
+}
+
+// signedRoute signs the URL to a named route with params and the signed
+// URL's own parameters.
+func (g *Generator) signedRoute(name string, params, signed Params) (string, error) {
+	if g.Key == "" {
+		return "", crypt.ErrMissingKey
+	}
+	for _, reserved := range []string{"signature", "expires"} {
+		if _, ok := params[reserved]; ok {
+			return "", fmt.Errorf("urls: route %q: %q is reserved in signed URLs, so rename the parameter", name, reserved)
+		}
+	}
+	maps.Copy(signed, params)
+
+	link, err := g.Route(name, signed)
+	if err != nil {
+		return "", err
+	}
+
+	separator := "?"
+	if strings.Contains(link, "?") {
+		separator = "&"
+	}
+
+	return link + separator + "signature=" + hex.EncodeToString(mac(g.Key, link)), nil
+}
+
+// Verify checks the signature of the URL made of the path and raw query a
+// request arrived with. It returns [ErrInvalidSignature] or [ErrExpired] when
+// the URL can't be trusted, and [crypt.ErrMissingKey] when there is no Key.
+// The query parameters named in ignore may have changed, as those in
+// g.Ignore may.
+func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
+	if g.Key == "" {
+		return crypt.ErrMissingKey
+	}
+
+	var signatures, expiries, kept []string
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		name, value, _ := strings.Cut(pair, "=")
+		switch {
+		case name == "signature":
+			signatures = append(signatures, value)
+		case name == "expires":
+			expiries = append(expiries, value)
+			kept = append(kept, pair)
+		case pair == "" || slices.Contains(g.Ignore, name) || slices.Contains(ignore, name):
+		default:
+			kept = append(kept, pair)
+		}
+	}
+	if len(signatures) != 1 || len(expiries) > 1 {
+		return ErrInvalidSignature
+	}
+
+	link := join(g.Root, path)
+	if len(kept) > 0 {
+		link += "?" + strings.Join(kept, "&")
+	}
+
+	given, err := hex.DecodeString(signatures[0])
+	if err != nil {
+		return ErrInvalidSignature
+	}
+	valid := false
+	for _, key := range append([]string{g.Key}, g.PreviousKeys...) {
+		// Every key is checked, so the time taken doesn't say which matched.
+		if hmac.Equal(given, mac(key, link)) {
+			valid = true
+		}
+	}
+	if !valid {
+		return ErrInvalidSignature
+	}
+
+	if len(expiries) == 1 {
+		at, err := strconv.ParseInt(expiries[0], 10, 64)
+		if err != nil {
+			return ErrInvalidSignature
+		}
+		if g.time().Unix() > at {
+			return ErrExpired
+		}
+	}
+
+	return nil
+}
+
+func (g *Generator) time() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+
+	return time.Now()
+}
+
+func mac(key, link string) []byte {
+	hash := hmac.New(sha256.New, []byte(key))
+	hash.Write([]byte(link))
+
+	return hash.Sum(nil)
+}
