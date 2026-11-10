@@ -45,7 +45,7 @@ func (rt *Router) Handler() (web.Handler, error) {
 	}
 
 	slices.SortStableFunc(dispatcher.hosts, func(a, b *host) int {
-		return cmp.Compare(len(a.domain.params()), len(b.domain.params()))
+		return cmp.Compare(len(a.domain.params), len(b.domain.params))
 	})
 
 	delete(names, "")
@@ -200,7 +200,7 @@ func (h *host) withParams(params []string) ([]string, error) {
 		return params, nil
 	}
 
-	for _, name := range h.domain.params() {
+	for _, name := range h.domain.params {
 		if slices.Contains(params, name) {
 			return nil, fmt.Errorf("the parameter %q is in both the domain and the path", name)
 		}

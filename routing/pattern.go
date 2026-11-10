@@ -95,35 +95,37 @@ func parseSegment(segment string) (name string, k kind, err error) {
 
 // A domain is a host pattern, such as {account}.example.com.
 type domain struct {
-	labels []string
+	labels []label
+	params []string
+}
+
+// A label is one of a domain's labels: a lowercase host label, or the name
+// of a parameter.
+type label struct {
+	text  string
+	param bool
 }
 
 func parseDomain(pattern string) (*domain, error) {
-	labels := strings.Split(pattern, ".")
-	for i, label := range labels {
-		name, isParameter := domainParameter(label)
-		switch {
-		case isParameter && !identifier.MatchString(name):
-			return nil, fmt.Errorf("%q isn't a domain parameter: write {name}", label)
-		case !isParameter && !isHostLabel(label):
+	parsed := &domain{}
+	for _, text := range strings.Split(pattern, ".") {
+		if name, ok := strings.CutPrefix(text, "{"); ok && strings.HasSuffix(name, "}") {
+			name = strings.TrimSuffix(name, "}")
+			if !identifier.MatchString(name) {
+				return nil, fmt.Errorf("%q isn't a domain parameter: write {name}", text)
+			}
+			parsed.labels = append(parsed.labels, label{text: name, param: true})
+			parsed.params = append(parsed.params, name)
+			continue
+		}
+
+		if !isHostLabel(text) {
 			return nil, fmt.Errorf("the domain %q must be host labels or {parameters}, without a scheme or a port", pattern)
-		case !isParameter:
-			labels[i] = strings.ToLower(label)
 		}
+		parsed.labels = append(parsed.labels, label{text: strings.ToLower(text)})
 	}
 
-	return &domain{labels: labels}, nil
-}
-
-func (d *domain) params() []string {
-	var names []string
-	for _, label := range d.labels {
-		if name, ok := domainParameter(label); ok {
-			names = append(names, name)
-		}
-	}
-
-	return names
+	return parsed, nil
 }
 
 // match reports whether host fits the pattern, and returns its parameters
@@ -135,24 +137,15 @@ func (d *domain) match(host string) (params []string, ok bool) {
 	}
 
 	for i, label := range d.labels {
-		name, isParameter := domainParameter(label)
 		switch {
-		case isParameter && isHostLabel(labels[i]):
-			params = append(params, name, labels[i])
-		case label != labels[i]:
+		case label.param && isHostLabel(labels[i]):
+			params = append(params, label.text, labels[i])
+		case label.param || label.text != labels[i]:
 			return nil, false
 		}
 	}
 
 	return params, true
-}
-
-func domainParameter(label string) (string, bool) {
-	if strings.HasPrefix(label, "{") && strings.HasSuffix(label, "}") {
-		return label[1 : len(label)-1], true
-	}
-
-	return "", false
 }
 
 func isHostLabel(label string) bool {
