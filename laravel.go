@@ -16,25 +16,20 @@ package laravel
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/csrf"
-	"github.com/laravel/go-framework/internal/console"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -47,13 +42,8 @@ const Version = "0.1.0"
 
 // Options describe an application. Every field is optional.
 type Options struct {
-	// BasePath is the application's root directory, which holds .env,
-	// public, and storage. Empty means the directory of the go.mod at or
-	// above the working directory, or the working directory when there is
-	// none, as on a server that has only the binary.
-	BasePath string
 	// Config is the application's configuration. Nil loads it from the
-	// environment and the .env file in BasePath.
+	// environment and the .env file in the application's root directory.
 	Config *config.Config
 	// Routes are the application's routes.
 	Routes Routes
@@ -66,7 +56,7 @@ type Options struct {
 	// standard error as LOG_LEVEL and LOG_FORMAT say.
 	Logger *slog.Logger
 	// Views holds the views, such as an embed.FS for a binary that carries
-	// its own. Nil reads them from resources/views in BasePath.
+	// its own. Nil reads them from resources/views in the base path.
 	Views fs.FS
 	// ViewFuncs are functions of your own that every view may call.
 	ViewFuncs template.FuncMap
@@ -101,26 +91,14 @@ type App struct {
 // configuration is invalid or the routes can't work together, and the
 // error lists every problem.
 func New(options Options) (*App, error) {
-	root, err := rootPath(options.BasePath)
+	root, err := rootPath()
 	if err != nil {
 		return nil, err
 	}
 
-	cfg, err := loadConfig(options.Config, root)
-	if err != nil {
-		return nil, err
-	}
-
-	store, storeErr := sessionStore(cfg)
-	m := defaultMiddleware(cfg, store)
-	if options.Middleware != nil {
-		options.Middleware(m, cfg)
-	}
-	// An unknown driver is fine once the app has replaced StartSession
-	// with one that has its own store.
-	if !keepsCookieSessions(m) {
-		storeErr = nil
-	}
+	cfg, envErr := loadConfig(options.Config, root)
+	m, sessionsErr := newMiddleware(cfg, options.Middleware)
+	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 
 	router := routing.New()
 	if options.Routes.Web != nil {
@@ -143,9 +121,8 @@ func New(options Options) (*App, error) {
 		health = "/" + strings.Trim(health, "/")
 	}
 
-	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 	handler, routesErr := router.Handler()
-	if err := errors.Join(storeErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+	if err := errors.Join(envErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
 		return nil, err
 	}
 
@@ -226,12 +203,10 @@ func notFound(*web.Request) *web.Response {
 	return web.Abort(http.StatusNotFound)
 }
 
-// rootPath returns the application's root directory as an absolute path.
-func rootPath(basePath string) (string, error) {
-	if basePath != "" {
-		return filepath.Abs(basePath)
-	}
-
+// rootPath returns the application's root directory, which holds .env: the
+// directory of the go.mod at or above the working directory, or the working
+// directory when there is none, as on a server that has only the binary.
+func rootPath() (string, error) {
 	working, err := os.Getwd()
 	if err != nil {
 		return "", err
@@ -248,118 +223,22 @@ func rootPath(basePath string) (string, error) {
 	}
 }
 
-// loadConfig returns the application's configuration with an absolute base
-// path.
+// loadConfig returns a copy of the given configuration, or the one the
+// environment describes, with an absolute base path. The error lists the
+// environment's invalid variables, which keep their defaults.
 func loadConfig(given *config.Config, root string) (*config.Config, error) {
-	var cfg *config.Config
+	cfg, err := given, error(nil)
 	if given == nil {
 		env := config.ReadEnv(root)
-		cfg = config.FromEnv(env)
-		if err := env.Err(); err != nil {
-			return nil, err
-		}
-	} else {
-		own := *given
-		cfg = &own
+		cfg, err = config.FromEnv(env), env.Err()
 	}
 
-	if !filepath.IsAbs(cfg.App.BasePath) {
-		cfg.App.BasePath = filepath.Join(root, cfg.App.BasePath)
+	own := *cfg
+	if !filepath.IsAbs(own.App.BasePath) {
+		own.App.BasePath = filepath.Join(root, own.App.BasePath)
 	}
 
-	return cfg, nil
-}
-
-// sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
-// driver, which keeps each session in its own cookie.
-func sessionStore(cfg *config.Config) (session.Store, error) {
-	switch driver := cfg.Session.Driver; driver {
-	case "cookie":
-		return nil, nil
-	case "file":
-		dir := filepath.Join(cfg.App.BasePath, "storage", "framework", "sessions")
-
-		return session.NewFileStore(dir, cfg.Session.Lifetime), nil
-	case "memory":
-		return session.NewMemoryStore(cfg.Session.Lifetime), nil
-	default:
-		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, or memory, or replace the StartSession middleware with one that has your store", driver)
-	}
-}
-
-// keepsCookieSessions reports whether the middleware still has a
-// StartSession without a store, which keeps each session in a cookie.
-func keepsCookieSessions(m *Middleware) bool {
-	return slices.ContainsFunc(slices.Concat(m.Global, m.Web, m.API), func(mw web.Middleware) bool {
-		start, ok := mw.(middleware.StartSession)
-
-		return ok && start.Store == nil
-	})
-}
-
-func newLogger(cfg *config.Config) *slog.Logger {
-	options := &slog.HandlerOptions{Level: cfg.Log.Level}
-
-	var handler slog.Handler = slog.NewTextHandler(os.Stderr, options)
-	switch {
-	case cfg.Log.Format == "json":
-		handler = slog.NewJSONHandler(os.Stderr, options)
-	case cfg.App.Env == config.Local:
-		handler = requestLines{handler, os.Stderr, console.Detect(os.Stderr)}
-	}
-
-	return slog.New(web.LogHandler(handler))
-}
-
-// requestLines writes the request log as short lines, such as
-// GET /users/7  200  1.5ms, and passes every other record to the handler
-// it wraps.
-type requestLines struct {
-	slog.Handler
-	w      io.Writer
-	colors console.Colors
-}
-
-func (h requestLines) Handle(ctx context.Context, record slog.Record) error {
-	method, rest, _ := strings.Cut(record.Message, " ")
-	path, _, _ := strings.Cut(rest, " ")
-
-	status, duration := int64(0), -1.0
-	record.Attrs(func(attr slog.Attr) bool {
-		switch value := attr.Value; {
-		case attr.Key == "status" && value.Kind() == slog.KindInt64:
-			status = value.Int64()
-		case attr.Key == "duration_ms" && value.Kind() == slog.KindFloat64:
-			duration = value.Float64()
-		}
-
-		return true
-	})
-	if record.Level > slog.LevelInfo || status == 0 || duration < 0 || path == "" {
-		return h.Handler.Handle(ctx, record)
-	}
-
-	tone := map[int64]console.Tone{2: console.Success, 3: console.Info, 4: console.Warning, 5: console.Error}[status/100]
-	elapsed := console.Elapsed(time.Duration(duration * float64(time.Millisecond)))
-	line := fmt.Sprintf("%s %s  %s  %s\n",
-		console.Accent.Paint(fmt.Sprintf("%-7s", method), h.colors),
-		path,
-		tone.Paint(strconv.FormatInt(status, 10), h.colors),
-		console.Muted.Paint(elapsed, h.colors),
-	)
-	_, err := io.WriteString(h.w, line)
-
-	return err
-}
-
-func (h requestLines) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return requestLines{h.Handler.WithAttrs(attrs), h.w, h.colors}
-}
-
-// WithGroup returns the wrapped handler's group, since the request log's
-// attributes would be in it.
-func (h requestLines) WithGroup(name string) slog.Handler {
-	return h.Handler.WithGroup(name)
+	return &own, err
 }
 
 // Middleware is the middleware an application runs, apart from what its
@@ -400,7 +279,10 @@ func (m *Middleware) Remove(middleware ...web.Middleware) {
 	m.API.Remove(middleware...)
 }
 
-func defaultMiddleware(cfg *config.Config, sessions session.Store) *Middleware {
+// newMiddleware returns Laravel's default middleware as the Middleware
+// option changes it.
+func newMiddleware(cfg *config.Config, change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
+	store, err := sessionStore(cfg)
 	m := &Middleware{
 		Global: web.Stack{
 			middleware.TrustHosts{},
@@ -411,7 +293,7 @@ func defaultMiddleware(cfg *config.Config, sessions session.Store) *Middleware {
 		},
 		Web: web.Stack{
 			middleware.EncryptCookies{},
-			middleware.StartSession{Store: sessions},
+			middleware.StartSession{Store: store},
 			csrf.Protect{},
 		},
 	}
@@ -419,5 +301,46 @@ func defaultMiddleware(cfg *config.Config, sessions session.Store) *Middleware {
 		m.Proxies = []string{"*"}
 	}
 
-	return m
+	if change != nil {
+		change(m, cfg)
+	}
+	// An unknown driver is fine once the app has replaced StartSession
+	// with one that has its own store.
+	if !keepsCookieSessions(m) {
+		err = nil
+	}
+
+	return m, err
+}
+
+// sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
+// driver, which keeps each session in its own cookie.
+func sessionStore(cfg *config.Config) (session.Store, error) {
+	switch driver := cfg.Session.Driver; driver {
+	case "cookie":
+		return nil, nil
+	case "file":
+		dir := filepath.Join(cfg.App.BasePath, "storage", "framework", "sessions")
+
+		return session.NewFileStore(dir, cfg.Session.Lifetime), nil
+	case "memory":
+		return session.NewMemoryStore(cfg.Session.Lifetime), nil
+	default:
+		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, or memory, or replace the StartSession middleware with one that has your store", driver)
+	}
+}
+
+// keepsCookieSessions reports whether the middleware still has a
+// StartSession without a store, which keeps each session in a cookie.
+func keepsCookieSessions(m *Middleware) bool {
+	return slices.ContainsFunc(slices.Concat(m.Global, m.Web, m.API), func(mw web.Middleware) bool {
+		switch start := mw.(type) {
+		case middleware.StartSession:
+			return start.Store == nil
+		case *middleware.StartSession:
+			return start.Store == nil
+		}
+
+		return false
+	})
 }

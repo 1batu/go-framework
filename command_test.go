@@ -8,10 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +29,7 @@ func show(*web.Request) *web.Response {
 func application(t *testing.T, dir string, change func(cfg *config.Config)) *App {
 	t.Helper()
 
+	t.Chdir(dir)
 	cfg := config.Default()
 	cfg.App.Env = config.Testing
 	cfg.App.Key = crypt.GenerateKey(cfg.App.Cipher)
@@ -39,8 +38,7 @@ func application(t *testing.T, dir string, change func(cfg *config.Config)) *App
 	}
 
 	app, err := New(Options{
-		BasePath: dir,
-		Config:   cfg,
+		Config: cfg,
 		Routes: Routes{
 			Web: func(route *routing.Router) {
 				route.Get("/users/{user}", show).Name("users.show")
@@ -209,8 +207,9 @@ func TestKeyGenerateWritesTheDotEnvTheApplicationReads(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "deploy"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Chdir(dir)
 
-	app, err := New(Options{BasePath: dir})
+	app, err := New(Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +217,7 @@ func TestKeyGenerateWritesTheDotEnvTheApplicationReads(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app, err = New(Options{BasePath: dir})
+	app, err = New(Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,11 +364,12 @@ func TestRunSetsTheDotEnvInTheProcessEnvironment(t *testing.T) {
 		slog.SetDefault(logger)
 	})
 	os.Args = []string{"app", "--unknown"}
+	t.Chdir(dir)
 
 	for name, cfg := range map[string]*config.Config{"read from .env": nil, "given": config.Default()} {
 		os.Unsetenv("BILLING_REGION")
 
-		app, err := New(Options{BasePath: dir, Config: cfg})
+		app, err := New(Options{Config: cfg})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -411,7 +411,8 @@ func TestServeLetsRequestsInProgressFinish(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.App.Env = config.Testing
-	app, err := New(Options{BasePath: t.TempDir(), Config: cfg, Routes: Routes{API: func(route *routing.Router) {
+	t.Chdir(t.TempDir())
+	app, err := New(Options{Config: cfg, Routes: Routes{API: func(route *routing.Router) {
 		route.Get("/slow", func(*web.Request) *web.Response {
 			close(started)
 			<-release
@@ -462,7 +463,8 @@ func TestServeCutsOffRequestsAtTheShutdownDeadline(t *testing.T) {
 	cfg := config.Default()
 	cfg.App.Env = config.Testing
 	cfg.Server.ShutdownTimeout = 20 * time.Millisecond
-	app, err := New(Options{BasePath: t.TempDir(), Config: cfg, Routes: Routes{API: func(route *routing.Router) {
+	t.Chdir(t.TempDir())
+	app, err := New(Options{Config: cfg, Routes: Routes{API: func(route *routing.Router) {
 		route.Get("/stuck", func(r *web.Request) *web.Response {
 			close(started)
 			<-r.Context().Done()
@@ -507,33 +509,6 @@ func TestServeCutsOffRequestsAtTheShutdownDeadline(t *testing.T) {
 	case <-canceled:
 	case <-time.After(5 * time.Second):
 		t.Error("the request's context wasn't canceled at the deadline")
-	}
-}
-
-func TestLocalRequestLogLinesAreShort(t *testing.T) {
-	var logged bytes.Buffer
-	logger := slog.New(requestLines{slog.NewTextHandler(&logged, nil), &logged, console.Plain})
-	app, err := New(Options{
-		BasePath: t.TempDir(),
-		Config:   config.Default(),
-		Logger:   logger,
-		Routes: Routes{API: func(route *routing.Router) {
-			route.Get("/users/{user}", show)
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://localhost/api/users/7", nil))
-	logger.Warn("the cache is cold", "store", "memory")
-
-	request, warning, _ := strings.Cut(logged.String(), "\n")
-	if !regexp.MustCompile(`^GET     /api/users/7  200  \d+\.\dms$`).MatchString(request) {
-		t.Errorf("the request was logged as %q", request)
-	}
-	if !strings.Contains(warning, `level=WARN msg="the cache is cold" store=memory`) {
-		t.Errorf("the warning was logged as %q", warning)
 	}
 }
 

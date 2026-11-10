@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/joho/godotenv"
 )
@@ -32,7 +31,6 @@ type Env struct {
 	vars   map[string]string
 	dotenv map[string]string
 
-	mu       sync.Mutex
 	problems []error
 	reported map[string]bool
 }
@@ -178,18 +176,12 @@ func (e *Env) Require(name string) string {
 // Err returns every problem recorded so far, joined, or nil when there are
 // none.
 func (e *Env) Err() error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	return errors.Join(e.problems...)
 }
 
 // record keeps the first problem for each variable, since a variable may be
 // read more than once.
 func (e *Env) record(name string, problem error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	if e.reported[name] {
 		return
 	}
