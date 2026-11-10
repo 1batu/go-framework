@@ -262,7 +262,8 @@ func sameness(value any) string {
 }
 
 // Label returns the field's name as messages show it: its label from
-// [Labels], or else its path with spaces for underscores.
+// [Labels], or else its path in lowercase words, so lastName reads "last
+// name".
 func (f Field) Label() string {
 	var labels Labels
 	if f.run != nil {

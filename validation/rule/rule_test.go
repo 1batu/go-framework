@@ -64,6 +64,7 @@ type order struct {
 	Confirmation string   `json:"password_confirmation"`
 	Status       status   `json:"status"`
 	Plan         plan     `json:"plan"`
+	FirstName    string   `json:"firstName"`
 }
 
 // validate returns each failing field's messages.
@@ -289,6 +290,15 @@ func TestRules(t *testing.T) {
 				"tags.5": {"The tags.5 field must be an integer."},
 				"tags.6": {"The tags.6 field must be an integer."},
 				"tags.7": {"The tags.7 field must be an integer."},
+			},
+		},
+		{
+			name:  "a camel case path reads as lowercase words",
+			rules: validation.Rules{"firstName": {rule.Required}, "starts_on": {rule.Required}},
+			data:  map[string]any{},
+			want: map[string][]string{
+				"firstName": {"The first name field is required."},
+				"starts_on": {"The starts on field is required."},
 			},
 		},
 		{

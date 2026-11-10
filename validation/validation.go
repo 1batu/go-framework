@@ -344,7 +344,8 @@ func (m Messages) find(path, rule string) (string, bool) {
 }
 
 // of returns the label of the field at path: its label, or else its path
-// with spaces for underscores, so last_name reads "last name".
+// in lowercase words, so last_name and lastName read "last name". A path
+// into a list, such as items.2.quantity, stays as it is, as in Laravel.
 func (l Labels) of(path string) string {
 	if label, ok := l[path]; ok {
 		return label
@@ -354,8 +355,28 @@ func (l Labels) of(path string) string {
 			return l[pattern]
 		}
 	}
+	if slices.ContainsFunc(strings.Split(path, "."), isIndex) {
+		return path
+	}
 
-	return strings.ReplaceAll(path, "_", " ")
+	var label strings.Builder
+	for i, r := range path {
+		if i > 0 && 'A' <= r && r <= 'Z' {
+			label.WriteByte(' ')
+		}
+		if r == '_' {
+			r = ' '
+		}
+		label.WriteRune(r)
+	}
+
+	return strings.ToLower(label.String())
+}
+
+func isIndex(segment string) bool {
+	_, err := strconv.ParseUint(segment, 10, 64)
+
+	return err == nil
 }
 
 // matches reports whether a path fits a pattern, whose * segments match any

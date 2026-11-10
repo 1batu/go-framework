@@ -516,7 +516,7 @@ A rule that compares with another field may use a `*` in that field's path, and 
 <a name="custom-messages-and-labels"></a>
 ## Custom messages and labels
 
-Messages name a field by its path, with spaces for underscores, so `last_name` reads "last name". To name fields yourself, or to replace a rule's message, give the struct a `Labels` method, a `Messages` method, or both:
+Messages name a field by its path in lowercase words, so `last_name` and `lastName` both read "last name". To name fields yourself, or to replace a rule's message, give the struct a `Labels` method, a `Messages` method, or both:
 
 ```go
 func (StorePost) Labels() validation.Labels {

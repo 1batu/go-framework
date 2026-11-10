@@ -210,5 +210,5 @@ func TestAnEmbeddedFieldThatIsntAStructIsNamedByItsType(t *testing.T) {
 		AssertJSON([]string{"web", "go"})
 	c.PostJSON("/", map[string]any{"title": "Go", "Tags": "web"}).
 		AssertStatus(http.StatusUnprocessableEntity).
-		AssertJSONPath("errors", map[string][]string{"Tags": {"The Tags field must be a list."}})
+		AssertJSONPath("errors", map[string][]string{"Tags": {"The tags field must be a list."}})
 }
