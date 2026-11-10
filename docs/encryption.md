@@ -88,9 +88,7 @@ func StoreGitHubToken(r *web.Request) *web.Response {
 }
 ```
 
-The encrypted value is text, and it is several times longer than the secret, so store it in a `text` column.
-
-`r.Encrypter()` returns an error only when the application has no valid `APP_KEY`. Pass it to `web.Fail`, and the error's message tells whoever reads the log to run `key:generate`.
+The encrypted value is text several times longer than the secret, so store it in a `text` column. `r.Encrypter()` fails only when the application has no valid `APP_KEY`, and its error tells whoever reads the log to run `key:generate`.
 
 <a name="decrypting-a-value"></a>
 ### Decrypting a value
@@ -116,11 +114,16 @@ func ShowRepositories(r *web.Request) *web.Response {
 		return web.Fail(fmt.Errorf("decrypting the GitHub token of account %d: %w", account.ID, err))
 	}
 
-	// Call GitHub with the token...
+	repositories, err := store.GitHubRepositories(r.Context(), token)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(repositories)
 }
 ```
 
-A value from your own database that doesn't decrypt is a server error: either the data is damaged or a key is missing. Failing with the error reports it and answers with a `500`, which is what you want.
+A value from your own database that doesn't decrypt is a server error, because either the data is damaged or a key is missing. Failing with the error reports it and answers with a `500`.
 
 A value that a visitor sent is different, because anyone may send anything. When you decrypt one, treat a failure as bad input and answer with a client error:
 
@@ -132,8 +135,6 @@ if err != nil {
 	return web.Abortf(http.StatusForbidden, "This invitation is not valid.")
 }
 ```
-
-To tell the failures apart, match the error with `errors.Is` against `crypt.ErrInvalidPayload`, `crypt.ErrInvalidMAC`, or `crypt.ErrDecrypt`.
 
 For a link that a visitor follows, a [signed URL](urls.md#signed-urls) is usually the better tool. It proves the link came from you without hiding what the link says.
 
@@ -176,23 +177,31 @@ func GitHubToken(encrypter *crypt.Encrypter, account *Account) (string, error) {
 }
 ```
 
-The handler passes in the encrypter that `r.Encrypter()` returned. Code that runs without a request, such as a command, builds the same encrypter from the application's [configuration](configuration.md) with `crypt.New`:
+The handler passes in the encrypter that `r.Encrypter()` returned. Code that runs without a request, such as a [program of your own](database.md#queries-outside-a-request), builds the same encrypter with `crypt.New` from the [configuration](configuration.md) of the application that `laravel.New` returns:
 
 ```go
+import (
+	"log"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/crypt"
+
+	"app/bootstrap"
+)
+
+app, err := laravel.New(bootstrap.Options())
+if err != nil {
+	log.Fatal(err)
+}
+
 keys := app.Config().App
 encrypter, err := crypt.New(keys.Key, keys.Cipher, keys.PreviousKeys...)
-```
-
-To encrypt with a key other than the application's, make an encrypter of your own with `crypt.New`, which takes a key in the form `key:generate` writes, a cipher, and any previous keys:
-
-```go
-encrypter, err := crypt.New(exportKey, crypt.AES256GCM)
 ```
 
 <a name="testing"></a>
 ## Testing
 
-An application built with [`laraveltest.New`](testing.md#writing-tests) has a new random key, so tests encrypt and decrypt without a `.env` file. Test the behavior your visitors see: store a value through one route, then check that another route reads it back.
+An application built with [`laraveltest.New`](testing.md#configuring-your-tests) has a new random key, so tests encrypt and decrypt without a `.env` file. Test the behavior your visitors see: store a value through one route, then check that another route reads it back.
 
 To check that a stored value is encrypted, or to prepare an encrypted value for a test, build an encrypter with the key of the application under test:
 
