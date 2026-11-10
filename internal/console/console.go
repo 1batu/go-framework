@@ -4,6 +4,8 @@
 package console
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -135,6 +137,10 @@ type Output struct {
 	stdout, stderr io.Writer
 	// Stdout and Stderr are the colors each stream shows.
 	Stdout, Stderr Colors
+	// Input is where prompts read their answers. Nil means nobody can
+	// answer, so prompts take their default.
+	Input io.Reader
+	input *bufio.Reader
 	// marks says whether stderr shows message markers. A terminal shows them
 	// under NO_COLOR too, uncolored.
 	marks bool
@@ -164,6 +170,9 @@ func (o *Output) Info(message string) { o.message("●", Info, message) }
 // Success writes that an operation completed to stderr, marked with ◆.
 func (o *Output) Success(message string) { o.message("◆", Success, message) }
 
+// Step writes that a step is under way to stderr, marked with ◇.
+func (o *Output) Step(message string) { o.message("◇", Success, message) }
+
 // Warn writes a warning to stderr, marked with ▲.
 func (o *Output) Warn(message string) { o.message("▲", Warning, message) }
 
@@ -178,6 +187,70 @@ func (o *Output) message(marker string, tone Tone, message string) {
 	}
 
 	io.WriteString(o.stderr, message+"\n")
+}
+
+// Confirm asks a yes or no question on stderr and returns the answer it
+// reads from Input. An empty answer, or no Input, is the default. An answer
+// is followed by a blank line, which separates it from what comes next.
+func (o *Output) Confirm(question string, fallback bool) (bool, error) {
+	if o.Input == nil {
+		return fallback, nil
+	}
+	if o.input == nil {
+		o.input = bufio.NewReader(o.Input)
+	}
+
+	choices := "[y/N]"
+	if fallback {
+		choices = "[Y/n]"
+	}
+	prompt := question + " " + Muted.Paint(choices, o.Stderr) + " "
+	if o.marks {
+		prompt = Accent.Paint("›", o.Stderr) + " " + prompt
+	}
+
+	for {
+		io.WriteString(o.stderr, prompt)
+		line, err := o.input.ReadString('\n')
+		answer := strings.ToLower(strings.TrimSpace(line))
+		switch {
+		case err != nil && !errors.Is(err, io.EOF):
+			return false, err
+		case answer == "" && err != nil:
+			io.WriteString(o.stderr, "\n\n")
+			return fallback, nil
+		case answer == "":
+			io.WriteString(o.stderr, "\n")
+			return fallback, nil
+		case answer == "y" || answer == "yes":
+			io.WriteString(o.stderr, "\n")
+			return true, nil
+		case answer == "n" || answer == "no":
+			io.WriteString(o.stderr, "\n")
+			return false, nil
+		}
+		if err != nil {
+			io.WriteString(o.stderr, "\n\n")
+			return fallback, nil
+		}
+		io.WriteString(o.stderr, Warning.Paint("  Answer yes or no.", o.Stderr)+"\n")
+	}
+}
+
+// TerminalInput returns f when it is a terminal that someone can answer
+// prompts on, and nil otherwise, such as when a deploy script pipes it.
+func TerminalInput(f *os.File) io.Reader {
+	if !isTerminal(f) || os.Getenv("TERM") == "dumb" {
+		return nil
+	}
+	// The null device is a character device too, as a terminal is.
+	if info, err := f.Stat(); err == nil {
+		if null, err := os.Stat(os.DevNull); err == nil && os.SameFile(info, null) {
+			return nil
+		}
+	}
+
+	return f
 }
 
 func marked(marker, message string) string {

@@ -68,6 +68,9 @@ type Options struct {
 	// Cache is the store the cache keeps its values in, such as a Redis
 	// store of your own. Nil uses the store that CACHE_STORE names.
 	Cache cache.Store
+	// Migrations are the application's migrations, which the migrate
+	// commands run. The skeleton lists them in database/migrations.
+	Migrations []db.Migration
 }
 
 // Routes are an application's routes.
@@ -90,6 +93,9 @@ type App struct {
 	router *routing.Router
 	// root is the directory that holds the .env file.
 	root string
+
+	migrations []db.Migration
+	drivers    []db.Driver
 
 	stop func()
 }
@@ -168,7 +174,11 @@ func New(options Options) (*App, error) {
 		},
 		router: router,
 		root:   root,
-		stop:   sync.OnceFunc(func() { close(stop) }),
+
+		migrations: options.Migrations,
+		drivers:    options.Drivers,
+
+		stop: sync.OnceFunc(func() { close(stop) }),
 	}, nil
 }
 

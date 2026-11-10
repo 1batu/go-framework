@@ -302,7 +302,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		}
 		stdout, _, err := runCommand(t, app, args...)
 		if err != nil || !strings.HasPrefix(stdout, "Laravel for Go\n\nUsage: app [OPTIONS] <COMMAND>\n") ||
-			!strings.Contains(stdout, "\n  serve         Serve the application\n\n key\n  key:generate  Generate an application key\n\n route\n  route:list    List registered routes\n") {
+			!strings.Contains(stdout, "\n  serve           Serve the application\n\n key\n  key:generate    Generate an application key\n\n make\n  make:migration  Create a migration\n\n migrate\n  migrate:fresh   Drop all tables and run every migration\n  migrate:status  Show whether each migration has run\n\n route\n  route:list      List registered routes\n") {
 			t.Errorf("%v printed %q with error %v", args, stdout, err)
 		}
 	}
