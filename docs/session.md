@@ -1,0 +1,271 @@
+# Sessions
+
+- [Introduction](#introduction)
+    - [Configuration](#configuration)
+- [Interacting with the session](#interacting-with-the-session)
+    - [Retrieving data](#retrieving-data)
+    - [Storing data](#storing-data)
+    - [Flash data](#flash-data)
+    - [Deleting data](#deleting-data)
+    - [Regenerating the session ID](#regenerating-the-session-id)
+- [Concurrent requests](#concurrent-requests)
+- [Session stores of your own](#session-stores-of-your-own)
+- [Testing](#testing)
+
+<a name="introduction"></a>
+## Introduction
+
+HTTP doesn't remember a visitor from one request to the next. A session does: it keeps a small set of values for one visitor, such as who is signed in, what is in their cart, or the message to show after a form succeeds.
+
+Routes in the `web` [middleware group](middleware.md#middleware-groups) have a session, which the `StartSession` middleware loads before your handler runs and saves afterward. Routes in the `api` group don't, because an API's clients identify themselves with each request.
+
+<a name="configuration"></a>
+### Configuration
+
+`SESSION_DRIVER` in your `.env` file chooses where session data is kept:
+
+| Driver | Where the data is kept |
+| --- | --- |
+| `cookie` | In the visitor's own cookie, encrypted. This is the default, and it needs no storage on the server. |
+| `file` | In files under `storage/framework/sessions`. |
+| `memory` | In the process's memory, where it is lost on restart. Tests use this driver. |
+
+The `cookie` driver suits small sessions, because a browser keeps at most 4096 bytes in a cookie. When a session grows past that, Laravel fails the request in development and reports the error in production, so you find out before visitors lose their data. Use the `file` driver, or a [store of your own](#session-stores-of-your-own), for larger sessions and for applications that must be able to end a session from the server.
+
+The `file` driver keeps sessions on one machine's disk. When your application runs on several servers, use the `cookie` driver or a store that the servers share.
+
+These variables configure the session and its cookie. The framework reads them once at startup into [`cfg.Session`](configuration.md#the-built-in-settings):
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SESSION_DRIVER` | `cookie` | Where session data is kept. |
+| `SESSION_LIFETIME` | `120` | How many minutes an idle session lasts. |
+| `SESSION_EXPIRE_ON_CLOSE` | `false` | End the session when the browser closes. |
+| `SESSION_ENCRYPT` | `false` | Encrypt the data before it is stored. The `cookie` driver always encrypts. |
+| `SESSION_COOKIE` | `laravel_session` | The cookie's name, which comes from `APP_NAME`. |
+| `SESSION_PATH` | `/` | The path the cookie is sent to. |
+| `SESSION_DOMAIN` | none | The domain the cookie is sent to. Set it to `.example.com` to share a session across subdomains. |
+| `SESSION_SECURE_COOKIE` | automatic | Send the cookie only over HTTPS. By default, a request that arrived over HTTPS gets a secure cookie. |
+| `SESSION_HTTP_ONLY` | `true` | Hide the cookie from JavaScript. |
+| `SESSION_SAME_SITE` | `lax` | The cookie's `SameSite` attribute: `lax`, `strict`, or `none`. |
+
+<a name="interacting-with-the-session"></a>
+## Interacting with the session
+
+A handler reads the session from the request:
+
+```go
+package profile
+
+import (
+	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/web"
+)
+
+func Show(r *web.Request) (*web.Response, error) {
+	locale, ok := session.Value[string](r.Session(), "locale")
+	if !ok {
+		locale = "en"
+	}
+
+	// ...
+}
+```
+
+`r.Session()` panics on a route that has no session, with a message that names the route, because a handler that expects a session can't do its work without one. Middleware that runs on both kinds of routes may check `r.HasSession()` first.
+
+<a name="retrieving-data"></a>
+### Retrieving data
+
+Session data is stored as JSON between requests, so a value read on a later request has the type JSON gave it: a number you stored as an `int` comes back as a `float64`, and a struct comes back as a map. `session.Value` converts the value back to the type you ask for, and reports `false` when the key is missing or holds something else:
+
+```go
+visits, ok := session.Value[int](r.Session(), "visits")
+
+cart, ok := session.Value[store.Cart](r.Session(), "cart")
+```
+
+`Get` returns the value as it is stored, or `nil` when there is none, which is enough for a string you only print:
+
+```go
+s := r.Session()
+
+s.Get("status")        // any
+s.Has("status")        // true when the key holds a value other than nil
+s.Exists("status")     // true when the key is present, even when its value is nil
+s.All()                // a copy of everything in the session
+```
+
+Keys are dot paths, so `"cart.items"` reads the `items` key of the `cart` map.
+
+`Pull` returns a value and removes it in one step, which suits a value you use once:
+
+```go
+intended, _ := r.Session().Pull("url.intended").(string)
+```
+
+<a name="storing-data"></a>
+### Storing data
+
+`Put` stores a value, which stays until you remove it or the session expires:
+
+```go
+r.Session().Put("locale", "fr")
+r.Session().Put("cart.items", []string{"keyboard", "mouse"})
+```
+
+Store values that JSON can encode: strings, numbers, booleans, slices, maps, and structs with exported fields. Keep the session small. It is loaded and saved with every request, and it isn't the place for data that belongs in your database.
+
+<a name="flash-data"></a>
+### Flash data
+
+Some values are for the next request only, such as a status message after a form submission. `Flash` stores a value for this request and the next one, and then the session deletes it:
+
+```go
+package posts
+
+import "github.com/laravel/go-framework/web"
+
+func Store(r *web.Request) (*web.Response, error) {
+	// Create the post...
+
+	r.Session().Flash("status", "Post published!")
+
+	return web.Redirect("/posts"), nil
+}
+```
+
+The next page reads the message with `Get` or `session.Value`, like any other value. You may also flash data as part of the redirect, with [`With`](responses.md#redirecting-with-flashed-session-data):
+
+```go
+return web.Redirect("/posts").With("status", "Post published!"), nil
+```
+
+To keep all of the flash data for another request, use `Reflash`. To keep only some of it, use `Keep`. To flash data for the current request only, use `Now`:
+
+```go
+s := r.Session()
+
+s.Reflash()
+s.Keep("status", "error")
+
+s.Now("status", "Post published!")
+```
+
+The input that a failed form [flashes](responses.md#redirecting-with-flashed-session-data) is flash data too. The [requests guide](requests.md#old-input) shows how the next page reads it.
+
+<a name="deleting-data"></a>
+### Deleting data
+
+`Forget` removes the keys you name, and `Flush` removes all of the session's data. `Flush` keeps the [CSRF token](csrf.md), so the forms the visitor has open still submit:
+
+```go
+r.Session().Forget("coupon", "cart.items")
+
+r.Session().Flush()
+```
+
+<a name="regenerating-the-session-id"></a>
+### Regenerating the session ID
+
+Give the session a new ID when a visitor signs in, so that an attacker who planted a session ID in the visitor's browser can't use it. `Regenerate` keeps the session's data under the new ID:
+
+```go
+r.Session().Regenerate()
+```
+
+When a visitor signs out, `Invalidate` removes the session's data and gives it a new ID:
+
+```go
+r.Session().Invalidate()
+```
+
+Both methods also give the session a new CSRF token. With the `file` driver or a store of your own, the old ID stops working. The `cookie` driver keeps no data on the server, so a copy of an old session cookie keeps working until it expires. Use a server-side store when signing out must end the session everywhere.
+
+<a name="concurrent-requests"></a>
+## Concurrent requests
+
+Each request reads the session when it starts and saves the whole session when it finishes. When two requests for the same session overlap, such as a page's parallel API calls, the request that finishes last overwrites the other's changes. Keep data that overlapping requests change, such as a shopping cart, in your database.
+
+Within one request, a session is safe to use from several goroutines.
+
+<a name="session-stores-of-your-own"></a>
+## Session stores of your own
+
+To keep sessions somewhere the built-in drivers don't cover, such as Redis or your database, implement `session.Store`. A store reads, writes, and removes one session's data by its ID, and never needs to understand the data:
+
+```go
+package sessions
+
+import (
+	"context"
+	"time"
+
+	"app/store"
+)
+
+// A RedisStore keeps sessions in Redis.
+type RedisStore struct {
+	Client   *store.Redis
+	Lifetime time.Duration
+}
+
+func (s RedisStore) Read(ctx context.Context, id string) ([]byte, error) {
+	return s.Client.Get(ctx, "session:"+id)
+}
+
+func (s RedisStore) Write(ctx context.Context, id string, payload []byte) error {
+	return s.Client.Set(ctx, "session:"+id, payload, s.Lifetime)
+}
+
+func (s RedisStore) Destroy(ctx context.Context, id string) error {
+	return s.Client.Delete(ctx, "session:"+id)
+}
+```
+
+`Read` returns `nil` and no error when it has no session with that ID or the session has expired. The store is responsible for expiry: `Write` is called with every request, so setting the lifetime on each write expires a session once it has been idle that long.
+
+Register the store by replacing the `StartSession` middleware in your application's [`Middleware` option](middleware.md#customizing-the-defaults), in `bootstrap/app.go`. In this example, `redis` is the `*store.Redis` that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
+
+```go
+Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+	m.Replace(middleware.StartSession{
+		Store: sessions.RedisStore{Client: redis, Lifetime: cfg.Session.Lifetime},
+	})
+},
+```
+
+A store that can't expire sessions by itself, such as a directory of files, may implement `session.GarbageCollector`. Laravel then calls its `CollectGarbage` method on about one request in fifty.
+
+When `SESSION_ENCRYPT` is `true`, Laravel encrypts the payload before it reaches your store.
+
+<a name="testing"></a>
+## Testing
+
+The [test client](testing.md) keeps its cookies between requests, as a browser does, so one test can follow a session across several requests. `AssertSessionHas` and `AssertSessionMissing` check the session as the request left it, flash data included:
+
+```go
+package routes_test
+
+import (
+	"net/url"
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
+func TestPublishingAPostFlashesAStatus(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options())
+
+	client.Post("/posts", url.Values{"title": {"Hello"}}).
+		AssertRedirect("/posts").
+		AssertSessionHas("status", "Post published!")
+
+	client.Get("/posts").AssertSee("Post published!")
+	client.Get("/posts").AssertDontSee("Post published!")
+}
+```
+
+Tests keep sessions in memory, and each call to `laraveltest.New` builds a new application, so tests share no sessions.

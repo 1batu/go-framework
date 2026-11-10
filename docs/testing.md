@@ -1,0 +1,396 @@
+# Testing
+
+- [Introduction](#introduction)
+- [Writing tests](#writing-tests)
+    - [Running tests](#running-tests)
+- [Configuring your tests](#configuring-your-tests)
+- [Making requests](#making-requests)
+    - [Customizing request headers](#customizing-request-headers)
+    - [Sending input](#sending-input)
+    - [Cookies and sessions](#cookies-and-sessions)
+    - [Following redirects](#following-redirects)
+- [Available assertions](#available-assertions)
+- [Testing JSON APIs](#testing-json-apis)
+- [Testing errors](#testing-errors)
+- [Replacing dependencies](#replacing-dependencies)
+- [Testing without the application](#testing-without-the-application)
+
+<a name="introduction"></a>
+## Introduction
+
+Every change you make to an application can break a page you didn't touch, and tests catch that before your visitors do. Laravel is built with testing in mind. A test sends requests through your whole application without starting a server, then checks the responses, so a test that proves a page works is three lines:
+
+```go
+package routes_test
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
+func TestTheWelcomePageRenders(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options())
+
+	client.Get("/").AssertOK()
+}
+```
+
+`laraveltest.New` builds your application and returns a client for it. `Get` sends a `GET` request, and `AssertOK` checks for a `200` status code. The request goes through middleware, routing, and error handling, as a request from a browser does. Most of your tests should look like this one, because a test that sends a request checks your routes, middleware, and handlers together.
+
+<a name="writing-tests"></a>
+## Writing tests
+
+Tests are Go tests, so there is nothing new to install or learn. A test is a function whose name starts with `Test`, in a file whose name ends in `_test.go`, and it sits in the same directory as the code it tests.
+
+The skeleton keeps the tests that send requests beside the route files, in `routes/web_test.go` and `routes/api_test.go`. They are in the `routes_test` package, which lets them import `app/bootstrap` and build the application as `main.go` does, from [`bootstrap.Options()`](structure.md#the-bootstrap-directory).
+
+Each call to `laraveltest.New` builds a new application. Tests share no sessions, cookies, or configuration, so one test can't change what another sees, and tests may run in parallel with `t.Parallel()`.
+
+An assertion that fails reports the failure on the test, with what it expected and what it got, and the test carries on. Each assertion returns the response, so assertions chain:
+
+```go
+client.Get("/").AssertOK().AssertSee("Laravel").AssertHeader("Content-Type", "text/html; charset=utf-8")
+```
+
+For a check that has no assertion, read the response's `Status`, `Header`, and `Body` fields and report with `t.Errorf`, as in any Go test.
+
+<a name="running-tests"></a>
+### Running tests
+
+Run your tests with Go's test runner:
+
+```shell
+go test ./...
+```
+
+To run one test, name its package and pass a pattern that matches the test's name:
+
+```shell
+go test ./routes -run TestTheWelcomePageRenders
+```
+
+The application under test logs to the test, and `go test` prints a test's log when the test fails. So a failing test shows each request it sent, with its status, and each error the application reported. Pass `-v` to see the log of passing tests too.
+
+Add `-race` on your CI server. It runs your tests with Go's race detector, which finds handlers that share data without a lock.
+
+<a name="configuring-your-tests"></a>
+## Configuring your tests
+
+A test shouldn't depend on the machine it runs on, so the application under test ignores your `.env` file and the process's environment. It uses the configuration that `laraveltest.Config()` returns:
+
+- The [environment](configuration.md#determining-the-current-environment) is `testing`.
+- [Debug mode](errors.md#debug-mode) is on, so an error response describes the error.
+- The [encryption key](encryption.md#configuration) is a new random one.
+- [Sessions](session.md#configuration) are kept in memory.
+
+To test with another setting, take that configuration, change it, and pass it in the options. This test checks a page with debug mode off, as production runs:
+
+```go
+func TestErrorsHideTheirDetailsInProduction(t *testing.T) {
+	options := bootstrap.Options()
+	options.Config = laraveltest.Config()
+	options.Config.App.Debug = false
+
+	client := laraveltest.New(t, options)
+
+	client.Get("/reports/broken").AssertStatus(500).AssertDontSee("connection refused")
+}
+```
+
+Settings of [your own](configuration.md#your-own-settings) don't come from the configuration. Your `Options` function takes them as arguments, so a test passes the values it wants, as [Replacing dependencies](#replacing-dependencies) shows.
+
+<a name="making-requests"></a>
+## Making requests
+
+The client has a method for each HTTP method. Each takes a path, which may include a query string, and returns the response:
+
+```go
+client.Get("/users?page=2")
+client.Post("/users", url.Values{"name": {"Taylor"}})
+client.Put("/users/1", url.Values{"name": {"Taylor Otwell"}})
+client.Patch("/users/1", url.Values{"name": {"Taylor Otwell"}})
+client.Delete("/users/1")
+```
+
+`Head` sends a `HEAD` request. For anything else, such as an `OPTIONS` request or a body in another format, build an `*http.Request` with `httptest.NewRequest` and send it with `client.Do`.
+
+<a name="customizing-request-headers"></a>
+### Customizing request headers
+
+`WithHeader` returns a client that sends a header with every request:
+
+```go
+client := laraveltest.New(t, bootstrap.Options()).WithHeader("Authorization", "Bearer "+token)
+
+client.GetJSON("/api/user").AssertOK()
+```
+
+The new client shares its cookies with the one it came from, so you may add a header for a single request without losing the session:
+
+```go
+client.WithHeader("X-Requested-With", "XMLHttpRequest").Get("/notifications").AssertOK()
+```
+
+The client sends `Sec-Fetch-Site: same-origin` with each request, as a browser does for your own pages, so its requests pass [CSRF protection](csrf.md#testing) without a token.
+
+<a name="sending-input"></a>
+### Sending input
+
+`Post`, `Put`, and `Patch` send a form, as a browser submits one. The form is a `url.Values`, the standard library's type for form fields:
+
+```go
+func TestAUserCanBeCreated(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options())
+
+	form := url.Values{
+		"name":  {"Taylor"},
+		"email": {"taylor@laravel.com"},
+		"roles": {"admin", "editor"},
+	}
+
+	client.Post("/users", form).AssertRedirect("/users")
+}
+```
+
+Pass `nil` to send no input.
+
+`PostJSON`, `PutJSON`, and `PatchJSON` send a value encoded as JSON, which [Testing JSON APIs](#testing-json-apis) covers.
+
+`Upload` sends a multipart form in a `POST` request, with any fields and files you give it. A `webtest.File` names the form field, the file, and the file's content:
+
+```go
+import "github.com/laravel/go-framework/webtest"
+
+client.Upload("/profile/avatar", url.Values{"caption": {"Me"}}, webtest.File{
+	Field:   "avatar",
+	Name:    "avatar.png",
+	Content: png,
+}).AssertRedirect("/profile")
+```
+
+<a name="cookies-and-sessions"></a>
+### Cookies and sessions
+
+The client keeps the cookies it receives and sends them with its later requests, as a browser does. One test can follow a visitor across several requests, with the session carried between them:
+
+```go
+func TestTheCartRemembersItsItems(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options())
+
+	client.Post("/cart", url.Values{"product": {"42"}}).AssertRedirect("/cart")
+
+	client.Get("/cart").AssertOK().AssertSee("1 item")
+}
+```
+
+Every test starts with no session. To test a page that needs something in the session, send the request that puts it there first, as the test above does.
+
+`AssertSessionHas` and `AssertSessionMissing` check the session as the request left it, including the [flash data](session.md#flash-data) for the next request:
+
+```go
+client.Post("/cart", url.Values{"product": {"42"}}).
+	AssertSessionHas("cart.items", []any{"42"}).
+	AssertSessionHas("status", "Added to your cart.")
+```
+
+`WithCookie` returns a client that also sends a cookie of your choosing. Give it the plain value. The handler reads that value whether or not the route [encrypts its cookies](cookies.md#cookies-and-encryption), and `AssertCookie` checks a cookie's value as your application set it, before encryption:
+
+```go
+client.WithCookie("theme", "dark").Get("/settings").AssertSee("Dark mode")
+
+client.Post("/settings", url.Values{"theme": {"light"}}).AssertCookie("theme", "light")
+```
+
+<a name="following-redirects"></a>
+### Following redirects
+
+The client doesn't follow redirects, so you can assert on the redirect itself. `AssertRedirect` takes the path or the whole URL you expect. To check the page the visitor lands on, request it next:
+
+```go
+client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).
+	AssertRedirect("/dashboard")
+
+client.Get("/dashboard").AssertOK().AssertSee("Welcome back, Taylor")
+```
+
+When the test doesn't know the destination in advance, read it from the response with `res.Header.Get("Location")`.
+
+<a name="available-assertions"></a>
+## Available assertions
+
+| Assertion | What it checks |
+| --- | --- |
+| `AssertStatus(status)` | The status code. |
+| `AssertOK()` | A `200`. |
+| `AssertCreated()` | A `201`. |
+| `AssertNoContent()` | A `204` with an empty body. |
+| `AssertUnauthorized()` | A `401`. |
+| `AssertForbidden()` | A `403`. |
+| `AssertNotFound()` | A `404`. |
+| `AssertInvalid(fields...)` | A `422` whose JSON body has an error for each field. |
+| `AssertRedirect(location)` | A redirect to the path or URL. |
+| `AssertHeader(key, value)` | A header's value. |
+| `AssertHeaderMissing(key)` | That the response doesn't have the header. |
+| `AssertSee(text)` | That the body contains the text. |
+| `AssertDontSee(text)` | That the body doesn't contain the text. |
+| `AssertJSON(want)` | That the body is JSON equal to the value. |
+| `AssertJSONPath(path, want)` | The value at a dot path in the JSON body. |
+| `AssertCookie(name, value)` | The value of a cookie that the response sets. |
+| `AssertCookieExpired(name)` | That the response removes the cookie from the browser. |
+| `AssertCookieMissing(name)` | That the response neither sets nor removes the cookie. |
+| `AssertSessionHas(key, want)` | The value at a key in the session. |
+| `AssertSessionMissing(key)` | That the session has nothing at the key. |
+
+The response also carries the request as your application saw it, in its `Request` field. Use it to check what no assertion covers, such as which route answered:
+
+```go
+res := client.Get("/users/7").AssertOK()
+
+if name := res.Request.Route().Name; name != "users.show" {
+	t.Errorf("the route was %q", name)
+}
+```
+
+<a name="testing-json-apis"></a>
+## Testing JSON APIs
+
+`GetJSON` sends a `GET` request that asks for JSON back. `PostJSON`, `PutJSON`, and `PatchJSON` do the same and send a value of yours as the JSON body. The value may be anything that encodes to JSON, such as a struct or a map:
+
+```go
+package routes_test
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
+func TestAUserCanBeCreatedThroughTheAPI(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options())
+
+	client.PostJSON("/api/users", map[string]any{"name": "Taylor", "email": "taylor@laravel.com"}).
+		AssertCreated().
+		AssertJSONPath("data.name", "Taylor")
+}
+```
+
+`AssertJSON` compares the whole body with a value, and reports the difference between the two when they don't match. The order of an object's keys doesn't matter:
+
+```go
+client.GetJSON("/api/users/1").AssertOK().AssertJSON(map[string]any{
+	"data": map[string]any{"id": 1, "name": "Taylor", "email": "taylor@laravel.com"},
+})
+```
+
+`AssertJSONPath` checks one value and ignores the rest of the body, which suits a response with fields that change, such as timestamps. The path's segments are object keys and list indexes, joined by dots:
+
+```go
+client.GetJSON("/api/users").AssertOK().
+	AssertJSONPath("data.0.name", "Taylor").
+	AssertJSONPath("meta.total", 2)
+```
+
+To work with the body as your own type, decode it with `JSON`, which fails the test when the body isn't valid JSON for that type. A field matches the key with exactly its name, so give each field a `json` tag:
+
+```go
+var body struct {
+	Data []struct {
+		Name string `json:"name"`
+	} `json:"data"`
+}
+client.GetJSON("/api/users").AssertOK().JSON(&body)
+
+if len(body.Data) != 2 {
+	t.Errorf("got %d users, want 2", len(body.Data))
+}
+```
+
+`AssertInvalid` checks that the application rejected the input with a `422`, and that its JSON body reports an error for each field you name:
+
+```go
+client.PostJSON("/api/users", map[string]any{"name": ""}).AssertInvalid("name", "email")
+```
+
+<a name="testing-errors"></a>
+## Testing errors
+
+An error response is a response like any other, so assert on its status and body:
+
+```go
+client.Get("/users/999").AssertNotFound()
+
+client.GetJSON("/api/users/999").AssertNotFound().AssertJSONPath("message", "Not Found")
+```
+
+Because the application under test runs in debug mode and logs to the test, a `500` you didn't expect explains itself: the failing test's output includes the error that the application reported. The [error handling guide](errors.md#testing-errors) shows how to test an error handler of your own.
+
+<a name="replacing-dependencies"></a>
+## Replacing dependencies
+
+Your handlers get what they depend on, such as a payment provider's client, [from `bootstrap.Options`](handlers.md#handlers-with-dependencies) and not from a global. A test calls the same function with a dependency made for the test, and has nothing to swap back afterwards.
+
+Say your `billing.Client` calls a provider over HTTP, at the address in its `BaseURL` field. This test starts a fake provider with the standard library's `httptest` package and points the client at it:
+
+```go
+package routes_test
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/billing"
+	"app/bootstrap"
+)
+
+func TestInvoicesAreListed(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[{"id": 1, "total": 4200}]`)
+	}))
+	t.Cleanup(provider.Close)
+
+	billingClient := billing.NewClient("sk_test_key", "usd")
+	billingClient.BaseURL = provider.URL
+
+	client := laraveltest.New(t, bootstrap.Options(billingClient))
+
+	client.Get("/invoices").AssertOK().AssertSee("4200")
+}
+```
+
+When a handler depends on an interface, pass a small type of your own that implements it. Either way, the test builds the whole application, and only the edge of it that leaves your process is fake.
+
+<a name="testing-without-the-application"></a>
+## Testing without the application
+
+Not every test needs a request. Code that works something out, such as a function that prices an order, is plain Go, so test it with a plain Go test beside it:
+
+```go
+package orders
+
+import "testing"
+
+func TestShippingIsFreeOverFiftyDollars(t *testing.T) {
+	if got := Shipping(Order{Subtotal: 6000}); got != 0 {
+		t.Errorf("shipping was %d, want 0", got)
+	}
+}
+```
+
+The client works with any `http.Handler`, not only with your application. `webtest.New` takes the handler, so you may test a standard handler on its own with the same requests and assertions:
+
+```go
+client := webtest.New(t, http.FileServer(http.Dir("testdata")))
+
+client.Get("/robots.txt").AssertOK().AssertSee("User-agent")
+```
+
+The session assertions and the `Request` field need an application, so they aren't available on a client made this way.

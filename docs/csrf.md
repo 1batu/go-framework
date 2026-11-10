@@ -1,0 +1,176 @@
+# CSRF protection
+
+- [Introduction](#introduction)
+- [How Laravel protects your application](#how-laravel-protects-your-application)
+- [Sending the token](#sending-the-token)
+    - [Forms](#forms)
+    - [JavaScript](#javascript)
+- [Excluding URIs from protection](#excluding-uris-from-protection)
+- [Checking only the origin](#checking-only-the-origin)
+- [Testing](#testing)
+
+<a name="introduction"></a>
+## Introduction
+
+Cross-site request forgery (CSRF) is an attack in which another website makes a signed-in visitor's browser send a request to your application. Imagine your application has a `/user/email` route that accepts a `POST` request to change the visitor's email address. Without protection, a malicious site could include a form that posts the attacker's own address to that route, and submit it as soon as the page loads:
+
+```html
+<form action="https://your-application.com/user/email" method="POST">
+	<input type="email" name="email" value="malicious-email@example.com">
+</form>
+
+<script>
+	document.forms[0].submit();
+</script>
+```
+
+The browser sends the visitor's session cookie with the request, so if the attacker lures one of your users to that page, your application changes the user's email address.
+
+Laravel protects your application from these requests by default. The `web` [middleware group](middleware.md#middleware-groups) checks every request except `GET`, `HEAD`, and `OPTIONS` requests, so don't change data in a route that answers those methods. Routes in `routes/api.go` aren't checked, because they don't use the session cookie.
+
+<a name="how-laravel-protects-your-application"></a>
+## How Laravel protects your application
+
+The `csrf.Protect` middleware in the `web` group checks each request in two steps:
+
+1. If the browser's `Sec-Fetch-Site` header says the request comes from the same origin, the middleware lets the request through. Modern browsers send this header over HTTPS, so it covers nearly every request from your own pages.
+2. Otherwise, the request must carry the CSRF token from the visitor's [session](session.md). The middleware rejects a request without a valid token with a `419` response.
+
+Another site can't read your visitor's token, so it can't forge a request that carries it. The token changes each time you [regenerate the session](session.md#regenerating-the-session-id), as you do when a visitor signs in or out.
+
+<a name="sending-the-token"></a>
+## Sending the token
+
+The token matters only for requests that fail the origin check, such as those from older browsers or over plain HTTP. Send it from every form and JavaScript request anyway, so those requests work too.
+
+<a name="forms"></a>
+### Forms
+
+An HTML form sends the token in a hidden `_token` field. `r.Session().Token()` returns the token, so pass it to the template that renders the form:
+
+```go
+package profile
+
+import (
+	"html/template"
+	"strings"
+
+	"github.com/laravel/go-framework/web"
+)
+
+var form = template.Must(template.New("profile").Parse(`
+<form method="POST" action="/profile">
+	<input type="hidden" name="_token" value="{{ .Token }}">
+
+	<!-- ... -->
+</form>
+`))
+
+func Edit(r *web.Request) (*web.Response, error) {
+	var html strings.Builder
+
+	err := form.Execute(&html, map[string]string{
+		"Token": r.Session().Token(),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return web.HTML(html.String()), nil
+}
+```
+
+<a name="javascript"></a>
+### JavaScript
+
+JavaScript requests usually need no extra work. The middleware puts the token in an `XSRF-TOKEN` cookie on every response from a `web` route. HTTP clients such as Axios read that cookie and send its value back in an `X-XSRF-TOKEN` header on their own.
+
+If your client doesn't read the cookie, you may send the token in an `X-CSRF-TOKEN` header instead. For example, your layout may render it in a `<meta>` tag:
+
+```html
+<meta name="csrf-token" content="{{ .Token }}">
+```
+
+Then read the tag each time you send a request, not once when the page loads, because signing in changes the token:
+
+```js
+fetch("/messages", {
+	method: "POST",
+	headers: {
+		"Content-Type": "application/json",
+		"X-CSRF-TOKEN": document.querySelector('meta[name="csrf-token"]').content,
+	},
+	body: JSON.stringify({ body: "Hello!" }),
+});
+```
+
+<a name="excluding-uris-from-protection"></a>
+## Excluding URIs from protection
+
+Some routes receive requests that no browser sends. If you process payments with Stripe, for example, its webhooks post to your application from Stripe's servers, and Stripe can't know your visitor's CSRF token. Verify those requests with the provider's signature instead.
+
+A webhook rarely needs the session, so the best place for it is usually `routes/api.go`, which CSRF protection doesn't cover. To keep a webhook among your `web` routes, exclude it from the middleware. You may list the paths to exclude by replacing the middleware in `bootstrap/app.go`, where `*` stands for any text:
+
+```go
+import (
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/csrf"
+)
+
+Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+	m.Replace(csrf.Protect{Except: []string{"stripe/*", "webhooks/*"}})
+},
+```
+
+Or exclude a single route in your route file with `Without`:
+
+```go
+import "github.com/laravel/go-framework/csrf"
+
+route.Post("/stripe/webhook", webhooks.Stripe).Without(csrf.Protect{})
+```
+
+<a name="checking-only-the-origin"></a>
+## Checking only the origin
+
+If you serve your application only over HTTPS and support only modern browsers, you may rely on the `Sec-Fetch-Site` header alone. With `OriginOnly`, the middleware stops checking tokens and setting the `XSRF-TOKEN` cookie, and it rejects every request that the browser doesn't mark as same-origin with a `403` response. Set it in `bootstrap/app.go`:
+
+```go
+Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+	m.Replace(csrf.Protect{OriginOnly: true})
+},
+```
+
+> [!WARNING]
+> Browsers send `Sec-Fetch-Site` only over HTTPS. With `OriginOnly`, every form and JavaScript request to an application served over plain HTTP fails.
+
+If your application spans several subdomains that post to each other, such as `dashboard.example.com` posting to `example.com`, you may also accept requests from the same site with `AllowSameSite`. It works with or without `OriginOnly`:
+
+```go
+m.Replace(csrf.Protect{AllowSameSite: true})
+```
+
+<a name="testing"></a>
+## Testing
+
+Laravel's [test client](testing.md) marks each request as same-origin, as a browser does for your own pages, so your tests don't need tokens. To test the protection itself, send the request as if it came from another site:
+
+```go
+package routes_test
+
+import (
+	"net/url"
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
+func TestForgedRequestsAreRejected(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options()).WithHeader("Sec-Fetch-Site", "cross-site")
+
+	client.Post("/profile", url.Values{"name": {"Mallory"}}).AssertStatus(419)
+}
+```
