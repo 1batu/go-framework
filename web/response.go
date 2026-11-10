@@ -30,16 +30,10 @@ type Response struct {
 
 	stream  func(w http.ResponseWriter, r *Request)
 	cookies []*http.Cookie
-	flash   []flashed
 	pending []func(r *Request, res *Response) error
 	err     error
 	view    *viewRender
 	cause   error
-}
-
-type flashed struct {
-	key   string
-	value any
 }
 
 func newResponse(contentType string, body []byte) *Response {
@@ -209,9 +203,15 @@ func (res *Response) Cookies() []*http.Cookie {
 //
 // It needs the route to have a session.
 func (res *Response) With(key string, value any) *Response {
-	res.flash = append(res.flash, flashed{key, value})
+	return res.Then(func(r *Request, _ *Response) error {
+		if !r.HasSession() {
+			r.state.kernel.logger().WarnContext(r.Context(), "data flashed with a response was dropped, since the route has no session; flash data needs the StartSession middleware", "key", key)
+			return nil
+		}
+		r.Session().Flash(key, value)
 
-	return res
+		return nil
+	})
 }
 
 // WithInput flashes input to the session, so a form can show what the
@@ -240,8 +240,9 @@ func (res *Response) WithFragment(fragment string) *Response {
 	return res
 }
 
-// finish settles what the response couldn't know until it met its request:
-// a redirect's URL and the session's flash data. It is safe to call again.
+// finish settles what the response couldn't know until it met its request,
+// such as a redirect's URL and the session's flash data. It is safe to call
+// again.
 func (res *Response) finish(r *Request) error {
 	if res.Header == nil {
 		res.Header = http.Header{}
@@ -260,13 +261,6 @@ func (res *Response) finish(r *Request) error {
 
 	if location := res.Header.Get("Location"); strings.ContainsAny(location, "\r\n\x00") {
 		return fmt.Errorf("web: can't redirect to %q: it isn't a valid header value", location)
-	}
-
-	if len(res.flash) > 0 && r.HasSession() {
-		for _, flash := range res.flash {
-			r.Session().Flash(flash.key, flash.value)
-		}
-		res.flash = nil
 	}
 
 	return nil

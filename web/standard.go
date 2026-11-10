@@ -6,11 +6,13 @@ import (
 	"slices"
 )
 
-// WrapHandler makes a standard handler a [Handler], so a route can serve a
-// metrics endpoint, a profiler, or a reverse proxy. The handler writes
+// WrapHandler makes a standard handler a [Handler]. The handler writes
 // straight to the connection once the middleware has returned, so middleware
 // can add headers and cookies to its response but can't see its status or
 // its body.
+//
+// Mount a standard handler with the router's Handle, which leaves the body
+// for it to read. A route for a method reads a form's body first.
 func WrapHandler(handler http.Handler) Handler {
 	return func(r *Request) *Response {
 		res := newResponse("", nil)
@@ -53,7 +55,7 @@ func WrapMiddleware(middleware func(http.Handler) http.Handler) Middleware {
 
 		res := &Response{Status: recorded.status, Header: recorded.header, Body: recorded.body.Bytes()}
 		if inner != nil {
-			res.cookies, res.flash = inner.cookies, inner.flash
+			res.cookies = inner.cookies
 			if inner.stream != nil {
 				res.Status, res.Body, res.stream = inner.Status, nil, inner.stream
 			}

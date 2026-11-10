@@ -12,9 +12,7 @@ import (
 	"log/slog"
 	"maps"
 	"mime"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +21,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
@@ -83,7 +82,9 @@ func (k *Kernel) config() *config.Config {
 	return k.Config
 }
 
-func (k *Kernel) encrypter() (*crypt.Encrypter, error) {
+// Encrypter returns the application's encrypter. It fails when the
+// application has no APP_KEY, or one that isn't valid for its cipher.
+func (k *Kernel) Encrypter() (*crypt.Encrypter, error) {
 	k.init()
 
 	return k.appEncrypter, k.encrypterErr
@@ -175,9 +176,6 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 		res = k.Handler.Respond(r)
 	}
 
-	if len(res.flash) > 0 {
-		k.logger().WarnContext(r.Context(), "data flashed with a response was dropped, since the route has no session; flash data needs the StartSession middleware")
-	}
 	if res.Header.Get(RequestIDHeader) == "" {
 		res.Header.Set(RequestIDHeader, r.ID())
 	}
@@ -239,10 +237,26 @@ const healthy = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><tit
 // request wraps a standard request in the state the pipeline shares.
 func (k *Kernel) request(hr *http.Request) *Request {
 	cfg := k.config()
+	id := requestID(hr.Header)
+	ctx, cancel := context.WithCancel(hr.Context())
+	hr = hr.WithContext(context.WithValue(ctx, requestIDKey{}, id))
+	ip, secure := k.Proxies.apply(hr)
+	k.trimTrailingSlashes(hr)
+
+	cookies := hr.Cookies()
+	for _, c := range cookies {
+		c.Value = cookie.Unescape(c.Value)
+	}
+
 	st := &state{
-		kernel: k,
-		id:     requestID(hr.Header),
-		limits: Limits{
+		kernel:  k,
+		id:      id,
+		ip:      ip,
+		secure:  secure,
+		cookies: cookies,
+		cancel:  cancel,
+		cleanup: &cleanup{},
+		limits: &Limits{
 			Body:    2 << 20,
 			Uploads: 16 << 20,
 			Fields:  cfg.Server.MaxInputVars,
@@ -250,18 +264,9 @@ func (k *Kernel) request(hr *http.Request) *Request {
 		},
 	}
 
-	ctx, cancel := context.WithCancel(hr.Context())
-	st.cancel = cancel
-	ctx = context.WithValue(ctx, requestIDKey{}, st.id)
-	ctx = crypt.NewContext(ctx, k.appEncrypter, k.encrypterErr)
-
-	hr = hr.WithContext(ctx)
-	k.Proxies.apply(hr, st)
-	k.trimTrailingSlashes(hr)
-
 	if hr.Body != nil && hr.Body != http.NoBody {
 		mediaType, _, _ := mime.ParseMediaType(hr.Header.Get("Content-Type"))
-		hr.Body = &limitedBody{body: hr.Body, state: st, form: mediaType == "multipart/form-data"}
+		hr.Body = &limitedBody{body: hr.Body, limits: st.limits, form: mediaType == "multipart/form-data"}
 	}
 
 	return &Request{Request: hr, state: st}
@@ -340,199 +345,6 @@ func isReasonableID(id string) bool {
 	}
 
 	return true
-}
-
-// Proxies are the proxies an application trusts to report the visitor's
-// address, scheme, and host in the X-Forwarded-* headers. The zero value
-// trusts none, so those headers are removed from every request.
-type Proxies struct {
-	all      bool
-	networks []netip.Prefix
-}
-
-// ParseProxies returns the proxies at the given addresses and networks,
-// such as 10.0.0.0/8. A * trusts every proxy, which suits an application
-// that only a load balancer can reach.
-func ParseProxies(proxies ...string) (Proxies, error) {
-	var trusted Proxies
-	for _, proxy := range proxies {
-		proxy = strings.TrimSpace(proxy)
-		if proxy == "*" {
-			return Proxies{all: true}, nil
-		}
-
-		network, err := netip.ParsePrefix(proxy)
-		if err != nil {
-			address, addressErr := netip.ParseAddr(proxy)
-			if addressErr != nil {
-				return Proxies{}, fmt.Errorf("web: %q isn't an IP address or network, such as 10.0.0.0/8", proxy)
-			}
-			network = netip.PrefixFrom(address, address.BitLen())
-		}
-		trusted.networks = append(trusted.networks, network.Masked())
-	}
-
-	return trusted, nil
-}
-
-func (p Proxies) trusts(address netip.Addr) bool {
-	if p.all {
-		return true
-	}
-	for _, network := range p.networks {
-		if network.Contains(address) {
-			return true
-		}
-	}
-
-	return false
-}
-
-var forwardedHeaders = []string{
-	"Forwarded",
-	"X-Forwarded-For",
-	"X-Forwarded-Host",
-	"X-Forwarded-Port",
-	"X-Forwarded-Prefix",
-	"X-Forwarded-Proto",
-}
-
-// apply works out the visitor's address, scheme, and host. Forwarded headers
-// from a peer that isn't a trusted proxy are removed, so nothing later can
-// believe them by mistake.
-func (p Proxies) apply(hr *http.Request, st *state) {
-	peer, isAddress := peerAddress(hr.RemoteAddr)
-	st.ip = hr.RemoteAddr
-	if isAddress {
-		st.ip = peer.String()
-	}
-	st.secure = hr.TLS != nil
-
-	if !isAddress || !p.trusts(peer) {
-		for _, name := range forwardedHeaders {
-			hr.Header.Del(name)
-		}
-	} else {
-		if client, ok := p.client(hr.Header.Values("X-Forwarded-For")); ok {
-			st.ip = client.String()
-		}
-		if scheme := firstForwarded(hr.Header, "X-Forwarded-Proto"); strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https") {
-			st.secure = strings.EqualFold(scheme, "https")
-		}
-		if host := firstForwarded(hr.Header, "X-Forwarded-Host"); isValidHost(host) {
-			hr.Host = host
-		}
-	}
-
-	// A host such as example.com:@evil.com would pass for example.com in a
-	// host check while every URL built from it pointed at evil.com.
-	if !isValidHost(hr.Host) {
-		hr.Host = "localhost"
-	}
-}
-
-// client returns the visitor's address from the X-Forwarded-For chain: the
-// last address that isn't a trusted proxy, or the first when all are.
-func (p Proxies) client(values []string) (netip.Addr, bool) {
-	var chain []netip.Addr
-	for _, value := range values {
-		for entry := range strings.SplitSeq(value, ",") {
-			if address, ok := peerAddress(strings.TrimSpace(entry)); ok {
-				chain = append(chain, address)
-			}
-		}
-	}
-	if len(chain) == 0 {
-		return netip.Addr{}, false
-	}
-
-	for i := len(chain) - 1; i >= 0; i-- {
-		if !p.trusts(chain[i]) {
-			return chain[i], true
-		}
-	}
-
-	return chain[0], true
-}
-
-// peerAddress parses an address that may carry a port or brackets.
-func peerAddress(text string) (netip.Addr, bool) {
-	if address, err := netip.ParseAddr(text); err == nil {
-		return address.Unmap(), true
-	}
-	if address, err := netip.ParseAddrPort(text); err == nil {
-		return address.Addr().Unmap(), true
-	}
-	if host, _, err := net.SplitHostPort(text); err == nil {
-		text = host
-	}
-	address, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(text, "["), "]"))
-
-	return address.Unmap(), err == nil
-}
-
-// firstForwarded returns a forwarded header's first value. Behind a chain
-// of proxies each hop adds one, and the first is what the visitor used.
-func firstForwarded(header http.Header, name string) string {
-	first, _, _ := strings.Cut(header.Get(name), ",")
-
-	return strings.TrimSpace(first)
-}
-
-func isValidHost(value string) bool {
-	if value == "" {
-		return false
-	}
-
-	host, port := value, ""
-	if rest, bracketed := strings.CutPrefix(value, "["); bracketed {
-		address, after, closed := strings.Cut(rest, "]")
-		if _, err := netip.ParseAddr(address); err != nil || !closed {
-			return false
-		}
-		host, port = "", after
-	} else if colon := strings.LastIndexByte(value, ':'); colon >= 0 {
-		host, port = value[:colon], value[colon:]
-		if host == "" {
-			return false
-		}
-	}
-
-	for _, char := range []byte(host) {
-		if !isAlphanumeric(char) && !strings.ContainsRune("-._", rune(char)) {
-			return false
-		}
-	}
-	if port == "" {
-		return true
-	}
-
-	digits := strings.TrimPrefix(port, ":")
-	if !strings.HasPrefix(port, ":") || len(digits) < 1 || len(digits) > 5 {
-		return false
-	}
-	for _, char := range []byte(digits) {
-		if char < '0' || char > '9' {
-			return false
-		}
-	}
-
-	return true
-}
-
-// Hostname returns the request's host without its port, such as example.com.
-func (r *Request) Hostname() string {
-	if u, err := url.Parse("//" + r.Host); err == nil {
-		return u.Hostname()
-	}
-
-	return r.Host
-}
-
-// Report reports an error without failing the request: it is logged and
-// passed to the application's report hook, as a returned server error is.
-func (r *Request) Report(err error) {
-	r.state.kernel.report(r, err)
 }
 
 type captureKey struct{}

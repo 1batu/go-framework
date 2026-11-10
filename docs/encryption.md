@@ -164,28 +164,24 @@ Decrypt each value with the method that matches the one that encrypted it. `Encr
 <a name="outside-a-handler"></a>
 ### Outside a handler
 
-Code that has a context and no request, such as a function in your `store` package, gets the same encrypter from `crypt.FromContext`:
+The encrypter is a dependency of your application, like a database connection. Code below the handler, such as a function in your `store` package, receives it as an argument and doesn't look for it anywhere:
 
 ```go
 package store
 
-import (
-	"context"
+import "github.com/laravel/go-framework/crypt"
 
-	"github.com/laravel/go-framework/crypt"
-)
-
-func GitHubToken(ctx context.Context, account *Account) (string, error) {
-	encrypter, err := crypt.FromContext(ctx)
-	if err != nil {
-		return "", err
-	}
-
+func GitHubToken(encrypter *crypt.Encrypter, account *Account) (string, error) {
 	return encrypter.DecryptString(account.GitHubToken)
 }
 ```
 
-The context has to be [the request's](context.md), or one derived from it.
+The handler passes in the encrypter that `r.Encrypter()` returned. Code that runs without a request, such as a command, builds the same encrypter from the application's [configuration](configuration.md) with `crypt.New`:
+
+```go
+keys := app.Config().App
+encrypter, err := crypt.New(keys.Key, keys.Cipher, keys.PreviousKeys...)
+```
 
 To encrypt with a key other than the application's, make an encrypter of your own with `crypt.New`, which takes a key in the form `key:generate` writes, a cipher, and any previous keys:
 

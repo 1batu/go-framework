@@ -164,6 +164,8 @@ return web.Abortf(http.StatusForbidden, "Only the owner of %s may delete it.", p
 
 An error passed with `%w` is kept as the cause, where `errors.Is` and your log find it.
 
+An HTTP error is a status you chose, not a fault, so Laravel doesn't report it, even a `503`. When something went wrong behind it, give it the cause with `%w` or with a `web.Error`'s `Err` field, and Laravel reports the server error with its cause.
+
 <a name="headers"></a>
 ### Headers
 
@@ -184,8 +186,8 @@ When input fails [validation](validation.md), or is the wrong type for [`r.Bind`
 
 ```go
 if store.EmailTaken(r.Context(), input.Email) {
-	return web.Fail(&web.InputError{Fields: map[string][]string{
-		"email": {"That email is already registered."},
+	return web.Fail(&web.InputError{Fields: validation.Errors{
+		{Field: "email", Messages: []string{"That email is already registered."}},
 	}})
 }
 ```
@@ -284,7 +286,7 @@ The sections below define each function in the same package.
 <a name="reporting-errors"></a>
 ### Reporting errors
 
-Laravel reports server errors, which are those with a status of `500` or above, and leaves client errors such as a `404` alone. It also leaves alone an error that the [end of the request's context](context.md#when-a-request-ends) caused, such as a query that stopped when the visitor left. A route's timeout is reported once, as a `503`. To report is to log the error at the `ERROR` level with the request's method and path. `Report` is called after that, with the request and the error, so it's where you send the error to an error tracker:
+Laravel reports server errors, which are those with a status of `500` or above, and leaves client errors such as a `404` alone. It also leaves alone an [HTTP error](#http-errors) without a cause, such as `web.Abort(http.StatusServiceUnavailable)`, since the handler chose that status on purpose. It also leaves alone an error that the [end of the request's context](context.md#when-a-request-ends) caused, such as a query that stopped when the visitor left. A route's timeout is reported once, as a `503`. To report is to log the error at the `ERROR` level with the request's method and path. `Report` is called after that, with the request and the error, so it's where you send the error to an error tracker:
 
 ```go
 func reportError(r *web.Request, err error) {

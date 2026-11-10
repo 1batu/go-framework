@@ -30,6 +30,10 @@ type Request struct {
 
 // state is what one request carries through the pipeline. Copies of a
 // Request share it, so a change in middleware reaches the handler.
+//
+// A handler under a deadline runs on a copy of the state, so one that
+// outlives it can't change the request that answers. The copy shares the
+// limits, which the body reads, and the cleanup, which still runs.
 type state struct {
 	kernel       *Kernel
 	id           string
@@ -37,18 +41,21 @@ type state struct {
 	secure       bool
 	route        Route
 	api          bool
-	limits       Limits
+	limits       *Limits
 	input        input
 	cookies      []*http.Cookie
 	plainCookies []string
 	session      *session.Session
 	cancel       context.CancelFunc
+	cleanup      *cleanup
+}
 
-	// A handler that outlives its route's timeout may still register
-	// cleanup while the kernel finishes the request.
-	finishing sync.Mutex
-	finished  bool
-	cleanup   []func()
+// cleanup is what runs once the response has been sent. A handler that
+// outlives its deadline may still add to it while the kernel runs it.
+type cleanup struct {
+	mu       sync.Mutex
+	finished bool
+	funcs    []func()
 }
 
 // finish runs the registered cleanup. Cleanup registered afterward runs at
@@ -57,16 +64,17 @@ type state struct {
 // The server holds a short response back until the kernel returns, so finish
 // flushes it first: the visitor doesn't wait for the cleanup.
 func (st *state) finish(w http.ResponseWriter) {
-	st.finishing.Lock()
-	cleanup := st.cleanup
-	st.cleanup, st.finished = nil, true
-	st.finishing.Unlock()
+	c := st.cleanup
+	c.mu.Lock()
+	funcs := c.funcs
+	c.funcs, c.finished = nil, true
+	c.mu.Unlock()
 
-	if len(cleanup) > 0 {
+	if len(funcs) > 0 {
 		http.NewResponseController(w).Flush()
 	}
 
-	for _, clean := range cleanup {
+	for _, clean := range funcs {
 		clean()
 	}
 }
@@ -131,7 +139,7 @@ func (r *Request) Config() *config.Config {
 // Encrypter returns the application's encrypter. It fails when the
 // application has no valid key.
 func (r *Request) Encrypter() (*crypt.Encrypter, error) {
-	return r.state.kernel.encrypter()
+	return r.state.kernel.Encrypter()
 }
 
 // URLs returns a generator for URLs on the host this request arrived at.
@@ -218,6 +226,15 @@ func (r *Request) IsSecure() bool {
 // address the proxy reports.
 func (r *Request) IP() string {
 	return r.state.ip
+}
+
+// Hostname returns the request's host without its port, such as example.com.
+func (r *Request) Hostname() string {
+	if u, err := url.Parse("//" + r.Host); err == nil {
+		return u.Hostname()
+	}
+
+	return r.Host
 }
 
 // Root returns the scheme and host of the request, such as
@@ -433,25 +450,13 @@ func (r *Request) Cookie(name string) (*http.Cookie, error) {
 // Cookies returns the cookies the browser sent, with their values as
 // [Request.Cookie] describes.
 func (r *Request) Cookies() []*http.Cookie {
-	if r.state.cookies != nil {
-		return r.state.cookies
-	}
-
-	cookies := r.Request.Cookies()
-	for _, c := range cookies {
-		c.Value = cookie.Unescape(c.Value)
-	}
-
-	return cookies
+	return r.state.cookies
 }
 
 // SetCookies replaces the cookies the request reports. EncryptCookies calls
 // it with the decrypted cookies.
 func (r *Request) SetCookies(cookies []*http.Cookie) {
 	r.state.cookies = slices.Clip(cookies)
-	if r.state.cookies == nil {
-		r.state.cookies = []*http.Cookie{}
-	}
 }
 
 // SentPlainCookie reports whether a test client sent the cookie called name
@@ -494,26 +499,26 @@ func (r *Request) HasValidSignature() bool {
 
 // Limits returns the limits on what the request may send.
 func (r *Request) Limits() Limits {
-	return r.state.limits
+	return *r.state.limits
 }
 
 // SetLimits changes the limits on what the request may send. It has no
 // effect on a body that has already been read.
 func (r *Request) SetLimits(limits Limits) {
-	r.state.limits = limits
+	*r.state.limits = limits
 }
 
 // OnFinish registers a function to run once the response has been sent.
-func (r *Request) OnFinish(cleanup func()) {
-	st := r.state
-	st.finishing.Lock()
-	finished := st.finished
+func (r *Request) OnFinish(clean func()) {
+	c := r.state.cleanup
+	c.mu.Lock()
+	finished := c.finished
 	if !finished {
-		st.cleanup = append(st.cleanup, cleanup)
+		c.funcs = append(c.funcs, clean)
 	}
-	st.finishing.Unlock()
+	c.mu.Unlock()
 
 	if finished {
-		cleanup()
+		clean()
 	}
 }
