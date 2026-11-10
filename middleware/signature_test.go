@@ -1,0 +1,58 @@
+package middleware_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/urls"
+	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
+)
+
+// unsubscribing returns a client for an unsubscribe route behind validate,
+// with a route for each kind of link to it.
+func unsubscribing(t *testing.T, validate middleware.ValidateSignature) *webtest.Client {
+	return serve(t, settings(), func(route *routing.Router) {
+		route.Get("/unsubscribe/{user}", text("unsubscribed")).Name("unsubscribe").Middleware(validate)
+
+		route.Get("/link", func(r *web.Request) (*web.Response, error) {
+			link, err := r.URLs().SignedRoute("unsubscribe", urls.Params{"user": 7})
+
+			return web.Text(link), err
+		})
+		route.Get("/expired", func(r *web.Request) (*web.Response, error) {
+			link, err := r.URLs().TemporarySignedRoute("unsubscribe", -time.Minute, urls.Params{"user": 7})
+
+			return web.Text(link), err
+		})
+	})
+}
+
+func get(client *webtest.Client, link string) *webtest.Response {
+	return client.Do(httptest.NewRequest(http.MethodGet, link, nil))
+}
+
+func TestOnlySignedURLsReachTheRoute(t *testing.T) {
+	client := unsubscribing(t, middleware.ValidateSignature{})
+	link := client.Get("/link").AssertOK().Body
+
+	get(client, link).AssertOK().AssertSee("unsubscribed")
+	get(client, "/unsubscribe/7").AssertForbidden().AssertSee("Invalid signature.")
+	get(client, link+"0").AssertForbidden().AssertSee("Invalid signature.")
+	get(client, link+"&utm_source=mail").AssertForbidden()
+
+	expired := client.Get("/expired").AssertOK().Body
+	get(client, expired).AssertForbidden().AssertSee("This link has expired.")
+}
+
+func TestIgnoredParametersMayChange(t *testing.T) {
+	client := unsubscribing(t, middleware.ValidateSignature{Ignore: []string{"utm_source"}})
+	link := client.Get("/link").AssertOK().Body
+
+	get(client, link+"&utm_source=mail").AssertOK()
+	get(client, link+"&user=8").AssertForbidden()
+}

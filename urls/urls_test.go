@@ -132,6 +132,13 @@ func TestVerifyIgnoresListedParametersButNeverTheExpiry(t *testing.T) {
 		t.Errorf("an ignored parameter: Verify = %v", err)
 	}
 
+	if err := g.Verify("/invoices/1", query+"&ref=home"); !errors.Is(err, ErrInvalidSignature) {
+		t.Errorf("an unlisted parameter: Verify = %v, want ErrInvalidSignature", err)
+	}
+	if err := g.Verify("/invoices/1", query+"&ref=home&utm_source=mail", "ref"); err != nil {
+		t.Errorf("a parameter ignored for this call: Verify = %v", err)
+	}
+
 	later := strings.Replace(query, "expires=1900003600", "expires=9999999999", 1)
 	if err := g.Verify("/invoices/1", later); !errors.Is(err, ErrInvalidSignature) {
 		t.Errorf("a changed expiry: Verify = %v, want ErrInvalidSignature", err)

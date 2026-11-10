@@ -1,0 +1,105 @@
+package middleware_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
+)
+
+func api(route *routing.Router) {
+	route.Get("/api/users", text("users"))
+	route.Delete("/api/users/{user}", func(*web.Request) (*web.Response, error) {
+		return web.NoContent(), nil
+	})
+	route.Get("/dashboard", text("dashboard"))
+}
+
+// preflight sends the request a browser makes before method reaches path
+// from origin with the given request headers.
+func preflight(client *webtest.Client, origin, method, path, headers string) *webtest.Response {
+	request := httptest.NewRequest(http.MethodOptions, path, nil)
+	request.Header.Set("Origin", origin)
+	request.Header.Set("Access-Control-Request-Method", method)
+	if headers != "" {
+		request.Header.Set("Access-Control-Request-Headers", headers)
+	}
+
+	return client.Do(request)
+}
+
+func TestEveryOriginMayCallTheAPIByDefault(t *testing.T) {
+	client := serve(t, settings(), api, middleware.HandleCORS{})
+	spa := client.WithHeader("Origin", "https://spa.test")
+
+	spa.Get("/api/users").AssertOK().AssertSee("users").AssertHeader("Access-Control-Allow-Origin", "*")
+	spa.Get("/dashboard").AssertOK().AssertHeaderMissing("Access-Control-Allow-Origin")
+	client.Get("/api/users").AssertOK().AssertHeaderMissing("Access-Control-Allow-Origin")
+}
+
+func TestAPreflightIsAnsweredWithoutARoute(t *testing.T) {
+	client := serve(t, settings(), api, middleware.HandleCORS{MaxAge: time.Hour})
+
+	preflight(client, "https://spa.test", http.MethodDelete, "/api/users/7", "x-xsrf-token, content-type").
+		AssertNoContent().
+		AssertHeader("Access-Control-Allow-Origin", "*").
+		AssertHeader("Access-Control-Allow-Methods", http.MethodDelete).
+		AssertHeader("Access-Control-Allow-Headers", "x-xsrf-token, content-type").
+		AssertHeader("Access-Control-Max-Age", "3600")
+
+	preflight(client, "https://spa.test", http.MethodGet, "/dashboard", "").
+		AssertHeaderMissing("Access-Control-Allow-Origin")
+}
+
+func TestOnlyTheAllowedOriginsMethodsAndHeadersPass(t *testing.T) {
+	client := serve(t, settings(), api, middleware.HandleCORS{
+		AllowedOrigins: []string{"https://spa.test", "https://*.example.com"},
+		AllowedMethods: []string{http.MethodGet},
+		AllowedHeaders: []string{"Content-Type"},
+		ExposedHeaders: []string{"X-Total"},
+	})
+
+	client.WithHeader("Origin", "https://spa.test").Get("/api/users").
+		AssertHeader("Access-Control-Allow-Origin", "https://spa.test").
+		AssertHeader("Access-Control-Expose-Headers", "X-Total")
+	client.WithHeader("Origin", "https://eu.example.com").Get("/api/users").
+		AssertHeader("Access-Control-Allow-Origin", "https://eu.example.com")
+	client.WithHeader("Origin", "https://evil.test").Get("/api/users").
+		AssertHeaderMissing("Access-Control-Allow-Origin")
+
+	preflight(client, "https://spa.test", http.MethodGet, "/api/users", "content-type").
+		AssertHeader("Access-Control-Allow-Origin", "https://spa.test")
+	preflight(client, "https://spa.test", http.MethodDelete, "/api/users/7", "").
+		AssertHeaderMissing("Access-Control-Allow-Origin")
+	preflight(client, "https://spa.test", http.MethodGet, "/api/users", "x-secret").
+		AssertHeaderMissing("Access-Control-Allow-Origin")
+}
+
+func TestCredentialsNameTheOrigin(t *testing.T) {
+	client := serve(t, settings(), api, middleware.HandleCORS{AllowCredentials: true})
+
+	client.WithHeader("Origin", "https://spa.test").Get("/api/users").
+		AssertHeader("Access-Control-Allow-Origin", "https://spa.test").
+		AssertHeader("Access-Control-Allow-Credentials", "true")
+}
+
+func TestOtherPathsCanBeOpened(t *testing.T) {
+	client := serve(t, settings(), api, middleware.HandleCORS{Paths: []string{"dashboard"}})
+	spa := client.WithHeader("Origin", "https://spa.test")
+
+	spa.Get("/dashboard").AssertHeader("Access-Control-Allow-Origin", "*")
+	spa.Get("/api/users").AssertHeaderMissing("Access-Control-Allow-Origin")
+}
+
+func TestARouteErrorStillCarriesTheHeaders(t *testing.T) {
+	client := serve(t, settings(), api, middleware.HandleCORS{})
+
+	client.WithHeader("Origin", "https://spa.test").Get("/api/missing").
+		AssertNotFound().
+		AssertHeader("Access-Control-Allow-Origin", "*")
+}

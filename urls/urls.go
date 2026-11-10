@@ -139,8 +139,9 @@ func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, pa
 
 // Verify checks the signature of the URL made of the path and raw query a
 // request arrived with. It returns [ErrInvalidSignature] or [ErrExpired] when
-// the URL can't be trusted.
-func (g *Generator) Verify(path, rawQuery string) error {
+// the URL can't be trusted. The query parameters named in ignore may have
+// changed, as those in g.Ignore may.
+func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
 	var signature, expires string
 	var signatures, expiries int
 	var kept []string
@@ -155,7 +156,7 @@ func (g *Generator) Verify(path, rawQuery string) error {
 			expires = value
 			expiries++
 			kept = append(kept, pair)
-		case pair == "" || slices.Contains(g.Ignore, name):
+		case pair == "" || slices.Contains(g.Ignore, name) || slices.Contains(ignore, name):
 		default:
 			kept = append(kept, pair)
 		}

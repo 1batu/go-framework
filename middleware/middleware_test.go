@@ -25,8 +25,8 @@ func settings() *config.Config {
 }
 
 // serve returns a client for the routes that register adds, in an
-// application configured by cfg.
-func serve(t *testing.T, cfg *config.Config, register func(route *routing.Router)) *webtest.Client {
+// application configured by cfg. The global middleware runs before routing.
+func serve(t *testing.T, cfg *config.Config, register func(route *routing.Router), global ...web.Middleware) *webtest.Client {
 	t.Helper()
 
 	router := routing.New()
@@ -38,7 +38,7 @@ func serve(t *testing.T, cfg *config.Config, register func(route *routing.Router
 
 	return webtest.New(t, &web.Kernel{
 		Config:  cfg,
-		Handler: handler,
+		Handler: handler.Through(global...),
 		Routes:  router.Lookup,
 		Logger:  slog.New(slog.DiscardHandler),
 	})
