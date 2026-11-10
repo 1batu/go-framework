@@ -9,8 +9,9 @@ import (
 	"maps"
 	"net/http"
 	"runtime/debug"
-	"slices"
 	"strings"
+
+	"github.com/laravel/go-framework/validation"
 )
 
 // ErrShutdown is the cause of a request's context ending when the server's
@@ -100,32 +101,22 @@ func (e *Error) StatusCode() int {
 // A browser on a route with a session is sent back to the form, with the
 // errors and its input flashed to the session.
 type InputError struct {
-	// Fields maps a field's dot path to its messages.
-	Fields map[string][]string
-	// Message sums up the errors. Empty means the first field's first
-	// message, and a count of the others.
-	Message string
+	// Fields are the invalid fields with their messages, in the order the
+	// form declares them.
+	Fields validation.Errors
 	// Bag names the form whose errors these are, on a page with several.
 	// Empty means the default bag.
 	Bag string
 }
 
+// Error returns the first message and a count of the rest, such as "The
+// title field is required. (and 2 more errors)".
 func (e *InputError) Error() string {
-	if e.Message != "" {
-		return e.Message
-	}
-
 	var messages []string
-	for _, field := range slices.Sorted(maps.Keys(e.Fields)) {
-		messages = append(messages, e.Fields[field]...)
+	for _, field := range e.Fields {
+		messages = append(messages, field.Messages...)
 	}
 
-	return summarize(messages)
-}
-
-// summarize returns the first message and a count of the rest, such as
-// "The title field is required. (and 2 more errors)".
-func summarize(messages []string) string {
 	switch len(messages) {
 	case 0:
 		return "The given data was invalid."
@@ -319,7 +310,7 @@ func (k *Kernel) errorResponse(r *Request, err error) *Response {
 // redirectInvalid sends a form back where it came from, with its errors and
 // input flashed, so the form shows both.
 func redirectInvalid(r *Request, invalid *InputError) *Response {
-	r.Session().FlashErrors(invalid.Bag, invalid.Fields)
+	r.Session().FlashErrors(invalid.Bag, maps.Collect(invalid.Fields.All()))
 	r.Session().FlashInput(r.All())
 
 	// The previous URL comes from a header or the session, which can't

@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
@@ -81,6 +82,45 @@ func TestValueOfTheWrongTypeFailsAsARuleWithTheFormsMessages(t *testing.T) {
 			"items.1.quantity": {"Item #2 needs a whole number."},
 			"items.2.quantity": {"The quantity field must be at least 0."},
 		})
+}
+
+type signUp struct {
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Terms    bool   `json:"terms"`
+}
+
+func (signUp) Rules() validation.Rules {
+	return validation.Rules{
+		"name":     {rule.Required},
+		"email":    {rule.Required},
+		"password": {rule.Required},
+		"terms":    {rule.Accepted},
+	}
+}
+
+func TestTheJSONErrorsFollowTheFormsFields(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		var form signUp
+		if err := r.Validate(&form); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.NoContent()
+	})
+
+	for range 5 {
+		body := c.PostJSON("/", map[string]any{}).AssertStatus(http.StatusUnprocessableEntity).Body
+		at := -1
+		for _, field := range []string{"name", "email", "password", "terms"} {
+			next := strings.Index(body, `"`+field+`":`)
+			if next < at {
+				t.Fatalf("the errors aren't in the form's order: %s", body)
+			}
+			at = next
+		}
+	}
 }
 
 // teamNameRules is shared by the forms that name a team. Built by append, it

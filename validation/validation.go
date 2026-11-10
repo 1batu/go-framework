@@ -30,9 +30,12 @@ package validation
 import (
 	"cmp"
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"reflect"
 	"slices"
@@ -104,6 +107,39 @@ type FieldError struct {
 	Messages []string
 }
 
+// Errors are the fields that failed, in the order the struct declares them.
+// As JSON, they are an object that maps each field's path to its messages,
+// in the same order.
+type Errors []FieldError
+
+// All returns each field's path and messages, in order.
+func (e Errors) All() iter.Seq2[string, []string] {
+	return func(yield func(string, []string) bool) {
+		for _, field := range e {
+			if !yield(field.Field, field.Messages) {
+				return
+			}
+		}
+	}
+}
+
+// MarshalJSONTo writes the errors as one JSON object.
+func (e Errors) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	for _, field := range e {
+		if err := enc.WriteToken(jsontext.String(field.Field)); err != nil {
+			return err
+		}
+		if err := json.MarshalEncode(enc, field.Messages); err != nil {
+			return err
+		}
+	}
+
+	return enc.WriteToken(jsontext.EndObject)
+}
+
 // Input is what a [Validator] checks.
 type Input struct {
 	// Data is the request's input: the query and the body, merged.
@@ -132,7 +168,7 @@ type Validator struct {
 //
 // Validate panics when a rule's key names no field of in.Type, such as a
 // misspelled field, because the rules can never pass as written.
-func (v Validator) Validate(ctx context.Context, in Input) ([]FieldError, error) {
+func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 	run := &run{validator: v, data: withFiles(in), root: in.Type, counts: map[string]map[string]int{}}
 	failed := map[string][]string{}
 	for path, failure := range in.Invalid {
@@ -352,7 +388,7 @@ func withFiles(in Input) map[string]any {
 	return data
 }
 
-func (r *run) ordered(failed map[string][]string) []FieldError {
+func (r *run) ordered(failed map[string][]string) Errors {
 	keys := make(map[string][]part, len(failed))
 	for path := range failed {
 		place, _ := walk(r.root, path)
@@ -363,7 +399,7 @@ func (r *run) ordered(failed map[string][]string) []FieldError {
 		return cmp.Or(compareKeys(keys[a], keys[b]), strings.Compare(a, b))
 	})
 
-	fields := make([]FieldError, len(paths))
+	fields := make(Errors, len(paths))
 	for i, path := range paths {
 		fields[i] = FieldError{Field: path, Messages: failed[path]}
 	}

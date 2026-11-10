@@ -94,15 +94,7 @@ func (r *Request) check(bag string, dst any, v validation.Validator) error {
 		return nil
 	}
 
-	invalid := &InputError{Fields: make(map[string][]string, len(failed)), Bag: bag}
-	var messages []string
-	for _, field := range failed {
-		invalid.Fields[field.Field] = field.Messages
-		messages = append(messages, field.Messages...)
-	}
-	invalid.Message = summarize(messages)
-
-	return invalid
+	return &InputError{Fields: failed, Bag: bag}
 }
 
 // uploadFile is an upload as the file rules see it.

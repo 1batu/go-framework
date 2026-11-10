@@ -344,7 +344,7 @@ func TestMessagesAndLabelsReplaceTheDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []validation.FieldError{
+	want := validation.Errors{
 		{Field: "name", Messages: []string{"Tell us your name."}},
 		{Field: "items.0.sku", Messages: []string{"Item #1 needs a SKU."}},
 		{Field: "items.1.sku", Messages: []string{"Item #2 needs a SKU."}},
