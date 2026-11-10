@@ -1,0 +1,345 @@
+// Package routing maps requests to handlers by method, host, and path.
+//
+// A routes function registers the application's routes on a [Router]:
+//
+//	func Web(route *routing.Router) {
+//		route.Get("/", home.Show).Name("home")
+//		route.Get("/users/{user}", users.Show).Name("users.show")
+//
+//		admin := route.Prefix("/admin").Middleware(auth.Required{})
+//		admin.Get("/", dashboard.Show)
+//	}
+//
+// Paths use the standard library's pattern syntax: {user} matches one
+// segment and {path...} matches the rest of the path. A trailing {page?} may
+// be left out. Handlers read parameters with the request's PathValue method.
+//
+// Matching is done by [http.ServeMux], so the most specific route wins
+// whatever the order of registration, and two routes that could answer the
+// same request are an error when the application starts.
+package routing
+
+import (
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/laravel/go-framework/web"
+)
+
+// A Router registers routes. [Router.Prefix], [Router.Domain],
+// [Router.Middleware], and [Router.Without] each return a router that
+// registers into the same table with one more setting, so a group of routes
+// is a variable:
+//
+//	api := route.Prefix("/api").Middleware(throttle)
+//	api.Get("/users", users.Index)
+type Router struct {
+	table *table
+	scope scope
+}
+
+// table is the routes every router derived from one [New] shares.
+type table struct {
+	routes    []*Route
+	fallbacks []*Route
+	static    string
+	names     map[string]*Route
+}
+
+// scope is what a router adds to the routes registered through it.
+type scope struct {
+	prefix     string
+	domain     string
+	middleware []web.Middleware
+	without    []web.Middleware
+	json       bool
+}
+
+// New returns a router with no routes.
+func New() *Router {
+	return &Router{table: &table{}}
+}
+
+// Get registers a route for GET requests. It also answers HEAD.
+func (rt *Router) Get(uri string, handler web.Handler) *Route {
+	return rt.Match([]string{http.MethodGet}, uri, handler)
+}
+
+// Post registers a route for POST requests.
+func (rt *Router) Post(uri string, handler web.Handler) *Route {
+	return rt.Match([]string{http.MethodPost}, uri, handler)
+}
+
+// Put registers a route for PUT requests.
+func (rt *Router) Put(uri string, handler web.Handler) *Route {
+	return rt.Match([]string{http.MethodPut}, uri, handler)
+}
+
+// Patch registers a route for PATCH requests.
+func (rt *Router) Patch(uri string, handler web.Handler) *Route {
+	return rt.Match([]string{http.MethodPatch}, uri, handler)
+}
+
+// Delete registers a route for DELETE requests.
+func (rt *Router) Delete(uri string, handler web.Handler) *Route {
+	return rt.Match([]string{http.MethodDelete}, uri, handler)
+}
+
+// Options registers a route for OPTIONS requests.
+func (rt *Router) Options(uri string, handler web.Handler) *Route {
+	return rt.Match([]string{http.MethodOptions}, uri, handler)
+}
+
+// Any registers a route for every method.
+func (rt *Router) Any(uri string, handler web.Handler) *Route {
+	return rt.Match(nil, uri, handler)
+}
+
+// Match registers a route for the given methods.
+func (rt *Router) Match(methods []string, uri string, handler web.Handler) *Route {
+	route := rt.route(methods, uri, handler)
+	route.action = functionName(handler)
+	rt.table.routes = append(rt.table.routes, route)
+
+	return route
+}
+
+// Handle registers a standard handler for every method, such as a metrics
+// endpoint or a file server. The handler writes straight to the connection
+// and reads the request's body itself.
+func (rt *Router) Handle(uri string, handler http.Handler) *Route {
+	route := rt.Any(uri, web.WrapHandler(handler))
+	route.action = fmt.Sprintf("%T", handler)
+	route.raw = true
+
+	return route
+}
+
+// Redirect registers a route that redirects to another URI with a 302. The
+// destination may use the route's parameters:
+//
+//	route.Redirect("/blog/{slug...}", "https://blog.example.com/{slug...}")
+func (rt *Router) Redirect(from, to string) *Route {
+	return rt.redirect(from, to, http.StatusFound)
+}
+
+// PermanentRedirect registers a route that redirects to another URI with a
+// 301.
+func (rt *Router) PermanentRedirect(from, to string) *Route {
+	return rt.redirect(from, to, http.StatusMovedPermanently)
+}
+
+func (rt *Router) redirect(from, to string, status int) *Route {
+	route := rt.Any(from, func(r *web.Request) (*web.Response, error) {
+		return web.Redirect(destination(to, r)).WithStatus(status), nil
+	})
+	route.action = "redirect to " + to
+	route.redirect = to
+
+	return route
+}
+
+// Fallback registers the handler for requests that match no route. In a
+// router with a prefix or a domain, it answers only requests under that
+// prefix or on that domain. A file in the public directory is served first.
+func (rt *Router) Fallback(handler web.Handler) *Route {
+	route := rt.route(nil, "/", handler)
+	route.action = functionName(handler)
+	rt.table.fallbacks = append(rt.table.fallbacks, route)
+
+	return route
+}
+
+// Static serves the files in dir to GET and HEAD requests that match no
+// route. A directory is answered with its index.html.
+func (rt *Router) Static(dir string) {
+	rt.table.static = dir
+}
+
+// Prefix returns a router whose routes' paths start with prefix.
+func (rt *Router) Prefix(prefix string) *Router {
+	scoped := rt.derive()
+	scoped.scope.prefix = join(rt.scope.prefix, prefix)
+
+	return scoped
+}
+
+// Domain returns a router whose routes answer only on the given host. A
+// label in braces is a parameter, read with PathValue as a path's are:
+//
+//	route.Domain("{account}.example.com").Get("/", accounts.Show)
+//
+// Routes with a domain are tried before routes without one, in the order
+// their domains were first used, so register a specific host before a
+// pattern that also matches it.
+func (rt *Router) Domain(domain string) *Router {
+	scoped := rt.derive()
+	scoped.scope.domain = domain
+
+	return scoped
+}
+
+// Middleware returns a router whose routes run the given middleware, after
+// any the router already has.
+func (rt *Router) Middleware(middleware ...web.Middleware) *Router {
+	scoped := rt.derive()
+	scoped.scope.middleware = slices.Concat(rt.scope.middleware, middleware)
+
+	return scoped
+}
+
+// Without returns a router whose routes skip middleware of the given types,
+// wherever it was added: on a router, a route, or a middleware group.
+//
+//	route.Without(csrf.Protect{}).Post("/webhooks/stripe", webhooks.Stripe)
+func (rt *Router) Without(middleware ...web.Middleware) *Router {
+	scoped := rt.derive()
+	scoped.scope.without = slices.Concat(rt.scope.without, middleware)
+
+	return scoped
+}
+
+// JSON returns a router whose routes answer errors as JSON whatever the
+// request accepts, as API routes do.
+func (rt *Router) JSON() *Router {
+	scoped := rt.derive()
+	scoped.scope.json = true
+
+	return scoped
+}
+
+// Group calls register with rt, which reads well when a group's routes are
+// declared in place:
+//
+//	route.Prefix("/admin").Group(func(route *routing.Router) {
+//		route.Get("/", dashboard.Show)
+//	})
+func (rt *Router) Group(register func(route *Router)) {
+	register(rt)
+}
+
+func (rt *Router) derive() *Router {
+	return &Router{table: rt.table, scope: rt.scope}
+}
+
+func (rt *Router) route(methods []string, uri string, handler web.Handler) *Route {
+	return &Route{
+		methods:    methods,
+		uri:        join(rt.scope.prefix, uri),
+		domain:     rt.scope.domain,
+		handler:    handler,
+		middleware: rt.scope.middleware,
+		without:    rt.scope.without,
+		json:       rt.scope.json,
+		at:         caller(),
+	}
+}
+
+// A Route is a registered route, returned so it can be named and given
+// middleware of its own.
+type Route struct {
+	methods    []string
+	uri        string
+	domain     string
+	name       string
+	handler    web.Handler
+	action     string
+	middleware []web.Middleware
+	without    []web.Middleware
+	json       bool
+	raw        bool
+	redirect   string
+	at         string
+}
+
+// Name names the route, so URLs can be generated to it:
+//
+//	route.Get("/users/{user}", users.Show).Name("users.show")
+func (route *Route) Name(name string) *Route {
+	route.name = name
+
+	return route
+}
+
+// Middleware adds middleware to the route, after its router's.
+func (route *Route) Middleware(middleware ...web.Middleware) *Route {
+	route.middleware = slices.Concat(route.middleware, middleware)
+
+	return route
+}
+
+// Without makes the route skip middleware of the given types.
+func (route *Route) Without(middleware ...web.Middleware) *Route {
+	route.without = slices.Concat(route.without, middleware)
+
+	return route
+}
+
+// String returns the route as route:list shows it, such as
+// "GET /users/{user}".
+func (route *Route) String() string {
+	methods := "ANY"
+	if len(route.methods) > 0 {
+		methods = strings.Join(route.methods, "|")
+	}
+
+	return methods + " " + route.domain + route.uri
+}
+
+func (route *Route) info() web.Route {
+	return web.Route{
+		Name:    route.name,
+		URI:     route.uri,
+		Domain:  route.domain,
+		Methods: route.methods,
+		Handler: route.action,
+	}
+}
+
+// join joins a prefix and a URI into a path with one leading slash and no
+// trailing one.
+func join(prefix, uri string) string {
+	joined := strings.Trim(prefix, "/") + "/" + strings.Trim(uri, "/")
+
+	return "/" + strings.Trim(joined, "/")
+}
+
+const packagePath = "github.com/laravel/go-framework/routing."
+
+// caller returns the file and line that registered a route, for the errors
+// reported when the application starts.
+func caller() string {
+	var pcs [16]uintptr
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
+	for {
+		frame, more := frames.Next()
+		if !strings.HasPrefix(frame.Function, packagePath) {
+			dir, file := filepath.Split(frame.File)
+
+			return fmt.Sprintf("%s:%d", filepath.Join(filepath.Base(dir), file), frame.Line)
+		}
+		if !more {
+			return "unknown"
+		}
+	}
+}
+
+// functionName returns a handler's name, such as app/handlers/users.Show.
+func functionName(handler web.Handler) string {
+	if handler == nil {
+		return ""
+	}
+
+	function := runtime.FuncForPC(reflect.ValueOf(handler).Pointer())
+	if function == nil {
+		return ""
+	}
+
+	// A method value's name ends in -fm.
+	return strings.TrimSuffix(function.Name(), "-fm")
+}

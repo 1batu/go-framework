@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -652,5 +653,65 @@ func TestNewRequestWrapsAStandardRequestForAUnitTest(t *testing.T) {
 	}
 	if !web.Match("admin.*.edit", "admin.users.edit") || web.Match("admin.*", "public.home") {
 		t.Error("Match is wrong")
+	}
+}
+
+func TestStandardMiddlewareWrapsTheResponse(t *testing.T) {
+	shout := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/blocked" {
+				http.Error(w, "blocked", http.StatusForbidden)
+				return
+			}
+
+			w.Header().Set("X-Shout", "on")
+			next.ServeHTTP(upper{w}, r.WithContext(context.WithValue(r.Context(), shoutKey{}, "seen")))
+		})
+	}
+
+	handler := web.Handler(func(r *web.Request) (*web.Response, error) {
+		seen, _ := r.Context().Value(shoutKey{}).(string)
+		if r.URL.Path == "/stream" {
+			return web.Stream(func(w io.Writer) error {
+				_, err := io.WriteString(w, "streamed")
+
+				return err
+			}), nil
+		}
+
+		return web.Text("hello " + seen).WithStatus(http.StatusAccepted).WithCookie(&http.Cookie{Name: "seen", Value: "1"}), nil
+	}).Through(web.WrapMiddleware(shout))
+
+	c := client(t, handler)
+	c.Get("/").AssertStatus(http.StatusAccepted).AssertSee("HELLO SEEN").AssertHeader("X-Shout", "on").AssertCookie("seen")
+	c.Get("/blocked").AssertForbidden().AssertSee("blocked")
+	c.Get("/stream").AssertOK().AssertSee("streamed").AssertHeader("X-Shout", "on")
+}
+
+type shoutKey struct{}
+
+// upper is a response writer that upper-cases the body.
+type upper struct{ http.ResponseWriter }
+
+func (w upper) Write(p []byte) (int, error) {
+	return w.ResponseWriter.Write(bytes.ToUpper(p))
+}
+
+func TestTheLogReportsTheStatusThatWasSent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.txt")
+	if err := os.WriteFile(path, []byte("report"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	k, logs := kernel(func(r *web.Request) (*web.Response, error) {
+		return web.File(path), nil
+	})
+	c := webtest.New(t, k)
+
+	modified := c.Get("/").AssertOK().Header.Get("Last-Modified")
+	c.WithHeader("If-Modified-Since", modified).Get("/").AssertStatus(http.StatusNotModified)
+
+	if !strings.Contains(logs.String(), "GET / 304") {
+		t.Errorf("the log doesn't report the 304:\n%s", logs)
 	}
 }

@@ -1,10 +1,12 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net"
@@ -153,8 +155,51 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 		res.Header.Set(RequestIDHeader, r.ID())
 	}
 
-	status = res.status()
-	res.write(w, r)
+	written := &statusWriter{ResponseWriter: w}
+	res.write(written, r)
+	status = cmp.Or(written.status, res.status())
+}
+
+// statusWriter records the status that was sent, which only the writer
+// knows for a file, a range request, or a standard handler.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	if w.status == 0 && status >= 200 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+
+	return w.ResponseWriter.Write(p)
+}
+
+// ReadFrom keeps the connection's fast path for sending a file.
+func (w *statusWriter) ReadFrom(src io.Reader) (int64, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+
+	return io.Copy(w.ResponseWriter, src)
+}
+
+// Flush supports handlers that ask the writer itself to flush.
+func (w *statusWriter) Flush() {
+	http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// Unwrap lets [http.ResponseController] reach the connection, to hijack it
+// or set its deadlines.
+func (w *statusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func (k *Kernel) isHealthCheck(r *Request) bool {
