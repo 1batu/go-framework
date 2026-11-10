@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"encoding/json/v2"
 	"math"
 	"reflect"
 	"strconv"
@@ -218,21 +219,37 @@ func (f Field) Other(path string) Field {
 	return other
 }
 
-// Siblings returns the other fields that the same rule key names, such as
-// every other items.*.sku for items.2.sku.
-func (f Field) Siblings() []Field {
+// Repeated reports whether another field that the same rule key names holds
+// the same value, such as another items.*.sku for items.2.sku. Text and
+// numbers compare by how they read, so "1" and 1 repeat each other, and
+// lists and objects compare in full.
+func (f Field) Repeated() bool {
 	if f.run == nil {
-		return nil
+		return false
 	}
 
-	var siblings []Field
-	for _, found := range expand(f.run.data, f.pattern) {
-		if found.path != f.Path {
-			siblings = append(siblings, Field{Path: found.path, Value: found.value, Present: found.present, pattern: f.pattern, stars: found.stars, typ: f.typ, run: f.run})
+	counts, ok := f.run.counts[f.pattern]
+	if !ok {
+		counts = map[string]int{}
+		for _, found := range expand(f.run.data, f.pattern) {
+			counts[sameness(found.value)]++
 		}
+		f.run.counts[f.pattern] = counts
 	}
 
-	return siblings
+	return counts[sameness(f.Value)] > 1
+}
+
+// sameness returns a key that two values share when Repeated counts them as
+// the same.
+func sameness(value any) string {
+	switch value.(type) {
+	case []any, map[string]any:
+		raw, _ := json.Marshal(value, json.Deterministic(true))
+		return string(raw)
+	}
+
+	return "=" + Field{Value: value}.String()
 }
 
 // Label returns the field's name as messages show it: its label from

@@ -50,9 +50,7 @@ var (
 	// Distinct fails a list item that another item of the same list
 	// repeats, as in "tags.*": {rule.Distinct}.
 	Distinct validation.Rule = check{name: "distinct", passes: func(f validation.Field) bool {
-		return !slices.ContainsFunc(f.Siblings(), func(other validation.Field) bool {
-			return alike(other, f)
-		})
+		return !f.Repeated()
 	}}
 )
 
@@ -217,15 +215,4 @@ func itemTexts(f validation.Field) []string {
 
 func joined(values []string) string {
 	return strings.Join(values, ", ")
-}
-
-// alike compares list items as Distinct does: text and numbers by how they
-// read, so "1" and 1 repeat each other, and lists and objects in full.
-func alike(a, b validation.Field) bool {
-	switch a.Value.(type) {
-	case []any, map[string]any:
-		return equal(a.Value, b.Value)
-	}
-
-	return display(a) == display(b)
 }

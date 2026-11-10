@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -347,4 +349,28 @@ func TestAMisspelledRuleKeyPanics(t *testing.T) {
 	}()
 
 	validate(t, validation.Rules{"nmae": {rule.Required}}, nil)
+}
+
+func TestDistinctChecksALongListQuickly(t *testing.T) {
+	tags := make([]any, 20_000)
+	for i := range tags {
+		tags[i] = strconv.Itoa(i)
+	}
+	tags[len(tags)-1] = "0"
+
+	done := make(chan map[string][]string, 1)
+	go func() { done <- validate(t, validation.Rules{"tags.*": {rule.Distinct}}, map[string]any{"tags": tags}) }()
+
+	select {
+	case got := <-done:
+		want := map[string][]string{
+			"tags.0":     {"The tags.0 field has a duplicate value."},
+			"tags.19999": {"The tags.19999 field has a duplicate value."},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("errors differ (-want +got):\n%s", diff)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Distinct took over 10 seconds for 20,000 items")
+	}
 }
