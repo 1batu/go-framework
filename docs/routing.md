@@ -510,7 +510,7 @@ The `SERVER_MAX_INPUT_VARS` and `SERVER_MAX_FILE_UPLOADS` environment variables 
 <a name="timeouts"></a>
 ## Timeouts
 
-A handler that waits forever on a slow query holds a connection, and enough of them leave no room for other visitors. Each route has 30 seconds to answer. When it takes longer, the visitor gets a `503 Service Unavailable`, and Laravel reports the error with the route's name.
+A handler that waits forever on a slow query holds a connection, and enough of them leave no room for other visitors. Each route has 30 seconds to answer. When it takes longer, the visitor gets a `503 Service Unavailable`, and Laravel reports an error that names the route's methods and path, such as `routing: POST /reports took longer than 30s to answer`.
 
 Change the timeout for a route or a group with `Timeout`:
 

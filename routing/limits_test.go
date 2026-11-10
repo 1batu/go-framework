@@ -7,8 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
 )
 
 func TestTheClosestLimitWins(t *testing.T) {
@@ -50,23 +53,33 @@ func TestARouteThatTakesTooLongIsA503(t *testing.T) {
 	wait := func(r *web.Request) *web.Response {
 		select {
 		case <-r.Context().Done():
-			return web.Fail(r.Context().Err())
+			return web.Text("too late")
 		case <-time.After(50 * time.Millisecond):
 			return web.Text("done")
 		}
 	}
-	client := serve(t, func(route *routing.Router) {
-		quick := route.Timeout(time.Millisecond)
-		quick.Get("/quick", wait)
-		quick.Get("/patient", wait).Timeout(time.Minute)
-		quick.Get("/unbounded", wait).Timeout(0)
-		route.Get("/default", wait)
-	})
+	router := routing.New()
+	quick := router.Timeout(time.Millisecond)
+	quick.Get("/quick", wait)
+	quick.Get("/patient", wait).Timeout(time.Minute)
+	quick.Get("/unbounded", wait).Timeout(0)
+	router.Get("/default", wait)
+	handler, err := router.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reported []string
+	k := kernel(handler, router)
+	k.Errors.Report = func(_ *web.Request, err error) { reported = append(reported, err.Error()) }
+	client := webtest.New(t, k)
 
 	client.Get("/quick").AssertStatus(http.StatusServiceUnavailable).AssertSee("Service Unavailable")
 	client.Get("/patient").AssertOK().AssertSee("done")
 	client.Get("/unbounded").AssertOK()
 	client.Get("/default").AssertOK()
+	if diff := cmp.Diff([]string{"routing: GET /quick took longer than 1ms to answer"}, reported); diff != "" {
+		t.Errorf("reported errors (-want +got):\n%s", diff)
+	}
 }
 
 func TestATimeoutCoversTheRoutesMiddleware(t *testing.T) {

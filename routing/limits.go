@@ -110,7 +110,9 @@ func (route *Route) within(handler web.Handler) web.Handler {
 				return <-answered
 			}
 
-			return web.Fail(&web.Error{Status: http.StatusServiceUnavailable, Err: cause})
+			// The message is the cause, so the log and error tracker say why.
+			// Outside debug mode, the visitor sees the status's text.
+			return web.Fail(&web.Error{Status: http.StatusServiceUnavailable, Message: cause.Error(), Err: cause})
 		}
 	}
 }
