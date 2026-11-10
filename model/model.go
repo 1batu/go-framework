@@ -18,6 +18,18 @@
 //	err = model.Update(ctx, conn, &post, db.Values{"title": form.Title})
 //
 // A missing row is a [*db.NotFoundError], which responds with a 404.
+//
+// A field tagged model:"belongs_to", "has_one", "has_many", or
+// "belongs_to_many" is a relationship, not a column. A query loads it with
+// [Builder.With]:
+//
+//	type Post struct {
+//		// ...
+//		User     *User     `json:"user,omitzero" model:"belongs_to"`
+//		Comments []Comment `json:"comments,omitzero" model:"has_many"`
+//	}
+//
+//	posts, err := model.Query[Post](conn).With("user", "comments.user").Get(ctx)
 package model
 
 import (
@@ -40,6 +52,7 @@ type schema struct {
 	key    field
 	// createdAt and updatedAt are the timestamp fields, or nil.
 	createdAt, updatedAt *field
+	relations            []*relation
 }
 
 type field struct {
@@ -55,13 +68,17 @@ var timeType = reflect.TypeFor[time.Time]()
 // schemaOf reads T's fields. It panics when T isn't a struct with an ID
 // field, since that's a mistake in the program.
 func schemaOf[T any]() *schema {
-	t := reflect.TypeFor[T]()
+	return schemaFor(reflect.TypeFor[T]())
+}
+
+// schemaFor reads the fields of the model type t, as schemaOf does.
+func schemaFor(t reflect.Type) *schema {
 	if t.Kind() != reflect.Struct {
 		panic(fmt.Sprintf("model: a model is a struct with an ID field, but %s is a %s", t, t.Kind()))
 	}
 
 	s := &schema{name: t.Name(), table: db.TableName(t.Name())}
-	if named, ok := any(new(T)).(interface{ TableName() string }); ok {
+	if named, ok := reflect.New(t).Interface().(interface{ TableName() string }); ok {
 		s.table = named.TableName()
 	}
 
@@ -86,6 +103,7 @@ func schemaOf[T any]() *schema {
 	if s.key.Index == nil {
 		panic(fmt.Sprintf("model: a model's key is its ID field, but %s has no ID column", t))
 	}
+	s.relations = relationsOf(t)
 
 	return s
 }

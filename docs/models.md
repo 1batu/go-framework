@@ -96,7 +96,7 @@ Laravel names the table and the columns for you, so most models need no override
 | --- | --- | --- |
 | Table | The type's name in snake case, made plural: `Post` is `posts`, `BlogPost` is `blog_posts`, and `Category` is `categories` | A `TableName` method |
 | Column | The field's name in snake case: `UserID` is `user_id`, and `PublishedAt` is `published_at` | A `db` tag, as in `db:"is_admin"` |
-| Not a column | | `db:"-"` |
+| Not a column | | `db:"-"`, or a `model` tag for a [relationship](relationships.md) |
 
 A model whose table doesn't follow the convention, such as one that keeps people in `members`, has a `TableName` method:
 

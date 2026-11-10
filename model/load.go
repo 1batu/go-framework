@@ -1,0 +1,330 @@
+package model
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/laravel/go-framework/db"
+)
+
+// loading is what a read loads into the models it returns: relationships,
+// and counts of related models.
+type loading struct {
+	loads, counts []load
+}
+
+// A load is a relationship to load, by a dotted path such as
+// comments.user, and the clauses for the last relationship's models.
+type load struct {
+	path  string
+	query constraint
+}
+
+// A constraint adds a constrained load's clauses to the query of the
+// related models, and returns what to load into them.
+type constraint func(conn *db.DB, q *db.Query) (*db.Query, loading)
+
+func constrain[R any](query func(*Builder[R]) *Builder[R]) constraint {
+	return func(conn *db.DB, q *db.Query) (*db.Query, loading) {
+		b := query(&Builder[R]{schema: schemaOf[R](), conn: conn, query: q})
+		return b.query, b.loading
+	}
+}
+
+// With loads relationships into every model the query returns, such as a
+// post's author and its comments:
+//
+//	posts, err := model.Query[Post](conn).With("user", "comments").Get(ctx)
+//
+// Each relationship takes one more query, whatever the number of models. A
+// dotted name loads the relationships of the related models, so
+// comments.user loads each comment's author too. A name the model doesn't
+// have panics with the relationships it does have.
+func (b *Builder[T]) With(relations ...string) *Builder[T] {
+	loads := make([]load, len(relations))
+	for i, relation := range relations {
+		b.schema.path(relation)
+		loads[i] = load{path: relation}
+	}
+
+	return b.withLoading(loading{loads: loads})
+}
+
+// WithQuery loads a relationship with query's clauses, such as each user's
+// three newest posts:
+//
+//	users, err := model.Query[User](conn).
+//		WithQuery("posts", func(q *model.Builder[Post]) *model.Builder[Post] {
+//			return q.With("comments").Latest("id").Limit(3)
+//		}).
+//		Get(ctx)
+//
+// The function's builder reads the relationship's models. A Limit or
+// Offset applies to each model's related models, not to all of them
+// together, and a With loads into them. With a dotted name, the clauses
+// apply to the last relationship's models.
+func (b *Builder[T]) WithQuery[R any](relation string, query func(*Builder[R]) *Builder[R]) *Builder[T] {
+	checkRelated[R](b.schema, relation, "WithQuery")
+
+	return b.withLoading(loading{loads: []load{{relation, constrain(query)}}})
+}
+
+// WithCount counts each model's related models, without loading them,
+// into the field tagged model:"count" whose name is the relationship's
+// followed by Count:
+//
+//	type Post struct {
+//		// ...
+//		Comments      []Comment `json:"comments,omitzero" model:"has_many"`
+//		CommentsCount int       `json:"comments_count" model:"count"`
+//	}
+//
+//	posts, err := model.Query[Post](conn).WithCount("comments").Get(ctx)
+func (b *Builder[T]) WithCount(relations ...string) *Builder[T] {
+	counts := make([]load, len(relations))
+	for i, relation := range relations {
+		b.schema.counted(relation)
+		counts[i] = load{path: relation}
+	}
+
+	return b.withLoading(loading{counts: counts})
+}
+
+// WithCountQuery counts each model's related models that query's
+// conditions match, such as each post's approved comments.
+func (b *Builder[T]) WithCountQuery[R any](relation string, query func(*Builder[R]) *Builder[R]) *Builder[T] {
+	b.schema.counted(relation)
+	checkRelated[R](b.schema, relation, "WithCountQuery")
+
+	return b.withLoading(loading{counts: []load{{relation, constrain(query)}}})
+}
+
+func (b *Builder[T]) withLoading(l loading) *Builder[T] {
+	c := *b
+	c.loading = loading{slices.Concat(b.loading.loads, l.loads), slices.Concat(b.loading.counts, l.counts)}
+
+	return &c
+}
+
+// counted returns the relationship called name, which must have a count
+// field.
+func (s *schema) counted(name string) *relation {
+	r := s.relation(name)
+	if r.count == nil {
+		panic(fmt.Sprintf("model: %s's %s has no count field: add %sCount int `model:\"count\"`", s.name, name, r.fieldName))
+	}
+
+	return r
+}
+
+// Load loads relationships into a model you already have, as [Builder.With]
+// does, replacing what its relationship fields hold:
+//
+//	post, err := model.Find[Post](ctx, conn, r.PathValue("post"))
+//	// ...
+//	err = model.Load(ctx, conn, &post, "comments.user")
+func Load[T any](ctx context.Context, conn *db.DB, m *T, relations ...string) error {
+	return Query[T](conn).With(relations...).load(ctx, []reflect.Value{reflect.ValueOf(m).Elem()})
+}
+
+// LoadMany loads relationships into each of the models, as [Load] does,
+// with one query per relationship.
+func LoadMany[T any](ctx context.Context, conn *db.DB, models []T, relations ...string) error {
+	return Query[T](conn).With(relations...).loadAll(ctx, models)
+}
+
+// loadAll loads the builder's relationships and counts into models.
+func (b *Builder[T]) loadAll(ctx context.Context, models []T) error {
+	list := reflect.ValueOf(models)
+	values := make([]reflect.Value, len(models))
+	for i := range values {
+		values[i] = list.Index(i)
+	}
+
+	return b.load(ctx, values)
+}
+
+func (b *Builder[T]) load(ctx context.Context, models []reflect.Value) error {
+	return b.schema.load(ctx, b.conn, models, b.loading)
+}
+
+// load loads l into models, which are addressable values of s's type.
+func (s *schema) load(ctx context.Context, conn *db.DB, models []reflect.Value, l loading) error {
+	if len(models) == 0 {
+		return nil
+	}
+	for _, g := range groups(l.loads) {
+		if err := s.loadRelation(ctx, conn, models, g); err != nil {
+			return err
+		}
+	}
+	for _, c := range l.counts {
+		if err := s.loadCount(ctx, conn, models, c); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// A group is the loads of one relationship: its clauses, and the loads of
+// its models.
+type group struct {
+	name   string
+	query  constraint
+	nested []load
+}
+
+// groups gathers loads by their first relationship, so comments and
+// comments.user load the comments once.
+func groups(loads []load) []*group {
+	var out []*group
+	for _, l := range loads {
+		name, rest, nested := strings.Cut(l.path, ".")
+		i := slices.IndexFunc(out, func(g *group) bool { return g.name == name })
+		if i < 0 {
+			out = append(out, &group{name: name})
+			i = len(out) - 1
+		}
+		switch {
+		case nested:
+			out[i].nested = append(out[i].nested, load{rest, l.query})
+		case l.query != nil:
+			out[i].query = l.query
+		}
+	}
+
+	return out
+}
+
+// loadRelation reads the related models of every model in one query, loads
+// their own relationships, and sets each model's field to its matches.
+func (s *schema) loadRelation(ctx context.Context, conn *db.DB, models []reflect.Value, g *group) error {
+	r := s.relation(g.name)
+	related := schemaFor(r.related)
+	k := r.keys(s, related)
+	local := s.keyField(k.local, r)
+
+	// Each row is a struct of the related model and laravel_parent, the
+	// key that matches it with its parents.
+	rows := reflect.New(reflect.SliceOf(reflect.StructOf([]reflect.StructField{
+		{Name: "Model", Type: r.related, Anonymous: true},
+		{Name: "LaravelParent", Type: reflect.TypeFor[any](), Tag: `db:"laravel_parent"`},
+	}))).Elem()
+	nested := loading{loads: g.nested}
+	if keys := keysOf(models, local); len(keys) > 0 {
+		q := r.base(conn, s, related).
+			Select(related.table+".*", k.remote+" as laravel_parent").
+			WhereIn(k.remote, keys).
+			LimitPer(k.remote)
+		if g.query != nil {
+			var more loading
+			q, more = g.query(conn, q)
+			nested = loading{slices.Concat(nested.loads, more.loads), more.counts}
+		}
+		if err := q.Get(ctx, rows.Addr().Interface()); err != nil {
+			return err
+		}
+	}
+
+	found := make([]reflect.Value, rows.Len())
+	matches := map[string][]reflect.Value{}
+	for i := range found {
+		found[i] = rows.Index(i).Field(0)
+		parent := keyString(rows.Index(i).Field(1).Interface())
+		matches[parent] = append(matches[parent], found[i])
+	}
+	// The related models get their own relationships before they're copied
+	// into their parents, so each relationship is one query.
+	if err := related.load(ctx, conn, found, nested); err != nil {
+		return err
+	}
+
+	for _, m := range models {
+		var matched []reflect.Value
+		if key, ok := keyValue(local.Value(m)); ok {
+			matched = matches[keyString(key)]
+		}
+		target := m.FieldByIndex(r.index)
+		switch {
+		case r.kind == belongsTo || r.kind == hasOne:
+			target.SetZero()
+			if len(matched) > 0 {
+				target.Set(matched[0].Addr())
+			}
+		default:
+			list := reflect.MakeSlice(r.typ, 0, len(matched))
+			for _, match := range matched {
+				list = reflect.Append(list, match)
+			}
+			target.Set(list)
+		}
+	}
+
+	return nil
+}
+
+// loadCount counts every model's related models in one query, and sets
+// each model's count field.
+func (s *schema) loadCount(ctx context.Context, conn *db.DB, models []reflect.Value, c load) error {
+	r := s.counted(c.path)
+	related := schemaFor(r.related)
+	k := r.keys(s, related)
+	local := s.keyField(k.local, r)
+
+	counts := map[string]int{}
+	if keys := keysOf(models, local); len(keys) > 0 {
+		q := r.base(conn, s, related).WhereIn(k.remote, keys)
+		if c.query != nil {
+			q, _ = c.query(conn, q)
+		}
+		var rows []struct {
+			LaravelParent any
+			LaravelCount  int
+		}
+		q = q.Select(k.remote + " as laravel_parent").SelectRaw("count(*) as laravel_count").GroupBy(k.remote)
+		if err := q.Get(ctx, &rows); err != nil {
+			return err
+		}
+		for _, row := range rows {
+			counts[keyString(row.LaravelParent)] = row.LaravelCount
+		}
+	}
+
+	for _, m := range models {
+		var n int
+		if key, ok := keyValue(local.Value(m)); ok {
+			n = counts[keyString(key)]
+		}
+		target := m.FieldByIndex(r.count)
+		if target.Kind() == reflect.Pointer {
+			target.Set(reflect.New(target.Type().Elem()))
+			target = target.Elem()
+		}
+		if target.CanInt() {
+			target.SetInt(int64(n))
+		} else {
+			target.SetUint(uint64(n))
+		}
+	}
+
+	return nil
+}
+
+// keysOf returns the distinct non-null values of f in models.
+func keysOf(models []reflect.Value, f field) []any {
+	seen := map[string]bool{}
+	var keys []any
+	for _, m := range models {
+		key, ok := keyValue(f.Value(m))
+		if ok && !seen[keyString(key)] {
+			seen[keyString(key)] = true
+			keys = append(keys, key)
+		}
+	}
+
+	return keys
+}
