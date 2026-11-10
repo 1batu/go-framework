@@ -24,20 +24,19 @@ type StartSession struct {
 }
 
 func (m StartSession) Handle(r *web.Request, next web.Next) *web.Response {
-	cfg := r.Config()
-	name := cfg.Session.Cookie
+	cfg := r.Config().Session
 
-	encrypter, err := m.encrypter(r)
+	driver, err := m.driver(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	var sent string
-	if c, err := r.Cookie(name); err == nil {
+	if c, err := r.Cookie(cfg.Cookie); err == nil {
 		sent = c.Value
 	}
 
-	s, err := m.load(r, sent, encrypter)
+	s, err := driver.load(r, sent)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -53,113 +52,131 @@ func (m StartSession) Handle(r *web.Request, next web.Next) *web.Response {
 	}
 	s.AgeFlash()
 
-	value, err := m.save(r, s, encrypter)
+	value, err := driver.save(r, s)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	sessionCookie := &http.Cookie{Name: name, Value: value, HttpOnly: cfg.Session.HTTPOnly}
-	if !cfg.Session.ExpireOnClose {
-		sessionCookie.MaxAge = int(cfg.Session.Lifetime / time.Second)
+	sessionCookie := &http.Cookie{Name: cfg.Cookie, Value: value, HttpOnly: cfg.HTTPOnly}
+	if !cfg.ExpireOnClose {
+		sessionCookie.MaxAge = int(cfg.Lifetime / time.Second)
 	}
 
 	return res.WithCookie(sessionCookie)
 }
 
-// encrypter returns the encrypter for the session's payload, or nil when
-// the payload is stored as it is.
-func (m StartSession) encrypter(r *web.Request) (*crypt.Encrypter, error) {
-	cfg := r.Config().Session
-
-	if m.Store != nil {
-		if !cfg.Encrypt {
-			return nil, nil
-		}
-
-		return r.Encrypter()
-	}
-
-	switch encrypts, runs := encryptsCookie(r, cfg.Cookie); {
-	case !runs:
-		return nil, errors.New("middleware: the cookie session driver requires the EncryptCookies middleware")
-	case !encrypts:
-		return nil, fmt.Errorf("middleware: the cookie session driver requires the %s cookie to be encrypted: remove it from EncryptCookies.Except", cfg.Cookie)
-	}
-
-	return nil, nil
+// A driver keeps sessions between requests, and the session cookie carries
+// what it needs to find a session again.
+type driver interface {
+	// load returns the session that the cookie's value finds, or a new one.
+	load(r *web.Request, value string) (*session.Session, error)
+	// save keeps the session and returns the cookie's next value.
+	save(r *web.Request, s *session.Session) (string, error)
 }
 
-// cookiePayload is a whole session, as the cookie driver keeps it.
+func (m StartSession) driver(r *web.Request) (driver, error) {
+	cfg := r.Config().Session
+
+	if m.Store == nil {
+		switch encrypts, runs := encryptsCookie(r, cfg.Cookie); {
+		case !runs:
+			return nil, errors.New("middleware: the cookie session driver requires the EncryptCookies middleware")
+		case !encrypts:
+			return nil, fmt.Errorf("middleware: the cookie session driver requires the %s cookie to be encrypted: remove it from EncryptCookies.Except", cfg.Cookie)
+		}
+
+		return cookieDriver{}, nil
+	}
+
+	if !cfg.Encrypt {
+		return storeDriver{store: m.Store}, nil
+	}
+	encrypter, err := r.Encrypter()
+	if err != nil {
+		return nil, err
+	}
+
+	return storeDriver{store: m.Store, encrypter: encrypter}, nil
+}
+
+// cookieDriver keeps the whole session in its cookie, which EncryptCookies
+// encrypts so the visitor can neither read nor change it.
+type cookieDriver struct{}
+
+// cookiePayload is a session as the cookie driver keeps it. The browser
+// decides how long it keeps the cookie, so the payload carries its expiry.
 type cookiePayload struct {
 	ID      string         `json:"id"`
 	Session jsontext.Value `json:"session"`
 	Expires int64          `json:"expires"`
 }
 
-func (m StartSession) load(r *web.Request, sent string, encrypter *crypt.Encrypter) (*session.Session, error) {
-	if m.Store == nil {
-		var payload cookiePayload
-		if json.Unmarshal([]byte(sent), &payload) != nil || payload.Expires <= time.Now().Unix() {
-			return session.New("", nil), nil
-		}
-
-		return session.New(payload.ID, payload.Session), nil
-	}
-
-	if !session.ValidID(sent) {
+func (cookieDriver) load(_ *web.Request, value string) (*session.Session, error) {
+	var payload cookiePayload
+	if json.Unmarshal([]byte(value), &payload) != nil || payload.Expires <= time.Now().Unix() {
 		return session.New("", nil), nil
 	}
 
-	stored, err := m.Store.Read(r.Context(), sent)
+	return session.New(payload.ID, payload.Session), nil
+}
+
+func (cookieDriver) save(r *web.Request, s *session.Session) (string, error) {
+	payload, err := json.Marshal(cookiePayload{
+		ID:      s.ID(),
+		Session: s.Encode(),
+		Expires: time.Now().Add(r.Config().Session.Lifetime).Unix(),
+	})
+
+	return string(payload), err
+}
+
+// storeDriver keeps sessions in a store, and the cookie carries the
+// session's ID.
+type storeDriver struct {
+	store session.Store
+	// encrypter encrypts the payloads, or is nil when SESSION_ENCRYPT is off.
+	encrypter *crypt.Encrypter
+}
+
+func (d storeDriver) load(r *web.Request, id string) (*session.Session, error) {
+	if !session.ValidID(id) {
+		return session.New("", nil), nil
+	}
+
+	stored, err := d.store.Read(r.Context(), id)
 	if err != nil {
 		return nil, err
 	}
 
-	if collector, ok := m.Store.(session.GarbageCollector); ok && rand.IntN(50) == 0 {
+	if collector, ok := d.store.(session.GarbageCollector); ok && rand.IntN(50) == 0 {
 		if err := collector.CollectGarbage(r.Context()); err != nil {
 			r.Report(err)
 		}
 	}
 
-	if encrypter != nil {
+	if d.encrypter != nil {
 		// A payload encrypted with a key the application no longer has
 		// starts the session empty.
-		decrypted, err := encrypter.DecryptString(string(stored))
+		decrypted, err := d.encrypter.DecryptString(string(stored))
 		stored = []byte(decrypted)
 		if err != nil {
 			stored = nil
 		}
 	}
 
-	return session.New(sent, stored), nil
+	return session.New(id, stored), nil
 }
 
-// save stores the session and returns the value of its cookie.
-func (m StartSession) save(r *web.Request, s *session.Session, encrypter *crypt.Encrypter) (string, error) {
-	cfg := r.Config()
-
-	if m.Store == nil {
-		payload, err := json.Marshal(cookiePayload{
-			ID:      s.ID(),
-			Session: s.Encode(),
-			Expires: time.Now().Add(cfg.Session.Lifetime).Unix(),
-		})
-		if err != nil {
-			return "", err
-		}
-
-		return string(payload), nil
-	}
-
+func (d storeDriver) save(r *web.Request, s *session.Session) (string, error) {
 	for _, id := range s.Destroyed() {
-		if err := m.Store.Destroy(r.Context(), id); err != nil {
+		if err := d.store.Destroy(r.Context(), id); err != nil {
 			return "", err
 		}
 	}
 
 	payload := s.Encode()
-	if encrypter != nil {
-		encrypted, err := encrypter.EncryptString(string(payload))
+	if d.encrypter != nil {
+		encrypted, err := d.encrypter.EncryptString(string(payload))
 		if err != nil {
 			return "", err
 		}
@@ -167,5 +184,5 @@ func (m StartSession) save(r *web.Request, s *session.Session, encrypter *crypt.
 		payload = []byte(encrypted)
 	}
 
-	return s.ID(), m.Store.Write(r.Context(), s.ID(), payload)
+	return s.ID(), d.store.Write(r.Context(), s.ID(), payload)
 }
