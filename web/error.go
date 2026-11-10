@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"html/template"
@@ -208,7 +209,20 @@ func statusText(status int) string {
 	return cmp.Or(http.StatusText(status), "Error")
 }
 
+// statusClientClosed is the status the request log shows for a visitor who
+// left before the response was ready. It is nginx's, and no client reads it.
+const statusClientClosed = 499
+
 func (k *Kernel) renderError(r *Request, err error) *Response {
+	if errors.Is(err, context.Canceled) && context.Cause(r.Context()) == context.Canceled {
+		// The error is the request ending, which isn't the application's
+		// fault, and nobody is waiting for its page.
+		res := newResponse("", nil)
+		res.Status = statusClientClosed
+
+		return res
+	}
+
 	status := StatusOf(err)
 	if status >= 500 {
 		k.report(r, err)

@@ -57,7 +57,7 @@ Laravel cancels a request's context when the work it was doing no longer matters
 - The server is shutting down and the request is still running at the shutdown deadline. The visitor gets a `503` here too.
 - The response has been sent.
 
-Go can't stop a running function from outside, so cancellation doesn't end your handler. It ends the work that watches the context. A query that received `r.Context()` returns an error within moments of the visitor leaving, and your handler fails with that error. A query that received `context.Background()` runs to the end, and holds its database connection for a response that nobody reads. For this reason, a handler that passes the context everywhere needs no other code to handle timeouts and shutdown.
+Go can't stop a running function from outside, so cancellation doesn't end your handler. It ends the work that watches the context. A query that received `r.Context()` returns an error within moments of the visitor leaving, and your handler fails with that error. Nobody is waiting for the answer, so Laravel doesn't report the error, and the request's log line shows the status `499`. A query that received `context.Background()` runs to the end, and holds its database connection for a response that nobody reads. For this reason, a handler that passes the context everywhere needs no other code to handle timeouts and shutdown.
 
 A loop that computes without waiting on anything can check the context itself:
 

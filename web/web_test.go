@@ -123,6 +123,38 @@ func TestFailingWithANilErrorIsAReportedServerError(t *testing.T) {
 	}
 }
 
+func TestAVisitorWhoLeavesIsNotAServerError(t *testing.T) {
+	started := make(chan struct{})
+	k, logs := kernel(func(r *web.Request) *web.Response {
+		close(started)
+		<-r.Context().Done()
+
+		// A query given the request's context fails this way once the
+		// visitor has gone.
+		return web.Fail(fmt.Errorf("loading the report: %w", r.Context().Err()))
+	})
+	k.Errors.Report = func(_ *web.Request, err error) { t.Errorf("reported %v", err) }
+
+	server := httptest.NewServer(k)
+	ctx, leave := context.WithCancel(context.Background())
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/report", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		<-started
+		leave()
+	}()
+	if _, err := http.DefaultClient.Do(request); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the request ended with %v, want it canceled", err)
+	}
+	server.Close()
+
+	if !strings.Contains(logs.String(), `msg="GET /report 499"`) || strings.Contains(logs.String(), "level=ERROR") {
+		t.Errorf("the request log doesn't show a 499 without an error:\n%s", logs)
+	}
+}
+
 func TestDebugModeShowsServerErrors(t *testing.T) {
 	k, _ := kernel(func(*web.Request) *web.Response { panic("boom") })
 	k.Config = config.Default()

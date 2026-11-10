@@ -284,7 +284,7 @@ The sections below define each function in the same package.
 <a name="reporting-errors"></a>
 ### Reporting errors
 
-Laravel reports server errors, which are those with a status of `500` or above, and leaves client errors such as a `404` alone. To report is to log the error at the `ERROR` level with the request's method and path. `Report` is called after that, with the request and the error, so it's where you send the error to an error tracker:
+Laravel reports server errors, which are those with a status of `500` or above, and leaves client errors such as a `404` alone. It also leaves alone an error that wraps `context.Canceled` once the visitor has left, such as a query's, because the request [ending early](context.md#when-a-request-ends) isn't a fault. To report is to log the error at the `ERROR` level with the request's method and path. `Report` is called after that, with the request and the error, so it's where you send the error to an error tracker:
 
 ```go
 func reportError(r *web.Request, err error) {

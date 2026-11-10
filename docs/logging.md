@@ -174,6 +174,8 @@ GET     /users/7  200  1.5ms
 
 Other messages keep their `key=value` pairs, and every other environment logs the full request line.
 
+A request whose visitor left before the response was ready shows the status `499`, which no client receives. It's the status nginx logs for the same event.
+
 Requests to the [health route](routing.md#the-health-route) are logged at the `debug` level, so a load balancer that checks every few seconds doesn't fill your logs.
 
 To quiet the request lines, raise `LOG_LEVEL` to `warning`. You'll still see every reported error.
