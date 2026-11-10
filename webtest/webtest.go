@@ -12,7 +12,9 @@
 //	}
 //
 // Each assertion reports a failure on the test and returns the response, so
-// assertions chain.
+// assertions chain. A failure describes the response along with what the
+// assertion expected: its status, where it redirects, its body, and the
+// validation errors it carries.
 package webtest
 
 import (

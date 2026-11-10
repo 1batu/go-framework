@@ -145,8 +145,10 @@ func Location(url string) *web.Response {
 }
 
 // Flash flashes data to the next page the visitor sees, in its flash field
-// rather than its props, such as a toast after a form saves. It needs the
-// route to have a session.
+// rather than its props, such as a toast after a form saves. The data
+// lasts until a page shows it, even across another redirect, and it doesn't
+// come back when the visitor returns to the page through their history. It
+// needs the route to have a session.
 func Flash(r *web.Request, key string, value any) {
 	s := r.Session()
 	flashed, _ := session.Value[map[string]any](s, flashKey)

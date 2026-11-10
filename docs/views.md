@@ -13,7 +13,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Building a whole HTML page as a string in a handler isn't practical. Views put your HTML in its own files, under `resources/views`, so your handlers only gather the data a page needs. Views are written with Go's [`html/template`](https://pkg.go.dev/html/template) package, which escapes every value it displays for the place it appears: HTML text, an attribute, a URL, or a script. Here's a view that greets a user by name:
+Building a whole HTML page as a string in a handler isn't practical. Views put your HTML in its own files, under `resources/views`, so your handlers only gather the data a page needs. Views are written with Go's [`html/template`](https://pkg.go.dev/html/template) package, which escapes every value it displays for the place it appears, such as HTML text, an attribute, or a script. Here's a view that greets a user by name:
 
 ```html
 <!-- resources/views/greeting.html -->
@@ -26,6 +26,8 @@ Building a whole HTML page as a string in a handler isn't practical. Views put y
 ```
 
 This page covers creating views and giving them data. To learn the template syntax itself, such as layouts, loops, and Laravel's helpers, see [Templates](templates.md).
+
+Many applications write their pages in React, Vue, or Svelte instead, as the skeleton does. [Inertia](inertia.md) renders those pages from your handlers, and uses one view, `app.html`, as the HTML document around them.
 
 <a name="creating-and-rendering-views"></a>
 ## Creating and rendering views
@@ -44,7 +46,7 @@ func Show(r *web.Request) *web.Response {
 
 The first argument is the view's name, which is its path in `resources/views` without the extension. The second is the data the view displays, which [Passing data to views](#passing-data-to-views) describes. Pass `nil` for a view that needs no data.
 
-The view renders right after your handler returns, before the middleware around the route sees the response. If the view doesn't exist or fails to render, the response is a `500`. In [debug mode](errors.md#debug-mode), the error page names the view and the line.
+The view renders right after your handler returns. If the view doesn't exist or fails to render, the response is a `500`, and in [debug mode](errors.md#debug-mode) the error page says why.
 
 For a page with no data of its own, you don't need a handler at all. `route.View` registers a route that renders a view:
 
@@ -66,11 +68,20 @@ Views refer to each other by the same names, as in `{{template "layouts.app" .}}
 <a name="passing-data-to-views"></a>
 ## Passing data to views
 
-A view's data is any Go value. A map gives each key to the view as a field, so this view may loop over `.users` and display `{{.title}}`:
+A view's data is any Go value. A map gives each key to the view as a field, so this handler's view may loop over `.users` and display `{{.title}}`:
 
 ```go
+package users
+
+import (
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
 func Index(r *web.Request) *web.Response {
-	users, err := store.Users(r.Context())
+	users, err := model.Query[models.User](r.DB()).OrderBy("name").Get(r.Context())
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -79,7 +90,7 @@ func Index(r *web.Request) *web.Response {
 }
 ```
 
-A struct works too, and the view reads its exported fields, such as `{{.Title}}`. A struct catches a misspelled field when the view first renders, while a map displays a missing key as nothing.
+A struct works too, and the view reads its exported fields, such as `{{.Title}}`. A struct catches a misspelled field when the view renders, while a map displays a missing key as nothing.
 
 Laravel's [helpers](templates.md#laravels-helpers), such as `csrfField` and `old`, work in every view, so you don't pass the CSRF token or the old input yourself.
 
@@ -108,7 +119,7 @@ Then render only that block with `Fragment`:
 return web.View("posts.create", data).Fragment("form")
 ```
 
-The full page and the fragment come from the same file, so they never drift apart.
+The full page and the fragment come from the same file, so they can't drift apart.
 
 <a name="error-pages"></a>
 ## Error pages
@@ -126,14 +137,14 @@ To show your own page for an error status, create a view named for the status in
 {{end}}
 ```
 
-A request that expects JSON still receives JSON. In debug mode, a server error shows Laravel's debug page instead of your view, so you see what went wrong. If your error view fails to render, Laravel logs why and shows its built-in page, so a broken error page never hides the error behind it.
+A request that expects JSON still receives JSON, and in debug mode a server error still shows Laravel's debug page, so you see what went wrong. If your error view fails to render, Laravel logs why and shows its built-in page. On routes that run the [Inertia middleware](inertia.md#error-pages), an Inertia error page takes the place of these views.
 
 <a name="reloading-and-deploying-views"></a>
 ## Reloading and deploying views
 
-In debug mode, Laravel reads a view again on every request, so an edit shows when you reload the page. Outside debug mode, it reads each view once and keeps it, so restart your application after you deploy new views.
+In debug mode, Laravel reads a view again on every request, so an edit shows when you reload the page. Outside debug mode, it reads each view once, so restart your application after you deploy new views.
 
-Laravel reads views from the `resources/views` directory of your application, which must sit next to the binary when you deploy. To ship a single binary instead, embed the views and pass them to the `Views` option in `bootstrap/app.go`:
+Laravel reads views from the `resources/views` directory in your application's [base path](configuration.md#the-base-path), which must be on disk where you deploy. To ship a single binary instead, embed the views and pass them to the `Views` option in `bootstrap/app.go`:
 
 ```go
 package bootstrap
@@ -163,12 +174,12 @@ func Options() laravel.Options {
 }
 ```
 
-A `//go:embed` directive only reaches files in its own package's directory or below, so this example keeps the views in `bootstrap/views`. Embedded views can't change while the application runs, so debug mode doesn't reload them.
+A `//go:embed` directive only reaches files in its own package's directory or below, so this example keeps the views in `bootstrap/views`.
 
 <a name="other-template-engines"></a>
 ## Other template engines
 
-A handler may return any component with a `Render(ctx context.Context, w io.Writer) error` method, such as one written with [templ](https://templ.guide), through `web.Component`:
+A handler may return any component with a `Render(ctx context.Context, w io.Writer) error` method, such as one written with [templ](https://templ.guide), through `web.Component`. The component renders with the request's context right after your handler returns, as a view does:
 
 ```go
 func Show(r *web.Request) *web.Response {
@@ -176,14 +187,22 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-The component renders with the request's context right after your handler returns, as a view does.
-
 <a name="testing-views"></a>
 ## Testing views
 
 Test a view by requesting the page and checking what it shows:
 
 ```go
+package routes_test
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
 func TestTheGreetingShowsTheName(t *testing.T) {
 	client := laraveltest.New(t, bootstrap.Options())
 
@@ -191,4 +210,4 @@ func TestTheGreetingShowsTheName(t *testing.T) {
 }
 ```
 
-`AssertSee` matches the HTML as Laravel sent it, so text that the view escapes, such as `Tom & Jerry`, appears as `Tom &amp; Jerry`.
+`AssertSee` finds text whether you write it as it is or as the view escapes it, so `AssertSee("Tom & Jerry")` matches `Tom &amp; Jerry` in the HTML.

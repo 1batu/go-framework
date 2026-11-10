@@ -54,6 +54,11 @@ type Error struct {
 // In debug mode, it shows the error's message and Go type, and a panic's
 // stack, which JSON holds in its exception and trace keys.
 //
+// An error that the end of the request's context caused isn't reported. When
+// the visitor left, the request log shows the status 499 and nobody reads
+// the response. When a route's timeout or the server's shutdown deadline
+// ended the context, the response is a 503.
+//
 // A test that calls a handler itself gets the response before it is
 // rendered: its Status is [StatusOf] err, and [Response.Cause] returns err.
 func Fail(err error) *Response {

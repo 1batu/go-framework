@@ -569,6 +569,11 @@ func (r *Request) SetLimits(limits Limits) {
 }
 
 // OnFinish registers a function to run once the response has been sent.
+// The functions run in the order they were registered, whether the request
+// succeeded or failed, and their time doesn't count toward the duration in
+// the request's log line. The request's context has ended by the time they
+// run, and the connection stays busy until they return. A function
+// registered after the response was sent runs at once.
 func (r *Request) OnFinish(clean func()) {
 	c := r.state.cleanup
 	c.mu.Lock()

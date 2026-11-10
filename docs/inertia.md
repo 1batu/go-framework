@@ -67,7 +67,7 @@ func share(r *web.Request) (inertia.Props, error) {
 
 Every field of `inertia.Middleware` is optional. `Share` returns the [props every page receives](#shared-data), `ErrorPage` names the [error page](#error-pages) component, `RootView` picks [another root view](#using-another-root-view), `Version` returns the [asset version](#asset-versioning), and `EncryptHistory` turns on [history encryption](#history-encryption) for every page.
 
-Inertia works only on routes that run this middleware. On an `api` route, `inertia.Render` makes the response a server error.
+Inertia works only on routes that run this middleware, so an `api` route can't render a page.
 
 <a name="the-root-view"></a>
 ## The root view
@@ -97,7 +97,7 @@ The root view receives three values in its data:
 | `{{.inertiaHead}}` | The head tags that [server-side rendering](#server-side-rendering) returns. Without it, this is empty. |
 | `{{.page}}` | The page object, with its `component`, `props`, `url`, and `version`. |
 
-The root view is a view like any other, so it may call every [template helper](templates.md), such as `vite`, and it may use a layout. Outside [debug mode](errors.md#debug-mode), Laravel reads the root view and Vite's manifest once. Restart your application after you rebuild your assets.
+The root view is a view like any other, so it may call every [template helper](templates.md), such as `vite`, and it may use a layout. Outside [debug mode](errors.md#debug-mode), Laravel reads the root view and your Vite build once, so restart your application after you rebuild your assets.
 
 <a name="using-another-root-view"></a>
 ### Using another root view
@@ -118,13 +118,14 @@ package users
 
 import (
 	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
 
-	"app/store"
+	"app/models"
 )
 
 func Show(r *web.Request) *web.Response {
-	user, err := store.FindUser(r.Context(), r.PathValue("user"))
+	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -133,35 +134,34 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-Page components live in `resources/js/pages`, so `Users/Show` renders `resources/js/pages/Users/Show.tsx`. The page renders right after your handler returns. A first visit receives the root view with the page in it, and a visit from Inertia's client receives the page as JSON.
+Page components live in `resources/js/pages`, so `Users/Show` renders `resources/js/pages/Users/Show.tsx`. A first visit receives the root view with the page in it, and a visit from Inertia's client receives the page as JSON.
 
 A page that needs no props besides the [shared ones](#shared-data) doesn't need a handler. [`route.Inertia("/about", "About")`](routing.md#view-and-inertia-routes) registers a route that renders the `About` component.
 
 <a name="props"></a>
 ### Props
 
-`inertia.Props` is a map from each prop's name to its value. A value may be anything that encodes to JSON, such as a struct with `json` tags. A key with dots sets a nested prop, so `"auth.permissions"` becomes `permissions` inside `auth`:
+`inertia.Props` is a map from each prop's name to its value. A value may be anything that encodes to JSON, such as a model. A key with dots sets a nested prop, so `"auth.permissions"` becomes `permissions` inside `auth`:
 
 ```go
 return inertia.Render("Users/Show", inertia.Props{
 	"user":             user,
-	"canEdit":          user.ID == current.ID,
-	"auth.permissions": []string{"edit"},
+	"auth.permissions": []string{"users.edit"},
 })
 ```
 
-A key is the name the page reads, so name props the way your components expect, which is usually camelCase. To send a prop only sometimes, add it to the map in an `if` before you render. A prop you don't add isn't sent at all, unlike a nil pointer, which the page receives as `null`:
+A key is the name the page reads, so name props the way your components expect, which is usually camelCase. To send a prop only sometimes, add it to the map in an `if` before you render. A prop you don't add isn't sent at all, while a nil pointer reaches the page as `null`:
 
 ```go
 props := inertia.Props{"user": user}
-if user.Team != nil {
-	props["team"] = user.Team
+if user.EmailVerifiedAt == nil {
+	props["verificationNotice"] = "Please verify your email address."
 }
 
 return inertia.Render("Users/Show", props)
 ```
 
-The browser receives every prop, and anyone using the page can read them. Send only what the page shows, and leave a struct's private fields out of its JSON with `json:"-"`.
+The browser receives every prop, and anyone using the page can read them. Send only what the page shows, and leave a struct's private fields out of its JSON with `json:"-"`, as the skeleton's `User` model does for its password.
 
 <a name="lazy-deferred-and-other-props"></a>
 <a name="partial-reloads"></a>
@@ -178,13 +178,14 @@ import (
 	"context"
 
 	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
 
-	"app/store"
+	"app/models"
 )
 
 func Show(r *web.Request) *web.Response {
-	user, err := store.FindUser(r.Context(), r.PathValue("user"))
+	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -192,13 +193,13 @@ func Show(r *web.Request) *web.Response {
 	return inertia.Render("Users/Show", inertia.Props{
 		"user": user,
 		"posts": inertia.Defer(func(ctx context.Context) (any, error) {
-			return store.PostsBy(ctx, user.ID)
+			return model.Query[models.Post](r.DB()).Where("user_id", "=", user.ID).Latest("created_at").Get(ctx)
 		}),
 	})
 }
 ```
 
-A function prop runs after your handler returns, when the page is rendered, and receives the request's context. A partial reload that doesn't ask for the prop doesn't run it.
+A function prop runs after your handler returns, when the page renders, and receives the request's context. A partial reload that doesn't ask for the prop doesn't run it.
 
 | Prop | Behavior |
 | --- | --- |
@@ -219,19 +220,33 @@ The methods combine, so `inertia.Defer(fn).Merge()` is a deferred prop that merg
 <a name="shared-data"></a>
 ## Shared data
 
-Some data belongs on every page, such as the signed-in user in your navigation bar. Instead of passing it from every handler, return it from the middleware's `Share` function, and every page receives it along with its own props. A page's own prop replaces a shared prop with the same name, and a key with dots adds to one, so a page's `auth.can` joins a shared `auth`, even when `auth` is a function. Every response carries the shared props, so share only what most pages use:
+Some data belongs on every page, such as the signed-in user in your navigation bar. Instead of passing it from every handler, return it from the middleware's `Share` function, and every page receives it along with its own props. A page's own prop replaces a shared prop of the same name. Every response carries the shared props, so share only what most pages use. This `share` function, in `bootstrap/app.go`, shares the signed-in user that a login handler stored in the session:
 
 ```go
+package bootstrap
+
+import (
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
 func share(r *web.Request) (inertia.Props, error) {
-	team, err := store.FindTeam(r.Context(), r.Host)
-	if err != nil {
-		return nil, err
+	props := inertia.Props{"name": r.Config().App.Name}
+
+	if id, ok := session.Value[int64](r.Session(), "user_id"); ok {
+		user, err := model.Find[models.User](r.Context(), r.DB(), id)
+		if err != nil {
+			return nil, err
+		}
+
+		props["auth.user"] = user
 	}
 
-	return inertia.Props{
-		"name":      r.Config().App.Name,
-		"team.name": team.Name,
-	}, nil
+	return props, nil
 }
 ```
 
@@ -242,6 +257,7 @@ An error from `Share` fails the request, as an error from your handler does.
 ```go
 "cartCount": inertia.Func(func(context.Context) (any, error) {
 	cart, _ := session.Value[[]string](r.Session(), "cart")
+
 	return len(cart), nil
 }),
 ```
@@ -260,7 +276,7 @@ Validate a form with [`r.Validate`](validation.md). When validation fails, Larav
 
 For an error you find in the handler itself, such as a name that's already taken, fail with a [`web.InputError`](validation.md#rules-from-the-request). It redirects back the same way.
 
-A form that sends its errors to a named bag, with `r.ValidateIn("login", &form)`, puts them under that name, such as `errors.login.email`. A form that sets Inertia's `errorBag` option receives the errors under that name instead.
+A form that sends its errors to a named bag, with `r.ValidateIn("login", &form)`, puts them under that name, such as `errors.login.email`. So does a form that sets Inertia's `errorBag` option.
 
 <a name="flash-data"></a>
 ### Flash data
@@ -277,14 +293,10 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-The value may be anything that encodes to JSON. The data lasts until a page shows it, even across another redirect.
-
 <a name="redirects"></a>
 ### Redirects
 
-Redirect with [`web.Redirect`](responses.md#redirects), as you would anywhere else. After a `PUT`, `PATCH`, or `DELETE` request from Inertia's client, Laravel turns a `302` into a `303`, so the browser follows the redirect with a `GET` request.
-
-An Inertia visit can't follow a redirect to another site. To send the visitor to an external URL, such as a payment page, or to force a full page load, return `inertia.Location` from your handler:
+Redirect with [`web.Redirect`](responses.md#redirects), as you would anywhere else. An Inertia visit can't follow a redirect to another site, though. To send the visitor to an external URL, such as a payment page, or to force a full page load, return `inertia.Location` from your handler:
 
 ```go
 func Billing(r *web.Request) *web.Response {
@@ -301,7 +313,7 @@ When a page fails, or a visitor follows a link to a page that doesn't exist, you
 m.Web.Append(inertia.Middleware{ErrorPage: "Error"})
 ```
 
-The `Error` component receives `status` and `message` props, along with your shared props. Requests that expect JSON still get JSON, and server errors in [debug mode](errors.md#debug-mode) still show the debug page. If the error page itself fails, such as when a shared prop returns an error, Laravel reports that failure and shows its own error page.
+The `Error` component receives `status` and `message` props, along with your shared props. Requests that expect JSON still get JSON, and server errors in [debug mode](errors.md#debug-mode) still show the debug page.
 
 On routes that run the middleware, the error page replaces your [error views](views.md#error-pages). A URL that matches no route doesn't run the middleware, so the skeleton's web routes end with a [fallback route](routing.md#fallback-routes) that returns a `404`, and "not found" pages render as the error page too:
 
@@ -347,7 +359,7 @@ The client encrypts with the browser's Web Crypto API, which works only on HTTPS
 <a name="asset-versioning"></a>
 ## Asset versioning
 
-When you deploy new assets, visitors who already have your application open are still running the old JavaScript. Inertia notices the new asset version on their next visit and reloads the page, so they pick up the new assets. The middleware answers that visit before your handler runs, and the session keeps its flash data for the reload. By default, the asset version is a hash of your Vite manifest, so each build gets a new version. To use a version of your own, return it from the middleware's `Version` function.
+When you deploy new assets, visitors who already have your application open are still running the old JavaScript. Inertia notices the new asset version on their next visit and reloads the page, so they pick up the new assets. By default, the asset version is a hash of your Vite build, so each build gets a new version. To use a version of your own, return it from the middleware's `Version` function.
 
 <a name="server-side-rendering"></a>
 ## Server-side rendering
@@ -364,20 +376,28 @@ If the SSR server is down, or a page fails to render, Laravel logs the failure a
 In your [HTTP tests](testing.md), use `AssertInertia` to check which page a response rendered, and `AssertProp` to check its props:
 
 ```go
-package users_test
+package routes_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/model"
 
 	"app/bootstrap"
+	"app/models"
 )
 
 func TestTheUserPageShowsTheUser(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 
-	client.Get("/users/1").
+	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: "secret"}
+	if err := model.Create(t.Context(), client.DB(), &user); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Get(fmt.Sprintf("/users/%d", user.ID)).
 		AssertOK().
 		AssertInertia("Users/Show").
 		AssertProp("user.name", "Taylor").
@@ -397,7 +417,7 @@ Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertPro
 <a name="testing-partial-reloads"></a>
 ### Testing partial reloads
 
-To test the props a [partial reload](#lazy-deferred-and-other-props) gets, reload the page you asserted on. `ReloadOnly` asks for only the given props, as `router.reload({ only: [...] })` does in the browser, and `ReloadExcept` asks for every prop except the given ones. A reload sends the client's cookies, and returns the reloaded page. To load a page's deferred props as the browser does after the first render, reload only them:
+To test the props a [partial reload](#lazy-deferred-and-other-props) gets, reload the page you asserted on. `ReloadOnly` asks for only the given props, as `router.reload({ only: [...] })` does in the browser, and `ReloadExcept` asks for every prop except the given ones. To load a page's deferred props as the browser does after the first render, reload only them:
 
 ```go
 page := client.Get("/dashboard").AssertDeferred("stats").AssertPropMissing("stats")

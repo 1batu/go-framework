@@ -2,6 +2,7 @@
 
 - [Meet Laravel](#meet-laravel)
 - [Creating an application](#creating-an-application)
+    - [Databases and migrations](#databases-and-migrations)
     - [Running the application](#running-the-application)
 - [Running in production](#running-in-production)
 - [Next steps](#next-steps)
@@ -9,16 +10,16 @@
 <a name="meet-laravel"></a>
 ## Meet Laravel
 
-Laravel for Go is a web application framework. Every web application needs routing, middleware, sessions, cookies, error pages, and tests, and Laravel provides them, so you can spend your time on what your application does.
+Laravel for Go is a web application framework. Every web application needs routing, middleware, sessions, cookies, a database, error pages, and tests, and Laravel provides them, so you can spend your time on what your application does.
 
 Laravel is built on Go's `net/http` package. Your application is an `http.Handler`, a request embeds the standard `*http.Request`, and a request's context is the standard `context.Context`. The handlers and middleware that other Go libraries provide work in your application through [two small adapters](middleware.md#standard-middleware).
 
 <a name="creating-an-application"></a>
 ## Creating an application
 
-New applications start from the `laravel/go` application skeleton, which has a welcome page built with [Inertia](inertia.md) and React, an API route, and a test for each.
+New applications start from the `laravel/go` application skeleton, which has a welcome page built with [Inertia](inertia.md) and React, an API route, a `users` table, and tests.
 
-Before you begin, install Go 1.27 or later and Node.js 22.18 or later. For now, the skeleton depends on the framework through a sibling path, so follow the [workspace setup](https://github.com/laravel/omega-workspace#setup) and work in its `go/` directory. A standalone copy won't build until you change the `replace` line in `go.mod`.
+Before you begin, install Go 1.27 or later, Node.js 22.18 or later, and PostgreSQL. For now, the skeleton depends on the framework through a sibling path, so follow the [workspace setup](https://github.com/laravel/omega-workspace#setup) and work in its `go/` directory. A standalone copy won't build until you change the `replace` line in `go.mod`.
 
 From the skeleton's directory, generate an encryption key:
 
@@ -28,15 +29,32 @@ go run . key:generate
 
 The `key:generate` command creates your `.env` file from `.env.example` and sets `APP_KEY` in it. This key encrypts your cookies and sessions, so keep it secret. To change it later, follow the [key rotation guide](encryption.md#rotating-your-encryption-key).
 
-Your `.env` file holds the settings that change between your machine and your servers, such as the application's URL and its API keys. Keep it out of source control, because each developer and server has its own copy and it holds your secrets. The [configuration guide](configuration.md) covers `.env` and the settings Laravel reads from it.
+Your `.env` file holds the settings that change between your machine and your servers, such as the database's address and your API keys. Keep it out of source control, because each developer and server has its own copy and it holds your secrets. The [configuration guide](configuration.md) covers `.env` and the settings Laravel reads from it.
 
 > [!NOTE]
 > The skeleton's module is always named `app`, whatever you call your project, so your imports start with `app/`. To rename it, change the `module` line in `go.mod` and the imports that use it.
 
+<a name="databases-and-migrations"></a>
+### Databases and migrations
+
+Now that you have an application, you'll want somewhere to store its data. The skeleton's `.env` file points `DATABASE_URL` at a PostgreSQL database named `laravel` on your machine:
+
+```ini
+DATABASE_URL=postgres://postgres@127.0.0.1/laravel
+```
+
+Change the URL to match your PostgreSQL server, then run your [migrations](migrations.md) to create the tables:
+
+```shell
+go run . migrate
+```
+
+When the `laravel` database doesn't exist yet, `migrate` offers to create it. To use MySQL, MariaDB, or SQLite instead, see the [database guide](database.md#configuration).
+
 <a name="running-the-application"></a>
 ### Running the application
 
-Install the frontend's packages, then start your application and Vite's development server together from the skeleton's directory:
+Install the frontend's packages, then start your application and Vite's development server together:
 
 ```shell
 npm install
@@ -51,7 +69,7 @@ To run only the server, without Vite, run `go run .`. Pages then load the assets
 go run . serve --port 8080
 ```
 
-Your application has two more commands. `go run . route:list` [lists your routes](routing.md#listing-your-routes), and `go run . help` lists the commands.
+`go run . list` shows your application's other commands, such as `route:list`, which [lists your routes](routing.md#listing-your-routes), and `make:migration`.
 
 To run your tests, use Go's own test runner, as the [testing guide](testing.md) describes:
 
@@ -62,22 +80,23 @@ go test ./...
 <a name="running-in-production"></a>
 ## Running in production
 
-When you're ready to deploy, build your frontend's assets, then build your application into one binary and run it:
+When you're ready to deploy, build your frontend's assets, then build your application into one binary. Run your migrations with the binary, then start it:
 
 ```shell
 npm run build
 go build -o app .
+./app migrate --force
 ./app
 ```
 
-The binary holds your code and the files you embed in it. Your `.env` file and the `public`, `resources/views`, and `storage` directories stay on disk, and `npm run build` writes your assets to `public/build`. To serve the first visit to each page with its HTML already rendered, also run the [server-side rendering](inertia.md#server-side-rendering) server. Start the binary from the directory that holds them, or keep the directories elsewhere and set [`APP_BASE_PATH`](configuration.md#the-base-path).
+The binary holds your code and the files you embed in it. Your `.env` file and the `public`, `resources/views`, and `storage` directories stay on disk, and `npm run build` writes your assets to `public/build`. Start the binary from the directory that holds them, or keep the directories elsewhere and set [`APP_BASE_PATH`](configuration.md#the-base-path). To serve the first visit to each page with its HTML already rendered, also run the [server-side rendering](inertia.md#server-side-rendering) server.
 
 > [!WARNING]
-> Before you deploy, check that `APP_ENV` is `production` and `APP_DEBUG` is `false`. With debug mode on, a server error's page shows the error's message and type, and a panic's stack, for anyone to see.
+> Before you deploy, check that `APP_ENV` is `production` and `APP_DEBUG` is `false`. With debug mode on, a server error's page shows the error's message, and a panic's stack, to anyone who visits it.
 
 By default, the server listens on `127.0.0.1`, which only your own machine can reach. Set `SERVER_HOST=0.0.0.0` when a load balancer or a container's network must reach it, and [tell Laravel which proxies to trust](middleware.md#trusting-proxies).
 
-The skeleton includes a [health route](routing.md#the-health-route) at `/up` for your load balancer. When the server is told to stop, it gives requests in progress [20 seconds to finish](lifecycle.md#shutting-down).
+The skeleton includes a [health route](routing.md#the-health-route) at `/up` for your load balancer. When you deploy a new version and the old process is told to stop, it gives requests in progress [20 seconds to finish](lifecycle.md#shutting-down).
 
 <a name="next-steps"></a>
 ## Next steps
@@ -88,4 +107,4 @@ Now that your application is running, you may be wondering what to learn next. S
 - [Directory structure](structure.md)
 - [Request lifecycle](lifecycle.md)
 
-Then build your first pages with [routing](routing.md), [handlers](handlers.md), and [Inertia](inertia.md), and [test](testing.md) them as you go.
+Then build your first pages with [routing](routing.md), [handlers](handlers.md), and [Inertia](inertia.md), store their data with [models](models.md), and [test](testing.md) them as you go.
