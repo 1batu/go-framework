@@ -176,8 +176,8 @@ func (a *App) URLs() *urls.Generator {
 	return a.kernel.URLs()
 }
 
-// Routes returns the application's routes, in the order they were
-// registered.
+// Routes returns the application's routes in the order they were
+// registered, followed by its fallbacks.
 func (a *App) Routes() []web.Route {
 	return a.router.Routes()
 }
