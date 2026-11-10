@@ -26,7 +26,10 @@ func View(name string, data any) *Response {
 	res := HTML("")
 	res.view = &viewRender{name: name, data: data}
 	res.pending = append(res.pending, func(r *Request, res *Response) error {
-		return res.renderView(r)
+		html, err := r.render(res.view.name, res.view.fragment, res.view.data)
+		res.Body = html
+
+		return err
 	})
 
 	return res
@@ -69,13 +72,6 @@ type viewRender struct {
 	data     any
 }
 
-func (res *Response) renderView(r *Request) error {
-	html, err := r.render(res.view.name, res.view.fragment, res.view.data)
-	res.Body = html
-
-	return err
-}
-
 // RenderView renders a view with the request's helpers and returns its
 // HTML, for a response type of your own that wraps a page in a view.
 func (r *Request) RenderView(name string, data any) ([]byte, error) {
@@ -89,35 +85,23 @@ func (r *Request) render(name, fragment string, data any) ([]byte, error) {
 	}
 
 	var html bytes.Buffer
-	if err := views.Render(&html, name, fragment, data, r.viewFuncs()); err != nil {
+	if err := views.Render(&html, name, fragment, data, helpersFor(r)); err != nil {
 		return nil, err
 	}
 
 	return html.Bytes(), nil
 }
 
-// viewHelpers are the functions every view may call. Their parse-time
-// versions answer as they would without a request; [Request.viewFuncs]
-// binds them to one.
+// viewHelpers are the functions every view may call. Parsing a view needs
+// only their names, so views parse with helpers bound to no request, and
+// each render binds them to its own with [helpersFor].
 func viewHelpers() template.FuncMap {
-	return template.FuncMap{
-		"route":            func(string, ...any) (string, error) { return "", nil },
-		"url":              func(string) string { return "" },
-		"csrfToken":        func() string { return "" },
-		"csrfField":        func() template.HTML { return "" },
-		"methodField":      methodField,
-		"old":              func(string, ...any) any { return nil },
-		"error":            func(string, ...string) string { return "" },
-		"errors":           func(...string) map[string][]string { return nil },
-		"session":          func(string) any { return nil },
-		"vite":             func(...string) (template.HTML, error) { return "", nil },
-		"viteReactRefresh": func() template.HTML { return "" },
-	}
+	return helpersFor(nil)
 }
 
-// viewFuncs returns the view helpers bound to r.
-func (r *Request) viewFuncs() template.FuncMap {
-	funcs := template.FuncMap{
+// helpersFor returns the view helpers bound to r.
+func helpersFor(r *Request) template.FuncMap {
+	return template.FuncMap{
 		"route": func(name string, params ...any) (string, error) {
 			values, err := routeParams(params)
 			if err != nil {
@@ -139,6 +123,7 @@ func (r *Request) viewFuncs() template.FuncMap {
 			}
 			return template.HTML(`<input type="hidden" name="_token" value="` + template.HTMLEscapeString(r.Session().Token()) + `">`)
 		},
+		"methodField": methodField,
 		"old": func(key string, fallback ...any) any {
 			if r.HasSession() {
 				if value := r.Session().OldInput(key); value != nil {
@@ -164,8 +149,6 @@ func (r *Request) viewFuncs() template.FuncMap {
 			return r.Session().Get(key)
 		},
 	}
-
-	return funcs
 }
 
 func (r *Request) flashedErrors(bag []string) map[string][]string {
