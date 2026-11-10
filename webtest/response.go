@@ -191,6 +191,10 @@ func (res *Response) AssertValid(fields ...string) *Response {
 	res.t.Helper()
 
 	errors := res.validationErrors()
+	if res.Status == http.StatusUnprocessableEntity && len(errors) == 0 {
+		res.t.Errorf("validation failed with a 422 that has no JSON errors\nbody: %s", excerpt(res.Body))
+		return res
+	}
 	if len(fields) == 0 && len(errors) > 0 {
 		res.t.Errorf("validation failed with %v", errors)
 	}

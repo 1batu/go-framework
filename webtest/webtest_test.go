@@ -148,3 +148,16 @@ func TestAssertInvalidMessageReadsFormsAndJSON(t *testing.T) {
 		t.Errorf("%d assertions failed, want 2", len(failing.failures))
 	}
 }
+
+func TestAssertValidFailsOnA422WithoutJSONErrors(t *testing.T) {
+	failing := &recorder{TB: t}
+	rejected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "The title is missing.", http.StatusUnprocessableEntity)
+	})
+
+	webtest.New(failing, rejected).Get("/").AssertValid().AssertValid("title")
+
+	if len(failing.failures) != 2 {
+		t.Errorf("%d assertions failed, want 2", len(failing.failures))
+	}
+}
