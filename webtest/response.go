@@ -72,7 +72,7 @@ func (res *Response) AssertStatus(status int) *Response {
 	res.t.Helper()
 
 	if res.Status != status {
-		res.t.Errorf("want status %d %s\n%s", status, http.StatusText(status), res.summary())
+		res.fail("want status %d %s", status, http.StatusText(status))
 	}
 
 	return res
@@ -132,7 +132,7 @@ func (res *Response) AssertRedirect(location string) *Response {
 
 	got := res.Header.Get("Location")
 	if !res.isRedirect() || (got != location && pathOf(got) != location) {
-		res.t.Errorf("want a redirect to %s\n%s", location, res.summary())
+		res.fail("want a redirect to %s", location)
 	}
 
 	return res
@@ -159,7 +159,7 @@ func (res *Response) AssertInvalid(fields ...string) *Response {
 
 	errors := res.validationErrors()
 	if len(errors) == 0 {
-		res.t.Errorf("validation didn't fail\n%s", res.summary())
+		res.fail("validation didn't fail")
 		return res
 	}
 	for _, field := range fields {
@@ -179,7 +179,7 @@ func (res *Response) AssertInvalidMessage(field, text string) *Response {
 
 	messages := res.validationErrors()[field]
 	if !slices.ContainsFunc(messages, func(message string) bool { return strings.Contains(message, text) }) {
-		res.t.Errorf("no error for %q contains %q\n%s", field, text, res.summary())
+		res.fail("no error for %q contains %q", field, text)
 	}
 
 	return res
@@ -256,7 +256,7 @@ func (res *Response) AssertSee(text string) *Response {
 	res.t.Helper()
 
 	if !res.contains(text) {
-		res.t.Errorf("body doesn't contain %q\n%s", text, res.summary())
+		res.fail("body doesn't contain %q", text)
 	}
 
 	return res
@@ -268,7 +268,7 @@ func (res *Response) AssertDontSee(text string) *Response {
 	res.t.Helper()
 
 	if res.contains(text) {
-		res.t.Errorf("body contains %q\n%s", text, res.summary())
+		res.fail("body contains %q", text)
 	}
 
 	return res
@@ -311,7 +311,7 @@ func (res *Response) AssertJSONPath(path string, want any) *Response {
 
 	got, found := dot.Get(body, path)
 	if !found {
-		res.t.Errorf("the JSON body has nothing at %q\n%s", path, res.summary())
+		res.fail("the JSON body has nothing at %q", path)
 		return res
 	}
 	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
@@ -326,7 +326,7 @@ func (res *Response) decoded() (any, bool) {
 
 	var body any
 	if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
-		res.t.Errorf("body isn't JSON: %v\n%s", err, res.summary())
+		res.fail("body isn't JSON: %v", err)
 		return nil, false
 	}
 
@@ -436,6 +436,14 @@ func (res *Response) hasSession() bool {
 	}
 
 	return true
+}
+
+// fail reports a failed assertion, followed by the response's summary so the
+// failure explains itself.
+func (res *Response) fail(format string, args ...any) {
+	res.t.Helper()
+
+	res.t.Errorf(format+"\n%s", append(args, res.summary())...)
 }
 
 // summary describes the response for a failure message: its status, where

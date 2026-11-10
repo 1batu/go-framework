@@ -33,7 +33,7 @@ func (res *Response) page() (*inertiaPage, bool) {
 		start := strings.Index(body, pageScript)
 		end := strings.Index(body[max(start, 0):], "</script>")
 		if start < 0 || end < 0 {
-			res.t.Errorf("the response isn't an Inertia page\n%s", res.summary())
+			res.fail("the response isn't an Inertia page")
 			return nil, false
 		}
 		body = body[start+len(pageScript) : start+end]
@@ -41,7 +41,7 @@ func (res *Response) page() (*inertiaPage, bool) {
 
 	var page inertiaPage
 	if err := json.Unmarshal([]byte(body), &page); err != nil {
-		res.t.Errorf("the response's Inertia page isn't valid JSON: %v\n%s", err, res.summary())
+		res.fail("the response's Inertia page isn't valid JSON: %v", err)
 		return nil, false
 	}
 
