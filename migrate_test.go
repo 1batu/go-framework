@@ -247,6 +247,9 @@ func TestMakeMigrationWritesTheFileAndListsIt(t *testing.T) {
 	if want := "create_flights_table=createFlightsTable add_status_to_flights_table=addStatusToFlightsTable backfill_statuses=backfillStatuses"; strings.Join(got, " ") != want {
 		t.Errorf("migrations.go lists %v, want %s:\n%s", got, want, list)
 	}
+	if !regexp.MustCompile(`\{\n(\t\{Name: [^\n]*\},\n){3}\}\n$`).MatchString(list) {
+		t.Errorf("migrations.go lists its migrations with lines between them:\n%s", list)
+	}
 
 	// A name that's taken, that can't be a Go function, or that would make
 	// the file a test file, fails.

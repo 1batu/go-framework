@@ -297,7 +297,10 @@ func listMigration(path, migration, function string) (migrationList, error) {
 	}
 
 	at := int(list.Rbrace - parsed.FileStart)
-	edited := slices.Concat(source[:at], []byte("\n"+entry+"\n"), source[at:])
+	if source[at-1] != '\n' {
+		entry = "\n" + entry
+	}
+	edited := slices.Concat(source[:at], []byte(entry+"\n"), source[at:])
 	contents, err := format.Source(edited)
 	if err != nil {
 		return migrationList{}, fmt.Errorf("`%s` can't be formatted: %w", display, err)
