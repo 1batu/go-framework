@@ -19,7 +19,7 @@ Instead of writing all of your request handling as function literals in your rou
 <a name="basic-handlers"></a>
 ### Basic handlers
 
-A handler reads what it needs from the [request](requests.md) and returns a [response](responses.md) or an error. Here's a `users` package that lists users, shows one user, and creates a user from a form:
+A handler reads what it needs from the [request](requests.md) and returns a [response](responses.md). When something fails, it returns `web.Fail(err)`. Here's a `users` package that lists users, shows one user, and creates a user from a form:
 
 ```go
 // handlers/users/users.go
@@ -32,50 +32,50 @@ import (
 	"app/store"
 )
 
-func Index(r *web.Request) (*web.Response, error) {
+func Index(r *web.Request) *web.Response {
 	users, err := store.AllUsers(r.Context())
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.JSON(users), nil
+	return web.JSON(users)
 }
 
-func Show(r *web.Request) (*web.Response, error) {
+func Show(r *web.Request) *web.Response {
 	id, err := r.PathInt("user")
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	user, err := store.FindUser(r.Context(), id)
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.JSON(user), nil
+	return web.JSON(user)
 }
 
-func Store(r *web.Request) (*web.Response, error) {
+func Store(r *web.Request) *web.Response {
 	var input struct {
 		Name  string `json:"name"`
 		Email string `json:"email"`
 	}
 	if err := r.Bind(&input); err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	user, err := store.CreateUser(r.Context(), input.Name, input.Email)
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("users.show", urls.Params{"user": user.ID}), nil
+	return web.RedirectRoute("users.show", urls.Params{"user": user.ID})
 }
 ```
 
 `Show` reads the user's ID from the [route's parameter](routing.md#route-parameters). `Store` [binds the request's input](requests.md#binding-input-to-a-struct) to a struct, creates the user, and redirects to the new user's page.
 
-Every handler has the same signature, `func(r *web.Request) (*web.Response, error)`. The request embeds Go's `*http.Request`, so `r.Context()`, `r.Header`, `r.URL`, and `r.PathValue` are the standard ones. Pass `r.Context()` to anything that waits, such as a query, so the work stops [when the request ends](context.md#when-a-request-ends).
+Every handler has the same signature, `func(r *web.Request) *web.Response`. The request embeds Go's `*http.Request`, so `r.Context()`, `r.Header`, `r.URL`, and `r.PathValue` are the standard ones. Pass `r.Context()` to anything that waits, such as a query, so the work stops [when the request ends](context.md#when-a-request-ends).
 
 <a name="handlers-and-routes"></a>
 ### Handlers and routes
@@ -104,9 +104,9 @@ Name each package for what it handles, in the plural, and each function for its 
 <a name="returning-errors"></a>
 ### Returning errors
 
-When something goes wrong, return the error. Laravel turns it into a response, logs it when it's a server error, and shows the details only in [debug mode](errors.md#debug-mode). An error you don't recognize becomes a `500`.
+When something goes wrong, pass the error to `web.Fail` and return the response it makes. Laravel turns the error into a page or JSON, logs it when it's a server error, and shows the details only in [debug mode](errors.md#debug-mode). An error you don't recognize becomes a `500`.
 
-To answer with another status, return an error that has one. `web.Abort` makes one from a status code, and `web.Abortf` adds a message for the visitor:
+To answer with another status, use `web.Abort` with a status code, or `web.Abortf` to add a message for the visitor:
 
 ```go
 import (
@@ -118,21 +118,21 @@ import (
 	"app/store"
 )
 
-func Show(r *web.Request) (*web.Response, error) {
+func Show(r *web.Request) *web.Response {
 	id, err := r.PathInt("user")
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	user, err := store.FindUser(r.Context(), id)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, web.Abort(http.StatusNotFound)
+		return web.Abort(http.StatusNotFound)
 	}
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.JSON(user), nil
+	return web.JSON(user)
 }
 ```
 
@@ -160,13 +160,13 @@ type Handlers struct {
 	Billing *billing.Client
 }
 
-func (h Handlers) Index(r *web.Request) (*web.Response, error) {
+func (h Handlers) Index(r *web.Request) *web.Response {
 	invoices, err := h.Billing.Invoices(r.Context())
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.JSON(invoices), nil
+	return web.JSON(invoices)
 }
 ```
 

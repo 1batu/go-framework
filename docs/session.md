@@ -62,7 +62,7 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func Show(r *web.Request) (*web.Response, error) {
+func Show(r *web.Request) *web.Response {
 	locale, ok := session.Value[string](r.Session(), "locale")
 	if !ok {
 		locale = "en"
@@ -126,19 +126,19 @@ package posts
 
 import "github.com/laravel/go-framework/web"
 
-func Store(r *web.Request) (*web.Response, error) {
+func Store(r *web.Request) *web.Response {
 	// Create the post...
 
 	r.Session().Flash("status", "Post published!")
 
-	return web.Redirect("/posts"), nil
+	return web.Redirect("/posts")
 }
 ```
 
 The next page reads the message with `Get` or `session.Value`, like any other value. You may also flash data as part of the redirect, with [`With`](responses.md#redirecting-with-flashed-session-data):
 
 ```go
-return web.Redirect("/posts").With("status", "Post published!"), nil
+return web.Redirect("/posts").With("status", "Post published!")
 ```
 
 To keep all of the flash data for another request, use `Reflash`. To keep only some of it, use `Keep`. To flash data for the current request only, use `Now`:

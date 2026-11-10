@@ -23,9 +23,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-When something goes wrong in a handler or a middleware, you return an error, as you do everywhere in Go. Laravel turns the error into a response: a page for a browser, JSON for an API client. It logs the error when the fault is your application's, and it keeps the details away from visitors.
+When something goes wrong in a handler or a middleware, return `web.Fail(err)`. Laravel turns the error into a response: a page for a browser, JSON for an API client. It logs the error when the fault is your application's, and it keeps the details away from visitors.
 
-A new application handles errors this way with no setup. This guide covers how an error chooses its response, and how to change what Laravel reports and renders.
+The code your handlers call returns errors as Go code always does. Only the handler, which answers the request, turns an error into a response. A new application handles errors this way with no setup. This guide covers how an error chooses its response, and how to change what Laravel reports and renders.
 
 <a name="debug-mode"></a>
 ## Debug mode
@@ -52,17 +52,17 @@ import (
 	"app/store"
 )
 
-func Index(r *web.Request) (*web.Response, error) {
+func Index(r *web.Request) *web.Response {
 	users, err := store.AllUsers(r.Context())
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.JSON(users), nil
+	return web.JSON(users)
 }
 ```
 
-Returning the error is better than building an error response yourself. The response suits what the client asked for, the error reaches your log and your error tracker, and your application's [error handler](#customizing-the-error-handler) sees every failure in one place.
+Failing with the error is better than building an error response yourself. The response suits what the client asked for, the error reaches your log and your error tracker, and your application's [error handler](#customizing-the-error-handler) sees every failure in one place.
 
 <a name="adding-context"></a>
 ### Adding context
@@ -72,7 +72,7 @@ A bare error such as `connection refused` doesn't say what your application was 
 ```go
 users, err := store.AllUsers(r.Context())
 if err != nil {
-	return nil, fmt.Errorf("listing users for the directory: %w", err)
+	return web.Fail(fmt.Errorf("listing users for the directory: %w", err))
 }
 ```
 
@@ -97,12 +97,12 @@ func (notFound) Error() string   { return "Not Found" }
 func (notFound) StatusCode() int { return http.StatusNotFound }
 ```
 
-A handler now returns whatever `store.FindUser` returned, and a missing user is a `404`:
+A handler passes whatever `store.FindUser` returned to `web.Fail`, and a missing user is a `404`:
 
 ```go
 user, err := store.FindUser(r.Context(), id)
 if err != nil {
-	return nil, err
+	return web.Fail(err)
 }
 ```
 
@@ -132,34 +132,34 @@ type subscriptionRequired struct{}
 
 func (subscriptionRequired) Error() string { return "a subscription is required" }
 
-func (subscriptionRequired) Respond(r *web.Request) (*web.Response, error) {
+func (subscriptionRequired) Respond(r *web.Request) *web.Response {
 	if r.ExpectsJSON() {
-		return nil, web.Abort(http.StatusPaymentRequired)
+		return web.Abort(http.StatusPaymentRequired)
 	}
 
-	return web.RedirectRoute("billing.plans", nil), nil
+	return web.RedirectRoute("billing.plans", nil)
 }
 ```
 
-When `Respond` returns an error or no response, Laravel renders the original error as it renders any other.
+When `Respond` returns `nil` or a `web.Fail` response, Laravel renders the original error as it renders any other.
 
 <a name="http-errors"></a>
 ## HTTP errors
 
-When a handler knows the status it wants, `web.Abort` makes an error from a status code:
+When a handler knows the status it wants, `web.Abort` makes the error response for a status code:
 
 ```go
 import "net/http"
 
 if !user.IsAdmin {
-	return nil, web.Abort(http.StatusForbidden)
+	return web.Abort(http.StatusForbidden)
 }
 ```
 
 The visitor sees the status's standard text, such as "Forbidden". `web.Abortf` shows a message of your own, formatted as `fmt.Errorf` formats it:
 
 ```go
-return nil, web.Abortf(http.StatusForbidden, "Only the owner of %s may delete it.", project.Name)
+return web.Abortf(http.StatusForbidden, "Only the owner of %s may delete it.", project.Name)
 ```
 
 An error passed with `%w` is kept as the cause, where `errors.Is` and your log find it.
@@ -167,26 +167,26 @@ An error passed with `%w` is kept as the cause, where `errors.Is` and your log f
 <a name="headers"></a>
 ### Headers
 
-Some statuses need a header, such as `Retry-After` on a `503`. Build the `web.Error` that `Abort` returns yourself, and set its `Header`:
+Some statuses need a header, such as `Retry-After` on a `503`. Build a `web.Error` yourself, set its `Header`, and pass it to `web.Fail`:
 
 ```go
-return nil, &web.Error{
+return web.Fail(&web.Error{
 	Status:  http.StatusServiceUnavailable,
 	Message: "We're importing your data. Check back in a minute.",
 	Header:  http.Header{"Retry-After": {"60"}},
-}
+})
 ```
 
 <a name="invalid-input"></a>
 ## Invalid input
 
-When input fails [validation](validation.md), or is the wrong type for [`r.Bind`](requests.md#binding-input-to-a-struct), you get a `web.InputError` that names each field and what is wrong with it. Return one yourself to reject input for your own reasons:
+When input fails [validation](validation.md), or is the wrong type for [`r.Bind`](requests.md#binding-input-to-a-struct), you get a `web.InputError` that names each field and what is wrong with it. Fail with one yourself to reject input for your own reasons:
 
 ```go
 if store.EmailTaken(r.Context(), input.Email) {
-	return nil, &web.InputError{Fields: map[string][]string{
+	return web.Fail(&web.InputError{Fields: map[string][]string{
 		"email": {"That email is already registered."},
-	}}
+	}})
 }
 ```
 
@@ -206,19 +206,19 @@ A browser form on a route with a session goes back to the page it came from, wit
 <a name="failures-and-expected-outcomes"></a>
 ## Failures and expected outcomes
 
-Return an error when the request can't be answered. An outcome your application expects, such as a search with no results or a coupon that has expired, is a normal response, so build it and return a `nil` error.
+Fail when the request can't be answered. An outcome your application expects, such as a search with no results or a coupon that has expired, is a normal response, so build it and return it.
 
 <a name="reporting-and-carrying-on"></a>
 ### Reporting and carrying on
 
-Sometimes a failure shouldn't fail the request. If the welcome email can't be sent, the account still exists. `r.Report` logs the error and passes it to your [report hook](#reporting-errors), as a returned server error is, and the handler carries on:
+Sometimes a failure shouldn't fail the request. If the welcome email can't be sent, the account still exists. `r.Report` logs the error and passes it to your [report hook](#reporting-errors), as a server error passed to `web.Fail` is, and the handler carries on:
 
 ```go
 if err := mailer.SendWelcome(r.Context(), user); err != nil {
 	r.Report(fmt.Errorf("sending the welcome email to user %d: %w", user.ID, err))
 }
 
-return web.Created(user), nil
+return web.Created(user)
 ```
 
 <a name="panics"></a>

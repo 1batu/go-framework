@@ -27,7 +27,7 @@ func serve(t *testing.T, protect csrf.Protect) *webtest.Client {
 	cfg.App.Key = "base64:" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\x01", 32)))
 	cfg.App.Env = config.Testing
 
-	saved := func(*web.Request) (*web.Response, error) { return web.Text("saved"), nil }
+	saved := func(*web.Request) *web.Response { return web.Text("saved") }
 
 	router := routing.New()
 	route := router.Middleware(middleware.EncryptCookies{}, middleware.StartSession{}, protect)
@@ -123,7 +123,7 @@ func TestExceptedPathsSkipTheCheck(t *testing.T) {
 
 func TestProtectNeedsASession(t *testing.T) {
 	router := routing.New()
-	router.Middleware(csrf.Protect{}).Get("/", func(*web.Request) (*web.Response, error) { return web.Text("home"), nil })
+	router.Middleware(csrf.Protect{}).Get("/", func(*web.Request) *web.Response { return web.Text("home") })
 	handler, err := router.Handler()
 	if err != nil {
 		t.Fatal(err)

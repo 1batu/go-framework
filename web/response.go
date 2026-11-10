@@ -155,9 +155,15 @@ func (res *Response) Then(finish func(r *Request, res *Response) error) *Respons
 
 // Cause returns the error that Laravel rendered its own error page or JSON
 // for, or nil for any other response, including one that an error's
-// [Responder] or [Errors.Render] built.
+// [Responder] or [Errors.Render] built. On a [Fail] response that hasn't
+// been rendered yet, such as one a test gets from calling a handler, it
+// returns the error the response stands for.
 func (res *Response) Cause() error {
-	return res.cause
+	if res.cause != nil {
+		return res.cause
+	}
+
+	return res.err
 }
 
 // WithStatus sets the status code.
@@ -177,7 +183,7 @@ func (res *Response) WithHeader(key, value string) *Response {
 // WithCookie adds a cookie to the response, in place of any it has with the
 // same name, path, and domain. The cookie package builds cookies:
 //
-//	return web.Text("Saved").WithCookie(cookie.Forever("theme", "dark")), nil
+//	return web.Text("Saved").WithCookie(cookie.Forever("theme", "dark"))
 //
 // When the response is sent, a cookie without a Path, Domain, or SameSite
 // takes the session cookie's, and it is Secure when the session cookie is.
@@ -199,7 +205,7 @@ func (res *Response) Cookies() []*http.Cookie {
 // With flashes a value to the session, so the next request can read it and
 // the one after can't. Use it with a redirect:
 //
-//	return web.Back().With("status", "Profile saved."), nil
+//	return web.Back().With("status", "Profile saved.")
 //
 // It needs the route to have a session.
 func (res *Response) With(key string, value any) *Response {

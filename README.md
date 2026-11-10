@@ -19,19 +19,19 @@ func Web(route *routing.Router) {
 	route.Post("/users", store).Name("users.store")
 }
 
-func home(r *web.Request) (*web.Response, error) {
-	return web.Text("Welcome to Laravel for Go"), nil
+func home(r *web.Request) *web.Response {
+	return web.Text("Welcome to Laravel for Go")
 }
 
-func store(r *web.Request) (*web.Response, error) {
+func store(r *web.Request) *web.Response {
 	name := r.String("name")
 	if name == "" {
-		return nil, web.Abort(http.StatusUnprocessableEntity)
+		return web.Abort(http.StatusUnprocessableEntity)
 	}
 
 	// ...
 
-	return web.RedirectRoute("home", nil), nil
+	return web.RedirectRoute("home", nil)
 }
 ```
 

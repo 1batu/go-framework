@@ -65,8 +65,8 @@ func TestAFullVisitRendersThePageIntoTheRootView(t *testing.T) {
 			return inertia.Props{"app.name": "Laravel"}, nil
 		}},
 		routes: func(route *routing.Router) {
-			route.Get("/users/{user}", func(r *web.Request) (*web.Response, error) {
-				return inertia.Render("Users/Show", inertia.Props{"user": map[string]any{"name": "</script><b>Taylor</b>"}}), nil
+			route.Get("/users/{user}", func(r *web.Request) *web.Response {
+				return inertia.Render("Users/Show", inertia.Props{"user": map[string]any{"name": "</script><b>Taylor</b>"}})
 			})
 		},
 	})
@@ -104,9 +104,9 @@ func TestAnInertiaVisitReceivesThePageAsJSON(t *testing.T) {
 
 func TestAChangedAssetVersionReloadsThePageAndKeepsItsFlashData(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
-		route.Post("/posts", func(r *web.Request) (*web.Response, error) {
+		route.Post("/posts", func(r *web.Request) *web.Response {
 			inertia.Flash(r, "message", "Saved")
-			return web.Redirect("/posts"), nil
+			return web.Redirect("/posts")
 		})
 		route.Inertia("/posts", "Posts/Index")
 	}})
@@ -126,11 +126,11 @@ func TestAChangedAssetVersionReloadsThePageAndKeepsItsFlashData(t *testing.T) {
 
 func TestInertiaVisitsRedirectAsTheClientNeeds(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
-		route.Put("/posts/1", func(*web.Request) (*web.Response, error) { return web.Redirect("/posts"), nil })
-		route.Post("/posts", func(*web.Request) (*web.Response, error) { return web.Redirect("/posts"), nil })
-		route.Post("/posts/1/comments", func(*web.Request) (*web.Response, error) { return web.Redirect("/posts/1#comments"), nil })
-		route.Get("/billing", func(*web.Request) (*web.Response, error) {
-			return inertia.Location("https://billing.example.com/portal"), nil
+		route.Put("/posts/1", func(*web.Request) *web.Response { return web.Redirect("/posts") })
+		route.Post("/posts", func(*web.Request) *web.Response { return web.Redirect("/posts") })
+		route.Post("/posts/1/comments", func(*web.Request) *web.Response { return web.Redirect("/posts/1#comments") })
+		route.Get("/billing", func(*web.Request) *web.Response {
+			return inertia.Location("https://billing.example.com/portal")
 		})
 	}})
 	inertiaClient := visit(client)
@@ -160,13 +160,13 @@ func TestAPartialReloadResolvesOnlyThePropsItAsksFor(t *testing.T) {
 		}
 	}
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
-		route.Get("/users", func(r *web.Request) (*web.Response, error) {
+		route.Get("/users", func(r *web.Request) *web.Response {
 			return inertia.Render("Users/Index", inertia.Props{
 				"users":   count([]string{"Taylor"}),
 				"filters": map[string]any{"role": "admin", "sort": "name"},
 				"auth":    inertia.Always("taylor"),
 				"stats":   inertia.Optional(count(7)),
-			}), nil
+			})
 		})
 	}})
 
@@ -200,7 +200,7 @@ func TestAPartialReloadResolvesOnlyThePropsItAsksFor(t *testing.T) {
 
 func TestDeferredPropsLoadAfterThePageInTheirGroups(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
-		route.Get("/dashboard", func(r *web.Request) (*web.Response, error) {
+		route.Get("/dashboard", func(r *web.Request) *web.Response {
 			return inertia.Render("Dashboard", inertia.Props{
 				"activity": inertia.Defer(func(context.Context) (any, error) { return []string{"Signed in"}, nil }),
 				"sales":    inertia.Defer(func(context.Context) (any, error) { return 120, nil }, "reports"),
@@ -208,7 +208,7 @@ func TestDeferredPropsLoadAfterThePageInTheirGroups(t *testing.T) {
 				"feed": inertia.Defer(func(context.Context) (any, error) {
 					return nil, errors.New("the feed is down")
 				}).Rescue(),
-			}), nil
+			})
 		})
 	}})
 
@@ -226,13 +226,13 @@ func TestDeferredPropsLoadAfterThePageInTheirGroups(t *testing.T) {
 
 func TestMergeAndOncePropsDescribeThemselvesToTheClient(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
-		route.Get("/feed", func(r *web.Request) (*web.Response, error) {
+		route.Get("/feed", func(r *web.Request) *web.Response {
 			return inertia.Render("Feed", inertia.Props{
 				"posts":    inertia.Merge([]int{3, 4}).MatchOn("id"),
 				"messages": inertia.Defer(func(context.Context) (any, error) { return []int{1}, nil }).Prepend(),
 				"settings": inertia.DeepMerge(map[string]any{"theme": "dark"}),
 				"plans":    inertia.Once([]string{"pro"}),
-			}), nil
+			})
 		})
 	}})
 
@@ -252,19 +252,19 @@ func TestMergeAndOncePropsDescribeThemselvesToTheClient(t *testing.T) {
 func TestValidationErrorsReachThePageThatSentTheForm(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
 		route.Inertia("/posts/create", "Posts/Create")
-		route.Post("/posts", func(r *web.Request) (*web.Response, error) {
+		route.Post("/posts", func(r *web.Request) *web.Response {
 			var form titled
 			if err := r.Validate(&form); err != nil {
-				return nil, err
+				return web.Fail(err)
 			}
-			return web.Redirect("/posts"), nil
+			return web.Redirect("/posts")
 		})
-		route.Post("/login", func(r *web.Request) (*web.Response, error) {
+		route.Post("/login", func(r *web.Request) *web.Response {
 			var form titled
 			if err := r.ValidateIn("login", &form); err != nil {
-				return nil, err
+				return web.Fail(err)
 			}
-			return web.Redirect("/"), nil
+			return web.Redirect("/")
 		})
 	}})
 	form := visit(client).WithHeader("Referer", "http://example.com/posts/create")
@@ -285,10 +285,10 @@ func TestValidationErrorsReachThePageThatSentTheForm(t *testing.T) {
 
 func TestErrorsRenderAsTheErrorPage(t *testing.T) {
 	routes := func(route *routing.Router) {
-		route.Get("/forbidden", func(*web.Request) (*web.Response, error) { return nil, web.Abort(http.StatusForbidden) })
-		route.Get("/broken", func(*web.Request) (*web.Response, error) { return nil, errors.New("the disk is full") })
-		route.Post("/checkout", func(*web.Request) (*web.Response, error) { return nil, cardDeclined{code: "insufficient_funds"} })
-		route.Fallback(func(*web.Request) (*web.Response, error) { return nil, web.Abort(http.StatusNotFound) })
+		route.Get("/forbidden", func(*web.Request) *web.Response { return web.Abort(http.StatusForbidden) })
+		route.Get("/broken", func(*web.Request) *web.Response { return web.Fail(errors.New("the disk is full")) })
+		route.Post("/checkout", func(*web.Request) *web.Response { return web.Fail(cardDeclined{code: "insufficient_funds"}) })
+		route.Fallback(func(*web.Request) *web.Response { return web.Abort(http.StatusNotFound) })
 	}
 	client := inertiaApp(t, inertiaOptions{middleware: inertia.Middleware{ErrorPage: "Error"}, routes: routes})
 
@@ -321,8 +321,8 @@ type cardDeclined struct{ code string }
 
 func (cardDeclined) Error() string { return "Your card was declined." }
 
-func (e cardDeclined) Respond(*web.Request) (*web.Response, error) {
-	return inertia.Render("Billing/CardDeclined", inertia.Props{"code": e.code}).WithStatus(http.StatusPaymentRequired), nil
+func (e cardDeclined) Respond(*web.Request) *web.Response {
+	return inertia.Render("Billing/CardDeclined", inertia.Props{"code": e.code}).WithStatus(http.StatusPaymentRequired)
 }
 
 func TestAPageOnARouteWithoutTheMiddlewareIsAServerError(t *testing.T) {
@@ -337,15 +337,15 @@ func TestAPageOnARouteWithoutTheMiddlewareIsAServerError(t *testing.T) {
 
 func TestHistoryEncryptionAndClearing(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
-		route.Get("/account", func(r *web.Request) (*web.Response, error) {
+		route.Get("/account", func(r *web.Request) *web.Response {
 			if err := inertia.EncryptHistory(r); err != nil {
-				return nil, err
+				return web.Fail(err)
 			}
-			return inertia.Render("Account", nil), nil
+			return inertia.Render("Account", nil)
 		})
-		route.Post("/logout", func(r *web.Request) (*web.Response, error) {
+		route.Post("/logout", func(r *web.Request) *web.Response {
 			inertia.ClearHistory(r)
-			return web.Redirect("/"), nil
+			return web.Redirect("/")
 		})
 		route.Inertia("/", "Welcome")
 	}})

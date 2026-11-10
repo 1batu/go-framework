@@ -11,11 +11,11 @@ import (
 // can add headers and cookies to its response but can't see its status or
 // its body.
 func WrapHandler(handler http.Handler) Handler {
-	return func(r *Request) (*Response, error) {
+	return func(r *Request) *Response {
 		res := newResponse("", nil)
 		res.stream = func(w http.ResponseWriter, r *Request) { handler.ServeHTTP(w, r.Request) }
 
-		return res, nil
+		return res
 	}
 }
 
@@ -29,7 +29,7 @@ func WrapHandler(handler http.Handler) Handler {
 // or a stream has no body to show it, so the middleware can change only the
 // headers of those.
 func WrapMiddleware(middleware func(http.Handler) http.Handler) Middleware {
-	return MiddlewareFunc(func(r *Request, next Next) (*Response, error) {
+	return MiddlewareFunc(func(r *Request, next Next) *Response {
 		var inner *Response
 		handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
 			inner = next(r.WithHTTP(hr))
@@ -53,7 +53,7 @@ func WrapMiddleware(middleware func(http.Handler) http.Handler) Middleware {
 			}
 		}
 
-		return res, nil
+		return res
 	})
 }
 

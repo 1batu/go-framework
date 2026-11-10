@@ -20,10 +20,10 @@ type EncryptCookies struct {
 
 type encryptedCookiesKey struct{}
 
-func (m EncryptCookies) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m EncryptCookies) Handle(r *web.Request, next web.Next) *web.Response {
 	encrypter, err := r.Encrypter()
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	received := []*http.Cookie{}
@@ -51,12 +51,12 @@ func (m EncryptCookies) Handle(r *web.Request, next web.Next) (*web.Response, er
 
 		encrypted := *c
 		if encrypted.Value, err = cookie.Encrypt(encrypter, c.Name, c.Value); err != nil {
-			return nil, err
+			return web.Fail(err)
 		}
 		cookies[i] = &encrypted
 	}
 
-	return res, nil
+	return res
 }
 
 func (m EncryptCookies) encrypts(name string) bool {

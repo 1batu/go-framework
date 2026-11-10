@@ -9,8 +9,8 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func echo(r *web.Request) (*web.Response, error) {
-	return web.JSON(r.All()), nil
+func echo(r *web.Request) *web.Response {
+	return web.JSON(r.All())
 }
 
 func TestStringsAreTrimmedExceptPasswords(t *testing.T) {

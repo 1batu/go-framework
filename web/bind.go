@@ -21,7 +21,7 @@ import (
 //		Avatar *web.Upload `json:"avatar"`
 //	}
 //	if err := r.Bind(&form); err != nil {
-//		return nil, err
+//		return web.Fail(err)
 //	}
 //
 // A missing field keeps its zero value. A value of the wrong type is an

@@ -49,27 +49,27 @@ func viewApp(t *testing.T, fsys fstest.MapFS, debug bool) laravel.Options {
 		Views:     fsys,
 		ViewFuncs: template.FuncMap{"shout": strings.ToUpper},
 		Routes: laravel.Routes{Web: func(route *routing.Router) {
-			route.Get("/posts/create", func(*web.Request) (*web.Response, error) {
-				return web.View("posts.create", nil), nil
+			route.Get("/posts/create", func(*web.Request) *web.Response {
+				return web.View("posts.create", nil)
 			})
-			route.Get("/posts/create/form", func(*web.Request) (*web.Response, error) {
-				return web.View("posts.create", nil).Fragment("form"), nil
+			route.Get("/posts/create/form", func(*web.Request) *web.Response {
+				return web.View("posts.create", nil).Fragment("form")
 			})
-			route.Post("/posts", func(r *web.Request) (*web.Response, error) {
+			route.Post("/posts", func(r *web.Request) *web.Response {
 				var form titled
 				if err := r.Validate(&form); err != nil {
-					return nil, err
+					return web.Fail(err)
 				}
-				return web.NoContent(), nil
+				return web.NoContent()
 			})
-			route.Get("/posts/{post}", func(*web.Request) (*web.Response, error) { return web.Text("post"), nil }).Name("posts.show")
-			route.Get("/about", func(*web.Request) (*web.Response, error) {
-				return web.View("about", map[string]any{"name": "Laravel"}), nil
+			route.Get("/posts/{post}", func(*web.Request) *web.Response { return web.Text("post") }).Name("posts.show")
+			route.Get("/about", func(*web.Request) *web.Response {
+				return web.View("about", map[string]any{"name": "Laravel"})
 			})
 			route.View("/about-us", "about")
-			route.Get("/missing", func(*web.Request) (*web.Response, error) { return web.View("nowhere", nil), nil })
-			route.Get("/forbidden", func(*web.Request) (*web.Response, error) { return nil, web.Abort(http.StatusForbidden) })
-			route.Get("/component", func(*web.Request) (*web.Response, error) { return web.Component(greeting("Taylor")), nil })
+			route.Get("/missing", func(*web.Request) *web.Response { return web.View("nowhere", nil) })
+			route.Get("/forbidden", func(*web.Request) *web.Response { return web.Abort(http.StatusForbidden) })
+			route.Get("/component", func(*web.Request) *web.Response { return web.Component(greeting("Taylor")) })
 		}},
 	}
 }

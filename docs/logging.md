@@ -76,15 +76,15 @@ import (
 	"app/store"
 )
 
-func Store(r *web.Request) (*web.Response, error) {
+func Store(r *web.Request) *web.Response {
 	order, err := store.PlaceOrder(r.Context(), r.Int("product"))
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	slog.InfoContext(r.Context(), "Order placed.", "order", order.ID, "total", order.Total)
 
-	return web.Created(order), nil
+	return web.Created(order)
 }
 ```
 
@@ -151,7 +151,7 @@ log.InfoContext(ctx, "Receipt sent.")
 <a name="errors-and-panics"></a>
 ## Errors and panics
 
-You don't log an error that you return from a handler. Laravel [reports](errors.md#reporting-errors) each server error at the `error` level, with the error's message and the request's method and path. A panic is reported the same way.
+You don't log an error that a handler passes to `web.Fail`. Laravel [reports](errors.md#reporting-errors) each server error at the `error` level, with the error's message and the request's method and path. A panic is reported the same way.
 
 Log an error yourself only when you handle it and carry on. [`r.Report`](errors.md#reporting-and-carrying-on) does that and also passes the error to your error tracker.
 

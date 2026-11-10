@@ -21,7 +21,7 @@
 //
 //	var form StorePost
 //	if err := r.Validate(&form); err != nil {
-//		return nil, err
+//		return web.Fail(err)
 //	}
 //
 // The rules themselves are in the rule package.

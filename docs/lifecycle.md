@@ -67,7 +67,7 @@ The router then finds the route. Routes with a [domain](routing.md#domain-routin
 
 The route's [timeout](routing.md#timeouts) starts, and the request passes through the route's middleware: first the middleware of its group, such as the `web` group's encrypted cookies, session, and CSRF protection, then the middleware you added to the route itself.
 
-After the middleware, Laravel reads the request's body, so a body that's malformed or too large fails before your code sees it. Then it calls your [handler](handlers.md), which returns a response or an error.
+After the middleware, Laravel reads the request's body, so a body that's malformed or too large fails before your code sees it. Then it calls your [handler](handlers.md), which returns a response.
 
 <a name="sending-the-response"></a>
 ### Sending the response

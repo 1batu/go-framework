@@ -37,8 +37,8 @@ package greetings
 
 import "github.com/laravel/go-framework/web"
 
-func Show(r *web.Request) (*web.Response, error) {
-	return web.View("greeting", map[string]any{"name": "James"}), nil
+func Show(r *web.Request) *web.Response {
+	return web.View("greeting", map[string]any{"name": "James"})
 }
 ```
 
@@ -58,7 +58,7 @@ route.View("/about", "about")
 Views may live in subdirectories of `resources/views`. Use dots to name them, so `resources/views/admin/profile.html` is `admin.profile`:
 
 ```go
-return web.View("admin.profile", map[string]any{"name": "Taylor"}), nil
+return web.View("admin.profile", map[string]any{"name": "Taylor"})
 ```
 
 Views refer to each other by the same names, as in `{{template "layouts.app" .}}`.
@@ -69,13 +69,13 @@ Views refer to each other by the same names, as in `{{template "layouts.app" .}}
 A view's data is any Go value. A map gives each key to the view as a field, so this view may loop over `.users` and display `{{.title}}`:
 
 ```go
-func Index(r *web.Request) (*web.Response, error) {
+func Index(r *web.Request) *web.Response {
 	users, err := store.Users(r.Context())
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.View("users.index", map[string]any{"users": users, "title": "Users"}), nil
+	return web.View("users.index", map[string]any{"users": users, "title": "Users"})
 }
 ```
 
@@ -105,7 +105,7 @@ A page that updates part of itself, such as with [htmx](https://htmx.org), asks 
 Then render only that block with `Fragment`:
 
 ```go
-return web.View("posts.create", data).Fragment("form"), nil
+return web.View("posts.create", data).Fragment("form")
 ```
 
 The full page and the fragment come from the same file, so they never drift apart.
@@ -171,8 +171,8 @@ A `//go:embed` directive only reaches files in its own package's directory or be
 A handler may return any component with a `Render(ctx context.Context, w io.Writer) error` method, such as one written with [templ](https://templ.guide), through `web.Component`:
 
 ```go
-func Show(r *web.Request) (*web.Response, error) {
-	return web.Component(components.Greeting("Taylor")), nil
+func Show(r *web.Request) *web.Response {
+	return web.Component(components.Greeting("Taylor"))
 }
 ```
 

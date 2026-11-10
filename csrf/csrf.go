@@ -44,18 +44,18 @@ type Protect struct {
 	AllowSameSite bool
 }
 
-func (m Protect) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m Protect) Handle(r *web.Request, next web.Next) *web.Response {
 	if !r.HasSession() {
-		return nil, web.Abortf(http.StatusInternalServerError, "csrf: Protect needs a session: it must run inside the StartSession middleware")
+		return web.Abortf(http.StatusInternalServerError, "csrf: Protect needs a session: it must run inside the StartSession middleware")
 	}
 
 	if err := m.check(r); err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	res := next(r)
 	if m.OriginOnly {
-		return res, nil
+		return res
 	}
 
 	// The token read here is the one after the handler ran, which may have
@@ -66,7 +66,7 @@ func (m Protect) Handle(r *web.Request, next web.Next) (*web.Response, error) {
 		token.MaxAge = int(session.Lifetime / time.Second)
 	}
 
-	return res.WithCookie(token), nil
+	return res.WithCookie(token)
 }
 
 func (m Protect) check(r *web.Request) error {
@@ -82,7 +82,7 @@ func (m Protect) check(r *web.Request) error {
 	case site == "same-origin", site == "same-site" && m.AllowSameSite:
 		return nil
 	case m.OriginOnly:
-		return web.Abortf(http.StatusForbidden, "Origin mismatch.")
+		return &web.Error{Status: http.StatusForbidden, Message: "Origin mismatch."}
 	}
 
 	sent, err := token(r)
@@ -90,7 +90,7 @@ func (m Protect) check(r *web.Request) error {
 		return err
 	}
 	if sent == "" || subtle.ConstantTimeCompare([]byte(sent), []byte(r.Session().Token())) != 1 {
-		return web.Abortf(419, "CSRF token mismatch.")
+		return &web.Error{Status: 419, Message: "CSRF token mismatch."}
 	}
 
 	return nil

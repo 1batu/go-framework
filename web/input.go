@@ -193,7 +193,7 @@ func (r *Request) readMultipart(boundary string) (map[string]any, error) {
 		}
 
 		if uploads++; limits.Files >= 0 && uploads > limits.Files {
-			return nil, Abortf(http.StatusRequestEntityTooLarge, "The request may not upload more than %s.", count(limits.Files, "file"))
+			return nil, &Error{Status: http.StatusRequestEntityTooLarge, Message: fmt.Sprintf("The request may not upload more than %s.", count(limits.Files, "file"))}
 		}
 		file, err := r.saveUpload(part)
 		if err != nil {
@@ -233,7 +233,7 @@ func (r *Request) saveUpload(part *multipart.Part) (*Upload, error) {
 }
 
 func tooManyFields(limit int) error {
-	return Abortf(http.StatusRequestEntityTooLarge, "The request may not have more than %s.", count(limit, "field"))
+	return &Error{Status: http.StatusRequestEntityTooLarge, Message: fmt.Sprintf("The request may not have more than %s.", count(limit, "field"))}
 }
 
 func count(n int, noun string) string {
@@ -515,7 +515,7 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 }
 
 func tooLarge(limit int64) error {
-	return Abortf(http.StatusRequestEntityTooLarge, "The request body may not be larger than %s.", size(limit))
+	return &Error{Status: http.StatusRequestEntityTooLarge, Message: fmt.Sprintf("The request body may not be larger than %s.", size(limit))}
 }
 
 func (b *limitedBody) Close() error {

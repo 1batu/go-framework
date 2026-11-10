@@ -25,9 +25,9 @@ const peeked = 64 << 10
 // unread. Put the field before a form's file inputs.
 type SpoofMethods struct{}
 
-func (SpoofMethods) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (SpoofMethods) Handle(r *web.Request, next web.Next) *web.Response {
 	if r.Method != http.MethodPost {
-		return next(r), nil
+		return next(r)
 	}
 
 	method := r.Header.Get("X-HTTP-Method-Override")
@@ -40,7 +40,7 @@ func (SpoofMethods) Handle(r *web.Request, next web.Next) (*web.Response, error)
 		r.Method = method
 	}
 
-	return next(r), nil
+	return next(r)
 }
 
 // methodField returns the _method field of a form body, or "". The body

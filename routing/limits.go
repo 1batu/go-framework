@@ -87,7 +87,7 @@ func (route *Route) within(handler web.Handler) web.Handler {
 		return handler
 	}
 
-	return func(r *web.Request) (*web.Response, error) {
+	return func(r *web.Request) *web.Response {
 		timedOut := fmt.Errorf("routing: %s took longer than %s to answer", route, timeout)
 
 		// The context stays live after an answer in time, since a streamed
@@ -101,16 +101,16 @@ func (route *Route) within(handler web.Handler) web.Handler {
 
 		select {
 		case res := <-answered:
-			return res, nil
+			return res
 		case <-ctx.Done():
 			cause := context.Cause(ctx)
 			if cause != timedOut && cause != web.ErrShutdown {
 				// The visitor left, and the handler's answer is still the
 				// one to log.
-				return <-answered, nil
+				return <-answered
 			}
 
-			return nil, &web.Error{Status: http.StatusServiceUnavailable, Err: cause}
+			return web.Fail(&web.Error{Status: http.StatusServiceUnavailable, Err: cause})
 		}
 	}
 }

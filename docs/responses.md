@@ -22,7 +22,7 @@
 <a name="creating-responses"></a>
 ## Creating responses
 
-Every [handler](handlers.md) returns a `*web.Response` and an error. The `web` package has a function for each kind of response, and each returns a value you may keep changing before you return it.
+Every [handler](handlers.md) returns a `*web.Response`. The `web` package has a function for each kind of response, and each returns a value you may keep changing before you return it.
 
 <a name="text-and-json"></a>
 ### Text and JSON
@@ -34,11 +34,11 @@ package users
 
 import "github.com/laravel/go-framework/web"
 
-func Show(r *web.Request) (*web.Response, error) {
+func Show(r *web.Request) *web.Response {
 	return web.JSON(map[string]any{
 		"name":  "Taylor",
 		"roles": []string{"admin"},
-	}), nil
+	})
 }
 ```
 
@@ -50,13 +50,13 @@ func Show(r *web.Request) (*web.Response, error) {
 `web.HTML` returns a string as an HTML page, such as a fragment that another library rendered:
 
 ```go
-return web.HTML("<p>Your order has shipped.</p>"), nil
+return web.HTML("<p>Your order has shipped.</p>")
 ```
 
 `web.HTML` sends the string as it is, so escape any value you put in it. For a whole page, return a [view](views.md), which escapes every value for you, or an [Inertia page](inertia.md), as the skeleton's welcome page does:
 
 ```go
-return web.View("orders.show", map[string]any{"order": order}), nil
+return web.View("orders.show", map[string]any{"order": order})
 ```
 
 <a name="created-and-no-content"></a>
@@ -65,9 +65,9 @@ return web.View("orders.show", map[string]any{"order": order}), nil
 An API that stores something new answers with a `201`, and one that has nothing to say answers with a `204`:
 
 ```go
-return web.Created(user), nil
+return web.Created(user)
 
-return web.NoContent(), nil
+return web.NoContent()
 ```
 
 <a name="status-codes-and-headers"></a>
@@ -80,10 +80,10 @@ import "net/http"
 
 return web.JSON(report).
 	WithStatus(http.StatusAccepted).
-	WithHeader("X-Report-Id", report.ID), nil
+	WithHeader("X-Report-Id", report.ID)
 ```
 
-To answer with an error status, return an error and let Laravel render it, as in `web.Abort(http.StatusNotFound)`. The [error handling guide](errors.md) explains why that's better than building the response yourself.
+To answer with an error status, return `web.Abort(http.StatusNotFound)` or `web.Fail(err)`, and let Laravel render the error. The [error handling guide](errors.md) explains why that's better than building the response yourself.
 
 To set caching headers on a route, use the [`CacheHeaders` middleware](middleware.md#cache-headers).
 
@@ -95,7 +95,7 @@ To set caching headers on a route, use the [`CacheHeaders` middleware](middlewar
 ```go
 import "github.com/laravel/go-framework/cookie"
 
-return web.Back().WithCookie(cookie.Forever("theme", "dark")), nil
+return web.Back().WithCookie(cookie.Forever("theme", "dark"))
 ```
 
 <a name="redirects"></a>
@@ -104,9 +104,9 @@ return web.Back().WithCookie(cookie.Forever("theme", "dark")), nil
 `web.Redirect` sends the visitor to a path or a URL, and `web.Back` sends them to the page they came from, which suits a form that failed:
 
 ```go
-return web.Redirect("/dashboard"), nil
+return web.Redirect("/dashboard")
 
-return web.Back(), nil
+return web.Back()
 ```
 
 `web.Back` uses the request's `Referer` header, then the last page the [session](session.md) saw, then the home page.
@@ -122,13 +122,13 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-return web.RedirectRoute("users.show", urls.Params{"user": user.ID}), nil
+return web.RedirectRoute("users.show", urls.Params{"user": user.ID})
 ```
 
 Pass `nil` for a route without parameters. `WithFragment` adds the part of the URL after `#`:
 
 ```go
-return web.RedirectRoute("posts.show", urls.Params{"post": post.ID}).WithFragment("comments"), nil
+return web.RedirectRoute("posts.show", urls.Params{"post": post.ID}).WithFragment("comments")
 ```
 
 <a name="redirecting-with-flashed-session-data"></a>
@@ -137,7 +137,7 @@ return web.RedirectRoute("posts.show", urls.Params{"post": post.ID}).WithFragmen
 After a form succeeds, you usually redirect and show a message on the next page. `With` [flashes](session.md#flash-data) a value to the session, where the next request can read it and the one after can't:
 
 ```go
-return web.RedirectRoute("profile.edit", nil).With("status", "Profile saved."), nil
+return web.RedirectRoute("profile.edit", nil).With("status", "Profile saved.")
 ```
 
 The next page reads the message from the session:
@@ -149,7 +149,7 @@ status, _ := session.Value[string](r.Session(), "status")
 When a form fails, `WithInput` flashes what the visitor typed, so the form can [show it again](requests.md#old-input):
 
 ```go
-return web.Back().WithInput(r.All()).With("error", "That email is taken."), nil
+return web.Back().WithInput(r.All()).With("error", "That email is taken.")
 ```
 
 Both need a route with a session, so use them on `web` routes.
@@ -160,7 +160,7 @@ Both need a route with a session, so use them on `web` routes.
 A redirect is a `302 Found` unless you say otherwise. For a page that has moved for good, set a `301` with `WithStatus`, or register a [redirect route](routing.md#redirect-routes) and write no handler:
 
 ```go
-return web.Redirect("/pricing").WithStatus(http.StatusMovedPermanently), nil
+return web.Redirect("/pricing").WithStatus(http.StatusMovedPermanently)
 ```
 
 <a name="files"></a>
@@ -172,7 +172,7 @@ return web.Redirect("/pricing").WithStatus(http.StatusMovedPermanently), nil
 `web.Download` sends a file on disk and tells the browser to save it. The second argument is the name the visitor sees, or `""` to use the file's own name:
 
 ```go
-return web.Download("storage/invoices/2026-11.pdf", "invoice.pdf"), nil
+return web.Download("storage/invoices/2026-11.pdf", "invoice.pdf")
 ```
 
 A relative path starts at your application's [base path](configuration.md#the-base-path). A file that doesn't exist is a `404`.
@@ -182,7 +182,7 @@ To delete a temporary file once it has been sent, register the removal with the 
 ```go
 r.OnFinish(func() { os.Remove(path) })
 
-return web.Download(path, "export.csv"), nil
+return web.Download(path, "export.csv")
 ```
 
 <a name="file-responses"></a>
@@ -191,7 +191,7 @@ return web.Download(path, "export.csv"), nil
 `web.File` sends a file for the browser to show, such as an image or a PDF:
 
 ```go
-return web.File("storage/reports/summary.pdf"), nil
+return web.File("storage/reports/summary.pdf")
 ```
 
 Both `web.File` and `web.Download` take the content type from the file's extension. They answer range and conditional requests, so a browser can cache the file, seek within a video, and resume a download that was cut off.
@@ -212,7 +212,7 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func Export(r *web.Request) (*web.Response, error) {
+func Export(r *web.Request) *web.Response {
 	var buffer bytes.Buffer
 
 	rows := csv.NewWriter(&buffer)
@@ -220,7 +220,7 @@ func Export(r *web.Request) (*web.Response, error) {
 	rows.Write([]string{"Taylor", "taylor@example.com"})
 	rows.Flush()
 
-	return web.Attachment("users.csv", &buffer), nil
+	return web.Attachment("users.csv", &buffer)
 }
 ```
 
@@ -241,10 +241,10 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func Answer(r *web.Request) (*web.Response, error) {
+func Answer(r *web.Request) *web.Response {
 	words, err := assistant.Ask(r.Context(), r.String("question"))
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	return web.Stream(func(w io.Writer) error {
@@ -255,7 +255,7 @@ func Answer(r *web.Request) (*web.Response, error) {
 		}
 
 		return nil
-	}), nil
+	})
 }
 ```
 
@@ -279,10 +279,10 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func Index(r *web.Request) (*web.Response, error) {
+func Index(r *web.Request) *web.Response {
 	var users iter.Seq[store.User] = store.EachUser(r.Context())
 
-	return web.StreamJSON(users), nil
+	return web.StreamJSON(users)
 }
 ```
 
@@ -300,7 +300,7 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func Updates(r *web.Request) (*web.Response, error) {
+func Updates(r *web.Request) *web.Response {
 	added := board.Subscribe(r.Context())
 
 	return web.Events(func(yield func(web.Event) bool) {
@@ -309,7 +309,7 @@ func Updates(r *web.Request) (*web.Response, error) {
 				return
 			}
 		}
-	}), nil
+	})
 }
 ```
 
@@ -324,7 +324,7 @@ return web.EventStream{
 	Events:    events,
 	KeepAlive: 30 * time.Second,
 	NoEnd:     true,
-}.Response(), nil
+}.Response()
 ```
 
 <a name="testing"></a>

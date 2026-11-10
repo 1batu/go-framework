@@ -17,13 +17,13 @@ type ValidateSignature struct {
 	Ignore []string
 }
 
-func (m ValidateSignature) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m ValidateSignature) Handle(r *web.Request, next web.Next) *web.Response {
 	switch err := r.URLs().Verify(r.URL.EscapedPath(), r.URL.RawQuery, m.Ignore...); {
 	case errors.Is(err, urls.ErrExpired):
-		return nil, &web.Error{Status: http.StatusForbidden, Message: "This link has expired.", Err: err}
+		return web.Fail(&web.Error{Status: http.StatusForbidden, Message: "This link has expired.", Err: err})
 	case err != nil:
-		return nil, &web.Error{Status: http.StatusForbidden, Message: "Invalid signature.", Err: err}
+		return web.Fail(&web.Error{Status: http.StatusForbidden, Message: "Invalid signature.", Err: err})
 	}
 
-	return next(r), nil
+	return next(r)
 }

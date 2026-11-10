@@ -23,18 +23,18 @@ type TrustHosts struct {
 	Hosts []string
 }
 
-func (m TrustHosts) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m TrustHosts) Handle(r *web.Request, next web.Next) *web.Response {
 	cfg := r.Config()
 	if cfg.App.Env == config.Local || cfg.App.Env == config.Testing {
-		return next(r), nil
+		return next(r)
 	}
 
 	host := strings.ToLower(r.Hostname())
 	if !m.trusts(host, cfg.App.URL) {
-		return nil, web.Abortf(http.StatusBadRequest, "The host `%s` isn't trusted.", host)
+		return web.Abortf(http.StatusBadRequest, "The host `%s` isn't trusted.", host)
 	}
 
-	return next(r), nil
+	return next(r)
 }
 
 func (m TrustHosts) trusts(host, appURL string) bool {

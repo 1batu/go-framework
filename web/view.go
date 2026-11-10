@@ -17,7 +17,7 @@ import (
 // data, such as a map or a struct. The name uses dots for directories, so
 // admin.profile is admin/profile.html:
 //
-//	return web.View("posts.create", map[string]any{"tags": tags}), nil
+//	return web.View("posts.create", map[string]any{"tags": tags})
 //
 // The view renders when the response is sent, so middleware may still
 // change the response. A view that doesn't exist or fails to render makes

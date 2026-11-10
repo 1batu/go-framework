@@ -42,20 +42,20 @@ func client(t *testing.T, handler web.Handler) *webtest.Client {
 func TestMiddlewareRunsOutsideInAndSeesTheResponse(t *testing.T) {
 	var order []string
 	tag := func(name string) web.Middleware {
-		return web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+		return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 			order = append(order, name+" before")
 			res := next(r)
 			order = append(order, name+" after")
 			res.Header.Add("X-Seen-By", name)
 
-			return res, nil
+			return res
 		})
 	}
 
-	handler := web.Handler(func(r *web.Request) (*web.Response, error) {
+	handler := web.Handler(func(r *web.Request) *web.Response {
 		order = append(order, "handler")
 
-		return nil, web.Abort(http.StatusNotFound)
+		return web.Abort(http.StatusNotFound)
 	}).Through(tag("outer"), tag("inner"))
 
 	res := client(t, handler).Get("/")
@@ -92,7 +92,7 @@ func TestStackRemovesAndReplacesByType(t *testing.T) {
 
 func TestServerErrorsAreHiddenAndReported(t *testing.T) {
 	failure := errors.New("the database password is hunter2")
-	k, logs := kernel(func(*web.Request) (*web.Response, error) { return nil, failure })
+	k, logs := kernel(func(*web.Request) *web.Response { return web.Fail(failure) })
 
 	var reported error
 	k.Errors.Report = func(_ *web.Request, err error) { reported = err }
@@ -109,8 +109,22 @@ func TestServerErrorsAreHiddenAndReported(t *testing.T) {
 	}
 }
 
+func TestFailingWithANilErrorIsAReportedServerError(t *testing.T) {
+	var err error
+	k, _ := kernel(func(*web.Request) *web.Response { return web.Fail(err) })
+
+	var reported error
+	k.Errors.Report = func(_ *web.Request, err error) { reported = err }
+
+	webtest.New(t, k).GetJSON("/").AssertStatus(http.StatusInternalServerError)
+
+	if reported == nil || !strings.Contains(reported.Error(), "Fail") {
+		t.Errorf("reported %v, want an error that names Fail", reported)
+	}
+}
+
 func TestDebugModeShowsServerErrors(t *testing.T) {
-	k, _ := kernel(func(*web.Request) (*web.Response, error) { panic("boom") })
+	k, _ := kernel(func(*web.Request) *web.Response { panic("boom") })
 	k.Config = config.Default()
 	k.Config.App.Debug = true
 
@@ -123,8 +137,8 @@ func TestDebugModeShowsServerErrors(t *testing.T) {
 }
 
 func TestClientErrorsAreShownAndNotReported(t *testing.T) {
-	k, _ := kernel(func(*web.Request) (*web.Response, error) {
-		return nil, &web.Error{Status: http.StatusPaymentRequired, Message: "Upgrade <now>.", Header: http.Header{"X-Plan": {"free"}}}
+	k, _ := kernel(func(*web.Request) *web.Response {
+		return web.Fail(&web.Error{Status: http.StatusPaymentRequired, Message: "Upgrade <now>.", Header: http.Header{"X-Plan": {"free"}}})
 	})
 	k.Errors.Report = func(_ *web.Request, err error) { t.Errorf("reported %v", err) }
 
@@ -142,7 +156,7 @@ func (teapot) Error() string   { return "short and stout" }
 func (teapot) StatusCode() int { return http.StatusTeapot }
 
 func TestAnErrorChoosesItsStatus(t *testing.T) {
-	handler := func(*web.Request) (*web.Response, error) { return nil, fmt.Errorf("brewing: %w", teapot{}) }
+	handler := func(*web.Request) *web.Response { return web.Fail(fmt.Errorf("brewing: %w", teapot{})) }
 
 	client(t, handler).GetJSON("/").
 		AssertStatus(http.StatusTeapot).
@@ -150,8 +164,8 @@ func TestAnErrorChoosesItsStatus(t *testing.T) {
 }
 
 func TestErrorHooksRenderAndWrapResponses(t *testing.T) {
-	k, _ := kernel(func(r *web.Request) (*web.Response, error) {
-		return nil, web.Abort(r.Int("status"))
+	k, _ := kernel(func(r *web.Request) *web.Response {
+		return web.Abort(r.Int("status"))
 	})
 	k.Errors.Render = func(_ *web.Request, err error) *web.Response {
 		if web.StatusOf(err) == http.StatusGone {
@@ -170,8 +184,8 @@ func TestErrorHooksRenderAndWrapResponses(t *testing.T) {
 }
 
 func TestRequestIDIsKeptOrMade(t *testing.T) {
-	c := client(t, func(r *web.Request) (*web.Response, error) {
-		return web.Text(r.ID() + " " + web.RequestID(r.Context())), nil
+	c := client(t, func(r *web.Request) *web.Response {
+		return web.Text(r.ID() + " " + web.RequestID(r.Context()))
 	})
 
 	c.WithHeader("X-Request-Id", "edge-1.a:b_c").Get("/").
@@ -186,7 +200,7 @@ func TestRequestIDIsKeptOrMade(t *testing.T) {
 }
 
 func TestHealthCheckSkipsTheHandler(t *testing.T) {
-	k, logs := kernel(func(*web.Request) (*web.Response, error) { return web.Text("handled"), nil })
+	k, logs := kernel(func(*web.Request) *web.Response { return web.Text("handled") })
 	k.Health = "/up"
 	c := webtest.New(t, k)
 
@@ -204,7 +218,7 @@ func TestTrailingSlashesAreTrimmedExceptOnPublicDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	k, _ := kernel(func(r *web.Request) (*web.Response, error) { return web.Text(r.URL.Path), nil })
+	k, _ := kernel(func(r *web.Request) *web.Response { return web.Text(r.URL.Path) })
 	k.Public = public
 	c := webtest.New(t, k)
 
@@ -216,8 +230,8 @@ func TestTrailingSlashesAreTrimmedExceptOnPublicDirectories(t *testing.T) {
 }
 
 func TestForwardedHeadersCountOnlyFromTrustedProxies(t *testing.T) {
-	describe := func(r *web.Request) (*web.Response, error) {
-		return web.Text(fmt.Sprintf("%s %s %q", r.IP(), r.Root(), r.Header.Get("X-Forwarded-For"))), nil
+	describe := func(r *web.Request) *web.Response {
+		return web.Text(fmt.Sprintf("%s %s %q", r.IP(), r.Root(), r.Header.Get("X-Forwarded-For")))
 	}
 	forwarded := func(c *webtest.Client) *webtest.Response {
 		request := httptest.NewRequest(http.MethodGet, "http://internal.test/", nil)
@@ -248,7 +262,7 @@ func TestForwardedHeadersCountOnlyFromTrustedProxies(t *testing.T) {
 }
 
 func TestAHostThatCouldMisleadURLGenerationIsReplaced(t *testing.T) {
-	c := client(t, func(r *web.Request) (*web.Response, error) { return web.Text(r.Root()), nil })
+	c := client(t, func(r *web.Request) *web.Response { return web.Text(r.Root()) })
 
 	for host, want := range map[string]string{
 		"example.com:8080":      "http://example.com:8080",
@@ -266,7 +280,7 @@ func TestAHostThatCouldMisleadURLGenerationIsReplaced(t *testing.T) {
 }
 
 func TestInputMergesTheQueryWithTheBody(t *testing.T) {
-	echo := func(r *web.Request) (*web.Response, error) { return web.JSON(r.All()), nil }
+	echo := func(r *web.Request) *web.Response { return web.JSON(r.All()) }
 	c := client(t, echo)
 
 	c.PostJSON("/?page=2&name=query", map[string]any{"name": "body", "user": map[string]any{"age": 30}}).
@@ -278,10 +292,13 @@ func TestInputMergesTheQueryWithTheBody(t *testing.T) {
 
 func TestInputAccessors(t *testing.T) {
 	var r *web.Request
-	c := client(t, func(request *web.Request) (*web.Response, error) {
+	c := client(t, func(request *web.Request) *web.Response {
 		r = request
+		if err := r.ParseInput(); err != nil {
+			return web.Fail(err)
+		}
 
-		return nil, r.ParseInput()
+		return nil
 	})
 	c.PostJSON("/?q=shoes", map[string]any{
 		"user":   map[string]any{"name": "Taylor", "age": 38, "admin": true},
@@ -338,8 +355,8 @@ func TestInputAccessors(t *testing.T) {
 }
 
 func TestTransformCleansInputBeforeAndAfterTheBodyIsRead(t *testing.T) {
-	handler := web.Handler(func(r *web.Request) (*web.Response, error) { return web.JSON(r.All()), nil }).
-		Through(web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+	handler := web.Handler(func(r *web.Request) *web.Response { return web.JSON(r.All()) }).
+		Through(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 			r.Transform(func(key string, value any) any {
 				if text, ok := value.(string); ok && key != "password" {
 					return strings.TrimSpace(text)
@@ -348,7 +365,7 @@ func TestTransformCleansInputBeforeAndAfterTheBodyIsRead(t *testing.T) {
 				return value
 			})
 
-			return next(r), nil
+			return next(r)
 		}))
 
 	client(t, handler).PostJSON("/?q=+shoes+", map[string]any{"names": []string{" a ", "b "}, "password": " secret "}).
@@ -356,7 +373,13 @@ func TestTransformCleansInputBeforeAndAfterTheBodyIsRead(t *testing.T) {
 }
 
 func TestMalformedBodiesAreBadRequests(t *testing.T) {
-	c := client(t, func(r *web.Request) (*web.Response, error) { return nil, r.ParseInput() })
+	c := client(t, func(r *web.Request) *web.Response {
+		if err := r.ParseInput(); err != nil {
+			return web.Fail(err)
+		}
+
+		return nil
+	})
 
 	malformed := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":`))
 	malformed.Header.Set("Content-Type", "application/json")
@@ -378,13 +401,13 @@ func TestBindDecodesInputAndNamesInvalidFields(t *testing.T) {
 		Nick    *string  `json:"nick"`
 		Skipped string   `json:"-"`
 	}
-	handler := func(r *web.Request) (*web.Response, error) {
+	handler := func(r *web.Request) *web.Response {
 		var input form
 		if err := r.Bind(&input); err != nil {
-			return nil, err
+			return web.Fail(err)
 		}
 
-		return web.JSON(input), nil
+		return web.JSON(input)
 	}
 	c := client(t, handler)
 
@@ -405,19 +428,19 @@ func TestBindDecodesInputAndNamesInvalidFields(t *testing.T) {
 }
 
 func TestBodyAndFieldLimits(t *testing.T) {
-	handler := web.Handler(func(r *web.Request) (*web.Response, error) {
+	handler := web.Handler(func(r *web.Request) *web.Response {
 		if err := r.ParseInput(); err != nil {
-			return nil, err
+			return web.Fail(err)
 		}
 
-		return web.Text("read"), nil
-	}).Through(web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+		return web.Text("read")
+	}).Through(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 		// Middleware sets the limit after the kernel has wrapped the body.
 		limits := r.Limits()
 		limits.Body, limits.Uploads, limits.Fields, limits.Files = 64, 1024, 2, 1
 		r.SetLimits(limits)
 
-		return next(r), nil
+		return next(r)
 	}))
 	c := client(t, handler).WithHeader("Accept", "application/json")
 
@@ -448,33 +471,33 @@ func TestUploadsAreSniffedAndRemovedAfterTheResponse(t *testing.T) {
 	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89")
 	var kept string
 
-	handler := func(r *web.Request) (*web.Response, error) {
+	handler := func(r *web.Request) *web.Response {
 		var form struct {
 			Title  string        `json:"title"`
 			Avatar *web.Upload   `json:"avatar"`
 			Photos []*web.Upload `json:"photos"`
 		}
 		if err := r.Bind(&form); err != nil {
-			return nil, err
+			return web.Fail(err)
 		}
 
 		avatar := r.File("avatar")
 		kept = avatar.Path()
 		file, err := avatar.Open()
 		if err != nil {
-			return nil, err
+			return web.Fail(err)
 		}
 		defer file.Close()
 		content, err := io.ReadAll(file)
 		if err != nil {
-			return nil, err
+			return web.Fail(err)
 		}
 
 		return web.JSON(map[string]any{
 			"title": form.Title, "bound": form.Avatar == avatar, "photos": len(form.Photos),
 			"name": avatar.Name, "size": avatar.Size, "type": avatar.ContentType(), "extension": avatar.Extension(),
 			"intact": bytes.Equal(content, png), "has": r.HasFile("avatar"), "missing": r.HasFile("nope"),
-		}), nil
+		})
 	}
 
 	// The client claims a text file with a path for a name. Neither is
@@ -495,8 +518,8 @@ func TestUploadsAreSniffedAndRemovedAfterTheResponse(t *testing.T) {
 }
 
 func TestContentNegotiation(t *testing.T) {
-	c := client(t, func(r *web.Request) (*web.Response, error) {
-		return web.Text(fmt.Sprintf("expects=%t wants=%t prefers=%s", r.ExpectsJSON(), r.WantsJSON(), r.Prefers("text/html", "application/json"))), nil
+	c := client(t, func(r *web.Request) *web.Response {
+		return web.Text(fmt.Sprintf("expects=%t wants=%t prefers=%s", r.ExpectsJSON(), r.WantsJSON(), r.Prefers("text/html", "application/json")))
 	})
 
 	for accept, want := range map[string]string{
@@ -517,23 +540,23 @@ func TestContentNegotiation(t *testing.T) {
 }
 
 func TestResponses(t *testing.T) {
-	c := client(t, func(r *web.Request) (*web.Response, error) {
+	c := client(t, func(r *web.Request) *web.Response {
 		switch r.URL.Path {
 		case "/created":
-			return web.Created(map[string]int{"id": 7}).WithHeader("X-Kind", "user"), nil
+			return web.Created(map[string]int{"id": 7}).WithHeader("X-Kind", "user")
 		case "/nothing":
-			return nil, nil
+			return nil
 		case "/redirect":
-			return web.Redirect("/login").WithStatus(http.StatusSeeOther).WithFragment("#form"), nil
+			return web.Redirect("/login").WithStatus(http.StatusSeeOther).WithFragment("#form")
 		case "/back":
-			return web.Back().WithCookie(&http.Cookie{Name: "seen", Value: "yes"}), nil
+			return web.Back().WithCookie(&http.Cookie{Name: "seen", Value: "yes"})
 		case "/split":
-			return web.Redirect("/a\r\nSet-Cookie: x=y"), nil
+			return web.Redirect("/a\r\nSet-Cookie: x=y")
 		case "/unencodable":
-			return web.JSON(map[string]any{"channel": make(chan int)}), nil
+			return web.JSON(map[string]any{"channel": make(chan int)})
 		}
 
-		return web.HTML("<h1>Home</h1>"), nil
+		return web.HTML("<h1>Home</h1>")
 	})
 
 	c.Get("/").AssertOK().AssertHeader("Content-Type", "text/html; charset=utf-8").AssertHeader("Content-Length", "13").AssertSee("<h1>Home</h1>")
@@ -559,19 +582,19 @@ func TestFilesAnswerRangeRequestsAndDownloadsAreNamed(t *testing.T) {
 	}
 
 	removed := make(chan struct{})
-	c := client(t, func(r *web.Request) (*web.Response, error) {
+	c := client(t, func(r *web.Request) *web.Response {
 		switch r.URL.Path {
 		case "/download":
-			return web.Download(report, "Résumé \"final\".txt"), nil
+			return web.Download(report, "Résumé \"final\".txt")
 		case "/missing":
-			return web.File(filepath.Join(dir, "nope.txt")), nil
+			return web.File(filepath.Join(dir, "nope.txt"))
 		case "/export":
 			r.OnFinish(func() { close(removed) })
 
-			return web.Attachment("export.csv", strings.NewReader("id,name\n1,Taylor\n")), nil
+			return web.Attachment("export.csv", strings.NewReader("id,name\n1,Taylor\n"))
 		}
 
-		return web.File(report), nil
+		return web.File(report)
 	})
 
 	c.Get("/").AssertOK().AssertHeader("Content-Type", "text/plain; charset=utf-8").AssertHeaderMissing("Content-Disposition").AssertSee("0123456789")
@@ -600,7 +623,7 @@ func TestFilesAnswerRangeRequestsAndDownloadsAreNamed(t *testing.T) {
 }
 
 func TestStreamsSendTheirBodyAsItIsMade(t *testing.T) {
-	c := client(t, func(r *web.Request) (*web.Response, error) {
+	c := client(t, func(r *web.Request) *web.Response {
 		switch r.URL.Path {
 		case "/json":
 			return web.StreamJSON(func(yield func(map[string]int) bool) {
@@ -609,24 +632,24 @@ func TestStreamsSendTheirBodyAsItIsMade(t *testing.T) {
 						return
 					}
 				}
-			}), nil
+			})
 		case "/empty":
-			return web.StreamJSON(func(func(int) bool) {}), nil
+			return web.StreamJSON(func(func(int) bool) {})
 		case "/events":
 			return web.Events(func(yield func(web.Event) bool) {
 				_ = yield(web.Event{Data: "one\ntwo"}) &&
 					yield(web.Event{Name: "bad\nname", Data: "skipped"}) &&
 					yield(web.Event{Name: "task", Data: map[string]int{"id": 1}, ID: "7"})
-			}), nil
+			})
 		case "/quiet":
-			return web.EventStream{Events: func(func(web.Event) bool) {}, NoEnd: true}.Response(), nil
+			return web.EventStream{Events: func(func(web.Event) bool) {}, NoEnd: true}.Response()
 		}
 
 		return web.Stream(func(w io.Writer) error {
 			_, err := io.WriteString(w, "step one\nstep two\n")
 
 			return err
-		}), nil
+		})
 	})
 
 	c.Get("/").AssertOK().AssertHeader("X-Accel-Buffering", "no").AssertSee("step one\nstep two\n")
@@ -670,17 +693,17 @@ func TestStandardMiddlewareWrapsTheResponse(t *testing.T) {
 		})
 	}
 
-	handler := web.Handler(func(r *web.Request) (*web.Response, error) {
+	handler := web.Handler(func(r *web.Request) *web.Response {
 		seen, _ := r.Context().Value(shoutKey{}).(string)
 		if r.URL.Path == "/stream" {
 			return web.Stream(func(w io.Writer) error {
 				_, err := io.WriteString(w, "streamed")
 
 				return err
-			}), nil
+			})
 		}
 
-		return web.Text("hello " + seen).WithStatus(http.StatusAccepted).WithCookie(&http.Cookie{Name: "seen", Value: "1"}), nil
+		return web.Text("hello " + seen).WithStatus(http.StatusAccepted).WithCookie(&http.Cookie{Name: "seen", Value: "1"})
 	}).Through(web.WrapMiddleware(shout))
 
 	c := client(t, handler)
@@ -704,8 +727,8 @@ func TestTheLogReportsTheStatusThatWasSent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	k, logs := kernel(func(r *web.Request) (*web.Response, error) {
-		return web.File(path), nil
+	k, logs := kernel(func(r *web.Request) *web.Response {
+		return web.File(path)
 	})
 	c := webtest.New(t, k)
 
@@ -719,7 +742,7 @@ func TestTheLogReportsTheStatusThatWasSent(t *testing.T) {
 
 func TestCleanupDoesNotDelayTheResponse(t *testing.T) {
 	received := make(chan struct{})
-	k, _ := kernel(func(r *web.Request) (*web.Response, error) {
+	k, _ := kernel(func(r *web.Request) *web.Response {
 		r.OnFinish(func() {
 			select {
 			case <-received:
@@ -728,7 +751,7 @@ func TestCleanupDoesNotDelayTheResponse(t *testing.T) {
 			}
 		})
 
-		return web.Text("done"), nil
+		return web.Text("done")
 	})
 
 	server := httptest.NewServer(k)

@@ -33,7 +33,7 @@ package users
 
 import "github.com/laravel/go-framework/web"
 
-func Index(r *web.Request) (*web.Response, error) {
+func Index(r *web.Request) *web.Response {
 	search := r.String("search")
 
 	// ...
@@ -102,7 +102,7 @@ if r.Accepts("text/html") {
 
 switch r.Prefers("text/html", "application/json") {
 case "application/json":
-	return web.JSON(user), nil
+	return web.JSON(user)
 default:
 	return renderProfile(user)
 }
@@ -217,25 +217,25 @@ type newUser struct {
 	Avatar *web.Upload `json:"avatar"`
 }
 
-func Store(r *web.Request) (*web.Response, error) {
+func Store(r *web.Request) *web.Response {
 	var input newUser
 	if err := r.Bind(&input); err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	// ...
 }
 ```
 
-A field the request doesn't send keeps its zero value. A value of the wrong type, such as `age=abc`, makes `Bind` return an error that answers with a `422 Unprocessable Content` and names the field, so return the error as it is.
+A field the request doesn't send keeps its zero value. A value of the wrong type, such as `age=abc`, makes `Bind` return an error that answers with a `422 Unprocessable Content` and names the field, so pass the error to `web.Fail` as it is.
 
-`Bind` checks types and nothing else. To check input against rules, such as a required field or a maximum length, use [`r.Validate`](validation.md) instead, which binds the same way. To reject input for a reason of your own, return a `web.InputError`, which answers as a failed validation does. The [error handling guide](errors.md#invalid-input) describes what the visitor receives:
+`Bind` checks types and nothing else. To check input against rules, such as a required field or a maximum length, use [`r.Validate`](validation.md) instead, which binds the same way. To reject input for a reason of your own, fail with a `web.InputError`, which answers as a failed validation does. The [error handling guide](errors.md#invalid-input) describes what the visitor receives:
 
 ```go
 if input.Email == "" {
-	return nil, &web.InputError{Fields: map[string][]string{
+	return web.Fail(&web.InputError{Fields: map[string][]string{
 		"email": {"The email field is required."},
-	}}
+	}})
 }
 ```
 
@@ -258,7 +258,7 @@ The body of a multipart form isn't kept, because its files may be large. Read th
 When a form fails and you send the visitor back to it, they expect to find what they typed. Flash the input to the [session](session.md#flash-data) with the redirect, and it's there for the next request only:
 
 ```go
-return web.Back().WithInput(r.All()), nil
+return web.Back().WithInput(r.All())
 ```
 
 The handler that shows the form reads it with `OldInput`, and passes it to the template:
@@ -280,7 +280,7 @@ Laravel never keeps the `password`, `password_confirmation`, and `current_passwo
 ```go
 avatar := r.File("avatar")
 if avatar == nil {
-	return nil, web.Abortf(http.StatusUnprocessableEntity, "Choose a photo to upload.")
+	return web.Abortf(http.StatusUnprocessableEntity, "Choose a photo to upload.")
 }
 ```
 
@@ -326,30 +326,30 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func Store(r *web.Request) (*web.Response, error) {
+func Store(r *web.Request) *web.Response {
 	avatar := r.File("avatar")
 	if avatar == nil || avatar.ContentType() != "image/png" {
-		return nil, web.Abortf(http.StatusUnprocessableEntity, "Upload a PNG image.")
+		return web.Abortf(http.StatusUnprocessableEntity, "Upload a PNG image.")
 	}
 
 	source, err := avatar.Open()
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 	defer source.Close()
 
 	name := fmt.Sprintf("%s.%s", r.ID(), avatar.Extension())
 	stored, err := os.Create(filepath.Join(r.Config().App.BasePath, "storage", "avatars", name))
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 	defer stored.Close()
 
 	if _, err := io.Copy(stored, source); err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.Back().With("status", "Photo saved."), nil
+	return web.Back().With("status", "Photo saved.")
 }
 ```
 
@@ -377,7 +377,7 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func LowercaseEmails(r *web.Request, next web.Next) (*web.Response, error) {
+func LowercaseEmails(r *web.Request, next web.Next) *web.Response {
 	r.Transform(func(key string, value any) any {
 		if email, ok := value.(string); ok && key == "email" {
 			return strings.ToLower(email)
@@ -386,7 +386,7 @@ func LowercaseEmails(r *web.Request, next web.Next) (*web.Response, error) {
 		return value
 	})
 
-	return next(r), nil
+	return next(r)
 }
 ```
 

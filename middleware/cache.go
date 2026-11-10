@@ -45,7 +45,7 @@ type CacheHeaders struct {
 	ETag bool
 }
 
-func (m CacheHeaders) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m CacheHeaders) Handle(r *web.Request, next web.Next) *web.Response {
 	res := next(r)
 
 	status := res.Status
@@ -53,7 +53,7 @@ func (m CacheHeaders) Handle(r *web.Request, next web.Next) (*web.Response, erro
 		status = http.StatusOK
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead || status < 200 || status > 299 {
-		return res, nil
+		return res
 	}
 
 	if control := m.control(); control != "" && res.Header.Get("Cache-Control") == "" {
@@ -61,7 +61,7 @@ func (m CacheHeaders) Handle(r *web.Request, next web.Next) (*web.Response, erro
 	}
 
 	if !m.ETag || status != http.StatusOK || res.Body == nil || len(res.Body) > etagLimit || res.Header.Get("ETag") != "" {
-		return res, nil
+		return res
 	}
 
 	sum := sha256.Sum256(res.Body)
@@ -75,7 +75,7 @@ func (m CacheHeaders) Handle(r *web.Request, next web.Next) (*web.Response, erro
 		}
 	}
 
-	return res, nil
+	return res
 }
 
 // control returns the Cache-Control header's value.

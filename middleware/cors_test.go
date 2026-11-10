@@ -14,8 +14,8 @@ import (
 
 func api(route *routing.Router) {
 	route.Get("/api/users", text("users"))
-	route.Delete("/api/users/{user}", func(*web.Request) (*web.Response, error) {
-		return web.NoContent(), nil
+	route.Delete("/api/users/{user}", func(*web.Request) *web.Response {
+		return web.NoContent()
 	})
 	route.Get("/dashboard", text("dashboard"))
 }

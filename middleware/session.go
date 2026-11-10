@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"encoding/json/v2"
+	"errors"
+	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"time"
@@ -25,13 +27,13 @@ type StartSession struct {
 	Store session.Store
 }
 
-func (m StartSession) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m StartSession) Handle(r *web.Request, next web.Next) *web.Response {
 	cfg := r.Config()
 	name := cfg.Session.Cookie
 
 	encrypter, err := m.encrypter(r)
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	var sent string
@@ -41,7 +43,7 @@ func (m StartSession) Handle(r *web.Request, next web.Next) (*web.Response, erro
 
 	s, err := m.load(r, sent, encrypter)
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 	r.SetSession(s)
 
@@ -57,7 +59,7 @@ func (m StartSession) Handle(r *web.Request, next web.Next) (*web.Response, erro
 
 	value, err := m.save(r, s, encrypter)
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	sessionCookie := &http.Cookie{Name: name, Value: value, HttpOnly: cfg.Session.HTTPOnly}
@@ -65,7 +67,7 @@ func (m StartSession) Handle(r *web.Request, next web.Next) (*web.Response, erro
 		sessionCookie.MaxAge = int(cfg.Session.Lifetime / time.Second)
 	}
 
-	return res.WithCookie(sessionCookie), nil
+	return res.WithCookie(sessionCookie)
 }
 
 // encrypter returns the encrypter for the session's payload, or nil when
@@ -83,9 +85,9 @@ func (m StartSession) encrypter(r *web.Request) (*crypt.Encrypter, error) {
 
 	switch encrypts, runs := encryptsCookie(r, cfg.Cookie); {
 	case !runs:
-		return nil, web.Abortf(http.StatusInternalServerError, "middleware: the cookie session driver requires the EncryptCookies middleware")
+		return nil, errors.New("middleware: the cookie session driver requires the EncryptCookies middleware")
 	case !encrypts:
-		return nil, web.Abortf(http.StatusInternalServerError, "middleware: the cookie session driver requires the %s cookie to be encrypted: remove it from EncryptCookies.Except", cfg.Cookie)
+		return nil, fmt.Errorf("middleware: the cookie session driver requires the %s cookie to be encrypted: remove it from EncryptCookies.Except", cfg.Cookie)
 	}
 
 	return r.Encrypter()
@@ -205,7 +207,7 @@ func ensureBrowsersKeep(r *web.Request, cfg *config.Config, payload string, encr
 		return nil
 	}
 
-	err = web.Abortf(http.StatusInternalServerError,
+	err = fmt.Errorf(
 		"middleware: the encrypted session cookie is %d bytes, and browsers ignore cookies over %d bytes, so they won't keep this session: store less in it, or choose another session driver",
 		size, browserCookieLimit)
 	if cfg.App.Debug || cfg.App.Env == config.Testing {

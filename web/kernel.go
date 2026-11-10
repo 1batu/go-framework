@@ -170,7 +170,7 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 	case k.isHealthCheck(r):
 		res, level = HTML(healthy), slog.LevelDebug
 	case k.Handler == nil:
-		res = k.renderError(r, Abort(http.StatusNotFound))
+		res = k.renderError(r, &Error{Status: http.StatusNotFound})
 	default:
 		res = k.Handler.Respond(r)
 	}

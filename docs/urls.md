@@ -39,19 +39,19 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func Store(r *web.Request) (*web.Response, error) {
+func Store(r *web.Request) *web.Response {
 	link, err := r.URLs().Route("users.show", urls.Params{"user": 1})
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	// link is "http://example.com/users/1"
 
-	return web.Created(map[string]string{"url": link}), nil
+	return web.Created(map[string]string{"url": link})
 }
 ```
 
-`Route` returns an error when no route has the name or a parameter is missing. Return the error, and Laravel answers with a `500` and [reports it](errors.md).
+`Route` returns an error when no route has the name or a parameter is missing. Pass the error to `web.Fail`, and Laravel answers with a `500` and [reports it](errors.md).
 
 To redirect to a route, return [`web.RedirectRoute`](responses.md#redirecting-to-routes), which takes the same name and parameters.
 
@@ -257,7 +257,7 @@ When a handler needs to decide for itself, such as a page that shows more to a v
 
 ```go
 if !r.HasValidSignature() {
-	return nil, web.Abort(http.StatusForbidden)
+	return web.Abort(http.StatusForbidden)
 }
 ```
 

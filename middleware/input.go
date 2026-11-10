@@ -19,7 +19,7 @@ type TrimStrings struct {
 	Except []string
 }
 
-func (m TrimStrings) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m TrimStrings) Handle(r *web.Request, next web.Next) *web.Response {
 	r.Transform(func(key string, value any) any {
 		text, ok := value.(string)
 		if !ok || slices.Contains(passwordFields, key) || slices.Contains(m.Except, key) {
@@ -29,7 +29,7 @@ func (m TrimStrings) Handle(r *web.Request, next web.Next) (*web.Response, error
 		return strings.TrimSpace(text)
 	})
 
-	return next(r), nil
+	return next(r)
 }
 
 // ConvertEmptyStrings turns every empty string in the request's input into
@@ -40,7 +40,7 @@ type ConvertEmptyStrings struct {
 	Except []string
 }
 
-func (m ConvertEmptyStrings) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m ConvertEmptyStrings) Handle(r *web.Request, next web.Next) *web.Response {
 	r.Transform(func(key string, value any) any {
 		if value != "" || slices.Contains(m.Except, key) {
 			return value
@@ -49,5 +49,5 @@ func (m ConvertEmptyStrings) Handle(r *web.Request, next web.Next) (*web.Respons
 		return nil
 	})
 
-	return next(r), nil
+	return next(r)
 }

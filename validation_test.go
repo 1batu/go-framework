@@ -32,27 +32,27 @@ func (signUp) Rules() validation.Rules {
 	}
 }
 
-func storeSignUp(r *web.Request) (*web.Response, error) {
+func storeSignUp(r *web.Request) *web.Response {
 	var form signUp
 	if err := r.Validate(&form); err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.Text("welcome " + form.Name), nil
+	return web.Text("welcome " + form.Name)
 }
 
 func signUpRoutes() laravel.Routes {
 	return laravel.Routes{
 		Web: func(route *routing.Router) {
 			route.Post("/sign-up", storeSignUp)
-			route.Post("/login", func(r *web.Request) (*web.Response, error) {
+			route.Post("/login", func(r *web.Request) *web.Response {
 				var form signUp
 				if err := r.ValidateIn("login", &form); err != nil {
-					return nil, err
+					return web.Fail(err)
 				}
-				return web.NoContent(), nil
+				return web.NoContent()
 			})
-			route.Post("/coupon", func(r *web.Request) (*web.Response, error) {
+			route.Post("/coupon", func(r *web.Request) *web.Response {
 				var form struct {
 					Name string `json:"name"`
 				}
@@ -60,9 +60,9 @@ func signUpRoutes() laravel.Routes {
 					return errors.New("the coupon service is down")
 				})
 				if err := r.Validate(&form, validation.Rules{"name": {down}}); err != nil {
-					return nil, err
+					return web.Fail(err)
 				}
-				return web.NoContent(), nil
+				return web.NoContent()
 			})
 		},
 		API: func(route *routing.Router) {

@@ -38,8 +38,8 @@ import (
 )
 
 func Web(route *routing.Router) {
-	route.Get("/greeting", func(r *web.Request) (*web.Response, error) {
-		return web.Text("Hello World"), nil
+	route.Get("/greeting", func(r *web.Request) *web.Response {
+		return web.Text("Hello World")
 	})
 }
 ```
@@ -180,8 +180,8 @@ go run . route:list --json
 Sometimes a segment of the path is a value, such as a user's ID. Name the segment in braces, and read it in the handler with `r.PathValue`:
 
 ```go
-route.Get("/users/{user}", func(r *web.Request) (*web.Response, error) {
-	return web.Text("User " + r.PathValue("user")), nil
+route.Get("/users/{user}", func(r *web.Request) *web.Response {
+	return web.Text("User " + r.PathValue("user"))
 })
 ```
 
@@ -193,21 +193,21 @@ route.Get("/posts/{post}/comments/{comment}", comments.Show)
 
 A parameter fills a whole segment, so `/users/user-{id}` isn't a valid path. Its name is a Go identifier: letters, digits, and underscores.
 
-`PathValue` is the standard request's method and returns a string. Most IDs are integers, so the request also has `PathInt`, which converts the parameter for you. A value that isn't an integer becomes a `404` when you return the error:
+`PathValue` is the standard request's method and returns a string. Most IDs are integers, so the request also has `PathInt`, which converts the parameter for you. A value that isn't an integer becomes a `404` when you pass the error to `web.Fail`:
 
 ```go
-func Show(r *web.Request) (*web.Response, error) {
+func Show(r *web.Request) *web.Response {
 	id, err := r.PathInt("user")
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	user, err := store.FindUser(r.Context(), id)
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.JSON(user), nil
+	return web.JSON(user)
 }
 ```
 
@@ -264,7 +264,7 @@ import (
 
 link, err := r.URLs().Route("users.show", urls.Params{"user": 7})
 
-return web.RedirectRoute("users.show", urls.Params{"user": 7}), nil
+return web.RedirectRoute("users.show", urls.Params{"user": 7})
 ```
 
 When you change the route's path later, every link follows. Route names must be unique, and Laravel refuses to start when two routes share one. The [URL generation guide](urls.md) covers parameters, query strings, and signed URLs.
@@ -329,7 +329,7 @@ A group may answer on one host only. A label of the host in braces is a paramete
 
 ```go
 route.Domain("{account}.example.com").Group(func(route *routing.Router) {
-	route.Get("/users/{user}", func(r *web.Request) (*web.Response, error) {
+	route.Get("/users/{user}", func(r *web.Request) *web.Response {
 		account, user := r.PathValue("account"), r.PathValue("user")
 
 		// ...
@@ -403,8 +403,8 @@ A fallback in a group with a prefix or a domain only answers requests under that
 ```go
 api := route.Prefix("/v2")
 
-api.Fallback(func(r *web.Request) (*web.Response, error) {
-	return nil, web.Abortf(http.StatusNotFound, "No such endpoint. See https://example.com/docs/api.")
+api.Fallback(func(r *web.Request) *web.Response {
+	return web.Abortf(http.StatusNotFound, "No such endpoint. See https://example.com/docs/api.")
 })
 ```
 

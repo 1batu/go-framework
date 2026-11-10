@@ -23,8 +23,8 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func show(*web.Request) (*web.Response, error) {
-	return web.Text("shown"), nil
+func show(*web.Request) *web.Response {
+	return web.Text("shown")
 }
 
 // application returns an application with two routes, rooted at dir.
@@ -360,11 +360,11 @@ func TestServeLetsRequestsInProgressFinish(t *testing.T) {
 	cfg := config.Default()
 	cfg.App.Env = config.Testing
 	app, err := New(Options{BasePath: t.TempDir(), Config: cfg, Routes: Routes{API: func(route *routing.Router) {
-		route.Get("/slow", func(*web.Request) (*web.Response, error) {
+		route.Get("/slow", func(*web.Request) *web.Response {
 			close(started)
 			<-release
 
-			return web.Text("finished"), nil
+			return web.Text("finished")
 		})
 	}}})
 	if err != nil {
@@ -411,12 +411,12 @@ func TestServeCutsOffRequestsAtTheShutdownDeadline(t *testing.T) {
 	cfg.App.Env = config.Testing
 	cfg.Server.ShutdownTimeout = 20 * time.Millisecond
 	app, err := New(Options{BasePath: t.TempDir(), Config: cfg, Routes: Routes{API: func(route *routing.Router) {
-		route.Get("/stuck", func(r *web.Request) (*web.Response, error) {
+		route.Get("/stuck", func(r *web.Request) *web.Response {
 			close(started)
 			<-r.Context().Done()
 			close(canceled)
 
-			return web.Text("late"), nil
+			return web.Text("late")
 		})
 	}}})
 	if err != nil {

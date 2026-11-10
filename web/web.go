@@ -1,15 +1,16 @@
 // Package web holds the types every part of the HTTP layer shares: the
 // request, the response, handlers, middleware, and errors.
 //
-// A handler takes a request and returns a response or an error:
+// A handler takes a request and returns a response. [Fail] turns an error
+// into its response:
 //
-//	func Show(r *web.Request) (*web.Response, error) {
+//	func Show(r *web.Request) *web.Response {
 //		user, err := find(r.Context(), r.PathValue("user"))
 //		if err != nil {
-//			return nil, err
+//			return web.Fail(err)
 //		}
 //
-//		return web.JSON(user), nil
+//		return web.JSON(user)
 //	}
 //
 // A [Request] embeds the standard *http.Request, so its context, headers, and
@@ -23,9 +24,9 @@ import (
 	"slices"
 )
 
-// A Handler responds to a request. A returned error becomes an error
-// response: see [Error] for how the status is chosen.
-type Handler func(r *Request) (*Response, error)
+// A Handler responds to a request. To respond with an error, return
+// [Fail]: see [Error] for how the status is chosen.
+type Handler func(r *Request) *Response
 
 // Next calls the rest of the middleware and the handler. It returns a
 // response even when the handler fails, because the error has been turned
@@ -35,13 +36,13 @@ type Next func(r *Request) *Response
 // Middleware runs around a handler. It can respond without calling next,
 // change the request it passes on, and change the response that comes back.
 type Middleware interface {
-	Handle(r *Request, next Next) (*Response, error)
+	Handle(r *Request, next Next) *Response
 }
 
 // MiddlewareFunc makes a function a [Middleware].
-type MiddlewareFunc func(r *Request, next Next) (*Response, error)
+type MiddlewareFunc func(r *Request, next Next) *Response
 
-func (f MiddlewareFunc) Handle(r *Request, next Next) (*Response, error) {
+func (f MiddlewareFunc) Handle(r *Request, next Next) *Response {
 	return f(r, next)
 }
 
@@ -50,7 +51,7 @@ func (f MiddlewareFunc) Handle(r *Request, next Next) (*Response, error) {
 func (h Handler) Through(middleware ...Middleware) Handler {
 	for _, m := range slices.Backward(middleware) {
 		inner := h
-		h = func(r *Request) (*Response, error) {
+		h = func(r *Request) *Response {
 			return m.Handle(r, inner.Respond)
 		}
 	}
@@ -58,8 +59,9 @@ func (h Handler) Through(middleware ...Middleware) Handler {
 	return h
 }
 
-// Respond runs h and returns its response. An error or a panic becomes the
-// error's response, and is reported when it is a server error.
+// Respond runs h and returns its finished response. A [Fail] response or a
+// panic becomes the error's response, and is reported when it is a server
+// error. A nil response is a 204.
 func (h Handler) Respond(r *Request) (res *Response) {
 	defer func() {
 		if value := recover(); value != nil {
@@ -67,14 +69,11 @@ func (h Handler) Respond(r *Request) (res *Response) {
 		}
 	}()
 
-	res, err := h(r)
-	if err == nil && res == nil {
+	res = h(r)
+	if res == nil {
 		res = NoContent()
 	}
-	if err == nil {
-		err = res.finish(r)
-	}
-	if err != nil {
+	if err := res.finish(r); err != nil {
 		return r.state.kernel.renderError(r, err)
 	}
 

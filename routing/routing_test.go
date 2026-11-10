@@ -19,22 +19,22 @@ import (
 
 // say returns a handler that answers with text and the given path values.
 func say(text string, params ...string) web.Handler {
-	return func(r *web.Request) (*web.Response, error) {
+	return func(r *web.Request) *web.Response {
 		said := text
 		for _, name := range params {
 			said += " " + name + "=" + r.PathValue(name)
 		}
 
-		return web.Text(said), nil
+		return web.Text(said)
 	}
 }
 
 func tag(name string) web.Middleware {
-	return web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+	return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 		res := next(r)
 		res.Header.Add("X-Ran", name)
 
-		return res, nil
+		return res
 	})
 }
 
@@ -136,8 +136,8 @@ func TestRoutersScopeRoutes(t *testing.T) {
 
 type audit struct{ header string }
 
-func (a audit) Handle(r *web.Request, next web.Next) (*web.Response, error) {
-	return next(r).WithHeader(a.header, "1"), nil
+func (a audit) Handle(r *web.Request, next web.Next) *web.Response {
+	return next(r).WithHeader(a.header, "1")
 }
 
 func TestWithoutSkipsMiddlewareByType(t *testing.T) {
@@ -238,20 +238,20 @@ func TestNamedRoutesGenerateURLs(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
 		route.Get("/users/{user}", say("show")).Name("users.show")
 		route.Domain("{account}.example.com").Get("/posts/{post?}", say("posts")).Name("posts")
-		route.Get("/link", func(r *web.Request) (*web.Response, error) {
+		route.Get("/link", func(r *web.Request) *web.Response {
 			user, err := r.URLs().Route("users.show", urls.Params{"user": 7, "tab": "posts"})
 			if err != nil {
-				return nil, err
+				return web.Fail(err)
 			}
 			posts, err := r.URLs().Route("posts", urls.Params{"account": "acme"})
 			if err != nil {
-				return nil, err
+				return web.Fail(err)
 			}
 
-			return web.Text(user + " " + posts + " " + r.Route().Name), nil
+			return web.Text(user + " " + posts + " " + r.Route().Name)
 		}).Name("link")
-		route.Get("/go", func(r *web.Request) (*web.Response, error) {
-			return web.RedirectRoute("users.show", urls.Params{"user": 7}), nil
+		route.Get("/go", func(r *web.Request) *web.Response {
+			return web.RedirectRoute("users.show", urls.Params{"user": 7})
 		})
 	})
 
@@ -261,10 +261,10 @@ func TestNamedRoutesGenerateURLs(t *testing.T) {
 
 func TestTheHandlerSeesItsRouteAndGlobalMiddlewareSeesNone(t *testing.T) {
 	router := routing.New()
-	router.Get("/users/{user}", func(r *web.Request) (*web.Response, error) {
+	router.Get("/users/{user}", func(r *web.Request) *web.Response {
 		route := r.Route()
 
-		return web.Text(route.Name + " " + route.URI + " " + r.Pattern), nil
+		return web.Text(route.Name + " " + route.URI + " " + r.Pattern)
 	}).Name("users.show")
 	handler, err := router.Handler()
 	if err != nil {
@@ -272,12 +272,12 @@ func TestTheHandlerSeesItsRouteAndGlobalMiddlewareSeesNone(t *testing.T) {
 	}
 
 	var before, after string
-	global := web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+	global := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 		before = r.Route().Name
 		res := next(r)
 		after = r.Route().Name
 
-		return res, nil
+		return res
 	})
 
 	webtest.New(t, kernel(handler.Through(global), router)).Get("/users/7").
@@ -290,10 +290,10 @@ func TestTheHandlerSeesItsRouteAndGlobalMiddlewareSeesNone(t *testing.T) {
 func TestAMalformedBodyFailsBeforeTheHandler(t *testing.T) {
 	called := false
 	client := serve(t, func(route *routing.Router) {
-		route.Post("/users", func(r *web.Request) (*web.Response, error) {
+		route.Post("/users", func(r *web.Request) *web.Response {
 			called = true
 
-			return web.NoContent(), nil
+			return web.NoContent()
 		})
 	})
 
@@ -307,7 +307,7 @@ func TestAMalformedBodyFailsBeforeTheHandler(t *testing.T) {
 
 func TestJSONRoutersAnswerErrorsAsJSON(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
-		fail := func(r *web.Request) (*web.Response, error) { return nil, web.Abort(http.StatusForbidden) }
+		fail := func(r *web.Request) *web.Response { return web.Abort(http.StatusForbidden) }
 		route.Prefix("/api").JSON().Get("/secret", fail)
 		route.Get("/secret", fail)
 	})

@@ -198,8 +198,8 @@ func (a *App) Routes() []web.Route {
 	return a.router.Routes()
 }
 
-func notFound(*web.Request) (*web.Response, error) {
-	return nil, web.Abort(http.StatusNotFound)
+func notFound(*web.Request) *web.Response {
+	return web.Abort(http.StatusNotFound)
 }
 
 // rootPath returns the application's root directory as an absolute path.

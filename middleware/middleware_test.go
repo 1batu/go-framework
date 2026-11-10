@@ -45,7 +45,7 @@ func serve(t *testing.T, cfg *config.Config, register func(route *routing.Router
 }
 
 func text(body string) web.Handler {
-	return func(*web.Request) (*web.Response, error) {
-		return web.Text(body), nil
+	return func(*web.Request) *web.Response {
+		return web.Text(body)
 	}
 }

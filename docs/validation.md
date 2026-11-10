@@ -80,22 +80,22 @@ func (StorePost) Rules() validation.Rules {
 	}
 }
 
-func Store(r *web.Request) (*web.Response, error) {
+func Store(r *web.Request) *web.Response {
 	var form StorePost
 	if err := r.Validate(&form); err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	post, err := store.CreatePost(r.Context(), form.Title, form.Body, form.Status)
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", urls.Params{"post": post.ID}), nil
+	return web.RedirectRoute("posts.show", urls.Params{"post": post.ID})
 }
 ```
 
-`Validate` checks the input against the rules, then fills the struct. When the input fails, it returns an error that you return as it is, and Laravel answers as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
+`Validate` checks the input against the rules, then fills the struct. When the input fails, it returns an error that you pass to `web.Fail` as it is, and Laravel answers as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
 
 A `string` field accepts only text, and an `int` field accepts only whole numbers, so you don't need rules for the type. A value of the wrong type, such as `age=abc`, fails with a message such as "The age field must be an integer.", and the field's rules don't run.
 
@@ -179,8 +179,8 @@ After a failed form redirects back, the next request has the errors and the user
 The handler that shows the form passes no errors or input of its own:
 
 ```go
-func Create(r *web.Request) (*web.Response, error) {
-	return web.View("posts.create", nil), nil
+func Create(r *web.Request) *web.Response {
+	return web.View("posts.create", nil)
 }
 ```
 
@@ -193,7 +193,7 @@ When a page has two forms with the same field names, such as a login form and a 
 
 ```go
 if err := r.ValidateIn("login", &form); err != nil {
-	return nil, err
+	return web.Fail(err)
 }
 ```
 
@@ -209,10 +209,10 @@ if err := r.ValidateIn("login", &form); err != nil {
 Some rules depend on the request, such as a name limit that's longer on a premium plan. Pass more rules to `Validate`. They run after the rules the struct declares for the same field:
 
 ```go
-func Update(r *web.Request) (*web.Response, error) {
+func Update(r *web.Request) *web.Response {
 	team, err := store.FindTeam(r.Context(), r.PathValue("team"))
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	limit := 50
@@ -222,7 +222,7 @@ func Update(r *web.Request) (*web.Response, error) {
 
 	var form UpdateTeam
 	if err := r.Validate(&form, validation.Rules{"name": {rule.Max(limit)}}); err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	// ...
@@ -231,13 +231,13 @@ func Update(r *web.Request) (*web.Response, error) {
 
 The same approach covers any rule that only applies sometimes. An `if` before the call is a conditional rule.
 
-To reject input for a reason no rule covers, such as an email address another account already uses, return a `web.InputError` after validation. It answers the same way a failed rule does:
+To reject input for a reason no rule covers, such as an email address another account already uses, fail with a `web.InputError` after validation. It answers the same way a failed rule does:
 
 ```go
 if store.EmailTaken(r.Context(), form.Email) {
-	return nil, &web.InputError{Fields: map[string][]string{
+	return web.Fail(&web.InputError{Fields: map[string][]string{
 		"email": {"That email is already registered."},
-	}}
+	}})
 }
 ```
 

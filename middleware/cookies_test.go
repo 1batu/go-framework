@@ -19,18 +19,18 @@ func themes(m middleware.EncryptCookies) func(route *routing.Router) {
 	return func(route *routing.Router) {
 		route = route.Middleware(m)
 
-		route.Post("/theme", func(r *web.Request) (*web.Response, error) {
+		route.Post("/theme", func(r *web.Request) *web.Response {
 			return web.NoContent().
 				WithCookie(cookie.Forever("theme", "dark; mode")).
-				WithCookie(cookie.New("locale", "fr")), nil
+				WithCookie(cookie.New("locale", "fr"))
 		})
-		route.Get("/theme", func(r *web.Request) (*web.Response, error) {
+		route.Get("/theme", func(r *web.Request) *web.Response {
 			theme, err := r.Cookie("theme")
 			if err != nil {
-				return web.Text("none"), nil
+				return web.Text("none")
 			}
 
-			return web.Text(theme.Value), nil
+			return web.Text(theme.Value)
 		})
 	}
 }

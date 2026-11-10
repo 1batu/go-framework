@@ -139,8 +139,8 @@ func (rt *Router) PermanentRedirect(from, to string) *Route {
 }
 
 func (rt *Router) redirect(from, to string, status int) *Route {
-	route := rt.Any(from, func(r *web.Request) (*web.Response, error) {
-		return web.Redirect(destination(to, r)).WithStatus(status), nil
+	route := rt.Any(from, func(r *web.Request) *web.Response {
+		return web.Redirect(destination(to, r)).WithStatus(status)
 	})
 	route.action = "redirect to " + to
 	route.redirect = to
@@ -153,8 +153,8 @@ func (rt *Router) redirect(from, to string, status int) *Route {
 //
 //	route.View("/about", "about")
 func (rt *Router) View(uri, name string) *Route {
-	route := rt.Get(uri, func(*web.Request) (*web.Response, error) {
-		return web.View(name, nil), nil
+	route := rt.Get(uri, func(*web.Request) *web.Response {
+		return web.View(name, nil)
 	})
 	route.action = "view " + name
 
@@ -165,8 +165,8 @@ func (rt *Router) View(uri, name string) *Route {
 // such as About, with no props, for pages without a handler. The route
 // needs [inertia.Middleware].
 func (rt *Router) Inertia(uri, component string) *Route {
-	route := rt.Get(uri, func(*web.Request) (*web.Response, error) {
-		return inertia.Render(component, nil), nil
+	route := rt.Get(uri, func(*web.Request) *web.Response {
+		return inertia.Render(component, nil)
 	})
 	route.action = "inertia " + component
 

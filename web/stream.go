@@ -25,7 +25,7 @@ import (
 //		}
 //
 //		return nil
-//	}), nil
+//	})
 //
 // A write fails once the client has gone, so returning the write's error
 // stops the work. Any other error is reported, and the response ends
@@ -165,7 +165,7 @@ type EventStream struct {
 //				return
 //			}
 //		}
-//	}), nil
+//	})
 //
 // The stream ends when the events run out, the client leaves, or the server
 // shuts down.

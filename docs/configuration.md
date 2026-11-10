@@ -58,12 +58,12 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func Preview(r *web.Request) (*web.Response, error) {
+func Preview(r *web.Request) *web.Response {
 	if r.Config().App.Env != config.Local {
-		return nil, web.Abort(http.StatusNotFound)
+		return web.Abort(http.StatusNotFound)
 	}
 
-	return web.HTML("<h1>Welcome aboard</h1>"), nil
+	return web.HTML("<h1>Welcome aboard</h1>")
 }
 ```
 

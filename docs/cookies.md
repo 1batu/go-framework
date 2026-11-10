@@ -26,13 +26,13 @@ package settings
 
 import "github.com/laravel/go-framework/web"
 
-func Show(r *web.Request) (*web.Response, error) {
+func Show(r *web.Request) *web.Response {
 	theme := "light"
 	if c, err := r.Cookie("theme"); err == nil {
 		theme = c.Value
 	}
 
-	return web.Text("Your theme is " + theme), nil
+	return web.Text("Your theme is " + theme)
 }
 ```
 
@@ -51,15 +51,15 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func Update(r *web.Request) (*web.Response, error) {
-	return web.Text("Saved").WithCookie(cookie.New("theme", "dark")), nil
+func Update(r *web.Request) *web.Response {
+	return web.Text("Saved").WithCookie(cookie.New("theme", "dark"))
 }
 ```
 
 Every response has `WithCookie`, so a handler that redirects after a form sets the cookie on the redirect:
 
 ```go
-return web.Redirect("/settings").WithCookie(cookie.New("theme", "dark")), nil
+return web.Redirect("/settings").WithCookie(cookie.New("theme", "dark"))
 ```
 
 A cookie replaces any cookie on the response with the same name, path, and domain. [Middleware](middleware.md#middleware-and-responses) may also attach cookies to the response that `next` returns.
@@ -74,7 +74,7 @@ import "time"
 
 return web.Text("Saved").
 	WithCookie(cookie.Lasting("theme", "dark", 30*24*time.Hour)).
-	WithCookie(cookie.Forever("cookie_consent", "accepted")), nil
+	WithCookie(cookie.Forever("cookie_consent", "accepted"))
 ```
 
 Each function returns an `*http.Cookie`, so you set any other attribute on its fields:
@@ -86,7 +86,7 @@ embed := cookie.New("embed", "1")
 embed.SameSite = http.SameSiteNoneMode
 embed.Secure = true
 
-return web.Text("Saved").WithCookie(embed), nil
+return web.Text("Saved").WithCookie(embed)
 ```
 
 | Field | Attribute | Effect |
@@ -108,8 +108,8 @@ A cookie's value may hold any text. Laravel percent-encodes it when it sends the
 To remove a cookie from the browser, send `cookie.Forget`, which is an expired cookie with the same name:
 
 ```go
-func Dismiss(r *web.Request) (*web.Response, error) {
-	return web.Text("Dismissed").WithCookie(cookie.Forget("tour")), nil
+func Dismiss(r *web.Request) *web.Response {
+	return web.Text("Dismissed").WithCookie(cookie.Forget("tour"))
 }
 ```
 
@@ -119,7 +119,7 @@ If you set the cookie with a path or a domain of its own, the browser deletes it
 tour := cookie.Forget("tour")
 tour.Path = "/admin"
 
-return web.Text("Dismissed").WithCookie(tour), nil
+return web.Text("Dismissed").WithCookie(tour)
 ```
 
 <a name="cookies-and-encryption"></a>

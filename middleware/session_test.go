@@ -20,24 +20,24 @@ func carts(stack ...web.Middleware) func(route *routing.Router) {
 	return func(route *routing.Router) {
 		route = route.Middleware(stack...)
 
-		route.Post("/cart", func(r *web.Request) (*web.Response, error) {
+		route.Post("/cart", func(r *web.Request) *web.Response {
 			r.Session().Put("cart.items", r.String("items"))
 
-			return web.Redirect("/cart").With("status", "Saved."), nil
+			return web.Redirect("/cart").With("status", "Saved.")
 		})
-		route.Get("/cart", func(r *web.Request) (*web.Response, error) {
+		route.Get("/cart", func(r *web.Request) *web.Response {
 			items, _ := session.Value[string](r.Session(), "cart.items")
 			status, _ := session.Value[string](r.Session(), "status")
 
-			return web.Text("items=" + items + " status=" + status), nil
+			return web.Text("items=" + items + " status=" + status)
 		})
-		route.Post("/login", func(r *web.Request) (*web.Response, error) {
+		route.Post("/login", func(r *web.Request) *web.Response {
 			r.Session().Regenerate()
 
-			return web.NoContent(), nil
+			return web.NoContent()
 		})
-		route.Get("/previous", func(r *web.Request) (*web.Response, error) {
-			return web.Text(r.Session().PreviousURL()), nil
+		route.Get("/previous", func(r *web.Request) *web.Response {
+			return web.Text(r.Session().PreviousURL())
 		})
 	}
 }
@@ -171,16 +171,16 @@ func TestOldInputNeverKeepsPasswords(t *testing.T) {
 	forms := func(route *routing.Router) {
 		route = route.Middleware(middleware.EncryptCookies{}, middleware.StartSession{})
 
-		route.Post("/register", func(r *web.Request) (*web.Response, error) {
-			return web.Redirect("/register").WithInput(r.All()), nil
+		route.Post("/register", func(r *web.Request) *web.Response {
+			return web.Redirect("/register").WithInput(r.All())
 		})
-		route.Get("/register", func(r *web.Request) (*web.Response, error) {
+		route.Get("/register", func(r *web.Request) *web.Response {
 			return web.JSON(map[string]any{
 				"email":                 r.Session().OldInput("email"),
 				"password":              r.Session().OldInput("password"),
 				"password_confirmation": r.Session().OldInput("password_confirmation"),
 				"current_password":      r.Session().OldInput("current_password"),
-			}), nil
+			})
 		})
 	}
 	client := serve(t, settings(), forms)

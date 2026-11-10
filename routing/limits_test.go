@@ -30,10 +30,10 @@ func TestTheClosestLimitWins(t *testing.T) {
 
 func TestMiddlewareReadsInputUnderTheRoutesLimits(t *testing.T) {
 	var seen string
-	reads := web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+	reads := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 		seen = r.String("note")
 
-		return next(r), nil
+		return next(r)
 	})
 	client := serve(t, func(route *routing.Router) {
 		route.Middleware(reads).Limits(web.Limits{Body: 16}).Post("/notes", say("stored")).Limits(web.Limits{Body: 64})
@@ -47,12 +47,12 @@ func TestMiddlewareReadsInputUnderTheRoutesLimits(t *testing.T) {
 }
 
 func TestARouteThatTakesTooLongIsA503(t *testing.T) {
-	wait := func(r *web.Request) (*web.Response, error) {
+	wait := func(r *web.Request) *web.Response {
 		select {
 		case <-r.Context().Done():
-			return nil, r.Context().Err()
+			return web.Fail(r.Context().Err())
 		case <-time.After(50 * time.Millisecond):
-			return web.Text("done"), nil
+			return web.Text("done")
 		}
 	}
 	client := serve(t, func(route *routing.Router) {
@@ -71,11 +71,11 @@ func TestARouteThatTakesTooLongIsA503(t *testing.T) {
 
 func TestATimeoutCoversTheRoutesMiddleware(t *testing.T) {
 	stopped := make(chan error, 1)
-	slow := web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+	slow := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 		<-r.Context().Done()
 		stopped <- r.Context().Err()
 
-		return next(r), nil
+		return next(r)
 	})
 	client := serve(t, func(route *routing.Router) {
 		route.Middleware(slow).Timeout(time.Millisecond).Get("/", say("home"))

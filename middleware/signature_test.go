@@ -19,15 +19,21 @@ func unsubscribing(t *testing.T, validate middleware.ValidateSignature) *webtest
 	return serve(t, settings(), func(route *routing.Router) {
 		route.Get("/unsubscribe/{user}", text("unsubscribed")).Name("unsubscribe").Middleware(validate)
 
-		route.Get("/link", func(r *web.Request) (*web.Response, error) {
+		route.Get("/link", func(r *web.Request) *web.Response {
 			link, err := r.URLs().SignedRoute("unsubscribe", urls.Params{"user": 7})
+			if err != nil {
+				return web.Fail(err)
+			}
 
-			return web.Text(link), err
+			return web.Text(link)
 		})
-		route.Get("/expired", func(r *web.Request) (*web.Response, error) {
+		route.Get("/expired", func(r *web.Request) *web.Response {
 			link, err := r.URLs().TemporarySignedRoute("unsubscribe", -time.Minute, urls.Params{"user": 7})
+			if err != nil {
+				return web.Fail(err)
+			}
 
-			return web.Text(link), err
+			return web.Text(link)
 		})
 	})
 }

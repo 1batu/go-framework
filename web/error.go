@@ -16,13 +16,14 @@ import (
 // shutdown deadline passes with the request still in progress.
 var ErrShutdown = errors.New("web: the server shut down while the request was in progress")
 
-// An Error is an error with an HTTP status. Return one from a handler to
-// respond with that status:
+// An Error is an error with an HTTP status. Code that returns an error
+// builds one to choose the status of the response it becomes:
 //
-//	return nil, web.Abort(http.StatusNotFound)
+//	return &web.Error{Status: http.StatusNotFound}
 //
-// Any error can choose its status by having a StatusCode() int method. An
-// error without one is a 500.
+// A handler responds with a status directly with [Abort]. Any error can
+// choose its status by having a StatusCode() int method. An error without
+// one is a 500.
 type Error struct {
 	// Status is the response's status code.
 	Status int
@@ -35,18 +36,38 @@ type Error struct {
 	Err error
 }
 
-// Abort returns an error that responds with the given status.
-func Abort(status int) *Error {
-	return &Error{Status: status}
+// Fail returns the response for err: the error page, the JSON error, or a
+// form's redirect back, as [Handler.Respond] renders any error. A server
+// error is reported. Use it to return an error from a handler:
+//
+//	if err != nil {
+//		return web.Fail(err)
+//	}
+func Fail(err error) *Response {
+	if err == nil {
+		err = errors.New("web: Fail needs an error, but it was given nil")
+	}
+
+	res := newResponse("", nil)
+	res.err = err
+
+	return res
 }
 
-// Abortf returns an error that responds with the given status and a
-// formatted message. An error argument formatted with %w is kept as the
-// cause.
-func Abortf(status int, format string, args ...any) *Error {
+// Abort returns the error response for the given status, such as a 404:
+//
+//	return web.Abort(http.StatusNotFound)
+func Abort(status int) *Response {
+	return Fail(&Error{Status: status})
+}
+
+// Abortf returns the error response for the given status, with a formatted
+// message for the visitor. An error argument formatted with %w is kept as
+// the cause.
+func Abortf(status int, format string, args ...any) *Response {
 	err := fmt.Errorf(format, args...)
 
-	return &Error{Status: status, Message: err.Error(), Err: errors.Unwrap(err)}
+	return Fail(&Error{Status: status, Message: err.Error(), Err: errors.Unwrap(err)})
 }
 
 func (e *Error) Error() string {
@@ -140,7 +161,7 @@ func recovered(value any) error {
 // A Responder is an error that builds its own response. The kernel calls
 // Respond in place of its own error page.
 type Responder interface {
-	Respond(r *Request) (*Response, error)
+	Respond(r *Request) *Response
 }
 
 // Errors customizes how the application reports and renders errors. Every
@@ -222,7 +243,7 @@ func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
 	var responder Responder
 	if errors.As(err, &responder) {
 		// A responder that fails falls through to the default page.
-		if res, failure := responder.Respond(r); failure == nil && res != nil && res.finish(r) == nil {
+		if res := responder.Respond(r); res != nil && res.finish(r) == nil {
 			return res
 		}
 	}

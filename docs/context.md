@@ -30,18 +30,18 @@ import (
 	"app/store"
 )
 
-func Show(r *web.Request) (*web.Response, error) {
+func Show(r *web.Request) *web.Response {
 	id, err := r.PathInt("user")
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	user, err := store.FindUser(r.Context(), id)
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.JSON(user), nil
+	return web.JSON(user)
 }
 ```
 
@@ -57,14 +57,14 @@ Laravel cancels a request's context when the work it was doing no longer matters
 - The server is shutting down and the request is still running at the shutdown deadline. The visitor gets a `503` here too.
 - The response has been sent.
 
-Go can't stop a running function from outside, so cancellation doesn't end your handler. It ends the work that watches the context. A query that received `r.Context()` returns an error within moments of the visitor leaving, and your handler returns that error. A query that received `context.Background()` runs to the end, and holds its database connection for a response that nobody reads. For this reason, a handler that passes the context everywhere needs no other code to handle timeouts and shutdown.
+Go can't stop a running function from outside, so cancellation doesn't end your handler. It ends the work that watches the context. A query that received `r.Context()` returns an error within moments of the visitor leaving, and your handler fails with that error. A query that received `context.Background()` runs to the end, and holds its database connection for a response that nobody reads. For this reason, a handler that passes the context everywhere needs no other code to handle timeouts and shutdown.
 
 A loop that computes without waiting on anything can check the context itself:
 
 ```go
 for _, row := range rows {
 	if err := r.Context().Err(); err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	total += score(row)
@@ -135,15 +135,15 @@ import (
 type contextKey struct{}
 
 // Resolve loads the account that the request's subdomain names.
-func Resolve(r *web.Request, next web.Next) (*web.Response, error) {
+func Resolve(r *web.Request, next web.Next) *web.Response {
 	account, err := store.FindAccount(r.Context(), r.PathValue("account"))
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	ctx := context.WithValue(r.Context(), contextKey{}, account)
 
-	return next(r.WithContext(ctx)), nil
+	return next(r.WithContext(ctx))
 }
 
 // FromContext returns the account the request is for.
@@ -172,15 +172,15 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-func Download(r *web.Request) (*web.Response, error) {
+func Download(r *web.Request) *web.Response {
 	path, err := build(r.Context(), r.PathValue("report"))
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	r.OnFinish(func() { os.Remove(path) })
 
-	return web.Download(path, "report.pdf"), nil
+	return web.Download(path, "report.pdf")
 }
 ```
 
@@ -210,7 +210,7 @@ For work that takes longer, you may start a goroutine and return the response wi
 - Recover panics in the goroutine. Laravel recovers a panic in a handler and answers with a `500`, but a panic in a goroutine that you started ends the whole process.
 
 ```go
-func Store(r *web.Request) (*web.Response, error) {
+func Store(r *web.Request) *web.Response {
 	email := r.String("email")
 	ctx := context.WithoutCancel(r.Context())
 
@@ -226,7 +226,7 @@ func Store(r *web.Request) (*web.Response, error) {
 		}
 	}()
 
-	return web.NoContent(), nil
+	return web.NoContent()
 }
 ```
 

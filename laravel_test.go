@@ -20,29 +20,29 @@ import (
 )
 
 func text(body string) web.Handler {
-	return func(*web.Request) (*web.Response, error) {
-		return web.Text(body), nil
+	return func(*web.Request) *web.Response {
+		return web.Text(body)
 	}
 }
 
-func remember(r *web.Request) (*web.Response, error) {
+func remember(r *web.Request) *web.Response {
 	r.Session().Put("name", r.String("name"))
 
-	return web.NoContent(), nil
+	return web.NoContent()
 }
 
-func recall(r *web.Request) (*web.Response, error) {
+func recall(r *web.Request) *web.Response {
 	if !r.HasSession() {
-		return web.Text("no session"), nil
+		return web.Text("no session")
 	}
 
 	name, _ := r.Session().Get("name").(string)
 
-	return web.Text("name: " + name), nil
+	return web.Text("name: " + name)
 }
 
-func forbid(*web.Request) (*web.Response, error) {
-	return nil, web.Abort(http.StatusForbidden)
+func forbid(*web.Request) *web.Response {
+	return web.Abort(http.StatusForbidden)
 }
 
 func routes() laravel.Routes {
@@ -134,8 +134,8 @@ func TestURLsAreRootedAtTheApplicationURL(t *testing.T) {
 }
 
 func TestTheHealthRouteSkipsMiddleware(t *testing.T) {
-	refuse := web.MiddlewareFunc(func(*web.Request, web.Next) (*web.Response, error) {
-		return nil, web.Abort(http.StatusServiceUnavailable)
+	refuse := web.MiddlewareFunc(func(*web.Request, web.Next) *web.Response {
+		return web.Abort(http.StatusServiceUnavailable)
 	})
 
 	client := laraveltest.New(t, laravel.Options{
@@ -151,11 +151,11 @@ func TestTheHealthRouteSkipsMiddleware(t *testing.T) {
 
 func TestMiddlewareOptionChangesTheDefaults(t *testing.T) {
 	tag := func(name string) web.Middleware {
-		return web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+		return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 			res := next(r)
 			res.Header.Add("X-Ran", name)
 
-			return res, nil
+			return res
 		})
 	}
 
@@ -185,8 +185,8 @@ func TestMiddlewareOptionChangesTheDefaults(t *testing.T) {
 
 func TestProxiesAreTrustedOnlyWhenListed(t *testing.T) {
 	scheme := laravel.Routes{Web: func(route *routing.Router) {
-		route.Get("/scheme", func(r *web.Request) (*web.Response, error) {
-			return web.Text(r.Root()), nil
+		route.Get("/scheme", func(r *web.Request) *web.Response {
+			return web.Text(r.Root())
 		})
 	}}
 

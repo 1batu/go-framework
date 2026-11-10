@@ -3,7 +3,7 @@
 // A cookie is a standard [http.Cookie], attached to a response with its
 // WithCookie method:
 //
-//	return web.Text("Saved").WithCookie(cookie.Lasting("theme", "dark", 30*24*time.Hour)), nil
+//	return web.Text("Saved").WithCookie(cookie.Lasting("theme", "dark", 30*24*time.Hour))
 //
 // The constructors here return cookies that JavaScript can't read. When a
 // response is sent, each of its cookies takes the session cookie's Path,

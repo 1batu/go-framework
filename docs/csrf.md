@@ -66,17 +66,17 @@ var form = template.Must(template.New("profile").Parse(`
 </form>
 `))
 
-func Edit(r *web.Request) (*web.Response, error) {
+func Edit(r *web.Request) *web.Response {
 	var html strings.Builder
 
 	err := form.Execute(&html, map[string]string{
 		"Token": r.Session().Token(),
 	})
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.HTML(html.String()), nil
+	return web.HTML(html.String())
 }
 ```
 

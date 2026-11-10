@@ -38,13 +38,13 @@ type HandleCORS struct {
 	AllowCredentials bool
 }
 
-func (m HandleCORS) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m HandleCORS) Handle(r *web.Request, next web.Next) *web.Response {
 	paths := m.Paths
 	if len(paths) == 0 {
 		paths = []string{"api/*"}
 	}
 	if !r.Is(paths...) {
-		return next(r), nil
+		return next(r)
 	}
 
 	return web.WrapMiddleware(cors.New(m.options()).Handler).Handle(r, next)

@@ -22,13 +22,13 @@ import (
 //
 //	var form StorePost
 //	if err := r.Validate(&form); err != nil {
-//		return nil, err
+//		return web.Fail(err)
 //	}
 //
 // More rules, such as ones that depend on the request, are added to the
-// struct's own. Input that fails is an [InputError]: return it, and a form
-// goes back to its page with the errors, while a request that expects JSON
-// gets a 422.
+// struct's own. Input that fails is an [InputError]: pass it to [Fail],
+// and a form goes back to its page with the errors, while a request that
+// expects JSON gets a 422.
 //
 // Validate panics when a rule names a field the struct doesn't have.
 func (r *Request) Validate(dst any, more ...validation.Rules) error {

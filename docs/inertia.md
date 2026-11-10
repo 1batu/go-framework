@@ -123,13 +123,13 @@ import (
 	"app/store"
 )
 
-func Show(r *web.Request) (*web.Response, error) {
+func Show(r *web.Request) *web.Response {
 	user, err := store.FindUser(r.Context(), r.PathValue("user"))
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return inertia.Render("Users/Show", inertia.Props{"user": user}), nil
+	return inertia.Render("Users/Show", inertia.Props{"user": user})
 }
 ```
 
@@ -147,7 +147,7 @@ return inertia.Render("Users/Show", inertia.Props{
 	"user":             user,
 	"canEdit":          user.ID == current.ID,
 	"auth.permissions": []string{"edit"},
-}), nil
+})
 ```
 
 A key is the name the page reads, so name props the way your components expect, which is usually camelCase. To send a prop only sometimes, add it to the map in an `if` before you render. A prop you don't add isn't sent at all, unlike a nil pointer, which the page receives as `null`:
@@ -158,7 +158,7 @@ if user.Team != nil {
 	props["team"] = user.Team
 }
 
-return inertia.Render("Users/Show", props), nil
+return inertia.Render("Users/Show", props)
 ```
 
 The browser receives every prop, and anyone using the page can read them. Send only what the page shows, and leave a struct's private fields out of its JSON with `json:"-"`.
@@ -183,10 +183,10 @@ import (
 	"app/store"
 )
 
-func Show(r *web.Request) (*web.Response, error) {
+func Show(r *web.Request) *web.Response {
 	user, err := store.FindUser(r.Context(), r.PathValue("user"))
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	return inertia.Render("Users/Show", inertia.Props{
@@ -194,7 +194,7 @@ func Show(r *web.Request) (*web.Response, error) {
 		"posts": inertia.Defer(func(ctx context.Context) (any, error) {
 			return store.PostsBy(ctx, user.ID)
 		}),
-	}), nil
+	})
 }
 ```
 
@@ -210,7 +210,7 @@ A function prop runs after your handler returns, when the page is rendered, and 
 | `inertia.DeepMerge(value)` | Merged into its value on the page at every depth. |
 | `inertia.Once(value)` | Resolved once and kept by the page across visits. `.Until(t)` makes the page load it again after `t`. |
 
-The methods combine, so `inertia.Defer(fn).Merge()` is a deferred prop that merges. When a function prop returns an error, the page fails as if your handler had returned the error. To keep a deferred prop that fails from failing the whole page, mark it `.Rescue()`. Laravel reports the error, the page receives the other props, and Inertia's client learns that this one failed:
+The methods combine, so `inertia.Defer(fn).Merge()` is a deferred prop that merges. When a function prop returns an error, the page fails as if your handler had passed the error to `web.Fail`. To keep a deferred prop that fails from failing the whole page, mark it `.Rescue()`. Laravel reports the error, the page receives the other props, and Inertia's client learns that this one failed:
 
 ```go
 "posts": inertia.Defer(loadPosts).Rescue(),
@@ -258,7 +258,7 @@ Inertia's form helpers, such as `useForm` and `<Form>`, submit to your handlers 
 
 Validate a form with [`r.Validate`](validation.md). When validation fails, Laravel redirects the visitor back, and the errors arrive in the page's `errors` prop, where Inertia's form helpers read them. Each field has its first message, such as `{"title": "The title field is required."}`.
 
-For an error you find in the handler itself, such as a name that's already taken, return a [`web.InputError`](validation.md#rules-from-the-request). It redirects back the same way.
+For an error you find in the handler itself, such as a name that's already taken, fail with a [`web.InputError`](validation.md#rules-from-the-request). It redirects back the same way.
 
 A form that sends its errors to a named bag, with `r.ValidateIn("login", &form)`, puts them under that name, such as `errors.login.email`. A form that sets Inertia's `errorBag` option receives the errors under that name instead.
 
@@ -268,12 +268,12 @@ A form that sends its errors to a named bag, with `r.ValidateIn("login", &form)`
 After a form saves, you'll often want to tell the visitor it worked, with a toast or a banner. Flash the message with `inertia.Flash`, which works like [session flash data](session.md#flash-data). The next page receives it in its `flash` field rather than its props, so the message doesn't come back when the visitor returns to the page through their browser history:
 
 ```go
-func Store(r *web.Request) (*web.Response, error) {
+func Store(r *web.Request) *web.Response {
 	// Create the user...
 
 	inertia.Flash(r, "toast", "User created!")
 
-	return web.Back(), nil
+	return web.Back()
 }
 ```
 
@@ -287,8 +287,8 @@ Redirect with [`web.Redirect`](responses.md#redirects), as you would anywhere el
 An Inertia visit can't follow a redirect to another site. To send the visitor to an external URL, such as a payment page, or to force a full page load, return `inertia.Location` from your handler:
 
 ```go
-func Billing(r *web.Request) (*web.Response, error) {
-	return inertia.Location("https://billing.stripe.com/p/session/test_123"), nil
+func Billing(r *web.Request) *web.Response {
+	return inertia.Location("https://billing.stripe.com/p/session/test_123")
 }
 ```
 
@@ -306,8 +306,8 @@ The `Error` component receives `status` and `message` props, along with your sha
 On routes that run the middleware, the error page replaces your [error views](views.md#error-pages). A URL that matches no route doesn't run the middleware, so the skeleton's web routes end with a [fallback route](routing.md#fallback-routes) that returns a `404`, and "not found" pages render as the error page too:
 
 ```go
-route.Fallback(func(*web.Request) (*web.Response, error) {
-	return nil, web.Abort(http.StatusNotFound)
+route.Fallback(func(*web.Request) *web.Response {
+	return web.Abort(http.StatusNotFound)
 })
 ```
 
@@ -325,9 +325,9 @@ func (e *CardDeclined) Error() string {
 	return "Your card was declined."
 }
 
-func (e *CardDeclined) Respond(r *web.Request) (*web.Response, error) {
+func (e *CardDeclined) Respond(r *web.Request) *web.Response {
 	return inertia.Render("Billing/CardDeclined", inertia.Props{"code": e.Code}).
-		WithStatus(http.StatusPaymentRequired), nil
+		WithStatus(http.StatusPaymentRequired)
 }
 ```
 

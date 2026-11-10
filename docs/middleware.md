@@ -37,32 +37,32 @@ import "github.com/laravel/go-framework/web"
 // Required redirects visitors who haven't signed in to the login page.
 type Required struct{}
 
-func (Required) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (Required) Handle(r *web.Request, next web.Next) *web.Response {
 	if !r.Session().Has("user_id") {
-		return web.Redirect("/login"), nil
+		return web.Redirect("/login")
 	}
 
-	return next(r), nil
+	return next(r)
 }
 ```
 
 Any type with this `Handle` method is a middleware. Put each one in the package of the feature it belongs to, such as `app/auth`, so a route reads `auth.Required{}`.
 
-A middleware does one of three things with a request. It may answer without calling `next`, as `Required` does with its redirect. It may return an error, which Laravel turns into an [error response](errors.md) as it does for a handler's error. Or it may call `next`, with the request it was given or with a changed one.
+A middleware does one of three things with a request. It may answer without calling `next`, as `Required` does with its redirect. It may fail with `web.Fail(err)`, which Laravel turns into an [error response](errors.md) as it does for a handler. Or it may call `next`, with the request it was given or with a changed one.
 
 To pass a value to the handler, put it in the request's context and call `next` with the new request. The request context guide shows the whole pattern in [adding values of your own](context.md#adding-values-of-your-own):
 
 ```go
 ctx := context.WithValue(r.Context(), contextKey{}, account)
 
-return next(r.WithContext(ctx)), nil
+return next(r.WithContext(ctx))
 ```
 
 When a middleware needs no type of its own, write it as a function and convert it with `web.MiddlewareFunc`:
 
 ```go
-func noIndex(r *web.Request, next web.Next) (*web.Response, error) {
-	return next(r).WithHeader("X-Robots-Tag", "noindex"), nil
+func noIndex(r *web.Request, next web.Next) *web.Response {
+	return next(r).WithHeader("X-Robots-Tag", "noindex")
 }
 
 route.Middleware(web.MiddlewareFunc(noIndex)).Get("/preview", preview.Show)
@@ -88,12 +88,12 @@ type Role struct {
 	Name string
 }
 
-func (m Role) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m Role) Handle(r *web.Request, next web.Next) *web.Response {
 	if role, _ := session.Value[string](r.Session(), "role"); role != m.Name {
-		return nil, web.Abort(http.StatusForbidden)
+		return web.Abort(http.StatusForbidden)
 	}
 
-	return next(r), nil
+	return next(r)
 }
 ```
 
@@ -123,13 +123,13 @@ import (
 // Timing reports how long the application took in the Server-Timing header.
 type Timing struct{}
 
-func (Timing) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (Timing) Handle(r *web.Request, next web.Next) *web.Response {
 	start := time.Now()
 
 	res := next(r)
 	res.Header.Set("Server-Timing", fmt.Sprintf("app;dur=%d", time.Since(start).Milliseconds()))
 
-	return res, nil
+	return res
 }
 ```
 

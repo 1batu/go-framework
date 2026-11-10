@@ -2,13 +2,13 @@
 // and its props, and Inertia's client renders them with React, Vue, or
 // Svelte, with no API in between.
 //
-//	func Show(r *web.Request) (*web.Response, error) {
+//	func Show(r *web.Request) *web.Response {
 //		user, err := store.FindUser(r.Context(), r.PathValue("user"))
 //		if err != nil {
-//			return nil, err
+//			return web.Fail(err)
 //		}
 //
-//		return inertia.Render("Users/Show", inertia.Props{"user": user}), nil
+//		return inertia.Render("Users/Show", inertia.Props{"user": user})
 //	}
 //
 // Pages need the [Middleware] on their routes. The package implements the
@@ -85,14 +85,14 @@ func from(r *web.Request) (*state, error) {
 
 // Handle shares the middleware's props and settings with the request's
 // pages, and adapts the response to Inertia's protocol.
-func (m Middleware) Handle(r *web.Request, next web.Next) (*web.Response, error) {
+func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
 	st := &state{m: m, version: m.version(r), encrypt: m.EncryptHistory}
 
 	shared := Props{"errors": Always(validationErrors(r))}
 	if m.Share != nil {
 		props, err := m.Share(r)
 		if err != nil {
-			return nil, err
+			return web.Fail(err)
 		}
 		maps.Copy(shared, props)
 	}
@@ -110,11 +110,11 @@ func (m Middleware) Handle(r *web.Request, next web.Next) (*web.Response, error)
 	}
 
 	if r.Header.Get(headerInertia) == "" {
-		return res, nil
+		return res
 	}
 
 	if r.Method == http.MethodGet && r.Header.Get(headerVersion) != st.version {
-		return st.versionChanged(r), nil
+		return st.versionChanged(r)
 	}
 	if res.Status == http.StatusFound && slices.Contains([]string{http.MethodPut, http.MethodPatch, http.MethodDelete, "QUERY"}, r.Method) {
 		res.Status = http.StatusSeeOther
@@ -124,10 +124,10 @@ func (m Middleware) Handle(r *web.Request, next web.Next) (*web.Response, error)
 		for _, cookie := range res.Cookies() {
 			redirect.WithCookie(cookie)
 		}
-		return redirect, nil
+		return redirect
 	}
 
-	return res, nil
+	return res
 }
 
 func (m Middleware) version(r *web.Request) string {

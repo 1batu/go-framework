@@ -222,9 +222,9 @@ func (route *Route) pipeline() web.Handler {
 
 	handler := route.handler
 	if !route.raw {
-		handler = func(r *web.Request) (*web.Response, error) {
+		handler = func(r *web.Request) *web.Response {
 			if err := r.ParseInput(); err != nil {
-				return nil, err
+				return web.Fail(err)
 			}
 
 			return route.handler(r)
@@ -233,7 +233,7 @@ func (route *Route) pipeline() web.Handler {
 	handler = route.within(handler.Through(stack...))
 	info := route.info()
 
-	return func(r *web.Request) (*web.Response, error) {
+	return func(r *web.Request) *web.Response {
 		r.SetRoute(info, route.json)
 		r.SetLimits(override(r.Limits(), route.limits))
 
@@ -281,7 +281,7 @@ func (h *host) find(r *web.Request) (handler web.Handler, allowed []string) {
 	return nil, allowed
 }
 
-func (d *dispatcher) dispatch(r *web.Request) (*web.Response, error) {
+func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 	hostname := r.Hostname()
 	var allowed []string
 
@@ -312,7 +312,7 @@ func (d *dispatcher) dispatch(r *web.Request) (*web.Response, error) {
 		return methodNotAllowed(r, allowed)
 	}
 	if res := d.file(r); res != nil {
-		return res, nil
+		return res
 	}
 	for _, fallback := range d.fallbacks {
 		if fallback.answers(r.URL.Path, hostname) {
@@ -320,7 +320,7 @@ func (d *dispatcher) dispatch(r *web.Request) (*web.Response, error) {
 		}
 	}
 
-	return nil, web.Abort(http.StatusNotFound)
+	return web.Abort(http.StatusNotFound)
 }
 
 func (f *fallback) answers(path, hostname string) bool {
@@ -335,13 +335,13 @@ func (f *fallback) answers(path, hostname string) bool {
 
 // methodNotAllowed answers a path that has routes, but none for the
 // request's method. An OPTIONS request learns the methods that would work.
-func methodNotAllowed(r *web.Request, allowed []string) (*web.Response, error) {
+func methodNotAllowed(r *web.Request, allowed []string) *web.Response {
 	slices.Sort(allowed)
 	allow := strings.Join(slices.Compact(allowed), ", ")
 
 	if r.Method == http.MethodOptions {
-		return web.NoContent().WithStatus(http.StatusOK).WithHeader("Allow", allow), nil
+		return web.NoContent().WithStatus(http.StatusOK).WithHeader("Allow", allow)
 	}
 
-	return nil, &web.Error{Status: http.StatusMethodNotAllowed, Header: http.Header{"Allow": {allow}}}
+	return web.Fail(&web.Error{Status: http.StatusMethodNotAllowed, Header: http.Header{"Allow": {allow}}})
 }

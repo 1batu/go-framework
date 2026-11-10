@@ -37,14 +37,14 @@ func TestOnlySuccessfulReadsAreCached(t *testing.T) {
 		route.Middleware(middleware.CacheHeaders{Public: true, MaxAge: time.Hour, ETag: true}).Group(func(route *routing.Router) {
 			route.Get("/pricing", text("plans"))
 			route.Post("/pricing", text("saved"))
-			route.Get("/missing", func(*web.Request) (*web.Response, error) {
-				return nil, web.Abort(http.StatusNotFound)
+			route.Get("/missing", func(*web.Request) *web.Response {
+				return web.Abort(http.StatusNotFound)
 			})
-			route.Get("/moved", func(*web.Request) (*web.Response, error) {
-				return web.Redirect("/pricing"), nil
+			route.Get("/moved", func(*web.Request) *web.Response {
+				return web.Redirect("/pricing")
 			})
-			route.Get("/private", func(*web.Request) (*web.Response, error) {
-				return web.Text("account").WithHeader("Cache-Control", "private"), nil
+			route.Get("/private", func(*web.Request) *web.Response {
+				return web.Text("account").WithHeader("Cache-Control", "private")
 			})
 		})
 	})
@@ -59,8 +59,8 @@ func TestOnlySuccessfulReadsAreCached(t *testing.T) {
 func TestAnETagAnswersARepeatedReadWithA304(t *testing.T) {
 	body := "plans"
 	client := serve(t, settings(), func(route *routing.Router) {
-		route.Get("/pricing", func(*web.Request) (*web.Response, error) {
-			return web.Text(body), nil
+		route.Get("/pricing", func(*web.Request) *web.Response {
+			return web.Text(body)
 		}).Middleware(middleware.CacheHeaders{ETag: true})
 
 		route.Get("/large", text(strings.Repeat("a", 1<<20+1))).Middleware(middleware.CacheHeaders{ETag: true})

@@ -190,11 +190,11 @@ func Match(pattern, text string) bool {
 }
 
 // PathInt returns the path parameter with the given name as an integer. A
-// value that isn't an integer is a 404, so return the error as it is.
+// value that isn't an integer is a 404, so pass the error to [Fail] as it is.
 func (r *Request) PathInt(name string) (int, error) {
 	value, err := strconv.Atoi(r.PathValue(name))
 	if err != nil {
-		return 0, Abort(http.StatusNotFound)
+		return 0, &Error{Status: http.StatusNotFound}
 	}
 
 	return value, nil

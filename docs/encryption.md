@@ -69,28 +69,28 @@ import (
 	"app/store"
 )
 
-func StoreGitHubToken(r *web.Request) (*web.Response, error) {
+func StoreGitHubToken(r *web.Request) *web.Response {
 	encrypter, err := r.Encrypter()
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	token, err := encrypter.EncryptString(r.String("token"))
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	if err := store.SaveGitHubToken(r.Context(), r.PathValue("account"), token); err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
-	return web.Back().With("status", "Token saved."), nil
+	return web.Back().With("status", "Token saved.")
 }
 ```
 
 The encrypted value is text, and it is several times longer than the secret, so store it in a `text` column.
 
-`r.Encrypter()` returns an error only when the application has no valid `APP_KEY`. Return it, and the error's message tells whoever reads the log to run `key:generate`.
+`r.Encrypter()` returns an error only when the application has no valid `APP_KEY`. Pass it to `web.Fail`, and the error's message tells whoever reads the log to run `key:generate`.
 
 <a name="decrypting-a-value"></a>
 ### Decrypting a value
@@ -100,27 +100,27 @@ The encrypted value is text, and it is several times longer than the secret, so 
 ```go
 import "fmt"
 
-func ShowRepositories(r *web.Request) (*web.Response, error) {
+func ShowRepositories(r *web.Request) *web.Response {
 	account, err := store.FindAccount(r.Context(), r.PathValue("account"))
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	encrypter, err := r.Encrypter()
 	if err != nil {
-		return nil, err
+		return web.Fail(err)
 	}
 
 	token, err := encrypter.DecryptString(account.GitHubToken)
 	if err != nil {
-		return nil, fmt.Errorf("decrypting the GitHub token of account %d: %w", account.ID, err)
+		return web.Fail(fmt.Errorf("decrypting the GitHub token of account %d: %w", account.ID, err))
 	}
 
 	// Call GitHub with the token...
 }
 ```
 
-A value from your own database that doesn't decrypt is a server error: either the data is damaged or a key is missing. Returning the error reports it and answers with a `500`, which is what you want.
+A value from your own database that doesn't decrypt is a server error: either the data is damaged or a key is missing. Failing with the error reports it and answers with a `500`, which is what you want.
 
 A value that a visitor sent is different, because anyone may send anything. When you decrypt one, treat a failure as bad input and answer with a client error:
 
@@ -129,7 +129,7 @@ import "net/http"
 
 email, err := encrypter.DecryptString(r.Query("invitation"))
 if err != nil {
-	return nil, web.Abortf(http.StatusForbidden, "This invitation is not valid.")
+	return web.Abortf(http.StatusForbidden, "This invitation is not valid.")
 }
 ```
 
@@ -150,12 +150,12 @@ type Credentials struct {
 
 payload, err := encrypter.Encrypt(Credentials{Username: "taylor", Password: "secret"})
 if err != nil {
-	return nil, err
+	return web.Fail(err)
 }
 
 var credentials Credentials
 if err := encrypter.Decrypt(payload, &credentials); err != nil {
-	return nil, err
+	return web.Fail(err)
 }
 ```
 

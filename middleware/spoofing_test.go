@@ -15,8 +15,8 @@ import (
 
 func methods(route *routing.Router) {
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-		route.Match([]string{method}, "/photos", func(r *web.Request) (*web.Response, error) {
-			return web.Text(r.Method + " " + r.String("title")), nil
+		route.Match([]string{method}, "/photos", func(r *web.Request) *web.Response {
+			return web.Text(r.Method + " " + r.String("title"))
 		})
 	}
 }
