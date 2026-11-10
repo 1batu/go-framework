@@ -177,26 +177,21 @@ func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
 		return crypt.ErrMissingKey
 	}
 
-	var signature, expires string
-	var signatures, expiries int
-	var kept []string
-
+	var signatures, expiries, kept []string
 	for pair := range strings.SplitSeq(rawQuery, "&") {
 		name, value, _ := strings.Cut(pair, "=")
 		switch {
 		case name == "signature":
-			signature = value
-			signatures++
+			signatures = append(signatures, value)
 		case name == "expires":
-			expires = value
-			expiries++
+			expiries = append(expiries, value)
 			kept = append(kept, pair)
 		case pair == "" || slices.Contains(g.Ignore, name) || slices.Contains(ignore, name):
 		default:
 			kept = append(kept, pair)
 		}
 	}
-	if signatures != 1 || expiries > 1 {
+	if len(signatures) != 1 || len(expiries) > 1 {
 		return ErrInvalidSignature
 	}
 
@@ -205,7 +200,7 @@ func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
 		link += "?" + strings.Join(kept, "&")
 	}
 
-	given, err := hex.DecodeString(signature)
+	given, err := hex.DecodeString(signatures[0])
 	if err != nil {
 		return ErrInvalidSignature
 	}
@@ -220,8 +215,8 @@ func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
 		return ErrInvalidSignature
 	}
 
-	if expiries == 1 {
-		at, err := strconv.ParseInt(expires, 10, 64)
+	if len(expiries) == 1 {
+		at, err := strconv.ParseInt(expiries[0], 10, 64)
 		if err != nil {
 			return ErrInvalidSignature
 		}
