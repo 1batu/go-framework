@@ -28,7 +28,7 @@
 <a name="basic-routing"></a>
 ## Basic routing
 
-A route connects a method and a path to the function that answers it. The most basic route takes a path and a [handler](handlers.md):
+Every request your application answers starts with a route, which connects a method and a path to the function that answers it. The most basic route takes a path and a [handler](handlers.md):
 
 ```go
 package routes
@@ -63,7 +63,7 @@ func Web(route *routing.Router) {
 <a name="the-default-route-files"></a>
 ### The default route files
 
-Your routes are registered by two functions in the `routes` package, which `bootstrap/app.go` passes to Laravel:
+Your routes live in two functions in the `routes` package, which `bootstrap/app.go` passes to Laravel:
 
 ```go
 package bootstrap
@@ -85,11 +85,9 @@ func Options() laravel.Options {
 }
 ```
 
-The routes in `routes/web.go` are the pages that browsers visit. They run the `web` middleware group, which gives them encrypted cookies, a [session](session.md), and [CSRF protection](csrf.md).
+The routes in `routes/web.go` are the pages that browsers visit. They run the `web` [middleware group](middleware.md#middleware-groups), which gives them encrypted cookies, a [session](session.md), and [CSRF protection](csrf.md). Most applications start here.
 
-The routes in `routes/api.go` are stateless. Laravel puts them under the `/api` prefix, so `route.Get("/version", ...)` in that file answers at `/api/version`. They run the `api` middleware group, which is empty by default, and their [errors](errors.md) are always JSON. A path under `/api` that matches no route is a JSON `404` too.
-
-Most applications start in `routes/web.go`. Leave `API` out of the options when your application has no API.
+The routes in `routes/api.go` are stateless. Laravel puts them under the `/api` prefix, so `route.Get("/version", ...)` in that file answers at `/api/version`. They run the `api` middleware group, which is empty by default, and their [errors](errors.md) are always JSON. Leave `API` out of the options when your application has no API.
 
 <a name="available-router-methods"></a>
 ### Available router methods
@@ -115,9 +113,7 @@ route.Match([]string{http.MethodGet, http.MethodPost}, "/search", search.Show)
 route.Any("/webhook", webhooks.Receive)
 ```
 
-When a path has routes but none for the request's method, Laravel answers with a `405 Method Not Allowed` and lists the methods that work in the `Allow` header. An `OPTIONS` request to such a path gets the same `Allow` header with a `200`, unless you register an `Options` route for it.
-
-To mount a standard `http.Handler`, such as a metrics endpoint, use `route.Handle`. The [handlers guide](handlers.md#standard-handlers) covers it.
+When a path has routes but none for the request's method, Laravel answers with a `405 Method Not Allowed`. To mount a standard `http.Handler`, such as a metrics endpoint, use `route.Handle`, which the [handlers guide](handlers.md#standard-handlers) covers.
 
 <a name="redirect-routes"></a>
 ### Redirect routes
@@ -136,12 +132,6 @@ The destination may reuse the route's parameters:
 route.Redirect("/u/{user}", "/users/{user}/profile")
 ```
 
-When the destination uses an [optional parameter](#optional-parameters) that the request left out, the redirect drops that segment with its slash, so this route sends `/archive` to `/posts`:
-
-```go
-route.Redirect("/archive/{page?}", "/posts/{page?}")
-```
-
 <a name="view-and-inertia-routes"></a>
 ### View and Inertia routes
 
@@ -156,22 +146,11 @@ route.Inertia("/pricing", "Pricing")
 <a name="listing-your-routes"></a>
 ### Listing your routes
 
-The `route:list` command prints every route your application has registered:
+The `route:list` command prints every route your application has registered, with its handler and, once it has one, its [name](#named-routes):
 
 ```shell
 go run . route:list
 ```
-
-```text
-Method    URI                 Handler
-GET|HEAD  /up                 health check
-GET|HEAD  /                   welcome.Show
-GET|HEAD  /api/version        routes.version
-ANY       /{fallback...}      Closure
-ANY       /api/{fallback...}  go-framework.notFound
-```
-
-The health route comes first, because it answers before any other route, and the [fallback routes](#fallback-routes) come last, because they answer only when nothing else does. Each handler appears as its package and function, with more of the package's path when two handlers would otherwise look the same. Once a route has a [name](#named-routes), the list shows a Name column too.
 
 To narrow the list, pass `--path` for the routes whose URI contains some text, `--name` for the routes whose name contains it, or `--method` for the routes that answer a method. Pass `--json` to print the routes as JSON for another program:
 
@@ -179,8 +158,6 @@ To narrow the list, pass `--path` for the routes whose URI contains some text, `
 go run . route:list --path=api
 
 go run . route:list --name=users --method=POST
-
-go run . route:list --json
 ```
 
 <a name="route-parameters"></a>
@@ -200,18 +177,22 @@ A route may have as many parameters as it needs:
 route.Get("/posts/{post}/comments/{comment}", comments.Show)
 ```
 
-A parameter fills a whole segment, so `/users/user-{id}` isn't a valid path. Its name is a Go identifier: letters, digits, and underscores.
+A parameter fills a whole segment, so `/users/user-{id}` isn't a valid path. Its name may hold letters, digits, and underscores.
 
-`PathValue` is the standard request's method and returns a string. Most IDs are integers, so the request also has `PathInt`, which converts the parameter for you. A value that isn't an integer becomes a `404` when you pass the error to `web.Fail`:
+`PathValue` returns a string. To load the [model](models.md) the parameter names, pass the string to `model.Find` as it is. When no row has that ID, or the value isn't an ID at all, the error answers with a `404`:
 
 ```go
-func Show(r *web.Request) *web.Response {
-	id, err := r.PathInt("user")
-	if err != nil {
-		return web.Fail(err)
-	}
+package users
 
-	user, err := store.FindUser(r.Context(), id)
+import (
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Show(r *web.Request) *web.Response {
+	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -219,6 +200,8 @@ func Show(r *web.Request) *web.Response {
 	return web.JSON(user)
 }
 ```
+
+When you need the parameter as a number, `r.PathInt("user")` converts it, and returns an error that answers with a `404` when the value isn't an integer.
 
 <a name="optional-parameters"></a>
 ### Optional parameters
@@ -242,19 +225,20 @@ route.Get("/files/{path...}", files.Show)
 
 A request for `/files/reports/2026/summary.pdf` reaches this route with a `path` of `reports/2026/summary.pdf`.
 
-The value comes from the visitor, and an encoded `%2e%2e` reaches your handler as `..`. Before you open a file named by a wildcard, open it with `os.OpenInRoot` or an `os.Root`, which refuse a path that climbs out of the directory.
+> [!WARNING]
+> A wildcard may hold `..`. Before you open a file that a wildcard names, open it with `os.OpenInRoot`, which refuses a path that climbs out of its directory.
 
 <a name="how-routes-are-matched"></a>
 ### How routes are matched
 
-Go's `http.ServeMux` matches Laravel's routes, and it chooses the most specific route, not the first one you registered. A literal segment is more specific than a parameter, so these two routes work in either order, and `/users/create` always reaches the first:
+Laravel chooses the most specific route, not the first one you registered. A literal segment is more specific than a parameter, so these two routes work in either order, and `/users/create` always reaches the first:
 
 ```go
 route.Get("/users/create", users.Create)
 route.Get("/users/{user}", users.Show)
 ```
 
-Because no route depends on its position, two routes must not be able to answer the same request with neither being more specific. `/teams/{team}/new` and `/teams/all/{view}` both match `/teams/all/new`, so Laravel refuses to start with them and names both routes in the error. The same check catches a path that you registered twice.
+When two routes could answer the same request and neither is more specific, such as `/teams/{team}/new` and `/teams/all/{view}`, Laravel refuses to start and names both routes.
 
 <a name="named-routes"></a>
 ## Named routes
@@ -283,7 +267,7 @@ When you change the route's path later, every link follows. Route names must be 
 <a name="route-groups"></a>
 ## Route groups
 
-Routes often share a prefix, middleware, or a domain. Rather than repeat the setting on each route, ask the router for another router that has the setting. `Prefix`, `Name`, `Middleware`, `Domain`, and the other settings each return a new router that registers into the same application, so a group of routes is a variable:
+Routes often share a prefix, middleware, or a domain, such as an admin area where every route needs a signed-in user. Rather than repeat the setting on each route, ask the router for another router that has it. `Prefix`, `Name`, `Middleware`, and `Domain` each return a new router that registers into the same application, so a group of routes is a variable. Here, `auth.Required{}` is a [middleware of your own](middleware.md#defining-middleware) that redirects visitors who haven't signed in:
 
 ```go
 admin := route.Prefix("/admin").Middleware(auth.Required{})
@@ -294,7 +278,7 @@ admin.Get("/users", adminusers.Index)
 
 The original router is unchanged, so routes you register on `route` afterward have neither the prefix nor the middleware.
 
-When you'd like the group's routes indented under their settings, `Group` calls a function with the router:
+When you'd like the group's routes indented under their settings, `Group` calls a function with the router. Both forms register the same routes:
 
 ```go
 route.Prefix("/admin").Middleware(auth.Required{}).Group(func(route *routing.Router) {
@@ -303,7 +287,7 @@ route.Prefix("/admin").Middleware(auth.Required{}).Group(func(route *routing.Rou
 })
 ```
 
-Both forms register the same routes. Groups nest, and a nested group adds its settings to its parent's.
+Groups nest, and a nested group adds its settings to its parent's.
 
 <a name="prefixes"></a>
 ### Prefixes
@@ -319,7 +303,7 @@ admin.Get("/users", adminusers.Index) // Answers /admin/users.
 <a name="middleware"></a>
 ### Middleware
 
-`Middleware` runs [middleware](middleware.md) on every route in the group. They run in the order you list them, and a nested group's middleware runs after its parent's:
+`Middleware` runs [middleware](middleware.md) on every route in the group, in the order you list them:
 
 ```go
 account := route.Middleware(auth.Required{}, billing.Subscribed{})
@@ -327,7 +311,7 @@ account := route.Middleware(auth.Required{}, billing.Subscribed{})
 account.Get("/invoices", invoices.Index)
 ```
 
-`Without` returns a router whose routes skip a middleware, wherever it was added. You most often need it to leave one route out of a group's middleware, or out of [CSRF protection](csrf.md#excluding-uris-from-protection):
+`Without` returns a router whose routes skip a middleware, wherever it was added. You most often need it to leave a route out of [CSRF protection](csrf.md#excluding-uris-from-protection):
 
 ```go
 route.Without(csrf.Protect{}).Post("/webhooks/stripe", webhooks.Stripe)
@@ -336,15 +320,13 @@ route.Without(csrf.Protect{}).Post("/webhooks/stripe", webhooks.Stripe)
 <a name="route-name-prefixes"></a>
 ### Route name prefixes
 
-An admin area often has routes that mirror the public ones, such as a list of users in each. Their names would collide, so `Name` puts a prefix in front of the name of every route in the group. Laravel adds the prefix exactly as you write it, so end it with a `.`:
+An admin area often has routes that mirror the public ones, such as a list of users in each, and their names would collide. `Name` puts a prefix in front of the name of every route in the group. Laravel adds the prefix exactly as you write it, so end it with a `.`:
 
 ```go
 admin := route.Prefix("/admin").Name("admin.")
 
 admin.Get("/users", adminusers.Index).Name("users.index") // Named admin.users.index.
 ```
-
-A nested group adds its prefix to its parent's.
 
 <a name="domain-routing"></a>
 ### Domain routing
@@ -361,9 +343,7 @@ route.Domain("{account}.example.com").Group(func(route *routing.Router) {
 })
 ```
 
-A domain parameter matches one label, so `{account}.example.com` matches `acme.example.com` and not `eu.acme.example.com`.
-
-Laravel tries routes with a domain before routes without one, and a domain with fewer parameters before one with more, so `admin.example.com` reaches its own routes even when you register `{account}.example.com` first. A route without a domain answers on every host.
+A domain parameter matches one label, so `{account}.example.com` matches `acme.example.com` and not `eu.acme.example.com`. A route without a domain answers on every host.
 
 In production, Laravel only answers the hosts it trusts, which by default are the host of `APP_URL` and its subdomains. If your domain routes use other hosts, [add them](middleware.md#trusting-hosts).
 
@@ -411,13 +391,9 @@ route.Resource("categories", routing.Resource{
 })
 ```
 
-To give a resource middleware or a prefix, register it on a [group](#route-groups). A [name prefix](#route-name-prefixes) keeps its route names apart from another resource of the same name, and nests one resource under another:
+To give a resource middleware or a prefix, register it on a [group](#route-groups). A [name prefix](#route-name-prefixes) nests one resource under another:
 
 ```go
-route.Prefix("/admin").Name("admin.").Resource("photos", routing.Resource{
-	Index: adminphotos.Index, // GET /admin/photos, named admin.photos.index.
-})
-
 route.Prefix("/photos/{photo}").Name("photos.").Resource("comments", routing.Resource{
 	Show: comments.Show, // GET /photos/{photo}/comments/{comment}, named photos.comments.show.
 })
@@ -432,29 +408,17 @@ When no route matches a request, Laravel answers with a `404`. A fallback route 
 route.Fallback(spa.Show)
 ```
 
-A fallback in a group with a prefix or a domain only answers requests under that prefix or on that domain. An API may answer its unknown paths this way while the rest of the application keeps the default `404` page:
+A fallback in `routes/web.go` runs the `web` middleware, so it has the session. In a group with a prefix or a domain, a fallback only answers requests under that prefix or on that domain, so an API version may answer its unknown paths while the rest of the application keeps the default `404` page:
 
 ```go
-api := route.Prefix("/v2")
+import "net/http"
 
-api.Fallback(func(r *web.Request) *web.Response {
+route.Prefix("/v2").Fallback(func(r *web.Request) *web.Response {
 	return web.Abortf(http.StatusNotFound, "No such endpoint. See https://example.com/docs/api.")
 })
 ```
 
-A fallback runs its group's middleware, so a fallback in `routes/web.go` has the session. It reads the parameters of its group's prefix and domain with `r.PathValue`, as a route does, so an account's fallback may show that account's own page:
-
-```go
-route.Domain("{account}.example.com").Fallback(func(r *web.Request) *web.Response {
-	return web.View("accounts/missing", map[string]any{"Account": r.PathValue("account")})
-})
-```
-
-The rest of the path is the fallback's `fallback` parameter, so a fallback under `/v2` reads `users/7` from `r.PathValue("fallback")` for a request to `/v2/users/7`. `route:list` lists the fallback as `/v2/{fallback...}`.
-
-When several fallbacks could answer, the one with the longest prefix wins, and a fallback with a domain wins over one without.
-
-Before the fallback, Laravel looks in your application's `public` directory. A `GET` request for `/robots.txt` that matches no route is answered with `public/robots.txt` when that file exists.
+Before the fallback, Laravel looks in your application's `public` directory, so a request for `/robots.txt` that matches no route gets `public/robots.txt` when that file exists.
 
 <a name="form-method-spoofing"></a>
 ## Form method spoofing
@@ -464,13 +428,13 @@ HTML forms can only send `GET` and `POST`. To reach a `PUT`, `PATCH`, or `DELETE
 ```html
 <form action="/photos/7" method="POST">
 	<input type="hidden" name="_method" value="DELETE">
-	<input type="hidden" name="_token" value="{{ .Token }}">
+	{{csrfField}}
 
 	<button>Delete photo</button>
 </form>
 ```
 
-Laravel routes the request as a `DELETE`. Put the `_method` field before any file inputs, because Laravel looks for it at the start of the body. A `_method` parameter in the form's query string works too, as in `action="/photos/7?_method=DELETE"`, and a script may send the `X-HTTP-Method-Override` header in place of the field.
+Laravel routes the request as a `DELETE`. Put the `_method` field before any file inputs, because Laravel looks for it only at the start of the body.
 
 <a name="accessing-the-current-route"></a>
 ## Accessing the current route
@@ -485,12 +449,12 @@ if r.RouteIs("admin.*") {
 name := r.Route().Name
 ```
 
-Global middleware runs before routing, so it sees an empty route.
+[Global middleware](middleware.md#global-middleware) runs before routing, so it sees an empty route.
 
 <a name="request-limits"></a>
 ## Request limits
 
-A server that accepts request bodies of any size is open to a client that sends one large enough to exhaust its memory or disk. Laravel limits every request body, and answers with a `413 Content Too Large` when a request exceeds a limit:
+A server that accepts request bodies of any size lets one client exhaust its memory or disk. Laravel limits every request body, and answers with a `413 Content Too Large` when a request exceeds a limit:
 
 | Limit | Default | What it bounds |
 | --- | --- | --- |
@@ -507,16 +471,14 @@ import "github.com/laravel/go-framework/web"
 route.Post("/videos", videos.Store).Limits(web.Limits{Uploads: 512 << 20})
 ```
 
-A group takes limits the same way, with `route.Limits(...)`. A field that you leave at zero keeps the limit it had, and a negative value removes the limit.
-
-The `SERVER_MAX_INPUT_VARS` and `SERVER_MAX_FILE_UPLOADS` environment variables change the default number of fields and files for the whole application.
+A group takes limits the same way, with `route.Limits(...)`. A field that you leave at zero keeps the limit it had. To change the default number of fields and files for the whole application, set `SERVER_MAX_INPUT_VARS` and `SERVER_MAX_FILE_UPLOADS` in your `.env` file.
 
 <a name="timeouts"></a>
 ## Timeouts
 
-A handler that waits forever on a slow query holds a connection, and enough of them leave no room for other visitors. Each route has 30 seconds to answer. When it takes longer, the visitor gets a `503 Service Unavailable`, and Laravel reports an error that names the route's methods and path, such as `routing: POST /reports took longer than 30s to answer`.
+A handler that waits forever on a slow query holds a connection, and enough of them leave no room for other visitors. Each route has 30 seconds to answer. When it takes longer, the visitor gets a `503 Service Unavailable`, and Laravel reports an error that names the route.
 
-Change the timeout for a route or a group with `Timeout`:
+Change the timeout for a route or a group with `Timeout`. A timeout of zero lets the route take as long as it likes:
 
 ```go
 import "time"
@@ -526,12 +488,10 @@ route.Post("/reports", reports.Store).Timeout(2 * time.Minute)
 exports := route.Prefix("/exports").Timeout(5 * time.Minute)
 ```
 
-A timeout of zero lets the route take as long as it likes.
-
-The timeout covers the route's middleware and its handler. It doesn't cover sending the response, so a [streamed response](responses.md#streamed-responses), an [event stream](responses.md#event-streams), or a large download may run longer than the timeout once the handler has returned.
+The timeout covers the route's middleware and its handler, not sending the response, so a [streamed response](responses.md#streamed-responses) or a large download may run longer.
 
 > [!WARNING]
-> At the deadline, Laravel answers the visitor and cancels the [request's context](context.md#when-a-request-ends). It can't stop your handler. The handler stops when the work it waits on receives `r.Context()`, so pass the context to every query and HTTP call.
+> At the deadline, Laravel answers the visitor and cancels the [request's context](context.md#when-a-request-ends), but it can't stop your handler. Pass `r.Context()` to every query and HTTP call, so the work stops too.
 
 <a name="cors"></a>
 ## CORS
@@ -559,7 +519,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-A setting that you leave empty allows everything: every origin, every method, and every header. Set `AllowCredentials` when the other origin's requests must carry the visitor's cookies. Name the origins you trust when you do, because otherwise any site may call your application as the visitor.
+A setting that you leave empty allows everything: every origin, every method, and every header. Set `AllowCredentials` when the other origin's requests must carry the visitor's cookies, and name the origins you trust when you do, because otherwise any site may call your application as the visitor.
 
 <a name="the-health-route"></a>
 ## The health route
@@ -573,6 +533,4 @@ Routes: laravel.Routes{
 },
 ```
 
-The health route answers `GET` requests with a `200` before any middleware runs, so a check needs no session and works whatever host it asks for. Its requests are logged at the `debug` level, which keeps a check every few seconds out of your production logs. Leave `Health` empty to have no health route.
-
-Because the health route answers first, a `GET` route of your own at the same path could never run, so Laravel refuses to start when one exists.
+The health route answers `GET` requests with a `200` before any middleware runs, so a check needs no session. Leave `Health` empty to have no health route.
