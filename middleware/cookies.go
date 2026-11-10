@@ -2,9 +2,11 @@ package middleware
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/web"
 )
@@ -53,10 +55,37 @@ func (m EncryptCookies) Handle(r *web.Request, next web.Next) *web.Response {
 		if encrypted.Value, err = cookie.Encrypt(encrypter, c.Name, c.Value); err != nil {
 			return web.Fail(err)
 		}
+		if err := ensureBrowsersKeep(r, &encrypted); err != nil {
+			return web.Fail(err)
+		}
 		cookies[i] = &encrypted
 	}
 
 	return res
+}
+
+// browserCookieLimit is the largest cookie browsers keep, in bytes.
+const browserCookieLimit = 4096
+
+// ensureBrowsersKeep fails when an encrypted cookie is too large for a
+// browser to keep, which would silently lose it, such as a session the
+// cookie driver keeps. In production the failure is only reported, so one
+// large cookie doesn't take a page down.
+func ensureBrowsersKeep(r *web.Request, c *http.Cookie) error {
+	size := len(c.Name) + len("=") + len(cookie.Escape(c.Value))
+	if size <= browserCookieLimit {
+		return nil
+	}
+
+	err := fmt.Errorf(
+		"middleware: the encrypted %s cookie is %d bytes, and browsers ignore cookies over %d bytes, so they won't keep it: store less in it, or, for the session cookie, choose another session driver",
+		c.Name, size, browserCookieLimit)
+	if cfg := r.Config(); cfg.App.Debug || cfg.App.Env == config.Testing {
+		return err
+	}
+	r.Report(err)
+
+	return nil
 }
 
 func (m EncryptCookies) encrypts(name string) bool {
