@@ -18,7 +18,8 @@ import (
 // serve answers requests at addr until ctx is done or the process gets
 // SIGINT or SIGTERM. It then stops accepting connections and gives the
 // requests in progress the shutdown timeout to finish. A request still
-// running at that deadline gets a 503 if its route has a timeout.
+// running at that deadline has its context canceled with [web.ErrShutdown],
+// and a handler that fails because of it answers with a 503.
 func (a *App) serve(ctx context.Context, addr string, out *console.Output) error {
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {

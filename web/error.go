@@ -217,21 +217,31 @@ func statusText(status int) string {
 const statusClientClosed = 499
 
 func (k *Kernel) renderError(r *Request, err error) *Response {
-	if errors.Is(err, context.Canceled) && context.Cause(r.Context()) == context.Canceled {
-		// The error is the request ending, which isn't the application's
-		// fault, and nobody is waiting for its page.
+	if ctx := r.Context(); ctx.Err() != nil && (errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))) {
+		// The error is the request ending, which is the fault, if any, of
+		// what ended it: a route's timeout reports itself, and a visitor
+		// leaving or the server shutting down isn't one.
+		if cause := context.Cause(ctx); cause != context.Canceled {
+			return k.respondError(r, &Error{Status: http.StatusServiceUnavailable, Err: cause})
+		}
+
 		res := newResponse("", nil)
 		res.Status = statusClientClosed
 
 		return res
 	}
 
-	status := StatusOf(err)
-	if status >= 500 {
+	if StatusOf(err) >= 500 {
 		k.report(r, err)
 	}
 
-	res := k.errorResponse(r, err, status)
+	return k.respondError(r, err)
+}
+
+// respondError returns the response for err, as the application's Respond
+// hook leaves it.
+func (k *Kernel) respondError(r *Request, err error) *Response {
+	res := k.errorResponse(r, err)
 	if k.Errors.Respond != nil {
 		res = k.Errors.Respond(r, res, err)
 	}
@@ -255,7 +265,7 @@ func (k *Kernel) report(r *Request, err error) {
 	}
 }
 
-func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
+func (k *Kernel) errorResponse(r *Request, err error) *Response {
 	if k.Errors.Render != nil {
 		if res := k.Errors.Render(r, err); res != nil && res.finish(r) == nil {
 			return res
@@ -275,6 +285,7 @@ func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
 		return redirectInvalid(r, invalid)
 	}
 
+	status := StatusOf(err)
 	debugging := k.config().App.Debug
 	message := PublicMessage(r, err)
 	var withStatus *Error

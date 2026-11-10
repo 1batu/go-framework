@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
@@ -152,6 +154,71 @@ func TestAVisitorWhoLeavesIsNotAServerError(t *testing.T) {
 
 	if !strings.Contains(logs.String(), `msg="GET /report 499"`) || strings.Contains(logs.String(), "level=ERROR") {
 		t.Errorf("the request log doesn't show a 499 without an error:\n%s", logs)
+	}
+}
+
+func TestARequestCutOffAtShutdownIsUnavailableAndNotReported(t *testing.T) {
+	started := make(chan struct{})
+	k, _ := kernel(func(r *web.Request) *web.Response {
+		close(started)
+		<-r.Context().Done()
+
+		return web.Fail(fmt.Errorf("exporting: %w", r.Context().Err()))
+	})
+	k.Errors.Report = func(_ *web.Request, err error) { t.Errorf("reported %v", err) }
+
+	// The server cuts requests off this way at its shutdown deadline.
+	requests, cutOff := context.WithCancelCause(context.Background())
+	server := httptest.NewUnstartedServer(k)
+	server.Config.BaseContext = func(net.Listener) context.Context { return requests }
+	server.Start()
+	defer server.Close()
+	go func() {
+		<-started
+		cutOff(web.ErrShutdown)
+	}()
+
+	res, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", res.StatusCode)
+	}
+}
+
+func TestAHandlerThatOutlivesItsTimeoutIsReportedOnce(t *testing.T) {
+	answeredLate := make(chan struct{})
+	router := routing.New()
+	router.Get("/slow", func(r *web.Request) *web.Response {
+		<-r.Context().Done()
+
+		return web.Fail(r.Context().Err())
+	}).Timeout(10 * time.Millisecond).Middleware(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		defer close(answeredLate)
+
+		return next(r)
+	}))
+	handler, err := router.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	k, _ := kernel(handler)
+	reported := make(chan error, 2)
+	k.Errors.Report = func(_ *web.Request, err error) { reported <- err }
+
+	webtest.New(t, k).Get("/slow").AssertStatus(http.StatusServiceUnavailable)
+	<-answeredLate
+
+	close(reported)
+	var statuses []int
+	for err := range reported {
+		statuses = append(statuses, web.StatusOf(err))
+	}
+	if diff := cmp.Diff([]int{http.StatusServiceUnavailable}, statuses); diff != "" {
+		t.Errorf("reported statuses differ (-want +got):\n%s", diff)
 	}
 }
 
