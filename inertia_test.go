@@ -31,6 +31,7 @@ type inertiaOptions struct {
 	cfg        func(*config.Config)
 	middleware inertia.Middleware
 	routes     func(route *routing.Router)
+	errors     web.Errors
 }
 
 func inertiaApp(t *testing.T, o inertiaOptions) *webtest.Client {
@@ -49,6 +50,7 @@ func inertiaApp(t *testing.T, o inertiaOptions) *webtest.Client {
 			m.Web.Append(o.middleware)
 		},
 		Routes: laravel.Routes{Web: o.routes},
+		Errors: o.errors,
 	})
 }
 
@@ -467,10 +469,18 @@ func TestServerSideRenderingFillsTheRootView(t *testing.T) {
 		t.Errorf("the SSR server received %q", received)
 	}
 
-	// An SSR server that is down leaves the page to the browser.
+	// An SSR server that is down or misnamed leaves the page to the browser,
+	// and the failure is reported.
 	down := httptest.NewServer(http.NotFoundHandler())
 	down.Close()
-	inertiaApp(t, inertiaOptions{cfg: enable(down.URL), routes: routes}).Get("/").AssertOK().
-		AssertSee(`<script data-page="app" type="application/json">{"component":"Welcome"`).
-		AssertInertia("Welcome")
+	for _, url := range []string{down.URL, "127.0.0.1:13714"} {
+		var reported error
+		hooks := web.Errors{Report: func(_ *web.Request, err error) { reported = err }}
+		inertiaApp(t, inertiaOptions{cfg: enable(url), routes: routes, errors: hooks}).Get("/").AssertOK().
+			AssertSee(`<script data-page="app" type="application/json">{"component":"Welcome"`).
+			AssertInertia("Welcome")
+		if reported == nil || !strings.Contains(reported.Error(), "server-side rendering at "+url) {
+			t.Errorf("for the SSR server at %s, the report was %v", url, reported)
+		}
+	}
 }

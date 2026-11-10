@@ -3,6 +3,7 @@ package inertia
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -110,10 +111,9 @@ func (st *state) rootView(r *web.Request, p *page) ([]byte, error) {
 		return nil, fmt.Errorf("inertia: encoding the props of %s: %w", p.Component, err)
 	}
 
-	body := template.HTML(`<script data-page="app" type="application/json">` + string(encoded) + `</script><div id="app"></div>`)
-	var head template.HTML
-	if rendered, ok := serverRender(r, encoded); ok {
-		body, head = rendered.body, rendered.head
+	head, body, ok := serverRender(r, encoded)
+	if !ok {
+		body = template.HTML(`<script data-page="app" type="application/json">` + string(encoded) + `</script><div id="app"></div>`)
 	}
 
 	var data map[string]any
@@ -178,18 +178,12 @@ func ClearHistory(r *web.Request) {
 	r.Session().Flash(clearHistoryKey, true)
 }
 
-// ssrResponse is what the server-side rendering server returns.
-type ssrResponse struct {
-	head template.HTML
-	body template.HTML
-}
-
 // serverRender renders the page with the SSR server, when INERTIA_SSR is
 // on. A server that is down or fails leaves the page to the client.
-func serverRender(r *web.Request, encoded []byte) (ssrResponse, bool) {
+func serverRender(r *web.Request, encoded []byte) (head, body template.HTML, ok bool) {
 	cfg := r.Config().Inertia
 	if !cfg.SSR {
-		return ssrResponse{}, false
+		return "", "", false
 	}
 
 	url := cfg.SSRURL + "/render"
@@ -197,30 +191,39 @@ func serverRender(r *web.Request, encoded []byte) (ssrResponse, bool) {
 		url = hot + "/__inertia_ssr"
 	}
 
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(encoded))
+	rendered, err := postPage(r.Context(), url, encoded)
 	if err != nil {
-		return ssrResponse{}, false
+		r.Report(fmt.Errorf("inertia: server-side rendering at %s failed, so the page renders in the browser: %w", url, err))
+		return "", "", false
+	}
+
+	return template.HTML(strings.Join(rendered.Head, "\n")), template.HTML(rendered.Body), true
+}
+
+// ssrPage is what the SSR server renders a page into.
+type ssrPage struct {
+	Head []string `json:"head"`
+	Body string   `json:"body"`
+}
+
+func postPage(ctx context.Context, url string, encoded []byte) (ssrPage, error) {
+	var rendered ssrPage
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(encoded))
+	if err != nil {
+		return rendered, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 
 	reply, err := http.DefaultClient.Do(request)
-	if err == nil && reply.StatusCode != http.StatusOK {
-		err = fmt.Errorf("the server answered %s", reply.Status)
-	}
-	var rendered struct {
-		Head []string `json:"head"`
-		Body string   `json:"body"`
-	}
-	if err == nil {
-		err = json.UnmarshalRead(reply.Body, &rendered)
-	}
-	if reply != nil {
-		reply.Body.Close()
-	}
 	if err != nil {
-		r.Report(fmt.Errorf("inertia: server-side rendering at %s failed, so the page renders in the browser: %w", url, err))
-		return ssrResponse{}, false
+		return rendered, err
+	}
+	defer reply.Body.Close()
+	if reply.StatusCode != http.StatusOK {
+		return rendered, fmt.Errorf("the server answered %s", reply.Status)
 	}
 
-	return ssrResponse{head: template.HTML(strings.Join(rendered.Head, "\n")), body: template.HTML(rendered.Body)}, true
+	err = json.UnmarshalRead(reply.Body, &rendered)
+
+	return rendered, err
 }
