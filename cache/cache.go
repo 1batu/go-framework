@@ -148,8 +148,9 @@ func (c *Cache) Increment(ctx context.Context, key string, by int64) (int64, boo
 }
 
 // IncrementOrAdd adds by to the key's integer value, or stores by for ttl
-// when the key has no value, and returns the new value. This counts a
-// client's requests in the minute since its first one:
+// when the key has no value, and returns the new value. A ttl of zero or
+// less stores nothing, as with [Cache.Put]. This counts a client's
+// requests in the minute since its first one:
 //
 //	hits, err := r.Cache().IncrementOrAdd(ctx, "hits:"+r.IP(), 1, time.Minute)
 func (c *Cache) IncrementOrAdd(ctx context.Context, key string, by int64, ttl time.Duration) (int64, error) {
@@ -159,7 +160,7 @@ func (c *Cache) IncrementOrAdd(ctx context.Context, key string, by int64, ttl ti
 			return total, err
 		}
 		added, err := c.Add(ctx, key, by, ttl)
-		if err != nil || added {
+		if err != nil || added || ttl <= 0 {
 			return by, err
 		}
 		// Another caller added the key between the two steps, so it has a
