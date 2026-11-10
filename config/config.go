@@ -3,11 +3,11 @@
 // A [Config] has a section for each part of the framework. Its settings come
 // from environment variables and the application's .env file. To read your
 // own variables alongside the framework's, read the environment once with
-// [ReadEnv] and build both from it:
+// [ReadEnv] in the [Root] directory, and build both from it:
 //
-//	env := config.ReadEnv(".")
+//	env := config.ReadEnv(config.Root())
 //	cfg := config.FromEnv(env)
-//	stripeKey := env.Require("STRIPE_KEY")
+//	stripeKey := env.String("STRIPE_KEY", "")
 //	if err := env.Err(); err != nil {
 //		log.Fatal(err)
 //	}
