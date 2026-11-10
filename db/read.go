@@ -89,10 +89,10 @@ func (q *Query) conditionSQL(conditions []condition) (string, []any) {
 
 func (q *Query) limitSQL() string {
 	switch {
-	case q.limit > 0 && q.offset > 0:
-		return fmt.Sprintf(" limit %d offset %d", q.limit, q.offset)
-	case q.limit > 0:
-		return fmt.Sprintf(" limit %d", q.limit)
+	case q.limit != nil && q.offset > 0:
+		return fmt.Sprintf(" limit %d offset %d", *q.limit, q.offset)
+	case q.limit != nil:
+		return fmt.Sprintf(" limit %d", *q.limit)
 	case q.offset > 0 && q.db.dialect == SQLite:
 		return fmt.Sprintf(" limit -1 offset %d", q.offset)
 	case q.offset > 0 && (q.db.dialect == MySQL || q.db.dialect == MariaDB):
@@ -240,8 +240,8 @@ func (q *Query) Exists(ctx context.Context) (bool, error) {
 }
 
 // Count returns how many rows match.
-func (q *Query) Count(ctx context.Context) (int64, error) {
-	var count int64
+func (q *Query) Count(ctx context.Context) (int, error) {
+	var count int
 	err := q.aggregate(ctx, "count(*)", &count)
 
 	return count, err
@@ -280,7 +280,7 @@ func (q *Query) aggregate(ctx context.Context, fn string, dst any) error {
 	var sql string
 	var args []any
 	var err error
-	if len(q.groups) > 0 || q.distinct || q.limit > 0 || q.offset > 0 {
+	if len(q.groups) > 0 || q.distinct || q.limit != nil || q.offset > 0 {
 		c.orders = q.orders
 		inner, innerArgs, innerErr := c.compileSelect()
 		sql, args, err = "select "+fn+" from ("+inner+") as laravel_aggregate", innerArgs, innerErr

@@ -35,10 +35,11 @@ type Query struct {
 	groups   []string
 	havings  []condition
 	orders   []Expr
-	limit    int
-	offset   int
-	lock     string
-	err      error
+	// limit is the most rows to read, or nil for every row.
+	limit  *int
+	offset int
+	lock   string
+	err    error
 }
 
 type condition struct {
@@ -365,10 +366,11 @@ func (q *Query) order(order Expr) *Query {
 	return c
 }
 
-// Limit reads at most n rows.
+// Limit reads at most n rows. Zero or less reads none.
 func (q *Query) Limit(n int) *Query {
 	c := q.clone()
-	c.limit = n
+	n = max(n, 0)
+	c.limit = &n
 
 	return c
 }

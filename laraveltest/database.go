@@ -171,7 +171,7 @@ func (c *Client) AssertDatabaseMissing(table string, values db.Values) *Client {
 }
 
 // AssertDatabaseCount asserts that the table has exactly count rows.
-func (c *Client) AssertDatabaseCount(table string, count int64) *Client {
+func (c *Client) AssertDatabaseCount(table string, count int) *Client {
 	c.t.Helper()
 
 	if n := c.count(table, nil); n != count {
@@ -187,7 +187,7 @@ func (c *Client) DB() *db.DB {
 	return c.db
 }
 
-func (c *Client) count(table string, values db.Values) int64 {
+func (c *Client) count(table string, values db.Values) int {
 	c.t.Helper()
 
 	query := c.db.Table(table)
