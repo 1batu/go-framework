@@ -402,9 +402,10 @@ func (a *App) listRoutes(out *console.Output, filter routeFilter, asJSON bool) e
 		Handler string   `json:"handler"`
 	}
 
+	// The health check answers before routing, so it comes first.
 	routes := a.Routes()
 	if health := a.kernel.Health; health != "" {
-		routes = append(routes, web.Route{URI: health, Methods: []string{http.MethodGet, http.MethodHead}, Handler: "health check"})
+		routes = slices.Insert(routes, 0, web.Route{URI: health, Methods: []string{http.MethodGet, http.MethodHead}, Handler: "health check"})
 	}
 
 	rows := []row{}

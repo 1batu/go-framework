@@ -185,10 +185,12 @@ func (rt *Router) Inertia(uri, component string) *Route {
 // Fallback registers the handler for requests that match no route. In a
 // router with a prefix or a domain, it answers only requests under that
 // prefix or on that domain, and reads their parameters with PathValue. The
-// longest prefix wins, and a fallback with a domain wins over one without.
-// A file in the public directory is served first.
+// rest of the path is its fallback parameter, so a fallback under /api reads
+// users/7 for /api/users/7. The longest prefix wins, and a fallback with a
+// domain wins over one without. A file in the public directory is served
+// first.
 func (rt *Router) Fallback(handler web.Handler) *Route {
-	route := rt.route(nil, "/", handler)
+	route := rt.route(nil, "{fallback...}", handler)
 	route.action = functionName(handler)
 	rt.table.fallbacks = append(rt.table.fallbacks, route)
 

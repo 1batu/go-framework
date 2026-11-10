@@ -163,13 +163,15 @@ go run . route:list
 ```
 
 ```text
-Method    URI           Handler
-GET|HEAD  /             welcome.Show
-GET|HEAD  /api/version  routes.version
-GET|HEAD  /up           health check
+Method    URI                 Handler
+GET|HEAD  /up                 health check
+GET|HEAD  /                   welcome.Show
+GET|HEAD  /api/version        routes.version
+ANY       /{fallback...}      Closure
+ANY       /api/{fallback...}  go-framework.notFound
 ```
 
-Each handler appears as its package and function, with more of the package's path when two handlers would otherwise look the same. Once a route has a [name](#named-routes), the list shows a Name column too.
+The health route comes first, because it answers before any other route, and the [fallback routes](#fallback-routes) come last, because they answer only when nothing else does. Each handler appears as its package and function, with more of the package's path when two handlers would otherwise look the same. Once a route has a [name](#named-routes), the list shows a Name column too.
 
 To narrow the list, pass `--path` for the routes whose URI contains some text, `--name` for the routes whose name contains it, or `--method` for the routes that answer a method. Pass `--json` to print the routes as JSON for another program:
 
@@ -447,6 +449,8 @@ route.Domain("{account}.example.com").Fallback(func(r *web.Request) *web.Respons
 	return web.View("accounts/missing", map[string]any{"Account": r.PathValue("account")})
 })
 ```
+
+The rest of the path is the fallback's `fallback` parameter, so a fallback under `/v2` reads `users/7` from `r.PathValue("fallback")` for a request to `/v2/users/7`. `route:list` lists the fallback as `/v2/{fallback...}`.
 
 When several fallbacks could answer, the one with the longest prefix wins, and a fallback with a domain wins over one without.
 

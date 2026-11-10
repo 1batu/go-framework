@@ -285,6 +285,8 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 		{URI: "/here", Handler: "redirect to /there"},
 		{URI: "/about", Methods: []string{"GET", "HEAD"}, Handler: "view about"},
 		{URI: "/pricing", Methods: []string{"GET", "HEAD"}, Handler: "inertia Pricing"},
+		{URI: "/{fallback...}", Handler: "github.com/laravel/go-framework/routing_test.say.func1"},
+		{URI: "/api/{fallback...}", Handler: "github.com/laravel/go-framework/routing_test.showUser"},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("routes (-want +got):\n%s", diff)
@@ -378,8 +380,8 @@ func TestJSONRoutersAnswerErrorsAsJSON(t *testing.T) {
 func TestFallbacksAnswerUnmatchedRequestsUnderTheirPrefix(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
 		route.Get("/users", say("users"))
-		route.Fallback(say("site fallback"))
-		route.Prefix("/api").Middleware(tag("api")).Fallback(say("api fallback"))
+		route.Fallback(say("site fallback", "fallback"))
+		route.Prefix("/api").Middleware(tag("api")).Fallback(say("api fallback", "fallback"))
 		route.Domain("{account}.example.com").Fallback(say("account fallback", "account"))
 		route.Prefix("/teams/{team}").Fallback(say("team fallback", "team"))
 		route.Prefix("/docs/{version?}").Fallback(say("docs fallback", "version"))
@@ -388,10 +390,10 @@ func TestFallbacksAnswerUnmatchedRequestsUnderTheirPrefix(t *testing.T) {
 	client.Get("/docs").AssertSee("docs fallback version=")
 	client.Get("/docs/12/missing").AssertSee("docs fallback version=12")
 
-	client.Get("/nope").AssertSee("site fallback")
-	client.Get("/api/nope").AssertSee("api fallback").AssertHeader("X-Ran", "api")
-	client.Get("/api").AssertSee("api fallback")
-	client.Get("/apinope").AssertSee("site fallback")
+	client.Get("/nope/again").AssertSee("site fallback fallback=nope/again")
+	client.Get("/api/users/7").AssertSee("api fallback fallback=users/7").AssertHeader("X-Ran", "api")
+	client.Get("/api").AssertSee("api fallback fallback=")
+	client.Get("/apinope").AssertSee("site fallback fallback=apinope")
 	client.Delete("/users").AssertStatus(http.StatusMethodNotAllowed)
 
 	client.Get("/teams/7/nope").AssertSee("team fallback team=7")
@@ -500,9 +502,9 @@ func TestEveryProblemIsReportedWhenTheHandlerIsBuilt(t *testing.T) {
 		`the domain "https://example.com" must be host labels or {parameters}`,
 		`it redirects to "/new/{id}", but the route has no "id" parameter`,
 		`GET /nil: the handler is nil`,
-		`fallback: the parameter "team" appears twice`,
-		`fallback: the parameter "team" is in both the domain and the path`,
-		`fallback: the handler is nil`,
+		`ANY /teams/{team}/{team}/{fallback...}: the parameter "team" appears twice`,
+		`ANY {team}.example.com/teams/{team}/{fallback...}: the parameter "team" is in both the domain and the path`,
+		`ANY /nil/{fallback...}: the handler is nil`,
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error doesn't mention %q:\n%v", want, err)
