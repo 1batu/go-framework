@@ -1,0 +1,151 @@
+package session_test
+
+import (
+	"context"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/session"
+)
+
+func TestSessionReadsAndWritesDotPaths(t *testing.T) {
+	s := session.New("", nil)
+
+	s.Put("cart.items", []any{"book"})
+	s.Put("locale", nil)
+
+	if got := s.Get("cart.items"); !cmp.Equal(got, []any{"book"}) {
+		t.Errorf("Get(cart.items) = %v", got)
+	}
+	if s.Has("locale") || !s.Exists("locale") {
+		t.Error("a nil value should exist but not count as held")
+	}
+	if got := s.Pull("cart.items"); got == nil || s.Exists("cart.items") {
+		t.Errorf("Pull returned %v and left the key", got)
+	}
+}
+
+func TestValueConvertsStoredJSONTypes(t *testing.T) {
+	// A stored session holds JSON types: the number is a float64.
+	s := session.New("", map[string]any{"user_id": float64(7), "name": "Taylor"})
+
+	id, ok := session.Value[int](s, "user_id")
+	if !ok || id != 7 {
+		t.Errorf("Value[int] = %v, %v, want 7, true", id, ok)
+	}
+	if _, ok := session.Value[int](s, "name"); ok {
+		t.Error("Value[int] of a string should report false")
+	}
+	if _, ok := session.Value[string](s, "missing"); ok {
+		t.Error("Value of a missing key should report false")
+	}
+}
+
+func TestFlashDataLastsOneMoreRequest(t *testing.T) {
+	s := session.New("", nil)
+	s.Flash("status", "Saved.")
+	s.Now("notice", "Shown once.")
+
+	s.AgeFlash() // the request that flashed ends
+	if s.Get("status") != "Saved." || s.Exists("notice") {
+		t.Fatalf("after one request: status = %v, notice exists = %v", s.Get("status"), s.Exists("notice"))
+	}
+
+	s.AgeFlash() // the next request ends
+	if s.Exists("status") {
+		t.Error("flash data survived a second request")
+	}
+}
+
+func TestKeepAndReflashExtendFlashData(t *testing.T) {
+	s := session.New("", nil)
+	s.Flash("status", "Saved.")
+	s.Flash("error", "Failed.")
+	s.AgeFlash()
+
+	s.Keep("status")
+	s.AgeFlash()
+	if s.Get("status") != "Saved." || s.Exists("error") {
+		t.Fatalf("Keep: status = %v, error exists = %v", s.Get("status"), s.Exists("error"))
+	}
+
+	s.Reflash()
+	s.AgeFlash()
+	if s.Get("status") != "Saved." {
+		t.Error("Reflash dropped the flash data")
+	}
+}
+
+func TestRegenerateChangesTheIDAndKeepsData(t *testing.T) {
+	s := session.New("", nil)
+	s.Put("name", "Taylor")
+	old, token := s.ID(), s.Token()
+
+	s.Regenerate()
+
+	if s.ID() == old || !session.ValidID(s.ID()) {
+		t.Errorf("ID = %q, want a new valid ID", s.ID())
+	}
+	if s.Get("name") != "Taylor" || s.Token() != token {
+		t.Error("Regenerate changed the session's data")
+	}
+	if diff := cmp.Diff([]string{old}, s.Destroyed()); diff != "" {
+		t.Errorf("Destroyed (-want +got):\n%s", diff)
+	}
+
+	s.Invalidate()
+	if s.Exists("name") || s.Token() == token || len(s.Token()) != 40 {
+		t.Error("Invalidate should clear the data and issue a new token")
+	}
+}
+
+func TestNewReplacesAnIDItCouldNotHaveMade(t *testing.T) {
+	if s := session.New("../../etc/passwd", nil); !session.ValidID(s.ID()) {
+		t.Errorf("ID = %q", s.ID())
+	}
+}
+
+func TestStoresExpireIdleSessions(t *testing.T) {
+	stores := map[string]func(t *testing.T) session.Store{
+		"memory": func(*testing.T) session.Store { return session.NewMemoryStore(time.Hour) },
+		"file":   func(t *testing.T) session.Store { return session.NewFileStore(t.TempDir(), time.Hour) },
+	}
+
+	for name, store := range stores {
+		t.Run(name, func(t *testing.T) {
+			ctx, id, store := context.Background(), session.NewID(), store(t)
+
+			if payload, err := store.Read(ctx, id); payload != nil || err != nil {
+				t.Fatalf("Read of a missing session = %q, %v", payload, err)
+			}
+			if err := store.Write(ctx, id, []byte(`{"a":1}`)); err != nil {
+				t.Fatal(err)
+			}
+			if payload, _ := store.Read(ctx, id); string(payload) != `{"a":1}` {
+				t.Fatalf("Read = %q", payload)
+			}
+			if err := store.Destroy(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+			if payload, _ := store.Read(ctx, id); payload != nil {
+				t.Errorf("Read after Destroy = %q", payload)
+			}
+		})
+	}
+
+	t.Run("memory expiry", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, id, store := context.Background(), session.NewID(), session.NewMemoryStore(time.Hour)
+			store.Write(ctx, id, []byte("{}"))
+
+			time.Sleep(time.Hour + time.Second)
+
+			if payload, _ := store.Read(ctx, id); payload != nil {
+				t.Errorf("Read of an expired session = %q", payload)
+			}
+		})
+	})
+}

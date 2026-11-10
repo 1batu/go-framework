@@ -1,0 +1,347 @@
+package webtest
+
+import (
+	"encoding/json/v2"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/internal/dot"
+	"github.com/laravel/go-framework/web"
+)
+
+// A Response is what the handler sent back.
+type Response struct {
+	// Status is the status code.
+	Status int
+	// Header holds the response's headers.
+	Header http.Header
+	// Body is the response's whole body.
+	Body string
+	// Request is the request as the application saw it, with its route and
+	// session. It is nil when the handler isn't an application.
+	Request *web.Request
+
+	cookies []*http.Cookie
+	t       testing.TB
+}
+
+// Cookie returns the cookie the response set under name, or nil.
+func (res *Response) Cookie(name string) *http.Cookie {
+	for _, cookie := range res.cookies {
+		if cookie.Name == name {
+			return cookie
+		}
+	}
+
+	return nil
+}
+
+// JSON decodes the body into dst, and fails the test when it can't.
+func (res *Response) JSON(dst any) {
+	res.t.Helper()
+
+	if err := json.Unmarshal([]byte(res.Body), dst); err != nil {
+		res.t.Fatalf("the response isn't the expected JSON: %v\nbody: %s", err, res.Body)
+	}
+}
+
+// AssertStatus checks the status code.
+func (res *Response) AssertStatus(status int) *Response {
+	res.t.Helper()
+
+	if res.Status != status {
+		res.t.Errorf("status is %d %s, want %d %s\nbody: %s", res.Status, http.StatusText(res.Status), status, http.StatusText(status), excerpt(res.Body))
+	}
+
+	return res
+}
+
+// AssertOK checks for a 200.
+func (res *Response) AssertOK() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusOK)
+}
+
+// AssertCreated checks for a 201.
+func (res *Response) AssertCreated() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusCreated)
+}
+
+// AssertNoContent checks for a 204 with an empty body.
+func (res *Response) AssertNoContent() *Response {
+	res.t.Helper()
+
+	if res.Body != "" {
+		res.t.Errorf("body is %q, want it empty", excerpt(res.Body))
+	}
+
+	return res.AssertStatus(http.StatusNoContent)
+}
+
+// AssertUnauthorized checks for a 401.
+func (res *Response) AssertUnauthorized() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusUnauthorized)
+}
+
+// AssertForbidden checks for a 403.
+func (res *Response) AssertForbidden() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusForbidden)
+}
+
+// AssertNotFound checks for a 404.
+func (res *Response) AssertNotFound() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusNotFound)
+}
+
+// AssertRedirect checks that the response redirects to location: a path
+// such as /dashboard, or a whole URL. A path matches a redirect to that
+// path on any host.
+func (res *Response) AssertRedirect(location string) *Response {
+	res.t.Helper()
+
+	if res.Status < 300 || res.Status >= 400 {
+		res.t.Errorf("status is %d, want a redirect to %s", res.Status, location)
+		return res
+	}
+
+	got := res.Header.Get("Location")
+	if got != location && pathOf(got) != location {
+		res.t.Errorf("redirects to %s, want %s", got, location)
+	}
+
+	return res
+}
+
+func pathOf(location string) string {
+	parsed, err := url.Parse(location)
+	if err != nil {
+		return location
+	}
+	parsed.Scheme, parsed.Host = "", ""
+
+	return parsed.String()
+}
+
+// AssertInvalid checks for a 422 whose JSON body reports an error for each
+// of the fields.
+func (res *Response) AssertInvalid(fields ...string) *Response {
+	res.t.Helper()
+	res.AssertStatus(http.StatusUnprocessableEntity)
+
+	var body struct {
+		Errors map[string][]string `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
+		res.t.Errorf("the response has no JSON errors: %v\nbody: %s", err, excerpt(res.Body))
+		return res
+	}
+	for _, field := range fields {
+		if len(body.Errors[field]) == 0 {
+			res.t.Errorf("no error for %q; the errors are %v", field, body.Errors)
+		}
+	}
+
+	return res
+}
+
+// AssertHeader checks a header's value.
+func (res *Response) AssertHeader(key, value string) *Response {
+	res.t.Helper()
+
+	if got := res.Header.Get(key); got != value {
+		res.t.Errorf("header %s is %q, want %q", key, got, value)
+	}
+
+	return res
+}
+
+// AssertHeaderMissing checks that the response doesn't have the header.
+func (res *Response) AssertHeaderMissing(key string) *Response {
+	res.t.Helper()
+
+	if values := res.Header.Values(key); len(values) > 0 {
+		res.t.Errorf("header %s is %q, want it missing", key, values)
+	}
+
+	return res
+}
+
+// AssertSee checks that the body contains text.
+func (res *Response) AssertSee(text string) *Response {
+	res.t.Helper()
+
+	if !strings.Contains(res.Body, text) {
+		res.t.Errorf("body doesn't contain %q\nbody: %s", text, excerpt(res.Body))
+	}
+
+	return res
+}
+
+// AssertDontSee checks that the body doesn't contain text.
+func (res *Response) AssertDontSee(text string) *Response {
+	res.t.Helper()
+
+	if strings.Contains(res.Body, text) {
+		res.t.Errorf("body contains %q\nbody: %s", text, excerpt(res.Body))
+	}
+
+	return res
+}
+
+// AssertJSON checks that the body is JSON equal to want, which may be any
+// value that encodes to JSON, such as a struct or a map. Key order and
+// number formatting don't matter.
+func (res *Response) AssertJSON(want any) *Response {
+	res.t.Helper()
+
+	got, ok := res.decoded()
+	if !ok {
+		return res
+	}
+	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
+		res.t.Errorf("JSON body differs (-want +got):\n%s", diff)
+	}
+
+	return res
+}
+
+// AssertJSONPath checks the value at a dot path in the JSON body, such as
+// data.0.name.
+func (res *Response) AssertJSONPath(path string, want any) *Response {
+	res.t.Helper()
+
+	body, ok := res.decoded()
+	if !ok {
+		return res
+	}
+
+	fields, _ := body.(map[string]any)
+	got, found := dot.Get(fields, path)
+	if !found {
+		res.t.Errorf("the JSON body has nothing at %q\nbody: %s", path, excerpt(res.Body))
+		return res
+	}
+	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
+		res.t.Errorf("JSON at %q differs (-want +got):\n%s", path, diff)
+	}
+
+	return res
+}
+
+func (res *Response) decoded() (any, bool) {
+	res.t.Helper()
+
+	var body any
+	if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
+		res.t.Errorf("body isn't JSON: %v\nbody: %s", err, excerpt(res.Body))
+		return nil, false
+	}
+
+	return body, true
+}
+
+// normalize turns a value into what decoding its JSON gives, so a struct
+// compares equal to the body it encodes to.
+func normalize(t testing.TB, value any) any {
+	t.Helper()
+
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("webtest: the expected value doesn't encode to JSON: %v", err)
+	}
+
+	var normalized any
+	if err := json.Unmarshal(encoded, &normalized); err != nil {
+		t.Fatalf("webtest: %v", err)
+	}
+
+	return normalized
+}
+
+// AssertCookie checks that the response sets the cookie.
+func (res *Response) AssertCookie(name string) *Response {
+	res.t.Helper()
+
+	if cookie := res.Cookie(name); cookie == nil || cookie.MaxAge < 0 {
+		res.t.Errorf("the response doesn't set the cookie %q", name)
+	}
+
+	return res
+}
+
+// AssertCookieMissing checks that the response doesn't set the cookie.
+func (res *Response) AssertCookieMissing(name string) *Response {
+	res.t.Helper()
+
+	if cookie := res.Cookie(name); cookie != nil && cookie.MaxAge >= 0 {
+		res.t.Errorf("the response sets the cookie %q, want it missing", name)
+	}
+
+	return res
+}
+
+// AssertSessionHas checks the value at key in the session once the request
+// has finished. Flash data for the next request is there too.
+func (res *Response) AssertSessionHas(key string, want any) *Response {
+	res.t.Helper()
+
+	if !res.hasSession() {
+		return res
+	}
+
+	session := res.Request.Session()
+	if !session.Exists(key) {
+		res.t.Errorf("the session has nothing at %q; it holds %v", key, session.All())
+		return res
+	}
+	if diff := cmp.Diff(normalize(res.t, want), normalize(res.t, session.Get(key))); diff != "" {
+		res.t.Errorf("session value at %q differs (-want +got):\n%s", key, diff)
+	}
+
+	return res
+}
+
+// AssertSessionMissing checks that the session has nothing at key.
+func (res *Response) AssertSessionMissing(key string) *Response {
+	res.t.Helper()
+
+	if res.hasSession() && res.Request.Session().Exists(key) {
+		res.t.Errorf("the session has %v at %q, want nothing", res.Request.Session().Get(key), key)
+	}
+
+	return res
+}
+
+func (res *Response) hasSession() bool {
+	res.t.Helper()
+
+	if res.Request == nil || !res.Request.HasSession() {
+		res.t.Errorf("the request had no session: its route needs the StartSession middleware")
+		return false
+	}
+
+	return true
+}
+
+// excerpt shortens a body so a failure stays readable.
+func excerpt(body string) string {
+	const limit = 600
+	if len(body) <= limit {
+		return body
+	}
+
+	return body[:limit] + "…"
+}

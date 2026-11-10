@@ -1,0 +1,228 @@
+// Package webtest tests an application through its HTTP interface, without
+// a network.
+//
+// A [Client] sends requests to any [http.Handler], such as the application,
+// and keeps the cookies it gets back, as a browser does:
+//
+//	func TestProfile(t *testing.T) {
+//		client := webtest.New(t, app)
+//
+//		client.Post("/login", url.Values{"email": {"taylor@laravel.com"}}).AssertRedirect("/dashboard")
+//		client.Get("/profile").AssertOK().AssertSee("taylor@laravel.com")
+//	}
+//
+// Each assertion reports a failure on the test and returns the response, so
+// assertions chain.
+package webtest
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/laravel/go-framework/web"
+)
+
+// A Client sends requests to a handler and remembers its cookies.
+type Client struct {
+	t       testing.TB
+	handler http.Handler
+	header  http.Header
+	cookies map[string]*http.Cookie
+}
+
+// New returns a client for handler that reports failures to t.
+//
+// The client's requests carry Sec-Fetch-Site: same-origin, as a browser's
+// own form submissions do, so they pass CSRF protection. Send a different
+// value with [Client.WithHeader] to test a cross-site request.
+func New(t testing.TB, handler http.Handler) *Client {
+	return &Client{
+		t:       t,
+		handler: handler,
+		header:  http.Header{"Sec-Fetch-Site": {"same-origin"}},
+		cookies: map[string]*http.Cookie{},
+	}
+}
+
+// WithHeader returns a client that sends the header with every request. It
+// shares its cookies with c.
+func (c *Client) WithHeader(key, value string) *Client {
+	clone := *c
+	clone.header = c.header.Clone()
+	clone.header.Set(key, value)
+
+	return &clone
+}
+
+// WithCookie returns a client that sends the cookie with every request,
+// along with those it shares with c.
+func (c *Client) WithCookie(name, value string) *Client {
+	clone := *c
+	clone.cookies = map[string]*http.Cookie{name: {Name: name, Value: value}}
+	for name, cookie := range c.cookies {
+		clone.cookies[name] = cookie
+	}
+
+	return &clone
+}
+
+// Get sends a GET request.
+func (c *Client) Get(path string) *Response {
+	return c.send(http.MethodGet, path, "", nil)
+}
+
+// Head sends a HEAD request.
+func (c *Client) Head(path string) *Response {
+	return c.send(http.MethodHead, path, "", nil)
+}
+
+// Delete sends a DELETE request.
+func (c *Client) Delete(path string) *Response {
+	return c.send(http.MethodDelete, path, "", nil)
+}
+
+// Post sends a form in a POST request.
+func (c *Client) Post(path string, form url.Values) *Response {
+	return c.form(http.MethodPost, path, form)
+}
+
+// Put sends a form in a PUT request.
+func (c *Client) Put(path string, form url.Values) *Response {
+	return c.form(http.MethodPut, path, form)
+}
+
+// Patch sends a form in a PATCH request.
+func (c *Client) Patch(path string, form url.Values) *Response {
+	return c.form(http.MethodPatch, path, form)
+}
+
+// PostJSON sends body encoded as JSON in a POST request, and asks for JSON
+// back.
+func (c *Client) PostJSON(path string, body any) *Response {
+	return c.json(http.MethodPost, path, body)
+}
+
+// PutJSON sends body encoded as JSON in a PUT request, and asks for JSON
+// back.
+func (c *Client) PutJSON(path string, body any) *Response {
+	return c.json(http.MethodPut, path, body)
+}
+
+// PatchJSON sends body encoded as JSON in a PATCH request, and asks for JSON
+// back.
+func (c *Client) PatchJSON(path string, body any) *Response {
+	return c.json(http.MethodPatch, path, body)
+}
+
+// GetJSON sends a GET request that asks for JSON back.
+func (c *Client) GetJSON(path string) *Response {
+	return c.WithHeader("Accept", "application/json").Get(path)
+}
+
+// A File is a file to upload.
+type File struct {
+	// Field is the name of the form field.
+	Field string
+	// Name is the file's name.
+	Name string
+	// Content is the file's bytes.
+	Content []byte
+}
+
+// Upload sends a multipart form with the given fields and files in a POST
+// request.
+func (c *Client) Upload(path string, fields url.Values, files ...File) *Response {
+	c.t.Helper()
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for name, values := range fields {
+		for _, value := range values {
+			form.WriteField(name, value)
+		}
+	}
+	for _, file := range files {
+		part, err := form.CreateFormFile(file.Field, file.Name)
+		if err != nil {
+			c.t.Fatalf("webtest: adding the file %q: %v", file.Name, err)
+		}
+		part.Write(file.Content)
+	}
+	form.Close()
+
+	return c.send(http.MethodPost, path, form.FormDataContentType(), &body)
+}
+
+func (c *Client) form(method, path string, form url.Values) *Response {
+	return c.send(method, path, "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
+}
+
+func (c *Client) json(method, path string, body any) *Response {
+	c.t.Helper()
+
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		c.t.Fatalf("webtest: encoding the body of %s %s: %v", method, path, err)
+	}
+
+	return c.WithHeader("Accept", "application/json").send(method, path, "application/json", bytes.NewReader(encoded))
+}
+
+func (c *Client) send(method, path, contentType string, body io.Reader) *Response {
+	request := httptest.NewRequest(method, path, body)
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+
+	return c.Do(request)
+}
+
+// Do sends a request you built, for anything the other methods don't cover.
+// The client adds its headers and cookies where the request has none of the
+// same name.
+func (c *Client) Do(request *http.Request) *Response {
+	for key, values := range c.header {
+		if _, set := request.Header[key]; !set {
+			request.Header[key] = values
+		}
+	}
+	for _, cookie := range c.cookies {
+		if _, err := request.Cookie(cookie.Name); err != nil {
+			request.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+		}
+	}
+
+	var captured *web.Request
+	recorder := httptest.NewRecorder()
+	c.handler.ServeHTTP(recorder, web.Capture(request, &captured))
+
+	result := recorder.Result()
+	for _, cookie := range result.Cookies() {
+		if cookie.MaxAge < 0 {
+			delete(c.cookies, cookie.Name)
+		} else {
+			c.cookies[cookie.Name] = cookie
+		}
+	}
+
+	return &Response{
+		Status:  result.StatusCode,
+		Header:  result.Header,
+		Body:    recorder.Body.String(),
+		Request: captured,
+		cookies: result.Cookies(),
+		t:       c.t,
+	}
+}
+
+// Cookie returns the cookie the client holds under name, or nil.
+func (c *Client) Cookie(name string) *http.Cookie {
+	return c.cookies[name]
+}

@@ -1,0 +1,95 @@
+// Package dot reads and writes nested maps by dot path, such as "user.name".
+package dot
+
+import (
+	"strconv"
+	"strings"
+)
+
+// Get returns the value at path and whether it exists. A numeric segment
+// indexes a slice.
+func Get(data map[string]any, path string) (any, bool) {
+	if value, ok := data[path]; ok {
+		return value, true
+	}
+
+	var current any = data
+	for segment := range strings.SplitSeq(path, ".") {
+		switch node := current.(type) {
+		case map[string]any:
+			value, ok := node[segment]
+			if !ok {
+				return nil, false
+			}
+			current = value
+		case []any:
+			index, err := strconv.Atoi(segment)
+			if err != nil || index < 0 || index >= len(node) {
+				return nil, false
+			}
+			current = node[index]
+		default:
+			return nil, false
+		}
+	}
+
+	return current, true
+}
+
+// Set stores value at path, creating the maps along the way. A value in the
+// way that isn't a map is replaced.
+func Set(data map[string]any, path string, value any) {
+	segments := strings.Split(path, ".")
+	for _, segment := range segments[:len(segments)-1] {
+		next, ok := data[segment].(map[string]any)
+		if !ok {
+			next = map[string]any{}
+			data[segment] = next
+		}
+		data = next
+	}
+	data[segments[len(segments)-1]] = value
+}
+
+// Forget removes the value at path.
+func Forget(data map[string]any, path string) {
+	if _, ok := data[path]; ok {
+		delete(data, path)
+		return
+	}
+
+	segments := strings.Split(path, ".")
+	for _, segment := range segments[:len(segments)-1] {
+		next, ok := data[segment].(map[string]any)
+		if !ok {
+			return
+		}
+		data = next
+	}
+	delete(data, segments[len(segments)-1])
+}
+
+// Clone copies data deeply, so a change to the copy leaves data alone.
+func Clone(data map[string]any) map[string]any {
+	clone := make(map[string]any, len(data))
+	for key, value := range data {
+		clone[key] = cloneValue(value)
+	}
+
+	return clone
+}
+
+func cloneValue(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		return Clone(value)
+	case []any:
+		clone := make([]any, len(value))
+		for i, item := range value {
+			clone[i] = cloneValue(item)
+		}
+		return clone
+	default:
+		return value
+	}
+}

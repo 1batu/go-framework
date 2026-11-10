@@ -1,0 +1,421 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"mime"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/urls"
+)
+
+// A Request is an HTTP request. It embeds the standard *http.Request, so
+// r.Context(), r.Method, r.URL, r.Header, and r.PathValue are the standard
+// ones. The methods here add what the standard request lacks: input from the
+// query and body, content negotiation, the session, and URL generation.
+type Request struct {
+	*http.Request
+
+	state *state
+}
+
+// state is what one request carries through the pipeline. Copies of a
+// Request share it, so a change in middleware reaches the handler.
+type state struct {
+	kernel  *Kernel
+	id      string
+	ip      string
+	secure  bool
+	route   Route
+	api     bool
+	limits  Limits
+	input   input
+	cookies map[string]string
+	session *session.Session
+	cleanup []func()
+	cancel  context.CancelFunc
+}
+
+// A Route describes the route that matched a request.
+type Route struct {
+	// Name is the route's name, such as users.show, or "".
+	Name string
+	// URI is the route's path as registered, such as /users/{user}.
+	URI string
+	// Domain is the route's host as registered, or "".
+	Domain string
+	// Methods are the methods the route answers.
+	Methods []string
+}
+
+// Limits bound what a request may send. A limit below zero means no limit.
+type Limits struct {
+	// Body is the most bytes a request body may hold.
+	Body int64
+	// Uploads is the most bytes a multipart body may hold, files included.
+	Uploads int64
+	// Fields is the most fields a body may hold.
+	Fields int
+	// Files is the most files a body may hold.
+	Files int
+}
+
+// NewRequest wraps a standard request for a handler you call yourself, as in
+// a unit test. It uses the default configuration. Requests that arrive
+// through the application are wrapped by the kernel.
+func NewRequest(r *http.Request) *Request {
+	return (&Kernel{}).request(r)
+}
+
+// WithContext returns a copy of r that carries ctx.
+func (r *Request) WithContext(ctx context.Context) *Request {
+	return &Request{Request: r.Request.WithContext(ctx), state: r.state}
+}
+
+// WithHTTP returns a copy of r that wraps another standard request, such as
+// one a standard middleware changed.
+func (r *Request) WithHTTP(request *http.Request) *Request {
+	return &Request{Request: request, state: r.state}
+}
+
+// ID returns the request's ID, which is also in the X-Request-Id response
+// header and on every log line the request writes.
+func (r *Request) ID() string {
+	return r.state.id
+}
+
+// Config returns the application's configuration.
+func (r *Request) Config() *config.Config {
+	return r.state.kernel.config()
+}
+
+// Encrypter returns the application's encrypter. It fails when the
+// application has no valid key.
+func (r *Request) Encrypter() (*crypt.Encrypter, error) {
+	return r.state.kernel.encrypter()
+}
+
+// URLs returns a generator for URLs on the host this request arrived at.
+func (r *Request) URLs() *urls.Generator {
+	return r.state.kernel.urls().WithRoot(r.Root())
+}
+
+// Route returns the route that matched, or a zero Route in global middleware
+// and when none matched.
+func (r *Request) Route() Route {
+	return r.state.route
+}
+
+// SetRoute records the route that matched. The router calls it.
+func (r *Request) SetRoute(route Route, api bool) {
+	r.state.route, r.state.api = route, api
+}
+
+// RouteIs reports whether the matched route's name matches one of the
+// patterns, where * stands for any text: r.RouteIs("admin.*").
+func (r *Request) RouteIs(patterns ...string) bool {
+	return r.state.route.Name != "" && matchesAny(patterns, r.state.route.Name)
+}
+
+// Is reports whether the request's path matches one of the patterns, where *
+// stands for any text: r.Is("admin/*").
+func (r *Request) Is(patterns ...string) bool {
+	return matchesAny(patterns, strings.Trim(r.URL.Path, "/"))
+}
+
+func matchesAny(patterns []string, text string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
+		return Match(strings.Trim(pattern, "/"), text)
+	})
+}
+
+// Match reports whether text matches pattern, where each * in pattern stands
+// for any text, slashes included.
+func Match(pattern, text string) bool {
+	prefix, rest, wild := strings.Cut(pattern, "*")
+	if !wild {
+		return pattern == text
+	}
+	if !strings.HasPrefix(text, prefix) {
+		return false
+	}
+
+	text = text[len(prefix):]
+	for i := 0; i <= len(text); i++ {
+		if Match(rest, text[i:]) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// PathInt returns the path parameter with the given name as an integer. A
+// value that isn't an integer is a 404, so return the error as it is.
+func (r *Request) PathInt(name string) (int, error) {
+	value, err := strconv.Atoi(r.PathValue(name))
+	if err != nil {
+		return 0, Abort(http.StatusNotFound)
+	}
+
+	return value, nil
+}
+
+// IsSecure reports whether the request arrived over HTTPS, either directly
+// or through a trusted proxy.
+func (r *Request) IsSecure() bool {
+	return r.state.secure
+}
+
+// IP returns the visitor's address. Behind a trusted proxy, it is the
+// address the proxy reports.
+func (r *Request) IP() string {
+	return r.state.ip
+}
+
+// Root returns the scheme and host of the request, such as
+// https://example.com.
+func (r *Request) Root() string {
+	scheme := "http"
+	if r.IsSecure() {
+		scheme = "https"
+	}
+
+	return scheme + "://" + r.Host
+}
+
+// FullURL returns the request's URL with its query string.
+func (r *Request) FullURL() string {
+	return r.withQuery(r.URL.RawQuery)
+}
+
+// FullURLWithQuery returns the request's URL with the given values set in
+// its query string.
+func (r *Request) FullURLWithQuery(values url.Values) string {
+	query := r.URL.Query()
+	for key, value := range values {
+		query[key] = value
+	}
+
+	return r.withQuery(query.Encode())
+}
+
+// FullURLWithoutQuery returns the request's URL without the given query
+// parameters.
+func (r *Request) FullURLWithoutQuery(keys ...string) string {
+	query := r.URL.Query()
+	for _, key := range keys {
+		query.Del(key)
+	}
+
+	return r.withQuery(query.Encode())
+}
+
+func (r *Request) withQuery(query string) string {
+	link := r.Root() + r.URL.EscapedPath()
+	if query != "" {
+		link += "?" + query
+	}
+
+	return link
+}
+
+// BearerToken returns the token in the Authorization header, or "".
+func (r *Request) BearerToken() string {
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+
+	return strings.TrimSpace(token)
+}
+
+// IsJSON reports whether the request's body is JSON.
+func (r *Request) IsJSON() bool {
+	return isJSON(r.Header.Get("Content-Type"))
+}
+
+func isJSON(contentType string) bool {
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+
+	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
+}
+
+// IsAJAX reports whether a script made the request with XMLHttpRequest.
+func (r *Request) IsAJAX() bool {
+	return r.Header.Get("X-Requested-With") == "XMLHttpRequest"
+}
+
+// IsPrefetch reports whether the browser is loading the page ahead of a
+// visit.
+func (r *Request) IsPrefetch() bool {
+	return strings.EqualFold(r.Header.Get("X-Moz"), "prefetch") ||
+		strings.EqualFold(r.Header.Get("Purpose"), "prefetch") ||
+		strings.EqualFold(r.Header.Get("Sec-Purpose"), "prefetch")
+}
+
+// ExpectsJSON reports whether the response should be JSON: the route is an
+// API route, the request asks for JSON, or a script made it and accepts
+// anything.
+func (r *Request) ExpectsJSON() bool {
+	return r.state.api || r.WantsJSON() || r.IsAJAX() && r.acceptsAnything()
+}
+
+// WantsJSON reports whether JSON is the response type the request prefers.
+func (r *Request) WantsJSON() bool {
+	accepted := r.accepted()
+
+	return len(accepted) > 0 && isJSON(accepted[0])
+}
+
+// Accepts reports whether the request accepts one of the content types.
+func (r *Request) Accepts(contentTypes ...string) bool {
+	return r.Prefers(contentTypes...) != ""
+}
+
+// Prefers returns the content type the request likes most among the given,
+// or "" when it accepts none of them.
+func (r *Request) Prefers(contentTypes ...string) string {
+	accepted := r.accepted()
+	if len(accepted) == 0 {
+		return contentTypes[0]
+	}
+
+	for _, accept := range accepted {
+		for _, contentType := range contentTypes {
+			if acceptMatches(accept, contentType) {
+				return contentType
+			}
+		}
+	}
+
+	return ""
+}
+
+func (r *Request) acceptsAnything() bool {
+	accepted := r.accepted()
+
+	return len(accepted) == 0 || accepted[0] == "*/*" || accepted[0] == "*"
+}
+
+// accepted returns the media types in the Accept header, most preferred
+// first.
+func (r *Request) accepted() []string {
+	type preference struct {
+		mediaType string
+		quality   float64
+	}
+	var preferences []preference
+
+	for _, value := range r.Header.Values("Accept") {
+		for entry := range strings.SplitSeq(value, ",") {
+			mediaType, params, err := mime.ParseMediaType(entry)
+			if err != nil {
+				continue
+			}
+			quality := 1.0
+			if q, err := strconv.ParseFloat(params["q"], 64); err == nil {
+				quality = q
+			}
+			if quality > 0 {
+				preferences = append(preferences, preference{mediaType, quality})
+			}
+		}
+	}
+
+	slices.SortStableFunc(preferences, func(a, b preference) int {
+		return int(b.quality*1000) - int(a.quality*1000)
+	})
+
+	accepted := make([]string, len(preferences))
+	for i, preference := range preferences {
+		accepted[i] = preference.mediaType
+	}
+
+	return accepted
+}
+
+func acceptMatches(accept, contentType string) bool {
+	if accept == "*/*" || accept == "*" || accept == contentType {
+		return true
+	}
+
+	acceptType, acceptSubtype, _ := strings.Cut(accept, "/")
+	contentMain, contentSubtype, _ := strings.Cut(contentType, "/")
+	if acceptType != contentMain {
+		return false
+	}
+
+	// application/json accepts application/problem+json.
+	return acceptSubtype == "*" || strings.HasSuffix(contentSubtype, "+"+acceptSubtype)
+}
+
+// Session returns the visitor's session. It panics when the route doesn't
+// run the StartSession middleware, which the web middleware group includes.
+func (r *Request) Session() *session.Session {
+	if r.state.session == nil {
+		panic(fmt.Sprintf("web: %s %s has no session: add the StartSession middleware to its route", r.Method, r.URL.Path))
+	}
+
+	return r.state.session
+}
+
+// HasSession reports whether the request has a session.
+func (r *Request) HasSession() bool {
+	return r.state.session != nil
+}
+
+// SetSession gives the request its session. StartSession calls it.
+func (r *Request) SetSession(s *session.Session) {
+	r.state.session = s
+}
+
+// Cookie returns the cookie with the given name, or [http.ErrNoCookie].
+// Once the EncryptCookies middleware has run, its value is decrypted.
+func (r *Request) Cookie(name string) (*http.Cookie, error) {
+	if r.state.cookies == nil {
+		return r.Request.Cookie(name)
+	}
+
+	value, ok := r.state.cookies[name]
+	if !ok {
+		return nil, http.ErrNoCookie
+	}
+
+	return &http.Cookie{Name: name, Value: value}, nil
+}
+
+// SetCookies replaces the cookies the request reports, by name.
+// EncryptCookies calls it with the decrypted values.
+func (r *Request) SetCookies(cookies map[string]string) {
+	r.state.cookies = cookies
+}
+
+// HasValidSignature reports whether the request's URL carries a signature
+// that matches it and hasn't expired.
+func (r *Request) HasValidSignature() bool {
+	return r.URLs().Verify(r.URL.EscapedPath(), r.URL.RawQuery) == nil
+}
+
+// Limits returns the limits on what the request may send.
+func (r *Request) Limits() Limits {
+	return r.state.limits
+}
+
+// SetLimits changes the limits on what the request may send. It has no
+// effect on a body that has already been read.
+func (r *Request) SetLimits(limits Limits) {
+	r.state.limits = limits
+}
+
+// OnFinish registers a function to run once the response has been sent.
+func (r *Request) OnFinish(cleanup func()) {
+	r.state.cleanup = append(r.state.cleanup, cleanup)
+}

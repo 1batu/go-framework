@@ -1,0 +1,331 @@
+// Package urls generates URLs to the application's paths and named routes,
+// and signs URLs so the application can tell they haven't been changed.
+//
+// A handler takes its [Generator] from the request, which roots URLs at the
+// host the visitor used:
+//
+//	link, err := r.URLs().Route("users.show", urls.Params{"user": 7})
+//
+// Outside a request, the application's generator roots URLs at APP_URL.
+package urls
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	// ErrInvalidSignature means a URL's signature is missing or doesn't
+	// match the URL.
+	ErrInvalidSignature = errors.New("urls: invalid signature")
+	// ErrExpired means a signed URL is intact but past its expiry.
+	ErrExpired = errors.New("urls: signed URL has expired")
+)
+
+// Params are the values for a route's parameters, by name. Values that match
+// no parameter become the URL's query string.
+type Params map[string]any
+
+// A Route is what the generator needs to know about a named route.
+type Route struct {
+	// URI is the route's path, such as /users/{user}.
+	URI string
+	// Domain is the route's host, such as {account}.example.com, or "" for a
+	// route that answers on any host.
+	Domain string
+}
+
+// A Generator builds URLs.
+type Generator struct {
+	// Root is the scheme and host that URLs start with, such as
+	// https://example.com.
+	Root string
+	// Key signs URLs. It is the application key as written in APP_KEY.
+	Key string
+	// PreviousKeys are keys that signed URLs before Key did. Their
+	// signatures stay valid.
+	PreviousKeys []string
+	// Ignore names query parameters that may change without breaking a
+	// signature, such as utm_source.
+	Ignore []string
+	// Lookup finds a route by its name.
+	Lookup func(name string) (Route, bool)
+
+	now func() time.Time
+}
+
+// WithRoot returns a copy of g whose URLs start with root.
+func (g *Generator) WithRoot(root string) *Generator {
+	clone := *g
+	clone.Root = root
+
+	return &clone
+}
+
+// To returns the URL to path. A path that is already a URL is returned
+// unchanged.
+func (g *Generator) To(path string) string {
+	if strings.Contains(path, "://") || strings.HasPrefix(path, "//") || strings.HasPrefix(path, "#") {
+		return path
+	}
+
+	return normalizeRoot(g.Root) + "/" + strings.TrimLeft(path, "/")
+}
+
+// Route returns the URL to the route with the given name.
+func (g *Generator) Route(name string, params Params) (string, error) {
+	route, ok := g.lookup(name)
+	if !ok {
+		return "", fmt.Errorf("urls: no route is named %q", name)
+	}
+
+	query := url.Values{}
+	for key, value := range params {
+		if !hasParameter(route.Domain+route.URI, key) {
+			addQuery(query, key, value)
+		}
+	}
+
+	path, err := fill(route.URI, params, "/")
+	if err != nil {
+		return "", fmt.Errorf("urls: route %q: %w", name, err)
+	}
+
+	root := normalizeRoot(g.Root)
+	if route.Domain != "" {
+		host, err := fill(route.Domain, params, ".")
+		if err != nil {
+			return "", fmt.Errorf("urls: route %q: %w", name, err)
+		}
+		root = withHost(root, host)
+	}
+
+	link := root + path
+	if len(query) > 0 {
+		link += "?" + query.Encode()
+	}
+
+	return link, nil
+}
+
+// SignedRoute returns the URL to a named route with a signature. The
+// ValidateSignature middleware rejects the URL once anything in it changes.
+func (g *Generator) SignedRoute(name string, params Params) (string, error) {
+	link, err := g.Route(name, params)
+	if err != nil {
+		return "", err
+	}
+
+	return g.sign(link), nil
+}
+
+// TemporarySignedRoute returns a signed URL that stops working after lifetime.
+func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, params Params) (string, error) {
+	withExpiry := Params{"expires": g.time().Add(lifetime).Unix()}
+	for key, value := range params {
+		withExpiry[key] = value
+	}
+
+	return g.SignedRoute(name, withExpiry)
+}
+
+// Verify checks the signature of the URL made of the path and raw query a
+// request arrived with. It returns [ErrInvalidSignature] or [ErrExpired] when
+// the URL can't be trusted.
+func (g *Generator) Verify(path, rawQuery string) error {
+	var signature, expires string
+	var signatures, expiries int
+	var kept []string
+
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		name, value, _ := strings.Cut(pair, "=")
+		switch {
+		case name == "signature":
+			signature = value
+			signatures++
+		case name == "expires":
+			expires = value
+			expiries++
+			kept = append(kept, pair)
+		case pair == "" || slices.Contains(g.Ignore, name):
+		default:
+			kept = append(kept, pair)
+		}
+	}
+	if signatures != 1 || expiries > 1 {
+		return ErrInvalidSignature
+	}
+
+	link := normalizeRoot(g.Root) + strings.TrimRight(path, "/")
+	if len(kept) > 0 {
+		link += "?" + strings.Join(kept, "&")
+	}
+
+	given, err := hex.DecodeString(signature)
+	if err != nil {
+		return ErrInvalidSignature
+	}
+	valid := false
+	for _, key := range append([]string{g.Key}, g.PreviousKeys...) {
+		// Every key is checked, so the time taken doesn't say which matched.
+		if hmac.Equal(given, mac(key, link)) {
+			valid = true
+		}
+	}
+	if !valid {
+		return ErrInvalidSignature
+	}
+
+	if expiries == 1 {
+		at, err := strconv.ParseInt(expires, 10, 64)
+		if err != nil {
+			return ErrInvalidSignature
+		}
+		if g.time().Unix() > at {
+			return ErrExpired
+		}
+	}
+
+	return nil
+}
+
+func (g *Generator) sign(link string) string {
+	separator := "?"
+	if strings.Contains(link, "?") {
+		separator = "&"
+	}
+
+	return link + separator + "signature=" + hex.EncodeToString(mac(g.Key, link))
+}
+
+func (g *Generator) lookup(name string) (Route, bool) {
+	if g.Lookup == nil {
+		return Route{}, false
+	}
+
+	return g.Lookup(name)
+}
+
+func (g *Generator) time() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+
+	return time.Now()
+}
+
+func mac(key, link string) []byte {
+	hash := hmac.New(sha256.New, []byte(key))
+	hash.Write([]byte(link))
+
+	return hash.Sum(nil)
+}
+
+// normalizeRoot lowercases the scheme and host and drops the scheme's default
+// port, so a URL is signed and verified in one form.
+func normalizeRoot(root string) string {
+	root = strings.ToLower(strings.TrimRight(root, "/"))
+	if rest, ok := strings.CutPrefix(root, "http://"); ok {
+		return "http://" + strings.TrimSuffix(rest, ":80")
+	}
+	if rest, ok := strings.CutPrefix(root, "https://"); ok {
+		return "https://" + strings.TrimSuffix(rest, ":443")
+	}
+
+	return root
+}
+
+// withHost swaps the host in root for host, keeping the scheme and the port.
+func withHost(root, host string) string {
+	scheme, rest, _ := strings.Cut(root, "://")
+	if _, port, ok := strings.Cut(rest, ":"); ok {
+		host += ":" + port
+	}
+
+	return scheme + "://" + host
+}
+
+// fill replaces each {name}, {name?}, and {name...} in pattern with its value
+// from params. The pattern's parts are joined by separator.
+func fill(pattern string, params Params, separator string) (string, error) {
+	parts := strings.Split(pattern, separator)
+	filled := make([]string, 0, len(parts))
+
+	for _, part := range parts {
+		name, kind := parameter(part)
+		if kind == literal {
+			filled = append(filled, part)
+			continue
+		}
+
+		value, ok := params[name]
+		switch {
+		case ok && kind == wildcard:
+			segments := strings.Split(fmt.Sprint(value), "/")
+			for i, segment := range segments {
+				segments[i] = url.PathEscape(segment)
+			}
+			filled = append(filled, strings.Join(segments, "/"))
+		case ok:
+			filled = append(filled, url.PathEscape(fmt.Sprint(value)))
+		case kind == required:
+			return "", fmt.Errorf("missing the %q parameter", name)
+		}
+	}
+
+	return strings.Join(filled, separator), nil
+}
+
+type kind int
+
+const (
+	literal kind = iota
+	required
+	optional
+	wildcard
+)
+
+func parameter(part string) (string, kind) {
+	if !strings.HasPrefix(part, "{") || !strings.HasSuffix(part, "}") {
+		return "", literal
+	}
+
+	name := part[1 : len(part)-1]
+	if name, ok := strings.CutSuffix(name, "?"); ok {
+		return name, optional
+	}
+	if name, ok := strings.CutSuffix(name, "..."); ok {
+		return name, wildcard
+	}
+
+	return name, required
+}
+
+func hasParameter(pattern, name string) bool {
+	return strings.Contains(pattern, "{"+name+"}") ||
+		strings.Contains(pattern, "{"+name+"?}") ||
+		strings.Contains(pattern, "{"+name+"...}")
+}
+
+func addQuery(query url.Values, key string, value any) {
+	switch value := value.(type) {
+	case []string:
+		for _, item := range value {
+			query.Add(key+"[]", item)
+		}
+	case []any:
+		for _, item := range value {
+			query.Add(key+"[]", fmt.Sprint(item))
+		}
+	default:
+		query.Set(key, fmt.Sprint(value))
+	}
+}

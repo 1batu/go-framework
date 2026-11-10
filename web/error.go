@@ -1,0 +1,293 @@
+package web
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"html/template"
+	"maps"
+	"net/http"
+	"runtime/debug"
+	"slices"
+	"strings"
+)
+
+// An Error is an error with an HTTP status. Return one from a handler to
+// respond with that status:
+//
+//	return nil, web.Abort(http.StatusNotFound)
+//
+// Any error can choose its status by having a StatusCode() int method. An
+// error without one is a 500.
+type Error struct {
+	// Status is the response's status code.
+	Status int
+	// Message is shown to the visitor. When it is empty, the status's
+	// standard text is shown, such as "Not Found".
+	Message string
+	// Header is added to the response.
+	Header http.Header
+	// Err is the error that caused this one, if any.
+	Err error
+}
+
+// Abort returns an error that responds with the given status.
+func Abort(status int) *Error {
+	return &Error{Status: status}
+}
+
+// Abortf returns an error that responds with the given status and a
+// formatted message. An error argument formatted with %w is kept as the
+// cause.
+func Abortf(status int, format string, args ...any) *Error {
+	err := fmt.Errorf(format, args...)
+
+	return &Error{Status: status, Message: err.Error(), Err: errors.Unwrap(err)}
+}
+
+func (e *Error) Error() string {
+	return cmp.Or(e.Message, statusText(e.Status))
+}
+
+func (e *Error) Unwrap() error {
+	return e.Err
+}
+
+// StatusCode returns the error's status.
+func (e *Error) StatusCode() int {
+	return e.Status
+}
+
+// An InputError says which fields of a request's input are invalid. It
+// responds with a 422 that lists each field's messages.
+type InputError struct {
+	// Fields maps a field's dot path to its messages.
+	Fields map[string][]string
+}
+
+func (e *InputError) Error() string {
+	for _, field := range slices.Sorted(maps.Keys(e.Fields)) {
+		if len(e.Fields[field]) > 0 {
+			return e.Fields[field][0]
+		}
+	}
+
+	return "The given data was invalid."
+}
+
+func (e *InputError) StatusCode() int {
+	return http.StatusUnprocessableEntity
+}
+
+// A PanicError is a panic in a handler or middleware, which the kernel
+// recovers and turns into a 500.
+type PanicError struct {
+	// Value is what the code panicked with.
+	Value any
+	// Stack is the stack of the goroutine that panicked.
+	Stack []byte
+}
+
+func (e *PanicError) Error() string {
+	return fmt.Sprintf("panic: %v", e.Value)
+}
+
+func (e *PanicError) Unwrap() error {
+	err, _ := e.Value.(error)
+
+	return err
+}
+
+func recovered(value any) error {
+	// The server uses this panic to abort a response, so it must keep going.
+	if value == http.ErrAbortHandler {
+		panic(value)
+	}
+
+	return &PanicError{Value: value, Stack: debug.Stack()}
+}
+
+// A Responder is an error that builds its own response. The kernel calls
+// Respond in place of its own error page.
+type Responder interface {
+	Respond(r *Request) (*Response, error)
+}
+
+// Errors customizes how the application reports and renders errors. Every
+// field is optional.
+type Errors struct {
+	// Ignore reports whether err should go unreported. Only server errors
+	// are reported to begin with.
+	Ignore func(err error) bool
+	// Report is called with each server error, after it is logged. Send it
+	// to your error tracker here.
+	Report func(r *Request, err error)
+	// Render returns the response for err, or nil to use the default.
+	Render func(r *Request, err error) *Response
+	// Respond is called with every error response, the default ones
+	// included, and returns the response to send.
+	Respond func(r *Request, res *Response, err error) *Response
+}
+
+// StatusOf returns the status an error responds with.
+func StatusOf(err error) int {
+	var withStatus interface{ StatusCode() int }
+	if errors.As(err, &withStatus) {
+		if status := withStatus.StatusCode(); status >= 400 && status < 600 {
+			return status
+		}
+	}
+
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return http.StatusRequestEntityTooLarge
+	}
+
+	return http.StatusInternalServerError
+}
+
+func statusText(status int) string {
+	switch status {
+	case 419:
+		return "Page Expired"
+	case http.StatusInternalServerError:
+		return "Server Error"
+	}
+
+	return cmp.Or(http.StatusText(status), "Error")
+}
+
+func (k *Kernel) renderError(r *Request, err error) *Response {
+	status := StatusOf(err)
+	if status >= 500 {
+		k.report(r, err)
+	}
+
+	res := k.errorResponse(r, err, status)
+	if k.Errors.Respond != nil {
+		res = k.Errors.Respond(r, res, err)
+	}
+
+	return res
+}
+
+func (k *Kernel) report(r *Request, err error) {
+	if k.Errors.Ignore != nil && k.Errors.Ignore(err) {
+		return
+	}
+
+	k.logger().ErrorContext(r.Context(), err.Error(), "method", r.Method, "path", r.URL.Path)
+	if k.Errors.Report != nil {
+		k.Errors.Report(r, err)
+	}
+}
+
+func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
+	if k.Errors.Render != nil {
+		if res := k.Errors.Render(r, err); res != nil && res.finish(r) == nil {
+			return res
+		}
+	}
+
+	var responder Responder
+	if errors.As(err, &responder) {
+		// A responder that fails falls through to the default page.
+		if res, failure := responder.Respond(r); failure == nil && res != nil && res.finish(r) == nil {
+			return res
+		}
+	}
+
+	debugging := k.config().App.Debug
+	message := err.Error()
+	var withStatus *Error
+	switch {
+	case status >= 500 && !debugging:
+		message = "Server Error"
+	case errors.As(err, &withStatus):
+		message = withStatus.Error()
+	}
+
+	var res *Response
+	if r.ExpectsJSON() {
+		res = JSON(errorJSON(err, message, status, debugging))
+	} else {
+		res = HTML(errorPage(err, message, status, debugging))
+	}
+	res.Status = status
+	if withStatus != nil {
+		maps.Copy(res.Header, withStatus.Header)
+	}
+
+	return res
+}
+
+func errorJSON(err error, message string, status int, debugging bool) map[string]any {
+	body := map[string]any{"message": message}
+
+	var invalid *InputError
+	if errors.As(err, &invalid) {
+		body["errors"] = invalid.Fields
+	}
+
+	if debugging && status >= 500 {
+		body["exception"] = fmt.Sprintf("%T", err)
+		var panicked *PanicError
+		if errors.As(err, &panicked) {
+			body["trace"] = strings.Split(strings.TrimSpace(string(panicked.Stack)), "\n")
+		}
+	}
+
+	return body
+}
+
+var errorTemplate = template.Must(template.New("error").Parse(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<style>
+body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; font-family: ui-sans-serif, system-ui, sans-serif; color: #6b7280; background: #f9fafb; }
+main { max-width: 60rem; padding: 2rem; }
+h1 { display: flex; gap: 1rem; margin: 0; font-size: 1.125rem; font-weight: 400; letter-spacing: .05em; text-transform: uppercase; }
+h1 span + span { padding-left: 1rem; border-left: 1px solid #9ca3af; }
+p { color: #111827; }
+pre { padding: 1rem; overflow: auto; font-size: .8125rem; color: #111827; background: #f3f4f6; border-radius: .5rem; }
+@media (prefers-color-scheme: dark) { body { color: #9ca3af; background: #111827; } p, pre { color: #f3f4f6; } pre { background: #1f2937; } }
+</style>
+</head>
+<body>
+<main>
+<h1><span>{{.Status}}</span><span>{{.Title}}</span></h1>
+{{if .Detail}}<p>{{.Detail}}</p>{{end}}
+{{if .Type}}<p><code>{{.Type}}</code></p>{{end}}
+{{if .Stack}}<pre>{{.Stack}}</pre>{{end}}
+</main>
+</body>
+</html>
+`))
+
+func errorPage(err error, message string, status int, debugging bool) string {
+	page := struct {
+		Status                     int
+		Title, Detail, Type, Stack string
+	}{Status: status, Title: statusText(status)}
+
+	if message != page.Title {
+		page.Detail = message
+	}
+	if debugging && status >= 500 {
+		page.Type = fmt.Sprintf("%T", err)
+		var panicked *PanicError
+		if errors.As(err, &panicked) {
+			page.Stack = string(panicked.Stack)
+		}
+	}
+
+	var html strings.Builder
+	if err := errorTemplate.Execute(&html, page); err != nil {
+		return statusText(status)
+	}
+
+	return html.String()
+}

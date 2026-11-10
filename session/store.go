@@ -1,0 +1,188 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// A Store keeps session payloads between requests. The framework has stores
+// for files and memory, and keeps cookie sessions in the cookie itself.
+//
+// Read returns nil when the store has no session with that ID, or when the
+// session has expired.
+type Store interface {
+	Read(ctx context.Context, id string) ([]byte, error)
+	Write(ctx context.Context, id string, payload []byte) error
+	Destroy(ctx context.Context, id string) error
+}
+
+// A GarbageCollector is a [Store] that must be asked to remove its expired
+// sessions. StartSession asks on about one request in fifty.
+type GarbageCollector interface {
+	CollectGarbage(ctx context.Context) error
+}
+
+// MemoryStore keeps sessions in memory. They are lost when the process exits,
+// which suits tests.
+type MemoryStore struct {
+	lifetime time.Duration
+
+	mu       sync.Mutex
+	sessions map[string]memorySession
+}
+
+type memorySession struct {
+	payload []byte
+	written time.Time
+}
+
+// NewMemoryStore returns a store whose sessions expire once they are idle
+// for lifetime.
+func NewMemoryStore(lifetime time.Duration) *MemoryStore {
+	return &MemoryStore{lifetime: lifetime, sessions: map[string]memorySession{}}
+}
+
+func (m *MemoryStore) Read(_ context.Context, id string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	session, ok := m.sessions[id]
+	if !ok || time.Since(session.written) > m.lifetime {
+		return nil, nil
+	}
+
+	return session.payload, nil
+}
+
+func (m *MemoryStore) Write(_ context.Context, id string, payload []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.sessions[id] = memorySession{payload: payload, written: time.Now()}
+
+	return nil
+}
+
+func (m *MemoryStore) Destroy(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	delete(m.sessions, id)
+
+	return nil
+}
+
+func (m *MemoryStore) CollectGarbage(context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for id, session := range m.sessions {
+		if time.Since(session.written) > m.lifetime {
+			delete(m.sessions, id)
+		}
+	}
+
+	return nil
+}
+
+// FileStore keeps each session in a file named after its ID.
+type FileStore struct {
+	dir      string
+	lifetime time.Duration
+}
+
+// NewFileStore returns a store that keeps sessions in dir, which it creates
+// on the first write. Sessions expire once they are idle for lifetime.
+func NewFileStore(dir string, lifetime time.Duration) *FileStore {
+	return &FileStore{dir: dir, lifetime: lifetime}
+}
+
+func (f *FileStore) Read(_ context.Context, id string) ([]byte, error) {
+	path, err := f.path(id)
+	if err != nil {
+		return nil, nil
+	}
+
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && time.Since(info.ModTime()) > f.lifetime {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return os.ReadFile(path)
+}
+
+func (f *FileStore) Write(_ context.Context, id string, payload []byte) error {
+	path, err := f.path(id)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(f.dir, 0o700); err != nil {
+		return err
+	}
+
+	// Rename is atomic, so a concurrent read never sees half a session.
+	temp, err := os.CreateTemp(f.dir, "."+id+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+
+	if _, err := temp.Write(payload); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(temp.Name(), path)
+}
+
+func (f *FileStore) Destroy(_ context.Context, id string) error {
+	path, err := f.path(id)
+	if err != nil {
+		return nil
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	return nil
+}
+
+func (f *FileStore) CollectGarbage(context.Context) error {
+	entries, err := os.ReadDir(f.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || !ValidID(entry.Name()) || time.Since(info.ModTime()) <= f.lifetime {
+			continue
+		}
+		os.Remove(filepath.Join(f.dir, entry.Name()))
+	}
+
+	return nil
+}
+
+// An ID becomes a file name, so only IDs this package makes are accepted.
+func (f *FileStore) path(id string) (string, error) {
+	if !ValidID(id) {
+		return "", errors.New("session: invalid session ID")
+	}
+
+	return filepath.Join(f.dir, id), nil
+}

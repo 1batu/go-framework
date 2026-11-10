@@ -1,0 +1,656 @@
+package web_test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
+)
+
+// kernel returns a kernel that runs handler and logs to the returned buffer.
+func kernel(handler web.Handler) (*web.Kernel, *bytes.Buffer) {
+	var logs bytes.Buffer
+
+	return &web.Kernel{
+		Handler: handler,
+		Logger:  slog.New(web.LogHandler(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))),
+	}, &logs
+}
+
+func client(t *testing.T, handler web.Handler) *webtest.Client {
+	k, _ := kernel(handler)
+
+	return webtest.New(t, k)
+}
+
+func TestMiddlewareRunsOutsideInAndSeesTheResponse(t *testing.T) {
+	var order []string
+	tag := func(name string) web.Middleware {
+		return web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+			order = append(order, name+" before")
+			res := next(r)
+			order = append(order, name+" after")
+			res.Header.Add("X-Seen-By", name)
+
+			return res, nil
+		})
+	}
+
+	handler := web.Handler(func(r *web.Request) (*web.Response, error) {
+		order = append(order, "handler")
+
+		return nil, web.Abort(http.StatusNotFound)
+	}).Through(tag("outer"), tag("inner"))
+
+	res := client(t, handler).Get("/")
+
+	// The handler's error is already a response when middleware sees it.
+	res.AssertNotFound()
+	if diff := cmp.Diff([]string{"inner", "outer"}, res.Header.Values("X-Seen-By")); diff != "" {
+		t.Errorf("headers differ (-want +got):\n%s", diff)
+	}
+	want := []string{"outer before", "inner before", "handler", "inner after", "outer after"}
+	if diff := cmp.Diff(want, order); diff != "" {
+		t.Errorf("order differs (-want +got):\n%s", diff)
+	}
+}
+
+func TestStackRemovesAndReplacesByType(t *testing.T) {
+	type first struct{ web.MiddlewareFunc }
+	type second struct {
+		web.MiddlewareFunc
+		setting int
+	}
+
+	stack := web.Stack{first{}, second{setting: 1}}
+	stack.Prepend(&second{setting: 2})
+	if !stack.Replace(second{setting: 3}) {
+		t.Fatal("Replace found no middleware of the type")
+	}
+	stack.Remove(first{})
+
+	if len(stack) != 2 || stack[0].(second).setting != 3 || stack[1].(second).setting != 3 {
+		t.Errorf("stack is %#v, want two second{setting: 3}", stack)
+	}
+}
+
+func TestServerErrorsAreHiddenAndReported(t *testing.T) {
+	failure := errors.New("the database password is hunter2")
+	k, logs := kernel(func(*web.Request) (*web.Response, error) { return nil, failure })
+
+	var reported error
+	k.Errors.Report = func(_ *web.Request, err error) { reported = err }
+
+	webtest.New(t, k).GetJSON("/").
+		AssertStatus(http.StatusInternalServerError).
+		AssertJSON(map[string]any{"message": "Server Error"})
+
+	if reported != failure {
+		t.Errorf("reported %v, want %v", reported, failure)
+	}
+	if !strings.Contains(logs.String(), "hunter2") || !strings.Contains(logs.String(), "request_id=") {
+		t.Errorf("the error wasn't logged with its request ID:\n%s", logs)
+	}
+}
+
+func TestDebugModeShowsServerErrors(t *testing.T) {
+	k, _ := kernel(func(*web.Request) (*web.Response, error) { panic("boom") })
+	k.Config = config.Default()
+	k.Config.App.Debug = true
+
+	res := webtest.New(t, k).GetJSON("/").AssertStatus(http.StatusInternalServerError)
+
+	res.AssertJSONPath("message", "panic: boom").AssertJSONPath("exception", "*web.PanicError")
+	if !strings.Contains(res.Body, "web_test.go") {
+		t.Errorf("the trace doesn't name this file:\n%s", res.Body)
+	}
+}
+
+func TestClientErrorsAreShownAndNotReported(t *testing.T) {
+	k, _ := kernel(func(*web.Request) (*web.Response, error) {
+		return nil, &web.Error{Status: http.StatusPaymentRequired, Message: "Upgrade <now>.", Header: http.Header{"X-Plan": {"free"}}}
+	})
+	k.Errors.Report = func(_ *web.Request, err error) { t.Errorf("reported %v", err) }
+
+	webtest.New(t, k).Get("/").
+		AssertStatus(http.StatusPaymentRequired).
+		AssertHeader("Content-Type", "text/html; charset=utf-8").
+		AssertHeader("X-Plan", "free").
+		AssertSee("Payment Required").
+		AssertSee("Upgrade &lt;now&gt;.")
+}
+
+type teapot struct{}
+
+func (teapot) Error() string   { return "short and stout" }
+func (teapot) StatusCode() int { return http.StatusTeapot }
+
+func TestAnErrorChoosesItsStatus(t *testing.T) {
+	handler := func(*web.Request) (*web.Response, error) { return nil, fmt.Errorf("brewing: %w", teapot{}) }
+
+	client(t, handler).GetJSON("/").
+		AssertStatus(http.StatusTeapot).
+		AssertJSON(map[string]any{"message": "brewing: short and stout"})
+}
+
+func TestErrorHooksRenderAndWrapResponses(t *testing.T) {
+	k, _ := kernel(func(r *web.Request) (*web.Response, error) {
+		return nil, web.Abort(r.Int("status"))
+	})
+	k.Errors.Render = func(_ *web.Request, err error) *web.Response {
+		if web.StatusOf(err) == http.StatusGone {
+			return web.Text("It left.").WithStatus(http.StatusGone)
+		}
+
+		return nil
+	}
+	k.Errors.Respond = func(_ *web.Request, res *web.Response, _ error) *web.Response {
+		return res.WithHeader("X-Error", "yes")
+	}
+	c := webtest.New(t, k)
+
+	c.Get("/?status=410").AssertStatus(http.StatusGone).AssertHeader("X-Error", "yes").AssertSee("It left.")
+	c.Get("/?status=404").AssertNotFound().AssertHeader("X-Error", "yes").AssertSee("Not Found")
+}
+
+func TestRequestIDIsKeptOrMade(t *testing.T) {
+	c := client(t, func(r *web.Request) (*web.Response, error) {
+		return web.Text(r.ID() + " " + web.RequestID(r.Context())), nil
+	})
+
+	c.WithHeader("X-Request-Id", "edge-1.a:b_c").Get("/").
+		AssertHeader("X-Request-Id", "edge-1.a:b_c").
+		AssertSee("edge-1.a:b_c edge-1.a:b_c")
+
+	// An ID with a space could forge a log line, so it is replaced.
+	res := c.WithHeader("X-Request-Id", "forged id").Get("/")
+	if id := res.Header.Get("X-Request-Id"); len(id) != 32 || strings.Contains(id, " ") {
+		t.Errorf("request ID is %q, want 32 hex digits", id)
+	}
+}
+
+func TestHealthCheckSkipsTheHandler(t *testing.T) {
+	k, logs := kernel(func(*web.Request) (*web.Response, error) { return web.Text("handled"), nil })
+	k.Health = "/up"
+	c := webtest.New(t, k)
+
+	c.Get("/up").AssertOK().AssertSee("Application up")
+	c.Post("/up", nil).AssertSee("handled")
+
+	if !strings.Contains(logs.String(), `level=DEBUG msg="GET /up 200"`) || !strings.Contains(logs.String(), `level=INFO msg="POST /up 200"`) {
+		t.Errorf("unexpected request log:\n%s", logs)
+	}
+}
+
+func TestTrailingSlashesAreTrimmedExceptOnPublicDirectories(t *testing.T) {
+	public := t.TempDir()
+	if err := os.Mkdir(filepath.Join(public, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	k, _ := kernel(func(r *web.Request) (*web.Response, error) { return web.Text(r.URL.Path), nil })
+	k.Public = public
+	c := webtest.New(t, k)
+
+	for path, want := range map[string]string{"/users/": "/users", "/users//": "/users", "/": "/", "/docs/": "/docs/"} {
+		if got := c.Get(path).Body; got != want {
+			t.Errorf("%s was routed as %s, want %s", path, got, want)
+		}
+	}
+}
+
+func TestForwardedHeadersCountOnlyFromTrustedProxies(t *testing.T) {
+	describe := func(r *web.Request) (*web.Response, error) {
+		return web.Text(fmt.Sprintf("%s %s %q", r.IP(), r.Root(), r.Header.Get("X-Forwarded-For"))), nil
+	}
+	forwarded := func(c *webtest.Client) *webtest.Response {
+		request := httptest.NewRequest(http.MethodGet, "http://internal.test/", nil)
+		request.RemoteAddr = "10.0.0.5:4000"
+		request.Header.Set("X-Forwarded-For", "203.0.113.9, 198.51.100.7, 10.0.0.2")
+		request.Header.Set("X-Forwarded-Proto", "https, http")
+		request.Header.Set("X-Forwarded-Host", "shop.example.com")
+
+		return c.Do(request)
+	}
+
+	untrusting, _ := kernel(describe)
+	forwarded(webtest.New(t, untrusting)).AssertSee(`10.0.0.5 http://internal.test ""`)
+
+	// The visitor is the last address that isn't one of our proxies, since
+	// anything to its left is the visitor's own claim.
+	trusting, _ := kernel(describe)
+	proxies, err := web.ParseProxies("10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusting.Proxies = proxies
+	forwarded(webtest.New(t, trusting)).AssertSee(`198.51.100.7 https://shop.example.com "203.0.113.9, 198.51.100.7, 10.0.0.2"`)
+
+	if _, err := web.ParseProxies("10.0.0.0/8", "not-an-address"); err == nil {
+		t.Error("ParseProxies accepted not-an-address")
+	}
+}
+
+func TestAHostThatCouldMisleadURLGenerationIsReplaced(t *testing.T) {
+	c := client(t, func(r *web.Request) (*web.Response, error) { return web.Text(r.Root()), nil })
+
+	for host, want := range map[string]string{
+		"example.com:8080":      "http://example.com:8080",
+		"[::1]:8000":            "http://[::1]:8000",
+		"example.com:@evil.com": "http://localhost",
+		"example.com:123456":    "http://localhost",
+		"exa mple.com":          "http://localhost",
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.Host = host
+		if got := c.Do(request).Body; got != want {
+			t.Errorf("host %q gives the root %s, want %s", host, got, want)
+		}
+	}
+}
+
+func TestInputMergesTheQueryWithTheBody(t *testing.T) {
+	echo := func(r *web.Request) (*web.Response, error) { return web.JSON(r.All()), nil }
+	c := client(t, echo)
+
+	c.PostJSON("/?page=2&name=query", map[string]any{"name": "body", "user": map[string]any{"age": 30}}).
+		AssertJSON(map[string]any{"page": "2", "name": "body", "user": map[string]any{"age": 30}})
+
+	c.Post("/?page=2", url.Values{"user[name]": {"Taylor"}, "tags[]": {"go", "php"}}).
+		AssertJSON(map[string]any{"page": "2", "user": map[string]any{"name": "Taylor"}, "tags": []string{"go", "php"}})
+}
+
+func TestInputAccessors(t *testing.T) {
+	var r *web.Request
+	c := client(t, func(request *web.Request) (*web.Response, error) {
+		r = request
+
+		return nil, r.ParseInput()
+	})
+	c.PostJSON("/?q=shoes", map[string]any{
+		"user":   map[string]any{"name": "Taylor", "age": 38, "admin": true},
+		"empty":  "",
+		"agreed": "on",
+		"count":  "12",
+	}).AssertNoContent()
+
+	checks := map[string]bool{
+		`String("user.name")`:      r.String("user.name") == "Taylor",
+		`String("user.age")`:       r.String("user.age") == "38",
+		`String("missing")`:        r.String("missing") == "",
+		`Int("user.age")`:          r.Int("user.age") == 38,
+		`Int("count")`:             r.Int("count") == 12,
+		`Int("user.name")`:         r.Int("user.name") == 0,
+		`Bool("user.admin")`:       r.Bool("user.admin"),
+		`Bool("agreed")`:           r.Bool("agreed"),
+		`!Bool("user.name")`:       !r.Bool("user.name"),
+		`Query("q")`:               r.Query("q") == "shoes",
+		`Query("count")`:           r.Query("count") == "",
+		`Has("q", "user.name")`:    r.Has("q", "user.name"),
+		`!Has("q", "nope")`:        !r.Has("q", "nope"),
+		`HasAny("nope", "q")`:      r.HasAny("nope", "q"),
+		`Missing("nope")`:          r.Missing("nope"),
+		`Has("empty")`:             r.Has("empty"),
+		`!Filled("empty")`:         !r.Filled("empty"),
+		`Filled("user.name")`:      r.Filled("user.name"),
+		`!IsSecure()`:              !r.IsSecure(),
+		`Is("/")`:                  r.Is("/"),
+		`FullURL()`:                r.FullURL() == "http://example.com/?q=shoes",
+		`FullURLWithoutQuery("q")`: r.FullURLWithoutQuery("q") == "http://example.com/",
+	}
+	for check, ok := range checks {
+		if !ok {
+			t.Errorf("%s is wrong", check)
+		}
+	}
+
+	if diff := cmp.Diff(map[string]any{"q": "shoes", "user": map[string]any{"name": "Taylor"}}, r.Only("q", "user.name", "nope")); diff != "" {
+		t.Errorf("Only differs (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]any{"q": "shoes", "empty": ""}, r.Except("user", "agreed", "count")); diff != "" {
+		t.Errorf("Except differs (-want +got):\n%s", diff)
+	}
+
+	r.Merge(map[string]any{"q": "boots", "extra": 1})
+	if r.String("q") != "boots" || r.Input("extra") != 1 || !r.Has("user.name") {
+		t.Errorf("Merge gave %v", r.All())
+	}
+	r.Replace(map[string]any{"only": "this"})
+	if diff := cmp.Diff(map[string]any{"only": "this"}, r.All()); diff != "" {
+		t.Errorf("Replace differs (-want +got):\n%s", diff)
+	}
+}
+
+func TestTransformCleansInputBeforeAndAfterTheBodyIsRead(t *testing.T) {
+	handler := web.Handler(func(r *web.Request) (*web.Response, error) { return web.JSON(r.All()), nil }).
+		Through(web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+			r.Transform(func(key string, value any) any {
+				if text, ok := value.(string); ok && key != "password" {
+					return strings.TrimSpace(text)
+				}
+
+				return value
+			})
+
+			return next(r), nil
+		}))
+
+	client(t, handler).PostJSON("/?q=+shoes+", map[string]any{"names": []string{" a ", "b "}, "password": " secret "}).
+		AssertJSON(map[string]any{"q": "shoes", "names": []string{"a", "b"}, "password": " secret "})
+}
+
+func TestMalformedBodiesAreBadRequests(t *testing.T) {
+	c := client(t, func(r *web.Request) (*web.Response, error) { return nil, r.ParseInput() })
+
+	malformed := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":`))
+	malformed.Header.Set("Content-Type", "application/json")
+	malformed.Header.Set("Accept", "application/json")
+	c.Do(malformed).AssertStatus(http.StatusBadRequest).AssertJSON(map[string]any{"message": "The request body is not valid JSON."})
+}
+
+func TestBindDecodesInputAndNamesInvalidFields(t *testing.T) {
+	type address struct {
+		City string `json:"city"`
+	}
+	type form struct {
+		Name    string   `json:"name"`
+		Age     int      `json:"age"`
+		Admin   bool     `json:"admin"`
+		Score   float64  `json:"score"`
+		Tags    []string `json:"tags"`
+		Address address  `json:"address"`
+		Nick    *string  `json:"nick"`
+		Skipped string   `json:"-"`
+	}
+	handler := func(r *web.Request) (*web.Response, error) {
+		var input form
+		if err := r.Bind(&input); err != nil {
+			return nil, err
+		}
+
+		return web.JSON(input), nil
+	}
+	c := client(t, handler)
+
+	// A form's values are all strings, and bind to the fields' types.
+	c.WithHeader("Accept", "application/json").Post("/", url.Values{
+		"name": {"Taylor"}, "age": {"38"}, "admin": {"1"}, "score": {"9.5"}, "tags[]": {"go", "php"}, "address[city]": {"Little Rock"},
+	}).AssertOK().AssertJSON(form{Name: "Taylor", Age: 38, Admin: true, Score: 9.5, Tags: []string{"go", "php"}, Address: address{City: "Little Rock"}})
+
+	res := c.PostJSON("/", map[string]any{"name": 7, "age": "old", "address": map[string]any{"city": []int{1}}})
+	res.AssertInvalid("name", "age", "address.city")
+	var body struct {
+		Errors map[string][]string `json:"errors"`
+	}
+	res.JSON(&body)
+	if got := body.Errors["age"]; len(got) != 1 || got[0] != "The age field must be an integer." {
+		t.Errorf("age's errors are %q", got)
+	}
+}
+
+func TestBodyAndFieldLimits(t *testing.T) {
+	handler := web.Handler(func(r *web.Request) (*web.Response, error) {
+		if err := r.ParseInput(); err != nil {
+			return nil, err
+		}
+
+		return web.Text("read"), nil
+	}).Through(web.MiddlewareFunc(func(r *web.Request, next web.Next) (*web.Response, error) {
+		// Middleware sets the limit after the kernel has wrapped the body.
+		limits := r.Limits()
+		limits.Body, limits.Uploads, limits.Fields, limits.Files = 64, 1024, 2, 1
+		r.SetLimits(limits)
+
+		return next(r), nil
+	}))
+	c := client(t, handler).WithHeader("Accept", "application/json")
+
+	c.Post("/", url.Values{"a": {"1"}, "b": {"2"}}).AssertOK()
+	c.Post("/", url.Values{"a": {"1"}, "b": {"2"}, "c": {"3"}}).
+		AssertStatus(http.StatusRequestEntityTooLarge).
+		AssertJSON(map[string]any{"message": "The request may not have more than 2 fields."})
+	c.Post("/", url.Values{"a": {strings.Repeat("x", 64)}}).
+		AssertStatus(http.StatusRequestEntityTooLarge).
+		AssertJSON(map[string]any{"message": "The request body may not be larger than 64 bytes."})
+
+	// A multipart body is held to the larger upload limit.
+	c.Upload("/", nil, webtest.File{Field: "a", Name: "a.txt", Content: bytes.Repeat([]byte("x"), 1024)}).
+		AssertStatus(http.StatusRequestEntityTooLarge).
+		AssertJSON(map[string]any{"message": "The request body may not be larger than 1 KB."})
+	c.Upload("/", nil, webtest.File{Field: "a", Name: "a.txt", Content: bytes.Repeat([]byte("x"), 512)}).AssertOK()
+	// A form's text fields share the body limit, since they are held in
+	// memory.
+	c.Upload("/", url.Values{"bio": {strings.Repeat("x", 65)}}).
+		AssertStatus(http.StatusRequestEntityTooLarge).
+		AssertJSON(map[string]any{"message": "The request body may not be larger than 64 bytes."})
+	c.Upload("/", nil, webtest.File{Field: "a", Name: "a.txt"}, webtest.File{Field: "b", Name: "b.txt"}).
+		AssertStatus(http.StatusRequestEntityTooLarge).
+		AssertJSON(map[string]any{"message": "The request may not upload more than 1 file."})
+}
+
+func TestUploadsAreSniffedAndRemovedAfterTheResponse(t *testing.T) {
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89")
+	var kept string
+
+	handler := func(r *web.Request) (*web.Response, error) {
+		var form struct {
+			Title  string        `json:"title"`
+			Avatar *web.Upload   `json:"avatar"`
+			Photos []*web.Upload `json:"photos"`
+		}
+		if err := r.Bind(&form); err != nil {
+			return nil, err
+		}
+
+		avatar := r.File("avatar")
+		kept = avatar.Path()
+		file, err := avatar.Open()
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		content, err := io.ReadAll(file)
+		if err != nil {
+			return nil, err
+		}
+
+		return web.JSON(map[string]any{
+			"title": form.Title, "bound": form.Avatar == avatar, "photos": len(form.Photos),
+			"name": avatar.Name, "size": avatar.Size, "type": avatar.ContentType(), "extension": avatar.Extension(),
+			"intact": bytes.Equal(content, png), "has": r.HasFile("avatar"), "missing": r.HasFile("nope"),
+		}), nil
+	}
+
+	// The client claims a text file with a path for a name. Neither is
+	// believed.
+	client(t, handler).Upload("/", url.Values{"title": {"Me"}},
+		webtest.File{Field: "avatar", Name: `C:\secret\me.txt`, Content: png},
+		webtest.File{Field: "photos[]", Name: "1.png", Content: png},
+		webtest.File{Field: "photos[]", Name: "2.png", Content: png},
+	).AssertOK().AssertJSON(map[string]any{
+		"title": "Me", "bound": true, "photos": 2,
+		"name": "me.txt", "size": len(png), "type": "image/png", "extension": "png",
+		"intact": true, "has": true, "missing": false,
+	})
+
+	if _, err := os.Stat(kept); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the upload at %s outlived its request: %v", kept, err)
+	}
+}
+
+func TestContentNegotiation(t *testing.T) {
+	c := client(t, func(r *web.Request) (*web.Response, error) {
+		return web.Text(fmt.Sprintf("expects=%t wants=%t prefers=%s", r.ExpectsJSON(), r.WantsJSON(), r.Prefers("text/html", "application/json"))), nil
+	})
+
+	for accept, want := range map[string]string{
+		"":                                    "expects=false wants=false prefers=text/html",
+		"text/html, application/json;q=0.9":   "expects=false wants=false prefers=text/html",
+		"application/json;q=0.9, text/html":   "expects=false wants=false prefers=text/html",
+		"application/vnd.api+json, text/html": "expects=true wants=true prefers=text/html",
+		"application/json":                    "expects=true wants=true prefers=application/json",
+		"image/png":                           "expects=false wants=false prefers=",
+	} {
+		if got := c.WithHeader("Accept", accept).Get("/").Body; got != want {
+			t.Errorf("Accept %q gives %q, want %q", accept, got, want)
+		}
+	}
+
+	// A script that accepts anything gets JSON.
+	c.WithHeader("X-Requested-With", "XMLHttpRequest").WithHeader("Accept", "*/*").Get("/").AssertSee("expects=true wants=false")
+}
+
+func TestResponses(t *testing.T) {
+	c := client(t, func(r *web.Request) (*web.Response, error) {
+		switch r.URL.Path {
+		case "/created":
+			return web.Created(map[string]int{"id": 7}).WithHeader("X-Kind", "user"), nil
+		case "/nothing":
+			return nil, nil
+		case "/redirect":
+			return web.Redirect("/login").WithStatus(http.StatusSeeOther).WithFragment("#form"), nil
+		case "/back":
+			return web.Back().WithCookie(&http.Cookie{Name: "seen", Value: "yes"}), nil
+		case "/split":
+			return web.Redirect("/a\r\nSet-Cookie: x=y"), nil
+		case "/unencodable":
+			return web.JSON(map[string]any{"channel": make(chan int)}), nil
+		}
+
+		return web.HTML("<h1>Home</h1>"), nil
+	})
+
+	c.Get("/").AssertOK().AssertHeader("Content-Type", "text/html; charset=utf-8").AssertHeader("Content-Length", "13").AssertSee("<h1>Home</h1>")
+	c.Head("/").AssertOK().AssertHeader("Content-Length", "13")
+	c.Get("/created").AssertCreated().AssertHeader("Content-Type", "application/json").AssertHeader("X-Kind", "user").AssertJSON(map[string]int{"id": 7})
+	c.Get("/nothing").AssertNoContent().AssertHeaderMissing("Content-Length")
+	c.Get("/redirect").AssertStatus(http.StatusSeeOther).AssertRedirect("/login#form")
+	c.Get("/back").AssertRedirect("/").AssertHeader("Location", "http://example.com/").AssertCookie("seen")
+	c.WithHeader("Referer", "http://example.com/posts?page=2").Get("/back").AssertRedirect("/posts?page=2")
+	c.Get("/split").AssertStatus(http.StatusInternalServerError).AssertHeaderMissing("Location").AssertHeaderMissing("Set-Cookie")
+	c.Get("/unencodable").AssertStatus(http.StatusInternalServerError).AssertDontSee("channel")
+
+	if head := c.Head("/"); head.Body != "" {
+		t.Errorf("a HEAD response has the body %q", head.Body)
+	}
+}
+
+func TestFilesAnswerRangeRequestsAndDownloadsAreNamed(t *testing.T) {
+	dir := t.TempDir()
+	report := filepath.Join(dir, "report.txt")
+	if err := os.WriteFile(report, []byte("0123456789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	removed := make(chan struct{})
+	c := client(t, func(r *web.Request) (*web.Response, error) {
+		switch r.URL.Path {
+		case "/download":
+			return web.Download(report, "Résumé \"final\".txt"), nil
+		case "/missing":
+			return web.File(filepath.Join(dir, "nope.txt")), nil
+		case "/export":
+			r.OnFinish(func() { close(removed) })
+
+			return web.Attachment("export.csv", strings.NewReader("id,name\n1,Taylor\n")), nil
+		}
+
+		return web.File(report), nil
+	})
+
+	c.Get("/").AssertOK().AssertHeader("Content-Type", "text/plain; charset=utf-8").AssertHeaderMissing("Content-Disposition").AssertSee("0123456789")
+	c.WithHeader("Range", "bytes=2-4").Get("/").AssertStatus(http.StatusPartialContent).AssertHeader("Content-Range", "bytes 2-4/10")
+
+	// A range describes a GET. On a POST, the whole file is the answer.
+	ranged := httptest.NewRequest(http.MethodPost, "/", nil)
+	ranged.Header.Set("Range", "bytes=2-4")
+	ranged.Header.Set("If-Match", `"other"`)
+	c.Do(ranged).AssertOK().AssertSee("0123456789")
+
+	c.Get("/download").AssertOK().
+		AssertHeader("Content-Disposition", `attachment; filename="R_sum_ _final_.txt"; filename*=UTF-8''R%C3%A9sum%C3%A9%20%22final%22.txt`).
+		AssertSee("0123456789")
+	c.Get("/missing").AssertNotFound()
+	c.Get("/export").AssertOK().
+		AssertHeader("Content-Type", "text/csv; charset=utf-8").
+		AssertHeader("Content-Disposition", `attachment; filename="export.csv"`).
+		AssertSee("1,Taylor")
+
+	select {
+	case <-removed:
+	default:
+		t.Error("OnFinish didn't run once the response was sent")
+	}
+}
+
+func TestStreamsSendTheirBodyAsItIsMade(t *testing.T) {
+	c := client(t, func(r *web.Request) (*web.Response, error) {
+		switch r.URL.Path {
+		case "/json":
+			return web.StreamJSON(func(yield func(map[string]int) bool) {
+				for id := range 3 {
+					if !yield(map[string]int{"id": id}) {
+						return
+					}
+				}
+			}), nil
+		case "/empty":
+			return web.StreamJSON(func(func(int) bool) {}), nil
+		case "/events":
+			return web.Events(func(yield func(web.Event) bool) {
+				_ = yield(web.Event{Data: "one\ntwo"}) &&
+					yield(web.Event{Name: "bad\nname", Data: "skipped"}) &&
+					yield(web.Event{Name: "task", Data: map[string]int{"id": 1}, ID: "7"})
+			}), nil
+		case "/quiet":
+			return web.EventStream{Events: func(func(web.Event) bool) {}, NoEnd: true}.Response(), nil
+		}
+
+		return web.Stream(func(w io.Writer) error {
+			_, err := io.WriteString(w, "step one\nstep two\n")
+
+			return err
+		}), nil
+	})
+
+	c.Get("/").AssertOK().AssertHeader("X-Accel-Buffering", "no").AssertSee("step one\nstep two\n")
+	c.Get("/json").AssertHeader("Content-Type", "application/json").AssertJSON([]map[string]int{{"id": 0}, {"id": 1}, {"id": 2}})
+	c.Get("/empty").AssertJSON([]int{})
+
+	events := c.Get("/events").AssertOK().AssertHeader("Content-Type", "text/event-stream").AssertHeader("Cache-Control", "no-cache")
+	want := "event: update\ndata: one\ndata: two\n\n" +
+		"event: task\ndata: {\"id\":1}\nid: 7\n\n" +
+		"event: update\ndata: </stream>\n\n"
+	if diff := cmp.Diff(want, events.Body); diff != "" {
+		t.Errorf("events differ (-want +got):\n%s", diff)
+	}
+
+	if quiet := c.Get("/quiet"); quiet.Body != "" {
+		t.Errorf("a stream with NoEnd sent %q", quiet.Body)
+	}
+}
+
+func TestNewRequestWrapsAStandardRequestForAUnitTest(t *testing.T) {
+	r := web.NewRequest(httptest.NewRequest(http.MethodGet, "https://example.com/users/7?tab=posts", nil))
+
+	if r.Query("tab") != "posts" || r.Hostname() != "example.com" || len(r.ID()) != 32 || !r.Is("users/*") || r.Is("posts/*") {
+		t.Errorf("unexpected request: tab=%q host=%q id=%q", r.Query("tab"), r.Hostname(), r.ID())
+	}
+	if !web.Match("admin.*.edit", "admin.users.edit") || web.Match("admin.*", "public.home") {
+		t.Error("Match is wrong")
+	}
+}
