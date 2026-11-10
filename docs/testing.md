@@ -49,7 +49,7 @@ The skeleton keeps the tests that send requests beside the route files, in `rout
 
 Each call to `laraveltest.New` builds a new application. Tests share no sessions, cookies, or configuration, so one test can't change what another sees, and tests may run in parallel with `t.Parallel()`.
 
-An assertion that fails reports the failure on the test, with what it expected and what it got, and the test carries on. Each assertion returns the response, so assertions chain:
+An assertion that fails reports the failure on the test, with what it expected and what it got, and the test carries on. The failure describes the response too: its status, where it redirects, its body, and the validation errors it carries. When validation sends a form back, the failure lists the errors. Each assertion returns the response, so assertions chain:
 
 ```go
 client.Get("/").AssertOK().AssertSee("Laravel").AssertHeader("Content-Type", "text/html; charset=utf-8")

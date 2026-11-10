@@ -2,6 +2,7 @@ package webtest
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -70,7 +71,7 @@ func (res *Response) AssertStatus(status int) *Response {
 	res.t.Helper()
 
 	if res.Status != status {
-		res.t.Errorf("status is %d %s, want %d %s\nbody: %s", res.Status, http.StatusText(res.Status), status, http.StatusText(status), excerpt(res.Body))
+		res.t.Errorf("want status %d %s\n%s", status, http.StatusText(status), res.summary())
 	}
 
 	return res
@@ -128,14 +129,9 @@ func (res *Response) AssertNotFound() *Response {
 func (res *Response) AssertRedirect(location string) *Response {
 	res.t.Helper()
 
-	if res.Status < 300 || res.Status >= 400 {
-		res.t.Errorf("status is %d, want a redirect to %s", res.Status, location)
-		return res
-	}
-
 	got := res.Header.Get("Location")
-	if got != location && pathOf(got) != location {
-		res.t.Errorf("redirects to %s, want %s", got, location)
+	if !res.isRedirect() || (got != location && pathOf(got) != location) {
+		res.t.Errorf("want a redirect to %s\n%s", location, res.summary())
 	}
 
 	return res
@@ -160,9 +156,9 @@ func pathOf(location string) string {
 func (res *Response) AssertInvalid(fields ...string) *Response {
 	res.t.Helper()
 
-	errors, ok := res.validationErrors()
-	if !ok {
-		res.t.Errorf("validation didn't fail: the response is a %d, not a 422 or a redirect with errors\nbody: %s", res.Status, excerpt(res.Body))
+	errors := res.validationErrors()
+	if len(errors) == 0 {
+		res.t.Errorf("validation didn't fail\n%s", res.summary())
 		return res
 	}
 	for _, field := range fields {
@@ -179,7 +175,7 @@ func (res *Response) AssertInvalid(fields ...string) *Response {
 func (res *Response) AssertValid(fields ...string) *Response {
 	res.t.Helper()
 
-	errors, _ := res.validationErrors()
+	errors := res.validationErrors()
 	if len(fields) == 0 && len(errors) > 0 {
 		res.t.Errorf("validation failed with %v", errors)
 	}
@@ -194,24 +190,23 @@ func (res *Response) AssertValid(fields ...string) *Response {
 
 // validationErrors returns the errors of a failed validation, from a 422's
 // JSON or from the session after a redirect.
-func (res *Response) validationErrors() (map[string][]string, bool) {
+func (res *Response) validationErrors() map[string][]string {
 	if res.Status == http.StatusUnprocessableEntity {
 		var body struct {
 			Errors map[string][]string `json:"errors"`
 		}
-		if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
-			res.t.Errorf("the 422 has no JSON errors: %v\nbody: %s", err, excerpt(res.Body))
-			return nil, false
-		}
-		return body.Errors, true
+		json.Unmarshal([]byte(res.Body), &body)
+		return body.Errors
+	}
+	if res.isRedirect() && res.Request != nil && res.Request.HasSession() {
+		return res.Request.Session().Errors("")
 	}
 
-	if res.Status >= 300 && res.Status < 400 && res.Request != nil && res.Request.HasSession() {
-		errors := res.Request.Session().Errors("")
-		return errors, len(errors) > 0
-	}
+	return nil
+}
 
-	return nil, false
+func (res *Response) isRedirect() bool {
+	return res.Status >= 300 && res.Status < 400
 }
 
 // AssertHeader checks a header's value.
@@ -242,7 +237,7 @@ func (res *Response) AssertSee(text string) *Response {
 	res.t.Helper()
 
 	if !res.contains(text) {
-		res.t.Errorf("body doesn't contain %q\nbody: %s", text, excerpt(res.Body))
+		res.t.Errorf("body doesn't contain %q\n%s", text, res.summary())
 	}
 
 	return res
@@ -254,7 +249,7 @@ func (res *Response) AssertDontSee(text string) *Response {
 	res.t.Helper()
 
 	if res.contains(text) {
-		res.t.Errorf("body contains %q\nbody: %s", text, excerpt(res.Body))
+		res.t.Errorf("body contains %q\n%s", text, res.summary())
 	}
 
 	return res
@@ -303,7 +298,7 @@ func (res *Response) AssertJSONPath(path string, want any) *Response {
 	}
 	got, found := dot.Get(fields, lookup)
 	if !found {
-		res.t.Errorf("the JSON body has nothing at %q\nbody: %s", path, excerpt(res.Body))
+		res.t.Errorf("the JSON body has nothing at %q\n%s", path, res.summary())
 		return res
 	}
 	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
@@ -318,7 +313,7 @@ func (res *Response) decoded() (any, bool) {
 
 	var body any
 	if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
-		res.t.Errorf("body isn't JSON: %v\nbody: %s", err, excerpt(res.Body))
+		res.t.Errorf("body isn't JSON: %v\n%s", err, res.summary())
 		return nil, false
 	}
 
@@ -430,8 +425,30 @@ func (res *Response) hasSession() bool {
 	return true
 }
 
-// excerpt shortens a body so a failure stays readable.
+// summary describes the response for a failure message: its status, where
+// it redirects, its body, and the validation errors it carries.
+func (res *Response) summary() string {
+	summary := fmt.Sprintf("the response is %d %s", res.Status, http.StatusText(res.Status))
+	if location := res.Header.Get("Location"); location != "" {
+		summary += ", redirecting to " + location
+	}
+	if res.Body != "" {
+		summary += "\nbody: " + excerpt(res.Body)
+	}
+	if errors := res.validationErrors(); len(errors) > 0 {
+		summary += fmt.Sprintf("\nvalidation errors: %v", errors)
+	}
+
+	return summary
+}
+
+// excerpt shortens a body so a failure stays readable. A page starts at its
+// <body>, past the styles in its head.
 func excerpt(body string) string {
+	if start := strings.Index(body, "<body"); start >= 0 {
+		body = body[start:]
+	}
+
 	const limit = 600
 	if len(body) <= limit {
 		return body

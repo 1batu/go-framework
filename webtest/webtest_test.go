@@ -1,23 +1,33 @@
 package webtest_test
 
 import (
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
 
-// recorder is a testing.TB that counts the failures reported to it, to
-// test assertions that should fail.
+// recorder is a testing.TB that keeps the failures reported to it, to test
+// assertions that should fail.
 type recorder struct {
 	testing.TB
-	failures int
+	failures []string
 }
 
-func (r *recorder) Errorf(string, ...any) { r.failures++ }
+func (r *recorder) Errorf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
 
 func redirectTo(location string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,8 +56,8 @@ func TestAssertSeeFindsTextATemplateEscaped(t *testing.T) {
 	failing := &recorder{TB: t}
 	webtest.New(failing, handler).Get("/").AssertDontSee("O'Brien")
 
-	if failing.failures != 1 {
-		t.Errorf("%d assertions failed, want 1", failing.failures)
+	if len(failing.failures) != 1 {
+		t.Errorf("%d assertions failed, want 1", len(failing.failures))
 	}
 }
 
@@ -80,7 +90,41 @@ func TestAssertRedirectFailsForAnotherPath(t *testing.T) {
 	webtest.New(failing, redirectTo("http://example.com")).Get("/").AssertRedirect("/dashboard")
 	webtest.New(failing, redirectTo("http://example.com/dashboard")).Get("/").AssertRedirect("/")
 
-	if failing.failures != 2 {
-		t.Errorf("%d assertions failed, want 2", failing.failures)
+	if len(failing.failures) != 2 {
+		t.Errorf("%d assertions failed, want 2", len(failing.failures))
+	}
+}
+
+func TestAFailedAssertionDescribesTheResponse(t *testing.T) {
+	failing := &recorder{TB: t}
+	client := laraveltest.New(failing, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router) {
+		route.Post("/posts", func(r *web.Request) *web.Response {
+			var post struct {
+				Title string `json:"title"`
+			}
+			if err := r.Validate(&post, validation.Rules{"title": {rule.Required}}); err != nil {
+				return web.Fail(err)
+			}
+			return web.Redirect("/posts")
+		})
+		route.Get("/reports", func(*web.Request) *web.Response {
+			return web.Fail(errors.New("the reports database refused the connection"))
+		})
+	}}})
+
+	client.Post("/posts", nil).AssertRedirect("/posts")
+	client.Get("/reports").AssertOK()
+
+	want := []string{
+		"redirecting to http://example.com/\nvalidation errors: map[title:[The title field is required.]]",
+		"<p>the reports database refused the connection</p>",
+	}
+	if len(failing.failures) != len(want) {
+		t.Fatalf("the failures are %q, want %d", failing.failures, len(want))
+	}
+	for i, text := range want {
+		if !strings.Contains(failing.failures[i], text) {
+			t.Errorf("failure %d is %q, want it to contain %q", i, failing.failures[i], text)
+		}
 	}
 }
