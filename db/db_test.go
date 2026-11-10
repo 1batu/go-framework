@@ -163,7 +163,28 @@ func TestRowsScanIntoStructsBySnakeCaseColumns(t *testing.T) {
 		if renamed.Heading != "Popular" || renamed.Skipped != "" {
 			t.Errorf("scanned %+v, want the db tag's column only", renamed)
 		}
+
+		type Embedded struct {
+			post
+			*Counts
+		}
+		var embedded []Embedded
+		if err := conn.Table("dbtest_posts").OrderBy("id").Get(t.Context(), &embedded); err != nil {
+			t.Fatal(err)
+		}
+		if len(embedded) != 3 || embedded[1].ID != posts[1].ID || embedded[1].Title != "Popular" || embedded[1].Counts == nil || embedded[1].Votes != 99 {
+			t.Errorf("scanned %+v, want the embedded structs' columns", embedded)
+		}
 	})
+}
+
+type post struct {
+	ID    int64
+	Title string
+}
+
+type Counts struct {
+	Votes int64
 }
 
 func TestMissingRowsAreNotFoundErrors(t *testing.T) {

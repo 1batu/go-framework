@@ -20,19 +20,30 @@ type Field struct {
 // Fields returns the columns of a struct type. A field's column is its name
 // in snake case, so PublishedAt is published_at, unless a db tag names
 // another column, as in db:"email_address". A db:"-" field isn't a column,
-// and an embedded struct adds its fields.
+// and an embedded struct or pointer to a struct adds its fields, as
+// encoding/json does.
 func Fields(t reflect.Type) []Field {
 	var out []Field
 	for i := range t.NumField() {
 		f := t.Field(i)
 		tag, _, _ := strings.Cut(f.Tag.Get("db"), ",")
-		switch {
-		case tag == "-" || !f.IsExported():
+		if tag == "-" {
 			continue
-		case f.Anonymous && tag == "" && f.Type.Kind() == reflect.Struct && f.Type != timeType:
-			for _, inner := range Fields(f.Type) {
-				out = append(out, Field{Column: inner.Column, Index: append([]int{i}, inner.Index...)})
+		}
+		if embedded := f.Type; f.Anonymous && tag == "" {
+			if embedded.Kind() == reflect.Pointer {
+				embedded = embedded.Elem()
 			}
+			// Reflection can't allocate an unexported embedded pointer.
+			allocatable := f.IsExported() || f.Type.Kind() != reflect.Pointer
+			if embedded.Kind() == reflect.Struct && embedded != timeType && allocatable {
+				for _, inner := range Fields(embedded) {
+					out = append(out, Field{Column: inner.Column, Index: append([]int{i}, inner.Index...)})
+				}
+				continue
+			}
+		}
+		if !f.IsExported() {
 			continue
 		}
 
@@ -82,9 +93,10 @@ func scanAll(rows *sql.Rows, dst any) error {
 	if err != nil {
 		return err
 	}
+	fields := columnFields(slice.Type().Elem(), columns)
 	for rows.Next() {
 		item := reflect.New(slice.Type().Elem())
-		if err := scanRow(rows, columns, item); err != nil {
+		if err := scanRow(rows, fields, item); err != nil {
 			return err
 		}
 		slice.Set(reflect.Append(slice, item.Elem()))
@@ -108,31 +120,64 @@ func scanOne(rows *sql.Rows, dst any, table string) error {
 		return &NotFoundError{Table: table}
 	}
 
-	return scanRow(rows, columns, reflect.ValueOf(dst))
+	ptr := reflect.ValueOf(dst)
+
+	return scanRow(rows, columnFields(ptr.Type().Elem(), columns), ptr)
 }
 
-// scanRow scans the current row into ptr, which points to a struct or to a
-// single value. A struct ignores columns it has no field for.
-func scanRow(rows *sql.Rows, columns []string, ptr reflect.Value) error {
-	target := ptr.Elem()
-	if _, scanner := ptr.Interface().(sql.Scanner); scanner || target.Kind() != reflect.Struct || target.Type() == timeType {
-		return rows.Scan(ptr.Interface())
+// columnFields returns the index of the field that each column scans into,
+// or nil for a column without one. It returns nil for a type that scans
+// whole: a single value, a time, or a type with a Scan method.
+func columnFields(t reflect.Type, columns []string) [][]int {
+	if t.Kind() != reflect.Struct || t == timeType || reflect.PointerTo(t).Implements(scannerType) {
+		return nil
 	}
 
 	byColumn := map[string][]int{}
-	for _, f := range Fields(target.Type()) {
+	for _, f := range Fields(t) {
 		byColumn[f.Column] = f.Index
 	}
-
-	dests := make([]any, len(columns))
+	fields := make([][]int, len(columns))
 	for i, column := range columns {
-		index, ok := byColumn[column]
-		if !ok {
+		fields[i] = byColumn[column]
+	}
+
+	return fields
+}
+
+var scannerType = reflect.TypeFor[sql.Scanner]()
+
+// scanRow scans the current row into ptr, by the fields that columnFields
+// returned for its type.
+func scanRow(rows *sql.Rows, fields [][]int, ptr reflect.Value) error {
+	if fields == nil {
+		return rows.Scan(ptr.Interface())
+	}
+
+	dests := make([]any, len(fields))
+	for i, index := range fields {
+		if index == nil {
 			dests[i] = new(any)
 			continue
 		}
-		dests[i] = target.FieldByIndex(index).Addr().Interface()
+		dests[i] = field(ptr.Elem(), index).Addr().Interface()
 	}
 
 	return rows.Scan(dests...)
+}
+
+// field returns the field of v at index, allocating the embedded pointers
+// on the way to it.
+func field(v reflect.Value, index []int) reflect.Value {
+	for i, x := range index {
+		if i > 0 && v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				v.Set(reflect.New(v.Type().Elem()))
+			}
+			v = v.Elem()
+		}
+		v = v.Field(x)
+	}
+
+	return v
 }
