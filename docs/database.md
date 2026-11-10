@@ -571,46 +571,16 @@ These methods send the SQL to the driver as written, so a query uses the driver'
 <a name="testing"></a>
 ## Testing
 
-Tests that touch the database need a database of their own, so a test run can't change the rows you develop with. The application under test [ignores your `.env` file](testing.md#configuring-your-tests), so set the URL in its configuration. This test creates a row through its own connection to the test database, then checks that the API lists it:
+Tests that touch the database need a database of their own, so a test run can't change the rows you develop with. Pass [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) to `laraveltest.New`, and the test gets a database beside yours, such as `laravel_test`, that your [migrations](migrations.md) built. The test runs in a transaction that's rolled back when it ends, and `r.DB()` returns that transaction:
 
 ```go
-package routes_test
-
-import (
-	"context"
-	"testing"
-
-	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/db/postgres"
-	"github.com/laravel/go-framework/laraveltest"
-
-	"app/bootstrap"
-)
-
-const testDatabase = "postgres://postgres@127.0.0.1/laravel_test"
-
 func TestPostsAreListed(t *testing.T) {
-	conn, err := db.Open(db.Config{URL: testDatabase}, postgres.Driver)
-	if err != nil {
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+
+	if err := client.DB().Table("posts").Insert(t.Context(), db.Values{"title": "Hello"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = conn.Exec(context.Background(), "delete from posts")
-		_ = conn.Close()
-	})
-
-	if _, err := conn.Exec(t.Context(), "insert into posts (title) values (?)", "Hello"); err != nil {
-		t.Fatal(err)
-	}
-
-	options := bootstrap.Options()
-	options.Config = laraveltest.Config()
-	options.Config.Database.URL = testDatabase
-
-	client := laraveltest.New(t, options)
 
 	client.Get("/api/posts").AssertOK().AssertJSONPath("0.title", "Hello")
 }
 ```
-
-`t.Context()` ends before cleanup functions run, so the cleanup uses `context.Background()`. Tests in different packages run at the same time against the same database, so keep the tests that write to one table in one package, or give each package a database of its own.

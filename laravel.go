@@ -71,6 +71,10 @@ type Options struct {
 	// Migrations are the application's migrations, which the migrate
 	// commands run. The skeleton lists them in database/migrations.
 	Migrations []db.Migration
+	// DB is the application's database, which [App.Close] closes. Nil
+	// opens the one DATABASE_URL names. laraveltest.RefreshDatabase sets it
+	// to a test's transaction.
+	DB *db.DB
 }
 
 // Routes are an application's routes.
@@ -112,9 +116,12 @@ func New(options Options) (*App, error) {
 		logger = newLogger(cfg)
 	}
 
-	conn, err := openDatabase(cfg, logger, options.Drivers)
-	if err != nil {
-		return nil, err
+	conn := options.DB
+	if conn == nil {
+		var err error
+		if conn, err = openDatabase(cfg, logger, options.Drivers); err != nil {
+			return nil, err
+		}
 	}
 
 	appCache, cacheErr := cacheStore(cfg, conn, options.Cache)

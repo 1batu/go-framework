@@ -131,7 +131,7 @@ func blog(t testing.TB) *webtest.Client {
 		route.Get("/reports", func(*web.Request) *web.Response {
 			return web.Fail(errors.New("the reports database refused the connection"))
 		})
-	}}})
+	}}}).Client
 }
 
 func TestAFailedAssertionDescribesTheResponse(t *testing.T) {

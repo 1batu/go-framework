@@ -27,8 +27,9 @@ import (
 // or other state.
 //
 // Unless options sets them, the application uses [Config] and logs to the
-// test, so a failing test shows the errors its requests reported.
-func New(t testing.TB, options laravel.Options) *webtest.Client {
+// test, so a failing test shows the errors its requests reported. Each of
+// with, such as [RefreshDatabase], then changes the options.
+func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	t.Helper()
 
 	if options.Config == nil {
@@ -37,6 +38,9 @@ func New(t testing.TB, options laravel.Options) *webtest.Client {
 	if options.Logger == nil {
 		options.Logger = slog.New(web.LogHandler(slog.NewTextHandler(t.Output(), nil)))
 	}
+	for _, option := range with {
+		option(t, &options)
+	}
 
 	app, err := laravel.New(options)
 	if err != nil {
@@ -44,7 +48,7 @@ func New(t testing.TB, options laravel.Options) *webtest.Client {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	return webtest.New(t, app)
+	return &Client{Client: webtest.New(t, app), t: t, db: app.DB()}
 }
 
 // Config returns the configuration of an application under test. It

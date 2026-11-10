@@ -267,14 +267,14 @@ func TestThrottleLimitsEachClientsRequests(t *testing.T) {
 	// them apart, and another client has a count of its own.
 	client.GetJSON("/api/comments").AssertStatus(429)
 	client.GetJSON("/api/uploads").AssertOK().AssertHeader("X-RateLimit-Remaining", "2")
-	from(client, "203.0.113.7", "/api/messages").AssertOK().AssertHeader("X-RateLimit-Remaining", "2")
+	from(client.Client, "203.0.113.7", "/api/messages").AssertOK().AssertHeader("X-RateLimit-Remaining", "2")
 }
 
 func TestAGlobalThrottleCountsEveryClientTogether(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: throttledRoutes}})
 
 	client.GetJSON("/api/signups").AssertHeader("X-RateLimit-Remaining", "9")
-	from(client, "203.0.113.7", "/api/signups").AssertHeader("X-RateLimit-Remaining", "8")
+	from(client.Client, "203.0.113.7", "/api/signups").AssertHeader("X-RateLimit-Remaining", "8")
 }
 
 func TestARequestMustBeWithinEveryLimitOfAThrottle(t *testing.T) {
