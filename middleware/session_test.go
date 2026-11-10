@@ -108,6 +108,16 @@ func TestACookieSessionNeedsEncryptedCookies(t *testing.T) {
 	serve(t, cfg, carts(middleware.StartSession{Store: session.NewMemoryStore(time.Hour)})).Get("/cart").AssertOK()
 }
 
+func TestAStartSessionWithoutAStoreNeedsTheCookieDriver(t *testing.T) {
+	cfg := settings()
+	cfg.App.Debug = true
+	cfg.Session.Driver = "file"
+
+	serve(t, cfg, carts(middleware.EncryptCookies{}, middleware.StartSession{})).Get("/cart").
+		AssertStatus(http.StatusInternalServerError).
+		AssertSee("SESSION_DRIVER is &#34;file&#34;, but this StartSession has no Store")
+}
+
 func TestAnExpiredCookieSessionStartsEmpty(t *testing.T) {
 	cfg := settings()
 	client := serve(t, cfg, carts(middleware.EncryptCookies{}, middleware.StartSession{}))

@@ -235,7 +235,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=redis`. Laravel rejects an unknown driver only while a `StartSession` without a store is left.
+Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=redis`. Laravel rejects an unknown driver only while a `StartSession` without a store is left. A `StartSession` without a store keeps sessions in cookies, so when you build your own middleware group, keep the `StartSession` the `web` group starts with, or give yours a store: under any `SESSION_DRIVER` but `cookie`, a `StartSession` without one fails its requests rather than quietly keep sessions in cookies.
 
 A store that can't expire sessions by itself, such as a directory of files, may implement `session.GarbageCollector`. Laravel then calls its `CollectGarbage` method on about one request in fifty.
 

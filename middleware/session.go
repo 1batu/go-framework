@@ -19,7 +19,8 @@ import (
 // reads the session with r.Session().
 type StartSession struct {
 	// Store keeps the sessions' data. Nil keeps each session in its own
-	// cookie, which needs the [EncryptCookies] middleware around this one.
+	// cookie, which needs SESSION_DRIVER to be cookie and the
+	// [EncryptCookies] middleware around this one.
 	Store session.Store
 }
 
@@ -79,6 +80,8 @@ func (m StartSession) driver(r *web.Request) (driver, error) {
 
 	if m.Store == nil {
 		switch encrypts, runs := encryptsCookie(r, cfg.Cookie); {
+		case cfg.Driver != "cookie":
+			return nil, fmt.Errorf("middleware: SESSION_DRIVER is %q, but this StartSession has no Store, so it would keep sessions in cookies: give it a Store, or keep the StartSession that the web middleware group starts with", cfg.Driver)
 		case !runs:
 			return nil, errors.New("middleware: the cookie session driver requires the EncryptCookies middleware")
 		case !encrypts:
