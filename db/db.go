@@ -257,7 +257,7 @@ func (d *DB) Select(ctx context.Context, dst any, query string, args ...any) err
 		return err
 	}
 
-	return scanAll(rows, dst)
+	return scanAll(rows, dst, source{})
 }
 
 // SelectOne scans the first row into dst, which points to a struct or a
@@ -268,7 +268,7 @@ func (d *DB) SelectOne(ctx context.Context, dst any, query string, args ...any) 
 		return err
 	}
 
-	return scanOne(rows, dst, "")
+	return scanOne(rows, dst, source{})
 }
 
 // The four methods below are database/sql's own. They pass the query to the

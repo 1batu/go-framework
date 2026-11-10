@@ -179,6 +179,34 @@ func TestRowsScanIntoStructsBySnakeCaseColumns(t *testing.T) {
 	})
 }
 
+func TestAFieldWithoutAColumnFailsAQueryThatReadsEveryColumn(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		type Misspelled struct {
+			ID      int64
+			Title   string
+			Heading string
+		}
+
+		var rows []Misspelled
+		err := conn.Table("dbtest_posts").OrderBy("id").Get(t.Context(), &rows)
+		if err == nil || !strings.Contains(err.Error(), "dbtest_posts has no column heading for Misspelled.Heading") {
+			t.Errorf("select * into a struct with an extra field returned %v, want an error naming the field", err)
+		}
+		var row Misspelled
+		err = conn.Table("dbtest_posts").Select("dbtest_posts.*").Where("title", "=", "Hello").First(t.Context(), &row)
+		if err == nil || !strings.Contains(err.Error(), "Misspelled.Heading") {
+			t.Errorf("select posts.* into a struct with an extra field returned %v, want an error naming the field", err)
+		}
+
+		if err := conn.Table("dbtest_posts").Select("id", "title").OrderBy("id").Get(t.Context(), &rows); err != nil || len(rows) != 3 || rows[0].Title != "Hello" {
+			t.Errorf("a select that names its columns returned %+v (%v), want the rows with Heading left empty", rows, err)
+		}
+		if err := conn.SelectOne(t.Context(), &row, "select * from dbtest_posts where title = ?", "Hello"); err != nil || row.Title != "Hello" {
+			t.Errorf("raw SQL returned %+v (%v), want the row with Heading left empty", row, err)
+		}
+	})
+}
+
 type post struct {
 	ID    int64
 	Title string

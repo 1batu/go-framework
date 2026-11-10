@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iter"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -117,6 +118,16 @@ func (q *Query) lockSQL() string {
 	return " for share"
 }
 
+// source returns where the query's rows come from. A query reads every
+// column when it names none, or only whole tables, as in posts.*.
+func (q *Query) source() source {
+	every := !slices.ContainsFunc(q.columns, func(column Expr) bool {
+		return column.SQL != "*" && !strings.HasSuffix(column.SQL, ".*")
+	})
+
+	return source{table: q.table, everyColumn: every}
+}
+
 func (q *Query) query(ctx context.Context) (*sql.Rows, error) {
 	sql, args, err := q.ToSQL()
 	if err != nil {
@@ -134,7 +145,7 @@ func (q *Query) Get(ctx context.Context, dst any) error {
 		return err
 	}
 
-	return scanAll(rows, dst)
+	return scanAll(rows, dst, q.source())
 }
 
 // First scans the first row into dst, which points to a struct or a single
@@ -145,7 +156,7 @@ func (q *Query) First(ctx context.Context, dst any) error {
 		return err
 	}
 
-	return scanOne(rows, dst, q.table)
+	return scanOne(rows, dst, q.source())
 }
 
 // Find scans the row whose id column is id into dst.
@@ -300,7 +311,7 @@ func (q *Query) aggregate(ctx context.Context, fn string, dst any) error {
 		return err
 	}
 
-	return scanOne(rows, dst, q.table)
+	return scanOne(rows, dst, source{table: q.table})
 }
 
 // ChunkByID reads the matching rows in pages of size, ordered by the

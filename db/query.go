@@ -18,7 +18,9 @@ import (
 // Get and First scan rows into structs by column name: a field's column is
 // its name in snake case, so CreatedAt reads created_at, or the name in its
 // db tag, as in db:"email_address". Columns without a field are ignored, and
-// NULL scans into a pointer field as nil.
+// NULL scans into a pointer field as nil. A query that reads every column,
+// with no Select or a Select of whole tables such as "posts.*", fails when
+// a field has no column, so a misspelled tag is an error.
 //
 // Every value is bound as a parameter. Column and table names are quoted, so
 // they may come from a list your code checks, but never pass input as an
