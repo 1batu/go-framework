@@ -2,6 +2,7 @@ package urls
 
 import (
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,8 @@ func TestRoute(t *testing.T) {
 		{"home", Params{"page": 2}, "http://localhost?page=2"},
 		{"users.show", Params{"user": 7}, "http://localhost/users/7"},
 		{"users.show", Params{"user": "a b/c", "tab": "posts"}, "http://localhost/users/a%20b%2Fc?tab=posts"},
+		{"home", Params{"ids": []int{1, 2}}, "http://localhost?ids%5B%5D=1&ids%5B%5D=2"},
+		{"home", Params{"ip": net.ParseIP("10.0.0.1")}, "http://localhost?ip=10.0.0.1"},
 		{"archive", nil, "http://localhost/archive"},
 		{"archive", Params{"year": 2026}, "http://localhost/archive/2026"},
 		{"archive", Params{"year": 2026, "month": 11}, "http://localhost/archive/2026/11"},

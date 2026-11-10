@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -369,17 +370,17 @@ func hasParameter(pattern, name string) bool {
 		strings.Contains(pattern, "{"+name+"...}")
 }
 
+// addQuery adds a value to the query string, repeating a slice's items
+// under key[]. A slice type with a String method, such as net.IP, is one
+// value.
 func addQuery(query url.Values, key string, value any) {
-	switch value := value.(type) {
-	case []string:
-		for _, item := range value {
-			query.Add(key+"[]", item)
-		}
-	case []any:
-		for _, item := range value {
-			query.Add(key+"[]", fmt.Sprint(item))
-		}
-	default:
+	list := reflect.ValueOf(value)
+	if _, ok := value.(fmt.Stringer); ok || list.Kind() != reflect.Slice {
 		query.Set(key, fmt.Sprint(value))
+		return
+	}
+
+	for i := range list.Len() {
+		query.Add(key+"[]", fmt.Sprint(list.Index(i).Interface()))
 	}
 }
