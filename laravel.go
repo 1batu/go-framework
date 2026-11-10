@@ -116,11 +116,10 @@ func New(options Options) (*App, error) {
 		logger = newLogger(cfg)
 	}
 
-	conn := options.DB
+	conn, dbErr := options.DB, error(nil)
 	if conn == nil {
-		var err error
-		if conn, err = openDatabase(cfg, logger, options.Drivers); err != nil {
-			return nil, err
+		if conn, dbErr = openDatabase(cfg, logger, options.Drivers); dbErr != nil {
+			conn = db.Unavailable(dbErr)
 		}
 	}
 
@@ -150,7 +149,7 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(envErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+	if err := errors.Join(envErr, dbErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
