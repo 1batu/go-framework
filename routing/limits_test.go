@@ -77,7 +77,7 @@ func TestARouteThatTakesTooLongIsA503(t *testing.T) {
 	client.Get("/patient").AssertOK().AssertSee("done")
 	client.Get("/unbounded").AssertOK()
 	client.Get("/default").AssertOK()
-	if diff := cmp.Diff([]string{"routing: GET /quick took longer than 1ms to answer"}, reported); diff != "" {
+	if diff := cmp.Diff([]string{"Service Unavailable: routing: GET /quick took longer than 1ms to answer"}, reported); diff != "" {
 		t.Errorf("reported errors (-want +got):\n%s", diff)
 	}
 }
