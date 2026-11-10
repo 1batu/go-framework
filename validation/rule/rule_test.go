@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -14,10 +16,33 @@ import (
 )
 
 type item struct {
-	SKU      string  `json:"sku"`
-	Quantity int     `json:"quantity"`
-	Price    float64 `json:"price"`
-	Cost     float64 `json:"cost"`
+	SKU      string   `json:"sku"`
+	Quantity int      `json:"quantity"`
+	Price    float64  `json:"price"`
+	Cost     float64  `json:"cost"`
+	Tags     []string `json:"tags"`
+}
+
+type status int
+
+const (
+	draft status = iota
+	published
+)
+
+func (s status) String() string {
+	return [...]string{"Draft", "Published"}[s]
+}
+
+type plan int
+
+const (
+	basic plan = iota
+	pro
+)
+
+func (p plan) MarshalText() ([]byte, error) {
+	return []byte([...]string{"basic", "pro"}[p]), nil
 }
 
 type order struct {
@@ -37,6 +62,8 @@ type order struct {
 	Minimum      int      `json:"minimum"`
 	Maximum      int      `json:"maximum"`
 	Confirmation string   `json:"password_confirmation"`
+	Status       status   `json:"status"`
+	Plan         plan     `json:"plan"`
 }
 
 // validate returns each failing field's messages.
@@ -182,6 +209,18 @@ func TestRules(t *testing.T) {
 			want:  map[string][]string{"tags": {"The selected tags is invalid."}},
 		},
 		{
+			name:  "in compares a number with its value, not its String method",
+			rules: validation.Rules{"status": {rule.In(draft, published)}},
+			data:  map[string]any{"status": 1.0},
+			want:  map[string][]string{},
+		},
+		{
+			name:  "in compares a value that marshals as text with its text",
+			rules: validation.Rules{"plan": {rule.In(basic, pro)}},
+			data:  map[string]any{"plan": "pro"},
+			want:  map[string][]string{},
+		},
+		{
 			name:  "a wildcard in another field's path stands for the same item",
 			rules: validation.Rules{"items.*.price": {rule.GT("items.*.cost")}},
 			data: map[string]any{"items": []any{
@@ -225,6 +264,15 @@ func TestRules(t *testing.T) {
 			rules: validation.Rules{"anything": {rule.Decimal(2, 2)}},
 			data:  map[string]any{"anything": "9.9"},
 			want:  map[string][]string{"anything": {"The anything field must have 2 decimal places."}},
+		},
+		{
+			name:  "numeric fails text that isn't a finite number",
+			rules: validation.Rules{"anything": {rule.Numeric}, "name": {rule.Numeric}},
+			data:  map[string]any{"anything": "Infinity", "name": "NaN"},
+			want: map[string][]string{
+				"anything": {"The anything field must be a number."},
+				"name":     {"The name field must be a number."},
+			},
 		},
 		{
 			name:  "accepted passes a checked box",
@@ -277,17 +325,19 @@ func TestFieldsAreOrderedLikeTheStruct(t *testing.T) {
 func TestMessagesAndLabelsReplaceTheDefaults(t *testing.T) {
 	failed, err := validation.Validator{
 		Rules: validation.Rules{
-			"name":        {rule.Required, rule.Min(3)},
-			"items.*.sku": {rule.Required},
-			"email":       {rule.Required},
+			"name":           {rule.Required, rule.Min(3)},
+			"items.*.sku":    {rule.Required},
+			"items.*.tags.*": {rule.Required},
+			"email":          {rule.Required},
 		},
 		Messages: validation.Messages{
-			"name.required":        "Tell us your name.",
-			"items.*.sku.required": "Item #:position needs a SKU.",
+			"name.required":           "Tell us your name.",
+			"items.*.sku.required":    "Item #:position needs a SKU.",
+			"items.*.tags.*.required": "Item #:position has a blank tag.",
 		},
 		Labels: validation.Labels{"email": "email address"},
 	}.Validate(t.Context(), validation.Input{
-		Data: map[string]any{"items": []any{map[string]any{}, map[string]any{}}},
+		Data: map[string]any{"items": []any{map[string]any{}, map[string]any{"tags": []any{nil, "go"}}}},
 		Type: reflect.TypeFor[order](),
 	})
 	if err != nil {
@@ -298,6 +348,7 @@ func TestMessagesAndLabelsReplaceTheDefaults(t *testing.T) {
 		{Field: "name", Messages: []string{"Tell us your name."}},
 		{Field: "items.0.sku", Messages: []string{"Item #1 needs a SKU."}},
 		{Field: "items.1.sku", Messages: []string{"Item #2 needs a SKU."}},
+		{Field: "items.1.tags.0", Messages: []string{"Item #2 has a blank tag."}},
 		{Field: "email", Messages: []string{"The email address field is required."}},
 	}
 	if diff := cmp.Diff(want, failed); diff != "" {
@@ -334,4 +385,28 @@ func TestAMisspelledRuleKeyPanics(t *testing.T) {
 	}()
 
 	validate(t, validation.Rules{"nmae": {rule.Required}}, nil)
+}
+
+func TestDistinctChecksALongListQuickly(t *testing.T) {
+	tags := make([]any, 20_000)
+	for i := range tags {
+		tags[i] = strconv.Itoa(i)
+	}
+	tags[len(tags)-1] = "0"
+
+	done := make(chan map[string][]string, 1)
+	go func() { done <- validate(t, validation.Rules{"tags.*": {rule.Distinct}}, map[string]any{"tags": tags}) }()
+
+	select {
+	case got := <-done:
+		want := map[string][]string{
+			"tags.0":     {"The tags.0 field has a duplicate value."},
+			"tags.19999": {"The tags.19999 field has a duplicate value."},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("errors differ (-want +got):\n%s", diff)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Distinct took over 10 seconds for 20,000 items")
+	}
 }

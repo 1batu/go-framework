@@ -54,7 +54,7 @@ func fixed(values map[string]string) func(validation.Field) map[string]string {
 	return func(validation.Field) map[string]string { return maps.Clone(values) }
 }
 
-// Func makes a function a rule, for a check that only one form needs:
+// A Func is a function that is a rule, for a check that only one form needs:
 //
 //	"username": {rule.Func(func(ctx context.Context, field validation.Field) error {
 //		if field.String() == "admin" {
@@ -62,13 +62,10 @@ func fixed(values map[string]string) func(validation.Field) map[string]string {
 //		}
 //		return nil
 //	})},
-func Func(fn func(ctx context.Context, field validation.Field) error) validation.Rule {
-	return funcRule(fn)
-}
+type Func func(ctx context.Context, field validation.Field) error
 
-type funcRule func(ctx context.Context, field validation.Field) error
-
-func (fn funcRule) Validate(ctx context.Context, field validation.Field) error {
+// Validate calls fn.
+func (fn Func) Validate(ctx context.Context, field validation.Field) error {
 	return fn(ctx, field)
 }
 
