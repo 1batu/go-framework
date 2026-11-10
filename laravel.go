@@ -91,7 +91,8 @@ type App struct {
 	kernel *web.Kernel
 	router *routing.Router
 	logger *slog.Logger
-	env    *config.Env
+	// root is the directory that holds the .env file.
+	root string
 
 	stop func()
 }
@@ -105,19 +106,20 @@ func New(options Options) (*App, error) {
 		return nil, err
 	}
 
-	cfg, env, err := loadConfig(options.Config, root)
+	cfg, err := loadConfig(options.Config, root)
 	if err != nil {
 		return nil, err
 	}
 
-	store, err := sessionStore(cfg)
-	if err != nil {
-		return nil, err
-	}
-
+	store, storeErr := sessionStore(cfg)
 	m := defaultMiddleware(cfg, store)
 	if options.Middleware != nil {
 		options.Middleware(m, cfg)
+	}
+	// An unknown driver is fine once the app has replaced StartSession
+	// with one that has its own store.
+	if !keepsCookieSessions(m) {
+		storeErr = nil
 	}
 
 	router := routing.New()
@@ -143,7 +145,7 @@ func New(options Options) (*App, error) {
 
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 	handler, routesErr := router.Handler()
-	if err := errors.Join(proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+	if err := errors.Join(storeErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
 		return nil, err
 	}
 
@@ -176,7 +178,7 @@ func New(options Options) (*App, error) {
 		},
 		router: router,
 		logger: logger,
-		env:    env,
+		root:   root,
 		stop:   sync.OnceFunc(func() { close(stop) }),
 	}, nil
 }
@@ -247,16 +249,14 @@ func rootPath(basePath string) (string, error) {
 }
 
 // loadConfig returns the application's configuration with an absolute base
-// path, and the environment it was read from when it wasn't given.
-func loadConfig(given *config.Config, root string) (*config.Config, *config.Env, error) {
-	var env *config.Env
-
-	cfg := given
-	if cfg == nil {
-		env = config.ReadEnv(root)
+// path.
+func loadConfig(given *config.Config, root string) (*config.Config, error) {
+	var cfg *config.Config
+	if given == nil {
+		env := config.ReadEnv(root)
 		cfg = config.FromEnv(env)
 		if err := env.Err(); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	} else {
 		own := *given
@@ -267,7 +267,7 @@ func loadConfig(given *config.Config, root string) (*config.Config, *config.Env,
 		cfg.App.BasePath = filepath.Join(root, cfg.App.BasePath)
 	}
 
-	return cfg, env, nil
+	return cfg, nil
 }
 
 // sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
@@ -285,6 +285,16 @@ func sessionStore(cfg *config.Config) (session.Store, error) {
 	default:
 		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, or memory, or replace the StartSession middleware with one that has your store", driver)
 	}
+}
+
+// keepsCookieSessions reports whether the middleware still has a
+// StartSession without a store, which keeps each session in a cookie.
+func keepsCookieSessions(m *Middleware) bool {
+	return slices.ContainsFunc(slices.Concat(m.Global, m.Web, m.API), func(mw web.Middleware) bool {
+		start, ok := mw.(middleware.StartSession)
+
+		return ok && start.Store == nil
+	})
 }
 
 func newLogger(cfg *config.Config) *slog.Logger {

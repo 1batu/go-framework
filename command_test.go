@@ -188,19 +188,40 @@ func TestKeyGenerateSetsTheKeyInDotEnv(t *testing.T) {
 				t.Fatalf("key:generate printed %q and %q with error %v", stdout, stderr, err)
 			}
 
-			env, err := config.Load(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := crypt.New(env.App.Key, crypt.AES256CBC); err != nil {
+			key := config.FromEnv(config.ReadEnv(dir)).App.Key
+			if _, err := crypt.New(key, crypt.AES256CBC); err != nil {
 				t.Errorf("the key in .env doesn't work: %v", err)
 			}
 
 			contents, _ := os.ReadFile(filepath.Join(dir, ".env"))
-			if want := test.want(env.App.Key); string(contents) != want {
+			if want := test.want(key); string(contents) != want {
 				t.Errorf(".env is %q, want %q", contents, want)
 			}
 		})
+	}
+}
+
+func TestKeyGenerateWritesTheDotEnvTheApplicationReads(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".env"), "APP_BASE_PATH=deploy\n")
+	if err := os.Mkdir(filepath.Join(dir, "deploy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err := New(Options{BasePath: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCommand(t, app, "key:generate"); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err = New(Options{BasePath: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.Config().App.Key == "" {
+		t.Error("the application has no key after key:generate")
 	}
 }
 
@@ -329,6 +350,35 @@ func running(t *testing.T, app *App) (url string, stop func(), done <-chan error
 	url, _, _ = strings.Cut(address, "`")
 
 	return url, cancel, finished, rest
+}
+
+func TestRunSetsTheDotEnvInTheProcessEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".env"), "BILLING_REGION=eu\n")
+	t.Setenv("BILLING_REGION", "")
+
+	args, logger := os.Args, slog.Default()
+	t.Cleanup(func() {
+		os.Args = args
+		slog.SetDefault(logger)
+	})
+	os.Args = []string{"app", "--unknown"}
+
+	for name, cfg := range map[string]*config.Config{"read from .env": nil, "given": config.Default()} {
+		os.Unsetenv("BILLING_REGION")
+
+		app, err := New(Options{BasePath: dir, Config: cfg})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := app.Run(t.Context()); !errors.As(err, new(usageError)) {
+			t.Fatalf("Run returned %v, want a usage error", err)
+		}
+
+		if got := os.Getenv("BILLING_REGION"); got != "eu" {
+			t.Errorf("with the configuration %s, BILLING_REGION is %q, want eu", name, got)
+		}
+	}
 }
 
 func TestServeAnswersRequestsUntilStopped(t *testing.T) {

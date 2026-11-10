@@ -46,49 +46,29 @@ The token matters only for requests that fail the origin check, such as those fr
 <a name="forms"></a>
 ### Forms
 
-An HTML form sends the token in a hidden `_token` field. `r.Session().Token()` returns the token, so pass it to the template that renders the form:
+An HTML form sends the token in a hidden `_token` field. In a [view](views.md), the `csrfField` helper writes that field for you:
 
-```go
-package profile
+```html
+<!-- resources/views/profile/edit.html -->
 
-import (
-	"html/template"
-	"strings"
-
-	"github.com/laravel/go-framework/web"
-)
-
-var form = template.Must(template.New("profile").Parse(`
 <form method="POST" action="/profile">
-	<input type="hidden" name="_token" value="{{ .Token }}">
+    {{csrfField}}
 
-	<!-- ... -->
+    <!-- ... -->
 </form>
-`))
-
-func Edit(r *web.Request) *web.Response {
-	var html strings.Builder
-
-	err := form.Execute(&html, map[string]string{
-		"Token": r.Session().Token(),
-	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	return web.HTML(html.String())
-}
 ```
+
+When you render HTML some other way, such as with a templ component, `r.Session().Token()` returns the token for you to put in the field yourself.
 
 <a name="javascript"></a>
 ### JavaScript
 
 JavaScript requests usually need no extra work. The middleware puts the token in an `XSRF-TOKEN` cookie on every response from a `web` route. HTTP clients such as Axios read that cookie and send its value back in an `X-XSRF-TOKEN` header on their own.
 
-If your client doesn't read the cookie, you may send the token in an `X-CSRF-TOKEN` header instead. For example, your layout may render it in a `<meta>` tag:
+If your client doesn't read the cookie, you may send the token in an `X-CSRF-TOKEN` header instead. For example, your layout may render it in a `<meta>` tag with the `csrfToken` helper:
 
 ```html
-<meta name="csrf-token" content="{{ .Token }}">
+<meta name="csrf-token" content="{{csrfToken}}">
 ```
 
 Then read the tag each time you send a request, not once when the page loads, because signing in changes the token:

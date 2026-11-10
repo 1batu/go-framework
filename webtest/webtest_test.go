@@ -1,20 +1,33 @@
 package webtest_test
 
 import (
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
 
-// recorder is a testing.TB that counts the failures reported to it, to
-// test assertions that should fail.
+// recorder is a testing.TB that keeps the failures reported to it, to test
+// assertions that should fail.
 type recorder struct {
 	testing.TB
-	failures int
+	failures []string
 }
 
-func (r *recorder) Errorf(string, ...any) { r.failures++ }
+func (r *recorder) Errorf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
 
 func redirectTo(location string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -32,13 +45,119 @@ func TestAssertRedirectMatchesTheHomePage(t *testing.T) {
 	webtest.New(t, redirectTo("http://example.com?page=2")).Get("/").AssertRedirect("/?page=2")
 }
 
+func TestAssertSeeFindsTextATemplateEscaped(t *testing.T) {
+	page := template.Must(template.New("page").Parse(`<h1>{{.}}</h1>`))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page.Execute(w, "O'Brien & Sons <taylor+orders@laravel.com>")
+	})
+
+	webtest.New(t, handler).Get("/").AssertSee("O'Brien & Sons <taylor+orders@laravel.com>").AssertSee("<h1>")
+
+	failing := &recorder{TB: t}
+	webtest.New(failing, handler).Get("/").AssertDontSee("O'Brien")
+
+	if len(failing.failures) != 1 {
+		t.Errorf("%d assertions failed, want 1", len(failing.failures))
+	}
+}
+
+func TestAssertJSONPathReadsAListBody(t *testing.T) {
+	client := webtest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[{"name": "Taylor", "roles": ["admin"]}, {"name": "Abigail"}]`)
+	}))
+
+	client.Get("/").AssertJSONPath("1.name", "Abigail").AssertJSONPath("0.roles.0", "admin")
+}
+
+func TestAClientWithACookieKeepsTheCookiesItsResponsesSet(t *testing.T) {
+	client := webtest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := r.Cookie("session"); err != nil {
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "abc"})
+		}
+		for _, sent := range r.Cookies() {
+			fmt.Fprintf(w, "%s=%s;", sent.Name, sent.Value)
+		}
+	}))
+
+	client.WithCookie("theme", "dark").Get("/").AssertSee("theme=dark;")
+
+	client.Get("/").AssertSee("session=abc;").AssertDontSee("theme")
+}
+
 func TestAssertRedirectFailsForAnotherPath(t *testing.T) {
 	failing := &recorder{TB: t}
 
 	webtest.New(failing, redirectTo("http://example.com")).Get("/").AssertRedirect("/dashboard")
 	webtest.New(failing, redirectTo("http://example.com/dashboard")).Get("/").AssertRedirect("/")
 
-	if failing.failures != 2 {
-		t.Errorf("%d assertions failed, want 2", failing.failures)
+	if len(failing.failures) != 2 {
+		t.Errorf("%d assertions failed, want 2", len(failing.failures))
+	}
+}
+
+// blog returns a client for an application whose posts need a title and
+// whose reports fail.
+func blog(t testing.TB) *webtest.Client {
+	return laraveltest.New(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router) {
+		route.Post("/posts", func(r *web.Request) *web.Response {
+			var post struct {
+				Title string `json:"title"`
+			}
+			if err := r.Validate(&post, validation.Rules{"title": {rule.Required}}); err != nil {
+				return web.Fail(err)
+			}
+			return web.Redirect("/posts")
+		})
+		route.Get("/reports", func(*web.Request) *web.Response {
+			return web.Fail(errors.New("the reports database refused the connection"))
+		})
+	}}})
+}
+
+func TestAFailedAssertionDescribesTheResponse(t *testing.T) {
+	failing := &recorder{TB: t}
+	client := blog(failing)
+
+	client.Post("/posts", nil).AssertRedirect("/posts")
+	client.Get("/reports").AssertOK()
+
+	want := []string{
+		"redirecting to http://example.com/\nvalidation errors: map[title:[The title field is required.]]",
+		"<p>the reports database refused the connection</p>",
+	}
+	if len(failing.failures) != len(want) {
+		t.Fatalf("the failures are %q, want %d", failing.failures, len(want))
+	}
+	for i, text := range want {
+		if !strings.Contains(failing.failures[i], text) {
+			t.Errorf("failure %d is %q, want it to contain %q", i, failing.failures[i], text)
+		}
+	}
+}
+
+func TestAssertInvalidMessageReadsFormsAndJSON(t *testing.T) {
+	client := blog(t)
+
+	client.Post("/posts", nil).AssertInvalidMessage("title", "is required")
+	client.PostJSON("/posts", map[string]any{}).AssertInvalidMessage("title", "The title field is required.")
+
+	failing := &recorder{TB: t}
+	blog(failing).Post("/posts", nil).AssertInvalidMessage("title", "too long").AssertInvalidMessage("body", "is required")
+
+	if len(failing.failures) != 2 {
+		t.Errorf("%d assertions failed, want 2", len(failing.failures))
+	}
+}
+
+func TestAssertValidFailsOnA422WithoutJSONErrors(t *testing.T) {
+	failing := &recorder{TB: t}
+	rejected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "The title is missing.", http.StatusUnprocessableEntity)
+	})
+
+	webtest.New(failing, rejected).Get("/").AssertValid().AssertValid("title")
+
+	if len(failing.failures) != 2 {
+		t.Errorf("%d assertions failed, want 2", len(failing.failures))
 	}
 }

@@ -164,13 +164,16 @@ func (r *Request) Is(patterns ...string) bool {
 
 func matchesAny(patterns []string, text string) bool {
 	return slices.ContainsFunc(patterns, func(pattern string) bool {
-		return Match(strings.Trim(pattern, "/"), text)
+		return match(strings.Trim(pattern, "/"), text)
 	})
 }
 
-// Match reports whether text matches pattern, where each * in pattern stands
+// match reports whether text matches pattern, where each * in pattern stands
 // for any text, slashes included.
-func Match(pattern, text string) bool {
+//
+// Each piece between two stars matches where it first appears, which leaves
+// the most text for the pieces after it, so no choice is ever revisited.
+func match(pattern, text string) bool {
 	prefix, rest, wild := strings.Cut(pattern, "*")
 	if !wild {
 		return pattern == text
@@ -180,13 +183,18 @@ func Match(pattern, text string) bool {
 	}
 
 	text = text[len(prefix):]
-	for i := 0; i <= len(text); i++ {
-		if Match(rest, text[i:]) {
-			return true
+	for {
+		piece, after, more := strings.Cut(rest, "*")
+		if !more {
+			return strings.HasSuffix(text, piece)
 		}
-	}
 
-	return false
+		at := strings.Index(text, piece)
+		if at < 0 {
+			return false
+		}
+		text, rest = text[at+len(piece):], after
+	}
 }
 
 // PathInt returns the path parameter with the given name as an integer. A

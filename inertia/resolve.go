@@ -83,16 +83,21 @@ func list(header string) []string {
 }
 
 // resolve returns the page's props, with the shared props first so the
-// page's own replace them.
+// page's own replace them. The keys merge before their dots are unpacked,
+// so a page's auth.can joins a shared auth.user.
 func (rs *resolver) resolve(ctx context.Context, shared, props Props) (map[string]any, error) {
-	all := unpack(shared)
-	for key := range all {
-		rs.meta.SharedProps = append(rs.meta.SharedProps, key)
+	for key := range shared {
+		name, _, _ := strings.Cut(key, ".")
+		if !slices.Contains(rs.meta.SharedProps, name) {
+			rs.meta.SharedProps = append(rs.meta.SharedProps, name)
+		}
 	}
 	slices.Sort(rs.meta.SharedProps)
-	maps.Copy(all, unpack(props))
 
-	return rs.props(ctx, all, "", false)
+	all := maps.Clone(shared)
+	maps.Copy(all, props)
+
+	return rs.props(ctx, unpack(all), "", false)
 }
 
 func (rs *resolver) props(ctx context.Context, props map[string]any, prefix string, parentResolved bool) (map[string]any, error) {

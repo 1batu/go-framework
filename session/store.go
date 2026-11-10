@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -108,15 +109,26 @@ func (f *FileStore) Read(_ context.Context, id string) ([]byte, error) {
 		return nil, nil
 	}
 
-	info, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) || err == nil && time.Since(info.ModTime()) > f.lifetime {
+	// An open file stays readable when another request destroys the
+	// session, so the expiry check and the read see the same file.
+	file, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	defer file.Close()
 
-	return os.ReadFile(path)
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if time.Since(info.ModTime()) > f.lifetime {
+		return nil, nil
+	}
+
+	return io.ReadAll(file)
 }
 
 func (f *FileStore) Write(_ context.Context, id string, payload []byte) error {

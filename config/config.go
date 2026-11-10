@@ -1,13 +1,9 @@
 // Package config holds an application's configuration.
 //
-// A [Config] has a section for each part of the framework. Most settings come
-// from environment variables and the application's .env file, which [Load]
-// reads:
-//
-//	cfg, err := config.Load(".")
-//
-// To read your own variables alongside the framework's, read the environment
-// once with [ReadEnv] and build both from it:
+// A [Config] has a section for each part of the framework. Its settings come
+// from environment variables and the application's .env file. To read your
+// own variables alongside the framework's, read the environment once with
+// [ReadEnv] and build both from it:
 //
 //	env := config.ReadEnv(".")
 //	cfg := config.FromEnv(env)
@@ -20,7 +16,6 @@ package config
 import (
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -97,11 +92,6 @@ type Server struct {
 	MaxInputVars int
 }
 
-// Addr returns the address to listen on, as host:port.
-func (s Server) Addr() string {
-	return net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
-}
-
 // Session holds the session's settings. Cookies the application sets copy
 // Path, Domain, Secure, and SameSite.
 type Session struct {
@@ -159,16 +149,6 @@ type Inertia struct {
 	// SSRURL is where the server-side rendering server listens, from
 	// INERTIA_SSR_URL.
 	SSRURL string
-}
-
-// Load returns the configuration that the process's environment and the .env
-// file in dir describe. The error joins every problem, so one run reports them
-// all.
-func Load(dir string) (*Config, error) {
-	env := ReadEnv(dir)
-	cfg := FromEnv(env)
-
-	return cfg, env.Err()
 }
 
 // Default returns the configuration of an application with no environment

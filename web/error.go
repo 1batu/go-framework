@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"html/template"
@@ -32,7 +33,8 @@ type Error struct {
 	Message string
 	// Header is added to the response.
 	Header http.Header
-	// Err is the error that caused this one, if any.
+	// Err is the error that caused this one, if any. It is logged, but
+	// not shown to the visitor.
 	Err error
 }
 
@@ -43,13 +45,16 @@ type Error struct {
 //	if err != nil {
 //		return web.Fail(err)
 //	}
+//
+// A test that calls a handler itself gets the response before it is
+// rendered: its Status is [StatusOf] err, and [Response.Cause] returns err.
 func Fail(err error) *Response {
 	if err == nil {
 		err = errors.New("web: Fail needs an error, but it was given nil")
 	}
 
 	res := newResponse("", nil)
-	res.err = err
+	res.Status, res.err = StatusOf(err), err
 
 	return res
 }
@@ -70,7 +75,14 @@ func Abortf(status int, format string, args ...any) *Response {
 	return Fail(&Error{Status: status, Message: err.Error(), Err: errors.Unwrap(err)})
 }
 
+// Error returns Message, or else the status's text and the cause, as in
+// "Bad Gateway: dial tcp: connection refused", so a reported error says
+// what failed. The visitor sees only Message or the status's text.
 func (e *Error) Error() string {
+	if e.Message == "" && e.Err != nil {
+		return statusText(e.Status) + ": " + e.Err.Error()
+	}
+
 	return cmp.Or(e.Message, statusText(e.Status))
 }
 
@@ -208,13 +220,36 @@ func statusText(status int) string {
 	return cmp.Or(http.StatusText(status), "Error")
 }
 
+// statusClientClosed is the status the request log shows for a visitor who
+// left before the response was ready. It is nginx's, and no client reads it.
+const statusClientClosed = 499
+
 func (k *Kernel) renderError(r *Request, err error) *Response {
-	status := StatusOf(err)
-	if status >= 500 {
+	if ctx := r.Context(); ctx.Err() != nil && (errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))) {
+		// The error is the request ending, which is the fault, if any, of
+		// what ended it: a route's timeout reports itself, and a visitor
+		// leaving or the server shutting down isn't one.
+		if cause := context.Cause(ctx); cause != context.Canceled {
+			return k.respondError(r, &Error{Status: http.StatusServiceUnavailable, Err: cause})
+		}
+
+		res := newResponse("", nil)
+		res.Status = statusClientClosed
+
+		return res
+	}
+
+	if StatusOf(err) >= 500 {
 		k.report(r, err)
 	}
 
-	res := k.errorResponse(r, err, status)
+	return k.respondError(r, err)
+}
+
+// respondError returns the response for err, as the application's Respond
+// hook leaves it.
+func (k *Kernel) respondError(r *Request, err error) *Response {
+	res := k.errorResponse(r, err)
 	if k.Errors.Respond != nil {
 		res = k.Errors.Respond(r, res, err)
 	}
@@ -227,13 +262,18 @@ func (k *Kernel) report(r *Request, err error) {
 		return
 	}
 
-	k.logger().ErrorContext(r.Context(), err.Error(), "method", r.Method, "path", r.URL.Path)
+	attrs := []any{"method", r.Method, "path", r.URL.Path}
+	var panicked *PanicError
+	if errors.As(err, &panicked) {
+		attrs = append(attrs, "stack", string(panicked.Stack))
+	}
+	k.logger().ErrorContext(r.Context(), err.Error(), attrs...)
 	if k.Errors.Report != nil {
 		k.Errors.Report(r, err)
 	}
 }
 
-func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
+func (k *Kernel) errorResponse(r *Request, err error) *Response {
 	if k.Errors.Render != nil {
 		if res := k.Errors.Render(r, err); res != nil && res.finish(r) == nil {
 			return res
@@ -253,6 +293,7 @@ func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
 		return redirectInvalid(r, invalid)
 	}
 
+	status := StatusOf(err)
 	debugging := k.config().App.Debug
 	message := PublicMessage(r, err)
 	var withStatus *Error
@@ -297,7 +338,7 @@ func PublicMessage(r *Request, err error) string {
 	case StatusOf(err) >= 500 && !r.Config().App.Debug:
 		return "Server Error"
 	case errors.As(err, &withStatus):
-		return withStatus.Error()
+		return cmp.Or(withStatus.Message, statusText(withStatus.Status))
 	}
 
 	return err.Error()

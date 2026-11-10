@@ -95,7 +95,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-`Validate` checks the input against the rules, then fills the struct. When the input fails, it returns an error that you pass to `web.Fail` as it is, and Laravel answers as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
+`Validate` fills the struct and checks the input against the rules. When the input fails, it returns an error that you pass to `web.Fail` as it is, and Laravel answers as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
 
 A `string` field accepts only text, and an `int` field accepts only whole numbers, so you don't need rules for the type. A value of the wrong type, such as `age=abc`, fails with a message such as "The age field must be an integer.", and the field's rules don't run.
 
@@ -282,6 +282,8 @@ These rules check whether a field is there, so they run even when it's missing o
 | `MinDigits(4)`, `MaxDigits(6)` | At least 4 digits, or at most 6 |
 | `String` | Text, for a field of type `any` |
 
+`In` and `NotIn` also take the constants of a Go enum type. They compare each constant as a request sends it: its `MarshalText` form if the type has one, otherwise its number or string. So `rule.In(StatusDraft, StatusPublished)` on an `int` enum passes `0` and `1`, whatever the type's `String` method returns.
+
 <a name="sizes-and-numbers"></a>
 ### Sizes and numbers
 
@@ -449,7 +451,7 @@ A message key is the field's path and the rule's name in snake case, such as `ma
 | `:min`, `:max`, `:size`, `:value` | The rule's limit |
 | `:other` | The label of the field that a rule compares with |
 | `:values` | The values a rule compares with |
-| `:index`, `:position` | The list item's index, from 0, or its position, from 1 |
+| `:index`, `:position` | The index, from 0, or position, from 1, of the item that the key's first `*` stands for |
 
 <a name="custom-rules"></a>
 ## Custom rules
@@ -507,7 +509,7 @@ Like the built-in rules, a custom rule doesn't run on a field that's missing or 
 <a name="testing"></a>
 ## Testing
 
-`AssertInvalid` checks that validation failed for each of the fields, whether the response is a `422` or a redirect back to a form. `AssertValid` checks that it passed:
+`AssertInvalid` checks that validation failed for each of the fields, whether the response is a `422` or a redirect back to a form, and `AssertInvalidMessage` checks that one of a field's messages contains the text. `AssertValid` checks that validation passed:
 
 ```go
 package posts_test
@@ -526,6 +528,7 @@ func TestPostsNeedATitle(t *testing.T) {
 
 	client.Post("/posts", url.Values{"body": {"A post about Go."}}).
 		AssertInvalid("title").
+		AssertInvalidMessage("title", "is required").
 		AssertValid("body")
 
 	client.PostJSON("/posts", map[string]any{"title": ""}).

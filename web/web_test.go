@@ -3,10 +3,12 @@ package web_test
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,6 +21,8 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
@@ -123,6 +127,131 @@ func TestFailingWithANilErrorIsAReportedServerError(t *testing.T) {
 	}
 }
 
+func TestAVisitorWhoLeavesIsNotAServerError(t *testing.T) {
+	started := make(chan struct{})
+	k, logs := kernel(func(r *web.Request) *web.Response {
+		close(started)
+		<-r.Context().Done()
+
+		// A query given the request's context fails this way once the
+		// visitor has gone.
+		return web.Fail(fmt.Errorf("loading the report: %w", r.Context().Err()))
+	})
+	k.Errors.Report = func(_ *web.Request, err error) { t.Errorf("reported %v", err) }
+
+	server := httptest.NewServer(k)
+	ctx, leave := context.WithCancel(context.Background())
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/report", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		<-started
+		leave()
+	}()
+	if _, err := http.DefaultClient.Do(request); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the request ended with %v, want it canceled", err)
+	}
+	server.Close()
+
+	if !strings.Contains(logs.String(), `msg="GET /report 499"`) || strings.Contains(logs.String(), "level=ERROR") {
+		t.Errorf("the request log doesn't show a 499 without an error:\n%s", logs)
+	}
+}
+
+func TestARequestCutOffAtShutdownIsUnavailableAndNotReported(t *testing.T) {
+	started := make(chan struct{})
+	k, _ := kernel(func(r *web.Request) *web.Response {
+		close(started)
+		<-r.Context().Done()
+
+		return web.Fail(fmt.Errorf("exporting: %w", r.Context().Err()))
+	})
+	k.Errors.Report = func(_ *web.Request, err error) { t.Errorf("reported %v", err) }
+
+	// The server cuts requests off this way at its shutdown deadline.
+	requests, cutOff := context.WithCancelCause(context.Background())
+	server := httptest.NewUnstartedServer(k)
+	server.Config.BaseContext = func(net.Listener) context.Context { return requests }
+	server.Start()
+	defer server.Close()
+	go func() {
+		<-started
+		cutOff(web.ErrShutdown)
+	}()
+
+	res, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503", res.StatusCode)
+	}
+}
+
+func TestAHandlerThatOutlivesItsTimeoutIsReportedOnce(t *testing.T) {
+	answeredLate := make(chan struct{})
+	router := routing.New()
+	router.Get("/slow", func(r *web.Request) *web.Response {
+		<-r.Context().Done()
+
+		return web.Fail(r.Context().Err())
+	}).Timeout(10 * time.Millisecond).Middleware(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		defer close(answeredLate)
+
+		return next(r)
+	}))
+	handler, err := router.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	k, _ := kernel(handler)
+	reported := make(chan error, 2)
+	k.Errors.Report = func(_ *web.Request, err error) { reported <- err }
+
+	webtest.New(t, k).Get("/slow").AssertStatus(http.StatusServiceUnavailable)
+	<-answeredLate
+
+	close(reported)
+	var statuses []int
+	for err := range reported {
+		statuses = append(statuses, web.StatusOf(err))
+	}
+	if diff := cmp.Diff([]int{http.StatusServiceUnavailable}, statuses); diff != "" {
+		t.Errorf("reported statuses differ (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnHTTPErrorsCauseIsLoggedAndNotShown(t *testing.T) {
+	k, logs := kernel(func(r *web.Request) *web.Response {
+		if r.URL.Path == "/missing" {
+			return web.Fail(&web.Error{Status: http.StatusNotFound, Err: errors.New("sql: no rows in result set")})
+		}
+
+		return web.Fail(&web.Error{Status: http.StatusBadGateway, Err: errors.New("dial tcp 10.0.0.9:443: connection refused")})
+	})
+	c := webtest.New(t, k)
+
+	c.GetJSON("/").AssertStatus(http.StatusBadGateway).AssertJSON(map[string]any{"message": "Server Error"})
+	c.GetJSON("/missing").AssertNotFound().AssertJSON(map[string]any{"message": "Not Found"})
+
+	if !strings.Contains(logs.String(), `msg="Bad Gateway: dial tcp 10.0.0.9:443: connection refused"`) {
+		t.Errorf("the log doesn't show the cause:\n%s", logs)
+	}
+}
+
+func TestAPanicIsLoggedWithItsStack(t *testing.T) {
+	k, logs := kernel(func(*web.Request) *web.Response { panic("boom") })
+
+	webtest.New(t, k).Get("/").AssertStatus(http.StatusInternalServerError).AssertDontSee("boom")
+
+	if !strings.Contains(logs.String(), `msg="panic: boom"`) || !strings.Contains(logs.String(), "web_test.go") {
+		t.Errorf("the log doesn't show where the panic happened:\n%s", logs)
+	}
+}
+
 func TestDebugModeShowsServerErrors(t *testing.T) {
 	k, _ := kernel(func(*web.Request) *web.Response { panic("boom") })
 	k.Config = config.Default()
@@ -196,6 +325,24 @@ func TestRequestIDIsKeptOrMade(t *testing.T) {
 	res := c.WithHeader("X-Request-Id", "forged id").Get("/")
 	if id := res.Header.Get("X-Request-Id"); len(id) != 32 || strings.Contains(id, " ") {
 		t.Errorf("request ID is %q, want 32 hex digits", id)
+	}
+}
+
+func TestTheRequestIDStaysAtTheTopOfAGroupedLogger(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(web.LogHandler(slog.NewJSONHandler(&logs, nil))).With("service", "shop").WithGroup("billing")
+	r := web.NewRequest(httptest.NewRequest(http.MethodGet, "/", nil))
+
+	logger.InfoContext(r.Context(), "Charged.", "amount", 5)
+
+	var line map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &line); err != nil {
+		t.Fatal(err)
+	}
+	delete(line, "time")
+	want := map[string]any{"level": "INFO", "msg": "Charged.", "service": "shop", "request_id": r.ID(), "billing": map[string]any{"amount": float64(5)}}
+	if diff := cmp.Diff(want, line); diff != "" {
+		t.Errorf("log line differs (-want +got):\n%s", diff)
 	}
 }
 
@@ -372,6 +519,16 @@ func TestTransformCleansInputBeforeAndAfterTheBodyIsRead(t *testing.T) {
 		AssertJSON(map[string]any{"q": "shoes", "names": []string{"a", "b"}, "password": " secret "})
 }
 
+func TestTheQueryStringIsCleanedAsTheRestOfTheInputIs(t *testing.T) {
+	handler := web.Handler(func(r *web.Request) *web.Response {
+		return web.Text(fmt.Sprintf("q=%q author=%q", r.Query("q"), r.Query("filter.author")))
+	}).Through(middleware.TrimStrings{})
+
+	// The body's q is the input's, and the query string's is the query's.
+	client(t, handler).Post("/?q=+shoes+&filter[author]=+Taylor+", url.Values{"q": {"boots"}}).
+		AssertSee(`q="shoes" author="Taylor"`)
+}
+
 func TestMalformedBodiesAreBadRequests(t *testing.T) {
 	c := client(t, func(r *web.Request) *web.Response {
 		if err := r.ParseInput(); err != nil {
@@ -424,6 +581,85 @@ func TestBindDecodesInputAndNamesInvalidFields(t *testing.T) {
 	res.JSON(&body)
 	if got := body.Errors["age"]; len(got) != 1 || got[0] != "The age field must be an integer." {
 		t.Errorf("age's errors are %q", got)
+	}
+}
+
+// bindErrors binds a form to dst and returns the errors by field, or nil when
+// it binds.
+func bindErrors(t *testing.T, dst any, form url.Values, files ...webtest.File) map[string][]string {
+	t.Helper()
+
+	c := client(t, func(r *web.Request) *web.Response {
+		if err := r.Bind(dst); err != nil {
+			return web.Fail(err)
+		}
+
+		return nil
+	}).WithHeader("Accept", "application/json")
+
+	var body struct {
+		Errors map[string][]string `json:"errors"`
+	}
+	if res := c.Upload("/", form, files...); res.Status != http.StatusNoContent {
+		res.JSON(&body)
+	}
+
+	return body.Errors
+}
+
+func TestBindNamesTheRowThatAFormSent(t *testing.T) {
+	var form struct {
+		Items []struct {
+			Quantity int `json:"quantity"`
+		} `json:"items"`
+	}
+
+	got := bindErrors(t, &form, url.Values{"items[0][quantity]": {"1"}, "items[2][quantity]": {"abc"}})
+	want := map[string][]string{"items.2.quantity": {"The items.2.quantity field must be an integer."}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
+
+func TestBindRejectsTextForAFileAndAFileForText(t *testing.T) {
+	var form struct {
+		Name   string        `json:"name"`
+		Avatar *web.Upload   `json:"avatar"`
+		Photos []*web.Upload `json:"photos"`
+	}
+
+	got := bindErrors(t, &form, url.Values{"avatar": {"abc"}, "photos[]": {"a", "b"}}, webtest.File{Field: "name", Name: "name.txt"})
+	want := map[string][]string{
+		"name":   {"The name field must be a string."},
+		"avatar": {"The avatar field must be a file."},
+		"photos": {"The photos field must be a file."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+
+	// A browser sends a file input left empty as a part without a file
+	// name, which is no file and no value.
+	if got := bindErrors(t, &form, nil, webtest.File{Field: "avatar"}, webtest.File{Field: "photos[]"}); got != nil {
+		t.Errorf("empty file inputs gave the errors %v", got)
+	}
+}
+
+func TestBindRejectsNumbersThatArentFinite(t *testing.T) {
+	var form struct {
+		Price float64 `json:"price"`
+		Rate  float64 `json:"rate"`
+		Tax   float32 `json:"tax"`
+	}
+
+	got := bindErrors(t, &form, url.Values{"price": {"NaN"}, "rate": {"-Infinity"}, "tax": {"1e300"}})
+	want := map[string][]string{
+		"price": {"The price field must be a number."},
+		"rate":  {"The rate field must be a number."},
+		"tax":   {"The tax field must be a number."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
 	}
 }
 
@@ -675,8 +911,63 @@ func TestNewRequestWrapsAStandardRequestForAUnitTest(t *testing.T) {
 	if r.Query("tab") != "posts" || r.Hostname() != "example.com" || len(r.ID()) != 32 || !r.Is("users/*") || r.Is("posts/*") {
 		t.Errorf("unexpected request: tab=%q host=%q id=%q", r.Query("tab"), r.Hostname(), r.ID())
 	}
-	if !web.Match("admin.*.edit", "admin.users.edit") || web.Match("admin.*", "public.home") {
-		t.Error("Match is wrong")
+}
+
+func TestAFailedResponseHasItsErrorsStatusBeforeItIsRendered(t *testing.T) {
+	show := func(r *web.Request) *web.Response {
+		if _, err := r.PathInt("user"); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.Fail(errors.New("the database is down"))
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/users/abc", nil)
+	if res := show(web.NewRequest(request)); res.Status != http.StatusNotFound {
+		t.Errorf("a missing user's status is %d, want 404", res.Status)
+	}
+
+	request.SetPathValue("user", "7")
+	if res := show(web.NewRequest(request)); res.Status != http.StatusInternalServerError {
+		t.Errorf("a failure's status is %d, want 500", res.Status)
+	}
+}
+
+func TestPathPatterns(t *testing.T) {
+	r := web.NewRequest(httptest.NewRequest(http.MethodGet, "/admin/users/7/edit", nil))
+
+	for pattern, want := range map[string]bool{
+		"admin/users/7/edit":       true,
+		"/admin/*/":                true,
+		"admin/*/edit":             true,
+		"*/7/*":                    true,
+		"admin*users*edit":         true,
+		"*":                        true,
+		"admin/*/show":             false,
+		"public/*":                 false,
+		"admin/users":              false,
+		"*edit/edit":               false,
+		"admin/users*users/7/edit": false,
+		"*/7/*/7/*":                false,
+	} {
+		if got := r.Is(pattern); got != want {
+			t.Errorf("Is(%q) = %t, want %t", pattern, got, want)
+		}
+	}
+}
+
+func TestAPathPatternTakesLinearTimeOnALongPath(t *testing.T) {
+	// The visitor chooses the path, so a pattern's cost on a long one
+	// mustn't grow faster than its length.
+	path := "/api" + strings.Repeat("/users/", 16_000)
+	r := web.NewRequest(httptest.NewRequest(http.MethodGet, path, nil))
+
+	started := time.Now()
+	if r.Is("api/*/users/*/posts") {
+		t.Error("the pattern matched a path without posts")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Errorf("matching a %d byte path took %s", len(path), elapsed)
 	}
 }
 
@@ -689,6 +980,7 @@ func TestStandardMiddlewareWrapsTheResponse(t *testing.T) {
 			}
 
 			w.Header().Set("X-Shout", "on")
+			w.Header().Add("Vary", "Origin")
 			next.ServeHTTP(upper{w}, r.WithContext(context.WithValue(r.Context(), shoutKey{}, "seen")))
 		})
 	}
@@ -703,11 +995,19 @@ func TestStandardMiddlewareWrapsTheResponse(t *testing.T) {
 			})
 		}
 
-		return web.Text("hello " + seen).WithStatus(http.StatusAccepted).WithCookie(&http.Cookie{Name: "seen", Value: "1"})
+		return web.Text("hello "+seen).
+			WithStatus(http.StatusAccepted).
+			WithHeader("Vary", "Accept").
+			WithCookie(&http.Cookie{Name: "seen", Value: "1"})
 	}).Through(web.WrapMiddleware(shout))
 
 	c := client(t, handler)
-	c.Get("/").AssertStatus(http.StatusAccepted).AssertSee("HELLO SEEN").AssertHeader("X-Shout", "on").AssertCookie("seen", "1")
+	res := c.Get("/").AssertStatus(http.StatusAccepted).AssertSee("HELLO SEEN").AssertHeader("X-Shout", "on").AssertCookie("seen", "1")
+	// A cache that ignored the middleware's Vary would give one origin's
+	// CORS headers to another.
+	if diff := cmp.Diff([]string{"Origin", "Accept"}, res.Header.Values("Vary")); diff != "" {
+		t.Errorf("Vary differs (-want +got):\n%s", diff)
+	}
 	c.Get("/blocked").AssertForbidden().AssertSee("blocked")
 	c.Get("/stream").AssertOK().AssertSee("streamed").AssertHeader("X-Shout", "on")
 }

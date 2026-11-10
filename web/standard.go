@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"net/http"
+	"slices"
 )
 
 // WrapHandler makes a standard handler a [Handler], so a route can serve a
@@ -34,6 +35,11 @@ func WrapMiddleware(middleware func(http.Handler) http.Handler) Middleware {
 		handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
 			inner = next(r.WithHTTP(hr))
 			for key, values := range inner.Header {
+				// The response varies by what each layer read, so the
+				// middleware's Vary is kept with the handler's.
+				if key == "Vary" {
+					values = slices.Concat(w.Header()[key], values)
+				}
 				w.Header()[key] = values
 			}
 			if inner.stream == nil {

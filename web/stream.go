@@ -189,7 +189,7 @@ func (s EventStream) Response() *Response {
 func (s EventStream) send(out *flusher, r *Request) error {
 	// A producer that waits for its next event can't see the server stop,
 	// so stopping cancels the request, which the producer can see.
-	if stop := r.state.kernel.Stop; stop != nil && r.state.cancel != nil {
+	if stop := r.state.kernel.Stop; stop != nil {
 		ctx, done := context.WithCancel(r.Context())
 		defer done()
 		go func() {

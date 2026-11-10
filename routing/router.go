@@ -33,10 +33,10 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-// A Router registers routes. [Router.Prefix], [Router.Domain],
-// [Router.Middleware], and [Router.Without] each return a router that
-// registers into the same table with one more setting, so a group of routes
-// is a variable:
+// A Router registers routes. [Router.Prefix], [Router.Name],
+// [Router.Domain], [Router.Middleware], and [Router.Without] each return a
+// router that registers into the same table with one more setting, so a
+// group of routes is a variable:
 //
 //	api := route.Prefix("/api").Middleware(throttle)
 //	api.Get("/users", users.Index)
@@ -56,6 +56,7 @@ type table struct {
 // scope is what a router adds to the routes registered through it.
 type scope struct {
 	prefix     string
+	names      string
 	domain     string
 	middleware []web.Middleware
 	without    []web.Middleware
@@ -208,14 +209,27 @@ func (rt *Router) Prefix(prefix string) *Router {
 	return scoped
 }
 
+// Name returns a router whose routes' names start with prefix, after any
+// prefix the router already has, so a group's names don't collide with the
+// rest of the application's:
+//
+//	admin := route.Prefix("/admin").Name("admin.")
+//	admin.Get("/", dashboard.Show).Name("dashboard") // admin.dashboard
+func (rt *Router) Name(prefix string) *Router {
+	scoped := rt.derive()
+	scoped.scope.names = rt.scope.names + prefix
+
+	return scoped
+}
+
 // Domain returns a router whose routes answer only on the given host. A
 // label in braces is a parameter, read with PathValue as a path's are:
 //
 //	route.Domain("{account}.example.com").Get("/", accounts.Show)
 //
-// Routes with a domain are tried before routes without one, in the order
-// their domains were first used, so register a specific host before a
-// pattern that also matches it.
+// Routes with a domain are tried before routes without one, and a domain
+// with fewer parameters before one with more, so admin.example.com answers
+// before {account}.example.com whatever the order of registration.
 func (rt *Router) Domain(domain string) *Router {
 	scoped := rt.derive()
 	scoped.scope.domain = domain
@@ -268,43 +282,35 @@ func (rt *Router) derive() *Router {
 
 func (rt *Router) route(methods []string, uri string, handler web.Handler) *Route {
 	return &Route{
-		methods:    methods,
-		uri:        join(rt.scope.prefix, uri),
-		domain:     rt.scope.domain,
-		handler:    handler,
-		middleware: rt.scope.middleware,
-		without:    rt.scope.without,
-		json:       rt.scope.json,
-		limits:     rt.scope.limits,
-		timeout:    rt.scope.timeout,
-		at:         caller(),
+		scope:   rt.scope,
+		methods: methods,
+		uri:     join(rt.scope.prefix, uri),
+		handler: handler,
+		at:      caller(),
 	}
 }
 
 // A Route is a registered route, returned so it can be named and given
-// middleware, limits, and a timeout of its own.
+// middleware, limits, and a timeout of its own. It starts with its router's
+// scope, and its own settings change only it.
 type Route struct {
-	methods    []string
-	uri        string
-	domain     string
-	name       string
-	handler    web.Handler
-	action     string
-	middleware []web.Middleware
-	without    []web.Middleware
-	json       bool
-	limits     web.Limits
-	timeout    time.Duration
-	raw        bool
-	redirect   string
-	at         string
+	scope
+	methods  []string
+	uri      string
+	name     string
+	handler  web.Handler
+	action   string
+	raw      bool
+	redirect string
+	at       string
 }
 
-// Name names the route, so URLs can be generated to it:
+// Name names the route, after its router's name prefix, so URLs can be
+// generated to it:
 //
 //	route.Get("/users/{user}", users.Show).Name("users.show")
 func (route *Route) Name(name string) *Route {
-	route.name = name
+	route.name = route.names + name
 
 	return route
 }

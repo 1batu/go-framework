@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/internal/console"
 	"github.com/laravel/go-framework/web"
@@ -58,10 +59,8 @@ func Run(options Options) {
 func (a *App) Run(ctx context.Context) error {
 	slog.SetDefault(a.logger)
 
-	if a.env != nil {
-		if err := a.env.Export(); err != nil {
-			return err
-		}
+	if err := config.ReadEnv(a.root).Export(); err != nil {
+		return err
 	}
 
 	return a.run(ctx, filepath.Base(os.Args[0]), os.Args[1:], console.New(os.Stdout, os.Stderr))
@@ -515,10 +514,10 @@ func (a *App) generateKey(out *console.Output, show, force bool) error {
 		return errors.New("the application already has a key: pass `--force` to replace it, which signs out every visitor and makes encrypted data unreadable unless the old key is in `APP_PREVIOUS_KEYS`")
 	}
 
-	path := filepath.Join(app.BasePath, ".env")
+	path := filepath.Join(a.root, ".env")
 	contents, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		contents, err = os.ReadFile(filepath.Join(app.BasePath, ".env.example"))
+		contents, err = os.ReadFile(filepath.Join(a.root, ".env.example"))
 		if errors.Is(err, fs.ErrNotExist) {
 			contents, err = nil, nil
 		}

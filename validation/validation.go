@@ -132,7 +132,7 @@ type Validator struct {
 // Validate panics when a rule's key names no field of in.Type, such as a
 // misspelled field, because the rules can never pass as written.
 func (v Validator) Validate(ctx context.Context, in Input) ([]FieldError, error) {
-	run := &run{validator: v, data: withFiles(in), root: in.Type}
+	run := &run{validator: v, data: withFiles(in), root: in.Type, counts: map[string]map[string]int{}}
 	failed := maps.Clone(in.Invalid)
 	if failed == nil {
 		failed = map[string][]string{}
@@ -168,6 +168,9 @@ type run struct {
 	validator Validator
 	data      map[string]any
 	root      reflect.Type
+	// counts holds each pattern's values, counted the first time a rule
+	// asks whether one is repeated.
+	counts map[string]map[string]int
 }
 
 func (r *run) check(ctx context.Context, field Field, rules []Rule) ([]string, error) {
@@ -233,9 +236,9 @@ func (r *run) message(field Field, failure *Failure) string {
 		"ATTRIBUTE": strings.ToUpper(label),
 	}
 	if len(field.stars) > 0 {
-		last := field.stars[len(field.stars)-1]
-		if index, err := strconv.Atoi(last); err == nil {
-			values["index"], values["position"] = last, strconv.Itoa(index+1)
+		first := field.stars[0]
+		if index, err := strconv.Atoi(first); err == nil {
+			values["index"], values["position"] = first, strconv.Itoa(index+1)
 		}
 	}
 	maps.Copy(values, failure.Replace)

@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -154,6 +155,34 @@ func TestStoresExpireIdleSessions(t *testing.T) {
 			}
 		})
 	}
+
+	// A request that signs the visitor in destroys the old session while
+	// the page's other requests may still be reading it.
+	t.Run("file destroyed while read", func(t *testing.T) {
+		ctx, id, store := context.Background(), session.NewID(), session.NewFileStore(t.TempDir(), time.Hour)
+
+		done := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					store.Write(ctx, id, []byte("{}"))
+					store.Destroy(ctx, id)
+				}
+			}
+		})
+		defer wg.Wait()
+		defer close(done)
+
+		for range 5000 {
+			if _, err := store.Read(ctx, id); err != nil {
+				t.Fatalf("Read during Destroy = %v, want the session or nil", err)
+			}
+		}
+	})
 
 	t.Run("memory expiry", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {

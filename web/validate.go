@@ -9,10 +9,10 @@ import (
 	"github.com/laravel/go-framework/validation"
 )
 
-// Validate checks the request's input against the rules of the struct that
-// dst points to, then binds the input into it, as [Request.Bind] does. The
-// struct declares its rules with a Rules method, and may name its fields
-// in messages with Labels and replace messages with Messages:
+// Validate binds the request's input into the struct that dst points to, as
+// [Request.Bind] does, and checks it against the struct's rules. The struct
+// declares its rules with a Rules method, and may name its fields in
+// messages with Labels and replace messages with Messages:
 //
 //	func (StorePost) Rules() validation.Rules {
 //		return validation.Rules{

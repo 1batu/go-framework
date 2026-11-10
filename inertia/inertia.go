@@ -251,9 +251,9 @@ type page struct {
 // which is resources/js/pages/Users/Show.tsx, with its props.
 //
 // A full visit receives the root view with the page in it, and an Inertia
-// visit receives the page as JSON. The props resolve when the response is
-// sent, so a partial reload runs only the [Func] props it asks for. A route
-// without the [Middleware] makes the response a 500.
+// visit receives the page as JSON. The props resolve right after the
+// handler returns, and a partial reload runs only the [Func] props it asks
+// for. A route without the [Middleware] makes the response a 500.
 func Render(component string, props Props) *web.Response {
 	return web.HTML("").Then(func(r *web.Request, res *web.Response) error {
 		return render(r, res, component, props)
@@ -377,15 +377,13 @@ func Flash(r *web.Request, key string, value any) {
 }
 
 // EncryptHistory encrypts the state of the page this request renders in
-// the browser's history.
-func EncryptHistory(r *web.Request) error {
+// the browser's history. It panics on a route without the [Middleware].
+func EncryptHistory(r *web.Request) {
 	st, err := from(r)
 	if err != nil {
-		return err
+		panic(err)
 	}
 	st.encrypt = true
-
-	return nil
 }
 
 // ClearHistory makes the next page the visitor sees discard the encrypted

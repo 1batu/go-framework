@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -43,6 +44,10 @@ func (rt *Router) Handler() (web.Handler, error) {
 		return nil, fmt.Errorf("routing: %d of the routes can't be registered:\n%w", len(problems), errors.Join(problems...))
 	}
 
+	slices.SortStableFunc(dispatcher.hosts, func(a, b *host) int {
+		return cmp.Compare(len(a.domain.params()), len(b.domain.params()))
+	})
+
 	delete(names, "")
 	table.names = names
 
@@ -72,8 +77,10 @@ func (rt *Router) Routes() []web.Route {
 
 // A dispatcher finds the route for a request.
 type dispatcher struct {
-	// hosts are the routes with a domain, in the order the domains were
-	// first used.
+	// hosts are the routes with a domain. A domain with fewer parameters
+	// is more specific and comes first, so admin.example.com answers before
+	// {account}.example.com. Domains with as many come in the order they
+	// were first used.
 	hosts   []*host
 	anyHost *host
 	static  string

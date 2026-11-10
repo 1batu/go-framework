@@ -4,9 +4,11 @@
 //	assets := vite.New("public")
 //	tags, err := assets.Tags("resources/css/app.css", "resources/js/app.ts")
 //
-// The tags for a build come from its manifest, public/build/.vite/manifest.json.
-// While the development server runs, laravel-vite-plugin writes the server's
-// URL to public/hot, and the tags load the entry points from the server.
+// The tags for a build come from its manifest: public/build/manifest.json,
+// where laravel-vite-plugin writes it, or Vite's own
+// public/build/.vite/manifest.json. While the development server runs,
+// laravel-vite-plugin writes the server's URL to public/hot, and the tags
+// load the entry points from the server.
 //
 // The package doesn't build assets or start the development server.
 // Applications reach it through the views' vite helper and

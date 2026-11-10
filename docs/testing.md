@@ -49,7 +49,7 @@ The skeleton keeps the tests that send requests beside the route files, in `rout
 
 Each call to `laraveltest.New` builds a new application. Tests share no sessions, cookies, or configuration, so one test can't change what another sees, and tests may run in parallel with `t.Parallel()`.
 
-An assertion that fails reports the failure on the test, with what it expected and what it got, and the test carries on. Each assertion returns the response, so assertions chain:
+An assertion that fails reports the failure on the test, with what it expected and what it got, and the test carries on. The failure describes the response too: its status, where it redirects, its body, and the validation errors it carries. When validation sends a form back, the failure lists the errors. Each assertion returns the response, so assertions chain:
 
 ```go
 client.Get("/").AssertOK().AssertSee("Laravel").AssertHeader("Content-Type", "text/html; charset=utf-8")
@@ -196,7 +196,7 @@ client.Post("/cart", url.Values{"product": {"42"}}).
 	AssertSessionHas("status", "Added to your cart.")
 ```
 
-`WithCookie` returns a client that also sends a cookie of your choosing. Give it the plain value. The handler reads that value whether or not the route [encrypts its cookies](cookies.md#cookies-and-encryption), and `AssertCookie` checks a cookie's value as your application set it, before encryption:
+`WithCookie` returns a client that also sends a cookie of your choosing, and shares the session with the client it came from. Give it the plain value. The handler reads that value whether or not the route [encrypts its cookies](cookies.md#cookies-and-encryption), and `AssertCookie` checks a cookie's value as your application set it, before encryption:
 
 ```go
 client.WithCookie("theme", "dark").Get("/settings").AssertSee("Dark mode")
@@ -231,12 +231,13 @@ When the test doesn't know the destination in advance, read it from the response
 | `AssertForbidden()` | A `403`. |
 | `AssertNotFound()` | A `404`. |
 | `AssertInvalid(fields...)` | Validation failed with an error for each field: a `422`, or a redirect that flashed the errors. |
+| `AssertInvalidMessage(field, text)` | A validation error for the field whose message contains the text. |
 | `AssertValid(fields...)` | Validation passed, or none of the fields has an error. |
 | `AssertRedirect(location)` | A redirect to the path or URL. |
 | `AssertHeader(key, value)` | A header's value. |
 | `AssertHeaderMissing(key)` | That the response doesn't have the header. |
-| `AssertSee(text)` | That the body contains the text. |
-| `AssertDontSee(text)` | That the body doesn't contain the text. |
+| `AssertSee(text)` | That the body contains the text, as written or as a template escapes it. |
+| `AssertDontSee(text)` | That the body doesn't contain the text, as written or escaped. |
 | `AssertJSON(want)` | That the body is JSON equal to the value. |
 | `AssertJSONPath(path, want)` | The value at a dot path in the JSON body. |
 | `AssertCookie(name, value)` | The value of a cookie that the response sets. |
@@ -290,7 +291,7 @@ client.GetJSON("/api/users/1").AssertOK().AssertJSON(map[string]any{
 })
 ```
 
-`AssertJSONPath` checks one value and ignores the rest of the body, which suits a response with fields that change, such as timestamps. The path's segments are object keys and list indexes, joined by dots:
+`AssertJSONPath` checks one value and ignores the rest of the body, which suits a response with fields that change, such as timestamps. The path's segments are object keys and list indexes, joined by dots, so `0.name` reads the first item's name from a body that is a list:
 
 ```go
 client.GetJSON("/api/users").AssertOK().
@@ -313,10 +314,12 @@ if len(body.Data) != 2 {
 }
 ```
 
-`AssertInvalid` checks that the application rejected the input and reported an error for each field you name. It reads the errors from a `422`'s JSON, or from the session when a form was sent back. `AssertValid` checks the opposite:
+`AssertInvalid` checks that the application rejected the input and reported an error for each field you name. It reads the errors from a `422`'s JSON, or from the session when a form was sent back. `AssertInvalidMessage` checks that one of a field's messages contains some text, and `AssertValid` checks the opposite of `AssertInvalid`:
 
 ```go
-client.PostJSON("/api/users", map[string]any{"name": ""}).AssertInvalid("name", "email")
+client.PostJSON("/api/users", map[string]any{"name": ""}).
+	AssertInvalid("name", "email").
+	AssertInvalidMessage("email", "The email field is required.")
 ```
 
 <a name="testing-errors"></a>

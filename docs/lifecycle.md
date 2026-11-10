@@ -22,21 +22,21 @@ You use a tool with more confidence when you know how it works. This page follow
 <a name="building-the-application"></a>
 ### Building the application
 
-Every Laravel application starts in `main.go`, which passes your options to `laravel.New`. Building the application does all the work that can fail, in this order:
+Every Laravel application starts in `main.go`, which passes your options to `laravel.Run`. `Run` builds the application with `laravel.New`, which does all the work that can fail, in this order:
 
 1. Laravel finds your application's root directory and reads the [configuration](configuration.md) from the environment and `.env`.
 2. It builds the [default middleware](middleware.md#laravels-default-middleware) and passes it to your `Middleware` option, so you can change it.
 3. It calls your route files, which register your routes.
-4. It checks the routes. Two routes that could answer the same request, a path that doesn't parse, and a name used twice are all errors.
+4. It checks the routes and the middleware. Two routes that could answer the same request, a path that doesn't parse, a name used twice, a trusted proxy that isn't an address, and a `SESSION_DRIVER` that no session store handles are all errors.
 
-`laravel.New` returns an error that lists every problem it found, and `main` prints it and exits. An invalid setting or a route conflict stops the application before it accepts a request, not when a visitor reaches the broken page.
+`laravel.New` returns an error that lists every problem it found, and `laravel.Run` prints it and exits with status `1`. An invalid setting or a route conflict stops the application before it accepts a request, not when a visitor reaches the broken page.
 
 The application that `laravel.New` returns is an `http.Handler`. Nothing in it is global, so a test can build as many applications as it likes, and each has its own routes, sessions, and configuration.
 
 <a name="running-a-command"></a>
 ### Running a command
 
-`app.Run` reads the command from the command line. With no command it runs `serve`, which listens on `SERVER_HOST` and `SERVER_PORT` and answers requests until the process is told to stop. The other commands, `route:list` and `key:generate`, do their work and return.
+`Run` then reads the command from the command line. With no command it runs `serve`, which listens on `SERVER_HOST` and `SERVER_PORT` and answers requests until the process is told to stop. The other commands, `route:list` and `key:generate`, do their work and return.
 
 Before it runs the command, `Run` makes the application's logger the default `slog` logger, and sets the variables from `.env` in the process's environment, so libraries that read the environment themselves see them too.
 
