@@ -171,7 +171,7 @@ Turn debug mode on in `.env` on your machine, and keep it off in production. It'
 <a name="the-base-path"></a>
 ## The base path
 
-Laravel resolves the `public` and `storage` directories, and relative paths you give to [`web.File` and `web.Download`](responses.md#files), against your application's base path. While you develop, the base path is the directory that holds your `go.mod` file, wherever you run `go run` or `go test` from. A deployed binary has no `go.mod` file beside it, so the base path is the directory you start it from.
+Laravel resolves the `public`, `resources/views`, and `storage` directories, and relative paths you give to [`web.File` and `web.Download`](responses.md#files), against your application's base path. While you develop, the base path is the directory that holds your `go.mod` file, wherever you run `go run` or `go test` from. A deployed binary has no `go.mod` file beside it, so the base path is the directory you start it from.
 
 To keep those directories elsewhere, set `APP_BASE_PATH` to their parent directory:
 
@@ -179,7 +179,7 @@ To keep those directories elsewhere, set `APP_BASE_PATH` to their parent directo
 APP_BASE_PATH=/var/www/app
 ```
 
-The `.env` file is the exception. Laravel always reads it from the directory that holds `go.mod`, or from the directory you start a deployed binary in, because `.env` is where `APP_BASE_PATH` itself may be set.
+The `.env` file is the exception. Laravel always reads and writes it in the directory that holds `go.mod`, or in the directory you start a deployed binary in, because `.env` is where `APP_BASE_PATH` itself may be set.
 
 <a name="configuration-in-tests"></a>
 ## Configuration in tests
