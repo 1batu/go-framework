@@ -25,7 +25,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Every form and API endpoint receives input you can't trust. A sign-up form may arrive without an email address, and an API client may order `-3` of a product. Laravel lets you describe the input you expect as a Go struct, give it rules, and fill the struct only when the input passes. When it doesn't, Laravel sends the response that fits the request, such as a redirect back to the form with the errors, so the rest of your handler sees only input that passed.
+Every form and API endpoint receives input you can't trust. A sign-up form may arrive without an email address, and an API client may order `-3` of a product. Laravel lets you describe the input you expect as a Go struct, give it rules, and fill it from the request in one call. When the input fails, Laravel sends the response that fits the request, such as a redirect back to the form with the errors, so the rest of your handler sees only input that passed.
 
 Laravel includes rules for text, numbers, dates, formats such as email addresses, and uploaded files, and you may write your own. Let's start with a complete example.
 
@@ -97,7 +97,20 @@ func Store(r *web.Request) *web.Response {
 
 `Validate` fills the struct and checks the input against the rules. When the input fails, it returns an error that you pass to `web.Fail` as it is, and Laravel answers as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
 
-A `string` field accepts only text, and an `int` field accepts only whole numbers, so you don't need rules for the type. A value of the wrong type, such as `age=abc`, fails with a message such as "The age field must be an integer.", and the field's rules don't run.
+A `string` field accepts only text, and an `int` field accepts only whole numbers, so you don't need rules for the type. A value of the wrong type, such as `age=abc`, fails the rule that the field's type stands for, with that rule's message, such as "The age field must be an integer.", and the field's other rules don't run:
+
+| Field type | Fails as |
+| --- | --- |
+| `string` | `string` |
+| `int` and the other integer types | `integer`, or `min` for a negative number in an unsigned field |
+| `float64`, `float32` | `numeric` |
+| `bool` | `boolean` |
+| A struct or a map | `array` |
+| A slice | `list` |
+| `*web.Upload`, `[]*web.Upload` | `file` |
+| A type with an `UnmarshalText` method, such as `time.Time` | `invalid` |
+
+So a [custom message](#custom-messages-and-labels) such as `"age.integer"` replaces the message for text in an `int` field.
 
 A rule key that names no field of the struct, such as a misspelled `"tilte"`, panics the first time the form is validated, with the key in the message. Your tests catch it before a visitor does.
 
@@ -142,7 +155,7 @@ When validation fails, Laravel answers based on the request:
 - A request that [expects JSON](requests.md#content-negotiation), or a route in the `api` group, gets a `422 Unprocessable Content` with the errors as JSON.
 - A browser request to a route without a session can't carry errors through a redirect, so it gets the `422` error page.
 
-The JSON response has a `message` with the first error and a count of the rest, and an `errors` object with each field's messages. Nested fields use dots in their keys:
+The JSON response has a `message` with the first error and a count of the rest, and an `errors` object with each field's messages, in the order the struct declares the fields. Nested fields use dots in their keys:
 
 ```json
 {
@@ -235,8 +248,8 @@ To reject input for a reason no rule covers, such as an email address another ac
 
 ```go
 if store.EmailTaken(r.Context(), form.Email) {
-	return web.Fail(&web.InputError{Fields: map[string][]string{
-		"email": {"That email is already registered."},
+	return web.Fail(&web.InputError{Fields: validation.Errors{
+		{Field: "email", Messages: []string{"That email is already registered."}},
 	}})
 }
 ```

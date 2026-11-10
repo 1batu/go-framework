@@ -190,7 +190,8 @@ func (f Field) Items() []Field {
 		value, _ := childOf(f.Value, key)
 		items[i] = Field{Path: f.Path + "." + key, Value: value, Present: true, pattern: f.pattern + ".*", stars: append(f.stars[:len(f.stars):len(f.stars)], key), run: f.run}
 		if f.typ != nil {
-			items[i].typ, _, _ = walk(f.typ, "*")
+			place, _ := walk(f.typ, "*")
+			items[i].typ = place.typ
 		}
 	}
 
@@ -213,7 +214,8 @@ func (f Field) Other(path string) Field {
 	other := Field{Path: concrete, pattern: path, stars: f.stars, run: f.run}
 	if f.run != nil {
 		other.Value, other.Present = lookup(f.run.data, concrete)
-		other.typ, _, _ = walk(f.run.root, concrete)
+		place, _ := walk(f.run.root, concrete)
+		other.typ = place.typ
 	}
 
 	return other
@@ -255,11 +257,12 @@ func sameness(value any) string {
 // Label returns the field's name as messages show it: its label from
 // [Labels], or else its path with spaces for underscores.
 func (f Field) Label() string {
-	if f.run == nil {
-		return Labels(nil).For(f.Path)
+	var labels Labels
+	if f.run != nil {
+		labels = f.run.validator.Labels
 	}
 
-	return f.run.validator.Labels.For(f.Path)
+	return labels.of(f.Path)
 }
 
 // Fail returns a [Failure] with a message, for a rule of your own. The

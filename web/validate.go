@@ -5,6 +5,7 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/laravel/go-framework/validation"
 )
@@ -44,7 +45,7 @@ func (r *Request) ValidateIn(bag string, dst any, more ...validation.Rules) erro
 	}
 	for _, rules := range more {
 		for key, added := range rules {
-			v.Rules[key] = append(v.Rules[key], added...)
+			v.Rules[key] = slices.Concat(v.Rules[key], added)
 		}
 	}
 	if form, ok := dst.(interface{ Messages() validation.Messages }); ok {
@@ -70,7 +71,7 @@ func (r *Request) check(bag string, dst any, v validation.Validator) error {
 	}
 
 	in := r.state.input
-	b := binder{files: in.files, problems: map[string][]string{}, label: v.Labels.For}
+	b := binder{files: in.files, failed: map[string]validation.Failure{}}
 	b.decode(target.Elem(), in.data, "")
 
 	files := make(map[string][]validation.File, len(in.files))
@@ -84,7 +85,7 @@ func (r *Request) check(bag string, dst any, v validation.Validator) error {
 		Data:    in.data,
 		Files:   files,
 		Type:    target.Elem().Type(),
-		Invalid: b.problems,
+		Invalid: b.failed,
 	})
 	if err != nil {
 		return err
@@ -93,15 +94,7 @@ func (r *Request) check(bag string, dst any, v validation.Validator) error {
 		return nil
 	}
 
-	invalid := &InputError{Fields: make(map[string][]string, len(failed)), Bag: bag}
-	var messages []string
-	for _, field := range failed {
-		invalid.Fields[field.Field] = field.Messages
-		messages = append(messages, field.Messages...)
-	}
-	invalid.Message = summarize(messages)
-
-	return invalid
+	return &InputError{Fields: failed, Bag: bag}
 }
 
 // uploadFile is an upload as the file rules see it.

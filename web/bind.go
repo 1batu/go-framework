@@ -3,8 +3,6 @@ package web
 import (
 	"cmp"
 	"encoding"
-	"fmt"
-	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -32,10 +30,12 @@ func (r *Request) Bind(dst any) error {
 	return r.check("", dst, validation.Validator{})
 }
 
+// A binder decodes input into a struct. A value it can't store fails as
+// the rule its field's type stands for, such as integer for an int, so the
+// form's messages apply to it.
 type binder struct {
-	files    map[string][]*Upload
-	problems map[string][]string
-	label    func(path string) string
+	files  map[string][]*Upload
+	failed map[string]validation.Failure
 }
 
 var (
@@ -45,8 +45,7 @@ var (
 )
 
 func (b *binder) fail(path, rule string) {
-	attribute := b.label(path)
-	b.problems[path] = append(b.problems[path], fmt.Sprintf("The %s field %s.", attribute, rule))
+	b.failed[path] = validation.Failure{Rule: rule}
 }
 
 func (b *binder) decode(target reflect.Value, value any, path string) {
@@ -55,7 +54,7 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 	case fileType, filesType:
 		switch {
 		case len(files) == 0 && value != nil:
-			b.fail(path, "must be a file")
+			b.fail(path, "file")
 		case target.Type() == filesType:
 			target.Set(reflect.ValueOf(files))
 		case len(files) > 0:
@@ -78,7 +77,7 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 
 	if text, ok := value.(string); ok && target.CanAddr() && target.Addr().Type().Implements(textUnmarshaler) {
 		if err := target.Addr().Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(text)); err != nil {
-			b.fail(path, "is invalid")
+			b.fail(path, "invalid")
 		}
 		return
 	}
@@ -95,44 +94,47 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 		if text, ok := value.(string); ok {
 			target.SetString(text)
 		} else {
-			b.fail(path, "must be a string")
+			b.fail(path, "string")
 		}
 	case reflect.Bool:
 		if truth, ok := truth(value); ok {
 			target.SetBool(truth)
 		} else {
-			b.fail(path, "must be true or false")
+			b.fail(path, "boolean")
 		}
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		number, ok := integer(value)
 		if ok && !target.OverflowInt(number) {
 			target.SetInt(number)
 		} else {
-			b.fail(path, "must be an integer")
+			b.fail(path, "integer")
 		}
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		number, ok := integer(value)
-		if ok && number >= 0 && !target.OverflowUint(uint64(number)) {
+		switch {
+		case ok && number < 0:
+			b.failed[path] = validation.Failure{Rule: "min", Replace: map[string]string{"min": "0"}}
+		case ok && !target.OverflowUint(uint64(number)):
 			target.SetUint(uint64(number))
-		} else {
-			b.fail(path, "must be a positive integer")
+		default:
+			b.fail(path, "integer")
 		}
 	case reflect.Float32, reflect.Float64:
-		if number, ok := float(value); ok && !target.OverflowFloat(number) {
+		if number, ok := (validation.Field{Value: value}).Number(); ok && !target.OverflowFloat(number) {
 			target.SetFloat(number)
 		} else {
-			b.fail(path, "must be a number")
+			b.fail(path, "numeric")
 		}
 	case reflect.Struct:
 		if fields, ok := value.(map[string]any); ok {
 			b.decodeStruct(target, fields, path)
 		} else {
-			b.fail(path, "must be an object")
+			b.fail(path, "array")
 		}
 	case reflect.Slice:
 		keys, items, ok := list(value)
 		if !ok {
-			b.fail(path, "must be a list")
+			b.fail(path, "list")
 			return
 		}
 		target.Set(reflect.MakeSlice(target.Type(), len(items), len(items)))
@@ -142,7 +144,7 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 	case reflect.Map:
 		fields, ok := value.(map[string]any)
 		if !ok || target.Type().Key().Kind() != reflect.String {
-			b.fail(path, "must be an object")
+			b.fail(path, "array")
 			return
 		}
 		target.Set(reflect.MakeMapWithSize(target.Type(), len(fields)))
@@ -218,20 +220,6 @@ func integer(value any) (int64, bool) {
 	case string:
 		number, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 		return number, err == nil
-	}
-
-	return 0, false
-}
-
-func float(value any) (float64, bool) {
-	switch value := value.(type) {
-	case float64:
-		return value, true
-	case string:
-		// JSON has no NaN or Infinity, so a response that held one would
-		// fail to encode.
-		number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		return number, err == nil && !math.IsNaN(number) && !math.IsInf(number, 0)
 	}
 
 	return 0, false
