@@ -484,6 +484,31 @@ func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 	})
 }
 
+func TestOnlyTheOutermostTransactionRetriesADeadlock(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		attempts := 0
+		deadlock := func(*db.DB) error {
+			attempts++
+			return &db.QueryError{SQL: "update dbtest_posts set votes = 1", Err: errors.New("deadlock"), Failure: db.Deadlock}
+		}
+
+		if err := conn.TransactionWithAttempts(ctx, 3, deadlock); db.FailureOf(err) != db.Deadlock || attempts != 3 {
+			t.Errorf("the transaction ran %d times and returned %v, want 3 runs and the deadlock", attempts, err)
+		}
+
+		// MySQL rolls back the whole transaction on a deadlock, so a
+		// savepoint that ran again would write outside any transaction.
+		attempts = 0
+		err := conn.Transaction(ctx, func(tx *db.DB) error {
+			return tx.TransactionWithAttempts(ctx, 3, deadlock)
+		})
+		if db.FailureOf(err) != db.Deadlock || attempts != 1 {
+			t.Errorf("the savepoint ran %d times and returned %v, want 1 run and the deadlock", attempts, err)
+		}
+	})
+}
+
 func TestToSQLWritesEachDialect(t *testing.T) {
 	cases := []struct {
 		url  string
