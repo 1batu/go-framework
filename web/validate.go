@@ -5,6 +5,7 @@ import (
 	"io"
 	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/laravel/go-framework/validation"
 )
@@ -44,7 +45,7 @@ func (r *Request) ValidateIn(bag string, dst any, more ...validation.Rules) erro
 	}
 	for _, rules := range more {
 		for key, added := range rules {
-			v.Rules[key] = append(v.Rules[key], added...)
+			v.Rules[key] = slices.Concat(v.Rules[key], added)
 		}
 	}
 	if form, ok := dst.(interface{ Messages() validation.Messages }); ok {

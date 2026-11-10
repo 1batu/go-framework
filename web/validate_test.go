@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/laravel/go-framework/validation"
@@ -48,4 +49,45 @@ func TestValidateUsesTheFormsLabelsAndMessagesThenTheRulesPassedIn(t *testing.T)
 			"The nick field must not be greater than 10 characters.",
 			"The nick field must only contain letters.",
 		})
+}
+
+// teamNameRules is shared by the forms that name a team. Built by append, it
+// has room for one more rule.
+var teamNameRules = append([]validation.Rule{rule.Required, rule.String}, rule.AlphaDash)
+
+type renameTeam struct {
+	Name string `json:"name"`
+}
+
+func (renameTeam) Rules() validation.Rules {
+	return validation.Rules{"name": teamNameRules}
+}
+
+func TestRulesPassedInDontLeakIntoAnotherRequestsRules(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		limit := 10
+		if r.URL.Query().Has("free") {
+			limit = 4
+		}
+		var form renameTeam
+		if err := r.Validate(&form, validation.Rules{"name": {rule.Max(limit)}}); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.NoContent()
+	})
+
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Go(func() {
+			path, want := "/", http.StatusNoContent
+			if i%2 == 0 {
+				path, want = "/?free", http.StatusUnprocessableEntity
+			}
+			if res := c.PostJSON(path, map[string]any{"name": "laravel"}); res.Status != want {
+				t.Errorf("POST %s is %d, want %d", path, res.Status, want)
+			}
+		})
+	}
+	wg.Wait()
 }
