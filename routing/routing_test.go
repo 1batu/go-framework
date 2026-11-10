@@ -285,7 +285,7 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 	want := []web.Route{
 		{Name: "users.show", URI: "/users/{user}", Methods: []string{"GET", "HEAD"}, Handler: "github.com/laravel/go-framework/routing_test.showUser"},
 		{URI: "/", Domain: "{account}.example.com", Methods: []string{"POST"}, Handler: "github.com/laravel/go-framework/routing_test.say.func1"},
-		{URI: "/metrics", Handler: "http.HandlerFunc"},
+		{URI: "/metrics", Handler: "http.HandlerFunc", Standard: true},
 		{URI: "/here", Handler: "redirect to /there"},
 		{URI: "/about", Methods: []string{"GET", "HEAD"}, Handler: "view about"},
 		{URI: "/pricing", Methods: []string{"GET", "HEAD"}, Handler: "inertia Pricing"},

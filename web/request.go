@@ -93,6 +93,10 @@ type Route struct {
 	// Handler is the name of the route's handler, such as
 	// app/handlers/users.Show.
 	Handler string
+	// Standard reports whether a standard [http.Handler] answers the route,
+	// as one the router's Handle mounts. The handler reads the body
+	// itself, so [Request.ParseInput] leaves it unread.
+	Standard bool
 }
 
 // Limits bound what a request may send. A limit below zero means no limit.

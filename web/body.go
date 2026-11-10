@@ -17,10 +17,10 @@ import (
 	"strings"
 )
 
-// readBody reads the body by its content type. Any other type has no input,
-// and its body is left for the handler to read.
+// readBody reads the body by its content type. A body of any other type,
+// or one a standard handler reads, has no input and is left for the handler.
 func (r *Request) readBody() (map[string]any, error) {
-	if r.Body == nil || r.Body == http.NoBody {
+	if r.Body == nil || r.Body == http.NoBody || r.state.route.Standard {
 		return nil, nil
 	}
 
