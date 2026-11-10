@@ -34,11 +34,10 @@ import (
 
 // schema is what the package knows about a model type.
 type schema struct {
-	name     string
-	table    string
-	fields   []field
-	byColumn map[string]field
-	key      field
+	name   string
+	table  string
+	fields []field
+	key    field
 	// createdAt and updatedAt are the timestamp fields, or nil.
 	createdAt, updatedAt *field
 }
@@ -62,7 +61,7 @@ func schemaOf[T any]() *schema {
 		panic(fmt.Sprintf("model: a model is a struct with an ID field, but %s is a %s", t, t.Kind()))
 	}
 
-	s := &schema{name: t.Name(), table: tableName(t), byColumn: map[string]field{}}
+	s := &schema{name: t.Name(), table: tableName(t)}
 	if named, ok := any(new(T)).(interface{ TableName() string }); ok {
 		s.table = named.TableName()
 	}
@@ -73,7 +72,6 @@ func schemaOf[T any]() *schema {
 		_, options, _ := strings.Cut(structField.Tag.Get("db"), ",")
 		field := field{column: f.Column, index: f.Index, typ: structField.Type, fallback: slices.Contains(strings.Split(options, ","), "default")}
 		s.fields = append(s.fields, field)
-		s.byColumn[f.Column] = field
 
 		switch {
 		case hasID && slices.Equal(f.Index, id.Index):
@@ -140,7 +138,7 @@ func plural(word string) string {
 // has. Column names are part of the program, so a typo is a bug that the
 // first test to run the query finds.
 func (s *schema) check(column string) {
-	if _, ok := s.byColumn[column]; ok {
+	if slices.ContainsFunc(s.fields, func(f field) bool { return f.column == column }) {
 		return
 	}
 
