@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -482,20 +483,23 @@ func TestOpenNamesTheMissingDriver(t *testing.T) {
 }
 
 func TestQueriesWithoutADatabaseExplainWhy(t *testing.T) {
-	conn := db.Unavailable(errors.New("set DATABASE_URL"))
+	// The bubble fails the test if Unavailable leaves a goroutine running.
+	synctest.Test(t, func(t *testing.T) {
+		conn := db.Unavailable(errors.New("set DATABASE_URL"))
 
-	var titles []string
-	err := conn.Table("posts").Pluck(context.Background(), "title", &titles)
-	if err == nil || err.Error() != "set DATABASE_URL" {
-		t.Errorf("got %v, want the unavailable database's error", err)
-	}
+		var titles []string
+		err := conn.Table("posts").Pluck(context.Background(), "title", &titles)
+		if err == nil || err.Error() != "set DATABASE_URL" {
+			t.Errorf("got %v, want the unavailable database's error", err)
+		}
 
-	// Code that sqlc generates reads one row through QueryRowContext.
-	var count int
-	err = conn.QueryRowContext(context.Background(), "select count(*) from posts").Scan(&count)
-	if err == nil || !strings.Contains(err.Error(), "set DATABASE_URL") {
-		t.Errorf("QueryRowContext returned %v, want the unavailable database's error", err)
-	}
+		// Code that sqlc generates reads one row through QueryRowContext.
+		var count int
+		err = conn.QueryRowContext(context.Background(), "select count(*) from posts").Scan(&count)
+		if err == nil || !strings.Contains(err.Error(), "set DATABASE_URL") {
+			t.Errorf("QueryRowContext returned %v, want the unavailable database's error", err)
+		}
+	})
 }
 
 func TestSQLiteResolvesRelativePathsAgainstTheBasePath(t *testing.T) {

@@ -191,12 +191,11 @@ func redact(rawURL string) string {
 // Unavailable returns a DB whose every query fails with err. An application
 // without a database URL gets one, so a query explains what's missing.
 func Unavailable(err error) *DB {
-	// The pool's connections fail with err too, so a *sql.Row from
-	// QueryRowContext, which can't carry an error of its own, reports it.
-	return &DB{pool: sql.OpenDB(failing{err}), err: err}
+	return &DB{err: err}
 }
 
-// failing is a connector whose connections fail with its error.
+// failing is a connector whose connections fail with its error, for a
+// *sql.Row that reports it.
 type failing struct{ err error }
 
 func (f failing) Connect(context.Context) (driver.Conn, error) { return nil, f.err }
@@ -252,8 +251,9 @@ func (d *DB) Dialect() Dialect {
 	return d.dialect
 }
 
-// Pool returns the underlying pool, for a library that needs a *sql.DB. Its
-// queries don't join a transaction this DB is on.
+// Pool returns the underlying pool, for a library that needs a *sql.DB, or
+// nil when the database is [Unavailable]. Its queries don't join a
+// transaction this DB is on.
 func (d *DB) Pool() *sql.DB {
 	return d.pool
 }
@@ -338,6 +338,11 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 // QueryRowContext runs a query that returns at most one row, as written.
 // The row's Scan returns any error.
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if d.err != nil {
+		pool := sql.OpenDB(failing{d.err})
+		defer pool.Close()
+		return pool.QueryRowContext(ctx, query)
+	}
 	start := time.Now()
 	defer func() { _ = d.finish(ctx, query, start, nil) }()
 
