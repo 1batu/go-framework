@@ -54,6 +54,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/postgres"
 
+	"app/database/migrations"
 	"app/routes"
 )
 
@@ -64,7 +65,8 @@ func Options() laravel.Options {
 			API:    routes.API,
 			Health: "/up",
 		},
-		Drivers: []db.Driver{postgres.Driver},
+		Drivers:    []db.Driver{postgres.Driver},
+		Migrations: migrations.All,
 	}
 }
 ```
