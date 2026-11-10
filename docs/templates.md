@@ -113,6 +113,8 @@ Inside a loop, `$` is still the view's whole data, so `{{$.title}}` reads a fiel
 <a name="setting-variables"></a>
 ### Setting variables
 
+To name a value you use more than once, assign it to a variable. A variable lasts until the end of the block it's set in:
+
 ```html
 {{$count := len .orders}}
 <p>You have {{$count}} orders.</p>
@@ -217,7 +219,7 @@ Every view may call these functions, which know the current request:
 </head>
 ```
 
-`viteReactRefresh` is for React and renders nothing without the development server. Before your first build, `vite` writes an HTML comment and logs a warning, so pages still render in tests. Outside debug mode, Laravel reads the build once, so restart your application after you deploy a new one.
+`viteReactRefresh` is for React and renders nothing without the development server. Until you run `npm run build` or `npm run dev`, `vite` writes an HTML comment in place of the tags and logs a warning, so a page with no styles usually means there's no build yet. Outside debug mode, Laravel reads the build once, so restart your application after you deploy a new one.
 
 <a name="urls"></a>
 ### URLs
@@ -289,15 +291,30 @@ For a form whose errors go in a [named bag](validation.md#pages-with-several-for
 To give every view a function of your own, such as one that formats prices, pass it to the `ViewFuncs` option in `bootstrap/app.go`:
 
 ```go
-return laravel.Options{
-	Routes: laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
-	ViewFuncs: template.FuncMap{
-		"price": func(cents int) string {
-			return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+package bootstrap
+
+import (
+	"fmt"
+	"html/template"
+
+	laravel "github.com/laravel/go-framework"
+
+	"app/routes"
+)
+
+func Options() laravel.Options {
+	return laravel.Options{
+		Routes: laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
+		ViewFuncs: template.FuncMap{
+			"price": func(cents int) string {
+				return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+			},
 		},
-	},
+	}
 }
 ```
+
+A view then calls it like any other function:
 
 ```html
 <p>Total: {{price .order.TotalCents}}</p>
