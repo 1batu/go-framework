@@ -233,9 +233,9 @@ func (r *run) message(field Field, failure *Failure) string {
 		"ATTRIBUTE": strings.ToUpper(label),
 	}
 	if len(field.stars) > 0 {
-		last := field.stars[len(field.stars)-1]
-		if index, err := strconv.Atoi(last); err == nil {
-			values["index"], values["position"] = last, strconv.Itoa(index+1)
+		first := field.stars[0]
+		if index, err := strconv.Atoi(first); err == nil {
+			values["index"], values["position"] = first, strconv.Itoa(index+1)
 		}
 	}
 	maps.Copy(values, failure.Replace)

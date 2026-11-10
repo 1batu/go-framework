@@ -449,7 +449,7 @@ A message key is the field's path and the rule's name in snake case, such as `ma
 | `:min`, `:max`, `:size`, `:value` | The rule's limit |
 | `:other` | The label of the field that a rule compares with |
 | `:values` | The values a rule compares with |
-| `:index`, `:position` | The list item's index, from 0, or its position, from 1 |
+| `:index`, `:position` | The index, from 0, or position, from 1, of the item that the key's first `*` stands for |
 
 <a name="custom-rules"></a>
 ## Custom rules

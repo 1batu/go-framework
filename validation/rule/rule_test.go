@@ -14,10 +14,11 @@ import (
 )
 
 type item struct {
-	SKU      string  `json:"sku"`
-	Quantity int     `json:"quantity"`
-	Price    float64 `json:"price"`
-	Cost     float64 `json:"cost"`
+	SKU      string   `json:"sku"`
+	Quantity int      `json:"quantity"`
+	Price    float64  `json:"price"`
+	Cost     float64  `json:"cost"`
+	Tags     []string `json:"tags"`
 }
 
 type order struct {
@@ -286,17 +287,19 @@ func TestFieldsAreOrderedLikeTheStruct(t *testing.T) {
 func TestMessagesAndLabelsReplaceTheDefaults(t *testing.T) {
 	failed, err := validation.Validator{
 		Rules: validation.Rules{
-			"name":        {rule.Required, rule.Min(3)},
-			"items.*.sku": {rule.Required},
-			"email":       {rule.Required},
+			"name":           {rule.Required, rule.Min(3)},
+			"items.*.sku":    {rule.Required},
+			"items.*.tags.*": {rule.Required},
+			"email":          {rule.Required},
 		},
 		Messages: validation.Messages{
-			"name.required":        "Tell us your name.",
-			"items.*.sku.required": "Item #:position needs a SKU.",
+			"name.required":           "Tell us your name.",
+			"items.*.sku.required":    "Item #:position needs a SKU.",
+			"items.*.tags.*.required": "Item #:position has a blank tag.",
 		},
 		Labels: validation.Labels{"email": "email address"},
 	}.Validate(t.Context(), validation.Input{
-		Data: map[string]any{"items": []any{map[string]any{}, map[string]any{}}},
+		Data: map[string]any{"items": []any{map[string]any{}, map[string]any{"tags": []any{nil, "go"}}}},
 		Type: reflect.TypeFor[order](),
 	})
 	if err != nil {
@@ -307,6 +310,7 @@ func TestMessagesAndLabelsReplaceTheDefaults(t *testing.T) {
 		{Field: "name", Messages: []string{"Tell us your name."}},
 		{Field: "items.0.sku", Messages: []string{"Item #1 needs a SKU."}},
 		{Field: "items.1.sku", Messages: []string{"Item #2 needs a SKU."}},
+		{Field: "items.1.tags.0", Messages: []string{"Item #2 has a blank tag."}},
 		{Field: "email", Messages: []string{"The email address field is required."}},
 	}
 	if diff := cmp.Diff(want, failed); diff != "" {
