@@ -50,6 +50,10 @@ type Error struct {
 //		return web.Fail(err)
 //	}
 //
+// Outside debug mode, a server error's response says only "Server Error".
+// In debug mode, it shows the error's message and Go type, and a panic's
+// stack, which JSON holds in its exception and trace keys.
+//
 // A test that calls a handler itself gets the response before it is
 // rendered: its Status is [StatusOf] err, and [Response.Cause] returns err.
 func Fail(err error) *Response {
@@ -165,7 +169,8 @@ func recovered(value any) error {
 }
 
 // A Responder is an error that builds its own response. The kernel calls
-// Respond in place of its own error page.
+// Respond in place of its own error page. When Respond returns nil, or a
+// response that fails to render, the error renders as any other does.
 type Responder interface {
 	Respond(r *Request) *Response
 }
@@ -174,12 +179,16 @@ type Responder interface {
 // field is optional.
 type Errors struct {
 	// Ignore reports whether err should go unreported. Only server errors
-	// are reported to begin with, and not an [Error] without a cause.
+	// are reported to begin with, and not an [Error] without a cause, nor
+	// an error that the visitor leaving caused. A route's timeout is
+	// reported once, as a 503.
 	Ignore func(err error) bool
 	// Report is called with each reported error, after it is logged. Send it
 	// to your error tracker here.
 	Report func(r *Request, err error)
-	// Render returns the response for err, or nil to use the default.
+	// Render returns the response for err, or nil to use the default. When
+	// its response fails to render, such as JSON that doesn't encode, the
+	// default is used.
 	Render func(r *Request, err error) *Response
 	// Respond is called with every error response, the default ones
 	// included, and returns the response to send.

@@ -167,7 +167,9 @@ const (
 
 // Log holds the logger's settings.
 type Log struct {
-	// Level is the lowest level that is logged, from LOG_LEVEL.
+	// Level is the lowest level that is logged, from LOG_LEVEL: debug,
+	// info, warning, or error. It also accepts warn for warning, notice for
+	// info, and critical, alert, and emergency for error.
 	Level slog.Level
 	// Format is text or json, from LOG_FORMAT.
 	Format string
