@@ -18,7 +18,9 @@ import (
 // Get and First scan rows into structs by column name: a field's column is
 // its name in snake case, so CreatedAt reads created_at, or the name in its
 // db tag, as in db:"email_address". Columns without a field are ignored, and
-// NULL scans into a pointer field as nil.
+// NULL scans into a pointer field as nil. A query that reads every column,
+// with no Select or a Select of whole tables such as "posts.*", fails when
+// a field has no column, so a misspelled tag is an error.
 //
 // Every value is bound as a parameter. Column and table names are quoted, so
 // they may come from a list your code checks, but never pass input as an
@@ -35,10 +37,11 @@ type Query struct {
 	groups   []string
 	havings  []condition
 	orders   []Expr
-	limit    int
-	offset   int
-	lock     string
-	err      error
+	// limit is the most rows to read, or nil for every row.
+	limit  *int
+	offset int
+	lock   string
+	err    error
 }
 
 type condition struct {
@@ -365,10 +368,11 @@ func (q *Query) order(order Expr) *Query {
 	return c
 }
 
-// Limit reads at most n rows.
+// Limit reads at most n rows. Zero or less reads none.
 func (q *Query) Limit(n int) *Query {
 	c := q.clone()
-	c.limit = n
+	n = max(n, 0)
+	c.limit = &n
 
 	return c
 }

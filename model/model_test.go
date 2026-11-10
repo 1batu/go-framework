@@ -597,6 +597,28 @@ func TestTablesAreTheTypesPluralSnakeCaseName(t *testing.T) {
 	}
 }
 
+// Misspelled reads modeltest_posts with a field whose column doesn't exist.
+type Misspelled struct {
+	ID          int64
+	Title       string
+	PublishedOn *time.Time
+}
+
+func (Misspelled) TableName() string { return "modeltest_posts" }
+
+func TestAFieldWithoutAColumnIsAnError(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		want := "modeltest_posts has no column published_on for Misspelled.PublishedOn"
+
+		if _, err := model.Query[Misspelled](conn).OrderBy("id").Get(t.Context()); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Get returned %v, want an error naming the field", err)
+		}
+		if _, err := model.Find[Misspelled](t.Context(), conn, "999999"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Find of a missing row returned %v, want an error naming the field", err)
+		}
+	})
+}
+
 func TestUnknownColumnsPanicWithTheModelsColumns(t *testing.T) {
 	conn := db.Unavailable(nil)
 	want := `model: Post has no column "titel": its columns are id, title, slug, body, votes, status, published_at, created_at, updated_at`

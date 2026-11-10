@@ -240,7 +240,7 @@ func (b *Builder[T]) Sole(ctx context.Context) (T, error) {
 }
 
 // Count returns how many models match.
-func (b *Builder[T]) Count(ctx context.Context) (int64, error) {
+func (b *Builder[T]) Count(ctx context.Context) (int, error) {
 	return b.query.Count(ctx)
 }
 

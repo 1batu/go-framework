@@ -300,7 +300,7 @@ These rules check whether a field is there, so they run even when it's missing o
 | `MinDigits(4)`, `MaxDigits(6)` | At least 4 digits, or at most 6 |
 | `String` | Text, for a field of type `any` |
 
-`In` and `NotIn` also take the constants of a Go enum type. They compare each constant as a request sends it: its `MarshalText` form if the type has one, otherwise its number or string. So `rule.In(StatusDraft, StatusPublished)` on an `int` enum passes `0` and `1`, whatever the type's `String` method returns.
+`In` and `NotIn` also take the constants of a Go enum type. They compare each constant as a request sends it: its `MarshalText` form if the type has one, otherwise its number or string. So `rule.In(StatusDraft, StatusPublished)` on an `int` enum passes `0` and `1`, whatever the type's `String` method returns. The values in one call share a type, which the `rule.Scalar` constraint describes, so spread a `[]string` into `In` rather than a `[]any`.
 
 <a name="sizes-and-numbers"></a>
 ### Sizes and numbers
@@ -516,7 +516,7 @@ A rule that compares with another field may use a `*` in that field's path, and 
 <a name="custom-messages-and-labels"></a>
 ## Custom messages and labels
 
-Messages name a field by its path, with spaces for underscores, so `last_name` reads "last name". To name fields yourself, or to replace a rule's message, give the struct a `Labels` method, a `Messages` method, or both:
+Messages name a field by its path in lowercase words, so `last_name` and `lastName` both read "last name". To name fields yourself, or to replace a rule's message, give the struct a `Labels` method, a `Messages` method, or both:
 
 ```go
 func (StorePost) Labels() validation.Labels {

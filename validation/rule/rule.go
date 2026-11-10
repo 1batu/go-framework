@@ -78,9 +78,9 @@ type bail struct{}
 func (bail) Validate(context.Context, validation.Field) error { return nil }
 func (bail) Bail() bool                                       { return true }
 
-// A number is any Go number, so Max(limit) works for an int limit and a
+// A Number is any Go number, so Max(limit) works for an int limit and a
 // float64 one alike.
-type number interface {
+type Number interface {
 	~int | ~int8 | ~int16 | ~int32 | ~int64 |
 		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 |
 		~float32 | ~float64

@@ -155,7 +155,7 @@ Once you've declared a model and created its table, you may retrieve its rows. S
 | `First(ctx)` | `Post`, or a `*db.NotFoundError` when no post matches |
 | `Find(ctx, key)` | `Post` whose ID is `key`, or a `*db.NotFoundError` |
 | `Sole(ctx)` | `Post`, or an error unless exactly one post matches |
-| `Count(ctx)` | `int64` |
+| `Count(ctx)` | `int` |
 | `Exists(ctx)` | `bool` |
 | `Pluck[V](ctx, column)` | `[]V`, one column of each post |
 
