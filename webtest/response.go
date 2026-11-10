@@ -27,6 +27,7 @@ type Response struct {
 	Request *web.Request
 
 	cookies []*http.Cookie
+	client  *Client
 	t       testing.TB
 }
 

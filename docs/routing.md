@@ -4,6 +4,7 @@
     - [The default route files](#the-default-route-files)
     - [Available router methods](#available-router-methods)
     - [Redirect routes](#redirect-routes)
+    - [View and Inertia routes](#view-and-inertia-routes)
     - [Listing your routes](#listing-your-routes)
 - [Route parameters](#route-parameters)
     - [Optional parameters](#optional-parameters)
@@ -132,6 +133,17 @@ The destination may reuse the route's parameters:
 
 ```go
 route.Redirect("/u/{user}", "/users/{user}/profile")
+```
+
+<a name="view-and-inertia-routes"></a>
+### View and Inertia routes
+
+When a route only shows a page, you don't need a handler. `View` renders a [view](views.md), and `Inertia` renders an [Inertia page component](inertia.md), each with no data of its own:
+
+```go
+route.View("/about", "about")
+
+route.Inertia("/pricing", "Pricing")
 ```
 
 <a name="listing-your-routes"></a>

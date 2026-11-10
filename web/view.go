@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"html/template"
 	"io"
-	"maps"
 
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
@@ -62,41 +61,38 @@ func (res *Response) Fragment(name string) *Response {
 	return res
 }
 
-// WithViewFuncs replaces some of a view's functions for this response, such
-// as the inertia function in an Inertia page's root view. Each name must be
-// one views already have.
-func (res *Response) WithViewFuncs(funcs template.FuncMap) *Response {
-	if res.view != nil {
-		res.view.funcs = funcs
-	}
-
-	return res
-}
-
 // viewRender is what a view response renders.
 type viewRender struct {
 	name     string
 	fragment string
 	data     any
-	funcs    template.FuncMap
 }
 
 func (res *Response) renderView(r *Request) error {
+	html, err := r.render(res.view.name, res.view.fragment, res.view.data)
+	res.Body = html
+
+	return err
+}
+
+// RenderView renders a view with the request's helpers and returns its
+// HTML, for a response type of your own that wraps a page in a view.
+func (r *Request) RenderView(name string, data any) ([]byte, error) {
+	return r.render(name, "", data)
+}
+
+func (r *Request) render(name, fragment string, data any) ([]byte, error) {
 	views := r.state.kernel.views()
 	if views == nil {
-		return fmt.Errorf("web: can't render the view %s: the application has no views", res.view.name)
+		return nil, fmt.Errorf("web: can't render the view %s: the application has no views", name)
 	}
-
-	funcs := r.viewFuncs()
-	maps.Copy(funcs, res.view.funcs)
 
 	var html bytes.Buffer
-	if err := views.Render(&html, res.view.name, res.view.fragment, res.view.data, funcs); err != nil {
-		return err
+	if err := views.Render(&html, name, fragment, data, r.viewFuncs()); err != nil {
+		return nil, err
 	}
-	res.Body = html.Bytes()
 
-	return nil
+	return html.Bytes(), nil
 }
 
 // viewHelpers are the functions every view may call. Their parse-time
@@ -115,8 +111,6 @@ func viewHelpers() template.FuncMap {
 		"session":          func(string) any { return nil },
 		"vite":             func(...string) (template.HTML, error) { return "", nil },
 		"viteReactRefresh": func() template.HTML { return "" },
-		"inertia":          func() template.HTML { return "" },
-		"inertiaHead":      func() template.HTML { return "" },
 	}
 }
 

@@ -34,6 +34,7 @@ type Response struct {
 	pending []func(r *Request, res *Response) error
 	err     error
 	view    *viewRender
+	cause   error
 }
 
 type flashed struct {
@@ -133,6 +134,30 @@ func (r *Request) previousURL() string {
 	}
 
 	return r.Root() + "/"
+}
+
+// Then registers a function that finishes the response once it meets its
+// request, before middleware that runs around the route sees it. A response
+// type of your own uses it to read the request's session or headers:
+//
+//	func Page(component string) *web.Response {
+//		return web.HTML("").Then(func(r *web.Request, res *web.Response) error {
+//			// ...
+//		})
+//	}
+//
+// An error makes the response that error's response.
+func (res *Response) Then(finish func(r *Request, res *Response) error) *Response {
+	res.pending = append(res.pending, finish)
+
+	return res
+}
+
+// Cause returns the error that Laravel rendered its own error page or JSON
+// for, or nil for any other response, including one that an error's
+// [Responder] or [Errors.Render] built.
+func (res *Response) Cause() error {
+	return res.cause
 }
 
 // WithStatus sets the status code.

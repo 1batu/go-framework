@@ -40,7 +40,8 @@ func TestDefault(t *testing.T) {
 			HTTPOnly: true,
 			SameSite: http.SameSiteLaxMode,
 		},
-		Log: config.Log{Level: slog.LevelInfo, Format: "text"},
+		Log:     config.Log{Level: slog.LevelInfo, Format: "text"},
+		Inertia: config.Inertia{SSRURL: "http://127.0.0.1:13714"},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -75,6 +76,8 @@ func TestFromEnv(t *testing.T) {
 		"SESSION_SAME_SITE":       "Strict",
 		"LOG_LEVEL":               "warning",
 		"LOG_FORMAT":              "JSON",
+		"INERTIA_SSR":             "true",
+		"INERTIA_SSR_URL":         "http://ssr.internal:13714/",
 	})
 
 	want := &config.Config{
@@ -107,7 +110,8 @@ func TestFromEnv(t *testing.T) {
 			Secure:        config.SecureNever,
 			SameSite:      http.SameSiteStrictMode,
 		},
-		Log: config.Log{Level: slog.LevelWarn, Format: "json"},
+		Log:     config.Log{Level: slog.LevelWarn, Format: "json"},
+		Inertia: config.Inertia{SSR: true, SSRURL: "http://ssr.internal:13714"},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {

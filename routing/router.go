@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -156,6 +157,18 @@ func (rt *Router) View(uri, name string) *Route {
 		return web.View(name, nil), nil
 	})
 	route.action = "view " + name
+
+	return route
+}
+
+// Inertia registers a GET route that renders an Inertia page component,
+// such as About, with no props, for pages without a handler. The route
+// needs [inertia.Middleware].
+func (rt *Router) Inertia(uri, component string) *Route {
+	route := rt.Get(uri, func(*web.Request) (*web.Response, error) {
+		return inertia.Render(component, nil), nil
+	})
+	route.action = "inertia " + component
 
 	return route
 }

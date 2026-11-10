@@ -55,9 +55,9 @@ func TestUsersCanBeCreated(t *testing.T) {
 
 ## Documentation
 
-The [documentation](docs/README.md) covers the framework, from [installation](docs/installation.md) and [routing](docs/routing.md) to [middleware](docs/middleware.md), [validation](docs/validation.md), [views](docs/views.md), [sessions](docs/session.md), [encryption](docs/encryption.md), and [testing](docs/testing.md).
+The [documentation](docs/README.md) covers the framework, from [installation](docs/installation.md) and [routing](docs/routing.md) to [middleware](docs/middleware.md), [validation](docs/validation.md), [views](docs/views.md), [Inertia](docs/inertia.md), [sessions](docs/session.md), [encryption](docs/encryption.md), and [testing](docs/testing.md).
 
-The framework has the HTTP layer, validation, and views today. The documentation's [What's next](docs/README.md#whats-next) section lists what isn't built yet.
+The framework has the HTTP layer, validation, views, and Inertia today. The documentation's [What's next](docs/README.md#whats-next) section lists what isn't built yet.
 
 ## Development
 

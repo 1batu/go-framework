@@ -232,6 +232,7 @@ func (c *Client) Do(request *http.Request) *Response {
 		Body:    recorder.Body.String(),
 		Request: captured,
 		cookies: result.Cookies(),
+		client:  c,
 		t:       c.t,
 	}
 }

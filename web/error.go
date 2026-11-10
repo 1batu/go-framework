@@ -233,14 +233,9 @@ func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
 	}
 
 	debugging := k.config().App.Debug
-	message := err.Error()
+	message := PublicMessage(r, err)
 	var withStatus *Error
-	switch {
-	case status >= 500 && !debugging:
-		message = "Server Error"
-	case errors.As(err, &withStatus):
-		message = withStatus.Error()
-	}
+	errors.As(err, &withStatus)
 
 	var res *Response
 	if r.ExpectsJSON() {
@@ -251,6 +246,7 @@ func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
 		res = HTML(errorPage(err, message, status, debugging))
 	}
 	res.Status = status
+	res.cause = err
 	if withStatus != nil {
 		maps.Copy(res.Header, withStatus.Header)
 	}
@@ -270,6 +266,20 @@ func redirectInvalid(r *Request, invalid *InputError) *Response {
 	res.finish(r)
 
 	return res
+}
+
+// PublicMessage returns the message an error's response shows the visitor:
+// the error's text, or "Server Error" for a server error outside debug mode.
+func PublicMessage(r *Request, err error) string {
+	var withStatus *Error
+	switch {
+	case StatusOf(err) >= 500 && !r.Config().App.Debug:
+		return "Server Error"
+	case errors.As(err, &withStatus):
+		return withStatus.Error()
+	}
+
+	return err.Error()
 }
 
 func errorJSON(err error, message string, status int, debugging bool) map[string]any {

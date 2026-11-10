@@ -1,0 +1,155 @@
+package inertia
+
+import (
+	"context"
+	"time"
+)
+
+// Props are a page's props, by name. A value may be any value that encodes
+// as JSON, nested Props, a [Func], which runs only when the page needs the
+// prop, or a [Prop] such as [Defer]. A key with dots, such as
+// "auth.permissions", sets a nested prop.
+type Props map[string]any
+
+// A Func computes a prop when the page needs it. A partial reload that
+// doesn't ask for the prop doesn't run it.
+type Func func(ctx context.Context) (any, error)
+
+// A Prop is a prop with a behavior, made by [Always], [Optional], [Defer],
+// [Merge], [DeepMerge], or [Once]. Its methods add more behaviors, so a
+// deferred prop may also merge:
+//
+//	"comments": inertia.Defer(loadComments).Merge().MatchOn("id"),
+type Prop struct {
+	value any
+
+	always   bool
+	optional bool
+	deferred bool
+	group    string
+	rescue   bool
+
+	merge   merging
+	matchOn []string
+
+	once    bool
+	expires time.Time
+	fresh   bool
+}
+
+type merging int
+
+const (
+	noMerge merging = iota
+	appendItems
+	prependItems
+	deepMerge
+)
+
+// Always returns a prop that a partial reload includes even when it doesn't
+// ask for it.
+func Always(value any) *Prop {
+	return &Prop{value: value, always: true}
+}
+
+// Optional returns a prop that a page receives only when a partial reload
+// asks for it.
+func Optional(fn Func) *Prop {
+	return &Prop{value: fn, optional: true}
+}
+
+// Defer returns a prop that the page loads in a request of its own, right
+// after it renders, so a slow query doesn't hold up the page. Props in the
+// same group load together, and no group is the group "default".
+func Defer(fn Func, group ...string) *Prop {
+	p := &Prop{value: fn, deferred: true, group: "default"}
+	if len(group) > 0 {
+		p.group = group[0]
+	}
+
+	return p
+}
+
+// Merge returns a prop whose items a partial reload appends to the ones the
+// page has, as for a list that loads more.
+func Merge(value any) *Prop {
+	return &Prop{value: value, merge: appendItems}
+}
+
+// DeepMerge returns a prop that a partial reload merges into the page's
+// value at every depth.
+func DeepMerge(value any) *Prop {
+	return &Prop{value: value, merge: deepMerge}
+}
+
+// Once returns a prop that the client keeps after its first load and reuses
+// on later pages that have it, until it expires.
+func Once(value any) *Prop {
+	return &Prop{value: value, once: true}
+}
+
+// Merge makes a partial reload append the prop's items to the page's.
+func (p *Prop) Merge() *Prop {
+	p.merge = appendItems
+
+	return p
+}
+
+// Prepend makes a partial reload put the prop's items before the page's.
+func (p *Prop) Prepend() *Prop {
+	p.merge = prependItems
+
+	return p
+}
+
+// DeepMerge makes a partial reload merge the prop at every depth.
+func (p *Prop) DeepMerge() *Prop {
+	p.merge = deepMerge
+
+	return p
+}
+
+// MatchOn names the fields that identify a merged prop's items, such as id,
+// so the client replaces an item it has instead of adding it again.
+func (p *Prop) MatchOn(fields ...string) *Prop {
+	p.matchOn = append(p.matchOn, fields...)
+
+	return p
+}
+
+// Once makes the client keep the prop after its first load.
+func (p *Prop) Once() *Prop {
+	p.once = true
+
+	return p
+}
+
+// Until makes a once prop expire at t, after which the client loads it
+// again.
+func (p *Prop) Until(t time.Time) *Prop {
+	p.once = true
+	p.expires = t
+
+	return p
+}
+
+// Fresh sends a once prop even when the client already has it, such as
+// after the data behind it changed.
+func (p *Prop) Fresh() *Prop {
+	p.fresh = true
+
+	return p
+}
+
+// Rescue makes a deferred prop that fails report its error and leave the
+// prop out, so the page shows its fallback instead of an error.
+func (p *Prop) Rescue() *Prop {
+	p.rescue = true
+
+	return p
+}
+
+// skipsFirstLoad reports whether a full visit leaves the prop out.
+func (p *Prop) skipsFirstLoad() bool {
+	return p.optional || p.deferred
+}

@@ -109,6 +109,7 @@ Treat the configuration as read-only once the application is built. Every reques
 | `Session.Lifetime` | `SESSION_LIFETIME` | `120` minutes | How long an idle session lasts. |
 | `Log.Level` | `LOG_LEVEL` | `info` | The lowest [log level](logging.md#log-levels) that is written. |
 | `Log.Format` | `LOG_FORMAT` | `text` | Whether log lines are `text` or `json`. |
+| `Inertia.SSR` | `INERTIA_SSR` | `false` | Whether Inertia pages [render on the server](inertia.md#server-side-rendering) first. |
 
 The `config` package's documentation lists every field with the variable it reads. The guides for [encryption](encryption.md#configuration), [the session](session.md#configuration), [logging](logging.md#configuration), and [request limits](routing.md#request-limits) cover the rest.
 

@@ -36,6 +36,7 @@ type Config struct {
 	Server  Server
 	Session Session
 	Log     Log
+	Inertia Inertia
 }
 
 // App holds the settings that describe the application itself.
@@ -151,6 +152,15 @@ type Log struct {
 	Format string
 }
 
+// Inertia holds the settings of Inertia's server-side rendering.
+type Inertia struct {
+	// SSR renders Inertia pages on the server first, from INERTIA_SSR.
+	SSR bool
+	// SSRURL is where the server-side rendering server listens, from
+	// INERTIA_SSR_URL.
+	SSRURL string
+}
+
 // Load returns the configuration that the process's environment and the .env
 // file in dir describe. The error joins every problem, so one run reports them
 // all.
@@ -201,6 +211,10 @@ func FromEnv(env *Env) *Config {
 		Log: Log{
 			Level:  Value(env, "LOG_LEVEL", slog.LevelInfo, parseLevel),
 			Format: Value(env, "LOG_FORMAT", "text", parseLogFormat),
+		},
+		Inertia: Inertia{
+			SSR:    env.Bool("INERTIA_SSR", false),
+			SSRURL: strings.TrimRight(env.String("INERTIA_SSR_URL", "http://127.0.0.1:13714"), "/"),
 		},
 	}
 }

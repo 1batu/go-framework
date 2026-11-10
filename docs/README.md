@@ -28,6 +28,7 @@ import (
 | `validation`, `validation/rule` | Validation and its rules. |
 | `view` | The engine that renders views. |
 | `vite` | The tags that load your Vite build. |
+| `inertia` | Inertia pages. |
 | `crypt` | Encryption. |
 | `config` | Configuration and environment variables. |
 | `webtest`, `laraveltest` | The test client. |
@@ -66,6 +67,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 
 - [Views](views.md)
 - [Templates](templates.md)
+- [Inertia](inertia.md)
 
 ## Security
 
@@ -78,10 +80,10 @@ Examples also assume your own application's packages. The skeleton's module is n
 <a name="whats-next"></a>
 ## What's next
 
-Laravel for Go is new, and these guides cover everything it has today: the HTTP layer, validation, and views. Some features aren't built yet:
+Laravel for Go is new, and these guides cover everything it has today: the HTTP layer, validation, views, and Inertia. Some features aren't built yet:
 
 - Validation rules that query a database, such as a unique email address. For now, write a [custom rule](validation.md#custom-rules).
-- Inertia and Vite.
+- Inertia's live props, infinite scroll, and head metadata from the server.
 - A database layer, models, and model binding in routes.
 - Authentication, authorization, and rate limiting.
 - Database and Redis session stores. For now, sessions use cookies, files, or [a store of your own](session.md#session-stores-of-your-own).

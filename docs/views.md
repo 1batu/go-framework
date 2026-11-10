@@ -44,7 +44,7 @@ func Show(r *web.Request) (*web.Response, error) {
 
 The first argument is the view's name, which is its path in `resources/views` without the extension. The second is the data the view displays, which [Passing data to views](#passing-data-to-views) describes. Pass `nil` for a view that needs no data.
 
-The view renders when Laravel sends the response, after your middleware has run. If the view doesn't exist or fails to render, the response is a `500`. In [debug mode](errors.md#debug-mode), the error page names the view and the line.
+The view renders right after your handler returns, before the middleware around the route sees the response. If the view doesn't exist or fails to render, the response is a `500`. In [debug mode](errors.md#debug-mode), the error page names the view and the line.
 
 For a page with no data of its own, you don't need a handler at all. `route.View` registers a route that renders a view:
 
