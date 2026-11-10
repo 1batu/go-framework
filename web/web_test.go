@@ -257,12 +257,18 @@ func TestDebugModeShowsServerErrors(t *testing.T) {
 	k.Config = config.Default()
 	k.Config.App.Debug = true
 
-	res := webtest.New(t, k).GetJSON("/").AssertStatus(http.StatusInternalServerError)
+	c := webtest.New(t, k)
+	res := c.GetJSON("/").AssertStatus(http.StatusInternalServerError)
 
 	res.AssertJSONPath("message", "panic: boom").AssertJSONPath("exception", "*web.PanicError")
 	if !strings.Contains(res.Body, "web_test.go") {
 		t.Errorf("the trace doesn't name this file:\n%s", res.Body)
 	}
+
+	c.Get("/").AssertStatus(http.StatusInternalServerError).
+		AssertSee("<p>panic: boom</p>").
+		AssertSee("<code>*web.PanicError</code>").
+		AssertSee("web_test.go")
 }
 
 func TestClientErrorsAreShownAndNotReported(t *testing.T) {
@@ -344,6 +350,42 @@ func TestTheRequestIDStaysAtTheTopOfAGroupedLogger(t *testing.T) {
 	if diff := cmp.Diff(want, line); diff != "" {
 		t.Errorf("log line differs (-want +got):\n%s", diff)
 	}
+}
+
+func TestFlashWithoutASessionIsDroppedWithAWarning(t *testing.T) {
+	saved := web.Handler(func(*web.Request) *web.Response {
+		return web.Redirect("/cart").With("status", "Saved.")
+	})
+	passThrough := func(next http.Handler) http.Handler { return next }
+
+	for name, handler := range map[string]web.Handler{
+		"handler":             saved,
+		"standard middleware": saved.Through(web.WrapMiddleware(passThrough)),
+	} {
+		k, logs := kernel(handler)
+		webtest.New(t, k).Get("/").AssertRedirect("/cart")
+
+		if got := strings.Count(logs.String(), "level=WARN"); got != 1 || !strings.Contains(logs.String(), "StartSession") {
+			t.Errorf("%s: want one warning that names StartSession:\n%s", name, logs)
+		}
+	}
+}
+
+func TestCookiesArriveUnescaped(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		theme, err := r.Cookie("theme")
+		if err != nil {
+			return web.Fail(err)
+		}
+		_, missing := r.Cookie("nope")
+
+		return web.Text(fmt.Sprintf("%s %d %v", theme.Value, len(r.Cookies()), missing))
+	})
+
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.AddCookie(&http.Cookie{Name: "theme", Value: "dark%3B%20mode"})
+	request.AddCookie(&http.Cookie{Name: "locale", Value: "fr"})
+	c.Do(request).AssertSee("dark; mode 2 " + http.ErrNoCookie.Error())
 }
 
 func TestHealthCheckSkipsTheHandler(t *testing.T) {
