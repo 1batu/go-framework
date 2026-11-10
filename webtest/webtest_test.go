@@ -2,6 +2,7 @@ package webtest_test
 
 import (
 	"html/template"
+	"io"
 	"net/http"
 	"testing"
 
@@ -47,6 +48,14 @@ func TestAssertSeeFindsTextATemplateEscaped(t *testing.T) {
 	if failing.failures != 1 {
 		t.Errorf("%d assertions failed, want 1", failing.failures)
 	}
+}
+
+func TestAssertJSONPathReadsAListBody(t *testing.T) {
+	client := webtest.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[{"name": "Taylor", "roles": ["admin"]}, {"name": "Abigail"}]`)
+	}))
+
+	client.Get("/").AssertJSONPath("1.name", "Abigail").AssertJSONPath("0.roles.0", "admin")
 }
 
 func TestAssertRedirectFailsForAnotherPath(t *testing.T) {

@@ -296,7 +296,12 @@ func (res *Response) AssertJSONPath(path string, want any) *Response {
 	}
 
 	fields, _ := body.(map[string]any)
-	got, found := dot.Get(fields, path)
+	lookup := path
+	if list, ok := body.([]any); ok {
+		// A dot path starts at an object, so a list goes under a key of its own.
+		fields, lookup = map[string]any{"list": list}, "list."+path
+	}
+	got, found := dot.Get(fields, lookup)
 	if !found {
 		res.t.Errorf("the JSON body has nothing at %q\nbody: %s", path, excerpt(res.Body))
 		return res

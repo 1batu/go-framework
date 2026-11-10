@@ -290,7 +290,7 @@ client.GetJSON("/api/users/1").AssertOK().AssertJSON(map[string]any{
 })
 ```
 
-`AssertJSONPath` checks one value and ignores the rest of the body, which suits a response with fields that change, such as timestamps. The path's segments are object keys and list indexes, joined by dots:
+`AssertJSONPath` checks one value and ignores the rest of the body, which suits a response with fields that change, such as timestamps. The path's segments are object keys and list indexes, joined by dots, so `0.name` reads the first item's name from a body that is a list:
 
 ```go
 client.GetJSON("/api/users").AssertOK().
