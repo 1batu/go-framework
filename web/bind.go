@@ -1,8 +1,10 @@
 package web
 
 import (
+	"cmp"
 	"encoding"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -48,15 +50,23 @@ func (b *binder) fail(path, rule string) {
 }
 
 func (b *binder) decode(target reflect.Value, value any, path string) {
+	files := b.files[path]
 	switch target.Type() {
-	case fileType:
-		if files := b.files[path]; len(files) > 0 {
+	case fileType, filesType:
+		switch {
+		case len(files) == 0 && value != nil:
+			b.fail(path, "must be a file")
+		case target.Type() == filesType:
+			target.Set(reflect.ValueOf(files))
+		case len(files) > 0:
 			target.Set(reflect.ValueOf(files[0]))
 		}
 		return
-	case filesType:
-		target.Set(reflect.ValueOf(b.files[path]))
-		return
+	}
+
+	// A file where a value belongs fails the type checks below.
+	if value == nil && len(files) > 0 {
+		value = files[0]
 	}
 
 	if value == nil {
@@ -108,7 +118,7 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 			b.fail(path, "must be a positive integer")
 		}
 	case reflect.Float32, reflect.Float64:
-		if number, ok := float(value); ok {
+		if number, ok := float(value); ok && !target.OverflowFloat(number) {
 			target.SetFloat(number)
 		} else {
 			b.fail(path, "must be a number")
@@ -120,14 +130,14 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 			b.fail(path, "must be an object")
 		}
 	case reflect.Slice:
-		items, ok := list(value)
+		keys, items, ok := list(value)
 		if !ok {
 			b.fail(path, "must be a list")
 			return
 		}
 		target.Set(reflect.MakeSlice(target.Type(), len(items), len(items)))
 		for i, item := range items {
-			b.decode(target.Index(i), item, join(path, strconv.Itoa(i)))
+			b.decode(target.Index(i), item, join(path, keys[i]))
 		}
 	case reflect.Map:
 		fields, ok := value.(map[string]any)
@@ -218,36 +228,41 @@ func float(value any) (float64, bool) {
 	case float64:
 		return value, true
 	case string:
+		// JSON has no NaN or Infinity, so a response that held one would
+		// fail to encode.
 		number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		return number, err == nil
+		return number, err == nil && !math.IsNaN(number) && !math.IsInf(number, 0)
 	}
 
 	return 0, false
 }
 
-// list returns value as a list. A form sends items[0], items[1] as a map
-// keyed by index, which is a list in everything but shape.
-func list(value any) ([]any, bool) {
+// list returns value as a list, with the key of each item in the input. A
+// form sends items[0], items[1] as a map keyed by index, which is a list in
+// everything but shape, and its keys name the rows the form has.
+func list(value any) (keys []string, items []any, ok bool) {
 	switch value := value.(type) {
 	case []any:
-		return value, true
+		for i := range value {
+			keys = append(keys, strconv.Itoa(i))
+		}
+		return keys, value, true
 	case map[string]any:
-		indexes := make([]int, 0, len(value))
+		indexes := map[string]int{}
 		for key := range value {
 			index, err := strconv.Atoi(key)
 			if err != nil {
-				return nil, false
+				return nil, nil, false
 			}
-			indexes = append(indexes, index)
+			keys, indexes[key] = append(keys, key), index
 		}
-		slices.Sort(indexes)
+		slices.SortFunc(keys, func(a, b string) int { return cmp.Compare(indexes[a], indexes[b]) })
 
-		items := make([]any, len(indexes))
-		for i, index := range indexes {
-			items[i] = value[strconv.Itoa(index)]
+		for _, key := range keys {
+			items = append(items, value[key])
 		}
-		return items, true
+		return keys, items, true
 	}
 
-	return nil, false
+	return nil, nil, false
 }

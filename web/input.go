@@ -23,6 +23,7 @@ import (
 // input is a request's query and body, merged. The body is read the first
 // time something asks for input.
 type input struct {
+	query      map[string]any
 	data       map[string]any
 	files      map[string][]*Upload
 	loaded     bool
@@ -47,23 +48,23 @@ func (r *Request) ParseInput() error {
 		return err
 	}
 
-	query := r.queryInput()
 	in.transform(body)
-	maps.Copy(query, body)
-	in.data = query
+	in.data = dot.Clone(r.queryInput())
+	maps.Copy(in.data, body)
 
 	return nil
 }
 
-// queryInput returns the input known before the body is read.
+// queryInput returns the query string's input, which is all the input known
+// before the body is read.
 func (r *Request) queryInput() map[string]any {
 	in := &r.state.input
-	if in.data == nil {
-		in.data = nest(r.URL.Query())
-		in.transform(in.data)
+	if in.query == nil {
+		in.query = nest(r.URL.Query())
+		in.transform(in.query)
 	}
 
-	return in.data
+	return in.query
 }
 
 // data returns the merged input. A body that can't be read leaves only the
@@ -172,6 +173,11 @@ func (r *Request) readMultipart(boundary string) (map[string]any, error) {
 		}
 
 		if part.FileName() == "" {
+			if isFileInput(part) {
+				// A browser sends a file input left empty as a file
+				// without a name, which is no file.
+				continue
+			}
 			if fields++; limits.Fields >= 0 && fields > limits.Fields {
 				return nil, tooManyFields(limits.Fields)
 			}
@@ -207,6 +213,13 @@ func (r *Request) readMultipart(boundary string) (map[string]any, error) {
 	r.state.input.files = files
 
 	return nest(values), nil
+}
+
+func isFileInput(part *multipart.Part) bool {
+	_, params, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+	_, named := params["filename"]
+
+	return named
 }
 
 // saveUpload copies an uploaded file to a temporary file, which is removed
@@ -325,8 +338,10 @@ func transformValue(value any, key string, transform func(string, any) any) any 
 func (r *Request) Transform(transform func(key string, value any) any) {
 	in := &r.state.input
 	in.transforms = append(in.transforms, transform)
-	if in.data != nil {
-		transformMap(in.data, "", transform)
+	for _, data := range []map[string]any{in.query, in.data} {
+		if data != nil {
+			transformMap(data, "", transform)
+		}
 	}
 }
 
@@ -343,9 +358,14 @@ func (r *Request) Input(key string) any {
 	return value
 }
 
-// Query returns the query string's value at key, or "".
+// Query returns the query string's value at key, or "", for a value that
+// must not come from the body. Like [Request.Input], it takes a dot path
+// and reads the value as middleware such as TrimStrings left it.
 func (r *Request) Query(key string) string {
-	return r.URL.Query().Get(key)
+	value, _ := dot.Get(r.queryInput(), key)
+	text, _ := value.(string)
+
+	return text
 }
 
 // String returns the input at key as a string, or "" when there is none.

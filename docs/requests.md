@@ -139,10 +139,12 @@ credentials := r.Only("email", "password")
 profile := r.Except("_token", "_method")
 ```
 
-When a value must come from the query string and not the body, use `r.Query`:
+When a value must come from the query string and not the body, use `r.Query`. It takes a dot path too, and returns `""` when the query string doesn't have the key:
 
 ```go
 page := r.Query("page")
+
+author := r.Query("filter.author")
 ```
 
 By default, Laravel trims the white space around each string of input and turns empty strings into `nil`, so a field that a form left blank reads as missing. The [default middleware](middleware.md#customizing-the-defaults) section shows how to exclude a field.
