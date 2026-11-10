@@ -1,0 +1,360 @@
+// Package validation checks a request's input against rules before a
+// handler uses it.
+//
+// A form describes its input as a struct, as it would for the request's Bind
+// method, and its rules with a Rules method. The keys are the fields' json
+// names, and a * matches every item of a list:
+//
+//	type StorePost struct {
+//		Title string   `json:"title"`
+//		Tags  []string `json:"tags"`
+//	}
+//
+//	func (StorePost) Rules() validation.Rules {
+//		return validation.Rules{
+//			"title":  {rule.Required, rule.Max(255)},
+//			"tags.*": {rule.Distinct},
+//		}
+//	}
+//
+// The handler validates and binds the input in one step:
+//
+//	var form StorePost
+//	if err := r.Validate(&form); err != nil {
+//		return nil, err
+//	}
+//
+// The rules themselves are in the rule package.
+package validation
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/laravel/go-framework/internal/dot"
+)
+
+// A Rule checks one field. It returns nil when the field passes, a
+// [Failure] when it doesn't, and any other error when it can't tell, such as
+// when a query fails. That error stops validation and becomes the request's
+// error.
+//
+// A rule doesn't run on a field that is missing, null, or blank, unless it
+// has an Implicit method that returns true, as rule.Required does. A field
+// whose implicit rule fails is not checked further.
+type Rule interface {
+	Validate(ctx context.Context, field Field) error
+}
+
+// Rules map each field's dot path, such as author.name or items.*.sku, to
+// its rules. The rules run in order.
+type Rules map[string][]Rule
+
+// Messages replace the default messages. A key is a field's path and a
+// rule's name, such as title.required or items.*.sku.distinct, or a rule's
+// name alone, which applies to every field.
+type Messages map[string]string
+
+// Labels name fields in messages, in place of their paths. A key may use *
+// as Rules do.
+type Labels map[string]string
+
+// A File is an uploaded file, as the file rules see it.
+type File interface {
+	// Name is the name the client gave the file.
+	Name() string
+	// Size is the file's length in bytes.
+	Size() int64
+	// ContentType is the type worked out from the file's bytes.
+	ContentType() string
+	// Extension is the extension that fits the file's bytes, without a dot.
+	Extension() string
+	// Open opens the file for reading, for a rule that reads it.
+	Open() (io.ReadCloser, error)
+}
+
+// A Failure reports that a field doesn't pass a rule.
+type Failure struct {
+	// Rule names the rule, such as max. It finds the rule's default message
+	// and the [Messages] that replace it.
+	Rule string
+	// Message is the message, with placeholders such as :attribute. Empty
+	// means the rule's default message.
+	Message string
+	// Replace holds the values of the message's other placeholders, such as
+	// "max": "255" for :max.
+	Replace map[string]string
+}
+
+func (f *Failure) Error() string {
+	return cmp.Or(f.Message, "the "+f.Rule+" rule failed")
+}
+
+// A FieldError holds the messages of a field that failed.
+type FieldError struct {
+	Field    string
+	Messages []string
+}
+
+// Input is what a [Validator] checks.
+type Input struct {
+	// Data is the request's input: the query and the body, merged.
+	Data map[string]any
+	// Files are the request's uploads, by dot path.
+	Files map[string][]File
+	// Type is the struct the input binds to. Every rule's key must name one
+	// of its fields. Nil allows any key.
+	Type reflect.Type
+	// Invalid holds the messages of fields whose values are the wrong type
+	// for Type. Their rules don't run.
+	Invalid map[string][]string
+}
+
+// A Validator checks input against rules.
+type Validator struct {
+	Rules    Rules
+	Messages Messages
+	Labels   Labels
+}
+
+// Validate returns the fields of in that fail their rules, in the order of
+// the struct's fields, with their messages. It returns an error when a rule
+// returns one that isn't a [Failure].
+//
+// Validate panics when a rule's key names no field of in.Type, such as a
+// misspelled field, because the rules can never pass as written.
+func (v Validator) Validate(ctx context.Context, in Input) ([]FieldError, error) {
+	run := &run{validator: v, data: withFiles(in), root: in.Type}
+	failed := maps.Clone(in.Invalid)
+	if failed == nil {
+		failed = map[string][]string{}
+	}
+
+	for _, pattern := range slices.Sorted(maps.Keys(v.Rules)) {
+		typ, _, ok := walk(in.Type, pattern)
+		if !ok {
+			panic(fmt.Sprintf("validation: the rules name %q, which isn't a field of %s: rule keys are the fields' json names", pattern, in.Type))
+		}
+
+		for _, found := range expand(run.data, pattern) {
+			if _, invalid := in.Invalid[found.path]; invalid {
+				continue
+			}
+
+			field := Field{Path: found.path, Value: found.value, Present: found.present, pattern: pattern, stars: found.stars, typ: typ, run: run}
+			messages, err := run.check(ctx, field, v.Rules[pattern])
+			if err != nil {
+				return nil, err
+			}
+			if len(messages) > 0 {
+				failed[found.path] = append(failed[found.path], messages...)
+			}
+		}
+	}
+
+	return run.ordered(failed), nil
+}
+
+// run is one call to Validate.
+type run struct {
+	validator Validator
+	data      map[string]any
+	root      reflect.Type
+}
+
+func (r *run) check(ctx context.Context, field Field, rules []Rule) ([]string, error) {
+	bail := slices.ContainsFunc(rules, isBail)
+
+	var messages []string
+	for _, rule := range rules {
+		if isBail(rule) {
+			continue
+		}
+
+		implicit := isImplicit(rule)
+		if !implicit && isBlank(field.Value) {
+			continue
+		}
+
+		err := rule.Validate(ctx, field)
+		if err == nil {
+			continue
+		}
+		var failure *Failure
+		if !errors.As(err, &failure) {
+			return nil, fmt.Errorf("validation: %s: %w", field.Path, err)
+		}
+
+		messages = append(messages, r.message(field, failure))
+		if bail || implicit {
+			break
+		}
+	}
+
+	return messages, nil
+}
+
+func isImplicit(rule Rule) bool {
+	implicit, ok := rule.(interface{ Implicit() bool })
+
+	return ok && implicit.Implicit()
+}
+
+func isBail(rule Rule) bool {
+	bail, ok := rule.(interface{ Bail() bool })
+
+	return ok && bail.Bail()
+}
+
+func isBlank(value any) bool {
+	text, ok := value.(string)
+
+	return value == nil || ok && strings.TrimSpace(text) == ""
+}
+
+func (r *run) message(field Field, failure *Failure) string {
+	text, ok := r.validator.Messages.find(field.Path, failure.Rule)
+	if !ok {
+		text = cmp.Or(failure.Message, defaultMessage(failure.Rule, field.Kind()))
+	}
+
+	label := field.Label()
+	values := map[string]string{
+		"attribute": label,
+		"Attribute": upperFirst(label),
+		"ATTRIBUTE": strings.ToUpper(label),
+	}
+	if len(field.stars) > 0 {
+		last := field.stars[len(field.stars)-1]
+		if index, err := strconv.Atoi(last); err == nil {
+			values["index"], values["position"] = last, strconv.Itoa(index+1)
+		}
+	}
+	maps.Copy(values, failure.Replace)
+
+	// The longest placeholder goes first, so :values isn't read as :value.
+	names := slices.SortedFunc(maps.Keys(values), func(a, b string) int {
+		return cmp.Or(len(b)-len(a), strings.Compare(a, b))
+	})
+	for _, name := range names {
+		text = strings.ReplaceAll(text, ":"+name, values[name])
+	}
+
+	return text
+}
+
+func defaultMessage(rule string, kind Kind) string {
+	if text, ok := messages[rule+"."+kind.messageKey()]; ok {
+		return text
+	}
+	if text, ok := messages[rule]; ok {
+		return text
+	}
+
+	return "The :attribute field is invalid."
+}
+
+func upperFirst(text string) string {
+	for i := range text {
+		if i > 0 {
+			return strings.ToUpper(text[:i]) + text[i:]
+		}
+	}
+
+	return strings.ToUpper(text)
+}
+
+func (m Messages) find(path, rule string) (string, bool) {
+	if rule == "" {
+		return "", false
+	}
+	if text, ok := m[path+"."+rule]; ok {
+		return text, true
+	}
+	for _, key := range slices.Sorted(maps.Keys(m)) {
+		at := strings.LastIndex(key, ".")
+		if at > 0 && key[at+1:] == rule && matches(key[:at], path) {
+			return m[key], true
+		}
+	}
+	text, ok := m[rule]
+
+	return text, ok
+}
+
+// For returns the label of the field at path: its label, or else its path
+// with spaces for underscores, so last_name reads "last name".
+func (l Labels) For(path string) string {
+	if label, ok := l[path]; ok {
+		return label
+	}
+	for _, pattern := range slices.Sorted(maps.Keys(l)) {
+		if matches(pattern, path) {
+			return l[pattern]
+		}
+	}
+
+	return strings.ReplaceAll(path, "_", " ")
+}
+
+// matches reports whether a path fits a pattern, whose * segments match any
+// one segment.
+func matches(pattern, path string) bool {
+	patterns, segments := strings.Split(pattern, "."), strings.Split(path, ".")
+
+	return slices.EqualFunc(patterns, segments, func(want, got string) bool { return want == "*" || want == got })
+}
+
+// withFiles returns the input with each upload at its path, so rules see
+// files as they see other values.
+func withFiles(in Input) map[string]any {
+	if len(in.Files) == 0 {
+		if in.Data == nil {
+			return map[string]any{}
+		}
+		return in.Data
+	}
+
+	data := dot.Clone(in.Data)
+	for path, files := range in.Files {
+		typ, _, _ := walk(in.Type, path)
+		if len(files) > 1 || kindOfType(typ) == List {
+			list := make([]any, len(files))
+			for i, file := range files {
+				list[i] = file
+			}
+			dot.Set(data, path, list)
+		} else if len(files) == 1 {
+			dot.Set(data, path, files[0])
+		}
+	}
+
+	return data
+}
+
+func (r *run) ordered(failed map[string][]string) []FieldError {
+	keys := make(map[string][]part, len(failed))
+	for path := range failed {
+		_, key, _ := walk(r.root, path)
+		keys[path] = key
+	}
+
+	paths := slices.SortedFunc(maps.Keys(failed), func(a, b string) int {
+		return cmp.Or(compareKeys(keys[a], keys[b]), strings.Compare(a, b))
+	})
+
+	fields := make([]FieldError, len(paths))
+	for i, path := range paths {
+		fields[i] = FieldError{Field: path, Messages: failed[path]}
+	}
+
+	return fields
+}

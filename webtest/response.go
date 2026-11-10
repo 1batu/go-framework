@@ -153,26 +153,64 @@ func pathOf(location string) string {
 	return parsed.String()
 }
 
-// AssertInvalid checks for a 422 whose JSON body reports an error for each
-// of the fields.
+// AssertInvalid checks that validation failed with an error for each of the
+// fields: a 422 whose JSON lists them, or a redirect that flashed them to the
+// session's default bag, as a form gets.
 func (res *Response) AssertInvalid(fields ...string) *Response {
 	res.t.Helper()
-	res.AssertStatus(http.StatusUnprocessableEntity)
 
-	var body struct {
-		Errors map[string][]string `json:"errors"`
-	}
-	if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
-		res.t.Errorf("the response has no JSON errors: %v\nbody: %s", err, excerpt(res.Body))
+	errors, ok := res.validationErrors()
+	if !ok {
+		res.t.Errorf("validation didn't fail: the response is a %d, not a 422 or a redirect with errors\nbody: %s", res.Status, excerpt(res.Body))
 		return res
 	}
 	for _, field := range fields {
-		if len(body.Errors[field]) == 0 {
-			res.t.Errorf("no error for %q; the errors are %v", field, body.Errors)
+		if len(errors[field]) == 0 {
+			res.t.Errorf("no error for %q; the errors are %v", field, errors)
 		}
 	}
 
 	return res
+}
+
+// AssertValid checks that validation passed: with no fields, that there are
+// no errors at all, and with fields, that none of them has an error.
+func (res *Response) AssertValid(fields ...string) *Response {
+	res.t.Helper()
+
+	errors, _ := res.validationErrors()
+	if len(fields) == 0 && len(errors) > 0 {
+		res.t.Errorf("validation failed with %v", errors)
+	}
+	for _, field := range fields {
+		if len(errors[field]) > 0 {
+			res.t.Errorf("%q has errors: %v", field, errors[field])
+		}
+	}
+
+	return res
+}
+
+// validationErrors returns the errors of a failed validation, from a 422's
+// JSON or from the session after a redirect.
+func (res *Response) validationErrors() (map[string][]string, bool) {
+	if res.Status == http.StatusUnprocessableEntity {
+		var body struct {
+			Errors map[string][]string `json:"errors"`
+		}
+		if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
+			res.t.Errorf("the 422 has no JSON errors: %v\nbody: %s", err, excerpt(res.Body))
+			return nil, false
+		}
+		return body.Errors, true
+	}
+
+	if res.Status >= 300 && res.Status < 400 && res.Request != nil && res.Request.HasSession() {
+		errors := res.Request.Session().Errors("")
+		return errors, len(errors) > 0
+	}
+
+	return nil, false
 }
 
 // AssertHeader checks a header's value.

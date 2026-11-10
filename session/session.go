@@ -12,6 +12,7 @@
 package session
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/json/v2"
 	"slices"
@@ -26,6 +27,7 @@ const (
 	flashNew    = "_flash.new"
 	flashOld    = "_flash.old"
 	oldInputKey = "_old_input"
+	errorsKey   = "errors"
 	previousURL = "_previous.url"
 	alphabet    = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 )
@@ -273,6 +275,54 @@ func (s *Session) FlashInput(input map[string]any) {
 // flashed, or nil.
 func (s *Session) OldInput(key string) any {
 	return s.Get(oldInputKey + "." + key)
+}
+
+// DefaultBag is the error bag of a form that doesn't name one.
+const DefaultBag = "default"
+
+// FlashErrors flashes a form's errors, by field, so the next request can show
+// them. The bag names the form on a page with several, and "" is
+// [DefaultBag]. Other bags flashed by the same request are kept.
+func (s *Session) FlashErrors(bag string, fields map[string][]string) {
+	// The bags are kept in the shape a stored session reads back, so a dot
+	// path such as errors.default.email finds the same value before and
+	// after the session is saved.
+	bags := map[string]any{}
+	for name, existing := range s.ErrorBags() {
+		bags[name] = jsonShape(existing)
+	}
+	bags[cmp.Or(bag, DefaultBag)] = jsonShape(fields)
+
+	s.Flash(errorsKey, bags)
+}
+
+func jsonShape(fields map[string][]string) map[string]any {
+	shaped := make(map[string]any, len(fields))
+	for field, messages := range fields {
+		list := make([]any, len(messages))
+		for i, message := range messages {
+			list[i] = message
+		}
+		shaped[field] = list
+	}
+
+	return shaped
+}
+
+// Errors returns the errors the previous request flashed for a bag, by
+// field. The bag "" is [DefaultBag].
+func (s *Session) Errors(bag string) map[string][]string {
+	return s.ErrorBags()[cmp.Or(bag, DefaultBag)]
+}
+
+// ErrorBags returns every bag of flashed errors, by name.
+func (s *Session) ErrorBags() map[string]map[string][]string {
+	bags, _ := Value[map[string]map[string][]string](s, errorsKey)
+	if bags == nil {
+		bags = map[string]map[string][]string{}
+	}
+
+	return bags
 }
 
 // Token returns the session's CSRF token.

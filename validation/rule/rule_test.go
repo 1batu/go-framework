@@ -1,0 +1,337 @@
+package rule_test
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+)
+
+type item struct {
+	SKU      string  `json:"sku"`
+	Quantity int     `json:"quantity"`
+	Price    float64 `json:"price"`
+	Cost     float64 `json:"cost"`
+}
+
+type order struct {
+	Name         string   `json:"name"`
+	Bio          *string  `json:"bio"`
+	Age          int      `json:"age"`
+	Agree        bool     `json:"agree"`
+	Tags         []string `json:"tags"`
+	Items        []item   `json:"items"`
+	Delivery     string   `json:"delivery"`
+	Street       string   `json:"street"`
+	Password     string   `json:"password"`
+	StartsOn     string   `json:"starts_on"`
+	EndsOn       string   `json:"ends_on"`
+	Email        string   `json:"email"`
+	Anything     any      `json:"anything"`
+	Minimum      int      `json:"minimum"`
+	Maximum      int      `json:"maximum"`
+	Confirmation string   `json:"password_confirmation"`
+}
+
+// validate returns each failing field's messages.
+func validate(t *testing.T, rules validation.Rules, data map[string]any) map[string][]string {
+	t.Helper()
+
+	failed, err := validation.Validator{Rules: rules}.Validate(t.Context(), validation.Input{Data: data, Type: reflect.TypeFor[order]()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string][]string{}
+	for _, field := range failed {
+		got[field.Field] = field.Messages
+	}
+
+	return got
+}
+
+func TestRules(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		rules validation.Rules
+		data  map[string]any
+		want  map[string][]string
+	}{
+		{
+			name:  "required fails missing, null, and blank values",
+			rules: validation.Rules{"name": {rule.Required}, "bio": {rule.Required}, "email": {rule.Required}},
+			data:  map[string]any{"bio": nil, "email": "   "},
+			want: map[string][]string{
+				"name":  {"The name field is required."},
+				"bio":   {"The bio field is required."},
+				"email": {"The email field is required."},
+			},
+		},
+		{
+			name:  "required passes zero and false",
+			rules: validation.Rules{"age": {rule.Required}, "agree": {rule.Required}},
+			data:  map[string]any{"age": 0.0, "agree": false},
+			want:  map[string][]string{},
+		},
+		{
+			name:  "other rules skip a missing or null field",
+			rules: validation.Rules{"bio": {rule.Max(3)}, "email": {rule.Email}},
+			data:  map[string]any{"bio": nil},
+			want:  map[string][]string{},
+		},
+		{
+			name:  "max measures text in characters, not bytes",
+			rules: validation.Rules{"name": {rule.Max(5)}},
+			data:  map[string]any{"name": "héllo"},
+			want:  map[string][]string{},
+		},
+		{
+			name:  "max measures a number field by its value, even from a form",
+			rules: validation.Rules{"age": {rule.Max(120)}, "name": {rule.Max(2)}},
+			data:  map[string]any{"age": "150", "name": "150"},
+			want: map[string][]string{
+				"age":  {"The age field must not be greater than 120."},
+				"name": {"The name field must not be greater than 2 characters."},
+			},
+		},
+		{
+			name:  "min counts a list's items",
+			rules: validation.Rules{"tags": {rule.Min(2)}},
+			data:  map[string]any{"tags": []any{"go"}},
+			want:  map[string][]string{"tags": {"The tags field must have at least 2 items."}},
+		},
+		{
+			name:  "a field of type any is measured by its value",
+			rules: validation.Rules{"anything": {rule.Max(3)}},
+			data:  map[string]any{"anything": 10.0},
+			want:  map[string][]string{"anything": {"The anything field must not be greater than 3."}},
+		},
+		{
+			name: "wildcards name each item, and messages name its path",
+			rules: validation.Rules{
+				"items.*.sku":      {rule.Required},
+				"items.*.quantity": {rule.Between(1, 99)},
+			},
+			data: map[string]any{"items": []any{
+				map[string]any{"sku": "A", "quantity": 1.0},
+				map[string]any{"quantity": 150.0},
+			}},
+			want: map[string][]string{
+				"items.1.sku":      {"The items.1.sku field is required."},
+				"items.1.quantity": {"The items.1.quantity field must be between 1 and 99."},
+			},
+		},
+		{
+			name:  "a wildcard over no items checks nothing",
+			rules: validation.Rules{"items.*.sku": {rule.Required}},
+			data:  map[string]any{},
+			want:  map[string][]string{},
+		},
+		{
+			name:  "every rule that fails reports, until a presence rule fails",
+			rules: validation.Rules{"name": {rule.Min(5), rule.Alpha}, "email": {rule.Required, rule.Email}},
+			data:  map[string]any{"name": "ab1"},
+			want: map[string][]string{
+				"name":  {"The name field must be at least 5 characters.", "The name field must only contain letters."},
+				"email": {"The email field is required."},
+			},
+		},
+		{
+			name:  "bail stops at the field's first failure",
+			rules: validation.Rules{"name": {rule.Bail, rule.Min(5), rule.Alpha}},
+			data:  map[string]any{"name": "ab1"},
+			want:  map[string][]string{"name": {"The name field must be at least 5 characters."}},
+		},
+		{
+			name:  "required if applies only when the other field matches",
+			rules: validation.Rules{"street": {rule.RequiredIf("delivery", "ship")}},
+			data:  map[string]any{"delivery": "ship"},
+			want:  map[string][]string{"street": {"The street field is required when delivery is ship."}},
+		},
+		{
+			name:  "required if passes when the other field differs",
+			rules: validation.Rules{"street": {rule.RequiredIf("delivery", "ship")}},
+			data:  map[string]any{"delivery": "pickup"},
+			want:  map[string][]string{},
+		},
+		{
+			name:  "confirmed compares with the _confirmation field",
+			rules: validation.Rules{"password": {rule.Confirmed}},
+			data:  map[string]any{"password": "secret", "password_confirmation": "secrets"},
+			want:  map[string][]string{"password": {"The password field confirmation does not match."}},
+		},
+		{
+			name:  "distinct marks every repeated item",
+			rules: validation.Rules{"tags.*": {rule.Distinct}},
+			data:  map[string]any{"tags": []any{"go", "php", "go"}},
+			want: map[string][]string{
+				"tags.0": {"The tags.0 field has a duplicate value."},
+				"tags.2": {"The tags.2 field has a duplicate value."},
+			},
+		},
+		{
+			name:  "in checks every item of a list",
+			rules: validation.Rules{"tags": {rule.In("go", "rust")}},
+			data:  map[string]any{"tags": []any{"go", "php"}},
+			want:  map[string][]string{"tags": {"The selected tags is invalid."}},
+		},
+		{
+			name:  "a wildcard in another field's path stands for the same item",
+			rules: validation.Rules{"items.*.price": {rule.GT("items.*.cost")}},
+			data: map[string]any{"items": []any{
+				map[string]any{"price": 5.0, "cost": 3.0},
+				map[string]any{"price": 5.0, "cost": 8.0},
+			}},
+			want: map[string][]string{"items.1.price": {"The items.1.price field must be greater than 8."}},
+		},
+		{
+			name:  "dates compare with another field's",
+			rules: validation.Rules{"ends_on": {rule.Date, rule.After("starts_on")}},
+			data:  map[string]any{"starts_on": "2026-03-01", "ends_on": "2026-02-28"},
+			want:  map[string][]string{"ends_on": {"The ends on field must be a date after starts on."}},
+		},
+		{
+			name:  "date rejects a day that doesn't exist",
+			rules: validation.Rules{"starts_on": {rule.Date}},
+			data:  map[string]any{"starts_on": "2026-02-29"},
+			want:  map[string][]string{"starts_on": {"The starts on field must be a valid date."}},
+		},
+		{
+			name:  "gte compares numbers by value",
+			rules: validation.Rules{"maximum": {rule.GTE("minimum")}},
+			data:  map[string]any{"minimum": "10", "maximum": "9"},
+			want:  map[string][]string{"maximum": {"The maximum field must be greater than or equal to 10."}},
+		},
+		{
+			name:  "email rejects a display name",
+			rules: validation.Rules{"email": {rule.Email}},
+			data:  map[string]any{"email": "Taylor <taylor@example.com>"},
+			want:  map[string][]string{"email": {"The email field must be a valid email address."}},
+		},
+		{
+			name:  "starts with lists the prefixes",
+			rules: validation.Rules{"name": {rule.StartsWith("+1", "+44")}},
+			data:  map[string]any{"name": "+33 1"},
+			want:  map[string][]string{"name": {"The name field must start with one of the following: +1, +44."}},
+		},
+		{
+			name:  "decimal counts places",
+			rules: validation.Rules{"anything": {rule.Decimal(2, 2)}},
+			data:  map[string]any{"anything": "9.9"},
+			want:  map[string][]string{"anything": {"The anything field must have 2 decimal places."}},
+		},
+		{
+			name:  "accepted passes a checked box",
+			rules: validation.Rules{"agree": {rule.Accepted}},
+			data:  map[string]any{"agree": "on"},
+			want:  map[string][]string{},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if diff := cmp.Diff(test.want, validate(t, test.rules, test.data)); diff != "" {
+				t.Errorf("errors differ (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestFieldsAreOrderedLikeTheStruct(t *testing.T) {
+	failed, err := validation.Validator{Rules: validation.Rules{
+		"email":            {rule.Required},
+		"name":             {rule.Required},
+		"items.*.quantity": {rule.Min(1)},
+		"items.*.sku":      {rule.Required},
+	}}.Validate(t.Context(), validation.Input{
+		Data: map[string]any{"items": []any{
+			map[string]any{"quantity": 0.0}, map[string]any{"quantity": 0.0}, map[string]any{"quantity": 0.0},
+			map[string]any{"quantity": 0.0}, map[string]any{"quantity": 0.0}, map[string]any{"quantity": 0.0},
+			map[string]any{"quantity": 0.0}, map[string]any{"quantity": 0.0}, map[string]any{"quantity": 0.0},
+			map[string]any{"quantity": 0.0}, map[string]any{"quantity": 0.0},
+		}},
+		Type: reflect.TypeFor[order](),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var paths []string
+	for _, field := range failed {
+		paths = append(paths, field.Field)
+	}
+	// items.10 follows items.9, and sku follows quantity as in the struct.
+	want := "name,items.0.sku,items.0.quantity,items.1.sku"
+	if got := strings.Join(paths[:4], ","); got != want {
+		t.Errorf("fields begin %s, want %s", got, want)
+	}
+	if got := strings.Join(paths[len(paths)-3:], ","); got != "items.10.sku,items.10.quantity,email" {
+		t.Errorf("fields end %s", got)
+	}
+}
+
+func TestMessagesAndLabelsReplaceTheDefaults(t *testing.T) {
+	failed, err := validation.Validator{
+		Rules: validation.Rules{
+			"name":        {rule.Required, rule.Min(3)},
+			"items.*.sku": {rule.Required},
+			"email":       {rule.Required},
+		},
+		Messages: validation.Messages{
+			"name.required":        "Tell us your name.",
+			"items.*.sku.required": "Item #:position needs a SKU.",
+		},
+		Labels: validation.Labels{"email": "email address"},
+	}.Validate(t.Context(), validation.Input{
+		Data: map[string]any{"items": []any{map[string]any{}, map[string]any{}}},
+		Type: reflect.TypeFor[order](),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []validation.FieldError{
+		{Field: "name", Messages: []string{"Tell us your name."}},
+		{Field: "items.0.sku", Messages: []string{"Item #1 needs a SKU."}},
+		{Field: "items.1.sku", Messages: []string{"Item #2 needs a SKU."}},
+		{Field: "email", Messages: []string{"The email address field is required."}},
+	}
+	if diff := cmp.Diff(want, failed); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
+
+func TestCustomRules(t *testing.T) {
+	reserved := rule.Func(func(_ context.Context, field validation.Field) error {
+		if field.String() == "admin" {
+			return field.Fail("The :attribute is reserved.")
+		}
+		return nil
+	})
+	broken := errors.New("the coupon service is down")
+	failing := rule.Func(func(context.Context, validation.Field) error { return broken })
+
+	got := validate(t, validation.Rules{"name": {reserved}}, map[string]any{"name": "admin"})
+	if diff := cmp.Diff(map[string][]string{"name": {"The name is reserved."}}, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+
+	_, err := validation.Validator{Rules: validation.Rules{"name": {failing}}}.Validate(t.Context(), validation.Input{Data: map[string]any{"name": "x"}})
+	if !errors.Is(err, broken) {
+		t.Errorf("a rule's own error came back as %v, want it wrapped", err)
+	}
+}
+
+func TestAMisspelledRuleKeyPanics(t *testing.T) {
+	defer func() {
+		if value := recover(); value == nil || !strings.Contains(value.(string), `"nmae"`) {
+			t.Errorf("recovered %v, want a panic that names the key", value)
+		}
+	}()
+
+	validate(t, validation.Rules{"nmae": {rule.Required}}, nil)
+}

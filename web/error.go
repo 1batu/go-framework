@@ -62,21 +62,47 @@ func (e *Error) StatusCode() int {
 	return e.Status
 }
 
-// An InputError says which fields of a request's input are invalid. It
-// responds with a 422 that lists each field's messages.
+// An InputError says which fields of a request's input are invalid. A
+// request that expects JSON receives a 422 that lists each field's messages.
+// A browser on a route with a session is sent back to the form, with the
+// errors and its input flashed to the session.
 type InputError struct {
 	// Fields maps a field's dot path to its messages.
 	Fields map[string][]string
+	// Message sums up the errors. Empty means the first field's first
+	// message, and a count of the others.
+	Message string
+	// Bag names the form whose errors these are, on a page with several.
+	// Empty means the default bag.
+	Bag string
 }
 
 func (e *InputError) Error() string {
-	for _, field := range slices.Sorted(maps.Keys(e.Fields)) {
-		if len(e.Fields[field]) > 0 {
-			return e.Fields[field][0]
-		}
+	if e.Message != "" {
+		return e.Message
 	}
 
-	return "The given data was invalid."
+	var messages []string
+	for _, field := range slices.Sorted(maps.Keys(e.Fields)) {
+		messages = append(messages, e.Fields[field]...)
+	}
+
+	return summarize(messages)
+}
+
+// summarize returns the first message and a count of the rest, such as
+// "The title field is required. (and 2 more errors)".
+func summarize(messages []string) string {
+	switch len(messages) {
+	case 0:
+		return "The given data was invalid."
+	case 1:
+		return messages[0]
+	case 2:
+		return messages[0] + " (and 1 more error)"
+	}
+
+	return fmt.Sprintf("%s (and %d more errors)", messages[0], len(messages)-1)
 }
 
 func (e *InputError) StatusCode() int {
@@ -201,6 +227,11 @@ func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
 		}
 	}
 
+	var invalid *InputError
+	if errors.As(err, &invalid) && r.HasSession() && !r.ExpectsJSON() {
+		return redirectInvalid(r, invalid)
+	}
+
 	debugging := k.config().App.Debug
 	message := err.Error()
 	var withStatus *Error
@@ -221,6 +252,20 @@ func (k *Kernel) errorResponse(r *Request, err error, status int) *Response {
 	if withStatus != nil {
 		maps.Copy(res.Header, withStatus.Header)
 	}
+
+	return res
+}
+
+// redirectInvalid sends a form back where it came from, with its errors and
+// input flashed, so the form shows both.
+func redirectInvalid(r *Request, invalid *InputError) *Response {
+	r.Session().FlashErrors(invalid.Bag, invalid.Fields)
+	r.Session().FlashInput(r.All())
+
+	// The previous URL comes from a header or the session, which can't
+	// hold a line break, so finishing the redirect can't fail.
+	res := Back()
+	res.finish(r)
 
 	return res
 }

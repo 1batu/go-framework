@@ -180,7 +180,7 @@ return nil, &web.Error{
 <a name="invalid-input"></a>
 ## Invalid input
 
-When input is the wrong type, [`r.Bind`](requests.md#binding-input-to-a-struct) returns a `web.InputError` that names each field and what is wrong with it. Return one yourself to reject input for your own reasons:
+When input fails [validation](validation.md), or is the wrong type for [`r.Bind`](requests.md#binding-input-to-a-struct), you get a `web.InputError` that names each field and what is wrong with it. Return one yourself to reject input for your own reasons:
 
 ```go
 if store.EmailTaken(r.Context(), input.Email) {
@@ -190,7 +190,7 @@ if store.EmailTaken(r.Context(), input.Email) {
 }
 ```
 
-An `InputError` is a `422`. A client that expects JSON receives the messages by field, in the shape that Laravel's frontend libraries read:
+A client that expects JSON receives a `422` with the messages by field, in the shape that Laravel's frontend libraries read:
 
 ```json
 {
@@ -201,7 +201,7 @@ An `InputError` is a `422`. A client that expects JSON receives the messages by 
 }
 ```
 
-A browser form receives the `422` error page, which isn't what a visitor who mistyped an email should see. For a form, redirect back with the input and a message, as the [responses guide](responses.md#redirecting-with-flashed-session-data) shows.
+A browser form on a route with a session goes back to the page it came from, with the errors and its input in the session, so the form can [show them](validation.md#errors-and-old-input). A route without a session can't carry them, so a browser there gets the `422` error page.
 
 <a name="failures-and-expected-outcomes"></a>
 ## Failures and expected outcomes

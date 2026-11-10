@@ -1,6 +1,6 @@
 # Laravel for Go documentation
 
-Welcome to Laravel for Go! It's a web framework built on Go's `net/http` package, with routing, middleware, sessions, encrypted cookies, and a test client.
+Welcome to Laravel for Go! It's a web framework built on Go's `net/http` package, with routing, middleware, validation, sessions, encrypted cookies, and a test client.
 
 If you're new here, start with [Installation](installation.md), then read [Routing](routing.md).
 
@@ -25,6 +25,7 @@ import (
 | `middleware` | The middleware that applications run by default. |
 | `session`, `cookie`, `csrf` | Sessions, cookies, and CSRF protection. |
 | `urls` | URL generation and signed URLs. |
+| `validation`, `validation/rule` | Validation and its rules. |
 | `crypt` | Encryption. |
 | `config` | Configuration and environment variables. |
 | `webtest`, `laraveltest` | The test client. |
@@ -51,6 +52,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [CSRF protection](csrf.md)
 - [Handlers](handlers.md)
 - [Requests](requests.md)
+- [Validation](validation.md)
 - [Responses](responses.md)
 - [URL generation](urls.md)
 - [Session](session.md)
@@ -69,9 +71,9 @@ Examples also assume your own application's packages. The skeleton's module is n
 <a name="whats-next"></a>
 ## What's next
 
-Laravel for Go is new, and these guides cover everything it has today, which is the HTTP layer. Some features aren't built yet:
+Laravel for Go is new, and these guides cover everything it has today: the HTTP layer and validation. Some features aren't built yet:
 
-- Validation. For now, [`Bind`](requests.md#binding-input-to-a-struct) checks the types of a request's input, and your handler checks the rest.
+- Validation rules that query a database, such as a unique email address. For now, write a [custom rule](validation.md#custom-rules).
 - Views, Inertia, and Vite. For now, a handler renders HTML with Go's `html/template` package, as the skeleton's welcome page does.
 - A database layer, models, and model binding in routes.
 - Authentication, authorization, and rate limiting.

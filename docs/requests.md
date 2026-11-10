@@ -229,7 +229,7 @@ func Store(r *web.Request) (*web.Response, error) {
 
 A field the request doesn't send keeps its zero value. A value of the wrong type, such as `age=abc`, makes `Bind` return an error that answers with a `422 Unprocessable Content` and names the field, so return the error as it is.
 
-`Bind` checks types and nothing else. To reject input for your own reasons, return a `web.InputError`, which becomes the same `422` response. The [error handling guide](errors.md#invalid-input) describes what the visitor receives:
+`Bind` checks types and nothing else. To check input against rules, such as a required field or a maximum length, use [`r.Validate`](validation.md) instead, which binds the same way. To reject input for a reason of your own, return a `web.InputError`, which answers as a failed validation does. The [error handling guide](errors.md#invalid-input) describes what the visitor receives:
 
 ```go
 if input.Email == "" {

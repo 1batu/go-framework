@@ -1,0 +1,251 @@
+package validation
+
+import (
+	"reflect"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// A Kind is what a field holds, which decides how size rules measure it:
+// characters for text, the value for a number, items for a list, and
+// kilobytes for an upload.
+type Kind int
+
+const (
+	// Unknown is a field whose type and value say nothing about its size,
+	// such as a bool.
+	Unknown Kind = iota
+	// Text is a string.
+	Text
+	// Number is an integer or a float.
+	Number
+	// List is a slice, an array, or a map.
+	List
+	// Upload is an uploaded file.
+	Upload
+)
+
+func (k Kind) messageKey() string {
+	switch k {
+	case Number:
+		return "numeric"
+	case List:
+		return "array"
+	case Upload:
+		return "file"
+	}
+
+	return "string"
+}
+
+// A Field is the field a rule checks.
+type Field struct {
+	// Path is the field's dot path in the input, such as items.2.sku.
+	Path string
+	// Value is the field's value as the request sent it: nil, a string, a
+	// float64, a bool, a []any, a map[string]any, or a [File]. A form sends
+	// only strings, so a number from a form is a string here.
+	Value any
+	// Present reports whether the request sent the field, even as null.
+	Present bool
+
+	pattern string
+	stars   []string
+	typ     reflect.Type
+	run     *run
+}
+
+// Kind returns what the field holds. It comes from the Go type the field
+// binds to, or from the value when the type doesn't say, as for an any
+// field.
+func (f Field) Kind() Kind {
+	if kind := kindOfType(f.typ); kind != Unknown {
+		return kind
+	}
+
+	switch f.Value.(type) {
+	case string:
+		return Text
+	case float64:
+		return Number
+	case []any, map[string]any:
+		return List
+	case File:
+		return Upload
+	}
+
+	return Unknown
+}
+
+func kindOfType(t reflect.Type) Kind {
+	if t == nil {
+		return Unknown
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	switch t.Kind() {
+	case reflect.String:
+		return Text
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return Number
+	case reflect.Slice, reflect.Array, reflect.Map:
+		return List
+	}
+
+	return Unknown
+}
+
+// String returns the field's value as text: a string as it is, and a number
+// or a bool as it would be written in a form. It returns "" for anything
+// else.
+func (f Field) String() string {
+	switch value := f.Value.(type) {
+	case string:
+		return value
+	case float64:
+		return strconv.FormatFloat(value, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(value)
+	}
+
+	return ""
+}
+
+// Number returns the field's value as a number, from a JSON number or from
+// text such as "42.5".
+func (f Field) Number() (float64, bool) {
+	switch value := f.Value.(type) {
+	case float64:
+		return value, true
+	case string:
+		number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		return number, err == nil
+	}
+
+	return 0, false
+}
+
+// Size returns the field's size as its [Kind] measures it: characters, the
+// value, items, or kilobytes. It reports false when the value doesn't fit
+// the kind, such as text in a number field.
+func (f Field) Size() (float64, bool) {
+	switch f.Kind() {
+	case Text:
+		text, ok := f.Value.(string)
+		return float64(utf8.RuneCountInString(text)), ok
+	case Number:
+		return f.Number()
+	case List:
+		switch value := f.Value.(type) {
+		case []any:
+			return float64(len(value)), true
+		case map[string]any:
+			return float64(len(value)), true
+		}
+	case Upload:
+		if file, ok := f.File(); ok {
+			return float64(file.Size()) / 1024, true
+		}
+	}
+
+	return 0, false
+}
+
+// File returns the uploaded file the field holds.
+func (f Field) File() (File, bool) {
+	file, ok := f.Value.(File)
+
+	return file, ok
+}
+
+// Empty reports whether the field is missing, null, blank text, or an empty
+// list. Zero and false are not empty.
+func (f Field) Empty() bool {
+	switch value := f.Value.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(value) == ""
+	case []any:
+		return len(value) == 0
+	case map[string]any:
+		return len(value) == 0
+	}
+
+	return false
+}
+
+// Items returns the fields inside a list or map field, in order.
+func (f Field) Items() []Field {
+	keys := keysOf(f.Value)
+	items := make([]Field, len(keys))
+	for i, key := range keys {
+		value, _ := childOf(f.Value, key)
+		items[i] = Field{Path: f.Path + "." + key, Value: value, Present: true, pattern: f.pattern + ".*", stars: append(f.stars[:len(f.stars):len(f.stars)], key), run: f.run}
+		if f.typ != nil {
+			items[i].typ, _, _ = walk(f.typ, "*")
+		}
+	}
+
+	return items
+}
+
+// Other returns another field of the input, such as the one a rule compares
+// with. A * in path stands for the same item as in this field's path, so
+// from items.2.price, items.*.cost is items.2.cost.
+func (f Field) Other(path string) Field {
+	segments := strings.Split(path, ".")
+	stars := f.stars
+	for i, segment := range segments {
+		if segment == "*" && len(stars) > 0 {
+			segments[i], stars = stars[0], stars[1:]
+		}
+	}
+	concrete := strings.Join(segments, ".")
+
+	other := Field{Path: concrete, pattern: path, stars: f.stars, run: f.run}
+	if f.run != nil {
+		other.Value, other.Present = lookup(f.run.data, concrete)
+		other.typ, _, _ = walk(f.run.root, concrete)
+	}
+
+	return other
+}
+
+// Siblings returns the other fields that the same rule key names, such as
+// every other items.*.sku for items.2.sku.
+func (f Field) Siblings() []Field {
+	if f.run == nil {
+		return nil
+	}
+
+	var siblings []Field
+	for _, found := range expand(f.run.data, f.pattern) {
+		if found.path != f.Path {
+			siblings = append(siblings, Field{Path: found.path, Value: found.value, Present: found.present, pattern: f.pattern, stars: found.stars, typ: f.typ, run: f.run})
+		}
+	}
+
+	return siblings
+}
+
+// Label returns the field's name as messages show it: its label from
+// [Labels], or else its path with spaces for underscores.
+func (f Field) Label() string {
+	if f.run == nil {
+		return Labels(nil).For(f.Path)
+	}
+
+	return f.run.validator.Labels.For(f.Path)
+}
+
+// Fail returns a [Failure] with a message, for a rule of your own. The
+// message may use :attribute for the field's label.
+func (f Field) Fail(message string) error {
+	return &Failure{Message: message}
+}

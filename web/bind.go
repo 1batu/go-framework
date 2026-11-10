@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/laravel/go-framework/validation"
 )
 
 // Bind decodes the request's input into the struct that dst points to. It
@@ -25,27 +27,13 @@ import (
 // A missing field keeps its zero value. A value of the wrong type is an
 // [InputError], which responds with a 422 that names the field.
 func (r *Request) Bind(dst any) error {
-	if err := r.ParseInput(); err != nil {
-		return err
-	}
-
-	target := reflect.ValueOf(dst)
-	if target.Kind() != reflect.Pointer || target.IsNil() {
-		panic(fmt.Sprintf("web: Bind needs a non-nil pointer, not %T", dst))
-	}
-
-	b := binder{files: r.state.input.files, problems: map[string][]string{}}
-	b.decode(target.Elem(), r.state.input.data, "")
-	if len(b.problems) > 0 {
-		return &InputError{Fields: b.problems}
-	}
-
-	return nil
+	return r.check("", dst, validation.Validator{})
 }
 
 type binder struct {
 	files    map[string][]*Upload
 	problems map[string][]string
+	label    func(path string) string
 }
 
 var (
@@ -55,7 +43,7 @@ var (
 )
 
 func (b *binder) fail(path, rule string) {
-	attribute := strings.ReplaceAll(path, "_", " ")
+	attribute := b.label(path)
 	b.problems[path] = append(b.problems[path], fmt.Sprintf("The %s field %s.", attribute, rule))
 }
 

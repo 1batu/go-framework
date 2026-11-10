@@ -230,7 +230,8 @@ When the test doesn't know the destination in advance, read it from the response
 | `AssertUnauthorized()` | A `401`. |
 | `AssertForbidden()` | A `403`. |
 | `AssertNotFound()` | A `404`. |
-| `AssertInvalid(fields...)` | A `422` whose JSON body has an error for each field. |
+| `AssertInvalid(fields...)` | Validation failed with an error for each field: a `422`, or a redirect that flashed the errors. |
+| `AssertValid(fields...)` | Validation passed, or none of the fields has an error. |
 | `AssertRedirect(location)` | A redirect to the path or URL. |
 | `AssertHeader(key, value)` | A header's value. |
 | `AssertHeaderMissing(key)` | That the response doesn't have the header. |
@@ -310,7 +311,7 @@ if len(body.Data) != 2 {
 }
 ```
 
-`AssertInvalid` checks that the application rejected the input with a `422`, and that its JSON body reports an error for each field you name:
+`AssertInvalid` checks that the application rejected the input and reported an error for each field you name. It reads the errors from a `422`'s JSON, or from the session when a form was sent back. `AssertValid` checks the opposite:
 
 ```go
 client.PostJSON("/api/users", map[string]any{"name": ""}).AssertInvalid("name", "email")
