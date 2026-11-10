@@ -143,13 +143,14 @@ func TestAnInertiaVisitReceivesThePageAsJSON(t *testing.T) {
 		})
 }
 
-func TestAChangedAssetVersionReloadsThePageAndKeepsItsFlashData(t *testing.T) {
+func TestFlashDataLastsUntilAPageShowsIt(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
 		route.Post("/posts", func(r *web.Request) *web.Response {
 			inertia.Flash(r, "message", "Saved")
 			return web.Redirect("/posts")
 		})
 		route.Inertia("/posts", "Posts/Index")
+		route.Get("/articles", func(*web.Request) *web.Response { return web.Redirect("/posts") })
 	}})
 
 	client.Post("/posts", nil).AssertRedirect("/posts")
@@ -158,6 +159,7 @@ func TestAChangedAssetVersionReloadsThePageAndKeepsItsFlashData(t *testing.T) {
 		AssertStatus(http.StatusConflict).
 		AssertHeader("X-Inertia-Location", "http://example.com/posts?page=2").
 		AssertHeader("X-Inertia-Version", "v1")
+	client.Get("/articles").AssertRedirect("/posts")
 
 	res := client.Get("/posts").AssertOK().AssertSee(`"flash":{"message":"Saved"}`)
 	res.AssertSessionMissing("inertia.flash_data")

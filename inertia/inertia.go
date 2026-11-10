@@ -102,11 +102,9 @@ func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
 	res := next(r)
 	res = m.errorPage(r, res)
 	vary(res)
-	if isRedirect(res.Status) && r.HasSession() {
+	if isRedirect(res.Status) && r.HasSession() && r.Session().Has(flashKey) {
 		// Flash data the visitor hasn't seen yet survives another redirect.
-		if flashed, ok := session.Value[map[string]any](r.Session(), flashKey); ok {
-			r.Session().Flash(flashKey, flashed)
-		}
+		r.Session().Keep(flashKey)
 	}
 
 	if r.Header.Get(headerInertia) == "" {
