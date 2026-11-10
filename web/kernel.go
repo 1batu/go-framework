@@ -123,9 +123,7 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 
 	defer func() {
 		r.state.cancel()
-		for _, cleanup := range r.state.cleanup {
-			cleanup()
-		}
+		r.state.finish()
 
 		elapsed := time.Since(started)
 		k.logger().Log(r.Context(), level, fmt.Sprintf("%s %s %d", r.Method, r.URL.Path, status),

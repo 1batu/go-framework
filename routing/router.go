@@ -27,6 +27,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/laravel/go-framework/web"
 )
@@ -58,6 +59,8 @@ type scope struct {
 	middleware []web.Middleware
 	without    []web.Middleware
 	json       bool
+	limits     web.Limits
+	timeout    time.Duration
 }
 
 // New returns a router with no routes.
@@ -236,12 +239,14 @@ func (rt *Router) route(methods []string, uri string, handler web.Handler) *Rout
 		middleware: rt.scope.middleware,
 		without:    rt.scope.without,
 		json:       rt.scope.json,
+		limits:     rt.scope.limits,
+		timeout:    rt.scope.timeout,
 		at:         caller(),
 	}
 }
 
 // A Route is a registered route, returned so it can be named and given
-// middleware of its own.
+// middleware, limits, and a timeout of its own.
 type Route struct {
 	methods    []string
 	uri        string
@@ -252,6 +257,8 @@ type Route struct {
 	middleware []web.Middleware
 	without    []web.Middleware
 	json       bool
+	limits     web.Limits
+	timeout    time.Duration
 	raw        bool
 	redirect   string
 	at         string

@@ -230,11 +230,12 @@ func (route *Route) pipeline() web.Handler {
 			return route.handler(r)
 		}
 	}
-	handler = handler.Through(stack...)
+	handler = route.within(handler.Through(stack...))
 	info := route.info()
 
 	return func(r *web.Request) (*web.Response, error) {
 		r.SetRoute(info, route.json)
+		r.SetLimits(override(r.Limits(), route.limits))
 
 		return handler(r)
 	}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
@@ -41,8 +42,26 @@ type state struct {
 	cookies      []*http.Cookie
 	plainCookies []string
 	session      *session.Session
-	cleanup      []func()
 	cancel       context.CancelFunc
+
+	// A handler that outlives its route's timeout may still register
+	// cleanup while the kernel finishes the request.
+	finishing sync.Mutex
+	finished  bool
+	cleanup   []func()
+}
+
+// finish runs the registered cleanup. Cleanup registered afterward runs at
+// once.
+func (st *state) finish() {
+	st.finishing.Lock()
+	cleanup := st.cleanup
+	st.cleanup, st.finished = nil, true
+	st.finishing.Unlock()
+
+	for _, clean := range cleanup {
+		clean()
+	}
 }
 
 // A Route describes the route that matched a request.
@@ -470,5 +489,15 @@ func (r *Request) SetLimits(limits Limits) {
 
 // OnFinish registers a function to run once the response has been sent.
 func (r *Request) OnFinish(cleanup func()) {
-	r.state.cleanup = append(r.state.cleanup, cleanup)
+	st := r.state
+	st.finishing.Lock()
+	finished := st.finished
+	if !finished {
+		st.cleanup = append(st.cleanup, cleanup)
+	}
+	st.finishing.Unlock()
+
+	if finished {
+		cleanup()
+	}
 }
