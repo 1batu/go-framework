@@ -63,7 +63,8 @@ func (res *Response) JSON(dst any) {
 	res.t.Helper()
 
 	if err := json.Unmarshal([]byte(res.Body), dst); err != nil {
-		res.t.Fatalf("the response isn't the expected JSON: %v\nbody: %s", err, res.Body)
+		res.fail("the body doesn't decode into %T: %v", dst, err)
+		res.t.FailNow()
 	}
 }
 
@@ -96,11 +97,11 @@ func (res *Response) AssertCreated() *Response {
 func (res *Response) AssertNoContent() *Response {
 	res.t.Helper()
 
-	if res.Body != "" {
-		res.t.Errorf("body is %q, want it empty", excerpt(res.Body))
+	if res.Status != http.StatusNoContent || res.Body != "" {
+		res.fail("want status 204 No Content with an empty body")
 	}
 
-	return res.AssertStatus(http.StatusNoContent)
+	return res
 }
 
 // AssertUnauthorized checks for a 401.
@@ -158,14 +159,17 @@ func (res *Response) AssertInvalid(fields ...string) *Response {
 	res.t.Helper()
 
 	errors := res.validationErrors()
-	if len(errors) == 0 {
-		res.fail("validation didn't fail")
-		return res
-	}
+	var missing []string
 	for _, field := range fields {
 		if len(errors[field]) == 0 {
-			res.t.Errorf("no error for %q; the errors are %v", field, errors)
+			missing = append(missing, field)
 		}
+	}
+	switch {
+	case len(errors) == 0:
+		res.fail("validation didn't fail")
+	case len(missing) > 0:
+		res.fail("validation has no error for %q", missing)
 	}
 
 	return res
@@ -191,17 +195,19 @@ func (res *Response) AssertValid(fields ...string) *Response {
 	res.t.Helper()
 
 	errors := res.validationErrors()
-	if res.Status == http.StatusUnprocessableEntity && len(errors) == 0 {
-		res.t.Errorf("validation failed with a 422 that has no JSON errors\nbody: %s", excerpt(res.Body))
-		return res
-	}
-	if len(fields) == 0 && len(errors) > 0 {
-		res.t.Errorf("validation failed with %v", errors)
-	}
+	var invalid []string
 	for _, field := range fields {
 		if len(errors[field]) > 0 {
-			res.t.Errorf("%q has errors: %v", field, errors[field])
+			invalid = append(invalid, field)
 		}
+	}
+	switch {
+	case res.Status == http.StatusUnprocessableEntity && len(errors) == 0:
+		res.fail("validation failed with a 422 that has no JSON errors")
+	case len(fields) == 0 && len(errors) > 0:
+		res.fail("want validation to pass")
+	case len(invalid) > 0:
+		res.fail("validation has errors for %q", invalid)
 	}
 
 	return res
@@ -233,7 +239,7 @@ func (res *Response) AssertHeader(key, value string) *Response {
 	res.t.Helper()
 
 	if got := res.Header.Get(key); got != value {
-		res.t.Errorf("header %s is %q, want %q", key, got, value)
+		res.fail("header %s is %q, want %q", key, got, value)
 	}
 
 	return res
@@ -244,7 +250,7 @@ func (res *Response) AssertHeaderMissing(key string) *Response {
 	res.t.Helper()
 
 	if values := res.Header.Values(key); len(values) > 0 {
-		res.t.Errorf("header %s is %q, want it missing", key, values)
+		res.fail("header %s is %q, want it missing", key, values)
 	}
 
 	return res
@@ -293,7 +299,7 @@ func (res *Response) AssertJSON(want any) *Response {
 		return res
 	}
 	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
-		res.t.Errorf("JSON body differs (-want +got):\n%s", diff)
+		res.fail("JSON body differs (-want +got):\n%s", diff)
 	}
 
 	return res
@@ -315,7 +321,7 @@ func (res *Response) AssertJSONPath(path string, want any) *Response {
 		return res
 	}
 	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
-		res.t.Errorf("JSON at %q differs (-want +got):\n%s", path, diff)
+		res.fail("JSON at %q differs (-want +got):\n%s", path, diff)
 	}
 
 	return res
@@ -358,11 +364,11 @@ func (res *Response) AssertCookie(name, value string) *Response {
 
 	switch set := res.Cookie(name); {
 	case set == nil:
-		res.t.Errorf("the response doesn't set the cookie %q", name)
+		res.fail("the response doesn't set the cookie %q", name)
 	case set.MaxAge < 0:
-		res.t.Errorf("the response removes the cookie %q, want it set to %q", name, value)
+		res.fail("the response removes the cookie %q, want it set to %q", name, value)
 	case set.Value != value:
-		res.t.Errorf("the cookie %q is %q, want %q", name, set.Value, value)
+		res.fail("the cookie %q is %q, want %q", name, set.Value, value)
 	}
 
 	return res
@@ -375,9 +381,9 @@ func (res *Response) AssertCookieExpired(name string) *Response {
 
 	switch set := res.Cookie(name); {
 	case set == nil:
-		res.t.Errorf("the response doesn't mention the cookie %q, want it removed", name)
+		res.fail("the response doesn't mention the cookie %q, want it removed", name)
 	case set.MaxAge >= 0:
-		res.t.Errorf("the response sets the cookie %q, want it removed", name)
+		res.fail("the response sets the cookie %q, want it removed", name)
 	}
 
 	return res
@@ -389,7 +395,7 @@ func (res *Response) AssertCookieMissing(name string) *Response {
 	res.t.Helper()
 
 	if res.Cookie(name) != nil {
-		res.t.Errorf("the response sets the cookie %q, want it missing", name)
+		res.fail("the response sets the cookie %q, want it missing", name)
 	}
 
 	return res
@@ -406,11 +412,11 @@ func (res *Response) AssertSessionHas(key string, want any) *Response {
 
 	session := res.Request.Session()
 	if !session.Exists(key) {
-		res.t.Errorf("the session has nothing at %q; it holds %v", key, session.All())
+		res.fail("the session has nothing at %q; it holds %v", key, session.All())
 		return res
 	}
 	if diff := cmp.Diff(normalize(res.t, want), normalize(res.t, session.Get(key))); diff != "" {
-		res.t.Errorf("session value at %q differs (-want +got):\n%s", key, diff)
+		res.fail("session value at %q differs (-want +got):\n%s", key, diff)
 	}
 
 	return res
@@ -421,7 +427,7 @@ func (res *Response) AssertSessionMissing(key string) *Response {
 	res.t.Helper()
 
 	if res.hasSession() && res.Request.Session().Exists(key) {
-		res.t.Errorf("the session has %v at %q, want nothing", res.Request.Session().Get(key), key)
+		res.fail("the session has %v at %q, want nothing", res.Request.Session().Get(key), key)
 	}
 
 	return res
@@ -431,7 +437,7 @@ func (res *Response) hasSession() bool {
 	res.t.Helper()
 
 	if res.Request == nil || !res.Request.HasSession() {
-		res.t.Errorf("the request had no session: its route needs the StartSession middleware")
+		res.fail("the request had no session: its route needs the StartSession middleware")
 		return false
 	}
 

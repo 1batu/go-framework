@@ -120,10 +120,16 @@ func TestAFailedAssertionDescribesTheResponse(t *testing.T) {
 
 	client.Post("/posts", nil).AssertRedirect("/posts")
 	client.Get("/reports").AssertOK()
+	client.Get("/reports").AssertHeader("Content-Type", "application/json")
+	client.Post("/post", nil).AssertSessionHas("status", "Published.")
+	client.Post("/posts", nil).AssertInvalid("body", "slug")
 
 	want := []string{
 		"redirecting to http://example.com/\nvalidation errors: map[title:[The title field is required.]]",
 		"<p>the reports database refused the connection</p>",
+		"<p>the reports database refused the connection</p>",
+		"the response is 404 Not Found",
+		`["body" "slug"]`,
 	}
 	if len(failing.failures) != len(want) {
 		t.Fatalf("the failures are %q, want %d", failing.failures, len(want))
