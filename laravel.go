@@ -102,17 +102,8 @@ func New(options Options) (*App, error) {
 	}
 
 	cfg, envErr := loadConfig(options.Config, root)
-
-	store, storeErr := sessionStore(cfg)
-	m := defaultMiddleware(cfg, store)
-	if options.Middleware != nil {
-		options.Middleware(m, cfg)
-	}
-	// An unknown driver is fine once the app has replaced StartSession
-	// with one that has its own store.
-	if !keepsCookieSessions(m) {
-		storeErr = nil
-	}
+	m, sessionsErr := newMiddleware(cfg, options.Middleware)
+	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 
 	router := routing.New()
 	if options.Routes.Web != nil {
@@ -135,9 +126,8 @@ func New(options Options) (*App, error) {
 		health = "/" + strings.Trim(health, "/")
 	}
 
-	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 	handler, routesErr := router.Handler()
-	if err := errors.Join(envErr, storeErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+	if err := errors.Join(envErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
 		return nil, err
 	}
 
@@ -256,38 +246,6 @@ func loadConfig(given *config.Config, root string) (*config.Config, error) {
 	return &own, err
 }
 
-// sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
-// driver, which keeps each session in its own cookie.
-func sessionStore(cfg *config.Config) (session.Store, error) {
-	switch driver := cfg.Session.Driver; driver {
-	case "cookie":
-		return nil, nil
-	case "file":
-		dir := filepath.Join(cfg.App.BasePath, "storage", "framework", "sessions")
-
-		return session.NewFileStore(dir, cfg.Session.Lifetime), nil
-	case "memory":
-		return session.NewMemoryStore(cfg.Session.Lifetime), nil
-	default:
-		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, or memory, or replace the StartSession middleware with one that has your store", driver)
-	}
-}
-
-// keepsCookieSessions reports whether the middleware still has a
-// StartSession without a store, which keeps each session in a cookie.
-func keepsCookieSessions(m *Middleware) bool {
-	return slices.ContainsFunc(slices.Concat(m.Global, m.Web, m.API), func(mw web.Middleware) bool {
-		switch start := mw.(type) {
-		case middleware.StartSession:
-			return start.Store == nil
-		case *middleware.StartSession:
-			return start.Store == nil
-		}
-
-		return false
-	})
-}
-
 func newLogger(cfg *config.Config) *slog.Logger {
 	options := &slog.HandlerOptions{Level: cfg.Log.Level}
 
@@ -392,7 +350,10 @@ func (m *Middleware) Remove(middleware ...web.Middleware) {
 	m.API.Remove(middleware...)
 }
 
-func defaultMiddleware(cfg *config.Config, sessions session.Store) *Middleware {
+// newMiddleware returns Laravel's default middleware as the Middleware
+// option changes it.
+func newMiddleware(cfg *config.Config, change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
+	store, err := sessionStore(cfg)
 	m := &Middleware{
 		Global: web.Stack{
 			middleware.TrustHosts{},
@@ -403,7 +364,7 @@ func defaultMiddleware(cfg *config.Config, sessions session.Store) *Middleware {
 		},
 		Web: web.Stack{
 			middleware.EncryptCookies{},
-			middleware.StartSession{Store: sessions},
+			middleware.StartSession{Store: store},
 			csrf.Protect{},
 		},
 	}
@@ -411,5 +372,46 @@ func defaultMiddleware(cfg *config.Config, sessions session.Store) *Middleware {
 		m.Proxies = []string{"*"}
 	}
 
-	return m
+	if change != nil {
+		change(m, cfg)
+	}
+	// An unknown driver is fine once the app has replaced StartSession
+	// with one that has its own store.
+	if !keepsCookieSessions(m) {
+		err = nil
+	}
+
+	return m, err
+}
+
+// sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
+// driver, which keeps each session in its own cookie.
+func sessionStore(cfg *config.Config) (session.Store, error) {
+	switch driver := cfg.Session.Driver; driver {
+	case "cookie":
+		return nil, nil
+	case "file":
+		dir := filepath.Join(cfg.App.BasePath, "storage", "framework", "sessions")
+
+		return session.NewFileStore(dir, cfg.Session.Lifetime), nil
+	case "memory":
+		return session.NewMemoryStore(cfg.Session.Lifetime), nil
+	default:
+		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, or memory, or replace the StartSession middleware with one that has your store", driver)
+	}
+}
+
+// keepsCookieSessions reports whether the middleware still has a
+// StartSession without a store, which keeps each session in a cookie.
+func keepsCookieSessions(m *Middleware) bool {
+	return slices.ContainsFunc(slices.Concat(m.Global, m.Web, m.API), func(mw web.Middleware) bool {
+		switch start := mw.(type) {
+		case middleware.StartSession:
+			return start.Store == nil
+		case *middleware.StartSession:
+			return start.Store == nil
+		}
+
+		return false
+	})
 }
