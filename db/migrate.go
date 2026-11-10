@@ -59,8 +59,8 @@ type Migrator struct {
 	Starting func(name string)
 }
 
-// MigrationsTable is the table that records which migrations have run.
-const MigrationsTable = "migrations"
+// migrationsTable is the table that records which migrations have run.
+const migrationsTable = "migrations"
 
 // Migrate runs the migrations that haven't run, in name order, and returns
 // how many ran. Those it runs share one batch number. It stops at the first
@@ -138,7 +138,7 @@ var errRanElsewhere = errors.New("db: the migration ran in another process")
 // run runs one migration and records it with the batch number.
 func (m Migrator) run(ctx context.Context, migration Migration, batch int) error {
 	record := func(conn *DB) error {
-		return conn.Table(MigrationsTable).Insert(ctx, Values{"migration": migration.Name, "batch": batch})
+		return conn.Table(migrationsTable).Insert(ctx, Values{"migration": migration.Name, "batch": batch})
 	}
 
 	if migration.NoTransaction {
@@ -163,7 +163,7 @@ func (m Migrator) run(ctx context.Context, migration Migration, batch int) error
 		// On SQLite, the transaction's write lock is what keeps two
 		// processes from running one migration, so the record is read again
 		// under it.
-		if done, err := tx.Table(MigrationsTable).Where("migration", "=", migration.Name).Exists(ctx); err != nil || done {
+		if done, err := tx.Table(migrationsTable).Where("migration", "=", migration.Name).Exists(ctx); err != nil || done {
 			return cmp.Or(err, errRanElsewhere)
 		}
 		if err := migration.Run(ctx, tx); err != nil {
@@ -178,12 +178,12 @@ func (m Migrator) run(ctx context.Context, migration Migration, batch int) error
 // it doesn't exist.
 func (m Migrator) createTable(ctx context.Context) error {
 	return m.DB.Transaction(ctx, func(tx *DB) error {
-		exists, err := tx.Schema().HasTable(ctx, MigrationsTable)
+		exists, err := tx.Schema().HasTable(ctx, migrationsTable)
 		if err != nil || exists {
 			return err
 		}
 
-		return tx.Schema().Create(ctx, MigrationsTable, func(table *Blueprint) {
+		return tx.Schema().Create(ctx, migrationsTable, func(table *Blueprint) {
 			table.Increments("id")
 			table.String("migration")
 			table.Integer("batch")
@@ -199,7 +199,7 @@ type migrationRecord struct {
 // ran returns the migrations the database has run, by name.
 func (m Migrator) ran(ctx context.Context) (map[string]migrationRecord, error) {
 	var records []migrationRecord
-	if err := m.DB.Table(MigrationsTable).OrderBy("id").Get(ctx, &records); err != nil {
+	if err := m.DB.Table(migrationsTable).OrderBy("id").Get(ctx, &records); err != nil {
 		return nil, err
 	}
 
@@ -251,12 +251,9 @@ func (m Migrator) Status(ctx context.Context) ([]MigrationStatus, error) {
 	if err := m.check(); err != nil {
 		return nil, err
 	}
-	if m.DB.err != nil {
-		return nil, m.DB.err
-	}
 
 	ran := map[string]migrationRecord{}
-	exists, err := m.DB.Schema().HasTable(ctx, MigrationsTable)
+	exists, err := m.DB.Schema().HasTable(ctx, migrationsTable)
 	if err != nil {
 		return nil, err
 	}
