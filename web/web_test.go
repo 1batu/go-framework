@@ -224,6 +224,48 @@ func TestAHandlerThatOutlivesItsTimeoutIsReportedOnce(t *testing.T) {
 	}
 }
 
+func TestOnlyServerErrorsWithACauseAreReported(t *testing.T) {
+	refused := errors.New("dial tcp 10.0.0.9:443: connection refused")
+	k, logs := kernel(func(r *web.Request) *web.Response {
+		switch r.URL.Path {
+		case "/importing":
+			return web.Fail(&web.Error{
+				Status:  http.StatusServiceUnavailable,
+				Message: "We're importing your data. Check back in a minute.",
+				Header:  http.Header{"Retry-After": {"60"}},
+			})
+		case "/abort":
+			return web.Abort(http.StatusServiceUnavailable)
+		case "/abortf":
+			return web.Abortf(http.StatusServiceUnavailable, "Down for %d minutes.", 5)
+		case "/abortf-cause":
+			return web.Abortf(http.StatusBadGateway, "The mail service is down: %w", refused)
+		}
+
+		return web.Fail(&web.Error{Status: http.StatusBadGateway, Err: refused})
+	})
+	var reported []string
+	k.Errors.Report = func(_ *web.Request, err error) { reported = append(reported, err.Error()) }
+	c := webtest.New(t, k)
+
+	c.Get("/importing").AssertStatus(http.StatusServiceUnavailable).AssertHeader("Retry-After", "60")
+	c.Get("/abort").AssertStatus(http.StatusServiceUnavailable)
+	c.Get("/abortf").AssertStatus(http.StatusServiceUnavailable)
+	c.Get("/abortf-cause").AssertStatus(http.StatusBadGateway)
+	c.Get("/cause").AssertStatus(http.StatusBadGateway)
+
+	want := []string{
+		"The mail service is down: dial tcp 10.0.0.9:443: connection refused",
+		"Bad Gateway: dial tcp 10.0.0.9:443: connection refused",
+	}
+	if diff := cmp.Diff(want, reported); diff != "" {
+		t.Errorf("reported errors differ (-want +got):\n%s", diff)
+	}
+	if got := strings.Count(logs.String(), "level=ERROR"); got != 2 {
+		t.Errorf("logged %d errors, want 2:\n%s", got, logs)
+	}
+}
+
 func TestAnHTTPErrorsCauseIsLoggedAndNotShown(t *testing.T) {
 	k, logs := kernel(func(r *web.Request) *web.Response {
 		if r.URL.Path == "/missing" {

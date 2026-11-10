@@ -40,7 +40,8 @@ type Error struct {
 
 // Fail returns the response for err: the error page, the JSON error, or a
 // form's redirect back, as [Handler.Respond] renders any error. A server
-// error is reported. Use it to return an error from a handler:
+// error is reported, unless it is an [Error] without a cause, which is a
+// status the handler chose. Use it to return an error from a handler:
 //
 //	if err != nil {
 //		return web.Fail(err)
@@ -180,7 +181,7 @@ type Responder interface {
 // field is optional.
 type Errors struct {
 	// Ignore reports whether err should go unreported. Only server errors
-	// are reported to begin with.
+	// are reported to begin with, and not an [Error] without a cause.
 	Ignore func(err error) bool
 	// Report is called with each server error, after it is logged. Send it
 	// to your error tracker here.
@@ -237,7 +238,7 @@ func (k *Kernel) renderError(r *Request, err error) *Response {
 			return res
 		}
 		err = &Error{Status: http.StatusServiceUnavailable, Err: cause}
-	} else if StatusOf(err) >= 500 {
+	} else if isFault(err) {
 		k.report(r, err)
 	}
 
@@ -247,6 +248,18 @@ func (k *Kernel) renderError(r *Request, err error) *Response {
 	}
 
 	return res
+}
+
+// isFault reports whether err is the application's fault, and so is
+// reported: a server error, other than an [Error] without a cause, whose
+// status the handler chose with [Abort].
+func isFault(err error) bool {
+	var withStatus *Error
+	if errors.As(err, &withStatus) && withStatus.Err == nil {
+		return false
+	}
+
+	return StatusOf(err) >= 500
 }
 
 // Report reports an error without failing the request: it is logged and
