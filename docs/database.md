@@ -11,7 +11,7 @@
     - [Running insert, update, and delete statements](#running-insert-update-and-delete-statements)
     - [Binding values](#binding-values)
     - [Mapping rows to structs](#mapping-rows-to-structs)
-    - [Returning inserted IDs and rows](#returning-inserted-ids-and-rows)
+    - [Returning inserted IDs](#returning-inserted-ids)
     - [JSON columns and types of your own](#json-columns-and-types-of-your-own)
     - [Handling errors](#handling-errors)
 - [Transactions](#transactions)
@@ -38,9 +38,7 @@ Most of your application's queries will go through models and the query builder.
 DATABASE_URL=postgres://postgres@127.0.0.1/laravel
 ```
 
-The URL's scheme picks the driver: `postgres://`, `mysql://`, `mariadb://`, or `sqlite:`. MySQL and MariaDB share a driver, but each accepts statements the other rejects, so use `mariadb://` for a MariaDB server. The query builder then writes MariaDB's SQL.
-
-Without `DATABASE_URL`, the application still starts, and each query fails with an error that tells you to set it.
+The URL's scheme picks the driver: `postgres://`, `mysql://`, `mariadb://`, or `sqlite:`. MySQL and MariaDB share a driver, but each accepts statements the other rejects, so use `mariadb://` for a MariaDB server, and the query builder writes MariaDB's SQL.
 
 <a name="drivers"></a>
 ### Drivers
@@ -86,15 +84,13 @@ db: the database URL's scheme is mysql, but the application's drivers open postg
 <a name="sqlite"></a>
 ### SQLite
 
-SQLite keeps the whole database in one file, which suits local development and small applications. Its driver is written in Go, so it needs no C compiler, and `go build` still cross-compiles your application. To use it instead of PostgreSQL, list `sqlite.Driver` in place of `postgres.Driver` in `bootstrap/app.go`, then point `DATABASE_URL` at the file:
+SQLite keeps the whole database in one file, which suits local development and small applications. Its driver is written in Go, so it needs no C compiler. To use it instead of PostgreSQL, list `sqlite.Driver` in place of `postgres.Driver` in `bootstrap/app.go`, then point `DATABASE_URL` at the file:
 
 ```ini
 DATABASE_URL=sqlite:storage/database.sqlite
 ```
 
-The path is relative to your application's [base path](configuration.md#the-base-path), and `sqlite:///var/data/app.sqlite` is an absolute one. Laravel creates the file on first use, but the directory must already exist. SQLite connections enforce foreign key constraints, and a query waits up to five seconds for another connection's write to finish.
-
-`sqlite::memory:` keeps the database in memory for as long as the application runs, which can suit a test.
+The path is relative to your application's [base path](configuration.md#the-base-path), and `sqlite:///var/data/app.sqlite` is an absolute one. Laravel creates the file on first use, but the directory must already exist. SQLite connections enforce foreign key constraints, as the other databases do.
 
 <a name="the-connection-pool"></a>
 ### The connection pool
@@ -105,7 +101,7 @@ Laravel keeps a pool of up to 10 open connections, which is fine for most applic
 DB_MAX_CONNECTIONS=25
 ```
 
-A connection that sits unused for five minutes closes. Laravel opens a connection the first time a query needs one, so a database that's down doesn't stop your application from starting.
+Laravel opens a connection the first time a query needs one, so a database that's down doesn't stop your application from starting.
 
 <a name="driver-options"></a>
 ### Driver options
@@ -156,7 +152,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-`?` works on every database. On PostgreSQL, Laravel numbers the placeholders `$1`, `$2`, and so on before it sends the query. Laravel doesn't check your SQL against your schema when you compile, so a misspelled column is an error when the query runs, not a compile error.
+`?` works on every database. On PostgreSQL, Laravel numbers the placeholders `$1`, `$2`, and so on before it sends the query, so that's what you'll see in its errors and your log.
 
 Pass the request's context to every query, so a query stops when [the request ends](context.md#when-a-request-ends). Code below your handlers takes the context and a `*db.DB` as arguments, not the request:
 
@@ -207,7 +203,7 @@ var count int64
 err = conn.SelectOne(ctx, &count, "select count(*) from users")
 ```
 
-When no row matches, `Select` leaves the slice empty, and `SelectOne` returns a `*db.NotFoundError`, which responds with a `404`. [Handling errors](#handling-errors) covers it.
+When no row matches, `Select` leaves the slice empty, and `SelectOne` returns a `*db.NotFoundError`, which responds with a `404`, as [Handling errors](#handling-errors) describes.
 
 `Select` loads every row into memory, which is too much when you send a newsletter to every subscriber. To work through a large table, use the query builder's [`LazyByID`](queries.md#chunking-and-streaming), which reads a page of rows at a time.
 
@@ -227,7 +223,7 @@ if err != nil {
 updated, err := result.RowsAffected()
 ```
 
-Run statements that return nothing, such as `drop table`, with `Exec` too. To get the new row's ID back, see [Returning inserted IDs and rows](#returning-inserted-ids-and-rows).
+Run statements that return nothing, such as `drop table`, with `Exec` too. To get the new row's ID back, see [Returning inserted IDs](#returning-inserted-ids).
 
 <a name="binding-values"></a>
 ### Binding values
@@ -240,11 +236,7 @@ var nickname *string // nil, so the column becomes NULL
 _, err := conn.Exec(ctx, "update users set nickname = ?, updated_at = ? where id = ?", nickname, time.Now(), 42)
 ```
 
-Laravel writes every time in UTC, whatever its location, and reads times back in UTC. Connections use UTC as their time zone too, so a column that defaults to `CURRENT_TIMESTAMP` holds the same clock as the times you write. PostgreSQL and MySQL round a time to its column's precision, which is whole seconds for the `Timestamp` columns that migrations usually create, while [models](models.md) truncate the times they write to the second. To keep the times you write in SQL in step with a model's, truncate them too, with `time.Now().Truncate(time.Second)`.
-
-PostgreSQL gives a placeholder the type of the column it's compared with. When that's an integer, a value with a fraction fails with an error, so `where votes < ?` with `12.5` returns an error rather than comparing with `12`.
-
-A `?` inside quotes is part of the string, so `'why?'` stays as it is. Write `??` for a question mark outside quotes, such as PostgreSQL's `?` operator for `jsonb` columns.
+Laravel writes and reads every time in UTC, whatever its location. A `Timestamp` column keeps whole seconds, and PostgreSQL and MySQL round a time with a fraction to the nearest one, while [models](models.md) truncate the times they write. To keep the times you write in SQL in step with a model's, truncate them too, with `time.Now().Truncate(time.Second)`.
 
 A slice doesn't spread into a list, so `where id in (?)` with a `[]int64` fails. Use the query builder's [`WhereIn`](queries.md#lists-nulls-and-ranges), which binds one value per item.
 
@@ -269,9 +261,9 @@ err := conn.Select(ctx, &subscribers, "select * from subscribers order by id")
 
 Watch for names that Go capitalizes inside a word: `GitHubLogin` reads `git_hub_login` unless a tag says `github_login`. The `db` and `json` tags are separate, so a struct that you return as JSON needs both.
 
-Mapping ignores columns that have no field. A field that no column matches keeps its zero value without an error, so a misspelled tag leaves a field empty. A `NULL` in a field that isn't a pointer fails with an error such as `converting NULL to string is unsupported`.
+Mapping ignores columns that have no field, and a field that no column matches keeps its zero value, so a misspelled tag leaves a field empty without an error. A `NULL` in a field that isn't a pointer fails with an error such as `converting NULL to string is unsupported`.
 
-An embedded struct, or a pointer to one, adds its fields, so several structs may share a set of columns:
+An embedded struct adds its fields, so several structs may share a set of columns:
 
 ```go
 type Timestamps struct {
@@ -286,8 +278,8 @@ type Post struct {
 }
 ```
 
-<a name="returning-inserted-ids-and-rows"></a>
-### Returning inserted IDs and rows
+<a name="returning-inserted-ids"></a>
+### Returning inserted IDs
 
 After an insert, you'll often need the new row's ID, such as to redirect to the page that shows it. The query builder's [`InsertGetID`](queries.md#inserts) returns it on every database. In raw SQL, PostgreSQL, SQLite, and MariaDB return the ID from a `returning` clause, which `SelectOne` reads:
 
@@ -305,13 +297,6 @@ if err != nil {
 }
 
 id, err := result.LastInsertId()
-```
-
-To get whole rows back from a write, select them in the `returning` clause and scan them into a struct. PostgreSQL and SQLite support `returning` on inserts, updates, and deletes, and MariaDB on inserts and deletes:
-
-```go
-var user User
-err := conn.SelectOne(ctx, &user, "update users set name = ? where id = ? returning id, name, email", "Taylor Otwell", 42)
 ```
 
 <a name="json-columns-and-types-of-your-own"></a>
@@ -361,7 +346,7 @@ var user struct {
 err = conn.SelectOne(ctx, &user, "select id, preferences from users where id = ?", 42)
 ```
 
-`Scan` accepts both a string and bytes, because drivers return text columns as either. PostgreSQL and MySQL store the value in their JSON column types, and SQLite stores it as text. A nullable JSON column scans into a pointer, such as `*Preferences`, which is `nil` for `NULL`.
+`Scan` accepts both a string and bytes, because drivers return a JSON column as either. A nullable JSON column scans into a pointer, such as `*Preferences`, which is `nil` for `NULL`.
 
 <a name="handling-errors"></a>
 ### Handling errors
@@ -370,7 +355,7 @@ A query that fails returns a `*db.QueryError`. Its message includes the SQL, but
 
 Two failures need something else, and `db` recognizes both on every database:
 
-- When `SelectOne` finds no row, it returns a `*db.NotFoundError`. It responds with a `404`, so a handler that shows a record needs no check of its own. Outside debug mode, the response says "Not Found", and in debug mode it names the table. `errors.Is(err, sql.ErrNoRows)` matches it too.
+- When `SelectOne` finds no row, it returns a `*db.NotFoundError`. It responds with a `404`, so a handler that shows a record needs no check of its own. To handle a missing row yourself, check `errors.Is(err, sql.ErrNoRows)`, which matches it.
 - When a write breaks a unique index, such as a second account with one email address, `db.IsUniqueViolation(err)` reports it.
 
 This handler subscribes an email address to a newsletter, and answers a duplicate as invalid input:
@@ -447,19 +432,16 @@ func Transfer(ctx context.Context, conn *db.DB, from, to, amount int64) error {
 
 `Transaction` returns the function's error as it is, so a `*db.NotFoundError` inside still responds with a `404`, and `errors.Is` still matches your own errors.
 
-A query on `conn` instead of `tx` runs outside the transaction. It doesn't see the transaction's writes, and its own writes don't roll back with them. On an in-memory SQLite database, whose pool has a single connection that the transaction holds, it waits until its context ends.
+A query on `conn` instead of `tx` runs outside the transaction. It doesn't see the transaction's writes, and its own writes don't roll back with them.
 
 Because a `*db.DB` is either the pool or a transaction, a function that takes one works in both. `accounts.Transfer` runs its own transaction when a handler calls it with `r.DB()`. Called with a `tx`, its `Transaction` creates a savepoint inside the caller's transaction: when its function fails, only its writes roll back, and the outer transaction carries on.
 
-A few things work differently inside a transaction:
-
-- A transaction runs one query at a time, so don't share `tx` between goroutines.
-- MySQL commits the transaction when it runs a statement that changes a table, such as `create table`, so keep schema changes out of transactions.
+A transaction runs one query at a time, so don't share `tx` between goroutines. On MySQL and MariaDB, keep statements that change a table, such as `create table`, out of transactions, because they commit the transaction as they run.
 
 <a name="handling-deadlocks"></a>
 ### Handling deadlocks
 
-Busy applications sometimes see two transactions deadlock, and the database cancels one of them. `TransactionWithAttempts` runs the whole function again when that happens, up to the number of attempts you give it, counting the first. It also retries when a transaction gives up waiting for a lock, or when SQLite reports that the database is busy:
+Busy applications sometimes see two transactions deadlock, and the database cancels one of them. `TransactionWithAttempts` runs the whole function again when that happens, up to the number of attempts you give it, counting the first. It also retries when a transaction gives up waiting for a lock:
 
 ```go
 err := conn.TransactionWithAttempts(ctx, 3, func(tx *db.DB) error {
@@ -471,7 +453,7 @@ err := conn.TransactionWithAttempts(ctx, 3, func(tx *db.DB) error {
 
 Other errors, such as a unique violation, don't retry. Keep work that can't run twice, such as sending an email, out of the function, and do it after `TransactionWithAttempts` returns `nil`.
 
-Inside another transaction, `TransactionWithAttempts` runs the function once. MySQL rolls back the whole transaction on a deadlock, so only the outermost transaction can run again, and that's the one to give the attempts.
+Only the outermost transaction can run again, so give it the attempts. Inside another transaction, `TransactionWithAttempts` runs the function once.
 
 <a name="managing-a-transaction-yourself"></a>
 ### Managing a transaction yourself
@@ -485,27 +467,17 @@ if err != nil {
 }
 defer tx.Rollback(ctx)
 
-if _, err := tx.Exec(ctx, "insert into notes (body) values (?)", "Keep this note"); err != nil {
+if _, err := tx.Exec(ctx, "update accounts set balance = balance - ? where id = ?", 25, 42); err != nil {
 	return err
 }
-
-savepoint, err := tx.Begin(ctx)
-if err != nil {
-	return err
-}
-
-if _, err := savepoint.Exec(ctx, "insert into notes (body) values (?)", "Discard this note"); err != nil {
-	return err
-}
-
-if err := savepoint.Rollback(ctx); err != nil {
+if _, err := tx.Exec(ctx, "update accounts set balance = balance + ? where id = ?", 25, 7); err != nil {
 	return err
 }
 
 return tx.Commit(ctx)
 ```
 
-Calling `Begin` on a transaction creates a savepoint. Its `Rollback` undoes the writes since the savepoint began, and its `Commit` keeps them as part of the outer transaction.
+Calling `Begin` on a transaction creates a savepoint, whose `Rollback` undoes only the writes since it began.
 
 <a name="queries-outside-a-request"></a>
 ## Queries outside a request
@@ -580,6 +552,18 @@ These methods send the SQL to the driver as written, so a query uses the driver'
 Tests that touch the database need a database of their own, so a test run can't change the rows you develop with. Pass [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) to `laraveltest.New`, and the test gets a database beside yours, such as `laravel_test`, that your [migrations](migrations.md) built. The test runs in a transaction that's rolled back when it ends, and `r.DB()` returns that transaction:
 
 ```go
+// routes/api_test.go
+package routes_test
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
 func TestPostsAreListed(t *testing.T) {
 	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 
