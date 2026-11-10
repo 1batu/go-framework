@@ -90,11 +90,7 @@ type App struct {
 // configuration is invalid or the routes can't work together, and the
 // error lists every problem.
 func New(options Options) (*App, error) {
-	root, err := rootPath()
-	if err != nil {
-		return nil, err
-	}
-
+	root := config.Root()
 	cfg, envErr := loadConfig(options.Config, root)
 	m, sessionsErr := newMiddleware(cfg, options.Middleware)
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
@@ -199,26 +195,6 @@ func hiddenByHealth(router *routing.Router, health string) error {
 
 func notFound(*web.Request) *web.Response {
 	return web.Abort(http.StatusNotFound)
-}
-
-// rootPath returns the application's root directory, which holds .env: the
-// directory of the go.mod at or above the working directory, or the working
-// directory when there is none, as on a server that has only the binary.
-func rootPath() (string, error) {
-	working, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-
-	// Tests run in their package's directory, not the application's.
-	for dir := working; ; dir = filepath.Dir(dir) {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir, nil
-		}
-		if dir == filepath.Dir(dir) {
-			return working, nil
-		}
-	}
 }
 
 // loadConfig returns a copy of the given configuration, or the one the
