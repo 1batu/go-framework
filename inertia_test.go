@@ -356,9 +356,7 @@ func TestAPageOnARouteWithoutTheMiddlewareIsAServerError(t *testing.T) {
 func TestHistoryEncryptionAndClearing(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
 		route.Get("/account", func(r *web.Request) *web.Response {
-			if err := inertia.EncryptHistory(r); err != nil {
-				return web.Fail(err)
-			}
+			inertia.EncryptHistory(r)
 			return inertia.Render("Account", nil)
 		})
 		route.Post("/logout", func(r *web.Request) *web.Response {

@@ -377,15 +377,13 @@ func Flash(r *web.Request, key string, value any) {
 }
 
 // EncryptHistory encrypts the state of the page this request renders in
-// the browser's history.
-func EncryptHistory(r *web.Request) error {
+// the browser's history. It panics on a route without the [Middleware].
+func EncryptHistory(r *web.Request) {
 	st, err := from(r)
 	if err != nil {
-		return err
+		panic(err)
 	}
 	st.encrypt = true
-
-	return nil
 }
 
 // ClearHistory makes the next page the visitor sees discard the encrypted
