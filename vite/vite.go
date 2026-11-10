@@ -79,10 +79,10 @@ type manifest struct {
 	hash     string
 }
 
-// ManifestPath returns the path of the build's manifest:
+// manifestPath returns the path of the build's manifest:
 // .vite/manifest.json in the build directory, or manifest.json there when
 // only that one exists.
-func (v *Vite) ManifestPath() string {
+func (v *Vite) manifestPath() string {
 	build := filepath.Join(v.PublicDir, strings.Trim(v.BuildDir, "/"))
 	current, plugin := filepath.Join(build, ".vite", "manifest.json"), filepath.Join(build, "manifest.json")
 	if !exists(current) && exists(plugin) {
@@ -226,7 +226,7 @@ func (v *Vite) load() (*manifest, error) {
 		return v.loaded, nil
 	}
 
-	path := v.ManifestPath()
+	path := v.manifestPath()
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNoManifest, err)

@@ -219,7 +219,7 @@ The methods combine, so `inertia.Defer(fn).Merge()` is a deferred prop that merg
 <a name="shared-data"></a>
 ## Shared data
 
-Some data belongs on every page, such as the signed-in user in your navigation bar. Instead of passing it from every handler, return it from the middleware's `Share` function, and every page receives it along with its own props. A page's own prop replaces a shared prop with the same name. Every response carries the shared props, so share only what most pages use:
+Some data belongs on every page, such as the signed-in user in your navigation bar. Instead of passing it from every handler, return it from the middleware's `Share` function, and every page receives it along with its own props. A page's own prop replaces a shared prop with the same name, and a key with dots adds to one, so a page's `auth.can` joins a shared `auth`, even when `auth` is a function. Every response carries the shared props, so share only what most pages use:
 
 ```go
 func share(r *web.Request) (inertia.Props, error) {
@@ -347,7 +347,7 @@ The client encrypts with the browser's Web Crypto API, which works only on HTTPS
 <a name="asset-versioning"></a>
 ## Asset versioning
 
-When you deploy new assets, visitors who already have your application open are still running the old JavaScript. Inertia notices the new asset version on their next visit and reloads the page, so they pick up the new assets. By default, the asset version is a hash of your Vite manifest, so each build gets a new version. To use a version of your own, return it from the middleware's `Version` function.
+When you deploy new assets, visitors who already have your application open are still running the old JavaScript. Inertia notices the new asset version on their next visit and reloads the page, so they pick up the new assets. The middleware answers that visit before your handler runs, and the session keeps its flash data for the reload. By default, the asset version is a hash of your Vite manifest, so each build gets a new version. To use a version of your own, return it from the middleware's `Version` function.
 
 <a name="server-side-rendering"></a>
 ## Server-side rendering
