@@ -89,7 +89,11 @@ func (g *Generator) To(path string) string {
 // an optional parameter has a value and one before it doesn't, or when a
 // domain parameter isn't one host label.
 func (g *Generator) Route(name string, params Params) (string, error) {
-	route, ok := g.lookup(name)
+	var route Route
+	ok := false
+	if g.Lookup != nil {
+		route, ok = g.Lookup(name)
+	}
 	if !ok {
 		return "", fmt.Errorf("urls: no route is named %q", name)
 	}
@@ -228,14 +232,6 @@ func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
 	}
 
 	return nil
-}
-
-func (g *Generator) lookup(name string) (Route, bool) {
-	if g.Lookup == nil {
-		return Route{}, false
-	}
-
-	return g.Lookup(name)
 }
 
 func (g *Generator) time() time.Time {
