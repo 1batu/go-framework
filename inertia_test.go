@@ -84,6 +84,24 @@ func TestAFullVisitRendersThePageIntoTheRootView(t *testing.T) {
 	}
 }
 
+func TestAPagesNestedPropsJoinTheSharedOnes(t *testing.T) {
+	client := inertiaApp(t, inertiaOptions{
+		middleware: inertia.Middleware{Share: func(*web.Request) (inertia.Props, error) {
+			return inertia.Props{"auth.user": "Taylor", "app": inertia.Props{"name": "Laravel"}}, nil
+		}},
+		routes: func(route *routing.Router) {
+			route.Get("/posts", func(*web.Request) *web.Response {
+				return inertia.Render("Posts/Index", inertia.Props{"auth.can": []string{"create"}, "app.locale": "en"})
+			})
+		},
+	})
+
+	visit(client).Get("/posts").AssertOK().
+		AssertProp("auth", map[string]any{"user": "Taylor", "can": []string{"create"}}).
+		AssertProp("app", map[string]any{"name": "Laravel", "locale": "en"}).
+		AssertJSONPath("sharedProps", []string{"app", "auth", "errors"})
+}
+
 func TestAnInertiaVisitReceivesThePageAsJSON(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
 		route.Inertia("/about", "About")
