@@ -28,7 +28,7 @@ func (updateProfile) Labels() validation.Labels {
 }
 
 func (updateProfile) Messages() validation.Messages {
-	return validation.Messages{"name.required": "Who are you?"}
+	return validation.Messages{"name.required": "Who are you?", "age.integer": ":Attribute is a whole number."}
 }
 
 func TestValidateUsesTheFormsLabelsAndMessagesThenTheRulesPassedIn(t *testing.T) {
@@ -44,10 +44,42 @@ func TestValidateUsesTheFormsLabelsAndMessagesThenTheRulesPassedIn(t *testing.T)
 	c.PostJSON("/", map[string]any{"age": "old", "nickname": "taylor_otwell"}).
 		AssertStatus(http.StatusUnprocessableEntity).
 		AssertJSONPath("message", "Who are you? (and 3 more errors)").
-		AssertJSONPath("errors.age", []string{"The your age field must be an integer."}).
+		AssertJSONPath("errors.age", []string{"Your age is a whole number."}).
 		AssertJSONPath("errors.nickname", []string{
 			"The nick field must not be greater than 10 characters.",
 			"The nick field must only contain letters.",
+		})
+}
+
+type storeOrder struct {
+	Items []struct {
+		Quantity uint `json:"quantity"`
+	} `json:"items"`
+}
+
+func (storeOrder) Labels() validation.Labels {
+	return validation.Labels{"items.*.quantity": "quantity"}
+}
+
+func (storeOrder) Messages() validation.Messages {
+	return validation.Messages{"items.*.quantity.integer": "Item #:position needs a whole number."}
+}
+
+func TestValueOfTheWrongTypeFailsAsARuleWithTheFormsMessages(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		var form storeOrder
+		if err := r.Validate(&form); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.NoContent()
+	})
+
+	c.PostJSON("/", map[string]any{"items": []any{map[string]any{"quantity": 2}, map[string]any{"quantity": "two"}, map[string]any{"quantity": -1}}}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors", map[string][]string{
+			"items.1.quantity": {"Item #2 needs a whole number."},
+			"items.2.quantity": {"The quantity field must be at least 0."},
 		})
 }
 

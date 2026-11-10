@@ -71,7 +71,7 @@ func (r *Request) check(bag string, dst any, v validation.Validator) error {
 	}
 
 	in := r.state.input
-	b := binder{files: in.files, problems: map[string][]string{}, label: v.Labels.For}
+	b := binder{files: in.files, failed: map[string]validation.Failure{}}
 	b.decode(target.Elem(), in.data, "")
 
 	files := make(map[string][]validation.File, len(in.files))
@@ -85,7 +85,7 @@ func (r *Request) check(bag string, dst any, v validation.Validator) error {
 		Data:    in.data,
 		Files:   files,
 		Type:    target.Elem().Type(),
-		Invalid: b.problems,
+		Invalid: b.failed,
 	})
 	if err != nil {
 		return err

@@ -113,9 +113,10 @@ type Input struct {
 	// Type is the struct the input binds to. Every rule's key must name one
 	// of its fields. Nil allows any key.
 	Type reflect.Type
-	// Invalid holds the messages of fields whose values are the wrong type
-	// for Type. Their rules don't run.
-	Invalid map[string][]string
+	// Invalid holds the fields whose values don't fit Type, by path, with
+	// the rule each fails, such as integer for text in an int field. Their
+	// rules don't run.
+	Invalid map[string]Failure
 }
 
 // A Validator checks input against rules.
@@ -133,9 +134,9 @@ type Validator struct {
 // misspelled field, because the rules can never pass as written.
 func (v Validator) Validate(ctx context.Context, in Input) ([]FieldError, error) {
 	run := &run{validator: v, data: withFiles(in), root: in.Type, counts: map[string]map[string]int{}}
-	failed := maps.Clone(in.Invalid)
-	if failed == nil {
-		failed = map[string][]string{}
+	failed := map[string][]string{}
+	for path, failure := range in.Invalid {
+		failed[path] = []string{run.message(run.field(path), &failure)}
 	}
 
 	for _, pattern := range slices.Sorted(maps.Keys(v.Rules)) {
@@ -171,6 +172,14 @@ type run struct {
 	// counts holds each pattern's values, counted the first time a rule
 	// asks whether one is repeated.
 	counts map[string]map[string]int
+}
+
+// field returns the field at a path of the input.
+func (r *run) field(path string) Field {
+	place, _ := walk(r.root, path)
+	value, present := lookup(r.data, path)
+
+	return Field{Path: path, Value: value, Present: present, pattern: path, stars: place.stars, typ: place.typ, run: r}
 }
 
 func (r *run) check(ctx context.Context, field Field, rules []Rule) ([]string, error) {
