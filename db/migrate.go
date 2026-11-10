@@ -310,6 +310,9 @@ func (m Migrator) lock(ctx context.Context) (unlock func(), err error) {
 	default:
 		return func() {}, nil
 	}
+	if d.pool.Stats().MaxOpenConnections == 1 {
+		return nil, errors.New("db: migrations need two or more connections, one of them to hold the migration lock: set DB_MAX_CONNECTIONS to 2 or more")
+	}
 
 	conn, err := d.pool.Conn(ctx)
 	if err != nil {

@@ -165,6 +165,28 @@ func TestMigrationsRunOnceWhenTwoProcessesMigrateAtOnce(t *testing.T) {
 	})
 }
 
+func TestMigrateOnAPoolOfOneConnection(t *testing.T) {
+	eachIsolatedDatabase(t, func(t *testing.T, _ *db.DB, url string) {
+		conn, err := db.Open(db.Config{URL: url, MaxConnections: 1}, drivers...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+
+		// The lock holds the pool's only connection, so a migration
+		// waiting for another would wait forever.
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		ran, err := db.Migrator{DB: conn, Migrations: []db.Migration{{Name: "2026_11_10_120000_create_users_table", Run: createTable("users")}}}.Migrate(ctx)
+		switch {
+		case conn.Dialect() == db.SQLite && (ran != 1 || err != nil):
+			t.Errorf("Migrate ran %d with error %v, want 1", ran, err)
+		case conn.Dialect() != db.SQLite && (err == nil || !strings.Contains(err.Error(), "two or more connections")):
+			t.Errorf("Migrate ran %d with error %v, want one that asks for two connections", ran, err)
+		}
+	})
+}
+
 func TestSQLiteSkipsAMigrationThatRanWhileItWaitedForTheWriteLock(t *testing.T) {
 	url := "sqlite:" + t.TempDir() + "/migrate.sqlite"
 	migrations := []db.Migration{{Name: "2026_11_10_120000_create_users_table", Run: createTable("users")}}
