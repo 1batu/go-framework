@@ -92,6 +92,8 @@ type App struct {
 	router *routing.Router
 	logger *slog.Logger
 	env    *config.Env
+	// root is the directory that holds the .env file.
+	root string
 
 	stop func()
 }
@@ -178,6 +180,7 @@ func New(options Options) (*App, error) {
 		router: router,
 		logger: logger,
 		env:    env,
+		root:   root,
 		stop:   sync.OnceFunc(func() { close(stop) }),
 	}, nil
 }

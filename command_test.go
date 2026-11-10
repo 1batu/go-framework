@@ -204,6 +204,30 @@ func TestKeyGenerateSetsTheKeyInDotEnv(t *testing.T) {
 	}
 }
 
+func TestKeyGenerateWritesTheDotEnvTheApplicationReads(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".env"), "APP_BASE_PATH=deploy\n")
+	if err := os.Mkdir(filepath.Join(dir, "deploy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err := New(Options{BasePath: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCommand(t, app, "key:generate"); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err = New(Options{BasePath: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.Config().App.Key == "" {
+		t.Error("the application has no key after key:generate")
+	}
+}
+
 func TestKeyGenerateKeepsAnExistingKeyUnlessForced(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, ".env"), "APP_KEY=base64:old\n")

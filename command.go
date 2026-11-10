@@ -515,10 +515,10 @@ func (a *App) generateKey(out *console.Output, show, force bool) error {
 		return errors.New("the application already has a key: pass `--force` to replace it, which signs out every visitor and makes encrypted data unreadable unless the old key is in `APP_PREVIOUS_KEYS`")
 	}
 
-	path := filepath.Join(app.BasePath, ".env")
+	path := filepath.Join(a.root, ".env")
 	contents, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		contents, err = os.ReadFile(filepath.Join(app.BasePath, ".env.example"))
+		contents, err = os.ReadFile(filepath.Join(a.root, ".env.example"))
 		if errors.Is(err, fs.ErrNotExist) {
 			contents, err = nil, nil
 		}
