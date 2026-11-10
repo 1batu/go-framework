@@ -51,7 +51,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-`Route` returns an error when no route has the name or a parameter is missing. Pass the error to `web.Fail`, and Laravel answers with a `500` and [reports it](errors.md).
+`Route` returns an error when no route has the name or a parameter is missing or empty. Pass the error to `web.Fail`, and Laravel answers with a `500` and [reports it](errors.md).
 
 To redirect to a route, return [`web.RedirectRoute`](responses.md#redirecting-to-routes), which takes the same name and parameters.
 
@@ -77,6 +77,8 @@ r.URLs().Route("archive", nil)                         // "http://example.com/ar
 r.URLs().Route("archive", urls.Params{"year": 2026})   // "http://example.com/archive/2026"
 ```
 
+An empty value leaves an optional parameter out too. When a route has several, as `/archive/{year?}/{month?}` does, a value for `month` without one for `year` is an error, since the month would land where the year goes.
+
 A [wildcard parameter](routing.md#wildcard-parameters) keeps the slashes in its value. For a route at `/files/{path...}`:
 
 ```go
@@ -93,6 +95,8 @@ When a route has a [domain](routing.md#domain-routing), its URL uses that domain
 ```go
 r.URLs().Route("users.show", urls.Params{"account": "acme", "user": 1})   // "http://acme.example.com/users/1"
 ```
+
+A domain parameter's value must be one host label, such as `acme`, and appears in lowercase. A value with a dot or a space is an error.
 
 <a name="your-own-types"></a>
 ### Your own types

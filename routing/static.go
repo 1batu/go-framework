@@ -2,6 +2,7 @@ package routing
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -36,7 +37,9 @@ func (d *dispatcher) file(r *web.Request) *web.Response {
 			return nil
 		}
 		if !strings.HasSuffix(requested, "/") {
-			return web.Redirect(requested + "/").WithStatus(http.StatusMovedPermanently)
+			location := url.URL{Path: requested + "/", RawPath: r.URL.RawPath + "/", RawQuery: r.URL.RawQuery}
+
+			return web.Redirect(location.String()).WithStatus(http.StatusMovedPermanently)
 		}
 		name = index
 	} else if !info.Mode().IsRegular() || strings.HasSuffix(requested, "/") {

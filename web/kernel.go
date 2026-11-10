@@ -271,12 +271,16 @@ func (k *Kernel) request(hr *http.Request) *Request {
 // after it sees the path without the slash. A directory of static files
 // keeps its slash: the file server redirects /docs to /docs/ to serve its
 // index.html, so trimming it would loop.
+//
+// The slashes are trimmed from the path as it was sent, so an encoded slash
+// that ends a parameter, as in /users/a%2F, stays part of its value.
 func (k *Kernel) trimTrailingSlashes(hr *http.Request) {
-	path := hr.URL.Path
-	if len(path) <= 1 || !strings.HasSuffix(path, "/") {
+	escaped := hr.URL.EscapedPath()
+	if len(escaped) <= 1 || !strings.HasSuffix(escaped, "/") {
 		return
 	}
 
+	path := hr.URL.Path
 	if k.Public != "" && !strings.Contains(path, "..") {
 		if info, err := os.Stat(filepath.Join(k.Public, filepath.FromSlash(path))); err == nil && info.IsDir() {
 			return
@@ -284,10 +288,8 @@ func (k *Kernel) trimTrailingSlashes(hr *http.Request) {
 	}
 
 	trimmed := *hr.URL
-	trimmed.Path = trimSlashes(path)
-	if trimmed.RawPath != "" {
-		trimmed.RawPath = trimSlashes(trimmed.RawPath)
-	}
+	trimmed.RawPath = trimSlashes(escaped)
+	trimmed.Path, _ = url.PathUnescape(trimmed.RawPath)
 	hr.URL = &trimmed
 }
 

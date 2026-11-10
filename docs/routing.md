@@ -114,7 +114,7 @@ route.Match([]string{http.MethodGet, http.MethodPost}, "/search", search.Show)
 route.Any("/webhook", webhooks.Receive)
 ```
 
-When a path has routes but none for the request's method, Laravel answers with a `405 Method Not Allowed` and lists the methods that work in the `Allow` header.
+When a path has routes but none for the request's method, Laravel answers with a `405 Method Not Allowed` and lists the methods that work in the `Allow` header. An `OPTIONS` request to such a path gets the same `Allow` header with a `200`, unless you register an `Options` route for it.
 
 To mount a standard `http.Handler`, such as a metrics endpoint, use `route.Handle`. The [handlers guide](handlers.md#standard-handlers) covers it.
 
@@ -133,6 +133,12 @@ The destination may reuse the route's parameters:
 
 ```go
 route.Redirect("/u/{user}", "/users/{user}/profile")
+```
+
+When the destination uses an [optional parameter](#optional-parameters) that the request left out, the redirect drops that segment with its slash, so this route sends `/archive` to `/posts`:
+
+```go
+route.Redirect("/archive/{page?}", "/posts/{page?}")
 ```
 
 <a name="view-and-inertia-routes"></a>
@@ -232,6 +238,8 @@ route.Get("/files/{path...}", files.Show)
 ```
 
 A request for `/files/reports/2026/summary.pdf` reaches this route with a `path` of `reports/2026/summary.pdf`.
+
+The value comes from the visitor, and an encoded `%2e%2e` reaches your handler as `..`. Before you open a file named by a wildcard, open it with `os.OpenInRoot` or an `os.Root`, which refuse a path that climbs out of the directory.
 
 <a name="how-routes-are-matched"></a>
 ### How routes are matched
@@ -408,7 +416,15 @@ api.Fallback(func(r *web.Request) *web.Response {
 })
 ```
 
-A fallback runs its group's middleware, so a fallback in `routes/web.go` has the session.
+A fallback runs its group's middleware, so a fallback in `routes/web.go` has the session. It reads the parameters of its group's prefix and domain with `r.PathValue`, as a route does, so an account's fallback may show that account's own page:
+
+```go
+route.Domain("{account}.example.com").Fallback(func(r *web.Request) *web.Response {
+	return web.View("accounts/missing", map[string]any{"Account": r.PathValue("account")})
+})
+```
+
+When several fallbacks could answer, the one with the longest prefix wins, and a fallback with a domain wins over one without.
 
 Before the fallback, Laravel looks in your application's `public` directory. A `GET` request for `/robots.txt` that matches no route is answered with `public/robots.txt` when that file exists.
 
@@ -426,7 +442,7 @@ HTML forms can only send `GET` and `POST`. To reach a `PUT`, `PATCH`, or `DELETE
 </form>
 ```
 
-Laravel routes the request as a `DELETE`. Put the `_method` field before any file inputs, because Laravel looks for it at the start of the body. A script may send the `X-HTTP-Method-Override` header in place of the field.
+Laravel routes the request as a `DELETE`. Put the `_method` field before any file inputs, because Laravel looks for it at the start of the body. A `_method` parameter in the form's query string works too, as in `action="/photos/7?_method=DELETE"`, and a script may send the `X-HTTP-Method-Override` header in place of the field.
 
 <a name="accessing-the-current-route"></a>
 ## Accessing the current route
@@ -530,3 +546,5 @@ Routes: laravel.Routes{
 ```
 
 The health route answers `GET` requests with a `200` before any middleware runs, so a check needs no session and works whatever host it asks for. Its requests are logged at the `debug` level, which keeps a check every few seconds out of your production logs. Leave `Health` empty to have no health route.
+
+Because the health route answers first, a `GET` route of your own at the same path could never run, so Laravel refuses to start when one exists.

@@ -104,8 +104,13 @@ func (rt *Router) Any(uri string, handler web.Handler) *Route {
 	return rt.Match(nil, uri, handler)
 }
 
-// Match registers a route for the given methods.
+// Match registers a route for the given methods, in any case.
 func (rt *Router) Match(methods []string, uri string, handler web.Handler) *Route {
+	methods = slices.Clone(methods)
+	for i, method := range methods {
+		methods[i] = strings.ToUpper(method)
+	}
+
 	route := rt.route(methods, uri, handler)
 	route.action = functionName(handler)
 	rt.table.routes = append(rt.table.routes, route)
@@ -128,6 +133,9 @@ func (rt *Router) Handle(uri string, handler http.Handler) *Route {
 // destination may use the route's parameters:
 //
 //	route.Redirect("/blog/{slug...}", "https://blog.example.com/{slug...}")
+//
+// An optional parameter that the request leaves out drops its segment with
+// its slash, so /archive/{page?} to /posts/{page?} sends /archive to /posts.
 func (rt *Router) Redirect(from, to string) *Route {
 	return rt.redirect(from, to, http.StatusFound)
 }
@@ -175,7 +183,9 @@ func (rt *Router) Inertia(uri, component string) *Route {
 
 // Fallback registers the handler for requests that match no route. In a
 // router with a prefix or a domain, it answers only requests under that
-// prefix or on that domain. A file in the public directory is served first.
+// prefix or on that domain, and reads their parameters with PathValue. The
+// longest prefix wins, and a fallback with a domain wins over one without.
+// A file in the public directory is served first.
 func (rt *Router) Fallback(handler web.Handler) *Route {
 	route := rt.route(nil, "/", handler)
 	route.action = functionName(handler)

@@ -29,6 +29,8 @@ func TestFormsReachOtherMethods(t *testing.T) {
 	client.Post("/photos", url.Values{"_method": {"PATCH"}}).AssertSee("PATCH")
 	client.Post("/photos", url.Values{"_method": {"GET"}}).AssertSee("POST")
 	client.Post("/photos", url.Values{"_method": {"TRACE"}}).AssertSee("POST")
+	client.Post("/photos?_method=DELETE", nil).AssertSee("DELETE")
+	client.Post("/photos?_method=DELETE", url.Values{"_method": {"PUT"}}).AssertSee("PUT")
 
 	client.Upload("/photos", url.Values{"_method": {"DELETE"}, "title": {"Sunset"}}, webtest.File{
 		Field: "photo", Name: "sunset.jpg", Content: []byte("jpeg"),
@@ -47,7 +49,6 @@ func TestOnlyPostedFormsAreSpoofed(t *testing.T) {
 
 	client.Get("/photos?_method=DELETE").AssertSee("GET")
 	client.PostJSON("/photos", map[string]string{"_method": "DELETE"}).AssertSee("POST")
-	client.Post("/photos?_method=DELETE", nil).AssertSee("POST")
 }
 
 func TestAMethodFieldBeyondTheStartOfTheBodyIsNotSeen(t *testing.T) {

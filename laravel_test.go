@@ -81,6 +81,7 @@ func TestAPIRoutesAnswerErrorsAsJSON(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{Routes: routes()})
 
 	client.Get("/api/secret").AssertForbidden().AssertJSON(map[string]any{"message": "Forbidden"})
+	client.Delete("/api/name").AssertStatus(http.StatusMethodNotAllowed).AssertJSON(map[string]any{"message": "Method Not Allowed"})
 	client.Get("/secret").AssertForbidden().AssertHeader("Content-Type", "text/html; charset=utf-8")
 }
 
@@ -147,6 +148,10 @@ func TestTheHealthRouteSkipsMiddleware(t *testing.T) {
 
 	client.Get("/name").AssertStatus(http.StatusServiceUnavailable)
 	client.Get("/up").AssertOK()
+
+	unslashed := routes()
+	unslashed.Health = "up/"
+	laraveltest.New(t, laravel.Options{Routes: unslashed}).Get("/up").AssertOK()
 }
 
 func TestMiddlewareOptionChangesTheDefaults(t *testing.T) {
@@ -291,6 +296,14 @@ func TestNewReportsWhatIsWrong(t *testing.T) {
 				route.Get("/posts/{slug}", text("slug"))
 			}}},
 			want: []string{"/posts/{post}", "/posts/{slug}"},
+		},
+		{
+			name: "a route the health check hides",
+			options: laravel.Options{Config: laraveltest.Config(), Routes: laravel.Routes{Health: "/up", Web: func(route *routing.Router) {
+				route.Get("/up", text("up"))
+				route.Post("/up", text("reachable"))
+			}}},
+			want: []string{"GET|HEAD /up can't be reached, since the health check answers /up"},
 		},
 	}
 

@@ -42,7 +42,7 @@ func TestRoute(t *testing.T) {
 		{"archive", Params{"year": 2026}, "http://localhost/archive/2026"},
 		{"archive", Params{"year": 2026, "month": 11}, "http://localhost/archive/2026/11"},
 		{"files", Params{"path": "docs/read me.txt"}, "http://localhost/files/docs/read%20me.txt"},
-		{"tenant.home", Params{"account": "acme"}, "http://acme.example.com/dashboard"},
+		{"tenant.home", Params{"account": "Acme"}, "http://acme.example.com/dashboard"},
 	}
 
 	for _, test := range tests {
@@ -54,11 +54,37 @@ func TestRoute(t *testing.T) {
 }
 
 func TestRouteReportsWhatIsMissing(t *testing.T) {
-	if _, err := generator().Route("users.show", nil); err == nil || !strings.Contains(err.Error(), `"user"`) {
-		t.Errorf("a missing parameter: err = %v", err)
+	for _, test := range []struct {
+		name   string
+		params Params
+		want   string
+	}{
+		{"users.show", nil, `missing the "user" parameter`},
+		{"users.show", Params{"user": ""}, `missing the "user" parameter`},
+		{"files", nil, `missing the "path" parameter`},
+		{"files", Params{"path": ""}, `missing the "path" parameter`},
+		{"archive", Params{"month": 11}, `"month" is given, but "year" before it isn't`},
+		{"tenant.home", Params{"account": "a.b"}, `the domain parameter "account" must be one host label`},
+	} {
+		if _, err := generator().Route(test.name, test.params); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("Route(%q, %v): err = %v, want %q", test.name, test.params, err, test.want)
+		}
 	}
 	if _, err := generator().Route("nope", nil); err == nil || !strings.Contains(err.Error(), `"nope"`) {
 		t.Errorf("an unknown route: err = %v", err)
+	}
+}
+
+func TestDomainRoutesKeepTheRootsSchemeAndPort(t *testing.T) {
+	for root, want := range map[string]string{
+		"https://localhost:8443": "https://acme.example.com:8443/dashboard",
+		"http://[::1]:8000":      "http://acme.example.com:8000/dashboard",
+		"http://[::1]":           "http://acme.example.com/dashboard",
+	} {
+		got, err := generator().WithRoot(root).Route("tenant.home", Params{"account": "acme"})
+		if err != nil || got != want {
+			t.Errorf("Route from %s = %q, %v, want %q", root, got, err, want)
+		}
 	}
 }
 

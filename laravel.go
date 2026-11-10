@@ -15,6 +15,7 @@
 package laravel
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -134,9 +136,14 @@ func New(options Options) (*App, error) {
 	public := filepath.Join(cfg.App.BasePath, "public")
 	router.Static(public)
 
+	health := options.Routes.Health
+	if health != "" {
+		health = "/" + strings.Trim(health, "/")
+	}
+
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 	handler, routesErr := router.Handler()
-	if err := errors.Join(proxiesErr, routesErr); err != nil {
+	if err := errors.Join(proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
 		return nil, err
 	}
 
@@ -159,7 +166,7 @@ func New(options Options) (*App, error) {
 			Errors:  options.Errors,
 			Logger:  logger,
 			Proxies: proxies,
-			Health:  options.Routes.Health,
+			Health:  health,
 			Routes:  router.Lookup,
 			Public:  public,
 			Stop:    stop,
@@ -196,6 +203,21 @@ func (a *App) URLs() *urls.Generator {
 // registered.
 func (a *App) Routes() []web.Route {
 	return a.router.Routes()
+}
+
+// hiddenByHealth reports the routes that the health check answers in place
+// of, since it runs before routing.
+func hiddenByHealth(router *routing.Router, health string) error {
+	var hidden []error
+	for _, route := range router.Routes() {
+		methods := strings.Join(route.Methods, "|")
+		answersGet := methods == "" || slices.Contains(route.Methods, http.MethodGet) || slices.Contains(route.Methods, http.MethodHead)
+		if route.URI == health && answersGet {
+			hidden = append(hidden, fmt.Errorf("laravel: %s %s can't be reached, since the health check answers %s: give one of them another path", cmp.Or(methods, "ANY"), health, health))
+		}
+	}
+
+	return errors.Join(hidden...)
 }
 
 func notFound(*web.Request) *web.Response {

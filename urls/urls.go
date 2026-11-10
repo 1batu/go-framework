@@ -8,6 +8,7 @@
 package urls
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -78,7 +79,10 @@ func (g *Generator) To(path string) string {
 	return normalizeRoot(g.Root) + "/" + strings.TrimLeft(path, "/")
 }
 
-// Route returns the URL to the route with the given name.
+// Route returns the URL to the route with the given name. It fails when no
+// route has the name, when a required parameter is missing or empty, when
+// an optional parameter has a value and one before it doesn't, or when a
+// domain parameter isn't one host label.
 func (g *Generator) Route(name string, params Params) (string, error) {
 	route, ok := g.lookup(name)
 	if !ok {
@@ -92,14 +96,14 @@ func (g *Generator) Route(name string, params Params) (string, error) {
 		}
 	}
 
-	path, err := fill(route.URI, params, "/")
+	path, err := fill(route.URI, params)
 	if err != nil {
 		return "", fmt.Errorf("urls: route %q: %w", name, err)
 	}
 
 	root := normalizeRoot(g.Root)
 	if route.Domain != "" {
-		host, err := fill(route.Domain, params, ".")
+		host, err := fillDomain(route.Domain, params)
 		if err != nil {
 			return "", fmt.Errorf("urls: route %q: %w", name, err)
 		}
@@ -245,43 +249,92 @@ func normalizeRoot(root string) string {
 
 // withHost swaps the host in root for host, keeping the scheme and the port.
 func withHost(root, host string) string {
-	scheme, rest, _ := strings.Cut(root, "://")
-	if _, port, ok := strings.Cut(rest, ":"); ok {
+	parsed, err := url.Parse(root)
+	if err != nil {
+		return root
+	}
+	if port := parsed.Port(); port != "" {
 		host += ":" + port
 	}
 
-	return scheme + "://" + host
+	return parsed.Scheme + "://" + host
 }
 
-// fill replaces each {name}, {name?}, and {name...} in pattern with its value
-// from params. The pattern's parts are joined by separator.
-func fill(pattern string, params Params, separator string) (string, error) {
-	parts := strings.Split(pattern, separator)
-	filled := make([]string, 0, len(parts))
+// fill replaces each {name}, {name?}, and {name...} in a route's path with
+// its value from params. An empty value is a missing one, and an optional
+// parameter can't have a value when one before it doesn't, since the path
+// would put the value in the wrong place.
+func fill(pattern string, params Params) (string, error) {
+	segments := strings.Split(pattern, "/")
+	filled := make([]string, 0, len(segments))
+	leftOut := ""
 
-	for _, part := range parts {
-		name, kind := parameter(part)
+	for _, segment := range segments {
+		name, kind := parameter(segment)
 		if kind == literal {
-			filled = append(filled, part)
+			filled = append(filled, segment)
 			continue
 		}
 
-		value, ok := params[name]
+		value, given := valueOf(params, name)
 		switch {
-		case ok && kind == wildcard:
-			segments := strings.Split(fmt.Sprint(value), "/")
-			for i, segment := range segments {
-				segments[i] = url.PathEscape(segment)
-			}
-			filled = append(filled, strings.Join(segments, "/"))
-		case ok:
-			filled = append(filled, url.PathEscape(fmt.Sprint(value)))
-		case kind == required:
+		case !given && kind == optional:
+			leftOut = cmp.Or(leftOut, name)
+		case !given:
 			return "", fmt.Errorf("missing the %q parameter", name)
+		case leftOut != "":
+			return "", fmt.Errorf("%q is given, but %q before it isn't", name, leftOut)
+		case kind == wildcard:
+			parts := strings.Split(value, "/")
+			for i, part := range parts {
+				parts[i] = url.PathEscape(part)
+			}
+			filled = append(filled, strings.Join(parts, "/"))
+		default:
+			filled = append(filled, url.PathEscape(value))
 		}
 	}
 
-	return strings.Join(filled, separator), nil
+	return strings.Join(filled, "/"), nil
+}
+
+// fillDomain replaces each {name} in a route's domain with its value from
+// params, which must be one host label.
+func fillDomain(pattern string, params Params) (string, error) {
+	labels := strings.Split(pattern, ".")
+	for i, label := range labels {
+		name, kind := parameter(label)
+		if kind == literal {
+			continue
+		}
+
+		value, given := valueOf(params, name)
+		if !given {
+			return "", fmt.Errorf("missing the %q parameter", name)
+		}
+		if !isHostLabel(value) {
+			return "", fmt.Errorf("the domain parameter %q must be one host label, such as acme, not %q", name, value)
+		}
+		labels[i] = strings.ToLower(value)
+	}
+
+	return strings.Join(labels, "."), nil
+}
+
+// valueOf returns a parameter's value as text, and whether it has one.
+func valueOf(params Params, name string) (string, bool) {
+	value, ok := params[name]
+	if !ok {
+		return "", false
+	}
+
+	text := fmt.Sprint(value)
+
+	return text, text != ""
+}
+
+func isHostLabel(label string) bool {
+	return strings.Trim(label, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == ""
 }
 
 type kind int

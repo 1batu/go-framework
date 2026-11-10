@@ -63,6 +63,7 @@ func TestRoutesMatchByMethodAndPath(t *testing.T) {
 		route.Get("/users/create", say("create"))
 		route.Post("/users", say("store"))
 		route.Match([]string{http.MethodPut, http.MethodPatch}, "/users/{user}", say("update", "user"))
+		route.Match([]string{"get", "post"}, "/search", say("search"))
 		route.Any("/anything", say("any"))
 		route.Get("/files/{path...}", say("file", "path"))
 	})
@@ -71,10 +72,13 @@ func TestRoutesMatchByMethodAndPath(t *testing.T) {
 	client.Get("/users/7").AssertSee("show user=7")
 	client.Get("/users/7/").AssertSee("show user=7")
 	client.Get("/users/a%2Fb").AssertSee("show user=a/b")
+	client.Get("/users/a%2F").AssertSee("show user=a/")
 	client.Get("/users/create").AssertSee("create")
 	client.Post("/users", nil).AssertSee("store")
 	client.Put("/users/7", nil).AssertSee("update user=7")
 	client.Patch("/users/7", nil).AssertSee("update user=7")
+	client.Get("/search").AssertSee("search")
+	client.Post("/search", nil).AssertSee("search")
 	client.Delete("/anything").AssertSee("any")
 	client.Get("/files/reports/2026/q1.pdf").AssertSee("file path=reports/2026/q1.pdf")
 	client.Get("/files").AssertNotFound()
@@ -99,10 +103,22 @@ func TestAPathWithoutARouteForTheMethodIsA405(t *testing.T) {
 	client.Do(request).AssertOK().AssertHeader("Allow", "GET, HEAD, POST")
 }
 
+func TestA405OnAJSONRouteIsJSON(t *testing.T) {
+	client := serve(t, func(route *routing.Router) {
+		route.Prefix("/api").JSON().Get("/users", say("index"))
+		route.Get("/users", say("index"))
+	})
+
+	client.Post("/api/users", nil).AssertStatus(http.StatusMethodNotAllowed).
+		AssertHeader("Allow", "GET, HEAD").AssertJSON(map[string]any{"message": "Method Not Allowed"})
+	client.Post("/users", nil).AssertStatus(http.StatusMethodNotAllowed).AssertSee("<!DOCTYPE html>")
+}
+
 func TestOptionalParametersMayBeLeftOut(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
 		route.Get("/posts/{year?}/{month?}", say("posts", "year", "month"))
 		route.Get("/{page?}", say("page", "page"))
+		route.Domain("{account}.example.com").Prefix("/docs").Get("/{page?}", say("docs", "account", "page"))
 	})
 
 	client.Get("/posts").AssertSee("posts year= month=")
@@ -111,6 +127,11 @@ func TestOptionalParametersMayBeLeftOut(t *testing.T) {
 	client.Get("/posts/2026/11/10").AssertNotFound()
 	client.Get("/").AssertSee("page page=")
 	client.Get("/about").AssertSee("page page=about")
+
+	for path, want := range map[string]string{"/docs": "docs account=acme page=", "/docs/install": "docs account=acme page=install"} {
+		request, _ := http.NewRequest(http.MethodGet, "http://acme.example.com"+path, nil)
+		client.Do(request).AssertSee(want)
+	}
 }
 
 func TestRoutersScopeRoutes(t *testing.T) {
@@ -183,12 +204,17 @@ func TestRedirectsReuseTheRoutesParameters(t *testing.T) {
 		route.Redirect("/here", "/there")
 		route.PermanentRedirect("/blog/{slug...}", "https://blog.example.com/{slug...}")
 		route.Redirect("/u/{user}", "/users/{user}/profile")
+		route.Redirect("/old/{page?}", "/posts/{page?}?from=old")
+		route.Redirect("/start/{step?}", "/{step?}")
 	})
 
 	client.Get("/here").AssertStatus(http.StatusFound).AssertHeader("Location", "/there")
 	client.Post("/here", nil).AssertStatus(http.StatusFound)
 	client.Get("/blog/2026/a%20b").AssertStatus(http.StatusMovedPermanently).AssertHeader("Location", "https://blog.example.com/2026/a%20b")
 	client.Get("/u/7").AssertHeader("Location", "/users/7/profile")
+	client.Get("/old").AssertHeader("Location", "/posts?from=old")
+	client.Get("/old/2").AssertHeader("Location", "/posts/2?from=old")
+	client.Get("/start").AssertHeader("Location", "/")
 }
 
 func TestResourcesRegisterTheConventionalRoutes(t *testing.T) {
@@ -321,7 +347,8 @@ func TestFallbacksAnswerUnmatchedRequestsUnderTheirPrefix(t *testing.T) {
 		route.Get("/users", say("users"))
 		route.Fallback(say("site fallback"))
 		route.Prefix("/api").Middleware(tag("api")).Fallback(say("api fallback"))
-		route.Domain("{account}.example.com").Fallback(say("account fallback"))
+		route.Domain("{account}.example.com").Fallback(say("account fallback", "account"))
+		route.Prefix("/teams/{team}").Fallback(say("team fallback", "team"))
 	})
 
 	client.Get("/nope").AssertSee("site fallback")
@@ -330,8 +357,12 @@ func TestFallbacksAnswerUnmatchedRequestsUnderTheirPrefix(t *testing.T) {
 	client.Get("/apinope").AssertSee("site fallback")
 	client.Delete("/users").AssertStatus(http.StatusMethodNotAllowed)
 
+	client.Get("/teams/7/nope").AssertSee("team fallback team=7")
+	client.Get("/teams/7").AssertSee("team fallback team=7")
+	client.Get("/api/../users/7").AssertSee("site fallback")
+
 	request, _ := http.NewRequest(http.MethodGet, "http://acme.example.com/nope", nil)
-	client.Do(request).AssertSee("account fallback")
+	client.Do(request).AssertSee("account fallback account=acme")
 }
 
 func TestStaticFilesAreServedAfterRoutesAndBeforeTheFallback(t *testing.T) {
@@ -348,6 +379,7 @@ func TestStaticFilesAreServedAfterRoutesAndBeforeTheFallback(t *testing.T) {
 	write("robots.txt", "robots file")
 	write("docs/index.html", "docs index")
 	write("build/app.css", "body{}")
+	write("release notes/index.html", "notes")
 	write("../secret.txt", "secret")
 
 	router := routing.New()
@@ -365,6 +397,8 @@ func TestStaticFilesAreServedAfterRoutesAndBeforeTheFallback(t *testing.T) {
 	client.Get("/robots.txt").AssertSee("robots route")
 	client.Get("/build/app.css").AssertOK().AssertSee("body{}").AssertHeader("Content-Type", "text/css; charset=utf-8")
 	client.Get("/docs").AssertStatus(http.StatusMovedPermanently).AssertHeader("Location", "/docs/")
+	client.Get("/docs?page=2").AssertHeader("Location", "/docs/?page=2")
+	client.Get("/release%20notes").AssertHeader("Location", "/release%20notes/")
 	client.Get("/docs/").AssertSee("docs index")
 	client.Get("/build").AssertSee("fallback")
 	client.Get("/build/").AssertSee("fallback")

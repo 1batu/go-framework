@@ -172,21 +172,43 @@ func isHostLabel(label string) bool {
 var placeholder = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(\?|\.\.\.)?\}`)
 
 // destination fills a redirect's destination with the request's parameters.
+// An optional parameter the request left out takes its segment's slash with
+// it, so /old/{page?} to /posts/{page?} sends /old to /posts.
 func destination(to string, r *web.Request) string {
-	return placeholder.ReplaceAllStringFunc(to, func(match string) string {
-		groups := placeholder.FindStringSubmatch(match)
-		value := r.PathValue(groups[1])
-		if groups[2] != "..." {
-			return url.PathEscape(value)
+	var filled strings.Builder
+	end := 0
+	for _, match := range placeholder.FindAllStringSubmatchIndex(to, -1) {
+		before := to[end:match[0]]
+		name, suffix := to[match[2]:match[3]], ""
+		if match[4] >= 0 {
+			suffix = to[match[4]:match[5]]
 		}
+		end = match[1]
 
+		value := r.PathValue(name)
+		endsSegment := end == len(to) || strings.ContainsRune("/?#", rune(to[end]))
+		if value == "" && suffix == "?" && endsSegment {
+			before = strings.TrimSuffix(before, "/")
+		}
+		filled.WriteString(before)
+
+		if suffix != "..." {
+			filled.WriteString(url.PathEscape(value))
+			continue
+		}
 		segments := strings.Split(value, "/")
 		for i, segment := range segments {
 			segments[i] = url.PathEscape(segment)
 		}
+		filled.WriteString(strings.Join(segments, "/"))
+	}
+	filled.WriteString(to[end:])
 
-		return strings.Join(segments, "/")
-	})
+	if location := filled.String(); location != "" && location[0] != '?' && location[0] != '#' {
+		return location
+	}
+
+	return "/" + filled.String()
 }
 
 // checkDestination reports a redirect destination that uses a parameter its

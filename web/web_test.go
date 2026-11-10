@@ -218,11 +218,11 @@ func TestTrailingSlashesAreTrimmedExceptOnPublicDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	k, _ := kernel(func(r *web.Request) *web.Response { return web.Text(r.URL.Path) })
+	k, _ := kernel(func(r *web.Request) *web.Response { return web.Text(r.URL.EscapedPath()) })
 	k.Public = public
 	c := webtest.New(t, k)
 
-	for path, want := range map[string]string{"/users/": "/users", "/users//": "/users", "/": "/", "/docs/": "/docs/"} {
+	for path, want := range map[string]string{"/users/": "/users", "/users//": "/users", "/": "/", "/docs/": "/docs/", "/users/a%2F/": "/users/a%2F"} {
 		if got := c.Get(path).Body; got != want {
 			t.Errorf("%s was routed as %s, want %s", path, got, want)
 		}

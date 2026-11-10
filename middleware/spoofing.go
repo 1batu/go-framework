@@ -18,7 +18,8 @@ const peeked = 64 << 10
 
 // SpoofMethods lets an HTML form, which can only send GET and POST, reach
 // PUT, PATCH, and DELETE routes. A POST request is routed as the method in
-// its X-HTTP-Method-Override header, or else in its form's _method field.
+// its X-HTTP-Method-Override header, or else in its form's _method field,
+// or else in the _method parameter of its query string.
 //
 // It runs before routing, when the route's limits aren't known yet, so it
 // looks for the field in the first 64 KiB of the body and leaves the body
@@ -33,6 +34,9 @@ func (SpoofMethods) Handle(r *web.Request, next web.Next) *web.Response {
 	method := r.Header.Get("X-HTTP-Method-Override")
 	if method == "" {
 		method = methodField(r)
+	}
+	if method == "" {
+		method = r.URL.Query().Get("_method")
 	}
 
 	switch method = strings.ToUpper(method); method {
