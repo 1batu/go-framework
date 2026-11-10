@@ -150,7 +150,7 @@ func parseKey(key string, cipher Cipher) ([]byte, error) {
 	}
 
 	if len(raw) != cipher.KeySize() {
-		return nil, fmt.Errorf("crypt: the application encryption key is %d bytes, but %s needs %d; run `go run . key:generate` to create a new one", len(raw), cipher, cipher.KeySize())
+		return nil, fmt.Errorf("crypt: the application encryption key is %d bytes, but %s needs %d; run `go run . key:generate --force` to replace it", len(raw), cipher, cipher.KeySize())
 	}
 
 	return raw, nil
