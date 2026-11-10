@@ -305,14 +305,16 @@ func (l *Lock) Block(ctx context.Context, wait time.Duration) error {
 }
 
 // Release releases the lock when this owner holds it, and reports whether
-// it did.
+// it did. It ignores ctx's cancellation, so a deferred Release still
+// releases the lock after the client disconnects.
 func (l *Lock) Release(ctx context.Context) (bool, error) {
-	return l.cache.store.ReleaseLock(ctx, l.cache.prefix+l.name, l.owner)
+	return l.cache.store.ReleaseLock(context.WithoutCancel(ctx), l.cache.prefix+l.name, l.owner)
 }
 
-// ForceRelease releases the lock, whoever holds it.
+// ForceRelease releases the lock, whoever holds it. Like [Lock.Release],
+// it ignores ctx's cancellation.
 func (l *Lock) ForceRelease(ctx context.Context) error {
-	_, err := l.cache.store.ReleaseLock(ctx, l.cache.prefix+l.name, "")
+	_, err := l.cache.store.ReleaseLock(context.WithoutCancel(ctx), l.cache.prefix+l.name, "")
 
 	return err
 }
