@@ -2,6 +2,7 @@
 
 - [Introduction](#introduction)
     - [Configuration](#configuration)
+    - [The database session table](#the-database-session-table)
 - [Interacting with the session](#interacting-with-the-session)
     - [Retrieving data](#retrieving-data)
     - [Storing data](#storing-data)
@@ -28,17 +29,19 @@ Routes in the `web` [middleware group](middleware.md#middleware-groups) have a s
 | --- | --- |
 | `cookie` | In the visitor's own cookie, encrypted. This is the default, and it needs no storage on the server. |
 | `file` | In files under `storage/framework/sessions`. |
+| `database` | In a [table](#the-database-session-table) in the database that `DATABASE_URL` names. |
 | `memory` | In the process's memory, where it is lost on restart. Tests use this driver. |
 
-The `cookie` driver suits small sessions, because a browser keeps at most 4096 bytes in a cookie. When a session grows past that, Laravel fails the request in development and reports the error in production, so you find out before visitors lose their data. Use the `file` driver, or a [store of your own](#session-stores-of-your-own), for larger sessions and for applications that must be able to end a session from the server.
+The `cookie` driver suits small sessions, because a browser keeps at most 4096 bytes in a cookie. When a session grows past that, Laravel fails the request in development and reports the error in production, so you find out before visitors lose their data. Use the `database` driver for larger sessions and for applications that must be able to end a session from the server.
 
-The `file` driver keeps sessions on one machine's disk. When your application runs on several servers, use the `cookie` driver or a store that the servers share.
+The `file` driver keeps sessions on one machine's disk. When your application runs on several servers, use the `database` driver, which every server shares.
 
 These variables configure the session and its cookie. The framework reads them once at startup into [`cfg.Session`](configuration.md#the-built-in-settings):
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SESSION_DRIVER` | `cookie` | Where session data is kept. |
+| `SESSION_TABLE` | `sessions` | The `database` driver's table. |
 | `SESSION_LIFETIME` | `120` | How many minutes an idle session lasts. |
 | `SESSION_EXPIRE_ON_CLOSE` | `false` | End the session when the browser closes. |
 | `SESSION_ENCRYPT` | `false` | Encrypt the data before it is stored. The `cookie` driver always encrypts. |
@@ -48,6 +51,41 @@ These variables configure the session and its cookie. The framework reads them o
 | `SESSION_SECURE_COOKIE` | automatic | Send the cookie only over HTTPS. By default, a request that arrived over HTTPS gets a secure cookie. |
 | `SESSION_HTTP_ONLY` | `true` | Hide the cookie from JavaScript. |
 | `SESSION_SAME_SITE` | `lax` | The cookie's `SameSite` attribute: `lax`, `strict`, or `none`. |
+
+<a name="the-database-session-table"></a>
+### The database session table
+
+The `database` driver needs a table to hold the sessions. Create it in a migration:
+
+```go
+// database/migrations/2026_11_10_000000_create_sessions_table.go
+package migrations
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/db"
+)
+
+func createSessionsTable(ctx context.Context, tx *db.DB) error {
+	return tx.Schema().Create(ctx, "sessions", func(table *db.Blueprint) {
+		table.String("id").Primary()
+		table.BigInteger("user_id").Nullable().Index()
+		table.String("ip_address").Length(45).Nullable()
+		table.Text("user_agent").Nullable()
+		table.LongText("payload")
+		table.Integer("last_activity").Index()
+	})
+}
+```
+
+Then select the driver:
+
+```ini
+SESSION_DRIVER=database
+```
+
+The driver writes each session's data and the time of its latest request. It leaves `user_id`, `ip_address`, and `user_agent` null, and the table keeps them for when you record who each session belongs to, such as to show users the devices they're signed in on. You don't need to schedule a cleanup, because Laravel deletes the sessions that have been idle longer than `SESSION_LIFETIME` on about one request in fifty.
 
 <a name="interacting-with-the-session"></a>
 ## Interacting with the session
@@ -180,7 +218,7 @@ When a visitor signs out, `Invalidate` removes the session's data and gives it a
 r.Session().Invalidate()
 ```
 
-Both methods also give the session a new CSRF token. With the `file` driver or a store of your own, the old ID stops working. The `cookie` driver keeps no data on the server, so a copy of an old session cookie keeps working until it expires. Use a server-side store when signing out must end the session everywhere.
+Both methods also give the session a new CSRF token. With a server-side driver, such as `database`, the old ID stops working. The `cookie` driver keeps no data on the server, so a copy of an old session cookie keeps working until it expires. Use a server-side store when signing out must end the session everywhere.
 
 <a name="concurrent-requests"></a>
 ## Concurrent requests
@@ -192,7 +230,7 @@ Within one request, a session is safe to use from several goroutines.
 <a name="session-stores-of-your-own"></a>
 ## Session stores of your own
 
-To keep sessions somewhere the built-in drivers don't cover, such as Redis or your database, implement `session.Store`. A store reads, writes, and removes one session's data by its ID, and never needs to understand the data:
+To keep sessions somewhere the built-in drivers don't cover, such as Redis, implement `session.Store`. A store reads, writes, and removes one session's data by its ID, and never needs to understand the data:
 
 ```go
 package sessions

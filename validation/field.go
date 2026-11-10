@@ -2,11 +2,14 @@ package validation
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"math"
 	"reflect"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/laravel/go-framework/db"
 )
 
 // A Kind is what a field holds, which decides how size rules measure it:
@@ -267,6 +270,17 @@ func (f Field) Label() string {
 	}
 
 	return labels.of(f.Path)
+}
+
+// DB returns the database that [Input.DB] names, for a rule that queries
+// it, such as rule.Unique. Without one, it returns a database whose every
+// query fails with an error that says so.
+func (f Field) DB() *db.DB {
+	if f.run == nil || f.run.db == nil {
+		return db.Unavailable(errors.New("validation: the rule queries the database, but the validator has none: set Input.DB, as r.Validate does"))
+	}
+
+	return f.run.db
 }
 
 // Fail returns a [Failure] with a message, for a rule of your own. The

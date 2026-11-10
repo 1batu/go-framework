@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -11,9 +12,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/urls"
 )
@@ -138,6 +141,33 @@ func (r *Request) ID() string {
 // Config returns the application's configuration.
 func (r *Request) Config() *config.Config {
 	return r.state.kernel.config()
+}
+
+// DB returns the application's database. Pass it, with the request's
+// context, to the code that queries it:
+//
+//	var users []User
+//	err := r.DB().Table("users").OrderBy("name").Get(r.Context(), &users)
+//
+// Without DATABASE_URL, every query fails with an error that says to set
+// it.
+func (r *Request) DB() *db.DB {
+	if conn := r.state.kernel.DB; conn != nil {
+		return conn
+	}
+
+	return db.Unavailable(errors.New("web: the application has no database: set DATABASE_URL"))
+}
+
+// Cache returns the application's cache, which CACHE_STORE picks:
+//
+//	count, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int64, error) {
+//		return r.DB().Table("users").Count(ctx)
+//	})
+func (r *Request) Cache() *cache.Cache {
+	r.state.kernel.init()
+
+	return r.state.kernel.Cache
 }
 
 // Encrypter returns the application's encrypter. It fails when the

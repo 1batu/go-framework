@@ -12,6 +12,9 @@
 - [Available assertions](#available-assertions)
 - [Testing JSON APIs](#testing-json-apis)
 - [Testing errors](#testing-errors)
+- [Testing the database](#testing-the-database)
+    - [Refreshing the database](#refreshing-the-database)
+    - [Database assertions](#database-assertions)
 - [Replacing dependencies](#replacing-dependencies)
 - [Testing without the application](#testing-without-the-application)
 
@@ -334,6 +337,81 @@ client.GetJSON("/api/users/999").AssertNotFound().AssertJSONPath("message", "Not
 ```
 
 Because the application under test runs in debug mode and logs to the test, a `500` you didn't expect explains itself: the failing test's output includes the error that the application reported. The [error handling guide](errors.md#testing-errors) shows how to test an error handler of your own.
+
+<a name="testing-the-database"></a>
+## Testing the database
+
+A test that signs a user up or places an order needs a database with your tables in it, and with no rows left over from the tests before it. Laravel gives each test a database that your migrations built, and rolls back what the test wrote.
+
+<a name="refreshing-the-database"></a>
+### Refreshing the database
+
+To give a test a database, pass `laraveltest.RefreshDatabase` to `laraveltest.New`:
+
+```go
+func TestPublishingAPostSchedulesIt(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+
+	client.Post("/posts", url.Values{"title": {"Hello"}}).AssertRedirect("/posts")
+
+	client.AssertDatabaseHas("posts", db.Values{"title": "Hello"})
+}
+```
+
+Tests don't run against the database that `DATABASE_URL` names, because they would change your development data. They use a test database beside it, whose name adds `_test`: when `DATABASE_URL` is `postgres://postgres@127.0.0.1/laravel`, tests use `laravel_test`. `RefreshDatabase` reads `DATABASE_URL` from the process's environment or your `.env` file, even though the rest of the test's configuration ignores them, and it creates the test database when it's missing, so the URL's user needs permission to create databases. A name that already ends in `_test` is used as it is.
+
+To use another database, set its URL in the test's configuration, and `RefreshDatabase` uses that URL as it is:
+
+```go
+options := bootstrap.Options()
+options.Config = laraveltest.Config()
+options.Config.Database.URL = "postgres://postgres@127.0.0.1/blog_ci"
+
+client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+```
+
+`RefreshDatabase` runs your [migrations](migrations.md) before the first test that asks for it, and once for each test binary. `go test ./...` runs a binary for each package at the same time, and the binaries wait on the lock that `migrate` takes, so the migrations still run once. With a SQLite `DATABASE_URL`, each client gets a new database in memory instead, and the migrations run for each one.
+
+Each client runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests read and write through the transaction: [`r.DB()`](database.md#running-queries) returns it, and a handler's `Transaction` is a savepoint inside it. A statement that fails, such as an insert of an email that's taken, fails alone, and the test's later queries run as they would outside a test. Keep these differences in mind:
+
+- Auto-increment IDs keep counting from one test to the next, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
+- Create tables in migrations, not in tests. On MySQL, a statement such as `CREATE TABLE` commits the transaction.
+- Rows that a test writes aren't visible to other processes, or to other clients in the same test.
+- Tests that run in parallel each have a transaction of their own. A test that inserts a unique value that a running test has already inserted waits for that test to finish.
+
+To give a test the rows it needs, write them with the client's `DB`, which returns the client's transaction:
+
+```go
+client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+
+id, err := client.DB().Table("posts").InsertGetID(t.Context(), db.Values{"title": "Hello"})
+if err != nil {
+	t.Fatal(err)
+}
+
+client.Get(fmt.Sprintf("/posts/%d", id)).AssertOK().AssertSee("Hello")
+```
+
+<a name="database-assertions"></a>
+### Database assertions
+
+To check what your application wrote, use `AssertDatabaseHas` and the other database assertions on the client. Each one reads the table through the client's database:
+
+```go
+client.Post("/imports/7/cancel", nil).AssertRedirect("/imports")
+
+client.AssertDatabaseHas("imports", db.Values{"id": 7, "status": "failed"})
+client.AssertDatabaseMissing("imports", db.Values{"id": 7, "failed_at": nil})
+client.AssertDatabaseCount("import_chunks", 0)
+```
+
+| Assertion | Asserts |
+| --- | --- |
+| `AssertDatabaseHas(table, values)` | That a row has all the given column values |
+| `AssertDatabaseMissing(table, values)` | That no row has all the given column values |
+| `AssertDatabaseCount(table, count)` | That the table has exactly `count` rows |
+
+A nil value matches NULL. When an assertion fails, it shows the table's first five rows, so you can see what the application wrote instead.
 
 <a name="replacing-dependencies"></a>
 ## Replacing dependencies

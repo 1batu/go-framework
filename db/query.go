@@ -1,0 +1,415 @@
+package db
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+// A Query is a query on one table, which [DB.Table] starts. Its clause
+// methods return a new query, so a query can be kept, extended, and run more
+// than once:
+//
+//	active := conn.Table("users").Where("active", "=", true)
+//	total, err := active.Count(ctx)
+//	err = active.OrderBy("name").Limit(20).Get(ctx, &users)
+//
+// Get and First scan rows into structs by column name: a field's column is
+// its name in snake case, so CreatedAt reads created_at, or the name in its
+// db tag, as in db:"email_address". Columns without a field are ignored, and
+// NULL scans into a pointer field as nil.
+//
+// Every value is bound as a parameter. Column and table names are quoted, so
+// they may come from a list your code checks, but never pass input as an
+// operator or a raw expression. A clause that can't be built, such as one
+// with an unknown operator, makes the method that runs the query return an
+// error.
+type Query struct {
+	db       *DB
+	table    string
+	distinct bool
+	columns  []Expr
+	joins    []Expr
+	wheres   []condition
+	groups   []string
+	havings  []condition
+	orders   []Expr
+	limit    int
+	offset   int
+	lock     string
+	err      error
+}
+
+type condition struct {
+	boolean string
+	Expr
+}
+
+// An Expr is a piece of raw SQL and the values bound to its ? placeholders.
+// Write ?? for a literal question mark.
+type Expr struct {
+	SQL  string
+	Args []any
+}
+
+// Raw returns raw SQL to use as a column, a condition, or a value:
+//
+//	conn.Table("posts").Update(ctx, db.Values{"views": db.Raw("views + ?", 1)})
+func Raw(sql string, args ...any) Expr {
+	return Expr{SQL: sql, Args: args}
+}
+
+// Values are a row's columns and their values, for inserts and updates. A
+// value may be an [Expr].
+type Values map[string]any
+
+// Table starts a query on the named table, which may have an alias, as in
+// "users as u".
+func (d *DB) Table(name string) *Query {
+	return &Query{db: d, table: name}
+}
+
+func (q *Query) clone() *Query {
+	c := *q
+	c.columns = slices.Clone(q.columns)
+	c.joins = slices.Clone(q.joins)
+	c.wheres = slices.Clone(q.wheres)
+	c.groups = slices.Clone(q.groups)
+	c.havings = slices.Clone(q.havings)
+	c.orders = slices.Clone(q.orders)
+
+	return &c
+}
+
+func (q *Query) fail(err error) *Query {
+	c := q.clone()
+	if c.err == nil {
+		c.err = err
+	}
+
+	return c
+}
+
+// Select names the columns to read, which may have aliases, as in
+// "users.name as author". A query without Select reads every column.
+func (q *Query) Select(columns ...string) *Query {
+	c := q.clone()
+	for _, column := range columns {
+		c.columns = append(c.columns, Expr{SQL: q.db.quote(column)})
+	}
+
+	return c
+}
+
+// SelectRaw adds a raw column, such as "count(*) as total".
+func (q *Query) SelectRaw(sql string, args ...any) *Query {
+	c := q.clone()
+	c.columns = append(c.columns, Raw(sql, args...))
+
+	return c
+}
+
+// Distinct reads each distinct row once.
+func (q *Query) Distinct() *Query {
+	c := q.clone()
+	c.distinct = true
+
+	return c
+}
+
+// Join adds an inner join, such as Join("posts", "posts.user_id", "=",
+// "users.id").
+func (q *Query) Join(table, first, operator, second string) *Query {
+	return q.join("inner join", table, first, operator, second)
+}
+
+// LeftJoin adds a left join.
+func (q *Query) LeftJoin(table, first, operator, second string) *Query {
+	return q.join("left join", table, first, operator, second)
+}
+
+func (q *Query) join(kind, table, first, operator, second string) *Query {
+	op, err := checkOperator(operator)
+	if err != nil {
+		return q.fail(err)
+	}
+	c := q.clone()
+	c.joins = append(c.joins, Expr{SQL: kind + " " + q.db.quote(table) + " on " + q.db.quote(first) + " " + op + " " + q.db.quote(second)})
+
+	return c
+}
+
+var operators = []string{"=", "<>", "!=", "<", "<=", ">", ">=", "like", "not like"}
+
+func checkOperator(operator string) (string, error) {
+	op := strings.ToLower(strings.TrimSpace(operator))
+	if !slices.Contains(operators, op) {
+		return "", fmt.Errorf("db: %q isn't an operator: use one of %s", operator, strings.Join(operators, ", "))
+	}
+
+	return op, nil
+}
+
+// Where adds a condition, such as Where("votes", ">", 100). Comparing with
+// nil, as Where("deleted_at", "=", nil), is is null, and "<>" with nil is is
+// not null. A value may be an [Expr] or a subquery.
+func (q *Query) Where(column, operator string, value any) *Query {
+	return q.where("and", column, operator, value)
+}
+
+// OrWhere adds a condition joined to the ones before it with or.
+func (q *Query) OrWhere(column, operator string, value any) *Query {
+	return q.where("or", column, operator, value)
+}
+
+func (q *Query) where(boolean, column, operator string, value any) *Query {
+	op, err := checkOperator(operator)
+	if err != nil {
+		return q.fail(err)
+	}
+	if value == nil {
+		switch op {
+		case "=":
+			return q.add(boolean, q.db.quote(column)+" is null")
+		case "<>", "!=":
+			return q.add(boolean, q.db.quote(column)+" is not null")
+		}
+	}
+
+	operand, err := q.operand(value)
+	if err != nil {
+		return q.fail(err)
+	}
+
+	return q.add(boolean, q.db.quote(column)+" "+op+" "+operand.SQL, operand.Args...)
+}
+
+// operand returns the SQL for a value: a placeholder, a raw expression, or
+// a subquery.
+func (q *Query) operand(value any) (Expr, error) {
+	switch v := value.(type) {
+	case Expr:
+		return v, nil
+	case *Query:
+		sql, args, err := v.compileSelect()
+		return Expr{SQL: "(" + sql + ")", Args: args}, err
+	}
+
+	return Expr{SQL: "?", Args: []any{value}}, nil
+}
+
+func (q *Query) add(boolean, sql string, args ...any) *Query {
+	c := q.clone()
+	c.wheres = append(c.wheres, condition{boolean, Expr{sql, args}})
+
+	return c
+}
+
+// WhereGroup adds conditions in parentheses, joined to the ones before with
+// and:
+//
+//	q.WhereGroup(func(q *db.Query) *db.Query {
+//		return q.Where("role", "=", "admin").OrWhere("votes", ">", 100)
+//	})
+func (q *Query) WhereGroup(group func(q *Query) *Query) *Query {
+	return q.group("and", group)
+}
+
+// OrWhereGroup adds conditions in parentheses, joined to the ones before
+// with or.
+func (q *Query) OrWhereGroup(group func(q *Query) *Query) *Query {
+	return q.group("or", group)
+}
+
+func (q *Query) group(boolean string, group func(q *Query) *Query) *Query {
+	inner := group(&Query{db: q.db, table: q.table})
+	if inner.err != nil {
+		return q.fail(inner.err)
+	}
+	if len(inner.wheres) == 0 {
+		return q
+	}
+	sql, args := inner.conditionSQL(inner.wheres)
+
+	return q.add(boolean, "("+sql+")", args...)
+}
+
+// WhereIn adds a condition that the column's value is in values, which is a
+// slice or a subquery. An empty slice matches no rows.
+func (q *Query) WhereIn(column string, values any) *Query {
+	return q.whereIn(column, "in", values)
+}
+
+// WhereNotIn adds a condition that the column's value isn't in values. An
+// empty slice matches every row.
+func (q *Query) WhereNotIn(column string, values any) *Query {
+	return q.whereIn(column, "not in", values)
+}
+
+func (q *Query) whereIn(column, operator string, values any) *Query {
+	if sub, ok := values.(*Query); ok {
+		operand, err := q.operand(sub)
+		if err != nil {
+			return q.fail(err)
+		}
+		return q.add("and", q.db.quote(column)+" "+operator+" "+operand.SQL, operand.Args...)
+	}
+
+	list := reflect.ValueOf(values)
+	if list.Kind() != reflect.Slice && list.Kind() != reflect.Array {
+		return q.fail(fmt.Errorf("db: WhereIn needs a slice or a subquery, but it was given %T", values))
+	}
+	if list.Len() == 0 {
+		if operator == "in" {
+			return q.add("and", "0 = 1")
+		}
+		return q.add("and", "1 = 1")
+	}
+
+	args := make([]any, list.Len())
+	for i := range args {
+		args[i] = list.Index(i).Interface()
+	}
+
+	return q.add("and", q.db.quote(column)+" "+operator+" ("+placeholders(len(args))+")", args...)
+}
+
+func placeholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
+}
+
+// WhereNull adds a condition that the column is null.
+func (q *Query) WhereNull(column string) *Query {
+	return q.add("and", q.db.quote(column)+" is null")
+}
+
+// WhereNotNull adds a condition that the column isn't null.
+func (q *Query) WhereNotNull(column string) *Query {
+	return q.add("and", q.db.quote(column)+" is not null")
+}
+
+// WhereBetween adds a condition that the column is from low to high,
+// inclusive.
+func (q *Query) WhereBetween(column string, low, high any) *Query {
+	return q.add("and", q.db.quote(column)+" between ? and ?", low, high)
+}
+
+// WhereColumn compares two columns, such as WhereColumn("updated_at", ">",
+// "created_at").
+func (q *Query) WhereColumn(first, operator, second string) *Query {
+	op, err := checkOperator(operator)
+	if err != nil {
+		return q.fail(err)
+	}
+
+	return q.add("and", q.db.quote(first)+" "+op+" "+q.db.quote(second))
+}
+
+// WhereRaw adds a raw condition, joined with and.
+func (q *Query) WhereRaw(sql string, args ...any) *Query {
+	return q.add("and", "("+sql+")", args...)
+}
+
+// OrWhereRaw adds a raw condition, joined with or.
+func (q *Query) OrWhereRaw(sql string, args ...any) *Query {
+	return q.add("or", "("+sql+")", args...)
+}
+
+// GroupBy groups the rows by the columns.
+func (q *Query) GroupBy(columns ...string) *Query {
+	c := q.clone()
+	c.groups = append(c.groups, columns...)
+
+	return c
+}
+
+// HavingRaw adds a raw condition on the groups.
+func (q *Query) HavingRaw(sql string, args ...any) *Query {
+	c := q.clone()
+	c.havings = append(c.havings, condition{"and", Raw("("+sql+")", args...)})
+
+	return c
+}
+
+// OrderBy sorts the rows by the column, smallest first. Each later OrderBy
+// sorts the rows the earlier ones leave tied.
+func (q *Query) OrderBy(column string) *Query {
+	return q.order(Expr{SQL: q.db.quote(column) + " asc"})
+}
+
+// OrderByDesc sorts the rows by the column, largest first.
+func (q *Query) OrderByDesc(column string) *Query {
+	return q.order(Expr{SQL: q.db.quote(column) + " desc"})
+}
+
+// OrderByRaw sorts the rows by raw SQL.
+func (q *Query) OrderByRaw(sql string, args ...any) *Query {
+	return q.order(Raw(sql, args...))
+}
+
+// Latest sorts the rows by the column, newest first.
+func (q *Query) Latest(column string) *Query {
+	return q.OrderByDesc(column)
+}
+
+// Oldest sorts the rows by the column, oldest first.
+func (q *Query) Oldest(column string) *Query {
+	return q.OrderBy(column)
+}
+
+func (q *Query) order(order Expr) *Query {
+	c := q.clone()
+	c.orders = append(c.orders, order)
+
+	return c
+}
+
+// Limit reads at most n rows.
+func (q *Query) Limit(n int) *Query {
+	c := q.clone()
+	c.limit = n
+
+	return c
+}
+
+// Offset skips the first n rows.
+func (q *Query) Offset(n int) *Query {
+	c := q.clone()
+	c.offset = n
+
+	return c
+}
+
+// LockForUpdate locks the rows it reads until the transaction ends, so no
+// other transaction changes or locks them. It does nothing on SQLite, which
+// lets one transaction write at a time.
+func (q *Query) LockForUpdate() *Query {
+	c := q.clone()
+	c.lock = "update"
+
+	return c
+}
+
+// SharedLock stops other transactions from changing the rows it reads
+// until the transaction ends. It does nothing on SQLite.
+func (q *Query) SharedLock() *Query {
+	c := q.clone()
+	c.lock = "share"
+
+	return c
+}
+
+// When applies fn when condition is true, for a clause that depends on
+// input:
+//
+//	q = q.When(search != "", func(q *db.Query) *db.Query {
+//		return q.Where("title", "like", "%"+search+"%")
+//	})
+func (q *Query) When(condition bool, fn func(q *Query) *Query) *Query {
+	if !condition {
+		return q
+	}
+
+	return fn(q)
+}

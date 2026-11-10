@@ -28,8 +28,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/csrf"
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -60,6 +62,19 @@ type Options struct {
 	Views fs.FS
 	// ViewFuncs are functions of your own that every view may call.
 	ViewFuncs template.FuncMap
+	// Drivers are the database drivers the application may connect with,
+	// such as postgres.Driver. DATABASE_URL's scheme picks one.
+	Drivers []db.Driver
+	// Cache is the store the cache keeps its values in, such as a Redis
+	// store of your own. Nil uses the store that CACHE_STORE names.
+	Cache cache.Store
+	// Migrations are the application's migrations, which the migrate
+	// commands run. The skeleton lists them in database/migrations.
+	Migrations []db.Migration
+	// DB is the application's database, which [App.Close] closes. Nil
+	// opens the one DATABASE_URL names. laraveltest.RefreshDatabase sets it
+	// to a test's transaction.
+	DB *db.DB
 }
 
 // Routes are an application's routes.
@@ -83,6 +98,9 @@ type App struct {
 	// root is the directory that holds the .env file.
 	root string
 
+	migrations []db.Migration
+	drivers    []db.Driver
+
 	stop func()
 }
 
@@ -92,7 +110,24 @@ type App struct {
 func New(options Options) (*App, error) {
 	root := config.Root()
 	cfg, envErr := loadConfig(options.Config, root)
-	m, sessionsErr := newMiddleware(cfg, options.Middleware)
+
+	logger := options.Logger
+	if logger == nil {
+		logger = newLogger(cfg)
+	}
+
+	conn, dbErr := options.DB, error(nil)
+	if conn == nil && cfg.Database.URL != "" {
+		if conn, dbErr = openDatabase(cfg, logger, options.Drivers); dbErr != nil {
+			conn = db.Unavailable(dbErr)
+		}
+	}
+
+	appCache, cacheErr := cacheStore(cfg, conn, options.Cache)
+	m, sessionsErr := newMiddleware(cfg, conn, options.Middleware)
+	if conn == nil {
+		conn = db.Unavailable(errNoDatabase)
+	}
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 
 	router := routing.New()
@@ -117,13 +152,9 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(envErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+	if err := errors.Join(envErr, dbErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+		_ = conn.Close()
 		return nil, err
-	}
-
-	logger := options.Logger
-	if logger == nil {
-		logger = newLogger(cfg)
 	}
 
 	views := options.Views
@@ -147,10 +178,16 @@ func New(options Options) (*App, error) {
 
 			Views:     views,
 			ViewFuncs: options.ViewFuncs,
+			DB:        conn,
+			Cache:     appCache,
 		},
 		router: router,
 		root:   root,
-		stop:   sync.OnceFunc(func() { close(stop) }),
+
+		migrations: options.Migrations,
+		drivers:    options.Drivers,
+
+		stop: sync.OnceFunc(func() { close(stop) }),
 	}, nil
 }
 
@@ -162,6 +199,23 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Config returns the application's configuration.
 func (a *App) Config() *config.Config {
 	return a.kernel.Config
+}
+
+// DB returns the application's database, for code that runs outside a
+// request, such as a command. Handlers use [web.Request.DB].
+func (a *App) DB() *db.DB {
+	return a.kernel.DB
+}
+
+// Cache returns the application's cache, for code that runs outside a
+// request, such as a command. Handlers use [web.Request.Cache].
+func (a *App) Cache() *cache.Cache {
+	return a.kernel.Cache
+}
+
+// Close closes the application's database connections.
+func (a *App) Close() error {
+	return a.kernel.DB.Close()
 }
 
 // URLs returns a generator for URLs rooted at the application's URL,
@@ -176,6 +230,20 @@ func (a *App) URLs() *urls.Generator {
 // registered, followed by its fallbacks.
 func (a *App) Routes() []web.Route {
 	return a.router.Routes()
+}
+
+// errNoDatabase is the error of every query in an application without
+// DATABASE_URL.
+var errNoDatabase = errors.New("laravel: the application has no database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel")
+
+// openDatabase opens the database DATABASE_URL names.
+func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) (*db.DB, error) {
+	return db.Open(db.Config{
+		URL:            cfg.Database.URL,
+		BasePath:       cfg.App.BasePath,
+		MaxConnections: cfg.Database.MaxConnections,
+		Logger:         logger,
+	}, drivers...)
 }
 
 // hiddenByHealth reports the routes that the health check answers in place
@@ -255,8 +323,8 @@ func (m *Middleware) Remove(middleware ...web.Middleware) {
 
 // newMiddleware returns Laravel's default middleware as the Middleware
 // option changes it.
-func newMiddleware(cfg *config.Config, change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
-	store, err := sessionStore(cfg)
+func newMiddleware(cfg *config.Config, conn *db.DB, change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
+	store, err := sessionStore(cfg, conn)
 	m := &Middleware{
 		Global: web.Stack{
 			middleware.TrustHosts{},
@@ -287,12 +355,41 @@ func newMiddleware(cfg *config.Config, change func(m *Middleware, cfg *config.Co
 	return m, err
 }
 
+// cacheStore returns the cache with the application's own store, or else
+// the store CACHE_STORE names. A nil conn means the application has no
+// database.
+func cacheStore(cfg *config.Config, conn *db.DB, own cache.Store) (*cache.Cache, error) {
+	store := own
+	switch name := cfg.Cache.Store; {
+	case store != nil:
+	case name == "memory":
+		store = cache.NewMemoryStore()
+	case name == "database" && conn == nil:
+		return nil, errors.New("laravel: CACHE_STORE is set to database, but the application has no database: set DATABASE_URL")
+	case name == "database":
+		store = cache.NewDatabaseStore(conn, cfg.Cache.Table, cfg.Cache.LockTable)
+	case name == "discard":
+		store = cache.DiscardStore{}
+	default:
+		return nil, fmt.Errorf("laravel: CACHE_STORE is set to %q, which isn't a cache store: use memory, database, or discard, or set Options.Cache to a store of your own", name)
+	}
+
+	return cache.New(store, cfg.Cache.Prefix), nil
+}
+
 // sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
-// driver, which keeps each session in its own cookie.
-func sessionStore(cfg *config.Config) (session.Store, error) {
+// driver, which keeps each session in its own cookie. A nil conn means the
+// application has no database.
+func sessionStore(cfg *config.Config, conn *db.DB) (session.Store, error) {
 	switch driver := cfg.Session.Driver; driver {
 	case "cookie":
 		return nil, nil
+	case "database":
+		if conn == nil {
+			return nil, errors.New("laravel: SESSION_DRIVER is set to database, but the application has no database: set DATABASE_URL")
+		}
+
+		return session.NewDatabaseStore(conn, cfg.Session.Table, cfg.Session.Lifetime), nil
 	case "file":
 		dir := filepath.Join(cfg.App.BasePath, "storage", "framework", "sessions")
 
@@ -300,7 +397,7 @@ func sessionStore(cfg *config.Config) (session.Store, error) {
 	case "memory":
 		return session.NewMemoryStore(cfg.Session.Lifetime), nil
 	default:
-		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, or memory, or replace the StartSession middleware with one that has your store", driver)
+		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, database, or memory, or replace the StartSession middleware with one that has your store", driver)
 	}
 }
 

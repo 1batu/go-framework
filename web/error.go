@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"html/template"
@@ -24,8 +25,9 @@ var ErrShutdown = errors.New("web: the server shut down while the request was in
 //	return &web.Error{Status: http.StatusNotFound}
 //
 // A handler responds with a status directly with [Abort]. Any error can
-// choose its status by having a StatusCode() int method. An error without
-// one is a 500.
+// choose its status by having a StatusCode() int method, and add headers to
+// its response with a Header() http.Header method. An error without a
+// status is a 500.
 type Error struct {
 	// Status is the response's status code.
 	Status int
@@ -234,6 +236,14 @@ func (k *Kernel) renderError(r *Request, err error) *Response {
 	}
 
 	res := k.errorResponse(r, err)
+	// An error with a Header method, such as a rate limit's, adds its
+	// headers to whichever response renders it.
+	if withHeader, ok := errors.AsType[interface {
+		error
+		Header() http.Header
+	}](err); ok {
+		maps.Copy(res.Header, withHeader.Header())
+	}
 	if k.Errors.Respond != nil {
 		res = k.Errors.Respond(r, res, err)
 	}
@@ -338,7 +348,9 @@ func redirectInvalid(r *Request, invalid *InputError) *Response {
 }
 
 // PublicMessage returns the message an error's response shows the visitor:
-// the error's text, or "Server Error" for a server error outside debug mode.
+// the error's text, or outside debug mode, "Server Error" for a server error
+// and "Not Found" for a database row that isn't found, whose text names the
+// table.
 func PublicMessage(r *Request, err error) string {
 	var withStatus *Error
 	switch {
@@ -346,6 +358,8 @@ func PublicMessage(r *Request, err error) string {
 		return "Server Error"
 	case errors.As(err, &withStatus):
 		return cmp.Or(withStatus.Message, statusText(withStatus.Status))
+	case errors.Is(err, sql.ErrNoRows) && !r.Config().App.Debug:
+		return statusText(http.StatusNotFound)
 	}
 
 	return err.Error()

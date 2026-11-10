@@ -35,6 +35,7 @@ func TestDefault(t *testing.T) {
 		},
 		Session: config.Session{
 			Driver:   "cookie",
+			Table:    "sessions",
 			Lifetime: 2 * time.Hour,
 			Cookie:   "laravel_session",
 			Path:     "/",
@@ -42,8 +43,10 @@ func TestDefault(t *testing.T) {
 			HTTPOnly: true,
 			SameSite: http.SameSiteLaxMode,
 		},
-		Log:     config.Log{Level: slog.LevelInfo, Format: "text"},
-		Inertia: config.Inertia{SSRURL: "http://127.0.0.1:13714"},
+		Database: config.Database{MaxConnections: 10},
+		Cache:    config.Cache{Store: "memory", Prefix: "laravel_cache_", Table: "cache", LockTable: "cache_locks"},
+		Log:      config.Log{Level: slog.LevelInfo, Format: "text"},
+		Inertia:  config.Inertia{SSRURL: "http://127.0.0.1:13714"},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -68,6 +71,7 @@ func TestFromEnv(t *testing.T) {
 		"SERVER_MAX_FILE_UPLOADS": "3",
 		"SERVER_MAX_INPUT_VARS":   "50",
 		"SESSION_DRIVER":          "File",
+		"SESSION_TABLE":           "web_sessions",
 		"SESSION_LIFETIME":        "30",
 		"SESSION_EXPIRE_ON_CLOSE": "yes",
 		"SESSION_ENCRYPT":         "1",
@@ -76,6 +80,11 @@ func TestFromEnv(t *testing.T) {
 		"SESSION_SECURE_COOKIE":   "false",
 		"SESSION_HTTP_ONLY":       "off",
 		"SESSION_SAME_SITE":       "Strict",
+		"DATABASE_URL":            "postgres://orders@db.internal/orders",
+		"DB_MAX_CONNECTIONS":      "25",
+		"CACHE_STORE":             "Database",
+		"DB_CACHE_TABLE":          "app_cache",
+		"DB_CACHE_LOCK_TABLE":     "app_cache_locks",
 		"LOG_LEVEL":               "warning",
 		"LOG_FORMAT":              "JSON",
 		"INERTIA_SSR":             "true",
@@ -103,6 +112,7 @@ func TestFromEnv(t *testing.T) {
 		},
 		Session: config.Session{
 			Driver:        "file",
+			Table:         "web_sessions",
 			Lifetime:      30 * time.Minute,
 			ExpireOnClose: true,
 			Encrypt:       true,
@@ -112,8 +122,10 @@ func TestFromEnv(t *testing.T) {
 			Secure:        config.SecureNever,
 			SameSite:      http.SameSiteStrictMode,
 		},
-		Log:     config.Log{Level: slog.LevelWarn, Format: "json"},
-		Inertia: config.Inertia{SSR: true, SSRURL: "http://ssr.internal:13714"},
+		Database: config.Database{URL: "postgres://orders@db.internal/orders", MaxConnections: 25},
+		Cache:    config.Cache{Store: "database", Prefix: "caf_orders_eu_cache_", Table: "app_cache", LockTable: "app_cache_locks"},
+		Log:      config.Log{Level: slog.LevelWarn, Format: "json"},
+		Inertia:  config.Inertia{SSR: true, SSRURL: "http://ssr.internal:13714"},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {

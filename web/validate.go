@@ -86,6 +86,7 @@ func (r *Request) check(bag string, dst any, v validation.Validator) error {
 		Files:   files,
 		Type:    target.Elem().Type(),
 		Invalid: b.failed,
+		DB:      r.DB(),
 	})
 	if err != nil {
 		return err

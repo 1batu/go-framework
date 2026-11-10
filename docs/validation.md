@@ -16,6 +16,7 @@
     - [Dates and times](#dates-and-times)
     - [Formats](#formats)
     - [Files](#files)
+    - [Database records](#database-records)
 - [Conditional rules](#conditional-rules)
 - [Nested objects and lists](#nested-objects-and-lists)
 - [Custom messages and labels](#custom-messages-and-labels)
@@ -242,15 +243,19 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-The same approach covers any rule that only applies sometimes. An `if` before the call is a conditional rule.
+The same approach covers any rule that only applies sometimes. An `if` before the call is a conditional rule. It also covers a rule that needs a value from the request, such as the row that [`Unique`](#ignoring-a-row) should ignore.
 
-To reject input for a reason no rule covers, such as an email address another account already uses, fail with a `web.InputError` after validation. It answers the same way a failed rule does:
+To reject input for a reason no rule covers, fail with a `web.InputError` after validation. It answers the same way a failed rule does. `rule.Unique` checks the table before your insert, so two sign-ups with one email address that arrive at the same moment may both pass it. The unique index on the column refuses the second insert, and `db.IsUniqueViolation` lets you answer it as a validation error:
 
 ```go
-if store.EmailTaken(r.Context(), form.Email) {
+_, err := r.DB().Table("users").InsertGetID(r.Context(), db.Values{"email": form.Email})
+if db.IsUniqueViolation(err) {
 	return web.Fail(&web.InputError{Fields: validation.Errors{
-		{Field: "email", Messages: []string{"That email is already registered."}},
+		{Field: "email", Messages: []string{"The email has already been taken."}},
 	}})
+}
+if err != nil {
+	return web.Fail(err)
 }
 ```
 
@@ -378,6 +383,76 @@ func (UpdateAvatar) Rules() validation.Rules {
 
 The client chooses a file's name, so `Extensions` alone doesn't prove the format. Pair it with `Mimes`.
 
+<a name="database-records"></a>
+### Database records
+
+`Unique` checks that no row of a table already has the submitted value, such as an email address that's taken. `Exists` checks that a row does, such as a team the user picked. Pass the table's name, then the column's:
+
+```go
+type StoreMember struct {
+	Email  string  `json:"email"`
+	TeamID int64   `json:"team_id"`
+	TagIDs []int64 `json:"tag_ids"`
+}
+
+func (StoreMember) Rules() validation.Rules {
+	return validation.Rules{
+		"email":     {rule.Required, rule.Email, rule.Unique("users", "email")},
+		"team_id":   {rule.Required, rule.Exists("teams", "id")},
+		"tag_ids":   {rule.Max(20)},
+		"tag_ids.*": {rule.Exists("tags", "id")},
+	}
+}
+```
+
+The rules query the database that `r.Validate` passes them, which is the request's `r.DB()`, so they need `DATABASE_URL`. They fail with the messages "The email has already been taken." and "The selected team id is invalid."
+
+Each rule checks one value. To check each ID in a list, give the rule to the list's items, as `tag_ids.*` above. That runs one query per item, and the items' rules run even when the list fails `Max`. For a list that may be long, check the IDs in the handler with one query instead: count the rows `WhereIn` finds, and compare the count with the list's length.
+
+The comparison follows the column's collation. A MySQL column with a case-insensitive collation finds `Taylor@example.com` when the row has `taylor@example.com`, while PostgreSQL and SQLite compare text exactly, so both addresses could sign up as two accounts. Lowercase email addresses with `strings.ToLower` before you validate and store them.
+
+<a name="ignoring-a-row"></a>
+#### Ignoring a row
+
+When users update their profile, their current email address is already in the `users` table, so a plain `Unique` rule reports it as taken. Add the rule in the handler, where you know whose row it is, and skip that row with `Ignore`:
+
+```go
+package profile
+
+import (
+	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+)
+
+type UpdateProfile struct {
+	Email string `json:"email"`
+}
+
+func (UpdateProfile) Rules() validation.Rules {
+	return validation.Rules{
+		"email": {rule.Required, rule.Email},
+	}
+}
+
+func Update(r *web.Request) *web.Response {
+	userID, _ := session.Value[int64](r.Session(), "user_id")
+
+	var form UpdateProfile
+	err := r.Validate(&form, validation.Rules{
+		"email": {rule.Unique("users", "email").Ignore(userID)},
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	// ...
+}
+```
+
+`Ignore` skips the row whose `id` column holds the value. A page that edits another record does the same with the ID from its URL, such as `r.PathValue("team")` on `PUT /teams/{team}`.
+
 <a name="conditional-rules"></a>
 ## Conditional rules
 
@@ -469,7 +544,7 @@ A message key is the field's path and the rule's name in snake case, such as `ma
 <a name="custom-rules"></a>
 ## Custom rules
 
-A rule is any type with a `Validate(ctx context.Context, field validation.Field) error` method. Return `nil` when the field passes, and `field.Fail` with a message when it doesn't. The context is the request's, so a rule may query a service. Any other error stops validation and becomes a `500`, because the rule couldn't decide:
+A rule is any type with a `Validate(ctx context.Context, field validation.Field) error` method. Return `nil` when the field passes, and `field.Fail` with a message when it doesn't. The context is the request's, so a rule may query a service, and `field.DB()` is the request's database. Any other error stops validation and becomes a `500`, because the rule couldn't decide:
 
 ```go
 package rules

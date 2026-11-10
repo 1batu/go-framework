@@ -19,9 +19,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/vite"
@@ -66,6 +68,11 @@ type Kernel struct {
 	// ViewFuncs are functions of the application's own that every view may
 	// call, alongside Laravel's helpers.
 	ViewFuncs template.FuncMap
+	// DB is the application's database. Nil means it has none.
+	DB *db.DB
+	// Cache is the application's cache. Nil means a memory cache of the
+	// kernel's own.
+	Cache *cache.Cache
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
@@ -110,6 +117,9 @@ func (k *Kernel) init() {
 	k.once.Do(func() {
 		if k.Config == nil {
 			k.Config = config.Default()
+		}
+		if k.Cache == nil {
+			k.Cache = cache.New(cache.NewMemoryStore(), "")
 		}
 
 		app := k.Config.App

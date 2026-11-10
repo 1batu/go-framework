@@ -1,0 +1,661 @@
+package model_test
+
+import (
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/mysql"
+	"github.com/laravel/go-framework/db/postgres"
+	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/model"
+)
+
+type Post struct {
+	ID          int64
+	Title       string
+	Slug        string
+	Body        *string
+	Votes       int64
+	Status      string `db:",default"`
+	PublishedAt *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   *time.Time
+}
+
+func (Post) TableName() string { return "modeltest_posts" }
+
+// each runs test on SQLite in memory, and on PostgreSQL, MySQL, and
+// MariaDB's dialect when OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL are
+// set. The MariaDB run uses the MySQL server. Each run starts with three
+// posts: Hello (12 votes), Popular (99), and Draft (500, unpublished).
+func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
+	t.Helper()
+
+	mysqlURL := os.Getenv("OMEGA_TEST_MYSQL_URL")
+	urls := []struct{ name, url string }{
+		{"sqlite", "sqlite::memory:"},
+		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
+		{"mysql", mysqlURL},
+		{"mariadb", strings.Replace(mysqlURL, "mysql://", "mariadb://", 1)},
+	}
+
+	for _, u := range urls {
+		t.Run(u.name, func(t *testing.T) {
+			if u.url == "" {
+				t.Skip("no database URL is set")
+			}
+
+			conn, err := db.Open(db.Config{URL: u.url}, postgres.Driver, mysql.Driver, sqlite.Driver)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+
+			id, timestamp := "integer primary key autoincrement", "datetime"
+			switch conn.Dialect() {
+			case db.Postgres:
+				id, timestamp = "bigserial primary key", "timestamp(0)"
+			case db.MySQL, db.MariaDB:
+				id = "bigint unsigned auto_increment primary key"
+			}
+			for _, statement := range []string{
+				"drop table if exists modeltest_posts",
+				"create table modeltest_posts (id " + id + ", title varchar(255) not null, slug varchar(255) not null unique, body text null, votes integer not null default 0, status varchar(20) not null default 'draft', published_at " + timestamp + " null, created_at " + timestamp + " null, updated_at " + timestamp + " null)",
+				"drop table if exists modeltest_follows",
+				"create table modeltest_follows (id " + id + ", user_id integer not null, followed_id integer not null, created_at " + timestamp + " null, unique (user_id, followed_id))",
+				"drop table if exists modeltest_tickets",
+				"create table modeltest_tickets (id " + id + ", priority integer not null default 3)",
+			} {
+				if _, err := conn.Exec(t.Context(), statement); err != nil {
+					t.Fatalf("%s: %v", statement, err)
+				}
+			}
+
+			for _, post := range []Post{
+				{Title: "Hello", Slug: "hello", Votes: 12, PublishedAt: &published},
+				{Title: "Popular", Slug: "popular", Votes: 99, PublishedAt: &published},
+				{Title: "Draft", Slug: "draft", Votes: 500},
+			} {
+				if err := model.Create(t.Context(), conn, &post); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			test(t, conn)
+		})
+	}
+}
+
+var published = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+
+func Published(q *model.Builder[Post]) *model.Builder[Post] {
+	return q.WhereNotNull("published_at")
+}
+
+func titles(posts []Post) []string {
+	out := make([]string, len(posts))
+	for i, post := range posts {
+		out[i] = post.Title
+	}
+
+	return out
+}
+
+func find(t *testing.T, conn *db.DB, slug string) Post {
+	t.Helper()
+
+	post, err := model.Query[Post](conn).Where("slug", "=", slug).First(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return post
+}
+
+func TestQueriesReturnModels(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+
+		posts, err := model.Query[Post](conn).Scope(Published).OrderByDesc("votes").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Popular", "Hello"}, titles(posts)); diff != "" {
+			t.Errorf("published posts differ (-want +got):\n%s", diff)
+		}
+		if !posts[0].PublishedAt.Equal(published) || posts[0].Votes != 99 || posts[0].Status != "draft" {
+			t.Errorf("the popular post read as %+v", posts[0])
+		}
+
+		grouped, err := model.Query[Post](conn).
+			Where("votes", ">", 50).
+			WhereGroup(func(q *model.Builder[Post]) *model.Builder[Post] {
+				return q.WhereNull("published_at").OrWhere("title", "=", "Popular")
+			}).
+			OrderBy("title").
+			Pluck[string](ctx, "title")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Draft", "Popular"}, grouped); diff != "" {
+			t.Errorf("grouped titles differ (-want +got):\n%s", diff)
+		}
+
+		first, err := model.Query[Post](conn).Latest("votes").First(ctx)
+		if err != nil || first.Title != "Draft" {
+			t.Errorf("First returned %q (%v), want Draft", first.Title, err)
+		}
+
+		count, err := model.Query[Post](conn).Where("votes", ">=", 99).Count(ctx)
+		if err != nil || count != 2 {
+			t.Errorf("counted %d (%v), want 2", count, err)
+		}
+
+		var lazy []string
+		for post, err := range model.Query[Post](conn).Where("votes", "<", 100).LazyByID(ctx, 1) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			lazy = append(lazy, post.Title)
+		}
+		if diff := cmp.Diff([]string{"Hello", "Popular"}, lazy); diff != "" {
+			t.Errorf("lazy titles differ (-want +got):\n%s", diff)
+		}
+
+		none, err := model.Query[Post](conn).Where("votes", ">", 1000).Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if encoded, _ := json.Marshal(none); string(encoded) != "[]" {
+			t.Errorf("no posts encoded as %s, want []", encoded)
+		}
+	})
+}
+
+func TestMissingAndAmbiguousModelsAreErrors(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+
+		_, err := model.Query[Post](conn).Where("votes", ">", 1000).First(ctx)
+		if notFound, ok := errors.AsType[*db.NotFoundError](err); !ok || notFound.StatusCode() != 404 {
+			t.Errorf("First without a match returned %v, want a NotFoundError", err)
+		}
+
+		sole, err := model.Query[Post](conn).Where("votes", "=", 99).Sole(ctx)
+		if err != nil || sole.Title != "Popular" {
+			t.Errorf("Sole returned %q (%v), want Popular", sole.Title, err)
+		}
+		if _, err := model.Query[Post](conn).Scope(Published).Sole(ctx); !errors.As(err, new(*db.MultipleRowsError)) {
+			t.Errorf("Sole with two matches returned %v, want a MultipleRowsError", err)
+		}
+	})
+}
+
+func TestFindParsesTheKeyToTheIDFieldsType(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		popular := find(t, conn, "popular")
+
+		post, err := model.Find[Post](ctx, conn, fmt.Sprint(popular.ID))
+		if err != nil || post.Title != "Popular" {
+			t.Errorf("Find returned %q (%v), want Popular", post.Title, err)
+		}
+		post, err = model.Find[Post](ctx, conn, popular.ID)
+		if err != nil || post.Title != "Popular" {
+			t.Errorf("Find with an int64 returned %q (%v), want Popular", post.Title, err)
+		}
+
+		// PostgreSQL rejects a string that isn't a number for a bigint
+		// column, so these would be server errors without parsing.
+		for _, key := range []string{"hello", "1.5", "99999999999999999999", "", "1000"} {
+			_, err := model.Find[Post](ctx, conn, key)
+			if notFound, ok := errors.AsType[*db.NotFoundError](err); !ok || notFound.Table != "modeltest_posts" {
+				t.Errorf("Find(%q) returned %v, want a NotFoundError for modeltest_posts", key, err)
+			}
+		}
+	})
+}
+
+type Code string
+
+func (c *Code) UnmarshalText(text []byte) error {
+	if len(text) != 4 {
+		return errors.New("a code has four characters")
+	}
+	*c = Code(strings.ToUpper(string(text)))
+
+	return nil
+}
+
+type Coupon struct {
+	ID    Code
+	Title string
+}
+
+func (Coupon) TableName() string { return "modeltest_coupons" }
+
+func TestFindParsesKeysThatUnmarshalText(t *testing.T) {
+	conn, err := db.Open(db.Config{URL: "sqlite::memory:"}, sqlite.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := conn.Exec(t.Context(), "create table modeltest_coupons (id varchar(4) primary key, title varchar(255))"); err != nil {
+		t.Fatal(err)
+	}
+
+	coupon := Coupon{ID: "SAVE", Title: "Save 10%"}
+	if err := model.Create(t.Context(), conn, &coupon); err != nil {
+		t.Fatal(err)
+	}
+
+	found, err := model.Find[Coupon](t.Context(), conn, "save")
+	if err != nil || found != coupon {
+		t.Errorf("Find returned %+v (%v), want %+v", found, err, coupon)
+	}
+	if _, err := model.Find[Coupon](t.Context(), conn, "savings"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("Find with a key that doesn't unmarshal returned %v, want a NotFoundError", err)
+	}
+}
+
+func TestCreateReadsBackTheKeyTimestampsAndDefaults(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		before := time.Now().UTC().Truncate(time.Second)
+
+		post := Post{Title: "New", Slug: "new"}
+		if err := model.Create(ctx, conn, &post); err != nil {
+			t.Fatal(err)
+		}
+		if post.ID <= find(t, conn, "draft").ID {
+			t.Errorf("the new post's ID is %d, want one after the others", post.ID)
+		}
+		if post.Status != "draft" {
+			t.Errorf("Status is %q, want the column's default, draft", post.Status)
+		}
+		if post.CreatedAt.Before(before) || post.UpdatedAt == nil || !post.UpdatedAt.Equal(post.CreatedAt) {
+			t.Errorf("the timestamps are %v and %v, want both at %v or later", post.CreatedAt, post.UpdatedAt, before)
+		}
+		if diff := cmp.Diff(post, find(t, conn, "new")); diff != "" {
+			t.Errorf("the created post differs from its row (-created +row):\n%s", diff)
+		}
+
+		// A default field that's set, and a timestamp that's set, are kept.
+		imported := Post{Title: "Imported", Slug: "imported", Status: "published", CreatedAt: published}
+		if err := model.Create(ctx, conn, &imported); err != nil {
+			t.Fatal(err)
+		}
+		row := find(t, conn, "imported")
+		if row.Status != "published" || !row.CreatedAt.Equal(published) || row.UpdatedAt.Before(before) {
+			t.Errorf("the imported post's row is %+v", row)
+		}
+	})
+}
+
+type Ticket struct {
+	ID       int64
+	Priority int64 `db:",default"`
+}
+
+func (Ticket) TableName() string { return "modeltest_tickets" }
+
+func TestCreateWithEveryColumnDefaultedInsertsTheDefaults(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		var ticket Ticket
+		if err := model.Create(t.Context(), conn, &ticket); err != nil {
+			t.Fatal(err)
+		}
+		if ticket.ID == 0 || ticket.Priority != 3 {
+			t.Errorf("the created ticket is %+v, want an ID and the default priority, 3", ticket)
+		}
+	})
+}
+
+func TestUpdateWritesTheNamedColumnsAndReadsThemBack(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		post := find(t, conn, "hello")
+		body := "not saved"
+		post.Body = &body
+
+		if err := model.Update(ctx, conn, &post, db.Values{"title": "Hi", "votes": db.Raw("votes + ?", 2)}); err != nil {
+			t.Fatal(err)
+		}
+		if post.Title != "Hi" || post.Votes != 14 || post.Body != &body {
+			t.Errorf("after Update the post is %+v, want title Hi, 14 votes, and its unsaved body", post)
+		}
+		if post.UpdatedAt == nil || !post.UpdatedAt.After(post.CreatedAt.Add(-time.Second)) {
+			t.Errorf("UpdatedAt is %v, want it set", post.UpdatedAt)
+		}
+
+		if err := model.Refresh(ctx, conn, &post); err != nil {
+			t.Fatal(err)
+		}
+		if post.Title != "Hi" || post.Votes != 14 || post.Body != nil {
+			t.Errorf("after Refresh the post is %+v, want title Hi, 14 votes, and no body", post)
+		}
+	})
+}
+
+func TestSaveWritesEveryColumn(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		post := find(t, conn, "draft")
+		created := post.CreatedAt
+		post.Title = "Final"
+		post.PublishedAt = &published
+		post.CreatedAt = time.Time{}
+		stale := published.Add(-24 * time.Hour)
+		post.UpdatedAt = &stale
+
+		if err := model.Save(ctx, conn, &post); err != nil {
+			t.Fatal(err)
+		}
+		row := find(t, conn, "draft")
+		if row.Title != "Final" || !row.PublishedAt.Equal(published) || !row.CreatedAt.Equal(created) || !row.UpdatedAt.After(stale) {
+			t.Errorf("after Save the row is %+v", row)
+		}
+		if diff := cmp.Diff(row, post); diff != "" {
+			t.Errorf("the saved post differs from its row (-row +saved):\n%s", diff)
+		}
+
+		unsaved := Post{Title: "Unsaved", Slug: "unsaved"}
+		if err := model.Save(ctx, conn, &unsaved); err == nil || !strings.Contains(err.Error(), "model.Create") {
+			t.Errorf("Save of a post without an ID returned %v, want an error that says to create it", err)
+		}
+	})
+}
+
+func TestDeletedModelsAreNotFound(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		post := find(t, conn, "hello")
+
+		if err := model.Delete(ctx, conn, &post); err != nil {
+			t.Fatal(err)
+		}
+		if exists, _ := model.Query[Post](conn).Where("slug", "=", "hello").Exists(ctx); exists {
+			t.Error("the deleted post still exists")
+		}
+
+		for name, err := range map[string]error{
+			"Delete":  model.Delete(ctx, conn, &post),
+			"Update":  model.Update(ctx, conn, &post, db.Values{"title": "Gone"}),
+			"Save":    model.Save(ctx, conn, &post),
+			"Refresh": model.Refresh(ctx, conn, &post),
+		} {
+			if !errors.As(err, new(*db.NotFoundError)) {
+				t.Errorf("%s of a deleted post returned %v, want a NotFoundError", name, err)
+			}
+		}
+	})
+}
+
+func TestQueryWritesSetUpdatedAt(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		published := model.Query[Post](conn).Scope(Published)
+
+		changed, err := published.Update(ctx, db.Values{"status": "published"})
+		if err != nil || changed != 2 {
+			t.Fatalf("Update changed %d rows (%v), want 2", changed, err)
+		}
+		statuses, err := model.Query[Post](conn).OrderBy("id").Pluck[string](ctx, "status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"published", "published", "draft"}, statuses); diff != "" {
+			t.Errorf("statuses differ (-want +got):\n%s", diff)
+		}
+
+		deleted, err := published.Delete(ctx)
+		if err != nil || deleted != 2 {
+			t.Errorf("Delete deleted %d rows (%v), want 2", deleted, err)
+		}
+	})
+}
+
+func TestFirstOrCreateFindsOrCreates(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+
+		existing, err := model.FirstOrCreate[Post](ctx, conn, db.Values{"slug": "hello"}, db.Values{"title": "Ignored"})
+		if err != nil || existing.Title != "Hello" {
+			t.Errorf("FirstOrCreate found %q (%v), want Hello", existing.Title, err)
+		}
+
+		created, err := model.FirstOrCreate[Post](ctx, conn, db.Values{"slug": "fresh"}, db.Values{"title": "Fresh"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created.ID == 0 || created.Title != "Fresh" || created.Status != "draft" || created.CreatedAt.IsZero() {
+			t.Errorf("FirstOrCreate created %+v", created)
+		}
+		if diff := cmp.Diff(find(t, conn, "fresh"), created); diff != "" {
+			t.Errorf("the created post differs from its row (-row +created):\n%s", diff)
+		}
+
+		updated, err := model.UpdateOrCreate[Post](ctx, conn, db.Values{"slug": "fresh"}, db.Values{"title": "Updated"})
+		if err != nil || updated.ID != created.ID || updated.Title != "Updated" || find(t, conn, "fresh").Title != "Updated" {
+			t.Errorf("UpdateOrCreate returned %+v (%v), want the fresh post with the title Updated", updated, err)
+		}
+	})
+}
+
+func TestFirstOrCreateKeepsTheTransactionUsableAfterAUniqueViolation(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+
+		err := conn.Transaction(ctx, func(tx *db.DB) error {
+			// No post has this title, but the slug is taken.
+			_, err := model.FirstOrCreate[Post](ctx, tx, db.Values{"title": "Other"}, db.Values{"slug": "hello"})
+			if !db.IsUniqueViolation(err) {
+				t.Errorf("FirstOrCreate returned %v, want the unique violation", err)
+			}
+
+			post := Post{Title: "After", Slug: "after"}
+			return model.Create(ctx, tx, &post)
+		})
+		if err != nil {
+			t.Fatalf("the transaction failed after the violation: %v", err)
+		}
+		find(t, conn, "after")
+	})
+}
+
+func TestFirstOrCreateInATransactionReturnsARowAnotherRequestCommitted(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		if conn.Dialect() == db.SQLite {
+			t.Skip("SQLite runs one writer at a time, so no other request commits during the transaction")
+		}
+		ctx := t.Context()
+
+		err := conn.Transaction(ctx, func(tx *db.DB) error {
+			// MySQL's plain reads in a transaction see the rows as of its
+			// first read.
+			if _, err := model.Query[Post](tx).Count(ctx); err != nil {
+				return err
+			}
+			theirs := Post{Title: "Theirs", Slug: "raced"}
+			if err := model.Create(ctx, conn, &theirs); err != nil {
+				return err
+			}
+
+			post, err := model.FirstOrCreate[Post](ctx, tx, db.Values{"slug": "raced"}, db.Values{"title": "Mine"})
+			if err != nil || post.ID != theirs.ID || post.Title != "Theirs" {
+				t.Errorf("FirstOrCreate returned %+v (%v), want the other request's post %+v", post, err, theirs)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+type Follow struct {
+	ID         int64
+	UserID     int64
+	FollowedID int64
+	CreatedAt  time.Time
+}
+
+func (Follow) TableName() string { return "modeltest_follows" }
+
+func TestUpsertWithNothingToUpdateKeepsTheRow(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+
+		for _, follow := range []Follow{{UserID: 1, FollowedID: 2, CreatedAt: published}, {UserID: 1, FollowedID: 2}} {
+			if _, err := model.Upsert(ctx, conn, []Follow{follow}, []string{"user_id", "followed_id"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		follows, err := model.Query[Follow](conn).Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(follows) != 1 || !follows[0].CreatedAt.Equal(published) {
+			t.Errorf("the follows are %+v, want one created at %v", follows, published)
+		}
+	})
+}
+
+func TestUpsertInsertsAndUpdatesByUniqueColumns(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		hello := find(t, conn, "hello")
+
+		_, err := model.Upsert(ctx, conn, []Post{
+			{Title: "Hello again", Slug: "hello", Votes: 1},
+			{Title: "Brand new", Slug: "brand-new", Votes: 2},
+		}, []string{"slug"}, "title")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		row := find(t, conn, "hello")
+		if row.ID != hello.ID || row.Title != "Hello again" || row.Votes != 12 || !row.CreatedAt.Equal(hello.CreatedAt) {
+			t.Errorf("the upserted row is %+v, want the new title and its other columns kept", row)
+		}
+		inserted := find(t, conn, "brand-new")
+		if inserted.Title != "Brand new" || inserted.Votes != 2 || inserted.Status != "draft" || inserted.CreatedAt.IsZero() {
+			t.Errorf("the inserted row is %+v", inserted)
+		}
+
+		// Without update columns, every column but the ID and created_at is
+		// updated.
+		_, err = model.Upsert(ctx, conn, []Post{{Title: "Hello", Slug: "hello", Votes: 3, CreatedAt: published}}, []string{"slug"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row = find(t, conn, "hello")
+		if row.ID != hello.ID || row.Title != "Hello" || row.Votes != 3 || !row.CreatedAt.Equal(hello.CreatedAt) {
+			t.Errorf("the row upserted without update columns is %+v, want 3 votes and its created_at kept", row)
+		}
+	})
+}
+
+type BlogPost struct{ ID int64 }
+
+type Category struct{ ID int64 }
+
+type Person struct{ ID int64 }
+
+type Address struct{ ID int64 }
+
+type HTTPLog struct{ ID int64 }
+
+type Fish struct{ ID int64 }
+
+func TestTablesAreTheTypesPluralSnakeCaseName(t *testing.T) {
+	conn := db.Unavailable(nil)
+	for want, query := range map[string]interface{ ToSQL() (string, []any, error) }{
+		"blog_posts":      model.Query[BlogPost](conn),
+		"categories":      model.Query[Category](conn),
+		"people":          model.Query[Person](conn),
+		"addresses":       model.Query[Address](conn),
+		"http_logs":       model.Query[HTTPLog](conn),
+		"fish":            model.Query[Fish](conn),
+		"modeltest_posts": model.Query[Post](conn),
+	} {
+		sql, _, err := query.ToSQL()
+		if err != nil || !strings.Contains(sql, ` from "`+want+`"`) {
+			t.Errorf("the query is %s (%v), want one on %s", sql, err, want)
+		}
+	}
+}
+
+func TestUnknownColumnsPanicWithTheModelsColumns(t *testing.T) {
+	conn := db.Unavailable(nil)
+	want := `model: Post has no column "titel": its columns are id, title, slug, body, votes, status, published_at, created_at, updated_at`
+
+	for name, use := range map[string]func(){
+		"Where":   func() { model.Query[Post](conn).Where("titel", "=", "Hello") },
+		"OrderBy": func() { model.Query[Post](conn).OrderBy("modeltest_posts.titel") },
+		"Group": func() {
+			model.Query[Post](conn).WhereGroup(func(q *model.Builder[Post]) *model.Builder[Post] { return q.WhereNull("titel") })
+		},
+		"Update": func() { _ = model.Update(t.Context(), conn, &Post{ID: 1}, db.Values{"titel": "Hello"}) },
+		"Upsert": func() { _, _ = model.Upsert(t.Context(), conn, []Post{}, []string{"titel"}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if got := fmt.Sprint(recover()); got != want {
+					t.Errorf("panicked with %q, want %q", got, want)
+				}
+			}()
+			use()
+		})
+	}
+
+	// Another table's columns aren't the model's to check.
+	sql, _, err := model.Query[Post](conn).Join("users", "users.id", "=", "votes").Where("users.name", "=", "Taylor").ToSQL()
+	if want := `select "modeltest_posts".* from "modeltest_posts" inner join "users" on "users"."id" = "modeltest_posts"."votes" where "users"."name" = ?`; err != nil || sql != want {
+		t.Errorf("the join is %s (%v), want %s", sql, err, want)
+	}
+}
+
+type Key struct {
+	ID int64
+}
+
+type KeyedTicket struct {
+	*Key
+	Priority int64
+}
+
+func (KeyedTicket) TableName() string { return "modeltest_tickets" }
+
+func TestModelsWriteFieldsUnderANilEmbeddedPointer(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+
+		ticket := KeyedTicket{Priority: 1}
+		if err := model.Create(ctx, conn, &ticket); err != nil {
+			t.Fatal(err)
+		}
+		if ticket.Key == nil || ticket.ID == 0 {
+			t.Fatalf("the created ticket's key is %v, want the ID the database assigned", ticket.Key)
+		}
+
+		if _, err := model.Upsert(ctx, conn, []KeyedTicket{{Priority: 2}}, []string{"id"}, "priority"); err != nil {
+			t.Fatal(err)
+		}
+		count, err := model.Query[KeyedTicket](conn).Count(ctx)
+		if err != nil || count != 2 {
+			t.Errorf("Count returned %d, %v, want 2 tickets", count, err)
+		}
+	})
+}

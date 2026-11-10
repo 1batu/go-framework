@@ -19,22 +19,27 @@ Instead of writing all of your request handling as function literals in your rou
 <a name="basic-handlers"></a>
 ### Basic handlers
 
-A handler reads what it needs from the [request](requests.md) and returns a [response](responses.md). When something fails, it returns `web.Fail(err)`. Here's a `users` package that lists users, shows one user, and creates a user from a form:
+A handler reads what it needs from the [request](requests.md) and returns a [response](responses.md). When something fails, it returns `web.Fail(err)`. Here's a `users` package that lists users, shows one user, and creates a user from a form, with the [query builder](queries.md):
 
 ```go
 // handlers/users/users.go
 package users
 
 import (
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
-
-	"app/store"
 )
 
+type User struct {
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
 func Index(r *web.Request) *web.Response {
-	users, err := store.AllUsers(r.Context())
-	if err != nil {
+	var users []User
+	if err := r.DB().Table("users").OrderBy("name").Get(r.Context(), &users); err != nil {
 		return web.Fail(err)
 	}
 
@@ -47,8 +52,8 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	user, err := store.FindUser(r.Context(), id)
-	if err != nil {
+	var user User
+	if err := r.DB().Table("users").Find(r.Context(), &user, id); err != nil {
 		return web.Fail(err)
 	}
 
@@ -64,16 +69,16 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	user, err := store.CreateUser(r.Context(), input.Name, input.Email)
+	id, err := r.DB().Table("users").InsertGetID(r.Context(), db.Values{"name": input.Name, "email": input.Email})
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("users.show", urls.Params{"user": user.ID})
+	return web.RedirectRoute("users.show", urls.Params{"user": id})
 }
 ```
 
-`Show` reads the user's ID from the [route's parameter](routing.md#route-parameters). `Store` [binds the request's input](requests.md#binding-input-to-a-struct) to a struct, creates the user, and redirects to the new user's page.
+`Show` reads the user's ID from the [route's parameter](routing.md#route-parameters), and answers with a `404` when no user has it. `Store` [binds the request's input](requests.md#binding-input-to-a-struct) to a struct, creates the user, and redirects to the new user's page.
 
 Every handler has the same signature, `func(r *web.Request) *web.Response`. The request embeds Go's `*http.Request`, so `r.Context()`, `r.Header`, `r.URL`, and `r.PathValue` are the standard ones. Pass `r.Context()` to anything that waits, such as a query, so the work stops [when the request ends](context.md#when-a-request-ends).
 
@@ -141,7 +146,7 @@ Your own error types may choose their status too, which saves the `errors.Is` ch
 <a name="handlers-with-dependencies"></a>
 ## Handlers with dependencies
 
-Most handlers need something that outlives a request, such as a database handle or a payment provider's client. Laravel has no registry to fetch these from. The code that starts your application builds them and hands them to the handlers that use them, so you can see what each handler depends on by reading its package.
+Many handlers need something that outlives a request, such as a payment provider's client or a search index. Laravel has no registry to fetch these from. The code that starts your application builds them and hands them to the handlers that use them, so you can see what each handler depends on by reading its package.
 
 Give the handlers a struct that holds their dependencies, and make each handler a method:
 

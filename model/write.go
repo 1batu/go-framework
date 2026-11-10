@@ -1,0 +1,362 @@
+package model
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/laravel/go-framework/db"
+)
+
+// Find returns the model of type T whose ID is key, as [Builder.Find] does:
+//
+//	post, err := model.Find[Post](r.Context(), r.DB(), r.PathValue("post"))
+//	if err != nil {
+//		return web.Fail(err) // a 404 when no post has the key
+//	}
+func Find[T any](ctx context.Context, conn *db.DB, key any) (T, error) {
+	return Query[T](conn).Find(ctx, key)
+}
+
+// Create inserts the model and sets its fields to the row the database
+// stored, so they hold the new ID and the database's defaults. It sets
+// CreatedAt and UpdatedAt first, unless they're already set.
+//
+// Every column is written, zero values included, except a zero ID and a
+// zero field tagged db:",default", which take the column's default.
+func Create[T any](ctx context.Context, conn *db.DB, m *T) error {
+	s := schemaOf[T]()
+	v := reflect.ValueOf(m).Elem()
+	at := now()
+	stamp(v, s.createdAt, at, true)
+	stamp(v, s.updatedAt, at, true)
+
+	values := db.Values{}
+	for _, f := range s.fields {
+		value := f.Value(v)
+		if value.IsZero() && (f.fallback || f.Column == s.key.Column) {
+			continue
+		}
+		values[f.Column] = value.Interface()
+	}
+
+	return s.insert(ctx, conn, v, values)
+}
+
+// Save writes every column of a model that exists, sets UpdatedAt, and
+// sets its fields to the row the database stored. A model whose row is gone
+// is a [*db.NotFoundError].
+func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
+	s := schemaOf[T]()
+	v := reflect.ValueOf(m).Elem()
+	if err := s.requireID(v, "Save"); err != nil {
+		return err
+	}
+	stamp(v, s.updatedAt, now(), false)
+
+	values := db.Values{}
+	for _, f := range s.fields {
+		if f.Column != s.key.Column && (s.createdAt == nil || f.Column != s.createdAt.Column) {
+			values[f.Column] = f.Value(v).Interface()
+		}
+	}
+
+	return s.update(ctx, conn, v, values, nil)
+}
+
+// Update writes the columns that values names, and updated_at, then sets
+// the model's fields for those columns to what the database stored. A value
+// may be a [db.Expr], which runs in the database:
+//
+//	err := model.Update(ctx, conn, &post, db.Values{"title": form.Title, "views": db.Raw("views + 1")})
+//
+// The model's other fields keep the values they have. A model whose row is
+// gone is a [*db.NotFoundError].
+func Update[T any](ctx context.Context, conn *db.DB, m *T, values db.Values) error {
+	s := schemaOf[T]()
+	v := reflect.ValueOf(m).Elem()
+	if err := s.requireID(v, "Update"); err != nil {
+		return err
+	}
+	values = s.touched(values)
+	if len(values) == 0 {
+		return nil
+	}
+
+	return s.update(ctx, conn, v, values, slices.Sorted(maps.Keys(values)))
+}
+
+// Delete deletes the model's row. A row that's already gone is a
+// [*db.NotFoundError].
+func Delete[T any](ctx context.Context, conn *db.DB, m *T) error {
+	s := schemaOf[T]()
+	deleted, err := conn.Table(s.table).Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).Delete(ctx)
+	if err == nil && deleted == 0 {
+		return &db.NotFoundError{Table: s.table}
+	}
+
+	return err
+}
+
+// Refresh reads the model's row again, such as after a query changed it.
+func Refresh[T any](ctx context.Context, conn *db.DB, m *T) error {
+	s := schemaOf[T]()
+	fresh, err := Query[T](conn).Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).First(ctx)
+	if err == nil {
+		*m = fresh
+	}
+
+	return err
+}
+
+// FirstOrCreate returns the first model whose columns equal attributes, or
+// creates one from attributes and values when none does:
+//
+//	user, err := model.FirstOrCreate[User](ctx, conn, db.Values{"email": email}, db.Values{"name": name})
+//
+// The new row gets the timestamps and the database's defaults. Give the
+// attributes' columns a unique index: when two requests both find no row,
+// the second insert fails on the index, and FirstOrCreate returns the row
+// the first one inserted.
+func FirstOrCreate[T any](ctx context.Context, conn *db.DB, attributes, values db.Values) (T, error) {
+	m, _, err := firstOrCreate[T](ctx, conn, attributes, values)
+
+	return m, err
+}
+
+// UpdateOrCreate updates the first model whose columns equal attributes
+// with values, as [Update] does, or creates one from attributes and values
+// when none does, as [FirstOrCreate] does.
+func UpdateOrCreate[T any](ctx context.Context, conn *db.DB, attributes, values db.Values) (T, error) {
+	m, created, err := firstOrCreate[T](ctx, conn, attributes, values)
+	if err != nil || created || len(values) == 0 {
+		return m, err
+	}
+
+	return m, Update(ctx, conn, &m, values)
+}
+
+func firstOrCreate[T any](ctx context.Context, conn *db.DB, attributes, values db.Values) (m T, created bool, err error) {
+	s := schemaOf[T]()
+	query := Query[T](conn)
+	for _, column := range slices.Sorted(maps.Keys(attributes)) {
+		query = query.Where(column, "=", attributes[column])
+	}
+	for column := range values {
+		s.check(column)
+	}
+
+	m, err = query.First(ctx)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return m, false, err
+	}
+
+	row := maps.Clone(attributes)
+	if row == nil {
+		row = db.Values{}
+	}
+	maps.Copy(row, values)
+	at := now()
+	for _, f := range []*field{s.createdAt, s.updatedAt} {
+		if f == nil {
+			continue
+		}
+		if _, set := row[f.Column]; !set {
+			row[f.Column] = at
+		}
+	}
+
+	// On PostgreSQL a failed statement ends the transaction it's in, so
+	// inside one the insert runs in a savepoint.
+	insert := func(tx *db.DB) error { return s.insert(ctx, tx, reflect.ValueOf(&m).Elem(), row) }
+	if conn.InTransaction() {
+		err = conn.Transaction(ctx, insert)
+	} else {
+		err = insert(conn)
+	}
+	if db.IsUniqueViolation(err) {
+		// MySQL's plain reads in a transaction see the rows as of its first
+		// read, so only a locking read sees the row another request committed.
+		if existing, findErr := query.SharedLock().First(ctx); findErr == nil {
+			return existing, false, nil
+		}
+	}
+
+	return m, err == nil, err
+}
+
+// Upsert inserts the models, and updates the rows that already exist
+// instead. unique names the columns that identify a row, which need a
+// unique index, and update names the columns to set from the model. With
+// no update columns, it sets every column but the ID, created_at, and
+// unique's. It sets the timestamps that aren't set, and updated_at on the
+// rows it updates. It returns the rows affected, as the database counts
+// them.
+//
+// The ID and the db:",default" fields are left out of the insert when
+// they're zero in every model.
+func Upsert[T any](ctx context.Context, conn *db.DB, models []T, unique []string, update ...string) (int64, error) {
+	s := schemaOf[T]()
+	for _, column := range slices.Concat(unique, update) {
+		s.check(column)
+	}
+	if len(models) == 0 {
+		return 0, nil
+	}
+
+	at := now()
+	stamped := make([]reflect.Value, len(models))
+	for i := range models {
+		v := reflect.New(reflect.TypeFor[T]()).Elem()
+		v.Set(reflect.ValueOf(models[i]))
+		stamp(v, s.createdAt, at, true)
+		stamp(v, s.updatedAt, at, true)
+		stamped[i] = v
+	}
+
+	var columns []field
+	for _, f := range s.fields {
+		optional := f.fallback || f.Column == s.key.Column
+		if !optional || slices.ContainsFunc(stamped, func(v reflect.Value) bool { return !f.Value(v).IsZero() }) {
+			columns = append(columns, f)
+		}
+	}
+
+	rows := make([]db.Values, len(stamped))
+	for i, v := range stamped {
+		rows[i] = db.Values{}
+		for _, f := range columns {
+			rows[i][f.Column] = f.Value(v).Interface()
+		}
+	}
+
+	if len(update) == 0 {
+		update = []string{}
+		for _, f := range columns {
+			if f.Column != s.key.Column && (s.createdAt == nil || f.Column != s.createdAt.Column) && !slices.Contains(unique, f.Column) {
+				update = append(update, f.Column)
+			}
+		}
+	}
+	if s.updatedAt != nil && !slices.Contains(update, s.updatedAt.Column) {
+		update = append(slices.Clip(update), s.updatedAt.Column)
+	}
+
+	return conn.Table(s.table).Upsert(ctx, rows, unique, update)
+}
+
+// requireID returns an error for a model without an ID, which has no row
+// to write yet.
+func (s *schema) requireID(v reflect.Value, operation string) error {
+	if s.key.Value(v).IsZero() {
+		return fmt.Errorf("model: %s writes a %s that exists, but this one's ID is zero: insert it with model.Create", operation, s.name)
+	}
+
+	return nil
+}
+
+// insert inserts values as a row and scans the stored row into v. PostgreSQL
+// and SQLite return it from the insert. MySQL and MariaDB read it back by
+// its ID.
+func (s *schema) insert(ctx context.Context, conn *db.DB, v reflect.Value, values db.Values) error {
+	columns := slices.Sorted(maps.Keys(values))
+	marks := make([]string, len(columns))
+	var args []any
+	for i, column := range columns {
+		marks[i], args = operand(values[column], args)
+	}
+	statement := "insert into " + quote(conn, s.table) + " (" + quoteAll(conn, columns) + ") values (" + strings.Join(marks, ", ") + ")"
+	if len(columns) == 0 && conn.Dialect() != db.MySQL && conn.Dialect() != db.MariaDB {
+		statement = "insert into " + quote(conn, s.table) + " default values"
+	}
+
+	if returns(conn) {
+		return conn.SelectOne(ctx, v.Addr().Interface(), statement+" returning *", args...)
+	}
+
+	result, err := conn.Exec(ctx, statement, args...)
+	if err != nil {
+		return err
+	}
+	key, ok := values[s.key.Column]
+	if !ok {
+		if key, err = result.LastInsertId(); err != nil {
+			return err
+		}
+	}
+
+	return conn.Table(s.table).Where(s.key.Column, "=", key).First(ctx, v.Addr().Interface())
+}
+
+// update sets values on the model's row and scans the returned columns of
+// the stored row into v. Nil returned means every column.
+func (s *schema) update(ctx context.Context, conn *db.DB, v reflect.Value, values db.Values, returned []string) error {
+	columns := slices.Sorted(maps.Keys(values))
+	sets := make([]string, len(columns))
+	var args []any
+	for i, column := range columns {
+		var mark string
+		mark, args = operand(values[column], args)
+		sets[i] = quote(conn, column) + " = " + mark
+	}
+	key := s.keyOf(v)
+	statement := "update " + quote(conn, s.table) + " set " + strings.Join(sets, ", ") + " where " + quote(conn, s.key.Column) + " = ?"
+	args = append(args, key)
+
+	if returns(conn) {
+		list := "*"
+		if returned != nil {
+			list = quoteAll(conn, returned)
+		}
+		err := conn.SelectOne(ctx, v.Addr().Interface(), statement+" returning "+list, args...)
+		if errors.Is(err, sql.ErrNoRows) {
+			return &db.NotFoundError{Table: s.table}
+		}
+		return err
+	}
+
+	if _, err := conn.Exec(ctx, statement, args...); err != nil {
+		return err
+	}
+	query := conn.Table(s.table).Where(s.key.Column, "=", key)
+	if returned != nil {
+		query = query.Select(returned...)
+	}
+
+	return query.First(ctx, v.Addr().Interface())
+}
+
+// returns reports whether the database returns the rows a write changes.
+// MariaDB returns inserted rows but not updated ones, so it reads them back
+// as MySQL does.
+func returns(conn *db.DB) bool {
+	return conn.Dialect() == db.Postgres || conn.Dialect() == db.SQLite
+}
+
+// operand returns the SQL for a value, a placeholder or a [db.Expr], and
+// appends its arguments.
+func operand(value any, args []any) (string, []any) {
+	if expr, ok := value.(db.Expr); ok {
+		return expr.SQL, append(args, expr.Args...)
+	}
+
+	return "?", append(args, value)
+}
+
+func quote(conn *db.DB, identifier string) string {
+	return conn.Dialect().Quote(identifier)
+}
+
+func quoteAll(conn *db.DB, identifiers []string) string {
+	quoted := make([]string, len(identifiers))
+	for i, identifier := range identifiers {
+		quoted[i] = quote(conn, identifier)
+	}
+
+	return strings.Join(quoted, ", ")
+}

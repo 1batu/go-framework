@@ -1,0 +1,343 @@
+package db_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/db"
+)
+
+func createTable(name string) func(ctx context.Context, tx *db.DB) error {
+	return func(ctx context.Context, tx *db.DB) error {
+		return tx.Schema().Create(ctx, name, func(table *db.Blueprint) {
+			table.ID()
+			table.String("name").Nullable()
+		})
+	}
+}
+
+func TestMigrateRunsPendingMigrationsInNameOrderAndRecordsTheirBatch(t *testing.T) {
+	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, _ string) {
+		ctx := t.Context()
+		var started []string
+		migrator := db.Migrator{
+			DB: conn,
+			// The posts migration refers to users, so it fails unless it
+			// runs second.
+			Migrations: []db.Migration{
+				{Name: "2026_11_10_120100_create_posts_table", Run: func(ctx context.Context, tx *db.DB) error {
+					return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+						table.ID()
+						table.ForeignID("user_id").Constrained()
+					})
+				}},
+				{Name: "2026_11_10_120000_create_users_table", Run: createTable("users")},
+			},
+			Starting: func(name string) { started = append(started, name) },
+		}
+
+		if ran, err := migrator.Migrate(ctx); err != nil || ran != 2 {
+			t.Fatalf("Migrate ran %d (%v), want 2", ran, err)
+		}
+		if diff := cmp.Diff([]string{"2026_11_10_120000_create_users_table", "2026_11_10_120100_create_posts_table"}, started); diff != "" {
+			t.Errorf("started differ (-want +got):\n%s", diff)
+		}
+
+		// A second run has nothing to do, and a new migration runs in the
+		// next batch.
+		if ran, err := migrator.Migrate(ctx); err != nil || ran != 0 {
+			t.Errorf("a second Migrate ran %d (%v), want 0", ran, err)
+		}
+		migrator.Migrations = append(migrator.Migrations[1:], db.Migration{Name: "2026_11_11_090000_create_tags_table", Run: createTable("tags")})
+		if ran, err := migrator.Migrate(ctx); err != nil || ran != 1 {
+			t.Fatalf("Migrate ran %d (%v), want 1", ran, err)
+		}
+
+		statuses, err := migrator.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []db.MigrationStatus{
+			{Name: "2026_11_10_120000_create_users_table", Batch: 1, Registered: true},
+			{Name: "2026_11_10_120100_create_posts_table", Batch: 1},
+			{Name: "2026_11_11_090000_create_tags_table", Batch: 2, Registered: true},
+		}
+		if diff := cmp.Diff(want, statuses); diff != "" {
+			t.Errorf("statuses differ (-want +got):\n%s", diff)
+		}
+
+		var records []struct {
+			Migration string
+			Batch     int
+		}
+		if err := conn.Table("migrations").OrderBy("id").Get(ctx, &records); err != nil || len(records) != 3 || records[2].Migration != "2026_11_11_090000_create_tags_table" {
+			t.Errorf("the migrations table holds %+v (%v)", records, err)
+		}
+	})
+}
+
+func TestAFailedMigrationLeavesNoRecord(t *testing.T) {
+	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, _ string) {
+		ctx := t.Context()
+		broken := errors.New("the backfill broke")
+		migrator := db.Migrator{DB: conn, Migrations: []db.Migration{
+			{Name: "2026_11_10_120000_create_users_table", Run: createTable("users")},
+			{Name: "2026_11_10_130000_create_flights_table", Run: func(ctx context.Context, tx *db.DB) error {
+				if err := createTable("flights")(ctx, tx); err != nil {
+					return err
+				}
+
+				return broken
+			}},
+			{Name: "2026_11_10_140000_create_tags_table", Run: createTable("tags")},
+		}}
+
+		ran, err := migrator.Migrate(ctx)
+		if ran != 1 || !errors.Is(err, broken) || !strings.Contains(err.Error(), "migration `2026_11_10_130000_create_flights_table` failed") {
+			t.Fatalf("Migrate ran %d and failed with %v", ran, err)
+		}
+
+		statuses, err := migrator.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if statuses[1].Batch != 0 || statuses[2].Batch != 0 {
+			t.Errorf("statuses are %+v, want the failed migration and the one after it pending", statuses)
+		}
+
+		// MySQL commits when a statement creates a table, so only the
+		// databases with transactional DDL roll the table back.
+		if conn.Dialect() != db.MySQL {
+			if has, err := conn.Schema().HasTable(ctx, "flights"); err != nil || has {
+				t.Errorf("HasTable(flights) = %t (%v), want the failed migration rolled back", has, err)
+			}
+		}
+	})
+}
+
+func TestMigrationsRunOnceWhenTwoProcessesMigrateAtOnce(t *testing.T) {
+	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, url string) {
+		ctx := t.Context()
+		if err := conn.Schema().Create(ctx, "runs", func(table *db.Blueprint) { table.String("migration") }); err != nil {
+			t.Fatal(err)
+		}
+
+		// A second run of a migration either adds a row to runs or fails to
+		// create a table that exists.
+		migration := func(name string) db.Migration {
+			return db.Migration{Name: name, Run: func(ctx context.Context, tx *db.DB) error {
+				if err := tx.Table("runs").Insert(ctx, db.Values{"migration": name}); err != nil {
+					return err
+				}
+				time.Sleep(50 * time.Millisecond)
+
+				return createTable("table_"+name[len(name)-1:])(ctx, tx)
+			}}
+		}
+		migrations := []db.Migration{migration("2026_11_10_120000_a"), migration("2026_11_10_120000_b")}
+
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for i := range 2 {
+			process := open(t, url)
+			wg.Go(func() {
+				_, errs[i] = db.Migrator{DB: process, Migrations: migrations}.Migrate(ctx)
+			})
+		}
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			t.Fatal(err)
+		}
+
+		var runs []string
+		if err := conn.Table("runs").OrderBy("migration").Pluck(ctx, "migration", &runs); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"2026_11_10_120000_a", "2026_11_10_120000_b"}, runs); diff != "" {
+			t.Errorf("runs differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestMigrateOnAPoolOfOneConnection(t *testing.T) {
+	eachIsolatedDatabase(t, func(t *testing.T, _ *db.DB, url string) {
+		conn, err := db.Open(db.Config{URL: url, MaxConnections: 1}, drivers...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+
+		// The lock holds the pool's only connection, so a migration
+		// waiting for another would wait forever.
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		ran, err := db.Migrator{DB: conn, Migrations: []db.Migration{{Name: "2026_11_10_120000_create_users_table", Run: createTable("users")}}}.Migrate(ctx)
+		switch {
+		case conn.Dialect() == db.SQLite && (ran != 1 || err != nil):
+			t.Errorf("Migrate ran %d with error %v, want 1", ran, err)
+		case conn.Dialect() != db.SQLite && (err == nil || !strings.Contains(err.Error(), "two or more connections")):
+			t.Errorf("Migrate ran %d with error %v, want one that asks for two connections", ran, err)
+		}
+	})
+}
+
+func TestSQLiteSkipsAMigrationThatRanWhileItWaitedForTheWriteLock(t *testing.T) {
+	url := "sqlite:" + t.TempDir() + "/migrate.sqlite"
+	migrations := []db.Migration{{Name: "2026_11_10_120000_create_users_table", Run: createTable("users")}}
+
+	// The first process finds the migration pending, then waits while the
+	// second one runs it.
+	waiting, ranElsewhere := make(chan struct{}), make(chan struct{})
+	first := db.Migrator{DB: open(t, url), Migrations: migrations, Starting: func(string) {
+		close(waiting)
+		<-ranElsewhere
+	}}
+	result := make(chan error)
+	go func() {
+		_, err := first.Migrate(t.Context())
+		result <- err
+	}()
+
+	<-waiting
+	if ran, err := (db.Migrator{DB: open(t, url), Migrations: migrations}).Migrate(t.Context()); err != nil || ran != 1 {
+		t.Fatalf("the second process ran %d (%v), want 1", ran, err)
+	}
+	close(ranElsewhere)
+
+	if err := <-result; err != nil {
+		t.Errorf("the first process failed with %v, want it to skip the migration", err)
+	}
+}
+
+func TestFreshDropsEveryTableThenMigrates(t *testing.T) {
+	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, _ string) {
+		ctx := t.Context()
+		create(t, conn, "parents", func(table *db.Blueprint) { table.ID() })
+		create(t, conn, "children", func(table *db.Blueprint) {
+			table.ID()
+			table.ForeignID("parent_id").Constrained()
+		})
+		parent, err := conn.Table("parents").InsertGetID(ctx, db.Values{"id": 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Table("children").Insert(ctx, db.Values{"parent_id": parent}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(ctx, "create view parent_ids as select id from parents"); err != nil {
+			t.Fatal(err)
+		}
+
+		migrator := db.Migrator{DB: conn, Migrations: []db.Migration{{Name: "2026_11_10_120000_create_users_table", Run: createTable("users")}}}
+		if ran, err := migrator.Fresh(ctx); err != nil || ran != 1 {
+			t.Fatalf("Fresh ran %d (%v), want 1", ran, err)
+		}
+
+		for table, want := range map[string]bool{"parents": false, "children": false, "users": true, "migrations": true} {
+			if has, err := conn.Schema().HasTable(ctx, table); err != nil || has != want {
+				t.Errorf("HasTable(%s) = %t (%v), want %t", table, has, err, want)
+			}
+		}
+		if _, err := conn.Exec(ctx, "select * from parent_ids"); err == nil {
+			t.Error("the view outlived Fresh")
+		}
+	})
+}
+
+func TestNoTransactionMigrationsRunOnThePool(t *testing.T) {
+	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, _ string) {
+		var inTransaction []bool
+		run := func(ctx context.Context, tx *db.DB) error {
+			inTransaction = append(inTransaction, tx.InTransaction())
+			return nil
+		}
+		migrator := db.Migrator{DB: conn, Migrations: []db.Migration{
+			{Name: "2026_11_10_120000_a", Run: run},
+			{Name: "2026_11_10_120000_b", Run: run, NoTransaction: true},
+		}}
+
+		if _, err := migrator.Migrate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]bool{true, false}, inTransaction); diff != "" {
+			t.Errorf("InTransaction differs (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestSQLiteMigrationsChangeTablesThatOthersReferTo(t *testing.T) {
+	conn := open(t, "sqlite:"+t.TempDir()+"/migrate.sqlite")
+	ctx := t.Context()
+	migrations := []db.Migration{
+		{Name: "2026_11_10_120000_create_tables", Run: func(ctx context.Context, tx *db.DB) error {
+			if err := createTable("users")(ctx, tx); err != nil {
+				return err
+			}
+
+			return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+				table.ID()
+				table.ForeignID("user_id").Constrained().CascadeOnDelete()
+			})
+		}},
+	}
+	if _, err := (db.Migrator{DB: conn, Migrations: migrations}).Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	user, err := conn.Table("users").InsertGetID(ctx, db.Values{"name": "Taylor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Table("posts").Insert(ctx, db.Values{"user_id": user}); err != nil {
+		t.Fatal(err)
+	}
+
+	migrations = append(migrations, db.Migration{Name: "2026_11_10_130000_require_names", Run: func(ctx context.Context, tx *db.DB) error {
+		return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
+			table.String("name").Length(100).Change()
+		})
+	}})
+	if _, err := (db.Migrator{DB: conn, Migrations: migrations}).Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if count, err := conn.Table("posts").Count(ctx); err != nil || count != 1 {
+		t.Errorf("%d posts (%v) after rebuilding users, want 1", count, err)
+	}
+}
+
+func TestCreateDatabaseCreatesAMissingDatabase(t *testing.T) {
+	for _, u := range databaseURLs(t)[1:] {
+		t.Run(u.name, func(t *testing.T) {
+			if u.url == "" {
+				t.Skip("no database URL is set")
+			}
+			url := createDatabase(t, u.url)
+			missing := strings.Replace(url, "/omega_", "/omega_missing_", 1)
+			t.Cleanup(func() {
+				server := open(t, u.url)
+				name := missing[strings.LastIndex(missing, "/")+1:]
+				_, _ = server.Exec(context.Background(), "drop database if exists "+server.Dialect().Quote(name))
+			})
+
+			conn := open(t, missing)
+			if _, err := conn.Exec(t.Context(), "select 1"); db.FailureOf(err) != db.MissingDatabase {
+				t.Fatalf("a missing database failed with %v, want MissingDatabase", err)
+			}
+			if err := db.CreateDatabase(t.Context(), db.Config{URL: missing}, drivers...); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.Exec(t.Context(), "select 1"); err != nil {
+				t.Errorf("the created database failed with %v", err)
+			}
+			if err := db.CreateDatabase(t.Context(), db.Config{URL: missing}, drivers...); err != nil {
+				t.Errorf("creating it again failed with %v, want nil", err)
+			}
+		})
+	}
+}

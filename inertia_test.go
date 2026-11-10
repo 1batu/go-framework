@@ -51,7 +51,7 @@ func inertiaApp(t *testing.T, o inertiaOptions) *webtest.Client {
 		},
 		Routes: laravel.Routes{Web: o.routes},
 		Errors: o.errors,
-	})
+	}).Client
 }
 
 // visit returns a client that makes Inertia visits with the current asset

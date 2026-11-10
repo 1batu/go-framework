@@ -1,0 +1,189 @@
+package db
+
+import (
+	"database/sql"
+	"fmt"
+	"reflect"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// A Field is a struct field that maps to a column.
+type Field struct {
+	// Column is the column's name.
+	Column string
+	// Index is the field's index, for [reflect.Value.FieldByIndex].
+	Index []int
+}
+
+// Fields returns the columns of a struct type. A field's column is its name
+// in snake case, so PublishedAt is published_at, unless a db tag names
+// another column, as in db:"email_address". A db:"-" field isn't a column,
+// and an embedded struct or pointer to a struct adds its fields, as
+// encoding/json does.
+func Fields(t reflect.Type) []Field {
+	var out []Field
+	for i := range t.NumField() {
+		f := t.Field(i)
+		tag, _, _ := strings.Cut(f.Tag.Get("db"), ",")
+		if tag == "-" {
+			continue
+		}
+		if embedded := f.Type; f.Anonymous && tag == "" {
+			if embedded.Kind() == reflect.Pointer {
+				embedded = embedded.Elem()
+			}
+			// Reflection can't allocate an unexported embedded pointer.
+			allocatable := f.IsExported() || f.Type.Kind() != reflect.Pointer
+			if embedded.Kind() == reflect.Struct && embedded != timeType && allocatable {
+				for _, inner := range Fields(embedded) {
+					out = append(out, Field{Column: inner.Column, Index: append([]int{i}, inner.Index...)})
+				}
+				continue
+			}
+		}
+		if !f.IsExported() {
+			continue
+		}
+
+		column := tag
+		if column == "" {
+			column = ColumnName(f.Name)
+		}
+		out = append(out, Field{Column: column, Index: []int{i}})
+	}
+
+	return out
+}
+
+var timeType = reflect.TypeFor[time.Time]()
+
+// ColumnName returns the column for a Go field name: the name in snake
+// case, so UserID is user_id and PublishedAt is published_at.
+func ColumnName(name string) string {
+	runes := []rune(name)
+	var out strings.Builder
+	for i, r := range runes {
+		if unicode.IsUpper(r) {
+			startsWord := i > 0 && (unicode.IsLower(runes[i-1]) || i+1 < len(runes) && unicode.IsLower(runes[i+1]))
+			if startsWord {
+				out.WriteByte('_')
+			}
+			r = unicode.ToLower(r)
+		}
+		out.WriteRune(r)
+	}
+
+	return out.String()
+}
+
+// scanAll scans every row into dst, a pointer to a slice.
+func scanAll(rows *sql.Rows, dst any) error {
+	defer rows.Close()
+
+	slice := reflect.ValueOf(dst)
+	if slice.Kind() != reflect.Pointer || slice.Elem().Kind() != reflect.Slice {
+		panic(fmt.Sprintf("db: scanning rows needs a pointer to a slice, but it was given %T", dst))
+	}
+	slice = slice.Elem()
+	slice.SetLen(0)
+
+	columns, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	fields := columnFields(slice.Type().Elem(), columns)
+	for rows.Next() {
+		item := reflect.New(slice.Type().Elem())
+		if err := scanRow(rows, fields, item); err != nil {
+			return err
+		}
+		slice.Set(reflect.Append(slice, item.Elem()))
+	}
+
+	return rows.Err()
+}
+
+// scanOne scans the first row into dst, a pointer.
+func scanOne(rows *sql.Rows, dst any, table string) error {
+	defer rows.Close()
+
+	columns, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return &NotFoundError{Table: table}
+	}
+
+	ptr := reflect.ValueOf(dst)
+
+	return scanRow(rows, columnFields(ptr.Type().Elem(), columns), ptr)
+}
+
+// columnFields returns the index of the field that each column scans into,
+// or nil for a column without one. It returns nil for a type that scans
+// whole: a single value, a time, or a type with a Scan method.
+func columnFields(t reflect.Type, columns []string) [][]int {
+	if t.Kind() != reflect.Struct || t == timeType || reflect.PointerTo(t).Implements(scannerType) {
+		return nil
+	}
+
+	byColumn := map[string][]int{}
+	for _, f := range Fields(t) {
+		byColumn[f.Column] = f.Index
+	}
+	fields := make([][]int, len(columns))
+	for i, column := range columns {
+		fields[i] = byColumn[column]
+	}
+
+	return fields
+}
+
+var scannerType = reflect.TypeFor[sql.Scanner]()
+
+// scanRow scans the current row into ptr, by the fields that columnFields
+// returned for its type.
+func scanRow(rows *sql.Rows, fields [][]int, ptr reflect.Value) error {
+	if fields == nil {
+		return rows.Scan(ptr.Interface())
+	}
+
+	dests := make([]any, len(fields))
+	for i, index := range fields {
+		if index == nil {
+			dests[i] = new(any)
+			continue
+		}
+		dests[i] = field(ptr.Elem(), index).Addr().Interface()
+	}
+
+	return rows.Scan(dests...)
+}
+
+// Value returns the field in the struct v, which must be addressable,
+// allocating the nil embedded pointers on the way to it.
+func (f Field) Value(v reflect.Value) reflect.Value {
+	return field(v, f.Index)
+}
+
+// field returns the field of v at index, allocating the embedded pointers
+// on the way to it.
+func field(v reflect.Value, index []int) reflect.Value {
+	for i, x := range index {
+		if i > 0 && v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				v.Set(reflect.New(v.Type().Elem()))
+			}
+			v = v.Elem()
+		}
+		v = v.Field(x)
+	}
+
+	return v
+}

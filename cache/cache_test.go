@@ -1,0 +1,356 @@
+package cache_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/mysql"
+	"github.com/laravel/go-framework/db/postgres"
+	"github.com/laravel/go-framework/db/sqlite"
+)
+
+// each runs test on a memory store, and on a database store on SQLite, and
+// on PostgreSQL and MySQL when OMEGA_TEST_POSTGRES_URL and
+// OMEGA_TEST_MYSQL_URL are set. expire makes every value and lock expire,
+// as time passing would.
+func each(t *testing.T, test func(t *testing.T, c *cache.Cache, expire func())) {
+	t.Helper()
+
+	t.Run("memory", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			test(t, cache.New(cache.NewMemoryStore(), "app_"), func() { time.Sleep(time.Hour) })
+		})
+	})
+
+	for _, u := range []struct{ name, url string }{
+		{"sqlite", "sqlite::memory:"},
+		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+	} {
+		t.Run(u.name, func(t *testing.T) {
+			if u.url == "" {
+				t.Skip("no database URL is set")
+			}
+			conn := open(t, u.url)
+			expire := func() {
+				for _, table := range []string{"cachetest_cache", "cachetest_locks"} {
+					if _, err := conn.Exec(t.Context(), "update "+table+" set expiration = ?", time.Now().Unix()-1); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+
+			test(t, cache.New(cache.NewDatabaseStore(conn, "cachetest_cache", "cachetest_locks"), "app_"), expire)
+		})
+	}
+}
+
+func open(t *testing.T, url string) *db.DB {
+	t.Helper()
+
+	conn, err := db.Open(db.Config{URL: url}, postgres.Driver, mysql.Driver, sqlite.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	value := "text"
+	if conn.Dialect() == db.MySQL {
+		value = "mediumtext"
+	}
+	for _, statement := range []string{
+		"drop table if exists cachetest_cache",
+		"drop table if exists cachetest_locks",
+		"create table cachetest_cache (" + conn.Dialect().Quote("key") + " varchar(255) primary key, value " + value + " not null, expiration bigint not null)",
+		"create table cachetest_locks (" + conn.Dialect().Quote("key") + " varchar(255) primary key, owner varchar(255) not null, expiration bigint not null)",
+	} {
+		if _, err := conn.Exec(t.Context(), statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+
+	return conn
+}
+
+type profile struct {
+	Name  string `json:"name"`
+	Posts int    `json:"posts"`
+}
+
+func TestValuesReadBackAsTheTypeAskedFor(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		if err := c.Put(ctx, "user:1", profile{"Taylor", 12}, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+
+		got, ok, err := c.Get[profile](ctx, "user:1")
+		if err != nil || !ok || got != (profile{"Taylor", 12}) {
+			t.Errorf("Get returned %+v, %v, %v, want Taylor's profile", got, ok, err)
+		}
+		if _, _, err := c.Get[int](ctx, "user:1"); err == nil {
+			t.Error("a profile read as an int, want an error")
+		}
+		if _, ok, err := c.Get[string](ctx, "user:2"); ok || err != nil {
+			t.Errorf("a missing key returned %v, %v, want false, nil", ok, err)
+		}
+
+		if err := c.Forget(ctx, "user:1"); err != nil {
+			t.Fatal(err)
+		}
+		if has, err := c.Has(ctx, "user:1"); has || err != nil {
+			t.Errorf("a forgotten key has a value (%v)", err)
+		}
+
+		if err := c.Put(ctx, "user:1", "Taylor", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		expire()
+		if has, err := c.Has(ctx, "user:1"); has || err != nil {
+			t.Errorf("an expired key has a value (%v)", err)
+		}
+	})
+}
+
+func TestTheFirstAddWinsAndAnExpiredValueCanBeAddedAgain(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+
+		var wins int
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for i := range 8 {
+			wg.Go(func() {
+				added, err := c.Add(ctx, "report:started", i, time.Minute)
+				if err != nil {
+					t.Error(err)
+				}
+				if added {
+					mu.Lock()
+					wins++
+					mu.Unlock()
+				}
+			})
+		}
+		wg.Wait()
+		if wins != 1 {
+			t.Errorf("%d adds won, want 1", wins)
+		}
+
+		expire()
+		if added, err := c.Add(ctx, "report:started", 99, time.Minute); !added || err != nil {
+			t.Errorf("adding over an expired value returned %v, %v, want true", added, err)
+		}
+		if got, _, _ := c.Get[int](ctx, "report:started"); got != 99 {
+			t.Errorf("the key holds %d, want 99", got)
+		}
+	})
+}
+
+func TestCompareAndSwapWritesOnlyOverTheExpectedValue(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		if err := c.Put(ctx, "version", 1, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+
+		if swapped, err := c.CompareAndSwap(ctx, "version", 2, 3, time.Minute); swapped || err != nil {
+			t.Errorf("a swap over the wrong value returned %v, %v, want false", swapped, err)
+		}
+		if swapped, err := c.CompareAndSwap(ctx, "version", 1, 2, time.Minute); !swapped || err != nil {
+			t.Errorf("a swap over the right value returned %v, %v, want true", swapped, err)
+		}
+		if swapped, err := c.CompareAndSwap(ctx, "version", 2, 2, time.Minute); !swapped || err != nil {
+			t.Errorf("a swap that writes the same value returned %v, %v, want true", swapped, err)
+		}
+		if got, _, _ := c.Get[int](ctx, "version"); got != 2 {
+			t.Errorf("the key holds %d, want 2", got)
+		}
+
+		if err := c.Put(ctx, "status", "Pending", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if swapped, err := c.CompareAndSwap(ctx, "status", "pending", "shipped", time.Minute); swapped || err != nil {
+			t.Errorf("a swap over a value that differs only in case returned %v, %v, want false", swapped, err)
+		}
+
+		expire()
+		if swapped, err := c.CompareAndSwap(ctx, "version", 2, 3, time.Minute); swapped || err != nil {
+			t.Errorf("a swap over an expired value returned %v, %v, want false", swapped, err)
+		}
+	})
+}
+
+func TestIncrementsThatRaceAddUp(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		if _, ok, err := c.Increment(ctx, "hits", 1); ok || err != nil {
+			t.Errorf("incrementing a missing key returned %v, %v, want false", ok, err)
+		}
+
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() {
+				if _, err := c.IncrementOrAdd(ctx, "hits", 2, time.Minute); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+
+		total, ok, err := c.Increment(ctx, "hits", -5)
+		if total != 35 || !ok || err != nil {
+			t.Errorf("the counter is %d (%v, %v), want 20 × 2 - 5 = 35", total, ok, err)
+		}
+
+		if err := c.Put(ctx, "name", "Taylor", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := c.Increment(ctx, "name", 1); !errors.Is(err, cache.ErrNotInteger) {
+			t.Errorf("incrementing text returned %v, want ErrNotInteger", err)
+		}
+
+		expire()
+		if total, err := c.IncrementOrAdd(ctx, "hits", 1, time.Minute); total != 1 || err != nil {
+			t.Errorf("an expired counter started again at %d (%v), want 1", total, err)
+		}
+
+		if total, err := c.IncrementOrAdd(ctx, "gone", 4, 0); total != 4 || err != nil {
+			t.Errorf("a counter added for no time returned %d (%v), want 4", total, err)
+		}
+		if has, err := c.Has(ctx, "gone"); has || err != nil {
+			t.Errorf("a counter added for no time was stored (%v)", err)
+		}
+	})
+}
+
+func TestRememberCallsTheFunctionOnlyOnAMiss(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		calls := 0
+		count := func(context.Context) (int, error) {
+			calls++
+			return 42, nil
+		}
+
+		for range 2 {
+			if got, err := c.Remember(ctx, "users:count", time.Minute, count); got != 42 || err != nil {
+				t.Fatalf("Remember returned %d, %v, want 42", got, err)
+			}
+		}
+		if calls != 1 {
+			t.Errorf("the function ran %d times, want 1", calls)
+		}
+
+		failing := func(context.Context) (string, error) { return "", errors.New("the API is down") }
+		if _, err := c.Remember(ctx, "weather", time.Minute, failing); err == nil {
+			t.Error("Remember hid the function's error")
+		}
+		if has, _ := c.Has(ctx, "weather"); has {
+			t.Error("Remember stored the result of a function that failed")
+		}
+
+		// A value of another type, such as one cached before a deploy,
+		// counts as missing.
+		got, err := c.Remember(ctx, "users:count", time.Minute, func(context.Context) (string, error) { return "many", nil })
+		if got != "many" || err != nil {
+			t.Errorf("Remember over a value of another type returned %q, %v, want many", got, err)
+		}
+	})
+}
+
+func TestPrefixesKeepApplicationsApart(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		other := cache.New(c.Store(), "other_")
+		if err := c.Put(ctx, "name", "Taylor", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if has, _ := other.Has(ctx, "name"); has {
+			t.Error("a cache with another prefix read the value")
+		}
+
+		if err := other.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if has, _ := c.Has(ctx, "name"); has {
+			t.Error("flushing left a value in the store")
+		}
+	})
+}
+
+func TestALockHasOneOwnerAtATime(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		first, second := c.Lock("reports", time.Minute), c.Lock("reports", time.Minute)
+
+		if ok, err := first.Acquire(ctx); !ok || err != nil {
+			t.Fatalf("the first acquire returned %v, %v", ok, err)
+		}
+		if ok, err := first.Acquire(ctx); !ok || err != nil {
+			t.Errorf("the owner acquiring its lock again returned %v, %v, want true", ok, err)
+		}
+		if ok, err := second.Acquire(ctx); ok || err != nil {
+			t.Errorf("a second owner acquired a held lock (%v)", err)
+		}
+		if released, _ := second.Release(ctx); released {
+			t.Error("another owner released the lock")
+		}
+
+		if released, err := c.RestoreLock("reports", first.Owner()).Release(ctx); !released || err != nil {
+			t.Errorf("the restored owner's release returned %v, %v, want true", released, err)
+		}
+		if ok, err := second.Acquire(ctx); !ok || err != nil {
+			t.Errorf("acquiring a released lock returned %v, %v, want true", ok, err)
+		}
+
+		if err := first.ForceRelease(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := first.Acquire(ctx); !ok {
+			t.Error("a lock was held after a force release")
+		}
+
+		expire()
+		if ok, err := second.Acquire(ctx); !ok || err != nil {
+			t.Errorf("acquiring an expired lock returned %v, %v, want true", ok, err)
+		}
+
+		disconnected, cancel := context.WithCancel(ctx)
+		cancel()
+		if released, err := second.Release(disconnected); !released || err != nil {
+			t.Errorf("releasing a lock after its request was cancelled returned %v, %v, want true", released, err)
+		}
+	})
+}
+
+func TestBlockWaitsForALockAndThenGivesUp(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		holder := c.Lock("invoices", time.Minute)
+		if ok, _ := holder.Acquire(ctx); !ok {
+			t.Fatal("the lock wasn't free")
+		}
+
+		err := c.Lock("invoices", time.Minute).Block(ctx, 300*time.Millisecond)
+		var timeout *cache.LockTimeoutError
+		if !errors.As(err, &timeout) || timeout.StatusCode() != 423 {
+			t.Fatalf("Block returned %v, want a LockTimeoutError", err)
+		}
+
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			_, _ = holder.Release(context.Background())
+		}()
+		if err := c.Lock("invoices", time.Minute).Block(ctx, 5*time.Second); err != nil {
+			t.Errorf("Block didn't take the lock once it was released: %v", err)
+		}
+	})
+}

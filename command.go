@@ -42,6 +42,9 @@ func Run(options Options) {
 		return
 	}
 
+	if errors.Is(err, errCancelled) {
+		os.Exit(1)
+	}
 	console.New(os.Stdout, os.Stderr).Error(err.Error())
 	if errors.As(err, new(usageError)) {
 		os.Exit(2)
@@ -63,7 +66,10 @@ func (a *App) Run(ctx context.Context) error {
 		return err
 	}
 
-	return a.run(ctx, filepath.Base(os.Args[0]), os.Args[1:], console.New(os.Stdout, os.Stderr))
+	out := console.New(os.Stdout, os.Stderr)
+	out.Input = console.TerminalInput(os.Stdin)
+
+	return a.run(ctx, filepath.Base(os.Args[0]), os.Args[1:], out)
 }
 
 func (a *App) run(ctx context.Context, program string, args []string, out *console.Output) error {
@@ -100,6 +106,7 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 	host, port := server.Host, server.Port
 	var filter routeFilter
 	var asJSON, show, force bool
+	var create, table string
 
 	var commands []*command
 	commands = []*command{
@@ -168,6 +175,35 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 			},
 			run: func([]string) error { return a.generateKey(out, show, force) },
 		},
+		{
+			name:        "migrate",
+			description: "Run the database migrations",
+			options:     []option{boolOption("force", "Run without asking in production, and create a missing database", &force)},
+			run:         func([]string) error { return a.migrate(ctx, out, force, false) },
+		},
+		{
+			name:        "migrate:fresh",
+			description: "Drop all tables and run every migration",
+			options:     []option{boolOption("force", "Run without asking in production, and create a missing database", &force)},
+			run:         func([]string) error { return a.migrate(ctx, out, force, true) },
+		},
+		{
+			name:        "migrate:status",
+			description: "Show whether each migration has run",
+			run:         func([]string) error { return a.migrationStatus(ctx, out) },
+		},
+		{
+			name:         "make:migration",
+			description:  "Create a migration",
+			argument:     "NAME",
+			argumentHelp: "The migration's name, such as create_posts_table",
+			required:     true,
+			options: []option{
+				stringOption("create", "TABLE", "The table the migration creates", &create),
+				stringOption("table", "TABLE", "The table the migration changes", &table),
+			},
+			run: func(args []string) error { return a.makeMigration(out, args[0], create, table) },
+		},
 	}
 
 	return commands
@@ -176,10 +212,12 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 // A command is one of the application's commands.
 type command struct {
 	name, description string
-	// argument names the command's optional argument, such as COMMAND, and
+	// argument names the command's argument, such as COMMAND, and
 	// argumentHelp explains it. Most commands take none.
 	argument, argumentHelp string
-	options                []option
+	// required makes the argument one the command can't run without.
+	required bool
+	options  []option
 	// run runs the command with the arguments that aren't options.
 	run func(args []string) error
 }
@@ -290,6 +328,9 @@ func (c *command) parse(program string, args []string) (rest []string, help bool
 	if len(rest) > 1 {
 		return nil, false, unexpected("unexpected argument `%s`", rest[1])
 	}
+	if len(rest) == 0 && c.required {
+		return nil, false, unexpected("missing required argument `<%s>`", c.argument)
+	}
 
 	return rest, false, nil
 }
@@ -303,10 +344,20 @@ func isHelp(arg string) bool {
 func (c *command) usage(program string, colors console.Colors) string {
 	usage := console.Accent.Paint(program+" "+c.name, colors) + " " + console.Muted.Paint("[OPTIONS]", colors)
 	if c.argument != "" {
-		usage += " " + console.Muted.Paint("["+c.argument+"]", colors)
+		usage += " " + console.Muted.Paint(c.argumentName(), colors)
 	}
 
 	return usage
+}
+
+// argumentName returns the argument as usage shows it: <NAME> when it is
+// required, and [NAME] when it isn't.
+func (c *command) argumentName() string {
+	if c.required {
+		return "<" + c.argument + ">"
+	}
+
+	return "[" + c.argument + "]"
 }
 
 // help returns the command's help: its description, usage, argument, and
@@ -319,7 +370,7 @@ func (c *command) help(program string, colors console.Colors) string {
 	fmt.Fprintf(&b, "%s\n\n%s %s\n\n", c.description, heading("Usage:"), c.usage(program, colors))
 
 	if c.argument != "" {
-		fmt.Fprintf(&b, "%s\n  %s\n          %s\n\n", heading("Arguments:"), console.Muted.Paint("["+c.argument+"]", colors), c.argumentHelp)
+		fmt.Fprintf(&b, "%s\n  %s\n          %s\n\n", heading("Arguments:"), console.Muted.Paint(c.argumentName(), colors), c.argumentHelp)
 	}
 
 	b.WriteString(heading("Options:") + "\n")
