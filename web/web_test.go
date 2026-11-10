@@ -675,8 +675,28 @@ func TestNewRequestWrapsAStandardRequestForAUnitTest(t *testing.T) {
 	if r.Query("tab") != "posts" || r.Hostname() != "example.com" || len(r.ID()) != 32 || !r.Is("users/*") || r.Is("posts/*") {
 		t.Errorf("unexpected request: tab=%q host=%q id=%q", r.Query("tab"), r.Hostname(), r.ID())
 	}
-	if !web.Match("admin.*.edit", "admin.users.edit") || web.Match("admin.*", "public.home") {
-		t.Error("Match is wrong")
+}
+
+func TestPathPatterns(t *testing.T) {
+	r := web.NewRequest(httptest.NewRequest(http.MethodGet, "/admin/users/7/edit", nil))
+
+	for pattern, want := range map[string]bool{
+		"admin/users/7/edit":       true,
+		"/admin/*/":                true,
+		"admin/*/edit":             true,
+		"*/7/*":                    true,
+		"admin*users*edit":         true,
+		"*":                        true,
+		"admin/*/show":             false,
+		"public/*":                 false,
+		"admin/users":              false,
+		"*edit/edit":               false,
+		"admin/users*users/7/edit": false,
+		"*/7/*/7/*":                false,
+	} {
+		if got := r.Is(pattern); got != want {
+			t.Errorf("Is(%q) = %t, want %t", pattern, got, want)
+		}
 	}
 }
 
