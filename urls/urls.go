@@ -5,8 +5,6 @@
 // host the visitor used:
 //
 //	link, err := r.URLs().Route("users.show", urls.Params{"user": 7})
-//
-// Outside a request, the application's generator roots URLs at APP_URL.
 package urls
 
 import (
@@ -108,7 +106,8 @@ func (g *Generator) Route(name string, params Params) (string, error) {
 		root = withHost(root, host)
 	}
 
-	link := root + path
+	// The home page's URL is the root alone, which is the form Verify checks.
+	link := root + strings.TrimRight(path, "/")
 	if len(query) > 0 {
 		link += "?" + query.Encode()
 	}

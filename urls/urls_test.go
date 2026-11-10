@@ -9,6 +9,7 @@ import (
 
 func generator() *Generator {
 	routes := map[string]Route{
+		"home":        {URI: "/"},
 		"users.show":  {URI: "/users/{user}"},
 		"archive":     {URI: "/archive/{year?}/{month?}"},
 		"files":       {URI: "/files/{path...}"},
@@ -33,6 +34,8 @@ func TestRoute(t *testing.T) {
 		params Params
 		want   string
 	}{
+		{"home", nil, "http://localhost"},
+		{"home", Params{"page": 2}, "http://localhost?page=2"},
 		{"users.show", Params{"user": 7}, "http://localhost/users/7"},
 		{"users.show", Params{"user": "a b/c", "tab": "posts"}, "http://localhost/users/a%20b%2Fc?tab=posts"},
 		{"archive", nil, "http://localhost/archive"},
@@ -158,5 +161,19 @@ func TestPreviousKeysVerifyButNeverSign(t *testing.T) {
 	}
 	if resigned, _ := rotated.SignedRoute("invoices", Params{"invoice": 1}); resigned == signed {
 		t.Error("the rotated generator signed with the previous key")
+	}
+}
+
+func TestSignedHomeRouteVerifies(t *testing.T) {
+	g := generator()
+
+	link, err := g.SignedRoute("home", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, query, _ := strings.Cut(link, "?")
+	if err := g.Verify("/", query); err != nil {
+		t.Errorf("Verify(%q) = %v, want nil", link, err)
 	}
 }
