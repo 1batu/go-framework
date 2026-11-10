@@ -3,6 +3,7 @@ package laravel
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"os"
@@ -42,6 +43,7 @@ func application(t *testing.T, dir string, change func(cfg *config.Config)) *App
 			API: func(route *routing.Router) {
 				route.Post("/orders", show)
 			},
+			Health: "/up",
 		},
 	})
 	if err != nil {
@@ -72,7 +74,8 @@ func TestRouteListPrintsATable(t *testing.T) {
 	want := "" +
 		"Method    URI            Name        Handler\n" +
 		"GET|HEAD  /users/{user}  users.show  github.com/laravel/go-framework.show\n" +
-		"POST      /api/orders                github.com/laravel/go-framework.show\n"
+		"POST      /api/orders                github.com/laravel/go-framework.show\n" +
+		"GET|HEAD  /up                        health check\n"
 	if stdout != want {
 		t.Errorf("route:list printed:\n%s\nwant:\n%s", stdout, want)
 	}
@@ -99,6 +102,39 @@ func TestRouteListFiltersAndPrintsJSON(t *testing.T) {
 	stdout, _, err = command(t, app, "route:list", "--json", "--path=missing")
 	if err != nil || stdout != "[]\n" {
 		t.Errorf("an empty JSON list printed %q with error %v", stdout, err)
+	}
+}
+
+func TestRouteListFiltersByMethodAndName(t *testing.T) {
+	app := application(t, t.TempDir(), nil)
+
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--method=post"}, "/api/orders"},
+		{[]string{"--method=HEAD"}, "/users/{user},/up"},
+		{[]string{"--name=users"}, "/users/{user}"},
+		{[]string{"--name=users", "--method=POST"}, ""},
+	} {
+		stdout, _, err := command(t, app, append([]string{"route:list", "--json"}, test.args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var rows []struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
+			t.Fatal(err)
+		}
+		uris := make([]string, len(rows))
+		for i, row := range rows {
+			uris[i] = row.URI
+		}
+		if got := strings.Join(uris, ","); got != test.want {
+			t.Errorf("route:list %v listed %q, want %q", test.args, got, test.want)
+		}
 	}
 }
 

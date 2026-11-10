@@ -35,6 +35,7 @@ import (
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -116,7 +117,12 @@ func New(options Options) (*App, error) {
 		router.Middleware(m.Web...).Group(options.Routes.Web)
 	}
 	if options.Routes.API != nil {
-		router.Prefix("/api").Middleware(m.API...).JSON().Group(options.Routes.API)
+		api := router.Prefix("/api").Middleware(m.API...).JSON()
+		api.Group(options.Routes.API)
+		// A path under /api that matches no route is a JSON 404, as the
+		// errors of matched API routes are. A fallback of the app's own
+		// comes first.
+		api.Fallback(notFound)
 	}
 
 	public := filepath.Join(cfg.App.BasePath, "public")
@@ -164,10 +170,22 @@ func (a *App) Config() *config.Config {
 	return a.kernel.Config
 }
 
+// URLs returns a generator for URLs rooted at the application's URL,
+// APP_URL, for code that runs outside a request, such as a command:
+//
+//	link, err := app.URLs().SignedRoute("unsubscribe", urls.Params{"user": 7})
+func (a *App) URLs() *urls.Generator {
+	return a.kernel.URLs()
+}
+
 // Routes returns the application's routes, in the order they were
 // registered.
 func (a *App) Routes() []web.Route {
 	return a.router.Routes()
+}
+
+func notFound(*web.Request) (*web.Response, error) {
+	return nil, web.Abort(http.StatusNotFound)
 }
 
 // rootPath returns the application's root directory as an absolute path.

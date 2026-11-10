@@ -136,7 +136,7 @@ func (r *Request) Encrypter() (*crypt.Encrypter, error) {
 
 // URLs returns a generator for URLs on the host this request arrived at.
 func (r *Request) URLs() *urls.Generator {
-	return r.state.kernel.urls().WithRoot(r.Root())
+	return r.state.kernel.URLs().WithRoot(r.Root())
 }
 
 // Route returns the route that matched, or a zero Route in global middleware

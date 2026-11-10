@@ -10,10 +10,12 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/csrf"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -80,6 +82,55 @@ func TestAPIRoutesAnswerErrorsAsJSON(t *testing.T) {
 
 	client.Get("/api/secret").AssertForbidden().AssertJSON(map[string]any{"message": "Forbidden"})
 	client.Get("/secret").AssertForbidden().AssertHeader("Content-Type", "text/html; charset=utf-8")
+}
+
+func TestUnmatchedAPIPathsAnswerWithJSON(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: routes()})
+
+	client.Get("/api/missing").AssertNotFound().AssertJSON(map[string]any{"message": "Not Found"})
+	client.Get("/missing").AssertNotFound().AssertHeader("Content-Type", "text/html; charset=utf-8")
+	client.Get("/apiary").AssertNotFound().AssertHeader("Content-Type", "text/html; charset=utf-8")
+}
+
+func TestAPIFallbackOfTheAppComesFirst(t *testing.T) {
+	r := routes()
+	register := r.API
+	r.API = func(route *routing.Router) {
+		register(route)
+		route.Fallback(text("api fallback"))
+	}
+
+	laraveltest.New(t, laravel.Options{Routes: r}).Get("/api/missing").AssertOK().AssertSee("api fallback")
+}
+
+func TestURLsAreRootedAtTheApplicationURL(t *testing.T) {
+	cfg := config.Default()
+	cfg.App.URL = "https://example.com"
+	cfg.App.Key = crypt.GenerateKey(cfg.App.Cipher)
+
+	app, err := laravel.New(laravel.Options{
+		Config: cfg,
+		Routes: laravel.Routes{Web: func(route *routing.Router) {
+			route.Get("/users/{user}", text("user")).Name("users.show")
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	link, err := app.URLs().Route("users.show", urls.Params{"user": 7})
+	if err != nil || link != "https://example.com/users/7" {
+		t.Errorf("Route returned %q and %v, want https://example.com/users/7", link, err)
+	}
+
+	signed, err := app.URLs().SignedRoute("users.show", urls.Params{"user": 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, query, _ := strings.Cut(strings.TrimPrefix(signed, "https://example.com"), "?")
+	if err := app.URLs().Verify(path, query); err != nil {
+		t.Errorf("the signed URL %s doesn't verify: %v", signed, err)
+	}
 }
 
 func TestTheHealthRouteSkipsMiddleware(t *testing.T) {

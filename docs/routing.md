@@ -85,7 +85,7 @@ func Options() laravel.Options {
 
 The routes in `routes/web.go` are the pages that browsers visit. They run the `web` middleware group, which gives them encrypted cookies, a [session](session.md), and [CSRF protection](csrf.md).
 
-The routes in `routes/api.go` are stateless. Laravel puts them under the `/api` prefix, so `route.Get("/version", ...)` in that file answers at `/api/version`. They run the `api` middleware group, which is empty by default, and their [errors](errors.md) are always JSON.
+The routes in `routes/api.go` are stateless. Laravel puts them under the `/api` prefix, so `route.Get("/version", ...)` in that file answers at `/api/version`. They run the `api` middleware group, which is empty by default, and their [errors](errors.md) are always JSON. A path under `/api` that matches no route is a JSON `404` too.
 
 Most applications start in `routes/web.go`. Leave `API` out of the options when your application has no API.
 
@@ -147,12 +147,15 @@ go run . route:list
 Method    URI           Name     Handler
 GET|HEAD  /             welcome  app/handlers/welcome.Show
 GET|HEAD  /api/version           app/routes.version
+GET|HEAD  /up                     health check
 ```
 
-Pass `--path` to show only the routes whose URI contains some text, and `--json` to print the routes as JSON for another program:
+To narrow the list, pass `--path` for the routes whose URI contains some text, `--name` for the routes whose name contains it, or `--method` for the routes that answer a method. Pass `--json` to print the routes as JSON for another program:
 
 ```shell
 go run . route:list --path=api
+
+go run . route:list --name=users --method=POST
 
 go run . route:list --json
 ```

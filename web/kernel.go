@@ -77,7 +77,10 @@ func (k *Kernel) encrypter() (*crypt.Encrypter, error) {
 	return k.appEncrypter, k.encrypterErr
 }
 
-func (k *Kernel) urls() *urls.Generator {
+// URLs returns a generator for URLs rooted at the application's URL,
+// APP_URL. A handler should use [Request.URLs], which roots them at the host
+// the visitor used.
+func (k *Kernel) URLs() *urls.Generator {
 	k.init()
 
 	return k.generator

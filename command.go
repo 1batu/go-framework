@@ -10,14 +10,17 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/web"
 )
 
 const usage = `Usage: <application> [command] [options]
@@ -72,9 +75,12 @@ func (a *App) run(ctx context.Context, args []string, stdout, stderr io.Writer) 
 			return a.serve(ctx, net.JoinHostPort(*host, strconv.Itoa(*port)), stderr)
 		}
 	case "route:list":
+		var filter routeFilter
 		asJSON := flags.Bool("json", false, "print the routes as JSON")
-		path := flags.String("path", "", "only list routes whose path contains this text")
-		command = func() error { return a.listRoutes(stdout, stderr, *path, *asJSON) }
+		flags.StringVar(&filter.path, "path", "", "only list routes whose path contains this text")
+		flags.StringVar(&filter.method, "method", "", "only list routes that answer this method")
+		flags.StringVar(&filter.name, "name", "", "only list routes whose name contains this text")
+		command = func() error { return a.listRoutes(stdout, stderr, filter, *asJSON) }
 	case "key:generate":
 		show := flags.Bool("show", false, "print the key instead of writing it to .env")
 		force := flags.Bool("force", false, "replace the key the application already has")
@@ -99,7 +105,21 @@ func (a *App) run(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	return command()
 }
 
-func (a *App) listRoutes(stdout, stderr io.Writer, path string, asJSON bool) error {
+// routeFilter is what route:list's options keep. Empty fields keep every
+// route.
+type routeFilter struct {
+	path, method, name string
+}
+
+func (f routeFilter) keeps(route web.Route) bool {
+	answers := len(route.Methods) == 0 || slices.ContainsFunc(route.Methods, func(method string) bool {
+		return strings.EqualFold(method, f.method)
+	})
+
+	return strings.Contains(route.URI, f.path) && strings.Contains(route.Name, f.name) && (f.method == "" || answers)
+}
+
+func (a *App) listRoutes(stdout, stderr io.Writer, filter routeFilter, asJSON bool) error {
 	type row struct {
 		Domain  string   `json:"domain"`
 		Methods []string `json:"methods"`
@@ -108,9 +128,14 @@ func (a *App) listRoutes(stdout, stderr io.Writer, path string, asJSON bool) err
 		Handler string   `json:"handler"`
 	}
 
+	routes := a.Routes()
+	if health := a.kernel.Health; health != "" {
+		routes = append(routes, web.Route{URI: health, Methods: []string{http.MethodGet, http.MethodHead}, Handler: "health check"})
+	}
+
 	rows := []row{}
-	for _, route := range a.Routes() {
-		if strings.Contains(route.URI, path) {
+	for _, route := range routes {
+		if filter.keeps(route) {
 			rows = append(rows, row{route.Domain, route.Methods, route.URI, route.Name, route.Handler})
 		}
 	}

@@ -7,6 +7,7 @@
     - [Domain parameters](#domain-parameters)
     - [Your own types](#your-own-types)
 - [URLs for paths](#urls-for-paths)
+- [URLs outside a request](#urls-outside-a-request)
 - [The current URL](#the-current-url)
 - [Signed URLs](#signed-urls)
     - [Validating signed route requests](#validating-signed-route-requests)
@@ -134,6 +135,42 @@ marketing := r.URLs().WithRoot("https://laravel.com")
 
 marketing.To("/pricing")   // "https://laravel.com/pricing"
 ```
+
+<a name="urls-outside-a-request"></a>
+## URLs outside a request
+
+Some links are made where there is no request to take a host from, such as a program in your module that prints a link to this month's report for your support team. For those, `app.URLs()` returns a generator rooted at `APP_URL`, with the same methods as `r.URLs()`:
+
+```go
+// cmd/reports/main.go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/urls"
+
+	"app/bootstrap"
+)
+
+func main() {
+	app, err := laravel.New(bootstrap.Options())
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	link, err := app.URLs().SignedRoute("reports.show", urls.Params{"month": "2026-10"})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Println(link)
+}
+```
+
+Set `APP_URL` to the address your visitors use, such as `https://example.com`, so these links work outside your own machine.
 
 <a name="the-current-url"></a>
 ## The current URL
