@@ -190,7 +190,7 @@ for users, err := range inactive.ChunkByID[User](ctx, 100, "id") {
 }
 ```
 
-The query must read the key column, and the row type needs a field for it. `ChunkByID` orders the rows by the key itself, so leave `OrderBy` off the query.
+The query must read the key column, and the row type needs a field for it. `ChunkByID` orders the rows by the key itself, in place of any order the query has.
 
 `LazyByID` takes the same arguments and hands you one row at a time, while it still reads a page per query:
 
@@ -371,8 +371,6 @@ err := conn.Table("posts").
 	HavingRaw("count(*) > ?", 10).
 	Get(ctx, &authors)
 ```
-
-`Having("posts", ">", 10)` compares a selected alias instead. MySQL and SQLite allow that, but PostgreSQL doesn't, so write the aggregate with `HavingRaw` when your application may run on PostgreSQL.
 
 `Limit` and `Offset` limit and skip rows. To show the third page of fifteen users:
 
@@ -571,7 +569,7 @@ deleted, err := conn.Table("users").Where("votes", "<", 10).Delete(ctx)
 err = conn.Table("sessions").Truncate(ctx)
 ```
 
-On PostgreSQL, `Truncate` also empties the tables whose foreign keys refer to this one. Use `Delete` without conditions to empty only one table.
+On PostgreSQL and MySQL, `Truncate` fails when another table has a foreign key that refers to this one, even when no rows refer to it. Use `Delete` without conditions to empty such a table.
 
 <a name="transactions"></a>
 ## Transactions

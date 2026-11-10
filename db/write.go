@@ -195,7 +195,7 @@ func (q *Query) Truncate(ctx context.Context) error {
 	var err error
 	switch q.db.dialect {
 	case Postgres:
-		_, err = q.db.ExecContext(ctx, "truncate table "+q.db.quote(q.table)+" restart identity cascade")
+		_, err = q.db.ExecContext(ctx, "truncate table "+q.db.quote(q.table)+" restart identity")
 	case SQLite:
 		_, err = q.db.ExecContext(ctx, "delete from "+q.db.quote(q.table))
 		if err == nil {

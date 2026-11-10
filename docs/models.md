@@ -313,7 +313,7 @@ func Show(r *web.Request) *web.Response {
 
 `Find` parses the key to the type of the model's `ID` field. A key with no row responds with a 404, and so does a key that doesn't parse, such as `/posts/hello` or a number too large for an `int64`. A query's `Find` method does the same, so `model.Query[models.Post](r.DB()).Scope(models.Published).Find(r.Context(), r.PathValue("post"))` finds only a published post.
 
-`Find` takes the key as a string. When you have the ID as a number, such as a post's `UserID`, filter by it: `model.Query[models.User](r.DB()).Where("id", "=", post.UserID).First(r.Context())`.
+Only a string key is parsed. When you already have the ID as a number, such as a post's `UserID`, pass it as it is: `model.Find[models.User](r.Context(), r.DB(), post.UserID)`.
 
 <a name="creating-models"></a>
 ## Creating models

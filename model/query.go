@@ -212,14 +212,19 @@ func (b *Builder[T]) First(ctx context.Context) (T, error) {
 	return m, err
 }
 
-// Find returns the model whose ID is key, which is parsed to the ID field's
-// type, so a route parameter works as it is. A key that doesn't parse, such
-// as hello for an int64 ID, finds nothing.
-func (b *Builder[T]) Find(ctx context.Context, key string) (T, error) {
-	id, ok := b.schema.parseKey(key)
-	if !ok {
-		var zero T
-		return zero, &db.NotFoundError{Table: b.schema.table}
+// Find returns the model whose ID is key. A string key is parsed to the ID
+// field's type, so a route parameter works as it is, and one that doesn't
+// parse, such as hello for an int64 ID, finds nothing. A key of another
+// type, such as an int64 you already have, is used as it is.
+func (b *Builder[T]) Find(ctx context.Context, key any) (T, error) {
+	id := key
+	if text, ok := key.(string); ok {
+		parsed, ok := b.schema.parseKey(text)
+		if !ok {
+			var zero T
+			return zero, &db.NotFoundError{Table: b.schema.table}
+		}
+		id = parsed
 	}
 
 	return b.Where(b.schema.key.column, "=", id).First(ctx)

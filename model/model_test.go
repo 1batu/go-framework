@@ -205,6 +205,10 @@ func TestFindParsesTheKeyToTheIDFieldsType(t *testing.T) {
 		if err != nil || post.Title != "Popular" {
 			t.Errorf("Find returned %q (%v), want Popular", post.Title, err)
 		}
+		post, err = model.Find[Post](ctx, conn, popular.ID)
+		if err != nil || post.Title != "Popular" {
+			t.Errorf("Find with an int64 returned %q (%v), want Popular", post.Title, err)
+		}
 
 		// PostgreSQL rejects a string that isn't a number for a bigint
 		// column, so these would be server errors without parsing.

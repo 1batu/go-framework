@@ -489,6 +489,13 @@ func TestQueriesWithoutADatabaseExplainWhy(t *testing.T) {
 	if err == nil || err.Error() != "set DATABASE_URL" {
 		t.Errorf("got %v, want the unavailable database's error", err)
 	}
+
+	// Code that sqlc generates reads one row through QueryRowContext.
+	var count int
+	err = conn.QueryRowContext(context.Background(), "select count(*) from posts").Scan(&count)
+	if err == nil || !strings.Contains(err.Error(), "set DATABASE_URL") {
+		t.Errorf("QueryRowContext returned %v, want the unavailable database's error", err)
+	}
 }
 
 func TestSQLiteResolvesRelativePathsAgainstTheBasePath(t *testing.T) {
@@ -505,4 +512,44 @@ func TestSQLiteResolvesRelativePathsAgainstTheBasePath(t *testing.T) {
 	if _, err := os.Stat(dir + "/database.sqlite"); err != nil {
 		t.Errorf("the database isn't in the base path: %v", err)
 	}
+}
+
+func TestTimesInAnyLocationRoundTrip(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		chicago, err := time.LoadLocation("America/Chicago")
+		if err != nil {
+			t.Skip(err)
+		}
+		local := time.Date(2026, 11, 10, 9, 0, 0, 0, chicago)
+
+		posts := conn.Table("dbtest_posts")
+		if _, err := posts.Where("title", "=", "Draft").Update(t.Context(), db.Values{"published_at": local}); err != nil {
+			t.Fatal(err)
+		}
+
+		var stored time.Time
+		if err := posts.Where("title", "=", "Draft").Value(t.Context(), "published_at", &stored); err != nil {
+			t.Fatal(err)
+		}
+		if !stored.Equal(local) {
+			t.Errorf("stored %v, want %v", stored.UTC(), local.UTC())
+		}
+	})
+}
+
+func TestChunkingByIDReplacesTheQuerysOrder(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		var titles []string
+		for page, err := range conn.Table("dbtest_posts").OrderByDesc("id").ChunkByID[Post](t.Context(), 2, "id") {
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, post := range page {
+				titles = append(titles, post.Title)
+			}
+		}
+		if diff := cmp.Diff([]string{"Hello", "Popular", "Draft"}, titles); diff != "" {
+			t.Errorf("titles differ (-want +got):\n%s", diff)
+		}
+	})
 }

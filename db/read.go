@@ -302,12 +302,15 @@ func (q *Query) aggregate(ctx context.Context, fn string, dst any) error {
 //		// ...
 //	}
 //
-// The query must read the key column.
+// The query must read the key column. The pages are ordered by the key in
+// place of any order the query has.
 func (q *Query) ChunkByID[T any](ctx context.Context, size int, key string) iter.Seq2[[]T, error] {
 	return func(yield func([]T, error) bool) {
 		var last any
 		for {
-			page := q.Limit(size).OrderBy(q.qualify(key))
+			page := q.clone()
+			page.orders = nil
+			page = page.Limit(size).OrderBy(q.qualify(key))
 			if last != nil {
 				page = page.Where(q.qualify(key), ">", last)
 			}

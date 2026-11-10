@@ -329,22 +329,6 @@ func (q *Query) GroupBy(columns ...string) *Query {
 	return c
 }
 
-// Having adds a condition on the groups, such as Having("total", ">", 10).
-func (q *Query) Having(column, operator string, value any) *Query {
-	op, err := checkOperator(operator)
-	if err != nil {
-		return q.fail(err)
-	}
-	operand, err := q.operand(value)
-	if err != nil {
-		return q.fail(err)
-	}
-	c := q.clone()
-	c.havings = append(c.havings, condition{"and", Expr{q.db.quote(column) + " " + op + " " + operand.SQL, operand.Args}})
-
-	return c
-}
-
 // HavingRaw adds a raw condition on the groups.
 func (q *Query) HavingRaw(sql string, args ...any) *Query {
 	c := q.clone()

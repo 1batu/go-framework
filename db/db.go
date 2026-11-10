@@ -24,6 +24,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -190,7 +191,50 @@ func redact(rawURL string) string {
 // Unavailable returns a DB whose every query fails with err. An application
 // without a database URL gets one, so a query explains what's missing.
 func Unavailable(err error) *DB {
-	return &DB{err: err}
+	// The pool's connections fail with err too, so a *sql.Row from
+	// QueryRowContext, which can't carry an error of its own, reports it.
+	return &DB{pool: sql.OpenDB(failing{err}), err: err}
+}
+
+// failing is a connector whose connections fail with its error.
+type failing struct{ err error }
+
+func (f failing) Connect(context.Context) (driver.Conn, error) { return nil, f.err }
+
+func (f failing) Driver() driver.Driver { return f }
+
+func (f failing) Open(string) (driver.Conn, error) { return nil, f.err }
+
+// inUTC returns args with each time in UTC. PostgreSQL's driver writes a
+// time to a timestamp column as its wall clock in its own location, and
+// times read back in UTC, so a time in another location would move.
+func inUTC(args []any) []any {
+	var out []any
+	for i, arg := range args {
+		var utc any
+		switch t := arg.(type) {
+		case time.Time:
+			utc = t.UTC()
+		case *time.Time:
+			if t == nil {
+				continue
+			}
+			converted := t.UTC()
+			utc = &converted
+		default:
+			continue
+		}
+		if out == nil {
+			// The caller's slice stays as it was.
+			out = slices.Clone(args)
+		}
+		out[i] = utc
+	}
+	if out == nil {
+		return args
+	}
+
+	return out
 }
 
 // Close closes the pool. Closing a transaction does nothing: commit it or
@@ -262,6 +306,7 @@ func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 
 	var result sql.Result
 	var err error
+	args = inUTC(args)
 	if d.tx != nil {
 		result, err = d.tx.ExecContext(ctx, query, args...)
 	} else {
@@ -280,6 +325,7 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 
 	var rows *sql.Rows
 	var err error
+	args = inUTC(args)
 	if d.tx != nil {
 		rows, err = d.tx.QueryContext(ctx, query, args...)
 	} else {
@@ -292,13 +338,10 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 // QueryRowContext runs a query that returns at most one row, as written.
 // The row's Scan returns any error.
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	if d.err != nil {
-		// A *sql.Row can't carry an error of its own, so the query runs on
-		// nothing and the caller sees the pool's error.
-		return (&sql.DB{}).QueryRowContext(ctx, query, args...)
-	}
 	start := time.Now()
 	defer func() { _ = d.finish(ctx, query, start, nil) }()
+
+	args = inUTC(args)
 
 	if d.tx != nil {
 		return d.tx.QueryRowContext(ctx, query, args...)

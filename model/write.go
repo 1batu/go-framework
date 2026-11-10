@@ -19,7 +19,7 @@ import (
 //	if err != nil {
 //		return web.Fail(err) // a 404 when no post has the key
 //	}
-func Find[T any](ctx context.Context, conn *db.DB, key string) (T, error) {
+func Find[T any](ctx context.Context, conn *db.DB, key any) (T, error) {
 	return Query[T](conn).Find(ctx, key)
 }
 

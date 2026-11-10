@@ -75,6 +75,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 
 - [Getting started](database.md)
 - [Query builder](queries.md)
+- [Models](models.md)
 
 ## Security
 
