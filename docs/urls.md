@@ -58,7 +58,7 @@ To redirect to a route, return [`web.RedirectRoute`](responses.md#redirecting-to
 <a name="route-parameters"></a>
 ### Route parameters
 
-`urls.Params` is a map from each parameter's name to its value. Pass `nil` when the route has no parameters. A value whose name matches no parameter goes into the query string:
+`urls.Params` is a map from each parameter's name to its value. Pass `nil` when the route has no parameters. A value whose name matches no parameter goes into the query string, and a `nil` value is left out, as if you hadn't passed it:
 
 ```go
 r.URLs().Route("home", nil)                                             // "http://example.com"
@@ -77,7 +77,7 @@ r.URLs().Route("archive", nil)                         // "http://example.com/ar
 r.URLs().Route("archive", urls.Params{"year": 2026})   // "http://example.com/archive/2026"
 ```
 
-An empty value leaves an optional parameter out too. When a route has several, as `/archive/{year?}/{month?}` does, a value for `month` without one for `year` is an error, since the month would land where the year goes.
+An empty or `nil` value leaves an optional parameter out too. When a route has several, as `/archive/{year?}/{month?}` does, a value for `month` without one for `year` is an error, since the month would land where the year goes.
 
 A [wildcard parameter](routing.md#wildcard-parameters) keeps the slashes in its value. For a route at `/files/{path...}`:
 
