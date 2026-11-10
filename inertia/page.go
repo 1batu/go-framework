@@ -57,19 +57,21 @@ func render(r *web.Request, res *web.Response, component string, props Props) er
 		return err
 	}
 
+	// Escaping HTML lets the root view hold the page in a script element.
+	encoded, err := json.Marshal(p, json.Deterministic(true), jsontext.EscapeForHTML(true))
+	if err != nil {
+		return fmt.Errorf("inertia: encoding the props of %s: %w", component, err)
+	}
+
 	if r.Header.Get(headerInertia) != "" {
-		body, err := json.Marshal(p, json.Deterministic(true))
-		if err != nil {
-			return fmt.Errorf("inertia: encoding the props of %s: %w", component, err)
-		}
-		res.Body = body
+		res.Body = encoded
 		res.Header.Set("Content-Type", "application/json")
 		res.Header.Set(headerInertia, "true")
 
 		return nil
 	}
 
-	res.Body, err = st.rootView(r, p)
+	res.Body, err = st.rootView(r, encoded)
 
 	return err
 }
@@ -103,14 +105,9 @@ func (st *state) page(r *web.Request, component string, props Props) (*page, err
 	return p, nil
 }
 
-// rootView renders the root view, with the page in its inertia and
+// rootView renders the root view, with the encoded page in its inertia and
 // inertiaHead fields.
-func (st *state) rootView(r *web.Request, p *page) ([]byte, error) {
-	encoded, err := json.Marshal(p, json.Deterministic(true), jsontext.EscapeForHTML(true))
-	if err != nil {
-		return nil, fmt.Errorf("inertia: encoding the props of %s: %w", p.Component, err)
-	}
-
+func (st *state) rootView(r *web.Request, encoded []byte) ([]byte, error) {
 	head, body, ok := serverRender(r, encoded)
 	if !ok {
 		body = template.HTML(`<script data-page="app" type="application/json">` + string(encoded) + `</script><div id="app"></div>`)
