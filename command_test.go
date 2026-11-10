@@ -77,10 +77,11 @@ func TestRouteListPrintsATable(t *testing.T) {
 	}
 
 	want := "" +
-		"Method    URI            Name        Handler\n" +
-		"GET|HEAD  /users/{user}  users.show  go-framework.show\n" +
-		"POST      /api/orders                go-framework.show\n" +
-		"GET|HEAD  /up                        health check\n"
+		"Method    URI                 Name        Handler\n" +
+		"GET|HEAD  /up                             health check\n" +
+		"GET|HEAD  /users/{user}       users.show  go-framework.show\n" +
+		"POST      /api/orders                     go-framework.show\n" +
+		"ANY       /api/{fallback...}              go-framework.notFound\n"
 	if stdout != want {
 		t.Errorf("route:list printed:\n%s\nwant:\n%s", stdout, want)
 	}
@@ -89,12 +90,13 @@ func TestRouteListPrintsATable(t *testing.T) {
 func TestRouteListFiltersAndPrintsJSON(t *testing.T) {
 	app := application(t, t.TempDir(), nil)
 
-	stdout, _, err := runCommand(t, app, "route:list", "--json", "--path=orders")
+	stdout, _, err := runCommand(t, app, "route:list", "--json", "--path=/api/")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := `[{"domain":"","methods":["POST"],"uri":"/api/orders","name":"","handler":"github.com/laravel/go-framework.show"}]` + "\n"
+	want := `[{"domain":"","methods":["POST"],"uri":"/api/orders","name":"","handler":"github.com/laravel/go-framework.show"},` +
+		`{"domain":"","methods":[],"uri":"/api/{fallback...}","name":"","handler":"github.com/laravel/go-framework.notFound"}]` + "\n"
 	if stdout != want {
 		t.Errorf("route:list --json printed %s, want %s", stdout, want)
 	}
@@ -117,12 +119,12 @@ func TestRouteListFiltersByMethodAndName(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--method=post"}, "/api/orders"},
-		{[]string{"--method=HEAD"}, "/users/{user},/up"},
+		{[]string{"--method=post"}, "/api/orders,/api/{fallback...}"},
+		{[]string{"--method=HEAD"}, "/up,/users/{user},/api/{fallback...}"},
 		{[]string{"--name=users"}, "/users/{user}"},
 		{[]string{"--name=users", "--method=POST"}, ""},
 		{[]string{"-name", "users"}, "/users/{user}"},
-		{[]string{"-method=post"}, "/api/orders"},
+		{[]string{"-method=post"}, "/api/orders,/api/{fallback...}"},
 	} {
 		stdout, _, err := runCommand(t, app, append([]string{"route:list", "--json"}, test.args...)...)
 		if err != nil {
