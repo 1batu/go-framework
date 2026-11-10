@@ -449,6 +449,37 @@ func TestFirstOrCreateKeepsTheTransactionUsableAfterAUniqueViolation(t *testing.
 	})
 }
 
+func TestFirstOrCreateInATransactionReturnsARowAnotherRequestCommitted(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		if conn.Dialect() == db.SQLite {
+			t.Skip("SQLite runs one writer at a time, so no other request commits during the transaction")
+		}
+		ctx := t.Context()
+
+		err := conn.Transaction(ctx, func(tx *db.DB) error {
+			// MySQL's plain reads in a transaction see the rows as of its
+			// first read.
+			if _, err := model.Query[Post](tx).Count(ctx); err != nil {
+				return err
+			}
+			theirs := Post{Title: "Theirs", Slug: "raced"}
+			if err := model.Create(ctx, conn, &theirs); err != nil {
+				return err
+			}
+
+			post, err := model.FirstOrCreate[Post](ctx, tx, db.Values{"slug": "raced"}, db.Values{"title": "Mine"})
+			if err != nil || post.ID != theirs.ID || post.Title != "Theirs" {
+				t.Errorf("FirstOrCreate returned %+v (%v), want the other request's post %+v", post, err, theirs)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestUpsertInsertsAndUpdatesByUniqueColumns(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := t.Context()

@@ -180,7 +180,9 @@ func firstOrCreate[T any](ctx context.Context, conn *db.DB, attributes, values d
 		err = insert(conn)
 	}
 	if db.IsUniqueViolation(err) {
-		if existing, findErr := query.First(ctx); findErr == nil {
+		// MySQL's plain reads in a transaction see the rows as of its first
+		// read, so only a locking read sees the row another request committed.
+		if existing, findErr := query.SharedLock().First(ctx); findErr == nil {
 			return existing, false, nil
 		}
 	}
