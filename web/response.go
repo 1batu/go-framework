@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -147,15 +148,24 @@ func (res *Response) WithHeader(key, value string) *Response {
 	return res
 }
 
-// WithCookie adds a cookie to the response.
+// WithCookie adds a cookie to the response, in place of any it has with the
+// same name, path, and domain. The cookie package builds cookies:
+//
+//	return web.Text("Saved").WithCookie(cookie.Forever("theme", "dark")), nil
+//
+// When the response is sent, a cookie without a Path, Domain, or SameSite
+// takes the session cookie's, and it is Secure when the session cookie is.
 func (res *Response) WithCookie(cookie *http.Cookie) *Response {
+	res.cookies = slices.DeleteFunc(res.cookies, func(existing *http.Cookie) bool {
+		return existing.Name == cookie.Name && existing.Path == cookie.Path && existing.Domain == cookie.Domain
+	})
 	res.cookies = append(res.cookies, cookie)
 
 	return res
 }
 
-// Cookies returns the cookies the response sets. Middleware may change
-// them in place.
+// Cookies returns the cookies the response sets. Middleware may replace
+// the elements of the slice.
 func (res *Response) Cookies() []*http.Cookie {
 	return res.cookies
 }
@@ -237,7 +247,7 @@ func (res *Response) write(w http.ResponseWriter, r *Request) {
 		header[key] = values
 	}
 	for _, cookie := range res.cookies {
-		http.SetCookie(w, cookie)
+		http.SetCookie(w, r.finishCookie(cookie))
 	}
 
 	if res.stream != nil {

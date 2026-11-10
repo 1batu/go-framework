@@ -178,6 +178,12 @@ func (e *Encrypter) Key() []byte {
 	return e.keys[0]
 }
 
+// PreviousKeys returns the keys the application used before, which still
+// decrypt.
+func (e *Encrypter) PreviousKeys() [][]byte {
+	return e.keys[1:]
+}
+
 // EncryptString encrypts a string.
 func (e *Encrypter) EncryptString(value string) (string, error) {
 	return e.encrypt([]byte(value))

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/urls"
@@ -29,18 +30,19 @@ type Request struct {
 // state is what one request carries through the pipeline. Copies of a
 // Request share it, so a change in middleware reaches the handler.
 type state struct {
-	kernel  *Kernel
-	id      string
-	ip      string
-	secure  bool
-	route   Route
-	api     bool
-	limits  Limits
-	input   input
-	cookies map[string]string
-	session *session.Session
-	cleanup []func()
-	cancel  context.CancelFunc
+	kernel       *Kernel
+	id           string
+	ip           string
+	secure       bool
+	route        Route
+	api          bool
+	limits       Limits
+	input        input
+	cookies      []*http.Cookie
+	plainCookies []string
+	session      *session.Session
+	cleanup      []func()
+	cancel       context.CancelFunc
 }
 
 // A Route describes the route that matched a request.
@@ -381,24 +383,72 @@ func (r *Request) SetSession(s *session.Session) {
 }
 
 // Cookie returns the cookie with the given name, or [http.ErrNoCookie].
-// Once the EncryptCookies middleware has run, its value is decrypted.
+// Its value is the one the application set: percent-encoding is undone,
+// and on a route that runs the EncryptCookies middleware it is decrypted.
 func (r *Request) Cookie(name string) (*http.Cookie, error) {
-	if r.state.cookies == nil {
-		return r.Request.Cookie(name)
+	for _, c := range r.Cookies() {
+		if c.Name == name {
+			return c, nil
+		}
 	}
 
-	value, ok := r.state.cookies[name]
-	if !ok {
-		return nil, http.ErrNoCookie
-	}
-
-	return &http.Cookie{Name: name, Value: value}, nil
+	return nil, http.ErrNoCookie
 }
 
-// SetCookies replaces the cookies the request reports, by name.
-// EncryptCookies calls it with the decrypted values.
-func (r *Request) SetCookies(cookies map[string]string) {
-	r.state.cookies = cookies
+// Cookies returns the cookies the browser sent, with their values as
+// [Request.Cookie] describes.
+func (r *Request) Cookies() []*http.Cookie {
+	if r.state.cookies != nil {
+		return r.state.cookies
+	}
+
+	cookies := r.Request.Cookies()
+	for _, c := range cookies {
+		c.Value = cookie.Unescape(c.Value)
+	}
+
+	return cookies
+}
+
+// SetCookies replaces the cookies the request reports. EncryptCookies calls
+// it with the decrypted cookies.
+func (r *Request) SetCookies(cookies []*http.Cookie) {
+	r.state.cookies = slices.Clip(cookies)
+	if r.state.cookies == nil {
+		r.state.cookies = []*http.Cookie{}
+	}
+}
+
+// SentPlainCookie reports whether a test client sent the cookie called name
+// as plain text, so EncryptCookies should pass it on as it is. It is always
+// false outside a test.
+func (r *Request) SentPlainCookie(name string) bool {
+	return slices.Contains(r.state.plainCookies, name)
+}
+
+// finishCookie returns the cookie as it is sent: with the session cookie's
+// attributes where it has none of its own, and its value percent-encoded.
+func (r *Request) finishCookie(c *http.Cookie) *http.Cookie {
+	session := r.Config().Session
+	sent := *c
+	sent.Value = cookie.Escape(c.Value)
+	if sent.Path == "" {
+		sent.Path = session.Path
+	}
+	if sent.Domain == "" {
+		sent.Domain = session.Domain
+	}
+	if sent.SameSite == 0 {
+		sent.SameSite = session.SameSite
+	}
+	switch session.Secure {
+	case config.SecureAlways:
+		sent.Secure = true
+	case config.SecureAuto:
+		sent.Secure = sent.Secure || r.IsSecure()
+	}
+
+	return &sent
 }
 
 // HasValidSignature reports whether the request's URL carries a signature

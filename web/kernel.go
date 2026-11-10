@@ -134,8 +134,9 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 		)
 	}()
 
-	if capture, ok := hr.Context().Value(captureKey{}).(**Request); ok {
-		*capture = r
+	if capture, ok := hr.Context().Value(captureKey{}).(capture); ok {
+		*capture.into = r
+		r.state.plainCookies = capture.plainCookies
 	}
 
 	var res *Response
@@ -508,9 +509,15 @@ func (r *Request) Report(err error) {
 
 type captureKey struct{}
 
+type capture struct {
+	into         **Request
+	plainCookies []string
+}
+
 // Capture returns a copy of hr that makes the kernel leave the [Request] it
 // builds in *into, so a test can inspect the session and route once the
-// response is back. The webtest package uses it.
-func Capture(hr *http.Request, into **Request) *http.Request {
-	return hr.WithContext(context.WithValue(hr.Context(), captureKey{}, into))
+// response is back. The cookies named in plainCookies reach handlers as they
+// were sent, though they aren't encrypted. The webtest package uses it.
+func Capture(hr *http.Request, into **Request, plainCookies ...string) *http.Request {
+	return hr.WithContext(context.WithValue(hr.Context(), captureKey{}, capture{into, plainCookies}))
 }

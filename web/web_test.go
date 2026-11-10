@@ -540,7 +540,7 @@ func TestResponses(t *testing.T) {
 	c.Get("/created").AssertCreated().AssertHeader("Content-Type", "application/json").AssertHeader("X-Kind", "user").AssertJSON(map[string]int{"id": 7})
 	c.Get("/nothing").AssertNoContent().AssertHeaderMissing("Content-Length")
 	c.Get("/redirect").AssertStatus(http.StatusSeeOther).AssertRedirect("/login#form")
-	c.Get("/back").AssertRedirect("/").AssertHeader("Location", "http://example.com/").AssertCookie("seen")
+	c.Get("/back").AssertRedirect("/").AssertHeader("Location", "http://example.com/").AssertCookie("seen", "yes")
 	c.WithHeader("Referer", "http://example.com/posts?page=2").Get("/back").AssertRedirect("/posts?page=2")
 	c.Get("/split").AssertStatus(http.StatusInternalServerError).AssertHeaderMissing("Location").AssertHeaderMissing("Set-Cookie")
 	c.Get("/unencodable").AssertStatus(http.StatusInternalServerError).AssertDontSee("channel")
@@ -683,7 +683,7 @@ func TestStandardMiddlewareWrapsTheResponse(t *testing.T) {
 	}).Through(web.WrapMiddleware(shout))
 
 	c := client(t, handler)
-	c.Get("/").AssertStatus(http.StatusAccepted).AssertSee("HELLO SEEN").AssertHeader("X-Shout", "on").AssertCookie("seen")
+	c.Get("/").AssertStatus(http.StatusAccepted).AssertSee("HELLO SEEN").AssertHeader("X-Shout", "on").AssertCookie("seen", "1")
 	c.Get("/blocked").AssertForbidden().AssertSee("blocked")
 	c.Get("/stream").AssertOK().AssertSee("streamed").AssertHeader("X-Shout", "on")
 }

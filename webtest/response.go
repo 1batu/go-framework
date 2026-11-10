@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/internal/dot"
 	"github.com/laravel/go-framework/web"
 )
@@ -29,12 +30,26 @@ type Response struct {
 	t       testing.TB
 }
 
-// Cookie returns the cookie the response set under name, or nil.
+// Cookie returns the cookie the response set under name, or nil. Its value
+// is the one the application gave it: decrypted when the route encrypts
+// cookies.
 func (res *Response) Cookie(name string) *http.Cookie {
-	for _, cookie := range res.cookies {
-		if cookie.Name == name {
-			return cookie
+	for _, set := range res.cookies {
+		if set.Name != name {
+			continue
 		}
+
+		plain := *set
+		plain.Value = cookie.Unescape(set.Value)
+		if res.Request != nil {
+			if encrypter, err := res.Request.Encrypter(); err == nil {
+				if value, ok := cookie.Decrypt(encrypter, name, plain.Value); ok {
+					plain.Value = value
+				}
+			}
+		}
+
+		return &plain
 	}
 
 	return nil
@@ -271,22 +286,44 @@ func normalize(t testing.TB, value any) any {
 	return normalized
 }
 
-// AssertCookie checks that the response sets the cookie.
-func (res *Response) AssertCookie(name string) *Response {
+// AssertCookie checks the value of a cookie the response sets, as the
+// application gave it.
+func (res *Response) AssertCookie(name, value string) *Response {
 	res.t.Helper()
 
-	if cookie := res.Cookie(name); cookie == nil || cookie.MaxAge < 0 {
+	switch set := res.Cookie(name); {
+	case set == nil:
 		res.t.Errorf("the response doesn't set the cookie %q", name)
+	case set.MaxAge < 0:
+		res.t.Errorf("the response removes the cookie %q, want it set to %q", name, value)
+	case set.Value != value:
+		res.t.Errorf("the cookie %q is %q, want %q", name, set.Value, value)
 	}
 
 	return res
 }
 
-// AssertCookieMissing checks that the response doesn't set the cookie.
+// AssertCookieExpired checks that the response removes the cookie from the
+// browser.
+func (res *Response) AssertCookieExpired(name string) *Response {
+	res.t.Helper()
+
+	switch set := res.Cookie(name); {
+	case set == nil:
+		res.t.Errorf("the response doesn't mention the cookie %q, want it removed", name)
+	case set.MaxAge >= 0:
+		res.t.Errorf("the response sets the cookie %q, want it removed", name)
+	}
+
+	return res
+}
+
+// AssertCookieMissing checks that the response neither sets nor removes the
+// cookie.
 func (res *Response) AssertCookieMissing(name string) *Response {
 	res.t.Helper()
 
-	if cookie := res.Cookie(name); cookie != nil && cookie.MaxAge >= 0 {
+	if res.Cookie(name) != nil {
 		res.t.Errorf("the response sets the cookie %q, want it missing", name)
 	}
 
