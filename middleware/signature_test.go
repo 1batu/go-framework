@@ -1,6 +1,9 @@
 package middleware_test
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -53,6 +56,20 @@ func TestOnlySignedURLsReachTheRoute(t *testing.T) {
 
 	expired := client.Get("/expired").AssertOK().Body
 	get(client, expired).AssertForbidden().AssertSee("This link has expired.")
+}
+
+func TestSignedURLsNeedAnApplicationKey(t *testing.T) {
+	cfg := settings()
+	cfg.App.Key = ""
+	client := serve(t, cfg, func(route *routing.Router) {
+		route.Get("/unsubscribe/{user}", text("unsubscribed")).Name("unsubscribe").Middleware(middleware.ValidateSignature{})
+	})
+
+	keyless := hmac.New(sha256.New, nil)
+	keyless.Write([]byte("http://example.com/unsubscribe/7"))
+	forged := "http://example.com/unsubscribe/7?signature=" + hex.EncodeToString(keyless.Sum(nil))
+
+	get(client, forged).AssertStatus(http.StatusInternalServerError)
 }
 
 func TestIgnoredParametersMayChange(t *testing.T) {

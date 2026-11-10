@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/laravel/go-framework/crypt"
 )
 
 func generator() *Generator {
@@ -193,6 +195,15 @@ func TestSignedURLsReserveTheirOwnParameters(t *testing.T) {
 	}
 	if _, err := g.SignedRoute("invoices", Params{"invoice": 1, "signature": "abc"}); err == nil || !strings.Contains(err.Error(), `"signature" is reserved`) {
 		t.Errorf("SignedRoute with a signature parameter: err = %v", err)
+	}
+}
+
+func TestSigningNeedsAKey(t *testing.T) {
+	g := generator()
+	g.Key = ""
+
+	if _, err := g.SignedRoute("invoices", Params{"invoice": 1}); !errors.Is(err, crypt.ErrMissingKey) {
+		t.Errorf("SignedRoute without a key: err = %v, want crypt.ErrMissingKey", err)
 	}
 }
 
