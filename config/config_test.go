@@ -1,0 +1,270 @@
+package config_test
+
+import (
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/crypt"
+)
+
+func TestDefault(t *testing.T) {
+	want := &config.Config{
+		App: config.App{
+			Name:     "Laravel",
+			Env:      config.Production,
+			URL:      "http://localhost",
+			Cipher:   crypt.AES256CBC,
+			BasePath: ".",
+		},
+		Server: config.Server{
+			Host:            "127.0.0.1",
+			Port:            8000,
+			ShutdownTimeout: 20 * time.Second,
+			MaxFileUploads:  20,
+			MaxInputVars:    1000,
+		},
+		Session: config.Session{
+			Driver:   "cookie",
+			Lifetime: 2 * time.Hour,
+			Cookie:   "laravel_session",
+			Path:     "/",
+			Secure:   config.SecureAuto,
+			HTTPOnly: true,
+			SameSite: http.SameSiteLaxMode,
+		},
+		Log: config.Log{Level: slog.LevelInfo, Format: "text"},
+	}
+
+	if diff := cmp.Diff(want, config.Default()); diff != "" {
+		t.Errorf("Default() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestFromEnv(t *testing.T) {
+	env := config.NewEnv(map[string]string{
+		"APP_NAME":                "Café Orders (EU)",
+		"APP_ENV":                 "staging",
+		"APP_DEBUG":               "On",
+		"APP_URL":                 "https://orders.test/",
+		"APP_KEY":                 "base64:c2VjcmV0",
+		"APP_PREVIOUS_KEYS":       "base64:b25l, base64:dHdv,",
+		"APP_CIPHER":              "AES-128-GCM",
+		"APP_SIGNED_URL_IGNORE":   "utm_source,utm_medium",
+		"APP_BASE_PATH":           "/srv/orders",
+		"SERVER_HOST":             "0.0.0.0",
+		"SERVER_PORT":             "9000",
+		"SERVER_SHUTDOWN_TIMEOUT": "5",
+		"SERVER_MAX_FILE_UPLOADS": "3",
+		"SERVER_MAX_INPUT_VARS":   "50",
+		"SESSION_DRIVER":          "File",
+		"SESSION_LIFETIME":        "30",
+		"SESSION_EXPIRE_ON_CLOSE": "yes",
+		"SESSION_ENCRYPT":         "1",
+		"SESSION_PATH":            "/app",
+		"SESSION_DOMAIN":          ".orders.test",
+		"SESSION_SECURE_COOKIE":   "false",
+		"SESSION_HTTP_ONLY":       "off",
+		"SESSION_SAME_SITE":       "Strict",
+		"LOG_LEVEL":               "warning",
+		"LOG_FORMAT":              "JSON",
+	})
+
+	want := &config.Config{
+		App: config.App{
+			Name:            "Café Orders (EU)",
+			Env:             config.Staging,
+			Debug:           true,
+			URL:             "https://orders.test",
+			Key:             "base64:c2VjcmV0",
+			PreviousKeys:    []string{"base64:b25l", "base64:dHdv"},
+			Cipher:          crypt.AES128GCM,
+			SignedURLIgnore: []string{"utm_source", "utm_medium"},
+			BasePath:        "/srv/orders",
+		},
+		Server: config.Server{
+			Host:            "0.0.0.0",
+			Port:            9000,
+			ShutdownTimeout: 5 * time.Second,
+			MaxFileUploads:  3,
+			MaxInputVars:    50,
+		},
+		Session: config.Session{
+			Driver:        "file",
+			Lifetime:      30 * time.Minute,
+			ExpireOnClose: true,
+			Encrypt:       true,
+			Cookie:        "caf_orders_eu_session",
+			Path:          "/app",
+			Domain:        ".orders.test",
+			Secure:        config.SecureNever,
+			SameSite:      http.SameSiteStrictMode,
+		},
+		Log: config.Log{Level: slog.LevelWarn, Format: "json"},
+	}
+
+	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {
+		t.Errorf("FromEnv() mismatch (-want +got):\n%s", diff)
+	}
+	if err := env.Err(); err != nil {
+		t.Errorf("Err() = %v, want nil", err)
+	}
+}
+
+func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
+	env := config.NewEnv(map[string]string{
+		"APP_DEBUG":         "maybe",
+		"APP_CIPHER":        "des-ede3",
+		"SERVER_PORT":       "70000",
+		"SESSION_LIFETIME":  "-5",
+		"SESSION_SAME_SITE": "loose",
+		"LOG_LEVEL":         "verbose",
+	})
+
+	cfg := config.FromEnv(env)
+	if cfg.App.Debug || cfg.Server.Port != 8000 || cfg.Session.Lifetime != 2*time.Hour || cfg.Session.SameSite != http.SameSiteLaxMode {
+		t.Errorf("invalid settings changed the configuration: %+v", cfg)
+	}
+
+	err := env.Err()
+	if err == nil {
+		t.Fatal("Err() = nil, want every invalid setting")
+	}
+	for _, want := range []string{
+		`config: APP_DEBUG is set to "maybe", which isn't true or false`,
+		`config: APP_CIPHER is set to "des-ede3", which isn't a supported cipher`,
+		`config: SERVER_PORT is set to "70000", which isn't a port from 1 to 65535`,
+		`config: SESSION_LIFETIME is set to "-5", which isn't a whole number of zero or more`,
+		`config: SESSION_SAME_SITE is set to "loose", which isn't lax, strict, or none`,
+		`config: LOG_LEVEL is set to "verbose", which isn't a log level`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("Err() = %v\nwant it to contain %q", err, want)
+		}
+	}
+}
+
+func TestBlankValuesCountAsUnset(t *testing.T) {
+	for _, value := range []string{"", "null", "(null)", "NULL", "empty", "(empty)", `"null"`, `'(empty)'`, "  "} {
+		env := config.NewEnv(map[string]string{"SESSION_DOMAIN": value})
+
+		if got, ok := env.Lookup("SESSION_DOMAIN"); ok {
+			t.Errorf("Lookup with %q = %q, want it unset", value, got)
+		}
+		if got := env.String("SESSION_DOMAIN", "fallback"); got != "fallback" {
+			t.Errorf("String with %q = %q, want the fallback", value, got)
+		}
+	}
+}
+
+func TestRequireReportsAMissingVariableOnce(t *testing.T) {
+	env := config.NewEnv(map[string]string{"STRIPE_KEY": "sk_test"})
+
+	if got := env.Require("STRIPE_KEY"); got != "sk_test" {
+		t.Errorf("Require = %q, want sk_test", got)
+	}
+	env.Require("STRIPE_SECRET")
+	env.Require("STRIPE_SECRET")
+
+	want := "config: STRIPE_SECRET is required, but isn't set"
+	if err := env.Err(); err == nil || err.Error() != want {
+		t.Errorf("Err() = %v, want %q", err, want)
+	}
+}
+
+func TestLaravelCloud(t *testing.T) {
+	tests := []struct {
+		name string
+		vars map[string]string
+		want string
+	}{
+		{"cloud", map[string]string{"LARAVEL_CLOUD": "1", "PORT": "8080"}, "[::]:8080"},
+		{"cloud with a host", map[string]string{"LARAVEL_CLOUD": "1", "PORT": "8080", "SERVER_HOST": "0.0.0.0"}, "0.0.0.0:8080"},
+		{"cloud with a port", map[string]string{"LARAVEL_CLOUD": "1", "PORT": "8080", "SERVER_PORT": "9000"}, "[::]:9000"},
+		{"cloud with an invalid PORT", map[string]string{"LARAVEL_CLOUD": "1", "PORT": "eighty"}, "[::]:8000"},
+		{"PORT outside cloud", map[string]string{"PORT": "8080"}, "127.0.0.1:8000"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := config.NewEnv(tt.vars)
+
+			if got := config.FromEnv(env).Server.Addr(); got != tt.want {
+				t.Errorf("Addr() = %q, want %q", got, tt.want)
+			}
+			if err := env.Err(); err != nil {
+				t.Errorf("Err() = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestLoadReadsDotenvBeneathTheProcessEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	dotenv := "APP_NAME=\"Orders\"\nAPP_ENV=local\nSUPPORT_NAME=\"${APP_NAME} Support\"\n"
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(dotenv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APP_ENV", "testing")
+
+	cfg, err := config.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.App.Name != "Orders" || cfg.App.Env != config.Testing || cfg.Session.Cookie != "orders_session" {
+		t.Errorf("Load = name %q, env %q, cookie %q; want Orders, testing, orders_session", cfg.App.Name, cfg.App.Env, cfg.Session.Cookie)
+	}
+
+	env := config.ReadEnv(dir)
+	if got := env.String("SUPPORT_NAME", ""); got != "Orders Support" {
+		t.Errorf("SUPPORT_NAME = %q, want Orders Support", got)
+	}
+}
+
+func TestExportKeepsVariablesTheProcessAlreadySet(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("LARAVEL_TEST_SET=dotenv\nLARAVEL_TEST_UNSET=dotenv\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LARAVEL_TEST_SET", "process")
+	t.Setenv("LARAVEL_TEST_UNSET", "")
+	os.Unsetenv("LARAVEL_TEST_UNSET")
+
+	if err := config.ReadEnv(dir).Export(); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("LARAVEL_TEST_SET"); got != "process" {
+		t.Errorf("LARAVEL_TEST_SET = %q, want process", got)
+	}
+	if got := os.Getenv("LARAVEL_TEST_UNSET"); got != "dotenv" {
+		t.Errorf("LARAVEL_TEST_UNSET = %q, want dotenv", got)
+	}
+}
+
+func TestLoadWithoutDotenv(t *testing.T) {
+	if _, err := config.Load(t.TempDir()); err != nil {
+		t.Errorf("Load without a .env: %v", err)
+	}
+}
+
+func TestLoadReportsADotenvThatCantBeParsed(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_NAME=Orders\nnot a variable\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Load(dir)
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(dir, ".env")) {
+		t.Errorf("Load error = %v, want it to name the file", err)
+	}
+	if cfg.App.Name != "Laravel" {
+		t.Errorf("Name = %q, want a .env with a mistake to set nothing", cfg.App.Name)
+	}
+}
