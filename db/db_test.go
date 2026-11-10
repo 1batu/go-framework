@@ -271,6 +271,37 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 	})
 }
 
+func TestFindAndChunkingKeepTheQuerysOrWhere(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		unpopular := conn.Table("dbtest_posts").Where("votes", "<", 50).OrWhere("votes", ">", 400)
+
+		var titles []string
+		for page, err := range unpopular.ChunkByID[Post](ctx, 1, "id") {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(titles) > 3 {
+				t.Fatalf("chunking read %v and more, want Hello and Draft", titles)
+			}
+			titles = append(titles, page[0].Title)
+		}
+		if diff := cmp.Diff([]string{"Hello", "Draft"}, titles); diff != "" {
+			t.Errorf("titles differ (-want +got):\n%s", diff)
+		}
+
+		var popular Post
+		if err := conn.Table("dbtest_posts").Where("title", "=", "Popular").First(ctx, &popular); err != nil {
+			t.Fatal(err)
+		}
+		var found Post
+		err := unpopular.Find(ctx, &found, popular.ID)
+		if _, ok := errors.AsType[*db.NotFoundError](err); !ok {
+			t.Errorf("Find of a row the query doesn't match returned %q (%v), want a NotFoundError", found.Title, err)
+		}
+	})
+}
+
 func TestTheBuilderWrites(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := t.Context()

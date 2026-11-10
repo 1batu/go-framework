@@ -150,7 +150,20 @@ func (q *Query) First(ctx context.Context, dst any) error {
 
 // Find scans the row whose id column is id into dst.
 func (q *Query) Find(ctx context.Context, dst any, id any) error {
-	return q.Where(q.qualify("id"), "=", id).First(ctx, dst)
+	return q.grouped().Where(q.qualify("id"), "=", id).First(ctx, dst)
+}
+
+// grouped returns q with its conditions in parentheses, so a condition
+// added after them applies to every row they match, even when they use or.
+func (q *Query) grouped() *Query {
+	if len(q.wheres) == 0 {
+		return q
+	}
+	c := q.clone()
+	sql, args := q.conditionSQL(q.wheres)
+	c.wheres = []condition{{"and", Expr{"(" + sql + ")", args}}}
+
+	return c
 }
 
 // qualify prefixes a column with the table, or its alias, when the query
@@ -306,9 +319,10 @@ func (q *Query) aggregate(ctx context.Context, fn string, dst any) error {
 // place of any order the query has.
 func (q *Query) ChunkByID[T any](ctx context.Context, size int, key string) iter.Seq2[[]T, error] {
 	return func(yield func([]T, error) bool) {
+		base := q.grouped()
 		var last any
 		for {
-			page := q.clone()
+			page := base.clone()
 			page.orders = nil
 			page = page.Limit(size).OrderBy(q.qualify(key))
 			if last != nil {
