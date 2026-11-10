@@ -222,6 +222,24 @@ func TestAHandlerThatOutlivesItsTimeoutIsReportedOnce(t *testing.T) {
 	}
 }
 
+func TestAnHTTPErrorsCauseIsLoggedAndNotShown(t *testing.T) {
+	k, logs := kernel(func(r *web.Request) *web.Response {
+		if r.URL.Path == "/missing" {
+			return web.Fail(&web.Error{Status: http.StatusNotFound, Err: errors.New("sql: no rows in result set")})
+		}
+
+		return web.Fail(&web.Error{Status: http.StatusBadGateway, Err: errors.New("dial tcp 10.0.0.9:443: connection refused")})
+	})
+	c := webtest.New(t, k)
+
+	c.GetJSON("/").AssertStatus(http.StatusBadGateway).AssertJSON(map[string]any{"message": "Server Error"})
+	c.GetJSON("/missing").AssertNotFound().AssertJSON(map[string]any{"message": "Not Found"})
+
+	if !strings.Contains(logs.String(), `msg="Bad Gateway: dial tcp 10.0.0.9:443: connection refused"`) {
+		t.Errorf("the log doesn't show the cause:\n%s", logs)
+	}
+}
+
 func TestAPanicIsLoggedWithItsStack(t *testing.T) {
 	k, logs := kernel(func(*web.Request) *web.Response { panic("boom") })
 

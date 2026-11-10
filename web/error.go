@@ -33,7 +33,8 @@ type Error struct {
 	Message string
 	// Header is added to the response.
 	Header http.Header
-	// Err is the error that caused this one, if any.
+	// Err is the error that caused this one, if any. It is logged, but
+	// not shown to the visitor.
 	Err error
 }
 
@@ -74,7 +75,14 @@ func Abortf(status int, format string, args ...any) *Response {
 	return Fail(&Error{Status: status, Message: err.Error(), Err: errors.Unwrap(err)})
 }
 
+// Error returns Message, or else the status's text and the cause, as in
+// "Bad Gateway: dial tcp: connection refused", so a reported error says
+// what failed. The visitor sees only Message or the status's text.
 func (e *Error) Error() string {
+	if e.Message == "" && e.Err != nil {
+		return statusText(e.Status) + ": " + e.Err.Error()
+	}
+
 	return cmp.Or(e.Message, statusText(e.Status))
 }
 
@@ -330,7 +338,7 @@ func PublicMessage(r *Request, err error) string {
 	case StatusOf(err) >= 500 && !r.Config().App.Debug:
 		return "Server Error"
 	case errors.As(err, &withStatus):
-		return withStatus.Error()
+		return cmp.Or(withStatus.Message, statusText(withStatus.Status))
 	}
 
 	return err.Error()
