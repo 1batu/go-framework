@@ -3,6 +3,7 @@ package web_test
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -324,6 +325,24 @@ func TestRequestIDIsKeptOrMade(t *testing.T) {
 	res := c.WithHeader("X-Request-Id", "forged id").Get("/")
 	if id := res.Header.Get("X-Request-Id"); len(id) != 32 || strings.Contains(id, " ") {
 		t.Errorf("request ID is %q, want 32 hex digits", id)
+	}
+}
+
+func TestTheRequestIDStaysAtTheTopOfAGroupedLogger(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(web.LogHandler(slog.NewJSONHandler(&logs, nil))).With("service", "shop").WithGroup("billing")
+	r := web.NewRequest(httptest.NewRequest(http.MethodGet, "/", nil))
+
+	logger.InfoContext(r.Context(), "Charged.", "amount", 5)
+
+	var line map[string]any
+	if err := json.Unmarshal(logs.Bytes(), &line); err != nil {
+		t.Fatal(err)
+	}
+	delete(line, "time")
+	want := map[string]any{"level": "INFO", "msg": "Charged.", "service": "shop", "request_id": r.ID(), "billing": map[string]any{"amount": float64(5)}}
+	if diff := cmp.Diff(want, line); diff != "" {
+		t.Errorf("log line differs (-want +got):\n%s", diff)
 	}
 }
 
