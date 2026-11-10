@@ -338,9 +338,9 @@ func (m Messages) find(path, rule string) (string, bool) {
 	return text, ok
 }
 
-// For returns the label of the field at path: its label, or else its path
+// of returns the label of the field at path: its label, or else its path
 // with spaces for underscores, so last_name reads "last name".
-func (l Labels) For(path string) string {
+func (l Labels) of(path string) string {
 	if label, ok := l[path]; ok {
 		return label
 	}

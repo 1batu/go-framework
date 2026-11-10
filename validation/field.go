@@ -257,11 +257,12 @@ func sameness(value any) string {
 // Label returns the field's name as messages show it: its label from
 // [Labels], or else its path with spaces for underscores.
 func (f Field) Label() string {
-	if f.run == nil {
-		return Labels(nil).For(f.Path)
+	var labels Labels
+	if f.run != nil {
+		labels = f.run.validator.Labels
 	}
 
-	return f.run.validator.Labels.For(f.Path)
+	return labels.of(f.Path)
 }
 
 // Fail returns a [Failure] with a message, for a rule of your own. The
