@@ -26,6 +26,8 @@ import (
 | `session`, `cookie`, `csrf` | Sessions, cookies, and CSRF protection. |
 | `urls` | URL generation and signed URLs. |
 | `validation`, `validation/rule` | Validation and its rules. |
+| `cache` | The cache and its locks. |
+| `rate` | Rate limits. |
 | `view` | The engine that renders views. |
 | `vite` | The tags that load your Vite build. |
 | `inertia` | Inertia pages. |
@@ -65,6 +67,11 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Error handling](errors.md)
 - [Logging](logging.md)
 
+## Digging deeper
+
+- [Cache](cache.md)
+- [Rate limiting](rate-limiting.md)
+
 ## Frontend
 
 - [Views](views.md)
@@ -88,12 +95,11 @@ Examples also assume your own application's packages. The skeleton's module is n
 <a name="whats-next"></a>
 ## What's next
 
-Laravel for Go is new, and these guides cover everything it has today: the HTTP layer, validation, views, Inertia, and the database. Some features aren't built yet:
+Laravel for Go is new, and these guides cover everything it has today: the HTTP layer, validation, views, Inertia, the database, models, the cache, and rate limiting. Some features aren't built yet:
 
-- Validation rules that query a database, such as a unique email address. For now, write a [custom rule](validation.md#custom-rules).
 - Inertia's live props, infinite scroll, and head metadata from the server.
-- Models, migrations, and model binding in routes.
-- Authentication, authorization, and rate limiting.
-- Database and Redis session stores. For now, sessions use cookies, files, or [a store of your own](session.md#session-stores-of-your-own).
+- Relationships between models, and model binding in routes.
+- Authentication and authorization.
+- Redis for sessions and the cache. For now, write [a session store](session.md#session-stores-of-your-own) or [a cache store](cache.md#cache-stores-of-your-own) of your own.
 - Route parameter constraints, nested resources, and maintenance mode.
-- Queues, the cache, mail, and commands of your own.
+- Queues, mail, and commands of your own.

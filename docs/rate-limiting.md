@@ -1,0 +1,336 @@
+# Rate limiting
+
+- [Introduction](#introduction)
+    - [Cache configuration](#cache-configuration)
+- [Defining limits](#defining-limits)
+- [Throttling routes](#throttling-routes)
+    - [Who a throttle counts](#who-a-throttle-counts)
+    - [Several limits](#several-limits)
+    - [One limit for every client](#one-limit-for-every-client)
+    - [Choosing a limit for each request](#choosing-a-limit-for-each-request)
+    - [Responses](#responses)
+- [Limiting your own code](#limiting-your-own-code)
+    - [Counting only some attempts](#counting-only-some-attempts)
+    - [Outside a request](#outside-a-request)
+- [Testing](#testing)
+
+<a name="introduction"></a>
+## Introduction
+
+Rate limits keep one client from using more than its share: they stop a bot from guessing passwords, keep a busy API client from slowing down everyone else, and keep your application within a mail provider's sending limits. A rate limit allows a number of attempts within a span of time, such as 60 requests a minute.
+
+The `middleware.Throttle` middleware limits the requests to a route, and the functions in the `rate` package limit any code you write.
+
+<a name="cache-configuration"></a>
+### Cache configuration
+
+Laravel counts attempts in your application's [cache](cache.md). The `memory` store keeps counts in one process, so when you run more than one server, use the `database` store so that every server shares the counts. The `discard` store keeps no counts, so with it nothing is throttled.
+
+<a name="defining-limits"></a>
+## Defining limits
+
+A `rate.Limit` is a number of attempts and a span of time:
+
+```go
+import (
+	"time"
+
+	"github.com/laravel/go-framework/rate"
+)
+
+rate.PerSecond(10)
+rate.PerMinute(60)
+rate.PerHour(1000)
+rate.PerDay(10000)
+rate.Per(100, 5*time.Minute)
+```
+
+A client may use all of a limit's attempts at once, then gets them back one at a time. A client that makes 60 requests to a `PerMinute(60)` route in a few seconds may make its next request about a second later, and one more each second after that.
+
+<a name="throttling-routes"></a>
+## Throttling routes
+
+To limit the requests to a route, put a `middleware.Throttle` in front of it in a route file:
+
+```go
+package routes
+
+import (
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/routing"
+
+	"app/handlers/messages"
+)
+
+func API(route *routing.Router) {
+	route.Post("/messages", messages.Store).Middleware(middleware.Throttle{Limit: rate.PerMinute(60)})
+}
+```
+
+A `Throttle` goes anywhere [middleware](middleware.md) go, so you may also attach it to a group of routes, or to every route in the `api` group in `bootstrap/app.go`:
+
+```go
+Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+	m.API.Append(middleware.Throttle{Limit: rate.PerMinute(60)})
+},
+```
+
+Routes with the same limit share each client's count. A client that makes 60 requests to `/messages` above is also out of requests on every other route throttled at `PerMinute(60)`. To give a route a count of its own, put its throttle in a bucket:
+
+```go
+route.Post("/uploads", uploads.Store).Middleware(middleware.Throttle{Limit: rate.PerMinute(60), Bucket: "uploads"})
+```
+
+When a route has throttles from several groups, each one counts the request. To keep a group's throttle off one route, use [`Without(middleware.Throttle{})`](middleware.md#excluding-middleware).
+
+<a name="who-a-throttle-counts"></a>
+### Who a throttle counts
+
+A throttle counts each client by IP address, as your [trusted proxies](middleware.md#trusting-proxies) report it. Behind a load balancer, name the balancer as a trusted proxy, or every request counts as the balancer's.
+
+<a name="several-limits"></a>
+### Several limits
+
+To require several limits at once, list the others in `And`. A request must be within every limit, and a request that one of them refuses counts against none:
+
+```go
+route.Prefix("/exports").
+	Middleware(middleware.Throttle{Limit: rate.PerMinute(10), And: []rate.Limit{rate.PerDay(100)}}).
+	Group(func(route *routing.Router) {
+		// ...
+	})
+```
+
+<a name="one-limit-for-every-client"></a>
+### One limit for every client
+
+To count every client's requests together, set `Global`. Give the throttle a bucket too, so that it doesn't share its count with another route's global throttle. This route allows 1,000 sign-ups a minute in total, whoever makes them:
+
+```go
+route.Post("/signups", signups.Store).
+	Middleware(middleware.Throttle{Limit: rate.PerMinute(1000), Bucket: "signups", Global: true})
+```
+
+<a name="choosing-a-limit-for-each-request"></a>
+### Choosing a limit for each request
+
+To choose a limit from the request, write a [middleware](middleware.md#defining-middleware) that builds a `Throttle` and calls its `Handle` method. Say your API clients send a key, and each key's plan allows a number of requests a minute. This middleware counts each key's requests together, and gives requests without a key a lower limit:
+
+```go
+package apikeys
+
+import (
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/web"
+
+	"app/store"
+)
+
+func Throttle(r *web.Request, next web.Next) *web.Response {
+	key, err := store.FindAPIKey(r.Context(), r.BearerToken())
+	if err != nil {
+		return middleware.Throttle{Limit: rate.PerMinute(10)}.Handle(r, next)
+	}
+
+	throttle := middleware.Throttle{
+		Limit:  rate.PerMinute(key.RequestsPerMinute),
+		Bucket: "api-key:" + key.ID,
+		Global: true,
+	}
+
+	return throttle.Handle(r, next)
+}
+```
+
+Attach the function like any other middleware: `.Middleware(web.MiddlewareFunc(apikeys.Throttle))`.
+
+<a name="responses"></a>
+### Responses
+
+A throttled route's responses tell the client how many requests it has left:
+
+```text
+X-RateLimit-Limit: 60
+X-RateLimit-Remaining: 42
+```
+
+A request over the limit doesn't reach the handler. It gets a `429 Too Many Requests` instead, with a `Retry-After` header that gives the number of seconds until the client may try again, and an `X-RateLimit-Reset` header with the Unix time when it may.
+
+The `429` is a `*rate.TooManyAttempts` [error](errors.md), so it renders as JSON for requests that expect JSON, and as an error page otherwise. To show your own page, check for it in the `Errors.Render` option. Laravel adds the rate limit headers to your response:
+
+```go
+Errors: web.Errors{
+	Render: func(r *web.Request, err error) *web.Response {
+		var tooMany *rate.TooManyAttempts
+		if !errors.As(err, &tooMany) || r.ExpectsJSON() {
+			return nil
+		}
+
+		seconds := int(tooMany.RetryAfter.Round(time.Second) / time.Second)
+
+		return web.View("errors/too-many-attempts", map[string]any{"Seconds": max(seconds, 1)}).WithStatus(429)
+	},
+},
+```
+
+<a name="limiting-your-own-code"></a>
+## Limiting your own code
+
+The functions in the `rate` package take the cache, a key, and a `rate.Limit`. The key may be any string you choose that names what you're limiting, such as `comments:` and the user's ID.
+
+`rate.Attempt` counts an attempt. It returns the quota that's left when the attempt is within the limit, or a `*rate.TooManyAttempts` when it isn't. Pass that error to `web.Fail`, and the client gets the same `429` that `Throttle` responds with. This handler, on a web route, lets each signed-in user post 5 comments a minute:
+
+```go
+package comments
+
+import (
+	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/web"
+)
+
+func Store(r *web.Request) *web.Response {
+	userID, _ := session.Value[string](r.Session(), "user_id")
+
+	if _, err := rate.Attempt(r.Context(), r.Cache(), "comments:"+userID, rate.PerMinute(5)); err != nil {
+		return web.Fail(err)
+	}
+
+	// Store the comment...
+
+	return web.Back()
+}
+```
+
+`rate.Attempt` also takes more limits after the first, such as `rate.PerMinute(5), rate.PerDay(100)`, as a throttle's `And` does.
+
+<a name="counting-only-some-attempts"></a>
+### Counting only some attempts
+
+Sometimes only some outcomes should count, such as failed logins. To check the limit without counting an attempt, call `rate.Check`, then count it afterward with `rate.Hit`. `rate.Clear` forgets a key's attempts.
+
+This login handler allows 5 failed attempts a minute for each email address and IP address, and forgets the failures once the user logs in:
+
+```go
+package auth
+
+import (
+	"strings"
+
+	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+
+	"app/store"
+)
+
+var login = rate.PerMinute(5)
+
+type Login struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+func (Login) Rules() validation.Rules {
+	return validation.Rules{
+		"email":    {rule.Required, rule.Email},
+		"password": {rule.Required},
+	}
+}
+
+func Store(r *web.Request) *web.Response {
+	var form Login
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	key := "login:" + strings.ToLower(form.Email) + "|" + r.IP()
+	if _, err := rate.Check(r.Context(), r.Cache(), key, login); err != nil {
+		return web.Fail(err)
+	}
+
+	user, err := store.Attempt(r.Context(), form.Email, form.Password)
+	if err != nil {
+		if hitErr := rate.Hit(r.Context(), r.Cache(), key, login); hitErr != nil {
+			return web.Fail(hitErr)
+		}
+		return web.Fail(err)
+	}
+
+	if err := rate.Clear(r.Context(), r.Cache(), key, login); err != nil {
+		return web.Fail(err)
+	}
+	r.Session().Regenerate()
+	r.Session().Put("user_id", user.ID)
+
+	return web.Redirect("/dashboard")
+}
+```
+
+<a name="outside-a-request"></a>
+### Outside a request
+
+Outside a handler, such as in a command that sends a newsletter, pass `app.Cache()`, and check the error yourself. `RetryAfter` says how long to wait before the next attempt is allowed. This loop sends at most 14 emails a second:
+
+```go
+for _, subscriber := range subscribers {
+	for {
+		_, err := rate.Attempt(ctx, app.Cache(), "newsletter", rate.PerSecond(14))
+
+		var tooMany *rate.TooManyAttempts
+		if errors.As(err, &tooMany) {
+			time.Sleep(tooMany.RetryAfter)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		break
+	}
+
+	// Send the newsletter to the subscriber...
+}
+```
+
+<a name="testing"></a>
+## Testing
+
+Each test application has its own memory cache, so counts don't carry over between tests. To test what happens later, run the test in a [`synctest`](https://pkg.go.dev/testing/synctest) bubble, where `time.Sleep` moves the clock forward at once rather than wait:
+
+```go
+package messages_test
+
+import (
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
+func TestMessagesAreThrottled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := laraveltest.New(t, bootstrap.Options())
+
+		for range 60 {
+			client.PostJSON("/api/messages", map[string]any{"body": "Hello"}).AssertOK()
+		}
+
+		client.PostJSON("/api/messages", map[string]any{"body": "Hello"}).
+			AssertStatus(429).
+			AssertHeader("X-RateLimit-Remaining", "0")
+
+		time.Sleep(2 * time.Minute)
+		client.PostJSON("/api/messages", map[string]any{"body": "Hello"}).AssertOK()
+	})
+}
+```
+
+Keep tests that use a bubble on the `memory` store, which tests use by default. A database connection that a bubble opens can't outlive it.
+
+Requests from a test come from `192.0.2.1`, the address `httptest` gives them. To send a request from another client, build it with `httptest.NewRequest`, set its `RemoteAddr`, and send it with `client.Do`.
