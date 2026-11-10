@@ -290,6 +290,38 @@ func TestMergeAndOncePropsDescribeThemselvesToTheClient(t *testing.T) {
 	visit(client).WithHeader("X-Inertia-Reset", "posts").Get("/feed").AssertDontSee(`"mergeProps"`).AssertDontSee(`"matchPropsOn"`)
 }
 
+func TestAFuncPropMayReturnAPropOrMap(t *testing.T) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+		route.Get("/feed", func(r *web.Request) *web.Response {
+			return inertia.Render("Feed", inertia.Props{
+				"posts": inertia.Func(func(context.Context) (any, error) { return inertia.Merge([]int{1}), nil }),
+				"later": inertia.Func(func(context.Context) (any, error) {
+					return inertia.Defer(func(context.Context) (any, error) { return 2, nil }), nil
+				}),
+				"filters": inertia.Func(func(context.Context) (any, error) {
+					return map[string]any{"role": "admin", "sort": "name"}, nil
+				}),
+				"plans": inertia.Once([]string{"pro"}),
+			})
+		})
+	}})
+
+	page := client.Get("/feed").AssertOK().
+		AssertProp("posts", []int{1}).
+		AssertPropMissing("later").
+		AssertSee(`"mergeProps":["posts"]`).
+		AssertSee(`"deferredProps":{"default":["later"]}`)
+
+	// The children of a Func's map aren't filtered.
+	page.ReloadOnly("filters.role").AssertProp("filters", map[string]any{"role": "admin", "sort": "name"}).
+		AssertDontSee(`"mergeProps"`).
+		AssertDontSee(`"onceProps"`)
+	page.ReloadOnly("later").AssertProp("later", 2)
+
+	// Only an Inertia visit leaves out a once prop the client has.
+	client.WithHeader("X-Inertia-Except-Once-Props", "plans").Get("/feed").AssertProp("plans", []string{"pro"})
+}
+
 func TestValidationErrorsReachThePageThatSentTheForm(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
 		route.Inertia("/posts/create", "Posts/Create")
