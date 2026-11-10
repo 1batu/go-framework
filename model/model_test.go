@@ -72,6 +72,8 @@ func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 				"create table modeltest_posts (id " + id + ", title varchar(255) not null, slug varchar(255) not null unique, body text null, votes integer not null default 0, status varchar(20) not null default 'draft', published_at " + timestamp + " null, created_at " + timestamp + " null, updated_at " + timestamp + " null)",
 				"drop table if exists modeltest_follows",
 				"create table modeltest_follows (id " + id + ", user_id integer not null, followed_id integer not null, created_at " + timestamp + " null, unique (user_id, followed_id))",
+				"drop table if exists modeltest_tickets",
+				"create table modeltest_tickets (id " + id + ", priority integer not null default 3)",
 			} {
 				if _, err := conn.Exec(t.Context(), statement); err != nil {
 					t.Fatalf("%s: %v", statement, err)
@@ -295,6 +297,25 @@ func TestCreateReadsBackTheKeyTimestampsAndDefaults(t *testing.T) {
 		row := find(t, conn, "imported")
 		if row.Status != "published" || !row.CreatedAt.Equal(published) || row.UpdatedAt.Before(before) {
 			t.Errorf("the imported post's row is %+v", row)
+		}
+	})
+}
+
+type Ticket struct {
+	ID       int64
+	Priority int64 `db:",default"`
+}
+
+func (Ticket) TableName() string { return "modeltest_tickets" }
+
+func TestCreateWithEveryColumnDefaultedInsertsTheDefaults(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		var ticket Ticket
+		if err := model.Create(t.Context(), conn, &ticket); err != nil {
+			t.Fatal(err)
+		}
+		if ticket.ID == 0 || ticket.Priority != 3 {
+			t.Errorf("the created ticket is %+v, want an ID and the default priority, 3", ticket)
 		}
 	})
 }

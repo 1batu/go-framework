@@ -271,6 +271,9 @@ func (s *schema) insert(ctx context.Context, conn *db.DB, v reflect.Value, value
 		marks[i], args = operand(values[column], args)
 	}
 	statement := "insert into " + quote(conn, s.table) + " (" + quoteAll(conn, columns) + ") values (" + strings.Join(marks, ", ") + ")"
+	if len(columns) == 0 && conn.Dialect() != db.MySQL && conn.Dialect() != db.MariaDB {
+		statement = "insert into " + quote(conn, s.table) + " default values"
+	}
 
 	if returns(conn) {
 		return conn.SelectOne(ctx, v.Addr().Interface(), statement+" returning *", args...)
