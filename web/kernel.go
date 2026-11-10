@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
@@ -253,6 +254,10 @@ func (k *Kernel) request(hr *http.Request) *Request {
 
 	hr = hr.WithContext(ctx)
 	k.Proxies.apply(hr, st)
+	st.cookies = hr.Cookies()
+	for _, c := range st.cookies {
+		c.Value = cookie.Unescape(c.Value)
+	}
 	k.trimTrailingSlashes(hr)
 
 	if hr.Body != nil && hr.Body != http.NoBody {

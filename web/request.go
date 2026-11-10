@@ -433,25 +433,13 @@ func (r *Request) Cookie(name string) (*http.Cookie, error) {
 // Cookies returns the cookies the browser sent, with their values as
 // [Request.Cookie] describes.
 func (r *Request) Cookies() []*http.Cookie {
-	if r.state.cookies != nil {
-		return r.state.cookies
-	}
-
-	cookies := r.Request.Cookies()
-	for _, c := range cookies {
-		c.Value = cookie.Unescape(c.Value)
-	}
-
-	return cookies
+	return r.state.cookies
 }
 
 // SetCookies replaces the cookies the request reports. EncryptCookies calls
 // it with the decrypted cookies.
 func (r *Request) SetCookies(cookies []*http.Cookie) {
 	r.state.cookies = slices.Clip(cookies)
-	if r.state.cookies == nil {
-		r.state.cookies = []*http.Cookie{}
-	}
 }
 
 // SentPlainCookie reports whether a test client sent the cookie called name
