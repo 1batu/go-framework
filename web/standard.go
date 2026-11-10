@@ -53,7 +53,7 @@ func WrapMiddleware(middleware func(http.Handler) http.Handler) Middleware {
 
 		res := &Response{Status: recorded.status, Header: recorded.header, Body: recorded.body.Bytes()}
 		if inner != nil {
-			res.cookies, res.flash = inner.cookies, inner.flash
+			res.cookies = inner.cookies
 			if inner.stream != nil {
 				res.Status, res.Body, res.stream = inner.Status, nil, inner.stream
 			}

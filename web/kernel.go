@@ -175,9 +175,6 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 		res = k.Handler.Respond(r)
 	}
 
-	if len(res.flash) > 0 {
-		k.logger().WarnContext(r.Context(), "data flashed with a response was dropped, since the route has no session; flash data needs the StartSession middleware")
-	}
 	if res.Header.Get(RequestIDHeader) == "" {
 		res.Header.Set(RequestIDHeader, r.ID())
 	}
