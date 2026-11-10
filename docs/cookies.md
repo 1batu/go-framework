@@ -129,6 +129,8 @@ The `EncryptCookies` middleware, the first in the `web` middleware group, encryp
 
 Each value is encrypted for its own cookie, so a visitor can't copy one cookie's value into another.
 
+Encryption makes a value about twice as long, and browsers ignore a cookie over 4096 bytes. When an encrypted cookie grows past that, Laravel fails the request in development and reports the error in production, so you find out before visitors lose the cookie.
+
 > [!WARNING]
 > `EncryptCookies` encrypts only the cookies on the response that passes back through it. A middleware that runs outside it, such as a global middleware, sends its cookies unencrypted.
 

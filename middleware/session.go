@@ -8,15 +8,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
 )
-
-// browserCookieLimit is the largest cookie browsers keep, in bytes.
-const browserCookieLimit = 4096
 
 // StartSession loads the visitor's session before the handler runs and
 // saves it afterward, before any of the response is sent. The handler
@@ -90,7 +85,7 @@ func (m StartSession) encrypter(r *web.Request) (*crypt.Encrypter, error) {
 		return nil, fmt.Errorf("middleware: the cookie session driver requires the %s cookie to be encrypted: remove it from EncryptCookies.Except", cfg.Cookie)
 	}
 
-	return r.Encrypter()
+	return nil, nil
 }
 
 // cookiePayload is a whole session, as the cookie driver keeps it.
@@ -163,7 +158,7 @@ func (m StartSession) save(r *web.Request, s *session.Session, encrypter *crypt.
 			return "", err
 		}
 
-		return string(payload), ensureBrowsersKeep(r, cfg, string(payload), encrypter)
+		return string(payload), nil
 	}
 
 	for _, id := range s.Destroyed() {
@@ -186,34 +181,4 @@ func (m StartSession) save(r *web.Request, s *session.Session, encrypter *crypt.
 	}
 
 	return s.ID(), m.Store.Write(r.Context(), s.ID(), payload)
-}
-
-// ensureBrowsersKeep fails when the session cookie is too large for a
-// browser to keep, which would silently lose the session. In production
-// the failure is only reported, so one large session doesn't take a page
-// down.
-func ensureBrowsersKeep(r *web.Request, cfg *config.Config, payload string, encrypter *crypt.Encrypter) error {
-	name := cfg.Session.Cookie
-
-	// EncryptCookies encrypts the value on the way out, so measure what it
-	// will send.
-	encrypted, err := cookie.Encrypt(encrypter, name, payload)
-	if err != nil {
-		return err
-	}
-
-	size := len(name) + len("=") + len(cookie.Escape(encrypted))
-	if size <= browserCookieLimit {
-		return nil
-	}
-
-	err = fmt.Errorf(
-		"middleware: the encrypted session cookie is %d bytes, and browsers ignore cookies over %d bytes, so they won't keep this session: store less in it, or choose another session driver",
-		size, browserCookieLimit)
-	if cfg.App.Debug || cfg.App.Env == config.Testing {
-		return err
-	}
-	r.Report(err)
-
-	return nil
 }

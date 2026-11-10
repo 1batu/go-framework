@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
@@ -92,4 +93,23 @@ func TestEncryptingCookiesNeedsAnApplicationKey(t *testing.T) {
 	cfg.App.Key = ""
 
 	serve(t, cfg, themes(middleware.EncryptCookies{})).Get("/theme").AssertStatus(http.StatusInternalServerError)
+}
+
+func TestAnEncryptedCookieTooLargeForBrowsersFails(t *testing.T) {
+	cfg := settings()
+	cfg.App.Debug = true
+	preferences := func(route *routing.Router) {
+		route.Middleware(middleware.EncryptCookies{}).Post("/preferences", func(r *web.Request) *web.Response {
+			return web.NoContent().WithCookie(cookie.New("preferences", strings.Repeat("x", 3000)))
+		})
+	}
+	client := serve(t, cfg, preferences)
+
+	client.Post("/preferences", nil).
+		AssertStatus(http.StatusInternalServerError).
+		AssertSee("the encrypted preferences cookie is")
+
+	cfg.App.Debug = false
+	cfg.App.Env = config.Production
+	client.Post("/preferences", nil).AssertNoContent()
 }
