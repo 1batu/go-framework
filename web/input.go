@@ -165,6 +165,10 @@ func (r *Request) All() map[string]any {
 
 // Input returns the input value at key, or nil. The key is a dot path, so
 // "user.name" reads a nested field and "tags.0" reads the first of a list.
+//
+// A value from a form or a query string is a string. A value from a JSON
+// body has its JSON type: a number is a float64, except a whole number too
+// large for a float64 to hold exactly, which is an int64.
 func (r *Request) Input(key string) any {
 	value, _ := dot.Get(r.data(), key)
 

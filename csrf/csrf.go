@@ -30,7 +30,9 @@ const (
 // the [Header] header, or the [CookieHeader] header. Anything else is a 419.
 //
 // Protect reads the session, so it runs inside the StartSession
-// middleware.
+// middleware. It doesn't read the body of a route that a standard
+// [http.Handler] answers, so a form posted to one needs the token in a
+// header or the origin check.
 type Protect struct {
 	// Except lists paths that skip the check, such as "webhooks/*" for
 	// requests that another service signs.
