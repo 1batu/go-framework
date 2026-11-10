@@ -54,9 +54,13 @@ func TestSessionsLastAcrossRequestsOnEveryDriver(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			client := serve(t, settings(), carts(middleware.EncryptCookies{}, middleware.StartSession{Store: store}))
 
-			client.Post("/cart", url.Values{"items": {"3"}}).AssertRedirect("/cart")
+			first := client.Post("/cart", url.Values{"items": {"3"}}).AssertRedirect("/cart")
 			client.Get("/cart").AssertSee("items=3 status=Saved.")
-			client.Get("/cart").AssertSee("items=3 status=").AssertDontSee("Saved.")
+			last := client.Get("/cart").AssertSee("items=3 status=").AssertDontSee("Saved.")
+
+			if first.Request.Session().Token() != last.Request.Session().Token() {
+				t.Error("the session's CSRF token changed between requests")
+			}
 		})
 	}
 }
@@ -136,6 +140,18 @@ func TestAStoredSessionCanBeEncrypted(t *testing.T) {
 		t.Errorf("the stored session is %q, want it encrypted", stored)
 	}
 	client.Get("/cart").AssertSee("items=secret")
+}
+
+func TestAStoredSessionThatDoesNotDecodeStartsEmpty(t *testing.T) {
+	cfg := settings()
+	cfg.Session.Encrypt = true
+	store := session.NewMemoryStore(time.Hour)
+	client := serve(t, cfg, carts(middleware.StartSession{Store: store}))
+
+	id := client.Post("/cart", url.Values{"items": {"3"}}).Cookie("laravel_session").Value
+	store.Write(t.Context(), id, []byte("encrypted with a key the application no longer has"))
+
+	client.Get("/cart").AssertOK().AssertSee("items= ")
 }
 
 func TestAVisitorCannotChooseTheirSessionID(t *testing.T) {
