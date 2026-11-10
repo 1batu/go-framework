@@ -47,39 +47,17 @@ func Show(r *web.Request) (*web.Response, error) {
 <a name="html"></a>
 ### HTML
 
-`web.HTML` returns a string as an HTML page. Render the string with Go's `html/template`, which escapes the values you pass it. Parse the template once, when the package loads, and execute it in the handler:
+`web.HTML` returns a string as an HTML page, such as a fragment that another library rendered:
 
 ```go
-package welcome
-
-import (
-	_ "embed"
-	"html/template"
-	"strings"
-
-	"github.com/laravel/go-framework/web"
-)
-
-//go:embed welcome.html
-var source string
-
-var page = template.Must(template.New("welcome").Parse(source))
-
-func Show(r *web.Request) (*web.Response, error) {
-	var html strings.Builder
-
-	err := page.Execute(&html, map[string]string{
-		"Name": r.Config().App.Name,
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	return web.HTML(html.String()), nil
-}
+return web.HTML("<p>Your order has shipped.</p>"), nil
 ```
 
-The `//go:embed` line compiles `welcome.html` into your binary, so the template deploys with the program. The skeleton's welcome page is built this way.
+`web.HTML` sends the string as it is, so escape any value you put in it. For a whole page, return a [view](views.md), which escapes every value for you, or an [Inertia page](inertia.md), as the skeleton's welcome page does:
+
+```go
+return web.View("orders.show", map[string]any{"order": order}), nil
+```
 
 <a name="created-and-no-content"></a>
 ### Created and no content

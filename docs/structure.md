@@ -5,6 +5,7 @@
     - [The `bootstrap` directory](#the-bootstrap-directory)
     - [The `handlers` directory](#the-handlers-directory)
     - [The `public` directory](#the-public-directory)
+    - [The `resources` directory](#the-resources-directory)
     - [The `routes` directory](#the-routes-directory)
     - [The `storage` directory](#the-storage-directory)
 - [Adding your own packages](#adding-your-own-packages)
@@ -24,11 +25,13 @@ The root of a new application holds these files and directories:
 | `main.go` | The program's entry point. It builds the application and runs it. |
 | `bootstrap/` | The application's options: its routes, middleware, and error handling. |
 | `handlers/` | The functions that answer requests, in a package for each part of your application. |
-| `public/` | Files that browsers load directly, such as images and the favicon. |
+| `public/` | Files that browsers load directly, such as the favicon and your built assets. |
+| `resources/` | Your frontend: page components, CSS, and images, and the views. |
 | `routes/` | The route files. |
 | `storage/` | Files the application writes while it runs. |
 | `.env.example` | The environment variables the application reads, with placeholder values. |
 | `go.mod`, `go.sum` | The module's name and its dependencies. |
+| `package.json`, `vite.config.ts`, `tsconfig.json` | The frontend's npm packages, its Vite build, and its TypeScript settings. |
 
 `main.go` is short, and most applications never change it. It builds the application from the options in `bootstrap` and runs the command you named on the command line, which starts the server unless you say otherwise:
 
@@ -65,13 +68,16 @@ func run() error {
 <a name="the-bootstrap-directory"></a>
 ### The `bootstrap` directory
 
-`bootstrap/app.go` has one function, `Options`, which describes your application. It names your route files and the path of the [health route](routing.md#the-health-route):
+`bootstrap/app.go` has one function, `Options`, which describes your application. It names your route files and the path of the [health route](routing.md#the-health-route), and adds the [Inertia middleware](inertia.md#the-inertia-middleware) to your web routes:
 
 ```go
 package bootstrap
 
 import (
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/web"
 
 	"app/routes"
 )
@@ -83,7 +89,17 @@ func Options() laravel.Options {
 			API:    routes.API,
 			Health: "/up",
 		},
+		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Web.Append(inertia.Middleware{
+				Share:     share,
+				ErrorPage: "Error",
+			})
+		},
 	}
+}
+
+func share(r *web.Request) (inertia.Props, error) {
+	return inertia.Props{"name": r.Config().App.Name}, nil
 }
 ```
 
@@ -102,24 +118,28 @@ handlers/
         users.go
     welcome/
         welcome.go
-        welcome.html
 ```
 
-A package holds whatever its handlers need. The skeleton's `welcome` package keeps its HTML template beside its handler and embeds it in the binary with Go's `embed` package.
+The skeleton's `welcome` package renders the `Welcome` page component with `inertia.Render`. A package may also hold whatever else its handlers need, such as files it embeds in the binary with Go's `embed` package.
 
 <a name="the-public-directory"></a>
 ### The `public` directory
 
-Laravel serves the files in `public` to requests that match no route, so `public/favicon.ico` answers `/favicon.ico`. A route always wins over a file of the same path.
+Laravel serves the files in `public` to requests that match no route, so `public/favicon.ico` answers `/favicon.ico`. A route always wins over a file of the same path. `npm run build` writes your compiled assets to `public/build`, and `npm run dev` writes `public/hot`, which points pages at Vite's development server. Git ignores both.
 
 Everything in this directory is visible to anyone, so keep templates, uploads you haven't checked, and configuration out of it.
+
+<a name="the-resources-directory"></a>
+### The `resources` directory
+
+`resources/js/pages` holds your [Inertia](inertia.md) page components, such as `Welcome.tsx` and `Error.tsx`, and `resources/js/app.tsx` starts Inertia in the browser. `resources/css` holds your Tailwind CSS, and `resources/images` the images your components import. `resources/views` holds your [views](views.md), including `app.html`, the root view that every Inertia page renders into.
 
 <a name="the-routes-directory"></a>
 ### The `routes` directory
 
 `routes/web.go` registers the routes that browsers visit, which have sessions, encrypted cookies, and CSRF protection. `routes/api.go` registers stateless routes, which answer under `/api` and report errors as JSON. The [routing guide](routing.md#the-default-route-files) covers both.
 
-The skeleton keeps a test file beside each route file, `routes/web_test.go` and `routes/api_test.go`, which send requests to those routes.
+The web routes end with a [fallback route](routing.md#fallback-routes), so a page that doesn't exist renders as the `Error` page. The skeleton keeps a test file beside each route file, `routes/web_test.go` and `routes/api_test.go`, which send requests to those routes.
 
 <a name="the-storage-directory"></a>
 ### The `storage` directory
