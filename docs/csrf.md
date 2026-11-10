@@ -52,20 +52,18 @@ An HTML form sends the token in a hidden `_token` field. In a [view](views.md), 
 <!-- resources/views/profile/edit.html -->
 
 <form method="POST" action="/profile">
-    {{csrfField}}
+	{{csrfField}}
 
-    <!-- ... -->
+	<!-- ... -->
 </form>
 ```
 
-When you render HTML some other way, such as with a templ component, `r.Session().Token()` returns the token for you to put in the field yourself.
-
-The middleware doesn't look for the field on a route that a [standard handler](handlers.md#standard-handlers) answers, because that handler reads the body itself. A form posted to one passes only the origin check, so send its token in a [header](#javascript) instead.
+When you render HTML some other way, such as with a templ component, `r.Session().Token()` returns the token for you to put in the field yourself. A form posted to a [standard handler](handlers.md#standard-handlers) must send the token in a [header](#javascript), because the middleware doesn't read that handler's body.
 
 <a name="javascript"></a>
 ### JavaScript
 
-JavaScript requests usually need no extra work. The middleware puts the token in an `XSRF-TOKEN` cookie on every response from a `web` route. HTTP clients such as Axios read that cookie and send its value back in an `X-XSRF-TOKEN` header on their own.
+JavaScript requests usually need no extra work. The middleware puts the token in an `XSRF-TOKEN` cookie on every response from a `web` route, and HTTP clients such as Axios send its value back in an `X-XSRF-TOKEN` header on their own.
 
 If your client doesn't read the cookie, you may send the token in an `X-CSRF-TOKEN` header instead. For example, your layout may render it in a `<meta>` tag with the `csrfToken` helper:
 
@@ -116,7 +114,7 @@ route.Post("/stripe/webhook", webhooks.Stripe).Without(csrf.Protect{})
 <a name="checking-only-the-origin"></a>
 ## Checking only the origin
 
-If you serve your application only over HTTPS and support only modern browsers, you may rely on the `Sec-Fetch-Site` header alone. With `OriginOnly`, the middleware stops checking tokens and setting the `XSRF-TOKEN` cookie, and it rejects every request that the browser doesn't mark as same-origin with a `403` response. Set it in `bootstrap/app.go`:
+If you serve your application only over HTTPS and support only modern browsers, you may rely on the `Sec-Fetch-Site` header alone. With `OriginOnly`, the middleware stops checking tokens, and it rejects every request that the browser doesn't mark as same-origin with a `403` response. Set it in `bootstrap/app.go`:
 
 ```go
 Middleware: func(m *laravel.Middleware, cfg *config.Config) {

@@ -17,14 +17,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-Your application links to itself all the time: a "View post" link in a page, a `Location` header in an API response, an unsubscribe link in an email, a redirect after a form submission. A handler builds these links as absolute URLs with the generator that `r.URLs()` returns.
+Your application links to itself all the time, such as a "View post" link in a page, a `Location` header in an API response, or an unsubscribe link in an email. A handler builds these links as absolute URLs with the generator that `r.URLs()` returns.
 
 <a name="configuration"></a>
 ## Configuration
 
-URLs start with the scheme and host the request arrived with, so a link made while serving `https://example.com` points to `https://example.com`.
-
-When your application runs behind a load balancer or a proxy, the request arrives from the proxy over plain HTTP, and the links would say `http`. [Trust the proxy](middleware.md#trusting-proxies) and Laravel reads the scheme and host that the visitor used.
+URLs start with the scheme and host the request arrived with, so a link made while serving `https://example.com` points to `https://example.com`. When your application runs behind a load balancer, the request arrives from the balancer over plain HTTP, and the links would say `http`. [Trust the proxy](middleware.md#trusting-proxies), and Laravel uses the scheme and host that the visitor used.
 
 <a name="urls-for-routes"></a>
 ## URLs for routes
@@ -51,7 +49,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-`Route` returns an error when no route has the name or a parameter is missing or empty. Pass the error to `web.Fail`, and Laravel answers with a `500` and [reports it](errors.md).
+`Route` returns an error when no route has the name or a parameter is missing. Pass the error to `web.Fail`, and Laravel answers with a `500` and [reports it](errors.md).
 
 To redirect to a route, return [`web.RedirectRoute`](responses.md#redirecting-to-routes), which takes the same name and parameters.
 
@@ -68,8 +66,6 @@ r.URLs().Route("users.index", urls.Params{"page": 2})                   // "http
 r.URLs().Route("users.show", urls.Params{"user": 1, "tab": "posts"})    // "http://example.com/users/1?tab=posts"
 ```
 
-A slice becomes a repeated query parameter, so `urls.Params{"tags": []string{"go", "web"}}` adds `tags[]=go&tags[]=web` to the query string, percent-encoded.
-
 To leave out an [optional parameter](routing.md#optional-parameters), don't pass it. For a route at `/archive/{year?}`:
 
 ```go
@@ -77,15 +73,11 @@ r.URLs().Route("archive", nil)                         // "http://example.com/ar
 r.URLs().Route("archive", urls.Params{"year": 2026})   // "http://example.com/archive/2026"
 ```
 
-An empty or `nil` value leaves an optional parameter out too. When a route has several, as `/archive/{year?}/{month?}` does, a value for `month` without one for `year` is an error, since the month would land where the year goes.
-
 A [wildcard parameter](routing.md#wildcard-parameters) keeps the slashes in its value. For a route at `/files/{path...}`:
 
 ```go
 r.URLs().Route("files.show", urls.Params{"path": "reports/2026/q3.pdf"})   // "http://example.com/files/reports/2026/q3.pdf"
 ```
-
-Laravel escapes each value, so a value with a space or a slash in it can't change the shape of the URL.
 
 <a name="domain-parameters"></a>
 ### Domain parameters
@@ -96,15 +88,15 @@ When a route has a [domain](routing.md#domain-routing), its URL uses that domain
 r.URLs().Route("users.show", urls.Params{"account": "acme", "user": 1})   // "http://acme.example.com/users/1"
 ```
 
-A domain parameter's value must be one host label, such as `acme`, and appears in lowercase. A value with a dot or a space is an error.
-
 <a name="your-own-types"></a>
 ### Your own types
 
 Laravel formats each value as `fmt.Sprint` does, so numbers, strings, and UUIDs need no conversion. A type of your own decides how it appears in a URL with a `String` method:
 
 ```go
-package store
+package models
+
+import "fmt"
 
 // A Slug identifies a post in its URL.
 type Slug struct {
@@ -118,7 +110,9 @@ func (s Slug) String() string {
 ```
 
 ```go
-r.URLs().Route("posts.show", urls.Params{"post": post.Slug})   // "http://example.com/posts/2026-hello-world"
+slug := models.Slug{Year: 2026, Name: "hello-world"}
+
+r.URLs().Route("posts.show", urls.Params{"post": slug})   // "http://example.com/posts/2026-hello-world"
 ```
 
 <a name="urls-for-paths"></a>
@@ -130,7 +124,7 @@ When you have a path and no route name, such as a file in your `public` director
 r.URLs().To("/images/logo.png")   // "http://example.com/images/logo.png"
 ```
 
-`To` returns a value that is already a URL, such as `https://laravel.com/docs` or `mailto:taylor@laravel.com`, unchanged, so you may pass it a link that came from your data without checking which kind it is.
+`To` returns a value that is already a URL, such as `https://laravel.com/docs`, unchanged, so you may pass it a link from your data without checking which kind it is.
 
 To build URLs for another host, such as a link from your application to your marketing site, take a copy of the generator with another root:
 
@@ -216,9 +210,7 @@ link, err := r.URLs().TemporarySignedRoute("invoices.download", 30*time.Minute, 
 // "http://example.com/invoices/7/download?expires=1794268800&signature=9b3c..."
 ```
 
-A signed URL keeps the `signature` and `expires` query parameters for itself, so both methods return an error when `urls.Params` has a value with either name.
-
-The signature covers the scheme, the host, the path, and the query string. A signed URL proves that your application made the link. It doesn't hide what's in it, so don't put a secret in a parameter.
+The signature covers the whole URL. It proves that your application made the link, but it doesn't hide what's in it, so don't put a secret in a parameter.
 
 > [!NOTE]
 > Because the scheme is signed, an application behind a proxy must [trust the proxy](middleware.md#trusting-proxies). Otherwise it signs `http` links, or checks an `https` link as if it were `http`, and every signed URL fails.

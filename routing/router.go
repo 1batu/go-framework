@@ -17,6 +17,15 @@
 // Matching is done by [http.ServeMux], so the most specific route wins
 // whatever the order of registration, and two routes that could answer the
 // same request are an error when the application starts.
+//
+// A parameter fills a whole segment and its name holds letters, digits, and
+// underscores. A {path...} parameter's value is decoded, so %2e%2e reaches
+// the handler as "..": open files it names with [os.OpenInRoot].
+//
+// A path that has routes, but none for the request's method, answers with a
+// 405 and an Allow header that lists the methods that work. An OPTIONS
+// request to it gets the same header with a 200, unless an OPTIONS route
+// answers it.
 package routing
 
 import (
@@ -259,7 +268,10 @@ func (rt *Router) Middleware(middleware ...web.Middleware) *Router {
 }
 
 // Without returns a router whose routes skip middleware of the given types,
-// wherever it was added: on a router, a route, or a middleware group.
+// wherever it was added: on a router, a route, or a middleware group. The
+// type alone matches, so auth.Role{} skips an auth.Role with any settings.
+// Global middleware has already run when the route is known, so it can't be
+// skipped.
 //
 //	route.Without(csrf.Protect{}).Post("/webhooks/stripe", webhooks.Stripe)
 func (rt *Router) Without(middleware ...web.Middleware) *Router {
