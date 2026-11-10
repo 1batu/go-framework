@@ -308,6 +308,7 @@ func TestAlterChangesTablesWithRows(t *testing.T) {
 			table.String("name").Length(20)
 			table.String("bio")
 			table.String("legacy").Index()
+			table.Enum("plan", "free", "pro").Default("free")
 		})
 		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "Taylor", "bio": "Laravel", "legacy": "x"}); err != nil {
 			t.Fatal(err)
@@ -317,6 +318,7 @@ func TestAlterChangesTablesWithRows(t *testing.T) {
 			table.Integer("votes").Default(5)
 			table.String("email").Nullable().Unique()
 			table.String("name").Length(100).Nullable().Change()
+			table.Enum("plan", "free", "pro", "team").Default("free").Change()
 			table.RenameColumn("bio", "about")
 			table.DropColumn("legacy")
 		})
@@ -353,6 +355,22 @@ func TestAlterChangesTablesWithRows(t *testing.T) {
 		}
 		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "a", "about": "-", "email": "a@b.c"}, db.Values{"name": "b", "about": "-", "email": "a@b.c"}); !db.IsUniqueViolation(err) {
 			t.Errorf("a second email failed with %v, want a unique violation", err)
+		}
+
+		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "c", "about": "-", "plan": "team"}); err != nil {
+			t.Errorf("the changed enum refused its new value: %v", err)
+		}
+		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "d", "about": "-", "plan": "gold"}); err == nil {
+			t.Error("the changed enum took a value it doesn't list")
+		}
+		err = conn.Schema().Alter(ctx, "schematest_users", func(table *db.Blueprint) {
+			table.String("plan").Default("free").Change()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "e", "about": "-", "plan": "gold"}); err != nil {
+			t.Errorf("the enum changed to a string refused a value: %v", err)
 		}
 	})
 }

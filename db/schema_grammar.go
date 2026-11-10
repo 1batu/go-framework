@@ -234,12 +234,23 @@ func (b *Blueprint) changeSQL(c *Column) ([]string, error) {
 		return nil, fmt.Errorf("db: PostgreSQL can't change `%s` to a generated column: drop the column and add it again", c.name)
 	}
 
+	// An enum's check can't follow the type in alter column, so the check
+	// that PostgreSQL named for the column is replaced instead.
+	columnType := b.columnType(c)
+	check := b.quote(b.table + "_" + c.name + "_check")
+	if c.kind == enumColumn {
+		columnType = "varchar(255)"
+	}
+
 	alter := "alter column " + b.quote(c.name) + " "
-	kind := "type " + b.columnType(c) + b.collate(c)
+	kind := "type " + columnType + b.collate(c)
 	if c.using != "" {
 		kind += " using " + c.using
 	}
-	changes := []string{alter + kind}
+	changes := []string{alter + kind, "drop constraint if exists " + check}
+	if c.kind == enumColumn {
+		changes = append(changes, "add constraint "+check+" "+b.enumCheck(c))
+	}
 	if c.nullable {
 		changes = append(changes, alter+"drop not null")
 	} else {
@@ -609,18 +620,14 @@ func (b *Blueprint) columnType(c *Column) string {
 
 		return "text"
 	case enumColumn:
-		values := make([]string, len(c.values))
-		for i, value := range c.values {
-			values[i] = b.literal(value)
-		}
 		switch {
 		case mysql:
-			return "enum(" + strings.Join(values, ", ") + ")"
+			return "enum(" + b.enumValues(c) + ")"
 		case pg:
-			return "varchar(255) check (" + b.quote(c.name) + " in (" + strings.Join(values, ", ") + "))"
+			return "varchar(255) " + b.enumCheck(c)
 		}
 
-		return "varchar check (" + b.quote(c.name) + " in (" + strings.Join(values, ", ") + "))"
+		return "varchar " + b.enumCheck(c)
 	case jsonColumn:
 		if sqlite {
 			return "text"
@@ -713,6 +720,19 @@ func (b *Blueprint) columnType(c *Column) string {
 	}
 
 	return ""
+}
+
+func (b *Blueprint) enumValues(c *Column) string {
+	values := make([]string, len(c.values))
+	for i, value := range c.values {
+		values[i] = b.literal(value)
+	}
+
+	return strings.Join(values, ", ")
+}
+
+func (b *Blueprint) enumCheck(c *Column) string {
+	return "check (" + b.quote(c.name) + " in (" + b.enumValues(c) + "))"
 }
 
 // literal returns text as a quoted SQL string. MySQL reads a backslash in a
