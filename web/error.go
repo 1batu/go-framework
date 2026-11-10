@@ -229,26 +229,18 @@ func (k *Kernel) renderError(r *Request, err error) *Response {
 		// The error is the request ending, which is the fault, if any, of
 		// what ended it: a route's timeout reports itself, and a visitor
 		// leaving or the server shutting down isn't one.
-		if cause := context.Cause(ctx); cause != context.Canceled {
-			return k.respondError(r, &Error{Status: http.StatusServiceUnavailable, Err: cause})
+		cause := context.Cause(ctx)
+		if cause == context.Canceled {
+			res := newResponse("", nil)
+			res.Status = statusClientClosed
+
+			return res
 		}
-
-		res := newResponse("", nil)
-		res.Status = statusClientClosed
-
-		return res
-	}
-
-	if StatusOf(err) >= 500 {
+		err = &Error{Status: http.StatusServiceUnavailable, Err: cause}
+	} else if StatusOf(err) >= 500 {
 		k.report(r, err)
 	}
 
-	return k.respondError(r, err)
-}
-
-// respondError returns the response for err, as the application's Respond
-// hook leaves it.
-func (k *Kernel) respondError(r *Request, err error) *Response {
 	res := k.errorResponse(r, err)
 	if k.Errors.Respond != nil {
 		res = k.Errors.Respond(r, res, err)
@@ -294,22 +286,27 @@ func (k *Kernel) errorResponse(r *Request, err error) *Response {
 	}
 
 	status := StatusOf(err)
-	debugging := k.config().App.Debug
 	message := PublicMessage(r, err)
-	var withStatus *Error
-	errors.As(err, &withStatus)
+	var detail *errorDetail
+	if status >= 500 && k.config().App.Debug {
+		detail = detailOf(err)
+	}
 
 	var res *Response
-	if r.ExpectsJSON() {
-		res = JSON(errorJSON(err, message, status, debugging))
-	} else if debugging && status >= 500 {
-		res = HTML(errorPage(err, message, status, debugging))
-	} else if res = k.errorView(r, status, message); res == nil {
-		res = HTML(errorPage(err, message, status, debugging))
+	switch {
+	case r.ExpectsJSON():
+		res = JSON(errorJSON(err, message, detail))
+	case detail != nil:
+		res = HTML(errorPage(status, message, detail))
+	default:
+		if res = k.errorView(r, status, message); res == nil {
+			res = HTML(errorPage(status, message, nil))
+		}
 	}
 	res.Status = status
 	res.cause = err
-	if withStatus != nil {
+	var withStatus *Error
+	if errors.As(err, &withStatus) {
 		maps.Copy(res.Header, withStatus.Header)
 	}
 
@@ -344,7 +341,23 @@ func PublicMessage(r *Request, err error) string {
 	return err.Error()
 }
 
-func errorJSON(err error, message string, status int, debugging bool) map[string]any {
+// errorDetail is what debug mode shows of a server error.
+type errorDetail struct {
+	kind  string
+	stack string
+}
+
+func detailOf(err error) *errorDetail {
+	detail := &errorDetail{kind: fmt.Sprintf("%T", err)}
+	var panicked *PanicError
+	if errors.As(err, &panicked) {
+		detail.stack = string(panicked.Stack)
+	}
+
+	return detail
+}
+
+func errorJSON(err error, message string, detail *errorDetail) map[string]any {
 	body := map[string]any{"message": message}
 
 	var invalid *InputError
@@ -352,11 +365,10 @@ func errorJSON(err error, message string, status int, debugging bool) map[string
 		body["errors"] = invalid.Fields
 	}
 
-	if debugging && status >= 500 {
-		body["exception"] = fmt.Sprintf("%T", err)
-		var panicked *PanicError
-		if errors.As(err, &panicked) {
-			body["trace"] = strings.Split(strings.TrimSpace(string(panicked.Stack)), "\n")
+	if detail != nil {
+		body["exception"] = detail.kind
+		if detail.stack != "" {
+			body["trace"] = strings.Split(strings.TrimSpace(detail.stack), "\n")
 		}
 	}
 
@@ -390,7 +402,7 @@ pre { padding: 1rem; overflow: auto; font-size: .8125rem; color: #111827; backgr
 </html>
 `))
 
-func errorPage(err error, message string, status int, debugging bool) string {
+func errorPage(status int, message string, detail *errorDetail) string {
 	page := struct {
 		Status                     int
 		Title, Detail, Type, Stack string
@@ -399,12 +411,8 @@ func errorPage(err error, message string, status int, debugging bool) string {
 	if message != page.Title {
 		page.Detail = message
 	}
-	if debugging && status >= 500 {
-		page.Type = fmt.Sprintf("%T", err)
-		var panicked *PanicError
-		if errors.As(err, &panicked) {
-			page.Stack = string(panicked.Stack)
-		}
+	if detail != nil {
+		page.Type, page.Stack = detail.kind, detail.stack
 	}
 
 	var html strings.Builder
