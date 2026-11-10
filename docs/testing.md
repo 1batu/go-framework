@@ -372,7 +372,7 @@ client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 
 `RefreshDatabase` runs your [migrations](migrations.md) before the first test that asks for it, and once for each test binary. `go test ./...` runs a binary for each package at the same time, and the binaries wait on the lock that `migrate` takes, so the migrations still run once. With a SQLite `DATABASE_URL`, each client gets a new database in memory instead, and the migrations run for each one.
 
-Each client runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests read and write through the transaction: [`r.DB()`](database.md#running-queries) returns it, and a handler's `Transaction` is a savepoint inside it. Keep these differences in mind:
+Each client runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests read and write through the transaction: [`r.DB()`](database.md#running-queries) returns it, and a handler's `Transaction` is a savepoint inside it. A statement that fails, such as an insert of an email that's taken, fails alone, and the test's later queries run as they would outside a test. Keep these differences in mind:
 
 - Auto-increment IDs keep counting from one test to the next, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
 - Create tables in migrations, not in tests. On MySQL, a statement such as `CREATE TABLE` commits the transaction.

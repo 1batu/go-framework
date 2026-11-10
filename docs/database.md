@@ -240,7 +240,7 @@ var nickname *string // nil, so the column becomes NULL
 _, err := conn.Exec(ctx, "update users set nickname = ?, updated_at = ? where id = ?", nickname, time.Now(), 42)
 ```
 
-Laravel writes every time in UTC, whatever its location, and reads times back in UTC. Connections use UTC as their time zone too, so a column that defaults to `CURRENT_TIMESTAMP` holds the same clock as the times you write.
+Laravel writes every time in UTC, whatever its location, and reads times back in UTC. Connections use UTC as their time zone too, so a column that defaults to `CURRENT_TIMESTAMP` holds the same clock as the times you write. PostgreSQL and MySQL round a time to its column's precision, which is whole seconds for the `Timestamp` columns that migrations usually create, while [models](models.md) truncate the times they write to the second. To keep the times you write in SQL in step with a model's, truncate them too, with `time.Now().Truncate(time.Second)`.
 
 PostgreSQL gives a placeholder the type of the column it's compared with. When that's an integer, a value with a fraction fails with an error, so `where votes < ?` with `12.5` returns an error rather than comparing with `12`.
 

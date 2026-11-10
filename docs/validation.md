@@ -409,7 +409,7 @@ The rules query the database that `r.Validate` passes them, which is the request
 
 Each rule checks one value. To check each ID in a list, give the rule to the list's items, as `tag_ids.*` above. That runs one query per item, and the items' rules run even when the list fails `Max`. For a list that may be long, check the IDs in the handler with one query instead: count the rows `WhereIn` finds, and compare the count with the list's length.
 
-The comparison follows the column's collation. A MySQL column with a case-insensitive collation finds `Taylor@example.com` when the row has `taylor@example.com`, while PostgreSQL compares text exactly.
+The comparison follows the column's collation. A MySQL column with a case-insensitive collation finds `Taylor@example.com` when the row has `taylor@example.com`, while PostgreSQL and SQLite compare text exactly, so both addresses could sign up as two accounts. Lowercase email addresses with `strings.ToLower` before you validate and store them.
 
 <a name="ignoring-a-row"></a>
 #### Ignoring a row
