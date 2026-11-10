@@ -65,12 +65,6 @@ func Per(max int, span time.Duration) Limit {
 	return Limit{max: max, span: span.Truncate(time.Millisecond)}
 }
 
-// Max returns how many attempts the limit allows within its span.
-func (l Limit) Max() int { return l.max }
-
-// Span returns the limit's span of time.
-func (l Limit) Span() time.Duration { return l.span }
-
 // String returns the limit as max/span, such as 60/1m0s.
 func (l Limit) String() string {
 	return strconv.Itoa(l.max) + "/" + l.span.String()

@@ -22,7 +22,6 @@ func Unique(table, column string) UniqueRule {
 // A UniqueRule is the rule that [Unique] returns.
 type UniqueRule struct {
 	table, column string
-	ignoring      bool
 	ignore        any
 }
 
@@ -34,7 +33,7 @@ type UniqueRule struct {
 //		"email": {rule.Unique("users", "email").Ignore(user.ID)},
 //	})
 func (u UniqueRule) Ignore(id any) UniqueRule {
-	u.ignoring, u.ignore = true, id
+	u.ignore = id
 
 	return u
 }
@@ -46,7 +45,7 @@ func (u UniqueRule) Validate(ctx context.Context, f validation.Field) error {
 	}
 
 	q := f.DB().Table(u.table).Where(u.column, "=", value)
-	if u.ignoring {
+	if u.ignore != nil {
 		q = q.Where("id", "<>", u.ignore)
 	}
 	taken, err := q.Exists(ctx)
