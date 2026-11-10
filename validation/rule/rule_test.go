@@ -275,6 +275,12 @@ func TestRules(t *testing.T) {
 			},
 		},
 		{
+			name:  "integer passes text with white space around a whole number, as Bind does",
+			rules: validation.Rules{"anything": {rule.Integer}, "name": {rule.Integer}, "email": {rule.Integer}},
+			data:  map[string]any{"anything": " 42", "name": "\t42\n", "email": "4 2"},
+			want:  map[string][]string{"email": {"The email field must be an integer."}},
+		},
+		{
 			name:  "accepted passes a checked box",
 			rules: validation.Rules{"agree": {rule.Accepted}},
 			data:  map[string]any{"agree": "on"},
