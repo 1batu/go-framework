@@ -98,20 +98,7 @@ func Store(r *web.Request) *web.Response {
 
 `Validate` fills the struct and checks the input against the rules. When the input fails, it returns an error that you pass to `web.Fail` as it is, and Laravel answers as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
 
-A `string` field accepts only text, and an `int` field accepts only whole numbers, so you don't need rules for the type. A value of the wrong type, such as `age=abc`, fails the rule that the field's type stands for, with that rule's message, such as "The age field must be an integer.", and the field's other rules don't run:
-
-| Field type | Fails as |
-| --- | --- |
-| `string` | `string` |
-| `int` and the other integer types | `integer`, or `min` for a negative number in an unsigned field |
-| `float64`, `float32` | `numeric` |
-| `bool` | `boolean` |
-| A struct or a map | `array` |
-| A slice | `list` |
-| `*web.Upload`, `[]*web.Upload` | `file` |
-| A type with an `UnmarshalText` method, such as `time.Time` | `invalid` |
-
-So a [custom message](#custom-messages-and-labels) such as `"age.integer"` replaces the message for text in an `int` field.
+A `string` field accepts only text, and an `int` field accepts only whole numbers, so you don't need rules for the type. A value of the wrong type, such as `age=abc`, fails the rule that the field's type stands for, such as `integer` for an `int`, `numeric` for a `float64`, `boolean` for a `bool`, and `list` for a slice. The visitor sees that rule's message, such as "The age field must be an integer.", and the field's other rules don't run. So a [custom message](#custom-messages-and-labels) such as `"age.integer"` replaces the message for text in an `int` field.
 
 A rule key that names no field of the struct, such as a misspelled `"tilte"`, panics the first time the form is validated, with the key in the message. Your tests catch it before a visitor does.
 
@@ -156,7 +143,7 @@ When validation fails, Laravel answers based on the request:
 - A request that [expects JSON](requests.md#content-negotiation), or a route in the `api` group, gets a `422 Unprocessable Content` with the errors as JSON.
 - A browser request to a route without a session can't carry errors through a redirect, so it gets the `422` error page.
 
-The JSON response has a `message` with the first error and a count of the rest, and an `errors` object with each field's messages, in the order the struct declares the fields. Nested fields use dots in their keys:
+The JSON response has a `message` with the first error and a count of the rest, and an `errors` object with each field's messages. Nested fields use dots in their keys:
 
 ```json
 {
@@ -223,6 +210,26 @@ if err := r.ValidateIn("login", &form); err != nil {
 Some rules depend on the request, such as a name limit that's longer on a premium plan. Pass more rules to `Validate`. They run after the rules the struct declares for the same field:
 
 ```go
+package teams
+
+import (
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+
+	"app/store"
+)
+
+type UpdateTeam struct {
+	Name string `json:"name"`
+}
+
+func (UpdateTeam) Rules() validation.Rules {
+	return validation.Rules{
+		"name": {rule.Required},
+	}
+}
+
 func Update(r *web.Request) *web.Response {
 	team, err := store.FindTeam(r.Context(), r.PathValue("team"))
 	if err != nil {
@@ -300,7 +307,7 @@ These rules check whether a field is there, so they run even when it's missing o
 | `MinDigits(4)`, `MaxDigits(6)` | At least 4 digits, or at most 6 |
 | `String` | Text, for a field of type `any` |
 
-`In` and `NotIn` also take the constants of a Go enum type. They compare each constant as a request sends it: its `MarshalText` form if the type has one, otherwise its number or string. So `rule.In(StatusDraft, StatusPublished)` on an `int` enum passes `0` and `1`, whatever the type's `String` method returns.
+`In` and `NotIn` also take the constants of a Go enum type, and compare each as a request sends it: its `MarshalText` form if the type has one, otherwise its number or string. So `rule.In(StatusDraft, StatusPublished)` on an `int` enum passes `0` and `1`, whatever the type's `String` method returns.
 
 <a name="sizes-and-numbers"></a>
 ### Sizes and numbers
@@ -405,11 +412,11 @@ func (StoreMember) Rules() validation.Rules {
 }
 ```
 
-The rules query the database that `r.Validate` passes them, which is the request's `r.DB()`, so they need `DATABASE_URL`. They fail with the messages "The email has already been taken." and "The selected team id is invalid."
+The rules query the request's database, so they need `DATABASE_URL`. They fail with the messages "The email has already been taken." and "The selected team id is invalid."
 
-Each rule checks one value. To check each ID in a list, give the rule to the list's items, as `tag_ids.*` above. That runs one query per item, and the items' rules run even when the list fails `Max`. For a list that may be long, check the IDs in the handler with one query instead: count the rows `WhereIn` finds, and compare the count with the list's length.
+Each rule checks one value. To check each ID in a list, give the rule to the list's items, as `tag_ids.*` above. Each item runs its own query, so for a list that may be long, check the IDs in the handler with one query instead: count the rows `WhereIn` finds, and compare the count with the list's length.
 
-The comparison follows the column's collation. A MySQL column with a case-insensitive collation finds `Taylor@example.com` when the row has `taylor@example.com`, while PostgreSQL and SQLite compare text exactly, so both addresses could sign up as two accounts. Lowercase email addresses with `strings.ToLower` before you validate and store them.
+The comparison follows the column's collation. MySQL's default collation ignores case, so it finds `Taylor@example.com` when the row has `taylor@example.com`, while PostgreSQL and SQLite compare text exactly and would let both addresses sign up. Lowercase email addresses with `strings.ToLower` before you validate and store them.
 
 <a name="ignoring-a-row"></a>
 #### Ignoring a row
@@ -544,25 +551,27 @@ A message key is the field's path and the rule's name in snake case, such as `ma
 <a name="custom-rules"></a>
 ## Custom rules
 
-A rule is any type with a `Validate(ctx context.Context, field validation.Field) error` method. Return `nil` when the field passes, and `field.Fail` with a message when it doesn't. The context is the request's, so a rule may query a service, and `field.DB()` is the request's database. Any other error stops validation and becomes a `500`, because the rule couldn't decide:
+When none of the built-in rules fits, you may write your own. A rule is any type with a `Validate(ctx context.Context, field validation.Field) error` method. Return `nil` when the field passes, and `field.Fail` with a message when it doesn't. The context is the request's, and `field.DB()` is the request's database. Any other error stops validation and becomes a `500`, because the rule couldn't decide.
+
+This rule passes a coupon code that exists and hasn't expired:
 
 ```go
 package rules
 
 import (
 	"context"
+	"time"
 
 	"github.com/laravel/go-framework/validation"
-
-	"app/store"
 )
 
-type Coupon struct {
-	Coupons *store.Coupons
-}
+type ValidCoupon struct{}
 
-func (c Coupon) Validate(ctx context.Context, field validation.Field) error {
-	exists, err := c.Coupons.Exists(ctx, field.String())
+func (ValidCoupon) Validate(ctx context.Context, field validation.Field) error {
+	exists, err := field.DB().Table("coupons").
+		Where("code", "=", field.String()).
+		Where("expires_at", ">", time.Now()).
+		Exists(ctx)
 	if err != nil {
 		return err
 	}
@@ -574,11 +583,7 @@ func (c Coupon) Validate(ctx context.Context, field validation.Field) error {
 }
 ```
 
-The handler passes the rule with its dependencies:
-
-```go
-err := r.Validate(&form, validation.Rules{"coupon": {rules.Coupon{Coupons: h.Coupons}}})
-```
+Use it in a form's rules like a built-in rule, as in `"coupon": {rule.Required, rules.ValidCoupon{}}`. A rule that needs a dependency of your own, such as a client for another service, holds it in a field, and the handler passes the rule to `r.Validate` with the field set.
 
 For a check that only one form needs, `rule.Func` turns a function into a rule:
 
