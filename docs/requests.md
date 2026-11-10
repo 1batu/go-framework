@@ -21,7 +21,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Every handler starts from the same place: what did the visitor send? Laravel's `web.Request` answers for the query string, a form, a JSON body, and uploaded files through one set of methods, so a handler reads `r.String("email")` wherever the value came from.
+Every handler starts from the same place: what did the visitor send? A sign-up form posts a name and an email address, a search page puts its terms in the query string, and a mobile app sends JSON. Laravel's `web.Request` reads all of them, and uploaded files, through one set of methods, so a handler reads `r.String("email")` wherever the value came from.
 
 <a name="accessing-the-request"></a>
 ## Accessing the request
@@ -40,7 +40,7 @@ func Index(r *web.Request) *web.Response {
 }
 ```
 
-A `web.Request` embeds Go's `*http.Request`, so everything you know from `net/http` is there under its usual name: `r.Method`, `r.URL`, `r.Header`, `r.Context()`, and `r.PathValue`. You may pass `r.Request` to any library that takes a standard request. The methods on this page add what the standard request lacks.
+A `web.Request` embeds Go's `*http.Request`, so everything you know from `net/http` is there under its usual name: `r.Method`, `r.URL`, `r.Header`, `r.Context()`, and `r.PathValue`. You may pass `r.Request` to any library that takes a standard request.
 
 <a name="request-path-host-and-method"></a>
 ## Request path, host, and method
@@ -48,6 +48,8 @@ A `web.Request` embeds Go's `*http.Request`, so everything you know from `net/ht
 The path and the method are the standard request's fields. `r.Is` tests the path against patterns, where `*` stands for any text:
 
 ```go
+import "net/http"
+
 path := r.URL.Path // "/admin/users"
 
 if r.Is("admin/*") {
@@ -96,19 +98,28 @@ To read a cookie, see the [cookies guide](cookies.md#reading-cookies).
 One route sometimes serves both a page and its data. The `Accept` header says which the client wants. `r.Accepts` reports whether the client accepts a content type, and `r.Prefers` picks the one it likes most among those you offer:
 
 ```go
-if r.Accepts("text/html") {
-	// ...
-}
+import (
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
 
-switch r.Prefers("text/html", "application/json") {
-case "application/json":
-	return web.JSON(user)
-default:
-	return renderProfile(user)
+	"app/models"
+)
+
+func Show(r *web.Request) *web.Response {
+	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if r.Prefers("text/html", "application/json") == "application/json" {
+		return web.JSON(user)
+	}
+
+	return web.View("users.show", map[string]any{"user": user})
 }
 ```
 
-Most often the question is whether to answer with JSON. `r.WantsJSON` reports whether JSON is what the request prefers. `r.ExpectsJSON` is broader and is the one Laravel uses for [error responses](errors.md): it's also true on every API route, and when a script made the request and accepts anything.
+Most often the question is whether to answer with JSON. `r.WantsJSON` reports whether JSON is what the request prefers. `r.ExpectsJSON` is broader: it's also true on every API route, and Laravel uses it to choose between an error page and [JSON errors](errors.md).
 
 <a name="input"></a>
 ## Input
@@ -183,7 +194,7 @@ if r.Missing("newsletter") {
 <a name="typed-input-values"></a>
 ### Typed input values
 
-`r.Input` returns an `any`: a string from a form or a query string, and the value's JSON type from a JSON body. A JSON number is a `float64`, except a whole number too large for one to hold exactly, such as an ID from another system, which is an `int64`. Most of the time you know the type you want, so the request has a method for each common one. Each returns the type's zero value when the input is missing or isn't that type:
+`r.Input` returns an `any`: a string from a form or a query string, and the value's JSON type from a JSON body. Most of the time you know the type you want, so the request has a method for each common one. Each returns the type's zero value when the input is missing or isn't that type:
 
 ```go
 name := r.String("name")
@@ -234,6 +245,8 @@ A field the request doesn't send keeps its zero value. A value of the wrong type
 `Bind` checks types and nothing else. To check input against rules, such as a required field or a maximum length, use [`r.Validate`](validation.md) instead, which binds the same way. To reject input for a reason of your own, fail with a `web.InputError`, which answers as a failed validation does. The [error handling guide](errors.md#invalid-input) describes what the visitor receives:
 
 ```go
+import "github.com/laravel/go-framework/validation"
+
 if input.Email == "" {
 	return web.Fail(&web.InputError{Fields: validation.Errors{
 		{Field: "email", Messages: []string{"The email field is required."}},
@@ -251,8 +264,6 @@ import "io"
 
 payload, err := io.ReadAll(r.Body)
 ```
-
-The body of a multipart form isn't kept, because its files may be large. Read those with the [file methods](#files).
 
 <a name="old-input"></a>
 ### Old input
@@ -277,9 +288,11 @@ Laravel never keeps the `password`, `password_confirmation`, and `current_passwo
 <a name="retrieving-uploaded-files"></a>
 ### Retrieving uploaded files
 
-`r.File` returns an uploaded file, or `nil` when the request has none at that key. `r.HasFile` asks without reading it:
+`r.File` returns an uploaded file, or `nil` when the request has none at that key:
 
 ```go
+import "net/http"
+
 avatar := r.File("avatar")
 if avatar == nil {
 	return web.Abortf(http.StatusUnprocessableEntity, "Choose a photo to upload.")
@@ -360,15 +373,13 @@ func Store(r *web.Request) *web.Response {
 <a name="input-in-middleware"></a>
 ## Input in middleware
 
-Middleware runs before Laravel reads the body, so that a route's [limits](routing.md#request-limits) apply to it. The input methods still work there: the first call reads the body. Three methods change the input for everything that runs later.
-
-`r.Merge` adds values, replacing the keys the input already has, and `r.Replace` swaps the whole input:
+A [middleware](middleware.md) may change the input for everything that runs after it. `r.Merge` adds values, replacing the keys the input already has, and `r.Replace` swaps the whole input:
 
 ```go
 r.Merge(map[string]any{"locale": "en"})
 ```
 
-`r.Transform` applies a function to every value, and receives each value's dot path. Laravel's `TrimStrings` middleware is built on it. This middleware lowercases every email address before a handler sees it:
+`r.Transform` applies a function to every value, and receives each value's dot path. This middleware lowercases every email address before a handler sees it:
 
 ```go
 package input
@@ -392,4 +403,4 @@ func LowercaseEmails(r *web.Request, next web.Next) *web.Response {
 }
 ```
 
-`Transform` doesn't read the body early, so use it in global middleware, where the route's limits aren't known yet.
+In [global middleware](middleware.md#global-middleware), which runs before the route's [limits](routing.md#request-limits) are known, use `Transform`. It waits for the body to be read, while `Merge` and the input methods read the body as soon as you call them.
