@@ -38,6 +38,17 @@ func TestQueriesWithoutADatabaseURLSayToSetIt(t *testing.T) {
 	laraveltest.New(t, options).Get("/api/sum").AssertStatus(500).AssertJSONPath("message", "laravel: the application has no database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel")
 }
 
+func TestDatabaseStoresWithoutADatabaseURLDontStart(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Session.Driver = "database"
+	cfg.Cache.Store = "database"
+
+	_, err := laravel.New(laravel.Options{Config: cfg})
+	if err == nil || !strings.Contains(err.Error(), "SESSION_DRIVER is set to database, but the application has no database: set DATABASE_URL") || !strings.Contains(err.Error(), "CACHE_STORE is set to database, but the application has no database: set DATABASE_URL") {
+		t.Fatalf("New returned %v, want an error about both stores", err)
+	}
+}
+
 func TestAnApplicationWithoutTheURLsDriverDoesntStart(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Database.URL = "postgres://postgres@127.0.0.1/laravel"

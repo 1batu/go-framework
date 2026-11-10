@@ -117,7 +117,7 @@ func New(options Options) (*App, error) {
 	}
 
 	conn, dbErr := options.DB, error(nil)
-	if conn == nil {
+	if conn == nil && cfg.Database.URL != "" {
 		if conn, dbErr = openDatabase(cfg, logger, options.Drivers); dbErr != nil {
 			conn = db.Unavailable(dbErr)
 		}
@@ -125,6 +125,9 @@ func New(options Options) (*App, error) {
 
 	appCache, cacheErr := cacheStore(cfg, conn, options.Cache)
 	m, sessionsErr := newMiddleware(cfg, conn, options.Middleware)
+	if conn == nil {
+		conn = db.Unavailable(errNoDatabase)
+	}
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 
 	router := routing.New()
@@ -229,13 +232,12 @@ func (a *App) Routes() []web.Route {
 	return a.router.Routes()
 }
 
-// openDatabase opens the database DATABASE_URL names. Without one, every
-// query fails with an error that says to set it.
-func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) (*db.DB, error) {
-	if cfg.Database.URL == "" {
-		return db.Unavailable(errors.New("laravel: the application has no database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel")), nil
-	}
+// errNoDatabase is the error of every query in an application without
+// DATABASE_URL.
+var errNoDatabase = errors.New("laravel: the application has no database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel")
 
+// openDatabase opens the database DATABASE_URL names.
+func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) (*db.DB, error) {
 	return db.Open(db.Config{
 		URL:            cfg.Database.URL,
 		BasePath:       cfg.App.BasePath,
@@ -354,13 +356,16 @@ func newMiddleware(cfg *config.Config, conn *db.DB, change func(m *Middleware, c
 }
 
 // cacheStore returns the cache with the application's own store, or else
-// the store CACHE_STORE names.
+// the store CACHE_STORE names. A nil conn means the application has no
+// database.
 func cacheStore(cfg *config.Config, conn *db.DB, own cache.Store) (*cache.Cache, error) {
 	store := own
 	switch name := cfg.Cache.Store; {
 	case store != nil:
 	case name == "memory":
 		store = cache.NewMemoryStore()
+	case name == "database" && conn == nil:
+		return nil, errors.New("laravel: CACHE_STORE is set to database, but the application has no database: set DATABASE_URL")
 	case name == "database":
 		store = cache.NewDatabaseStore(conn, cfg.Cache.Table, cfg.Cache.LockTable)
 	case name == "discard":
@@ -373,12 +378,17 @@ func cacheStore(cfg *config.Config, conn *db.DB, own cache.Store) (*cache.Cache,
 }
 
 // sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
-// driver, which keeps each session in its own cookie.
+// driver, which keeps each session in its own cookie. A nil conn means the
+// application has no database.
 func sessionStore(cfg *config.Config, conn *db.DB) (session.Store, error) {
 	switch driver := cfg.Session.Driver; driver {
 	case "cookie":
 		return nil, nil
 	case "database":
+		if conn == nil {
+			return nil, errors.New("laravel: SESSION_DRIVER is set to database, but the application has no database: set DATABASE_URL")
+		}
+
 		return session.NewDatabaseStore(conn, cfg.Session.Table, cfg.Session.Lifetime), nil
 	case "file":
 		dir := filepath.Join(cfg.App.BasePath, "storage", "framework", "sessions")
