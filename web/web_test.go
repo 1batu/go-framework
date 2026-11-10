@@ -20,6 +20,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
@@ -497,6 +498,16 @@ func TestTransformCleansInputBeforeAndAfterTheBodyIsRead(t *testing.T) {
 
 	client(t, handler).PostJSON("/?q=+shoes+", map[string]any{"names": []string{" a ", "b "}, "password": " secret "}).
 		AssertJSON(map[string]any{"q": "shoes", "names": []string{"a", "b"}, "password": " secret "})
+}
+
+func TestTheQueryStringIsCleanedAsTheRestOfTheInputIs(t *testing.T) {
+	handler := web.Handler(func(r *web.Request) *web.Response {
+		return web.Text(fmt.Sprintf("q=%q author=%q", r.Query("q"), r.Query("filter.author")))
+	}).Through(middleware.TrimStrings{})
+
+	// The body's q is the input's, and the query string's is the query's.
+	client(t, handler).Post("/?q=+shoes+&filter[author]=+Taylor+", url.Values{"q": {"boots"}}).
+		AssertSee(`q="shoes" author="Taylor"`)
 }
 
 func TestMalformedBodiesAreBadRequests(t *testing.T) {
