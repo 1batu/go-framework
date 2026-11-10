@@ -236,26 +236,36 @@ func (res *Response) AssertHeaderMissing(key string) *Response {
 	return res
 }
 
-// AssertSee checks that the body contains text.
+// AssertSee checks that the body contains text, as written or as
+// html/template escapes it, so O'Brien matches a page that shows the name.
 func (res *Response) AssertSee(text string) *Response {
 	res.t.Helper()
 
-	if !strings.Contains(res.Body, text) {
+	if !res.contains(text) {
 		res.t.Errorf("body doesn't contain %q\nbody: %s", text, excerpt(res.Body))
 	}
 
 	return res
 }
 
-// AssertDontSee checks that the body doesn't contain text.
+// AssertDontSee checks that the body doesn't contain text, as written or as
+// html/template escapes it.
 func (res *Response) AssertDontSee(text string) *Response {
 	res.t.Helper()
 
-	if strings.Contains(res.Body, text) {
+	if res.contains(text) {
 		res.t.Errorf("body contains %q\nbody: %s", text, excerpt(res.Body))
 	}
 
 	return res
+}
+
+// escaper escapes text as html/template does in a page's text and quoted
+// attributes.
+var escaper = strings.NewReplacer(`"`, "&#34;", "&", "&amp;", "'", "&#39;", "+", "&#43;", "<", "&lt;", ">", "&gt;")
+
+func (res *Response) contains(text string) bool {
+	return strings.Contains(res.Body, text) || strings.Contains(res.Body, escaper.Replace(text))
 }
 
 // AssertJSON checks that the body is JSON equal to want, which may be any

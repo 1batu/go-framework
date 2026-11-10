@@ -1,6 +1,7 @@
 package webtest_test
 
 import (
+	"html/template"
 	"net/http"
 	"testing"
 
@@ -30,6 +31,22 @@ func TestAssertRedirectMatchesThePathOnAnyHost(t *testing.T) {
 func TestAssertRedirectMatchesTheHomePage(t *testing.T) {
 	webtest.New(t, redirectTo("http://example.com")).Get("/").AssertRedirect("/")
 	webtest.New(t, redirectTo("http://example.com?page=2")).Get("/").AssertRedirect("/?page=2")
+}
+
+func TestAssertSeeFindsTextATemplateEscaped(t *testing.T) {
+	page := template.Must(template.New("page").Parse(`<h1>{{.}}</h1>`))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page.Execute(w, "O'Brien & Sons <taylor+orders@laravel.com>")
+	})
+
+	webtest.New(t, handler).Get("/").AssertSee("O'Brien & Sons <taylor+orders@laravel.com>").AssertSee("<h1>")
+
+	failing := &recorder{TB: t}
+	webtest.New(failing, handler).Get("/").AssertDontSee("O'Brien")
+
+	if failing.failures != 1 {
+		t.Errorf("%d assertions failed, want 1", failing.failures)
+	}
 }
 
 func TestAssertRedirectFailsForAnotherPath(t *testing.T) {
