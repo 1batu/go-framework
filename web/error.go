@@ -241,7 +241,12 @@ func (k *Kernel) report(r *Request, err error) {
 		return
 	}
 
-	k.logger().ErrorContext(r.Context(), err.Error(), "method", r.Method, "path", r.URL.Path)
+	attrs := []any{"method", r.Method, "path", r.URL.Path}
+	var panicked *PanicError
+	if errors.As(err, &panicked) {
+		attrs = append(attrs, "stack", string(panicked.Stack))
+	}
+	k.logger().ErrorContext(r.Context(), err.Error(), attrs...)
 	if k.Errors.Report != nil {
 		k.Errors.Report(r, err)
 	}

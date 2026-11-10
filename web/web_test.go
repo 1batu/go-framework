@@ -155,6 +155,16 @@ func TestAVisitorWhoLeavesIsNotAServerError(t *testing.T) {
 	}
 }
 
+func TestAPanicIsLoggedWithItsStack(t *testing.T) {
+	k, logs := kernel(func(*web.Request) *web.Response { panic("boom") })
+
+	webtest.New(t, k).Get("/").AssertStatus(http.StatusInternalServerError).AssertDontSee("boom")
+
+	if !strings.Contains(logs.String(), `msg="panic: boom"`) || !strings.Contains(logs.String(), "web_test.go") {
+		t.Errorf("the log doesn't show where the panic happened:\n%s", logs)
+	}
+}
+
 func TestDebugModeShowsServerErrors(t *testing.T) {
 	k, _ := kernel(func(*web.Request) *web.Response { panic("boom") })
 	k.Config = config.Default()
