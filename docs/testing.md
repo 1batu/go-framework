@@ -398,7 +398,7 @@ client.Get(fmt.Sprintf("/posts/%d", id)).AssertOK().AssertSee("Hello")
 To check what your application wrote, use `AssertDatabaseHas` and the other database assertions on the client. Each one reads the table through the client's database:
 
 ```go
-client.Post("/imports/7/cancel").AssertRedirect("/imports")
+client.Post("/imports/7/cancel", nil).AssertRedirect("/imports")
 
 client.AssertDatabaseHas("imports", db.Values{"id": 7, "status": "failed"})
 client.AssertDatabaseMissing("imports", db.Values{"id": 7, "failed_at": nil})
