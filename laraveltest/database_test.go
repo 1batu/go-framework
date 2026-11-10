@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -151,6 +152,23 @@ func TestRefreshDatabaseTestsOnATestDatabaseItCreates(t *testing.T) {
 	}
 }
 
+func TestRefreshDatabaseRefusesAURLWithoutADatabase(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://postgres@127.0.0.1:1")
+
+	failing := &recorder{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		laraveltest.New(failing, flights(""), laraveltest.RefreshDatabase)
+	}()
+	<-done
+
+	want := "laraveltest: DATABASE_URL names no database, so RefreshDatabase can't name a test database beside it: add one, such as postgres://postgres@127.0.0.1/laravel"
+	if len(failing.failures) != 1 || failing.failures[0] != want {
+		t.Errorf("the failures are %q, want %q", failing.failures, want)
+	}
+}
+
 // recorder records the failures an assertion reports.
 type recorder struct {
 	testing.TB
@@ -159,6 +177,12 @@ type recorder struct {
 
 func (r *recorder) Errorf(format string, args ...any) {
 	r.failures = append(r.failures, strings.TrimSpace(fmt.Sprintf(format, args...)))
+}
+
+// Fatalf records the failure and stops the goroutine, as t.Fatalf does.
+func (r *recorder) Fatalf(format string, args ...any) {
+	r.Errorf(format, args...)
+	runtime.Goexit()
 }
 
 func TestAFailedDatabaseAssertionShowsTheTablesRows(t *testing.T) {

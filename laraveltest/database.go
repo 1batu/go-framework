@@ -92,7 +92,12 @@ func testDatabaseURL(t testing.TB, options *laravel.Options) string {
 	if err != nil {
 		t.Fatalf("laraveltest: DATABASE_URL isn't a URL: %v", err)
 	}
-	if name := strings.TrimPrefix(u.Path, "/"); name != "" && !strings.HasSuffix(name, "_test") {
+	// Without a name, the server would pick a database, such as the
+	// development one.
+	switch name := strings.TrimPrefix(u.Path, "/"); {
+	case name == "":
+		t.Fatalf("laraveltest: DATABASE_URL names no database, so RefreshDatabase can't name a test database beside it: add one, such as postgres://postgres@127.0.0.1/laravel")
+	case !strings.HasSuffix(name, "_test"):
 		u.Path = "/" + name + "_test"
 	}
 
