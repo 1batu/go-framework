@@ -28,7 +28,9 @@ func Find[T any](ctx context.Context, conn *db.DB, key any) (T, error) {
 // CreatedAt and UpdatedAt first, unless they're already set.
 //
 // Every column is written, zero values included, except a zero ID and a
-// zero field tagged db:",default", which take the column's default.
+// zero field tagged db:",default", which take the column's default. On
+// PostgreSQL and SQLite, the insert returns the stored row. On MySQL and
+// MariaDB, Create reads it back by its ID in a second query.
 func Create[T any](ctx context.Context, conn *db.DB, m *T) error {
 	s := schemaOf[T]()
 	v := reflect.ValueOf(m).Elem()
@@ -69,8 +71,8 @@ func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
 	return s.update(ctx, conn, v, values, nil)
 }
 
-// Update writes the columns that values names, and updated_at, then sets
-// the model's fields for those columns to what the database stored. A value
+// Update writes the columns that values names, and updated_at unless values
+// names it, then sets the model's fields for those columns to what the database stored. A value
 // may be a [db.Expr], which runs in the database:
 //
 //	err := model.Update(ctx, conn, &post, db.Values{"title": form.Title, "views": db.Raw("views + 1")})

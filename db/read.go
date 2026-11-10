@@ -239,7 +239,9 @@ func (q *Query) Exists(ctx context.Context) (bool, error) {
 	return exists, rows.Err()
 }
 
-// Count returns how many rows match.
+// Count returns how many rows match. A query that groups, limits, or reads
+// distinct rows counts the rows it would return, so Count on a grouped query
+// returns the number of groups.
 func (q *Query) Count(ctx context.Context) (int64, error) {
 	var count int64
 	err := q.aggregate(ctx, "count(*)", &count)
@@ -316,7 +318,8 @@ func (q *Query) aggregate(ctx context.Context, fn string, dst any) error {
 //	}
 //
 // The query must read the key column. The pages are ordered by the key in
-// place of any order the query has.
+// place of any order the query has. Reading stops when the loop ends, so a
+// break or return runs no more queries.
 func (q *Query) ChunkByID[T any](ctx context.Context, size int, key string) iter.Seq2[[]T, error] {
 	return func(yield func([]T, error) bool) {
 		base := q.grouped()

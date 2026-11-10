@@ -159,8 +159,6 @@ var highest *int64
 err := conn.Table("posts").Where("user_id", "=", 42).Max(ctx, "votes", &highest)
 ```
 
-A query that groups, limits, or reads distinct rows counts the rows it would return, so `Count` on a grouped query returns the number of groups.
-
 <a name="chunking-and-streaming"></a>
 ### Chunking and streaming
 
@@ -203,8 +201,6 @@ for user, err := range conn.Table("users").LazyByID[User](ctx, 500, "id") {
 	fmt.Println(user.ID, user.Email)
 }
 ```
-
-Both stop reading when the loop ends, so a `break` or `return` inside the loop runs no more queries.
 
 <a name="select-statements"></a>
 ## Select statements
@@ -294,14 +290,6 @@ conn.Table("posts").WhereNotIn("status", []string{"draft", "archived"})
 conn.Table("users").WhereNotNull("email_verified_at")
 ```
 
-In SQL, `Where("team_id", "<>", 2)` leaves out the rows where `team_id` is `NULL`. When you want those rows too, group the comparison with a check for `NULL`:
-
-```go
-conn.Table("users").WhereGroup(func(q *db.Query) *db.Query {
-	return q.Where("team_id", "<>", 2).OrWhere("team_id", "=", nil)
-})
-```
-
 `WhereBetween` keeps the rows whose value is in a range, including both ends:
 
 ```go
@@ -347,7 +335,7 @@ conn.Table("users").OrderByDesc("created_at").OrderBy("name")
 conn.Table("logins").Latest("created_at").Limit(10)
 ```
 
-Sort by columns that can't be `NULL`, such as `created_at`. When you sort largest first, PostgreSQL puts `NULL` before every value, while MySQL and SQLite put it last, so `Latest("published_at")` starts with the drafts on PostgreSQL. Add `WhereNotNull("published_at")` to leave them out.
+Sort by columns that can't be `NULL`, such as `created_at`, because databases don't agree on where `NULL` goes. To sort posts by a nullable `published_at`, add `WhereNotNull("published_at")` to leave out the drafts.
 
 To sort by an expression, such as ticket statuses in the order your support team works through them, use `OrderByRaw`:
 
@@ -489,7 +477,7 @@ err = conn.Table("users").Insert(ctx,
 )
 ```
 
-To insert a slice of rows, pass it with `...`, as in `Insert(ctx, rows...)`. Each value is one bound parameter, and databases limit how many a statement can have: 65,535 on PostgreSQL and MySQL, and 32,766 on SQLite. Split a large insert into several calls.
+To insert a slice of rows, pass it with `...`, as in `Insert(ctx, rows...)`. Databases limit how many values one statement may bind, so split an import of thousands of rows into several calls.
 
 The query builder doesn't set timestamp columns such as `created_at` for you, so include them in the values.
 
@@ -537,7 +525,7 @@ _, err := conn.Table("flights").Upsert(ctx,
 )
 ```
 
-The identifying columns need a unique index. Pass `nil` as the last argument to update every column that isn't one of them, or an empty list to leave the rows that exist as they are. `Upsert` returns the number of rows affected as each database counts them, which on MySQL and MariaDB is two for each row it updates.
+The identifying columns need a unique index. Pass `nil` as the last argument to update every column that isn't one of them, or an empty list to leave the rows that exist as they are.
 
 <a name="updates"></a>
 ## Updates
@@ -569,7 +557,7 @@ deleted, err := conn.Table("users").Where("votes", "<", 10).Delete(ctx)
 err = conn.Table("sessions").Truncate(ctx)
 ```
 
-On PostgreSQL and MySQL, `Truncate` fails when another table has a foreign key that refers to this one, even when no rows refer to it. Use `Delete` without conditions to empty such a table.
+On PostgreSQL and MySQL, `Truncate` fails on a table that another table's foreign key refers to, so empty such a table with `Delete` instead.
 
 <a name="transactions"></a>
 ## Transactions
@@ -621,7 +609,7 @@ func Withdraw(ctx context.Context, conn *db.DB, id, amount int64) error {
 }
 ```
 
-SQLite has no row locks, so both methods do nothing there. They don't need to: each SQLite transaction takes the database's write lock when it begins, so no other transaction can change the row in between. Retry transactions that wait too long for a lock with [`TransactionWithAttempts`](database.md#handling-deadlocks).
+SQLite lets one transaction write at a time, so both methods do nothing there. Retry transactions that wait too long for a lock with [`TransactionWithAttempts`](database.md#handling-deadlocks).
 
 <a name="debugging"></a>
 ## Debugging
