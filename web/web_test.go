@@ -724,6 +724,7 @@ func TestStandardMiddlewareWrapsTheResponse(t *testing.T) {
 			}
 
 			w.Header().Set("X-Shout", "on")
+			w.Header().Add("Vary", "Origin")
 			next.ServeHTTP(upper{w}, r.WithContext(context.WithValue(r.Context(), shoutKey{}, "seen")))
 		})
 	}
@@ -738,11 +739,19 @@ func TestStandardMiddlewareWrapsTheResponse(t *testing.T) {
 			})
 		}
 
-		return web.Text("hello " + seen).WithStatus(http.StatusAccepted).WithCookie(&http.Cookie{Name: "seen", Value: "1"})
+		return web.Text("hello "+seen).
+			WithStatus(http.StatusAccepted).
+			WithHeader("Vary", "Accept").
+			WithCookie(&http.Cookie{Name: "seen", Value: "1"})
 	}).Through(web.WrapMiddleware(shout))
 
 	c := client(t, handler)
-	c.Get("/").AssertStatus(http.StatusAccepted).AssertSee("HELLO SEEN").AssertHeader("X-Shout", "on").AssertCookie("seen", "1")
+	res := c.Get("/").AssertStatus(http.StatusAccepted).AssertSee("HELLO SEEN").AssertHeader("X-Shout", "on").AssertCookie("seen", "1")
+	// A cache that ignored the middleware's Vary would give one origin's
+	// CORS headers to another.
+	if diff := cmp.Diff([]string{"Origin", "Accept"}, res.Header.Values("Vary")); diff != "" {
+		t.Errorf("Vary differs (-want +got):\n%s", diff)
+	}
 	c.Get("/blocked").AssertForbidden().AssertSee("blocked")
 	c.Get("/stream").AssertOK().AssertSee("streamed").AssertHeader("X-Shout", "on")
 }
