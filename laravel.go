@@ -56,6 +56,10 @@ type Options struct {
 	Errors web.Errors
 	// Logger receives the request log and reported errors. Nil logs to
 	// standard error as LOG_LEVEL and LOG_FORMAT say.
+	//
+	// The request log has one info line per request, with its status and
+	// duration. A request whose client left before the response was ready
+	// shows nginx's status 499, which no client receives.
 	Logger *slog.Logger
 	// Views holds the views, such as an embed.FS for a binary that carries
 	// its own. Nil reads them from resources/views in the base path.

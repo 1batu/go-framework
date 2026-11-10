@@ -6,11 +6,10 @@
     - [Formats](#formats)
 - [Writing log messages](#writing-log-messages)
     - [Structured fields](#structured-fields)
-- [Request context](#request-context)
-    - [Request IDs](#request-ids)
     - [Adding context](#adding-context)
+- [Request IDs](#request-ids)
 - [Errors and panics](#errors-and-panics)
-- [Framework log lines](#framework-log-lines)
+- [The request log](#the-request-log)
 - [Sending logs elsewhere](#sending-logs-elsewhere)
 - [Testing](#testing)
 
@@ -38,12 +37,10 @@ LOG_FORMAT=text
 
 | Level | Use it for |
 | --- | --- |
-| `debug` | Detail that helps while you develop, and that production doesn't need. |
+| `debug` | Detail that helps while you develop, and that production doesn't need. Laravel also [logs each query](database.md#logging-queries) at this level. |
 | `info` | Things that happened as they should, such as a request or a placed order. This is the default. |
 | `warning` | Something unexpected that the application handled. |
 | `error` | A failure that someone should look at. |
-
-`warn` means the same as `warning`. Laravel also accepts the other level names that syslog defines, and maps each to the nearest of these four: `notice` is `info`, and `critical`, `alert`, and `emergency` are `error`.
 
 <a name="formats"></a>
 ### Formats
@@ -110,17 +107,26 @@ Fields are pairs of a key and a value. For several fields that belong together, 
 ```go
 slog.InfoContext(ctx, "Order placed.",
 	"order", order.ID,
-	slog.Group("customer", "id", user.ID, "plan", user.Plan),
+	slog.Group("customer", "id", user.ID, "email", user.Email),
 )
 ```
 
 Don't log secrets or personal data that you wouldn't store, such as passwords, tokens, and card numbers. Logs often live longer and travel further than the database they describe.
 
-<a name="request-context"></a>
-## Request context
+<a name="adding-context"></a>
+### Adding context
+
+To add the same fields to several messages, make a logger that has them with `slog.With`, and log through it:
+
+```go
+log := slog.With("order", order.ID, "customer", user.ID)
+
+log.InfoContext(ctx, "Payment authorized.")
+log.InfoContext(ctx, "Receipt sent.")
+```
 
 <a name="request-ids"></a>
-### Request IDs
+## Request IDs
 
 Laravel gives each request an ID and adds it, as `request_id`, to every message logged with that request's context. Searching your logs for one ID finds everything the request did, in order:
 
@@ -136,18 +142,6 @@ When a request arrives with an `X-Request-Id` header, as it does behind most loa
 
 A handler reads the ID with `r.ID()`, and code that has only a context reads it with `web.RequestID(ctx)`.
 
-<a name="adding-context"></a>
-### Adding context
-
-To add the same fields to several messages, make a logger that has them with `slog.With`, and log through it:
-
-```go
-log := slog.With("order", order.ID, "customer", user.ID)
-
-log.InfoContext(ctx, "Payment authorized.")
-log.InfoContext(ctx, "Receipt sent.")
-```
-
 <a name="errors-and-panics"></a>
 ## Errors and panics
 
@@ -157,8 +151,8 @@ Log an error yourself only when you handle it and carry on. [`r.Report`](errors.
 
 Log an error or return it, and not both. An error that is logged at every level it passes through appears in your logs several times, and each copy looks like a separate failure.
 
-<a name="framework-log-lines"></a>
-## Framework log lines
+<a name="the-request-log"></a>
+## The request log
 
 Laravel writes one `info` line when each request finishes, with the method, the path, the status, and how long the response took in milliseconds:
 
@@ -172,13 +166,7 @@ While you develop, with `APP_ENV=local` and the `text` format, the request lines
 GET     /users/7  200  1.5ms
 ```
 
-Other messages keep their `key=value` pairs, and every other environment logs the full request line.
-
-A request whose visitor left before the response was ready shows the status `499`, which no client receives. It's the status nginx logs for the same event.
-
-Requests to the [health route](routing.md#the-health-route) are logged at the `debug` level, so a load balancer that checks every few seconds doesn't fill your logs.
-
-To quiet the request lines, raise `LOG_LEVEL` to `warning`. You'll still see every reported error.
+To quiet the request lines, raise `LOG_LEVEL` to `warning`. You'll still see every reported error. Requests to the [health route](routing.md#the-health-route) are logged at the `debug` level, so a load balancer that checks every few seconds doesn't fill your logs.
 
 <a name="sending-logs-elsewhere"></a>
 ## Sending logs elsewhere

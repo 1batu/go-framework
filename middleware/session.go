@@ -20,7 +20,8 @@ import (
 type StartSession struct {
 	// Store keeps the sessions' data. Nil keeps each session in its own
 	// cookie, which needs SESSION_DRIVER to be cookie and the
-	// [EncryptCookies] middleware around this one.
+	// [EncryptCookies] middleware around this one. With a Store,
+	// SESSION_DRIVER may name any driver, such as redis.
 	Store session.Store
 }
 

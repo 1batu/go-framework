@@ -23,7 +23,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-When something goes wrong in a handler or a middleware, return `web.Fail(err)`. Laravel turns the error into a response: a page for a browser, JSON for an API client. It logs the error when the fault is your application's, and it keeps the details away from visitors.
+Things go wrong in every application: a database goes away, a visitor asks for a post that doesn't exist, a form arrives half filled in. When something goes wrong in a handler or a middleware, return `web.Fail(err)`. Laravel turns the error into a response, a page for a browser and JSON for an API client. It logs the error when the fault is your application's, and it keeps the details away from visitors.
 
 The code your handlers call returns errors as Go code always does. Only the handler, which answers the request, turns an error into a response. A new application handles errors this way with no setup. This guide covers how an error chooses its response, and how to change what Laravel reports and renders.
 
@@ -108,8 +108,6 @@ if err != nil {
 
 The [database](database.md#handling-errors) works this way: a query that finds no row returns a `*db.NotFoundError`, which responds with a `404`. Its message names the table, so outside debug mode the visitor sees only "Not Found".
 
-`web.StatusOf(err)` returns the status that an error responds with, which is `500` for an error without the method.
-
 > [!WARNING]
 > A response with a status below `500` shows the error's message to the visitor, and that includes any context you wrapped around it. Write those messages for the visitor, and wrap a client error only with words you'd show them.
 
@@ -142,8 +140,6 @@ func (subscriptionRequired) Respond(r *web.Request) *web.Response {
 	return web.RedirectRoute("billing.plans", nil)
 }
 ```
-
-When `Respond` returns `nil` or a `web.Fail` response, Laravel renders the original error as it renders any other.
 
 <a name="http-errors"></a>
 ## HTTP errors
@@ -215,14 +211,14 @@ Fail when the request can't be answered. An outcome your application expects, su
 <a name="reporting-and-carrying-on"></a>
 ### Reporting and carrying on
 
-Sometimes a failure shouldn't fail the request. If the welcome email can't be sent, the account still exists. `r.Report` logs the error and passes it to your [report hook](#reporting-errors), as a server error passed to `web.Fail` is, and the handler carries on:
+Sometimes a failure shouldn't fail the request. If the search index can't be updated, the post is still saved. `r.Report` logs the error and passes it to your [report hook](#reporting-errors), as a server error passed to `web.Fail` is, and the handler carries on:
 
 ```go
-if err := mailer.SendWelcome(r.Context(), user); err != nil {
-	r.Report(fmt.Errorf("sending the welcome email to user %d: %w", user.ID, err))
+if err := store.IndexPost(r.Context(), post); err != nil {
+	r.Report(fmt.Errorf("indexing post %d for search: %w", post.ID, err))
 }
 
-return web.Created(user)
+return web.Created(post)
 ```
 
 <a name="panics"></a>
@@ -245,11 +241,9 @@ Laravel renders an error for the client that sent the request. A request that [e
 }
 ```
 
-In debug mode, a server error's JSON also has an `exception` key with the error's Go type, and a panic's has its `trace`.
-
 Every other request receives a small HTML page with the status and the message. For a server error outside debug mode, both forms say "Server Error" and nothing more.
 
-To show pages in your application's own design, [render errors yourself](#rendering-errors).
+To show an error page in your application's own design, create a view named for the status, such as `resources/views/errors/404.html`, as [Views](views.md#error-pages) describes. An Inertia application renders errors with the page component that its middleware's `ErrorPage` field names, as [Inertia](inertia.md#error-pages) describes. For any other change, [render errors yourself](#rendering-errors).
 
 <a name="customizing-the-error-handler"></a>
 ## Customizing the error handler
@@ -288,14 +282,13 @@ The sections below define each function in the same package.
 <a name="reporting-errors"></a>
 ### Reporting errors
 
-Laravel reports server errors, which are those with a status of `500` or above, and leaves client errors such as a `404` alone. It also leaves alone an [HTTP error](#http-errors) without a cause, such as `web.Abort(http.StatusServiceUnavailable)`, since the handler chose that status on purpose. It also leaves alone an error that the [end of the request's context](context.md#when-a-request-ends) caused, such as a query that stopped when the visitor left. A route's timeout is reported once, as a `503`. To report is to log the error at the `ERROR` level with the request's method and path. `Report` is called after that, with the request and the error, so it's where you send the error to an error tracker:
+Laravel reports server errors, which are those with a status of `500` or above, and leaves client errors such as a `404` alone. It also leaves alone an [HTTP error](#http-errors) without a cause, which the handler chose on purpose, and an error caused by the visitor leaving, such as a query that [stopped with the request](context.md#when-a-request-ends).
+
+To report an error, Laravel logs it at the `error` level with the request's method and path, then calls your `Report` function with the request and the error. That's where you send the error to an error tracker:
 
 ```go
 func reportError(r *web.Request, err error) {
-	tracker.Capture(r.Context(), err, tracker.Tags{
-		"route":      r.Route().Name,
-		"request_id": r.ID(),
-	})
+	// Send err to your error tracker, tagged with r.Route().Name and r.ID()...
 }
 ```
 
@@ -313,28 +306,24 @@ func ignoreError(err error) bool {
 <a name="rendering-errors"></a>
 ### Rendering errors
 
-`Render` returns the response for an error, or `nil` to let Laravel render it. Use it to show error pages in your own design, or to send one kind of error somewhere else:
+`Render` returns the response for an error, or `nil` to let Laravel render it. It runs for every error, including a `404` for a path that no route matches. Say your blog moved to its own domain. This function sends the old addresses there, and leaves every other error to Laravel:
 
 ```go
-func renderError(r *web.Request, err error) *web.Response {
-	if r.ExpectsJSON() {
-		return nil
-	}
+import (
+	"net/http"
+	"strings"
+)
 
-	switch status := web.StatusOf(err); status {
-	case http.StatusNotFound:
-		return web.HTML(pages.NotFound()).WithStatus(status)
-	case http.StatusInternalServerError:
-		return web.HTML(pages.ServerError()).WithStatus(status)
+func renderError(r *web.Request, err error) *web.Response {
+	if web.StatusOf(err) == http.StatusNotFound && strings.HasPrefix(r.URL.Path, "/blog/") {
+		return web.Redirect("https://blog.example.com" + strings.TrimPrefix(r.URL.Path, "/blog"))
 	}
 
 	return nil
 }
 ```
 
-`Render` runs for every error, including a `404` for a path that no route matches. Don't show `err.Error()` on a server error's page. Outside debug mode it's the detail that Laravel's own page leaves out.
-
-If the response that `Render` returns can't be built, such as JSON that fails to encode, Laravel falls back to its own error page, so a broken error page never hides the error behind it.
+`web.StatusOf` returns the status an error responds with. When `Render` builds a page of its own, show `web.PublicMessage(r, err)` rather than `err.Error()`. Outside debug mode, it hides the details of a server error, as Laravel's own page does.
 
 <a name="adjusting-every-error-response"></a>
 ### Adjusting every error response

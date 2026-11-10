@@ -12,7 +12,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-A cookie is a small value that your application asks the visitor's browser to keep and send back with each request, such as the theme they chose or whether they dismissed a banner. A cookie in Laravel is Go's own `http.Cookie`, and the `cookie` package builds one with the attributes most cookies want.
+Sometimes your application needs to remember a small choice in the visitor's own browser, such as the theme they picked or whether they dismissed a banner. A cookie holds that value, and the browser sends it back with every request. A cookie in Laravel is Go's own `http.Cookie`, and the `cookie` package builds one with the attributes most cookies want.
 
 Routes in the `web` [middleware group](middleware.md#middleware-groups) encrypt their cookies, so visitors can't read or change the values. Routes outside it, such as your API's, send cookies as they are. For data that should stay on your server, use the [session](session.md).
 
@@ -98,11 +98,9 @@ return web.Text("Saved").WithCookie(embed)
 | `HttpOnly` | `HttpOnly` | Hides the cookie from JavaScript. Set it to `false` to let scripts read the cookie. |
 | `SameSite` | `SameSite` | Whether the browser sends the cookie with requests from other sites: `http.SameSiteLaxMode`, `http.SameSiteStrictMode`, or `http.SameSiteNoneMode`. |
 
-The cookies that the `cookie` package builds are `HttpOnly`. When Laravel sends a response, each cookie takes your [session cookie's](session.md#configuration) `Path`, `Domain`, and `SameSite` attributes unless you set them yourself, and it is `Secure` when the session cookie is. These defaults are right for most cookies, so you'll usually choose only the name, the value, and the lifetime.
+The cookies that the `cookie` package builds are `HttpOnly`. When Laravel sends a response, each cookie takes your [session cookie's](session.md#configuration) `Path`, `Domain`, and `SameSite` attributes unless you set them yourself, and it is `Secure` when the session cookie is. These defaults are right for most cookies, so you'll usually choose only the name, the value, and the lifetime. A value may hold any text.
 
-A cookie's value may hold any text. Laravel percent-encodes it when it sends the cookie and decodes it when the browser sends it back.
-
-Browsers ignore a cookie over 4096 bytes, counting its name and its encoded value. When a cookie grows past that, Laravel fails the request in [debug mode](errors.md#debug-mode) and in tests, and otherwise reports the error, so you find out before visitors lose the cookie.
+Browsers ignore a cookie over 4096 bytes. When a cookie grows past that, Laravel fails the request in [debug mode](errors.md#debug-mode) and in tests, and reports the error otherwise, so you find out before visitors lose the cookie.
 
 <a name="deleting-cookies"></a>
 ### Deleting cookies
@@ -128,8 +126,6 @@ return web.Text("Dismissed").WithCookie(tour)
 ## Cookies and encryption
 
 The `EncryptCookies` middleware, the first in the `web` middleware group, encrypts the cookies on each response with your application's [encryption key](encryption.md#configuration). When the browser sends them back, the middleware decrypts them before your handler runs. If a value doesn't decrypt, such as one the visitor edited, the middleware drops the cookie, and `r.Cookie` returns `http.ErrNoCookie` as if the browser hadn't sent it.
-
-Each value is encrypted for its own cookie, so a visitor can't copy one cookie's value into another.
 
 Encryption makes a value about twice as long, so an encrypted cookie reaches the [4096-byte limit](#cookie-attributes) of browsers sooner.
 
