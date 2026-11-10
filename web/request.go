@@ -494,7 +494,7 @@ func (r *Request) finishCookie(c *http.Cookie) *http.Cookie {
 // HasValidSignature reports whether the request's URL carries a signature
 // that matches it and hasn't expired.
 func (r *Request) HasValidSignature() bool {
-	return r.URLs().Verify(r.URL.EscapedPath(), r.URL.RawQuery) == nil
+	return r.URLs().Verify(r.URL) == nil
 }
 
 // Limits returns the limits on what the request may send.

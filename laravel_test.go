@@ -129,8 +129,11 @@ func TestURLsAreRootedAtTheApplicationURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, query, _ := strings.Cut(strings.TrimPrefix(signed, "https://example.com"), "?")
-	if err := app.URLs().Verify(path, query); err != nil {
+	request, err := url.Parse(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.URLs().Verify(request); err != nil {
 		t.Errorf("the signed URL %s doesn't verify: %v", signed, err)
 	}
 }

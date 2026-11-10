@@ -2,6 +2,7 @@ package urls
 
 import (
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func TestSignedURLsMatchLaravelClassic(t *testing.T) {
 	}
 
 	_, query, _ := strings.Cut(signed, "?")
-	if err := g.Verify("/invoices/1", query); err != nil {
+	if err := g.Verify(at("/invoices/1", query)); err != nil {
 		t.Errorf("Verify = %v", err)
 	}
 }
@@ -50,13 +51,13 @@ func TestVerify(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		if err := g.Verify(test.path, test.query); !errors.Is(err, test.want) {
+		if err := g.Verify(at(test.path, test.query)); !errors.Is(err, test.want) {
 			t.Errorf("%s: Verify = %v, want %v", test.name, err, test.want)
 		}
 	}
 
 	g.now = func() time.Time { return time.Unix(1_900_000_000, 0).Add(time.Hour + time.Second) }
-	if err := g.Verify("/invoices/1", query); !errors.Is(err, ErrExpired) {
+	if err := g.Verify(at("/invoices/1", query)); !errors.Is(err, ErrExpired) {
 		t.Errorf("past the expiry: Verify = %v, want ErrExpired", err)
 	}
 }
@@ -67,19 +68,19 @@ func TestVerifyIgnoresListedParametersButNeverTheExpiry(t *testing.T) {
 	signed, _ := g.TemporarySignedRoute("invoices", time.Hour, Params{"invoice": 1})
 	_, query, _ := strings.Cut(signed, "?")
 
-	if err := g.Verify("/invoices/1", query+"&utm_source=mail"); err != nil {
+	if err := g.Verify(at("/invoices/1", query+"&utm_source=mail")); err != nil {
 		t.Errorf("an ignored parameter: Verify = %v", err)
 	}
 
-	if err := g.Verify("/invoices/1", query+"&ref=home"); !errors.Is(err, ErrInvalidSignature) {
+	if err := g.Verify(at("/invoices/1", query+"&ref=home")); !errors.Is(err, ErrInvalidSignature) {
 		t.Errorf("an unlisted parameter: Verify = %v, want ErrInvalidSignature", err)
 	}
-	if err := g.Verify("/invoices/1", query+"&ref=home&utm_source=mail", "ref"); err != nil {
+	if err := g.Verify(at("/invoices/1", query+"&ref=home&utm_source=mail"), "ref"); err != nil {
 		t.Errorf("a parameter ignored for this call: Verify = %v", err)
 	}
 
 	later := strings.Replace(query, "expires=1900003600", "expires=9999999999", 1)
-	if err := g.Verify("/invoices/1", later); !errors.Is(err, ErrInvalidSignature) {
+	if err := g.Verify(at("/invoices/1", later)); !errors.Is(err, ErrInvalidSignature) {
 		t.Errorf("a changed expiry: Verify = %v, want ErrInvalidSignature", err)
 	}
 }
@@ -115,7 +116,7 @@ func TestPreviousKeysVerifyButNeverSign(t *testing.T) {
 	rotated := generator()
 	rotated.Key, rotated.PreviousKeys = "base64:bmV3", []string{old.Key}
 
-	if err := rotated.Verify("/invoices/1", query); err != nil {
+	if err := rotated.Verify(at("/invoices/1", query)); err != nil {
 		t.Errorf("a URL signed by the previous key: Verify = %v", err)
 	}
 	if resigned, _ := rotated.SignedRoute("invoices", Params{"invoice": 1}); resigned == signed {
@@ -141,8 +142,13 @@ func TestSignedRoutesVerifyOnTheirOwnHost(t *testing.T) {
 		}
 
 		_, query, _ := strings.Cut(link, "?")
-		if err := g.WithRoot(test.root).Verify(test.path, query); err != nil {
+		if err := g.WithRoot(test.root).Verify(at(test.path, query)); err != nil {
 			t.Errorf("Verify(%q) from %s = %v, want nil", link, test.root, err)
 		}
 	}
+}
+
+// at returns the URL a request for path and query arrives with.
+func at(path, query string) *url.URL {
+	return &url.URL{Path: path, RawQuery: query}
 }

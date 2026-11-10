@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,18 +64,18 @@ func (g *Generator) signedRoute(name string, params, signed Params) (string, err
 	return link + separator + "signature=" + hex.EncodeToString(mac(g.Key, link)), nil
 }
 
-// Verify checks the signature of the URL made of the path and raw query a
-// request arrived with. It returns [ErrInvalidSignature] or [ErrExpired] when
+// Verify checks the signature of the URL a request arrived with, its path
+// as sent and its raw query. It returns [ErrInvalidSignature] or [ErrExpired] when
 // the URL can't be trusted, and [crypt.ErrMissingKey] when there is no Key.
 // The query parameters named in ignore may have changed, as those in
 // g.Ignore may.
-func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
+func (g *Generator) Verify(link *url.URL, ignore ...string) error {
 	if g.Key == "" {
 		return crypt.ErrMissingKey
 	}
 
 	var signatures, expiries, kept []string
-	for pair := range strings.SplitSeq(rawQuery, "&") {
+	for pair := range strings.SplitSeq(link.RawQuery, "&") {
 		name, value, _ := strings.Cut(pair, "=")
 		switch {
 		case name == "signature":
@@ -91,9 +92,9 @@ func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
 		return ErrInvalidSignature
 	}
 
-	link := join(g.Root, path)
+	signed := join(g.Root, link.EscapedPath())
 	if len(kept) > 0 {
-		link += "?" + strings.Join(kept, "&")
+		signed += "?" + strings.Join(kept, "&")
 	}
 
 	given, err := hex.DecodeString(signatures[0])
@@ -103,7 +104,7 @@ func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
 	valid := false
 	for _, key := range append([]string{g.Key}, g.PreviousKeys...) {
 		// Every key is checked, so the time taken doesn't say which matched.
-		if hmac.Equal(given, mac(key, link)) {
+		if hmac.Equal(given, mac(key, signed)) {
 			valid = true
 		}
 	}
