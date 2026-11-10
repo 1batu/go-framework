@@ -33,20 +33,33 @@ import (
 //	m.Web.Append(inertia.Middleware{Share: shared, ErrorPage: "Error"})
 //
 // Every field is optional.
+//
+// After a PUT, PATCH, or DELETE request from Inertia's client, the
+// middleware turns a 302 into a 303, so the client follows the redirect with
+// a GET request.
 type Middleware struct {
 	// RootView is the view that holds a full page visit's HTML. Empty means
 	// app, resources/views/app.html.
 	RootView string
 	// Share returns the props every page receives, such as the signed-in
-	// user. It runs before the handler.
+	// user. It runs before the handler, and an error it returns fails the
+	// request. A page's own prop replaces a shared prop of the same name,
+	// and a page's key with dots adds to one, so a page's auth.can joins a
+	// shared auth, even when auth is a Func.
 	Share func(r *web.Request) (Props, error)
 	// Version returns the asset version. When it changes, the client loads
-	// the next page in full, to pick up the new assets. Nil means a hash of
-	// the Vite build's manifest.
+	// the next page in full, to pick up the new assets. The middleware
+	// answers that visit without running the handler, and the session keeps
+	// its flash data for the reload. Nil means a hash of the Vite build's
+	// manifest.
 	Version func(r *web.Request) string
 	// ErrorPage is the page component that renders error responses, such
-	// as Error. It receives status and message props. Empty means errors
-	// render as they do on other routes.
+	// as Error. It receives status and message props along with the shared
+	// props. A request that expects JSON, and a server error in debug mode,
+	// render as they do on other routes. When the page itself fails, such as
+	// when a shared prop returns an error, the failure is reported and the
+	// error renders as it would without the page. Empty means errors render
+	// as they do on other routes.
 	ErrorPage string
 	// EncryptHistory encrypts every page's state in the browser's history.
 	EncryptHistory bool
