@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -130,14 +129,7 @@ func (k *Kernel) init() {
 
 		k.assets = vite.New(cmp.Or(k.Public, "public"))
 		k.assets.Cache = !app.Debug
-
-		if k.Views != nil {
-			funcs := viewHelpers()
-			funcs["vite"] = k.viteTags
-			funcs["viteReactRefresh"] = k.assets.ReactRefresh
-			maps.Copy(funcs, k.ViewFuncs)
-			k.viewEngine = &view.Engine{FS: k.Views, Funcs: funcs, Reload: app.Debug}
-		}
+		k.viewEngine = k.newViewEngine()
 	})
 }
 
