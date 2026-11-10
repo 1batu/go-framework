@@ -118,7 +118,7 @@ The `config` package's documentation lists every field with the variable it read
 
 Your application has settings of its own, such as an API key for a payment provider. Read them from the same environment that Laravel reads, so they come from `.env` on your machine and from the process on your servers.
 
-`config.ReadEnv` returns the environment, and `config.FromEnv` builds Laravel's configuration from it. Read your own variables in between, then pass the configuration to your application's options. In the skeleton, this code replaces `main` in `main.go`:
+`config.ReadEnv` returns the environment, and `config.FromEnv` builds Laravel's configuration from it. Pass `ReadEnv` the directory that `config.Root` returns, which is where Laravel reads `.env`, so your settings come from the same file even when you start the application from a subdirectory. Read your own variables after `FromEnv`, then pass the configuration to your application's options. In the skeleton, this code replaces `main` in `main.go`:
 
 ```go
 package main
@@ -135,9 +135,9 @@ import (
 )
 
 func main() {
-	env := config.ReadEnv(".")
+	env := config.ReadEnv(config.Root())
 	cfg := config.FromEnv(env)
-	stripeKey := env.Require("STRIPE_KEY")
+	stripeKey := env.String("STRIPE_KEY", "")
 	currency := env.String("BILLING_CURRENCY", "usd")
 	if err := env.Err(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -151,7 +151,9 @@ func main() {
 }
 ```
 
-`Require` reports a problem when the variable isn't set, and `String`, `Int`, `Bool`, and `List` return a fallback instead. None of them fails where you call it. The environment collects the problems, and `Err` returns them all, so the application reports your invalid settings together with Laravel's.
+`String`, `Int`, `Bool`, and `List` return a fallback when the variable isn't set. None of them fails where you call it. When a variable holds a value they can't read, the environment records the problem, and `Err` returns every problem at once, so the application reports your invalid settings together with Laravel's.
+
+Give a secret such as `STRIPE_KEY` an empty fallback, and have the code that uses it return an error that names the variable when it's empty, as Laravel does for a missing `APP_KEY`. Don't make `main` exit when a secret is missing. `main` runs for every command, so on a fresh clone with no `.env` yet, `key:generate` would fail before it could create one.
 
 For a setting with a type of its own, `config.Value` takes a function that parses it:
 
