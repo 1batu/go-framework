@@ -80,7 +80,6 @@ type Routes struct {
 type App struct {
 	kernel *web.Kernel
 	router *routing.Router
-	logger *slog.Logger
 	// root is the directory that holds the .env file.
 	root string
 
@@ -154,7 +153,6 @@ func New(options Options) (*App, error) {
 			ViewFuncs: options.ViewFuncs,
 		},
 		router: router,
-		logger: logger,
 		root:   root,
 		stop:   sync.OnceFunc(func() { close(stop) }),
 	}, nil

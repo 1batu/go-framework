@@ -57,7 +57,7 @@ func Run(options Options) {
 // file's variables in the process's environment, so call it from main,
 // before the program starts other goroutines.
 func (a *App) Run(ctx context.Context) error {
-	slog.SetDefault(a.logger)
+	slog.SetDefault(a.kernel.Logger)
 
 	if err := config.ReadEnv(a.root).Export(); err != nil {
 		return err
