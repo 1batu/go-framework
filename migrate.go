@@ -103,11 +103,7 @@ func (a *App) createMissingDatabase(ctx context.Context, out *console.Output, fo
 	}
 
 	databaseURL := a.Config().Database.URL
-	name := databaseURL
-	if u, err := url.Parse(databaseURL); err == nil {
-		name = strings.TrimPrefix(u.Path, "/")
-	}
-
+	name := a.databaseName()
 	if !force {
 		if out.Input == nil {
 			return fmt.Errorf("database `%s` doesn't exist; use `--force` to create it", name)
@@ -132,10 +128,23 @@ func (a *App) createMissingDatabase(ctx context.Context, out *console.Output, fo
 	return nil
 }
 
+// databaseName returns the name of the database that DATABASE_URL names.
+func (a *App) databaseName() string {
+	databaseURL := a.Config().Database.URL
+	if u, err := url.Parse(databaseURL); err == nil {
+		return strings.TrimPrefix(u.Path, "/")
+	}
+
+	return databaseURL
+}
+
 // migrationStatus lists each migration and whether it has run, then warns
 // about migration files that the application doesn't list.
 func (a *App) migrationStatus(ctx context.Context, out *console.Output) error {
 	statuses, err := db.Migrator{DB: a.DB(), Migrations: a.migrations}.Status(ctx)
+	if db.FailureOf(err) == db.MissingDatabase {
+		return fmt.Errorf("database `%s` doesn't exist; run `migrate` to create it", a.databaseName())
+	}
 	if err != nil {
 		return err
 	}

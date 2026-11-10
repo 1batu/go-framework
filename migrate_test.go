@@ -172,6 +172,9 @@ func TestMigrateCreatesAMissingDatabase(t *testing.T) {
 	})
 	app := migratingApp(t, t.TempDir(), u.String(), config.Local, commandMigrations)
 
+	if _, _, err := runCommand(t, app, "migrate:status"); err == nil || err.Error() != "database `"+name+"` doesn't exist; run `migrate` to create it" {
+		t.Errorf("migrate:status failed with %v", err)
+	}
 	_, _, err = runCommand(t, app, "migrate")
 	if err == nil || err.Error() != "database `"+name+"` doesn't exist; use `--force` to create it" {
 		t.Errorf("migrate without a terminal failed with %v", err)
