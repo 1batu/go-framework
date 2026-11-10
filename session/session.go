@@ -6,15 +6,16 @@
 //	r.Session().Put("locale", "fr")
 //	locale, _ := session.Value[string](r.Session(), "locale")
 //
-// Session data is stored as JSON, so a value read on a later request has its
-// JSON type: a number is a float64 and a struct is a map. [Value] converts it
-// back to the type you ask for.
+// Session data is kept as JSON, so a value read back has its JSON type: a
+// number is a float64 and a struct is a map. [Value] converts it back to the
+// type you ask for.
 package session
 
 import (
 	"cmp"
 	"crypto/rand"
 	"encoding/json/v2"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -102,14 +103,14 @@ func (s *Session) ID() string {
 	return s.id
 }
 
-// Get returns the value at key, or nil when there is none.
+// Get returns a copy of the value at key, or nil when there is none.
 func (s *Session) Get(key string) any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	value, _ := dot.Get(s.data, key)
 
-	return value
+	return jsonCopy(value)
 }
 
 // Value returns the session's value at key as a T. It reports false when the
@@ -125,7 +126,7 @@ func Value[T any](s *Session, key string) (T, bool) {
 		return typed, true
 	}
 
-	// A value loaded from storage has its JSON type, so decode it into T.
+	// The session holds JSON types, so decode the value into T.
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return zero, false
@@ -153,12 +154,29 @@ func (s *Session) Exists(key string) bool {
 	return ok
 }
 
-// Put stores value at key.
+// Put stores a copy of value at key. It panics when JSON can't encode the
+// value, such as a channel or a function.
 func (s *Session) Put(key string, value any) {
+	value = jsonCopy(value)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	dot.Set(s.data, key, value)
+}
+
+// jsonCopy returns value as a later request reads it back, and shares
+// nothing with the caller, so changing either leaves the other alone.
+func jsonCopy(value any) any {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		panic(fmt.Sprintf("session: a %T can't be stored: %v", value, err))
+	}
+
+	var decoded any
+	json.Unmarshal(encoded, &decoded)
+
+	return decoded
 }
 
 // Pull returns the value at key and removes it.
@@ -205,6 +223,8 @@ func (s *Session) All() map[string]any {
 
 // Flash stores value at key for the next request only.
 func (s *Session) Flash(key string, value any) {
+	value = jsonCopy(value)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -215,6 +235,8 @@ func (s *Session) Flash(key string, value any) {
 
 // Now stores value at key for the current request only.
 func (s *Session) Now(key string, value any) {
+	value = jsonCopy(value)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -284,29 +306,10 @@ const DefaultBag = "default"
 // them. The bag names the form on a page with several, and "" is
 // [DefaultBag]. Other bags flashed by the same request are kept.
 func (s *Session) FlashErrors(bag string, fields map[string][]string) {
-	// The bags are kept in the shape a stored session reads back, so a dot
-	// path such as errors.default.email finds the same value before and
-	// after the session is saved.
-	bags := map[string]any{}
-	for name, existing := range s.ErrorBags() {
-		bags[name] = jsonShape(existing)
-	}
-	bags[cmp.Or(bag, DefaultBag)] = jsonShape(fields)
+	bags := s.ErrorBags()
+	bags[cmp.Or(bag, DefaultBag)] = fields
 
 	s.Flash(errorsKey, bags)
-}
-
-func jsonShape(fields map[string][]string) map[string]any {
-	shaped := make(map[string]any, len(fields))
-	for field, messages := range fields {
-		list := make([]any, len(messages))
-		for i, message := range messages {
-			list[i] = message
-		}
-		shaped[field] = list
-	}
-
-	return shaped
 }
 
 // Errors returns the errors the previous request flashed for a bag, by

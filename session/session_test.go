@@ -45,6 +45,29 @@ func TestValueConvertsStoredJSONTypes(t *testing.T) {
 	}
 }
 
+func TestValuesReadFromTheSessionAreCopies(t *testing.T) {
+	s := session.New("", nil)
+	items := []string{"book"}
+	s.Put("cart", map[string]any{"items": items})
+	items[0] = "changed after Put"
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		cart, _ := session.Value[map[string]any](s, "cart")
+		cart["coupon"] = "SAVE10"
+	})
+	wg.Go(func() {
+		cart, _ := s.Get("cart").(map[string]any)
+		cart["items"] = nil
+	})
+	wg.Go(func() { s.All() })
+	wg.Wait()
+
+	if got := s.Get("cart"); !cmp.Equal(got, map[string]any{"items": []any{"book"}}) {
+		t.Errorf("Get(cart) = %v, want the cart as it was put", got)
+	}
+}
+
 func TestFlashDataLastsOneMoreRequest(t *testing.T) {
 	s := session.New("", nil)
 	s.Flash("status", "Saved.")
