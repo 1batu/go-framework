@@ -29,6 +29,9 @@ func carts(stack ...web.Middleware) func(route *routing.Router) {
 		route.Get("/cart", func(r *web.Request) *web.Response {
 			items, _ := session.Value[string](r.Session(), "cart.items")
 			status, _ := session.Value[string](r.Session(), "status")
+			if r.Query("keep") != "" {
+				r.Session().Reflash()
+			}
 
 			return web.Text("items=" + items + " status=" + status)
 		})
@@ -55,8 +58,10 @@ func TestSessionsLastAcrossRequestsOnEveryDriver(t *testing.T) {
 			client := serve(t, settings(), carts(middleware.EncryptCookies{}, middleware.StartSession{Store: store}))
 
 			first := client.Post("/cart", url.Values{"items": {"3"}}).AssertRedirect("/cart")
+			client.Get("/cart?keep=1").AssertSee("items=3 status=Saved.")
 			client.Get("/cart").AssertSee("items=3 status=Saved.")
-			last := client.Get("/cart").AssertSee("items=3 status=").AssertDontSee("Saved.")
+			client.Get("/cart").AssertSee("items=3 status=").AssertDontSee("Saved.")
+			last := client.Get("/previous").AssertSee("http://example.com/cart")
 
 			if first.Request.Session().Token() != last.Request.Session().Token() {
 				t.Error("the session's CSRF token changed between requests")
