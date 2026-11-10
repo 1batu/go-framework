@@ -340,7 +340,7 @@ route.Get("/pricing", pricing.Show).Middleware(middleware.CacheHeaders{
 
 `Public` lets shared caches such as a CDN store the response, and `Private` lets only the visitor's browser store it. Don't mark a page public when it shows anything about the signed-in visitor. `MaxAge` is how long the response stays fresh.
 
-With `ETag`, Laravel adds a hash of the body to the response. When the browser already has that version, Laravel answers with an empty `304 Not Modified` in place of the body. The handler still runs, so an ETag saves bandwidth, not work.
+With `ETag`, Laravel adds a hash of the body to the response. When the browser already has that version, Laravel answers with an empty `304 Not Modified` in place of the body. The handler still runs, so an ETag saves bandwidth, not work. When your handler sets an `ETag` header itself, such as one made from a post's version, Laravel compares that one instead.
 
 A `Cache-Control` header that your handler sets itself takes precedence over the middleware's.
 

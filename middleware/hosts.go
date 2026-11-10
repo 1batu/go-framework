@@ -38,13 +38,13 @@ func (m TrustHosts) Handle(r *web.Request, next web.Next) *web.Response {
 }
 
 func (m TrustHosts) trusts(host, appURL string) bool {
-	if len(m.Hosts) == 0 {
+	patterns := m.Hosts
+	if len(patterns) == 0 {
 		app := appHost(appURL)
-
-		return host == app || isSubdomain(host, app)
+		patterns = []string{app, "*." + app}
 	}
 
-	return slices.ContainsFunc(m.Hosts, func(pattern string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool {
 		pattern = strings.ToLower(pattern)
 		if parent, ok := strings.CutPrefix(pattern, "*."); ok {
 			return isSubdomain(host, parent)
@@ -60,7 +60,7 @@ func appHost(appURL string) string {
 		return ""
 	}
 
-	return strings.ToLower(parsed.Hostname())
+	return parsed.Hostname()
 }
 
 func isSubdomain(host, parent string) bool {
