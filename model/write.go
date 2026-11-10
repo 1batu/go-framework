@@ -236,6 +236,7 @@ func Upsert[T any](ctx context.Context, conn *db.DB, models []T, unique []string
 	}
 
 	if len(update) == 0 {
+		update = []string{}
 		for _, f := range columns {
 			if f.column != s.key.column && (s.createdAt == nil || f.column != s.createdAt.column) && !slices.Contains(unique, f.column) {
 				update = append(update, f.column)

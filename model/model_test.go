@@ -70,6 +70,8 @@ func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 			for _, statement := range []string{
 				"drop table if exists modeltest_posts",
 				"create table modeltest_posts (id " + id + ", title varchar(255) not null, slug varchar(255) not null unique, body text null, votes integer not null default 0, status varchar(20) not null default 'draft', published_at " + timestamp + " null, created_at " + timestamp + " null, updated_at " + timestamp + " null)",
+				"drop table if exists modeltest_follows",
+				"create table modeltest_follows (id " + id + ", user_id integer not null, followed_id integer not null, created_at " + timestamp + " null, unique (user_id, followed_id))",
 			} {
 				if _, err := conn.Exec(t.Context(), statement); err != nil {
 					t.Fatalf("%s: %v", statement, err)
@@ -476,6 +478,38 @@ func TestFirstOrCreateInATransactionReturnsARowAnotherRequestCommitted(t *testin
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+type Follow struct {
+	ID         int64
+	UserID     int64
+	FollowedID int64
+	CreatedAt  time.Time
+}
+
+func (Follow) TableName() string { return "modeltest_follows" }
+
+func TestUpsertWithNothingToUpdateKeepsTheRow(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		if conn.Dialect() == db.MySQL || conn.Dialect() == db.MariaDB {
+			t.Skip("db.Upsert writes invalid SQL on MySQL and MariaDB when no column is to be updated")
+		}
+		ctx := t.Context()
+
+		for _, follow := range []Follow{{UserID: 1, FollowedID: 2, CreatedAt: published}, {UserID: 1, FollowedID: 2}} {
+			if _, err := model.Upsert(ctx, conn, []Follow{follow}, []string{"user_id", "followed_id"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		follows, err := model.Query[Follow](conn).Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(follows) != 1 || !follows[0].CreatedAt.Equal(published) {
+			t.Errorf("the follows are %+v, want one created at %v", follows, published)
 		}
 	})
 }
