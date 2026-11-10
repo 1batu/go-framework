@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"reflect"
 	"slices"
@@ -123,23 +124,38 @@ func (g *Generator) Route(name string, params Params) (string, error) {
 
 // SignedRoute returns the URL to a named route with a signature. The
 // ValidateSignature middleware rejects the URL once anything in it changes.
+// It fails as Route does, and when params has a value named signature or
+// expires, which a signed URL keeps for itself.
 func (g *Generator) SignedRoute(name string, params Params) (string, error) {
-	link, err := g.Route(name, params)
-	if err != nil {
-		return "", err
-	}
-
-	return g.sign(link), nil
+	return g.signedRoute(name, params, Params{})
 }
 
 // TemporarySignedRoute returns a signed URL that stops working after lifetime.
 func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, params Params) (string, error) {
-	withExpiry := Params{"expires": g.time().Add(lifetime).Unix()}
-	for key, value := range params {
-		withExpiry[key] = value
+	return g.signedRoute(name, params, Params{"expires": g.time().Add(lifetime).Unix()})
+}
+
+// signedRoute signs the URL to a named route with params and the signed
+// URL's own parameters.
+func (g *Generator) signedRoute(name string, params, signed Params) (string, error) {
+	for _, reserved := range []string{"signature", "expires"} {
+		if _, ok := params[reserved]; ok {
+			return "", fmt.Errorf("urls: route %q: %q is reserved in signed URLs, so rename the parameter", name, reserved)
+		}
+	}
+	maps.Copy(signed, params)
+
+	link, err := g.Route(name, signed)
+	if err != nil {
+		return "", err
 	}
 
-	return g.SignedRoute(name, withExpiry)
+	separator := "?"
+	if strings.Contains(link, "?") {
+		separator = "&"
+	}
+
+	return link + separator + "signature=" + hex.EncodeToString(mac(g.Key, link)), nil
 }
 
 // Verify checks the signature of the URL made of the path and raw query a
@@ -201,15 +217,6 @@ func (g *Generator) Verify(path, rawQuery string, ignore ...string) error {
 	}
 
 	return nil
-}
-
-func (g *Generator) sign(link string) string {
-	separator := "?"
-	if strings.Contains(link, "?") {
-		separator = "&"
-	}
-
-	return link + separator + "signature=" + hex.EncodeToString(mac(g.Key, link))
 }
 
 func (g *Generator) lookup(name string) (Route, bool) {

@@ -216,6 +216,8 @@ link, err := r.URLs().TemporarySignedRoute("invoices.download", 30*time.Minute, 
 // "http://example.com/invoices/7/download?expires=1794268800&signature=9b3c..."
 ```
 
+A signed URL keeps the `signature` and `expires` query parameters for itself, so both methods return an error when `urls.Params` has a value with either name.
+
 The signature covers the scheme, the host, the path, and the query string. A signed URL proves that your application made the link. It doesn't hide what's in it, so don't put a secret in a parameter.
 
 > [!NOTE]

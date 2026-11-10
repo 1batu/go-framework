@@ -182,6 +182,20 @@ func TestVerifyIgnoresListedParametersButNeverTheExpiry(t *testing.T) {
 	}
 }
 
+func TestSignedURLsReserveTheirOwnParameters(t *testing.T) {
+	g := generator()
+
+	if _, err := g.SignedRoute("invoices", Params{"invoice": 1, "expires": "2026-12-01"}); err == nil || !strings.Contains(err.Error(), `"expires" is reserved`) {
+		t.Errorf("SignedRoute with an expires parameter: err = %v", err)
+	}
+	if _, err := g.TemporarySignedRoute("invoices", time.Hour, Params{"invoice": 1, "expires": 0}); err == nil || !strings.Contains(err.Error(), `"expires" is reserved`) {
+		t.Errorf("TemporarySignedRoute with an expires parameter: err = %v", err)
+	}
+	if _, err := g.SignedRoute("invoices", Params{"invoice": 1, "signature": "abc"}); err == nil || !strings.Contains(err.Error(), `"signature" is reserved`) {
+		t.Errorf("SignedRoute with a signature parameter: err = %v", err)
+	}
+}
+
 func TestPreviousKeysVerifyButNeverSign(t *testing.T) {
 	old := generator()
 	signed, _ := old.SignedRoute("invoices", Params{"invoice": 1})
