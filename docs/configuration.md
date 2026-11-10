@@ -118,13 +118,14 @@ The `config` package's documentation lists every field with the variable it read
 
 Your application has settings of its own, such as an API key for a payment provider. Read them from the same environment that Laravel reads, so they come from `.env` on your machine and from the process on your servers.
 
-`config.ReadEnv` returns the environment, and `config.FromEnv` builds Laravel's configuration from it. Read your own variables in between, then pass the configuration to your application's options. In the skeleton, this code replaces the body of `run` in `main.go`:
+`config.ReadEnv` returns the environment, and `config.FromEnv` builds Laravel's configuration from it. Read your own variables in between, then pass the configuration to your application's options. In the skeleton, this code replaces `main` in `main.go`:
 
 ```go
 package main
 
 import (
-	"context"
+	"fmt"
+	"os"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
@@ -133,24 +134,20 @@ import (
 	"app/bootstrap"
 )
 
-func run() error {
+func main() {
 	env := config.ReadEnv(".")
 	cfg := config.FromEnv(env)
 	stripeKey := env.Require("STRIPE_KEY")
 	currency := env.String("BILLING_CURRENCY", "usd")
 	if err := env.Err(); err != nil {
-		return err
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 
 	options := bootstrap.Options(billing.NewClient(stripeKey, currency))
 	options.Config = cfg
 
-	app, err := laravel.New(options)
-	if err != nil {
-		return err
-	}
-
-	return app.Run(context.Background())
+	laravel.Run(options)
 }
 ```
 

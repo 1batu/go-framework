@@ -33,6 +33,26 @@ Commands:
 Run a command with --help to see its options.
 `
 
+// Run builds the application that options describe and runs the command
+// the command line names, as [App.Run] does. It is all that main needs:
+//
+//	func main() {
+//		laravel.Run(bootstrap.Options())
+//	}
+//
+// When the application can't be built or the command fails, Run prints the
+// error to standard error and exits with status 1.
+func Run(options Options) {
+	app, err := New(options)
+	if err == nil {
+		err = app.Run(context.Background())
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
 // Run runs the command the command line names and returns when it is done.
 // With no command it serves the application until ctx is done or the
 // process is told to stop.

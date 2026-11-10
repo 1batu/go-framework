@@ -4,19 +4,12 @@
 // An application describes itself with [Options], and main runs it:
 //
 //	func main() {
-//		app, err := laravel.New(laravel.Options{
+//		laravel.Run(laravel.Options{
 //			Routes: laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
 //		})
-//		if err != nil {
-//			log.Fatal(err)
-//		}
-//
-//		if err := app.Run(context.Background()); err != nil {
-//			log.Fatal(err)
-//		}
 //	}
 //
-// Run reads the command from the command line: serve, which is the default,
+// [Run] reads the command from the command line: serve, which is the default,
 // route:list, or key:generate. The application is also a plain handler, so
 // [http.Server] and [net/http/httptest] take it as it is.
 package laravel
