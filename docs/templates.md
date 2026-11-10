@@ -11,6 +11,7 @@
 - [Layouts](#layouts)
     - [Including views](#including-views)
 - [Laravel's helpers](#laravels-helpers)
+    - [Assets with Vite](#assets-with-vite)
     - [URLs](#urls)
     - [Forms and CSRF](#forms-and-csrf)
     - [Validation errors and old input](#validation-errors-and-old-input)
@@ -201,6 +202,22 @@ Every view may call these functions, which know the current request:
 | `{{error "title"}}` | The field's first validation error, or nothing |
 | `{{errors}}` | Every field's validation errors |
 | `{{session "status"}}` | A value from the session |
+| `{{vite "resources/js/app.tsx"}}` | The tags that load Vite entry points |
+| `{{viteReactRefresh}}` | React Fast Refresh, while Vite's development server runs |
+
+<a name="assets-with-vite"></a>
+### Assets with Vite
+
+`vite` writes the `<script>` and `<link>` tags for your [Vite](https://vite.dev) entry points. While `npm run dev` runs, they load from Vite's development server, with hot reloading. Otherwise they load the build that `npm run build` wrote to `public/build`:
+
+```html
+<head>
+    {{viteReactRefresh}}
+    {{vite "resources/css/app.css" "resources/js/app.tsx"}}
+</head>
+```
+
+`viteReactRefresh` is for React and renders nothing without the development server. Before your first build, `vite` writes an HTML comment and logs a warning, so pages still render in tests. Outside debug mode, Laravel reads the build once, so restart your application after you deploy a new one.
 
 <a name="urls"></a>
 ### URLs

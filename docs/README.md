@@ -27,6 +27,7 @@ import (
 | `urls` | URL generation and signed URLs. |
 | `validation`, `validation/rule` | Validation and its rules. |
 | `view` | The engine that renders views. |
+| `vite` | The tags that load your Vite build. |
 | `crypt` | Encryption. |
 | `config` | Configuration and environment variables. |
 | `webtest`, `laraveltest` | The test client. |

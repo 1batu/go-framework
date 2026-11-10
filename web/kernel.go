@@ -26,6 +26,7 @@ import (
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/vite"
 )
 
 // A Kernel is the outermost layer of an application: an [http.Handler] that
@@ -73,6 +74,7 @@ type Kernel struct {
 	encrypterErr error
 	generator    *urls.Generator
 	viewEngine   *view.Engine
+	assets       *vite.Vite
 }
 
 func (k *Kernel) config() *config.Config {
@@ -125,8 +127,13 @@ func (k *Kernel) init() {
 			Lookup:       k.Routes,
 		}
 
+		k.assets = vite.New(cmp.Or(k.Public, "public"))
+		k.assets.Cache = !app.Debug
+
 		if k.Views != nil {
 			funcs := viewHelpers()
+			funcs["vite"] = k.viteTags
+			funcs["viteReactRefresh"] = k.assets.ReactRefresh
 			maps.Copy(funcs, k.ViewFuncs)
 			k.viewEngine = &view.Engine{FS: k.Views, Funcs: funcs, Reload: app.Debug}
 		}

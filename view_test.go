@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -145,6 +147,32 @@ func TestViewsReloadOnlyInDebugMode(t *testing.T) {
 			t.Errorf("with debug %v, the edited view rendered %q", debug, res.Body)
 		}
 	}
+}
+
+func TestViewsLoadTheViteBuild(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "public", "build", ".vite"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{"app.html": {Data: []byte(`{{viteReactRefresh}}{{vite "resources/js/app.tsx"}}`)}}
+	options := laravel.Options{
+		BasePath: dir,
+		Config:   laraveltest.Config(),
+		Views:    fsys,
+		Routes: laravel.Routes{Web: func(route *routing.Router) {
+			route.View("/", "app")
+		}},
+	}
+	client := laraveltest.New(t, options)
+
+	client.Get("/").AssertOK().AssertSee("<!-- Vite manifest not found -->")
+
+	manifest := `{"resources/js/app.tsx": {"file": "assets/app-4f2a.js"}}`
+	if err := os.WriteFile(filepath.Join(dir, "public", "build", ".vite", "manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A new application, since outside debug mode the first answer is kept.
+	laraveltest.New(t, options).Get("/").AssertOK().AssertSee(`<script type="module" src="/build/assets/app-4f2a.js"></script>`)
 }
 
 func TestAComponentRenders(t *testing.T) {

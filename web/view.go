@@ -11,6 +11,7 @@ import (
 
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/vite"
 )
 
 // View returns a response that renders a view from resources/views with
@@ -233,6 +234,27 @@ func (k *Kernel) errorView(r *Request, status int, message string) *Response {
 	}
 
 	return res.WithStatus(status)
+}
+
+// viteTags is the views' vite helper. Without a build, it logs why and
+// leaves a comment, so a page still renders before the first npm run build,
+// as in the application's tests.
+func (k *Kernel) viteTags(entries ...string) (template.HTML, error) {
+	tags, err := k.assets.Tags(entries...)
+	if errors.Is(err, vite.ErrNoManifest) {
+		k.logger().Warn("Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
+		return "<!-- Vite manifest not found -->", nil
+	}
+
+	return tags, err
+}
+
+// Vite returns the application's Vite assets: the build in the public
+// directory, or the development server while it runs.
+func (r *Request) Vite() *vite.Vite {
+	r.state.kernel.init()
+
+	return r.state.kernel.assets
 }
 
 // views returns the application's view engine, or nil when it has no views.
