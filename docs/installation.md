@@ -20,14 +20,13 @@ New applications start from the `laravel/go` application skeleton, which has a w
 
 Before you begin, install Go 1.27 or later and Node.js 22.18 or later. For now, the skeleton depends on the framework through a sibling path, so follow the [workspace setup](https://github.com/laravel/omega-workspace#setup) and work in its `go/` directory. A standalone copy won't build until you change the `replace` line in `go.mod`.
 
-From the skeleton's directory, create your `.env` file and generate an encryption key:
+From the skeleton's directory, generate an encryption key:
 
 ```shell
-cp .env.example .env
 go run . key:generate
 ```
 
-The `key:generate` command sets `APP_KEY` in your `.env` file. This key encrypts your cookies and sessions, so keep it secret. To change it later, follow the [key rotation guide](encryption.md#rotating-your-encryption-key).
+The `key:generate` command creates your `.env` file from `.env.example` and sets `APP_KEY` in it. This key encrypts your cookies and sessions, so keep it secret. To change it later, follow the [key rotation guide](encryption.md#rotating-your-encryption-key).
 
 Your `.env` file holds the settings that change between your machine and your servers, such as the application's URL and its API keys. Keep it out of source control, because each developer and server has its own copy and it holds your secrets. The [configuration guide](configuration.md) covers `.env` and the settings Laravel reads from it.
 
@@ -44,7 +43,7 @@ npm install
 npm run dev
 ```
 
-Your application is now running at `http://127.0.0.1:8000`, ready for [your first route](routing.md). `npm run dev` restarts your application when a `.go` file or `.env` changes, and Vite updates your pages in the browser as you edit the files in `resources/js`.
+Your application is now running at `http://127.0.0.1:8000`, ready for [your first route](routing.md). `npm run dev` restarts your application when a `.go` file changes, and Vite updates your pages in the browser as you edit the files in `resources/js`.
 
 To run only the server, without Vite, run `go run .`. Pages then load the assets of your last `npm run build`. `go run .` runs the `serve` command, which is the default. To listen on another address, name the command and pass `--host` or `--port`:
 
@@ -71,7 +70,7 @@ go build -o app .
 ./app
 ```
 
-The binary holds your code and the files you embed in it. Your `.env` file and the `public`, `resources/views`, and `storage` directories stay on disk, and `npm run build` writes your assets to `public/build`. To serve the first visit to each page with its HTML already rendered, also run the [server-side rendering](inertia.md#server-side-rendering) server. Start the binary from the directory that holds them, or tell it where `public` and `storage` are with [`APP_BASE_PATH`](configuration.md#the-base-path).
+The binary holds your code and the files you embed in it. Your `.env` file and the `public`, `resources/views`, and `storage` directories stay on disk, and `npm run build` writes your assets to `public/build`. To serve the first visit to each page with its HTML already rendered, also run the [server-side rendering](inertia.md#server-side-rendering) server. Start the binary from the directory that holds them, or keep the directories elsewhere and set [`APP_BASE_PATH`](configuration.md#the-base-path).
 
 > [!WARNING]
 > Before you deploy, check that `APP_ENV` is `production` and `APP_DEBUG` is `false`. With debug mode on, a server error's page shows the error's message and type, and a panic's stack, for anyone to see.

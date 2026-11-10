@@ -2,9 +2,11 @@ package config_test
 
 import (
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -200,8 +202,9 @@ func TestLaravelCloud(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			env := config.NewEnv(tt.vars)
 
-			if got := config.FromEnv(env).Server.Addr(); got != tt.want {
-				t.Errorf("Addr() = %q, want %q", got, tt.want)
+			server := config.FromEnv(env).Server
+			if got := net.JoinHostPort(server.Host, strconv.Itoa(server.Port)); got != tt.want {
+				t.Errorf("the server listens on %q, want %q", got, tt.want)
 			}
 			if err := env.Err(); err != nil {
 				t.Errorf("Err() = %v, want nil", err)
@@ -210,7 +213,7 @@ func TestLaravelCloud(t *testing.T) {
 	}
 }
 
-func TestLoadReadsDotenvBeneathTheProcessEnvironment(t *testing.T) {
+func TestReadEnvReadsDotenvBeneathTheProcessEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	dotenv := "APP_NAME=\"Orders\"\nAPP_ENV=local\nSUPPORT_NAME=\"${APP_NAME} Support\"\n"
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(dotenv), 0o600); err != nil {
@@ -218,15 +221,14 @@ func TestLoadReadsDotenvBeneathTheProcessEnvironment(t *testing.T) {
 	}
 	t.Setenv("APP_ENV", "testing")
 
-	cfg, err := config.Load(dir)
-	if err != nil {
+	env := config.ReadEnv(dir)
+	cfg := config.FromEnv(env)
+	if err := env.Err(); err != nil {
 		t.Fatal(err)
 	}
 	if cfg.App.Name != "Orders" || cfg.App.Env != config.Testing || cfg.Session.Cookie != "orders_session" {
-		t.Errorf("Load = name %q, env %q, cookie %q; want Orders, testing, orders_session", cfg.App.Name, cfg.App.Env, cfg.Session.Cookie)
+		t.Errorf("FromEnv = name %q, env %q, cookie %q; want Orders, testing, orders_session", cfg.App.Name, cfg.App.Env, cfg.Session.Cookie)
 	}
-
-	env := config.ReadEnv(dir)
 	if got := env.String("SUPPORT_NAME", ""); got != "Orders Support" {
 		t.Errorf("SUPPORT_NAME = %q, want Orders Support", got)
 	}
@@ -252,21 +254,22 @@ func TestExportKeepsVariablesTheProcessAlreadySet(t *testing.T) {
 	}
 }
 
-func TestLoadWithoutDotenv(t *testing.T) {
-	if _, err := config.Load(t.TempDir()); err != nil {
-		t.Errorf("Load without a .env: %v", err)
+func TestReadEnvWithoutDotenv(t *testing.T) {
+	if err := config.ReadEnv(t.TempDir()).Err(); err != nil {
+		t.Errorf("ReadEnv without a .env: %v", err)
 	}
 }
 
-func TestLoadReportsADotenvThatCantBeParsed(t *testing.T) {
+func TestReadEnvReportsADotenvThatCantBeParsed(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("APP_NAME=Orders\nnot a variable\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	cfg, err := config.Load(dir)
-	if err == nil || !strings.Contains(err.Error(), filepath.Join(dir, ".env")) {
-		t.Errorf("Load error = %v, want it to name the file", err)
+	env := config.ReadEnv(dir)
+	cfg := config.FromEnv(env)
+	if err := env.Err(); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, ".env")) {
+		t.Errorf("Err() = %v, want it to name the file", err)
 	}
 	if cfg.App.Name != "Laravel" {
 		t.Errorf("Name = %q, want a .env with a mistake to set nothing", cfg.App.Name)
