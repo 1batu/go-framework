@@ -365,7 +365,7 @@ func (res *Response) AssertCookie(name, value string) *Response {
 	switch set := res.Cookie(name); {
 	case set == nil:
 		res.fail("the response doesn't set the cookie %q", name)
-	case set.MaxAge < 0:
+	case removes(set):
 		res.fail("the response removes the cookie %q, want it set to %q", name, value)
 	case set.Value != value:
 		res.fail("the cookie %q is %q, want %q", name, set.Value, value)
@@ -382,7 +382,7 @@ func (res *Response) AssertCookieExpired(name string) *Response {
 	switch set := res.Cookie(name); {
 	case set == nil:
 		res.fail("the response doesn't mention the cookie %q, want it removed", name)
-	case set.MaxAge >= 0:
+	case !removes(set):
 		res.fail("the response sets the cookie %q, want it removed", name)
 	}
 

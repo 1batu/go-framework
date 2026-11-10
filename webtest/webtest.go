@@ -220,7 +220,7 @@ func (c *Client) Do(request *http.Request) *Response {
 
 	result := recorder.Result()
 	for _, set := range result.Cookies() {
-		if set.MaxAge < 0 {
+		if removes(set) {
 			delete(c.jar, set.Name)
 		} else {
 			c.jar[set.Name] = set.Value
@@ -236,4 +236,10 @@ func (c *Client) Do(request *http.Request) *Response {
 		client:  c,
 		t:       c.t,
 	}
+}
+
+// removes reports whether the cookie a response sets removes it from the
+// browser.
+func removes(set *http.Cookie) bool {
+	return set.MaxAge < 0
 }
