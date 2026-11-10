@@ -183,17 +183,6 @@ func Value[T any](env *Env, name string, fallback T, parse func(string) (T, erro
 	return value
 }
 
-// Require records a problem when the variable isn't set, for a setting the
-// application can't start without.
-func (e *Env) Require(name string) string {
-	value, ok := e.Lookup(name)
-	if !ok {
-		e.record(name, fmt.Errorf("config: %s is required, but isn't set", name))
-	}
-
-	return value
-}
-
 // Err returns every problem recorded so far, joined, or nil when there are
 // none.
 func (e *Env) Err() error {
