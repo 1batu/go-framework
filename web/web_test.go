@@ -626,6 +626,24 @@ func TestBindRejectsTextForAFileAndAFileForText(t *testing.T) {
 	}
 }
 
+func TestBindRejectsNumbersThatArentFinite(t *testing.T) {
+	var form struct {
+		Price float64 `json:"price"`
+		Rate  float64 `json:"rate"`
+		Tax   float32 `json:"tax"`
+	}
+
+	got := bindErrors(t, &form, url.Values{"price": {"NaN"}, "rate": {"-Infinity"}, "tax": {"1e300"}})
+	want := map[string][]string{
+		"price": {"The price field must be a number."},
+		"rate":  {"The rate field must be a number."},
+		"tax":   {"The tax field must be a number."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
+
 func TestBodyAndFieldLimits(t *testing.T) {
 	handler := web.Handler(func(r *web.Request) *web.Response {
 		if err := r.ParseInput(); err != nil {

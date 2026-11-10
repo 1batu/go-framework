@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strconv"
@@ -117,7 +118,7 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 			b.fail(path, "must be a positive integer")
 		}
 	case reflect.Float32, reflect.Float64:
-		if number, ok := float(value); ok {
+		if number, ok := float(value); ok && !target.OverflowFloat(number) {
 			target.SetFloat(number)
 		} else {
 			b.fail(path, "must be a number")
@@ -227,8 +228,10 @@ func float(value any) (float64, bool) {
 	case float64:
 		return value, true
 	case string:
+		// JSON has no NaN or Infinity, so a response that held one would
+		// fail to encode.
 		number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		return number, err == nil
+		return number, err == nil && !math.IsNaN(number) && !math.IsInf(number, 0)
 	}
 
 	return 0, false
