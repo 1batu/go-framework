@@ -43,7 +43,7 @@ npm install
 npm run dev
 ```
 
-Your application is now running at `http://127.0.0.1:8000`, ready for [your first route](routing.md). `npm run dev` restarts your application when a `.go` file changes, and Vite updates your pages in the browser as you edit the files in `resources/js`.
+Your application is now running at `http://127.0.0.1:8000`, ready for [your first route](routing.md). `npm run dev` restarts your application when a `.go` file or `.env` changes, and Vite updates your pages in the browser as you edit the files in `resources/js`.
 
 To run only the server, without Vite, run `go run .`. Pages then load the assets of your last `npm run build`. `go run .` runs the `serve` command, which is the default. To listen on another address, name the command and pass `--host` or `--port`:
 

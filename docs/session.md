@@ -235,6 +235,8 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
+Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=redis`. Laravel rejects an unknown driver only while a `StartSession` without a store is left.
+
 A store that can't expire sessions by itself, such as a directory of files, may implement `session.GarbageCollector`. Laravel then calls its `CollectGarbage` method on about one request in fifty.
 
 When `SESSION_ENCRYPT` is `true`, Laravel encrypts the payload before it reaches your store.
