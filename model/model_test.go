@@ -626,3 +626,36 @@ func TestUnknownColumnsPanicWithTheModelsColumns(t *testing.T) {
 		t.Errorf("the join is %s (%v), want %s", sql, err, want)
 	}
 }
+
+type Key struct {
+	ID int64
+}
+
+type KeyedTicket struct {
+	*Key
+	Priority int64
+}
+
+func (KeyedTicket) TableName() string { return "modeltest_tickets" }
+
+func TestModelsWriteFieldsUnderANilEmbeddedPointer(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+
+		ticket := KeyedTicket{Priority: 1}
+		if err := model.Create(ctx, conn, &ticket); err != nil {
+			t.Fatal(err)
+		}
+		if ticket.Key == nil || ticket.ID == 0 {
+			t.Fatalf("the created ticket's key is %v, want the ID the database assigned", ticket.Key)
+		}
+
+		if _, err := model.Upsert(ctx, conn, []KeyedTicket{{Priority: 2}}, []string{"id"}, "priority"); err != nil {
+			t.Fatal(err)
+		}
+		count, err := model.Query[KeyedTicket](conn).Count(ctx)
+		if err != nil || count != 2 {
+			t.Errorf("Count returned %d, %v, want 2 tickets", count, err)
+		}
+	})
+}

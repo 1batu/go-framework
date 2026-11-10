@@ -227,7 +227,7 @@ func (b *Builder[T]) Find(ctx context.Context, key any) (T, error) {
 		id = parsed
 	}
 
-	return b.Where(b.schema.key.column, "=", id).First(ctx)
+	return b.Where(b.schema.key.Column, "=", id).First(ctx)
 }
 
 // Sole returns the only matching model. No match is a [*db.NotFoundError],
@@ -262,13 +262,13 @@ func (b *Builder[T]) Pluck[V any](ctx context.Context, column string) ([]V, erro
 // ChunkByID reads the matching models in pages of size, ordered by ID, as
 // [db.Query.ChunkByID] does, so the loop may change or delete them.
 func (b *Builder[T]) ChunkByID(ctx context.Context, size int) iter.Seq2[[]T, error] {
-	return b.query.ChunkByID[T](ctx, size, b.schema.key.column)
+	return b.query.ChunkByID[T](ctx, size, b.schema.key.Column)
 }
 
 // LazyByID reads the models a page at a time, as ChunkByID does, and
 // yields them one at a time.
 func (b *Builder[T]) LazyByID(ctx context.Context, size int) iter.Seq2[T, error] {
-	return b.query.LazyByID[T](ctx, size, b.schema.key.column)
+	return b.query.LazyByID[T](ctx, size, b.schema.key.Column)
 }
 
 // Update sets the columns of every matching row, without reading them as
@@ -293,7 +293,7 @@ func (s *schema) touched(values db.Values) db.Values {
 	if s.updatedAt == nil {
 		return values
 	}
-	if _, ok := values[s.updatedAt.column]; ok {
+	if _, ok := values[s.updatedAt.Column]; ok {
 		return values
 	}
 
@@ -301,7 +301,7 @@ func (s *schema) touched(values db.Values) db.Values {
 	if touched == nil {
 		touched = db.Values{}
 	}
-	touched[s.updatedAt.column] = now()
+	touched[s.updatedAt.Column] = now()
 
 	return touched
 }

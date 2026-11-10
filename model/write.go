@@ -38,11 +38,11 @@ func Create[T any](ctx context.Context, conn *db.DB, m *T) error {
 
 	values := db.Values{}
 	for _, f := range s.fields {
-		value := v.FieldByIndex(f.index)
-		if value.IsZero() && (f.fallback || f.column == s.key.column) {
+		value := f.Value(v)
+		if value.IsZero() && (f.fallback || f.Column == s.key.Column) {
 			continue
 		}
-		values[f.column] = value.Interface()
+		values[f.Column] = value.Interface()
 	}
 
 	return s.insert(ctx, conn, v, values)
@@ -61,8 +61,8 @@ func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
 
 	values := db.Values{}
 	for _, f := range s.fields {
-		if f.column != s.key.column && (s.createdAt == nil || f.column != s.createdAt.column) {
-			values[f.column] = v.FieldByIndex(f.index).Interface()
+		if f.Column != s.key.Column && (s.createdAt == nil || f.Column != s.createdAt.Column) {
+			values[f.Column] = f.Value(v).Interface()
 		}
 	}
 
@@ -95,7 +95,7 @@ func Update[T any](ctx context.Context, conn *db.DB, m *T, values db.Values) err
 // [*db.NotFoundError].
 func Delete[T any](ctx context.Context, conn *db.DB, m *T) error {
 	s := schemaOf[T]()
-	deleted, err := conn.Table(s.table).Where(s.key.column, "=", s.keyOf(reflect.ValueOf(m).Elem())).Delete(ctx)
+	deleted, err := conn.Table(s.table).Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).Delete(ctx)
 	if err == nil && deleted == 0 {
 		return &db.NotFoundError{Table: s.table}
 	}
@@ -106,7 +106,7 @@ func Delete[T any](ctx context.Context, conn *db.DB, m *T) error {
 // Refresh reads the model's row again, such as after a query changed it.
 func Refresh[T any](ctx context.Context, conn *db.DB, m *T) error {
 	s := schemaOf[T]()
-	fresh, err := Query[T](conn).Where(s.key.column, "=", s.keyOf(reflect.ValueOf(m).Elem())).First(ctx)
+	fresh, err := Query[T](conn).Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).First(ctx)
 	if err == nil {
 		*m = fresh
 	}
@@ -166,8 +166,8 @@ func firstOrCreate[T any](ctx context.Context, conn *db.DB, attributes, values d
 		if f == nil {
 			continue
 		}
-		if _, set := row[f.column]; !set {
-			row[f.column] = at
+		if _, set := row[f.Column]; !set {
+			row[f.Column] = at
 		}
 	}
 
@@ -221,8 +221,8 @@ func Upsert[T any](ctx context.Context, conn *db.DB, models []T, unique []string
 
 	var columns []field
 	for _, f := range s.fields {
-		optional := f.fallback || f.column == s.key.column
-		if !optional || slices.ContainsFunc(stamped, func(v reflect.Value) bool { return !v.FieldByIndex(f.index).IsZero() }) {
+		optional := f.fallback || f.Column == s.key.Column
+		if !optional || slices.ContainsFunc(stamped, func(v reflect.Value) bool { return !f.Value(v).IsZero() }) {
 			columns = append(columns, f)
 		}
 	}
@@ -231,20 +231,20 @@ func Upsert[T any](ctx context.Context, conn *db.DB, models []T, unique []string
 	for i, v := range stamped {
 		rows[i] = db.Values{}
 		for _, f := range columns {
-			rows[i][f.column] = v.FieldByIndex(f.index).Interface()
+			rows[i][f.Column] = f.Value(v).Interface()
 		}
 	}
 
 	if len(update) == 0 {
 		update = []string{}
 		for _, f := range columns {
-			if f.column != s.key.column && (s.createdAt == nil || f.column != s.createdAt.column) && !slices.Contains(unique, f.column) {
-				update = append(update, f.column)
+			if f.Column != s.key.Column && (s.createdAt == nil || f.Column != s.createdAt.Column) && !slices.Contains(unique, f.Column) {
+				update = append(update, f.Column)
 			}
 		}
 	}
-	if s.updatedAt != nil && !slices.Contains(update, s.updatedAt.column) {
-		update = append(slices.Clip(update), s.updatedAt.column)
+	if s.updatedAt != nil && !slices.Contains(update, s.updatedAt.Column) {
+		update = append(slices.Clip(update), s.updatedAt.Column)
 	}
 
 	return conn.Table(s.table).Upsert(ctx, rows, unique, update)
@@ -253,7 +253,7 @@ func Upsert[T any](ctx context.Context, conn *db.DB, models []T, unique []string
 // requireID returns an error for a model without an ID, which has no row
 // to write yet.
 func (s *schema) requireID(v reflect.Value, operation string) error {
-	if v.FieldByIndex(s.key.index).IsZero() {
+	if s.key.Value(v).IsZero() {
 		return fmt.Errorf("model: %s writes a %s that exists, but this one's ID is zero: insert it with model.Create", operation, s.name)
 	}
 
@@ -283,14 +283,14 @@ func (s *schema) insert(ctx context.Context, conn *db.DB, v reflect.Value, value
 	if err != nil {
 		return err
 	}
-	key, ok := values[s.key.column]
+	key, ok := values[s.key.Column]
 	if !ok {
 		if key, err = result.LastInsertId(); err != nil {
 			return err
 		}
 	}
 
-	return conn.Table(s.table).Where(s.key.column, "=", key).First(ctx, v.Addr().Interface())
+	return conn.Table(s.table).Where(s.key.Column, "=", key).First(ctx, v.Addr().Interface())
 }
 
 // update sets values on the model's row and scans the returned columns of
@@ -305,7 +305,7 @@ func (s *schema) update(ctx context.Context, conn *db.DB, v reflect.Value, value
 		sets[i] = quote(conn, column) + " = " + mark
 	}
 	key := s.keyOf(v)
-	statement := "update " + quote(conn, s.table) + " set " + strings.Join(sets, ", ") + " where " + quote(conn, s.key.column) + " = ?"
+	statement := "update " + quote(conn, s.table) + " set " + strings.Join(sets, ", ") + " where " + quote(conn, s.key.Column) + " = ?"
 	args = append(args, key)
 
 	if returns(conn) {
@@ -323,7 +323,7 @@ func (s *schema) update(ctx context.Context, conn *db.DB, v reflect.Value, value
 	if _, err := conn.Exec(ctx, statement, args...); err != nil {
 		return err
 	}
-	query := conn.Table(s.table).Where(s.key.column, "=", key)
+	query := conn.Table(s.table).Where(s.key.Column, "=", key)
 	if returned != nil {
 		query = query.Select(returned...)
 	}

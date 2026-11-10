@@ -43,9 +43,8 @@ type schema struct {
 }
 
 type field struct {
-	column string
-	index  []int
-	typ    reflect.Type
+	db.Field
+	typ reflect.Type
 	// fallback marks a db:",default" field, which an insert leaves out when
 	// it's zero so the column's default applies.
 	fallback bool
@@ -70,7 +69,7 @@ func schemaOf[T any]() *schema {
 	for _, f := range db.Fields(t) {
 		structField := t.FieldByIndex(f.Index)
 		_, options, _ := strings.Cut(structField.Tag.Get("db"), ",")
-		field := field{column: f.Column, index: f.Index, typ: structField.Type, fallback: slices.Contains(strings.Split(options, ","), "default")}
+		field := field{Field: f, typ: structField.Type, fallback: slices.Contains(strings.Split(options, ","), "default")}
 		s.fields = append(s.fields, field)
 
 		switch {
@@ -84,7 +83,7 @@ func schemaOf[T any]() *schema {
 			}
 		}
 	}
-	if s.key.index == nil {
+	if s.key.Index == nil {
 		panic(fmt.Sprintf("model: a model's key is its ID field, but %s has no ID column", t))
 	}
 
@@ -95,13 +94,13 @@ func schemaOf[T any]() *schema {
 // has. Column names are part of the program, so a typo is a bug that the
 // first test to run the query finds.
 func (s *schema) check(column string) {
-	if slices.ContainsFunc(s.fields, func(f field) bool { return f.column == column }) {
+	if slices.ContainsFunc(s.fields, func(f field) bool { return f.Column == column }) {
 		return
 	}
 
 	columns := make([]string, len(s.fields))
 	for i, f := range s.fields {
-		columns[i] = f.column
+		columns[i] = f.Column
 	}
 	panic(fmt.Sprintf("model: %s has no column %q: its columns are %s", s.name, column, strings.Join(columns, ", ")))
 }
@@ -150,7 +149,7 @@ func (s *schema) parseKey(key string) (any, bool) {
 
 // keyOf returns the model's ID.
 func (s *schema) keyOf(v reflect.Value) any {
-	return v.FieldByIndex(s.key.index).Interface()
+	return s.key.Value(v).Interface()
 }
 
 // now is the time a write stamps: UTC, to the second, as the columns that
@@ -165,7 +164,7 @@ func stamp(v reflect.Value, f *field, at time.Time, onlyZero bool) {
 	if f == nil {
 		return
 	}
-	target := v.FieldByIndex(f.index)
+	target := f.Value(v)
 	if onlyZero && !target.IsZero() {
 		return
 	}

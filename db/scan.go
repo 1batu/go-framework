@@ -166,6 +166,12 @@ func scanRow(rows *sql.Rows, fields [][]int, ptr reflect.Value) error {
 	return rows.Scan(dests...)
 }
 
+// Value returns the field in the struct v, which must be addressable,
+// allocating the nil embedded pointers on the way to it.
+func (f Field) Value(v reflect.Value) reflect.Value {
+	return field(v, f.Index)
+}
+
 // field returns the field of v at index, allocating the embedded pointers
 // on the way to it.
 func field(v reflect.Value, index []int) reflect.Value {
