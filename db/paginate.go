@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"reflect"
@@ -75,8 +76,8 @@ func (q *Query) SimplePaginateFunc[T any](ctx context.Context, page pagination.P
 // different value for each row, such as a time and then the id, and that
 // hold no NULL. A query without an order is ordered by id. Each row needs
 // a field for every ordered column, and the order must name columns, not
-// raw SQL or select aliases. A cursor from another order reads the first
-// page.
+// raw SQL or select aliases. A cursor from another order, or with a value
+// the row's field for its column can't hold, reads the first page.
 func (q *Query) CursorPaginate[T any](ctx context.Context, page pagination.Page) (*pagination.CursorPaginator[T], error) {
 	return q.CursorPaginateFunc(ctx, page, getRows[T])
 }
@@ -95,7 +96,7 @@ func (q *Query) CursorPaginateFunc[T any](ctx context.Context, page pagination.P
 	}
 
 	cursor := page.Cursor
-	if slices.ContainsFunc(orders, func(o order) bool { _, ok := cursor.Values[o.column]; return !ok }) {
+	if !cursorFits(cursor, orders, reflect.TypeFor[T]()) {
 		cursor = pagination.Cursor{}
 	}
 	backwards := !cursor.IsZero() && cursor.Before
@@ -135,6 +136,77 @@ func (q *Query) CursorPaginateFunc[T any](ctx context.Context, page pagination.P
 	}
 
 	return pagination.NewCursor(rows, page, previous, next), nil
+}
+
+// cursorFits reports whether the cursor holds a value for each ordered
+// column that the row's field for it can hold. A cursor arrives in a URL
+// that anyone may edit, and a value that doesn't fit, such as "abc" for an
+// integer ID, fails the query on some databases, so it reads the first
+// page instead.
+func cursorFits(cursor pagination.Cursor, orders []order, row reflect.Type) bool {
+	var fields []Field
+	if row.Kind() == reflect.Struct && row != timeType {
+		fields = Fields(row)
+	}
+
+	for _, o := range orders {
+		value, ok := cursor.Values[o.column]
+		if !ok {
+			return false
+		}
+		if fields == nil {
+			if !fits(value, row) {
+				return false
+			}
+			continue
+		}
+		column := o.column[strings.LastIndex(o.column, ".")+1:]
+		// A row without the column's field fails later, with an error that names it.
+		if i := slices.IndexFunc(fields, func(f Field) bool { return f.Column == column }); i >= 0 && !fits(value, row.FieldByIndex(fields[i].Index).Type) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// fits reports whether a field of type t can hold a cursor's value, which
+// ParseCursor read as a bool, an int64, a uint64, a float64, a string, a
+// []byte, or a time.Time. An integer must fit in an int64, which every
+// driver binds.
+func fits(value any, t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if reflect.PointerTo(t).Implements(scannerType) {
+		return reflect.New(t).Interface().(sql.Scanner).Scan(value) == nil
+	}
+
+	switch value := value.(type) {
+	case int64:
+		switch t.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return !reflect.Zero(t).OverflowInt(value)
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return value >= 0 && !reflect.Zero(t).OverflowUint(uint64(value))
+		case reflect.Float32, reflect.Float64:
+			return true
+		}
+	case uint64:
+		return false
+	case float64:
+		return t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64
+	case string:
+		return t.Kind() == reflect.String
+	case bool:
+		return t.Kind() == reflect.Bool
+	case []byte:
+		return t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
+	case time.Time:
+		return t == timeType
+	}
+
+	return false
 }
 
 // cursorPage returns q limited to one row more than a page, past cursor in

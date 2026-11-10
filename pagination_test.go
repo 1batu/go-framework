@@ -1,6 +1,7 @@
 package laravel_test
 
 import (
+	"math"
 	"net/url"
 	"slices"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/pagination"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
@@ -127,9 +129,16 @@ func TestPaginatorsRespondInLaravelsJSONShape(t *testing.T) {
 			t.Errorf("the feed reads %v, want %v", feed, want)
 		}
 
-		// A cursor that doesn't parse reads the first page.
-		client.Get("/api/feed?cursor="+url.QueryEscape("not a cursor")).AssertOK().
-			AssertJSONPath("data", []any{map[string]any{"id": 5, "title": "Five"}, map[string]any{"id": 4, "title": "Four"}}).
-			AssertJSONPath("prev_page_url", nil)
+		// A cursor that doesn't parse, or holds a value the ordered column
+		// can't compare with, reads the first page.
+		for _, cursor := range []string{
+			"not a cursor",
+			pagination.Cursor{Values: map[string]any{"apptest_posts.id": "abc"}}.String(),
+			pagination.Cursor{Values: map[string]any{"apptest_posts.id": uint64(math.MaxUint64)}}.String(),
+		} {
+			client.Get("/api/feed?cursor="+url.QueryEscape(cursor)).AssertOK().
+				AssertJSONPath("data", []any{map[string]any{"id": 5, "title": "Five"}, map[string]any{"id": 4, "title": "Four"}}).
+				AssertJSONPath("prev_page_url", nil)
+		}
 	})
 }
