@@ -1,10 +1,13 @@
 package laraveltest_test
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
@@ -135,38 +138,165 @@ func TestATestCarriesOnAfterAStatementFails(t *testing.T) {
 	})
 }
 
-func TestRefreshDatabaseTestsOnATestDatabaseItCreates(t *testing.T) {
-	serverURL := os.Getenv("OMEGA_TEST_POSTGRES_URL")
-	if serverURL == "" {
-		t.Skip("no database URL is set")
-	}
-	u, err := url.Parse(serverURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/laraveltest_app"
-	t.Setenv("DATABASE_URL", u.String())
+// servers runs test on each database server, with the URL of a database
+// named name on it.
+func servers(t *testing.T, name string, test func(t *testing.T, serverURL, databaseURL string)) {
+	for _, server := range []struct{ name, url string }{
+		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+	} {
+		t.Run(server.name, func(t *testing.T) {
+			if server.url == "" {
+				t.Skip("no database URL is set")
+			}
+			u, err := url.Parse(server.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.Path = "/" + name + "_" + server.name
 
-	server, err := db.Open(db.Config{URL: serverURL}, postgres.Driver)
+			test(t, server.url, u.String())
+		})
+	}
+}
+
+// dropCopies drops the copies of the test database beside name, now and
+// when the test ends.
+func dropCopies(t *testing.T, serverURL, name string) {
+	server, err := db.Open(db.Config{URL: serverURL}, postgres.Driver, mysql.Driver)
 	if err != nil {
 		t.Fatal(err)
 	}
+	drop := func() {
+		for n := 1; n <= 3; n++ {
+			statement := fmt.Sprintf("drop database if exists `%s_test_%d`", name, n)
+			if server.Dialect() == db.Postgres {
+				statement = fmt.Sprintf(`drop database if exists "%s_test_%d" with (force)`, name, n)
+			}
+			if _, err := server.Exec(context.Background(), statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	drop()
 	t.Cleanup(func() {
-		_, _ = server.Exec(context.Background(), `drop database if exists "laraveltest_app_test" with (force)`)
+		drop()
 		_ = server.Close()
 	})
-	if _, err := server.Exec(t.Context(), `drop database if exists "laraveltest_app_test" with (force)`); err != nil {
+}
+
+func currentDatabase(t *testing.T, client *laraveltest.Client) string {
+	query := "select current_database()"
+	if client.DB().Dialect() != db.Postgres {
+		query = "select database()"
+	}
+	var name string
+	if err := client.DB().SelectOne(t.Context(), &name, query); err != nil {
 		t.Fatal(err)
 	}
 
-	options := flights("")
-	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
-	client.PostJSON("/api/flights", map[string]any{"name": "LAX"}).AssertNoContent()
+	return name
+}
 
-	var name string
-	if err := client.DB().SelectOne(t.Context(), &name, "select current_database()"); err != nil || name != "laraveltest_app_test" {
-		t.Errorf("the test ran on %q (%v), want laraveltest_app_test", name, err)
+func TestRefreshDatabaseRebuildsACopyOfTheTestDatabase(t *testing.T) {
+	servers(t, "laraveltest_app", func(t *testing.T, serverURL, databaseURL string) {
+		name := strings.TrimPrefix(must(url.Parse(databaseURL)).Path, "/")
+		dropCopies(t, serverURL, name)
+		t.Setenv("DATABASE_URL", databaseURL)
+
+		// An earlier run built the copy from a version of the migration
+		// without the status column.
+		copyURL := strings.Replace(databaseURL, name, name+"_test_1", 1)
+		if err := db.CreateDatabase(t.Context(), db.Config{URL: copyURL}, postgres.Driver, mysql.Driver); err != nil {
+			t.Fatal(err)
+		}
+		stale, err := db.Open(db.Config{URL: copyURL}, postgres.Driver, mysql.Driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = db.Migrator{DB: stale, Migrations: []db.Migration{{Name: migrations[0].Name, Run: func(ctx context.Context, tx *db.DB) error {
+			return tx.Schema().Create(ctx, "laraveltest_flights", func(table *db.Blueprint) {
+				table.ID()
+				table.String("name")
+			})
+		}}}}.Migrate(t.Context())
+		_ = stale.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		client := laraveltest.New(t, flights(""), laraveltest.RefreshDatabase)
+		client.PostJSON("/api/flights", map[string]any{"name": "LAX"}).AssertNoContent()
+		client.AssertDatabaseHas("laraveltest_flights", db.Values{"name": "LAX", "status": nil})
+
+		if got := currentDatabase(t, client); got != name+"_test_1" {
+			t.Errorf("the test ran on %q, want %s_test_1", got, name)
+		}
+	})
+}
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
 	}
+
+	return value
+}
+
+// TestHelperHoldsATestDatabaseCopy is a test binary that claims a copy of
+// the test database and holds it until its standard input closes, for
+// TestRefreshDatabaseSkipsACopyAnotherBinaryHolds.
+func TestHelperHoldsATestDatabaseCopy(t *testing.T) {
+	if os.Getenv("LARAVELTEST_HOLD") == "" {
+		t.Skip("run by TestRefreshDatabaseSkipsACopyAnotherBinaryHolds")
+	}
+
+	client := laraveltest.New(t, flights(""), laraveltest.RefreshDatabase)
+	fmt.Println("holding", currentDatabase(t, client))
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+func TestRefreshDatabaseSkipsACopyAnotherBinaryHolds(t *testing.T) {
+	servers(t, "laraveltest_held", func(t *testing.T, serverURL, databaseURL string) {
+		name := strings.TrimPrefix(must(url.Parse(databaseURL)).Path, "/")
+		dropCopies(t, serverURL, name)
+		t.Setenv("DATABASE_URL", databaseURL)
+
+		holder := exec.Command(os.Args[0], "-test.run=^TestHelperHoldsATestDatabaseCopy$", "-test.count=1")
+		holder.Env = append(os.Environ(), "LARAVELTEST_HOLD=1")
+		release, err := holder.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		output, err := holder.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := holder.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = release.Close()
+			_ = holder.Wait()
+		})
+
+		lines := bufio.NewScanner(output)
+		var held string
+		for lines.Scan() {
+			if after, ok := strings.CutPrefix(lines.Text(), "holding "); ok {
+				held = after
+				break
+			}
+		}
+		if held != name+"_test_1" {
+			t.Fatalf("the other binary holds %q, want %s_test_1", held, name)
+		}
+
+		client := laraveltest.New(t, flights(""), laraveltest.RefreshDatabase)
+		if got := currentDatabase(t, client); got != name+"_test_2" {
+			t.Errorf("the test ran on %q, want %s_test_2, the copy no other binary holds", got, name)
+		}
+	})
 }
 
 func TestRefreshDatabaseRefusesAURLWithoutADatabase(t *testing.T) {

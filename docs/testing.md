@@ -375,9 +375,9 @@ func TestPublishingAPostSavesIt(t *testing.T) {
 }
 ```
 
-Tests don't run against the database that `DATABASE_URL` names, because they would change your development data. They use a test database beside it, whose name adds `_test`: when `DATABASE_URL` is `postgres://postgres@127.0.0.1/laravel`, tests use `laravel_test`. `RefreshDatabase` reads `DATABASE_URL` from your `.env` file or the process's environment, even though the rest of the test's configuration ignores them, and creates the test database when it's missing.
+Tests don't run against the database that `DATABASE_URL` names, because they would change your development data. They use a numbered copy of a test database beside it, whose name adds `_test` and a number: when `DATABASE_URL` is `postgres://postgres@127.0.0.1/laravel`, tests use `laravel_test_1`. `RefreshDatabase` reads `DATABASE_URL` from your `.env` file or the process's environment, even though the rest of the test's configuration ignores them, and creates the copies when they're missing.
 
-To use another database, such as on your CI server, set its URL in the test's configuration, and `RefreshDatabase` uses that URL as it is:
+To use another database, such as on your CI server, set its URL in the test's configuration, and `RefreshDatabase` uses that URL as it is, running only the migrations it hasn't run:
 
 ```go
 options := bootstrap.Options()
@@ -387,7 +387,7 @@ options.Config.Database.URL = "postgres://postgres@127.0.0.1/blog_ci"
 client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 ```
 
-`RefreshDatabase` runs your [migrations](migrations.md) before the first test that asks for it. Each client then runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests read and write through the transaction, so [`r.DB()`](database.md#running-queries) in your handlers sees what the test wrote. Keep two differences in mind:
+`go test ./...` runs a binary for each package at once, and each binary claims a copy of its own: `laravel_test_1`, `laravel_test_2`, and so on. Before its first test, a binary rebuilds its copy from all of your [migrations](migrations.md), so a migration you edit applies on the next run. Each client then runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests read and write through the transaction, so [`r.DB()`](database.md#running-queries) in your handlers sees what the test wrote. Keep two differences in mind:
 
 - Auto-increment IDs keep counting from one test to the next, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
 - Create tables in migrations, not in tests. On MySQL, a statement such as `CREATE TABLE` commits the transaction.

@@ -25,21 +25,25 @@ type Option func(t testing.TB, options *laravel.Options)
 //
 //	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 //
-// The database is a test database beside the one DATABASE_URL names, in the
-// process's environment or the .env file: postgres://127.0.0.1/laravel tests
-// on laravel_test, which RefreshDatabase creates when it's missing, so the
-// URL's user needs permission to create databases. A name that already ends
-// in _test is used as it is, and so is a URL that options.Config sets. On
-// SQLite, each client gets a new database in memory, and the migrations run
-// for each client.
+// The database is a numbered copy of a test database beside the one
+// DATABASE_URL names, in the process's environment or the .env file:
+// postgres://127.0.0.1/laravel tests on laravel_test_1. Each test binary
+// claims a copy that no other running binary holds, so packages that run
+// their tests at once each have their own, and RefreshDatabase creates the
+// copies it needs, so the URL's user needs permission to create databases.
+// The first test of a binary rebuilds its copy with every migration, so an
+// edited migration applies on the next run.
 //
-// The migrations run once per test binary, behind the lock that migrate
-// takes, so packages that run their tests at once don't run them twice. The
-// application's requests, r.DB(), and the client's database assertions all
-// use the client's transaction, and a handler's Transaction is a savepoint
-// in it. A statement that fails, such as an insert that breaks a unique
-// index, fails alone, and the test's later statements run as they would
-// outside a test.
+// A URL that options.Config sets is used as it is, without copies: its
+// migrations run once per test binary, and only the pending ones. On SQLite,
+// each client gets a new database in memory, and the migrations run for
+// each client.
+//
+// The application's requests, r.DB(), and the client's database assertions
+// all use the client's transaction, and a handler's Transaction is a
+// savepoint in it. A statement that fails, such as an insert that breaks a
+// unique index, fails alone, and the test's later statements run as they
+// would outside a test.
 //
 // Rows the client writes aren't visible to other connections, including
 // another client's in the same test. Tests that run in parallel each have a
@@ -48,24 +52,35 @@ type Option func(t testing.TB, options *laravel.Options)
 func RefreshDatabase(t testing.TB, options *laravel.Options) {
 	t.Helper()
 
+	databaseURL, given := testDatabaseURL(t, options)
+	sqlite := strings.HasPrefix(databaseURL, "sqlite:")
+	var err error
+	switch {
+	case sqlite:
+		// An in-memory database lives as long as its pool, so the client's
+		// own pool migrates it below.
+	case given:
+		err = migrateOnce(databaseURL, options)
+	default:
+		databaseURL, err = claimCopy(databaseURL, options)
+	}
+	if err != nil {
+		t.Fatalf("laraveltest: migrating the test database: %v", err)
+	}
+
 	cfg := *options.Config
-	cfg.Database.URL = testDatabaseURL(t, options)
+	cfg.Database.URL = databaseURL
 	options.Config = &cfg
 
-	conn, err := db.Open(db.Config{URL: cfg.Database.URL, Logger: options.Logger, StatementSavepoints: true}, options.Drivers...)
+	conn, err := db.Open(db.Config{URL: databaseURL, Logger: options.Logger, StatementSavepoints: true}, options.Drivers...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-
-	migrator := db.Migrator{DB: conn, Migrations: options.Migrations}
-	if conn.Dialect() == db.SQLite {
-		err = migrate(context.Background(), migrator, cfg.Database.URL, options.Drivers)
-	} else {
-		err = migrateOnce(migrator, cfg.Database.URL, options.Drivers)
-	}
-	if err != nil {
-		t.Fatalf("laraveltest: migrating the test database: %v", err)
+	if sqlite {
+		if _, err := (db.Migrator{DB: conn, Migrations: options.Migrations}).Migrate(context.Background()); err != nil {
+			t.Fatalf("laraveltest: migrating the test database: %v", err)
+		}
 	}
 
 	// The transaction outlives the test's context, which ends before the
@@ -78,9 +93,9 @@ func RefreshDatabase(t testing.TB, options *laravel.Options) {
 	options.DB = tx
 }
 
-// testDatabaseURL returns the URL of the database that RefreshDatabase
-// migrates.
-func testDatabaseURL(t testing.TB, options *laravel.Options) string {
+// testDatabaseURL returns the URL of the test database, and whether
+// options.Config gave it.
+func testDatabaseURL(t testing.TB, options *laravel.Options) (string, bool) {
 	t.Helper()
 
 	given := options.Config.Database.URL
@@ -90,11 +105,11 @@ func testDatabaseURL(t testing.TB, options *laravel.Options) string {
 
 	switch {
 	case given == "":
-		t.Fatal("laraveltest: RefreshDatabase needs a database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel, and tests use laravel_test")
+		t.Fatal("laraveltest: RefreshDatabase needs a database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel, and tests use laravel_test_1")
 	case strings.HasPrefix(strings.ToLower(given), "sqlite:"):
-		return "sqlite::memory:"
+		return "sqlite::memory:", false
 	case options.Config.Database.URL != "":
-		return given
+		return given, true
 	}
 
 	u, err := url.Parse(given)
@@ -110,24 +125,42 @@ func testDatabaseURL(t testing.TB, options *laravel.Options) string {
 		u.Path = "/" + name + "_test"
 	}
 
-	return u.String()
+	return u.String(), false
 }
 
-// migrated holds each test database's migration, which runs once per test
+// prepared holds each test database's setup, which runs once per test
 // binary. Tests in a binary share nothing else.
-var migrated sync.Map
+var prepared sync.Map
 
-type migration struct {
+type setup struct {
 	once sync.Once
-	err  error
+	// url is the copy of the test database that the binary claimed.
+	url string
+	// holder keeps the claimed copy's lock until the binary exits.
+	holder *db.DB
+	err    error
 }
 
-func migrateOnce(migrator db.Migrator, databaseURL string, drivers []db.Driver) error {
-	value, _ := migrated.LoadOrStore(databaseURL, &migration{})
-	m := value.(*migration)
-	m.once.Do(func() { m.err = migrate(context.Background(), migrator, databaseURL, drivers) })
+func once(key string, run func(s *setup)) *setup {
+	value, _ := prepared.LoadOrStore(key, &setup{})
+	s := value.(*setup)
+	s.once.Do(func() { run(s) })
 
-	return m.err
+	return s
+}
+
+// migrateOnce runs the pending migrations on the database at databaseURL
+// the first time a test of the binary needs it.
+func migrateOnce(databaseURL string, options *laravel.Options) error {
+	return once(databaseURL, func(s *setup) {
+		conn, err := db.Open(db.Config{URL: databaseURL}, options.Drivers...)
+		if err != nil {
+			s.err = err
+			return
+		}
+		defer conn.Close()
+		s.err = migrate(context.Background(), db.Migrator{DB: conn, Migrations: options.Migrations}, databaseURL, options.Drivers)
+	}).err
 }
 
 // migrate runs the pending migrations, creating the database first when it
@@ -141,6 +174,94 @@ func migrate(ctx context.Context, migrator db.Migrator, databaseURL string, driv
 		return err
 	}
 	_, err = migrator.Migrate(ctx)
+
+	return err
+}
+
+// maxCopies is the most copies of a test database that RefreshDatabase
+// tries, more than the packages go test runs at once on most machines.
+const maxCopies = 64
+
+// claimCopy returns the URL of the copy of the test database at base that
+// this binary holds, claiming and rebuilding one the first time.
+func claimCopy(base string, options *laravel.Options) (string, error) {
+	s := once(base, func(s *setup) {
+		ctx := context.Background()
+		for n := 1; n <= maxCopies; n++ {
+			copyURL := numbered(base, n)
+			holder, err := hold(ctx, copyURL, options.Drivers)
+			if db.FailureOf(err) == db.MissingDatabase {
+				if err := db.CreateDatabase(ctx, db.Config{URL: copyURL}, options.Drivers...); err != nil {
+					s.err = err
+					return
+				}
+				holder, err = hold(ctx, copyURL, options.Drivers)
+			}
+			if err != nil {
+				s.err = err
+				return
+			}
+			if holder == nil {
+				continue
+			}
+
+			s.url, s.holder, s.err = copyURL, holder, rebuild(ctx, copyURL, options)
+			return
+		}
+		s.err = fmt.Errorf("other test binaries hold every copy of the test database, up to %s", numbered(base, maxCopies))
+	})
+
+	return s.url, s.err
+}
+
+// numbered returns the URL of the nth copy of the database at base, such as
+// laravel_test_1.
+func numbered(base string, n int) string {
+	u, _ := url.Parse(base)
+	u.Path = fmt.Sprintf("%s_%d", u.Path, n)
+
+	return u.String()
+}
+
+// hold takes the lock that marks a copy as claimed, on a connection that
+// stays open until the binary exits, when the server releases the lock. It
+// returns nil when another binary holds the copy.
+func hold(ctx context.Context, copyURL string, drivers []db.Driver) (*db.DB, error) {
+	holder, err := db.Open(db.Config{URL: copyURL, MaxConnections: 1}, drivers...)
+	if err != nil {
+		return nil, err
+	}
+
+	var claimed bool
+	switch holder.Dialect() {
+	case db.Postgres:
+		// Advisory locks belong to the database they're taken in.
+		err = holder.SelectOne(ctx, &claimed, fmt.Sprintf("select pg_try_advisory_lock(%d)", copyLock))
+	default:
+		// Named locks are server-wide, so the name includes the database.
+		err = holder.SelectOne(ctx, &claimed, "select get_lock(left(concat('laraveltest:', database()), 64), 0) = 1")
+	}
+	if err != nil || !claimed {
+		_ = holder.Close()
+		return nil, err
+	}
+
+	return holder, nil
+}
+
+// copyLock is the advisory lock that marks a copy as claimed: "laratest" in
+// ASCII.
+const copyLock = 0x6c61726174657374
+
+// rebuild drops every table of the copy and runs every migration.
+func rebuild(ctx context.Context, copyURL string, options *laravel.Options) error {
+	conn, err := db.Open(db.Config{URL: copyURL}, options.Drivers...)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+
+	_, err = db.Migrator{DB: conn, Migrations: options.Migrations}.Fresh(ctx)
 
 	return err
 }

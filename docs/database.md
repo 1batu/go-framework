@@ -597,7 +597,7 @@ These methods send the SQL to the driver as written, so a query uses the driver'
 <a name="testing"></a>
 ## Testing
 
-Tests that touch the database need a database of their own, so a test run can't change the rows you develop with. Pass [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) to `laraveltest.New`, and the test gets a database beside yours, such as `laravel_test`, that your [migrations](migrations.md) built. The test runs in a transaction that's rolled back when it ends, and `r.DB()` returns that transaction:
+Tests that touch the database need a database of their own, so a test run can't change the rows you develop with. Pass [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) to `laraveltest.New`, and the test gets a database beside yours, such as `laravel_test_1`, that your [migrations](migrations.md) built. The test runs in a transaction that's rolled back when it ends, and `r.DB()` returns that transaction:
 
 ```go
 // routes/api_test.go
