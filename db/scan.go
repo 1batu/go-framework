@@ -78,8 +78,16 @@ func ColumnName(name string) string {
 	return out.String()
 }
 
+// A source is where scanned rows come from: the table a query read, and
+// whether it read every column, in which case each field of a struct must
+// have one.
+type source struct {
+	table       string
+	everyColumn bool
+}
+
 // scanAll scans every row into dst, a pointer to a slice.
-func scanAll(rows *sql.Rows, dst any) error {
+func scanAll(rows *sql.Rows, dst any, from source) error {
 	defer rows.Close()
 
 	slice := reflect.ValueOf(dst)
@@ -93,7 +101,10 @@ func scanAll(rows *sql.Rows, dst any) error {
 	if err != nil {
 		return err
 	}
-	fields := columnFields(slice.Type().Elem(), columns)
+	fields, err := columnFields(slice.Type().Elem(), columns, from)
+	if err != nil {
+		return err
+	}
 	for rows.Next() {
 		item := reflect.New(slice.Type().Elem())
 		if err := scanRow(rows, fields, item); err != nil {
@@ -106,10 +117,15 @@ func scanAll(rows *sql.Rows, dst any) error {
 }
 
 // scanOne scans the first row into dst, a pointer.
-func scanOne(rows *sql.Rows, dst any, table string) error {
+func scanOne(rows *sql.Rows, dst any, from source) error {
 	defer rows.Close()
 
 	columns, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	ptr := reflect.ValueOf(dst)
+	fields, err := columnFields(ptr.Type().Elem(), columns, from)
 	if err != nil {
 		return err
 	}
@@ -117,32 +133,44 @@ func scanOne(rows *sql.Rows, dst any, table string) error {
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		return &NotFoundError{Table: table}
+		return &NotFoundError{Table: from.table}
 	}
 
-	ptr := reflect.ValueOf(dst)
-
-	return scanRow(rows, columnFields(ptr.Type().Elem(), columns), ptr)
+	return scanRow(rows, fields, ptr)
 }
 
 // columnFields returns the index of the field that each column scans into,
 // or nil for a column without one. It returns nil for a type that scans
-// whole: a single value, a time, or a type with a Scan method.
-func columnFields(t reflect.Type, columns []string) [][]int {
+// whole: a single value, a time, or a type with a Scan method. When the
+// query read every column, a field without one is an error, since the
+// struct and the table disagree.
+func columnFields(t reflect.Type, columns []string, from source) ([][]int, error) {
 	if t.Kind() != reflect.Struct || t == timeType || reflect.PointerTo(t).Implements(scannerType) {
-		return nil
+		return nil, nil
 	}
 
+	read := map[string]bool{}
+	for _, column := range columns {
+		read[column] = true
+	}
 	byColumn := map[string][]int{}
+	var missing []string
 	for _, f := range Fields(t) {
 		byColumn[f.Column] = f.Index
+		if from.everyColumn && !read[f.Column] {
+			missing = append(missing, fmt.Sprintf("%s for %s.%s", f.Column, t.Name(), t.FieldByIndex(f.Index).Name))
+		}
 	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("db: %s has no column %s: name the column in a db tag, such as db:\"column_name\", or tag a field that isn't a column db:\"-\"", from.table, strings.Join(missing, ", "))
+	}
+
 	fields := make([][]int, len(columns))
 	for i, column := range columns {
 		fields[i] = byColumn[column]
 	}
 
-	return fields
+	return fields, nil
 }
 
 var scannerType = reflect.TypeFor[sql.Scanner]()

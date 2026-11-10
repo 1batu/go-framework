@@ -35,7 +35,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	users, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int64, error) {
+	users, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
 		return r.DB().Table("users").Count(ctx)
 	})
 	if err != nil {

@@ -12,9 +12,15 @@ import (
 	"github.com/laravel/go-framework/validation"
 )
 
-// A scalar is a value [In] and [NotIn] compare with.
-type scalar interface {
-	~string | ~bool | number
+// A Scalar is a value that [In], [NotIn], [Contains], and [DoesntContain]
+// compare with: a string, a bool, or a number, or a type built on one, such
+// as an enum's. The values in one call share a type, so pass a []string
+// rather than a []any:
+//
+//	colors := []string{"gray", "red"}
+//	"color": {rule.Required, rule.In(colors...)},
+type Scalar interface {
+	~string | ~bool | Number
 }
 
 var (
@@ -52,7 +58,7 @@ var (
 )
 
 // In passes one of the values. A list passes when every item is one of them.
-func In[T scalar](values ...T) validation.Rule {
+func In[T Scalar](values ...T) validation.Rule {
 	allowed := texts(values)
 
 	return check{name: "in", passes: func(f validation.Field) bool {
@@ -62,7 +68,7 @@ func In[T scalar](values ...T) validation.Rule {
 
 // NotIn passes none of the values. A list passes when none of its items is
 // one of them.
-func NotIn[T scalar](values ...T) validation.Rule {
+func NotIn[T Scalar](values ...T) validation.Rule {
 	forbidden := texts(values)
 
 	return check{name: "not_in", passes: func(f validation.Field) bool {
@@ -193,7 +199,7 @@ func everyItem(f validation.Field, passes func(validation.Field) bool) bool {
 // texts returns values as a request sends them: in their MarshalText form,
 // or else as their number, bool, or string, whatever their String methods
 // say.
-func texts[T scalar](values []T) []string {
+func texts[T Scalar](values []T) []string {
 	texts := make([]string, len(values))
 	for i, value := range values {
 		if marshaler, ok := any(value).(encoding.TextMarshaler); ok {

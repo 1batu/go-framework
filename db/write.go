@@ -231,7 +231,7 @@ func (q *Query) write(ctx context.Context, statement string, args []any) (int64,
 	switch {
 	case q.err != nil:
 		return 0, q.err
-	case len(q.joins) > 0 || len(q.groups) > 0 || len(q.havings) > 0 || len(q.orders) > 0 || q.limit > 0 || q.offset > 0:
+	case len(q.joins) > 0 || len(q.groups) > 0 || len(q.havings) > 0 || len(q.orders) > 0 || q.limit != nil || q.offset > 0:
 		return 0, errors.New("db: an update or delete can't have joins, groups, an order, or a limit: filter by a subquery instead, such as WhereIn(\"id\", subquery)")
 	}
 

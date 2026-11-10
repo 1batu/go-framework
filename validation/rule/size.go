@@ -17,16 +17,20 @@ var (
 		_, ok := f.Number()
 		return ok
 	}}
-	// Integer passes a whole number, or text that holds one.
+	// Integer passes a whole number that fits an int64, or text that holds
+	// one without leading zeros, as Laravel's does: 42 and "-7" pass, and
+	// "042" fails.
 	Integer validation.Rule = check{name: "integer", passes: func(f validation.Field) bool {
 		switch value := f.Value.(type) {
 		case int64:
 			return true
 		case float64:
-			return value == math.Trunc(value)
+			return value == math.Trunc(value) && value >= math.MinInt64 && value < math.MaxInt64
 		case string:
-			_, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-			return err == nil
+			text := strings.TrimSpace(value)
+			_, err := strconv.ParseInt(text, 10, 64)
+			digits := strings.TrimLeft(text, "+-")
+			return err == nil && (digits == "0" || !strings.HasPrefix(digits, "0"))
 		}
 		return false
 	}}
@@ -58,7 +62,7 @@ var (
 
 // Min passes a size of at least n: n characters of text, a number of at
 // least n, n items, or n kilobytes.
-func Min[T number](n T) validation.Rule {
+func Min[T Number](n T) validation.Rule {
 	limit := float64(n)
 
 	return sized("min", map[string]string{"min": format(limit)}, func(size float64) bool { return size >= limit })
@@ -66,14 +70,14 @@ func Min[T number](n T) validation.Rule {
 
 // Max passes a size of at most n: n characters of text, a number of at most
 // n, n items, or n kilobytes.
-func Max[T number](n T) validation.Rule {
+func Max[T Number](n T) validation.Rule {
 	limit := float64(n)
 
 	return sized("max", map[string]string{"max": format(limit)}, func(size float64) bool { return size <= limit })
 }
 
 // Between passes a size from min to max, inclusive.
-func Between[T number](min, max T) validation.Rule {
+func Between[T Number](min, max T) validation.Rule {
 	low, high := float64(min), float64(max)
 
 	return sized("between", map[string]string{"min": format(low), "max": format(high)}, func(size float64) bool {
@@ -82,7 +86,7 @@ func Between[T number](min, max T) validation.Rule {
 }
 
 // Size passes a size of exactly n.
-func Size[T number](n T) validation.Rule {
+func Size[T Number](n T) validation.Rule {
 	want := float64(n)
 
 	return sized("size", map[string]string{"size": format(want)}, func(size float64) bool { return size == want })
@@ -133,7 +137,7 @@ func Decimal(min, max int) validation.Rule {
 }
 
 // MultipleOf passes a number that is a multiple of n.
-func MultipleOf[T number](n T) validation.Rule {
+func MultipleOf[T Number](n T) validation.Rule {
 	step := float64(n)
 
 	return check{
@@ -151,7 +155,7 @@ func MultipleOf[T number](n T) validation.Rule {
 }
 
 // Contains passes a list that includes every one of the values.
-func Contains[T scalar](values ...T) validation.Rule {
+func Contains[T Scalar](values ...T) validation.Rule {
 	wanted := texts(values)
 
 	return check{name: "contains", passes: func(f validation.Field) bool {
@@ -161,7 +165,7 @@ func Contains[T scalar](values ...T) validation.Rule {
 }
 
 // DoesntContain passes a list that includes none of the values.
-func DoesntContain[T scalar](values ...T) validation.Rule {
+func DoesntContain[T Scalar](values ...T) validation.Rule {
 	forbidden := texts(values)
 
 	return check{name: "doesnt_contain", passes: func(f validation.Field) bool {

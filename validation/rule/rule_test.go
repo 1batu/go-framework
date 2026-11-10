@@ -64,6 +64,7 @@ type order struct {
 	Confirmation string   `json:"password_confirmation"`
 	Status       status   `json:"status"`
 	Plan         plan     `json:"plan"`
+	FirstName    string   `json:"firstName"`
 }
 
 // validate returns each failing field's messages.
@@ -279,6 +280,26 @@ func TestRules(t *testing.T) {
 			rules: validation.Rules{"anything": {rule.Integer}, "name": {rule.Integer}, "email": {rule.Integer}},
 			data:  map[string]any{"anything": " 42", "name": "\t42\n", "email": "4 2"},
 			want:  map[string][]string{"email": {"The email field must be an integer."}},
+		},
+		{
+			name:  "integer fails leading zeros and numbers past int64, as PHP's filter_var does",
+			rules: validation.Rules{"tags.*": {rule.Integer}},
+			data:  map[string]any{"tags": []any{"0", "-0", "+42", "-7", "042", "00", "-042", 1e20, 42.0}},
+			want: map[string][]string{
+				"tags.4": {"The tags.4 field must be an integer."},
+				"tags.5": {"The tags.5 field must be an integer."},
+				"tags.6": {"The tags.6 field must be an integer."},
+				"tags.7": {"The tags.7 field must be an integer."},
+			},
+		},
+		{
+			name:  "a camel case path reads as lowercase words",
+			rules: validation.Rules{"firstName": {rule.Required}, "starts_on": {rule.Required}},
+			data:  map[string]any{},
+			want: map[string][]string{
+				"firstName": {"The first name field is required."},
+				"starts_on": {"The starts on field is required."},
+			},
 		},
 		{
 			name:  "accepted passes a checked box",

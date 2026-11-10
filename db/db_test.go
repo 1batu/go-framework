@@ -179,6 +179,34 @@ func TestRowsScanIntoStructsBySnakeCaseColumns(t *testing.T) {
 	})
 }
 
+func TestAFieldWithoutAColumnFailsAQueryThatReadsEveryColumn(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		type Misspelled struct {
+			ID      int64
+			Title   string
+			Heading string
+		}
+
+		var rows []Misspelled
+		err := conn.Table("dbtest_posts").OrderBy("id").Get(t.Context(), &rows)
+		if err == nil || !strings.Contains(err.Error(), "dbtest_posts has no column heading for Misspelled.Heading") {
+			t.Errorf("select * into a struct with an extra field returned %v, want an error naming the field", err)
+		}
+		var row Misspelled
+		err = conn.Table("dbtest_posts").Select("dbtest_posts.*").Where("title", "=", "Hello").First(t.Context(), &row)
+		if err == nil || !strings.Contains(err.Error(), "Misspelled.Heading") {
+			t.Errorf("select posts.* into a struct with an extra field returned %v, want an error naming the field", err)
+		}
+
+		if err := conn.Table("dbtest_posts").Select("id", "title").OrderBy("id").Get(t.Context(), &rows); err != nil || len(rows) != 3 || rows[0].Title != "Hello" {
+			t.Errorf("a select that names its columns returned %+v (%v), want the rows with Heading left empty", rows, err)
+		}
+		if err := conn.SelectOne(t.Context(), &row, "select * from dbtest_posts where title = ?", "Hello"); err != nil || row.Title != "Hello" {
+			t.Errorf("raw SQL returned %+v (%v), want the row with Heading left empty", row, err)
+		}
+	})
+}
+
 type post struct {
 	ID    int64
 	Title string
@@ -237,9 +265,12 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			"between":        posts.WhereBetween("votes", 12, 99),
 			"subquery":       posts.WhereIn("user_id", conn.Table("dbtest_users").Select("id").Where("name", "=", "Taylor")),
 			"offset only":    posts.OrderBy("id").Offset(1),
+			"limit, offset":  posts.OrderBy("id").Limit(2).Offset(2),
+			"limit zero":     posts.Limit(0),
+			"limit negative": posts.Limit(-1),
 			"limit, grouped": posts.Select("user_id").GroupBy("user_id"),
 		}
-		want := map[string]int64{"published": 2, "drafts": 1, "in": 2, "empty in": 0, "empty not in": 3, "between": 2, "subquery": 3, "offset only": 2, "limit, grouped": 1}
+		want := map[string]int{"published": 2, "drafts": 1, "in": 2, "empty in": 0, "empty not in": 3, "between": 2, "subquery": 3, "offset only": 2, "limit, offset": 1, "limit zero": 0, "limit negative": 0, "limit, grouped": 1}
 		for name, q := range counts {
 			count, err := q.Count(ctx)
 			if err != nil {
@@ -249,6 +280,11 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			if count != want[name] {
 				t.Errorf("%s: counted %d, want %d", name, count, want[name])
 			}
+		}
+
+		var none []string
+		if err := posts.OrderBy("id").Limit(0).Pluck(ctx, "title", &none); err != nil || len(none) != 0 {
+			t.Errorf("Limit(0) read %v (%v), want no rows", none, err)
 		}
 
 		var total int64

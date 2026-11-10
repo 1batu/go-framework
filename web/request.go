@@ -161,7 +161,7 @@ func (r *Request) DB() *db.DB {
 
 // Cache returns the application's cache, which CACHE_STORE picks:
 //
-//	count, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int64, error) {
+//	count, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
 //		return r.DB().Table("users").Count(ctx)
 //	})
 func (r *Request) Cache() *cache.Cache {

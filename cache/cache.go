@@ -4,7 +4,7 @@
 // A [Cache] stores values in a [Store]: in memory, in a database table, or
 // nowhere. Handlers reach the application's cache with r.Cache():
 //
-//	users, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int64, error) {
+//	users, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
 //		return r.DB().Table("users").Count(ctx)
 //	})
 //

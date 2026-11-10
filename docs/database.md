@@ -263,7 +263,7 @@ err := conn.Select(ctx, &subscribers, "select * from subscribers order by id")
 
 Watch for names that Go capitalizes inside a word: `GitHubLogin` reads `git_hub_login` unless a tag says `github_login`. The `db` and `json` tags are separate, so a struct that you return as JSON needs both.
 
-Mapping ignores columns that have no field, and a field that no column matches keeps its zero value, so a misspelled tag leaves a field empty without an error. A `NULL` in a field that isn't a pointer fails with an error such as `converting NULL to string is unsupported`.
+Mapping ignores columns that have no field. A field that no column matches is an error when the query reads every column, as a [model](models.md) query and a [builder](queries.md) query without `Select` do, so a misspelled tag fails with `db: subscribers has no column git_hub_login for Subscriber.GitHubLogin`. Tag a field that isn't a column `db:"-"`. A query that names its columns, or raw SQL such as the `select *` above, leaves such a field at its zero value. A `NULL` in a field that isn't a pointer fails with an error such as `converting NULL to string is unsupported`.
 
 An embedded struct adds its fields, so several structs may share a set of columns:
 
