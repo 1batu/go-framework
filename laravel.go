@@ -101,10 +101,7 @@ func New(options Options) (*App, error) {
 		return nil, err
 	}
 
-	cfg, err := loadConfig(options.Config, root)
-	if err != nil {
-		return nil, err
-	}
+	cfg, envErr := loadConfig(options.Config, root)
 
 	store, storeErr := sessionStore(cfg)
 	m := defaultMiddleware(cfg, store)
@@ -140,7 +137,7 @@ func New(options Options) (*App, error) {
 
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 	handler, routesErr := router.Handler()
-	if err := errors.Join(storeErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+	if err := errors.Join(envErr, storeErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
 		return nil, err
 	}
 
@@ -241,26 +238,22 @@ func rootPath() (string, error) {
 	}
 }
 
-// loadConfig returns the application's configuration with an absolute base
-// path.
+// loadConfig returns a copy of the given configuration, or the one the
+// environment describes, with an absolute base path. The error lists the
+// environment's invalid variables, which keep their defaults.
 func loadConfig(given *config.Config, root string) (*config.Config, error) {
-	var cfg *config.Config
+	cfg, err := given, error(nil)
 	if given == nil {
 		env := config.ReadEnv(root)
-		cfg = config.FromEnv(env)
-		if err := env.Err(); err != nil {
-			return nil, err
-		}
-	} else {
-		own := *given
-		cfg = &own
+		cfg, err = config.FromEnv(env), env.Err()
 	}
 
-	if !filepath.IsAbs(cfg.App.BasePath) {
-		cfg.App.BasePath = filepath.Join(root, cfg.App.BasePath)
+	own := *cfg
+	if !filepath.IsAbs(own.App.BasePath) {
+		own.App.BasePath = filepath.Join(root, own.App.BasePath)
 	}
 
-	return cfg, nil
+	return &own, err
 }
 
 // sessionStore returns the store SESSION_DRIVER names. Nil is the cookie

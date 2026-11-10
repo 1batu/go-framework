@@ -296,6 +296,15 @@ func TestNewReportsWhatIsWrong(t *testing.T) {
 			want: []string{"APP_DEBUG", "SERVER_PORT"},
 		},
 		{
+			name: "an invalid variable and a route that conflicts",
+			env:  "APP_DEBUG=maybe\n",
+			options: laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router) {
+				route.Get("/posts/{post}", text("post"))
+				route.Get("/posts/{slug}", text("slug"))
+			}}},
+			want: []string{"APP_DEBUG", "/posts/{post}"},
+		},
+		{
 			name:    "an unknown session driver",
 			options: laravel.Options{Config: unknownDriver},
 			want:    []string{`SESSION_DRIVER is set to "memcached"`},
