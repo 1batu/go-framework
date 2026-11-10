@@ -183,7 +183,7 @@ type Errors struct {
 	// Ignore reports whether err should go unreported. Only server errors
 	// are reported to begin with, and not an [Error] without a cause.
 	Ignore func(err error) bool
-	// Report is called with each server error, after it is logged. Send it
+	// Report is called with each reported error, after it is logged. Send it
 	// to your error tracker here.
 	Report func(r *Request, err error)
 	// Render returns the response for err, or nil to use the default.
