@@ -1,0 +1,407 @@
+// Package db runs an application's queries on PostgreSQL, MySQL, MariaDB,
+// and SQLite, through [database/sql].
+//
+// A [DB] is either a connection pool or a transaction on one. A function that
+// takes a *DB works the same in and out of a transaction, and joins the
+// caller's transaction when it is given one:
+//
+//	err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
+//		return orders.Place(r.Context(), tx, cart)
+//	})
+//
+// Queries are written with ? placeholders on every database, or built with
+// [DB.Table]:
+//
+//	var users []User
+//	err := conn.Select(ctx, &users, "select * from users where active = ?", true)
+//
+//	err = conn.Table("users").Where("votes", ">", 100).OrderBy("name").Get(ctx, &users)
+//
+// The drivers live in their own packages, db/postgres, db/mysql, and
+// db/sqlite, so an application compiles only the ones it lists.
+package db
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+)
+
+// A Dialect is the SQL a database speaks. The query builder writes each
+// dialect's SQL.
+type Dialect int
+
+const (
+	Postgres Dialect = iota + 1
+	MySQL
+	MariaDB
+	SQLite
+)
+
+func (d Dialect) String() string {
+	switch d {
+	case Postgres:
+		return "postgres"
+	case MySQL:
+		return "mysql"
+	case MariaDB:
+		return "mariadb"
+	case SQLite:
+		return "sqlite"
+	}
+
+	return fmt.Sprintf("Dialect(%d)", int(d))
+}
+
+// A Driver opens connections to one kind of database. The framework's drivers
+// are postgres.Driver, mysql.Driver, and sqlite.Driver.
+type Driver interface {
+	// Schemes are the URL schemes the driver opens, such as postgres.
+	Schemes() []string
+	// Open returns a pool for the database that cfg.URL names, and the
+	// dialect it speaks. Like [sql.Open], it doesn't connect.
+	Open(cfg Config) (*sql.DB, Dialect, error)
+	// Failure classifies an error the driver returned.
+	Failure(err error) Failure
+}
+
+// A Failure is a kind of error that code may want to handle, such as a
+// duplicate key.
+type Failure int
+
+const (
+	// OtherFailure is every error that isn't one of the others.
+	OtherFailure Failure = iota
+	// UniqueViolation is a row that a unique index already has.
+	UniqueViolation
+	// ForeignKeyViolation is a row whose foreign key matches nothing, or a
+	// delete of a row that others refer to.
+	ForeignKeyViolation
+	// Deadlock is a transaction the database cancelled to break a deadlock
+	// or a serialization conflict. Running it again may succeed.
+	Deadlock
+	// LockTimeout is a statement that gave up waiting for a lock, or SQLite
+	// reporting that the database is busy. Running it again may succeed.
+	LockTimeout
+	// MissingDatabase is a connection to a database that doesn't exist.
+	MissingDatabase
+)
+
+// Config describes a connection.
+type Config struct {
+	// URL names the database, such as postgres://user@host/app,
+	// mysql://user:secret@host/app, mariadb://user@host/app, or
+	// sqlite:storage/database.sqlite. Its scheme picks the driver.
+	URL string
+	// BasePath is the directory that a relative SQLite path is relative
+	// to. Empty means the working directory.
+	BasePath string
+	// MaxConnections is the most connections the pool opens at once. Zero
+	// means 10.
+	MaxConnections int
+	// IdleTimeout is how long an unused connection stays open. Zero means
+	// five minutes.
+	IdleTimeout time.Duration
+	// Logger receives each query at the debug level, with its SQL and how
+	// long it took, but not its values. Nil logs nothing.
+	Logger *slog.Logger
+}
+
+// Apply sets the pool's limits from cfg. Drivers call it from Open.
+func (cfg Config) Apply(pool *sql.DB) {
+	connections := cmpOr(cfg.MaxConnections, 10)
+	pool.SetMaxOpenConns(connections)
+	pool.SetMaxIdleConns(connections)
+	pool.SetConnMaxIdleTime(cmpOr(cfg.IdleTimeout, 5*time.Minute))
+}
+
+func cmpOr[T comparable](value, fallback T) T {
+	var zero T
+	if value == zero {
+		return fallback
+	}
+
+	return value
+}
+
+// DB runs queries on a connection pool, or on a transaction when it came
+// from [DB.Transaction] or [DB.Begin]. A *DB is safe for concurrent use,
+// except that a transaction runs one query at a time.
+type DB struct {
+	pool    *sql.DB
+	dialect Dialect
+	driver  Driver
+	logger  *slog.Logger
+	err     error
+
+	tx    *sql.Tx
+	depth int
+}
+
+// Open returns the database that cfg.URL names, using the driver among
+// drivers that opens its scheme. It doesn't connect: the first query does.
+func Open(cfg Config, drivers ...Driver) (*DB, error) {
+	scheme, _, ok := strings.Cut(cfg.URL, ":")
+	if !ok || scheme == "" {
+		return nil, fmt.Errorf("db: %q isn't a database URL, such as postgres://user@127.0.0.1/app", redact(cfg.URL))
+	}
+	scheme = strings.ToLower(scheme)
+
+	var schemes []string
+	for _, driver := range drivers {
+		if slices.Contains(driver.Schemes(), scheme) {
+			pool, dialect, err := driver.Open(cfg)
+			if err != nil {
+				return nil, err
+			}
+
+			return &DB{pool: pool, dialect: dialect, driver: driver, logger: cfg.Logger}, nil
+		}
+		schemes = append(schemes, driver.Schemes()...)
+	}
+
+	if len(drivers) == 0 {
+		return nil, fmt.Errorf("db: the database URL's scheme is %s, but the application has no database drivers: add one, such as postgres.Driver, to Options.Drivers", scheme)
+	}
+
+	return nil, fmt.Errorf("db: the database URL's scheme is %s, but the application's drivers open %s: add the driver for %s to Options.Drivers", scheme, strings.Join(schemes, ", "), scheme)
+}
+
+// redact hides a URL's password.
+func redact(rawURL string) string {
+	at := strings.LastIndex(rawURL, "@")
+	scheme := strings.Index(rawURL, "://")
+	if at < 0 || scheme < 0 || at < scheme {
+		return rawURL
+	}
+	credentials := rawURL[scheme+3 : at]
+	if user, _, ok := strings.Cut(credentials, ":"); ok {
+		return rawURL[:scheme+3] + user + ":xxxxx" + rawURL[at:]
+	}
+
+	return rawURL
+}
+
+// Unavailable returns a DB whose every query fails with err. An application
+// without a database URL gets one, so a query explains what's missing.
+func Unavailable(err error) *DB {
+	return &DB{err: err}
+}
+
+// Close closes the pool. Closing a transaction does nothing: commit it or
+// roll it back.
+func (d *DB) Close() error {
+	if d.pool == nil || d.tx != nil {
+		return nil
+	}
+
+	return d.pool.Close()
+}
+
+// Dialect returns the SQL the database speaks.
+func (d *DB) Dialect() Dialect {
+	return d.dialect
+}
+
+// Pool returns the underlying pool, for a library that needs a *sql.DB. Its
+// queries don't join a transaction this DB is on.
+func (d *DB) Pool() *sql.DB {
+	return d.pool
+}
+
+// InTransaction reports whether d is a transaction.
+func (d *DB) InTransaction() bool {
+	return d.tx != nil
+}
+
+// Exec runs a statement and returns its result.
+func (d *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return d.ExecContext(ctx, d.rebind(query), args...)
+}
+
+// Select runs a query and scans its rows into dst, which points to a slice
+// of structs, as described on [DB.Table], or of single values:
+//
+//	var titles []string
+//	err := conn.Select(ctx, &titles, "select title from posts where user_id = ?", id)
+func (d *DB) Select(ctx context.Context, dst any, query string, args ...any) error {
+	rows, err := d.QueryContext(ctx, d.rebind(query), args...)
+	if err != nil {
+		return err
+	}
+
+	return scanAll(rows, dst)
+}
+
+// SelectOne scans the first row into dst, which points to a struct or a
+// single value. No row is a [*NotFoundError], which responds with a 404.
+func (d *DB) SelectOne(ctx context.Context, dst any, query string, args ...any) error {
+	rows, err := d.QueryContext(ctx, d.rebind(query), args...)
+	if err != nil {
+		return err
+	}
+
+	return scanOne(rows, dst, "")
+}
+
+// The four methods below are database/sql's own. They pass the query to the
+// driver as written, without rewriting ? placeholders, so a *DB serves
+// libraries that take these methods, such as code that sqlc generates.
+
+// ExecContext runs a statement as written.
+func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if d.err != nil {
+		return nil, d.err
+	}
+	start := time.Now()
+
+	var result sql.Result
+	var err error
+	if d.tx != nil {
+		result, err = d.tx.ExecContext(ctx, query, args...)
+	} else {
+		result, err = d.pool.ExecContext(ctx, query, args...)
+	}
+
+	return result, d.finish(ctx, query, start, err)
+}
+
+// QueryContext runs a query as written.
+func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if d.err != nil {
+		return nil, d.err
+	}
+	start := time.Now()
+
+	var rows *sql.Rows
+	var err error
+	if d.tx != nil {
+		rows, err = d.tx.QueryContext(ctx, query, args...)
+	} else {
+		rows, err = d.pool.QueryContext(ctx, query, args...)
+	}
+
+	return rows, d.finish(ctx, query, start, err)
+}
+
+// QueryRowContext runs a query that returns at most one row, as written.
+// The row's Scan returns any error.
+func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if d.err != nil {
+		// A *sql.Row can't carry an error of its own, so the query runs on
+		// nothing and the caller sees the pool's error.
+		return (&sql.DB{}).QueryRowContext(ctx, query, args...)
+	}
+	start := time.Now()
+	defer func() { _ = d.finish(ctx, query, start, nil) }()
+
+	if d.tx != nil {
+		return d.tx.QueryRowContext(ctx, query, args...)
+	}
+
+	return d.pool.QueryRowContext(ctx, query, args...)
+}
+
+// PrepareContext prepares a statement as written.
+func (d *DB) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
+	if d.err != nil {
+		return nil, d.err
+	}
+	if d.tx != nil {
+		return d.tx.PrepareContext(ctx, query)
+	}
+
+	return d.pool.PrepareContext(ctx, query)
+}
+
+// finish logs a query and wraps its error.
+func (d *DB) finish(ctx context.Context, query string, start time.Time, err error) error {
+	if d.logger != nil && d.logger.Enabled(ctx, slog.LevelDebug) {
+		elapsed := float64(time.Since(start).Microseconds()) / 1000
+		d.logger.DebugContext(ctx, "query", "sql", query, "duration_ms", elapsed, "dialect", d.dialect.String())
+	}
+
+	return d.wrap(query, err)
+}
+
+// wrap returns err as a [*QueryError] with its failure classified.
+func (d *DB) wrap(query string, err error) error {
+	if err == nil {
+		return nil
+	}
+
+	failure := OtherFailure
+	if d.driver != nil {
+		failure = d.driver.Failure(err)
+	}
+
+	return &QueryError{SQL: query, Err: err, Failure: failure}
+}
+
+// QueryError is a query that failed. Its message has the SQL, without the
+// values bound to it.
+type QueryError struct {
+	SQL     string
+	Err     error
+	Failure Failure
+}
+
+func (e *QueryError) Error() string {
+	return fmt.Sprintf("%v (SQL: %s)", e.Err, e.SQL)
+}
+
+func (e *QueryError) Unwrap() error {
+	return e.Err
+}
+
+// FailureOf returns the kind of failure err is, or OtherFailure when it
+// isn't a query's error.
+func FailureOf(err error) Failure {
+	if queryErr, ok := errors.AsType[*QueryError](err); ok {
+		return queryErr.Failure
+	}
+
+	return OtherFailure
+}
+
+// IsUniqueViolation reports whether err is a write that a unique index
+// refused, such as a second account with one email address.
+func IsUniqueViolation(err error) bool {
+	return FailureOf(err) == UniqueViolation
+}
+
+// NotFoundError is the error for a query that found no row. It responds with
+// a 404, and errors.Is matches it with [sql.ErrNoRows].
+type NotFoundError struct {
+	// Table is the table the query read, or "".
+	Table string
+}
+
+func (e *NotFoundError) Error() string {
+	if e.Table == "" {
+		return "db: no row matched the query"
+	}
+
+	return "db: no row in " + e.Table + " matched the query"
+}
+
+// StatusCode returns 404.
+func (e *NotFoundError) StatusCode() int { return 404 }
+
+// Is reports whether target is sql.ErrNoRows.
+func (e *NotFoundError) Is(target error) bool { return target == sql.ErrNoRows }
+
+// MultipleRowsError is the error for a query that expected one row and
+// found several.
+type MultipleRowsError struct {
+	Table string
+}
+
+func (e *MultipleRowsError) Error() string {
+	return "db: more than one row in " + e.Table + " matched a query that expected one"
+}

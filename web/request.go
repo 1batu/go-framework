@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/urls"
 )
@@ -138,6 +140,22 @@ func (r *Request) ID() string {
 // Config returns the application's configuration.
 func (r *Request) Config() *config.Config {
 	return r.state.kernel.config()
+}
+
+// DB returns the application's database. Pass it, with the request's
+// context, to the code that queries it:
+//
+//	var users []User
+//	err := r.DB().Table("users").OrderBy("name").Get(r.Context(), &users)
+//
+// Without DATABASE_URL, every query fails with an error that says to set
+// it.
+func (r *Request) DB() *db.DB {
+	if conn := r.state.kernel.DB; conn != nil {
+		return conn
+	}
+
+	return db.Unavailable(errors.New("web: the application has no database: set DATABASE_URL"))
 }
 
 // Encrypter returns the application's encrypter. It fails when the

@@ -1,0 +1,374 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"iter"
+	"reflect"
+	"strings"
+)
+
+// ToSQL returns the select statement the query runs, written for the
+// connection's database, and the values bound to it.
+func (q *Query) ToSQL() (string, []any, error) {
+	sql, args, err := q.compileSelect()
+
+	return q.db.rebind(sql), args, err
+}
+
+// compileSelect writes the select statement with ? placeholders.
+func (q *Query) compileSelect() (string, []any, error) {
+	if q.err != nil {
+		return "", nil, q.err
+	}
+
+	var sb strings.Builder
+	var args []any
+	sb.WriteString("select ")
+	if q.distinct {
+		sb.WriteString("distinct ")
+	}
+	if len(q.columns) == 0 {
+		sb.WriteString("*")
+	}
+	for i, column := range q.columns {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(column.SQL)
+		args = append(args, column.Args...)
+	}
+	sb.WriteString(" from " + q.db.quote(q.table))
+
+	for _, join := range q.joins {
+		sb.WriteString(" " + join.SQL)
+		args = append(args, join.Args...)
+	}
+	if len(q.wheres) > 0 {
+		sql, whereArgs := q.conditionSQL(q.wheres)
+		sb.WriteString(" where " + sql)
+		args = append(args, whereArgs...)
+	}
+	if len(q.groups) > 0 {
+		sb.WriteString(" group by " + q.db.quoteAll(q.groups))
+	}
+	if len(q.havings) > 0 {
+		sql, havingArgs := q.conditionSQL(q.havings)
+		sb.WriteString(" having " + sql)
+		args = append(args, havingArgs...)
+	}
+	for i, order := range q.orders {
+		if i == 0 {
+			sb.WriteString(" order by ")
+		} else {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(order.SQL)
+		args = append(args, order.Args...)
+	}
+	sb.WriteString(q.limitSQL())
+	sb.WriteString(q.lockSQL())
+
+	return sb.String(), args, nil
+}
+
+func (q *Query) conditionSQL(conditions []condition) (string, []any) {
+	var sb strings.Builder
+	var args []any
+	for i, c := range conditions {
+		if i > 0 {
+			sb.WriteString(" " + c.boolean + " ")
+		}
+		sb.WriteString(c.SQL)
+		args = append(args, c.Args...)
+	}
+
+	return sb.String(), args
+}
+
+func (q *Query) limitSQL() string {
+	switch {
+	case q.limit > 0 && q.offset > 0:
+		return fmt.Sprintf(" limit %d offset %d", q.limit, q.offset)
+	case q.limit > 0:
+		return fmt.Sprintf(" limit %d", q.limit)
+	case q.offset > 0 && q.db.dialect == SQLite:
+		return fmt.Sprintf(" limit -1 offset %d", q.offset)
+	case q.offset > 0 && (q.db.dialect == MySQL || q.db.dialect == MariaDB):
+		return fmt.Sprintf(" limit 18446744073709551615 offset %d", q.offset)
+	case q.offset > 0:
+		return fmt.Sprintf(" offset %d", q.offset)
+	}
+
+	return ""
+}
+
+func (q *Query) lockSQL() string {
+	switch {
+	case q.lock == "" || q.db.dialect == SQLite:
+		return ""
+	case q.lock == "update":
+		return " for update"
+	case q.db.dialect == MariaDB:
+		return " lock in share mode"
+	}
+
+	return " for share"
+}
+
+func (q *Query) query(ctx context.Context) (*sql.Rows, error) {
+	sql, args, err := q.ToSQL()
+	if err != nil {
+		return nil, err
+	}
+
+	return q.db.QueryContext(ctx, sql, args...)
+}
+
+// Get scans every row into dst, which points to a slice of structs or of
+// single values.
+func (q *Query) Get(ctx context.Context, dst any) error {
+	rows, err := q.query(ctx)
+	if err != nil {
+		return err
+	}
+
+	return scanAll(rows, dst)
+}
+
+// First scans the first row into dst, which points to a struct or a single
+// value. No row is a [*NotFoundError], which responds with a 404.
+func (q *Query) First(ctx context.Context, dst any) error {
+	rows, err := q.Limit(1).query(ctx)
+	if err != nil {
+		return err
+	}
+
+	return scanOne(rows, dst, q.table)
+}
+
+// Find scans the row whose id column is id into dst.
+func (q *Query) Find(ctx context.Context, dst any, id any) error {
+	return q.Where(q.qualify("id"), "=", id).First(ctx, dst)
+}
+
+// qualify prefixes a column with the table, or its alias, when the query
+// joins other tables.
+func (q *Query) qualify(column string) string {
+	if len(q.joins) == 0 {
+		return column
+	}
+	if _, alias, ok := cutAlias(q.table); ok {
+		return alias + "." + column
+	}
+
+	return q.table + "." + column
+}
+
+// Sole scans the only matching row into dst. No row is a [*NotFoundError],
+// and more than one is a [*MultipleRowsError].
+func (q *Query) Sole(ctx context.Context, dst any) error {
+	target := reflect.ValueOf(dst)
+	if target.Kind() != reflect.Pointer {
+		panic(fmt.Sprintf("db: Sole needs a pointer, but it was given %T", dst))
+	}
+
+	rows := reflect.New(reflect.SliceOf(target.Elem().Type()))
+	if err := q.Limit(2).Get(ctx, rows.Interface()); err != nil {
+		return err
+	}
+	switch rows.Elem().Len() {
+	case 0:
+		return &NotFoundError{Table: q.table}
+	case 1:
+		target.Elem().Set(rows.Elem().Index(0))
+		return nil
+	}
+
+	return &MultipleRowsError{Table: q.table}
+}
+
+// Value scans one column of the first row into dst. No row is a
+// [*NotFoundError]. Pass a pointer to a pointer for a column that may be
+// null.
+func (q *Query) Value(ctx context.Context, column string, dst any) error {
+	c := q.clone()
+	c.columns = []Expr{{SQL: q.db.quote(column)}}
+
+	return c.First(ctx, dst)
+}
+
+// Pluck scans one column of every row into dst, a pointer to a slice.
+func (q *Query) Pluck(ctx context.Context, column string, dst any) error {
+	c := q.clone()
+	c.columns = []Expr{{SQL: q.db.quote(column)}}
+
+	return c.Get(ctx, dst)
+}
+
+// Exists reports whether any row matches.
+func (q *Query) Exists(ctx context.Context) (bool, error) {
+	c := q.clone()
+	c.columns, c.orders = []Expr{{SQL: "1"}}, nil
+	sql, args, err := c.Limit(1).ToSQL()
+	if err != nil {
+		return false, err
+	}
+
+	rows, err := q.db.QueryContext(ctx, sql, args...)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	exists := rows.Next()
+
+	return exists, rows.Err()
+}
+
+// Count returns how many rows match.
+func (q *Query) Count(ctx context.Context) (int64, error) {
+	var count int64
+	err := q.aggregate(ctx, "count(*)", &count)
+
+	return count, err
+}
+
+// Sum scans the sum of the column into dst. With no matching rows the sum
+// is 0.
+func (q *Query) Sum(ctx context.Context, column string, dst any) error {
+	return q.aggregate(ctx, "coalesce(sum("+q.db.quote(column)+"), 0)", dst)
+}
+
+// Avg scans the average of the column into dst. Pass a pointer to a pointer,
+// such as **float64, when no row may match, which averages to null.
+func (q *Query) Avg(ctx context.Context, column string, dst any) error {
+	return q.aggregate(ctx, "avg("+q.db.quote(column)+")", dst)
+}
+
+// Min scans the column's smallest value into dst. Pass a pointer to a
+// pointer when no row may match.
+func (q *Query) Min(ctx context.Context, column string, dst any) error {
+	return q.aggregate(ctx, "min("+q.db.quote(column)+")", dst)
+}
+
+// Max scans the column's largest value into dst. Pass a pointer to a
+// pointer when no row may match.
+func (q *Query) Max(ctx context.Context, column string, dst any) error {
+	return q.aggregate(ctx, "max("+q.db.quote(column)+")", dst)
+}
+
+// aggregate runs fn over the matching rows. A query that groups, reads
+// distinct rows, or limits them is counted as a subquery.
+func (q *Query) aggregate(ctx context.Context, fn string, dst any) error {
+	c := q.clone()
+	c.orders = nil
+
+	var sql string
+	var args []any
+	var err error
+	if len(q.groups) > 0 || q.distinct || q.limit > 0 || q.offset > 0 {
+		c.orders = q.orders
+		inner, innerArgs, innerErr := c.compileSelect()
+		sql, args, err = "select "+fn+" from ("+inner+") as laravel_aggregate", innerArgs, innerErr
+		if strings.HasPrefix(fn, "count") {
+			sql = "select count(*) from (" + inner + ") as laravel_aggregate"
+		}
+	} else {
+		c.columns = []Expr{{SQL: fn}}
+		sql, args, err = c.compileSelect()
+	}
+	if err != nil {
+		return err
+	}
+
+	rows, err := q.db.QueryContext(ctx, q.db.rebind(sql), args...)
+	if err != nil {
+		return err
+	}
+
+	return scanOne(rows, dst, q.table)
+}
+
+// ChunkByID reads the matching rows in pages of size, ordered by the
+// integer column key. Each page starts after the last key of the page
+// before, so the loop may change or delete the rows it reads:
+//
+//	inactive := conn.Table("users").Where("active", "=", false)
+//	for users, err := range inactive.ChunkByID[User](ctx, 100, "id") {
+//		if err != nil {
+//			return err
+//		}
+//		// ...
+//	}
+//
+// The query must read the key column.
+func (q *Query) ChunkByID[T any](ctx context.Context, size int, key string) iter.Seq2[[]T, error] {
+	return func(yield func([]T, error) bool) {
+		var last any
+		for {
+			page := q.Limit(size).OrderBy(q.qualify(key))
+			if last != nil {
+				page = page.Where(q.qualify(key), ">", last)
+			}
+
+			var rows []T
+			if err := page.Get(ctx, &rows); err != nil {
+				yield(nil, err)
+				return
+			}
+			if len(rows) == 0 {
+				return
+			}
+
+			next, err := keyOf(rows[len(rows)-1], key)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if !yield(rows, nil) || len(rows) < size {
+				return
+			}
+			last = next
+		}
+	}
+}
+
+// LazyByID reads the rows a page at a time, as [Query.ChunkByID] does, and
+// yields them one at a time.
+func (q *Query) LazyByID[T any](ctx context.Context, size int, key string) iter.Seq2[T, error] {
+	return func(yield func(T, error) bool) {
+		for rows, err := range q.ChunkByID[T](ctx, size, key) {
+			if err != nil {
+				var zero T
+				yield(zero, err)
+				return
+			}
+			for _, row := range rows {
+				if !yield(row, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// keyOf returns the value of row's key column.
+func keyOf(row any, key string) (any, error) {
+	v := reflect.ValueOf(row)
+	if v.Kind() != reflect.Struct {
+		return row, nil
+	}
+
+	column := key
+	if i := strings.LastIndex(column, "."); i >= 0 {
+		column = column[i+1:]
+	}
+	for _, f := range Fields(v.Type()) {
+		if f.Column == column {
+			return v.FieldByIndex(f.Index).Interface(), nil
+		}
+	}
+
+	return nil, fmt.Errorf("db: chunking by %s needs a field for that column, but %s has none", key, v.Type())
+}

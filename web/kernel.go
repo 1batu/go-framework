@@ -22,6 +22,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/vite"
@@ -66,6 +67,8 @@ type Kernel struct {
 	// ViewFuncs are functions of the application's own that every view may
 	// call, alongside Laravel's helpers.
 	ViewFuncs template.FuncMap
+	// DB is the application's database. Nil means it has none.
+	DB *db.DB
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter

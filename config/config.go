@@ -27,11 +27,23 @@ import (
 
 // Config is an application's configuration.
 type Config struct {
-	App     App
-	Server  Server
-	Session Session
-	Log     Log
-	Inertia Inertia
+	App      App
+	Server   Server
+	Session  Session
+	Database Database
+	Log      Log
+	Inertia  Inertia
+}
+
+// Database holds the database connection's settings.
+type Database struct {
+	// URL names the database, from DATABASE_URL, such as
+	// postgres://postgres@127.0.0.1/laravel. Its scheme picks the driver.
+	// Empty means the application has no database.
+	URL string
+	// MaxConnections is the most connections the pool opens at once, from
+	// DB_MAX_CONNECTIONS.
+	MaxConnections int
 }
 
 // App holds the settings that describe the application itself.
@@ -188,6 +200,10 @@ func FromEnv(env *Env) *Config {
 			Secure:        Value(env, "SESSION_SECURE_COOKIE", SecureAuto, parseSecure),
 			HTTPOnly:      env.Bool("SESSION_HTTP_ONLY", true),
 			SameSite:      Value(env, "SESSION_SAME_SITE", http.SameSiteLaxMode, parseSameSite),
+		},
+		Database: Database{
+			URL:            env.String("DATABASE_URL", ""),
+			MaxConnections: Value(env, "DB_MAX_CONNECTIONS", 10, parseCount),
 		},
 		Log: Log{
 			Level:  Value(env, "LOG_LEVEL", slog.LevelInfo, parseLevel),

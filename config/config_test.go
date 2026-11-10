@@ -42,8 +42,9 @@ func TestDefault(t *testing.T) {
 			HTTPOnly: true,
 			SameSite: http.SameSiteLaxMode,
 		},
-		Log:     config.Log{Level: slog.LevelInfo, Format: "text"},
-		Inertia: config.Inertia{SSRURL: "http://127.0.0.1:13714"},
+		Database: config.Database{MaxConnections: 10},
+		Log:      config.Log{Level: slog.LevelInfo, Format: "text"},
+		Inertia:  config.Inertia{SSRURL: "http://127.0.0.1:13714"},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -76,6 +77,8 @@ func TestFromEnv(t *testing.T) {
 		"SESSION_SECURE_COOKIE":   "false",
 		"SESSION_HTTP_ONLY":       "off",
 		"SESSION_SAME_SITE":       "Strict",
+		"DATABASE_URL":            "postgres://orders@db.internal/orders",
+		"DB_MAX_CONNECTIONS":      "25",
 		"LOG_LEVEL":               "warning",
 		"LOG_FORMAT":              "JSON",
 		"INERTIA_SSR":             "true",
@@ -112,8 +115,9 @@ func TestFromEnv(t *testing.T) {
 			Secure:        config.SecureNever,
 			SameSite:      http.SameSiteStrictMode,
 		},
-		Log:     config.Log{Level: slog.LevelWarn, Format: "json"},
-		Inertia: config.Inertia{SSR: true, SSRURL: "http://ssr.internal:13714"},
+		Database: config.Database{URL: "postgres://orders@db.internal/orders", MaxConnections: 25},
+		Log:      config.Log{Level: slog.LevelWarn, Format: "json"},
+		Inertia:  config.Inertia{SSR: true, SSRURL: "http://ssr.internal:13714"},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {

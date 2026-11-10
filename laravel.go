@@ -30,6 +30,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/csrf"
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -60,6 +61,9 @@ type Options struct {
 	Views fs.FS
 	// ViewFuncs are functions of your own that every view may call.
 	ViewFuncs template.FuncMap
+	// Drivers are the database drivers the application may connect with,
+	// such as postgres.Driver. DATABASE_URL's scheme picks one.
+	Drivers []db.Driver
 }
 
 // Routes are an application's routes.
@@ -131,6 +135,11 @@ func New(options Options) (*App, error) {
 		views = os.DirFS(filepath.Join(cfg.App.BasePath, "resources", "views"))
 	}
 
+	conn, err := openDatabase(cfg, logger, options.Drivers)
+	if err != nil {
+		return nil, err
+	}
+
 	stop := make(chan struct{})
 
 	return &App{
@@ -147,6 +156,7 @@ func New(options Options) (*App, error) {
 
 			Views:     views,
 			ViewFuncs: options.ViewFuncs,
+			DB:        conn,
 		},
 		router: router,
 		root:   root,
@@ -164,6 +174,17 @@ func (a *App) Config() *config.Config {
 	return a.kernel.Config
 }
 
+// DB returns the application's database, for code that runs outside a
+// request, such as a command. Handlers use [web.Request.DB].
+func (a *App) DB() *db.DB {
+	return a.kernel.DB
+}
+
+// Close closes the application's database connections.
+func (a *App) Close() error {
+	return a.kernel.DB.Close()
+}
+
 // URLs returns a generator for URLs rooted at the application's URL,
 // APP_URL, for code that runs outside a request, such as a command:
 //
@@ -176,6 +197,21 @@ func (a *App) URLs() *urls.Generator {
 // registered, followed by its fallbacks.
 func (a *App) Routes() []web.Route {
 	return a.router.Routes()
+}
+
+// openDatabase opens the database DATABASE_URL names. Without one, every
+// query fails with an error that says to set it.
+func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) (*db.DB, error) {
+	if cfg.Database.URL == "" {
+		return db.Unavailable(errors.New("laravel: the application has no database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel")), nil
+	}
+
+	return db.Open(db.Config{
+		URL:            cfg.Database.URL,
+		BasePath:       cfg.App.BasePath,
+		MaxConnections: cfg.Database.MaxConnections,
+		Logger:         logger,
+	}, drivers...)
 }
 
 // hiddenByHealth reports the routes that the health check answers in place

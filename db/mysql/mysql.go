@@ -1,0 +1,102 @@
+// Package mysql is Laravel's MySQL and MariaDB driver, built on
+// go-sql-driver/mysql. List it in an application's options to connect to
+// mysql:// and mariadb:// URLs:
+//
+//	laravel.Options{
+//		Drivers: []db.Driver{mysql.Driver},
+//	}
+//
+// MySQL and MariaDB accept different SQL, so use mariadb:// for a MariaDB
+// server, and the query builder writes MariaDB's SQL.
+package mysql
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	driverpkg "github.com/go-sql-driver/mysql"
+
+	"github.com/laravel/go-framework/db"
+)
+
+// Driver opens MySQL and MariaDB databases.
+var Driver db.Driver = driver{}
+
+type driver struct{}
+
+func (driver) Schemes() []string {
+	return []string{"mysql", "mariadb"}
+}
+
+// Open reads mysql://user:password@host:3306/app?tls=true. Times are read
+// and written in UTC, and the URL's query may set the driver's other
+// options, such as tls or timeout.
+func (driver) Open(cfg db.Config) (*sql.DB, db.Dialect, error) {
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return nil, 0, fmt.Errorf("db: the MySQL URL isn't valid: %w", errors.Unwrap(err))
+	}
+
+	params := url.Values{"parseTime": {"true"}, "loc": {"UTC"}}
+	for key, values := range u.Query() {
+		params[key] = values
+	}
+
+	// The URL's query holds the driver's options. Parsing them from a DSN
+	// without an address keeps the credentials out of the DSN parser.
+	config, err := driverpkg.ParseDSN("/?" + params.Encode())
+	if err != nil {
+		return nil, 0, fmt.Errorf("db: the MySQL URL's options aren't valid: %w", err)
+	}
+	config.Net, config.Addr = "tcp", u.Host
+	if u.Port() == "" {
+		config.Addr = u.Hostname() + ":3306"
+	}
+	config.DBName = strings.TrimPrefix(u.Path, "/")
+	if u.User != nil {
+		config.User = u.User.Username()
+		config.Passwd, _ = u.User.Password()
+	}
+	if config.Timeout == 0 {
+		config.Timeout = 10 * time.Second
+	}
+	connector, err := driverpkg.NewConnector(config)
+	if err != nil {
+		return nil, 0, err
+	}
+	pool := sql.OpenDB(connector)
+	cfg.Apply(pool)
+
+	dialect := db.MySQL
+	if strings.EqualFold(u.Scheme, "mariadb") {
+		dialect = db.MariaDB
+	}
+
+	return pool, dialect, nil
+}
+
+func (driver) Failure(err error) db.Failure {
+	var mysqlErr *driverpkg.MySQLError
+	if !errors.As(err, &mysqlErr) {
+		return db.OtherFailure
+	}
+
+	switch mysqlErr.Number {
+	case 1062:
+		return db.UniqueViolation
+	case 1451, 1452:
+		return db.ForeignKeyViolation
+	case 1213:
+		return db.Deadlock
+	case 1205:
+		return db.LockTimeout
+	case 1049:
+		return db.MissingDatabase
+	}
+
+	return db.OtherFailure
+}

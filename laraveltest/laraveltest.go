@@ -42,6 +42,7 @@ func New(t testing.TB, options laravel.Options) *webtest.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = app.Close() })
 
 	return webtest.New(t, app)
 }

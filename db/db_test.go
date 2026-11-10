@@ -1,0 +1,508 @@
+package db_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/mysql"
+	"github.com/laravel/go-framework/db/postgres"
+	"github.com/laravel/go-framework/db/sqlite"
+)
+
+var drivers = []db.Driver{postgres.Driver, mysql.Driver, sqlite.Driver}
+
+// each runs test on SQLite in memory, and on PostgreSQL, MySQL, and MariaDB's
+// dialect when OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL are set. The
+// MariaDB run uses the MySQL server, which accepts MariaDB's upsert syntax.
+// Each run starts with a users table and a posts table holding three rows.
+func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
+	t.Helper()
+
+	mysqlURL := os.Getenv("OMEGA_TEST_MYSQL_URL")
+	urls := []struct{ name, url string }{
+		{"sqlite", "sqlite::memory:"},
+		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
+		{"mysql", mysqlURL},
+		{"mariadb", strings.Replace(mysqlURL, "mysql://", "mariadb://", 1)},
+	}
+
+	for _, u := range urls {
+		t.Run(u.name, func(t *testing.T) {
+			if u.url == "" {
+				t.Skip("no database URL is set")
+			}
+
+			conn, err := db.Open(db.Config{URL: u.url}, drivers...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+
+			ctx := t.Context()
+			for _, statement := range schema(conn.Dialect()) {
+				if _, err := conn.Exec(ctx, statement); err != nil {
+					t.Fatalf("%s: %v", statement, err)
+				}
+			}
+
+			id := insert(t, conn, "dbtest_users", db.Values{"name": "Taylor", "email": "taylor@laravel.com"})
+			insert(t, conn, "dbtest_posts", db.Values{"user_id": id, "title": "Hello", "votes": 12, "published_at": published})
+			insert(t, conn, "dbtest_posts", db.Values{"user_id": id, "title": "Popular", "votes": 99, "published_at": published})
+			insert(t, conn, "dbtest_posts", db.Values{"user_id": id, "title": "Draft", "votes": 500})
+
+			test(t, conn)
+		})
+	}
+}
+
+var published = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+
+func insert(t *testing.T, conn *db.DB, table string, values db.Values) int64 {
+	t.Helper()
+
+	id, err := conn.Table(table).InsertGetID(t.Context(), values)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return id
+}
+
+func schema(dialect db.Dialect) []string {
+	id, ref, timestamp := "integer primary key autoincrement", "integer", "datetime"
+	switch dialect {
+	case db.Postgres:
+		id, ref, timestamp = "bigserial primary key", "bigint", "timestamp(0)"
+	case db.MySQL, db.MariaDB:
+		id, ref, timestamp = "bigint unsigned auto_increment primary key", "bigint unsigned", "datetime"
+	}
+
+	return []string{
+		"drop table if exists dbtest_posts",
+		"drop table if exists dbtest_users",
+		"create table dbtest_users (id " + id + ", name varchar(255) not null, email varchar(255) not null unique)",
+		"create table dbtest_posts (id " + id + ", user_id " + ref + " not null references dbtest_users (id), title varchar(255) not null, body text, votes integer not null default 0, published_at " + timestamp + " null)",
+	}
+}
+
+type Post struct {
+	ID          int64
+	UserID      int64
+	Title       string
+	Body        *string
+	Votes       int64
+	PublishedAt *time.Time
+}
+
+func TestRawQueriesBindQuestionMarksOnEveryDatabase(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		var titles []string
+		err := conn.Select(t.Context(), &titles, "select title from dbtest_posts where votes > ? and title <> ? order by votes", 10, "Draft")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Hello", "Popular"}, titles); diff != "" {
+			t.Errorf("titles differ (-want +got):\n%s", diff)
+		}
+
+		// A ? inside quotes isn't a placeholder.
+		var count int64
+		if err := conn.SelectOne(t.Context(), &count, "select count(*) from dbtest_posts where title <> 'why?' and votes > ?", 10); err != nil || count != 3 {
+			t.Errorf("counted %d (%v), want 3", count, err)
+		}
+
+		// ?? is a literal question mark, such as PostgreSQL's jsonb ? operator.
+		if conn.Dialect() == db.Postgres {
+			var has bool
+			if err := conn.SelectOne(t.Context(), &has, `select '{"a": 1}'::jsonb ?? ?`, "a"); err != nil || !has {
+				t.Errorf("jsonb ?? returned %v (%v), want true", has, err)
+			}
+		}
+	})
+}
+
+func TestRowsScanIntoStructsBySnakeCaseColumns(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		var posts []Post
+		if err := conn.Table("dbtest_posts").OrderBy("id").Get(t.Context(), &posts); err != nil {
+			t.Fatal(err)
+		}
+		if len(posts) != 3 {
+			t.Fatalf("got %d posts, want 3", len(posts))
+		}
+
+		hello, draft := posts[0], posts[2]
+		if hello.Title != "Hello" || hello.Votes != 12 || hello.UserID == 0 || hello.Body != nil {
+			t.Errorf("Hello scanned as %+v", hello)
+		}
+		if hello.PublishedAt == nil || !hello.PublishedAt.Equal(published) {
+			t.Errorf("Hello's published_at is %v, want %v", hello.PublishedAt, published)
+		}
+		if draft.PublishedAt != nil {
+			t.Errorf("the draft's null published_at scanned as %v, want nil", draft.PublishedAt)
+		}
+
+		type Renamed struct {
+			Heading string `db:"title"`
+			Skipped string `db:"-"`
+		}
+		var renamed Renamed
+		if err := conn.Table("dbtest_posts").Where("title", "=", "Popular").First(t.Context(), &renamed); err != nil {
+			t.Fatal(err)
+		}
+		if renamed.Heading != "Popular" || renamed.Skipped != "" {
+			t.Errorf("scanned %+v, want the db tag's column only", renamed)
+		}
+	})
+}
+
+func TestMissingRowsAreNotFoundErrors(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		var post Post
+		err := conn.Table("dbtest_posts").Find(t.Context(), &post, 999_999)
+
+		notFound, ok := errors.AsType[*db.NotFoundError](err)
+		if !ok || notFound.StatusCode() != 404 || notFound.Table != "dbtest_posts" {
+			t.Fatalf("got %v, want a NotFoundError for dbtest_posts", err)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			t.Error("errors.Is doesn't match the NotFoundError with sql.ErrNoRows")
+		}
+
+		err = conn.Table("dbtest_posts").Where("votes", ">", 0).Sole(t.Context(), &post)
+		if _, ok := errors.AsType[*db.MultipleRowsError](err); !ok {
+			t.Errorf("Sole over three rows returned %v, want a MultipleRowsError", err)
+		}
+	})
+}
+
+func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		posts := conn.Table("dbtest_posts")
+
+		var titles []string
+		err := posts.
+			WhereNotNull("published_at").
+			WhereGroup(func(q *db.Query) *db.Query {
+				return q.Where("votes", ">", 50).OrWhere("title", "like", "Hel%")
+			}).
+			OrderByDesc("votes").
+			Pluck(ctx, "title", &titles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Popular", "Hello"}, titles); diff != "" {
+			t.Errorf("titles differ (-want +got):\n%s", diff)
+		}
+
+		counts := map[string]*db.Query{
+			"published":      posts.Where("published_at", "<>", nil),
+			"drafts":         posts.Where("published_at", "=", nil),
+			"in":             posts.WhereIn("title", []string{"Hello", "Draft"}),
+			"empty in":       posts.WhereIn("title", []string{}),
+			"empty not in":   posts.WhereNotIn("title", []string{}),
+			"between":        posts.WhereBetween("votes", 12, 99),
+			"subquery":       posts.WhereIn("user_id", conn.Table("dbtest_users").Select("id").Where("name", "=", "Taylor")),
+			"offset only":    posts.OrderBy("id").Offset(1),
+			"limit, grouped": posts.Select("user_id").GroupBy("user_id"),
+		}
+		want := map[string]int64{"published": 2, "drafts": 1, "in": 2, "empty in": 0, "empty not in": 3, "between": 2, "subquery": 3, "offset only": 2, "limit, grouped": 1}
+		for name, q := range counts {
+			count, err := q.Count(ctx)
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+			if count != want[name] {
+				t.Errorf("%s: counted %d, want %d", name, count, want[name])
+			}
+		}
+
+		var total int64
+		if err := posts.WhereNotNull("published_at").Sum(ctx, "votes", &total); err != nil || total != 111 {
+			t.Errorf("sum is %d (%v), want 111", total, err)
+		}
+		if err := posts.Where("votes", ">", 1000).Sum(ctx, "votes", &total); err != nil || total != 0 {
+			t.Errorf("sum of no rows is %d (%v), want 0", total, err)
+		}
+		var highest *int64
+		if err := posts.Where("votes", ">", 1000).Max(ctx, "votes", &highest); err != nil || highest != nil {
+			t.Errorf("max of no rows is %v (%v), want nil", highest, err)
+		}
+
+		var authors []struct {
+			Name  string
+			Title string
+		}
+		err = conn.Table("dbtest_posts as p").
+			Join("dbtest_users as u", "u.id", "=", "p.user_id").
+			Select("u.name", "p.title").
+			Where("p.votes", "=", 99).
+			Get(ctx, &authors)
+		if err != nil || len(authors) != 1 || authors[0].Name != "Taylor" || authors[0].Title != "Popular" {
+			t.Errorf("join returned %+v (%v)", authors, err)
+		}
+
+		exists, err := posts.Where("title", "=", "Draft").Exists(ctx)
+		if err != nil || !exists {
+			t.Errorf("Exists is %v (%v), want true", exists, err)
+		}
+
+		if _, err := posts.Where("votes", "drop table", 1).Count(ctx); err == nil || !strings.Contains(err.Error(), "isn't an operator") {
+			t.Errorf("an unknown operator returned %v, want an error naming it", err)
+		}
+	})
+}
+
+func TestTheBuilderWrites(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		users := conn.Table("dbtest_users")
+
+		if err := users.Insert(ctx, db.Values{"name": "Abigail", "email": "abigail@laravel.com"}, db.Values{"name": "Jess", "email": "jess@laravel.com"}); err != nil {
+			t.Fatal(err)
+		}
+
+		inserted, err := users.InsertOrIgnore(ctx, db.Values{"name": "Again", "email": "jess@laravel.com"}, db.Values{"name": "Nuno", "email": "nuno@laravel.com"})
+		if err != nil || inserted != 1 {
+			t.Errorf("InsertOrIgnore inserted %d (%v), want 1", inserted, err)
+		}
+
+		err = users.Insert(ctx, db.Values{"name": "Duplicate", "email": "taylor@laravel.com"})
+		if !db.IsUniqueViolation(err) {
+			t.Errorf("a duplicate email returned %v, want a unique violation", err)
+		}
+
+		_, err = users.Upsert(ctx, []db.Values{
+			{"name": "Taylor Otwell", "email": "taylor@laravel.com"},
+			{"name": "Mohamed", "email": "mohamed@laravel.com"},
+		}, []string{"email"}, []string{"name"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		if err := users.OrderBy("email").Pluck(ctx, "name", &names); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Abigail", "Jess", "Mohamed", "Nuno", "Taylor Otwell"}, names); diff != "" {
+			t.Errorf("names after the upsert differ (-want +got):\n%s", diff)
+		}
+
+		posts := conn.Table("dbtest_posts")
+		changed, err := posts.Where("title", "=", "Hello").Update(ctx, db.Values{"votes": db.Raw("votes * ?", 2), "body": "Hi"})
+		if err != nil || changed != 1 {
+			t.Fatalf("Update changed %d (%v), want 1", changed, err)
+		}
+		if _, err := posts.Where("title", "=", "Hello").Increment(ctx, "votes", 1); err != nil {
+			t.Fatal(err)
+		}
+		var hello Post
+		if err := posts.Where("title", "=", "Hello").First(ctx, &hello); err != nil {
+			t.Fatal(err)
+		}
+		if hello.Votes != 25 || hello.Body == nil || *hello.Body != "Hi" {
+			t.Errorf("Hello is %+v after the update, want 25 votes and a body", hello)
+		}
+
+		if _, err := posts.OrderBy("id").Limit(1).Delete(ctx); err == nil {
+			t.Error("a delete with a limit ran, want an error")
+		}
+		deleted, err := posts.Where("published_at", "=", nil).Delete(ctx)
+		if err != nil || deleted != 1 {
+			t.Errorf("Delete deleted %d (%v), want 1", deleted, err)
+		}
+	})
+}
+
+func TestChunkingByIDSurvivesDeletingTheRowsItReads(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		users := conn.Table("dbtest_users")
+		for _, name := range []string{"a", "b", "c", "d", "e"} {
+			if err := users.Insert(ctx, db.Values{"name": name, "email": name + "@example.com"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		var pages [][]string
+		for page, err := range users.Where("email", "like", "%@example.com").ChunkByID[struct {
+			ID   int64
+			Name string
+		}](ctx, 2, "id") {
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, user := range page {
+				names = append(names, user.Name)
+				if _, err := users.Where("id", "=", user.ID).Delete(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pages = append(pages, names)
+		}
+		if diff := cmp.Diff([][]string{{"a", "b"}, {"c", "d"}, {"e"}}, pages); diff != "" {
+			t.Errorf("pages differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		titles := func(conn *db.DB) []string {
+			var titles []string
+			if err := conn.Table("dbtest_posts").OrderBy("id").Pluck(ctx, "title", &titles); err != nil {
+				t.Fatal(err)
+			}
+			return titles
+		}
+		rename := func(conn *db.DB, from, to string) error {
+			_, err := conn.Table("dbtest_posts").Where("title", "=", from).Update(ctx, db.Values{"title": to})
+			return err
+		}
+
+		failed := errors.New("failed")
+		err := conn.Transaction(ctx, func(tx *db.DB) error {
+			if err := rename(tx, "Hello", "Hi"); err != nil {
+				return err
+			}
+			inner := tx.Transaction(ctx, func(tx *db.DB) error {
+				if err := rename(tx, "Draft", "Gone"); err != nil {
+					return err
+				}
+				return failed
+			})
+			if !errors.Is(inner, failed) {
+				t.Errorf("the savepoint returned %v, want its callback's error", inner)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Hi", "Popular", "Draft"}, titles(conn)); diff != "" {
+			t.Errorf("after a committed transaction with a failed savepoint (-want +got):\n%s", diff)
+		}
+
+		err = conn.Transaction(ctx, func(tx *db.DB) error {
+			if err := rename(tx, "Hi", "Rolled back"); err != nil {
+				return err
+			}
+			return failed
+		})
+		if !errors.Is(err, failed) {
+			t.Errorf("the transaction returned %v, want its callback's error", err)
+		}
+
+		func() {
+			defer func() { _ = recover() }()
+			_ = conn.Transaction(ctx, func(tx *db.DB) error {
+				_ = rename(tx, "Hi", "Panicked")
+				panic("boom")
+			})
+		}()
+		if diff := cmp.Diff([]string{"Hi", "Popular", "Draft"}, titles(conn)); diff != "" {
+			t.Errorf("after a failed and a panicking transaction (-want +got):\n%s", diff)
+		}
+
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rename(tx, "Hi", "Begun"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(titles(conn), "Begun") {
+			t.Error("Rollback kept the transaction's write")
+		}
+	})
+}
+
+func TestToSQLWritesEachDialect(t *testing.T) {
+	cases := []struct {
+		url  string
+		want string
+	}{
+		{"postgres://postgres@127.0.0.1/app", `select "u"."name" from "users" as "u" where "u"."votes" > $1 and "u"."email" like $2 order by "u"."name" asc limit 10 offset 5 for update`},
+		{"mysql://root@127.0.0.1/app", "select `u`.`name` from `users` as `u` where `u`.`votes` > ? and `u`.`email` like ? order by `u`.`name` asc limit 10 offset 5 for update"},
+		{"sqlite::memory:", `select "u"."name" from "users" as "u" where "u"."votes" > ? and "u"."email" like ? order by "u"."name" asc limit 10 offset 5`},
+	}
+
+	for _, c := range cases {
+		conn, err := db.Open(db.Config{URL: c.url}, drivers...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql, args, err := conn.Table("users as u").
+			Select("u.name").
+			Where("u.votes", ">", 100).
+			Where("u.email", "LIKE", "%@laravel.com").
+			OrderBy("u.name").
+			Limit(10).
+			Offset(5).
+			LockForUpdate().
+			ToSQL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sql != c.want {
+			t.Errorf("%s:\ngot  %s\nwant %s", conn.Dialect(), sql, c.want)
+		}
+		if diff := cmp.Diff([]any{100, "%@laravel.com"}, args); diff != "" {
+			t.Errorf("args differ (-want +got):\n%s", diff)
+		}
+		_ = conn.Close()
+	}
+}
+
+func TestOpenNamesTheMissingDriver(t *testing.T) {
+	_, err := db.Open(db.Config{URL: "mysql://root:secret@127.0.0.1/app"}, postgres.Driver)
+	if err == nil || !strings.Contains(err.Error(), "add the driver for mysql to Options.Drivers") {
+		t.Errorf("got %v, want an error naming the missing driver", err)
+	}
+
+	_, err = db.Open(db.Config{URL: "127.0.0.1/app"}, drivers...)
+	if err == nil || !strings.Contains(err.Error(), "isn't a database URL") {
+		t.Errorf("got %v, want an error about the URL", err)
+	}
+}
+
+func TestQueriesWithoutADatabaseExplainWhy(t *testing.T) {
+	conn := db.Unavailable(errors.New("set DATABASE_URL"))
+
+	var titles []string
+	err := conn.Table("posts").Pluck(context.Background(), "title", &titles)
+	if err == nil || err.Error() != "set DATABASE_URL" {
+		t.Errorf("got %v, want the unavailable database's error", err)
+	}
+}
+
+func TestSQLiteResolvesRelativePathsAgainstTheBasePath(t *testing.T) {
+	dir := t.TempDir()
+	conn, err := db.Open(db.Config{URL: "sqlite:database.sqlite", BasePath: dir}, sqlite.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.Exec(t.Context(), "create table notes (body text)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir + "/database.sqlite"); err != nil {
+		t.Errorf("the database isn't in the base path: %v", err)
+	}
+}
