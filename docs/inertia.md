@@ -347,7 +347,7 @@ The client encrypts with the browser's Web Crypto API, which works only on HTTPS
 <a name="asset-versioning"></a>
 ## Asset versioning
 
-When you deploy new assets, visitors who already have your application open are still running the old JavaScript. Inertia notices the new asset version on their next visit and reloads the page, so they pick up the new assets. By default, the asset version is a hash of your Vite manifest, so each build gets a new version. To use a version of your own, return it from the middleware's `Version` function.
+When you deploy new assets, visitors who already have your application open are still running the old JavaScript. Inertia notices the new asset version on their next visit and reloads the page, so they pick up the new assets. The middleware answers that visit before your handler runs, and the session keeps its flash data for the reload. By default, the asset version is a hash of your Vite manifest, so each build gets a new version. To use a version of your own, return it from the middleware's `Version` function.
 
 <a name="server-side-rendering"></a>
 ## Server-side rendering

@@ -144,12 +144,16 @@ func TestAnInertiaVisitReceivesThePageAsJSON(t *testing.T) {
 }
 
 func TestFlashDataLastsUntilAPageShowsIt(t *testing.T) {
+	var renders atomic.Int32
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
 		route.Post("/posts", func(r *web.Request) *web.Response {
 			inertia.Flash(r, "message", "Saved")
 			return web.Redirect("/posts")
 		})
-		route.Inertia("/posts", "Posts/Index")
+		route.Get("/posts", func(*web.Request) *web.Response {
+			renders.Add(1)
+			return inertia.Render("Posts/Index", nil)
+		})
 		route.Get("/articles", func(*web.Request) *web.Response { return web.Redirect("/posts") })
 	}})
 
@@ -159,6 +163,9 @@ func TestFlashDataLastsUntilAPageShowsIt(t *testing.T) {
 		AssertStatus(http.StatusConflict).
 		AssertHeader("X-Inertia-Location", "http://example.com/posts?page=2").
 		AssertHeader("X-Inertia-Version", "v1")
+	if got := renders.Load(); got != 0 {
+		t.Errorf("the handler ran %d times for a stale version, want 0", got)
+	}
 	client.Get("/articles").AssertRedirect("/posts")
 
 	res := client.Get("/posts").AssertOK().AssertSee(`"flash":{"message":"Saved"}`)

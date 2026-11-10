@@ -67,11 +67,10 @@ type contextKey struct{}
 
 // state is what the middleware shares with the pages of one request.
 type state struct {
-	m       Middleware
+	view    string
 	shared  Props
 	version string
 	encrypt bool
-	flashed map[string]any
 }
 
 func from(r *web.Request) (*state, error) {
@@ -86,7 +85,11 @@ func from(r *web.Request) (*state, error) {
 // Handle shares the middleware's props and settings with the request's
 // pages, and adapts the response to Inertia's protocol.
 func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
-	st := &state{m: m, version: m.version(r), encrypt: m.EncryptHistory}
+	visit := r.Header.Get(headerInertia) != ""
+	version := m.version(r)
+	if visit && r.Method == http.MethodGet && r.Header.Get(headerVersion) != version {
+		return versionChanged(r, version)
+	}
 
 	shared := Props{"errors": Always(validationErrors(r))}
 	if m.Share != nil {
@@ -96,7 +99,7 @@ func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
 		}
 		maps.Copy(shared, props)
 	}
-	st.shared = shared
+	st := &state{view: m.RootView, shared: shared, version: version, encrypt: m.EncryptHistory}
 
 	r = r.WithContext(context.WithValue(r.Context(), contextKey{}, st))
 	res := next(r)
@@ -107,13 +110,10 @@ func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
 		r.Session().Keep(flashKey)
 	}
 
-	if r.Header.Get(headerInertia) == "" {
+	if !visit {
 		return res
 	}
 
-	if r.Method == http.MethodGet && r.Header.Get(headerVersion) != st.version {
-		return st.versionChanged(r)
-	}
 	if res.Status == http.StatusFound && slices.Contains([]string{http.MethodPut, http.MethodPatch, http.MethodDelete, "QUERY"}, r.Method) {
 		res.Status = http.StatusSeeOther
 	}
@@ -139,18 +139,16 @@ func (m Middleware) version(r *web.Request) string {
 }
 
 // versionChanged sends the client to load the page in full, which picks up
-// the new assets. The session keeps its flash data for that visit.
-func (st *state) versionChanged(r *web.Request) *web.Response {
+// the new assets, without running the handler. The session keeps its flash
+// data for that visit.
+func versionChanged(r *web.Request, version string) *web.Response {
 	if r.HasSession() {
 		r.Session().Reflash()
-		if st.flashed != nil {
-			r.Session().Flash(flashKey, st.flashed)
-		}
 	}
 
 	return web.NoContent().WithStatus(http.StatusConflict).
 		WithHeader(headerLocation, r.FullURL()).
-		WithHeader(headerVersion, st.version)
+		WithHeader(headerVersion, version)
 }
 
 // errorPage renders an error response as the error page component.
@@ -308,7 +306,7 @@ func (st *state) page(r *web.Request, component string, props Props) (*page, err
 		}
 		if flashed, ok := session.Value[map[string]any](s, flashKey); ok && len(flashed) > 0 {
 			s.Forget(flashKey)
-			p.Flash, st.flashed = flashed, flashed
+			p.Flash = flashed
 		}
 	}
 
@@ -334,7 +332,7 @@ func (st *state) rootView(r *web.Request, p *page) ([]byte, error) {
 		return nil, err
 	}
 
-	return r.RenderView(cmp.Or(st.m.RootView, "app"), map[string]any{
+	return r.RenderView(cmp.Or(st.view, "app"), map[string]any{
 		"page":        data,
 		"inertia":     body,
 		"inertiaHead": head,
