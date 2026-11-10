@@ -49,7 +49,7 @@ func main() {
 }
 ```
 
-If the application can't start, such as when a setting in `.env` is invalid, `laravel.Run` prints the error and exits with status `1`.
+If the application can't start, such as when a setting in `.env` is invalid, `laravel.Run` prints the error and exits with status `1`. A mistake on the command line, such as a command that doesn't exist, exits with status `2`.
 
 <a name="the-bootstrap-directory"></a>
 ### The `bootstrap` directory

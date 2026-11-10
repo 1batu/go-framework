@@ -4,16 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/internal/console"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
@@ -55,26 +60,26 @@ func application(t *testing.T, dir string, change func(cfg *config.Config)) *App
 
 func withoutKey(cfg *config.Config) { cfg.App.Key = "" }
 
-// command runs a command and returns what it wrote to each stream.
-func command(t *testing.T, app *App, args ...string) (stdout, stderr string, err error) {
+// runCommand runs a command and returns what it wrote to each stream.
+func runCommand(t *testing.T, app *App, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 
 	var out, errs bytes.Buffer
-	err = app.run(t.Context(), args, &out, &errs)
+	err = app.run(t.Context(), "app", args, console.New(&out, &errs))
 
 	return out.String(), errs.String(), err
 }
 
 func TestRouteListPrintsATable(t *testing.T) {
-	stdout, _, err := command(t, application(t, t.TempDir(), nil), "route:list")
+	stdout, _, err := runCommand(t, application(t, t.TempDir(), nil), "route:list")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	want := "" +
 		"Method    URI            Name        Handler\n" +
-		"GET|HEAD  /users/{user}  users.show  github.com/laravel/go-framework.show\n" +
-		"POST      /api/orders                github.com/laravel/go-framework.show\n" +
+		"GET|HEAD  /users/{user}  users.show  go-framework.show\n" +
+		"POST      /api/orders                go-framework.show\n" +
 		"GET|HEAD  /up                        health check\n"
 	if stdout != want {
 		t.Errorf("route:list printed:\n%s\nwant:\n%s", stdout, want)
@@ -84,7 +89,7 @@ func TestRouteListPrintsATable(t *testing.T) {
 func TestRouteListFiltersAndPrintsJSON(t *testing.T) {
 	app := application(t, t.TempDir(), nil)
 
-	stdout, _, err := command(t, app, "route:list", "--json", "--path=orders")
+	stdout, _, err := runCommand(t, app, "route:list", "--json", "--path=orders")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,12 +99,12 @@ func TestRouteListFiltersAndPrintsJSON(t *testing.T) {
 		t.Errorf("route:list --json printed %s, want %s", stdout, want)
 	}
 
-	stdout, stderr, err := command(t, app, "route:list", "--path=missing")
+	stdout, stderr, err := runCommand(t, app, "route:list", "--path=missing")
 	if err != nil || stdout != "" || stderr != "No routes found.\n" {
 		t.Errorf("an empty list printed %q and %q with error %v", stdout, stderr, err)
 	}
 
-	stdout, _, err = command(t, app, "route:list", "--json", "--path=missing")
+	stdout, _, err = runCommand(t, app, "route:list", "--json", "--path=missing")
 	if err != nil || stdout != "[]\n" {
 		t.Errorf("an empty JSON list printed %q with error %v", stdout, err)
 	}
@@ -116,8 +121,10 @@ func TestRouteListFiltersByMethodAndName(t *testing.T) {
 		{[]string{"--method=HEAD"}, "/users/{user},/up"},
 		{[]string{"--name=users"}, "/users/{user}"},
 		{[]string{"--name=users", "--method=POST"}, ""},
+		{[]string{"-name", "users"}, "/users/{user}"},
+		{[]string{"-method=post"}, "/api/orders"},
 	} {
-		stdout, _, err := command(t, app, append([]string{"route:list", "--json"}, test.args...)...)
+		stdout, _, err := runCommand(t, app, append([]string{"route:list", "--json"}, test.args...)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +183,7 @@ func TestKeyGenerateSetsTheKeyInDotEnv(t *testing.T) {
 				writeFile(t, filepath.Join(dir, ".env.example"), test.example)
 			}
 
-			stdout, stderr, err := command(t, application(t, dir, withoutKey), "key:generate")
+			stdout, stderr, err := runCommand(t, application(t, dir, withoutKey), "key:generate")
 			if err != nil || stdout != "" || stderr != "Application key set.\n" {
 				t.Fatalf("key:generate printed %q and %q with error %v", stdout, stderr, err)
 			}
@@ -202,11 +209,11 @@ func TestKeyGenerateKeepsAnExistingKeyUnlessForced(t *testing.T) {
 	writeFile(t, filepath.Join(dir, ".env"), "APP_KEY=base64:old\n")
 	app := application(t, dir, func(cfg *config.Config) { cfg.App.Key = "base64:old" })
 
-	if _, _, err := command(t, app, "key:generate"); err == nil || !strings.Contains(err.Error(), "--force") {
+	if _, _, err := runCommand(t, app, "key:generate"); err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Errorf("key:generate returned %v, want an error that names --force", err)
 	}
 
-	stdout, _, err := command(t, app, "key:generate", "--show")
+	stdout, _, err := runCommand(t, app, "key:generate", "--show")
 	if err != nil || !strings.HasPrefix(stdout, "base64:") {
 		t.Errorf("key:generate --show printed %q with error %v", stdout, err)
 	}
@@ -214,7 +221,7 @@ func TestKeyGenerateKeepsAnExistingKeyUnlessForced(t *testing.T) {
 		t.Errorf(".env changed to %q", contents)
 	}
 
-	if _, _, err := command(t, app, "key:generate", "--force"); err != nil {
+	if _, _, err := runCommand(t, app, "key:generate", "--force"); err != nil {
 		t.Fatal(err)
 	}
 	if contents, _ := os.ReadFile(filepath.Join(dir, ".env")); string(contents) == "APP_KEY=base64:old\n" {
@@ -222,40 +229,88 @@ func TestKeyGenerateKeepsAnExistingKeyUnlessForced(t *testing.T) {
 	}
 }
 
-func TestCommandLineMistakesAreErrors(t *testing.T) {
+func TestRouteListShortensHandlersUntilTheyDiffer(t *testing.T) {
+	handlers := []string{"app/handlers/users.Show", "app/admin/users.Show", "app/handlers/orders.Show"}
+
+	for handler, want := range map[string]string{
+		"app/handlers/users.Show":  "handlers/users.Show",
+		"app/admin/users.Show":     "admin/users.Show",
+		"app/handlers/orders.Show": "orders.Show",
+		"app/routes.Web.func1":     "Closure",
+		"view welcome":             "view welcome",
+	} {
+		if got := handlerLabel(handler, handlers); got != want {
+			t.Errorf("%s is listed as %q, want %q", handler, got, want)
+		}
+	}
+}
+
+func TestCommandLineMistakesAreUsageErrors(t *testing.T) {
 	app := application(t, t.TempDir(), nil)
 
 	tests := []struct {
 		args []string
 		want string
 	}{
-		{[]string{"rouet:list"}, "unknown command `rouet:list`"},
-		{[]string{"route:list", "users"}, "unexpected argument `users`"},
-		{[]string{"serve", "--port=web"}, "invalid value"},
+		{[]string{"rouet:list"}, "unknown command `rouet:list`\n\nUsage: app [OPTIONS] <COMMAND>\n\nFor more information, try `--help`."},
+		{[]string{"route:list", "users"}, "unexpected argument `users`\n\nUsage: app route:list [OPTIONS]\n\nFor more information, try `--help`."},
+		{[]string{"route:list", "-bogus=users"}, "unexpected argument `-bogus`\n\nUsage: app route:list [OPTIONS]\n\nFor more information, try `--help`."},
+		{[]string{"serve", "-port", "web"}, "invalid value `web` for `--port`\nexpected a whole number\n\nFor more information, try `--help`."},
+		{[]string{"route:list", "--json=yes"}, "unexpected value `yes` for `--json`; no more values were expected\n\nUsage: app route:list [OPTIONS]\n\nFor more information, try `--help`."},
+		{[]string{"serve", "--port=web"}, "invalid value `web` for `--port`\nexpected a whole number\n\nFor more information, try `--help`."},
+		{[]string{"serve", "--port", "99999"}, "invalid value `99999` for `--port`\nexpected a number from 0 to 65535\n\nFor more information, try `--help`."},
+		{[]string{"serve", "--port"}, "argument `--port` requires a value\n\nFor more information, try `--help`."},
+		{[]string{"help", "rouet:list"}, "unknown command `rouet:list`\n\nUsage: app [OPTIONS] <COMMAND>\n\nFor more information, try `--help`."},
 	}
 
 	for _, test := range tests {
-		if _, _, err := command(t, app, test.args...); err == nil || !strings.Contains(err.Error(), test.want) {
-			t.Errorf("%v returned %v, want an error with %q", test.args, err, test.want)
+		_, _, err := runCommand(t, app, test.args...)
+		if !errors.As(err, new(usageError)) || err.Error() != test.want {
+			t.Errorf("%v returned %v, want the usage error:\n%s", test.args, err, test.want)
 		}
-	}
-
-	stdout, _, err := command(t, app, "--help")
-	if err != nil || !strings.Contains(stdout, "route:list") {
-		t.Errorf("--help printed %q with error %v", stdout, err)
 	}
 }
 
-// running starts the server on a free port and returns its URL and the
-// channel that receives what serve returns once stop is called.
-func running(t *testing.T, app *App) (url string, stop func(), done <-chan error) {
+func TestHelpDescribesTheCommands(t *testing.T) {
+	app := application(t, t.TempDir(), nil)
+
+	for _, args := range [][]string{{}, {"--help"}, {"-help"}, {"-h"}, {"list"}} {
+		if len(args) == 0 {
+			args = []string{"help"}
+		}
+		stdout, _, err := runCommand(t, app, args...)
+		if err != nil || !strings.HasPrefix(stdout, "Laravel for Go\n\nUsage: app [OPTIONS] <COMMAND>\n") ||
+			!strings.Contains(stdout, "\n  serve         Serve the application\n\n key\n  key:generate  Generate an application key\n\n route\n  route:list    List registered routes\n") {
+			t.Errorf("%v printed %q with error %v", args, stdout, err)
+		}
+	}
+
+	want := "List registered routes\n\n" +
+		"Usage: app route:list [OPTIONS]\n\n" +
+		"Options:\n" +
+		"      --json\n          Print the routes as JSON\n\n" +
+		"      --path <TEXT>\n          Only include URIs containing this text\n\n" +
+		"      --name <TEXT>\n          Only include names containing this text\n\n" +
+		"      --method <METHOD>\n          Only include routes that answer this method\n\n" +
+		"  -h, --help\n          Print help\n"
+	for _, args := range [][]string{{"route:list", "--help"}, {"route:list", "-help"}, {"route:list", "-h"}, {"help", "route:list"}} {
+		if stdout, _, err := runCommand(t, app, args...); err != nil || stdout != want {
+			t.Errorf("%v printed:\n%s\nwith error %v, want:\n%s", args, stdout, err, want)
+		}
+	}
+}
+
+// running starts the server on a free port and returns its URL, the
+// channel that receives what serve returns once stop is called, and the
+// channel that then receives what serve wrote after its first message.
+func running(t *testing.T, app *App) (url string, stop func(), done <-chan error, output <-chan string) {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(t.Context())
 	reader, writer := io.Pipe()
 	finished := make(chan error, 1)
 	go func() {
-		finished <- app.run(ctx, []string{"serve", "--host=127.0.0.1", "--port=0"}, io.Discard, writer)
+		finished <- app.run(ctx, "app", []string{"serve", "--host=127.0.0.1", "--port=0"}, console.New(io.Discard, writer))
 		writer.Close()
 	}()
 
@@ -264,16 +319,20 @@ func running(t *testing.T, app *App) (url string, stop func(), done <-chan error
 	if err != nil {
 		t.Fatalf("the server didn't start: %v", <-finished)
 	}
-	go io.Copy(io.Discard, reader)
+	rest := make(chan string, 1)
+	go func() {
+		written, _ := io.ReadAll(reader)
+		rest <- string(written)
+	}()
 
-	_, rest, _ := strings.Cut(string(banner[:n]), "`")
-	url, _, _ = strings.Cut(rest, "`")
+	_, address, _ := strings.Cut(string(banner[:n]), "`")
+	url, _, _ = strings.Cut(address, "`")
 
-	return url, cancel, finished
+	return url, cancel, finished, rest
 }
 
 func TestServeAnswersRequestsUntilStopped(t *testing.T) {
-	url, stop, done := running(t, application(t, t.TempDir(), nil))
+	url, stop, done, _ := running(t, application(t, t.TempDir(), nil))
 
 	res, err := http.Get(url + "/users/1")
 	if err != nil {
@@ -312,7 +371,7 @@ func TestServeLetsRequestsInProgressFinish(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	url, stop, done := running(t, app)
+	url, stop, done, _ := running(t, app)
 
 	answered := make(chan string, 1)
 	go func() {
@@ -364,7 +423,7 @@ func TestServeCutsOffRequestsAtTheShutdownDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	url, stop, done := running(t, app)
+	url, stop, done, output := running(t, app)
 
 	status := make(chan int, 1)
 	go func() {
@@ -381,8 +440,12 @@ func TestServeCutsOffRequestsAtTheShutdownDeadline(t *testing.T) {
 	<-started
 	stop()
 
-	if err := <-done; err == nil || !strings.Contains(err.Error(), "cut off") {
-		t.Errorf("serve returned %v, want an error that says requests were cut off", err)
+	if err := <-done; err != nil {
+		t.Errorf("serve returned %v", err)
+	}
+	want := "Stopping. Waiting up to 20ms for requests in progress.\nStopped with work still in progress after 20ms.\n"
+	if got := <-output; got != want {
+		t.Errorf("serve wrote %q, want %q", got, want)
 	}
 	if got := <-status; got != http.StatusServiceUnavailable {
 		t.Errorf("the request cut off got status %d, want 503", got)
@@ -392,6 +455,33 @@ func TestServeCutsOffRequestsAtTheShutdownDeadline(t *testing.T) {
 	case <-canceled:
 	case <-time.After(5 * time.Second):
 		t.Error("the request's context wasn't canceled at the deadline")
+	}
+}
+
+func TestLocalRequestLogLinesAreShort(t *testing.T) {
+	var logged bytes.Buffer
+	logger := slog.New(requestLines{slog.NewTextHandler(&logged, nil), &logged, console.Plain})
+	app, err := New(Options{
+		BasePath: t.TempDir(),
+		Config:   config.Default(),
+		Logger:   logger,
+		Routes: Routes{API: func(route *routing.Router) {
+			route.Get("/users/{user}", show)
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://localhost/api/users/7", nil))
+	logger.Warn("the cache is cold", "store", "memory")
+
+	request, warning, _ := strings.Cut(logged.String(), "\n")
+	if !regexp.MustCompile(`^GET     /api/users/7  200  \d+\.\dms$`).MatchString(request) {
+		t.Errorf("the request was logged as %q", request)
+	}
+	if !strings.Contains(warning, `level=WARN msg="the cache is cold" store=memory`) {
+		t.Errorf("the warning was logged as %q", warning)
 	}
 }
 

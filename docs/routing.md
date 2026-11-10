@@ -156,11 +156,13 @@ go run . route:list
 ```
 
 ```text
-Method    URI           Name  Handler
-GET|HEAD  /                   app/handlers/welcome.Show
-GET|HEAD  /api/version        app/routes.version
-GET|HEAD  /up                 health check
+Method    URI           Handler
+GET|HEAD  /             welcome.Show
+GET|HEAD  /api/version  routes.version
+GET|HEAD  /up           health check
 ```
+
+Each handler appears as its package and function, with more of the package's path when two handlers would otherwise look the same. Once a route has a [name](#named-routes), the list shows a Name column too.
 
 To narrow the list, pass `--path` for the routes whose URI contains some text, `--name` for the routes whose name contains it, or `--method` for the routes that answer a method. Pass `--json` to print the routes as JSON for another program:
 

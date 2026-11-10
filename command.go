@@ -1,12 +1,11 @@
 package laravel
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -17,21 +16,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/internal/console"
 	"github.com/laravel/go-framework/web"
 )
-
-const usage = `Usage: <application> [command] [options]
-
-Commands:
-  serve          Start the HTTP server. This is the default.
-  route:list     List registered routes.
-  key:generate   Set the application key.
-
-Run a command with --help to see its options.
-`
 
 // Run builds the application that options describe and runs the command
 // the command line names, as [App.Run] does. It is all that main needs:
@@ -41,16 +30,22 @@ Run a command with --help to see its options.
 //	}
 //
 // When the application can't be built or the command fails, Run prints the
-// error to standard error and exits with status 1.
+// error to standard error and exits with status 1, or with status 2 when the
+// command line is wrong.
 func Run(options Options) {
 	app, err := New(options)
 	if err == nil {
 		err = app.Run(context.Background())
 	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	if err == nil {
+		return
 	}
+
+	console.New(os.Stdout, os.Stderr).Error(err.Error())
+	if errors.As(err, new(usageError)) {
+		os.Exit(2)
+	}
+	os.Exit(1)
 }
 
 // Run runs the command the command line names and returns when it is done.
@@ -69,60 +64,320 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 
-	return a.run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	return a.run(ctx, filepath.Base(os.Args[0]), os.Args[1:], console.New(os.Stdout, os.Stderr))
 }
 
-func (a *App) run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func (a *App) run(ctx context.Context, program string, args []string, out *console.Output) error {
 	name := "serve"
 	switch {
 	case len(args) == 0:
-	case args[0] == "-h" || args[0] == "-help" || args[0] == "--help":
-		name = "help"
+	case isHelp(args[0]):
+		name, args = "help", args[1:]
 	case !strings.HasPrefix(args[0], "-"):
 		name, args = args[0], args[1:]
 	}
 
-	flags := flag.NewFlagSet(name, flag.ContinueOnError)
-	flags.SetOutput(stderr)
-
-	var command func() error
-	switch name {
-	case "serve":
-		server := a.Config().Server
-		host := flags.String("host", server.Host, "the address to listen on")
-		port := flags.Int("port", server.Port, "the port to listen on")
-		command = func() error {
-			return a.serve(ctx, net.JoinHostPort(*host, strconv.Itoa(*port)), stderr)
-		}
-	case "route:list":
-		var filter routeFilter
-		asJSON := flags.Bool("json", false, "print the routes as JSON")
-		flags.StringVar(&filter.path, "path", "", "only list routes whose path contains this text")
-		flags.StringVar(&filter.method, "method", "", "only list routes that answer this method")
-		flags.StringVar(&filter.name, "name", "", "only list routes whose name contains this text")
-		command = func() error { return a.listRoutes(stdout, stderr, filter, *asJSON) }
-	case "key:generate":
-		show := flags.Bool("show", false, "print the key instead of writing it to .env")
-		force := flags.Bool("force", false, "replace the key the application already has")
-		command = func() error { return a.generateKey(stdout, stderr, *show, *force) }
-	case "help", "list":
-		_, err := io.WriteString(stdout, usage)
-
-		return err
-	default:
-		return fmt.Errorf("unknown command `%s`: run `help` to list the commands", name)
+	commands := a.commands(ctx, program, out)
+	command := find(commands, name)
+	if command == nil {
+		return unknownCommand(program, name)
 	}
 
-	switch err := flags.Parse(args); {
-	case errors.Is(err, flag.ErrHelp):
-		return nil
+	rest, help, err := command.parse(program, args)
+	switch {
 	case err != nil:
 		return err
-	case flags.NArg() > 0:
-		return fmt.Errorf("unexpected argument `%s`", flags.Arg(0))
+	case help:
+		return out.Line(command.help(program, out.Stdout))
 	}
 
-	return command()
+	return command.run(rest)
+}
+
+// commands returns the application's commands, with their options bound to
+// the values that run reads.
+func (a *App) commands(ctx context.Context, program string, out *console.Output) []*command {
+	server := a.Config().Server
+	host, port := server.Host, server.Port
+	var filter routeFilter
+	var asJSON, show, force bool
+
+	var commands []*command
+	commands = []*command{
+		{
+			name:         "help",
+			description:  "Display help for a command",
+			argument:     "COMMAND",
+			argumentHelp: "The command to describe; omit it to list all commands",
+			run: func(args []string) error {
+				if len(args) == 0 {
+					return out.Line(listing(program, commands, out.Stdout))
+				}
+
+				command := find(commands, args[0])
+				if command == nil {
+					return unknownCommand(program, args[0])
+				}
+
+				return out.Line(command.help(program, out.Stdout))
+			},
+		},
+		{
+			name:        "list",
+			description: "List the available commands",
+			run:         func([]string) error { return out.Line(listing(program, commands, out.Stdout)) },
+		},
+		{
+			name:        "serve",
+			description: "Serve the application",
+			options: []option{
+				stringOption("host", "ADDRESS", "The address to listen on, instead of the server configuration's", &host),
+				{name: "port", value: "PORT", help: "The port to listen on, instead of the server configuration's", set: func(value string) error {
+					number, err := strconv.Atoi(value)
+					switch {
+					case err != nil && !errors.Is(err, strconv.ErrRange):
+						return errors.New("expected a whole number")
+					case err != nil || number < 0 || number > 65535:
+						return errors.New("expected a number from 0 to 65535")
+					}
+					port = number
+
+					return nil
+				}},
+			},
+			run: func([]string) error {
+				return a.serve(ctx, net.JoinHostPort(host, strconv.Itoa(port)), out)
+			},
+		},
+		{
+			name:        "route:list",
+			description: "List registered routes",
+			options: []option{
+				boolOption("json", "Print the routes as JSON", &asJSON),
+				stringOption("path", "TEXT", "Only include URIs containing this text", &filter.path),
+				stringOption("name", "TEXT", "Only include names containing this text", &filter.name),
+				stringOption("method", "METHOD", "Only include routes that answer this method", &filter.method),
+			},
+			run: func([]string) error { return a.listRoutes(out, filter, asJSON) },
+		},
+		{
+			name:        "key:generate",
+			description: "Generate an application key",
+			options: []option{
+				boolOption("show", "Print the key without changing `.env`", &show),
+				boolOption("force", "Replace an existing key, making previously encrypted data unreadable", &force),
+			},
+			run: func([]string) error { return a.generateKey(out, show, force) },
+		},
+	}
+
+	return commands
+}
+
+// A command is one of the application's commands.
+type command struct {
+	name, description string
+	// argument names the command's optional argument, such as COMMAND, and
+	// argumentHelp explains it. Most commands take none.
+	argument, argumentHelp string
+	options                []option
+	// run runs the command with the arguments that aren't options.
+	run func(args []string) error
+}
+
+// An option is one of a command's options, such as --port.
+type option struct {
+	name string
+	// value names the option's value, such as PORT. A switch, such as
+	// --json, has none.
+	value string
+	help  string
+	set   func(value string) error
+}
+
+func boolOption(name, help string, to *bool) option {
+	return option{name: name, help: help, set: func(string) error {
+		*to = true
+
+		return nil
+	}}
+}
+
+func stringOption(name, value, help string, to *string) option {
+	return option{name: name, value: value, help: help, set: func(value string) error {
+		*to = value
+
+		return nil
+	}}
+}
+
+func find(commands []*command, name string) *command {
+	for _, command := range commands {
+		if command.name == name {
+			return command
+		}
+	}
+
+	return nil
+}
+
+// A usageError is a mistake on the command line, for which Run exits with
+// status 2.
+type usageError struct {
+	message string
+	// usage is the usage line shown below the message. Empty shows none.
+	usage string
+}
+
+func (e usageError) Error() string {
+	text := e.message
+	if e.usage != "" {
+		text += "\n\nUsage: " + e.usage
+	}
+
+	return text + "\n\nFor more information, try `--help`."
+}
+
+func unknownCommand(program, name string) error {
+	return usageError{fmt.Sprintf("unknown command `%s`", name), program + " [OPTIONS] <COMMAND>"}
+}
+
+// parse sets the options in args and returns the arguments that aren't
+// options. help reports whether args ask for the command's help.
+func (c *command) parse(program string, args []string) (rest []string, help bool, err error) {
+	unexpected := func(format string, values ...any) error {
+		return usageError{fmt.Sprintf(format, values...), c.usage(program, console.Plain)}
+	}
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if isHelp(arg) {
+			return nil, true, nil
+		}
+		if !strings.HasPrefix(arg, "-") {
+			rest = append(rest, arg)
+			continue
+		}
+
+		// Options take one dash or two, as Go's flag package accepts them.
+		name, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
+		at := slices.IndexFunc(c.options, func(option option) bool { return option.name == name })
+		if at < 0 {
+			given, _, _ := strings.Cut(arg, "=")
+
+			return nil, false, unexpected("unexpected argument `%s`", given)
+		}
+		option := c.options[at]
+
+		switch {
+		case option.value == "" && hasValue:
+			return nil, false, unexpected("unexpected value `%s` for `--%s`; no more values were expected", value, name)
+		case option.value != "" && !hasValue:
+			if i+1 == len(args) || strings.HasPrefix(args[i+1], "-") {
+				return nil, false, usageError{message: fmt.Sprintf("argument `--%s` requires a value", name)}
+			}
+			i++
+			value = args[i]
+		}
+
+		if err := option.set(value); err != nil {
+			return nil, false, usageError{message: fmt.Sprintf("invalid value `%s` for `--%s`\n%s", value, name, err)}
+		}
+	}
+
+	if len(rest) > 0 && c.argument == "" {
+		return nil, false, unexpected("unexpected argument `%s`", rest[0])
+	}
+	if len(rest) > 1 {
+		return nil, false, unexpected("unexpected argument `%s`", rest[1])
+	}
+
+	return rest, false, nil
+}
+
+// isHelp reports whether arg asks for help: -h, -help, or --help.
+func isHelp(arg string) bool {
+	return arg == "-h" || arg == "-help" || arg == "--help"
+}
+
+// usage returns the command's usage line, such as app route:list [OPTIONS].
+func (c *command) usage(program string, colors console.Colors) string {
+	usage := console.Accent.Paint(program+" "+c.name, colors) + " " + console.Muted.Paint("[OPTIONS]", colors)
+	if c.argument != "" {
+		usage += " " + console.Muted.Paint("["+c.argument+"]", colors)
+	}
+
+	return usage
+}
+
+// help returns the command's help: its description, usage, argument, and
+// options, each option's help on a line below it.
+func (c *command) help(program string, colors console.Colors) string {
+	heading := func(text string) string { return console.Bold(text, colors) }
+	accent := func(text string) string { return console.Accent.Paint(text, colors) }
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n\n%s %s\n\n", c.description, heading("Usage:"), c.usage(program, colors))
+
+	if c.argument != "" {
+		fmt.Fprintf(&b, "%s\n  %s\n          %s\n\n", heading("Arguments:"), console.Muted.Paint("["+c.argument+"]", colors), c.argumentHelp)
+	}
+
+	b.WriteString(heading("Options:") + "\n")
+	for _, option := range c.options {
+		name := "      " + accent("--"+option.name)
+		if option.value != "" {
+			name += " " + console.Muted.Paint("<"+option.value+">", colors)
+		}
+		fmt.Fprintf(&b, "%s\n          %s\n\n", name, option.help)
+	}
+	fmt.Fprintf(&b, "  %s, %s\n          Print help", accent("-h"), accent("--help"))
+
+	return b.String()
+}
+
+// listing returns the commands' listing, which help and list show: the
+// commands without a namespace first, then each namespace's commands
+// under its name, in alphabetical order.
+func listing(program string, commands []*command, colors console.Colors) string {
+	namespace := func(command *command) string {
+		namespace, _, found := strings.Cut(command.name, ":")
+		if !found {
+			return ""
+		}
+
+		return namespace
+	}
+
+	sorted := slices.Clone(commands)
+	slices.SortFunc(sorted, func(a, b *command) int {
+		return cmp.Or(cmp.Compare(namespace(a), namespace(b)), cmp.Compare(a.name, b.name))
+	})
+
+	width := len("-h, --help")
+	for _, command := range commands {
+		width = max(width, len(command.name))
+	}
+
+	heading := func(text string) string { return console.Bold(text, colors) }
+	accent := func(text string) string { return console.Accent.Paint(text, colors) }
+	muted := func(text string) string { return console.Muted.Paint(text, colors) }
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "Laravel for Go\n\n%s %s %s %s\n\n", heading("Usage:"), accent(program), muted("[OPTIONS]"), muted("<COMMAND>"))
+	fmt.Fprintf(&b, "%s\n  %s, %s%s  Print help\n\n", heading("Options:"), accent("-h"), accent("--help"), strings.Repeat(" ", width-len("-h, --help")))
+	b.WriteString(heading("Commands:"))
+
+	previous := ""
+	for _, command := range sorted {
+		if group := namespace(command); group != previous {
+			b.WriteString("\n\n" + heading(" "+group))
+			previous = group
+		}
+		fmt.Fprintf(&b, "\n  %s  %s", accent(fmt.Sprintf("%-*s", width, command.name)), command.description)
+	}
+
+	return b.String()
 }
 
 // routeFilter is what route:list's options keep. Empty fields keep every
@@ -139,7 +394,7 @@ func (f routeFilter) keeps(route web.Route) bool {
 	return strings.Contains(route.URI, f.path) && strings.Contains(route.Name, f.name) && (f.method == "" || answers)
 }
 
-func (a *App) listRoutes(stdout, stderr io.Writer, filter routeFilter, asJSON bool) error {
+func (a *App) listRoutes(out *console.Output, filter routeFilter, asJSON bool) error {
 	type row struct {
 		Domain  string   `json:"domain"`
 		Methods []string `json:"methods"`
@@ -161,45 +416,99 @@ func (a *App) listRoutes(stdout, stderr io.Writer, filter routeFilter, asJSON bo
 	}
 
 	if asJSON {
-		if err := json.MarshalWrite(stdout, rows); err != nil {
+		encoded, err := json.Marshal(rows)
+		if err != nil {
 			return err
 		}
-		_, err := io.WriteString(stdout, "\n")
 
-		return err
+		return out.Line(string(encoded))
 	}
 
 	if len(rows) == 0 {
-		_, err := fmt.Fprintln(stderr, "No routes found.")
+		out.Info("No routes found.")
 
-		return err
+		return nil
 	}
 
-	table := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "Method\tURI\tName\tHandler")
-	for _, row := range rows {
+	domains := slices.ContainsFunc(rows, func(row row) bool { return row.Domain != "" })
+	names := slices.ContainsFunc(rows, func(row row) bool { return row.Name != "" })
+	handlers := make([]string, len(rows))
+	for i, row := range rows {
+		handlers[i] = row.Handler
+	}
+
+	columns := []console.Column{{Header: "Method", Tone: console.Accent}}
+	if domains {
+		columns = append(columns, console.Column{Header: "Domain", Tone: console.Default})
+	}
+	columns = append(columns, console.Column{Header: "URI", Tone: console.Default})
+	if names {
+		columns = append(columns, console.Column{Header: "Name", Tone: console.Default})
+	}
+	columns = append(columns, console.Column{Header: "Handler", Tone: console.Default})
+
+	cells := make([][]string, len(rows))
+	for i, row := range rows {
 		methods := "ANY"
 		if len(row.Methods) > 0 {
 			methods = strings.Join(row.Methods, "|")
 		}
 
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", methods, row.Domain+row.URI, row.Name, row.Handler)
+		cells[i] = []string{methods}
+		if domains {
+			cells[i] = append(cells[i], row.Domain)
+		}
+		cells[i] = append(cells[i], row.URI)
+		if names {
+			cells[i] = append(cells[i], row.Name)
+		}
+		cells[i] = append(cells[i], handlerLabel(row.Handler, handlers))
 	}
 
-	return table.Flush()
+	return out.Listing(columns, cells)
+}
+
+// closure matches the name Go gives a function literal, such as
+// app/routes.Web.func1.
+var closure = regexp.MustCompile(`\.func\d+(\.\d+)*$`)
+
+// handlerLabel returns a handler's name as route:list shows it: its
+// package's last path element and the function, such as welcome.Show, with
+// as many more elements as it takes to tell it from the other handlers.
+// Function literals are Closure, and descriptions such as "view welcome"
+// stay as they are.
+func handlerLabel(handler string, handlers []string) string {
+	if strings.Contains(handler, " ") {
+		return handler
+	}
+	if closure.MatchString(handler) {
+		return "Closure"
+	}
+
+	last := func(name string, elements int) string {
+		parts := strings.Split(name, "/")
+
+		return strings.Join(parts[max(len(parts)-elements, 0):], "/")
+	}
+	for elements := 1; elements < strings.Count(handler, "/")+1; elements++ {
+		label := last(handler, elements)
+		if !slices.ContainsFunc(handlers, func(other string) bool { return other != handler && last(other, elements) == label }) {
+			return label
+		}
+	}
+
+	return handler
 }
 
 // keyLine matches the line of a .env file that sets APP_KEY.
 var keyLine = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?APP_KEY[ \t]*=.*$`)
 
-func (a *App) generateKey(stdout, stderr io.Writer, show, force bool) error {
+func (a *App) generateKey(out *console.Output, show, force bool) error {
 	app := a.Config().App
 	key := crypt.GenerateKey(app.Cipher)
 
 	if show {
-		_, err := fmt.Fprintln(stdout, key)
-
-		return err
+		return out.Line(key)
 	}
 
 	if app.Key != "" && !force {
@@ -233,7 +542,7 @@ func (a *App) generateKey(stdout, stderr io.Writer, show, force bool) error {
 		return err
 	}
 
-	_, err = fmt.Fprintln(stderr, "Application key set.")
+	out.Success("Application key set.")
 
-	return err
+	return nil
 }

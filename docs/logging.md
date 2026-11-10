@@ -166,6 +166,14 @@ Laravel writes one `info` line when each request finishes, with the method, the 
 level=INFO msg="GET /users/7 200" status=200 duration_ms=1.482 request_id=3f9c2a6e5b1d4c7f8a0e9d2b6c4f1a3e
 ```
 
+While you develop, with `APP_ENV=local` and the `text` format, the request lines are shorter, so the server's output is easy to follow:
+
+```text
+GET     /users/7  200  1.5ms
+```
+
+Other messages keep their `key=value` pairs, and every other environment logs the full request line.
+
 Requests to the [health route](routing.md#the-health-route) are logged at the `debug` level, so a load balancer that checks every few seconds doesn't fill your logs.
 
 To quiet the request lines, raise `LOG_LEVEL` to `warning`. You'll still see every reported error.

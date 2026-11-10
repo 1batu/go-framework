@@ -3,7 +3,6 @@ package laravel
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/laravel/go-framework/internal/console"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -19,7 +19,7 @@ import (
 // SIGINT or SIGTERM. It then stops accepting connections and gives the
 // requests in progress the shutdown timeout to finish. A request still
 // running at that deadline gets a 503 if its route has a timeout.
-func (a *App) serve(ctx context.Context, addr string, stderr io.Writer) error {
+func (a *App) serve(ctx context.Context, addr string, out *console.Output) error {
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
@@ -44,7 +44,7 @@ func (a *App) serve(ctx context.Context, addr string, stderr io.Writer) error {
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 
-	fmt.Fprintf(stderr, "Server running at `http://%s`. Press Ctrl+C to stop.\n", listener.Addr())
+	out.Info(fmt.Sprintf("Server running at `http://%s`. Press Ctrl+C to stop.", listener.Addr()))
 
 	select {
 	case err := <-served:
@@ -56,7 +56,7 @@ func (a *App) serve(ctx context.Context, addr string, stderr io.Writer) error {
 	release()
 
 	timeout := a.Config().Server.ShutdownTimeout
-	fmt.Fprintf(stderr, "Stopping. Waiting up to %s for requests in progress.\n", timeout)
+	out.Info(fmt.Sprintf("Stopping. Waiting up to %s for requests in progress.", timeout))
 	a.stop()
 
 	deadline, cancel := context.WithTimeout(context.Background(), timeout)
@@ -71,7 +71,7 @@ func (a *App) serve(ctx context.Context, addr string, stderr io.Writer) error {
 		server.Shutdown(moment)
 		server.Close()
 
-		return fmt.Errorf("laravel: requests were still in progress after %s and were cut off", timeout)
+		out.Warn(fmt.Sprintf("Stopped with work still in progress after %s.", timeout))
 	}
 
 	return nil

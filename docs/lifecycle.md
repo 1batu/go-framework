@@ -87,4 +87,4 @@ It waits up to 20 seconds. To change that, set `SERVER_SHUTDOWN_TIMEOUT` to a nu
 SERVER_SHUTDOWN_TIMEOUT=30
 ```
 
-Set it a little below the time your platform allows before it kills the process. A request still running at the deadline has its [context canceled](context.md#when-a-request-ends) and gets a `503`, and `app.Run` returns an error that says requests were cut off. Pressing Ctrl+C a second time ends the process at once.
+Set it a little below the time your platform allows before it kills the process. A request still running at the deadline has its [context canceled](context.md#when-a-request-ends) and gets a `503`, and the server warns that it stopped with work still in progress. Pressing Ctrl+C a second time ends the process at once.
