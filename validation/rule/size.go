@@ -25,7 +25,7 @@ var (
 		case float64:
 			return value == math.Trunc(value)
 		case string:
-			_, err := strconv.ParseInt(value, 10, 64)
+			_, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 			return err == nil
 		}
 		return false

@@ -187,3 +187,28 @@ func TestValidateKeepsAJSONIntegerPast2To53Exact(t *testing.T) {
 		AssertOK().
 		AssertJSON(map[string]any{"id": int64(9007199254740993), "quantity": 9007199254740992.0})
 }
+
+type Tags []string
+
+type tagPost struct {
+	Title string `json:"title"`
+	Tags
+}
+
+func TestAnEmbeddedFieldThatIsntAStructIsNamedByItsType(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		var form tagPost
+		if err := r.Validate(&form, validation.Rules{"Tags": {rule.Max(2)}}); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.JSON(form.Tags)
+	})
+
+	c.PostJSON("/", map[string]any{"title": "Go", "Tags": []string{"web", "go"}}).
+		AssertOK().
+		AssertJSON([]string{"web", "go"})
+	c.PostJSON("/", map[string]any{"title": "Go", "Tags": "web"}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors", map[string][]string{"Tags": {"The Tags field must be a list."}})
+}

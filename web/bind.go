@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/laravel/go-framework/internal/dot"
 	"github.com/laravel/go-framework/validation"
 )
 
@@ -158,24 +159,14 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 
 func (b *binder) decodeStruct(target reflect.Value, fields map[string]any, path string) {
 	for i := range target.NumField() {
-		field := target.Type().Field(i)
-		if !field.IsExported() {
-			continue
-		}
-
-		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+		name, ok := dot.Name(target.Type().Field(i))
 		switch {
-		case name == "-":
-			continue
-		case name == "" && field.Anonymous:
-			// An embedded struct's fields belong to the struct around it.
-			b.decode(target.Field(i), fieldsOrNil(fields), path)
-			continue
+		case !ok:
 		case name == "":
-			name = field.Name
+			b.decode(target.Field(i), fieldsOrNil(fields), path)
+		default:
+			b.decode(target.Field(i), fields[name], join(path, name))
 		}
-
-		b.decode(target.Field(i), fields[name], join(path, name))
 	}
 }
 
