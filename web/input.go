@@ -185,6 +185,8 @@ func (r *Request) String(key string) string {
 		return value
 	case float64:
 		return strconv.FormatFloat(value, 'f', -1, 64)
+	case int64:
+		return strconv.FormatInt(value, 10)
 	case bool:
 		return strconv.FormatBool(value)
 	}
@@ -203,6 +205,8 @@ func (r *Request) Int(key string) int {
 		if value == float64(int(value)) {
 			return int(value)
 		}
+	case int64:
+		return int(value)
 	}
 
 	return 0

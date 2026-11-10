@@ -562,6 +562,35 @@ func TestInputMergesTheQueryWithTheBody(t *testing.T) {
 		AssertJSON(map[string]any{"page": "2", "user": map[string]any{"name": "Taylor"}, "tags": []string{"go", "php"}})
 }
 
+func TestJSONIntegersPast2To53StayExact(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		return web.JSON(map[string]any{"all": r.All(), "string": r.String("id"), "int": r.Int("id")})
+	})
+
+	body := `{"id": 9007199254740993, "ids": [-9007199254740993, 9007199254740992], "price": 9.5, "big": 1e30}`
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+
+	type echoed struct {
+		All struct {
+			ID    int64   `json:"id"`
+			IDs   []int64 `json:"ids"`
+			Price float64 `json:"price"`
+			Big   float64 `json:"big"`
+		} `json:"all"`
+		String string `json:"string"`
+		Int    int    `json:"int"`
+	}
+	var got echoed
+	c.Do(request).AssertOK().JSON(&got)
+
+	want := echoed{String: "9007199254740993", Int: 9007199254740993}
+	want.All.ID, want.All.IDs, want.All.Price, want.All.Big = 9007199254740993, []int64{-9007199254740993, 9007199254740992}, 9.5, 1e30
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("input differs (-want +got):\n%s", diff)
+	}
+}
+
 func TestInputAccessors(t *testing.T) {
 	var r *web.Request
 	c := client(t, func(request *web.Request) *web.Response {

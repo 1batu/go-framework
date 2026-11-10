@@ -183,7 +183,7 @@ if r.Missing("newsletter") {
 <a name="typed-input-values"></a>
 ### Typed input values
 
-`r.Input` returns an `any`. Most of the time you know the type you want, so the request has a method for each common one. Each returns the type's zero value when the input is missing or isn't that type:
+`r.Input` returns an `any`: a string from a form or a query string, and the value's JSON type from a JSON body. A JSON number is a `float64`, except a whole number too large for one to hold exactly, such as an ID from another system, which is an `int64`. Most of the time you know the type you want, so the request has a method for each common one. Each returns the type's zero value when the input is missing or isn't that type:
 
 ```go
 name := r.String("name")

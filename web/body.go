@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -64,7 +65,7 @@ func (r *Request) readJSON() (map[string]any, error) {
 	}
 
 	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
+	if err := json.Unmarshal(raw, &value, exactIntegers); err != nil {
 		return nil, &Error{Status: http.StatusBadRequest, Message: "The request body is not valid JSON.", Err: err}
 	}
 
@@ -74,6 +75,29 @@ func (r *Request) readJSON() (map[string]any, error) {
 
 	return object, nil
 }
+
+// exactIntegers decodes a whole number that a float64 can't hold exactly,
+// such as an ID past 2^53 from another system, as an int64. Every other
+// number is a float64.
+var exactIntegers = json.WithUnmarshalers(json.UnmarshalFromFunc(func(dec *jsontext.Decoder, value *any) error {
+	if dec.PeekKind() != '0' {
+		return errors.ErrUnsupported
+	}
+
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	if integer, err := strconv.ParseInt(string(raw), 10, 64); err == nil && (integer > 1<<53 || integer < -1<<53) {
+		*value = integer
+		return nil
+	}
+
+	number, err := strconv.ParseFloat(string(raw), 64)
+	*value = number
+
+	return err
+}))
 
 func (r *Request) readForm() (map[string]any, error) {
 	raw, err := r.buffer()
