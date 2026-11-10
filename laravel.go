@@ -47,13 +47,8 @@ const Version = "0.1.0"
 
 // Options describe an application. Every field is optional.
 type Options struct {
-	// BasePath is the application's root directory, which holds .env,
-	// public, and storage. Empty means the directory of the go.mod at or
-	// above the working directory, or the working directory when there is
-	// none, as on a server that has only the binary.
-	BasePath string
 	// Config is the application's configuration. Nil loads it from the
-	// environment and the .env file in BasePath.
+	// environment and the .env file in the application's root directory.
 	Config *config.Config
 	// Routes are the application's routes.
 	Routes Routes
@@ -66,7 +61,7 @@ type Options struct {
 	// standard error as LOG_LEVEL and LOG_FORMAT say.
 	Logger *slog.Logger
 	// Views holds the views, such as an embed.FS for a binary that carries
-	// its own. Nil reads them from resources/views in BasePath.
+	// its own. Nil reads them from resources/views in the base path.
 	Views fs.FS
 	// ViewFuncs are functions of your own that every view may call.
 	ViewFuncs template.FuncMap
@@ -101,7 +96,7 @@ type App struct {
 // configuration is invalid or the routes can't work together, and the
 // error lists every problem.
 func New(options Options) (*App, error) {
-	root, err := rootPath(options.BasePath)
+	root, err := rootPath()
 	if err != nil {
 		return nil, err
 	}
@@ -226,12 +221,10 @@ func notFound(*web.Request) *web.Response {
 	return web.Abort(http.StatusNotFound)
 }
 
-// rootPath returns the application's root directory as an absolute path.
-func rootPath(basePath string) (string, error) {
-	if basePath != "" {
-		return filepath.Abs(basePath)
-	}
-
+// rootPath returns the application's root directory, which holds .env: the
+// directory of the go.mod at or above the working directory, or the working
+// directory when there is none, as on a server that has only the binary.
+func rootPath() (string, error) {
 	working, err := os.Getwd()
 	if err != nil {
 		return "", err
