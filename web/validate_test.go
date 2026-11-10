@@ -163,3 +163,27 @@ func TestRulesPassedInDontLeakIntoAnotherRequestsRules(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestValidateKeepsAJSONIntegerPast2To53Exact(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		var order struct {
+			ID       int64   `json:"id"`
+			Quantity float64 `json:"quantity"`
+			Ref      string  `json:"ref"`
+		}
+		err := r.Validate(&order, validation.Rules{
+			"id":       {rule.Required, rule.Integer, rule.Min(1)},
+			"quantity": {rule.Numeric},
+			"ref":      {rule.In("9007199254740993")},
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		return web.JSON(map[string]any{"id": order.ID, "quantity": order.Quantity})
+	})
+
+	c.PostJSON("/", map[string]any{"id": int64(9007199254740993), "quantity": int64(9007199254740993), "ref": "9007199254740993"}).
+		AssertOK().
+		AssertJSON(map[string]any{"id": int64(9007199254740993), "quantity": 9007199254740992.0})
+}

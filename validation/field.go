@@ -69,7 +69,7 @@ func (f Field) Kind() Kind {
 	switch f.Value.(type) {
 	case string:
 		return Text
-	case float64:
+	case float64, int64:
 		return Number
 	case []any, map[string]any:
 		return List
@@ -111,6 +111,8 @@ func (f Field) String() string {
 		return value
 	case float64:
 		return strconv.FormatFloat(value, 'f', -1, 64)
+	case int64:
+		return strconv.FormatInt(value, 10)
 	case bool:
 		return strconv.FormatBool(value)
 	}
@@ -124,6 +126,8 @@ func (f Field) Number() (float64, bool) {
 	switch value := f.Value.(type) {
 	case float64:
 		return value, true
+	case int64:
+		return float64(value), true
 	case string:
 		number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
 		return number, err == nil && !math.IsNaN(number) && !math.IsInf(number, 0)

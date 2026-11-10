@@ -215,6 +215,8 @@ func truth(value any) (truth, ok bool) {
 
 func integer(value any) (int64, bool) {
 	switch value := value.(type) {
+	case int64:
+		return value, true
 	case float64:
 		return int64(value), value == float64(int64(value))
 	case string:

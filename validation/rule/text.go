@@ -168,7 +168,7 @@ func digits(name string, replace map[string]string, count func(int) bool) valida
 // textOf returns a field's text: a string, or a number as a form writes it.
 func textOf(f validation.Field) (string, bool) {
 	switch f.Value.(type) {
-	case string, float64:
+	case string, float64, int64:
 		return f.String(), true
 	}
 
