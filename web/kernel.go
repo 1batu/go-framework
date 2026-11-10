@@ -253,7 +253,6 @@ func (k *Kernel) request(hr *http.Request) *Request {
 	ctx, cancel := context.WithCancel(hr.Context())
 	st.cancel = cancel
 	ctx = context.WithValue(ctx, requestIDKey{}, st.id)
-	ctx = crypt.NewContext(ctx, k.appEncrypter, k.encrypterErr)
 
 	hr = hr.WithContext(ctx)
 	k.Proxies.apply(hr, st)
