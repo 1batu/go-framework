@@ -319,8 +319,9 @@ type requestLines struct {
 }
 
 func (h requestLines) Handle(ctx context.Context, record slog.Record) error {
+	// The message is METHOD PATH STATUS, and a path may hold spaces.
 	method, rest, _ := strings.Cut(record.Message, " ")
-	path, _, _ := strings.Cut(rest, " ")
+	path := rest[:max(strings.LastIndexByte(rest, ' '), 0)]
 
 	status, duration := int64(0), -1.0
 	record.Attrs(func(attr slog.Attr) bool {

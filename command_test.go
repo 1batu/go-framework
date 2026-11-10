@@ -528,14 +528,18 @@ func TestLocalRequestLogLinesAreShort(t *testing.T) {
 	}
 
 	app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://localhost/api/users/7", nil))
+	app.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://localhost/api/users/Taylor%20Otwell", nil))
 	logger.Warn("the cache is cold", "store", "memory")
 
-	request, warning, _ := strings.Cut(logged.String(), "\n")
-	if !regexp.MustCompile(`^GET     /api/users/7  200  \d+\.\dms$`).MatchString(request) {
-		t.Errorf("the request was logged as %q", request)
+	lines := strings.Split(logged.String(), "\n")
+	if !regexp.MustCompile(`^GET     /api/users/7  200  \d+\.\dms$`).MatchString(lines[0]) {
+		t.Errorf("the request was logged as %q", lines[0])
 	}
-	if !strings.Contains(warning, `level=WARN msg="the cache is cold" store=memory`) {
-		t.Errorf("the warning was logged as %q", warning)
+	if !regexp.MustCompile(`^GET     /api/users/Taylor Otwell  200  \d+\.\dms$`).MatchString(lines[1]) {
+		t.Errorf("the request for a path with a space was logged as %q", lines[1])
+	}
+	if !strings.Contains(lines[2], `level=WARN msg="the cache is cold" store=memory`) {
+		t.Errorf("the warning was logged as %q", lines[2])
 	}
 }
 
