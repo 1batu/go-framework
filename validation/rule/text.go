@@ -1,7 +1,7 @@
 package rule
 
 import (
-	"fmt"
+	"encoding"
 	"reflect"
 	"regexp"
 	"slices"
@@ -190,10 +190,32 @@ func everyItem(f validation.Field, passes func(validation.Field) bool) bool {
 	return passes(f)
 }
 
+// texts returns values as a request sends them: in their MarshalText form,
+// or else as their number, bool, or string, whatever their String methods
+// say.
 func texts[T scalar](values []T) []string {
 	texts := make([]string, len(values))
 	for i, value := range values {
-		texts[i] = fmt.Sprint(value)
+		if marshaler, ok := any(value).(encoding.TextMarshaler); ok {
+			if text, err := marshaler.MarshalText(); err == nil {
+				texts[i] = string(text)
+				continue
+			}
+		}
+
+		v := reflect.ValueOf(value)
+		switch {
+		case v.Kind() == reflect.String:
+			texts[i] = v.String()
+		case v.Kind() == reflect.Bool:
+			texts[i] = strconv.FormatBool(v.Bool())
+		case v.CanInt():
+			texts[i] = strconv.FormatInt(v.Int(), 10)
+		case v.CanUint():
+			texts[i] = strconv.FormatUint(v.Uint(), 10)
+		default:
+			texts[i] = strconv.FormatFloat(v.Float(), 'f', -1, v.Type().Bits())
+		}
 	}
 
 	return texts

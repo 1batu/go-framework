@@ -23,6 +23,28 @@ type item struct {
 	Tags     []string `json:"tags"`
 }
 
+type status int
+
+const (
+	draft status = iota
+	published
+)
+
+func (s status) String() string {
+	return [...]string{"Draft", "Published"}[s]
+}
+
+type plan int
+
+const (
+	basic plan = iota
+	pro
+)
+
+func (p plan) MarshalText() ([]byte, error) {
+	return []byte([...]string{"basic", "pro"}[p]), nil
+}
+
 type order struct {
 	Name         string   `json:"name"`
 	Bio          *string  `json:"bio"`
@@ -40,6 +62,8 @@ type order struct {
 	Minimum      int      `json:"minimum"`
 	Maximum      int      `json:"maximum"`
 	Confirmation string   `json:"password_confirmation"`
+	Status       status   `json:"status"`
+	Plan         plan     `json:"plan"`
 }
 
 // validate returns each failing field's messages.
@@ -183,6 +207,18 @@ func TestRules(t *testing.T) {
 			rules: validation.Rules{"tags": {rule.In("go", "rust")}},
 			data:  map[string]any{"tags": []any{"go", "php"}},
 			want:  map[string][]string{"tags": {"The selected tags is invalid."}},
+		},
+		{
+			name:  "in compares a number with its value, not its String method",
+			rules: validation.Rules{"status": {rule.In(draft, published)}},
+			data:  map[string]any{"status": 1.0},
+			want:  map[string][]string{},
+		},
+		{
+			name:  "in compares a value that marshals as text with its text",
+			rules: validation.Rules{"plan": {rule.In(basic, pro)}},
+			data:  map[string]any{"plan": "pro"},
+			want:  map[string][]string{},
 		},
 		{
 			name:  "a wildcard in another field's path stands for the same item",

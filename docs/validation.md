@@ -282,6 +282,8 @@ These rules check whether a field is there, so they run even when it's missing o
 | `MinDigits(4)`, `MaxDigits(6)` | At least 4 digits, or at most 6 |
 | `String` | Text, for a field of type `any` |
 
+`In` and `NotIn` also take the constants of a Go enum type. They compare each constant as a request sends it: its `MarshalText` form if the type has one, otherwise its number or string. So `rule.In(StatusDraft, StatusPublished)` on an `int` enum passes `0` and `1`, whatever the type's `String` method returns.
+
 <a name="sizes-and-numbers"></a>
 ### Sizes and numbers
 
