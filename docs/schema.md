@@ -17,7 +17,6 @@
     - [Creating indexes](#creating-indexes)
     - [Renaming and dropping indexes](#renaming-and-dropping-indexes)
 - [Foreign keys](#foreign-keys)
-- [Changes SQLite makes by rebuilding the table](#changes-sqlite-makes-by-rebuilding-the-table)
 - [Inspecting the schema](#inspecting-the-schema)
 
 <a name="introduction"></a>
@@ -62,8 +61,6 @@ if err := tx.Schema().DropIfExists(ctx, "drafts"); err != nil {
 return tx.Schema().Rename(ctx, "articles", "posts")
 ```
 
-The function you pass to `Create` and `Alter` only describes the change. A mistake in the description, such as a foreign key without a table, makes `Create` return an error before it runs any SQL.
-
 <a name="tables"></a>
 ## Tables
 
@@ -94,7 +91,7 @@ return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 })
 ```
 
-SQLite can't make some changes in place, such as changing a column or adding a foreign key. For those, Laravel rebuilds the table for you, with its rows, indexes, and triggers. [Changes SQLite makes by rebuilding the table](#changes-sqlite-makes-by-rebuilding-the-table) says what that means for your migrations.
+SQLite can't make some changes in place, such as changing or dropping a column, or adding a foreign key. For those, Laravel rebuilds the table for you: it creates a new table with the change, copies the rows into it, and replaces the old table, along with its indexes and triggers. Make these changes in a [migration](migrations.md), which turns off SQLite's foreign key checks while the table is rebuilt, and checks every reference before it commits.
 
 <a name="renaming-and-dropping-tables"></a>
 ### Renaming and dropping tables
@@ -305,7 +302,7 @@ table.Unique("team_id", "email").Name("users_team_email_unique")
 table.Index("attributes").Algorithm("gin")
 ```
 
-On PostgreSQL, building an index blocks writes to the table until the index is built. `.Online()` builds it `concurrently`, so writes carry on. PostgreSQL can't build an index that way inside a transaction, so put it in a [migration without one](migrations.md#running-a-migration-without-a-transaction). Other databases ignore `.Online()`.
+On PostgreSQL, building an index blocks writes to the table until the index is built. `.Online()` builds it without blocking writes. It can't run inside a transaction, so put it in a [migration without one](migrations.md#running-a-migration-without-a-transaction). Other databases ignore `.Online()`.
 
 <a name="renaming-and-dropping-indexes"></a>
 ### Renaming and dropping indexes
@@ -357,13 +354,6 @@ Laravel names a foreign key `{table}_{columns}_foreign`, such as `posts_user_id_
 table.DropForeign("posts_user_id_foreign")
 table.DropConstrainedForeignID("author_id")
 ```
-
-<a name="changes-sqlite-makes-by-rebuilding-the-table"></a>
-## Changes SQLite makes by rebuilding the table
-
-SQLite adds a nullable column, renames a column, and adds or drops an index in place. For any other change, such as changing a column, dropping one, or adding a foreign key, Laravel rebuilds the table. It creates a new table with the change, copies the rows into it, drops the old table, and renames the new one, then creates the indexes and triggers again.
-
-Dropping the old table would delete or orphan the rows of other tables that refer to it, so SQLite's foreign key checks must be off while the table is rebuilt. Migrations turn them off for you and check every reference before they commit, so a rebuild that would leave a row pointing at nothing fails and rolls back. Outside a migration, `Alter` turns the checks off itself when you call it on the pool. In a transaction of your own with the checks on, `Alter` refuses a rebuild of a table that another table refers to, and says to make the change in a migration.
 
 <a name="inspecting-the-schema"></a>
 ## Inspecting the schema
