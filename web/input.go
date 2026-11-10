@@ -173,6 +173,11 @@ func (r *Request) readMultipart(boundary string) (map[string]any, error) {
 		}
 
 		if part.FileName() == "" {
+			if isFileInput(part) {
+				// A browser sends a file input left empty as a file
+				// without a name, which is no file.
+				continue
+			}
 			if fields++; limits.Fields >= 0 && fields > limits.Fields {
 				return nil, tooManyFields(limits.Fields)
 			}
@@ -208,6 +213,13 @@ func (r *Request) readMultipart(boundary string) (map[string]any, error) {
 	r.state.input.files = files
 
 	return nest(values), nil
+}
+
+func isFileInput(part *multipart.Part) bool {
+	_, params, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+	_, named := params["filename"]
+
+	return named
 }
 
 // saveUpload copies an uploaded file to a temporary file, which is removed

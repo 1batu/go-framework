@@ -49,15 +49,23 @@ func (b *binder) fail(path, rule string) {
 }
 
 func (b *binder) decode(target reflect.Value, value any, path string) {
+	files := b.files[path]
 	switch target.Type() {
-	case fileType:
-		if files := b.files[path]; len(files) > 0 {
+	case fileType, filesType:
+		switch {
+		case len(files) == 0 && value != nil:
+			b.fail(path, "must be a file")
+		case target.Type() == filesType:
+			target.Set(reflect.ValueOf(files))
+		case len(files) > 0:
 			target.Set(reflect.ValueOf(files[0]))
 		}
 		return
-	case filesType:
-		target.Set(reflect.ValueOf(b.files[path]))
-		return
+	}
+
+	// A file where a value belongs fails the type checks below.
+	if value == nil && len(files) > 0 {
+		value = files[0]
 	}
 
 	if value == nil {

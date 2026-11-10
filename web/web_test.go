@@ -602,6 +602,30 @@ func TestBindNamesTheRowThatAFormSent(t *testing.T) {
 	}
 }
 
+func TestBindRejectsTextForAFileAndAFileForText(t *testing.T) {
+	var form struct {
+		Name   string        `json:"name"`
+		Avatar *web.Upload   `json:"avatar"`
+		Photos []*web.Upload `json:"photos"`
+	}
+
+	got := bindErrors(t, &form, url.Values{"avatar": {"abc"}, "photos[]": {"a", "b"}}, webtest.File{Field: "name", Name: "name.txt"})
+	want := map[string][]string{
+		"name":   {"The name field must be a string."},
+		"avatar": {"The avatar field must be a file."},
+		"photos": {"The photos field must be a file."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+
+	// A browser sends a file input left empty as a part without a file
+	// name, which is no file and no value.
+	if got := bindErrors(t, &form, nil, webtest.File{Field: "avatar"}, webtest.File{Field: "photos[]"}); got != nil {
+		t.Errorf("empty file inputs gave the errors %v", got)
+	}
+}
+
 func TestBodyAndFieldLimits(t *testing.T) {
 	handler := web.Handler(func(r *web.Request) *web.Response {
 		if err := r.ParseInput(); err != nil {
