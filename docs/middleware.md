@@ -20,14 +20,14 @@
 <a name="introduction"></a>
 ## Introduction
 
-Some work belongs to many routes at once: checking that the visitor has signed in, starting the session, adding a header to every response. Middleware is a function that runs around a handler, so you write that work once and choose the routes it applies to.
+Some work belongs to many routes at once, such as checking that the visitor has signed in, or adding a header to every response. Middleware runs around a handler, so you write that work once and choose the routes it applies to. A middleware that checks for a signed-in visitor redirects everyone else to the login page, and lets the request through when the visitor has signed in.
 
 Laravel includes the middleware most applications need, such as sessions, encrypted cookies, and CSRF protection. This page shows how to write your own and how to change [the defaults](#laravels-default-middleware).
 
 <a name="defining-middleware"></a>
 ## Defining middleware
 
-A middleware receives the request and a `next` function that calls the rest of the application. This one redirects visitors who haven't signed in, and lets everyone else through:
+A middleware receives the request and a `next` function that calls the rest of the application. Put each one in the package of the feature it belongs to, such as `app/auth`, so a route reads `auth.Required{}`. This one redirects visitors who haven't signed in, and lets everyone else through:
 
 ```go
 package auth
@@ -46,17 +46,7 @@ func (Required) Handle(r *web.Request, next web.Next) *web.Response {
 }
 ```
 
-Any type with this `Handle` method is a middleware. Put each one in the package of the feature it belongs to, such as `app/auth`, so a route reads `auth.Required{}`.
-
-A middleware does one of three things with a request. It may answer without calling `next`, as `Required` does with its redirect. It may fail with `web.Fail(err)`, which Laravel turns into an [error response](errors.md) as it does for a handler. Or it may call `next`, with the request it was given or with a changed one.
-
-To pass a value to the handler, put it in the request's context and call `next` with the new request. The request context guide shows the whole pattern in [adding values of your own](context.md#adding-values-of-your-own):
-
-```go
-ctx := context.WithValue(r.Context(), contextKey{}, account)
-
-return next(r.WithContext(ctx))
-```
+Any type with this `Handle` method is a middleware. It may answer without calling `next`, as `Required` does with its redirect, or fail with `web.Fail(err)`, which Laravel turns into an [error response](errors.md) as it does for a handler. Otherwise it calls `next` to pass the request on. To hand the handler a value, such as the account a subdomain names, put it in the request's context, as [adding values of your own](context.md#adding-values-of-your-own) shows.
 
 When a middleware needs no type of its own, write it as a function and convert it with `web.MiddlewareFunc`:
 
@@ -103,12 +93,10 @@ The route sets the fields where it uses the middleware:
 route.Middleware(auth.Required{}, auth.Role{Name: "editor"}).Put("/posts/{post}", posts.Update)
 ```
 
-Make the zero value the default behavior, as Laravel's own middleware does, so `auth.Role{}` and `middleware.TrimStrings{}` mean something without their fields.
-
 <a name="middleware-and-responses"></a>
 ### Middleware and responses
 
-Work that comes before `next` runs before the handler, and work that comes after runs once the handler has answered. A response is a plain value until Laravel sends it, so middleware may change its status, headers, and cookies on the way out:
+Work that comes before `next` runs before the handler, and work that comes after runs once the handler has answered. Middleware may change the response's status, headers, and cookies on the way out:
 
 ```go
 package metrics
@@ -133,9 +121,9 @@ func (Timing) Handle(r *web.Request, next web.Next) *web.Response {
 }
 ```
 
-`next` always returns a response. When the handler fails, Laravel has already turned the error into its error page by the time `next` returns, so your middleware sees a `404` or a `500` in `res.Status` and has no error to check. The security headers that a middleware adds therefore reach error pages too.
+`next` always returns a response. When the handler fails, Laravel has already turned the error into its error page, so your middleware sees a `404` or a `500` in `res.Status`, and the headers it adds reach error pages too.
 
-The `Body` field of a response is `nil` for a [file](responses.md#files) and a [stream](responses.md#streamed-responses), which Laravel sends after the middleware has returned. To do something after the response has left, such as recording a metric, register a function with [`r.OnFinish`](context.md#when-a-request-ends).
+To do something after the response has been sent, such as recording a metric, register a function with [`r.OnFinish`](context.md#when-a-request-ends).
 
 <a name="registering-middleware"></a>
 ## Registering middleware
@@ -168,7 +156,7 @@ func Options() laravel.Options {
 
 `Append` adds the middleware after the defaults, closest to the handler. `Prepend` adds it before them.
 
-Global middleware runs before Laravel chooses a route. It answers requests that no route matches, which is what you want for a security header, but it can't read the [current route](routing.md#accessing-the-current-route) or the session.
+Global middleware runs before Laravel chooses a route, so it also answers requests that no route matches. That's what you want for a security header, but it means global middleware can't read the [current route](routing.md#accessing-the-current-route) or the session.
 
 <a name="assigning-middleware-to-routes"></a>
 ### Assigning middleware to routes
@@ -209,7 +197,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-A group of your own needs no registration. A router is a value, so keep the group in a variable, or write a function that returns the list:
+A group of your own needs no registration. Write a function that returns the list, and pass it to `Middleware`:
 
 ```go
 func admin() []web.Middleware {
@@ -235,14 +223,12 @@ account.Get("/pricing", pricing.Show).Without(auth.Required{})
 
 `Without` on a router excludes the middleware from every route you register on the result. It removes middleware of the `web` and `api` groups too, so `route.Without(csrf.Protect{})` gives you routes with no CSRF protection. It can't remove global middleware, which has already run by the time Laravel knows the route.
 
-A middleware's type is its identity. `auth.Role{}` excludes an `auth.Role` with any `Name`, so you don't repeat the settings to remove it.
+A middleware's type is what `Without` matches, so `auth.Role{}` excludes an `auth.Role` with any `Name`.
 
 <a name="ordering"></a>
 ### Ordering
 
-Middleware runs in the order you'd read it. The global middleware runs first, then the route's group, then the middleware of the routers the route was registered through, from the outermost in, and last the middleware on the route itself. Within each list, the first middleware runs first.
-
-Responses travel back in the reverse order, so the first middleware to see the request is the last to see the response.
+Middleware runs in the order you'd read it: the global middleware, then the route's group, then the middleware of the routers the route was registered through, and last the middleware on the route itself. Responses travel back in the reverse order.
 
 When your middleware reads the session, it must run after `StartSession`. Middleware you add to a route or append to the `web` group always does.
 
@@ -305,7 +291,7 @@ When the proxy's address changes, as it does behind many cloud load balancers, a
 <a name="trusting-hosts"></a>
 ### Trusting hosts
 
-A request names the host it wants in its `Host` header, and the sender chooses that header. Your application uses the host to build absolute URLs, so a forged host can end up in the link of a password reset email. `TrustHosts` answers with a `400` when a request names a host the application doesn't serve.
+A request names the host it wants in its `Host` header, and the sender chooses that header. Your application uses the host to build absolute URLs, so a forged host could end up in the link of a password reset email. `TrustHosts` answers with a `400` when a request names a host the application doesn't serve.
 
 By default, the trusted hosts are the host of `APP_URL` and its subdomains. Replace the middleware to name others. A `*.` prefix trusts every subdomain:
 
@@ -340,9 +326,7 @@ route.Get("/pricing", pricing.Show).Middleware(middleware.CacheHeaders{
 
 `Public` lets shared caches such as a CDN store the response, and `Private` lets only the visitor's browser store it. Don't mark a page public when it shows anything about the signed-in visitor. `MaxAge` is how long the response stays fresh.
 
-With `ETag`, Laravel adds a hash of the body to the response. When the browser already has that version, Laravel answers with an empty `304 Not Modified` in place of the body. The handler still runs, so an ETag saves bandwidth, not work. When your handler sets an `ETag` header itself, such as one made from a post's version, Laravel compares that one instead.
-
-A `Cache-Control` header that your handler sets itself takes precedence over the middleware's.
+With `ETag`, Laravel answers a browser that already has the current version with an empty `304 Not Modified`. The handler still runs, so an ETag saves bandwidth, not work.
 
 <a name="standard-middleware"></a>
 ## Standard middleware
@@ -353,6 +337,8 @@ Much of Go's middleware is written for `net/http`, as a function that takes an `
 import (
 	"github.com/unrolled/secure"
 
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -366,6 +352,6 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-A wrapped middleware sees the request, and the status, headers, and body of the response. For a file or a stream it sees the headers only, because Laravel sends those bodies after the middleware has returned. A standard middleware that must read every byte of the body, such as one that compresses responses, therefore doesn't act on files and streams.
+A wrapped middleware sees only the headers of a [file](responses.md#files) or a [stream](responses.md#streamed-responses), so one that rewrites the body, such as a compressor, doesn't act on them.
 
 To go the other way and serve a standard `http.Handler` from a route, see [standard handlers](handlers.md#standard-handlers).
