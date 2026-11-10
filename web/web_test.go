@@ -23,6 +23,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
@@ -264,6 +265,46 @@ func TestOnlyServerErrorsWithACauseAreReported(t *testing.T) {
 	if got := strings.Count(logs.String(), "level=ERROR"); got != 2 {
 		t.Errorf("logged %d errors, want 2:\n%s", got, logs)
 	}
+}
+
+func TestAHandlerPastItsDeadlineCantChangeTheRequestThatAnswers(t *testing.T) {
+	wroteLate := make(chan struct{})
+	slow := web.Handler(func(r *web.Request) *web.Response {
+		if r.URL.Path == "/fast" {
+			r.SetSession(session.New("", nil))
+			if err := r.ParseInput(); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Text("in time")
+		}
+
+		<-r.Context().Done()
+		r.SetSession(session.New("", nil))
+		close(wroteLate)
+
+		return web.Text("late")
+	}).Through(web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		limits := r.Limits()
+		limits.Body = 8
+		r.SetLimits(limits)
+
+		return next(r)
+	})).Within(10*time.Millisecond, errors.New("too slow"))
+
+	sees := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		res := next(r)
+		if r.URL.Path == "/slow" {
+			<-wroteLate
+		}
+
+		return res.WithHeader("X-Session", fmt.Sprint(r.HasSession()))
+	})
+	c := client(t, slow.Through(sees)).WithHeader("Accept", "application/json")
+
+	c.Get("/slow").AssertStatus(http.StatusServiceUnavailable).AssertHeader("X-Session", "false")
+	c.Get("/fast").AssertOK().AssertHeader("X-Session", "true")
+	c.Post("/fast", url.Values{"name": {"Taylor Otwell"}}).AssertStatus(http.StatusRequestEntityTooLarge)
 }
 
 func TestAnHTTPErrorsCauseIsLoggedAndNotShown(t *testing.T) {

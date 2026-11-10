@@ -87,6 +87,11 @@ func (h Handler) Respond(r *Request) (res *Response) {
 // timeout, or is still running at the server's shutdown deadline. The
 // request's context is canceled with cause at the deadline. The router runs
 // each route this way.
+//
+// h runs on its own copy of the request's state, which becomes the
+// request's when h answers. A handler that outlives the deadline keeps its
+// copy, so it can't change the session, input, or cookies of the request
+// that answers with the 503.
 func (h Handler) Within(timeout time.Duration, cause error) Handler {
 	return func(r *Request) *Response {
 		// The context stays live after an answer in time, since a streamed
@@ -95,22 +100,26 @@ func (h Handler) Within(timeout time.Duration, cause error) Handler {
 		timer := time.AfterFunc(timeout, func() { cancel(cause) })
 		defer timer.Stop()
 
+		detached := *r.state
+		run := &Request{Request: r.Request.WithContext(ctx), state: &detached}
 		answered := make(chan *Response, 1)
-		go func() { answered <- h.Respond(r.WithContext(ctx)) }()
+		go func() { answered <- h.Respond(run) }()
 
+		var res *Response
 		select {
-		case res := <-answered:
-			return res
+		case res = <-answered:
 		case <-ctx.Done():
-			stopped := context.Cause(ctx)
-			if stopped != cause && stopped != ErrShutdown {
-				// The visitor left, and the handler's answer is still the
-				// one to log.
-				return <-answered
+			if stopped := context.Cause(ctx); stopped == cause || stopped == ErrShutdown {
+				return Fail(&Error{Status: http.StatusServiceUnavailable, Err: stopped})
 			}
 
-			return Fail(&Error{Status: http.StatusServiceUnavailable, Err: stopped})
+			// The visitor left, and the handler's answer is still the one
+			// to log.
+			res = <-answered
 		}
+		*r.state = detached
+
+		return res
 	}
 }
 

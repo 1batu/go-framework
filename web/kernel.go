@@ -253,7 +253,8 @@ func (k *Kernel) request(hr *http.Request) *Request {
 		secure:  secure,
 		cookies: cookies,
 		cancel:  cancel,
-		limits: Limits{
+		cleanup: &cleanup{},
+		limits: &Limits{
 			Body:    2 << 20,
 			Uploads: 16 << 20,
 			Fields:  cfg.Server.MaxInputVars,
@@ -263,7 +264,7 @@ func (k *Kernel) request(hr *http.Request) *Request {
 
 	if hr.Body != nil && hr.Body != http.NoBody {
 		mediaType, _, _ := mime.ParseMediaType(hr.Header.Get("Content-Type"))
-		hr.Body = &limitedBody{body: hr.Body, state: st, form: mediaType == "multipart/form-data"}
+		hr.Body = &limitedBody{body: hr.Body, limits: st.limits, form: mediaType == "multipart/form-data"}
 	}
 
 	return &Request{Request: hr, state: st}

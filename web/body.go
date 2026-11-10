@@ -97,7 +97,7 @@ func (r *Request) readMultipart(boundary string) (map[string]any, error) {
 		return nil, &Error{Status: http.StatusBadRequest, Message: "The multipart body has no boundary."}
 	}
 
-	limits := r.state.limits
+	limits := *r.state.limits
 	reader := multipart.NewReader(r.Body, boundary)
 	values := url.Values{}
 	files := map[string][]*Upload{}
@@ -202,19 +202,19 @@ func count(n int, noun string) string {
 // reads the limit late, so middleware on the matched route can still raise
 // or lower it.
 type limitedBody struct {
-	body  io.ReadCloser
-	state *state
-	read  int64
-	form  bool
-	err   error
+	body   io.ReadCloser
+	limits *Limits
+	read   int64
+	form   bool
+	err    error
 }
 
 func (b *limitedBody) limit() int64 {
 	if b.form {
-		return b.state.limits.Uploads
+		return b.limits.Uploads
 	}
 
-	return b.state.limits.Body
+	return b.limits.Body
 }
 
 func (b *limitedBody) Read(p []byte) (int, error) {
