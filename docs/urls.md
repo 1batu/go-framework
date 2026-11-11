@@ -7,6 +7,7 @@
     - [Domain parameters](#domain-parameters)
     - [Your own types](#your-own-types)
 - [URLs for paths](#urls-for-paths)
+    - [Package assets](#package-assets)
 - [URLs outside a request](#urls-outside-a-request)
 - [The current URL](#the-current-url)
 - [Signed URLs](#signed-urls)
@@ -133,6 +134,17 @@ marketing := r.URLs().WithRoot("https://laravel.com")
 
 marketing.To("/pricing")   // "https://laravel.com/pricing"
 ```
+
+<a name="package-assets"></a>
+### Package assets
+
+A [package](packages.md#assets) may serve its own CSS, JavaScript, and images. `VendorAsset` generates the URL of one of those files, with a hash of the file in the query string. The URL changes whenever the file does, so browsers never use a stale copy:
+
+```go
+r.VendorAsset("inspire", "inspire.css")   // "http://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe"
+```
+
+Views call it as `{{vendorAsset "inspire" "inspire.css"}}`.
 
 <a name="urls-outside-a-request"></a>
 ## URLs outside a request

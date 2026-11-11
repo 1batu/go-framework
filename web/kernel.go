@@ -59,6 +59,9 @@ type Kernel struct {
 	Health string
 	// Routes finds a route by name, for URL generation.
 	Routes func(name string) (urls.Route, bool)
+	// AssetHash returns a hash of a package's file that the application
+	// serves at /vendor/<namespace>/<name>, for [Request.VendorAsset].
+	AssetHash func(namespace, name string) (string, bool)
 	// Public is the directory of static files. A path that names one of its
 	// directories keeps its trailing slash.
 	Public string
@@ -67,8 +70,11 @@ type Kernel struct {
 	Stop <-chan struct{}
 	// Views holds the views that [View] renders. Nil means there are none.
 	Views fs.FS
-	// ViewFuncs are functions of the application's own that every view may
-	// call, alongside Laravel's helpers.
+	// ViewNamespaces holds packages' views by namespace, such as inspire
+	// for inspire::quote.
+	ViewNamespaces map[string]fs.FS
+	// ViewFuncs are functions of the application's and its packages' own
+	// that every view may call, alongside Laravel's helpers.
 	ViewFuncs template.FuncMap
 	// DB is the application's database. Nil means it has none.
 	DB *db.DB

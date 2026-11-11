@@ -59,6 +59,7 @@ type table struct {
 	routes    []*Route
 	fallbacks []*Route
 	static    string
+	assets    assets
 	names     map[string]*Route
 }
 

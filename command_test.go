@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/internal/console"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
@@ -517,5 +520,144 @@ func writeFile(t *testing.T, path, contents string) {
 
 	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// commandPackage adds a command and a migration, as a package would.
+type commandPackage struct{}
+
+func (commandPackage) Register(app *Registrar) error {
+	app.Commands(Command{
+		Name:        "inspire:list",
+		Description: "List every inspiring quote",
+		Run: func(ctx context.Context, app *App, args []string) error {
+			_, err := fmt.Fprintf(os.Stdout, "%s quotes for %v\n", app.Config().App.Name, args)
+			return err
+		},
+	})
+	app.Migrations(db.Migration{Name: "2026_11_10_125000_create_quotes_table", Run: createTable("quotes")})
+
+	return nil
+}
+
+func packagedApp(t *testing.T, commands ...Command) (*App, error) {
+	t.Helper()
+
+	cfg := config.Default()
+	cfg.App.Env = config.Testing
+	cfg.App.Name = "Bookings"
+	cfg.App.BasePath = t.TempDir()
+	cfg.Database.URL = "sqlite:" + filepath.Join(cfg.App.BasePath, "database.sqlite")
+
+	app, err := New(Options{
+		Config:     cfg,
+		Env:        config.NewEnv(nil),
+		Drivers:    []db.Driver{sqlite.Driver},
+		Packages:   []Package{commandPackage{}},
+		Migrations: commandMigrations,
+		Commands:   commands,
+	})
+	if err == nil {
+		t.Cleanup(func() { _ = app.Close() })
+	}
+
+	return app, err
+}
+
+// capture runs a command and returns what it printed to standard output,
+// where a command of the application's own writes.
+func capture(t *testing.T, app *App, args ...string) (string, error) {
+	t.Helper()
+
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = write
+	_, _, err = runCommand(t, app, args...)
+	os.Stdout = stdout
+	_ = write.Close()
+
+	printed, _ := io.ReadAll(read)
+
+	return string(printed), err
+}
+
+func TestAPackagesCommandRunsWithItsArguments(t *testing.T) {
+	app, err := packagedApp(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	printed, err := capture(t, app, "inspire:list", "--author=Kay", "first")
+	if err != nil || printed != "Bookings quotes for [--author=Kay first]\n" {
+		t.Errorf("inspire:list printed %q with error %v", printed, err)
+	}
+
+	listing, _, err := runCommand(t, app, "list")
+	if err != nil || !strings.Contains(listing, "\n inspire\n  inspire:list    List every inspiring quote\n") {
+		t.Errorf("list printed %q with error %v", listing, err)
+	}
+
+	help, _, err := runCommand(t, app, "inspire:list", "--help")
+	if err != nil || !strings.HasPrefix(help, "List every inspiring quote\n\nUsage: app inspire:list [OPTIONS] [ARGS]\n") {
+		t.Errorf("inspire:list --help printed %q with error %v", help, err)
+	}
+}
+
+func TestTheApplicationReplacesAPackagesCommand(t *testing.T) {
+	app, err := packagedApp(t, Command{
+		Name:        "inspire:list",
+		Description: "List the quotes the application allows",
+		Run: func(ctx context.Context, app *App, args []string) error {
+			_, err := fmt.Fprintln(os.Stdout, "the application's own")
+			return err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if printed, err := capture(t, app, "inspire:list"); err != nil || printed != "the application's own\n" {
+		t.Errorf("inspire:list printed %q with error %v", printed, err)
+	}
+}
+
+func TestCommandsThatCantBeAddedStopTheApplication(t *testing.T) {
+	run := func(context.Context, *App, []string) error { return nil }
+	_, err := packagedApp(t,
+		Command{Name: "migrate", Run: run},
+		Command{Name: "posts:prune", Run: run},
+		Command{Name: "posts:prune", Run: run},
+		Command{Name: "posts:publish"},
+		Command{Name: "posts publish", Run: run},
+	)
+
+	for _, want := range []string{
+		"Options.Commands has a command named migrate, which is one of Laravel's",
+		"Options.Commands has a command named posts:prune, which another command already has",
+		"the command posts:publish from Options.Commands has no Run function",
+		`Options.Commands has a command named "posts publish"`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("New returned %v, want an error containing %q", err, want)
+		}
+	}
+}
+
+func TestMigrateRunsThePackagesMigrationsInNameOrder(t *testing.T) {
+	app, err := packagedApp(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr, err := runCommand(t, app, "migrate")
+	want := "Migrating `2026_11_10_120000_create_users_table`...\n" +
+		"Migrating `2026_11_10_125000_create_quotes_table`...\n" +
+		"Migrating `2026_11_10_130000_create_posts_table`...\n" +
+		"3 migrations ran.\n"
+	if err != nil || stderr != want {
+		t.Errorf("migrate printed:\n%s\nwith error %v, want:\n%s", stderr, err, want)
 	}
 }

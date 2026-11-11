@@ -18,7 +18,7 @@ import (
 // one error: a path that doesn't parse, two routes that match the same
 // requests, or a name used twice.
 func (rt *Router) Handler() (web.Handler, error) {
-	dispatcher := &dispatcher{static: rt.table.static, anyHost: newHost("", &domain{})}
+	dispatcher := &dispatcher{static: rt.table.static, assets: &rt.table.assets, anyHost: newHost("", &domain{})}
 	names := map[string]*Route{}
 	var problems []error
 
@@ -86,6 +86,7 @@ type dispatcher struct {
 	hosts   []*host
 	anyHost *host
 	static  string
+	assets  *assets
 }
 
 // A host is the routes and fallbacks of one domain.
@@ -338,6 +339,9 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 		return methodNotAllowed(r, allowed, asJSON)
 	}
 	if res := d.file(r); res != nil {
+		return res
+	}
+	if res := d.assets.serve(r); res != nil {
 		return res
 	}
 	for _, host := range hosts {

@@ -16,6 +16,11 @@
 // its definitions replace the defaults of its layout's blocks. Two pages
 // that define the same block never meet.
 //
+// A package's views take its namespace and two colons, so inspire::quote is
+// quote.html in the views the package registered as inspire. The
+// application's own vendor/inspire/quote.html takes its place when it
+// exists.
+//
 // Handlers render views with web.View. This package is the engine beneath.
 package view
 
@@ -39,6 +44,9 @@ type Engine struct {
 	// FS holds the views, such as os.DirFS("resources/views") or an
 	// embed.FS.
 	FS fs.FS
+	// Namespaces holds packages' views by namespace, such as inspire for
+	// the views named inspire::quote.
+	Namespaces map[string]fs.FS
 	// Funcs are the functions views may call. Every function a view uses
 	// must be here when the view is parsed. Render may replace their
 	// implementations for one render, but not add others.
@@ -52,9 +60,32 @@ type Engine struct {
 
 // Exists reports whether a view exists.
 func (e *Engine) Exists(name string) bool {
-	_, err := fs.Stat(e.FS, file(name))
+	files, at := e.locate(name)
+	if files == nil {
+		return false
+	}
+	_, err := fs.Stat(files, at)
 
 	return err == nil
+}
+
+// locate returns the files that hold a view and the view's path in them.
+// A package's view is the application's copy in vendor/<namespace> when
+// there is one. The files are nil when nothing can hold the view.
+func (e *Engine) locate(name string) (fs.FS, string) {
+	namespace, rest, ok := strings.Cut(name, "::")
+	if !ok {
+		return e.FS, file(name)
+	}
+
+	override := path.Join("vendor", namespace, file(rest))
+	if e.FS != nil {
+		if _, err := fs.Stat(e.FS, override); err == nil {
+			return e.FS, override
+		}
+	}
+
+	return e.Namespaces[namespace], file(rest)
 }
 
 // Render writes the view to w with data. A fragment names one of the view's
@@ -115,9 +146,14 @@ func (e *Engine) parse(name string) (*template.Template, error) {
 			return nil
 		}
 
-		source, err := fs.ReadFile(e.FS, file(name))
+		files, at := e.locate(name)
+		if files == nil {
+			namespace, _, _ := strings.Cut(name, "::")
+			return fmt.Errorf("%w: %s, since no package registered views under %s", ErrNotFound, name, namespace)
+		}
+		source, err := fs.ReadFile(files, at)
 		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("%w: %s, which would be %s", ErrNotFound, name, file(name))
+			return fmt.Errorf("%w: %s, which would be %s", ErrNotFound, name, at)
 		}
 		if err != nil {
 			return fmt.Errorf("view: reading %s: %w", name, err)

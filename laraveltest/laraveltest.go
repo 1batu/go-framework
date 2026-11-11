@@ -26,8 +26,9 @@ import (
 // describe. Each call builds a new application, so tests share no sessions
 // or other state.
 //
-// Unless options sets them, the application uses [Config] and logs to the
-// test, so a failing test shows the errors its requests reported. Each of
+// Unless options sets them, the application uses [Config], gives its
+// packages an empty environment, and logs to the test, so a failing test
+// shows the errors its requests reported. Each of
 // with, such as [RefreshDatabase], then changes the options.
 func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	t.Helper()
@@ -37,6 +38,9 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	}
 	if options.Logger == nil {
 		options.Logger = slog.New(web.LogHandler(slog.NewTextHandler(t.Output(), nil)))
+	}
+	if options.Env == nil {
+		options.Env = config.NewEnv(nil)
 	}
 	for _, option := range with {
 		option(t, &options)
@@ -49,6 +53,18 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	t.Cleanup(func() { _ = app.Close() })
 
 	return &Client{Client: webtest.New(t, app), t: t, db: app.DB()}
+}
+
+// Env gives the application's packages these environment variables, in
+// place of an empty environment, to test a package's settings:
+//
+//	client := laraveltest.New(t, options, laraveltest.Env(map[string]string{"INSPIRE_HEADER": "off"}))
+//
+// Laravel's own settings still come from options.Config.
+func Env(vars map[string]string) Option {
+	return func(t testing.TB, options *laravel.Options) {
+		options.Env = config.NewEnv(vars)
+	}
 }
 
 // Config returns the configuration of an application under test. It
