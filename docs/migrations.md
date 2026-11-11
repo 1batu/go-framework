@@ -183,6 +183,8 @@ go run . migrate:fresh
 
 `migrate:fresh` drops tables that no migration created too, and deletes all of their data, so don't run it against a database that another application shares.
 
+To fill the new tables with rows to work with, pass `--seed`, which runs your [seeders](seeding.md) after the migrations. `migrate` takes `--seed` too.
+
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 

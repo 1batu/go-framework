@@ -64,7 +64,7 @@ func (a *App) migrationTarget(name string) (migrationTarget, error) {
 // migrate runs the pending migrations, or with fresh, drops every table and
 // runs every migration, on the connection called database, or the default
 // database when it's empty.
-func (a *App) migrate(ctx context.Context, out *console.Output, database string, force, fresh bool) error {
+func (a *App) migrate(ctx context.Context, out *console.Output, database string, force, fresh, seed bool) error {
 	target, err := a.migrationTarget(database)
 	if err != nil {
 		return err
@@ -99,6 +99,9 @@ func (a *App) migrate(ctx context.Context, out *console.Output, database string,
 		out.Success("1 migration ran.")
 	default:
 		out.Success(strconv.Itoa(ran) + " migrations ran.")
+	}
+	if seed {
+		return a.runSeeders(ctx, out, target.conn, a.seeders)
 	}
 
 	return nil

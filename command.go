@@ -141,7 +141,7 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 	server := a.Config().Server
 	host, port := server.Host, server.Port
 	var filter routeFilter
-	var asJSON, withMiddleware, show, force bool
+	var asJSON, withMiddleware, show, force, seed bool
 	var create, table, database string
 
 	var commands []*command
@@ -224,8 +224,9 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 			options: []option{
 				boolOption("force", "Run without asking in production, and create a missing database", &force),
 				stringOption("database", "NAME", "The connection to migrate, instead of the default database", &database),
+				boolOption("seed", "Run the seeders after migrating", &seed),
 			},
-			run: func([]string) error { return a.migrate(ctx, out, database, force, false) },
+			run: func([]string) error { return a.migrate(ctx, out, database, force, false, seed) },
 		},
 		{
 			name:        "migrate:fresh",
@@ -233,14 +234,33 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 			options: []option{
 				boolOption("force", "Run without asking in production, and create a missing database", &force),
 				stringOption("database", "NAME", "The connection to migrate, instead of the default database", &database),
+				boolOption("seed", "Run the seeders after migrating", &seed),
 			},
-			run: func([]string) error { return a.migrate(ctx, out, database, force, true) },
+			run: func([]string) error { return a.migrate(ctx, out, database, force, true, seed) },
 		},
 		{
 			name:        "migrate:status",
 			description: "Show whether each migration has run",
 			options:     []option{stringOption("database", "NAME", "The connection to read, instead of the default database", &database)},
 			run:         func([]string) error { return a.migrationStatus(ctx, out, database) },
+		},
+		{
+			name:         "db:seed",
+			description:  "Seed the database with rows",
+			argument:     "SEEDER",
+			argumentHelp: "The seeder to run; omit it to run every seeder",
+			options: []option{
+				boolOption("force", "Run without asking in production", &force),
+				stringOption("database", "NAME", "The connection to seed, instead of the default database", &database),
+			},
+			run: func(args []string) error {
+				name := ""
+				if len(args) > 0 {
+					name = args[0]
+				}
+
+				return a.seed(ctx, out, database, name, force)
+			},
 		},
 		{
 			name:         "make:migration",
