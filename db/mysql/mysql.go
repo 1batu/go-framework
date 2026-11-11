@@ -100,7 +100,7 @@ func (driver) Failure(err error) db.Failure {
 		return db.ForeignKeyViolation
 	case 1213:
 		return db.Deadlock
-	case 1205:
+	case 1205, 3572: // a lock wait that timed out, or a NOWAIT read of a locked row
 		return db.LockTimeout
 	case 1049:
 		return db.MissingDatabase

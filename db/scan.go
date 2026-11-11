@@ -88,7 +88,7 @@ type source struct {
 }
 
 // scanAll scans every row into dst, a pointer to a slice.
-func scanAll(rows *sql.Rows, dst any, from source) error {
+func scanAll(rows *rows, dst any, from source) error {
 	defer rows.Close()
 
 	slice := reflect.ValueOf(dst)
@@ -108,7 +108,7 @@ func scanAll(rows *sql.Rows, dst any, from source) error {
 	}
 	for rows.Next() {
 		item := reflect.New(slice.Type().Elem())
-		if err := scanRow(rows, fields, item); err != nil {
+		if err := scanRow(rows.Rows, fields, item); err != nil {
 			return err
 		}
 		slice.Set(reflect.Append(slice, item.Elem()))
@@ -118,7 +118,7 @@ func scanAll(rows *sql.Rows, dst any, from source) error {
 }
 
 // scanOne scans the first row into dst, a pointer.
-func scanOne(rows *sql.Rows, dst any, from source) error {
+func scanOne(rows *rows, dst any, from source) error {
 	defer rows.Close()
 
 	columns, err := rows.Columns()
@@ -137,7 +137,7 @@ func scanOne(rows *sql.Rows, dst any, from source) error {
 		return &NotFoundError{Table: from.table}
 	}
 
-	return scanRow(rows, fields, ptr)
+	return scanRow(rows.Rows, fields, ptr)
 }
 
 // columnFields returns the index of the field that each column scans into,

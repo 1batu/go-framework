@@ -44,7 +44,10 @@ type Query struct {
 	// every row together.
 	limitPer string
 	lock     string
-	err      error
+	// wait is what a locking read does about rows that another
+	// transaction locked: "" waits, and "nowait" and "skip locked" don't.
+	wait string
+	err  error
 }
 
 type condition struct {
@@ -425,6 +428,36 @@ func (q *Query) LockForUpdate() *Query {
 func (q *Query) SharedLock() *Query {
 	c := q.clone()
 	c.lock = "share"
+
+	return c
+}
+
+// SkipLocked leaves out the rows that another transaction has locked,
+// instead of waiting for them, so several workers can each claim different
+// rows, as a job queue does:
+//
+//	err := tx.Table("exports").WhereNull("started_at").OrderBy("id").SkipLocked().First(ctx, &export)
+//
+// It applies to the query's lock, and locks for update when the query has
+// none. It does nothing on SQLite.
+func (q *Query) SkipLocked() *Query {
+	return q.waiting("skip locked")
+}
+
+// NoWait fails the query at once, with a [LockTimeout] failure, when
+// another transaction has locked a row it reads, instead of waiting. It
+// applies to the query's lock, and locks for update when the query has
+// none. It does nothing on SQLite.
+func (q *Query) NoWait() *Query {
+	return q.waiting("nowait")
+}
+
+func (q *Query) waiting(wait string) *Query {
+	c := q.clone()
+	c.wait = wait
+	if c.lock == "" {
+		c.lock = "update"
+	}
 
 	return c
 }
