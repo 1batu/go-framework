@@ -150,6 +150,7 @@ func TestRouteListFiltersByMethodAndName(t *testing.T) {
 		{[]string{"--method=HEAD"}, "/up,/users/{user},/api/{fallback...}"},
 		{[]string{"--name=users"}, "/users/{user}"},
 		{[]string{"--name=users", "--method=POST"}, ""},
+		{[]string{"--handler=notFound"}, "/api/{fallback...}"},
 		{[]string{"-name", "users"}, "/users/{user}"},
 		{[]string{"-method=post"}, "/api/orders,/api/{fallback...}"},
 	} {
@@ -342,6 +343,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"      --json\n          Print the routes as JSON\n\n" +
 		"      --path <TEXT>\n          Only include URIs containing this text\n\n" +
 		"      --name <TEXT>\n          Only include names containing this text\n\n" +
+		"      --handler <TEXT>\n          Only include handlers containing this text\n\n" +
 		"      --method <METHOD>\n          Only include routes that answer this method\n\n" +
 		"      --middleware\n          Show each route's middleware under its handler\n\n" +
 		"  -h, --help\n          Print help\n"

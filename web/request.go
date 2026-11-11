@@ -99,8 +99,8 @@ type Route struct {
 	// Handler is the name of the route's handler, such as
 	// app/handlers/users.Show.
 	Handler string
-	// Middleware are the full names of the middleware the route runs, in
-	// order, such as github.com/laravel/go-framework/csrf.Protect. Global
+	// Middleware names the middleware the route runs, outermost first,
+	// such as github.com/laravel/go-framework/csrf.Protect. Global
 	// middleware runs before routing, so it isn't listed.
 	Middleware []string
 	// Standard reports whether a standard [http.Handler] answers the route,

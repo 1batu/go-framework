@@ -169,6 +169,7 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 				boolOption("json", "Print the routes as JSON", &asJSON),
 				stringOption("path", "TEXT", "Only include URIs containing this text", &filter.path),
 				stringOption("name", "TEXT", "Only include names containing this text", &filter.name),
+				stringOption("handler", "TEXT", "Only include handlers containing this text", &filter.handler),
 				stringOption("method", "METHOD", "Only include routes that answer this method", &filter.method),
 				boolOption("middleware", "Show each route's middleware under its handler", &withMiddleware),
 			},
@@ -528,7 +529,7 @@ func listing(program string, commands []*command, colors console.Colors) string 
 // routeFilter is what route:list's options keep. Empty fields keep every
 // route.
 type routeFilter struct {
-	path, method, name string
+	path, method, name, handler string
 }
 
 func (f routeFilter) keeps(route web.Route) bool {
@@ -536,7 +537,8 @@ func (f routeFilter) keeps(route web.Route) bool {
 		return strings.EqualFold(method, f.method)
 	})
 
-	return strings.Contains(route.URI, f.path) && strings.Contains(route.Name, f.name) && (f.method == "" || answers)
+	return strings.Contains(route.URI, f.path) && strings.Contains(route.Name, f.name) &&
+		strings.Contains(route.Handler, f.handler) && (f.method == "" || answers)
 }
 
 func (a *App) listRoutes(out *console.Output, filter routeFilter, asJSON, withMiddleware bool) error {
