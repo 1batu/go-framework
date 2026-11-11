@@ -22,6 +22,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"runtime"
@@ -80,7 +81,17 @@ func (h Handler) Respond(r *Request) (res *Response) {
 		res = NoContent()
 	}
 	if err := res.finish(r); err != nil {
-		return r.state.kernel.renderError(r, err)
+		rendered := r.state.kernel.renderError(r, err)
+		if res.err != nil {
+			// The headers and cookies chained onto a Fail response, such
+			// as a Retry-After, belong on the error's response.
+			maps.Copy(rendered.Header, res.Header)
+			for _, cookie := range res.cookies {
+				rendered.WithCookie(cookie)
+			}
+		}
+
+		return rendered
 	}
 
 	return res

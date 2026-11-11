@@ -51,7 +51,7 @@ type state struct {
 	plainCookies []string
 	session      *session.Session
 	view         *renderedView
-	captured     bool
+	captured     *Captured
 	cancel       context.CancelFunc
 	cleanup      *cleanup
 }

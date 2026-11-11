@@ -17,6 +17,7 @@
 - [Streamed responses](#streamed-responses)
     - [Streamed JSON responses](#streamed-json-responses)
     - [Event streams](#event-streams)
+- [Responses of your own](#responses-of-your-own)
 - [Testing](#testing)
 
 <a name="creating-responses"></a>
@@ -90,19 +91,27 @@ return web.JSON(post).
 	WithHeader("X-Post-Version", "2")
 ```
 
-To answer with an error status, return `web.Abort(http.StatusNotFound)` or `web.Fail(err)`, and let Laravel render the [error](errors.md) as a page or JSON, whichever the request expects.
+`WithHeader` replaces any header of the same name, including one the response sets itself, such as a file's `Content-Type`. A response's `Header` field is a standard `http.Header`, so `res.Header.Add` adds a second value instead.
+
+To answer with an error status, return `web.Abort(http.StatusNotFound)` or `web.Fail(err)`, and let Laravel render the [error](errors.md) as a page or JSON, whichever the request expects. Headers and cookies that you chain onto an error are sent with its page or JSON:
+
+```go
+return web.Abort(http.StatusServiceUnavailable).WithHeader("Retry-After", "60")
+```
 
 To set caching headers on a route, use the [`CacheHeaders` middleware](middleware.md#cache-headers).
 
 <a name="cookies"></a>
 ### Cookies
 
-`WithCookie` adds a cookie to a response. The [cookies guide](cookies.md) covers building and reading them:
+`WithCookie` adds a cookie to a response, and `WithoutCookie` removes one from the browser. The [cookies guide](cookies.md) covers building and reading them:
 
 ```go
 import "github.com/laravel/go-framework/cookie"
 
 return web.Back().WithCookie(cookie.Forever("theme", "dark"))
+
+return web.Back().WithoutCookie("theme")
 ```
 
 <a name="redirects"></a>
@@ -167,6 +176,8 @@ A redirect is a `302 Found` unless you say otherwise. For a page that has moved 
 return web.Redirect("/pricing").WithStatus(http.StatusMovedPermanently)
 ```
 
+Inertia needs a `303` after a `PUT`, `PATCH`, or `DELETE` request, and Laravel [changes the status for you](inertia.md).
+
 <a name="files"></a>
 ## Files
 
@@ -190,7 +201,22 @@ A relative path starts at your application's [base path](configuration.md#the-ba
 return web.File("storage/reports/summary.pdf")
 ```
 
-Both `web.File` and `web.Download` take the content type from the file's extension, and answer range requests, so a browser can seek within a video and resume a download that was cut off.
+Both `web.File` and `web.Download` take the content type from the file's extension, and answer range requests, so a browser can seek within a video and resume a download that was cut off. When a file has no extension, set its type yourself:
+
+```go
+return web.File("storage/avatars/" + strconv.FormatInt(user.ID, 10)).WithHeader("Content-Type", "image/png")
+```
+
+For a file you wrote only for this response, such as a temporary export, remove it once it's sent with `r.OnFinish`:
+
+```go
+r.OnFinish(func() { os.Remove(path) })
+
+return web.Download(path, "export.zip")
+```
+
+> [!NOTE]
+> Laravel serves the files in your `public` directory without a route. `web.File` and `web.Download` are for files that your handlers decide to serve, after any checks the route needs.
 
 > [!WARNING]
 > Don't build a path from input without checking it. A path made from `r.PathValue("name")` can name any file your application can read. Look the file up by an ID you stored, or check the name against the files the visitor owns.
@@ -198,7 +224,13 @@ Both `web.File` and `web.Download` take the content type from the file's extensi
 <a name="downloads-of-generated-content"></a>
 ### Downloads of generated content
 
-When the content isn't a file on disk, `web.Attachment` sends any `io.Reader` as a download. This handler passes on an invoice PDF that a billing service returns, and Laravel closes the service's response body once it has sent it:
+To offer content your application makes as a download, such as a CSV export, you don't need to write it to disk first. `web.Attachment` sends any `io.Reader` as a download, with its content type taken from the name:
+
+```go
+return web.Attachment("report.csv", strings.NewReader(csv))
+```
+
+It also passes on content from another service. This handler sends an invoice PDF that a billing service returns, and Laravel closes the service's response body once it has sent it:
 
 ```go
 import (
@@ -219,6 +251,42 @@ func Download(r *web.Request) *web.Response {
 	}
 
 	return web.Attachment("invoice.pdf", invoice.Body)
+}
+```
+
+For a large export, `web.StreamDownload` takes a function that writes the file as it's sent, as [`web.Stream`](#streamed-responses) does, so the whole file never needs to fit in memory:
+
+```go
+package users
+
+import (
+	"encoding/csv"
+	"io"
+
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Export(r *web.Request) *web.Response {
+	users := model.Query[models.User](r.DB()).LazyByID(r.Context(), 1000)
+
+	return web.StreamDownload("users.csv", func(w io.Writer) error {
+		rows := csv.NewWriter(w)
+		for user, err := range users {
+			if err != nil {
+				return err
+			}
+			if err := rows.Write([]string{user.Name, user.Email}); err != nil {
+				return err
+			}
+		}
+
+		rows.Flush()
+
+		return rows.Error()
+	})
 }
 ```
 
@@ -270,6 +338,31 @@ Laravel calls the function after your handler has returned and the middleware ha
 
 The route's [timeout](routing.md#timeouts) covers the handler and not the stream, so a stream may run as long as it has something to send.
 
+On the frontend, the `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads a streamed response as it arrives. Install the package for your frontend:
+
+```shell
+npm install @laravel/stream-react
+```
+
+`useStream` sends a `POST` request, so register the route with `route.Post` in your `web` routes. The hook sends the CSRF token from the `XSRF-TOKEN` cookie that the `web` group sets. Call `send` to start the request, and `data` grows as each chunk arrives:
+
+```tsx
+import { useStream } from "@laravel/stream-react";
+
+export default function Deploy() {
+    const { data, isStreaming, send } = useStream("/deploy");
+
+    return (
+        <div>
+            <pre>{data}</pre>
+            <button onClick={() => send({})} disabled={isStreaming}>
+                Deploy
+            </button>
+        </div>
+    );
+}
+```
+
 <a name="streamed-json-responses"></a>
 ### Streamed JSON responses
 
@@ -289,6 +382,17 @@ func Index(r *web.Request) *web.Response {
 ```
 
 When a query fails part way, Laravel reports the error and cuts the response short, so the client can tell the list is incomplete.
+
+To wrap the list in an object, build a `web.JSONStream` with a `Key`:
+
+```go
+return web.JSONStream[models.User]{
+	Items: model.Query[models.User](r.DB()).LazyByID(r.Context(), 500),
+	Key:   "users",
+}.Response() // {"users":[{"id":1,...},...]}
+```
+
+On the frontend, the `useJsonStream` hook reads the response as `useStream` does, and parses the JSON once the stream finishes.
 
 <a name="event-streams"></a>
 ### Event streams
@@ -328,7 +432,29 @@ func Count(r *web.Request) *web.Response {
 }
 ```
 
-An event's `Data` is sent as it is when it's a string or a `[]byte`, and as JSON otherwise. The stream ends when the iterator returns. Make the iterator stop when `r.Context()` is done, as the example does, or it keeps running after the visitor leaves.
+An event's `Data` is sent as it is when it's a string or a `[]byte`, and as JSON otherwise. A [view](views.md) is rendered as HTML, so a page can add a row as each task arrives, as in `web.Event{Name: "task-added", Data: views.TaskRow(task)}`. The stream ends when the iterator returns. Make the iterator stop when `r.Context()` is done, as the example does, or it keeps running after the visitor leaves.
+
+<a name="responses-of-your-own"></a>
+## Responses of your own
+
+When several handlers build the same kind of response, give it a function of its own that returns a `*web.Response`. Handlers call it and may chain onto the result as they would onto any other response:
+
+```go
+package responses
+
+import (
+	"net/http"
+
+	"github.com/laravel/go-framework/web"
+)
+
+// Accepted answers a request whose work was queued.
+func Accepted(value any) *web.Response {
+	return web.JSON(value).WithStatus(http.StatusAccepted)
+}
+```
+
+A response that needs the request, such as its session, finishes with `Then`, which Laravel calls with the request once the handler returns.
 
 <a name="testing"></a>
 ## Testing

@@ -14,6 +14,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/internal/dot"
 	"github.com/laravel/go-framework/validation"
 )
 
@@ -206,6 +207,11 @@ type Errors struct {
 	// Respond is called with every error response, the default ones
 	// included, and returns the response to send.
 	Respond func(r *Request, res *Response, err error) *Response
+	// DontFlash names input fields that are never flashed as old input,
+	// such as "ssn" or "card.number", when an invalid form goes back or a
+	// response flashes input with [Response.WithInput]. The password,
+	// password_confirmation, and current_password fields never are.
+	DontFlash []string
 }
 
 // StatusOf returns the status an error responds with.
@@ -241,6 +247,8 @@ func statusText(status int) string {
 const statusClientClosed = 499
 
 func (k *Kernel) renderError(r *Request, err error) *Response {
+	r.state.captured.record(func() { r.state.captured.Cause = err })
+
 	if ctx := r.Context(); ctx.Err() != nil && (errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))) {
 		// The error is the request ending, which is the fault, if any, of
 		// what ended it: a route's timeout reports itself, and a visitor
@@ -287,14 +295,19 @@ func isFault(err error) bool {
 
 // Report reports an error without failing the request: it is logged and
 // passed to the application's report hook, as a returned server error is.
+// An error that wouldn't be reported if a handler failed with it, such as
+// a 404, isn't reported.
 func (r *Request) Report(err error) {
-	r.state.kernel.report(r, err)
+	if isFault(err) {
+		r.state.kernel.report(r, err)
+	}
 }
 
 func (k *Kernel) report(r *Request, err error) {
 	if k.Errors.Ignore != nil && k.Errors.Ignore(err) {
 		return
 	}
+	r.state.captured.record(func() { r.state.captured.Reported = append(r.state.captured.Reported, err) })
 
 	attrs := []any{"method", r.Method, "path", r.URL.Path}
 	var panicked *PanicError
@@ -359,7 +372,7 @@ func (k *Kernel) errorResponse(r *Request, err error) *Response {
 // input flashed, so the form shows both.
 func redirectInvalid(r *Request, invalid *InputError) *Response {
 	r.Session().FlashErrors(invalid.Bag, invalid.Fields)
-	r.Session().FlashInput(r.All())
+	r.flashInput(r.All())
 
 	// The previous URL comes from a header or the session, which can't
 	// hold a line break, so finishing the redirect can't fail.
@@ -367,6 +380,18 @@ func redirectInvalid(r *Request, invalid *InputError) *Response {
 	res.finish(r)
 
 	return res
+}
+
+// flashInput flashes input to the session as old input, without the fields
+// the application never flashes.
+func (r *Request) flashInput(input map[string]any) {
+	if fields := r.state.kernel.Errors.DontFlash; len(fields) > 0 {
+		input = dot.Clone(input)
+		for _, field := range fields {
+			dot.Forget(input, field)
+		}
+	}
+	r.Session().FlashInput(input)
 }
 
 // PublicMessage returns the message an error's response shows the visitor:

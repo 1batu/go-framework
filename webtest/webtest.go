@@ -217,7 +217,7 @@ func (c *Client) Do(request *http.Request) *Response {
 		}
 	}
 
-	var captured *web.Request
+	var captured web.Captured
 	recorder := httptest.NewRecorder()
 	c.handler.ServeHTTP(recorder, web.Capture(request, &captured, plain...))
 
@@ -231,13 +231,15 @@ func (c *Client) Do(request *http.Request) *Response {
 	}
 
 	return &Response{
-		Status:  result.StatusCode,
-		Header:  result.Header,
-		Body:    recorder.Body.String(),
-		Request: captured,
-		cookies: result.Cookies(),
-		client:  c,
-		t:       c.t,
+		Status:   result.StatusCode,
+		Header:   result.Header,
+		Body:     recorder.Body.String(),
+		Request:  captured.Request,
+		Cause:    captured.Cause,
+		Reported: captured.Reported,
+		cookies:  result.Cookies(),
+		client:   c,
+		t:        c.t,
 	}
 }
 

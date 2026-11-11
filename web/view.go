@@ -32,7 +32,7 @@ func View(c templ.Component) *Response {
 		rendered := &renderedView{ctx: r.viewContext(), fragments: res.view.fragments}
 		// A test renders the view again after the session has dropped its
 		// flash data, so it renders with the session as it is now.
-		if r.state.captured && r.HasSession() {
+		if r.state.captured != nil && r.HasSession() {
 			current := r.Session()
 			rendered.session = session.New(current.ID(), current.Encode())
 		}

@@ -18,6 +18,7 @@
     - [Ignoring errors](#ignoring-errors)
     - [Rendering errors](#rendering-errors)
     - [Adjusting every error response](#adjusting-every-error-response)
+    - [Keeping input out of old input](#keeping-input-out-of-old-input)
 - [Testing errors](#testing-errors)
 
 <a name="introduction"></a>
@@ -165,10 +166,25 @@ An error passed with `%w` is kept as the cause, where `errors.Is` and your log f
 
 An HTTP error is a status you chose, not a fault, so Laravel doesn't report it, even a `503`. When something went wrong behind it, give it the cause with `%w` or with a `web.Error`'s `Err` field, and Laravel reports the server error with its cause.
 
+The same field gives a status to an error from a library, which has no `StatusCode` method of its own. This handler answers with a `503` when the search service is down:
+
+```go
+results, err := search.Query(r.Context(), r.String("q"))
+if err != nil {
+	return web.Fail(&web.Error{Status: http.StatusServiceUnavailable, Err: err})
+}
+```
+
 <a name="headers"></a>
 ### Headers
 
-Some statuses need a header, such as `Retry-After` on a `503`. Build a `web.Error` yourself, set its `Header`, and pass it to `web.Fail`:
+Some statuses need a header, such as `Retry-After` on a `503`. Chain `WithHeader` onto the error's response, and Laravel sends the header with its page or JSON:
+
+```go
+return web.Abort(http.StatusServiceUnavailable).WithHeader("Retry-After", "60")
+```
+
+An error that code below the handler returns carries its headers with it. Build a `web.Error`, set its `Header`, and pass it to `web.Fail`:
 
 ```go
 return web.Fail(&web.Error{
@@ -212,7 +228,7 @@ Fail when the request can't be answered. An outcome your application expects, su
 <a name="reporting-and-carrying-on"></a>
 ### Reporting and carrying on
 
-Sometimes a failure shouldn't fail the request. If the search index can't be updated, the post is still saved. `r.Report` logs the error and passes it to your [report hook](#reporting-errors), as a server error passed to `web.Fail` is, and the handler carries on:
+Sometimes a failure shouldn't fail the request. If the search index can't be updated, the post is still saved. `r.Report` logs the error and passes it to your [report hook](#reporting-errors), as a server error passed to `web.Fail` is, and the handler carries on. It reports only what `web.Fail` would, so reporting a `404` does nothing:
 
 ```go
 if err := store.IndexPost(r.Context(), post); err != nil {
@@ -337,6 +353,19 @@ func finishError(r *web.Request, res *web.Response, err error) *web.Response {
 }
 ```
 
+<a name="keeping-input-out-of-old-input"></a>
+### Keeping input out of old input
+
+When an invalid form goes back, Laravel flashes its input to the session as [old input](validation.md#errors-and-old-input). It never flashes `password`, `password_confirmation`, or `current_password`. To keep other sensitive fields out of the session, list them in the `Errors` option's `DontFlash` field. Use dots for nested fields:
+
+```go
+Errors: web.Errors{
+	DontFlash: []string{"ssn", "card.number", "card.cvc"},
+},
+```
+
+`WithInput` on a [redirect](responses.md#redirecting-with-flashed-session-data) leaves out the same fields.
+
 <a name="testing-errors"></a>
 ## Testing errors
 
@@ -370,6 +399,21 @@ func TestARegisteredEmailIsRejected(t *testing.T) {
 		AssertInvalid("email")
 }
 ```
+
+A test response also keeps the error it was rendered from, and the errors its request reported. Say your `/checkout` handler fails with `billing.ErrCardDeclined` for a declined card. `AssertError` checks the error with `errors.Is`, `AssertReported` checks that the request reported a matching error, including one passed to `r.Report`, and `AssertNothingReported` checks that it reported none:
+
+```go
+func TestADeclinedCardIsAPaymentError(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options())
+
+	client.Post("/checkout", url.Values{"card": {"4000000000000002"}}).
+		AssertStatus(http.StatusPaymentRequired).
+		AssertError(billing.ErrCardDeclined).
+		AssertNothingReported()
+}
+```
+
+To check an error's type, read the response's `Cause` field with `errors.As`. The `Reported` field holds every error the request reported.
 
 To test what visitors see in production, turn debug mode off in the test's [configuration](configuration.md#configuration-in-tests):
 

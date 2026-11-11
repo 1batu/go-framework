@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/a-h/templ"
 )
 
 // Stream returns a response that is sent as it's made, such as an AI model's
@@ -50,10 +52,39 @@ func Stream(produce func(w io.Writer) error) *Response {
 //
 // An error from items is reported, as [Stream] reports one, and the
 // response ends abruptly, so the client can tell the list was cut short.
+// To wrap the array in an object, use a [JSONStream].
 func StreamJSON[T any](items iter.Seq2[T, error]) *Response {
+	return JSONStream[T]{Items: items}.Response()
+}
+
+// A JSONStream describes a JSON array that is sent item by item. For the
+// defaults, [StreamJSON] is shorter.
+type JSONStream[T any] struct {
+	// Items yields the array's items. It runs once the handler has
+	// returned.
+	Items iter.Seq2[T, error]
+	// Key wraps the array in an object under this key, as in
+	// {"users":[...]}. Empty sends the array alone.
+	Key string
+}
+
+// Response returns the stream as a response.
+func (s JSONStream[T]) Response() *Response {
+	open, end := "[", "]"
+	if s.Key != "" {
+		key, err := json.Marshal(s.Key)
+		if err != nil {
+			return Fail(fmt.Errorf("web: encoding a JSON stream's key: %w", err))
+		}
+		open, end = "{"+string(key)+":[", "]}"
+	}
+
 	res := Stream(func(w io.Writer) error {
-		separator := "["
-		for item, err := range items {
+		if _, err := io.WriteString(w, open); err != nil {
+			return err
+		}
+		separator := ""
+		for item, err := range s.Items {
 			if err != nil {
 				return err
 			}
@@ -66,9 +97,7 @@ func StreamJSON[T any](items iter.Seq2[T, error]) *Response {
 			}
 			separator = ","
 		}
-
-		// An empty list never wrote its opening bracket.
-		_, err := io.WriteString(w, strings.Replace(separator, ",", "", 1)+"]")
+		_, err := io.WriteString(w, end)
 
 		return err
 	})
@@ -141,7 +170,8 @@ type Event struct {
 	// is named update, which the @laravel/stream hooks listen for.
 	Name string
 	// Data is the event's payload. A string or a []byte is sent as it is,
-	// and anything else as JSON.
+	// a view, a templ component, is rendered as HTML with the request's
+	// helpers, and anything else is sent as JSON.
 	Data any
 	// ID sets the browser's last event ID, which it sends back when it
 	// reconnects.
@@ -271,7 +301,7 @@ func (s EventStream) keepAlive(out *flusher) (stop func()) {
 // writeEvent sends one event. An event that can't be sent is reported and
 // skipped, so one bad event doesn't end the stream.
 func writeEvent(w io.Writer, r *Request, event Event) error {
-	text, err := event.encode()
+	text, err := event.encode(r)
 	if err != nil {
 		r.Report(err)
 		return nil
@@ -282,7 +312,7 @@ func writeEvent(w io.Writer, r *Request, event Event) error {
 	return err
 }
 
-func (e Event) encode() (string, error) {
+func (e Event) encode(r *Request) (string, error) {
 	name := e.Name
 	if name == "" {
 		name = "update"
@@ -299,6 +329,12 @@ func (e Event) encode() (string, error) {
 		data = value
 	case []byte:
 		data = string(value)
+	case templ.Component:
+		html, err := r.RenderView(value)
+		if err != nil {
+			return "", fmt.Errorf("web: rendering an event's view: %w", err)
+		}
+		data = string(html)
 	default:
 		encoded, err := json.Marshal(value)
 		if err != nil {
