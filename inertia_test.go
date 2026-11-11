@@ -10,23 +10,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/fstest"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/internal/testviews"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/pagination"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
-
-func inertiaViews() fstest.MapFS {
-	return fstest.MapFS{
-		"app.html": {Data: []byte(`<head>{{.inertiaHead}}<title>{{.page.component}}</title></head><body>{{.inertia}}</body>`)},
-	}
-}
 
 type inertiaOptions struct {
 	cfg        func(*config.Config)
@@ -40,13 +34,15 @@ func inertiaApp(t *testing.T, o inertiaOptions) *webtest.Client {
 	if o.cfg != nil {
 		o.cfg(cfg)
 	}
+	if o.middleware.RootView == nil {
+		o.middleware.RootView = testviews.Root
+	}
 	if o.middleware.Version == nil {
 		o.middleware.Version = func(*web.Request) string { return "v1" }
 	}
 
 	return laraveltest.New(t, laravel.Options{
 		Config: cfg,
-		Views:  inertiaViews(),
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
 			m.Web.Append(o.middleware)
 		},
@@ -463,11 +459,23 @@ func (e cardDeclined) Respond(*web.Request) *web.Response {
 func TestAPageOnARouteWithoutTheMiddlewareIsAServerError(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{
 		Config: laraveltest.Config(),
-		Views:  inertiaViews(),
 		Routes: laravel.Routes{Web: func(route *routing.Router) { route.Inertia("/", "Welcome") }},
 	})
 
 	client.Get("/").AssertStatus(http.StatusInternalServerError).AssertSee("add inertia.Middleware")
+}
+
+func TestAFullVisitNeedsARootView(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Config: laraveltest.Config(),
+		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.Web.Append(inertia.Middleware{Version: func(*web.Request) string { return "v1" }})
+		},
+		Routes: laravel.Routes{Web: func(route *routing.Router) { route.Inertia("/", "Welcome") }},
+	})
+
+	client.Get("/").AssertStatus(http.StatusInternalServerError).AssertSee("set inertia.Middleware&#39;s RootView")
+	visit(client.Client).Get("/").AssertOK().AssertInertia("Welcome")
 }
 
 func TestHistoryEncryptionAndClearing(t *testing.T) {

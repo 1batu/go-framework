@@ -113,6 +113,17 @@ type FieldError struct {
 // in the same order.
 type Errors []FieldError
 
+// Messages returns the messages of the field at path, or nil when it passed.
+func (e Errors) Messages(path string) []string {
+	for _, field := range e {
+		if field.Field == path {
+			return field.Messages
+		}
+	}
+
+	return nil
+}
+
 // All returns each field's path and messages, in order.
 func (e Errors) All() iter.Seq2[string, []string] {
 	return func(yield func(string, []string) bool) {

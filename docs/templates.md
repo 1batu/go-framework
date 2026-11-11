@@ -3,13 +3,17 @@
 - [Introduction](#introduction)
 - [Displaying data](#displaying-data)
     - [Escaping](#escaping)
+    - [Passing data to scripts](#passing-data-to-scripts)
     - [Comments](#comments)
 - [Control structures](#control-structures)
     - [If statements](#if-statements)
     - [Loops](#loops)
     - [Setting variables](#setting-variables)
 - [Layouts](#layouts)
+    - [Named slots](#named-slots)
     - [Including views](#including-views)
+- [Components](#components)
+    - [Component attributes](#component-attributes)
 - [Laravel's helpers](#laravels-helpers)
     - [Assets with Vite](#assets-with-vite)
     - [URLs](#urls)
@@ -17,218 +21,342 @@
     - [Validation errors and old input](#validation-errors-and-old-input)
     - [Session data](#session-data)
 - [Functions of your own](#functions-of-your-own)
-- [Whitespace control](#whitespace-control)
+- [What isn't supported](#what-isnt-supported)
 
 <a name="introduction"></a>
 ## Introduction
 
-Most pages need more than fixed HTML. An orders page lists the signed-in user's orders, a sign-up form shows the errors from its last submission, and every page shares the same header and footer. Laravel's [views](views.md) are Go [`html/template`](https://pkg.go.dev/html/template) templates, with layouts, loops, and helpers for that work.
+Most pages need more than fixed HTML. An orders page lists the signed-in user's orders, a sign-up form shows the errors from its last submission, and every page shares the same header and footer. Laravel's [views](views.md) are written with [templ](https://templ.guide), a language for HTML components that compiles to Go. It has layouts, components with slots, and Go's own `if`, `for`, and `switch` for that work, and the compiler checks every value a view uses.
 
-This page covers what you'll use day to day. For the rest of the syntax, see the [`text/template`](https://pkg.go.dev/text/template) documentation, which `html/template` shares.
+This page covers what you'll use day to day. For the rest of the syntax, see templ's [syntax and usage](https://templ.guide/syntax-and-usage/basic-syntax) guide.
+
+A `.templ` file is a Go file with one addition: a `templ` declaration, which looks like a function and returns a component. Its body is HTML:
+
+```templ
+// resources/views/posts.templ
+
+package views
+
+import "app/models"
+
+templ PostsShow(post models.Post) {
+	<article>
+		<h1>{ post.Title }</h1>
+		<p>{ post.Excerpt(100) }</p>
+	</article>
+}
+```
+
+Outside `templ` declarations, a `.templ` file holds ordinary Go: imports, types, and functions.
 
 <a name="displaying-data"></a>
 ## Displaying data
 
-To display the data given to a view, write its field after a dot, between double braces. If a handler renders `web.View("welcome", map[string]any{"name": "Samantha"})`, the view may display the name like this:
+To display a value, write a Go expression between single braces:
 
-```html
-<h1>Hello, {{.name}}</h1>
+```templ
+<h1>Hello, { user.Name }</h1>
+<p>You have { strconv.Itoa(len(orders)) } orders, placed since { user.CreatedAt.Format("January 2, 2006") }.</p>
 ```
 
-A struct's exported fields and methods work the same way, as in `{{.User.Name}}`, and functions take their arguments after a space, as in `{{len .orders}}`. A map key that the data doesn't have displays as nothing.
+An expression may display a string, a number, or a boolean, such as `{ len(orders) }`. Call any method or function of your own, as with `post.Excerpt(100)`. An expression may also return a string and an error, as in `{ price(order) }` when `price` returns `(string, error)`, and the error fails the render.
+
+An attribute's value is an expression too, without quotes:
+
+```templ
+<img src={ user.AvatarURL } alt={ user.Name }/>
+```
 
 <a name="escaping"></a>
 ### Escaping
 
-Every value is escaped for where it appears, so a user's name can't add HTML to your page. In an attribute it's escaped for the attribute, in an `href` for a URL, and inside a `<script>` as a JavaScript value. So you may pass a value to a script directly:
+Every value is escaped for where it appears, so a comment that contains a `<script>` tag shows as text and never runs. In an attribute, it's escaped for the attribute. In an `href`, a `javascript:` URL is replaced, so a link a user typed can't run code. To display HTML you trust as it is, such as the output of your own Markdown renderer, [pass it as markup](views.md#passing-markup).
 
-```html
+<a name="passing-data-to-scripts"></a>
+### Passing data to scripts
+
+Sometimes a script on the page needs your handler's data, such as the points of a chart. Inside a `<script>` element, write the value between double braces, and templ encodes it as a JavaScript value:
+
+```templ
 <script>
-    const user = {{.user}};
+	const points = {{ points }};
 </script>
 ```
 
-Here `user` becomes a JavaScript object, encoded as JSON. To display HTML you trust as it is, such as the output of your own Markdown renderer, give the view a `template.HTML` value. Never convert user input to `template.HTML`.
+For an attribute that holds JavaScript, such as Alpine's `x-data`, encode the value as JSON with `templ.JSONString`:
+
+```templ
+<div x-data={ templ.JSONString(map[string]any{"points": points}) }></div>
+```
+
+To leave a value in the page for your own script to read, `templ.JSONScript` renders a JSON `<script>` element with an ID, as in `@templ.JSONScript("points", points)`.
 
 <a name="comments"></a>
 ### Comments
 
-Comments aren't sent to the browser:
+HTML comments reach the browser, so for notes about the view itself, use Go comments outside the `templ` declarations:
 
-```html
-{{/* This comment won't be in the rendered HTML. */}}
+```templ
+// PostsShow is the public page of a published post.
+templ PostsShow(post models.Post) {
+	<!-- Visible in the page's source. -->
+	<h1>{ post.Title }</h1>
+}
 ```
 
 <a name="control-structures"></a>
 ## Control structures
 
+Views use Go's own control structures, so there's nothing new to learn.
+
 <a name="if-statements"></a>
 ### If statements
 
-`if` treats `false`, `0`, `nil`, and empty text, lists, and maps as false. `else if` and `else` work as you'd expect:
+`if`, `else if`, and `else` choose what to render:
 
-```html
-{{if eq (len .records) 1}}
-    I have one record!
-{{else if gt (len .records) 1}}
-    I have multiple records!
-{{else}}
-    I don't have any records!
-{{end}}
+```templ
+if len(orders) == 1 {
+	<p>You have one order.</p>
+} else if len(orders) > 1 {
+	<p>You have { len(orders) } orders.</p>
+} else {
+	<p>You haven't ordered anything yet.</p>
+}
 ```
 
-`with` is an `if` that also sets the dot to the value, which reads well for optional data:
-
-```html
-{{with .user}}
-    Signed in as {{.Name}}
-{{end}}
-```
+`switch` works too, as in `switch order.Status { case "shipped": ... }`.
 
 <a name="loops"></a>
 ### Loops
 
-`range` loops over a list or a map. Inside it, the dot is the item, and `else` runs when there are none:
+`for` loops over a slice, a map, or a number, as in Go:
 
-```html
+```templ
 <ul>
-    {{range .users}}
-        <li>{{.Name}}</li>
-    {{else}}
-        <li>No users yet.</li>
-    {{end}}
+	for i, user := range users {
+		<li class={ templ.KV("first", i == 0) }>{ user.Name }</li>
+	}
 </ul>
 ```
 
-To also have the index, or a map's key, name the variables:
+There's no `else` for an empty loop, so check the length first:
 
-```html
-{{range $i, $user := .users}}
-    <p>{{$i}}: {{$user.Name}}</p>
-{{end}}
+```templ
+if len(users) == 0 {
+	<p>No users yet.</p>
+}
 ```
 
-Inside a loop, `$` is still the view's whole data, so `{{$.title}}` reads a field from outside the loop.
+`templ.KV("first", i == 0)` adds the `first` class only when the condition is true. A class attribute takes several classes and conditions, as in `class={ "user", templ.KV("first", i == 0) }`.
 
 <a name="setting-variables"></a>
 ### Setting variables
 
-To name a value you use more than once, assign it to a variable. A variable lasts until the end of the block it's set in:
+To name a value you use more than once, assign it in an `if`, or in a Go block between `{{` and `}}`:
 
-```html
-{{$count := len .orders}}
-<p>You have {{$count}} orders.</p>
+```templ
+{{ total := orderTotal(orders) }}
+<p>Total: { total }</p>
 ```
+
+For more than a line of Go, write a function next to the view and call it.
 
 <a name="layouts"></a>
 ## Layouts
 
-Most pages share a layout: the same `<head>`, header, and footer around different content. Write the layout as a view whose changing parts are `{{block}}`s. The text inside a block is its default:
+Most pages share the same structure, such as a header, a navigation bar, and a footer. Repeating that markup in every view would mean editing every view to change it. Instead, write the structure once as a layout, and display each page's content where `{ children... }` goes:
 
-```html
-<!-- resources/views/layouts/app.html -->
+```templ
+// resources/views/layout.templ
 
-<!DOCTYPE html>
-<html lang="en">
-    <head>
-        <title>{{block "title" .}}My application{{end}}</title>
-    </head>
-    <body>
-        <main>
-            {{block "content" .}}{{end}}
-        </main>
-    </body>
-</html>
+package views
+
+import "github.com/laravel/go-framework/view"
+
+templ Layout(title string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<title>{ title } - { view.Config(ctx).App.Name }</title>
+			@view.Vite("resources/css/app.css")
+		</head>
+		<body>
+			<nav><a href="/users">Users</a></nav>
+			<main>
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
 ```
 
-A page uses the layout with `{{template}}`, passing its data on with the dot, and fills the blocks with `{{define}}`:
+A page renders the layout with `@` and gives it the content between braces:
 
-```html
-<!-- resources/views/posts/create.html -->
+```templ
+// resources/views/users.templ
 
-{{template "layouts.app" .}}
-
-{{define "title"}}New post{{end}}
-
-{{define "content"}}
-    <h1>Write a post</h1>
-{{end}}
+templ UsersIndex(users []models.User) {
+	@Layout("Users") {
+		<ul>
+			for _, user := range users {
+				<li>{ user.Name }</li>
+			}
+		</ul>
+	}
+}
 ```
 
-A page that doesn't define a block gets the layout's default, so this page keeps the layout's title:
+A layout may use another layout the same way, such as an `AdminLayout` that renders `Layout` with an admin menu above its own `{ children... }`.
 
-```html
-<!-- resources/views/about.html -->
+<a name="named-slots"></a>
+### Named slots
 
-{{template "layouts.app" .}}
+Some layouts have more than one place for a page to fill, such as a sidebar beside the content. Take each extra part as a `templ.Component` parameter, and render it with `@`. A `nil` part keeps the layout's default:
 
-{{define "content"}}
-    <p>We make things.</p>
-{{end}}
+```templ
+templ Layout(title string, sidebar templ.Component) {
+	<aside>
+		if sidebar != nil {
+			@sidebar
+		} else {
+			<nav><a href="/users">Users</a></nav>
+		}
+	</aside>
+	<main>
+		{ children... }
+	</main>
+}
 ```
 
-Laravel parses each page with only the views it uses, so two pages that both define `content` never meet.
+A page passes the part as another view:
+
+```templ
+templ UsersIndex(users []models.User) {
+	@Layout("Users", usersSidebar()) {
+		...
+	}
+}
+
+templ usersSidebar() {
+	<p>Filter users by role.</p>
+}
+```
 
 <a name="including-views"></a>
 ### Including views
 
-`{{template}}` includes any other view by name. Pass it the data it needs, such as one item in a loop:
+To include one view in another, render it with `@`, giving it the data it needs as arguments:
 
-```html
-{{range .posts}}
-    {{template "posts.card" .}}
-{{end}}
+```templ
+for _, post := range posts {
+	@PostCard(post)
+}
+```
+
+<a name="components"></a>
+## Components
+
+Most applications repeat small pieces of markup, such as buttons and cards, across many pages. Every view is a component, so write each piece once as a view with parameters, and use it wherever you need it. A component that wraps other markup displays it with `{ children... }`, as a layout does:
+
+```templ
+// resources/views/components.templ
+
+package views
+
+templ Card(title string) {
+	<section class="card">
+		<h2>{ title }</h2>
+		{ children... }
+	</section>
+}
+```
+
+```templ
+@Card("Orders") {
+	<p>{ len(orders) } this week</p>
+}
+@Card("Invoices") {
+	<p>{ len(invoices) } unpaid</p>
+}
+```
+
+Each card shows its own content. For a component with many settings, take a struct, so each use names only what it sets, as in `@Alert(AlertProps{Kind: "warning", Dismissible: true})`.
+
+<a name="component-attributes"></a>
+### Component attributes
+
+A component often needs to accept extra HTML attributes, such as a class or a `data-` attribute. Take them as `templ.Attributes`, and spread them on the component's element with `view.Merge`, which sets the component's defaults. A given `class` or `style` adds to its default, and any other given attribute replaces its default:
+
+```templ
+templ Button(attrs templ.Attributes) {
+	<button { view.Merge(attrs, templ.Attributes{"type": "button", "class": "btn"})... }>
+		{ children... }
+	</button>
+}
+```
+
+```templ
+@Button(templ.Attributes{"type": "submit", "class": "mr-2", "data-order": order.ID, "disabled": !order.CanShip}) {
+	Ship order
+}
 ```
 
 ```html
-<!-- resources/views/posts/card.html -->
-
-<article>
-    <h2>{{.Title}}</h2>
-</article>
+<button class="btn mr-2" data-order="42" disabled type="submit">Ship order</button>
 ```
+
+`true` displays the bare name, as in `disabled`, and `false` leaves the attribute out. The attributes are escaped like any other value, and templ refuses event handlers such as `onclick` given as plain strings.
 
 <a name="laravels-helpers"></a>
 ## Laravel's helpers
 
-Every view may call these functions, which know the current request:
+The `view` package has functions for the work most pages share, such as loading assets, linking to routes, and protecting forms. The helpers that read the current request take `ctx`, the context that templ gives every view. Those that render markup are components, which you render with `@`:
 
 | Helper | What it returns |
 | --- | --- |
-| `{{route "users.show" "user" 7}}` | The URL to a named route, with its parameters as names and values |
-| `{{url "/about"}}` | The URL to a path |
-| `{{vendorAsset "inspire" "inspire.css"}}` | The URL to a [package's](packages.md#assets) file, with a hash that changes with the file |
-| `{{csrfField}}` | The hidden `_token` field for a form |
-| `{{csrfToken}}` | The CSRF token itself |
-| `{{methodField "PUT"}}` | The hidden `_method` field that makes a form's POST act as `PUT` |
-| `{{old "title"}}`, `{{old "title" "Untitled"}}` | The value the user submitted before a failed validation, or a default |
-| `{{error "title"}}` | The field's first validation error, or nothing |
-| `{{errors}}` | Every field's validation errors |
-| `{{session "status"}}` | A value from the session |
-| `{{vite "resources/js/app.tsx"}}` | The tags that load Vite entry points |
-| `{{viteReactRefresh}}` | React Fast Refresh, while Vite's development server runs |
+| `view.Route(ctx, "posts.show", "post", 7)` | The URL to a named route, with its parameters as names and values |
+| `view.URL(ctx, "/about")` | The URL to a path |
+| `view.VendorAsset(ctx, "inspire", "inspire.css")` | The URL of a [package's asset](packages.md#assets) |
+| `@view.CSRFField()` | The hidden `_token` field for a form |
+| `view.CSRFToken(ctx)` | The CSRF token itself |
+| `@view.MethodField("PUT")` | The hidden `_method` field that makes a form's POST act as `PUT` |
+| `view.Old(ctx, "title")`, `view.Old(ctx, "title", post.Title)` | The value the user submitted before a failed validation, or a default |
+| `view.Selected(ctx, "rating", 3, book.Rating)` | Whether an option is the field's choice, from old input or the current value |
+| `view.Checked(ctx, "tags", "go", post.Tags)` | Whether a checkbox or radio button is checked, the same way |
+| `view.Error(ctx, "title")` | The field's first validation error, or `""` |
+| `view.Errors(ctx)` | Every field's validation errors, in the order the form declares its fields |
+| `view.Session[string](ctx, "status")` | A value from the session, and whether it's there |
+| `view.Config(ctx)` | The application's [configuration](configuration.md) |
+| `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
+| `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |
+
+The helpers work in views that `web.View` and `r.RenderView` render. Called in a view that renders without a request, they panic with a message that says so.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite
 
-`vite` writes the `<script>` and `<link>` tags for your [Vite](https://vite.dev) entry points. While `npm run dev` runs, they load from Vite's development server, with hot reloading. Otherwise they load the build that `npm run build` wrote to `public/build`:
+`view.Vite` writes the `<script>` and `<link>` tags for your [Vite](https://vite.dev) entry points. While `npm run dev` runs, they load from Vite's development server, with hot reloading. Otherwise they load the build that `npm run build` wrote to `public/build`:
 
-```html
+```templ
 <head>
-    {{viteReactRefresh}}
-    {{vite "resources/css/app.css" "resources/js/app.tsx"}}
+	@view.ViteReactRefresh()
+	@view.Vite("resources/css/app.css", "resources/js/app.tsx")
 </head>
 ```
 
-`viteReactRefresh` is for React and renders nothing without the development server. Until you run `npm run build` or `npm run dev`, `vite` writes an HTML comment in place of the tags and logs a warning, so a page with no styles usually means there's no build yet. Outside debug mode, Laravel reads the build once, so restart your application after you deploy a new one.
+Each entry point must be listed in `input` in `vite.config.ts`. `view.ViteReactRefresh` is for React and renders nothing without the development server. Until you run `npm run build` or `npm run dev`, `view.Vite` writes an HTML comment in place of the tags and logs a warning, so a page with no styles usually means there's no build yet.
+
+While the development server runs in debug mode, `view.Vite` also adds a script that reloads the page when you change a view or your application restarts with new code.
 
 <a name="urls"></a>
 ### URLs
 
-`route` builds a URL to a [named route](routing.md#named-routes). Give the parameters as names and values in pairs:
+`view.Route` builds a URL to a [named route](routing.md#named-routes). Give the parameters as names and values in pairs. A parameter that isn't in the route's path goes in the query string:
 
-```html
-<a href="{{route "posts.show" "post" .post.ID}}">{{.post.Title}}</a>
+```templ
+<a href={ view.Route(ctx, "posts.show", "post", post.ID) }>{ post.Title }</a>
+<a href={ view.Route(ctx, "posts.index", "page", 2) }>Next page</a>
 ```
 
 A route that doesn't exist, or a parameter that's missing, fails the render, so a broken link shows up as an error rather than a dead link.
@@ -236,14 +364,13 @@ A route that doesn't exist, or a parameter that's missing, fails the render, so 
 <a name="forms-and-csrf"></a>
 ### Forms and CSRF
 
-Each form that posts to your application includes the [CSRF](csrf.md) token, which `csrfField` writes for you. HTML forms can only send `GET` and `POST`, so a form that updates or deletes adds `methodField`:
+Each form that posts to your application includes the [CSRF](csrf.md) token, which `view.CSRFField` writes for you. HTML forms can only send `GET` and `POST`, so a form that updates or deletes adds `view.MethodField`:
 
-```html
-<form method="POST" action="{{route "posts.update" "post" .post.ID}}">
-    {{csrfField}}
-    {{methodField "PUT"}}
-
-    ...
+```templ
+<form method="POST" action={ view.Route(ctx, "posts.update", "post", post.ID) }>
+	@view.CSRFField()
+	@view.MethodField("PUT")
+	...
 </form>
 ```
 
@@ -252,82 +379,103 @@ Each form that posts to your application includes the [CSRF](csrf.md) token, whi
 
 After a form fails [validation](validation.md), the user is sent back to it, and the page shows what went wrong and what they typed:
 
-```html
+```templ
 <label for="title">Title</label>
-<input id="title" name="title" value="{{old "title"}}">
+<input id="title" name="title" value={ view.Old(ctx, "title") }/>
 
-{{with error "title"}}
-    <p class="error">{{.}}</p>
-{{end}}
+if message := view.Error(ctx, "title"); message != "" {
+	<p class="error">{ message }</p>
+}
 ```
 
-To list every message above the form, loop over `errors`:
+Name a nested field with dots, as in `view.Old(ctx, "address.city")`. `view.Old` never returns password fields.
 
-```html
-{{with errors}}
-    <ul class="errors">
-        {{range $field, $messages := .}}
-            {{range $messages}}<li>{{.}}</li>{{end}}
-        {{end}}
-    </ul>
-{{end}}
+An edit form starts with the record's current values. Give `view.Old` the value as its default, whatever its type, and it shows the value until the form is submitted. A number shows as text, and a `nil` pointer shows nothing. After a failed submission, the field shows what the user typed, and a field the user emptied stays empty:
+
+```templ
+<input name="title" value={ view.Old(ctx, "title", book.Title) }/>
+<input name="pages" value={ view.Old(ctx, "pages", book.Pages) }/>
+<textarea name="notes">{ view.Old(ctx, "notes", book.Notes) }</textarea>
 ```
 
-For a form whose errors go in a [named bag](validation.md#pages-with-several-forms), pass the bag's name: `{{error "email" "login"}}` and `{{errors "login"}}`.
+For a select, `view.Selected` reports whether an option is the field's choice: what the user submitted, or else the current value. For checkboxes and radio buttons, `view.Checked` does the same. Values match when they display the same, so the number `3` matches the submitted text `"3"`, and a list, such as a post's tags, matches any of its items:
+
+```templ
+<select name="rating">
+	for rating := range 6 {
+		<option value={ strconv.Itoa(rating) } selected?={ view.Selected(ctx, "rating", rating, book.Rating) }>{ rating }</option>
+	}
+</select>
+
+for _, tag := range allTags {
+	<input type="checkbox" name="tags[]" value={ tag } checked?={ view.Checked(ctx, "tags", tag, post.Tags) }/>
+}
+```
+
+A single checkbox may take a `bool` as its current value. A browser sends nothing for a box that isn't checked, so put a hidden field with the same name before the box. After a failed submission, the box then stays unchecked if the user unchecked it:
+
+```templ
+<input type="hidden" name="published" value="0"/>
+<input type="checkbox" name="published" value="1" checked?={ view.Checked(ctx, "published", 1, post.Published) }/>
+```
+
+To list every message above the form, loop over `view.Errors`. It lists the fields in the order your form's struct declares them, so the list reads top to bottom like the form:
+
+```templ
+if errors := view.Errors(ctx); len(errors) > 0 {
+	<ul class="errors">
+		for _, field := range errors {
+			for _, message := range field.Messages {
+				<li>{ message }</li>
+			}
+		}
+	</ul>
+}
+```
+
+For a form whose errors go in a [named bag](validation.md#pages-with-several-forms), pass the bag's name last: `view.Error(ctx, "email", "login")` and `view.Errors(ctx, "login")`.
 
 <a name="session-data"></a>
 ### Session data
 
-`session` reads a value from the session, such as a status message that a redirect [flashed](responses.md#redirecting-with-flashed-session-data):
+`view.Session` reads a value from the session, such as a status message that a redirect [flashed](responses.md#redirecting-with-flashed-session-data). Name the value's type in brackets, as `session.Value` does in a handler. The second result reports whether the session has a value of that type:
 
-```html
-{{with session "status"}}
-    <div class="alert">{{.}}</div>
-{{end}}
+```templ
+if status, ok := view.Session[string](ctx, "status"); ok {
+	<div class="alert">{ status }</div>
+}
 ```
+
+`view.CSRFField`, `view.Old`, `view.Selected`, `view.Checked`, `view.Error`, and `view.Session` need a session, so they render nothing, or return nothing, on routes outside the `web` group.
 
 <a name="functions-of-your-own"></a>
 ## Functions of your own
 
-To give every view a function of your own, such as one that formats prices, pass it to the `ViewFuncs` option in `bootstrap/app.go`:
+A view may call any Go function, so a helper of your own, such as one that formats prices, is an ordinary function in your `views` package or any package it imports:
 
 ```go
-package bootstrap
+// resources/views/format.go
 
-import (
-	"fmt"
-	"html/template"
+package views
 
-	laravel "github.com/laravel/go-framework"
+import "fmt"
 
-	"app/routes"
-)
-
-func Options() laravel.Options {
-	return laravel.Options{
-		Routes: laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
-		ViewFuncs: template.FuncMap{
-			"price": func(cents int) string {
-				return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
-			},
-		},
-	}
+func price(cents int) string {
+	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
 }
 ```
 
-A view then calls it like any other function:
-
-```html
-<p>Total: {{price .order.TotalCents}}</p>
+```templ
+<p>Total: { price(order.TotalCents) }</p>
 ```
 
-<a name="whitespace-control"></a>
-## Whitespace control
+A helper that needs the request takes `ctx` from the view, as Laravel's helpers do. Data a [middleware put on the context](views.md#sharing-data-with-all-views) is there too.
 
-A dash and a space inside the braces trim the whitespace on that side, so this renders `<p>Taylor</p>` on one line:
+<a name="what-isnt-supported"></a>
+## What isn't supported
 
-```html
-<p>
-    {{- .name -}}
-</p>
-```
+Some things that other template languages offer aren't available:
+
+- **Views by name.** Views are Go functions, so a handler names a view by calling it, as in `views.Greeting("James")`, not with a string.
+- **Stacks.** A view can't push content into a stack that a layout displays elsewhere. Give the layout a [named slot](#named-slots) instead.
+- **Translations.** Views have no translation helper yet.

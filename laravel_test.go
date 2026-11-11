@@ -16,7 +16,6 @@ import (
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
-	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -120,12 +119,12 @@ func TestURLsAreRootedAtTheApplicationURL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	link, err := app.URLs().Route("users.show", urls.Params{"user": 7})
+	link, err := app.URLs().Route("users.show", "user", 7)
 	if err != nil || link != "https://example.com/users/7" {
 		t.Errorf("Route returned %q and %v, want https://example.com/users/7", link, err)
 	}
 
-	signed, err := app.URLs().SignedRoute("users.show", urls.Params{"user": 7})
+	signed, err := app.URLs().SignedRoute("users.show", "user", 7)
 	if err != nil {
 		t.Fatal(err)
 	}

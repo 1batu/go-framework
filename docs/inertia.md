@@ -3,7 +3,6 @@
 - [Introduction](#introduction)
 - [The Inertia middleware](#the-inertia-middleware)
 - [The root view](#the-root-view)
-    - [Using another root view](#using-another-root-view)
 - [Rendering pages](#rendering-pages)
     - [Props](#props)
     - [Lazy, deferred, and other props](#lazy-deferred-and-other-props)
@@ -41,6 +40,7 @@ import (
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/web"
 
+	"app/resources/views"
 	"app/routes"
 )
 
@@ -53,6 +53,7 @@ func Options() laravel.Options {
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			m.Web.Append(inertia.Middleware{
+				RootView:  views.App,
 				Share:     share,
 				ErrorPage: "Error",
 			})
@@ -65,48 +66,48 @@ func share(r *web.Request) (inertia.Props, error) {
 }
 ```
 
-Every field of `inertia.Middleware` is optional. `Share` returns the [props every page receives](#shared-data), `ErrorPage` names the [error page](#error-pages) component, `RootView` picks [another root view](#using-another-root-view), `Version` returns the [asset version](#asset-versioning), and `EncryptHistory` turns on [history encryption](#history-encryption) for every page.
+`RootView` returns [the root view](#the-root-view), the HTML document around each page, and the other fields are optional. `Share` returns the [props every page receives](#shared-data), `ErrorPage` names the [error page](#error-pages) component, `Version` returns the [asset version](#asset-versioning), and `EncryptHistory` turns on [history encryption](#history-encryption) for every page.
 
 Inertia works only on routes that run this middleware, so an `api` route can't render a page.
 
 <a name="the-root-view"></a>
 ## The root view
 
-A visitor's first request to your application gets a full HTML document, the root view, with the page inside it. Later visits fetch only the next page's data. By default, the root view is the `app` [view](views.md), in `resources/views/app.html`:
+A visitor's first request to your application gets a full HTML document, the root view, with the page inside it. Later visits fetch only the next page's data. The root view is a [view](views.md) that takes an `inertia.Root`, such as the skeleton's `views.App` in `resources/views/app.templ`:
 
-```html
-<!DOCTYPE html>
-<html lang="en">
-    <head>
-        <meta charset="utf-8">
-        {{viteReactRefresh}}
-        {{vite "resources/js/app.tsx" (printf "resources/js/pages/%s.tsx" .page.component)}}
-        {{.inertiaHead}}
-    </head>
-    <body>
-        {{.inertia}}
-    </body>
-</html>
+```templ
+package views
+
+import (
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/view"
+)
+
+templ App(page inertia.Root) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			@view.ViteReactRefresh()
+			@view.Vite("resources/js/app.tsx", "resources/js/pages/"+page.Component+".tsx")
+			@page.Head
+		</head>
+		<body>
+			@page.Body
+		</body>
+	</html>
+}
 ```
 
-The root view receives three values in its data:
+The middleware's `RootView` field names it, as the skeleton's `bootstrap/app.go` [above](#the-inertia-middleware) does. The root view receives three fields:
 
-| In the root view | What it renders |
+| Field | What it holds |
 | --- | --- |
-| `{{.inertia}}` | The page itself. |
-| `{{.inertiaHead}}` | The head tags that [server-side rendering](#server-side-rendering) returns. Without it, this is empty. |
-| `{{.page}}` | The page object, with its `component`, `props`, `url`, and `version`. |
+| `page.Body` | The page itself, which you render with `@page.Body`. |
+| `page.Head` | The head tags that [server-side rendering](#server-side-rendering) returns. Without it, this renders nothing. |
+| `page.Component` | The page component's name, such as `Users/Show`. |
 
-The root view is a view like any other, so it may call every [template helper](templates.md), such as `vite`, and it may use a layout. Outside [debug mode](errors.md#debug-mode), Laravel reads the root view and your Vite build once, so restart your application after you rebuild your assets.
-
-<a name="using-another-root-view"></a>
-### Using another root view
-
-To use another view as the root view, name it in the middleware's `RootView` field:
-
-```go
-m.Web.Append(inertia.Middleware{RootView: "layouts.inertia"})
-```
+The root view is a view like any other, so it may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `view.Vite`, and it may use a layout. To give one area of your application a different document, such as an admin area, return another view from a `RootView` function that checks `page.Component`. Outside [debug mode](errors.md#debug-mode), Laravel reads your Vite build once, so restart your application after you rebuild your assets.
 
 <a name="rendering-pages"></a>
 ## Rendering pages

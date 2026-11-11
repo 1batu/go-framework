@@ -6,10 +6,12 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
-	"html/template"
 	"net/http"
 	"strings"
+
+	"github.com/a-h/templ"
 
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
@@ -71,7 +73,7 @@ func render(r *web.Request, res *web.Response, component string, props Props) er
 		return nil
 	}
 
-	res.Body, err = st.rootView(r, encoded)
+	res.Body, err = st.rootView(r, component, encoded)
 
 	return err
 }
@@ -105,24 +107,44 @@ func (st *state) page(r *web.Request, component string, props Props) (*page, err
 	return p, nil
 }
 
-// rootView renders the root view, with the encoded page in its inertia and
-// inertiaHead fields.
-func (st *state) rootView(r *web.Request, encoded []byte) ([]byte, error) {
+// A Root is what a root view renders around a page:
+//
+//	templ App(page inertia.Root) {
+//		<!DOCTYPE html>
+//		<html lang="en">
+//			<head>
+//				@view.Vite("resources/js/app.tsx", "resources/js/pages/"+page.Component+".tsx")
+//				@page.Head
+//			</head>
+//			<body>
+//				@page.Body
+//			</body>
+//		</html>
+//	}
+type Root struct {
+	// Component is the page component, such as Users/Show.
+	Component string
+	// Head renders the head tags that server-side rendering returned, such
+	// as the page's title, and nothing when the page renders in the
+	// browser.
+	Head templ.Component
+	// Body renders the element that Inertia's client renders the page in,
+	// with the page's data.
+	Body templ.Component
+}
+
+// rootView renders the root view around the encoded page.
+func (st *state) rootView(r *web.Request, component string, encoded []byte) ([]byte, error) {
+	if st.view == nil {
+		return nil, errors.New("inertia: the middleware has no RootView, the view that holds a full page visit's HTML: set inertia.Middleware's RootView")
+	}
+
 	head, body, ok := serverRender(r, encoded)
 	if !ok {
-		body = template.HTML(`<script data-page="app" type="application/json">` + string(encoded) + `</script><div id="app"></div>`)
+		body = `<script data-page="app" type="application/json">` + string(encoded) + `</script><div id="app"></div>`
 	}
 
-	var data map[string]any
-	if err := json.Unmarshal(encoded, &data); err != nil {
-		return nil, err
-	}
-
-	return r.RenderView(cmp.Or(st.view, "app"), map[string]any{
-		"page":        data,
-		"inertia":     body,
-		"inertiaHead": head,
-	})
+	return r.RenderView(st.view(Root{Component: component, Head: templ.Raw(head), Body: templ.Raw(body)}))
 }
 
 // Location returns a response that makes the browser load url in full,
@@ -179,7 +201,7 @@ func ClearHistory(r *web.Request) {
 
 // serverRender renders the page with the SSR server, when INERTIA_SSR is
 // on. A server that is down or fails leaves the page to the client.
-func serverRender(r *web.Request, encoded []byte) (head, body template.HTML, ok bool) {
+func serverRender(r *web.Request, encoded []byte) (head, body string, ok bool) {
 	cfg := r.Config().Inertia
 	if !cfg.SSR {
 		return "", "", false
@@ -196,7 +218,7 @@ func serverRender(r *web.Request, encoded []byte) (head, body template.HTML, ok 
 		return "", "", false
 	}
 
-	return template.HTML(strings.Join(rendered.Head, "\n")), template.HTML(rendered.Body), true
+	return strings.Join(rendered.Head, "\n"), rendered.Body, true
 }
 
 // ssrPage is what the SSR server renders a page into.

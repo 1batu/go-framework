@@ -57,7 +57,7 @@ func New() *Quotes {
 
 // Register installs the package in an application.
 func (q *Quotes) Register(app *laravel.Registrar) error {
-	// Read settings, then add routes, middleware, views, and more...
+	// Read settings, then add routes, middleware, assets, and more...
 
 	return nil
 }
@@ -71,8 +71,6 @@ The sections below show the registrar's methods one at a time, but your package 
 | `Config()` | Nothing. It returns the application's configuration. |
 | `Web`, `API` | [Routes](#routes) in the web or API group |
 | `Middleware` | [Middleware](#middleware), to the global, web, or API stack |
-| `Views` | [Views](#views) under a namespace |
-| `ViewFuncs` | Functions that every view may call |
 | `Assets` | [Files](#assets) served at `/vendor/<namespace>/` |
 | `Migrations` | [Migrations](#migrations) that `migrate` runs |
 | `Commands` | [Commands](#commands) that the application runs by name |
@@ -106,7 +104,7 @@ func Options() laravel.Options {
 }
 ```
 
-The package's routes, views, migrations, and commands now work. Packages register in the order you list them, and your application's own options apply after every package, so your application can change or remove anything a package adds. Your tests build the same options as `main.go`, so they install the package too.
+The package's routes, pages, migrations, and commands now work. Packages register in the order you list them, and your application's own options apply after every package, so your application can change or remove anything a package adds. Your tests build the same options as `main.go`, so they install the package too.
 
 <a name="configuration"></a>
 ## Configuration
@@ -199,7 +197,7 @@ func (q *Quotes) Show(r *web.Request) *web.Response {
 }
 ```
 
-Name your routes with your package's name first, such as `inspire.page`, so applications link to them with `r.URLs().Route("inspire.page", nil)` and their names don't collide with the application's. A route at the same path or with the same name as another route stops the application from starting, and the error says where each was registered.
+Name your routes with your package's name first, such as `inspire.page`, so applications link to them with `r.URLs().Route("inspire.page")` and their names don't collide with the application's. A route at the same path or with the same name as another route stops the application from starting, and the error says where each was registered.
 
 <a name="middleware"></a>
 ## Middleware
@@ -219,33 +217,70 @@ Here, `AddInspiration` is the package's middleware, which adds a quote to each r
 <a name="views"></a>
 ## Views
 
-A deployed application may be a single binary, without your package's source files, so a package embeds its files with `//go:embed`. To ship [views](views.md), embed them and register them under a namespace with `app.Views`:
+A package ships its [views](views.md) as templ components in its own Go code, so they compile into the application's binary with the rest of the package. Write them in a `views` package inside your module, such as `github.com/example/inspire/views`. Add templ to your module as a tool, so every contributor generates the views with the same version:
 
-```go
-//go:embed resources/views
-var views embed.FS
+```shell
+go get -tool github.com/a-h/templ/cmd/templ
+```
 
-func (q *Quotes) Register(app *laravel.Registrar) error {
-	files, err := fs.Sub(views, "resources/views")
-	if err != nil {
-		return err
-	}
-	app.Views("inspire", files)
+Generate the views' Go code with `go tool templ generate`, and commit the `_templ.go` files, since applications build your package from what your repository holds. Here's the package's quote page:
 
-	return nil
+```templ
+// views/quote.templ
+
+package views
+
+import "github.com/laravel/go-framework/view"
+
+templ Quote(quote string) {
+	<link rel="stylesheet" href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
+	<blockquote>{ quote }</blockquote>
+	<a href={ view.Route(ctx, "inspire.page") }>Another</a>
 }
 ```
 
-A `//go:embed` directive only reaches files in its own package's directory or below, so keep `resources/views` beside the Go file that embeds it, in your module's root.
+Your handlers render them with `web.View`, as an application's handlers do, so they may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `view.Route`, `view.CSRFField`, and `view.Old`.
 
-Your views take the namespace and two colons in their names, as in `web.View("inspire::quote", data)`, and in `{{template "inspire::layout" .}}` inside another view. The application's engine renders them, so they may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `route`, `csrfField`, and `old`.
+An application that wants your page in its own design replaces the view through your settings. Make the view a field of your `Config`, with yours as the default:
 
-An application may replace one of your views by placing its own file in `resources/views/vendor/inspire`, such as `resources/views/vendor/inspire/quote.html`. Laravel looks there first.
+```go
+// Config is the package's settings.
+type Config struct {
+	// ...
+
+	// Page renders the quote page. Nil means the package's own.
+	Page func(quote string) templ.Component
+}
+
+func (q *Quotes) Register(app *laravel.Registrar) error {
+	// Read cfg and apply q.configure...
+
+	q.page = views.Quote
+	if cfg.Page != nil {
+		q.page = cfg.Page
+	}
+
+	return nil
+}
+
+// Page answers GET /inspire/page with a quote on a page.
+func (q *Quotes) Page(r *web.Request) *web.Response {
+	return web.View(q.page(q.Random()))
+}
+```
+
+The application [changes the setting](#changing-a-packages-settings) in `bootstrap/app.go`, with a view from its `resources/views` that takes the same parameters:
+
+```go
+quotes := inspire.New(func(cfg *inspire.Config) {
+	cfg.Page = views.InspireQuote
+})
+```
 
 <a name="assets"></a>
 ## Assets
 
-A package embeds its stylesheets, scripts, and images the same way, and Laravel serves them at `/vendor/<namespace>/<path>`. Register them with `app.Assets`:
+A deployed application may be a single binary, without your package's source files, so a package embeds its stylesheets, scripts, and images with `//go:embed`. Laravel serves them at `/vendor/<namespace>/<path>`. Register them with `app.Assets`:
 
 ```go
 //go:embed public
@@ -262,10 +297,10 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 }
 ```
 
-Link to an asset with `vendorAsset` in a view, or with `r.VendorAsset` in a handler:
+Link to an asset with `view.VendorAsset` in a view, or with `r.VendorAsset` in a handler:
 
-```html
-<link rel="stylesheet" href="{{vendorAsset "inspire" "inspire.css"}}">
+```templ
+<link rel="stylesheet" href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
 ```
 
 The URL includes a hash of the file, as in `/vendor/inspire/inspire.css?id=34b6aba934cd2bfe`, so browsers may cache it for a year and still pick up each new version. An application may replace one of your assets by placing its own file in `public/vendor/inspire`.

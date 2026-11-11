@@ -135,7 +135,7 @@ Anyone may download the files in this directory, so keep templates, uploads you 
 <a name="the-resources-directory"></a>
 ### The `resources` directory
 
-`resources/js/pages` holds your [Inertia](inertia.md) page components, such as `Welcome.tsx` and `Error.tsx`, and `resources/js/app.tsx` starts Inertia in the browser. `resources/css` holds your Tailwind CSS, and `resources/images` the images your components import. `resources/views` holds your [views](views.md), including `app.html`, the root view that every Inertia page renders into.
+`resources/js/pages` holds your [Inertia](inertia.md) page components, such as `Welcome.tsx` and `Error.tsx`, and `resources/js/app.tsx` starts Inertia in the browser. `resources/css` holds your Tailwind CSS, and `resources/images` the images your components import. `resources/views` holds your [views](views.md), the Go package `views`, including `views.App` in `app.templ`, the root view that every Inertia page renders into.
 
 <a name="the-routes-directory"></a>
 ### The `routes` directory

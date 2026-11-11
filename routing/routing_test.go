@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/routing"
-	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
@@ -276,7 +276,7 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 	router.Domain("{account}.example.com").Post("/", say("closure"))
 	router.Handle("/metrics", http.NotFoundHandler())
 	router.Redirect("/here", "/there")
-	router.View("/about", "about")
+	router.View("/about", templ.Raw("<p>About</p>"))
 	router.Inertia("/pricing", "Pricing")
 	router.Fallback(say("fallback"))
 	router.Prefix("/api").Fallback(showUser)
@@ -287,7 +287,7 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 		{URI: "/", Domain: "{account}.example.com", Methods: []string{"POST"}, Handler: "github.com/laravel/go-framework/routing_test.say.func1"},
 		{URI: "/metrics", Handler: "http.HandlerFunc", Standard: true},
 		{URI: "/here", Handler: "redirect to /there"},
-		{URI: "/about", Methods: []string{"GET", "HEAD"}, Handler: "view about"},
+		{URI: "/about", Methods: []string{"GET", "HEAD"}, Handler: "view"},
 		{URI: "/pricing", Methods: []string{"GET", "HEAD"}, Handler: "inertia Pricing"},
 		{URI: "/{fallback...}", Handler: "github.com/laravel/go-framework/routing_test.say.func1"},
 		{URI: "/api/{fallback...}", Handler: "github.com/laravel/go-framework/routing_test.showUser"},
@@ -304,11 +304,11 @@ func TestNamedRoutesGenerateURLs(t *testing.T) {
 		route.Get("/users/{user}", say("show")).Name("users.show")
 		route.Domain("{account}.example.com").Get("/posts/{post?}", say("posts")).Name("posts")
 		route.Get("/link", func(r *web.Request) *web.Response {
-			user, err := r.URLs().Route("users.show", urls.Params{"user": 7, "tab": "posts"})
+			user, err := r.URLs().Route("users.show", "user", 7, "tab", "posts")
 			if err != nil {
 				return web.Fail(err)
 			}
-			posts, err := r.URLs().Route("posts", urls.Params{"account": "acme"})
+			posts, err := r.URLs().Route("posts", "account", "acme")
 			if err != nil {
 				return web.Fail(err)
 			}
@@ -316,7 +316,7 @@ func TestNamedRoutesGenerateURLs(t *testing.T) {
 			return web.Text(user + " " + posts + " " + r.Route().Name)
 		}).Name("link")
 		route.Get("/go", func(r *web.Request) *web.Response {
-			return web.RedirectRoute("users.show", urls.Params{"user": 7})
+			return web.RedirectRoute("users.show", "user", 7)
 		})
 	})
 

@@ -138,7 +138,7 @@ route.Redirect("/u/{user}", "/users/{user}/profile")
 When a route only shows a page, you don't need a handler. `View` renders a [view](views.md), and `Inertia` renders an [Inertia page component](inertia.md), each with no data of its own:
 
 ```go
-route.View("/about", "about")
+route.View("/about", views.About())
 
 route.Inertia("/pricing", "Pricing")
 ```
@@ -252,14 +252,11 @@ route.Get("/users/{user}", users.Show).Name("users.show")
 A handler then generates the route's URL, or redirects to it, by name:
 
 ```go
-import (
-	"github.com/laravel/go-framework/urls"
-	"github.com/laravel/go-framework/web"
-)
+import "github.com/laravel/go-framework/web"
 
-link, err := r.URLs().Route("users.show", urls.Params{"user": 7})
+link, err := r.URLs().Route("users.show", "user", 7)
 
-return web.RedirectRoute("users.show", urls.Params{"user": 7})
+return web.RedirectRoute("users.show", "user", 7)
 ```
 
 When you change the route's path later, every link follows. Route names must be unique, and Laravel refuses to start when two routes share one. The [URL generation guide](urls.md) covers parameters, query strings, and signed URLs.
@@ -425,10 +422,10 @@ Before the fallback, Laravel looks in your application's `public` directory, so 
 
 HTML forms can only send `GET` and `POST`. To reach a `PUT`, `PATCH`, or `DELETE` route from a form, send a `POST` with a hidden `_method` field that names the method:
 
-```html
+```templ
 <form action="/photos/7" method="POST">
-	<input type="hidden" name="_method" value="DELETE">
-	{{csrfField}}
+	@view.MethodField("DELETE")
+	@view.CSRFField()
 
 	<button>Delete photo</button>
 </form>

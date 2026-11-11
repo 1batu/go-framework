@@ -28,7 +28,6 @@ package posts
 import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
-	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 
 	"app/models"
@@ -69,7 +68,7 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", urls.Params{"post": post.ID})
+	return web.RedirectRoute("posts.show", "post", post.ID)
 }
 ```
 

@@ -6,9 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"html/template"
 	"io"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"mime"
@@ -27,7 +25,6 @@ import (
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/urls"
-	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/vite"
 )
 
@@ -68,14 +65,6 @@ type Kernel struct {
 	// Stop is closed when the server begins to shut down, which ends event
 	// streams.
 	Stop <-chan struct{}
-	// Views holds the views that [View] renders. Nil means there are none.
-	Views fs.FS
-	// ViewNamespaces holds packages' views by namespace, such as inspire
-	// for inspire::quote.
-	ViewNamespaces map[string]fs.FS
-	// ViewFuncs are functions of the application's and its packages' own
-	// that every view may call, alongside Laravel's helpers.
-	ViewFuncs template.FuncMap
 	// DB is the application's database. Nil means it has none.
 	DB *db.DB
 	// Connections are the application's other databases, by name.
@@ -88,7 +77,6 @@ type Kernel struct {
 	appEncrypter *crypt.Encrypter
 	encrypterErr error
 	generator    *urls.Generator
-	viewEngine   *view.Engine
 	assets       *vite.Vite
 }
 
@@ -149,7 +137,6 @@ func (k *Kernel) init() {
 
 		k.assets = vite.New(cmp.Or(k.Public, "public"))
 		k.assets.Cache = !app.Debug
-		k.viewEngine = k.newViewEngine()
 	})
 }
 
@@ -176,12 +163,15 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 	if capture, ok := hr.Context().Value(captureKey{}).(capture); ok {
 		*capture.into = r
 		r.state.plainCookies = capture.plainCookies
+		r.state.captured = true
 	}
 
 	var res *Response
 	switch {
 	case k.isHealthCheck(r):
 		res, level = HTML(healthy), slog.LevelDebug
+	case k.isReloadStream(r):
+		res, level = k.reloadStream(r), slog.LevelDebug
 	case k.Handler == nil:
 		res = k.renderError(r, &Error{Status: http.StatusNotFound})
 	default:

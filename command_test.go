@@ -262,7 +262,7 @@ func TestRouteListShortensHandlersUntilTheyDiffer(t *testing.T) {
 		"app/admin/users.Show":     "admin/users.Show",
 		"app/handlers/orders.Show": "orders.Show",
 		"app/routes.Web.func1":     "Closure",
-		"view welcome":             "view welcome",
+		"view":                     "view",
 	} {
 		if got := handlerLabel(handler, handlers); got != want {
 			t.Errorf("%s is listed as %q, want %q", handler, got, want)

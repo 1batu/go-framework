@@ -12,6 +12,8 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/a-h/templ"
+
 	"github.com/laravel/go-framework/validation"
 )
 
@@ -195,6 +197,12 @@ type Errors struct {
 	// its response fails to render, such as JSON that doesn't encode, the
 	// default is used.
 	Render func(r *Request, err error) *Response
+	// View returns the view for an error page, which takes the place of
+	// Laravel's built-in page, or nil to keep the built-in page for that
+	// status. A request that expects JSON still receives JSON, and a server
+	// error in debug mode still shows the debug page. A view that fails to
+	// render is logged, and the built-in page is shown.
+	View func(page ErrorPage) templ.Component
 	// Respond is called with every error response, the default ones
 	// included, and returns the response to send.
 	Respond func(r *Request, res *Response, err error) *Response
@@ -350,7 +358,7 @@ func (k *Kernel) errorResponse(r *Request, err error) *Response {
 // redirectInvalid sends a form back where it came from, with its errors and
 // input flashed, so the form shows both.
 func redirectInvalid(r *Request, invalid *InputError) *Response {
-	r.Session().FlashErrors(invalid.Bag, maps.Collect(invalid.Fields.All()))
+	r.Session().FlashErrors(invalid.Bag, invalid.Fields)
 	r.Session().FlashInput(r.All())
 
 	// The previous URL comes from a header or the session, which can't

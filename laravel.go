@@ -19,11 +19,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html/template"
-	"io/fs"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -53,7 +50,7 @@ type Options struct {
 	// application's root directory.
 	Env *config.Env
 	// Packages are the packages the application installs, which add their
-	// routes, middleware, views, assets, migrations, and commands. Each
+	// routes, middleware, assets, migrations, and commands. Each
 	// registers in order, before the rest of these options apply, so the
 	// application has the last word.
 	Packages []Package
@@ -71,11 +68,6 @@ type Options struct {
 	// duration. A request whose client left before the response was ready
 	// shows nginx's status 499, which no client receives.
 	Logger *slog.Logger
-	// Views holds the views, such as an embed.FS for a binary that carries
-	// its own. Nil reads them from resources/views in the base path.
-	Views fs.FS
-	// ViewFuncs are functions of your own that every view may call.
-	ViewFuncs template.FuncMap
 	// Drivers are the database drivers the application may connect with,
 	// such as postgres.Driver. DATABASE_URL's scheme picks one.
 	Drivers []db.Driver
@@ -186,7 +178,6 @@ func New(options Options) (*App, error) {
 		router.Assets(namespace, files)
 	}
 
-	viewFuncs, viewFuncsErr := packages.viewFuncsWith(options.ViewFuncs)
 	// Only the names of Laravel's commands are needed here, and building
 	// them reads nothing but the configuration.
 	builtIn := (&App{kernel: &web.Kernel{Config: cfg}}).commands(context.Background(), "", nil)
@@ -198,17 +189,12 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), viewFuncsErr, commandsErr); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
 		}
 		return nil, err
-	}
-
-	views := options.Views
-	if views == nil {
-		views = os.DirFS(filepath.Join(cfg.App.BasePath, "resources", "views"))
 	}
 
 	stop := make(chan struct{})
@@ -226,12 +212,9 @@ func New(options Options) (*App, error) {
 			Public:    public,
 			Stop:      stop,
 
-			Views:          views,
-			ViewNamespaces: packages.views,
-			ViewFuncs:      viewFuncs,
-			DB:             conn,
-			Connections:    connections,
-			Cache:          appCache,
+			DB:          conn,
+			Connections: connections,
+			Cache:       appCache,
 		},
 		router: router,
 		root:   root,
@@ -287,7 +270,7 @@ func (a *App) Close() error {
 // URLs returns a generator for URLs rooted at the application's URL,
 // APP_URL, for code that runs outside a request, such as a command:
 //
-//	link, err := app.URLs().SignedRoute("unsubscribe", urls.Params{"user": 7})
+//	link, err := app.URLs().SignedRoute("unsubscribe", "user", 7)
 func (a *App) URLs() *urls.Generator {
 	return a.kernel.URLs()
 }

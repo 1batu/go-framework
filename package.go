@@ -3,10 +3,7 @@ package laravel
 import (
 	"errors"
 	"fmt"
-	"html/template"
 	"io/fs"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/laravel/go-framework/config"
@@ -14,9 +11,10 @@ import (
 	"github.com/laravel/go-framework/routing"
 )
 
-// A Package adds routes, middleware, views, assets, migrations, and
-// commands to the applications that install it. An application installs a
-// package by listing it in [Options.Packages]:
+// A Package adds routes, middleware, assets, migrations, and commands to
+// the applications that install it. Its views are templ components that
+// its handlers render. An application installs a package by listing it in
+// [Options.Packages]:
 //
 //	laravel.Options{
 //		Packages: []laravel.Package{inspire.New()},
@@ -43,8 +41,6 @@ type Registrar struct {
 	web, api   []func(route *routing.Router)
 	middleware []func(m *Middleware)
 	migrations []db.Migration
-	viewFuncs  template.FuncMap
-	views      map[string]fs.FS
 	assets     map[string]fs.FS
 	commands   []Command
 
@@ -91,31 +87,10 @@ func (r *Registrar) Migrations(migrations ...db.Migration) {
 	r.migrations = append(r.migrations, migrations...)
 }
 
-// ViewFuncs adds functions that every view may call. A name that another
-// package or the application also defines stops the application from
-// starting.
-func (r *Registrar) ViewFuncs(funcs template.FuncMap) {
-	for _, name := range slices.Sorted(maps.Keys(funcs)) {
-		if _, taken := r.viewFuncs[name]; taken {
-			r.problems = append(r.problems, fmt.Errorf("the view function %s is already defined by another package", name))
-			continue
-		}
-		r.viewFuncs[name] = funcs[name]
-	}
-}
-
-// Views adds the package's views under a namespace, such as an embed.FS of
-// its resources/views. Views name them with the namespace and two colons:
-// inspire::quote is quote.html. An application overrides one with its own
-// file in resources/views/vendor/inspire.
-func (r *Registrar) Views(namespace string, views fs.FS) {
-	r.namespace("views", r.views, namespace, views)
-}
-
 // Assets serves the package's files, such as its stylesheets and scripts,
-// at /vendor/<namespace>/. Views link to them with vendorAsset, as in
-// {{vendorAsset "inspire" "inspire.css"}}. An application overrides one
-// with its own file in public/vendor/inspire.
+// at /vendor/<namespace>/. Views link to them with view.VendorAsset, as
+// in view.VendorAsset(ctx, "inspire", "inspire.css"). An application
+// overrides one with its own file in public/vendor/inspire.
 func (r *Registrar) Assets(namespace string, files fs.FS) {
 	r.namespace("assets", r.assets, namespace, files)
 }
@@ -141,11 +116,9 @@ func (r *Registrar) namespace(kind string, into map[string]fs.FS, namespace stri
 // package that failed.
 func register(packages []Package, env *config.Env, cfg *config.Config) (*Registrar, error) {
 	registrar := &Registrar{
-		env:       env,
-		cfg:       cfg,
-		viewFuncs: template.FuncMap{},
-		views:     map[string]fs.FS{},
-		assets:    map[string]fs.FS{},
+		env:    env,
+		cfg:    cfg,
+		assets: map[string]fs.FS{},
 	}
 
 	var errs []error
@@ -160,19 +133,4 @@ func register(packages []Package, env *config.Env, cfg *config.Config) (*Registr
 	}
 
 	return registrar, errors.Join(errs...)
-}
-
-// viewFuncsWith returns the packages' view functions with the
-// application's own, and an error naming each function that both define.
-func (r *Registrar) viewFuncsWith(own template.FuncMap) (template.FuncMap, error) {
-	funcs := maps.Clone(r.viewFuncs)
-	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(own)) {
-		if _, taken := funcs[name]; taken {
-			errs = append(errs, fmt.Errorf("laravel: the view function %s is defined by both a package and Options.ViewFuncs: rename the application's", name))
-		}
-		funcs[name] = own[name]
-	}
-
-	return funcs, errors.Join(errs...)
 }

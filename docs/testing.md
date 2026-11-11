@@ -246,6 +246,7 @@ When the test doesn't know the destination in advance, read it from the response
 | `AssertHeaderMissing(key)` | That the response doesn't have the header. |
 | `AssertSee(text)` | That the body contains the text, as written or as a template escapes it. |
 | `AssertDontSee(text)` | That the body doesn't contain the text, as written or escaped. |
+| `AssertRenders(view)` | That the body is the view, rendered with the response's request. See [Testing views](views.md#testing-views). |
 | `AssertJSON(want)` | That the body is JSON equal to the value. |
 | `AssertJSONPath(path, want)` | The value at a dot path in the JSON body. |
 | `AssertCookie(name, value)` | The value of a cookie that the response sets. |

@@ -21,6 +21,7 @@ import (
 	"sync"
 
 	"github.com/laravel/go-framework/internal/dot"
+	"github.com/laravel/go-framework/validation"
 )
 
 const (
@@ -318,35 +319,49 @@ func (s *Session) FlashInput(input map[string]any) {
 }
 
 // OldInput returns the value at key in the input the previous request
-// flashed, or nil.
-func (s *Session) OldInput(key string) any {
-	return s.Get(oldInputKey + "." + key)
+// flashed, and whether the input had the key. A field the visitor left
+// empty is present, with a nil value.
+func (s *Session) OldInput(key string) (any, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	value, ok := dot.Get(s.payload.Data, oldInputKey+"."+key)
+
+	return jsonCopy(value), ok
 }
 
 // DefaultBag is the error bag of a form that doesn't name one.
 const DefaultBag = "default"
 
-// FlashErrors flashes a form's errors, by field, so the next request can show
-// them. The bag names the form on a page with several, and "" is
-// [DefaultBag]. Other bags flashed by the same request are kept.
-func (s *Session) FlashErrors(bag string, fields map[string][]string) {
+// FlashErrors flashes a form's errors, so the next request can show them in
+// the order the form declares its fields. The bag names the form on a page
+// with several, and "" is [DefaultBag]. Other bags flashed by the same
+// request are kept.
+func (s *Session) FlashErrors(bag string, fields validation.Errors) {
 	bags := s.ErrorBags()
 	bags[cmp.Or(bag, DefaultBag)] = fields
 
-	s.Flash(errorsKey, bags)
+	// Each bag is stored as a list, since the session keeps objects as maps,
+	// which would lose the order of the fields.
+	stored := make(map[string][]validation.FieldError, len(bags))
+	for name, fields := range bags {
+		stored[name] = fields
+	}
+	s.Flash(errorsKey, stored)
 }
 
-// Errors returns the errors the previous request flashed for a bag, by
-// field. The bag "" is [DefaultBag].
-func (s *Session) Errors(bag string) map[string][]string {
+// Errors returns the errors the previous request flashed for a bag. The bag
+// "" is [DefaultBag].
+func (s *Session) Errors(bag string) validation.Errors {
 	return s.ErrorBags()[cmp.Or(bag, DefaultBag)]
 }
 
 // ErrorBags returns every bag of flashed errors, by name.
-func (s *Session) ErrorBags() map[string]map[string][]string {
-	bags, _ := Value[map[string]map[string][]string](s, errorsKey)
-	if bags == nil {
-		bags = map[string]map[string][]string{}
+func (s *Session) ErrorBags() map[string]validation.Errors {
+	stored, _ := Value[map[string][]validation.FieldError](s, errorsKey)
+	bags := make(map[string]validation.Errors, len(stored))
+	for name, fields := range stored {
+		bags[name] = fields
 	}
 
 	return bags

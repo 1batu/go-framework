@@ -1,235 +1,324 @@
-// Package view renders the application's views: html/template files under
-// resources/views, named with dots, so admin/profile.html is admin.profile.
+// Package view holds Laravel's helpers for views, which are templ
+// components. Each helper takes the context that templ gives every
+// component as ctx, and reads the request the view renders for:
 //
-// A view may use another by name. A page calls its layout and overrides the
-// layout's blocks:
+//	templ Create(post models.Post) {
+//		<form method="POST" action={ view.Route(ctx, "posts.update", "post", post.ID) }>
+//			@view.CSRFField()
+//			@view.MethodField("PUT")
+//			<input name="title" value={ view.Old(ctx, "title", post.Title) }/>
+//			if message := view.Error(ctx, "title"); message != "" {
+//				<p class="error">{ message }</p>
+//			}
+//		</form>
+//	}
 //
-//	{{template "layouts.app" .}}
-//
-//	{{define "title"}}New post{{end}}
-//
-//	{{define "content"}}
-//		<form method="POST">...</form>
-//	{{end}}
-//
-// Each view is parsed with the views it uses, and the view itself last, so
-// its definitions replace the defaults of its layout's blocks. Two pages
-// that define the same block never meet.
-//
-// A package's views take its namespace and two colons, so inspire::quote is
-// quote.html in the views the package registered as inspire. The
-// application's own vendor/inspire/quote.html takes its place when it
-// exists.
-//
-// Handlers render views with web.View. This package is the engine beneath.
+// The helpers work in components that web.View and Request.RenderView
+// render. Elsewhere they panic, since there is no request to read.
 package view
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
-	"io/fs"
-	"path"
+	"reflect"
 	"strings"
-	"sync"
-	"text/template/parse"
+
+	"github.com/a-h/templ"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/reload"
+	"github.com/laravel/go-framework/internal/viewrequest"
+	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/vite"
+	"github.com/laravel/go-framework/web"
 )
 
-// ErrNotFound means no file holds the view.
-var ErrNotFound = errors.New("view: not found")
-
-// An Engine finds, parses, and renders views.
-type Engine struct {
-	// FS holds the views, such as os.DirFS("resources/views") or an
-	// embed.FS.
-	FS fs.FS
-	// Namespaces holds packages' views by namespace, such as inspire for
-	// the views named inspire::quote.
-	Namespaces map[string]fs.FS
-	// Funcs are the functions views may call. Every function a view uses
-	// must be here when the view is parsed. Render may replace their
-	// implementations for one render, but not add others.
-	Funcs template.FuncMap
-	// Reload reads each view again on every render, so an edit shows on
-	// the next request. Without it, a view is parsed once.
-	Reload bool
-
-	cache sync.Map // view name to *template.Template
-}
-
-// Exists reports whether a view exists.
-func (e *Engine) Exists(name string) bool {
-	files, at := e.locate(name)
-	if files == nil {
-		return false
-	}
-	_, err := fs.Stat(files, at)
-
-	return err == nil
-}
-
-// locate returns the files that hold a view and the view's path in them.
-// A package's view is the application's copy in vendor/<namespace> when
-// there is one. The files are nil when nothing can hold the view.
-func (e *Engine) locate(name string) (fs.FS, string) {
-	namespace, rest, ok := strings.Cut(name, "::")
+// request returns the request ctx renders a view for.
+func request(ctx context.Context, helper string) *web.Request {
+	r, ok := viewrequest.From(ctx).(*web.Request)
 	if !ok {
-		return e.FS, file(name)
+		panic(fmt.Sprintf("view: %s needs the request, but the component isn't rendering for one: render it with web.View or Request.RenderView", helper))
 	}
 
-	override := path.Join("vendor", namespace, file(rest))
-	if e.FS != nil {
-		if _, err := fs.Stat(e.FS, override); err == nil {
-			return e.FS, override
-		}
-	}
-
-	return e.Namespaces[namespace], file(rest)
+	return r
 }
 
-// Render writes the view to w with data. A fragment names one of the view's
-// {{define}} blocks to render on its own, and "" renders the whole view.
-// funcs replace some of [Engine.Funcs] for this render, such as helpers
-// bound to the current request.
-func (e *Engine) Render(w io.Writer, name, fragment string, data any, funcs template.FuncMap) error {
-	parsed, err := e.template(name)
-	if err != nil {
-		return err
-	}
-
-	// A parsed view is never run itself, so it can be cloned for each render.
-	clone, err := parsed.Clone()
-	if err != nil {
-		return fmt.Errorf("view: %s: %w", name, err)
-	}
-	if len(funcs) > 0 {
-		clone.Funcs(funcs)
-	}
-
-	if fragment == "" {
-		fragment = name
-	} else if clone.Lookup(fragment) == nil {
-		return fmt.Errorf("view: %s has no fragment %q: define it with {{define %q}}", name, fragment, fragment)
-	}
-
-	return clone.ExecuteTemplate(w, fragment, data)
+// Config returns the application's configuration, as in
+// { view.Config(ctx).App.Name }.
+func Config(ctx context.Context) *config.Config {
+	return request(ctx, "Config").Config()
 }
 
-func (e *Engine) template(name string) (*template.Template, error) {
-	if !e.Reload {
-		if cached, ok := e.cache.Load(name); ok {
-			return cached.(*template.Template), nil
-		}
-	}
-
-	parsed, err := e.parse(name)
-	if err != nil {
-		return nil, err
-	}
-	if !e.Reload {
-		e.cache.Store(name, parsed)
-	}
-
-	return parsed, nil
+// URL returns the full URL of a path in the application.
+func URL(ctx context.Context, path string) string {
+	return request(ctx, "URL").URLs().To(path)
 }
 
-// parse returns the view with every view it uses, parsed so that a view
-// comes after the views it uses.
-func (e *Engine) parse(name string) (*template.Template, error) {
-	sources := map[string]string{}
-	var order []string
+// Route returns the URL of a named route. Give the parameters as names and
+// values in pairs, or as one urls.Params:
+//
+//	<a href={ view.Route(ctx, "posts.show", "post", post.ID) }>{ post.Title }</a>
+//
+// A parameter that isn't in the route's path goes in the query string. A
+// route that doesn't exist, or a missing parameter, fails the render.
+func Route(ctx context.Context, name string, params ...any) (string, error) {
+	return request(ctx, "Route").URLs().Route(name, params...)
+}
 
-	var visit func(name string) error
-	visit = func(name string) error {
-		if _, seen := sources[name]; seen {
+// VendorAsset returns the URL of a file that a package serves, such as its
+// stylesheet, with a hash of the file so browsers fetch it again only when
+// it changes:
+//
+//	<link rel="stylesheet" href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
+func VendorAsset(ctx context.Context, namespace, name string) string {
+	return request(ctx, "VendorAsset").VendorAsset(namespace, name)
+}
+
+// CSRFToken returns the session's CSRF token, for JavaScript that sends it
+// in an X-CSRF-TOKEN header. It's empty on a route without a session.
+func CSRFToken(ctx context.Context) string {
+	r := request(ctx, "CSRFToken")
+	if !r.HasSession() {
+		return ""
+	}
+
+	return r.Session().Token()
+}
+
+// CSRFField renders the hidden _token field that a form posting to the
+// application needs. It renders nothing on a route without a session.
+func CSRFField() templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		token := CSRFToken(ctx)
+		if token == "" {
 			return nil
 		}
+		_, err := io.WriteString(w, `<input type="hidden" name="_token" value="`+templ.EscapeString(token)+`" autocomplete="off">`)
 
-		files, at := e.locate(name)
-		if files == nil {
-			namespace, _, _ := strings.Cut(name, "::")
-			return fmt.Errorf("%w: %s, since no package registered views under %s", ErrNotFound, name, namespace)
-		}
-		source, err := fs.ReadFile(files, at)
-		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("%w: %s, which would be %s", ErrNotFound, name, at)
-		}
-		if err != nil {
-			return fmt.Errorf("view: reading %s: %w", name, err)
-		}
-		sources[name] = string(source)
+		return err
+	})
+}
 
-		alone, err := template.New(name).Funcs(e.Funcs).Parse(string(source))
-		if err != nil {
-			return fmt.Errorf("view: %w", err)
+// MethodField renders the hidden _method field that makes a form's POST
+// act as another method, such as PUT or DELETE.
+func MethodField(method string) templ.Component {
+	return templ.Raw(`<input type="hidden" name="_method" value="` + templ.EscapeString(method) + `">`)
+}
+
+// Old returns the value the user submitted for a field before a failed
+// validation, or else the fallback, such as the value a model holds:
+//
+//	<input name="pages" value={ view.Old(ctx, "pages", book.Pages) }/>
+//
+// A field the user emptied stays empty rather than showing the fallback. The
+// fallback is displayed as fmt.Sprint shows it, and a nil pointer shows
+// nothing. Name a nested field with dots, as in address.city. Password
+// fields are never kept.
+func Old(ctx context.Context, field string, fallback ...any) string {
+	if value, ok := oldInput(ctx, "Old", field); ok {
+		return display(value)
+	}
+	if len(fallback) > 0 {
+		return display(fallback[0])
+	}
+
+	return ""
+}
+
+// Selected reports whether an option's value is the field's choice: what the
+// user submitted before a failed validation, or else current, such as the
+// value a model holds. Use it for an <option>'s selected attribute:
+//
+//	<option value={ strconv.Itoa(rating) } selected?={ view.Selected(ctx, "rating", rating, book.Rating) }>{ rating }</option>
+//
+// Values match when they display the same, so the number 3 matches the
+// submitted text "3". When the choice is a list, such as a multiple select's,
+// any of its items may match.
+func Selected(ctx context.Context, field string, value, current any) bool {
+	return chosen(ctx, "Selected", field, value, current)
+}
+
+// Checked reports whether a checkbox or radio button is checked, as Selected
+// does for an option. For a single checkbox, current may be a bool:
+//
+//	<input type="hidden" name="published" value="0"/>
+//	<input type="checkbox" name="published" value="1" checked?={ view.Checked(ctx, "published", 1, post.Published) }/>
+//
+// A browser sends nothing for an unchecked box, so put a hidden field with
+// the same name before it, as above, to keep it unchecked after a failed
+// submission.
+func Checked(ctx context.Context, field string, value, current any) bool {
+	return chosen(ctx, "Checked", field, value, current)
+}
+
+// chosen reports whether value is the field's old input, or else current.
+func chosen(ctx context.Context, helper, field string, value, current any) bool {
+	choice, ok := oldInput(ctx, helper, field)
+	if !ok {
+		if checked, isBool := current.(bool); isBool {
+			return checked
 		}
-		for _, used := range uses(alone) {
-			if alone.Lookup(used) == nil && e.Exists(used) {
-				if err := visit(used); err != nil {
-					return err
-				}
+		choice = current
+	}
+
+	want := display(value)
+	if items := reflect.ValueOf(choice); items.Kind() == reflect.Slice && items.Type().Elem().Kind() != reflect.Uint8 {
+		for i := range items.Len() {
+			if display(items.Index(i).Interface()) == want {
+				return true
 			}
 		}
-		order = append(order, name)
 
+		return false
+	}
+
+	return display(choice) == want
+}
+
+// oldInput returns the field's old input, and whether the previous request
+// flashed the field.
+func oldInput(ctx context.Context, helper, field string) (any, bool) {
+	r := request(ctx, helper)
+	if !r.HasSession() {
+		return nil, false
+	}
+
+	return r.Session().OldInput(field)
+}
+
+// display returns a value as a form shows it: text as it is, nil and a nil
+// pointer as "", a pointer as what it points to, and anything else as
+// fmt.Sprint formats it.
+func display(value any) string {
+	switch value := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return value
+	}
+	if v := reflect.ValueOf(value); v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return ""
+		}
+
+		return display(v.Elem().Interface())
+	}
+
+	return fmt.Sprint(value)
+}
+
+// Error returns a field's first validation error, or "" when it has none.
+// On a page with several forms, name the form's bag second.
+func Error(ctx context.Context, field string, bag ...string) string {
+	if messages := Errors(ctx, bag...).Messages(field); len(messages) > 0 {
+		return messages[0]
+	}
+
+	return ""
+}
+
+// Errors returns every field's validation errors, from the default bag or
+// the one named, in the order the form declares its fields.
+func Errors(ctx context.Context, bag ...string) validation.Errors {
+	r := request(ctx, "Errors")
+	if !r.HasSession() {
 		return nil
 	}
-	if err := visit(name); err != nil {
-		return nil, err
+
+	name := ""
+	if len(bag) > 0 {
+		name = bag[0]
 	}
 
-	// The first view is the set's root. A root of its own name, made with
-	// New and left empty, would shadow it once the set is cloned.
-	set, err := template.New(order[0]).Funcs(e.Funcs).Parse(sources[order[0]])
-	if err != nil {
-		return nil, fmt.Errorf("view: %w", err)
+	return r.Session().Errors(name)
+}
+
+// Session returns the session's value at key as a T, such as a flashed
+// status message. It reports false when the key is missing, its value isn't
+// a T, or the route has no session:
+//
+//	if status, ok := view.Session[string](ctx, "status"); ok {
+//		<div class="alert">{ status }</div>
+//	}
+func Session[T any](ctx context.Context, key string) (T, bool) {
+	r := request(ctx, "Session")
+	if !r.HasSession() {
+		var zero T
+		return zero, false
 	}
-	for _, each := range order[1:] {
-		if _, err := set.New(each).Parse(sources[each]); err != nil {
-			return nil, fmt.Errorf("view: %w", err)
+
+	return session.Value[T](r.Session(), key)
+}
+
+// Vite renders the tags that load Vite entry points: from the development
+// server while npm run dev runs, and otherwise from the build in
+// public/build. Without a build, it renders a comment and logs a warning,
+// so pages still render, as in tests.
+//
+// While the development server runs in debug mode, the page also reloads
+// when the application restarts, and when templ changes a view's text.
+func Vite(entries ...string) templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		r := request(ctx, "Vite")
+		tags, err := r.Vite().Tags(entries...)
+		html := string(tags)
+		if errors.Is(err, vite.ErrNoManifest) {
+			r.Logger().WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
+			html = "<!-- Vite manifest not found -->"
+		} else if err != nil {
+			return err
 		}
+
+		if _, hot := r.Vite().HotURL(); hot && r.Config().App.Debug {
+			html += reload.Script(r.Config().App.BasePath)
+		}
+		_, err = io.WriteString(w, html)
+
+		return err
+	})
+}
+
+// ViteReactRefresh renders React Fast Refresh's preamble while Vite's
+// development server runs, and nothing otherwise. Place it before Vite.
+func ViteReactRefresh() templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		_, err := io.WriteString(w, string(request(ctx, "ViteReactRefresh").Vite().ReactRefresh()))
+
+		return err
+	})
+}
+
+// Merge returns a component's attributes with its defaults: the class and
+// style it's given add to the defaults, and any other attribute replaces
+// its default. Spread the result on the component's element:
+//
+//	templ Button(attrs templ.Attributes) {
+//		<button { view.Merge(attrs, templ.Attributes{"type": "button", "class": "btn"})... }>
+//			{ children... }
+//		</button>
+//	}
+//
+// A true value renders the attribute's bare name, as in disabled, and
+// false leaves it out.
+func Merge(attrs, defaults templ.Attributes) templ.Attributes {
+	merged := templ.Attributes{}
+	for name, value := range defaults {
+		merged[name] = value
 	}
-
-	return set, nil
-}
-
-// file returns the path of a view's file, so admin.profile is
-// admin/profile.html.
-func file(name string) string {
-	return path.Join(strings.Split(name, ".")...) + ".html"
-}
-
-// uses returns the names of the templates t calls with {{template}}.
-func uses(t *template.Template) []string {
-	var names []string
-	var walk func(node parse.Node)
-	walk = func(node parse.Node) {
-		switch node := node.(type) {
-		case *parse.ListNode:
-			if node != nil {
-				for _, child := range node.Nodes {
-					walk(child)
-				}
+	for name, value := range attrs {
+		if def, ok := merged[name]; ok && (name == "class" || name == "style") {
+			separator := " "
+			if name == "style" {
+				separator = "; "
 			}
-		case *parse.TemplateNode:
-			names = append(names, node.Name)
-		case *parse.IfNode:
-			walk(node.List)
-			walk(node.ElseList)
-		case *parse.RangeNode:
-			walk(node.List)
-			walk(node.ElseList)
-		case *parse.WithNode:
-			walk(node.List)
-			walk(node.ElseList)
+			merged[name] = strings.TrimSuffix(fmt.Sprint(def), ";") + separator + fmt.Sprint(value)
+			continue
 		}
-	}
-	for _, each := range t.Templates() {
-		if each.Tree != nil {
-			walk(each.Tree.Root)
-		}
+		merged[name] = value
 	}
 
-	return names
+	return merged
 }

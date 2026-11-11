@@ -332,7 +332,7 @@ if err := model.Create(r.Context(), r.DB(), &post); err != nil {
 	return web.Fail(err)
 }
 
-return web.RedirectRoute("posts.show", urls.Params{"post": post.ID})
+return web.RedirectRoute("posts.show", "post", post.ID)
 ```
 
 When a write breaks a unique index, such as a second user with an email address that's taken, the error matches `db.IsUniqueViolation(err)`, so a handler can tell the user instead of failing.
@@ -347,7 +347,6 @@ package posts
 
 import (
 	"github.com/laravel/go-framework/model"
-	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
@@ -378,7 +377,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", urls.Params{"post": post.ID})
+	return web.RedirectRoute("posts.show", "post", post.ID)
 }
 ```
 
@@ -491,7 +490,6 @@ package posts
 import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
-	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 
 	"app/models"
@@ -512,7 +510,7 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", urls.Params{"post": post.ID})
+	return web.RedirectRoute("posts.show", "post", post.ID)
 }
 ```
 
@@ -577,7 +575,7 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.index", nil)
+	return web.RedirectRoute("posts.index")
 }
 ```
 

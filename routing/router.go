@@ -38,6 +38,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a-h/templ"
+
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/web"
 )
@@ -180,12 +182,12 @@ func (rt *Router) redirect(from, to string, status int) *Route {
 // View registers a GET route that renders a view, for a page that needs no
 // handler of its own:
 //
-//	route.View("/about", "about")
-func (rt *Router) View(uri, name string) *Route {
+//	route.View("/about", views.About())
+func (rt *Router) View(uri string, c templ.Component) *Route {
 	route := rt.Get(uri, func(*web.Request) *web.Response {
-		return web.View(name, nil)
+		return web.View(c)
 	})
-	route.action = "view " + name
+	route.action = "view"
 
 	return route
 }

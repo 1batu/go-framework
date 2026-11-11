@@ -33,13 +33,10 @@ Give a route a [name](routing.md#named-routes), and the rest of your application
 ```go
 package users
 
-import (
-	"github.com/laravel/go-framework/urls"
-	"github.com/laravel/go-framework/web"
-)
+import "github.com/laravel/go-framework/web"
 
 func Store(r *web.Request) *web.Response {
-	link, err := r.URLs().Route("users.show", urls.Params{"user": 1})
+	link, err := r.URLs().Route("users.show", "user", 1)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -57,36 +54,47 @@ To redirect to a route, return [`web.RedirectRoute`](responses.md#redirecting-to
 <a name="route-parameters"></a>
 ### Route parameters
 
-`urls.Params` is a map from each parameter's name to its value. Pass `nil` when the route has no parameters. A value whose name matches no parameter goes into the query string, and a `nil` value is left out, as if you hadn't passed it:
+Give a route's parameters after its name, as names and values in pairs. A route without parameters takes only its name. A value whose name matches no parameter goes into the query string, and a `nil` value is left out, as if you hadn't passed it:
 
 ```go
-r.URLs().Route("home", nil)                                             // "http://example.com"
-r.URLs().Route("users.show", urls.Params{"user": 1})                    // "http://example.com/users/1"
-r.URLs().Route("comments.show", urls.Params{"post": 1, "comment": 2})   // "http://example.com/posts/1/comments/2"
-r.URLs().Route("users.index", urls.Params{"page": 2})                   // "http://example.com/users?page=2"
-r.URLs().Route("users.show", urls.Params{"user": 1, "tab": "posts"})    // "http://example.com/users/1?tab=posts"
+r.URLs().Route("home")                                     // "http://example.com"
+r.URLs().Route("users.show", "user", 1)                    // "http://example.com/users/1"
+r.URLs().Route("comments.show", "post", 1, "comment", 2)   // "http://example.com/posts/1/comments/2"
+r.URLs().Route("users.index", "page", 2)                   // "http://example.com/users?page=2"
+r.URLs().Route("users.show", "user", 1, "tab", "posts")    // "http://example.com/users/1?tab=posts"
+```
+
+When your code builds the parameters as it runs, such as a filter form's chosen values, pass one `urls.Params`, a map from each name to its value, in place of the pairs:
+
+```go
+params := urls.Params{"page": 2}
+if search != "" {
+	params["search"] = search
+}
+
+link, err := r.URLs().Route("users.index", params)
 ```
 
 To leave out an [optional parameter](routing.md#optional-parameters), don't pass it. For a route at `/archive/{year?}`:
 
 ```go
-r.URLs().Route("archive", nil)                         // "http://example.com/archive"
-r.URLs().Route("archive", urls.Params{"year": 2026})   // "http://example.com/archive/2026"
+r.URLs().Route("archive")                 // "http://example.com/archive"
+r.URLs().Route("archive", "year", 2026)   // "http://example.com/archive/2026"
 ```
 
 A [wildcard parameter](routing.md#wildcard-parameters) keeps the slashes in its value. For a route at `/files/{path...}`:
 
 ```go
-r.URLs().Route("files.show", urls.Params{"path": "reports/2026/q3.pdf"})   // "http://example.com/files/reports/2026/q3.pdf"
+r.URLs().Route("files.show", "path", "reports/2026/q3.pdf")   // "http://example.com/files/reports/2026/q3.pdf"
 ```
 
 <a name="domain-parameters"></a>
 ### Domain parameters
 
-When a route has a [domain](routing.md#domain-routing), its URL uses that domain in place of the request's host, and keeps the request's scheme and port. Parameters in the domain take their values from the same map. For a route named `users.show` at `/users/{user}` on `{account}.example.com`:
+When a route has a [domain](routing.md#domain-routing), its URL uses that domain in place of the request's host, and keeps the request's scheme and port. Parameters in the domain take their values from the same pairs. For a route named `users.show` at `/users/{user}` on `{account}.example.com`:
 
 ```go
-r.URLs().Route("users.show", urls.Params{"account": "acme", "user": 1})   // "http://acme.example.com/users/1"
+r.URLs().Route("users.show", "account", "acme", "user", 1)   // "http://acme.example.com/users/1"
 ```
 
 <a name="your-own-types"></a>
@@ -113,7 +121,7 @@ func (s Slug) String() string {
 ```go
 slug := models.Slug{Year: 2026, Name: "hello-world"}
 
-r.URLs().Route("posts.show", urls.Params{"post": slug})   // "http://example.com/posts/2026-hello-world"
+r.URLs().Route("posts.show", "post", slug)   // "http://example.com/posts/2026-hello-world"
 ```
 
 <a name="urls-for-paths"></a>
@@ -144,7 +152,7 @@ A [package](packages.md#assets) may serve its own CSS, JavaScript, and images. `
 r.VendorAsset("inspire", "inspire.css")   // "http://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe"
 ```
 
-Views call it as `{{vendorAsset "inspire" "inspire.css"}}`.
+Views call it as `view.VendorAsset(ctx, "inspire", "inspire.css")`.
 
 <a name="urls-outside-a-request"></a>
 ## URLs outside a request
@@ -160,7 +168,6 @@ import (
 	"log"
 
 	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/urls"
 
 	"app/bootstrap"
 )
@@ -171,7 +178,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	link, err := app.URLs().SignedRoute("reports.show", urls.Params{"month": "2026-10"})
+	link, err := app.URLs().SignedRoute("reports.show", "month", "2026-10")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -190,8 +197,8 @@ The request describes the URL it arrived at. These methods suit links that chang
 ```go
 // For a request to http://example.com/posts?page=2&sort=new
 
-r.Root()      // "http://example.com"
-r.FullURL()   // "http://example.com/posts?page=2&sort=new"
+r.Root()                                        // "http://example.com"
+r.FullURL()                                     // "http://example.com/posts?page=2&sort=new"
 
 r.FullURLWithQuery(url.Values{"page": {"3"}})   // "http://example.com/posts?page=3&sort=new"
 r.FullURLWithoutQuery("page")                   // "http://example.com/posts?sort=new"
@@ -207,7 +214,7 @@ Some links have to work for a visitor who hasn't signed in: an unsubscribe link 
 `SignedRoute` takes the same arguments as `Route`:
 
 ```go
-link, err := r.URLs().SignedRoute("unsubscribe", urls.Params{"user": 1})
+link, err := r.URLs().SignedRoute("unsubscribe", "user", 1)
 
 // "http://example.com/unsubscribe/1?signature=6f1e..."
 ```
@@ -217,7 +224,7 @@ A link that should stop working takes a lifetime. `TemporarySignedRoute` adds th
 ```go
 import "time"
 
-link, err := r.URLs().TemporarySignedRoute("invoices.download", 30*time.Minute, urls.Params{"invoice": 7})
+link, err := r.URLs().TemporarySignedRoute("invoices.download", 30*time.Minute, "invoice", 7)
 
 // "http://example.com/invoices/7/download?expires=1794268800&signature=9b3c..."
 ```
@@ -290,7 +297,7 @@ import (
 
 func renderError(r *web.Request, err error) *web.Response {
 	if errors.Is(err, urls.ErrExpired) {
-		return web.RedirectRoute("links.expired", nil)
+		return web.RedirectRoute("links.expired")
 	}
 
 	return nil

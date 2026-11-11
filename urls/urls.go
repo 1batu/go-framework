@@ -4,11 +4,12 @@
 // A handler takes its [Generator] from the request, which roots URLs at the
 // host the visitor used:
 //
-//	link, err := r.URLs().Route("users.show", urls.Params{"user": 7})
+//	link, err := r.URLs().Route("users.show", "user", 7)
 package urls
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -16,7 +17,10 @@ import (
 	"time"
 )
 
-// Params are the values for a route's parameters, by name. Values that match
+// Params are the values for a route's parameters, by name. A route's
+// parameters are usually given as names and values in pairs, as in
+// Route("posts.show", "post", 7). Pass one Params instead when your code
+// builds the parameters as it runs. Values that match
 // no parameter become the URL's query string. A nil value is left out, as
 // if it weren't given, and so is an empty value for an optional parameter.
 //
@@ -74,11 +78,50 @@ func (g *Generator) To(path string) string {
 	return normalizeRoot(g.Root) + "/" + strings.TrimLeft(path, "/")
 }
 
-// Route returns the URL to the route with the given name. It fails when no
-// route has the name, when a required parameter is missing or empty, when
-// an optional parameter has a value and one before it doesn't, or when a
-// domain parameter isn't one host label.
-func (g *Generator) Route(name string, params Params) (string, error) {
+// Route returns the URL to the route with the given name. Give its
+// parameters as names and values in pairs, or as one [Params]:
+//
+//	link, err := r.URLs().Route("posts.show", "post", post.ID)
+//
+// It fails when no route has the name, when the parameters aren't pairs,
+// when a required parameter is missing or empty, when an optional
+// parameter has a value and one before it doesn't, or when a domain
+// parameter isn't one host label.
+func (g *Generator) Route(name string, params ...any) (string, error) {
+	values, err := paramsOf(params)
+	if err != nil {
+		return "", fmt.Errorf("urls: route %q: %w", name, err)
+	}
+
+	return g.route(name, values)
+}
+
+// paramsOf reads a route's parameters: one Params, or names and values in
+// pairs.
+func paramsOf(params []any) (Params, error) {
+	if len(params) == 1 {
+		if values, ok := params[0].(Params); ok {
+			return values, nil
+		}
+	}
+	if len(params)%2 != 0 {
+		return nil, errors.New("give the parameters as names and values in pairs, or as one urls.Params")
+	}
+
+	values := make(Params, len(params)/2)
+	for i := 0; i < len(params); i += 2 {
+		key, ok := params[i].(string)
+		if !ok {
+			return nil, fmt.Errorf("the parameter name %v isn't a string", params[i])
+		}
+		values[key] = params[i+1]
+	}
+
+	return values, nil
+}
+
+// route returns the URL to the named route with its parameters.
+func (g *Generator) route(name string, params Params) (string, error) {
 	var route Route
 	ok := false
 	if g.Lookup != nil {

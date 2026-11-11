@@ -170,7 +170,7 @@ Errors: web.Errors{
 
 		seconds := int(tooMany.RetryAfter.Round(time.Second) / time.Second)
 
-		return web.View("errors.too-many-attempts", map[string]any{"seconds": max(seconds, 1)}).WithStatus(429)
+		return web.View(views.TooManyAttempts(max(seconds, 1))).WithStatus(429)
 	},
 },
 ```

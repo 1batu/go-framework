@@ -8,18 +8,22 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/a-h/templ"
+
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/testviews"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
 
 // quotes is a package as an author would write one: it reads its settings
-// from the environment, lets the application change them, and adds routes,
-// middleware, a view, and an asset.
+// from the environment, lets the application change them and replace its
+// view, and adds routes, middleware, and an asset.
 type quotes struct {
 	configure func(header *bool)
+	page      func(quote string) templ.Component
 	quote     string
 }
 
@@ -33,16 +37,16 @@ func (q *quotes) Register(app *laravel.Registrar) error {
 		return errors.New("a quote can't be sent in a header")
 	}
 
-	app.Views("inspire", fstest.MapFS{
-		"quote.html": {Data: []byte(`<link href="{{vendorAsset "inspire" "inspire.css"}}"><q>{{.quote}}</q> <a href="{{route "inspire.page"}}">again</a>`)},
-	})
+	if q.page == nil {
+		q.page = testviews.Quote
+	}
 	app.Assets("inspire", fstest.MapFS{
 		"inspire.css": {Data: []byte("q { color: red }")},
 	})
 	app.Web(func(route *routing.Router) {
 		route.Get("/inspire", func(*web.Request) *web.Response { return web.Text(q.quote) }).Name("inspire")
 		route.Get("/inspire/page", func(*web.Request) *web.Response {
-			return web.View("inspire::quote", map[string]any{"quote": q.quote})
+			return web.View(q.page(q.quote))
 		}).Name("inspire.page")
 	})
 	app.API(func(route *routing.Router) {
@@ -123,10 +127,8 @@ func TestPackagesCantShareANamespace(t *testing.T) {
 		Env:      config.NewEnv(nil),
 		Packages: []laravel.Package{&quotes{}, &quotes{}},
 	})
-	for _, want := range []string{"the views namespace inspire is already taken", "the assets namespace inspire is already taken"} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("New returned %v, want an error containing %q", err, want)
-		}
+	if err == nil || !strings.Contains(err.Error(), "the assets namespace inspire is already taken") {
+		t.Errorf("New returned %v, want an error about the inspire namespace", err)
 	}
 }
 
@@ -141,21 +143,10 @@ func TestAPackagesViewRendersWithTheApplicationsHelpers(t *testing.T) {
 
 func TestTheApplicationOverridesAPackagesView(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{
-		Packages: []laravel.Package{&quotes{}},
-		Views: fstest.MapFS{
-			"vendor/inspire/quote.html": {Data: []byte(`<blockquote>{{.quote}}</blockquote>`)},
-		},
+		Packages: []laravel.Package{&quotes{page: testviews.Blockquote}},
 	})
 
 	client.Get("/inspire/page").AssertOK().AssertSee("<blockquote>Ship it.</blockquote>").AssertDontSee("<q>")
-}
-
-func TestAViewFromAMissingNamespaceIsAServerError(t *testing.T) {
-	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router) {
-		route.Get("/", func(*web.Request) *web.Response { return web.View("billing::invoice", nil) })
-	}}})
-
-	client.Get("/").AssertStatus(500).AssertSee("no package registered views under billing")
 }
 
 func TestAPackagesAssetsAreServedWithAHash(t *testing.T) {
@@ -204,26 +195,4 @@ func stylesheet(page string) string {
 	link, _, _ := strings.Cut(rest, `"`)
 
 	return link
-}
-
-type funcs struct{ name string }
-
-func (f funcs) Register(app *laravel.Registrar) error {
-	app.ViewFuncs(map[string]any{f.name: strings.ToUpper})
-
-	return nil
-}
-
-func TestViewFunctionsMustHaveOneOwner(t *testing.T) {
-	_, err := laravel.New(laravel.Options{
-		Config:    laraveltest.Config(),
-		Env:       config.NewEnv(nil),
-		Packages:  []laravel.Package{funcs{"shout"}, funcs{"shout"}, funcs{"whisper"}},
-		ViewFuncs: map[string]any{"whisper": strings.ToLower},
-	})
-	for _, want := range []string{"the view function shout is already defined by another package", "the view function whisper is defined by both a package and Options.ViewFuncs"} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("New returned %v, want an error containing %q", err, want)
-		}
-	}
 }

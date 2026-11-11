@@ -61,7 +61,7 @@ npm install
 npm run dev
 ```
 
-Your application is now running at `http://127.0.0.1:8000`, ready for [your first route](routing.md). `npm run dev` restarts your application when a `.go` file or `.env` changes, and Vite updates your pages in the browser as you edit the files in `resources/js`.
+Your application is now running at `http://127.0.0.1:8000`, ready for [your first route](routing.md). `npm run dev` restarts your application when a `.go` file or `.env` changes, regenerates your [views](views.md#generating-views) as you save them, and reloads the page in your browser. Vite updates your pages as you edit the files in `resources/js`.
 
 To run only the server, without Vite, run `go run .`. Pages then load the assets of your last `npm run build`. `go run .` runs the `serve` command, which is the default. To listen on another address, name the command and pass `--host` or `--port`:
 
@@ -89,7 +89,7 @@ go build -o app .
 ./app
 ```
 
-The binary holds your code and the files you embed in it. Your `.env` file and the `public`, `resources/views`, and `storage` directories stay on disk, and `npm run build` writes your assets to `public/build`. Start the binary from the directory that holds them, or keep the directories elsewhere and set [`APP_BASE_PATH`](configuration.md#the-base-path). To serve the first visit to each page with its HTML already rendered, also run the [server-side rendering](inertia.md#server-side-rendering) server.
+The binary holds your code, your [views](views.md), and the files you embed in it. Your `.env` file and the `public` and `storage` directories stay on disk, and `npm run build` writes your assets to `public/build`. Start the binary from the directory that holds them, or keep the directories elsewhere and set [`APP_BASE_PATH`](configuration.md#the-base-path). To serve the first visit to each page with its HTML already rendered, also run the [server-side rendering](inertia.md#server-side-rendering) server.
 
 > [!WARNING]
 > Before you deploy, check that `APP_ENV` is `production` and `APP_DEBUG` is `false`. With debug mode on, a server error's page shows the error's message, and a panic's stack, to anyone who visits it.
