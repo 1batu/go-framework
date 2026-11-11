@@ -415,6 +415,15 @@ Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertPro
 | `AssertPropMissing(path)` | That the page doesn't have the prop. |
 | `AssertDeferred(props...)` | That the page loads each prop after it renders. |
 
+To use a prop later in the test, such as a link to follow, decode it with `Prop`, which takes a pointer as `JSON` does:
+
+```go
+var link string
+client.Get("/events/7").AssertOK().Prop("inviteLink", &link)
+
+client.Get(link).AssertOK()
+```
+
 <a name="testing-partial-reloads"></a>
 ### Testing partial reloads
 

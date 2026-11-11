@@ -85,6 +85,33 @@ func (res *Response) AssertProp(path string, want any) *Response {
 	return res
 }
 
+// Prop decodes the Inertia page's prop at a dot path into the value that dst
+// points to, as [Response.JSON] decodes the body, for a test that goes on to
+// use the prop, such as a link to follow. It stops the test when the page has
+// no such prop or the prop doesn't decode into dst.
+func (res *Response) Prop(path string, dst any) {
+	res.t.Helper()
+
+	page, ok := res.page()
+	if !ok {
+		res.t.FailNow()
+	}
+	value, found := dot.Get(page.Props, path)
+	if !found {
+		res.fail("the Inertia page has no prop %q; its props are %v", path, page.Props)
+		res.t.FailNow()
+	}
+
+	encoded, err := json.Marshal(value)
+	if err == nil {
+		err = json.Unmarshal(encoded, dst)
+	}
+	if err != nil {
+		res.fail("Inertia prop %q doesn't decode into %T: %v", path, dst, err)
+		res.t.FailNow()
+	}
+}
+
 // AssertPropMissing checks that the Inertia page has no prop at a dot path,
 // as for a deferred prop on the first visit.
 func (res *Response) AssertPropMissing(path string) *Response {

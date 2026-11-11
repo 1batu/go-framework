@@ -205,3 +205,25 @@ func TestAssertInertiaFindsThePageByItsDataPageAttribute(t *testing.T) {
 		t.Errorf("the failures are %q, want one that the response isn't an Inertia page", failing.failures)
 	}
 }
+
+func TestPropDecodesAPropForTheTestToUse(t *testing.T) {
+	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<script type="application/json" data-page="app">{"component":"Events/Show","props":{"inviteLink":"https://example.com/invitations/7?expires=1\u0026signature=ab","event":{"id":7,"tags":["go","php"]}}}</script>`)
+	})
+	res := webtest.New(t, page).Get("/events/7")
+
+	var link string
+	res.Prop("inviteLink", &link)
+	if link != "https://example.com/invitations/7?expires=1&signature=ab" {
+		t.Errorf("the link is %q", link)
+	}
+
+	var event struct {
+		ID   int64    `json:"id"`
+		Tags []string `json:"tags"`
+	}
+	res.Prop("event", &event)
+	if event.ID != 7 || len(event.Tags) != 2 || event.Tags[1] != "php" {
+		t.Errorf("the event is %+v", event)
+	}
+}
