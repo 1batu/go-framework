@@ -1,10 +1,14 @@
 package cache_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -262,6 +266,171 @@ func TestRememberCallsTheFunctionOnlyOnAMiss(t *testing.T) {
 		got, err := c.Remember(ctx, "users:count", time.Minute, func(context.Context) (string, error) { return "many", nil })
 		if got != "many" || err != nil {
 			t.Errorf("Remember over a value of another type returned %q, %v, want many", got, err)
+		}
+	})
+}
+
+func TestPullReturnsAValueAndRemovesIt(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		if err := c.Put(ctx, "coupon", "WELCOME10", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+
+		if got, ok, err := c.Pull[string](ctx, "coupon"); got != "WELCOME10" || !ok || err != nil {
+			t.Errorf("Pull returned %q, %v, %v, want WELCOME10", got, ok, err)
+		}
+		if got, ok, err := c.Pull[string](ctx, "coupon"); ok || err != nil {
+			t.Errorf("a second Pull returned %q, %v, %v, want nothing", got, ok, err)
+		}
+	})
+}
+
+func TestTouchKeepsTheValueAndOnlyAnExistingOne(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		if err := c.Put(ctx, "report", "monthly", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+
+		if touched, err := c.Touch(ctx, "report", time.Hour); !touched || err != nil {
+			t.Errorf("touching a value returned %v, %v, want true", touched, err)
+		}
+		if got, _, _ := c.Get[string](ctx, "report"); got != "monthly" {
+			t.Errorf("the touched key holds %q, want monthly", got)
+		}
+		if touched, err := c.Touch(ctx, "missing", time.Hour); touched || err != nil {
+			t.Errorf("touching a missing key returned %v, %v, want false", touched, err)
+		}
+
+		if touched, err := c.Touch(ctx, "report", 0); !touched || err != nil {
+			t.Errorf("touching with no lifetime returned %v, %v, want true", touched, err)
+		}
+		if has, _ := c.Has(ctx, "report"); has {
+			t.Error("touching with no lifetime kept the value")
+		}
+
+		if err := c.Put(ctx, "report", "monthly", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		expire()
+		if touched, err := c.Touch(ctx, "report", time.Hour); touched || err != nil {
+			t.Errorf("touching an expired value returned %v, %v, want false", touched, err)
+		}
+	})
+}
+
+func TestTouchGivesTheValueANewLifetime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		c := cache.New(cache.NewMemoryStore(), "app_")
+		if err := c.Put(ctx, "report", "monthly", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Touch(ctx, "report", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+
+		time.Sleep(30 * time.Minute)
+		if got, _, _ := c.Get[string](ctx, "report"); got != "monthly" {
+			t.Errorf("after 30 minutes, the touched key holds %q, want monthly", got)
+		}
+	})
+}
+
+func TestFlexibleServesAStaleValueWhileOneCallerRefreshesIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := cache.New(cache.NewMemoryStore(), "app_")
+		var calls atomic.Int64
+		release := make(chan struct{})
+		count := func(ctx context.Context) (int64, error) {
+			n := calls.Add(1)
+			if n == 2 {
+				// Hold the refresh until every stale caller has asked.
+				<-release
+			}
+			if ctx.Err() != nil {
+				t.Errorf("the function ran with a done context: %v", ctx.Err())
+			}
+			return n, nil
+		}
+		flexible := func(ctx context.Context) int64 {
+			got, err := c.Flexible(ctx, "posts:count", 5*time.Minute, 10*time.Minute, count)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+
+		if got := flexible(t.Context()); got != 1 {
+			t.Fatalf("the first call returned %d, want 1", got)
+		}
+		time.Sleep(4 * time.Minute)
+		if got := flexible(t.Context()); got != 1 || calls.Load() != 1 {
+			t.Fatalf("a fresh value returned %d after %d calls, want 1 after 1", got, calls.Load())
+		}
+
+		// Stale: every caller gets the old value at once, even one whose
+		// request ends right away, and one refresh replaces it.
+		time.Sleep(2 * time.Minute)
+		ctx, cancel := context.WithCancel(t.Context())
+		for range 4 {
+			if got := flexible(ctx); got != 1 {
+				t.Errorf("a stale value returned %d, want 1", got)
+			}
+			synctest.Wait()
+		}
+		cancel()
+		close(release)
+		synctest.Wait()
+		if calls.Load() != 2 {
+			t.Errorf("the function ran %d times, want 2", calls.Load())
+		}
+		if got := flexible(t.Context()); got != 2 {
+			t.Errorf("after the refresh, Flexible returned %d, want 2", got)
+		}
+
+		// Past stale, the value is gone, and the caller waits for a new one.
+		time.Sleep(11 * time.Minute)
+		if got := flexible(t.Context()); got != 3 {
+			t.Errorf("an expired value returned %d, want 3", got)
+		}
+	})
+}
+
+func TestAFailedRefreshKeepsTheStaleValue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		c := cache.New(cache.NewMemoryStore(), "app_")
+		fail := false
+		weather := func(context.Context) (string, error) {
+			if fail {
+				return "", errors.New("the API is down")
+			}
+			return "sunny", nil
+		}
+
+		if _, err := c.Flexible(ctx, "weather", time.Minute, time.Hour, weather); err != nil {
+			t.Fatal(err)
+		}
+		fail = true
+		time.Sleep(2 * time.Minute)
+		var logged bytes.Buffer
+		defer slog.SetDefault(slog.Default())
+		slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+		for range 2 {
+			got, err := c.Flexible(ctx, "weather", time.Minute, time.Hour, weather)
+			if got != "sunny" || err != nil {
+				t.Errorf("Flexible returned %q, %v, want the stale sunny", got, err)
+			}
+			synctest.Wait()
+		}
+		if n := strings.Count(logged.String(), "cache: refreshing weather: the API is down"); n != 2 {
+			t.Errorf("the failed refreshes logged %d errors, want 2:\n%s", n, logged.String())
+		}
+
+		if _, err := c.Flexible(ctx, "forecast", time.Minute, time.Hour, weather); err == nil {
+			t.Error("Flexible hid the error of a value it had to wait for")
 		}
 	})
 }

@@ -3,9 +3,12 @@ package laravel_test
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
@@ -171,5 +174,67 @@ func TestANamedConnectionWithoutItsDriverDoesntStart(t *testing.T) {
 	_, err := laravel.New(options)
 	if err == nil || !strings.Contains(err.Error(), "the database connection reporting: db: the database URL's scheme is postgres") {
 		t.Errorf("New returned %v, want an error naming the connection and its scheme", err)
+	}
+}
+
+func TestSessionsAndTheCacheMayUseANamedConnection(t *testing.T) {
+	path := "sqlite://" + filepath.Join(t.TempDir(), "state.sqlite")
+	state, err := db.Open(db.Config{URL: path}, sqlite.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = state.Close() })
+	for _, statement := range []string{
+		"create table sessions (id varchar(255) primary key, user_id bigint, ip_address varchar(45), user_agent text, payload text not null, last_activity integer not null)",
+		"create table cache (key varchar(255) primary key, value text not null, expiration bigint not null)",
+		"create table cache_locks (key varchar(255) primary key, owner varchar(255) not null, expiration bigint not null)",
+	} {
+		if _, err := state.Exec(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg := laraveltest.Config()
+	cfg.Database.Connections = map[string]config.Connection{"state": {URL: path}}
+	cfg.Session.Driver, cfg.Session.Connection = "database", "state"
+	cfg.Cache.Store, cfg.Cache.Connection = "database", "state"
+	options := laravel.Options{
+		Config:  cfg,
+		Drivers: []db.Driver{sqlite.Driver},
+		Routes: laravel.Routes{Web: func(route *routing.Router) {
+			route.Post("/name", func(r *web.Request) *web.Response {
+				r.Session().Put("name", r.String("name"))
+				if err := r.Cache().Put(r.Context(), "name", r.String("name"), time.Minute); err != nil {
+					return web.Fail(err)
+				}
+				return web.NoContent()
+			})
+		}},
+	}
+
+	laraveltest.New(t, options).Post("/name", url.Values{"name": {"Taylor"}}).AssertNoContent()
+
+	for _, table := range []string{"sessions", "cache"} {
+		count, err := state.Table(table).Count(t.Context())
+		if err != nil || count != 1 {
+			t.Errorf("the state connection's %s table has %d rows (%v), want 1", table, count, err)
+		}
+	}
+}
+
+func TestAStoreOnAConnectionThatIsntConfiguredDoesntStart(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Database.URL = "sqlite::memory:"
+	cfg.Session.Driver, cfg.Session.Connection = "database", "sessions"
+	cfg.Cache.Store, cfg.Cache.Connection = "database", "cache"
+
+	_, err := laravel.New(laravel.Options{Config: cfg, Drivers: []db.Driver{sqlite.Driver}})
+	for _, want := range []string{
+		`SESSION_CONNECTION is set to "sessions", which isn't a connection in config.Database.Connections`,
+		`DB_CACHE_CONNECTION is set to "cache", which isn't a connection in config.Database.Connections`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("New returned %v, want an error that says %s", err, want)
+		}
 	}
 }

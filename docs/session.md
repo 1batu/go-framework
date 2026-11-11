@@ -39,6 +39,7 @@ These variables configure the session and its cookie. The framework reads them o
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SESSION_DRIVER` | `cookie` | Where session data is kept. |
+| `SESSION_CONNECTION` | none | The `database` driver's connection, from [`cfg.Database.Connections`](database.md#using-more-than-one-database). None means the database that `DATABASE_URL` names. |
 | `SESSION_TABLE` | `sessions` | The `database` driver's table. |
 | `SESSION_LIFETIME` | `120` | How many minutes an idle session lasts. |
 | `SESSION_EXPIRE_ON_CLOSE` | `false` | End the session when the browser closes. |

@@ -270,6 +270,11 @@ To ignore the same parameters on every signed route, list them in your `.env` fi
 APP_SIGNED_URL_IGNORE=utm_source,utm_medium,fbclid
 ```
 
+Anyone may change an ignored parameter, so don't trust its value.
+
+> [!WARNING]
+> The signature covers the URL, not the request body. A form or JSON field with the same name as a query parameter replaces it in `r.Input` and `r.String`, so read signed values from route parameters with `r.PathValue`, or from the query string with `r.Query`.
+
 When a handler needs to decide for itself, such as a page that shows more to a visitor with a signed link, it may ask the request:
 
 ```go

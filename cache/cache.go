@@ -18,6 +18,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -91,6 +92,17 @@ func (c *Cache) Get[T any](ctx context.Context, key string) (T, bool, error) {
 	return value, true, nil
 }
 
+// Pull returns the key's value as a T, as [Cache.Get] does, and removes the
+// key.
+func (c *Cache) Pull[T any](ctx context.Context, key string) (T, bool, error) {
+	value, ok, err := c.Get[T](ctx, key)
+	if err != nil || !ok {
+		return value, ok, err
+	}
+
+	return value, true, c.Forget(ctx, key)
+}
+
 // Has reports whether the key has a value.
 func (c *Cache) Has(ctx context.Context, key string) (bool, error) {
 	raw, err := c.store.Get(ctx, c.prefix+key)
@@ -138,6 +150,36 @@ func (c *Cache) CompareAndSwap(ctx context.Context, key string, old, value any, 
 	}
 
 	return c.store.CompareAndSwap(ctx, c.prefix+key, oldRaw, raw, ttl)
+}
+
+// Touch gives the key's value a new lifetime, ttl from now, without
+// changing the value, and reports whether the key had a value. A ttl of
+// zero or less removes the key, as with [Cache.Put].
+func (c *Cache) Touch(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		had, err := c.Has(ctx, key)
+		if err != nil || !had {
+			return false, err
+		}
+
+		return true, c.Forget(ctx, key)
+	}
+
+	for {
+		raw, err := c.store.Get(ctx, c.prefix+key)
+		if err != nil || raw == nil {
+			return false, err
+		}
+		// Swapping the value for itself keeps a value that another caller
+		// writes meanwhile, rather than putting the old one back.
+		touched, err := c.store.CompareAndSwap(ctx, c.prefix+key, raw, raw, ttl)
+		if err != nil || touched {
+			return touched, err
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+	}
 }
 
 // Increment adds by to the key's integer value, keeping its lifetime, and
@@ -203,6 +245,98 @@ func (c *Cache) Remember[T any](ctx context.Context, key string, ttl time.Durati
 	}
 
 	return value, c.Put(ctx, key, value, ttl)
+}
+
+// Flexible returns the key's value, as [Cache.Remember] does, but keeps a
+// slow value fresh without making a request wait for it. For fresh after
+// fn computes the value, Flexible returns it as it is. After that, until
+// stale has passed, Flexible returns it at once and calls fn in a new
+// goroutine to replace it. Once stale has passed, the value is gone, and
+// Flexible calls fn and waits for it:
+//
+//	posts, err := r.Cache().Flexible(ctx, "posts:count", 5*time.Minute, 10*time.Minute, func(ctx context.Context) (int, error) {
+//		return r.DB().Table("posts").Count(ctx)
+//	})
+//
+// The goroutine's context has ctx's values but not its cancellation, so
+// the refresh finishes after the response is sent. Of several callers
+// that find the value stale, one refreshes it. A refresh that fails keeps
+// the stale value, and logs its error with [slog.Default], which
+// laravel.Run sets to the application's logger.
+func (c *Cache) Flexible[T any](ctx context.Context, key string, fresh, stale time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
+	created, found, err := c.Get[int64](ctx, flexibleCreated(key))
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+
+	if found {
+		raw, err := c.store.Get(ctx, c.prefix+key)
+		if err != nil {
+			var zero T
+			return zero, err
+		}
+		var value T
+		if raw != nil && json.Unmarshal(raw, &value) == nil {
+			if time.Now().Before(time.UnixMilli(created).Add(fresh)) {
+				return value, nil
+			}
+
+			go c.refreshFlexible(context.WithoutCancel(ctx), key, created, stale, fn)
+
+			return value, nil
+		}
+	}
+
+	value, err := fn(ctx)
+	if err != nil {
+		return value, err
+	}
+
+	return value, c.putFlexible(ctx, key, value, stale)
+}
+
+// refreshFlexible replaces a stale value, unless another caller is
+// replacing it or already has.
+func (c *Cache) refreshFlexible[T any](ctx context.Context, key string, created int64, stale time.Duration, fn func(ctx context.Context) (T, error)) {
+	lock := c.Lock("laravel:flexible:lock:"+key, max(stale, time.Second))
+	err := func() error {
+		acquired, err := lock.Acquire(ctx)
+		if err != nil || !acquired {
+			return err
+		}
+		defer lock.Release(ctx)
+
+		current, _, err := c.Get[int64](ctx, flexibleCreated(key))
+		if err != nil || current != created {
+			return err
+		}
+		value, err := fn(ctx)
+		if err != nil {
+			return err
+		}
+
+		return c.putFlexible(ctx, key, value, stale)
+	}()
+	if err != nil {
+		slog.ErrorContext(ctx, fmt.Sprintf("cache: refreshing %s: %v", key, err))
+	}
+}
+
+// putFlexible stores a value that [Cache.Flexible] computed, with when it
+// computed it.
+func (c *Cache) putFlexible(ctx context.Context, key string, value any, stale time.Duration) error {
+	if err := c.Put(ctx, key, value, stale); err != nil {
+		return err
+	}
+
+	return c.Put(ctx, flexibleCreated(key), time.Now().UnixMilli(), stale)
+}
+
+// flexibleCreated returns the key that holds when [Cache.Flexible] computed
+// the key's value, in Unix milliseconds.
+func flexibleCreated(key string) string {
+	return "laravel:flexible:created:" + key
 }
 
 // Forget removes the key.

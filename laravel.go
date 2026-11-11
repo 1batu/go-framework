@@ -140,8 +140,10 @@ func New(options Options) (*App, error) {
 
 	connections, connectionsErr := openConnections(cfg, logger, options.Drivers)
 
-	appCache, cacheErr := cacheStore(cfg, conn, options.Cache)
-	m, sessionsErr := newMiddleware(cfg, conn, packages.middleware, options.Middleware)
+	cacheConn, cacheConnErr := storeConnection(conn, connections, "DB_CACHE_CONNECTION", cfg.Cache.Connection)
+	appCache, cacheErr := cacheStore(cfg, cacheConn, options.Cache)
+	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
+	m, sessionsErr := newMiddleware(cfg, sessionConn, packages.middleware, options.Middleware)
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
 	}
@@ -172,7 +174,7 @@ func New(options Options) (*App, error) {
 		api.Fallback(notFound)
 	}
 
-	public := filepath.Join(cfg.App.BasePath, "public")
+	public := cfg.App.PublicPath()
 	router.Static(public)
 	for namespace, files := range packages.assets {
 		router.Assets(namespace, files)
@@ -189,7 +191,7 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -457,6 +459,20 @@ func newMiddleware(cfg *config.Config, conn *db.DB, packages []func(m *Middlewar
 	return m, err
 }
 
+// storeConnection returns the database that a session or cache store keeps
+// its data in: the connection that variable names, or the default database
+// when it names none. A nil conn means the application has no database.
+func storeConnection(conn *db.DB, connections map[string]*db.DB, variable, name string) (*db.DB, error) {
+	if name == "" {
+		return conn, nil
+	}
+	if named, ok := connections[name]; ok {
+		return named, nil
+	}
+
+	return conn, fmt.Errorf("laravel: %s is set to %q, which isn't a connection in config.Database.Connections", variable, name)
+}
+
 // cacheStore returns the cache with the application's own store, or else
 // the store CACHE_STORE names. A nil conn means the application has no
 // database.
@@ -493,7 +509,7 @@ func sessionStore(cfg *config.Config, conn *db.DB) (session.Store, error) {
 
 		return session.NewDatabaseStore(conn, cfg.Session.Table, cfg.Session.Lifetime), nil
 	case "file":
-		dir := filepath.Join(cfg.App.BasePath, "storage", "framework", "sessions")
+		dir := cfg.App.StoragePath("framework", "sessions")
 
 		return session.NewFileStore(dir, cfg.Session.Lifetime), nil
 	case "memory":

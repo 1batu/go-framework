@@ -6,6 +6,7 @@
 - [Using the cache](#using-the-cache)
     - [Retrieving items](#retrieving-items)
     - [Retrieve and store](#retrieve-and-store)
+    - [Stale while revalidate](#stale-while-revalidate)
     - [Storing items](#storing-items)
     - [Counters](#counters)
     - [Removing items](#removing-items)
@@ -98,7 +99,7 @@ func createCacheTable(ctx context.Context, tx *db.DB) error {
 }
 ```
 
-`DB_CACHE_TABLE` and `DB_CACHE_LOCK_TABLE` name other tables. The store deletes expired rows for you, so you don't need to schedule a cleanup.
+`DB_CACHE_TABLE` and `DB_CACHE_LOCK_TABLE` name other tables. To keep the cache on another database, add the database to [`cfg.Database.Connections`](database.md#using-more-than-one-database) and name it in `DB_CACHE_CONNECTION`. The store deletes expired rows for you, so you don't need to schedule a cleanup.
 
 <a name="using-the-cache"></a>
 ## Using the cache
@@ -114,6 +115,12 @@ Handlers reach the cache with `r.Cache()`. Code that runs outside a request, suc
 name, ok, err := r.Cache().Get[string](r.Context(), "user:42:name")
 
 has, err := r.Cache().Has(r.Context(), "user:42:name")
+```
+
+`Pull` retrieves a value and removes it, which suits a value you use once:
+
+```go
+code, ok, err := r.Cache().Pull[string](r.Context(), "invitation:42:code")
 ```
 
 The cache stores values as JSON, so you may cache anything that `encoding/json` can encode, and read it back as any type it decodes into. A value that doesn't decode as the type you ask for is an error.
@@ -133,6 +140,21 @@ titles, err := r.Cache().Remember(r.Context(), "posts:titles", time.Hour, func(c
 ```
 
 When the function fails, `Remember` returns its error and caches nothing. When several requests miss at the same time, each of them calls the function, so if the work must happen only once, use a [lock](#atomic-locks).
+
+<a name="stale-while-revalidate"></a>
+### Stale while revalidate
+
+With `Remember`, the request that finds the value expired waits while the function runs. When the function takes seconds, that request is slow. `Flexible` instead serves the old value while it computes a new one in the background. It takes how long the value stays fresh, and how long after that it may still serve the value:
+
+```go
+posts, err := r.Cache().Flexible(r.Context(), "posts:count", 5*time.Minute, 10*time.Minute, func(ctx context.Context) (int, error) {
+	return r.DB().Table("posts").Count(ctx)
+})
+```
+
+For the first 5 minutes, `Flexible` returns the cached value. Between 5 and 10 minutes, it returns the cached value right away and calls the function in a new goroutine to replace it, so no request waits. After 10 minutes, the value has expired, and the function runs before `Flexible` returns, as with `Remember`.
+
+The background call may finish after the response is sent, so it receives a context that the end of the request doesn't cancel. Use that context, not the request's, for the work inside the function. When the background call fails, the stale value stays and the error is logged.
 
 <a name="storing-items"></a>
 ### Storing items
@@ -155,6 +177,12 @@ if err != nil {
 if started {
 	// This request generates the report...
 }
+```
+
+`Touch` gives a value that's already cached a new lifetime without changing it, and reports whether the key had one:
+
+```go
+touched, err := r.Cache().Touch(r.Context(), "report:monthly", 30*time.Minute)
 ```
 
 <a name="counters"></a>
