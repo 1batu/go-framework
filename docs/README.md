@@ -83,6 +83,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 
 - [Getting started](database.md)
 - [Query builder](queries.md)
+- [Pagination](pagination.md)
 - [Schema builder](schema.md)
 - [Migrations](migrations.md)
 - [Models](models.md)
@@ -99,9 +100,9 @@ Examples also assume your own application's packages. The skeleton's module is n
 <a name="whats-next"></a>
 ## What's next
 
-Laravel for Go is new, and these guides cover everything it has today: the HTTP layer, validation, views, Inertia, the database, models and their relationships, the cache, and rate limiting. Some features aren't built yet:
+Laravel for Go is new, and these guides cover everything it has today: the HTTP layer, validation, views, Inertia, the database, models and their relationships, pagination, the cache, and rate limiting. Some features aren't built yet:
 
-- Inertia's live props, infinite scroll, and head metadata from the server.
+- Inertia's live props and head metadata from the server.
 - Model binding in routes.
 - Authentication and authorization.
 - Redis for sessions and the cache. For now, write [a session store](session.md#session-stores-of-your-own) or [a cache store](cache.md#cache-stores-of-your-own) of your own.

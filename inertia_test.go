@@ -16,6 +16,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/pagination"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
@@ -331,6 +332,56 @@ func TestAFuncPropMayReturnAPropOrMap(t *testing.T) {
 
 	// Only an Inertia visit leaves out a once prop the client has.
 	client.WithHeader("X-Inertia-Except-Once-Props", "plans").Get("/feed").AssertProp("plans", []string{"pro"})
+}
+
+func TestScrollPropsLoadTheNextPageAlone(t *testing.T) {
+	var queries atomic.Int32
+	users := []string{"Abigail", "Jess", "Taylor"}
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+		route.Get("/users", func(r *web.Request) *web.Response {
+			return inertia.Render("Users/Index", inertia.Props{
+				"users": inertia.Scroll(func(context.Context) (any, error) {
+					page := r.Page(2)
+					return pagination.New(users[min(page.Offset(), len(users)):min(page.Offset()+page.Size, len(users))], len(users), page), nil
+				}),
+				"teams": inertia.Func(func(context.Context) (any, error) {
+					queries.Add(1)
+					return []string{"Laravel"}, nil
+				}),
+				"broken": inertia.Optional(func(context.Context) (any, error) { return inertia.Scroll([]string{"Taylor"}), nil }),
+			})
+		})
+	}})
+
+	visit(client).Get("/users").AssertOK().
+		AssertProp("users.data", []string{"Abigail", "Jess"}).
+		AssertJSONPath("mergeProps", []string{"users.data"}).
+		AssertJSONPath("scrollProps", map[string]any{
+			"users": map[string]any{"pageName": "page", "previousPage": nil, "nextPage": 2, "currentPage": 1, "reset": false},
+		})
+	queries.Store(0)
+
+	// <InfiniteScroll> asks for the next page's prop alone.
+	next := visit(client).WithHeader("X-Inertia-Partial-Component", "Users/Index").WithHeader("X-Inertia-Partial-Data", "users")
+	next.Get("/users?page=2").AssertOK().
+		AssertProp("users.data", []string{"Taylor"}).
+		AssertPropMissing("teams").
+		AssertJSONPath("mergeProps", []string{"users.data"}).
+		AssertJSONPath("scrollProps.users", map[string]any{"pageName": "page", "previousPage": 1, "nextPage": nil, "currentPage": 2, "reset": false})
+	if got := queries.Load(); got != 0 {
+		t.Errorf("loading the next page ran %d other props", got)
+	}
+
+	// Scrolling up prepends the previous page, and a reset replaces the pages.
+	next.WithHeader("X-Inertia-Infinite-Scroll-Merge-Intent", "prepend").Get("/users?page=1").
+		AssertJSONPath("prependProps", []string{"users.data"}).
+		AssertDontSee(`"mergeProps"`)
+	next.WithHeader("X-Inertia-Reset", "users").Get("/users").
+		AssertDontSee(`"mergeProps"`).
+		AssertJSONPath("scrollProps.users.reset", true)
+
+	visit(client).WithHeader("X-Inertia-Partial-Component", "Users/Index").WithHeader("X-Inertia-Partial-Data", "broken").
+		Get("/users").AssertStatus(http.StatusInternalServerError)
 }
 
 func TestValidationErrorsReachThePageThatSentTheForm(t *testing.T) {

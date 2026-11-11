@@ -366,6 +366,8 @@ err := conn.Table("posts").
 conn.Table("users").OrderBy("id").Limit(15).Offset(30)
 ```
 
+To show a list a page at a time, with links to the other pages, [paginate](pagination.md) the query instead. `Paginate` reads the page that the request asks for and counts the pages for you.
+
 <a name="conditional-clauses"></a>
 ## Conditional clauses
 

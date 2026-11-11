@@ -16,7 +16,7 @@ type Props map[string]any
 type Func func(ctx context.Context) (any, error)
 
 // A Prop is a prop with a behavior, made by [Always], [Optional], [Defer],
-// [Merge], [DeepMerge], or [Once]. Its methods add more behaviors, so a
+// [Merge], [DeepMerge], [Once], or [Scroll]. Its methods add more behaviors, so a
 // deferred prop may also merge:
 //
 //	"comments": inertia.Defer(loadComments).Merge().MatchOn("id"),
@@ -31,6 +31,7 @@ type Prop struct {
 
 	merge   merging
 	matchOn []string
+	scroll  bool
 
 	once    bool
 	expires time.Time
@@ -80,6 +81,23 @@ func Merge(value any) *Prop {
 // value at every depth.
 func DeepMerge(value any) *Prop {
 	return &Prop{value: value, merge: deepMerge}
+}
+
+// Scroll returns an infinite scroll prop, for Inertia's <InfiniteScroll>
+// component. Its value is a page of items, such as a
+// pagination.CursorPaginator, or a [Func] that reads one:
+//
+//	"posts": inertia.Scroll(func(ctx context.Context) (any, error) {
+//		return model.Query[models.Post](r.DB()).Latest("id").CursorPaginate(ctx, r.Page(15))
+//	}),
+//
+// To load another page, the component asks for the prop alone, and the
+// client appends the page's data items to the ones it has, or prepends
+// them for a previous page. Pass a Func, so that request skips the other
+// props' queries. A page is any value with a ScrollMetadata method, as the
+// pagination package's paginators have.
+func Scroll(page any) *Prop {
+	return &Prop{value: page, scroll: true}
 }
 
 // Once returns a prop that the client keeps after its first load and reuses
