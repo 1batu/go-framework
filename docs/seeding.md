@@ -23,7 +23,6 @@ package seeders
 
 import "github.com/laravel/go-framework/db"
 
-// All are the application's seeders, which db:seed runs in order.
 var All = []db.Seeder{
 	{Name: "roles", Run: roles},
 	{Name: "products", Run: products},

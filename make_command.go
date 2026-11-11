@@ -118,13 +118,10 @@ func isSeparator(r rune) bool {
 }
 
 // commandsFile is a new commands.go, with %s for its first entry.
-const commandsFile = `// Package commands holds the application's console commands.
-// make:command writes each one and adds it to All.
-package commands
+const commandsFile = `package commands
 
 import laravel "github.com/laravel/go-framework"
 
-// All are the application's commands, which bootstrap.Options lists.
 var All = []laravel.Command{
 	%s
 }
@@ -142,7 +139,6 @@ import (
 	"github.com/laravel/go-framework/console"
 )
 
-// %[2]s is the %[3]s command.
 type %[2]s struct {
 	force bool
 }

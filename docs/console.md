@@ -252,7 +252,6 @@ A command that [stops because of Ctrl+C](#stopping-a-command) exits with status 
 Go can't find the types in a package on its own, so `commands/commands.go` lists your commands, and `make:command` adds each new one to the end of the list:
 
 ```go
-// All are the application's commands, which bootstrap.Options lists.
 var All = []laravel.Command{
 	&PrunePosts{},
 	&PublishPosts{},
