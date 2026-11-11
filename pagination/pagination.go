@@ -24,6 +24,7 @@ import (
 	"maps"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -117,11 +118,18 @@ func (l links) url(value string) string {
 
 // with returns l with values added to its query, each key replacing the
 // values that an earlier call set for it. The page's own parameter is left
-// out.
+// out, and so are empty values, such as a filter that r.Query read as "" when
+// the request didn't send it.
 func (l links) with(values url.Values) links {
 	l.query = maps.Clone(l.query)
 	for key, value := range values {
-		if key != l.name {
+		if key == l.name {
+			continue
+		}
+		value = slices.DeleteFunc(slices.Clone(value), func(v string) bool { return v == "" })
+		if len(value) == 0 {
+			delete(l.query, key)
+		} else {
 			l.query[key] = value
 		}
 	}

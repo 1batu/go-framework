@@ -139,6 +139,12 @@ func TestPageURLsKeepTheQueryStringOrAppendedValues(t *testing.T) {
 	if got, want := appended.NextPageURL(), "https://example.com/users?view=list&page=2"; got != want {
 		t.Errorf("appended: got %s, want %s", got, want)
 	}
+	// A filter the request didn't send, read as "", stays out of the URLs, as
+	// a null does in Laravel's appends.
+	filtered := users.Appends(url.Values{"search": {"tay"}, "tag": {"go"}}).Appends(url.Values{"search": {""}, "tag": {"go"}, "sort": {""}})
+	if got, want := filtered.NextPageURL(), "https://example.com/users?tag=go&page=2"; got != want {
+		t.Errorf("appended empty values: got %s, want %s", got, want)
+	}
 	if got, want := users.WithPath("/admin/users?team=1").URL(3), "/admin/users?team=1&page=3"; got != want {
 		t.Errorf("with a path: got %s, want %s", got, want)
 	}

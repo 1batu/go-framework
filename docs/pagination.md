@@ -162,6 +162,8 @@ if err != nil {
 return web.JSON(users.Appends(url.Values{"search": {search}}))
 ```
 
+`Appends` leaves out empty values, so when the request has no search, the page URLs have no `search=` either.
+
 To build page URLs from another path, such as `/admin/users?page=2`, call `WithPath("/admin/users")`.
 
 Each of these methods returns a new paginator and leaves the one you called it on as it was.
