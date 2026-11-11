@@ -373,12 +373,18 @@ type teapot struct{}
 func (teapot) Error() string   { return "short and stout" }
 func (teapot) StatusCode() int { return http.StatusTeapot }
 
-func TestAnErrorChoosesItsStatus(t *testing.T) {
-	handler := func(*web.Request) *web.Response { return web.Fail(fmt.Errorf("brewing: %w", teapot{})) }
+func TestAnErrorChoosesItsStatusAndVisitorsSeeOnlyItsMessage(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		if r.URL.Path == "/forbidden" {
+			return web.Fail(fmt.Errorf("deleting project 7 for tenant acme: %w", &web.Error{Status: http.StatusForbidden, Message: "Only the owner may delete it."}))
+		}
 
-	client(t, handler).GetJSON("/").
-		AssertStatus(http.StatusTeapot).
-		AssertJSON(map[string]any{"message": "brewing: short and stout"})
+		return web.Fail(fmt.Errorf("brewing order 7: %w", teapot{}))
+	})
+
+	c.GetJSON("/").AssertStatus(http.StatusTeapot).AssertJSON(map[string]any{"message": "short and stout"})
+	c.Get("/").AssertStatus(http.StatusTeapot).AssertSee("short and stout").AssertDontSee("order 7")
+	c.GetJSON("/forbidden").AssertForbidden().AssertJSON(map[string]any{"message": "Only the owner may delete it."})
 }
 
 func TestErrorHooksRenderAndWrapResponses(t *testing.T) {

@@ -216,19 +216,28 @@ type Errors struct {
 
 // StatusOf returns the status an error responds with.
 func StatusOf(err error) int {
-	var withStatus interface{ StatusCode() int }
-	if errors.As(err, &withStatus) {
+	status, _ := statusSource(err)
+
+	return status
+}
+
+// statusSource returns err's status, and the error in its chain that chose
+// it. The error is nil when nothing chose one, for a 500.
+func statusSource(err error) (int, error) {
+	if withStatus, ok := errors.AsType[interface {
+		error
+		StatusCode() int
+	}](err); ok {
 		if status := withStatus.StatusCode(); status >= 400 && status < 600 {
-			return status
+			return status, withStatus
 		}
 	}
 
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		return http.StatusRequestEntityTooLarge
+	if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return http.StatusRequestEntityTooLarge, tooLarge
 	}
 
-	return http.StatusInternalServerError
+	return http.StatusInternalServerError, nil
 }
 
 func statusText(status int) string {
@@ -395,21 +404,28 @@ func (r *Request) flashInput(input map[string]any) {
 }
 
 // PublicMessage returns the message an error's response shows the visitor:
-// the error's text, or outside debug mode, "Server Error" for a server error
-// and "Not Found" for a database row that isn't found, whose text names the
-// table.
+// the text of the error that chose the status, without the context wrapped
+// around it, so a 404 wrapped as "loading post 7: %w" shows "Not Found". An
+// [Error] shows its Message, or else its status's text. Outside debug mode,
+// a server error shows "Server Error", and a database row that isn't found
+// shows "Not Found", since its text names the table. In debug mode, a server
+// error that nothing gave a status shows its whole text.
 func PublicMessage(r *Request, err error) string {
-	var withStatus *Error
+	status, source := statusSource(err)
+	debug := r.Config().App.Debug
 	switch {
-	case StatusOf(err) >= 500 && !r.Config().App.Debug:
+	case status >= 500 && !debug:
 		return "Server Error"
-	case errors.As(err, &withStatus):
-		return cmp.Or(withStatus.Message, statusText(withStatus.Status))
-	case errors.Is(err, sql.ErrNoRows) && !r.Config().App.Debug:
+	case source == nil:
+		return err.Error()
+	case errors.Is(source, sql.ErrNoRows) && !debug:
 		return statusText(http.StatusNotFound)
 	}
+	if withStatus, ok := source.(*Error); ok {
+		return cmp.Or(withStatus.Message, statusText(withStatus.Status))
+	}
 
-	return err.Error()
+	return source.Error()
 }
 
 // errorDetail is what debug mode shows of a server error.

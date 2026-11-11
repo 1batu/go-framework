@@ -80,6 +80,8 @@ if err != nil {
 
 The wrapped error keeps its identity, so `errors.Is` and `errors.As` still find it, and it keeps the status it chose.
 
+Context is for you, not your visitors. When Laravel reports an error, it logs the whole message, but a response shows only the message of the error that chose the status. So a wrapped `404` still tells the visitor "Not Found", and context may name IDs and tenants.
+
 <a name="errors-with-their-own-status"></a>
 ### Errors with their own status
 
@@ -110,8 +112,16 @@ if err != nil {
 
 The [database](database.md#handling-errors) works this way: a query that finds no row returns a `*db.NotFoundError`, which responds with a `404`. Its message names the table, so outside debug mode the visitor sees only "Not Found".
 
-> [!WARNING]
-> A response with a status below `500` shows the error's message to the visitor, and that includes any context you wrapped around it. Write those messages for the visitor, and wrap a client error only with words you'd show them.
+A response with a status below `500` shows the message of the error that chose the status, so write that message for the visitor. Context you wrap around the error stays out of the response:
+
+```go
+user, err := store.FindUser(r.Context(), id)
+if err != nil {
+	return web.Fail(fmt.Errorf("loading user %d for the profile page: %w", id, err))
+}
+```
+
+When `store.FindUser` returns `store.ErrNotFound`, the visitor sees "Not Found" and not the user's ID.
 
 <a name="errors-that-build-their-own-response"></a>
 ### Errors that build their own response
@@ -340,7 +350,7 @@ func renderError(r *web.Request, err error) *web.Response {
 }
 ```
 
-`web.StatusOf` returns the status an error responds with. When `Render` builds a page of its own, show `web.PublicMessage(r, err)` rather than `err.Error()`. Outside debug mode, it hides the details of a server error, as Laravel's own page does.
+`web.StatusOf` returns the status an error responds with. When `Render` builds a page of its own, show `web.PublicMessage(r, err)` rather than `err.Error()`. It leaves out wrapped context and, outside debug mode, hides the details of a server error, as Laravel's own page does.
 
 <a name="adjusting-every-error-response"></a>
 ### Adjusting every error response
