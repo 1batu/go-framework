@@ -1,12 +1,15 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
+	"github.com/laravel/go-framework/internal/dot"
 	"github.com/laravel/go-framework/validation"
 )
 
@@ -63,6 +66,77 @@ func (r *Request) ValidateIn(bag string, dst any, more ...validation.Rules) erro
 	}
 
 	return r.check(bag, dst, v)
+}
+
+// ValidateLenient is [Request.Validate] for input that is better dropped
+// than refused, such as a list page's filters from a bookmarked URL. Each
+// field whose value fails its rules or doesn't fit its type is left at its
+// zero value, and the rest are bound:
+//
+//	var filters IssueFilters
+//	if err := r.ValidateLenient(&filters); err != nil {
+//		return web.Fail(err)
+//	}
+//
+// A field fails as a whole, so one bad item empties a list, and a
+// [validation.Sometimes] that fails is left out. The error is only one that
+// stopped validation, such as a rule's failed query, or a body that doesn't
+// parse.
+func (r *Request) ValidateLenient(dst any, more ...validation.Rules) error {
+	err := r.Validate(dst, more...)
+	var invalid *InputError
+	if !errors.As(err, &invalid) {
+		return err
+	}
+
+	target := reflect.ValueOf(dst).Elem()
+	for path := range invalid.Fields.All() {
+		name, _, _ := strings.Cut(path, ".")
+		if field, ok := structField(target, name); ok {
+			field.SetZero()
+		}
+	}
+
+	return nil
+}
+
+// structField returns the field of a struct that input names, looking
+// inside embedded structs as Bind does.
+func structField(target reflect.Value, name string) (reflect.Value, bool) {
+	for i := range target.NumField() {
+		tag, ok := dot.Name(target.Type().Field(i))
+		field := target.Field(i)
+		switch {
+		case !ok:
+		case tag == "":
+			if field.Kind() == reflect.Pointer {
+				if field.IsNil() {
+					continue
+				}
+				field = field.Elem()
+			}
+			if inner, ok := structField(field, name); ok {
+				return inner, true
+			}
+		case tag == name:
+			return field, true
+		}
+	}
+
+	return reflect.Value{}, false
+}
+
+// Invalid returns the response for input that fails a check of the
+// handler's own, such as a date that can't be in the past. It answers as a
+// failed validation does, with the message as the field's error:
+//
+//	if startsOn.Before(today) {
+//		return web.Invalid("starts_on", "The arrival date can't be in the past.")
+//	}
+//
+// For several fields, or a form's named bag, fail with an [InputError].
+func Invalid(field, message string) *Response {
+	return Fail(&InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}})
 }
 
 // check binds the input into dst and runs the validator, and reports every

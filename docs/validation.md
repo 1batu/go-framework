@@ -4,6 +4,7 @@
 - [Validation quickstart](#validation-quickstart)
     - [Defining the input](#defining-the-input)
     - [Optional fields](#optional-fields)
+    - [Fields a request may leave out](#fields-a-request-may-leave-out)
     - [Stopping on a field's first failure](#bail)
     - [Validation responses](#validation-responses)
 - [Displaying errors and old input](#errors-and-old-input)
@@ -11,6 +12,7 @@
 - [Rules from the request](#rules-from-the-request)
     - [Adding errors after validation](#adding-errors-after-validation)
     - [Responding to invalid input yourself](#responding-to-invalid-input-yourself)
+- [Filters that ignore bad values](#lenient-input)
 - [Available rules](#rules)
     - [Presence and acceptance](#presence-and-acceptance)
     - [Text and choices](#text-and-choices)
@@ -125,6 +127,65 @@ func (StorePost) Rules() validation.Rules {
 ```
 
 Laravel's `ConvertEmptyStrings` [middleware](middleware.md) turns an empty text input into `null` before validation runs. Declare an optional field as a pointer, as `Excerpt` is, when your handler needs to tell "left empty" from an empty string. The pointer is `nil` when the field was empty.
+
+<a name="fields-a-request-may-leave-out"></a>
+### Fields a request may leave out
+
+A pointer can't tell a field the request left out from one it sent empty. An HTML form sends every field, so that's usually fine. A JSON `PATCH` request, or an Inertia form that sends only what changed, leaves out the fields the user didn't touch. There, a missing field means "keep the current value", and `null` means "clear it".
+
+Declare those fields as `validation.Sometimes[T]`. When the request leaves a field out, its `Present` is `false`, and validation skips all of its rules, `rule.Required` included. When the request sends it, `Present` is `true`, `Value` holds what it sent, and its rules run as usual:
+
+```go
+package profile
+
+import (
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+)
+
+type EditProfile struct {
+	Name validation.Sometimes[string]  `json:"name"`
+	Bio  validation.Sometimes[*string] `json:"bio"`
+}
+
+func (EditProfile) Rules() validation.Rules {
+	return validation.Rules{
+		"name": {rule.Required, rule.Max(255)},
+		"bio":  {rule.Max(1000)},
+	}
+}
+
+func Update(r *web.Request) *web.Response {
+	var form EditProfile
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	changes := map[string]any{}
+	if name, ok := form.Name.Get(); ok {
+		changes["name"] = name
+	}
+	if bio, ok := form.Bio.Get(); ok {
+		changes["bio"] = bio
+	}
+
+	// Save the changes...
+
+	return web.Back()
+}
+```
+
+| The request | `Name` | `Bio` |
+| --- | --- | --- |
+| Leaves out both fields | Not present | Not present |
+| Sends `name` as `"Taylor"` | Present, `"Taylor"` | Not present |
+| Sends `bio` as `null` or blank | Not present | Present, `nil` |
+| Sends `name` as `null` or blank | Fails: "The name field is required." | Not present |
+
+So `rule.Required` on a `Sometimes` field means "not empty, if sent". A `Sometimes` struct skips the rules of the fields inside it too, so `"address.city": {rule.Required}` applies only when the request sends an `address`.
+
+As JSON, a `Sometimes` is its value. Tag a field `omitzero`, as in `json:"bio,omitzero"`, to leave it out when the request did.
 
 <a name="bail"></a>
 ### Stopping on a field's first failure
@@ -263,7 +324,7 @@ The same approach covers any rule that only applies sometimes. An `if` before th
 <a name="adding-errors-after-validation"></a>
 ### Adding errors after validation
 
-Some checks need more than the rules can express, such as comparing a date with today. To reject the input from your handler, fail with a `web.InputError` that names the field. The user gets the same response as from a failed rule: a redirect back with the errors and old input, or a `422` for a JSON client:
+Some checks need more than the rules can express, such as comparing a date with today. To reject the input from your handler, return `web.Invalid` with the field and its message. The user gets the same response as from a failed rule: a redirect back with the errors and old input, or a `422` for a JSON client:
 
 ```go
 package bookings
@@ -294,9 +355,7 @@ func Store(r *web.Request) *web.Response {
 
 	startsOn, _ := time.Parse(time.DateOnly, form.StartsOn)
 	if startsOn.Before(time.Now().Truncate(24 * time.Hour)) {
-		return web.Fail(&web.InputError{Fields: validation.Errors{
-			{Field: "starts_on", Messages: []string{"The arrival date can't be in the past."}},
-		}})
+		return web.Invalid("starts_on", "The arrival date can't be in the past.")
 	}
 
 	// Store the booking...
@@ -305,16 +364,24 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Name a nested field by its path, such as `items.0.quantity`, and put the form's bag in the error's `Bag` field on a page with [several forms](#pages-with-several-forms).
+Name a nested field by its path, such as `items.0.quantity`. To report several fields at once, or to use a form's bag on a page with [several forms](#pages-with-several-forms), fail with a `web.InputError` of your own:
+
+```go
+return web.Fail(&web.InputError{
+	Bag: "booking",
+	Fields: validation.Errors{
+		{Field: "starts_on", Messages: []string{"The arrival date can't be in the past."}},
+		{Field: "guests", Messages: []string{"Only 4 guests fit in this room."}},
+	},
+})
+```
 
 A `rule.Unique` checks the table before your insert, so two sign-ups with one email address that arrive at the same moment may both pass it. The unique index on the column refuses the second insert, and `db.IsUniqueViolation` lets you answer it as a validation error:
 
 ```go
 _, err := r.DB().Table("users").InsertGetID(r.Context(), db.Values{"email": form.Email})
 if db.IsUniqueViolation(err) {
-	return web.Fail(&web.InputError{Fields: validation.Errors{
-		{Field: "email", Messages: []string{"The email has already been taken."}},
-	}})
+	return web.Invalid("email", "The email has already been taken.")
 }
 if err != nil {
 	return web.Fail(err)
@@ -342,6 +409,51 @@ if err != nil {
 ```
 
 Any other error stopped validation before it could decide, such as a database outage in a [`Unique` rule](#database-records). Pass it to `web.Fail` so that it's reported.
+
+<a name="lenient-input"></a>
+## Filters that ignore bad values
+
+A list page often reads its filters from the query string, as in `/issues?priority=high&assignee=7`. Users bookmark and share those URLs, so a filter may arrive with a value that's no longer valid. Redirecting back doesn't help a user who opened a bookmark, because there's no previous page with a form to show the error on. It's better to drop the bad filter and show the list.
+
+To do that, call `r.ValidateLenient` instead of `r.Validate`. It leaves each field that fails its rules or doesn't fit its type at its zero value, such as an unknown priority or `assignee=abc` for an `int64`, and binds the rest:
+
+```go
+package issues
+
+import (
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+)
+
+type IssueFilters struct {
+	Priority string                       `json:"priority"`
+	Assignee int64                        `json:"assignee"`
+	Search   validation.Sometimes[string] `json:"q,omitzero"`
+	Labels   []int64                      `json:"labels"`
+}
+
+func (IssueFilters) Rules() validation.Rules {
+	return validation.Rules{
+		"priority": {rule.In("low", "high")},
+		"q":        {rule.Max(100)},
+	}
+}
+
+func Index(r *web.Request) *web.Response {
+	var filters IssueFilters
+	if err := r.ValidateLenient(&filters); err != nil {
+		return web.Fail(err)
+	}
+
+	// Query the issues that match the filters...
+
+	return inertia.Render("Issues/Index", inertia.Props{"filters": filters})
+}
+```
+
+`/issues?priority=bogus&assignee=7` reaches the rest of the handler with `Priority` empty and `Assignee` set to `7`. A field fails as a whole, so `labels[]=1&labels[]=urgent` leaves `Labels` empty, and a `Sometimes` field that fails isn't present. `ValidateLenient` returns an error only when validation couldn't run, such as a [`Unique` rule](#database-records) whose query failed.
 
 <a name="rules"></a>
 ## Available rules

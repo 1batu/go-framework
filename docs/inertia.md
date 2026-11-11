@@ -276,7 +276,7 @@ Inertia's form helpers, such as `useForm` and `<Form>`, submit to your handlers 
 
 Validate a form with [`r.Validate`](validation.md). When validation fails, Laravel redirects the visitor back, and the errors arrive in the page's `errors` prop, where Inertia's form helpers read them. Each field has its first message, such as `{"title": "The title field is required."}`.
 
-For an error you find in the handler itself, such as a name that's already taken, fail with a [`web.InputError`](validation.md#rules-from-the-request). It redirects back the same way.
+For an error you find in the handler itself, such as a name that's already taken, return [`web.Invalid`](validation.md#adding-errors-after-validation) with the field and its message. It redirects back the same way.
 
 A form that sends its errors to a named bag, with `r.ValidateIn("login", &form)`, puts them under that name, such as `errors.login.email`. So does a form that sets Inertia's `errorBag` option.
 

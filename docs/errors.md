@@ -207,15 +207,15 @@ return web.Fail(&web.Error{
 <a name="invalid-input"></a>
 ## Invalid input
 
-When input fails [validation](validation.md), or is the wrong type for [`r.Bind`](requests.md#binding-input-to-a-struct), you get a `web.InputError` that names each field and what is wrong with it. Fail with one yourself to reject input for your own reasons:
+When input fails [validation](validation.md), or is the wrong type for [`r.Bind`](requests.md#binding-input-to-a-struct), you get a `web.InputError` that names each field and what is wrong with it. To reject a field for your own reasons, return `web.Invalid` with the field and its message:
 
 ```go
 if store.EmailTaken(r.Context(), input.Email) {
-	return web.Fail(&web.InputError{Fields: validation.Errors{
-		{Field: "email", Messages: []string{"That email is already registered."}},
-	}})
+	return web.Invalid("email", "That email is already registered.")
 }
 ```
+
+For several fields at once, fail with a `web.InputError` of your own, as [Adding errors after validation](validation.md#adding-errors-after-validation) shows.
 
 A client that expects JSON receives a `422` with the messages by field, in the shape that Laravel's frontend libraries read:
 

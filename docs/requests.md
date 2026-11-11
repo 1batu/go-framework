@@ -290,15 +290,11 @@ func Store(r *web.Request) *web.Response {
 
 A field the request doesn't send keeps its zero value. A value of the wrong type, such as `age=abc`, makes `Bind` return an error that answers with a `422 Unprocessable Content` and names the field, so pass the error to `web.Fail` as it is.
 
-`Bind` checks types and nothing else. To check input against rules, such as a required field or a maximum length, use [`r.Validate`](validation.md) instead, which binds the same way. To reject input for a reason of your own, fail with a `web.InputError`, which answers as a failed validation does. The [error handling guide](errors.md#invalid-input) describes what the visitor receives:
+`Bind` checks types and nothing else. To check input against rules, such as a required field or a maximum length, use [`r.Validate`](validation.md) instead, which binds the same way. To reject input for a reason of your own, return `web.Invalid` with the field and its message, which answers as a failed validation does. The [error handling guide](errors.md#invalid-input) describes what the visitor receives:
 
 ```go
-import "github.com/laravel/go-framework/validation"
-
 if input.Email == "" {
-	return web.Fail(&web.InputError{Fields: validation.Errors{
-		{Field: "email", Messages: []string{"The email field is required."}},
-	}})
+	return web.Invalid("email", "The email field is required.")
 }
 ```
 

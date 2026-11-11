@@ -29,6 +29,10 @@ type place struct {
 	// stars are the segments that stand for an item of a list or map, as a
 	// * would in a rule's key.
 	stars []string
+	// sometimes holds the number of segments that lead to each [Sometimes]
+	// on the way, so a field inside one that the input leaves out is
+	// skipped.
+	sometimes []int
 }
 
 // walk follows path through a type, and reports whether the type has the
@@ -36,14 +40,14 @@ type place struct {
 // doesn't have leads to a nil type.
 func walk(t reflect.Type, path string) (place, bool) {
 	var p place
+	depth := 0
 	for segment := range strings.SplitSeq(path, ".") {
 		if t == nil {
 			p.key = append(p.key, part{text: segment, isText: true})
 			continue
 		}
-		for t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
+		t = unwrap(t)
+		depth++
 
 		switch t.Kind() {
 		case reflect.Struct:
@@ -55,6 +59,9 @@ func walk(t reflect.Type, path string) (place, bool) {
 				p.key = append(p.key, part{number: index})
 			}
 			t = field.Type
+			if dot.Sometimes(t) {
+				p.sometimes = append(p.sometimes, depth)
+			}
 		case reflect.Slice, reflect.Array:
 			index, err := strconv.Atoi(segment)
 			if segment != "*" && (err != nil || index < 0) {
@@ -77,9 +84,27 @@ func walk(t reflect.Type, path string) (place, bool) {
 			return p, false
 		}
 	}
+	if t != nil {
+		t = unwrap(t)
+	}
 	p.typ = t
 
 	return p, true
+}
+
+// unwrap returns the type that input fills in t: what a pointer points to,
+// and a [Sometimes]'s value.
+func unwrap(t reflect.Type) reflect.Type {
+	for {
+		switch {
+		case t.Kind() == reflect.Pointer:
+			t = t.Elem()
+		case dot.Sometimes(t):
+			t = t.Field(0).Type
+		default:
+			return t
+		}
+	}
 }
 
 // fieldNamed finds the struct field that input names, as Bind matches it.

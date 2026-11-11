@@ -391,9 +391,7 @@ func Store(r *web.Request) *web.Response {
 
 	_, err := r.DB().Exec(r.Context(), "insert into subscribers (email_address) values (?)", form.Email)
 	if db.IsUniqueViolation(err) {
-		return web.Fail(&web.InputError{Fields: validation.Errors{
-			{Field: "email", Messages: []string{"That email address is already subscribed."}},
-		}})
+		return web.Invalid("email", "That email address is already subscribed.")
 	}
 	if err != nil {
 		return web.Fail(err)

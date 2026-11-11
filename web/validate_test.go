@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -211,4 +212,98 @@ func TestAnEmbeddedFieldThatIsntAStructIsNamedByItsType(t *testing.T) {
 	c.PostJSON("/", map[string]any{"title": "Go", "Tags": "web"}).
 		AssertStatus(http.StatusUnprocessableEntity).
 		AssertJSONPath("errors", map[string][]string{"Tags": {"The tags field must be a list."}})
+}
+
+type editProfile struct {
+	Name    validation.Sometimes[string]  `json:"name,omitzero"`
+	Bio     validation.Sometimes[*string] `json:"bio,omitzero"`
+	Age     validation.Sometimes[int]     `json:"age,omitzero"`
+	Address validation.Sometimes[struct {
+		City string `json:"city"`
+	}] `json:"address,omitzero"`
+}
+
+func (editProfile) Rules() validation.Rules {
+	return validation.Rules{
+		"name":         {rule.Required, rule.Max(5)},
+		"bio":          {rule.Max(10)},
+		"age":          {rule.Max(120)},
+		"address.city": {rule.Required},
+	}
+}
+
+func TestSometimesSkipsTheRulesOfAFieldTheRequestLeavesOut(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		var form editProfile
+		if err := r.Validate(&form); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.JSON(form)
+	})
+
+	c.PatchJSON("/", map[string]any{}).AssertOK().AssertJSON(map[string]any{})
+	c.PatchJSON("/", map[string]any{"name": "Tay", "bio": nil}).AssertOK().AssertJSON(map[string]any{"name": "Tay", "bio": nil})
+
+	c.PatchJSON("/", map[string]any{"name": nil, "address": map[string]any{}}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors.name", []string{"The name field is required."}).
+		AssertJSONPath("errors", map[string]any{
+			"name":         []any{"The name field is required."},
+			"address.city": []any{"The address.city field is required."},
+		})
+
+	// A form sends the age as text, which the rules measure as the number
+	// the field holds.
+	form := c.WithHeader("Accept", "application/json")
+	form.Patch("/", url.Values{"age": {"150"}}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors.age", []string{"The age field must not be greater than 120."})
+	form.Patch("/", url.Values{"age": {"old"}}).
+		AssertJSONPath("errors.age", []string{"The age field must be an integer."})
+}
+
+type issueFilters struct {
+	Priority string                       `json:"priority"`
+	Assignee int64                        `json:"assignee"`
+	Search   validation.Sometimes[string] `json:"q,omitzero"`
+	Labels   []int64                      `json:"labels"`
+}
+
+func (issueFilters) Rules() validation.Rules {
+	return validation.Rules{
+		"priority": {rule.In("low", "high")},
+		"q":        {rule.Max(5)},
+	}
+}
+
+func TestValidateLenientDropsTheFieldsThatFail(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		var filters issueFilters
+		if err := r.ValidateLenient(&filters); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.JSON(filters)
+	})
+
+	c.Get("/?priority=bogus&assignee=7&q=bookmarked&labels[]=1&labels[]=urgent").
+		AssertOK().
+		AssertJSON(map[string]any{"priority": "", "assignee": 7, "labels": []int{}})
+	c.Get("/?priority=high&assignee=me&q=bug&labels[]=1&labels[]=2").
+		AssertOK().
+		AssertJSON(map[string]any{"priority": "high", "assignee": 0, "q": "bug", "labels": []int{1, 2}})
+}
+
+func TestInvalidAnswersAsAFailedValidation(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		return web.Invalid("starts_on", "The arrival date can't be in the past.")
+	})
+
+	c.PostJSON("/", map[string]any{"starts_on": "2020-01-01"}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSON(map[string]any{
+			"message": "The arrival date can't be in the past.",
+			"errors":  map[string]any{"starts_on": []string{"The arrival date can't be in the past."}},
+		})
 }
