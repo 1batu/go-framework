@@ -2,16 +2,43 @@ package laravel
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"strings"
 
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/internal/console"
 )
+
+type dbSeedCommand struct {
+	force    bool
+	database string
+}
+
+func (*dbSeedCommand) Name() string        { return "db:seed" }
+func (*dbSeedCommand) Description() string { return "Seed the database with rows" }
+
+func (*dbSeedCommand) Arguments() []Argument {
+	return []Argument{{Name: "SEEDER", Description: "The seeder to run; omit it to run every seeder"}}
+}
+
+func (s *dbSeedCommand) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&s.force, "force", false, "Run without asking in production")
+	flags.StringVar(&s.database, "database", "", "Seed the connection with this `name`, instead of the default database")
+}
+
+func (s *dbSeedCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	name := ""
+	if len(c.Args) > 0 {
+		name = c.Args[0]
+	}
+
+	return app.seed(ctx, c, s.database, name, s.force)
+}
 
 // seed runs the seeder called name, or every seeder when name is empty, on
 // the connection called database, or the default database when it's empty.
-func (a *App) seed(ctx context.Context, out *console.Output, database, name string, force bool) error {
+func (a *App) seed(ctx context.Context, c *console.Console, database, name string, force bool) error {
 	target, err := a.migrationTarget(database)
 	if err != nil {
 		return err
@@ -22,11 +49,11 @@ func (a *App) seed(ctx context.Context, out *console.Output, database, name stri
 			return err
 		}
 	}
-	if err := a.confirmInProduction(ctx, out, force); err != nil {
+	if err := a.confirmInProduction(ctx, c, force); err != nil {
 		return err
 	}
 
-	return a.runSeeders(ctx, out, target.conn, seeders)
+	return a.runSeeders(ctx, c, target.conn, seeders)
 }
 
 // seeder returns the seeder called name, alone in a list. A name that isn't
@@ -48,16 +75,16 @@ func (a *App) seeder(name string) ([]db.Seeder, error) {
 
 // runSeeders runs the seeders in order, in one transaction, so that when
 // one fails, nothing the run wrote is kept.
-func (a *App) runSeeders(ctx context.Context, out *console.Output, conn *db.DB, seeders []db.Seeder) error {
+func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, seeders []db.Seeder) error {
 	if len(seeders) == 0 {
-		out.Info("No seeders found.")
+		c.Info("No seeders found.")
 
 		return nil
 	}
 
 	err := conn.Transaction(ctx, func(tx *db.DB) error {
 		for _, seeder := range seeders {
-			out.Step("Seeding `" + seeder.Name + "`...")
+			c.Step("Seeding `" + seeder.Name + "`...")
 			if err := seeder.Run(ctx, tx); err != nil {
 				return err
 			}
@@ -68,7 +95,7 @@ func (a *App) runSeeders(ctx context.Context, out *console.Output, conn *db.DB, 
 	if err != nil {
 		return err
 	}
-	out.Success("Database seeded.")
+	c.Success("Database seeded.")
 
 	return nil
 }

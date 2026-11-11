@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/internal/console"
+	"github.com/laravel/go-framework/internal/terminal"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -26,7 +26,7 @@ func newLogger(cfg *config.Config) *slog.Logger {
 	case cfg.Log.Format == "json":
 		handler = slog.NewJSONHandler(os.Stderr, options)
 	case cfg.App.Env == config.Local:
-		handler = requestLines{handler, os.Stderr, console.Detect(os.Stderr)}
+		handler = requestLines{handler, os.Stderr, terminal.Detect(os.Stderr)}
 	}
 
 	return slog.New(web.LogHandler(handler))
@@ -38,7 +38,7 @@ func newLogger(cfg *config.Config) *slog.Logger {
 type requestLines struct {
 	slog.Handler
 	w      io.Writer
-	colors console.Colors
+	colors terminal.Colors
 }
 
 func (h requestLines) Handle(ctx context.Context, record slog.Record) error {
@@ -61,13 +61,13 @@ func (h requestLines) Handle(ctx context.Context, record slog.Record) error {
 		return h.Handler.Handle(ctx, record)
 	}
 
-	tone := map[int64]console.Tone{2: console.Success, 3: console.Info, 4: console.Warning, 5: console.Error}[status/100]
-	elapsed := console.Elapsed(time.Duration(duration * float64(time.Millisecond)))
+	tone := map[int64]terminal.Tone{2: terminal.Success, 3: terminal.Info, 4: terminal.Warning, 5: terminal.Error}[status/100]
+	elapsed := terminal.Elapsed(time.Duration(duration * float64(time.Millisecond)))
 	line := fmt.Sprintf("%s %s  %s  %s\n",
-		console.Accent.Paint(fmt.Sprintf("%-7s", method), h.colors),
+		terminal.Accent.Paint(fmt.Sprintf("%-7s", method), h.colors),
 		path,
 		tone.Paint(strconv.FormatInt(status, 10), h.colors),
-		console.Muted.Paint(elapsed, h.colors),
+		terminal.Muted.Paint(elapsed, h.colors),
 	)
 	_, err := io.WriteString(h.w, line)
 

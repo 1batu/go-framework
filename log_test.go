@@ -10,13 +10,13 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/internal/console"
+	"github.com/laravel/go-framework/internal/terminal"
 	"github.com/laravel/go-framework/routing"
 )
 
 func TestLocalRequestLogLinesAreShort(t *testing.T) {
 	var logged bytes.Buffer
-	logger := slog.New(requestLines{slog.NewTextHandler(&logged, nil), &logged, console.Plain})
+	logger := slog.New(requestLines{slog.NewTextHandler(&logged, nil), &logged, terminal.Plain})
 	t.Chdir(t.TempDir())
 	app, err := New(Options{
 		Config: config.Default(),

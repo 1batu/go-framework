@@ -54,7 +54,7 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	return &Client{Client: webtest.New(t, app), t: t, db: app.DB(), cfg: app.Config(), sessions: sessions}
+	return &Client{Client: webtest.New(t, app), t: t, db: app.DB(), cfg: app.Config(), sessions: sessions, app: app}
 }
 
 // Env gives the application's packages these environment variables, in

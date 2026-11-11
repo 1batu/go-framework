@@ -3,27 +3,23 @@ package laravel
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"errors"
+	"flag"
 	"fmt"
-	"io/fs"
+	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
+	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
-	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/crypt"
-	"github.com/laravel/go-framework/internal/console"
-	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/internal/terminal"
 )
 
 // Run builds the application that options describe and runs the command
@@ -35,8 +31,9 @@ import (
 //
 // When the application can't be built or the command fails, Run prints the
 // error to standard error and exits with status 1, or with status 2 when the
-// command line is wrong. A command that stops because the process was told
-// to stop exits with status 130 and prints nothing.
+// command line is wrong. A command that returns a [console.ExitError] exits
+// with its code, and one that stops because the process was told to stop
+// exits with status 130.
 func Run(options Options) {
 	app, err := New(options)
 	if err == nil {
@@ -46,17 +43,14 @@ func Run(options Options) {
 		return
 	}
 
-	switch {
-	case errors.Is(err, errInterrupted):
-		os.Exit(130)
-	case errors.Is(err, errCancelled):
-		os.Exit(1)
+	code := 1
+	if exit, ok := errors.AsType[*console.ExitError](err); ok {
+		code, err = exit.Code, exit.Err
 	}
-	console.New(os.Stdout, os.Stderr).Error(err.Error())
-	if errors.As(err, new(usageError)) {
-		os.Exit(2)
+	if err != nil {
+		console.New(nil, os.Stdout, os.Stderr).Error(err.Error())
 	}
-	os.Exit(1)
+	os.Exit(code)
 }
 
 // Run runs the command the command line names and returns when it is done.
@@ -77,19 +71,24 @@ func (a *App) Run(ctx context.Context) error {
 		return err
 	}
 
-	out := console.New(os.Stdout, os.Stderr)
-	out.Input = console.TerminalInput(os.Stdin)
-
-	return a.run(ctx, filepath.Base(os.Args[0]), os.Args[1:], out)
+	return a.run(ctx, filepath.Base(os.Args[0]), os.Args[1:], console.New(os.Stdin, os.Stdout, os.Stderr))
 }
 
-func (a *App) run(ctx context.Context, program string, args []string, out *console.Output) error {
+// Call runs a command line, such as "migrate", "--force", with c as its
+// console, and returns the command's error. A command line without a
+// command serves the application, as [App.Run] does. Unlike Run, Call
+// doesn't listen for signals: the command stops when ctx ends.
+func (a *App) Call(ctx context.Context, c *console.Console, args ...string) error {
+	return a.call(ctx, filepath.Base(os.Args[0]), args, c)
+}
+
+func (a *App) run(ctx context.Context, program string, args []string, c *console.Console) error {
 	signalled, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Once the first signal ends the context, a second ends the process.
 	context.AfterFunc(signalled, stop)
 
-	err := a.runCommand(signalled, program, args, out)
+	err := a.call(signalled, program, args, c)
 	if errors.Is(err, context.Canceled) && signalled.Err() != nil && ctx.Err() == nil {
 		return errInterrupted
 	}
@@ -99,9 +98,9 @@ func (a *App) run(ctx context.Context, program string, args []string, out *conso
 
 // errInterrupted is a command that stopped because the process was told to
 // stop. It exits with status 130 and prints nothing more.
-var errInterrupted = errors.New("laravel: the command was interrupted")
+var errInterrupted = console.Exit(130)
 
-func (a *App) runCommand(ctx context.Context, program string, args []string, out *console.Output) error {
+func (a *App) call(ctx context.Context, program string, args []string, c *console.Console) error {
 	name := "serve"
 	switch {
 	case len(args) == 0:
@@ -111,241 +110,235 @@ func (a *App) runCommand(ctx context.Context, program string, args []string, out
 		name, args = args[0], args[1:]
 	}
 
-	commands := a.commands(ctx, program, out)
-	command := find(commands, name)
+	command := find(a.commands(program), name)
 	if command == nil {
 		return unknownCommand(program, name)
 	}
-	if command.raw {
-		if len(args) > 0 && isHelp(args[0]) {
-			return out.Line(command.help(program, out.Stdout))
-		}
+	// Each run sets the options on a copy, so one run's options don't
+	// stay for the next, and tests may run a command at the same time.
+	command = fresh(command)
 
-		return command.run(args)
-	}
-
-	rest, help, err := command.parse(program, args)
+	flags, global := declare(command)
+	rest, help, err := parse(program, command, flags, args)
 	switch {
 	case err != nil:
 		return err
 	case help:
-		return out.Line(command.help(program, out.Stdout))
+		_, err := io.WriteString(c.Stdout(), commandHelp(program, command, flags, terminal.Detect(c.Stdout()))+"\n")
+
+		return err
 	}
 
-	return command.run(rest)
-}
-
-// commands returns Laravel's commands and the application's own, with their
-// options bound to the values that run reads.
-func (a *App) commands(ctx context.Context, program string, out *console.Output) []*command {
-	server := a.Config().Server
-	host, port := server.Host, server.Port
-	var filter routeFilter
-	var asJSON, withMiddleware, show, force, seed bool
-	var create, table, database string
-
-	var commands []*command
-	commands = []*command{
-		{
-			name:         "help",
-			description:  "Display help for a command",
-			argument:     "COMMAND",
-			argumentHelp: "The command to describe; omit it to list all commands",
-			run: func(args []string) error {
-				if len(args) == 0 {
-					return out.Line(listing(program, commands, out.Stdout))
-				}
-
-				command := find(commands, args[0])
-				if command == nil {
-					return unknownCommand(program, args[0])
-				}
-
-				return out.Line(command.help(program, out.Stdout))
-			},
-		},
-		{
-			name:        "list",
-			description: "List the available commands",
-			run:         func([]string) error { return out.Line(listing(program, commands, out.Stdout)) },
-		},
-		{
-			name:        "serve",
-			description: "Serve the application",
-			options: []option{
-				stringOption("host", "ADDRESS", "The address to listen on, instead of the server configuration's", &host),
-				{name: "port", value: "PORT", help: "The port to listen on, instead of the server configuration's", set: func(value string) error {
-					number, err := strconv.Atoi(value)
-					switch {
-					case err != nil && !errors.Is(err, strconv.ErrRange):
-						return errors.New("expected a whole number")
-					case err != nil || number < 0 || number > 65535:
-						return errors.New("expected a number from 0 to 65535")
-					}
-					port = number
-
-					return nil
-				}},
-			},
-			run: func([]string) error {
-				return a.serve(ctx, net.JoinHostPort(host, strconv.Itoa(port)), out)
-			},
-		},
-		{
-			name:        "route:list",
-			description: "List registered routes",
-			options: []option{
-				boolOption("json", "Print the routes as JSON", &asJSON),
-				stringOption("path", "TEXT", "Only include URIs containing this text", &filter.path),
-				stringOption("name", "TEXT", "Only include names containing this text", &filter.name),
-				stringOption("handler", "TEXT", "Only include handlers containing this text", &filter.handler),
-				stringOption("method", "METHOD", "Only include routes that answer this method", &filter.method),
-				boolOption("middleware", "Show each route's middleware under its handler", &withMiddleware),
-			},
-			run: func([]string) error { return a.listRoutes(out, filter, asJSON, withMiddleware) },
-		},
-		{
-			name:        "key:generate",
-			description: "Generate an application key",
-			options: []option{
-				boolOption("show", "Print the key without changing `.env`", &show),
-				boolOption("force", "Replace an existing key, making previously encrypted data unreadable", &force),
-			},
-			run: func([]string) error { return a.generateKey(out, show, force) },
-		},
-		{
-			name:        "cache:clear",
-			description: "Clear the application cache",
-			run:         func([]string) error { return a.clearCache(ctx, out) },
-		},
-		{
-			name:        "migrate",
-			description: "Run the database migrations",
-			options: []option{
-				boolOption("force", "Run without asking in production, and create a missing database", &force),
-				stringOption("database", "NAME", "The connection to migrate, instead of the default database", &database),
-				boolOption("seed", "Run the seeders after migrating", &seed),
-			},
-			run: func([]string) error { return a.migrate(ctx, out, database, force, false, seed) },
-		},
-		{
-			name:        "migrate:fresh",
-			description: "Drop all tables and run every migration",
-			options: []option{
-				boolOption("force", "Run without asking in production, and create a missing database", &force),
-				stringOption("database", "NAME", "The connection to migrate, instead of the default database", &database),
-				boolOption("seed", "Run the seeders after migrating", &seed),
-			},
-			run: func([]string) error { return a.migrate(ctx, out, database, force, true, seed) },
-		},
-		{
-			name:        "migrate:status",
-			description: "Show whether each migration has run",
-			options:     []option{stringOption("database", "NAME", "The connection to read, instead of the default database", &database)},
-			run:         func([]string) error { return a.migrationStatus(ctx, out, database) },
-		},
-		{
-			name:         "db:seed",
-			description:  "Seed the database with rows",
-			argument:     "SEEDER",
-			argumentHelp: "The seeder to run; omit it to run every seeder",
-			options: []option{
-				boolOption("force", "Run without asking in production", &force),
-				stringOption("database", "NAME", "The connection to seed, instead of the default database", &database),
-			},
-			run: func(args []string) error {
-				name := ""
-				if len(args) > 0 {
-					name = args[0]
-				}
-
-				return a.seed(ctx, out, database, name, force)
-			},
-		},
-		{
-			name:         "make:migration",
-			description:  "Create a migration",
-			argument:     "NAME",
-			argumentHelp: "The migration's name: create_posts_table creates posts, and add_slug_to_posts_table changes it",
-			required:     true,
-			options: []option{
-				stringOption("create", "TABLE", "The table the migration creates", &create),
-				stringOption("table", "TABLE", "The table the migration changes", &table),
-			},
-			run: func(args []string) error { return a.makeMigration(out, args[0], create, table) },
-		},
+	switch {
+	case global.quiet:
+		c.Verbosity = console.Quiet
+	case global.verbose:
+		c.Verbosity = console.Verbose
 	}
+	if global.noInteraction {
+		c.Input = nil
+	}
+	c.Args = rest
 
-	// help and list read commands when they run, so they see these too.
-	commands = append(commands, a.own(ctx)...)
-
-	return commands
+	return command.Run(ctx, a, c)
 }
 
-// A Command is a command of the application's own, which it runs by name,
-// as it runs migrate. Add one with [Options.Commands]:
+// A Command is a command that the application runs by name, as it runs
+// migrate. Add one with [Options.Commands]:
 //
-//	laravel.Command{
-//		Name:        "posts:prune",
-//		Description: "Delete drafts that nobody has edited in a month",
-//		Run: func(ctx context.Context, app *laravel.App, args []string) error {
-//			_, err := app.DB().Exec(ctx, "delete from posts where published_at is null and updated_at < ?", time.Now().AddDate(0, -1, 0))
-//
-//			return err
-//		},
+//	// PrunePosts deletes stale drafts.
+//	type PrunePosts struct {
+//		days int
 //	}
-type Command struct {
+//
+//	func (*PrunePosts) Name() string        { return "posts:prune" }
+//	func (*PrunePosts) Description() string { return "Delete drafts that nobody has edited in a while" }
+//
+//	func (p *PrunePosts) Flags(flags *flag.FlagSet) {
+//		flags.IntVar(&p.days, "days", 30, "Delete drafts last edited more than this many `days` ago")
+//	}
+//
+//	func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+//		deleted, err := app.DB().Table("posts").WhereNull("published_at").
+//			Where("updated_at", "<", time.Now().AddDate(0, 0, -p.days)).Delete(ctx)
+//		c.Success(fmt.Sprintf("Deleted %d drafts.", deleted))
+//
+//		return err
+//	}
+//
+// A command with options also has a method Flags(flags *flag.FlagSet),
+// which declares them, usually bound to the command's fields. Laravel
+// parses them before Run, lists them in the command's help, and exits with
+// status 2 on a mistake. Every command also accepts -q, -v, -n, and -h, so
+// a command can't declare options with those names.
+//
+// A command that takes arguments, such as a post's ID, also has a method
+// Arguments() []Argument, which describes them. Run reads them in
+// [console.Console.Args]. A command without the method takes none.
+//
+// A command that is a pointer to a struct runs as a copy of the struct, so
+// the options of one run don't stay for the next.
+type Command interface {
 	// Name is the name the command line uses, such as posts:prune. A
 	// colon groups the command with others of the same prefix in list.
-	Name string
-	// Description is the command's line in list and the first line of its
-	// help.
-	Description string
-	// Run runs the command with the arguments after its name. Parse
-	// options with a flag.FlagSet of your own. The context ends when the
-	// process gets SIGINT or SIGTERM. An error is printed and exits with
-	// status 1, except one that wraps the context's error after a signal,
-	// which exits with status 130 and prints nothing.
-	Run func(ctx context.Context, app *App, args []string) error
+	Name() string
+	// Description is the command's line in list and the first line of
+	// its help.
+	Description() string
+	// Run runs the command. The context ends when the process gets
+	// SIGINT or SIGTERM. An error is printed and exits with status 1,
+	// except a [console.ExitError], which exits with its code, and one
+	// that wraps the context's error after a signal, which exits with
+	// status 130 and prints nothing.
+	Run(ctx context.Context, app *App, c *console.Console) error
 }
 
-// own returns the application's own commands, with their arguments passed
-// to Run as they are.
-func (a *App) own(ctx context.Context) []*command {
-	commands := make([]*command, 0, len(a.ownCommands))
-	for _, own := range a.ownCommands {
-		commands = append(commands, &command{
-			name:         own.Name,
-			description:  own.Description,
-			argument:     "ARGS",
-			argumentHelp: "The command's arguments and options",
-			raw:          true,
-			run:          func(args []string) error { return own.Run(ctx, a, args) },
-		})
+// An Argument is one of a command's arguments, as its help describes it.
+type Argument struct {
+	// Name is the argument's name in help, such as ID.
+	Name string
+	// Description explains the argument.
+	Description string
+	// Required makes the argument one the command can't run without.
+	Required bool
+	// Many lets the last argument take any number of values, such as
+	// several IDs.
+	Many bool
+}
+
+type flagged interface {
+	Flags(flags *flag.FlagSet)
+}
+
+type withArguments interface {
+	Arguments() []Argument
+}
+
+// arguments returns the arguments the command describes.
+func arguments(c Command) []Argument {
+	if described, ok := c.(withArguments); ok {
+		return described.Arguments()
 	}
 
-	return commands
+	return nil
+}
+
+// fresh returns a copy of the command when it is a pointer to a struct.
+func fresh(c Command) Command {
+	v := reflect.ValueOf(c)
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return c
+	}
+	copied := reflect.New(v.Elem().Type())
+	copied.Elem().Set(v.Elem())
+
+	return copied.Interface().(Command)
+}
+
+// globalOptions are the options every command accepts.
+type globalOptions struct {
+	quiet, verbose, noInteraction bool
+}
+
+// global are the names of the options every command accepts, which help
+// lists apart from the command's own.
+var global = []struct{ short, long, help string }{
+	{"q", "quiet", "Print only errors"},
+	{"v", "verbose", "Print more detail"},
+	{"n", "no-interaction", "Answer every prompt with its default"},
+	{"h", "help", "Print help"},
+}
+
+func isGlobal(name string) bool {
+	return slices.ContainsFunc(global, func(g struct{ short, long, help string }) bool { return g.short == name || g.long == name })
+}
+
+// declare returns the flag set with the command's options and the options
+// every command accepts.
+func declare(c Command) (*flag.FlagSet, *globalOptions) {
+	flags := flag.NewFlagSet(c.Name(), flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	if declared, ok := c.(flagged); ok {
+		declared.Flags(flags)
+	}
+
+	options := &globalOptions{}
+	for _, name := range []string{"q", "quiet"} {
+		flags.BoolVar(&options.quiet, name, false, "")
+	}
+	for _, name := range []string{"v", "verbose"} {
+		flags.BoolVar(&options.verbose, name, false, "")
+	}
+	for _, name := range []string{"n", "no-interaction"} {
+		flags.BoolVar(&options.noInteraction, name, false, "")
+	}
+
+	return flags, options
+}
+
+// checkFlags reports a command whose options can't be declared, or that
+// declares one that every command has.
+func checkFlags(c Command, from string) (err error) {
+	if _, ok := c.(flagged); !ok {
+		return nil
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("laravel: the options of the command %s from %s can't be declared: %v", c.Name(), from, recovered)
+		}
+	}()
+
+	flags := flag.NewFlagSet(c.Name(), flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	fresh(c).(flagged).Flags(flags)
+
+	var errs []error
+	flags.VisitAll(func(f *flag.Flag) {
+		if isGlobal(f.Name) {
+			errs = append(errs, fmt.Errorf("laravel: the command %s from %s has the option %s, which every command has: give it another name", c.Name(), from, optionName(f.Name)))
+		}
+	})
+
+	return errors.Join(errs...)
+}
+
+// optionName returns an option as the command line writes it: -f for a
+// one-letter option, and --force for the others.
+func optionName(name string) string {
+	if len(name) == 1 {
+		return "-" + name
+	}
+
+	return "--" + name
 }
 
 // checkCommands returns the commands of the packages and the application,
 // with the application's in place of a package's of the same name. The
 // error names each command that can't be added.
-func checkCommands(packages, application []Command, builtIn []*command) ([]Command, error) {
+func checkCommands(packages, application []Command, builtIn []Command) ([]Command, error) {
 	var commands []Command
 	var errs []error
 	add := func(from string, c Command, replace bool) {
-		switch at := slices.IndexFunc(commands, func(other Command) bool { return other.Name == c.Name }); {
-		case c.Name == "" || strings.ContainsAny(c.Name, " \t") || strings.HasPrefix(c.Name, "-"):
-			errs = append(errs, fmt.Errorf("laravel: %s has a command named %q: give it a name without spaces, such as posts:prune", from, c.Name))
-		case c.Run == nil:
-			errs = append(errs, fmt.Errorf("laravel: the command %s from %s has no Run function", c.Name, from))
-		case find(builtIn, c.Name) != nil:
-			errs = append(errs, fmt.Errorf("laravel: %s has a command named %s, which is one of Laravel's: give it another name", from, c.Name))
+		if c == nil {
+			errs = append(errs, fmt.Errorf("laravel: %s has a nil command", from))
+			return
+		}
+
+		name := c.Name()
+		switch at := slices.IndexFunc(commands, func(other Command) bool { return other.Name() == name }); {
+		case name == "" || strings.ContainsAny(name, " \t") || strings.HasPrefix(name, "-"):
+			errs = append(errs, fmt.Errorf("laravel: %s has a command named %q: give it a name without spaces, such as posts:prune", from, name))
+		case find(builtIn, name) != nil:
+			errs = append(errs, fmt.Errorf("laravel: %s has a command named %s, which is one of Laravel's: give it another name", from, name))
 		case at >= 0 && replace:
 			commands[at] = c
 		case at >= 0:
-			errs = append(errs, fmt.Errorf("laravel: %s has a command named %s, which another command already has", from, c.Name))
+			errs = append(errs, fmt.Errorf("laravel: %s has a command named %s, which another command already has", from, name))
 		default:
+			if err := checkFlags(c, from); err != nil {
+				errs = append(errs, err)
+				return
+			}
 			commands = append(commands, c)
 		}
 	}
@@ -357,59 +350,17 @@ func checkCommands(packages, application []Command, builtIn []*command) ([]Comma
 	for i, c := range application {
 		// The application's commands replace a package's, but not each
 		// other.
-		replace := slices.IndexFunc(commands[:fromPackages], func(other Command) bool { return other.Name == c.Name }) >= 0 &&
-			!slices.ContainsFunc(application[:i], func(other Command) bool { return other.Name == c.Name })
+		named := func(other Command) bool { return other != nil && c != nil && other.Name() == c.Name() }
+		replace := slices.IndexFunc(commands[:fromPackages], named) >= 0 && !slices.ContainsFunc(application[:i], named)
 		add("Options.Commands", c, replace)
 	}
 
 	return commands, errors.Join(errs...)
 }
 
-// A command is one of the application's commands.
-type command struct {
-	name, description string
-	// argument names the command's argument, such as COMMAND, and
-	// argumentHelp explains it. Most commands take none.
-	argument, argumentHelp string
-	// required makes the argument one the command can't run without.
-	required bool
-	// raw passes every argument to run as it is, for the application's own
-	// commands, which parse their options themselves.
-	raw     bool
-	options []option
-	// run runs the command with the arguments that aren't options.
-	run func(args []string) error
-}
-
-// An option is one of a command's options, such as --port.
-type option struct {
-	name string
-	// value names the option's value, such as PORT. A switch, such as
-	// --json, has none.
-	value string
-	help  string
-	set   func(value string) error
-}
-
-func boolOption(name, help string, to *bool) option {
-	return option{name: name, help: help, set: func(string) error {
-		*to = true
-
-		return nil
-	}}
-}
-
-func stringOption(name, value, help string, to *string) option {
-	return option{name: name, value: value, help: help, set: func(value string) error {
-		*to = value
-
-		return nil
-	}}
-}
-
-func find(commands []*command, name string) *command {
+func find(commands []Command, name string) Command {
 	for _, command := range commands {
-		if command.name == name {
+		if command.Name() == name {
 			return command
 		}
 	}
@@ -434,64 +385,102 @@ func (e usageError) Error() string {
 	return text + "\n\nFor more information, try `--help`."
 }
 
+// usage returns the error that exits with status 2 for a usage mistake.
+func usage(err usageError) error {
+	return &console.ExitError{Code: 2, Err: err}
+}
+
 func unknownCommand(program, name string) error {
-	return usageError{fmt.Sprintf("unknown command `%s`", name), program + " [OPTIONS] <COMMAND>"}
+	return usage(usageError{fmt.Sprintf("unknown command `%s`", name), program + " [OPTIONS] <COMMAND>"})
 }
 
 // parse sets the options in args and returns the arguments that aren't
-// options. help reports whether args ask for the command's help.
-func (c *command) parse(program string, args []string) (rest []string, help bool, err error) {
+// options. help reports whether args ask for the command's help. Options
+// take one dash or two, as Go's flag package accepts them, and may come
+// before or after the arguments. Everything after -- is an argument.
+func parse(program string, c Command, flags *flag.FlagSet, args []string) (rest []string, help bool, err error) {
 	unexpected := func(format string, values ...any) error {
-		return usageError{fmt.Sprintf(format, values...), c.usage(program, console.Plain)}
+		return usage(usageError{fmt.Sprintf(format, values...), usageLine(program, c, terminal.Plain)})
 	}
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--" {
+			rest = append(rest, args[i+1:]...)
+			break
+		}
 		if isHelp(arg) {
 			return nil, true, nil
 		}
-		if !strings.HasPrefix(arg, "-") {
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
 			rest = append(rest, arg)
 			continue
 		}
 
-		// Options take one dash or two, as Go's flag package accepts them.
 		name, value, hasValue := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(arg, "-"), "-"), "=")
-		at := slices.IndexFunc(c.options, func(option option) bool { return option.name == name })
-		if at < 0 {
+		f := flags.Lookup(name)
+		if f == nil {
 			given, _, _ := strings.Cut(arg, "=")
 
 			return nil, false, unexpected("unexpected argument `%s`", given)
 		}
-		option := c.options[at]
 
 		switch {
-		case option.value == "" && hasValue:
-			return nil, false, unexpected("unexpected value `%s` for `--%s`; no more values were expected", value, name)
-		case option.value != "" && !hasValue:
-			if i+1 == len(args) || strings.HasPrefix(args[i+1], "-") {
-				return nil, false, usageError{message: fmt.Sprintf("argument `--%s` requires a value", name)}
-			}
+		case isBool(f) && !hasValue:
+			value = "true"
+		case !hasValue && (i+1 == len(args) || strings.HasPrefix(args[i+1], "-")):
+			return nil, false, usage(usageError{message: fmt.Sprintf("argument `%s` requires a value", optionName(name))})
+		case !hasValue:
 			i++
 			value = args[i]
 		}
 
-		if err := option.set(value); err != nil {
-			return nil, false, usageError{message: fmt.Sprintf("invalid value `%s` for `--%s`\n%s", value, name, err)}
+		if err := flags.Set(name, value); err != nil {
+			return nil, false, usage(usageError{message: fmt.Sprintf("invalid value `%s` for `%s`\n%s", value, optionName(name), explain(f, err))})
 		}
 	}
 
-	if len(rest) > 0 && c.argument == "" {
-		return nil, false, unexpected("unexpected argument `%s`", rest[0])
+	described := arguments(c)
+	required := 0
+	for _, argument := range described {
+		if argument.Required {
+			required++
+		}
 	}
-	if len(rest) > 1 {
-		return nil, false, unexpected("unexpected argument `%s`", rest[1])
-	}
-	if len(rest) == 0 && c.required {
-		return nil, false, unexpected("missing required argument `<%s>`", c.argument)
+	many := len(described) > 0 && described[len(described)-1].Many
+	switch {
+	case len(rest) < required:
+		return nil, false, unexpected("missing required argument `<%s>`", described[len(rest)].Name)
+	case len(rest) > len(described) && !many:
+		return nil, false, unexpected("unexpected argument `%s`", rest[len(described)])
 	}
 
 	return rest, false, nil
+}
+
+func isBool(f *flag.Flag) bool {
+	b, ok := f.Value.(interface{ IsBoolFlag() bool })
+
+	return ok && b.IsBoolFlag()
+}
+
+// explain says what an option's value should have been. An option of the
+// command's own type explains with its error.
+func explain(f *flag.Flag, err error) string {
+	if getter, ok := f.Value.(flag.Getter); ok {
+		switch getter.Get().(type) {
+		case int, int64, uint, uint64:
+			return "expected a whole number"
+		case float64:
+			return "expected a number"
+		case bool:
+			return "expected true or false"
+		case time.Duration:
+			return "expected a duration, such as 90s or 5m"
+		}
+	}
+
+	return err.Error()
 }
 
 // isHelp reports whether arg asks for help: -h, -help, or --help.
@@ -499,48 +488,72 @@ func isHelp(arg string) bool {
 	return arg == "-h" || arg == "-help" || arg == "--help"
 }
 
-// usage returns the command's usage line, such as app route:list [OPTIONS].
-func (c *command) usage(program string, colors console.Colors) string {
-	usage := console.Accent.Paint(program+" "+c.name, colors) + " " + console.Muted.Paint("[OPTIONS]", colors)
-	if c.argument != "" {
-		usage += " " + console.Muted.Paint(c.argumentName(), colors)
+// usageLine returns the command's usage line, such as app make:migration
+// [OPTIONS] <NAME>.
+func usageLine(program string, c Command, colors terminal.Colors) string {
+	line := terminal.Accent.Paint(program+" "+c.Name(), colors) + " " + terminal.Muted.Paint("[OPTIONS]", colors)
+	for _, argument := range arguments(c) {
+		line += " " + terminal.Muted.Paint(argumentName(argument), colors)
 	}
 
-	return usage
+	return line
 }
 
-// argumentName returns the argument as usage shows it: <NAME> when it is
-// required, and [NAME] when it isn't.
-func (c *command) argumentName() string {
-	if c.required {
-		return "<" + c.argument + ">"
+// argumentName returns an argument as usage shows it: <NAME> when it is
+// required, [NAME] when it isn't, and with ... when it takes many values.
+func argumentName(argument Argument) string {
+	name := "[" + argument.Name + "]"
+	if argument.Required {
+		name = "<" + argument.Name + ">"
+	}
+	if argument.Many {
+		name += "..."
 	}
 
-	return "[" + c.argument + "]"
+	return name
 }
 
-// help returns the command's help: its description, usage, argument, and
-// options, each option's help on a line below it.
-func (c *command) help(program string, colors console.Colors) string {
-	heading := func(text string) string { return console.Bold(text, colors) }
-	accent := func(text string) string { return console.Accent.Paint(text, colors) }
+// commandHelp returns the command's help: its description, usage,
+// arguments, and options, each option's help on a line below it.
+func commandHelp(program string, c Command, flags *flag.FlagSet, colors terminal.Colors) string {
+	heading := func(text string) string { return terminal.Bold(text, colors) }
+	accent := func(text string) string { return terminal.Accent.Paint(text, colors) }
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n\n%s %s\n\n", c.description, heading("Usage:"), c.usage(program, colors))
+	fmt.Fprintf(&b, "%s\n\n%s %s\n\n", c.Description(), heading("Usage:"), usageLine(program, c, colors))
 
-	if c.argument != "" {
-		fmt.Fprintf(&b, "%s\n  %s\n          %s\n\n", heading("Arguments:"), console.Muted.Paint(c.argumentName(), colors), c.argumentHelp)
+	if described := arguments(c); len(described) > 0 {
+		b.WriteString(heading("Arguments:") + "\n")
+		for _, argument := range described {
+			fmt.Fprintf(&b, "  %s\n          %s\n\n", terminal.Muted.Paint(argumentName(argument), colors), argument.Description)
+		}
 	}
 
 	b.WriteString(heading("Options:") + "\n")
-	for _, option := range c.options {
-		name := "      " + accent("--"+option.name)
-		if option.value != "" {
-			name += " " + console.Muted.Paint("<"+option.value+">", colors)
+	flags.VisitAll(func(f *flag.Flag) {
+		if isGlobal(f.Name) {
+			return
 		}
-		fmt.Fprintf(&b, "%s\n          %s\n\n", name, option.help)
+
+		value, help := flag.UnquoteUsage(f)
+		name := "      " + accent(optionName(f.Name))
+		if len(f.Name) == 1 {
+			name = "  " + accent(optionName(f.Name))
+		}
+		if !isBool(f) && value != "" {
+			name += " " + terminal.Muted.Paint("<"+strings.ToUpper(value)+">", colors)
+		}
+		if !slices.Contains([]string{"", "0", "false", "0s", "[]"}, f.DefValue) {
+			help += " " + terminal.Muted.Paint("[default: "+f.DefValue+"]", colors)
+		}
+		fmt.Fprintf(&b, "%s\n          %s\n\n", name, help)
+	})
+	for i, option := range global {
+		fmt.Fprintf(&b, "  %s, %s\n          %s", accent("-"+option.short), accent("--"+option.long), option.help)
+		if i < len(global)-1 {
+			b.WriteString("\n\n")
+		}
 	}
-	fmt.Fprintf(&b, "  %s, %s\n          Print help", accent("-h"), accent("--help"))
 
 	return b.String()
 }
@@ -548,9 +561,9 @@ func (c *command) help(program string, colors console.Colors) string {
 // listing returns the commands' listing, which help and list show: the
 // commands without a namespace first, then each namespace's commands
 // under its name, in alphabetical order.
-func listing(program string, commands []*command, colors console.Colors) string {
-	namespace := func(command *command) string {
-		namespace, _, found := strings.Cut(command.name, ":")
+func listing(program string, commands []Command, colors terminal.Colors) string {
+	namespace := func(command Command) string {
+		namespace, _, found := strings.Cut(command.Name(), ":")
 		if !found {
 			return ""
 		}
@@ -559,23 +572,30 @@ func listing(program string, commands []*command, colors console.Colors) string 
 	}
 
 	sorted := slices.Clone(commands)
-	slices.SortFunc(sorted, func(a, b *command) int {
-		return cmp.Or(cmp.Compare(namespace(a), namespace(b)), cmp.Compare(a.name, b.name))
+	slices.SortFunc(sorted, func(a, b Command) int {
+		return cmp.Or(cmp.Compare(namespace(a), namespace(b)), cmp.Compare(a.Name(), b.Name()))
 	})
 
-	width := len("-h, --help")
+	options := make([]string, len(global))
+	width := 0
+	for i, option := range global {
+		options[i] = "-" + option.short + ", --" + option.long
+		width = max(width, len(options[i]))
+	}
 	for _, command := range commands {
-		width = max(width, len(command.name))
+		width = max(width, len(command.Name()))
 	}
 
-	heading := func(text string) string { return console.Bold(text, colors) }
-	accent := func(text string) string { return console.Accent.Paint(text, colors) }
-	muted := func(text string) string { return console.Muted.Paint(text, colors) }
+	heading := func(text string) string { return terminal.Bold(text, colors) }
+	accent := func(text string) string { return terminal.Accent.Paint(text, colors) }
+	muted := func(text string) string { return terminal.Muted.Paint(text, colors) }
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "Laravel for Go\n\n%s %s %s %s\n\n", heading("Usage:"), accent(program), muted("[OPTIONS]"), muted("<COMMAND>"))
-	fmt.Fprintf(&b, "%s\n  %s, %s%s  Print help\n\n", heading("Options:"), accent("-h"), accent("--help"), strings.Repeat(" ", width-len("-h, --help")))
-	b.WriteString(heading("Commands:"))
+	fmt.Fprintf(&b, "Laravel for Go\n\n%s %s %s %s\n\n%s", heading("Usage:"), accent(program), muted("[OPTIONS]"), muted("<COMMAND>"), heading("Options:"))
+	for i, option := range global {
+		fmt.Fprintf(&b, "\n  %s  %s", accent(fmt.Sprintf("%-*s", width, options[i])), option.help)
+	}
+	b.WriteString("\n\n" + heading("Commands:"))
 
 	previous := ""
 	for _, command := range sorted {
@@ -583,202 +603,8 @@ func listing(program string, commands []*command, colors console.Colors) string 
 			b.WriteString("\n\n" + heading(" "+group))
 			previous = group
 		}
-		fmt.Fprintf(&b, "\n  %s  %s", accent(fmt.Sprintf("%-*s", width, command.name)), command.description)
+		fmt.Fprintf(&b, "\n  %s  %s", accent(fmt.Sprintf("%-*s", width, command.Name())), command.Description())
 	}
 
 	return b.String()
-}
-
-// routeFilter is what route:list's options keep. Empty fields keep every
-// route.
-type routeFilter struct {
-	path, method, name, handler string
-}
-
-func (f routeFilter) keeps(route web.Route) bool {
-	answers := len(route.Methods) == 0 || slices.ContainsFunc(route.Methods, func(method string) bool {
-		return strings.EqualFold(method, f.method)
-	})
-
-	return strings.Contains(route.URI, f.path) && strings.Contains(route.Name, f.name) &&
-		strings.Contains(route.Handler, f.handler) && (f.method == "" || answers)
-}
-
-func (a *App) listRoutes(out *console.Output, filter routeFilter, asJSON, withMiddleware bool) error {
-	type row struct {
-		Domain     string   `json:"domain"`
-		Methods    []string `json:"methods"`
-		URI        string   `json:"uri"`
-		Name       string   `json:"name"`
-		Handler    string   `json:"handler"`
-		Middleware []string `json:"middleware"`
-	}
-
-	// The health check answers before routing, so it comes first.
-	routes := a.Routes()
-	if health := a.kernel.Health; health != "" {
-		routes = slices.Insert(routes, 0, web.Route{URI: health, Methods: []string{http.MethodGet, http.MethodHead}, Handler: "health check"})
-	}
-
-	rows := []row{}
-	for _, route := range routes {
-		if filter.keeps(route) {
-			rows = append(rows, row{route.Domain, route.Methods, route.URI, route.Name, route.Handler, route.Middleware})
-		}
-	}
-
-	if asJSON {
-		encoded, err := json.Marshal(rows)
-		if err != nil {
-			return err
-		}
-
-		return out.Line(string(encoded))
-	}
-
-	if len(rows) == 0 {
-		out.Info("No routes found.")
-
-		return nil
-	}
-
-	domains := slices.ContainsFunc(rows, func(row row) bool { return row.Domain != "" })
-	names := slices.ContainsFunc(rows, func(row row) bool { return row.Name != "" })
-	handlers := make([]string, len(rows))
-	var middleware []string
-	for i, row := range rows {
-		handlers[i] = row.Handler
-		middleware = append(middleware, row.Middleware...)
-	}
-
-	columns := []console.Column{{Header: "Method", Tone: console.Accent}}
-	if domains {
-		columns = append(columns, console.Column{Header: "Domain", Tone: console.Default})
-	}
-	columns = append(columns, console.Column{Header: "URI", Tone: console.Default})
-	if names {
-		columns = append(columns, console.Column{Header: "Name", Tone: console.Default})
-	}
-	columns = append(columns, console.Column{Header: "Handler", Tone: console.Default})
-
-	var cells [][]string
-	for _, row := range rows {
-		methods := "ANY"
-		if len(row.Methods) > 0 {
-			methods = strings.Join(row.Methods, "|")
-		}
-
-		cell := []string{methods}
-		if domains {
-			cell = append(cell, row.Domain)
-		}
-		cell = append(cell, row.URI)
-		if names {
-			cell = append(cell, row.Name)
-		}
-		cells = append(cells, append(cell, handlerLabel(row.Handler, handlers)))
-
-		// Each middleware gets a line of its own under the handler.
-		if withMiddleware {
-			for _, name := range row.Middleware {
-				line := make([]string, len(columns))
-				line[len(line)-1] = "⇂ " + handlerLabel(name, middleware)
-				cells = append(cells, line)
-			}
-		}
-	}
-
-	return out.Listing(columns, cells)
-}
-
-// closure matches the name Go gives a function literal, such as
-// app/routes.Web.func1.
-var closure = regexp.MustCompile(`\.func\d+(\.\d+)*$`)
-
-// handlerLabel returns a handler's name as route:list shows it: its
-// package's last path element and the function, such as welcome.Show, with
-// as many more elements as it takes to tell it from the other handlers.
-// Function literals are Closure, and descriptions such as "view welcome"
-// stay as they are.
-func handlerLabel(handler string, handlers []string) string {
-	if strings.Contains(handler, " ") {
-		return handler
-	}
-	if closure.MatchString(handler) {
-		return "Closure"
-	}
-
-	last := func(name string, elements int) string {
-		parts := strings.Split(name, "/")
-
-		return strings.Join(parts[max(len(parts)-elements, 0):], "/")
-	}
-	for elements := 1; elements < strings.Count(handler, "/")+1; elements++ {
-		label := last(handler, elements)
-		if !slices.ContainsFunc(handlers, func(other string) bool { return other != handler && last(other, elements) == label }) {
-			return label
-		}
-	}
-
-	return handler
-}
-
-// keyLine matches the line of a .env file that sets APP_KEY.
-var keyLine = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?APP_KEY[ \t]*=.*$`)
-
-func (a *App) generateKey(out *console.Output, show, force bool) error {
-	app := a.Config().App
-	key := crypt.GenerateKey(app.Cipher)
-
-	if show {
-		return out.Line(key)
-	}
-
-	if app.Key != "" && !force {
-		return errors.New("the application already has a key: pass `--force` to replace it, which signs out every visitor and makes encrypted data unreadable unless the old key is in `APP_PREVIOUS_KEYS`")
-	}
-
-	path := filepath.Join(a.root, ".env")
-	contents, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		contents, err = os.ReadFile(filepath.Join(a.root, ".env.example"))
-		if errors.Is(err, fs.ErrNotExist) {
-			contents, err = nil, nil
-		}
-	}
-	if err != nil {
-		return err
-	}
-
-	line := "APP_KEY=" + key
-	updated := string(contents)
-	if keyLine.MatchString(updated) {
-		updated = keyLine.ReplaceAllLiteralString(updated, line)
-	} else {
-		if updated != "" && !strings.HasSuffix(updated, "\n") {
-			updated += "\n"
-		}
-		updated += line + "\n"
-	}
-
-	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil {
-		return err
-	}
-
-	out.Success("Application key set.")
-
-	return nil
-}
-
-func (a *App) clearCache(ctx context.Context, out *console.Output) error {
-	if err := a.Cache().Flush(ctx); err != nil {
-		return err
-	}
-
-	if _, ok := a.Cache().Store().(*cache.MemoryStore); ok {
-		out.Warn("The `memory` cache store only reaches this process, so other processes keep their entries.")
-	}
-	out.Success("Cache cleared.")
-
-	return nil
 }

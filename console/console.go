@@ -1,0 +1,208 @@
+// Package console is a command's terminal: the results it prints, the
+// messages it shows while it works, and the questions it asks.
+//
+// A command writes its results with [Console.Line] and [Console.Table],
+// which go to standard output, so they stay clean when you pipe them to
+// another program. Messages such as [Console.Info] and [Console.Warn] go to
+// standard error, each with a colored marker:
+//
+//	func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+//		c.Info("Deleting stale drafts...")
+//
+//		deleted, err := pruneDrafts(ctx, app.DB(), p.days)
+//		if err != nil {
+//			return err
+//		}
+//		c.Success(fmt.Sprintf("Deleted %d drafts.", deleted))
+//
+//		return nil
+//	}
+package console
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/laravel/go-framework/internal/terminal"
+)
+
+// Verbosity says which of a command's output shows.
+type Verbosity int
+
+const (
+	// Quiet shows only errors. The -q option sets it.
+	Quiet Verbosity = iota - 1
+	// Normal shows results and messages. It is the default.
+	Normal
+	// Verbose also shows the messages of [Console.Verbose]. The -v option
+	// sets it.
+	Verbose
+)
+
+// A Console is a command's terminal. Laravel gives each command one, with
+// the options every command accepts already applied: -q, -v, and -n.
+type Console struct {
+	// Args are the command's arguments, after its options.
+	Args []string
+	// Verbosity says which output shows.
+	Verbosity Verbosity
+	// Input is where prompts read their answers. Nil means nobody can
+	// answer, so each prompt takes its default, as with -n.
+	Input io.Reader
+
+	stdout, stderr io.Writer
+	// colors are the colors each stream shows.
+	colors struct{ stdout, stderr terminal.Colors }
+	// marks says whether messages show their markers. A terminal shows
+	// them under NO_COLOR too, uncolored.
+	marks bool
+	// lines reads Input a line at a time.
+	lines *bufio.Reader
+}
+
+// New returns a console that writes results to stdout and messages to
+// stderr, and reads answers to its prompts from stdin.
+//
+// A stdin that is a file but not a terminal, such as a pipe from a deploy
+// script, leaves Input nil, so nobody is asked. When stdin has a method
+// Answer(question string) (string, error), as laraveltest's scripted
+// answers do, each prompt asks it instead of reading a line.
+func New(stdin io.Reader, stdout, stderr io.Writer) *Console {
+	c := &Console{
+		Input:  stdin,
+		stdout: stdout,
+		stderr: stderr,
+		marks:  terminal.IsTerminal(stderr) && os.Getenv("TERM") != "dumb",
+	}
+	if file, ok := stdin.(*os.File); ok && !answerable(file) {
+		c.Input = nil
+	}
+	c.colors.stdout = terminal.Detect(stdout)
+	c.colors.stderr = terminal.Detect(stderr)
+
+	return c
+}
+
+// answerable reports whether f is a terminal that someone can answer
+// prompts on.
+func answerable(f *os.File) bool {
+	if !terminal.IsTerminal(f) || os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	// The null device is a character device too, as a terminal is.
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+
+	return err != nil || !os.SameFile(info, null)
+}
+
+// Stdout returns the stream that results go to, for code that writes to an
+// [io.Writer], such as an encoding/csv writer. Under -q it discards what it
+// receives.
+func (c *Console) Stdout() io.Writer {
+	if c.Verbosity == Quiet {
+		return io.Discard
+	}
+
+	return c.stdout
+}
+
+// Stderr returns the stream that messages go to. Under -q it discards what
+// it receives.
+func (c *Console) Stderr() io.Writer {
+	if c.Verbosity == Quiet {
+		return io.Discard
+	}
+
+	return c.stderr
+}
+
+// Line writes text and a newline to standard output.
+func (c *Console) Line(text string) {
+	io.WriteString(c.Stdout(), text+"\n")
+}
+
+// Table writes rows to standard output as aligned columns under the
+// headers. Each row has a cell for each header.
+func (c *Console) Table(headers []string, rows [][]string) {
+	columns := make([]terminal.Column, len(headers))
+	for i, header := range headers {
+		columns[i] = terminal.Column{Header: header, Tone: terminal.Default}
+	}
+
+	io.WriteString(c.Stdout(), terminal.Table(columns, rows, c.colors.stdout))
+}
+
+// Info writes a neutral message to standard error, marked with ●.
+func (c *Console) Info(message string) { c.message("●", terminal.Info, message) }
+
+// Success writes that the work is done to standard error, marked with ◆.
+func (c *Console) Success(message string) { c.message("◆", terminal.Success, message) }
+
+// Step writes that a step is under way to standard error, marked with ◇.
+func (c *Console) Step(message string) { c.message("◇", terminal.Success, message) }
+
+// Warn writes a warning to standard error, marked with ▲.
+func (c *Console) Warn(message string) { c.message("▲", terminal.Warning, message) }
+
+// Error writes a failure to standard error, marked with ■. Unlike the other
+// messages, it shows under -q.
+func (c *Console) Error(message string) {
+	c.write(c.stderr, "■", terminal.Error, message)
+}
+
+// Verbose writes a detail to standard error that only -v shows, such as
+// each file an import reads.
+func (c *Console) Verbose(message string) {
+	if c.Verbosity >= Verbose {
+		io.WriteString(c.stderr, terminal.Muted.Paint(message, c.colors.stderr)+"\n")
+	}
+}
+
+func (c *Console) message(marker string, tone terminal.Tone, message string) {
+	c.write(c.Stderr(), marker, tone, message)
+}
+
+// write writes a message. On a terminal, the marker comes first and the
+// message's later lines are indented under its first.
+func (c *Console) write(w io.Writer, marker string, tone terminal.Tone, message string) {
+	if c.marks {
+		message = terminal.Marked(tone.Paint(marker, c.colors.stderr), message)
+	}
+
+	io.WriteString(w, message+"\n")
+}
+
+// An ExitError ends a command with an exit status other than 1. Laravel
+// prints Err, when there is one, and exits with Code.
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+// Exit returns the error that ends a command with the status code, such
+// as 3 for a check that found problems, and prints nothing:
+//
+//	if len(problems) > 0 {
+//		return console.Exit(3)
+//	}
+func Exit(code int) error {
+	return &ExitError{Code: code}
+}
+
+func (e *ExitError) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+
+	return fmt.Sprintf("exit status %d", e.Code)
+}
+
+func (e *ExitError) Unwrap() error {
+	return e.Err
+}

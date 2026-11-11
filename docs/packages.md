@@ -351,20 +351,30 @@ The application's `migrate` command runs them with the application's own, in nam
 <a name="commands"></a>
 ## Commands
 
-Add [commands](console.md#writing-commands) with `app.Commands`. A command's `Run` receives the application, so it reads the same configuration and database as your routes:
+Add [commands](console.md#writing-commands) with `app.Commands`. A command's `Run` receives the application, so it reads the same configuration and database as your routes. Give the command a field for what it needs from your package, such as the quotes:
 
 ```go
-app.Commands(laravel.Command{
-	Name:        "inspire:list",
-	Description: "List every inspiring quote",
-	Run: func(ctx context.Context, app *laravel.App, args []string) error {
-		for _, quote := range q.all {
-			fmt.Println(quote)
-		}
+// ListQuotes lists every inspiring quote.
+type ListQuotes struct {
+	quotes *Quotes
+}
 
-		return nil
-	},
-})
+func (*ListQuotes) Name() string        { return "inspire:list" }
+func (*ListQuotes) Description() string { return "List every inspiring quote" }
+
+func (l *ListQuotes) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+	for _, quote := range l.quotes.all {
+		c.Line(quote)
+	}
+
+	return nil
+}
+```
+
+`Register` adds it with the package's value:
+
+```go
+app.Commands(&ListQuotes{quotes: q})
 ```
 
 Prefix your commands with your package's name, as `inspire:list` does, so `list` groups them together. An application may replace one of your commands by adding its own command with the same name.

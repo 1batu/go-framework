@@ -1,0 +1,371 @@
+package laravel
+
+import (
+	"cmp"
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"flag"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/internal/terminal"
+	"github.com/laravel/go-framework/web"
+)
+
+// commands returns Laravel's commands and the application's own.
+func (a *App) commands(program string) []Command {
+	all := &commandList{program: program}
+	all.commands = append([]Command{
+		&helpCommand{all},
+		&listCommand{all},
+		&serveCommand{},
+		&routeListCommand{},
+		&keyGenerateCommand{},
+		&cacheClearCommand{},
+		&migrateCommand{},
+		&migrateCommand{fresh: true},
+		&migrateStatusCommand{},
+		&dbSeedCommand{},
+		&makeMigrationCommand{},
+		&makeCommandCommand{},
+	}, a.ownCommands...)
+
+	return all.commands
+}
+
+// A commandList is every command, which help and list describe.
+type commandList struct {
+	program  string
+	commands []Command
+}
+
+type helpCommand struct{ *commandList }
+
+func (*helpCommand) Name() string        { return "help" }
+func (*helpCommand) Description() string { return "Display help for a command" }
+
+func (*helpCommand) Arguments() []Argument {
+	return []Argument{{Name: "COMMAND", Description: "The command to describe; omit it to list all commands"}}
+}
+
+func (h *helpCommand) Run(_ context.Context, _ *App, c *console.Console) error {
+	colors := terminal.Detect(c.Stdout())
+	if len(c.Args) == 0 {
+		c.Line(listing(h.program, h.commands, colors))
+
+		return nil
+	}
+
+	command := find(h.commands, c.Args[0])
+	if command == nil {
+		return unknownCommand(h.program, c.Args[0])
+	}
+	flags, _ := declare(fresh(command))
+	c.Line(commandHelp(h.program, command, flags, colors))
+
+	return nil
+}
+
+type listCommand struct{ *commandList }
+
+func (*listCommand) Name() string        { return "list" }
+func (*listCommand) Description() string { return "List the available commands" }
+
+func (l *listCommand) Run(_ context.Context, _ *App, c *console.Console) error {
+	c.Line(listing(l.program, l.commands, terminal.Detect(c.Stdout())))
+
+	return nil
+}
+
+type serveCommand struct {
+	host string
+	// port is nil unless --port is given, since 0 picks a free port.
+	port *int
+}
+
+func (*serveCommand) Name() string        { return "serve" }
+func (*serveCommand) Description() string { return "Serve the application" }
+
+func (s *serveCommand) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&s.host, "host", "", "Listen on this `address`, instead of the server configuration's")
+	flags.Func("port", "Listen on this `port`, instead of the server configuration's", func(value string) error {
+		number, err := strconv.Atoi(value)
+		switch {
+		case err != nil && !errors.Is(err, strconv.ErrRange):
+			return errors.New("expected a whole number")
+		case err != nil || number < 0 || number > 65535:
+			return errors.New("expected a number from 0 to 65535")
+		}
+		s.port = &number
+
+		return nil
+	})
+}
+
+func (s *serveCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	server := app.Config().Server
+	port := server.Port
+	if s.port != nil {
+		port = *s.port
+	}
+
+	return app.serve(ctx, net.JoinHostPort(cmp.Or(s.host, server.Host), strconv.Itoa(port)), c)
+}
+
+type routeListCommand struct {
+	filter                 routeFilter
+	asJSON, withMiddleware bool
+}
+
+func (*routeListCommand) Name() string        { return "route:list" }
+func (*routeListCommand) Description() string { return "List registered routes" }
+
+func (r *routeListCommand) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&r.asJSON, "json", false, "Print the routes as JSON")
+	flags.StringVar(&r.filter.path, "path", "", "Only include URIs containing this `text`")
+	flags.StringVar(&r.filter.name, "name", "", "Only include names containing this `text`")
+	flags.StringVar(&r.filter.handler, "handler", "", "Only include handlers containing this `text`")
+	flags.StringVar(&r.filter.method, "method", "", "Only include routes that answer this `method`")
+	flags.BoolVar(&r.withMiddleware, "middleware", false, "Show each route's middleware under its handler")
+}
+
+func (r *routeListCommand) Run(_ context.Context, app *App, c *console.Console) error {
+	return app.listRoutes(c, r.filter, r.asJSON, r.withMiddleware)
+}
+
+type keyGenerateCommand struct {
+	show, force bool
+}
+
+func (*keyGenerateCommand) Name() string        { return "key:generate" }
+func (*keyGenerateCommand) Description() string { return "Generate an application key" }
+
+func (k *keyGenerateCommand) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&k.show, "show", false, "Print the key without changing `.env`")
+	flags.BoolVar(&k.force, "force", false, "Replace an existing key, making previously encrypted data unreadable")
+}
+
+func (k *keyGenerateCommand) Run(_ context.Context, app *App, c *console.Console) error {
+	return app.generateKey(c, k.show, k.force)
+}
+
+type cacheClearCommand struct{}
+
+func (*cacheClearCommand) Name() string        { return "cache:clear" }
+func (*cacheClearCommand) Description() string { return "Clear the application cache" }
+
+func (*cacheClearCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	return app.clearCache(ctx, c)
+}
+
+// routeFilter is what route:list's options keep. Empty fields keep every
+// route.
+type routeFilter struct {
+	path, method, name, handler string
+}
+
+func (f routeFilter) keeps(route web.Route) bool {
+	answers := len(route.Methods) == 0 || slices.ContainsFunc(route.Methods, func(method string) bool {
+		return strings.EqualFold(method, f.method)
+	})
+
+	return strings.Contains(route.URI, f.path) && strings.Contains(route.Name, f.name) &&
+		strings.Contains(route.Handler, f.handler) && (f.method == "" || answers)
+}
+
+func (a *App) listRoutes(c *console.Console, filter routeFilter, asJSON, withMiddleware bool) error {
+	type row struct {
+		Domain     string   `json:"domain"`
+		Methods    []string `json:"methods"`
+		URI        string   `json:"uri"`
+		Name       string   `json:"name"`
+		Handler    string   `json:"handler"`
+		Middleware []string `json:"middleware"`
+	}
+
+	// The health check answers before routing, so it comes first.
+	routes := a.Routes()
+	if health := a.kernel.Health; health != "" {
+		routes = slices.Insert(routes, 0, web.Route{URI: health, Methods: []string{http.MethodGet, http.MethodHead}, Handler: "health check"})
+	}
+
+	rows := []row{}
+	for _, route := range routes {
+		if filter.keeps(route) {
+			rows = append(rows, row{route.Domain, route.Methods, route.URI, route.Name, route.Handler, route.Middleware})
+		}
+	}
+
+	if asJSON {
+		encoded, err := json.Marshal(rows)
+		if err != nil {
+			return err
+		}
+
+		c.Line(string(encoded))
+
+		return nil
+	}
+
+	if len(rows) == 0 {
+		c.Info("No routes found.")
+
+		return nil
+	}
+
+	domains := slices.ContainsFunc(rows, func(row row) bool { return row.Domain != "" })
+	names := slices.ContainsFunc(rows, func(row row) bool { return row.Name != "" })
+	handlers := make([]string, len(rows))
+	var middleware []string
+	for i, row := range rows {
+		handlers[i] = row.Handler
+		middleware = append(middleware, row.Middleware...)
+	}
+
+	columns := []terminal.Column{{Header: "Method", Tone: terminal.Accent}}
+	if domains {
+		columns = append(columns, terminal.Column{Header: "Domain", Tone: terminal.Default})
+	}
+	columns = append(columns, terminal.Column{Header: "URI", Tone: terminal.Default})
+	if names {
+		columns = append(columns, terminal.Column{Header: "Name", Tone: terminal.Default})
+	}
+	columns = append(columns, terminal.Column{Header: "Handler", Tone: terminal.Default})
+
+	var cells [][]string
+	for _, row := range rows {
+		methods := "ANY"
+		if len(row.Methods) > 0 {
+			methods = strings.Join(row.Methods, "|")
+		}
+
+		cell := []string{methods}
+		if domains {
+			cell = append(cell, row.Domain)
+		}
+		cell = append(cell, row.URI)
+		if names {
+			cell = append(cell, row.Name)
+		}
+		cells = append(cells, append(cell, handlerLabel(row.Handler, handlers)))
+
+		// Each middleware gets a line of its own under the handler.
+		if withMiddleware {
+			for _, name := range row.Middleware {
+				line := make([]string, len(columns))
+				line[len(line)-1] = "⇂ " + handlerLabel(name, middleware)
+				cells = append(cells, line)
+			}
+		}
+	}
+
+	_, err := io.WriteString(c.Stdout(), terminal.Table(columns, cells, terminal.Detect(c.Stdout())))
+
+	return err
+}
+
+// closure matches the name Go gives a function literal, such as
+// app/routes.Web.func1.
+var closure = regexp.MustCompile(`\.func\d+(\.\d+)*$`)
+
+// handlerLabel returns a handler's name as route:list shows it: its
+// package's last path element and the function, such as welcome.Show, with
+// as many more elements as it takes to tell it from the other handlers.
+// Function literals are Closure, and descriptions such as "view welcome"
+// stay as they are.
+func handlerLabel(handler string, handlers []string) string {
+	if strings.Contains(handler, " ") {
+		return handler
+	}
+	if closure.MatchString(handler) {
+		return "Closure"
+	}
+
+	last := func(name string, elements int) string {
+		parts := strings.Split(name, "/")
+
+		return strings.Join(parts[max(len(parts)-elements, 0):], "/")
+	}
+	for elements := 1; elements < strings.Count(handler, "/")+1; elements++ {
+		label := last(handler, elements)
+		if !slices.ContainsFunc(handlers, func(other string) bool { return other != handler && last(other, elements) == label }) {
+			return label
+		}
+	}
+
+	return handler
+}
+
+// keyLine matches the line of a .env file that sets APP_KEY.
+var keyLine = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?APP_KEY[ \t]*=.*$`)
+
+func (a *App) generateKey(c *console.Console, show, force bool) error {
+	app := a.Config().App
+	key := crypt.GenerateKey(app.Cipher)
+
+	if show {
+		c.Line(key)
+
+		return nil
+	}
+
+	if app.Key != "" && !force {
+		return errors.New("the application already has a key: pass `--force` to replace it, which signs out every visitor and makes encrypted data unreadable unless the old key is in `APP_PREVIOUS_KEYS`")
+	}
+
+	path := filepath.Join(a.root, ".env")
+	contents, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		contents, err = os.ReadFile(filepath.Join(a.root, ".env.example"))
+		if errors.Is(err, fs.ErrNotExist) {
+			contents, err = nil, nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+
+	line := "APP_KEY=" + key
+	updated := string(contents)
+	if keyLine.MatchString(updated) {
+		updated = keyLine.ReplaceAllLiteralString(updated, line)
+	} else {
+		if updated != "" && !strings.HasSuffix(updated, "\n") {
+			updated += "\n"
+		}
+		updated += line + "\n"
+	}
+
+	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil {
+		return err
+	}
+
+	c.Success("Application key set.")
+
+	return nil
+}
+
+func (a *App) clearCache(ctx context.Context, c *console.Console) error {
+	if err := a.Cache().Flush(ctx); err != nil {
+		return err
+	}
+
+	if _, ok := a.Cache().Store().(*cache.MemoryStore); ok {
+		c.Warn("The `memory` cache store only reaches this process, so other processes keep their entries.")
+	}
+	c.Success("Cache cleared.")
+
+	return nil
+}

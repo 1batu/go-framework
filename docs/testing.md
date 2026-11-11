@@ -15,6 +15,7 @@
 - [Testing the database](#testing-the-database)
     - [Refreshing the database](#refreshing-the-database)
     - [Database assertions](#database-assertions)
+- [Testing commands](#testing-commands)
 - [Replacing dependencies](#replacing-dependencies)
 - [Testing without the application](#testing-without-the-application)
 
@@ -441,6 +442,19 @@ client.AssertDatabaseCount("posts", 1)
 | `AssertDatabaseCount(table, count)` | That the table has exactly `count` rows |
 
 A nil value matches NULL. When `AssertDatabaseHas` fails, it shows the table's first rows, so you can see what the application wrote instead.
+
+<a name="testing-commands"></a>
+## Testing commands
+
+`Command` runs a [console command](console.md) in the client's application, with the client's database, and captures what it printed and its exit status:
+
+```go
+client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+
+client.Command("posts:prune --days=30").AssertSuccessful().AssertErrorOutputContains("Deleted")
+```
+
+To answer a command's prompts, pass a `laraveltest.Answer` for each one. [Testing commands](console.md#testing-commands) shows the rest.
 
 <a name="replacing-dependencies"></a>
 ## Replacing dependencies

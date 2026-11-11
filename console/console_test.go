@@ -1,0 +1,132 @@
+package console_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/laravel/go-framework/console"
+)
+
+// answering returns a console whose prompts read input, and its two
+// streams.
+func answering(input string) (c *console.Console, stdout, stderr *bytes.Buffer) {
+	stdout, stderr = &bytes.Buffer{}, &bytes.Buffer{}
+	c = console.New(strings.NewReader(input), stdout, stderr)
+
+	return c, stdout, stderr
+}
+
+func TestAskAsksAgainUntilTheAnswerIsAccepted(t *testing.T) {
+	c, _, stderr := answering("\nnot-an-email\n  taylor@laravel.com  \n")
+	email, err := c.Ask(t.Context(), "Email?", console.Required(), console.Validate(func(answer string) error {
+		if !strings.Contains(answer, "@") {
+			return errors.New("Enter an email address.")
+		}
+
+		return nil
+	}))
+
+	if err != nil || email != "taylor@laravel.com" {
+		t.Errorf("Ask returned %q, %v", email, err)
+	}
+	// Piped input isn't echoed, so the warning follows the question.
+	want := "Email?   An answer is required.\nEmail?   Enter an email address.\nEmail? \n"
+	if !strings.HasPrefix(stderr.String(), want) {
+		t.Errorf("Ask printed %q, want it to start with %q", stderr.String(), want)
+	}
+}
+
+func TestPromptsTakeTheirDefault(t *testing.T) {
+	c, _, _ := answering("\n\n\n")
+	queue, err := c.Ask(t.Context(), "Which queue?", console.Default("high"))
+	if err != nil || queue != "high" {
+		t.Errorf("Ask returned %q, %v, want the default", queue, err)
+	}
+	confirmed, err := c.Confirm(t.Context(), "Continue?", true)
+	if err != nil || !confirmed {
+		t.Errorf("Confirm returned %t, %v, want the default", confirmed, err)
+	}
+	env, err := c.Choice(t.Context(), "Which environment?", []string{"production", "staging"}, console.Default("staging"))
+	if err != nil || env != "staging" {
+		t.Errorf("Choice returned %q, %v, want the default", env, err)
+	}
+}
+
+func TestChoiceTakesANameOrANumber(t *testing.T) {
+	c, _, stderr := answering("3\n2\nstaging\n")
+	choices := []string{"production", "staging"}
+
+	first, err := c.Choice(t.Context(), "Which environment?", choices)
+	if err != nil || first != "staging" {
+		t.Errorf("Choice returned %q, %v, want staging after one answer out of range", first, err)
+	}
+	second, err := c.Choice(t.Context(), "Which environment?", choices)
+	if err != nil || second != "staging" {
+		t.Errorf("Choice returned %q, %v, want staging by name", second, err)
+	}
+	if !strings.HasPrefix(stderr.String(), "  1) production\n  2) staging\nWhich environment?   Choose one") {
+		t.Errorf("Choice printed %q", stderr.String())
+	}
+}
+
+func TestPromptsWithoutAnyoneToAnswer(t *testing.T) {
+	c := console.New(nil, &bytes.Buffer{}, &bytes.Buffer{})
+
+	if confirmed, err := c.Confirm(t.Context(), "Delete everything?", false); err != nil || confirmed {
+		t.Errorf("Confirm returned %t, %v, want its default", confirmed, err)
+	}
+	if _, err := c.Ask(t.Context(), "What is the user's name?"); err == nil || !strings.Contains(err.Error(), "nobody can give one") {
+		t.Errorf("Ask without a default returned %v, want an error", err)
+	}
+}
+
+func TestAPromptStopsWhenItsContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	c := console.New(blocking{}, &bytes.Buffer{}, &bytes.Buffer{})
+	if _, err := c.Ask(ctx, "Name?"); !errors.Is(err, context.Canceled) {
+		t.Errorf("Ask returned %v, want the context's error", err)
+	}
+}
+
+// blocking is input that nobody ever types.
+type blocking struct{}
+
+func (blocking) Read([]byte) (int, error) { select {} }
+
+func TestQuietShowsOnlyErrors(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := console.New(nil, &stdout, &stderr)
+	c.Verbosity = console.Quiet
+
+	c.Line("result")
+	c.Table([]string{"Name"}, [][]string{{"Taylor"}})
+	c.Info("info")
+	c.Verbose("detail")
+	c.Error("failed")
+
+	if stdout.String() != "" || stderr.String() != "failed\n" {
+		t.Errorf("a quiet console printed %q and %q", stdout.String(), stderr.String())
+	}
+}
+
+func TestVerboseShowsDetail(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := console.New(nil, &stdout, &stderr)
+
+	c.Verbose("hidden")
+	c.Verbosity = console.Verbose
+	c.Verbose("shown")
+	c.Table([]string{"Name", "Email"}, [][]string{{"Taylor", "taylor@laravel.com"}})
+
+	if stderr.String() != "shown\n" {
+		t.Errorf("Verbose printed %q", stderr.String())
+	}
+	if want := "Name    Email\nTaylor  taylor@laravel.com\n"; stdout.String() != want {
+		t.Errorf("Table printed %q, want %q", stdout.String(), want)
+	}
+}

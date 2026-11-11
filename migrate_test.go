@@ -17,11 +17,11 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
-	"github.com/laravel/go-framework/internal/console"
 )
 
 func createTable(name string) func(ctx context.Context, tx *db.DB) error {
@@ -60,7 +60,7 @@ func answering(t *testing.T, app *App, input string, args ...string) (stdout, st
 	t.Helper()
 
 	var out, errs bytes.Buffer
-	output := console.New(&out, &errs)
+	output := console.New(nil, &out, &errs)
 	if input != "" {
 		output.Input = strings.NewReader(input)
 	}
@@ -309,8 +309,7 @@ func TestCtrlCStopsAPromptThatNobodyAnswers(t *testing.T) {
 
 	unanswered, _ := io.Pipe()
 	read, write := io.Pipe()
-	output := console.New(io.Discard, write)
-	output.Input = unanswered
+	output := console.New(unanswered, io.Discard, write)
 
 	done := make(chan error, 1)
 	go func() {

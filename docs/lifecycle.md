@@ -45,9 +45,10 @@ Before it runs the command, `Run` makes the application's logger the default `sl
 <a name="commands-of-your-own"></a>
 ### Commands of your own
 
-Not every job starts with a web request. You may need to delete stale drafts every night, or fix a few rows in production. Add a command for the job to `Commands` in `bootstrap/app.go`, and your application runs it by name, with the same configuration and database as your routes:
+Not every job starts with a web request. You may need to delete stale drafts every night, or fix a few rows in production. Create a command for the job with `make:command`, which adds it to the `commands.All` list that `bootstrap/app.go` registers. Your application then runs it by name, with the same configuration and database as your routes:
 
 ```shell
+go run . make:command posts:prune
 go run . posts:prune
 ```
 

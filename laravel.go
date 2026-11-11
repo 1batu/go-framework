@@ -17,7 +17,6 @@ package laravel
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -192,9 +191,8 @@ func New(options Options) (*App, error) {
 		router.Assets(namespace, files)
 	}
 
-	// Only the names of Laravel's commands are needed here, and building
-	// them reads nothing but the configuration.
-	builtIn := (&App{kernel: &web.Kernel{Config: cfg}}).commands(context.Background(), "", nil)
+	// Only the names of Laravel's commands are needed here.
+	builtIn := (&App{}).commands("")
 	ownCommands, commandsErr := checkCommands(packages.commands, options.Commands, builtIn)
 
 	health := options.Routes.Health

@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"go/ast"
 	"go/format"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"maps"
 	"net/url"
@@ -22,17 +24,90 @@ import (
 	"unicode"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/internal/console"
+	"github.com/laravel/go-framework/internal/terminal"
 )
 
 // errCancelled is a command that someone declined at its prompt. It exits
 // with status 1 and prints nothing more.
-var errCancelled = errors.New("laravel: the command was cancelled")
+var errCancelled = console.Exit(1)
 
 // migrationsDir is where make:migration writes migrations, relative to the
 // application's base path.
 var migrationsDir = filepath.Join("database", "migrations")
+
+type migrateCommand struct {
+	// fresh drops every table first, as migrate:fresh.
+	fresh       bool
+	force, seed bool
+	database    string
+}
+
+func (m *migrateCommand) Name() string {
+	if m.fresh {
+		return "migrate:fresh"
+	}
+
+	return "migrate"
+}
+
+func (m *migrateCommand) Description() string {
+	if m.fresh {
+		return "Drop all tables and run every migration"
+	}
+
+	return "Run the database migrations"
+}
+
+func (m *migrateCommand) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&m.force, "force", false, "Run without asking in production, and create a missing database")
+	flags.StringVar(&m.database, "database", "", "Migrate the connection with this `name`, instead of the default database")
+	flags.BoolVar(&m.seed, "seed", false, "Run the seeders after migrating")
+}
+
+func (m *migrateCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	return app.migrate(ctx, c, m.database, m.force, m.fresh, m.seed)
+}
+
+type migrateStatusCommand struct {
+	database string
+}
+
+func (*migrateStatusCommand) Name() string        { return "migrate:status" }
+func (*migrateStatusCommand) Description() string { return "Show whether each migration has run" }
+
+func (m *migrateStatusCommand) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&m.database, "database", "", "Read the connection with this `name`, instead of the default database")
+}
+
+func (m *migrateStatusCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	return app.migrationStatus(ctx, c, m.database)
+}
+
+type makeMigrationCommand struct {
+	create, table string
+}
+
+func (*makeMigrationCommand) Name() string        { return "make:migration" }
+func (*makeMigrationCommand) Description() string { return "Create a migration" }
+
+func (*makeMigrationCommand) Arguments() []Argument {
+	return []Argument{{
+		Name:        "NAME",
+		Description: "The migration's name: create_posts_table creates posts, and add_slug_to_posts_table changes it",
+		Required:    true,
+	}}
+}
+
+func (m *makeMigrationCommand) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&m.create, "create", "", "The `table` the migration creates")
+	flags.StringVar(&m.table, "table", "", "The `table` the migration changes")
+}
+
+func (m *makeMigrationCommand) Run(_ context.Context, app *App, c *console.Console) error {
+	return app.makeMigration(c, c.Args[0], m.create, m.table)
+}
 
 // A migrationTarget is the database that a migrate command runs on: the
 // default database, or the connection that --database names.
@@ -64,27 +139,27 @@ func (a *App) migrationTarget(name string) (migrationTarget, error) {
 // migrate runs the pending migrations, or with fresh, drops every table and
 // runs every migration, on the connection called database, or the default
 // database when it's empty.
-func (a *App) migrate(ctx context.Context, out *console.Output, database string, force, fresh, seed bool) error {
+func (a *App) migrate(ctx context.Context, c *console.Console, database string, force, fresh, seed bool) error {
 	target, err := a.migrationTarget(database)
 	if err != nil {
 		return err
 	}
-	if err := a.confirmInProduction(ctx, out, force); err != nil {
+	if err := a.confirmInProduction(ctx, c, force); err != nil {
 		return err
 	}
-	if err := a.createMissingDatabase(ctx, out, target, force); err != nil {
+	if err := a.createMissingDatabase(ctx, c, target, force); err != nil {
 		return err
 	}
 
 	migrator := db.Migrator{
 		DB:         target.conn,
 		Migrations: a.migrations,
-		Starting:   func(name string) { out.Step("Migrating `" + name + "`...") },
+		Starting:   func(name string) { c.Step("Migrating `" + name + "`...") },
 	}
 
 	var ran int
 	if fresh {
-		out.Step("Dropping all tables...")
+		c.Step("Dropping all tables...")
 		ran, err = migrator.Fresh(ctx)
 	} else {
 		ran, err = migrator.Migrate(ctx)
@@ -94,14 +169,14 @@ func (a *App) migrate(ctx context.Context, out *console.Output, database string,
 	case err != nil:
 		return err
 	case ran == 0:
-		out.Info("No pending migrations found.")
+		c.Info("No pending migrations found.")
 	case ran == 1:
-		out.Success("1 migration ran.")
+		c.Success("1 migration ran.")
 	default:
-		out.Success(strconv.Itoa(ran) + " migrations ran.")
+		c.Success(strconv.Itoa(ran) + " migrations ran.")
 	}
 	if seed {
-		return a.runSeeders(ctx, out, target.conn, a.seeders)
+		return a.runSeeders(ctx, c, target.conn, a.seeders)
 	}
 
 	return nil
@@ -109,18 +184,18 @@ func (a *App) migrate(ctx context.Context, out *console.Output, database string,
 
 // confirmInProduction asks before a command changes a production database,
 // unless it was given --force.
-func (a *App) confirmInProduction(ctx context.Context, out *console.Output, force bool) error {
+func (a *App) confirmInProduction(ctx context.Context, c *console.Console, force bool) error {
 	if force || a.Config().App.Env != config.Production {
 		return nil
 	}
 
-	out.Warn("The application is in production.")
-	confirmed, err := out.Confirm(ctx, "Are you sure you want to run this command?", false)
+	c.Warn("The application is in production.")
+	confirmed, err := c.Confirm(ctx, "Are you sure you want to run this command?", false)
 	if err != nil {
 		return err
 	}
 	if !confirmed {
-		out.Info("Command cancelled.")
+		c.Info("Command cancelled.")
 
 		return errCancelled
 	}
@@ -131,7 +206,7 @@ func (a *App) confirmInProduction(ctx context.Context, out *console.Output, forc
 // createMissingDatabase offers to create the target's database when its
 // server doesn't have it, as on a new machine. --force creates it without
 // asking.
-func (a *App) createMissingDatabase(ctx context.Context, out *console.Output, target migrationTarget, force bool) error {
+func (a *App) createMissingDatabase(ctx context.Context, c *console.Console, target migrationTarget, force bool) error {
 	if _, err := target.conn.Exec(ctx, "select 1"); db.FailureOf(err) != db.MissingDatabase {
 		// migrate reports any other failure when it connects.
 		return nil
@@ -139,16 +214,16 @@ func (a *App) createMissingDatabase(ctx context.Context, out *console.Output, ta
 
 	name := databaseName(target.url)
 	if !force {
-		if out.Input == nil {
+		if c.Input == nil {
 			return fmt.Errorf("database `%s` doesn't exist; use `--force` to create it", name)
 		}
-		out.Warn("The database `" + name + "` doesn't exist.")
-		create, err := out.Confirm(ctx, "Would you like to create it?", true)
+		c.Warn("The database `" + name + "` doesn't exist.")
+		create, err := c.Confirm(ctx, "Would you like to create it?", true)
 		if err != nil {
 			return err
 		}
 		if !create {
-			out.Info("Command cancelled.")
+			c.Info("Command cancelled.")
 
 			return errCancelled
 		}
@@ -157,7 +232,7 @@ func (a *App) createMissingDatabase(ctx context.Context, out *console.Output, ta
 	if err := db.CreateDatabase(ctx, db.Config{URL: target.url}, a.drivers...); err != nil {
 		return err
 	}
-	out.Success("Database `" + name + "` created.")
+	c.Success("Database `" + name + "` created.")
 
 	return nil
 }
@@ -173,7 +248,7 @@ func databaseName(databaseURL string) string {
 
 // migrationStatus lists each migration and whether it has run, then warns
 // about migration files that the application doesn't list.
-func (a *App) migrationStatus(ctx context.Context, out *console.Output, database string) error {
+func (a *App) migrationStatus(ctx context.Context, c *console.Console, database string) error {
 	target, err := a.migrationTarget(database)
 	if err != nil {
 		return err
@@ -193,36 +268,37 @@ func (a *App) migrationStatus(ctx context.Context, out *console.Output, database
 		}
 	}
 
+	colors := terminal.Detect(c.Stdout())
 	rows := make([][]string, len(statuses))
 	for i, status := range statuses {
-		batch, label, tone := "", "Ran", console.Success
+		batch, label, tone := "", "Ran", terminal.Success
 		switch {
 		case status.Batch > 0 && !status.Registered:
-			label, tone = "Ran, not registered", console.Warning
+			label, tone = "Ran, not registered", terminal.Warning
 		case status.Batch == 0 && status.Name < latest:
-			label, tone = "Pending, out of order", console.Warning
+			label, tone = "Pending, out of order", terminal.Warning
 		case status.Batch == 0:
-			label, tone = "Pending", console.Warning
+			label, tone = "Pending", terminal.Warning
 		}
 		if status.Batch > 0 {
 			batch = strconv.Itoa(status.Batch)
 		}
 		// The status is the last column, so its colors don't move the
 		// columns before it.
-		rows[i] = []string{status.Name, batch, tone.Paint(label, out.Stdout)}
+		rows[i] = []string{status.Name, batch, tone.Paint(label, colors)}
 	}
 
 	if len(rows) == 0 {
-		out.Info("No migrations found.")
+		c.Info("No migrations found.")
 	} else {
-		columns := []console.Column{{Header: "Migration", Tone: console.Default}, {Header: "Batch", Tone: console.Default}, {Header: "Status", Tone: console.Default}}
-		if err := out.Listing(columns, rows); err != nil {
+		columns := []terminal.Column{{Header: "Migration", Tone: terminal.Default}, {Header: "Batch", Tone: terminal.Default}, {Header: "Status", Tone: terminal.Default}}
+		if _, err := io.WriteString(c.Stdout(), terminal.Table(columns, rows, colors)); err != nil {
 			return err
 		}
 	}
 
 	for _, name := range a.unlistedMigrations() {
-		out.Warn("The migration in `" + filepath.ToSlash(filepath.Join(migrationsDir, name+".go")) + "` isn't in `All`, so `migrate` doesn't run it.")
+		c.Warn("The migration in `" + filepath.ToSlash(filepath.Join(migrationsDir, name+".go")) + "` isn't in `All`, so `migrate` doesn't run it.")
 	}
 
 	return nil
@@ -254,7 +330,7 @@ func (a *App) unlistedMigrations() []string {
 
 // makeMigration writes a migration to the migrations directory and adds it
 // to the All list in its migrations.go.
-func (a *App) makeMigration(out *console.Output, name, create, table string) error {
+func (a *App) makeMigration(c *console.Console, name, create, table string) error {
 	name = snakeCase(name)
 	function := camelCase(name)
 	if !regexp.MustCompile(`^[a-z][a-z0-9_]*$`).MatchString(name) || token.IsKeyword(function) {
@@ -271,7 +347,12 @@ func (a *App) makeMigration(out *console.Output, name, create, table string) err
 	}
 
 	migration := time.Now().UTC().Format("2006_01_02_150405") + "_" + name
-	list, err := listMigration(filepath.Join(dir, "migrations.go"), migration, function)
+	list, err := addToAll(
+		filepath.Join(dir, "migrations.go"),
+		filepath.ToSlash(filepath.Join(migrationsDir, "migrations.go")),
+		fmt.Sprintf("{Name: %q, Run: %s},", migration, function),
+		migrationsFile,
+	)
 	if err != nil {
 		return err
 	}
@@ -292,45 +373,43 @@ func (a *App) makeMigration(out *console.Output, name, create, table string) err
 		return err
 	}
 
-	out.Success("Migration created at `" + filepath.ToSlash(filepath.Join(migrationsDir, migration+".go")) + "`.")
+	c.Success("Migration created at `" + filepath.ToSlash(filepath.Join(migrationsDir, migration+".go")) + "`.")
 
 	return nil
 }
 
-// A migrationList is migrations.go with a migration added to All.
-type migrationList struct {
+// An allList is a Go file with an entry added to its All list.
+type allList struct {
 	path, pkg string
 	contents  []byte
 }
 
-// listMigration returns migrations.go with the migration added to the end
-// of All, or a new migrations.go when there's none.
-func listMigration(path, migration, function string) (migrationList, error) {
-	entry := fmt.Sprintf("{Name: %q, Run: %s},", migration, function)
+// addToAll returns the file at path with entry added to the end of its All
+// list. When there's no file, it returns newFile, with the entry in place of
+// %s. display is the file's path as messages show it.
+func addToAll(path, display, entry, newFile string) (allList, error) {
 	source, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		contents := "// Package migrations holds the application's database migrations.\n" +
-			"// make:migration writes each one and adds it to All.\n" +
-			"package migrations\n\n" +
-			"import \"github.com/laravel/go-framework/db\"\n\n" +
-			"// All are the application's migrations, which migrate runs in name order.\n" +
-			"var All = []db.Migration{\n\t" + entry + "\n}\n"
+		contents, err := format.Source(fmt.Appendf(nil, newFile, entry))
+		if err != nil {
+			panic("laravel: the stub for " + display + " doesn't parse: " + err.Error())
+		}
+		parsed, _ := parser.ParseFile(token.NewFileSet(), path, contents, parser.PackageClauseOnly)
 
-		return migrationList{path: path, pkg: "migrations", contents: []byte(contents)}, nil
+		return allList{path: path, pkg: parsed.Name.Name, contents: contents}, nil
 	}
 	if err != nil {
-		return migrationList{}, err
+		return allList{}, err
 	}
 
-	display := filepath.ToSlash(filepath.Join(migrationsDir, "migrations.go"))
 	parsed, err := parser.ParseFile(token.NewFileSet(), path, source, parser.ParseComments)
 	if err != nil {
-		return migrationList{}, fmt.Errorf("`%s` can't be read: %w", display, err)
+		return allList{}, fmt.Errorf("`%s` can't be read: %w", display, err)
 	}
 
-	list := allList(parsed)
+	list := findAll(parsed)
 	if list == nil {
-		return migrationList{}, fmt.Errorf("`%s` has no `All` list to add the migration to", display)
+		return allList{}, fmt.Errorf("`%s` has no `All` list to add to", display)
 	}
 
 	at := int(list.Rbrace - parsed.FileStart)
@@ -340,14 +419,14 @@ func listMigration(path, migration, function string) (migrationList, error) {
 	edited := slices.Concat(source[:at], []byte(entry+"\n"), source[at:])
 	contents, err := format.Source(edited)
 	if err != nil {
-		return migrationList{}, fmt.Errorf("`%s` can't be formatted: %w", display, err)
+		return allList{}, fmt.Errorf("`%s` can't be formatted: %w", display, err)
 	}
 
-	return migrationList{path: path, pkg: parsed.Name.Name, contents: contents}, nil
+	return allList{path: path, pkg: parsed.Name.Name, contents: contents}, nil
 }
 
-// allList returns the list that var All is set to.
-func allList(file *ast.File) *ast.CompositeLit {
+// findAll returns the list that var All is set to.
+func findAll(file *ast.File) *ast.CompositeLit {
 	for _, decl := range file.Decls {
 		decl, ok := decl.(*ast.GenDecl)
 		if !ok || decl.Tok != token.VAR {
@@ -368,6 +447,19 @@ func allList(file *ast.File) *ast.CompositeLit {
 
 	return nil
 }
+
+// migrationsFile is a new migrations.go, with %s for its first entry.
+const migrationsFile = `// Package migrations holds the application's database migrations.
+// make:migration writes each one and adds it to All.
+package migrations
+
+import "github.com/laravel/go-framework/db"
+
+// All are the application's migrations, which migrate runs in name order.
+var All = []db.Migration{
+	%s
+}
+`
 
 // migrationStub returns a new migration's source. Its name says what it
 // starts with: create_posts_table starts by creating posts, and

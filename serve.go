@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/crypt"
-	"github.com/laravel/go-framework/internal/console"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -36,7 +36,7 @@ import (
 // [App.Run], it doesn't set the default logger or put the .env file's
 // variables in the process's environment.
 func (a *App) Serve(ctx context.Context, addr string) error {
-	return a.serve(ctx, addr, console.New(os.Stdout, os.Stderr))
+	return a.serve(ctx, addr, console.New(nil, os.Stdout, os.Stderr))
 }
 
 // serve answers requests at addr until ctx is done or the process gets
@@ -48,7 +48,7 @@ func (a *App) Serve(ctx context.Context, addr string) error {
 // An APP_KEY that is set but isn't valid stops serve before it listens,
 // since every encrypted cookie would fail. A missing key doesn't, so an
 // application that encrypts nothing needs none.
-func (a *App) serve(ctx context.Context, addr string, out *console.Output) error {
+func (a *App) serve(ctx context.Context, addr string, c *console.Console) error {
 	if _, err := a.kernel.Encrypter(); err != nil && !errors.Is(err, crypt.ErrMissingKey) {
 		return err
 	}
@@ -77,7 +77,7 @@ func (a *App) serve(ctx context.Context, addr string, out *console.Output) error
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 
-	out.Info(fmt.Sprintf("Server running at `http://%s`. Press Ctrl+C to stop.", listener.Addr()))
+	c.Info(fmt.Sprintf("Server running at `http://%s`. Press Ctrl+C to stop.", listener.Addr()))
 
 	select {
 	case err := <-served:
@@ -89,7 +89,7 @@ func (a *App) serve(ctx context.Context, addr string, out *console.Output) error
 	release()
 
 	timeout := a.Config().Server.ShutdownTimeout
-	out.Info(fmt.Sprintf("Stopping. Waiting up to %s for requests in progress.", timeout))
+	c.Info(fmt.Sprintf("Stopping. Waiting up to %s for requests in progress.", timeout))
 	a.stop()
 
 	deadline, cancel := context.WithTimeout(context.Background(), timeout)
@@ -104,7 +104,7 @@ func (a *App) serve(ctx context.Context, addr string, out *console.Output) error
 		server.Shutdown(moment)
 		server.Close()
 
-		out.Warn(fmt.Sprintf("Stopped with work still in progress after %s.", timeout))
+		c.Warn(fmt.Sprintf("Stopped with work still in progress after %s.", timeout))
 	}
 
 	return nil
