@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/validation"
@@ -43,7 +44,7 @@ func storeSignUp(r *web.Request) *web.Response {
 
 func signUpRoutes() laravel.Routes {
 	return laravel.Routes{
-		Web: func(route *routing.Router) {
+		Web: func(route *routing.Router, _ *config.Config) {
 			route.Post("/sign-up", storeSignUp)
 			route.Get("/flashed-errors", func(r *web.Request) *web.Response {
 				return web.JSON(r.Session().ErrorBags())
@@ -68,7 +69,7 @@ func signUpRoutes() laravel.Routes {
 				return web.NoContent()
 			})
 		},
-		API: func(route *routing.Router) {
+		API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/sign-up", storeSignUp)
 		},
 	}
@@ -126,7 +127,10 @@ func TestFileRulesJudgeTheUploadsBytes(t *testing.T) {
 func TestAFormMayPutItsErrorsInANamedBag(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{Routes: signUpRoutes()})
 
-	client.Post("/login", url.Values{}).AssertRedirect("/")
+	client.Post("/login", url.Values{}).
+		AssertRedirect("/").
+		AssertInvalidIn("login", "name", "email", "password").
+		AssertValid()
 
 	client.Get("/flashed-errors").AssertJSON(map[string]any{"login": map[string]any{
 		"name":     []string{"The name field is required."},

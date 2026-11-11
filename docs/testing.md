@@ -15,6 +15,7 @@
 - [Testing the database](#testing-the-database)
     - [Refreshing the database](#refreshing-the-database)
     - [Database assertions](#database-assertions)
+- [Testing commands](#testing-commands)
 - [Replacing dependencies](#replacing-dependencies)
 - [Testing without the application](#testing-without-the-application)
 
@@ -194,7 +195,7 @@ func TestTheCartRemembersItsItems(t *testing.T) {
 }
 ```
 
-Every test starts with no session. To test a page that needs something in the session, send the request that puts it there first, as the test above does.
+Every test starts with no session. To test a page that needs something in the session, send the request that puts it there first, as the test above does, or start the session with [`WithSession`](session.md#testing).
 
 `AssertSessionHas` and `AssertSessionMissing` check the session as the request left it, including the [flash data](session.md#flash-data) for the next request:
 
@@ -255,7 +256,7 @@ When the test doesn't know the destination in advance, read it from the response
 | `AssertSessionHas(key, want)` | The value at a key in the session. |
 | `AssertSessionMissing(key)` | That the session has nothing at the key. |
 
-To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, and `AssertDeferred`. `Prop` decodes a prop for the test to use, as `JSON` decodes the body.
+To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, `AssertDeferred`, and `AssertFlash`. `Prop` decodes a prop for the test to use, as `JSON` decodes the body. To check a page's title, description, and social tags, use `AssertTitle`, `AssertMeta`, `AssertMetaMissing`, and `AssertLink`, which [Testing the head](head.md#testing-the-head) describes.
 
 The response also carries the request as your application saw it, in its `Request` field. Use it to check what no assertion covers, such as which route answered:
 
@@ -441,6 +442,19 @@ client.AssertDatabaseCount("posts", 1)
 | `AssertDatabaseCount(table, count)` | That the table has exactly `count` rows |
 
 A nil value matches NULL. When `AssertDatabaseHas` fails, it shows the table's first rows, so you can see what the application wrote instead.
+
+<a name="testing-commands"></a>
+## Testing commands
+
+`Command` runs a [console command](console.md) in the client's application, with the client's database, and captures what it printed and its exit status:
+
+```go
+client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+
+client.Command("posts:prune --days=30").AssertSuccessful().AssertErrorOutputContains("Deleted")
+```
+
+To answer a command's prompts, pass a `laraveltest.Answer` for each one. [Testing commands](console.md#testing-commands) shows the rest.
 
 <a name="replacing-dependencies"></a>
 ## Replacing dependencies

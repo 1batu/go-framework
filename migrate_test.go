@@ -6,20 +6,22 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
-	"github.com/laravel/go-framework/internal/console"
 )
 
 func createTable(name string) func(ctx context.Context, tx *db.DB) error {
@@ -58,7 +60,7 @@ func answering(t *testing.T, app *App, input string, args ...string) (stdout, st
 	t.Helper()
 
 	var out, errs bytes.Buffer
-	output := console.New(&out, &errs)
+	output := console.New(nil, &out, &errs)
 	if input != "" {
 		output.Input = strings.NewReader(input)
 	}
@@ -127,6 +129,44 @@ func TestMigrateFreshDropsTheTablesAndMigratesAgain(t *testing.T) {
 	}
 	if count, err := app.DB().Table("users").Count(t.Context()); err != nil || count != 0 {
 		t.Errorf("%d users (%v) after migrate:fresh, want 0", count, err)
+	}
+}
+
+func TestMigrateRunsOnTheConnectionThatDatabaseNames(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.App.Env = config.Local
+	cfg.App.Key = crypt.GenerateKey(cfg.App.Cipher)
+	cfg.App.BasePath = dir
+	cfg.Database.URL = "sqlite:" + filepath.Join(dir, "database.sqlite")
+	cfg.Database.Connections = map[string]config.Connection{"reporting": {URL: "sqlite:" + filepath.Join(dir, "reporting.sqlite")}}
+	app, err := New(Options{Config: cfg, Drivers: []db.Driver{sqlite.Driver}, Migrations: commandMigrations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+
+	if _, stderr, err := runCommand(t, app, "migrate", "--database", "reporting"); err != nil || !strings.HasSuffix(stderr, "2 migrations ran.\n") {
+		t.Errorf("migrate --database reporting printed %q with error %v", stderr, err)
+	}
+	if has, err := app.Connection("reporting").Schema().HasTable(t.Context(), "users"); err != nil || !has {
+		t.Errorf("the reporting database has a users table: %t (%v), want true", has, err)
+	}
+	if has, err := app.DB().Schema().HasTable(t.Context(), "users"); err != nil || has {
+		t.Errorf("the default database has a users table: %t (%v), want false", has, err)
+	}
+
+	stdout, _, err := runCommand(t, app, "migrate:status", "--database", "reporting")
+	if err != nil || !strings.Contains(stdout, "2026_11_10_130000_create_posts_table  1      Ran") {
+		t.Errorf("migrate:status --database reporting printed:\n%s\nwith error %v", stdout, err)
+	}
+	if _, stderr, err := runCommand(t, app, "migrate:fresh", "--database", "reporting"); err != nil || !strings.HasSuffix(stderr, "2 migrations ran.\n") {
+		t.Errorf("migrate:fresh --database reporting printed %q with error %v", stderr, err)
+	}
+
+	_, _, err = runCommand(t, app, "migrate", "--database", "reports")
+	if err == nil || err.Error() != "the application has no database connection named `reports`; its connections are `reporting`" {
+		t.Errorf("migrate --database reports failed with %v", err)
 	}
 }
 
@@ -260,5 +300,46 @@ func TestMakeMigrationWritesTheFileAndListsIt(t *testing.T) {
 	}
 	if _, _, err := runCommand(t, app, "make:migration"); err == nil || !strings.HasPrefix(err.Error(), "missing required argument `<NAME>`") {
 		t.Errorf("make:migration without a name failed with %v", err)
+	}
+}
+
+func TestCtrlCStopsAPromptThatNobodyAnswers(t *testing.T) {
+	dir := t.TempDir()
+	app := migratingApp(t, dir, "sqlite:"+filepath.Join(dir, "database.sqlite"), config.Production, commandMigrations)
+
+	unanswered, _ := io.Pipe()
+	read, write := io.Pipe()
+	output := console.New(unanswered, io.Discard, write)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- app.run(t.Context(), "app", []string{"migrate"}, output)
+		write.Close()
+	}()
+
+	var printed []byte
+	for !bytes.Contains(printed, []byte("Are you sure")) {
+		chunk := make([]byte, 256)
+		n, err := read.Read(chunk)
+		if err != nil {
+			t.Fatalf("migrate stopped before it asked: %v", <-done)
+		}
+		printed = append(printed, chunk[:n]...)
+	}
+	go io.Copy(io.Discard, read)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, errInterrupted) {
+			t.Errorf("migrate returned %v, want errInterrupted", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the prompt kept waiting after SIGINT")
+	}
+	if has, err := app.DB().Schema().HasTable(t.Context(), "users"); err != nil || has {
+		t.Errorf("HasTable(users) = %t (%v) after Ctrl+C", has, err)
 	}
 }

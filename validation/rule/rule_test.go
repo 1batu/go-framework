@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -46,25 +47,26 @@ func (p plan) MarshalText() ([]byte, error) {
 }
 
 type order struct {
-	Name         string   `json:"name"`
-	Bio          *string  `json:"bio"`
-	Age          int      `json:"age"`
-	Agree        bool     `json:"agree"`
-	Tags         []string `json:"tags"`
-	Items        []item   `json:"items"`
-	Delivery     string   `json:"delivery"`
-	Street       string   `json:"street"`
-	Password     string   `json:"password"`
-	StartsOn     string   `json:"starts_on"`
-	EndsOn       string   `json:"ends_on"`
-	Email        string   `json:"email"`
-	Anything     any      `json:"anything"`
-	Minimum      int      `json:"minimum"`
-	Maximum      int      `json:"maximum"`
-	Confirmation string   `json:"password_confirmation"`
-	Status       status   `json:"status"`
-	Plan         plan     `json:"plan"`
-	FirstName    string   `json:"firstName"`
+	Name         string            `json:"name"`
+	Bio          *string           `json:"bio"`
+	Age          int               `json:"age"`
+	Agree        bool              `json:"agree"`
+	Tags         []string          `json:"tags"`
+	Items        []item            `json:"items"`
+	Delivery     string            `json:"delivery"`
+	Street       string            `json:"street"`
+	Password     string            `json:"password"`
+	StartsOn     string            `json:"starts_on"`
+	EndsOn       string            `json:"ends_on"`
+	Email        string            `json:"email"`
+	Anything     any               `json:"anything"`
+	Minimum      int               `json:"minimum"`
+	Maximum      int               `json:"maximum"`
+	Confirmation string            `json:"password_confirmation"`
+	Status       status            `json:"status"`
+	Plan         plan              `json:"plan"`
+	FirstName    string            `json:"firstName"`
+	Preferences  map[string]string `json:"preferences"`
 }
 
 // validate returns each failing field's messages.
@@ -302,6 +304,48 @@ func TestRules(t *testing.T) {
 			},
 		},
 		{
+			name:  "present if fails a missing field, but not one sent empty",
+			rules: validation.Rules{"street": {rule.PresentIf("delivery", "ship")}, "bio": {rule.PresentIf("delivery", "ship")}},
+			data:  map[string]any{"delivery": "ship", "bio": nil},
+			want:  map[string][]string{"street": {"The street field must be present when delivery is ship."}},
+		},
+		{
+			name:  "present unless names the values it was given",
+			rules: validation.Rules{"street": {rule.PresentUnless("delivery", "pickup")}},
+			data:  map[string]any{"delivery": "ship"},
+			want:  map[string][]string{"street": {"The street field must be present unless delivery is pickup."}},
+		},
+		{
+			name:  "present with all counts a field sent empty as present",
+			rules: validation.Rules{"street": {rule.PresentWithAll("delivery", "email")}, "name": {rule.PresentWithAll("delivery", "bio")}},
+			data:  map[string]any{"delivery": "ship", "email": nil},
+			want:  map[string][]string{"street": {"The street field must be present when delivery / email are present."}},
+		},
+		{
+			name:  "missing with fails a field sent empty when another is sent as null",
+			rules: validation.Rules{"name": {rule.MissingWith("email", "bio")}},
+			data:  map[string]any{"name": "", "bio": nil},
+			want:  map[string][]string{"name": {"The name field must be missing when email / bio is present."}},
+		},
+		{
+			name:  "missing if passes when the other field differs",
+			rules: validation.Rules{"name": {rule.MissingIf("delivery", "ship")}, "street": {rule.MissingUnless("delivery", "ship")}},
+			data:  map[string]any{"delivery": "pickup", "name": "Taylor", "street": ""},
+			want:  map[string][]string{"street": {"The street field must be missing unless delivery is ship."}},
+		},
+		{
+			name:  "allowed keys fails a key it doesn't list",
+			rules: validation.Rules{"preferences": {rule.AllowedKeys("theme", "locale")}},
+			data:  map[string]any{"preferences": map[string]any{"theme": "dark", "admin": "1"}},
+			want:  map[string][]string{"preferences": {"The preferences field must only contain the following keys: theme, locale."}},
+		},
+		{
+			name:  "required keys fails without every key, and allowed keys passes a subset",
+			rules: validation.Rules{"preferences": {rule.AllowedKeys("theme", "locale"), rule.RequiredKeys("theme")}},
+			data:  map[string]any{"preferences": map[string]any{"locale": "en"}},
+			want:  map[string][]string{"preferences": {"The preferences field must contain entries for: theme."}},
+		},
+		{
 			name:  "accepted passes a checked box",
 			rules: validation.Rules{"agree": {rule.Accepted}},
 			data:  map[string]any{"agree": "on"},
@@ -380,6 +424,23 @@ func TestMessagesAndLabelsReplaceTheDefaults(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, failed); diff != "" {
 		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
+
+func TestAllowedKeysNamesTheUnexpectedKeys(t *testing.T) {
+	failed, err := validation.Validator{
+		Rules:    validation.Rules{"preferences": {rule.AllowedKeys("theme")}},
+		Messages: validation.Messages{"allowed_keys": "Unknown :attribute: :unexpected."},
+	}.Validate(t.Context(), validation.Input{
+		Data: map[string]any{"preferences": map[string]any{"theme": "dark", "admin": "1", "root": "1"}},
+		Type: reflect.TypeFor[order](),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := failed.Messages("preferences"); !slices.Equal(got, []string{"Unknown preferences: admin, root."}) {
+		t.Errorf("messages are %q", got)
 	}
 }
 

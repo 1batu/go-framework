@@ -24,6 +24,7 @@ import (
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/vite"
 )
@@ -46,6 +47,8 @@ type Kernel struct {
 	Handler Handler
 	// Errors customizes how errors are reported and rendered.
 	Errors Errors
+	// Head is the head metadata every page starts from.
+	Head head.Config
 	// Logger receives the request log and reported errors. Nil means
 	// [slog.Default].
 	Logger *slog.Logger
@@ -153,6 +156,7 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 		elapsed := time.Since(started)
 		r.state.cancel()
 		r.state.finish(w)
+		r.state.captured.record(func() { r.state.captured.answered = true })
 
 		k.logger().Log(r.Context(), level, fmt.Sprintf("%s %s %d", r.Method, r.URL.Path, status),
 			"status", status,
@@ -161,9 +165,9 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 	}()
 
 	if capture, ok := hr.Context().Value(captureKey{}).(capture); ok {
-		*capture.into = r
+		capture.into.Request = r
 		r.state.plainCookies = capture.plainCookies
-		r.state.captured = true
+		r.state.captured = capture.into
 	}
 
 	var res *Response
@@ -247,6 +251,11 @@ func (k *Kernel) request(hr *http.Request) *Request {
 	hr = hr.WithContext(context.WithValue(ctx, requestIDKey{}, id))
 	ip, secure := k.Proxies.apply(hr)
 	k.trimTrailingSlashes(hr)
+	scheme := "http"
+	if secure {
+		scheme = "https"
+	}
+	hr = hr.WithContext(head.NewContext(hr.Context(), k.Head, head.Page{Name: cfg.App.Name, Root: scheme + "://" + hr.Host, URL: hr.URL}))
 
 	cookies := hr.Cookies()
 	for _, c := range cookies {
@@ -355,15 +364,45 @@ func isReasonableID(id string) bool {
 type captureKey struct{}
 
 type capture struct {
-	into         **Request
+	into         *Captured
 	plainCookies []string
 }
 
-// Capture returns a copy of hr that makes the kernel leave the [Request] it
-// builds in *into, so a test can inspect the session and route once the
-// response is back. The cookies named in plainCookies reach handlers as they
-// were sent, though they aren't encrypted. The webtest package uses it.
-func Capture(hr *http.Request, into **Request, plainCookies ...string) *http.Request {
+// Captured is what the kernel leaves for a test once it has answered a
+// request that [Capture] marked.
+type Captured struct {
+	// Request is the request as the application saw it, with its route
+	// and session.
+	Request *Request
+	// Cause is the error the response was rendered from, or nil.
+	Cause error
+	// Reported holds the errors the request reported, in order.
+	Reported []error
+
+	mu sync.Mutex
+	// answered stops what a handler past its deadline does from changing
+	// the record once the kernel has returned.
+	answered bool
+}
+
+// record changes the record, unless the kernel has answered.
+func (c *Captured) record(change func()) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.answered {
+		change()
+	}
+}
+
+// Capture returns a copy of hr that makes the kernel fill in *into as it
+// answers, so a test can inspect the request's session and route, and the
+// errors it failed with and reported, once the response is back. The
+// cookies named in plainCookies reach handlers as they were sent, though
+// they aren't encrypted. The webtest package uses it.
+func Capture(hr *http.Request, into *Captured, plainCookies ...string) *http.Request {
 	return hr.WithContext(context.WithValue(hr.Context(), captureKey{}, capture{into, plainCookies}))
 }
 

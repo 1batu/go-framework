@@ -5,12 +5,13 @@
 - [Request path, host, and method](#request-path-host-and-method)
 - [Request headers](#request-headers)
 - [Content negotiation](#content-negotiation)
+- [Cookies](#cookies)
 - [Input](#input)
     - [Retrieving input](#retrieving-input)
     - [Determining if input is present](#determining-if-input-is-present)
     - [Typed input values](#typed-input-values)
     - [Binding input to a struct](#binding-input-to-a-struct)
-    - [The raw body](#the-raw-body)
+    - [The raw body and JSON lists](#the-raw-body)
     - [Old input](#old-input)
 - [Files](#files)
     - [Retrieving uploaded files](#retrieving-uploaded-files)
@@ -22,6 +23,8 @@
 ## Introduction
 
 Every handler starts from the same place: what did the visitor send? A sign-up form posts a name and an email address, a search page puts its terms in the query string, and a mobile app sends JSON. Laravel's `web.Request` reads all of them, and uploaded files, through one set of methods, so a handler reads `r.String("email")` wherever the value came from.
+
+For most forms and API endpoints, describe the input as a struct and check it with [`r.Validate`](validation.md). When the input fails its rules, Laravel redirects a browser back to the form with its errors and gives an API client a `422`. The methods on this page suit everything else: headers, cookies, uploads, and input that no struct describes.
 
 <a name="accessing-the-request"></a>
 ## Accessing the request
@@ -69,11 +72,25 @@ The request also describes how the visitor reached your application:
 | --- | --- |
 | `r.Root()` | The scheme and host, such as `https://example.com`. |
 | `r.FullURL()` | The whole URL, with its query string. |
+| `r.Host` | The host, with its port when the URL has one. |
 | `r.Hostname()` | The host without its port. |
 | `r.IsSecure()` | Whether the request arrived over HTTPS. |
 | `r.IP()` | The visitor's address. |
 
-Behind a load balancer, the scheme, the host, and the address come from the balancer's `X-Forwarded-*` headers, which Laravel believes only once you [trust the proxy](middleware.md#trusting-proxies).
+Behind a load balancer, the scheme, the host, and the address come from the balancer's `X-Forwarded-*` headers, which Laravel believes only once you [trust the proxy](middleware.md#trusting-proxies). Until then, every request seems to come from the load balancer over plain HTTP.
+
+To link to the current page with its query string changed, such as for sorting or pagination, `r.FullURLWithQuery` sets parameters and `r.FullURLWithoutQuery` removes them. On `https://example.com/users?page=2`:
+
+```go
+import "net/url"
+
+r.FullURLWithQuery(url.Values{"sort": {"name"}}) // "https://example.com/users?page=2&sort=name"
+r.FullURLWithoutQuery("page")                    // "https://example.com/users"
+```
+
+Both treat a list's brackets as part of its name, so removing `tags` also removes `tags[]`.
+
+To read a route parameter, such as the `{user}` in `/users/{user}`, use `r.PathValue` or `r.PathInt`, as [Route parameters](routing.md#route-parameters) shows.
 
 <a name="request-headers"></a>
 ## Request headers
@@ -89,8 +106,6 @@ agent := r.Header.Get("User-Agent")
 ```go
 token := r.BearerToken()
 ```
-
-To read a cookie, see the [cookies guide](cookies.md#reading-cookies).
 
 <a name="content-negotiation"></a>
 ## Content negotiation
@@ -119,7 +134,35 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-Most often the question is whether to answer with JSON. `r.WantsJSON` reports whether JSON is what the request prefers. `r.ExpectsJSON` is broader: it's also true on every API route, and Laravel uses it to choose between an error page and [JSON errors](errors.md).
+`Prefers` follows the `Accept` header's order and quality values. A client that asks for a more specific type of one you offer, such as `application/vnd.api+json` for `application/json`, prefers yours. A request without an `Accept` header prefers the first type you list, and one that accepts none of them gets `""`.
+
+To check whether the client accepts a type at all, such as before you offer a CSV export, use `r.Accepts("text/csv")`.
+
+Most often the question is whether to answer with JSON, or what kind of client sent the request. These methods answer it:
+
+```go
+r.ExpectsJSON() // An API route, a client that prefers JSON, or a script that accepts anything
+r.WantsJSON()   // JSON is the client's preferred type
+r.IsJSON()      // The request's body is JSON
+r.IsAJAX()      // An X-Requested-With: XMLHttpRequest request
+r.IsPrefetch()  // The browser is loading the page ahead of a visit
+```
+
+Laravel uses `r.ExpectsJSON` to choose between an error page and [JSON errors](errors.md), so clients of API routes get JSON errors even without an `Accept` header.
+
+<a name="cookies"></a>
+## Cookies
+
+To read a cookie the browser sent, such as the theme a visitor picked, use `r.Cookie`. Like the standard request's method, it returns `http.ErrNoCookie` when the browser didn't send one:
+
+```go
+theme := "light"
+if c, err := r.Cookie("theme"); err == nil {
+	theme = c.Value
+}
+```
+
+On routes in the `web` middleware group, Laravel encrypts cookies, so `c.Value` is the decrypted value, and a cookie the browser changed reads as missing. To send or delete cookies, attach them to the response, as the [cookies guide](cookies.md#sending-cookies) describes.
 
 <a name="input"></a>
 ## Input
@@ -179,7 +222,7 @@ if r.HasAny("phone", "email") {
 }
 ```
 
-`r.Filled` is stricter: the key must be there with a value that isn't empty. `r.Missing` is the opposite of `r.Has`:
+`r.Filled` is stricter: the key must be there with a value that isn't `nil`, blank text, or an empty list. `r.Missing` is the opposite of `r.Has`:
 
 ```go
 if r.Filled("coupon") {
@@ -199,10 +242,13 @@ if r.Missing("newsletter") {
 ```go
 name := r.String("name")
 quantity := r.Int("quantity")
+price := r.Float("price")
 remember := r.Bool("remember")
 ```
 
 `r.Bool` is true for `true`, `1`, `"1"`, `"true"`, `"on"`, and `"yes"`, which covers an HTML checkbox and a JSON boolean alike.
+
+`r.Int` and `r.Float` parse the text a form sends, so `quantity=3` reads as `3`.
 
 For a default, use Go's `cmp.Or`, which returns its first argument that isn't zero:
 
@@ -211,6 +257,8 @@ import "cmp"
 
 perPage := cmp.Or(r.Int("per_page"), 15)
 ```
+
+For any other type, such as a date or a list, [bind the input to a struct](#binding-input-to-a-struct).
 
 <a name="binding-input-to-a-struct"></a>
 ### Binding input to a struct
@@ -242,20 +290,16 @@ func Store(r *web.Request) *web.Response {
 
 A field the request doesn't send keeps its zero value. A value of the wrong type, such as `age=abc`, makes `Bind` return an error that answers with a `422 Unprocessable Content` and names the field, so pass the error to `web.Fail` as it is.
 
-`Bind` checks types and nothing else. To check input against rules, such as a required field or a maximum length, use [`r.Validate`](validation.md) instead, which binds the same way. To reject input for a reason of your own, fail with a `web.InputError`, which answers as a failed validation does. The [error handling guide](errors.md#invalid-input) describes what the visitor receives:
+`Bind` checks types and nothing else. To check input against rules, such as a required field or a maximum length, use [`r.Validate`](validation.md) instead, which binds the same way. To reject input for a reason of your own, return `web.Invalid` with the field and its message, which answers as a failed validation does. The [error handling guide](errors.md#invalid-input) describes what the visitor receives:
 
 ```go
-import "github.com/laravel/go-framework/validation"
-
 if input.Email == "" {
-	return web.Fail(&web.InputError{Fields: validation.Errors{
-		{Field: "email", Messages: []string{"The email field is required."}},
-	}})
+	return web.Invalid("email", "The email field is required.")
 }
 ```
 
 <a name="the-raw-body"></a>
-### The raw body
+### The raw body and JSON lists
 
 Laravel reads a form or JSON body before your handler runs, and leaves the bytes in place. A handler that needs them, such as one that verifies a webhook's signature, reads `r.Body` as it would in any Go program:
 
@@ -263,6 +307,33 @@ Laravel reads a form or JSON body before your handler runs, and leaves the bytes
 import "io"
 
 payload, err := io.ReadAll(r.Body)
+```
+
+Input is always a map of fields, so a JSON body that's a list or a single value, such as `[{"sku": "A-1", "quantity": 2}]`, gives the request no input. Decode the body yourself instead:
+
+```go
+package orders
+
+import (
+	"encoding/json/v2"
+	"net/http"
+
+	"github.com/laravel/go-framework/web"
+)
+
+type item struct {
+	SKU      string `json:"sku"`
+	Quantity int    `json:"quantity"`
+}
+
+func Import(r *web.Request) *web.Response {
+	var items []item
+	if err := json.UnmarshalRead(r.Body, &items); err != nil {
+		return web.Abortf(http.StatusBadRequest, "Send the items as a JSON list.")
+	}
+
+	// Import the items...
+}
 ```
 
 <a name="old-input"></a>
@@ -299,6 +370,8 @@ if avatar == nil {
 }
 ```
 
+`r.HasFile` reports whether the request has a file at a key. A file input left empty uploads nothing, so `r.HasFile("avatar")` is `false` for it.
+
 For a field that sends several files, such as `<input type="file" name="photos[]" multiple>`, use `r.Files`:
 
 ```go
@@ -308,6 +381,8 @@ for _, photo := range r.Files("photos") {
 ```
 
 A form that uploads files needs `enctype="multipart/form-data"`. Uploads count against the route's [request limits](routing.md#request-limits), which allow 16 MiB and 20 files per request by default.
+
+To check a file's type and size before you use it, declare it as a `*web.Upload` field of a [validated struct](validation.md#files).
 
 <a name="file-names-types-and-extensions"></a>
 ### File names, types, and extensions
@@ -368,7 +443,11 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-`avatar.Path()` returns the temporary file's location, for a library that takes a path.
+`avatar.Path()` returns the temporary file's location, for a library that takes a path. To read a small file whole, such as a CSV to import, pass the path to `os.ReadFile`:
+
+```go
+contents, err := os.ReadFile(avatar.Path())
+```
 
 <a name="input-in-middleware"></a>
 ## Input in middleware

@@ -197,7 +197,7 @@ func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 		}
 
 		for _, found := range expand(run.data, pattern) {
-			if _, invalid := in.Invalid[found.path]; invalid {
+			if _, invalid := in.Invalid[found.path]; invalid || run.leftOut(found.path, place.sometimes) {
 				continue
 			}
 
@@ -232,6 +232,20 @@ func (r *run) field(path string) Field {
 	value, present := lookup(r.data, path)
 
 	return Field{Path: path, Value: value, Present: present, pattern: path, stars: place.stars, typ: place.typ, run: r}
+}
+
+// leftOut reports whether the input leaves out a [Sometimes] that holds
+// the field at path, sometimes being the number of segments that lead to
+// each.
+func (r *run) leftOut(path string, sometimes []int) bool {
+	segments := strings.Split(path, ".")
+	for _, depth := range sometimes {
+		if _, present := lookup(r.data, strings.Join(segments[:depth], ".")); !present {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (r *run) check(ctx context.Context, field Field, rules []Rule) ([]string, error) {

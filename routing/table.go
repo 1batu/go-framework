@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
@@ -237,9 +238,6 @@ func register(mux *http.ServeMux, pattern string, handler http.Handler) (err err
 
 // pipeline returns the route's handler inside its middleware.
 func (route *Route) pipeline() web.Handler {
-	stack := web.Stack(slices.Clone(route.middleware))
-	stack.Remove(route.without...)
-
 	handler := web.Handler(func(r *web.Request) *web.Response {
 		if err := r.ParseInput(); err != nil {
 			return web.Fail(err)
@@ -247,12 +245,15 @@ func (route *Route) pipeline() web.Handler {
 
 		return route.handler(r)
 	})
-	handler = route.within(handler.Through(stack...))
+	handler = route.within(handler.Through(route.stack()...))
 	info := route.info()
 
 	return func(r *web.Request) *web.Response {
 		r.SetRoute(info, route.json)
 		r.SetLimits(override(r.Limits(), route.limits))
+		for _, h := range route.heads {
+			head.Merge(r, h)
+		}
 
 		return handler(r)
 	}

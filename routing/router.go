@@ -2,7 +2,7 @@
 //
 // A routes function registers the application's routes on a [Router]:
 //
-//	func Web(route *routing.Router) {
+//	func Web(route *routing.Router, cfg *config.Config) {
 //		route.Get("/", home.Show).Name("home")
 //		route.Get("/users/{user}", users.Show).Name("users.show")
 //
@@ -40,6 +40,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/web"
 )
@@ -73,6 +74,7 @@ type scope struct {
 	middleware []web.Middleware
 	without    []web.Middleware
 	json       bool
+	heads      []head.Head
 	limits     web.Limits
 	timeout    time.Duration
 }
@@ -284,6 +286,20 @@ func (rt *Router) Without(middleware ...web.Middleware) *Router {
 	return scoped
 }
 
+// WithHead returns a router whose routes' pages have the head metadata,
+// over any the router already has, such as robots rules for an admin area:
+//
+//	admin := route.Prefix("/admin").WithHead(head.Head{Robots: "noindex, nofollow"})
+//
+// A route's own metadata wins over its routers', and what a handler merges
+// with head.Merge wins over both.
+func (rt *Router) WithHead(h head.Head) *Router {
+	scoped := rt.derive()
+	scoped.scope.heads = append(slices.Clone(rt.scope.heads), h)
+
+	return scoped
+}
+
 // JSON returns a router whose routes answer errors as JSON whatever the
 // request accepts, as API routes do.
 func (rt *Router) JSON() *Router {
@@ -356,6 +372,15 @@ func (route *Route) Without(middleware ...web.Middleware) *Route {
 	return route
 }
 
+// WithHead gives the route's page head metadata, over its routers':
+//
+//	route.View("/contact", views.Contact()).WithHead(head.Head{Title: "Contact Us"})
+func (route *Route) WithHead(h head.Head) *Route {
+	route.heads = append(slices.Clone(route.heads), h)
+
+	return route
+}
+
 // String returns the route's methods and URI, such as "GET /users/{user}".
 func (route *Route) String() string {
 	methods := "ANY"
@@ -377,14 +402,23 @@ func (route *Route) answered() []string {
 	return slices.Insert(slices.Clone(route.methods), index+1, http.MethodHead)
 }
 
+// stack returns the middleware the route runs, without those it excludes.
+func (route *Route) stack() web.Stack {
+	stack := web.Stack(slices.Clone(route.middleware))
+	stack.Remove(route.without...)
+
+	return stack
+}
+
 func (route *Route) info() web.Route {
 	return web.Route{
-		Name:     route.name,
-		URI:      route.uri,
-		Domain:   route.domain,
-		Methods:  route.answered(),
-		Handler:  route.action,
-		Standard: route.raw,
+		Name:       route.name,
+		URI:        route.uri,
+		Domain:     route.domain,
+		Methods:    route.answered(),
+		Handler:    route.action,
+		Middleware: route.stack().Names(),
+		Standard:   route.raw,
 	}
 }
 

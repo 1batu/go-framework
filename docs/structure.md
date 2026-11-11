@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [The root directory](#the-root-directory)
     - [The `bootstrap` directory](#the-bootstrap-directory)
+    - [The `commands` directory](#the-commands-directory)
     - [The `database` directory](#the-database-directory)
     - [The `handlers` directory](#the-handlers-directory)
     - [The `models` directory](#the-models-directory)
@@ -25,7 +26,8 @@ The root of a new application holds these files and directories:
 | Path | What it holds |
 | --- | --- |
 | `main.go` | The program's entry point. It builds the application and runs it. |
-| `bootstrap/` | The application's options: its routes, middleware, database drivers, and migrations. |
+| `bootstrap/` | The application's options: its routes, middleware, database drivers, migrations, and commands. |
+| `commands/` | Your [console commands](console.md#writing-commands). |
 | `database/` | The migrations that create and change your tables. |
 | `handlers/` | The functions that answer requests, in a package for each part of your application. |
 | `models/` | The structs that stand for your tables. |
@@ -69,6 +71,7 @@ import (
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/web"
 
+	"app/commands"
 	"app/database/migrations"
 	"app/routes"
 )
@@ -82,6 +85,7 @@ func Options() laravel.Options {
 		},
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
+		Commands:   commands.All,
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			m.Web.Append(inertia.Middleware{
 				Share:     share,
@@ -97,6 +101,11 @@ func share(r *web.Request) (inertia.Props, error) {
 ```
 
 This is also where you [change the default middleware](middleware.md#customizing-the-defaults) and [customize error handling](errors.md#customizing-the-error-handler). The options are in a package of their own so that `main.go` and your tests build the same application. A test calls `laraveltest.New(t, bootstrap.Options())`, as the [testing guide](testing.md) describes.
+
+<a name="the-commands-directory"></a>
+### The `commands` directory
+
+`commands` holds your [console commands](console.md), one file each, and `commands.go`, which lists them in `All`. The skeleton starts with an empty list. `go run . make:command posts:prune` writes a new command and adds it to the list.
 
 <a name="the-database-directory"></a>
 ### The `database` directory

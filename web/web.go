@@ -21,9 +21,13 @@ package web
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
+	"runtime"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -77,7 +81,17 @@ func (h Handler) Respond(r *Request) (res *Response) {
 		res = NoContent()
 	}
 	if err := res.finish(r); err != nil {
-		return r.state.kernel.renderError(r, err)
+		rendered := r.state.kernel.renderError(r, err)
+		if res.err != nil {
+			// The headers and cookies chained onto a Fail response, such
+			// as a Retry-After, belong on the error's response.
+			maps.Copy(rendered.Header, res.Header)
+			for _, cookie := range res.cookies {
+				rendered.WithCookie(cookie)
+			}
+		}
+
+		return rendered
 	}
 
 	return res
@@ -160,17 +174,61 @@ func (s *Stack) Replace(m Middleware) bool {
 	return replaced
 }
 
-// sameType reports whether two middleware are the same kind. Functions have
-// one type between them, so they are the same when they are the same
-// function.
-func sameType(a, b Middleware) bool {
-	af, aIsFunc := a.(MiddlewareFunc)
-	bf, bIsFunc := b.(MiddlewareFunc)
-	if aIsFunc || bIsFunc {
-		return aIsFunc && bIsFunc && reflect.ValueOf(af).Pointer() == reflect.ValueOf(bf).Pointer()
+// Names returns the full names of the stack's middleware in the order they
+// run, such as github.com/laravel/go-framework/csrf.Protect: each one's
+// type, or the function it was made from with [MiddlewareFunc] or
+// [WrapMiddleware].
+func (s Stack) Names() []string {
+	var names []string
+	for _, m := range s {
+		names = append(names, name(m))
 	}
 
-	return indirect(reflect.TypeOf(a)) == indirect(reflect.TypeOf(b))
+	return names
+}
+
+func name(m Middleware) string {
+	switch m := m.(type) {
+	case MiddlewareFunc:
+		return funcName(m)
+	case wrapped:
+		return funcName(m.standard)
+	}
+
+	t := indirect(reflect.TypeOf(m))
+	if t == nil || t.Name() == "" {
+		return fmt.Sprint(t)
+	}
+
+	return t.PkgPath() + "." + t.Name()
+}
+
+// funcName returns a function's name, such as app/routes.noIndex. A method
+// value, such as headers.Handler, is named for its method.
+func funcName(f any) string {
+	return strings.TrimSuffix(runtime.FuncForPC(reflect.ValueOf(f).Pointer()).Name(), "-fm")
+}
+
+// sameType reports whether two middleware are the same kind: of the same
+// type, or made from the same function with [MiddlewareFunc] or
+// [WrapMiddleware].
+func sameType(a, b Middleware) bool {
+	return identity(a) == identity(b)
+}
+
+// code is a function's code, which is all that tells functions apart. A
+// function literal has one between all its values, as a type does.
+type code uintptr
+
+func identity(m Middleware) any {
+	switch m := m.(type) {
+	case MiddlewareFunc:
+		return code(reflect.ValueOf(m).Pointer())
+	case wrapped:
+		return code(reflect.ValueOf(m.standard).Pointer())
+	}
+
+	return indirect(reflect.TypeOf(m))
 }
 
 func indirect(t reflect.Type) reflect.Type {

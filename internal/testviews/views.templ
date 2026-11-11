@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/web"
@@ -149,7 +150,6 @@ templ errorPage(kind string, page web.ErrorPage) {
 templ Root(page inertia.Root) {
 	<head>
 		@page.Head
-		<title>{ page.Component }</title>
 	</head>
 	<body>
 		@page.Body
@@ -163,4 +163,12 @@ templ Quote(quote string) {
 
 templ Blockquote(quote string) {
 	<blockquote>{ quote }</blockquote>
+}
+
+// Page renders the head, with a title of its own when it has one.
+templ Page(title string) {
+	<head>
+		@view.Head(head.Head{Title: title})
+	</head>
+	<body>{ title }</body>
 }

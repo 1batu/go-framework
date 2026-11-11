@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/session"
@@ -29,10 +31,14 @@ func View(c templ.Component) *Response {
 	res := HTML("")
 	res.view = &viewRender{component: c}
 	res.pending = append(res.pending, func(r *Request, res *Response) error {
-		rendered := &renderedView{ctx: r.viewContext(), fragments: res.view.fragments}
+		ctx := r.viewContext()
+		if invalid := res.view.errors; invalid != nil {
+			ctx = viewrequest.WithErrors(ctx, cmp.Or(invalid.Bag, session.DefaultBag), invalid.Fields)
+		}
+		rendered := &renderedView{ctx: ctx, fragments: res.view.fragments}
 		// A test renders the view again after the session has dropped its
 		// flash data, so it renders with the session as it is now.
-		if r.state.captured && r.HasSession() {
+		if r.state.captured != nil && r.HasSession() {
 			current := r.Session()
 			rendered.session = session.New(current.ID(), current.Encode())
 		}
@@ -62,10 +68,34 @@ func (res *Response) Fragment(names ...string) *Response {
 	return res
 }
 
+// WithErrors makes a view response show a form's validation errors in
+// place of the ones the session flashed, for a page that swaps the form in
+// place after a failed submission rather than redirecting back:
+//
+//	if err := r.Validate(&form); err != nil {
+//		var invalid *web.InputError
+//		if !errors.As(err, &invalid) {
+//			return web.Fail(err)
+//		}
+//		return web.View(views.PostsCreate(form)).Fragment("form").WithErrors(invalid).
+//			WithStatus(http.StatusUnprocessableEntity)
+//	}
+//
+// view.Error and view.Errors read them for the form's bag. WithErrors does
+// nothing to a response that isn't a view.
+func (res *Response) WithErrors(invalid *InputError) *Response {
+	if res.view != nil {
+		res.view.errors = invalid
+	}
+
+	return res
+}
+
 // viewRender is what a view response renders.
 type viewRender struct {
 	component templ.Component
 	fragments []any
+	errors    *InputError
 }
 
 // renderedView is how a request rendered its view: with the context the
@@ -151,6 +181,7 @@ func (k *Kernel) errorView(r *Request, status int, message string) *Response {
 		return nil
 	}
 
+	head.ErrorPage(r, status)
 	res := View(c)
 	if err := res.finish(r); err != nil {
 		k.logger().ErrorContext(r.Context(), "the error view failed, so the built-in page was shown", "status", status, "error", err)

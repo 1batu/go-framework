@@ -14,6 +14,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/internal/dot"
 	"github.com/laravel/go-framework/validation"
 )
 
@@ -206,23 +207,37 @@ type Errors struct {
 	// Respond is called with every error response, the default ones
 	// included, and returns the response to send.
 	Respond func(r *Request, res *Response, err error) *Response
+	// DontFlash names input fields that are never flashed as old input,
+	// such as "ssn" or "card.number", when an invalid form goes back or a
+	// response flashes input with [Response.WithInput]. The password,
+	// password_confirmation, and current_password fields never are.
+	DontFlash []string
 }
 
 // StatusOf returns the status an error responds with.
 func StatusOf(err error) int {
-	var withStatus interface{ StatusCode() int }
-	if errors.As(err, &withStatus) {
+	status, _ := statusSource(err)
+
+	return status
+}
+
+// statusSource returns err's status, and the error in its chain that chose
+// it. The error is nil when nothing chose one, for a 500.
+func statusSource(err error) (int, error) {
+	if withStatus, ok := errors.AsType[interface {
+		error
+		StatusCode() int
+	}](err); ok {
 		if status := withStatus.StatusCode(); status >= 400 && status < 600 {
-			return status
+			return status, withStatus
 		}
 	}
 
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		return http.StatusRequestEntityTooLarge
+	if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return http.StatusRequestEntityTooLarge, tooLarge
 	}
 
-	return http.StatusInternalServerError
+	return http.StatusInternalServerError, nil
 }
 
 func statusText(status int) string {
@@ -241,6 +256,8 @@ func statusText(status int) string {
 const statusClientClosed = 499
 
 func (k *Kernel) renderError(r *Request, err error) *Response {
+	r.state.captured.record(func() { r.state.captured.Cause = err })
+
 	if ctx := r.Context(); ctx.Err() != nil && (errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))) {
 		// The error is the request ending, which is the fault, if any, of
 		// what ended it: a route's timeout reports itself, and a visitor
@@ -287,14 +304,19 @@ func isFault(err error) bool {
 
 // Report reports an error without failing the request: it is logged and
 // passed to the application's report hook, as a returned server error is.
+// An error that wouldn't be reported if a handler failed with it, such as
+// a 404, isn't reported.
 func (r *Request) Report(err error) {
-	r.state.kernel.report(r, err)
+	if isFault(err) {
+		r.state.kernel.report(r, err)
+	}
 }
 
 func (k *Kernel) report(r *Request, err error) {
 	if k.Errors.Ignore != nil && k.Errors.Ignore(err) {
 		return
 	}
+	r.state.captured.record(func() { r.state.captured.Reported = append(r.state.captured.Reported, err) })
 
 	attrs := []any{"method", r.Method, "path", r.URL.Path}
 	var panicked *PanicError
@@ -359,7 +381,7 @@ func (k *Kernel) errorResponse(r *Request, err error) *Response {
 // input flashed, so the form shows both.
 func redirectInvalid(r *Request, invalid *InputError) *Response {
 	r.Session().FlashErrors(invalid.Bag, invalid.Fields)
-	r.Session().FlashInput(r.All())
+	r.flashInput(r.All())
 
 	// The previous URL comes from a header or the session, which can't
 	// hold a line break, so finishing the redirect can't fail.
@@ -369,22 +391,41 @@ func redirectInvalid(r *Request, invalid *InputError) *Response {
 	return res
 }
 
+// flashInput flashes input to the session as old input, without the fields
+// the application never flashes.
+func (r *Request) flashInput(input map[string]any) {
+	if fields := r.state.kernel.Errors.DontFlash; len(fields) > 0 {
+		input = dot.Clone(input)
+		for _, field := range fields {
+			dot.Forget(input, field)
+		}
+	}
+	r.Session().FlashInput(input)
+}
+
 // PublicMessage returns the message an error's response shows the visitor:
-// the error's text, or outside debug mode, "Server Error" for a server error
-// and "Not Found" for a database row that isn't found, whose text names the
-// table.
+// the text of the error that chose the status, without the context wrapped
+// around it, so a 404 wrapped as "loading post 7: %w" shows "Not Found". An
+// [Error] shows its Message, or else its status's text. Outside debug mode,
+// a server error shows "Server Error", and a database row that isn't found
+// shows "Not Found", since its text names the table. In debug mode, a server
+// error that nothing gave a status shows its whole text.
 func PublicMessage(r *Request, err error) string {
-	var withStatus *Error
+	status, source := statusSource(err)
+	debug := r.Config().App.Debug
 	switch {
-	case StatusOf(err) >= 500 && !r.Config().App.Debug:
+	case status >= 500 && !debug:
 		return "Server Error"
-	case errors.As(err, &withStatus):
-		return cmp.Or(withStatus.Message, statusText(withStatus.Status))
-	case errors.Is(err, sql.ErrNoRows) && !r.Config().App.Debug:
+	case source == nil:
+		return err.Error()
+	case errors.Is(source, sql.ErrNoRows) && !debug:
 		return statusText(http.StatusNotFound)
 	}
+	if withStatus, ok := source.(*Error); ok {
+		return cmp.Or(withStatus.Message, statusText(withStatus.Status))
+	}
 
-	return err.Error()
+	return source.Error()
 }
 
 // errorDetail is what debug mode shows of a server error.

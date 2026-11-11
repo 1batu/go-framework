@@ -25,7 +25,7 @@ import (
 type inertiaOptions struct {
 	cfg        func(*config.Config)
 	middleware inertia.Middleware
-	routes     func(route *routing.Router)
+	routes     func(route *routing.Router, _ *config.Config)
 	errors     web.Errors
 }
 
@@ -63,7 +63,7 @@ func TestAFullVisitRendersThePageIntoTheRootView(t *testing.T) {
 		middleware: inertia.Middleware{Share: func(*web.Request) (inertia.Props, error) {
 			return inertia.Props{"app.name": "Laravel"}, nil
 		}},
-		routes: func(route *routing.Router) {
+		routes: func(route *routing.Router, _ *config.Config) {
 			route.Get("/users/{user}", func(r *web.Request) *web.Response {
 				return inertia.Render("Users/Show", inertia.Props{"user": map[string]any{"name": "</script><b>Taylor</b>"}})
 			})
@@ -73,8 +73,8 @@ func TestAFullVisitRendersThePageIntoTheRootView(t *testing.T) {
 	res := client.Get("/users/1?tab=posts").AssertOK().
 		AssertHeader("Content-Type", "text/html; charset=utf-8").
 		AssertHeader("Vary", "X-Inertia").
-		AssertSee(`<title>Users/Show</title>`).
-		AssertSee(`<script data-page="app" type="application/json">{"component":"Users/Show","props":{"app":{"name":"Laravel"},"errors":{},"user":{"name":"\u003c/script\u003e\u003cb\u003eTaylor\u003c/b\u003e"}},"url":"/users/1?tab=posts","version":"v1","sharedProps":["app","errors"]}</script><div id="app"></div>`).
+		AssertSee(`<head><title data-inertia="title">Laravel</title></head>`).
+		AssertSee(`<script data-page="app" type="application/json">{"component":"Users/Show","props":{"app":{"name":"Laravel"},"errors":{},"head":["\u003ctitle data-inertia=\"title\"\u003eLaravel\u003c/title\u003e"],"user":{"name":"\u003c/script\u003e\u003cb\u003eTaylor\u003c/b\u003e"}},"url":"/users/1?tab=posts","version":"v1","sharedProps":["app","errors","head"]}</script><div id="app"></div>`).
 		AssertInertia("Users/Show").
 		AssertProp("user.name", "</script><b>Taylor</b>")
 
@@ -88,7 +88,7 @@ func TestAPagesNestedPropsJoinTheSharedOnes(t *testing.T) {
 		middleware: inertia.Middleware{Share: func(*web.Request) (inertia.Props, error) {
 			return inertia.Props{"auth.user": "Taylor", "app": inertia.Props{"name": "Laravel"}}, nil
 		}},
-		routes: func(route *routing.Router) {
+		routes: func(route *routing.Router, _ *config.Config) {
 			route.Get("/posts", func(*web.Request) *web.Response {
 				return inertia.Render("Posts/Index", inertia.Props{"auth.can": []string{"create"}, "app.locale": "en"})
 			})
@@ -98,7 +98,7 @@ func TestAPagesNestedPropsJoinTheSharedOnes(t *testing.T) {
 	visit(client).Get("/posts").AssertOK().
 		AssertProp("auth", map[string]any{"user": "Taylor", "can": []string{"create"}}).
 		AssertProp("app", map[string]any{"name": "Laravel", "locale": "en"}).
-		AssertJSONPath("sharedProps", []string{"app", "auth", "errors"})
+		AssertJSONPath("sharedProps", []string{"app", "auth", "errors", "head"})
 }
 
 func TestANestedPropJoinsASharedFunc(t *testing.T) {
@@ -110,7 +110,7 @@ func TestANestedPropJoinsASharedFunc(t *testing.T) {
 				return map[string]any{"user": "Taylor"}, nil
 			})}, nil
 		}},
-		routes: func(route *routing.Router) {
+		routes: func(route *routing.Router, _ *config.Config) {
 			route.Get("/posts", func(*web.Request) *web.Response {
 				return inertia.Render("Posts/Index", inertia.Props{"auth.can": []string{"create"}, "posts": []int{1}})
 			})
@@ -125,7 +125,7 @@ func TestANestedPropJoinsASharedFunc(t *testing.T) {
 }
 
 func TestAnInertiaVisitReceivesThePageAsJSON(t *testing.T) {
-	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Inertia("/about", "About")
 	}})
 
@@ -135,16 +135,16 @@ func TestAnInertiaVisitReceivesThePageAsJSON(t *testing.T) {
 		AssertHeader("Vary", "X-Inertia").
 		AssertJSON(map[string]any{
 			"component":   "About",
-			"props":       map[string]any{"errors": map[string]any{}},
+			"props":       map[string]any{"errors": map[string]any{}, "head": []string{`<title data-inertia="title">Laravel</title>`}},
 			"url":         "/about",
 			"version":     "v1",
-			"sharedProps": []string{"errors"},
+			"sharedProps": []string{"errors", "head"},
 		})
 }
 
 func TestFlashDataLastsUntilAPageShowsIt(t *testing.T) {
 	var renders atomic.Int32
-	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Post("/posts", func(r *web.Request) *web.Response {
 			inertia.Flash(r, "message", "Saved")
 			return web.Redirect("/posts")
@@ -167,14 +167,14 @@ func TestFlashDataLastsUntilAPageShowsIt(t *testing.T) {
 	}
 	client.Get("/articles").AssertRedirect("/posts")
 
-	res := client.Get("/posts").AssertOK().AssertSee(`"flash":{"message":"Saved"}`)
+	res := client.Get("/posts").AssertOK().AssertFlash("message", "Saved")
 	res.AssertSessionMissing("inertia.flash_data")
 
 	client.Get("/posts").AssertDontSee(`"flash"`)
 }
 
 func TestInertiaVisitsRedirectAsTheClientNeeds(t *testing.T) {
-	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Put("/posts/1", func(*web.Request) *web.Response { return web.Redirect("/posts") })
 		route.Post("/posts", func(*web.Request) *web.Response { return web.Redirect("/posts") })
 		route.Post("/posts/1/comments", func(*web.Request) *web.Response { return web.Redirect("/posts/1#comments") })
@@ -208,7 +208,7 @@ func TestAPartialReloadResolvesOnlyThePropsItAsksFor(t *testing.T) {
 			return value, nil
 		}
 	}
-	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Get("/users", func(r *web.Request) *web.Response {
 			return inertia.Render("Users/Index", inertia.Props{
 				"users":   count([]string{"Taylor"}),
@@ -236,7 +236,7 @@ func TestAPartialReloadResolvesOnlyThePropsItAsksFor(t *testing.T) {
 		AssertJSONPath("props", map[string]any{"filters": map[string]any{"role": "admin"}, "auth": "taylor", "errors": map[string]any{}})
 	// Leaving props out of a reload includes the optional ones it doesn't
 	// name.
-	full.ReloadExcept("users", "stats", "filters.sort").
+	full.ReloadExcept("users", "stats", "filters.sort", "head").
 		AssertJSONPath("props", map[string]any{"filters": map[string]any{"role": "admin"}, "auth": "taylor", "errors": map[string]any{}})
 	if got := queries.Swap(0); got != 0 {
 		t.Errorf("the reloads ran %d props they didn't ask for", got)
@@ -248,7 +248,7 @@ func TestAPartialReloadResolvesOnlyThePropsItAsksFor(t *testing.T) {
 }
 
 func TestDeferredPropsLoadAfterThePageInTheirGroups(t *testing.T) {
-	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Get("/dashboard", func(r *web.Request) *web.Response {
 			return inertia.Render("Dashboard", inertia.Props{
 				"activity": inertia.Defer(func(context.Context) (any, error) { return []string{"Signed in"}, nil }),
@@ -274,7 +274,7 @@ func TestDeferredPropsLoadAfterThePageInTheirGroups(t *testing.T) {
 }
 
 func TestMergeAndOncePropsDescribeThemselvesToTheClient(t *testing.T) {
-	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Get("/feed", func(r *web.Request) *web.Response {
 			return inertia.Render("Feed", inertia.Props{
 				"posts":    inertia.Merge([]int{3, 4}).MatchOn("id"),
@@ -299,7 +299,7 @@ func TestMergeAndOncePropsDescribeThemselvesToTheClient(t *testing.T) {
 }
 
 func TestAFuncPropMayReturnAPropOrMap(t *testing.T) {
-	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Get("/feed", func(r *web.Request) *web.Response {
 			return inertia.Render("Feed", inertia.Props{
 				"posts": inertia.Func(func(context.Context) (any, error) { return inertia.Merge([]int{1}), nil }),
@@ -333,7 +333,7 @@ func TestAFuncPropMayReturnAPropOrMap(t *testing.T) {
 func TestScrollPropsLoadTheNextPageAlone(t *testing.T) {
 	var queries atomic.Int32
 	users := []string{"Abigail", "Jess", "Taylor"}
-	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Get("/users", func(r *web.Request) *web.Response {
 			return inertia.Render("Users/Index", inertia.Props{
 				"users": inertia.Scroll(func(context.Context) (any, error) {
@@ -381,7 +381,7 @@ func TestScrollPropsLoadTheNextPageAlone(t *testing.T) {
 }
 
 func TestValidationErrorsReachThePageThatSentTheForm(t *testing.T) {
-	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Inertia("/posts/create", "Posts/Create")
 		route.Post("/posts", func(r *web.Request) *web.Response {
 			var form titled
@@ -415,7 +415,7 @@ func TestValidationErrorsReachThePageThatSentTheForm(t *testing.T) {
 }
 
 func TestErrorsRenderAsTheErrorPage(t *testing.T) {
-	routes := func(route *routing.Router) {
+	routes := func(route *routing.Router, _ *config.Config) {
 		route.Get("/forbidden", func(*web.Request) *web.Response { return web.Abort(http.StatusForbidden) })
 		route.Get("/broken", func(*web.Request) *web.Response { return web.Fail(errors.New("the disk is full")) })
 		route.Post("/checkout", func(*web.Request) *web.Response { return web.Fail(cardDeclined{code: "insufficient_funds"}) })
@@ -459,7 +459,7 @@ func (e cardDeclined) Respond(*web.Request) *web.Response {
 func TestAPageOnARouteWithoutTheMiddlewareIsAServerError(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{
 		Config: laraveltest.Config(),
-		Routes: laravel.Routes{Web: func(route *routing.Router) { route.Inertia("/", "Welcome") }},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) { route.Inertia("/", "Welcome") }},
 	})
 
 	client.Get("/").AssertStatus(http.StatusInternalServerError).AssertSee("add inertia.Middleware")
@@ -471,7 +471,7 @@ func TestAFullVisitNeedsARootView(t *testing.T) {
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
 			m.Web.Append(inertia.Middleware{Version: func(*web.Request) string { return "v1" }})
 		},
-		Routes: laravel.Routes{Web: func(route *routing.Router) { route.Inertia("/", "Welcome") }},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) { route.Inertia("/", "Welcome") }},
 	})
 
 	client.Get("/").AssertStatus(http.StatusInternalServerError).AssertSee("set inertia.Middleware&#39;s RootView")
@@ -479,7 +479,7 @@ func TestAFullVisitNeedsARootView(t *testing.T) {
 }
 
 func TestHistoryEncryptionAndClearing(t *testing.T) {
-	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Get("/account", func(r *web.Request) *web.Response {
 			inertia.EncryptHistory(r)
 			return inertia.Render("Account", nil)
@@ -498,7 +498,7 @@ func TestHistoryEncryptionAndClearing(t *testing.T) {
 
 	everywhere := inertiaApp(t, inertiaOptions{
 		middleware: inertia.Middleware{EncryptHistory: true},
-		routes:     func(route *routing.Router) { route.Inertia("/", "Welcome") },
+		routes:     func(route *routing.Router, _ *config.Config) { route.Inertia("/", "Welcome") },
 	})
 	visit(everywhere).Get("/").AssertJSONPath("encryptHistory", true)
 }
@@ -519,13 +519,28 @@ func TestServerSideRenderingFillsTheRootView(t *testing.T) {
 			cfg.Inertia.SSRURL = url
 		}
 	}
-	routes := func(route *routing.Router) { route.Inertia("/", "Welcome") }
+	routes := func(route *routing.Router, _ *config.Config) { route.Inertia("/", "Welcome") }
 
 	inertiaApp(t, inertiaOptions{cfg: enable(ssr.URL), routes: routes}).Get("/").AssertOK().
-		AssertSee("<head><title inertia>Welcome</title>\n<meta name=\"x\"><title>Welcome</title></head>").
+		AssertSee("<head><title data-inertia=\"title\">Laravel</title>\n<title inertia>Welcome</title>\n<meta name=\"x\"></head>").
 		AssertSee(`<body><div id="app" data-server-rendered="true">Hi</div></body>`)
 	if !strings.HasPrefix(received, `/render {"component":"Welcome"`) {
 		t.Errorf("the SSR server received %q", received)
+	}
+
+	// Vite's development server answers null while it warms up, which
+	// leaves the page to the browser without a report.
+	warming := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`null`))
+	}))
+	t.Cleanup(warming.Close)
+	var reported error
+	hooks := web.Errors{Report: func(_ *web.Request, err error) { reported = err }}
+	inertiaApp(t, inertiaOptions{cfg: enable(warming.URL), routes: routes, errors: hooks}).Get("/").AssertOK().
+		AssertInertia("Welcome")
+	if reported != nil {
+		t.Errorf("a warming SSR server was reported: %v", reported)
 	}
 
 	// An SSR server that is down or misnamed leaves the page to the browser,

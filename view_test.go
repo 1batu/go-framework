@@ -3,6 +3,7 @@ package laravel_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/a-h/templ/runtime"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/internal/testviews"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
@@ -62,7 +64,7 @@ func viewApp(debug bool) laravel.Options {
 	return laravel.Options{
 		Config: cfg,
 		Errors: web.Errors{View: testviews.Error},
-		Routes: laravel.Routes{Web: func(route *routing.Router) {
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Get("/posts/create", func(*web.Request) *web.Response {
 				return web.View(testviews.CreatePost(7))
 			})
@@ -73,6 +75,18 @@ func viewApp(debug bool) laravel.Options {
 				var form titled
 				if err := r.Validate(&form); err != nil {
 					return web.Fail(err)
+				}
+				return web.NoContent()
+			})
+			route.Post("/posts/form", func(r *web.Request) *web.Response {
+				var form titled
+				if err := r.Validate(&form); err != nil {
+					var invalid *web.InputError
+					if !errors.As(err, &invalid) {
+						return web.Fail(err)
+					}
+					return web.View(testviews.CreatePost(7)).Fragment("form").WithErrors(invalid).
+						WithStatus(http.StatusUnprocessableEntity)
 				}
 				return web.NoContent()
 			})
@@ -138,6 +152,19 @@ func TestAFormShowsItsErrorsAndOldInput(t *testing.T) {
 	// A field the user emptied stays empty, rather than showing its default.
 	client.Post("/posts", url.Values{"title": {""}}).AssertRedirect("/posts/create")
 	client.Get("/posts/create").AssertSee(`<input name="title" value="">`)
+}
+
+func TestAFormMayShowItsErrorsInPlace(t *testing.T) {
+	client := laraveltest.New(t, viewApp(false)).WithHeader("Referer", "http://localhost/posts/create")
+
+	// The session flashes one error, and the response gives the view another.
+	client.Post("/posts", url.Values{"title": {"<b>"}}).AssertRedirect("/posts/create")
+	res := client.Post("/posts/form", url.Values{"title": {""}}).AssertStatus(http.StatusUnprocessableEntity).
+		AssertSee(`<p>The title field is required.</p>`).
+		AssertDontSee(`at least 5 characters`)
+	if !strings.HasPrefix(res.Body, "<form") {
+		t.Errorf("the response is %q, want the form alone", res.Body)
+	}
 }
 
 func TestErrorsListInTheOrderTheFormDeclaresItsFields(t *testing.T) {

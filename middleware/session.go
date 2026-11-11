@@ -93,14 +93,14 @@ func (m StartSession) driver(r *web.Request) (driver, error) {
 	}
 
 	if !cfg.Encrypt {
-		return storeDriver{store: m.Store}, nil
+		return &storeDriver{store: m.Store}, nil
 	}
 	encrypter, err := r.Encrypter()
 	if err != nil {
 		return nil, err
 	}
 
-	return storeDriver{store: m.Store, encrypter: encrypter}, nil
+	return &storeDriver{store: m.Store, encrypter: encrypter}, nil
 }
 
 // cookieDriver keeps the whole session in its cookie, which EncryptCookies
@@ -135,14 +135,17 @@ func (cookieDriver) save(r *web.Request, s *session.Session) (string, error) {
 }
 
 // storeDriver keeps sessions in a store, and the cookie carries the
-// session's ID.
+// session's ID. Each request has its own.
 type storeDriver struct {
 	store session.Store
 	// encrypter encrypts the payloads, or is nil when SESSION_ENCRYPT is off.
 	encrypter *crypt.Encrypter
+	// found is the ID of the session the store had when the request
+	// started, or "" when it had none.
+	found string
 }
 
-func (d storeDriver) load(r *web.Request, id string) (*session.Session, error) {
+func (d *storeDriver) load(r *web.Request, id string) (*session.Session, error) {
 	if !session.ValidID(id) {
 		return session.New("", nil), nil
 	}
@@ -150,6 +153,9 @@ func (d storeDriver) load(r *web.Request, id string) (*session.Session, error) {
 	stored, err := d.store.Read(r.Context(), id)
 	if err != nil {
 		return nil, err
+	}
+	if stored != nil {
+		d.found = id
 	}
 
 	if collector, ok := d.store.(session.GarbageCollector); ok && rand.IntN(50) == 0 {
@@ -171,7 +177,7 @@ func (d storeDriver) load(r *web.Request, id string) (*session.Session, error) {
 	return session.New(id, stored), nil
 }
 
-func (d storeDriver) save(r *web.Request, s *session.Session) (string, error) {
+func (d *storeDriver) save(r *web.Request, s *session.Session) (string, error) {
 	for _, id := range s.Destroyed() {
 		if err := d.store.Destroy(r.Context(), id); err != nil {
 			return "", err
@@ -188,5 +194,23 @@ func (d storeDriver) save(r *web.Request, s *session.Session) (string, error) {
 		payload = []byte(encrypted)
 	}
 
-	return s.ID(), d.store.Write(r.Context(), s.ID(), payload)
+	write := session.Write{
+		Existing:  d.found != "" && d.found == s.ID(),
+		IP:        r.IP(),
+		UserAgent: truncate(r.UserAgent(), 500),
+	}
+
+	return s.ID(), d.store.Write(r.Context(), s.ID(), payload, write)
+}
+
+// truncate returns text's first n characters.
+func truncate(text string, n int) string {
+	for i := range text {
+		if n == 0 {
+			return text[:i]
+		}
+		n--
+	}
+
+	return text
 }

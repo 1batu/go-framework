@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
@@ -678,6 +679,116 @@ func TestModelsWriteFieldsUnderANilEmbeddedPointer(t *testing.T) {
 		count, err := model.Query[KeyedTicket](conn).Count(ctx)
 		if err != nil || count != 2 {
 			t.Errorf("Count returned %d, %v, want 2 tickets", count, err)
+		}
+	})
+}
+
+// Story is a post with hooks: its slug tickets its title, a locked one
+// can't change or be deleted, and each create records a ticket in the
+// same transaction.
+type Story struct {
+	ID        int64
+	Title     string
+	Slug      string
+	Status    string `db:",default"`
+	CreatedAt time.Time
+	UpdatedAt *time.Time
+}
+
+func (Story) TableName() string { return "modeltest_posts" }
+
+var errLocked = errors.New("the story is locked")
+
+func (a *Story) Creating(ctx context.Context, tx *db.DB) error {
+	if a.Title == "" {
+		return errors.New("a story needs a title")
+	}
+	a.Slug = strings.ToLower(strings.ReplaceAll(a.Title, " ", "-"))
+
+	return tx.Table("modeltest_tickets").Insert(ctx, db.Values{"priority": len(a.Title)})
+}
+
+func (a *Story) Updating(_ context.Context, _ *db.DB, values db.Values) error {
+	if a.Status == "locked" {
+		return errLocked
+	}
+	if title, ok := values["title"].(string); ok {
+		values["slug"] = strings.ToLower(strings.ReplaceAll(title, " ", "-"))
+	}
+
+	return nil
+}
+
+func (a *Story) Deleting(context.Context, *db.DB) error {
+	if a.Status == "locked" {
+		return errLocked
+	}
+
+	return nil
+}
+
+func TestHooksRunInTheWritesTransaction(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		tickets := func() int {
+			t.Helper()
+			n, err := conn.Table("modeltest_tickets").Count(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+
+		story := Story{Title: "Laravel for Go"}
+		if err := model.Create(ctx, conn, &story); err != nil {
+			t.Fatal(err)
+		}
+		if stored := find(t, conn, "laravel-for-go"); stored.ID != story.ID || story.Slug != "laravel-for-go" || tickets() != 1 {
+			t.Errorf("Create stored %+v and %d tickets, want the slug set from the title and 1 ticket", stored, tickets())
+		}
+
+		// The slug is taken, so the insert fails, and the hook's ticket rolls
+		// back with it. A hook's own error stops the insert.
+		if err := model.Create(ctx, conn, &Story{Title: "Laravel for Go"}); !db.IsUniqueViolation(err) || tickets() != 1 {
+			t.Errorf("a second create returned %v with %d tickets, want a unique violation and 1 ticket", err, tickets())
+		}
+		if err := model.Create(ctx, conn, &Story{}); err == nil || err.Error() != "a story needs a title" {
+			t.Errorf("a create without a title returned %v", err)
+		}
+
+		// Update and Save write the slug the hook adds.
+		if err := model.Update(ctx, conn, &story, db.Values{"title": "Hooks in Go"}); err != nil || story.Slug != "hooks-in-go" {
+			t.Errorf("Update left the slug %q (%v), want hooks-in-go", story.Slug, err)
+		}
+		story.Title = "Saved Hooks"
+		if err := model.Save(ctx, conn, &story); err != nil || find(t, conn, "saved-hooks").Title != "Saved Hooks" {
+			t.Errorf("Save returned %v, want the slug saved-hooks", err)
+		}
+
+		// FirstOrCreate runs Creating on the row it inserts, and UpdateOrCreate
+		// runs Updating on the row it finds.
+		created, err := model.FirstOrCreate[Story](ctx, conn, db.Values{"title": "Found Or Made"}, nil)
+		if err != nil || created.Slug != "found-or-made" || tickets() != 2 {
+			t.Errorf("FirstOrCreate made %+v (%v) with %d tickets, want the slug found-or-made and 2 tickets", created, err, tickets())
+		}
+		updated, err := model.UpdateOrCreate[Story](ctx, conn, db.Values{"slug": "found-or-made"}, db.Values{"title": "Remade"})
+		if err != nil || updated.Slug != "remade" {
+			t.Errorf("UpdateOrCreate made %+v (%v), want the slug remade", updated, err)
+		}
+
+		// A locked story can't change or be deleted.
+		if err := model.Update(ctx, conn, &story, db.Values{"status": "locked"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Update(ctx, conn, &story, db.Values{"title": "Changed"}); !errors.Is(err, errLocked) || find(t, conn, "saved-hooks").Title != "Saved Hooks" {
+			t.Errorf("updating a locked story returned %v", err)
+		}
+		if err := model.Delete(ctx, conn, &story); !errors.Is(err, errLocked) {
+			t.Errorf("deleting a locked story returned %v", err)
+		}
+		story.Status = "draft"
+		if err := model.Delete(ctx, conn, &story); err != nil {
+			t.Errorf("deleting an unlocked story returned %v", err)
 		}
 	})
 }

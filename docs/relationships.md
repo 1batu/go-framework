@@ -13,6 +13,7 @@
 - [Querying related models](#querying-related-models)
 - [Filtering by related models](#filtering-by-related-models)
 - [Attaching and syncing join rows](#attaching-and-syncing-join-rows)
+    - [Writing join-row columns](#writing-join-row-columns)
 - [Relationships in JSON](#relationships-in-json)
 
 <a name="introduction"></a>
@@ -330,7 +331,19 @@ func Show(r *web.Request) *web.Response {
 err := model.LoadMany(r.Context(), r.DB(), users, "posts")
 ```
 
-Both replace what the relationship fields already hold.
+Both replace what the relationship fields already hold, and run their queries every time. When some of your models may already hold a relationship, use `model.LoadMissing` or `model.LoadManyMissing` instead. Say a helper renders posts with their authors, and some of its callers loaded the authors with `With`. `LoadManyMissing` loads the authors only into the posts that don't hold one yet, and runs no query when every post holds its author:
+
+```go
+func renderFeed(r *web.Request, posts []models.Post) *web.Response {
+	if err := model.LoadManyMissing(r.Context(), r.DB(), posts, "user"); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(posts)
+}
+```
+
+A relationship field that isn't nil holds its relationship. A loaded `belongs_to` or `has_one` relationship without a model is nil too, so these functions query for it again. A dotted name such as `"posts.comments"` loads the comments of every post that doesn't hold them, including the posts that a user already held.
 
 <a name="querying-related-models"></a>
 ## Querying related models
@@ -429,6 +442,7 @@ func UpdateTags(r *web.Request) *web.Response {
 | `model.Attach(ctx, conn, &post, "tags", ids...)` | Inserts a join row for each ID |
 | `model.Detach(ctx, conn, &post, "tags", ids...)` | Deletes the join rows of the IDs, and returns how many it deleted |
 | `model.Sync(ctx, conn, &post, "tags", ids)` | Links exactly `ids`. It attaches the IDs that aren't linked, and detaches the linked IDs that aren't in `ids`, in a transaction |
+| `model.Toggle(ctx, conn, &post, "tags", ids)` | Detaches the IDs in `ids` that are linked, and attaches the others, in a transaction |
 
 Each takes the related models' IDs, of the type of the join table's column:
 
@@ -442,7 +456,7 @@ _, err = model.Detach(r.Context(), r.DB(), &post, "tags", release.ID)
 
 `Attach` inserts a row even when the tag is already linked, which fails on the join table's unique index, so use `Sync` when some of the tags may be linked already. To detach every tag, sync an empty list.
 
-`Sync` returns a `model.Changes`, with the IDs it `Attached` and `Detached`:
+`Sync` and `Toggle` return a `model.Changes`, with the IDs they `Attached` and `Detached`:
 
 ```go
 changes, err := model.Sync(r.Context(), r.DB(), &post, "tags", form.TagIDs)
@@ -455,7 +469,67 @@ if len(changes.Attached) > 0 {
 }
 ```
 
-A join table may hold more than the two keys, such as a `pinned` column. These functions write only the keys, and loading reads only the related models' columns, so read and write the other columns with the [query builder](queries.md) on the join table.
+<a name="writing-join-row-columns"></a>
+### Writing join-row columns
+
+A join table often holds more than the two keys. A user's role may have a level, so `role_user` has a `level` column next to `user_id` and `role_id`, and the admin page sets each user's level as it grants a role. `model.AttachWith` and `model.SyncWith` take a map from each related model's ID to the values of its join row:
+
+```go
+type GrantRole struct {
+	RoleID int64  `json:"role_id"`
+	Level  string `json:"level"`
+}
+
+func (GrantRole) Rules() validation.Rules {
+	return validation.Rules{
+		"role_id": {rule.Required, rule.Exists("roles", "id")},
+		"level":   {rule.Required, rule.In("owner", "member")},
+	}
+}
+
+func Grant(r *web.Request) *web.Response {
+	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var form GrantRole
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	err = model.AttachWith(r.Context(), r.DB(), &user, "roles", map[int64]db.Values{
+		form.RoleID: {"level": form.Level},
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+```
+
+`SyncWith` sets each ID's values on the join rows it inserts, and on the rows it keeps, so a form that sends every role with its level both links the roles and updates their levels. It returns a `model.Changes`, as `Sync` does:
+
+```go
+changes, err := model.SyncWith(r.Context(), r.DB(), &user, "roles", map[int64]db.Values{
+	owner.ID:  {"level": "owner"},
+	editor.ID: {"level": "member"},
+})
+```
+
+To change the columns of one join row, pass the related model's ID and the values to `model.UpdateJoinRow`. A user who isn't linked to the role is left as they are:
+
+```go
+err := model.UpdateJoinRow(r.Context(), r.DB(), &user, "roles", owner.ID, db.Values{"level": "member"})
+```
+
+The values may name any column of the join table, and Laravel doesn't set timestamps on join rows, so give a `created_at` column a default, or set it in the values. Loading a relationship reads only the related models' columns. To read a join row's columns, query the join table with the [query builder](queries.md):
+
+```go
+var level string
+err := r.DB().Table("role_user").Where("user_id", "=", user.ID).Where("role_id", "=", owner.ID).Value(r.Context(), "level", &level)
+```
 
 <a name="relationships-in-json"></a>
 ## Relationships in JSON

@@ -1,0 +1,166 @@
+package laravel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"go/format"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/laravel/go-framework/console"
+)
+
+// commandsDir is where make:command writes commands, relative to the
+// application's base path.
+const commandsDir = "commands"
+
+type makeCommandCommand struct{}
+
+func (*makeCommandCommand) Name() string        { return "make:command" }
+func (*makeCommandCommand) Description() string { return "Create a command" }
+
+func (*makeCommandCommand) Arguments() []Argument {
+	return []Argument{{
+		Name:        "NAME",
+		Description: "The command's type, such as PrunePosts, or its name, such as posts:prune",
+		Required:    true,
+	}}
+}
+
+func (*makeCommandCommand) Run(_ context.Context, app *App, c *console.Console) error {
+	return app.makeCommand(c, c.Args[0])
+}
+
+// makeCommand writes a command to the commands directory and adds it to the
+// All list in its commands.go.
+func (a *App) makeCommand(c *console.Console, name string) error {
+	typeName, commandName := commandNames(name)
+	if !regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`).MatchString(typeName) || token.IsKeyword(typeName) {
+		return fmt.Errorf("command name `%s` needs to start with a letter and have only letters, digits, colons, dashes, and underscores", name)
+	}
+
+	file := snakeCase(typeName)
+	if strings.HasSuffix(file, "_test") {
+		return fmt.Errorf("command name `%s` can't end in `test`, since Go builds a file whose name ends in `_test.go` only for tests", name)
+	}
+
+	dir := filepath.Join(a.Config().App.BasePath, commandsDir)
+	display := func(file string) string { return filepath.ToSlash(filepath.Join(commandsDir, file)) }
+	_, statErr := os.Stat(filepath.Join(dir, "commands.go"))
+	newList := errors.Is(statErr, fs.ErrNotExist)
+	list, err := addToAll(filepath.Join(dir, "commands.go"), display("commands.go"), "&"+typeName+"{},", commandsFile)
+	if err != nil {
+		return err
+	}
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, file+".go")
+	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("a command already exists in `%s`", display(file+".go"))
+	}
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(commandStub(list.pkg, typeName, commandName))
+	if err := errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+	if err := os.WriteFile(list.path, list.contents, 0o644); err != nil {
+		return err
+	}
+
+	c.Success("Command created at `" + display(file+".go") + "`.")
+	if newList {
+		c.Info("Register your commands with `Commands: commands.All` in `bootstrap/app.go`.")
+	}
+
+	return nil
+}
+
+// commandNames returns a command's type name and its name on the command
+// line: PrunePosts and posts:prune are PrunePosts and prune-posts or
+// posts:prune.
+func commandNames(name string) (typeName, commandName string) {
+	name = strings.TrimSpace(name)
+	if strings.ContainsAny(name, ":-_") {
+		// posts:prune is the PrunePosts command, as Laravel names its own,
+		// such as cache:clear for clearing the cache.
+		group, action, found := strings.Cut(name, ":")
+		words := strings.FieldsFunc(action, isSeparator)
+		if found {
+			words = append(words, strings.FieldsFunc(group, isSeparator)...)
+		} else {
+			words = strings.FieldsFunc(name, isSeparator)
+		}
+		for _, word := range words {
+			typeName += strings.ToUpper(word[:1]) + word[1:]
+		}
+
+		return typeName, strings.ToLower(name)
+	}
+
+	typeName = strings.ToUpper(name[:1]) + name[1:]
+
+	return typeName, strings.ReplaceAll(snakeCase(typeName), "_", "-")
+}
+
+func isSeparator(r rune) bool {
+	return r == ':' || r == '-' || r == '_' || unicode.IsSpace(r)
+}
+
+// commandsFile is a new commands.go, with %s for its first entry.
+const commandsFile = `package commands
+
+import laravel "github.com/laravel/go-framework"
+
+var All = []laravel.Command{
+	%s
+}
+`
+
+// commandStub returns a new command's source.
+func commandStub(pkg, typeName, commandName string) []byte {
+	source := fmt.Sprintf(`package %s
+
+import (
+	"context"
+	"flag"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/console"
+)
+
+type %[2]s struct {
+	force bool
+}
+
+func (*%[2]s) Name() string        { return %[3]q }
+func (*%[2]s) Description() string { return "Describe the command" }
+
+func (cmd *%[2]s) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&cmd.force, "force", false, "Describe the option")
+}
+
+func (cmd *%[2]s) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+	c.Success("Done.")
+
+	return nil
+}
+`, pkg, typeName, commandName)
+
+	formatted, err := format.Source([]byte(source))
+	if err != nil {
+		panic("laravel: the command stub doesn't parse: " + err.Error())
+	}
+
+	return formatted
+}

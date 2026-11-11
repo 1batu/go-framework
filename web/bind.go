@@ -171,7 +171,15 @@ func (b *binder) decodeStruct(target reflect.Value, fields map[string]any, path 
 		case name == "":
 			b.decode(target.Field(i), fieldsOrNil(fields), path)
 		default:
-			b.decode(target.Field(i), fields[name], join(path, name))
+			field, value, present := target.Field(i), any(nil), false
+			if fields != nil {
+				value, present = fields[name]
+			}
+			if dot.Sometimes(field.Type()) {
+				field.FieldByName("Present").SetBool(present || len(b.files[join(path, name)]) > 0)
+				field = field.FieldByName("Value")
+			}
+			b.decode(field, value, join(path, name))
 		}
 	}
 }

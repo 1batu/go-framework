@@ -31,9 +31,27 @@ func Find[T any](ctx context.Context, conn *db.DB, key any) (T, error) {
 // zero field tagged db:",default", which take the column's default. On
 // PostgreSQL and SQLite, the insert returns the stored row. On MySQL and
 // MariaDB, Create reads it back by its ID in a second query.
+//
+// A model with a Creating method runs it first, in a transaction with the
+// insert, as [CreatingHook] describes.
 func Create[T any](ctx context.Context, conn *db.DB, m *T) error {
 	s := schemaOf[T]()
-	v := reflect.ValueOf(m).Elem()
+	hook, ok := any(m).(CreatingHook)
+	if !ok {
+		return s.create(ctx, conn, reflect.ValueOf(m).Elem())
+	}
+
+	return conn.Transaction(ctx, func(tx *db.DB) error {
+		if err := hook.Creating(ctx, tx); err != nil {
+			return err
+		}
+
+		return s.create(ctx, tx, reflect.ValueOf(m).Elem())
+	})
+}
+
+// create sets the timestamps of the model that v holds and inserts it.
+func (s *schema) create(ctx context.Context, conn *db.DB, v reflect.Value) error {
 	at := now()
 	stamp(v, s.createdAt, at, true)
 	stamp(v, s.updatedAt, at, true)
@@ -52,7 +70,8 @@ func Create[T any](ctx context.Context, conn *db.DB, m *T) error {
 
 // Save writes every column of a model that exists, sets UpdatedAt, and
 // sets its fields to the row the database stored. A model whose row is gone
-// is a [*db.NotFoundError].
+// is a [*db.NotFoundError]. A model with an Updating method runs it first,
+// as [UpdatingHook] describes.
 func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
 	s := schemaOf[T]()
 	v := reflect.ValueOf(m).Elem()
@@ -68,7 +87,7 @@ func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
 		}
 	}
 
-	return s.update(ctx, conn, v, values, nil)
+	return s.updating(ctx, conn, v, values, false)
 }
 
 // Update writes the columns that values names, and updated_at unless values
@@ -78,7 +97,8 @@ func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
 //	err := model.Update(ctx, conn, &post, db.Values{"title": form.Title, "views": db.Raw("views + 1")})
 //
 // The model's other fields keep the values they have. A model whose row is
-// gone is a [*db.NotFoundError].
+// gone is a [*db.NotFoundError]. A model with an Updating method runs it
+// first, as [UpdatingHook] describes.
 func Update[T any](ctx context.Context, conn *db.DB, m *T, values db.Values) error {
 	s := schemaOf[T]()
 	v := reflect.ValueOf(m).Elem()
@@ -90,19 +110,70 @@ func Update[T any](ctx context.Context, conn *db.DB, m *T, values db.Values) err
 		return nil
 	}
 
-	return s.update(ctx, conn, v, values, slices.Sorted(maps.Keys(values)))
+	return s.updating(ctx, conn, v, values, true)
+}
+
+// updating writes values to the row of the model that v holds, after its
+// Updating hook when it has one, in a transaction with the update. With
+// named, it reads back only the columns it writes, and otherwise every
+// column.
+func (s *schema) updating(ctx context.Context, conn *db.DB, v reflect.Value, values db.Values, named bool) error {
+	write := func(conn *db.DB, values db.Values) error {
+		if len(values) == 0 {
+			return nil
+		}
+		var returned []string
+		if named {
+			returned = slices.Sorted(maps.Keys(values))
+		}
+
+		return s.update(ctx, conn, v, values, returned)
+	}
+
+	hook, ok := v.Addr().Interface().(UpdatingHook)
+	if !ok {
+		return write(conn, values)
+	}
+
+	return conn.Transaction(ctx, func(tx *db.DB) error {
+		values := maps.Clone(values)
+		if err := hook.Updating(ctx, tx, values); err != nil {
+			return err
+		}
+		for column := range values {
+			s.check(column)
+		}
+
+		return write(tx, values)
+	})
 }
 
 // Delete deletes the model's row. A row that's already gone is a
-// [*db.NotFoundError].
+// [*db.NotFoundError]. A model with a Deleting method runs it first, in a
+// transaction with the delete, as [DeletingHook] describes.
 func Delete[T any](ctx context.Context, conn *db.DB, m *T) error {
 	s := schemaOf[T]()
-	deleted, err := conn.Table(s.table).Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).Delete(ctx)
-	if err == nil && deleted == 0 {
-		return &db.NotFoundError{Table: s.table}
+	remove := func(conn *db.DB) error {
+		deleted, err := conn.Table(s.table).Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).Delete(ctx)
+		if err == nil && deleted == 0 {
+			return &db.NotFoundError{Table: s.table}
+		}
+
+		return err
 	}
 
-	return err
+	hook, ok := any(m).(DeletingHook)
+	if !ok {
+		return remove(conn)
+	}
+
+	return conn.Transaction(ctx, func(tx *db.DB) error {
+		if err := hook.Deleting(ctx, tx); err != nil {
+			return err
+		}
+
+		return remove(tx)
+	})
 }
 
 // Refresh reads the model's row again, such as after a query changed it.
@@ -174,9 +245,18 @@ func firstOrCreate[T any](ctx context.Context, conn *db.DB, attributes, values d
 	}
 
 	// On PostgreSQL a failed statement ends the transaction it's in, so
-	// inside one the insert runs in a savepoint.
-	insert := func(tx *db.DB) error { return s.insert(ctx, tx, reflect.ValueOf(&m).Elem(), row) }
-	if conn.InTransaction() {
+	// inside one the insert runs in a savepoint. A Creating hook runs in a
+	// transaction with the insert.
+	insert := func(tx *db.DB) error {
+		v := reflect.ValueOf(&m).Elem()
+		row, err := s.creating(ctx, tx, v, row)
+		if err != nil {
+			return err
+		}
+
+		return s.insert(ctx, tx, v, row)
+	}
+	if _, hooked := any(&m).(CreatingHook); hooked || conn.InTransaction() {
 		err = conn.Transaction(ctx, insert)
 	} else {
 		err = insert(conn)

@@ -47,12 +47,12 @@ func forbid(*web.Request) *web.Response {
 
 func routes() laravel.Routes {
 	return laravel.Routes{
-		Web: func(route *routing.Router) {
+		Web: func(route *routing.Router, _ *config.Config) {
 			route.Post("/name", remember)
 			route.Get("/name", recall)
 			route.Get("/secret", forbid)
 		},
-		API: func(route *routing.Router) {
+		API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/name", text("stored"))
 			route.Get("/name", recall)
 			route.Get("/secret", forbid)
@@ -96,12 +96,37 @@ func TestUnmatchedAPIPathsAnswerWithJSON(t *testing.T) {
 func TestAPIFallbackOfTheAppComesFirst(t *testing.T) {
 	r := routes()
 	register := r.API
-	r.API = func(route *routing.Router) {
-		register(route)
+	r.API = func(route *routing.Router, cfg *config.Config) {
+		register(route, cfg)
 		route.Fallback(text("api fallback"))
 	}
 
 	laraveltest.New(t, laravel.Options{Routes: r}).Get("/api/missing").AssertOK().AssertSee("api fallback")
+}
+
+func TestRoutesMayDependOnTheConfiguration(t *testing.T) {
+	debugOnly := laravel.Routes{
+		Web: func(route *routing.Router, cfg *config.Config) {
+			if cfg.App.Debug {
+				route.Get("/debug", text("web debug"))
+			}
+		},
+		API: func(route *routing.Router, cfg *config.Config) {
+			if cfg.App.Debug {
+				route.Get("/debug", text("api debug"))
+			}
+		},
+	}
+
+	debugging := laraveltest.New(t, laravel.Options{Routes: debugOnly})
+	debugging.Get("/debug").AssertOK().AssertSee("web debug")
+	debugging.Get("/api/debug").AssertOK().AssertSee("api debug")
+
+	cfg := laraveltest.Config()
+	cfg.App.Debug = false
+	production := laraveltest.New(t, laravel.Options{Config: cfg, Routes: debugOnly})
+	production.Get("/debug").AssertNotFound()
+	production.Get("/api/debug").AssertNotFound()
 }
 
 func TestURLsAreRootedAtTheApplicationURL(t *testing.T) {
@@ -111,7 +136,7 @@ func TestURLsAreRootedAtTheApplicationURL(t *testing.T) {
 
 	app, err := laravel.New(laravel.Options{
 		Config: cfg,
-		Routes: laravel.Routes{Web: func(route *routing.Router) {
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Get("/users/{user}", text("user")).Name("users.show")
 		}},
 	})
@@ -192,7 +217,7 @@ func TestMiddlewareOptionChangesTheDefaults(t *testing.T) {
 }
 
 func TestProxiesAreTrustedOnlyWhenListed(t *testing.T) {
-	scheme := laravel.Routes{Web: func(route *routing.Router) {
+	scheme := laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Get("/scheme", func(r *web.Request) *web.Response {
 			return web.Text(r.Root())
 		})
@@ -300,7 +325,7 @@ func TestNewReportsWhatIsWrong(t *testing.T) {
 		{
 			name: "an invalid variable and a route that conflicts",
 			env:  "APP_DEBUG=maybe\n",
-			options: laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router) {
+			options: laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 				route.Get("/posts/{post}", text("post"))
 				route.Get("/posts/{slug}", text("slug"))
 			}}},
@@ -327,7 +352,7 @@ func TestNewReportsWhatIsWrong(t *testing.T) {
 		},
 		{
 			name: "routes that conflict",
-			options: laravel.Options{Config: laraveltest.Config(), Routes: laravel.Routes{Web: func(route *routing.Router) {
+			options: laravel.Options{Config: laraveltest.Config(), Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 				route.Get("/posts/{post}", text("post"))
 				route.Get("/posts/{slug}", text("slug"))
 			}}},
@@ -335,7 +360,7 @@ func TestNewReportsWhatIsWrong(t *testing.T) {
 		},
 		{
 			name: "a route the health check hides",
-			options: laravel.Options{Config: laraveltest.Config(), Routes: laravel.Routes{Health: "/up", Web: func(route *routing.Router) {
+			options: laravel.Options{Config: laraveltest.Config(), Routes: laravel.Routes{Health: "/up", Web: func(route *routing.Router, _ *config.Config) {
 				route.Get("/up", text("up"))
 				route.Post("/up", text("reachable"))
 			}}},

@@ -4,11 +4,15 @@
 - [Validation quickstart](#validation-quickstart)
     - [Defining the input](#defining-the-input)
     - [Optional fields](#optional-fields)
+    - [Fields a request may leave out](#fields-a-request-may-leave-out)
     - [Stopping on a field's first failure](#bail)
     - [Validation responses](#validation-responses)
 - [Displaying errors and old input](#errors-and-old-input)
     - [Pages with several forms](#pages-with-several-forms)
 - [Rules from the request](#rules-from-the-request)
+    - [Adding errors after validation](#adding-errors-after-validation)
+    - [Responding to invalid input yourself](#responding-to-invalid-input-yourself)
+- [Filters that ignore bad values](#lenient-input)
 - [Available rules](#rules)
     - [Presence and acceptance](#presence-and-acceptance)
     - [Text and choices](#text-and-choices)
@@ -21,6 +25,7 @@
 - [Nested objects and lists](#nested-objects-and-lists)
 - [Custom messages and labels](#custom-messages-and-labels)
 - [Custom rules](#custom-rules)
+    - [Validating data without a request](#validating-data-without-a-request)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -39,12 +44,13 @@ Say your application lets users write blog posts. Your `routes/web.go` file has 
 package routes
 
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 
 	"app/handlers/posts"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/posts/create", posts.Create).Name("posts.create")
 	route.Post("/posts", posts.Store).Name("posts.store")
 }
@@ -122,6 +128,65 @@ func (StorePost) Rules() validation.Rules {
 
 Laravel's `ConvertEmptyStrings` [middleware](middleware.md) turns an empty text input into `null` before validation runs. Declare an optional field as a pointer, as `Excerpt` is, when your handler needs to tell "left empty" from an empty string. The pointer is `nil` when the field was empty.
 
+<a name="fields-a-request-may-leave-out"></a>
+### Fields a request may leave out
+
+A pointer can't tell a field the request left out from one it sent empty. An HTML form sends every field, so that's usually fine. A JSON `PATCH` request, or an Inertia form that sends only what changed, leaves out the fields the user didn't touch. There, a missing field means "keep the current value", and `null` means "clear it".
+
+Declare those fields as `validation.Sometimes[T]`. When the request leaves a field out, its `Present` is `false`, and validation skips all of its rules, `rule.Required` included. When the request sends it, `Present` is `true`, `Value` holds what it sent, and its rules run as usual:
+
+```go
+package profile
+
+import (
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+)
+
+type EditProfile struct {
+	Name validation.Sometimes[string]  `json:"name"`
+	Bio  validation.Sometimes[*string] `json:"bio"`
+}
+
+func (EditProfile) Rules() validation.Rules {
+	return validation.Rules{
+		"name": {rule.Required, rule.Max(255)},
+		"bio":  {rule.Max(1000)},
+	}
+}
+
+func Update(r *web.Request) *web.Response {
+	var form EditProfile
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	changes := map[string]any{}
+	if name, ok := form.Name.Get(); ok {
+		changes["name"] = name
+	}
+	if bio, ok := form.Bio.Get(); ok {
+		changes["bio"] = bio
+	}
+
+	// Save the changes...
+
+	return web.Back()
+}
+```
+
+| The request | `Name` | `Bio` |
+| --- | --- | --- |
+| Leaves out both fields | Not present | Not present |
+| Sends `name` as `"Taylor"` | Present, `"Taylor"` | Not present |
+| Sends `bio` as `null` or blank | Not present | Present, `nil` |
+| Sends `name` as `null` or blank | Fails: "The name field is required." | Not present |
+
+So `rule.Required` on a `Sometimes` field means "not empty, if sent". A `Sometimes` struct skips the rules of the fields inside it too, so `"address.city": {rule.Required}` applies only when the request sends an `address`.
+
+As JSON, a `Sometimes` is its value. Tag a field `omitzero`, as in `json:"bio,omitzero"`, to leave it out when the request did.
+
 <a name="bail"></a>
 ### Stopping on a field's first failure
 
@@ -138,7 +203,8 @@ A field reports every rule it fails, so a too-short title with a digit in it get
 
 When validation fails, Laravel answers based on the request:
 
-- A browser form on a route in the `web` group gets a redirect back to the previous page. The errors and the submitted input go in the session, so the form can [show them](#errors-and-old-input). Password fields are never kept.
+- A browser form on a route in the `web` group gets a redirect back to the previous page. The errors and the submitted input go in the session, so the form can [show them](#errors-and-old-input). Password fields and uploaded files are never kept.
+- An [Inertia](inertia.md#validation-errors) form gets the same redirect, and the page receives the errors in its `errors` prop.
 - A request that [expects JSON](requests.md#content-negotiation), or a route in the `api` group, gets a `422 Unprocessable Content` with the errors as JSON.
 - A browser request to a route without a session can't carry errors through a redirect, so it gets the `422` error page.
 
@@ -255,19 +321,139 @@ func Update(r *web.Request) *web.Response {
 
 The same approach covers any rule that only applies sometimes. An `if` before the call is a conditional rule. It also covers a rule that needs a value from the request, such as the row that [`Unique`](#ignoring-a-row) should ignore.
 
-To reject input for a reason no rule covers, fail with a `web.InputError` after validation. It answers the same way a failed rule does. `rule.Unique` checks the table before your insert, so two sign-ups with one email address that arrive at the same moment may both pass it. The unique index on the column refuses the second insert, and `db.IsUniqueViolation` lets you answer it as a validation error:
+<a name="adding-errors-after-validation"></a>
+### Adding errors after validation
+
+Some checks need more than the rules can express, such as comparing a date with today. To reject the input from your handler, return `web.Invalid` with the field and its message. The user gets the same response as from a failed rule: a redirect back with the errors and old input, or a `422` for a JSON client:
+
+```go
+package bookings
+
+import (
+	"time"
+
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+)
+
+type StoreBooking struct {
+	StartsOn string `json:"starts_on"`
+}
+
+func (StoreBooking) Rules() validation.Rules {
+	return validation.Rules{
+		"starts_on": {rule.Required, rule.DateFormat(time.DateOnly)},
+	}
+}
+
+func Store(r *web.Request) *web.Response {
+	var form StoreBooking
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	startsOn, _ := time.Parse(time.DateOnly, form.StartsOn)
+	if startsOn.Before(time.Now().Truncate(24 * time.Hour)) {
+		return web.Invalid("starts_on", "The arrival date can't be in the past.")
+	}
+
+	// Store the booking...
+
+	return web.RedirectRoute("bookings.index")
+}
+```
+
+Name a nested field by its path, such as `items.0.quantity`. To report several fields at once, or to use a form's bag on a page with [several forms](#pages-with-several-forms), fail with a `web.InputError` of your own:
+
+```go
+return web.Fail(&web.InputError{
+	Bag: "booking",
+	Fields: validation.Errors{
+		{Field: "starts_on", Messages: []string{"The arrival date can't be in the past."}},
+		{Field: "guests", Messages: []string{"Only 4 guests fit in this room."}},
+	},
+})
+```
+
+A `rule.Unique` checks the table before your insert, so two sign-ups with one email address that arrive at the same moment may both pass it. The unique index on the column refuses the second insert, and `db.IsUniqueViolation` lets you answer it as a validation error:
 
 ```go
 _, err := r.DB().Table("users").InsertGetID(r.Context(), db.Values{"email": form.Email})
 if db.IsUniqueViolation(err) {
-	return web.Fail(&web.InputError{Fields: validation.Errors{
-		{Field: "email", Messages: []string{"The email has already been taken."}},
-	}})
+	return web.Invalid("email", "The email has already been taken.")
 }
 if err != nil {
 	return web.Fail(err)
 }
 ```
+
+<a name="responding-to-invalid-input-yourself"></a>
+### Responding to invalid input yourself
+
+`web.Fail` covers most handlers. To decide what happens when validation fails, look for a `*web.InputError` with `errors.As`. This handler validates an `ApplyCoupon` form and sends the shopper to the cart, rather than back, with the errors and the input:
+
+```go
+var form ApplyCoupon
+err := r.Validate(&form)
+
+var invalid *web.InputError
+if errors.As(err, &invalid) {
+	r.Session().FlashErrors(invalid.Bag, invalid.Fields)
+
+	return web.Redirect("/cart").WithInput(r.All())
+}
+if err != nil {
+	return web.Fail(err)
+}
+```
+
+Any other error stopped validation before it could decide, such as a database outage in a [`Unique` rule](#database-records). Pass it to `web.Fail` so that it's reported.
+
+<a name="lenient-input"></a>
+## Filters that ignore bad values
+
+A list page often reads its filters from the query string, as in `/issues?priority=high&assignee=7`. Users bookmark and share those URLs, so a filter may arrive with a value that's no longer valid. Redirecting back doesn't help a user who opened a bookmark, because there's no previous page with a form to show the error on. It's better to drop the bad filter and show the list.
+
+To do that, call `r.ValidateLenient` instead of `r.Validate`. It leaves each field that fails its rules or doesn't fit its type at its zero value, such as an unknown priority or `assignee=abc` for an `int64`, and binds the rest:
+
+```go
+package issues
+
+import (
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+)
+
+type IssueFilters struct {
+	Priority string                       `json:"priority"`
+	Assignee int64                        `json:"assignee"`
+	Search   validation.Sometimes[string] `json:"q,omitzero"`
+	Labels   []int64                      `json:"labels"`
+}
+
+func (IssueFilters) Rules() validation.Rules {
+	return validation.Rules{
+		"priority": {rule.In("low", "high")},
+		"q":        {rule.Max(100)},
+	}
+}
+
+func Index(r *web.Request) *web.Response {
+	var filters IssueFilters
+	if err := r.ValidateLenient(&filters); err != nil {
+		return web.Fail(err)
+	}
+
+	// Query the issues that match the filters...
+
+	return inertia.Render("Issues/Index", inertia.Props{"filters": filters})
+}
+```
+
+`/issues?priority=bogus&assignee=7` reaches the rest of the handler with `Priority` empty and `Assignee` set to `7`. A field fails as a whole, so `labels[]=1&labels[]=urgent` leaves `Labels` empty, and a `Sometimes` field that fails isn't present. `ValidateLenient` returns an error only when validation couldn't run, such as a [`Unique` rule](#database-records) whose query failed.
 
 <a name="rules"></a>
 ## Available rules
@@ -331,6 +517,24 @@ Size rules measure a field by its Go type: characters for a `string`, the value 
 | `Distinct` | A list item that no other item repeats, as in `"tags.*": {rule.Distinct}` |
 | `Contains("editor")` | A list that includes every one of the values |
 | `DoesntContain("admin")` | A list that includes none of the values |
+| `AllowedKeys("theme", "locale")` | A map or object whose keys are all among these |
+| `RequiredKeys("theme")` | A map or object that has every one of these keys |
+
+For a map of settings, `AllowedKeys` rejects keys you don't expect, and `RequiredKeys` requires some keys to exist:
+
+```go
+type UpdatePreferences struct {
+	Preferences map[string]string `json:"preferences"`
+}
+
+func (UpdatePreferences) Rules() validation.Rules {
+	return validation.Rules{
+		"preferences": {rule.Required, rule.AllowedKeys("theme", "locale"), rule.RequiredKeys("theme")},
+	}
+}
+```
+
+`{"preferences": {"theme": "dark"}}` passes. An `admin` key fails `AllowedKeys`, and sending only `locale` fails `RequiredKeys`. A custom message for `allowed_keys` may name the keys it rejected with `:unexpected`.
 
 <a name="dates-and-times"></a>
 ### Dates and times
@@ -465,6 +669,64 @@ func Update(r *web.Request) *web.Response {
 
 `Ignore` skips the row whose `id` column holds the value. A page that edits another record does the same with the ID from its URL, such as `r.PathValue("team")` on `PUT /teams/{team}`.
 
+<a name="filtering-rows"></a>
+#### Filtering rows
+
+`Where` limits a `Unique` or `Exists` rule to the rows that match a [query's conditions](queries.md). This rule accepts only categories that aren't archived:
+
+```go
+"category_id": {rule.Required, rule.Exists("categories", "id").Where(func(q *db.Query) *db.Query {
+	return q.WhereNull("archived_at")
+})},
+```
+
+When the condition needs a value from the request, add the rule in the handler. Here, an invitation's email must be unique within the team in the URL, not across all teams:
+
+```go
+package invitations
+
+import (
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+)
+
+type StoreInvitation struct {
+	Email string `json:"email"`
+}
+
+func (StoreInvitation) Rules() validation.Rules {
+	return validation.Rules{
+		"email": {rule.Required, rule.Email},
+	}
+}
+
+// POST /teams/{team}/invitations
+func Store(r *web.Request) *web.Response {
+	team, err := r.PathInt("team")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var form StoreInvitation
+	err = r.Validate(&form, validation.Rules{
+		"email": {rule.Unique("members", "email").Where(func(q *db.Query) *db.Query {
+			return q.Where("team_id", "=", team)
+		})},
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	// Send the invitation...
+
+	return web.Back().With("status", "Invitation sent.")
+}
+```
+
+The conditions sit in parentheses after the column's, so an `OrWhere` in the function can't widen the rule to other values.
+
 <a name="conditional-rules"></a>
 ## Conditional rules
 
@@ -484,6 +746,8 @@ These rules make a field required, or prohibited, depending on another field:
 | `ProhibitedIfAccepted("terms")`, `ProhibitedIfDeclined("terms")` | Empty when the field is accepted, or declined |
 | `Prohibits("phone", "email")` | The other fields must be empty when this one isn't |
 | `AcceptedIf("delivery", "ship")`, `DeclinedIf("delivery", "ship")` | Accepted, or declined, when `delivery` is `ship` |
+
+Each `Required` and `Prohibited` rule has `Present` and `Missing` forms too, which ask whether the request sent a field at all, rather than whether it's empty: `PresentIf`, `PresentUnless`, `PresentWith`, `PresentWithAll`, `MissingIf`, `MissingUnless`, `MissingWith`, and `MissingWithAll`. So `rule.MissingWith("email")` fails a `phone` field sent as `null` when the request sends an `email`.
 
 For a condition these don't cover, add the rule with an `if`, as [Rules from the request](#rules-from-the-request) shows.
 
@@ -548,8 +812,9 @@ A message key is the field's path and the rule's name in snake case, such as `ma
 | Placeholder | Replaced with |
 | --- | --- |
 | `:attribute` | The field's label. `:Attribute` and `:ATTRIBUTE` capitalize it |
-| `:min`, `:max`, `:size`, `:value` | The rule's limit |
-| `:other` | The label of the field that a rule compares with |
+| `:min`, `:max`, `:size`, `:value`, `:digits`, `:decimal` | The rule's limit |
+| `:other`, `:date` | The label of the field that a rule compares with |
+| `:format` | The layout of `DateFormat` |
 | `:values` | The values a rule compares with |
 | `:index`, `:position` | The index, from 0, or position, from 1, of the item that the key's first `*` stands for |
 
@@ -602,12 +867,64 @@ For a check that only one form needs, `rule.Func` turns a function into a rule:
 })},
 ```
 
-Like the built-in rules, a custom rule doesn't run on a field that's missing or empty. `field.Value` holds the value as the request sent it, so a number from a form is a string. `field.String`, `field.Number`, and `field.File` read it as the type you need.
+Like the built-in rules, a custom rule doesn't run on a field that's missing or empty. To check those values too, give the rule an `Implicit() bool` method that returns `true`. `field.Value` holds the value as the request sent it, so a number from a form is a string. `field.String`, `field.Number`, and `field.File` read it as the type you need, and `field.Other("starts_on")` reads another field.
+
+To let a form replace your rule's message, return a `*validation.Failure` with a name in `Rule`. A form's `Messages` then reaches it as it does a built-in rule, such as `"coupon.coupon"` or `"coupon"`. `Replace` fills in placeholders of your own:
+
+```go
+return &validation.Failure{
+	Rule:    "coupon",
+	Message: "The :attribute must start with :prefix.",
+	Replace: map[string]string{"prefix": "SAVE"},
+}
+```
+
+<a name="validating-data-without-a-request"></a>
+### Validating data without a request
+
+To check input that didn't come from a request, such as a row of an imported CSV file, build a `validation.Validator` and pass it the data. `Type` names the struct the data binds to, so the rules' keys are checked against its fields, and `DB` is the database that `Unique` and `Exists` query:
+
+```go
+package imports
+
+import (
+	"context"
+	"reflect"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+)
+
+type ImportedUser struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+func (ImportedUser) Rules() validation.Rules {
+	return validation.Rules{
+		"name":  {rule.Required, rule.Max(255)},
+		"email": {rule.Required, rule.Email, rule.Unique("users", "email")},
+	}
+}
+
+func checkRow(ctx context.Context, database *db.DB, row []string) (validation.Errors, error) {
+	v := validation.Validator{Rules: ImportedUser{}.Rules()}
+
+	return v.Validate(ctx, validation.Input{
+		Data: map[string]any{"name": row[0], "email": row[1]},
+		Type: reflect.TypeFor[ImportedUser](),
+		DB:   database,
+	})
+}
+```
+
+`Validate` returns the fields that failed, in the order the struct declares them, with their messages. `failed.All()` ranges over each field's path and messages. `Validate` doesn't fill the struct, so build it from the data once the row passes.
 
 <a name="testing"></a>
 ## Testing
 
-`AssertInvalid` checks that validation failed for each of the fields, whether the response is a `422` or a redirect back to a form, and `AssertInvalidMessage` checks that one of a field's messages contains the text. `AssertValid` checks that validation passed:
+`AssertInvalid` checks that validation failed for each of the fields, whether the response is a `422` or a redirect back to a form, and `AssertInvalidMessage` checks that one of a field's messages contains the text. `AssertValid` checks that validation passed. For a form that puts its errors in a [named bag](#pages-with-several-forms), check them with `AssertInvalidIn("login", "email")`:
 
 ```go
 package posts_test

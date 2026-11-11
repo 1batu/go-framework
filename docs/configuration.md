@@ -32,6 +32,14 @@ DATABASE_URL=postgres://postgres@127.0.0.1/laravel
 
 Change the values in `.env` for your machine. A variable that the process already has wins over the same variable in `.env`, so a server may set its settings in its own environment and need no `.env` file at all.
 
+Wrap a value that contains spaces in double quotes. A value may use another variable as `${NAME}`, so put a value that contains a `$`, such as a password, in single quotes to keep it as written:
+
+```ini
+APP_NAME="My Application"
+MAIL_FROM_NAME="${APP_NAME} Support"
+DATABASE_URL='postgres://app:s3cr$t@127.0.0.1/app'
+```
+
 Keep `.env` out of source control, because it holds secrets such as `APP_KEY`. Commit `.env.example` instead, with placeholder values, so your teammates can see which variables the application needs.
 
 When a variable holds a value Laravel can't use, such as `APP_DEBUG=maybe`, the application refuses to start. The error lists every invalid variable at once, so you may fix them in one pass:
@@ -173,6 +181,13 @@ APP_BASE_PATH=/var/www/app
 ```
 
 Laravel still reads `.env` from the directory that holds `go.mod`, or the directory you start a deployed binary in, because `.env` is where `APP_BASE_PATH` itself may be set.
+
+To build paths of your own beneath the base path, use the `App` section's `StoragePath` and `PublicPath` methods. Each joins its arguments onto the directory:
+
+```go
+invoice := r.Config().App.StoragePath("app", "invoices", "1234.pdf")
+logo := r.Config().App.PublicPath("images", "logo.svg")
+```
 
 <a name="configuration-in-tests"></a>
 ## Configuration in tests

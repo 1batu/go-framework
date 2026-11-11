@@ -18,6 +18,7 @@
 package view
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"github.com/a-h/templ"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/session"
@@ -221,16 +223,21 @@ func Error(ctx context.Context, field string, bag ...string) string {
 }
 
 // Errors returns every field's validation errors, from the default bag or
-// the one named, in the order the form declares its fields.
+// the one named, in the order the form declares its fields. They're the
+// errors the session flashed, or those a response gave the view with
+// web.Response.WithErrors.
 func Errors(ctx context.Context, bag ...string) validation.Errors {
 	r := request(ctx, "Errors")
-	if !r.HasSession() {
-		return nil
+	name := session.DefaultBag
+	if len(bag) > 0 {
+		name = cmp.Or(bag[0], session.DefaultBag)
 	}
 
-	name := ""
-	if len(bag) > 0 {
-		name = bag[0]
+	if fields, ok := viewrequest.Errors(ctx, name); ok {
+		return fields
+	}
+	if !r.HasSession() {
+		return nil
 	}
 
 	return r.Session().Errors(name)
@@ -251,6 +258,32 @@ func Session[T any](ctx context.Context, key string) (T, bool) {
 	}
 
 	return session.Value[T](r.Session(), key)
+}
+
+// Head renders the page's head metadata: its title, description,
+// canonical link, and social tags. They come from the application's head
+// defaults, the route, what handlers merged with head.Merge, and then the
+// heads given here, such as a title that the layout takes:
+//
+//	templ Layout(title string) {
+//		<head>
+//			<meta charset="utf-8"/>
+//			@view.Head(head.Head{Title: title})
+//		</head>
+//	}
+//
+// The render fails when a title template doesn't hold %s once.
+func Head(above ...head.Head) templ.Component {
+	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+		request(ctx, "Head")
+		tags, err := head.Render(ctx, above...)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(w, tags)
+
+		return err
+	})
 }
 
 // Vite renders the tags that load Vite entry points: from the development

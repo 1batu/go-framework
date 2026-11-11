@@ -15,6 +15,7 @@ import (
 	"time"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/mysql"
 	"github.com/laravel/go-framework/db/postgres"
@@ -41,7 +42,7 @@ func flights(databaseURL string) laravel.Options {
 		Drivers:    []db.Driver{postgres.Driver, mysql.Driver, sqlite.Driver},
 		Migrations: migrations,
 		Config:     laraveltest.Config(),
-		Routes: laravel.Routes{API: func(route *routing.Router) {
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/flights", func(r *web.Request) *web.Response {
 				err := r.DB().Table("laraveltest_flights").Insert(r.Context(), db.Values{"name": r.Input("name"), "status": nil})
 				if err != nil {

@@ -23,7 +23,7 @@ type pagedPost struct {
 
 func (pagedPost) TableName() string { return "apptest_posts" }
 
-func pagedPostRoutes(route *routing.Router) {
+func pagedPostRoutes(route *routing.Router, _ *config.Config) {
 	route.Get("/posts", func(r *web.Request) *web.Response {
 		posts, err := model.Query[pagedPost](r.DB()).OrderBy("id").Paginate(r.Context(), r.Page(2))
 		if err != nil {

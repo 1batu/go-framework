@@ -78,12 +78,13 @@ func createFeatureTables(t *testing.T, conn *db.DB) {
 		"drop table if exists apptest_sessions",
 		"drop table if exists apptest_cache",
 		"drop table if exists apptest_cache_locks",
-		"create table apptest_teams (id " + id + ", name varchar(255) not null)",
+		"create table apptest_teams (id " + id + ", name varchar(255) not null, archived_at varchar(255) null)",
 		"create table apptest_users (id " + id + ", email varchar(255) not null unique)",
 		"create table apptest_sessions (id varchar(255) primary key, user_id bigint null, ip_address varchar(45) null, user_agent text null, payload " + text + " not null, last_activity integer not null)",
 		"create table apptest_cache (" + key + " varchar(255) primary key, value " + text + " not null, expiration bigint not null)",
 		"create table apptest_cache_locks (" + key + " varchar(255) primary key, owner varchar(255) not null, expiration bigint not null)",
 		"insert into apptest_teams (name) values ('Laravel')",
+		"insert into apptest_teams (name, archived_at) values ('Forge', '2026-01-01')",
 		"insert into apptest_users (email) values ('taylor@laravel.com')",
 		"insert into apptest_users (email) values ('abigail@laravel.com')",
 	} {
@@ -109,10 +110,26 @@ type updateEmail struct {
 	Email string `json:"email"`
 }
 
-func membershipRoutes(route *routing.Router) {
+func membershipRoutes(route *routing.Router, _ *config.Config) {
 	route.Post("/members", func(r *web.Request) *web.Response {
 		var form joinTeam
 		if err := r.Validate(&form); err != nil {
+			return web.Fail(err)
+		}
+		return web.NoContent()
+	})
+	route.Post("/active-members", func(r *web.Request) *web.Response {
+		var form joinTeam
+		if err := r.Validate(&form, validation.Rules{
+			// The filter's or stays in parentheses, or it would match user
+			// 2 whatever the email.
+			"email": {rule.Unique("apptest_users", "email").Where(func(q *db.Query) *db.Query {
+				return q.Where("id", "=", 3).OrWhere("id", "=", 2)
+			})},
+			"team_id": {rule.Exists("apptest_teams", "id").Where(func(q *db.Query) *db.Query {
+				return q.WhereNull("archived_at")
+			})},
+		}); err != nil {
 			return web.Fail(err)
 		}
 		return web.NoContent()
@@ -149,8 +166,16 @@ func TestUniqueAndExistsQueryTheRequestsDatabase(t *testing.T) {
 
 		// A form sends the team as text.
 		client.Post("/api/members", url.Values{"email": {"jess@laravel.com"}, "team_id": {"1"}}).AssertNoContent()
-		client.Post("/api/members", url.Values{"email": {"jess@laravel.com"}, "team_id": {"2"}}).
+		client.Post("/api/members", url.Values{"email": {"jess@laravel.com"}, "team_id": {"99"}}).
 			AssertInvalidMessage("team_id", "The selected team id is invalid.")
+
+		// Where narrows the rows each rule looks at.
+		client.PostJSON("/api/active-members", map[string]any{"email": "jess@laravel.com", "team_id": 2}).
+			AssertStatus(422).
+			AssertValid("email").
+			AssertInvalidMessage("team_id", "The selected team id is invalid.")
+		client.PostJSON("/api/active-members", map[string]any{"email": "abigail@laravel.com", "team_id": 1}).
+			AssertInvalidMessage("email", "The email has already been taken.")
 
 		// Each user's own address is ignored, but not another user's.
 		client.PutJSON("/api/users/1/email", map[string]any{"email": "taylor@laravel.com"}).AssertNoContent()
@@ -165,7 +190,7 @@ func TestTheDatabaseSessionDriverKeepsSessionsInTheTable(t *testing.T) {
 		client := laraveltest.New(t, laravel.Options{
 			Config:  cfg,
 			Drivers: databaseDrivers,
-			Routes: laravel.Routes{Web: func(route *routing.Router) {
+			Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 				route.Get("/remember", func(r *web.Request) *web.Response {
 					r.Session().Put("locale", r.URL.Query().Get("locale"))
 					return web.Text("remembered")
@@ -197,7 +222,7 @@ func TestTheDatabaseSessionDriverKeepsSessionsInTheTable(t *testing.T) {
 func TestTheDatabaseCacheStoreIsSharedByApplications(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
 		cfg.Cache.Store = "database"
-		visits := func(route *routing.Router) {
+		visits := func(route *routing.Router, _ *config.Config) {
 			route.Get("/visits", func(r *web.Request) *web.Response {
 				total, err := r.Cache().IncrementOrAdd(r.Context(), "visits", 1, time.Hour)
 				if err != nil {
@@ -219,7 +244,7 @@ func TestTheDatabaseCacheStoreIsSharedByApplications(t *testing.T) {
 	})
 }
 
-func throttledRoutes(route *routing.Router) {
+func throttledRoutes(route *routing.Router, _ *config.Config) {
 	ok := func(*web.Request) *web.Response { return web.Text("ok") }
 	minute := rate.PerMinute(3)
 
@@ -316,7 +341,7 @@ func TestAStoreOfTheApplicationsOwnReplacesCacheStore(t *testing.T) {
 	cfg.Cache.Store = "redis"
 	own := cache.NewMemoryStore()
 
-	client := laraveltest.New(t, laravel.Options{Config: cfg, Cache: own, Routes: laravel.Routes{API: func(route *routing.Router) {
+	client := laraveltest.New(t, laravel.Options{Config: cfg, Cache: own, Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 		route.Get("/remember", func(r *web.Request) *web.Response {
 			if err := r.Cache().Put(r.Context(), "theme", "dark", time.Minute); err != nil {
 				return web.Fail(err)

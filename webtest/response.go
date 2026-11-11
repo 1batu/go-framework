@@ -30,6 +30,12 @@ type Response struct {
 	// Request is the request as the application saw it, with its route and
 	// session. It is nil when the handler isn't an application.
 	Request *web.Request
+	// Cause is the error the response was rendered from, such as the error
+	// a handler passed to web.Fail, or nil.
+	Cause error
+	// Reported holds the errors the request reported, in order: the server
+	// errors it failed with, and those it passed to Request.Report.
+	Reported []error
 
 	cookies []*http.Cookie
 	client  *Client
@@ -161,7 +167,21 @@ func pathOf(location string) string {
 func (res *Response) AssertInvalid(fields ...string) *Response {
 	res.t.Helper()
 
-	errors := res.validationErrors()
+	return res.assertInvalid(res.validationErrors(""), fields)
+}
+
+// AssertInvalidIn is [Response.AssertInvalid] for a form that puts its
+// errors in a named bag with r.ValidateIn. A 422's JSON doesn't name the
+// bag, so for one it checks the JSON's errors.
+func (res *Response) AssertInvalidIn(bag string, fields ...string) *Response {
+	res.t.Helper()
+
+	return res.assertInvalid(res.validationErrors(bag), fields)
+}
+
+func (res *Response) assertInvalid(errors map[string][]string, fields []string) *Response {
+	res.t.Helper()
+
 	var missing []string
 	for _, field := range fields {
 		if len(errors[field]) == 0 {
@@ -184,7 +204,7 @@ func (res *Response) AssertInvalid(fields ...string) *Response {
 func (res *Response) AssertInvalidMessage(field, text string) *Response {
 	res.t.Helper()
 
-	messages := res.validationErrors()[field]
+	messages := res.validationErrors("")[field]
 	if !slices.ContainsFunc(messages, func(message string) bool { return strings.Contains(message, text) }) {
 		res.fail("no error for %q contains %q", field, text)
 	}
@@ -197,7 +217,7 @@ func (res *Response) AssertInvalidMessage(field, text string) *Response {
 func (res *Response) AssertValid(fields ...string) *Response {
 	res.t.Helper()
 
-	errors := res.validationErrors()
+	errors := res.validationErrors("")
 	var invalid []string
 	for _, field := range fields {
 		if len(errors[field]) > 0 {
@@ -217,8 +237,8 @@ func (res *Response) AssertValid(fields ...string) *Response {
 }
 
 // validationErrors returns the errors of a failed validation, from a 422's
-// JSON or from the session after a redirect.
-func (res *Response) validationErrors() map[string][]string {
+// JSON or from the bag's errors in the session after a redirect.
+func (res *Response) validationErrors(bag string) map[string][]string {
 	if res.Status == http.StatusUnprocessableEntity {
 		var body struct {
 			Errors map[string][]string `json:"errors"`
@@ -227,7 +247,7 @@ func (res *Response) validationErrors() map[string][]string {
 		return body.Errors
 	}
 	if res.isRedirect() && res.Request != nil && res.Request.HasSession() {
-		return maps.Collect(res.Request.Session().Errors("").All())
+		return maps.Collect(res.Request.Session().Errors(bag).All())
 	}
 
 	return nil
@@ -257,6 +277,66 @@ func (res *Response) AssertHeaderMissing(key string) *Response {
 	}
 
 	return res
+}
+
+// AssertError checks that the response was rendered from an error that
+// matches target, as [errors.Is] matches it:
+//
+//	client.Post("/checkout", form).AssertStatus(402).AssertError(billing.ErrCardDeclined)
+//
+// To check an error's type, use [errors.AsType] on Cause.
+func (res *Response) AssertError(target error) *Response {
+	res.t.Helper()
+
+	if !errors.Is(res.Cause, target) {
+		res.fail("the response was rendered from %s, want %v", describeError(res.Cause), target)
+	}
+
+	return res
+}
+
+// AssertReported checks that the request reported an error that matches
+// target, as [errors.Is] matches it, including one passed to
+// Request.Report.
+func (res *Response) AssertReported(target error) *Response {
+	res.t.Helper()
+
+	if !slices.ContainsFunc(res.Reported, func(err error) bool { return errors.Is(err, target) }) {
+		res.fail("the request reported %s, want %v among them", describeErrors(res.Reported), target)
+	}
+
+	return res
+}
+
+// AssertNothingReported checks that the request reported no error.
+func (res *Response) AssertNothingReported() *Response {
+	res.t.Helper()
+
+	if len(res.Reported) > 0 {
+		res.fail("the request reported %s, want none", describeErrors(res.Reported))
+	}
+
+	return res
+}
+
+func describeError(err error) string {
+	if err == nil {
+		return "no error"
+	}
+
+	return fmt.Sprintf("%T %q", err, err.Error())
+}
+
+func describeErrors(errs []error) string {
+	if len(errs) == 0 {
+		return "no errors"
+	}
+	described := make([]string, len(errs))
+	for i, err := range errs {
+		described[i] = describeError(err)
+	}
+
+	return strings.Join(described, ", ")
 }
 
 // AssertRenders checks that the body is c, rendered the way the response's
@@ -519,8 +599,11 @@ func (res *Response) summary() string {
 	if res.Body != "" {
 		summary += "\nbody: " + excerpt(res.Body)
 	}
-	if errors := res.validationErrors(); len(errors) > 0 {
+	if errors := res.validationErrors(""); len(errors) > 0 {
 		summary += fmt.Sprintf("\nvalidation errors: %v", errors)
+	}
+	if res.Cause != nil {
+		summary += "\nrendered from the error: " + describeError(res.Cause)
 	}
 
 	return summary

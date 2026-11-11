@@ -29,6 +29,7 @@ import (
 | `cache` | The cache and its locks. |
 | `rate` | Rate limits. |
 | `view` | Laravel's helpers for views, which are templ components. |
+| `head` | Head metadata: titles, descriptions, and social tags. |
 | `vite` | The tags that load your Vite build. |
 | `inertia` | Inertia pages. |
 | `crypt` | Encryption. |
@@ -71,6 +72,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 ## Digging deeper
 
 - [Cache](cache.md)
+- [Console](console.md)
 - [Package development](packages.md)
 - [Rate limiting](rate-limiting.md)
 
@@ -79,6 +81,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Views](views.md)
 - [Templates](templates.md)
 - [Inertia](inertia.md)
+- [Head metadata](head.md)
 
 ## Database
 
@@ -87,6 +90,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Pagination](pagination.md)
 - [Schema builder](schema.md)
 - [Migrations](migrations.md)
+- [Seeding](seeding.md)
 - [Models](models.md)
 - [Model relationships](relationships.md)
 
@@ -103,7 +107,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 
 Laravel for Go is new, and these guides cover everything it has today: the HTTP layer, validation, views, Inertia, the database, models and their relationships, pagination, the cache, and rate limiting. Some features aren't built yet:
 
-- Inertia's live props and head metadata from the server.
+- Inertia's live props.
 - Model binding in routes.
 - Authentication and authorization.
 - Redis for sessions and the cache. For now, write [a session store](session.md#session-stores-of-your-own) or [a cache store](cache.md#cache-stores-of-your-own) of your own.

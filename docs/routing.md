@@ -9,14 +9,20 @@
 - [Route parameters](#route-parameters)
     - [Optional parameters](#optional-parameters)
     - [Wildcard parameters](#wildcard-parameters)
+    - [Restricting parameter values](#restricting-parameter-values)
+    - [Models in route parameters](#models-in-route-parameters)
     - [How routes are matched](#how-routes-are-matched)
 - [Named routes](#named-routes)
 - [Route groups](#route-groups)
     - [Prefixes](#prefixes)
     - [Middleware](#middleware)
     - [Route name prefixes](#route-name-prefixes)
+    - [Head metadata](#head-metadata)
     - [Domain routing](#domain-routing)
 - [Resource routes](#resource-routes)
+    - [Nested resources](#nested-resources)
+    - [Singleton resources](#singleton-resources)
+    - [Middleware on some actions](#resource-middleware)
 - [Fallback routes](#fallback-routes)
 - [Form method spoofing](#form-method-spoofing)
 - [Accessing the current route](#accessing-the-current-route)
@@ -34,11 +40,12 @@ Every request your application answers starts with a route, which connects a met
 package routes
 
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/greeting", func(r *web.Request) *web.Response {
 		return web.Text("Hello World")
 	})
@@ -49,12 +56,13 @@ Most handlers are named functions in a package under `handlers/`, and the route 
 
 ```go
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 
 	"app/handlers/users"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/users", users.Index)
 	route.Post("/users", users.Store)
 }
@@ -88,6 +96,19 @@ func Options() laravel.Options {
 The routes in `routes/web.go` are the pages that browsers visit. They run the `web` [middleware group](middleware.md#middleware-groups), which gives them encrypted cookies, a [session](session.md), and [CSRF protection](csrf.md). Most applications start here.
 
 The routes in `routes/api.go` are stateless. Laravel puts them under the `/api` prefix, so `route.Get("/version", ...)` in that file answers at `/api/version`. They run the `api` middleware group, which is empty by default, and their [errors](errors.md) are always JSON. Leave `API` out of the options when your application has no API.
+
+Each route function receives your application's [configuration](configuration.md), so you may register some routes only in some environments, such as a page that previews your emails while you work on them:
+
+```go
+// routes/web.go
+func Web(route *routing.Router, cfg *config.Config) {
+	route.Get("/", welcome.Show)
+
+	if cfg.App.Env == config.Local {
+		route.Get("/previews/welcome-email", previews.WelcomeEmail)
+	}
+}
+```
 
 <a name="available-router-methods"></a>
 ### Available router methods
@@ -152,13 +173,26 @@ The `route:list` command prints every route your application has registered, wit
 go run . route:list
 ```
 
-To narrow the list, pass `--path` for the routes whose URI contains some text, `--name` for the routes whose name contains it, or `--method` for the routes that answer a method. Pass `--json` to print the routes as JSON for another program:
+To narrow the list, pass `--path` for the routes whose URI contains some text, `--name` or `--handler` for the routes whose name or handler contains it, or `--method` for the routes that answer a method. Add `--middleware` to see the middleware each route runs, under its handler, and `--json` to print the routes as JSON for another program:
 
 ```shell
 go run . route:list --path=api
 
 go run . route:list --name=users --method=POST
+
+go run . route:list --handler=photos --middleware
 ```
+
+<a name="checking-your-routes"></a>
+Laravel checks your routes when the application starts. If two routes answer the same requests, two routes share a name, or a path doesn't parse, the application refuses to start and lists every problem with the file and line that registered the route:
+
+```text
+routing: 2 of the routes can't be registered:
+routes/web.go:14: GET /users/{id}: pattern "GET /users/{id}" conflicts with pattern "GET /users/{user}": GET /users/{id} matches the same requests as GET /users/{user}
+routes/web.go:21: GET /people: the name "users.index" already belongs to GET /users
+```
+
+Your tests build the application too, so a mistake in your routes fails them.
 
 <a name="route-parameters"></a>
 ## Route parameters
@@ -179,29 +213,18 @@ route.Get("/posts/{post}/comments/{comment}", comments.Show)
 
 A parameter fills a whole segment, so `/users/user-{id}` isn't a valid path. Its name may hold letters, digits, and underscores.
 
-`PathValue` returns a string. To load the [model](models.md) the parameter names, pass the string to `model.Find` as it is. When no row has that ID, or the value isn't an ID at all, the error answers with a `404`:
+`PathValue` returns a string. When you need the parameter as a number, `r.PathInt("user")` converts it, and returns an error that answers with a `404` when the value isn't an integer:
 
 ```go
-package users
-
-import (
-	"github.com/laravel/go-framework/model"
-	"github.com/laravel/go-framework/web"
-
-	"app/models"
-)
-
 func Show(r *web.Request) *web.Response {
-	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
+	id, err := r.PathInt("user")
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	return web.JSON(user)
+	// ...
 }
 ```
-
-When you need the parameter as a number, `r.PathInt("user")` converts it, and returns an error that answers with a `404` when the value isn't an integer.
 
 <a name="optional-parameters"></a>
 ### Optional parameters
@@ -227,6 +250,62 @@ A request for `/files/reports/2026/summary.pdf` reaches this route with a `path`
 
 > [!WARNING]
 > A wildcard may hold `..`. Before you open a file that a wildcard names, open it with `os.OpenInRoot`, which refuses a path that climbs out of its directory.
+
+<a name="restricting-parameter-values"></a>
+### Restricting parameter values
+
+A parameter matches any text in its segment, so the handler decides which values it accepts. Answer the others with a `404`, as a missing page would. Here, `/categories/songs` reaches the store's songs, and `/categories/podcasts` is a `404`:
+
+```go
+package categories
+
+import (
+	"net/http"
+	"slices"
+
+	"github.com/laravel/go-framework/web"
+)
+
+var known = []string{"movies", "songs", "paintings"}
+
+func Show(r *web.Request) *web.Response {
+	category := r.PathValue("category")
+	if !slices.Contains(known, category) {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	// ...
+}
+```
+
+`r.PathInt` does the same for numbers, and `model.Find` for a model's ID, so most handlers don't need a check of their own.
+
+<a name="models-in-route-parameters"></a>
+### Models in route parameters
+
+When a parameter holds a [model](models.md)'s ID, such as the post in `/posts/{post}`, pass the string to `model.Find` as it is. When no row has that ID, or the value isn't an ID at all, the error answers with a `404`:
+
+```go
+package posts
+
+import (
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Show(r *web.Request) *web.Response {
+	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(post)
+}
+```
+
+[Finding a model from a route](models.md#finding-a-model-from-a-route) covers finding a post by another column, such as its slug, and scopes, such as finding only a published post.
 
 <a name="how-routes-are-matched"></a>
 ### How routes are matched
@@ -325,6 +404,17 @@ admin := route.Prefix("/admin").Name("admin.")
 admin.Get("/users", adminusers.Index).Name("users.index") // Named admin.users.index.
 ```
 
+<a name="head-metadata"></a>
+### Head metadata
+
+`WithHead` gives every page in the group [head metadata](head.md#metadata-for-routes), such as a robots rule for an admin area. A route takes its own with `WithHead` too, and its metadata wins over its group's:
+
+```go
+admin := route.Prefix("/admin").WithHead(head.Head{Robots: "noindex, nofollow"})
+
+admin.Get("/dashboard", dashboard.Show).WithHead(head.Head{Title: "Dashboard"})
+```
+
 <a name="domain-routing"></a>
 ### Domain routing
 
@@ -388,13 +478,79 @@ route.Resource("categories", routing.Resource{
 })
 ```
 
-To give a resource middleware or a prefix, register it on a [group](#route-groups). A [name prefix](#route-name-prefixes) nests one resource under another:
+To give a resource middleware or a prefix, register it on a [group](#route-groups).
+
+<a name="nested-resources"></a>
+### Nested resources
+
+A resource that belongs to another one, such as a photo's comments, goes under its parent's path. Register it on a group with the parent's prefix and a [name prefix](#route-name-prefixes), and its handlers read both parameters:
 
 ```go
 route.Prefix("/photos/{photo}").Name("photos.").Resource("comments", routing.Resource{
-	Show: comments.Show, // GET /photos/{photo}/comments/{comment}, named photos.comments.show.
+	Index: comments.Index, // GET /photos/{photo}/comments, named photos.comments.index.
+	Store: comments.Store,
+	Show:  comments.Show, // GET /photos/{photo}/comments/{comment}, named photos.comments.show.
 })
 ```
+
+When a comment's ID is enough to find the comment, the actions on one comment don't need the photo in their path. Register them as a resource of their own, and keep listing and storing under the photo:
+
+```go
+route.Prefix("/photos/{photo}").Name("photos.").Resource("comments", routing.Resource{
+	Index: comments.Index, // GET /photos/{photo}/comments
+	Store: comments.Store, // POST /photos/{photo}/comments
+})
+
+route.Resource("comments", routing.Resource{
+	Show:    comments.Show,    // GET /comments/{comment}
+	Update:  comments.Update,  // PUT /comments/{comment}
+	Destroy: comments.Destroy, // DELETE /comments/{comment}
+})
+```
+
+<a name="singleton-resources"></a>
+### Singleton resources
+
+Some resources exist only once, such as the signed-in user's profile, so their paths don't name one. Register them with `Singleton`, which has every action but `Index`:
+
+```go
+route.Singleton("profile", routing.Singleton{
+	Show:   profile.Show,   // GET /profile, named profile.show.
+	Edit:   profile.Edit,   // GET /profile/edit
+	Update: profile.Update, // PUT or PATCH /profile
+})
+```
+
+A singleton may belong to another resource, such as each user's avatar at `/users/{user}/avatar`:
+
+```go
+route.Prefix("/users/{user}").Name("users.").Singleton("avatar", routing.Singleton{
+	Show:   avatars.Show,   // GET /users/{user}/avatar, named users.avatar.show.
+	Update: avatars.Update,
+})
+```
+
+<a name="resource-middleware"></a>
+### Middleware on some actions
+
+The actions of a resource are independent routes, so you may register them through different routers. Here, anyone signed in may list and show photos, and only users who verified their email address may store, change, or delete one. `auth.Verified{}` is a middleware of your own:
+
+```go
+signedIn := route.Middleware(auth.Required{})
+
+signedIn.Resource("photos", routing.Resource{
+	Index: photos.Index,
+	Show:  photos.Show,
+})
+
+signedIn.Middleware(auth.Verified{}).Resource("photos", routing.Resource{
+	Store:   photos.Store,
+	Update:  photos.Update,
+	Destroy: photos.Destroy,
+})
+```
+
+Every route keeps its conventional path and name, such as `photos.store`. To skip a middleware on some actions, register them on a router from `Without`.
 
 <a name="fallback-routes"></a>
 ## Fallback routes

@@ -102,6 +102,10 @@ const (
 	// ConnectionFailure is any other connection that couldn't open, such as
 	// to a server that's down, or with a password it refused.
 	ConnectionFailure
+	// InvalidValue is a value that a column's type can't hold, such as
+	// "abc" for a PostgreSQL uuid or date column, or a number past its
+	// range.
+	InvalidValue
 )
 
 // Config describes a connection.
@@ -260,7 +264,7 @@ func (d *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, e
 //	var titles []string
 //	err := conn.Select(ctx, &titles, "select title from posts where user_id = ?", id)
 func (d *DB) Select(ctx context.Context, dst any, query string, args ...any) error {
-	rows, err := d.QueryContext(ctx, d.rebind(query), args...)
+	rows, err := d.rows(ctx, d.rebind(query), args...)
 	if err != nil {
 		return err
 	}
@@ -271,7 +275,7 @@ func (d *DB) Select(ctx context.Context, dst any, query string, args ...any) err
 // SelectOne scans the first row into dst, which points to a struct or a
 // single value. No row is a [*NotFoundError], which responds with a 404.
 func (d *DB) SelectOne(ctx context.Context, dst any, query string, args ...any) error {
-	rows, err := d.QueryContext(ctx, d.rebind(query), args...)
+	rows, err := d.rows(ctx, d.rebind(query), args...)
 	if err != nil {
 		return err
 	}
@@ -319,6 +323,28 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 	}
 
 	return rows, d.finish(ctx, query, start, err)
+}
+
+// rows runs a query as written, as QueryContext does. An error that the
+// database reports while the rows are read, such as MySQL's for a row that
+// NoWait found locked, is a [*QueryError] too, so FailureOf classifies it.
+func (d *DB) rows(ctx context.Context, query string, args ...any) (*rows, error) {
+	sqlRows, err := d.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	return &rows{sqlRows, d, query}, nil
+}
+
+type rows struct {
+	*sql.Rows
+	db  *DB
+	sql string
+}
+
+func (r *rows) Err() error {
+	return r.db.wrap(r.sql, r.Rows.Err())
 }
 
 // QueryRowContext runs a query that returns at most one row, as written.

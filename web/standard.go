@@ -32,38 +32,48 @@ func WrapHandler(handler http.Handler) Handler {
 // the handlers inside it, and what it writes becomes the response. A file
 // or a stream has no body to show it, so the middleware can change only the
 // headers of those.
+//
+// The function is the wrapped middleware's identity, so wrapping the same
+// function again removes, replaces, or excludes it.
 func WrapMiddleware(middleware func(http.Handler) http.Handler) Middleware {
-	return MiddlewareFunc(func(r *Request, next Next) *Response {
-		var inner *Response
-		handler := middleware(http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
-			inner = next(r.WithHTTP(hr))
-			for key, values := range inner.Header {
-				// The response varies by what each layer read, so the
-				// middleware's Vary is kept with the handler's.
-				if key == "Vary" {
-					values = slices.Concat(w.Header()[key], values)
-				}
-				w.Header()[key] = values
-			}
-			if inner.stream == nil {
-				w.WriteHeader(inner.status())
-				w.Write(inner.Body)
-			}
-		}))
+	return wrapped{middleware}
+}
 
-		recorded := &recorder{header: http.Header{}}
-		handler.ServeHTTP(recorded, r.Request)
+// wrapped is a standard middleware made a [Middleware].
+type wrapped struct {
+	standard func(http.Handler) http.Handler
+}
 
-		res := &Response{Status: recorded.status, Header: recorded.header, Body: recorded.body.Bytes()}
-		if inner != nil {
-			res.cookies = inner.cookies
-			if inner.stream != nil {
-				res.Status, res.Body, res.stream = inner.Status, nil, inner.stream
+func (m wrapped) Handle(r *Request, next Next) *Response {
+	var inner *Response
+	handler := m.standard(http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
+		inner = next(r.WithHTTP(hr))
+		for key, values := range inner.Header {
+			// The response varies by what each layer read, so the
+			// middleware's Vary is kept with the handler's.
+			if key == "Vary" {
+				values = slices.Concat(w.Header()[key], values)
 			}
+			w.Header()[key] = values
 		}
+		if inner.stream == nil {
+			w.WriteHeader(inner.status())
+			w.Write(inner.Body)
+		}
+	}))
 
-		return res
-	})
+	recorded := &recorder{header: http.Header{}}
+	handler.ServeHTTP(recorded, r.Request)
+
+	res := &Response{Status: recorded.status, Header: recorded.header, Body: recorded.body.Bytes()}
+	if inner != nil {
+		res.cookies = inner.cookies
+		if inner.stream != nil {
+			res.Status, res.Body, res.stream = inner.Status, nil, inner.stream
+		}
+	}
+
+	return res
 }
 
 // A recorder is the response writer a standard middleware writes to.

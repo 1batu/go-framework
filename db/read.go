@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"iter"
 	"reflect"
@@ -114,7 +113,7 @@ func (q *Query) compileLimitPer() (string, []any, error) {
 	}
 
 	inner := q.clone()
-	inner.limitPer, inner.limit, inner.offset, inner.orders, inner.lock = "", nil, 0, nil, ""
+	inner.limitPer, inner.limit, inner.offset, inner.orders, inner.lock, inner.wait = "", nil, 0, nil, "", ""
 	if len(inner.columns) == 0 {
 		table := q.table
 		if _, alias, ok := cutAlias(table); ok {
@@ -168,16 +167,20 @@ func (q *Query) limitSQL() string {
 }
 
 func (q *Query) lockSQL() string {
+	lock := " for share"
 	switch {
 	case q.lock == "" || q.db.dialect == SQLite:
 		return ""
 	case q.lock == "update":
-		return " for update"
+		lock = " for update"
 	case q.db.dialect == MariaDB:
-		return " lock in share mode"
+		lock = " lock in share mode"
+	}
+	if q.wait != "" {
+		lock += " " + q.wait
 	}
 
-	return " for share"
+	return lock
 }
 
 // source returns where the query's rows come from. A query reads every
@@ -190,13 +193,13 @@ func (q *Query) source() source {
 	return source{table: q.table, everyColumn: every}
 }
 
-func (q *Query) query(ctx context.Context) (*sql.Rows, error) {
+func (q *Query) query(ctx context.Context) (*rows, error) {
 	sql, args, err := q.ToSQL()
 	if err != nil {
 		return nil, err
 	}
 
-	return q.db.QueryContext(ctx, sql, args...)
+	return q.db.rows(ctx, sql, args...)
 }
 
 // Get scans every row into dst, which points to a slice of structs or of
@@ -302,7 +305,7 @@ func (q *Query) Exists(ctx context.Context) (bool, error) {
 		return false, err
 	}
 
-	rows, err := q.db.QueryContext(ctx, sql, args...)
+	rows, err := q.db.rows(ctx, sql, args...)
 	if err != nil {
 		return false, err
 	}
@@ -370,7 +373,7 @@ func (q *Query) aggregate(ctx context.Context, fn string, dst any) error {
 		return err
 	}
 
-	rows, err := q.db.QueryContext(ctx, q.db.rebind(sql), args...)
+	rows, err := q.db.rows(ctx, q.db.rebind(sql), args...)
 	if err != nil {
 		return err
 	}

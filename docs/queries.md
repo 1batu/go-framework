@@ -613,6 +613,24 @@ func Withdraw(ctx context.Context, conn *db.DB, id, amount int64) error {
 
 SQLite lets one transaction write at a time, so both methods do nothing there. Retry transactions that wait too long for a lock with [`TransactionWithAttempts`](database.md#handling-deadlocks).
 
+Normally a query waits for rows that another transaction has locked. `SkipLocked` leaves those rows out instead, which lets several workers each claim a different row from one table, as a job queue does. `NoWait` fails the query right away, with an error for which `db.FailureOf` returns `db.LockTimeout`. Both lock the rows for update when the query has no lock of its own, and need MySQL 8.0 or MariaDB 10.6:
+
+```go
+func ClaimExport(ctx context.Context, conn *db.DB, worker string) error {
+	return conn.Transaction(ctx, func(tx *db.DB) error {
+		var id int64
+		err := tx.Table("exports").WhereNull("started_at").OrderBy("id").SkipLocked().Value(ctx, "id", &id)
+		if err != nil {
+			return err // a *db.NotFoundError when every export is taken
+		}
+
+		_, err = tx.Table("exports").Where("id", "=", id).Update(ctx, db.Values{"started_at": time.Now(), "worker": worker})
+
+		return err
+	})
+}
+```
+
 <a name="debugging"></a>
 ## Debugging
 

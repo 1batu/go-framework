@@ -9,10 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
 )
@@ -51,6 +54,9 @@ func Render(component string, props Props) *web.Response {
 func render(r *web.Request, res *web.Response, component string, props Props) error {
 	st, err := from(r)
 	if err != nil {
+		return err
+	}
+	if err := guardHead("page", props); err != nil {
 		return err
 	}
 
@@ -124,9 +130,9 @@ func (st *state) page(r *web.Request, component string, props Props) (*page, err
 type Root struct {
 	// Component is the page component, such as Users/Show.
 	Component string
-	// Head renders the head tags that server-side rendering returned, such
-	// as the page's title, and nothing when the page renders in the
-	// browser.
+	// Head renders the page's head metadata, such as its title and
+	// description, which handlers set with head.Merge. With server-side
+	// rendering, the tags it returned that the metadata doesn't hold follow.
 	Head templ.Component
 	// Body renders the element that Inertia's client renders the page in,
 	// with the page's data.
@@ -139,12 +145,42 @@ func (st *state) rootView(r *web.Request, component string, encoded []byte) ([]b
 		return nil, errors.New("inertia: the middleware has no RootView, the view that holds a full page visit's HTML: set inertia.Middleware's RootView")
 	}
 
-	head, body, ok := serverRender(r, encoded)
+	tags, err := head.Tags(r.Context())
+	if err != nil {
+		return nil, err
+	}
+
+	rendered, body, ok := serverRender(r, encoded)
 	if !ok {
 		body = `<script data-page="app" type="application/json">` + string(encoded) + `</script><div id="app"></div>`
 	}
+	tags = append(tags, foreign(tags, rendered)...)
 
-	return r.RenderView(st.view(Root{Component: component, Head: templ.Raw(head), Body: templ.Raw(body)}))
+	return r.RenderView(st.view(Root{Component: component, Head: templ.Raw(strings.Join(tags, "\n")), Body: templ.Raw(body)}))
+}
+
+// inertiaKey matches the data-inertia attribute in an element's opening tag.
+var inertiaKey = regexp.MustCompile(`^<[^>]*?\sdata-inertia=["']([^"']*)["']`)
+
+// foreign returns the head elements that server-side rendering returned
+// whose data-inertia key none of the head's tags has. The rest render the
+// head's metadata again, from the head prop.
+func foreign(tags, rendered []string) []string {
+	keys := map[string]bool{}
+	for _, tag := range tags {
+		if match := inertiaKey.FindStringSubmatch(tag); match != nil {
+			keys[match[1]] = true
+		}
+	}
+
+	var others []string
+	for _, element := range rendered {
+		if match := inertiaKey.FindStringSubmatch(element); match == nil || !keys[match[1]] {
+			others = append(others, element)
+		}
+	}
+
+	return others
 }
 
 // Location returns a response that makes the browser load url in full,
@@ -200,11 +236,11 @@ func ClearHistory(r *web.Request) {
 }
 
 // serverRender renders the page with the SSR server, when INERTIA_SSR is
-// on. A server that is down or fails leaves the page to the client.
-func serverRender(r *web.Request, encoded []byte) (head, body string, ok bool) {
+// on. A server that is down, slow, or fails leaves the page to the client.
+func serverRender(r *web.Request, encoded []byte) (head []string, body string, ok bool) {
 	cfg := r.Config().Inertia
 	if !cfg.SSR {
-		return "", "", false
+		return nil, "", false
 	}
 
 	url := cfg.SSRURL + "/render"
@@ -215,10 +251,14 @@ func serverRender(r *web.Request, encoded []byte) (head, body string, ok bool) {
 	rendered, err := postPage(r.Context(), url, encoded)
 	if err != nil {
 		r.Report(fmt.Errorf("inertia: server-side rendering at %s failed, so the page renders in the browser: %w", url, err))
-		return "", "", false
+		return nil, "", false
+	}
+	// Vite's development server answers null while it warms up.
+	if rendered == nil {
+		return nil, "", false
 	}
 
-	return strings.Join(rendered.Head, "\n"), rendered.Body, true
+	return rendered.Head, rendered.Body, true
 }
 
 // ssrPage is what the SSR server renders a page into.
@@ -227,23 +267,30 @@ type ssrPage struct {
 	Body string   `json:"body"`
 }
 
-func postPage(ctx context.Context, url string, encoded []byte) (ssrPage, error) {
-	var rendered ssrPage
+// ssrTimeout is how long a page waits for the SSR server before it renders
+// in the browser instead.
+const ssrTimeout = 5 * time.Second
+
+func postPage(ctx context.Context, url string, encoded []byte) (*ssrPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, ssrTimeout)
+	defer cancel()
+
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(encoded))
 	if err != nil {
-		return rendered, err
+		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 
 	reply, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return rendered, err
+		return nil, err
 	}
 	defer reply.Body.Close()
 	if reply.StatusCode != http.StatusOK {
-		return rendered, fmt.Errorf("the server answered %s", reply.Status)
+		return nil, fmt.Errorf("the server answered %s", reply.Status)
 	}
 
+	var rendered *ssrPage
 	err = json.UnmarshalRead(reply.Body, &rendered)
 
 	return rendered, err

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +71,10 @@ type Cache struct {
 	// Store is where cached values are kept, from CACHE_STORE: memory,
 	// database, or discard.
 	Store string
+	// Connection names the database store's connection in
+	// [Database.Connections], from DB_CACHE_CONNECTION. Empty means the
+	// default database.
+	Connection string
 	// Prefix goes in front of every key, from CACHE_PREFIX, so applications
 	// that share a store don't read each other's values. The default comes
 	// from the application's name, such as laravel_cache_.
@@ -111,6 +116,22 @@ type App struct {
 	Cloud bool
 }
 
+// StoragePath returns the path of elem in the storage directory beneath
+// the base path, where the application keeps the files it writes:
+//
+//	invoice := cfg.App.StoragePath("app", "invoices", "1234.pdf")
+func (a App) StoragePath(elem ...string) string {
+	return filepath.Join(append([]string{a.BasePath, "storage"}, elem...)...)
+}
+
+// PublicPath returns the path of elem in the public directory beneath the
+// base path, which the application serves as static files:
+//
+//	logo := cfg.App.PublicPath("images", "logo.svg")
+func (a App) PublicPath(elem ...string) string {
+	return filepath.Join(append([]string{a.BasePath, "public"}, elem...)...)
+}
+
 // An Environment names where the application runs. Any name is an
 // environment; these are the ones the framework knows.
 type Environment string
@@ -145,6 +166,10 @@ type Session struct {
 	// Driver is where session data is kept, from SESSION_DRIVER: cookie,
 	// file, database, or memory.
 	Driver string
+	// Connection names the database driver's connection in
+	// [Database.Connections], from SESSION_CONNECTION. Empty means the
+	// default database.
+	Connection string
 	// Table is the database driver's table, from SESSION_TABLE.
 	Table string
 	// Lifetime is how long an idle session lasts, from SESSION_LIFETIME in
@@ -230,6 +255,7 @@ func FromEnv(env *Env) *Config {
 		Server: serverFromEnv(env, cloud),
 		Session: Session{
 			Driver:        strings.ToLower(env.String("SESSION_DRIVER", "cookie")),
+			Connection:    env.String("SESSION_CONNECTION", ""),
 			Table:         env.String("SESSION_TABLE", "sessions"),
 			Lifetime:      time.Duration(Value(env, "SESSION_LIFETIME", 120, parseCount)) * time.Minute,
 			ExpireOnClose: env.Bool("SESSION_EXPIRE_ON_CLOSE", false),
@@ -246,10 +272,11 @@ func FromEnv(env *Env) *Config {
 			MaxConnections: Value(env, "DB_MAX_CONNECTIONS", 10, parseCount),
 		},
 		Cache: Cache{
-			Store:     strings.ToLower(env.String("CACHE_STORE", "memory")),
-			Prefix:    env.String("CACHE_PREFIX", slug(name)+"_cache_"),
-			Table:     env.String("DB_CACHE_TABLE", "cache"),
-			LockTable: env.String("DB_CACHE_LOCK_TABLE", "cache_locks"),
+			Store:      strings.ToLower(env.String("CACHE_STORE", "memory")),
+			Connection: env.String("DB_CACHE_CONNECTION", ""),
+			Prefix:     env.String("CACHE_PREFIX", slug(name)+"_cache_"),
+			Table:      env.String("DB_CACHE_TABLE", "cache"),
+			LockTable:  env.String("DB_CACHE_LOCK_TABLE", "cache_locks"),
 		},
 		Log: Log{
 			Level:  Value(env, "LOG_LEVEL", slog.LevelInfo, parseLevel),

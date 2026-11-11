@@ -39,6 +39,7 @@ These variables configure the session and its cookie. The framework reads them o
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SESSION_DRIVER` | `cookie` | Where session data is kept. |
+| `SESSION_CONNECTION` | none | The `database` driver's connection, from [`cfg.Database.Connections`](database.md#using-more-than-one-database). None means the database that `DATABASE_URL` names. |
 | `SESSION_TABLE` | `sessions` | The `database` driver's table. |
 | `SESSION_LIFETIME` | `120` | How many minutes an idle session lasts. |
 | `SESSION_EXPIRE_ON_CLOSE` | `false` | End the session when the browser closes. |
@@ -83,7 +84,7 @@ Then select the driver:
 SESSION_DRIVER=database
 ```
 
-The driver writes each session's data and the time of its latest request, and leaves `user_id`, `ip_address`, and `user_agent` null. You don't need to schedule a cleanup, because Laravel deletes the sessions that have been idle longer than `SESSION_LIFETIME` for you.
+Each row records the session's data, and the time, IP address, and user agent of its latest request, so you may use the table to show visitors the devices they're signed in on. The driver leaves `user_id` null. You don't need to schedule a cleanup, because Laravel deletes the sessions that have been idle longer than `SESSION_LIFETIME` for you.
 
 <a name="interacting-with-the-session"></a>
 ## Interacting with the session
@@ -225,6 +226,8 @@ Both methods also give the session a new CSRF token. With a server-side driver, 
 
 Each request reads the session when it starts and saves the whole session when it finishes. When two requests for the same session overlap, such as a page's parallel API calls, the request that finishes last overwrites the other's changes. Keep data that overlapping requests change, such as a shopping cart, in your database.
 
+Signing out is the exception. When one request [invalidates](#regenerating-the-session-id) the session while another is still running, the other request's save doesn't bring the session back, so the visitor stays signed out.
+
 <a name="session-stores-of-your-own"></a>
 ## Session stores of your own
 
@@ -236,6 +239,8 @@ package sessions
 import (
 	"context"
 	"time"
+
+	"github.com/laravel/go-framework/session"
 
 	"app/store"
 )
@@ -250,7 +255,12 @@ func (s RedisStore) Read(ctx context.Context, id string) ([]byte, error) {
 	return s.Client.Get(ctx, "session:"+id)
 }
 
-func (s RedisStore) Write(ctx context.Context, id string, payload []byte) error {
+func (s RedisStore) Write(ctx context.Context, id string, payload []byte, write session.Write) error {
+	if write.Existing {
+		// Redis's SET ... XX writes only a key that still exists...
+		return s.Client.SetIfExists(ctx, "session:"+id, payload, s.Lifetime)
+	}
+
 	return s.Client.Set(ctx, "session:"+id, payload, s.Lifetime)
 }
 
@@ -260,6 +270,8 @@ func (s RedisStore) Destroy(ctx context.Context, id string) error {
 ```
 
 `Read` returns `nil` and no error when it has no session with that ID or the session has expired. The store is responsible for expiry: `Write` is called with every request, so setting the lifetime on each write expires a session once it has been idle that long.
+
+`write.Existing` is `true` when `Read` found the session at the start of the request. Another request may have destroyed it since, such as by signing out, so store the payload only if the session is still there, as `SET ... XX` does above. Otherwise the request would bring a signed-out session back. `write` also carries the client's `IP` and `UserAgent`, for a store that keeps them.
 
 Register the store by replacing the `StartSession` middleware in your application's [`Middleware` option](middleware.md#customizing-the-defaults), in `bootstrap/app.go`. In this example, `redis` is the `*store.Redis` that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
 
@@ -304,4 +316,17 @@ func TestPublishingAPostFlashesAStatus(t *testing.T) {
 }
 ```
 
-Tests keep sessions in memory, and each call to `laraveltest.New` builds a new application, so tests share no sessions.
+To start a request with data already in the session, such as a coupon that an earlier page stored, call `WithSession`. The client's next requests carry that session:
+
+```go
+func TestPlacingAnOrderUsesTheCoupon(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options())
+
+	client.WithSession(map[string]any{"coupon": "WELCOME10"}).
+		Post("/orders", url.Values{"product": {"42"}}).
+		AssertSessionHas("status", "Order placed!").
+		AssertSessionMissing("coupon")
+}
+```
+
+Tests keep sessions in memory, and each call to `laraveltest.New` builds a new application, so tests share no sessions. `WithSession` needs a session store, so it fails a test whose configuration sets `SESSION_DRIVER` to `cookie`.

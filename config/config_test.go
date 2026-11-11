@@ -71,6 +71,7 @@ func TestFromEnv(t *testing.T) {
 		"SERVER_MAX_FILE_UPLOADS": "3",
 		"SERVER_MAX_INPUT_VARS":   "50",
 		"SESSION_DRIVER":          "File",
+		"SESSION_CONNECTION":      "sessions",
 		"SESSION_TABLE":           "web_sessions",
 		"SESSION_LIFETIME":        "30",
 		"SESSION_EXPIRE_ON_CLOSE": "yes",
@@ -83,6 +84,7 @@ func TestFromEnv(t *testing.T) {
 		"DATABASE_URL":            "postgres://orders@db.internal/orders",
 		"DB_MAX_CONNECTIONS":      "25",
 		"CACHE_STORE":             "Database",
+		"DB_CACHE_CONNECTION":     "cache",
 		"DB_CACHE_TABLE":          "app_cache",
 		"DB_CACHE_LOCK_TABLE":     "app_cache_locks",
 		"LOG_LEVEL":               "warning",
@@ -112,6 +114,7 @@ func TestFromEnv(t *testing.T) {
 		},
 		Session: config.Session{
 			Driver:        "file",
+			Connection:    "sessions",
 			Table:         "web_sessions",
 			Lifetime:      30 * time.Minute,
 			ExpireOnClose: true,
@@ -123,7 +126,7 @@ func TestFromEnv(t *testing.T) {
 			SameSite:      http.SameSiteStrictMode,
 		},
 		Database: config.Database{URL: "postgres://orders@db.internal/orders", MaxConnections: 25},
-		Cache:    config.Cache{Store: "database", Prefix: "caf_orders_eu_cache_", Table: "app_cache", LockTable: "app_cache_locks"},
+		Cache:    config.Cache{Store: "database", Connection: "cache", Prefix: "caf_orders_eu_cache_", Table: "app_cache", LockTable: "app_cache_locks"},
 		Log:      config.Log{Level: slog.LevelWarn, Format: "json"},
 		Inertia:  config.Inertia{SSR: true, SSRURL: "http://ssr.internal:13714"},
 	}
@@ -270,5 +273,19 @@ func TestReadEnvReportsADotenvThatCantBeParsed(t *testing.T) {
 	}
 	if cfg.App.Name != "Laravel" {
 		t.Errorf("Name = %q, want a .env with a mistake to set nothing", cfg.App.Name)
+	}
+}
+
+func TestPathsResolveBeneathTheBasePath(t *testing.T) {
+	app := config.App{BasePath: "/srv/orders"}
+
+	if got, want := app.StoragePath("app", "invoices", "1234.pdf"), filepath.Join("/srv/orders", "storage", "app", "invoices", "1234.pdf"); got != want {
+		t.Errorf("StoragePath = %q, want %q", got, want)
+	}
+	if got, want := app.PublicPath("images/logo.svg"), filepath.Join("/srv/orders", "public", "images", "logo.svg"); got != want {
+		t.Errorf("PublicPath = %q, want %q", got, want)
+	}
+	if got, want := app.PublicPath(), filepath.Join("/srv/orders", "public"); got != want {
+		t.Errorf("PublicPath() = %q, want %q", got, want)
 	}
 }

@@ -22,6 +22,8 @@
     - [Reloading from the database](#reloading-from-the-database)
 - [Deleting models](#deleting-models)
 - [Models in transactions](#models-in-transactions)
+- [Hooks](#hooks)
+    - [Which writes run hooks](#which-writes-run-hooks)
 
 <a name="introduction"></a>
 ## Introduction
@@ -321,6 +323,30 @@ func Show(r *web.Request) *web.Response {
 
 When you already have the ID as a number, such as a post's `UserID`, pass it as it is: `model.Find[models.User](r.Context(), r.DB(), post.UserID)`.
 
+A blog may link to its posts by slug, such as `/blog/hello-world`, while its admin pages keep using the ID. When `Post` has a `Slug` field, query its column and call `First`, which responds with a 404 when no post has the slug:
+
+```go
+post, err := model.Query[models.Post](r.DB()).Where("slug", "=", r.PathValue("post")).First(r.Context())
+```
+
+In a nested route such as `/users/{user}/posts/{post}`, find the post through the user's [relationship](relationships.md#querying-related-models). A request for another user's post then gets a 404, the same as a missing one, so a handler can't show one user's post under another user's URL:
+
+```go
+func Show(r *web.Request) *web.Response {
+	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	post, err := model.Related[models.Post](r.DB(), &user, "posts").Find(r.Context(), r.PathValue("post"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(post)
+}
+```
+
 <a name="creating-models"></a>
 ## Creating models
 
@@ -610,3 +636,87 @@ func Vote(r *web.Request) *web.Response {
 ```
 
 A write that receives `r.DB()` instead of `tx` runs outside the transaction, and doesn't roll back with it.
+
+<a name="hooks"></a>
+## Hooks
+
+Some rules apply to every write of a model, wherever the write comes from, such as a slug that always follows an article's title, or a locked article that nobody may change. A hook is a method on the model's pointer that runs inside the model's own writes, before the row changes. It may change what's written, or return an error to stop the write, and the caller gets the error. Implement only the hooks you need:
+
+```go
+// models/article.go
+package models
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/laravel/go-framework/db"
+)
+
+var ErrLocked = errors.New("the article is locked")
+
+type Article struct {
+	ID        int64     `json:"id"`
+	Title     string    `json:"title"`
+	Slug      string    `json:"slug"`
+	Locked    bool      `json:"locked"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (a *Article) Creating(ctx context.Context, tx *db.DB) error {
+	a.Slug = slug(a.Title)
+
+	return nil
+}
+
+func (a *Article) Updating(ctx context.Context, tx *db.DB, values db.Values) error {
+	if a.Locked {
+		return ErrLocked
+	}
+	if title, ok := values["title"].(string); ok {
+		values["slug"] = slug(title)
+	}
+
+	return nil
+}
+
+func (a *Article) Deleting(ctx context.Context, tx *db.DB) error {
+	if a.Locked {
+		return ErrLocked
+	}
+
+	return nil
+}
+
+func slug(title string) string {
+	return strings.ToLower(strings.Join(strings.Fields(title), "-"))
+}
+```
+
+| Hook | Receives | Runs |
+| --- | --- | --- |
+| `Creating(ctx, tx)` | The model about to be inserted | Before an insert. The insert writes the changes the hook makes to the model |
+| `Updating(ctx, tx, values)` | The model as it was, and the columns about to be written | Before an update. The update writes the entries the hook adds to `values` or changes |
+| `Deleting(ctx, tx)` | The model | Before the delete |
+
+The slug needs both hooks. `Creating` sets it on the new model, and `Updating` sets it again when the title changes. `Updating` receives the values because the model still holds its old fields: `model.Update` writes only the columns it names, so the hook reads the new title from `values`, not from `a.Title`. For `model.Save`, `values` holds every column.
+
+A handler passes a hook's error to `web.Fail` like any other, which answers with a `500`. To answer a locked article with a `409` instead, check `errors.Is(err, models.ErrLocked)` and return `web.Abort(http.StatusConflict)`, or give the error a [status of its own](errors.md#errors-with-their-own-status) with a `StatusCode` method.
+
+A write that has a hook runs the hook and the write in one transaction, and `tx` is that transaction, so a hook's own writes, such as a row in an audit table, roll back when the write fails. Run the hook's queries on `tx`. Inside a transaction of your own, the write and its hook join it, as a savepoint.
+
+<a name="which-writes-run-hooks"></a>
+### Which writes run hooks
+
+Hooks run for the writes of one model. Query writes and `model.Upsert` change rows without reading them as models, so they run no hooks:
+
+| Write | Hook |
+| --- | --- |
+| `model.Create` | `Creating` |
+| `model.FirstOrCreate` and `model.UpdateOrCreate` | `Creating` when they insert, and `UpdateOrCreate` runs `Updating` when it finds the row |
+| `model.Update` and `model.Save` | `Updating` |
+| `model.Delete` | `Deleting` |
+| `model.Upsert`, and `Update` and `Delete` on a query | None |

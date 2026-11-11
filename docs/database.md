@@ -19,6 +19,7 @@
     - [Managing a transaction yourself](#managing-a-transaction-yourself)
 - [Queries outside a request](#queries-outside-a-request)
 - [Using more than one database](#using-more-than-one-database)
+    - [Opening databases at runtime](#opening-databases-at-runtime)
 - [Logging queries](#logging-queries)
 - [Using database/sql directly](#using-databasesql-directly)
 - [Testing](#testing)
@@ -390,9 +391,7 @@ func Store(r *web.Request) *web.Response {
 
 	_, err := r.DB().Exec(r.Context(), "insert into subscribers (email_address) values (?)", form.Email)
 	if db.IsUniqueViolation(err) {
-		return web.Fail(&web.InputError{Fields: validation.Errors{
-			{Field: "email", Messages: []string{"That email address is already subscribed."}},
-		}})
+		return web.Invalid("email", "That email address is already subscribed.")
 	}
 	if err != nil {
 		return web.Fail(err)
@@ -563,7 +562,53 @@ func Totals(r *web.Request) *web.Response {
 
 Outside a request, `app.Connection("reporting")` returns the same connection, and `app.Close` closes it with the default database. A name that isn't in `config.Database.Connections` panics with the names that are, since a misspelled name is a mistake in the program.
 
+To run your [migrations](migrations.md#choosing-a-connection) on a named connection, pass its name to `migrate --database`.
+
 [`laraveltest.RefreshDatabase`](#testing) gives a test a transaction on the default database only. Point a named connection at a database for your tests, so a test can't write to the one you develop with.
+
+<a name="opening-databases-at-runtime"></a>
+### Opening databases at runtime
+
+Some applications keep each customer in a database of its own, and store each customer's database URL in a table rather than in configuration. Open such a database with `db.Open`, which takes the URL and the drivers to choose from. Every query in Laravel takes the connection it runs on, so a handler passes the customer's database where it would pass `r.DB()`, and its queries, models, and transactions run there:
+
+```go
+// tenants/tenants.go
+package tenants
+
+import (
+	"sync"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/postgres"
+)
+
+// Databases opens each tenant's database once, and keeps it open.
+type Databases struct {
+	mu   sync.Mutex
+	open map[string]*db.DB
+}
+
+func (d *Databases) For(url string) (*db.DB, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if conn, ok := d.open[url]; ok {
+		return conn, nil
+	}
+	conn, err := db.Open(db.Config{URL: url, MaxConnections: 5}, postgres.Driver)
+	if err != nil {
+		return nil, err
+	}
+	if d.open == nil {
+		d.open = map[string]*db.DB{}
+	}
+	d.open[url] = conn
+
+	return conn, nil
+}
+```
+
+A `*db.DB` is a pool of connections, so open each database once and reuse it, as `For` does. Opening one for each request would leave its connections open. Like a configured connection, `db.Open` doesn't connect until the first query.
 
 <a name="logging-queries"></a>
 ## Logging queries

@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/laravel/go-framework/cookie"
 )
 
 // A Response is what a handler returns. It is a plain value until the kernel
@@ -195,6 +197,13 @@ func (res *Response) WithCookie(cookie *http.Cookie) *Response {
 	return res
 }
 
+// WithoutCookie removes a cookie from the browser by sending it expired,
+// with the session cookie's path and domain. For a cookie set with its own
+// path or domain, pass [cookie.Forget] to WithCookie with them set.
+func (res *Response) WithoutCookie(name string) *Response {
+	return res.WithCookie(cookie.Forget(name))
+}
+
 // Cookies returns the cookies the response sets. Middleware may replace
 // the elements of the slice.
 func (res *Response) Cookies() []*http.Cookie {
@@ -220,11 +229,12 @@ func (res *Response) With(key string, value any) *Response {
 }
 
 // WithInput flashes input to the session, so a form can show what the
-// visitor typed once it's shown again. Password fields are never kept.
+// visitor typed once it's shown again. Password fields and the fields in
+// [Errors.DontFlash] are never kept.
 func (res *Response) WithInput(input map[string]any) *Response {
 	res.pending = append(res.pending, func(r *Request, _ *Response) error {
 		if r.HasSession() {
-			r.Session().FlashInput(input)
+			r.flashInput(input)
 		}
 
 		return nil
@@ -381,32 +391,46 @@ func serveFile(w http.ResponseWriter, r *Request, path string) {
 }
 
 // Attachment returns content the application makes as a download named
-// name, such as an export or a generated PDF. The content is sent as it is
-// read, so it needn't fit in memory, and it is closed afterward when it is
-// an [io.Closer]. The content type comes from the name's extension unless
-// you set the Content-Type header.
+// name, such as a PDF that another service returns. The content is sent as
+// it is read, so it needn't fit in memory, and it is closed afterward when
+// it is an [io.Closer]. The content type comes from the name's extension
+// unless you set the Content-Type header.
 //
 // For a file on disk, use [Download], which also answers range requests.
 func Attachment(name string, content io.Reader) *Response {
+	return StreamDownload(name, func(w io.Writer) error {
+		if closer, ok := content.(io.Closer); ok {
+			defer closer.Close()
+		}
+		_, err := io.Copy(w, content)
+
+		return err
+	})
+}
+
+// StreamDownload returns a download named name whose content produce
+// writes as it's sent, such as a CSV export of every row of a table:
+//
+//	return web.StreamDownload("users.csv", func(w io.Writer) error {
+//		rows := csv.NewWriter(w)
+//		// Write each user...
+//		rows.Flush()
+//
+//		return rows.Error()
+//	})
+//
+// It is a [Stream] that the browser saves, so produce runs as Stream's does.
+// The content type comes from the name's extension unless you set the
+// Content-Type header.
+func StreamDownload(name string, produce func(w io.Writer) error) *Response {
 	contentType := mime.TypeByExtension(filepath.Ext(name))
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
 
-	res := newResponse(contentType, nil)
-	res.Header.Set("Content-Disposition", contentDisposition("attachment", name))
-	res.stream = func(w http.ResponseWriter, r *Request) {
-		if closer, ok := content.(io.Closer); ok {
-			defer closer.Close()
-		}
-		r.state.kernel.produce(w, r, res.status(), func(w io.Writer) error {
-			_, err := io.Copy(w, content)
-
-			return err
-		})
-	}
-
-	return res
+	return Stream(produce).
+		WithHeader("Content-Type", contentType).
+		WithHeader("Content-Disposition", contentDisposition("attachment", name))
 }
 
 // contentDisposition returns a Content-Disposition value with an ASCII

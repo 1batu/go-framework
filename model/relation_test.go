@@ -116,7 +116,7 @@ func related(t *testing.T, conn *db.DB) blog {
 		"modeltest_articles": "id " + id + ", user_id bigint not null, editor_id bigint null, author_email varchar(255) not null, title varchar(255) not null, votes integer not null",
 		"modeltest_comments": "id " + id + ", article_id bigint not null, user_id bigint not null, body varchar(255) not null, approved boolean not null",
 		"modeltest_tags":     "id " + id + ", name varchar(255) not null",
-		"article_tag":        "article_id bigint not null, tag_id bigint not null, unique (article_id, tag_id)",
+		"article_tag":        "article_id bigint not null, tag_id bigint not null, pinned boolean not null default false, note varchar(255) null, unique (article_id, tag_id)",
 		"modeltest_labels":   "post_id bigint not null, label_id bigint not null",
 	}
 	for _, table := range slices.Sorted(maps.Keys(tables)) {
@@ -602,9 +602,79 @@ func TestAttachDetachAndSyncWriteJoinRows(t *testing.T) {
 			t.Errorf("after Attach, Hello's labels differ (-want +got):\n%s", diff)
 		}
 
+		// Toggle detaches the linked keys it's given, and attaches the others.
+		changes, err = model.Toggle(ctx, conn, &b.guest, "tags", []int64{b.golang.ID, b.rust.ID, b.rust.ID})
+		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.rust.ID}, Detached: []int64{b.golang.ID}}, changes); err != nil || diff != "" {
+			t.Errorf("Toggle's changes differ (%v) (-want +got):\n%s", err, diff)
+		}
+		if diff := cmp.Diff([]string{"rust"}, tags(&b.guest, "tags")); diff != "" {
+			t.Errorf("after Toggle, Guest's tags differ (-want +got):\n%s", diff)
+		}
+
 		unsaved := Article{Title: "Unsaved"}
 		if err := model.Attach(ctx, conn, &unsaved, "tags", b.golang.ID); err == nil || !strings.Contains(err.Error(), "model.Create") {
 			t.Errorf("Attach to an article without an ID returned %v, want an error that says to create it", err)
+		}
+	})
+}
+
+func TestJoinRowWritesSetTheirColumns(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		b := related(t, conn)
+		type joinRow struct {
+			TagID  int64
+			Pinned bool
+			Note   *string
+		}
+		rows := func(article *Article) []joinRow {
+			t.Helper()
+			var rows []joinRow
+			if err := conn.Table("article_tag").Select("tag_id", "pinned", "note").Where("article_id", "=", article.ID).OrderBy("tag_id").Get(ctx, &rows); err != nil {
+				t.Fatal(err)
+			}
+			return rows
+		}
+		note := func(text string) *string { return &text }
+
+		// The rows have different columns, so they can't share a statement.
+		err := model.AttachWith(ctx, conn, &b.second, "tags", map[int64]db.Values{
+			b.golang.ID: {"pinned": true},
+			b.php.ID:    {"note": "Legacy"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []joinRow{{b.golang.ID, true, nil}, {b.php.ID, false, note("Legacy")}}
+		if diff := cmp.Diff(want, rows(&b.second)); diff != "" {
+			t.Errorf("after AttachWith, Second's join rows differ (-want +got):\n%s", diff)
+		}
+
+		if err := model.UpdateJoinRow(ctx, conn, &b.second, "tags", b.php.ID, db.Values{"pinned": true}); err != nil {
+			t.Fatal(err)
+		}
+		want[1].Pinned = true
+		if diff := cmp.Diff(want, rows(&b.second)); diff != "" {
+			t.Errorf("after UpdateJoinRow, Second's join rows differ (-want +got):\n%s", diff)
+		}
+
+		// SyncWith detaches go, keeps php with new values, and attaches rust
+		// with its own.
+		changes, err := model.SyncWith(ctx, conn, &b.second, "tags", map[int64]db.Values{
+			b.php.ID:  {"pinned": false, "note": "Kept"},
+			b.rust.ID: {"pinned": true},
+		})
+		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.rust.ID}, Detached: []int64{b.golang.ID}}, changes); err != nil || diff != "" {
+			t.Errorf("SyncWith's changes differ (%v) (-want +got):\n%s", err, diff)
+		}
+		want = []joinRow{{b.rust.ID, true, nil}, {b.php.ID, false, note("Kept")}}
+		slices.SortFunc(want, func(a, b joinRow) int { return int(a.TagID - b.TagID) })
+		if diff := cmp.Diff(want, rows(&b.second)); diff != "" {
+			t.Errorf("after SyncWith, Second's join rows differ (-want +got):\n%s", diff)
+		}
+		// Another article's join rows keep their values.
+		if diff := cmp.Diff([]joinRow{{b.golang.ID, false, nil}}, rows(&b.guest)); diff != "" {
+			t.Errorf("after SyncWith, Guest's join rows differ (-want +got):\n%s", diff)
 		}
 	})
 }
@@ -628,6 +698,50 @@ func TestEagerLoadingRunsOneQueryPerRelationship(t *testing.T) {
 	// tags, and their comment counts.
 	if n := queries.Load(); n != 6 {
 		t.Errorf("eager loading ran %d queries for 3 articles, want 6", n)
+	}
+}
+
+func TestLoadMissingLoadsOnlyWhatModelsDontHold(t *testing.T) {
+	var queries atomic.Int64
+	conn, err := db.Open(db.Config{URL: "sqlite::memory:", Logger: slog.New(countingHandler{&queries})}, sqlite.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	b := related(t, conn)
+	ctx := t.Context()
+
+	articles := []Article{b.hello, b.second, b.guest}
+	articles[0].User = &User{Name: "Held"}
+	queries.Store(0)
+	if err := model.LoadManyMissing(ctx, conn, articles, "user"); err != nil {
+		t.Fatal(err)
+	}
+	if got := []string{articles[0].User.Name, articles[1].User.Name, articles[2].User.Name}; !slices.Equal(got, []string{"Held", "Taylor", "Abigail"}) || queries.Load() != 1 {
+		t.Errorf("LoadManyMissing loaded the users %v in %d queries, want Held kept and the others loaded in 1", got, queries.Load())
+	}
+
+	queries.Store(0)
+	if err := model.LoadManyMissing(ctx, conn, articles, "user"); err != nil || queries.Load() != 0 {
+		t.Errorf("LoadManyMissing ran %d queries (%v) when every article held its user, want none", queries.Load(), err)
+	}
+
+	// A nested load loads the comments of every article, including the
+	// articles that Taylor already held.
+	users := []User{b.taylor, b.abigail}
+	users[0].Articles = []Article{b.hello}
+	queries.Store(0)
+	if err := model.LoadManyMissing(ctx, conn, users, "articles.comments"); err != nil {
+		t.Fatal(err)
+	}
+	if len(users[0].Articles) != 1 || len(users[0].Articles[0].Comments) != 3 || len(users[1].Articles) != 1 || len(users[1].Articles[0].Comments) != 1 || queries.Load() != 2 {
+		t.Errorf("LoadManyMissing loaded %+v in %d queries, want Taylor's held article and Abigail's loaded one with their comments in 2", users, queries.Load())
+	}
+
+	hello := b.hello
+	hello.Tags = []Tag{{Name: "held"}}
+	if err := model.LoadMissing(ctx, conn, &hello, "tags", "user"); err != nil || len(hello.Tags) != 1 || hello.User == nil || hello.User.Name != "Taylor" {
+		t.Errorf("LoadMissing loaded the tags %v and the user %v (%v), want the held tag kept and Taylor loaded", hello.Tags, hello.User, err)
 	}
 }
 

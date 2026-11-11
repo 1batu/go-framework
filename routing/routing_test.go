@@ -178,6 +178,50 @@ func TestWithoutSkipsMiddlewareByType(t *testing.T) {
 	client.Get("/skipped-by-router").AssertHeaderMissing("X-Audit").AssertHeaderMissing("X-Late")
 }
 
+func poweredBy(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Powered-By", "Laravel")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func noSniff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func TestWithoutSkipsAStandardMiddlewareByItsFunction(t *testing.T) {
+	client := serve(t, func(route *routing.Router) {
+		wrapped := route.Middleware(web.WrapMiddleware(poweredBy), web.WrapMiddleware(noSniff))
+		wrapped.Get("/both", say("both"))
+		wrapped.Get("/sniffable", say("sniffable")).Without(web.WrapMiddleware(noSniff))
+	})
+
+	client.Get("/both").AssertHeader("X-Powered-By", "Laravel").AssertHeader("X-Content-Type-Options", "nosniff")
+	client.Get("/sniffable").AssertHeader("X-Powered-By", "Laravel").AssertHeaderMissing("X-Content-Type-Options")
+}
+
+func TestRoutesListTheMiddlewareTheyRun(t *testing.T) {
+	router := routing.New()
+	admin := router.Middleware(audit{}, web.WrapMiddleware(poweredBy))
+	admin.Get("/admin", say("admin")).Middleware(tag("route")).Without(audit{})
+	router.Get("/open", say("open"))
+
+	var got [][]string
+	for _, route := range router.Routes() {
+		got = append(got, route.Middleware)
+	}
+	want := [][]string{
+		{"github.com/laravel/go-framework/routing_test.poweredBy", "github.com/laravel/go-framework/routing_test.tag.func1"},
+		nil,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("middleware (-want +got):\n%s", diff)
+	}
+}
+
 func TestDomainsRouteByHost(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
 		route.Domain("{account}.example.com").Group(func(route *routing.Router) {
@@ -237,6 +281,15 @@ func TestResourcesRegisterTheConventionalRoutes(t *testing.T) {
 	admin := router.Prefix("/admin").Name("admin.")
 	admin.Resource("people", routing.Resource{Index: say("admin people")})
 	admin.Name("reports.").Get("/reports", say("reports")).Name("index")
+	router.Singleton("/profile/", routing.Singleton{
+		Create:  say("create profile"),
+		Store:   say("store profile"),
+		Show:    say("show profile"),
+		Edit:    say("edit profile"),
+		Update:  say("update profile"),
+		Destroy: say("destroy profile"),
+	})
+	router.Prefix("/users/{user}").Name("users.").Singleton("avatar", routing.Singleton{Show: say("avatar", "user")})
 
 	var got []string
 	for _, route := range router.Routes() {
@@ -254,6 +307,13 @@ func TestResourcesRegisterTheConventionalRoutes(t *testing.T) {
 		"GET|HEAD /categories/{slug} categories.show",
 		"GET|HEAD /admin/people admin.people.index",
 		"GET|HEAD /admin/reports admin.reports.index",
+		"GET|HEAD /profile/create profile.create",
+		"POST /profile profile.store",
+		"GET|HEAD /profile profile.show",
+		"GET|HEAD /profile/edit profile.edit",
+		"PUT|PATCH /profile profile.update",
+		"DELETE /profile profile.destroy",
+		"GET|HEAD /users/{user}/avatar users.avatar.show",
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("routes (-want +got):\n%s", diff)
@@ -268,6 +328,9 @@ func TestResourcesRegisterTheConventionalRoutes(t *testing.T) {
 	client.Patch("/blog-posts/7", nil).AssertSee("update blog_post=7")
 	client.Delete("/blog-posts/7").AssertSee("destroy blog_post=7")
 	client.Get("/admin/people").AssertSee("admin people")
+	client.Put("/profile", nil).AssertSee("update profile")
+	client.Get("/profile/edit").AssertSee("edit profile")
+	client.Get("/users/7/avatar").AssertSee("avatar user=7")
 }
 
 func TestRoutesDescribeTheirHandlers(t *testing.T) {
@@ -280,6 +343,8 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 	router.Inertia("/pricing", "Pricing")
 	router.Fallback(say("fallback"))
 	router.Prefix("/api").Fallback(showUser)
+	audited := router.Middleware(&audit{}, web.MiddlewareFunc(pass))
+	audited.Get("/audited", showUser).Middleware(tag("route")).Without(web.MiddlewareFunc(pass))
 
 	got := router.Routes()
 	want := []web.Route{
@@ -289,6 +354,12 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 		{URI: "/here", Handler: "redirect to /there"},
 		{URI: "/about", Methods: []string{"GET", "HEAD"}, Handler: "view"},
 		{URI: "/pricing", Methods: []string{"GET", "HEAD"}, Handler: "inertia Pricing"},
+		{
+			URI:        "/audited",
+			Methods:    []string{"GET", "HEAD"},
+			Handler:    "github.com/laravel/go-framework/routing_test.showUser",
+			Middleware: []string{"github.com/laravel/go-framework/routing_test.audit", "github.com/laravel/go-framework/routing_test.tag.func1"},
+		},
 		{URI: "/{fallback...}", Handler: "github.com/laravel/go-framework/routing_test.say.func1"},
 		{URI: "/api/{fallback...}", Handler: "github.com/laravel/go-framework/routing_test.showUser"},
 	}
@@ -298,6 +369,8 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 }
 
 func showUser(*web.Request) *web.Response { return web.Text("user") }
+
+func pass(r *web.Request, next web.Next) *web.Response { return next(r) }
 
 func TestNamedRoutesGenerateURLs(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {

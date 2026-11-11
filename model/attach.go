@@ -1,9 +1,12 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/laravel/go-framework/db"
 )
@@ -15,19 +18,46 @@ import (
 //
 // A key that's already linked gets a second join row, or fails on the join
 // table's unique index. To link only the keys that aren't linked yet, use
-// [Sync].
+// [Sync]. To set the join rows' other columns, use [AttachWith].
 func Attach[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, keys ...K) error {
 	join, err := joinOf(m, relation, "Attach")
-	if err != nil || len(keys) == 0 {
+	if err != nil {
 		return err
 	}
 
-	rows := make([]db.Values, len(keys))
-	for i, key := range keys {
-		rows[i] = db.Values{join.parentColumn: join.key, join.relatedColumn: key}
+	return join.insert(ctx, conn, keys, nil)
+}
+
+// AttachWith links the model to the related models whose keys are given,
+// as [Attach] does, and sets the other columns of each key's join row from
+// its values, such as the level of a user's role:
+//
+//	err := model.AttachWith(ctx, conn, &user, "roles", map[int64]db.Values{
+//		admin.ID: {"level": "owner", "expires_at": expires},
+//	})
+func AttachWith[T any, K comparable](ctx context.Context, conn *db.DB, m *T, relation string, links map[K]db.Values) error {
+	join, err := joinOf(m, relation, "AttachWith")
+	if err != nil {
+		return err
 	}
 
-	return conn.Table(join.table).Insert(ctx, rows...)
+	return join.insert(ctx, conn, sortedKeys(links), func(key K) db.Values { return links[key] })
+}
+
+// UpdateJoinRow sets columns of the join row that links the model to the
+// related model whose key is given, such as when a user's role changes
+// level:
+//
+//	err := model.UpdateJoinRow(ctx, conn, &user, "roles", admin.ID, db.Values{"level": "member"})
+//
+// When the model isn't linked to the key, it changes nothing.
+func UpdateJoinRow[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, key K, values db.Values) error {
+	join, err := joinOf(m, relation, "UpdateJoinRow")
+	if err != nil || len(values) == 0 {
+		return err
+	}
+
+	return join.update(ctx, conn, key, values)
 }
 
 // Detach unlinks the model from the related models whose keys are given, by
@@ -42,7 +72,7 @@ func Detach[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, k
 	return conn.Table(join.table).Where(join.parentColumn, "=", join.key).WhereIn(join.relatedColumn, keys).Delete(ctx)
 }
 
-// Changes are the keys that [Sync] linked and unlinked.
+// Changes are the keys that [Sync] or [Toggle] linked and unlinked.
 type Changes[K any] struct {
 	Attached []K `json:"attached"`
 	Detached []K `json:"detached"`
@@ -54,48 +84,128 @@ type Changes[K any] struct {
 //
 //	changes, err := model.Sync(ctx, conn, &post, "tags", form.TagIDs)
 //
-// An empty list unlinks every related model.
+// An empty list unlinks every related model. To set the join rows' other
+// columns, use [SyncWith].
 func Sync[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, keys []K) (Changes[K], error) {
-	changes := Changes[K]{Attached: []K{}, Detached: []K{}}
-	join, err := joinOf(m, relation, "Sync")
+	return relink(ctx, conn, m, relation, "Sync", syncing(keys), nil)
+}
+
+// SyncWith links the model to exactly the related models whose keys are
+// given, as [Sync] does, and sets the other columns of each key's join row
+// from its values: on the rows it inserts, and on the rows it keeps:
+//
+//	changes, err := model.SyncWith(ctx, conn, &user, "roles", map[int64]db.Values{
+//		owner.ID:  {"level": "owner"},
+//		member.ID: {"level": "member"},
+//	})
+func SyncWith[T any, K comparable](ctx context.Context, conn *db.DB, m *T, relation string, links map[K]db.Values) (Changes[K], error) {
+	return relink(ctx, conn, m, relation, "SyncWith", syncing(sortedKeys(links)), func(key K) db.Values { return links[key] })
+}
+
+// syncing returns the change that links exactly keys: it detaches the
+// linked keys that aren't in keys, attaches the keys that aren't linked,
+// and keeps the rest.
+func syncing[K any](keys []K) func(linked []K) (Changes[K], []K) {
+	return func(linked []K) (Changes[K], []K) {
+		changes := Changes[K]{Attached: []K{}, Detached: []K{}}
+		wanted := map[string]bool{}
+		for _, key := range keys {
+			wanted[keyString(key)] = true
+		}
+		isLinked := map[string]bool{}
+		for _, key := range linked {
+			if wanted[keyString(key)] {
+				isLinked[keyString(key)] = true
+			} else {
+				changes.Detached = append(changes.Detached, key)
+			}
+		}
+		var kept []K
+		handled := map[string]bool{}
+		for _, key := range keys {
+			switch {
+			case handled[keyString(key)]:
+			case isLinked[keyString(key)]:
+				kept = append(kept, key)
+			default:
+				changes.Attached = append(changes.Attached, key)
+			}
+			handled[keyString(key)] = true
+		}
+
+		return changes, kept
+	}
+}
+
+// Toggle flips whether the model links to each related model whose key is
+// given, such as the tags a user clicks on and off. It detaches the keys
+// that are linked and attaches the others, in a transaction:
+//
+//	changes, err := model.Toggle(ctx, conn, &post, "tags", []int64{tag.ID})
+func Toggle[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, keys []K) (Changes[K], error) {
+	return relink(ctx, conn, m, relation, "Toggle", func(linked []K) (Changes[K], []K) {
+		changes := Changes[K]{Attached: []K{}, Detached: []K{}}
+		isLinked := map[string]bool{}
+		for _, key := range linked {
+			isLinked[keyString(key)] = true
+		}
+		handled := map[string]bool{}
+		for _, key := range keys {
+			if handled[keyString(key)] {
+				continue
+			}
+			handled[keyString(key)] = true
+			if isLinked[keyString(key)] {
+				changes.Detached = append(changes.Detached, key)
+			} else {
+				changes.Attached = append(changes.Attached, key)
+			}
+		}
+
+		return changes, nil
+	}, nil)
+}
+
+// relink reads the keys the model links to, and attaches and detaches the
+// keys that change returns for them, in a transaction. With values, the
+// rows it inserts and the rows of the keys that change keeps get each
+// key's values.
+func relink[T, K any](ctx context.Context, conn *db.DB, m *T, relation, operation string, change func(linked []K) (Changes[K], []K), values func(K) db.Values) (Changes[K], error) {
+	none := Changes[K]{Attached: []K{}, Detached: []K{}}
+	join, err := joinOf(m, relation, operation)
 	if err != nil {
-		return changes, err
+		return none, err
 	}
 
+	var changes Changes[K]
 	err = conn.Transaction(ctx, func(tx *db.DB) error {
 		var linked []K
 		err := tx.Table(join.table).Where(join.parentColumn, "=", join.key).OrderBy(join.relatedColumn).Pluck(ctx, join.relatedColumn, &linked)
 		if err != nil {
 			return err
 		}
-
-		wanted := map[string]bool{}
-		for _, key := range keys {
-			wanted[keyString(key)] = true
-		}
-		kept := map[string]bool{}
-		for _, key := range linked {
-			if wanted[keyString(key)] {
-				kept[keyString(key)] = true
-			} else {
-				changes.Detached = append(changes.Detached, key)
-			}
-		}
-		for _, key := range keys {
-			if !kept[keyString(key)] {
-				kept[keyString(key)] = true
-				changes.Attached = append(changes.Attached, key)
-			}
-		}
+		var kept []K
+		changes, kept = change(linked)
 
 		if _, err := Detach(ctx, tx, m, relation, changes.Detached...); err != nil {
 			return err
 		}
+		if err := join.insert(ctx, tx, changes.Attached, values); err != nil {
+			return err
+		}
+		for _, key := range kept {
+			if values == nil || len(values(key)) == 0 {
+				continue
+			}
+			if err := join.update(ctx, tx, key, values(key)); err != nil {
+				return err
+			}
+		}
 
-		return Attach(ctx, tx, m, relation, changes.Attached...)
+		return nil
 	})
 	if err != nil {
-		return Changes[K]{Attached: []K{}, Detached: []K{}}, err
+		return none, err
 	}
 
 	return changes, nil
@@ -106,6 +216,73 @@ type join struct {
 	table, parentColumn, relatedColumn string
 	// key is the model's key, which its join rows hold.
 	key any
+}
+
+// insert inserts a join row for each key, with the key's values when
+// values isn't nil. Rows with the same columns share one statement.
+func (j join) insert[K any](ctx context.Context, conn *db.DB, keys []K, values func(K) db.Values) error {
+	var rows []db.Values
+	for _, key := range keys {
+		row := db.Values{}
+		if values != nil {
+			row = maps.Clone(values(key))
+			if row == nil {
+				row = db.Values{}
+			}
+		}
+		row[j.parentColumn], row[j.relatedColumn] = j.key, key
+		if len(rows) > 0 && !sameColumns(rows[0], row) {
+			if err := conn.Table(j.table).Insert(ctx, rows...); err != nil {
+				return err
+			}
+			rows = nil
+		}
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+
+	return conn.Table(j.table).Insert(ctx, rows...)
+}
+
+// update sets values on the join row of key.
+func (j join) update(ctx context.Context, conn *db.DB, key any, values db.Values) error {
+	_, err := conn.Table(j.table).Where(j.parentColumn, "=", j.key).Where(j.relatedColumn, "=", key).Update(ctx, values)
+
+	return err
+}
+
+func sameColumns(a, b db.Values) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for column := range a {
+		if _, ok := b[column]; !ok {
+			return false
+		}
+	}
+
+	return true
+}
+
+// sortedKeys returns the map's keys in order: numbers by value, and other
+// keys by their text, so the rows and Changes come out the same each time.
+func sortedKeys[K comparable](links map[K]db.Values) []K {
+	keys := slices.Collect(maps.Keys(links))
+	slices.SortFunc(keys, func(a, b K) int {
+		va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+		switch {
+		case va.CanInt() && vb.CanInt():
+			return cmp.Compare(va.Int(), vb.Int())
+		case va.CanUint() && vb.CanUint():
+			return cmp.Compare(va.Uint(), vb.Uint())
+		}
+
+		return cmp.Compare(keyString(a), keyString(b))
+	})
+
+	return keys
 }
 
 // joinOf returns the join table of m's relationship. It panics when the

@@ -171,14 +171,17 @@ Most pages share the same structure, such as a header, a navigation bar, and a f
 
 package views
 
-import "github.com/laravel/go-framework/view"
+import (
+	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/view"
+)
 
 templ Layout(title string) {
 	<!DOCTYPE html>
 	<html lang="en">
 		<head>
 			<meta charset="utf-8"/>
-			<title>{ title } - { view.Config(ctx).App.Name }</title>
+			@view.Head(head.Head{Title: title})
 			@view.Vite("resources/css/app.css")
 		</head>
 		<body>
@@ -207,7 +210,7 @@ templ UsersIndex(users []models.User) {
 }
 ```
 
-A layout may use another layout the same way, such as an `AdminLayout` that renders `Layout` with an admin menu above its own `{ children... }`.
+`view.Head` renders the page's `<title>` through your application's title template, as in `Users · Laravel`, along with the description and social tags that the page's [head metadata](head.md) sets. A layout may use another layout the same way, such as an `AdminLayout` that renders `Layout` with an admin menu above its own `{ children... }`.
 
 <a name="named-slots"></a>
 ### Named slots
@@ -328,6 +331,7 @@ The `view` package has functions for the work most pages share, such as loading 
 | `view.Errors(ctx)` | Every field's validation errors, in the order the form declares its fields |
 | `view.Session[string](ctx, "status")` | A value from the session, and whether it's there |
 | `view.Config(ctx)` | The application's [configuration](configuration.md) |
+| `@view.Head(head.Head{Title: "Users"})` | The page's title, description, and social tags, from its [head metadata](head.md) |
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
 | `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |
 
@@ -433,7 +437,7 @@ if errors := view.Errors(ctx); len(errors) > 0 {
 }
 ```
 
-For a form whose errors go in a [named bag](validation.md#pages-with-several-forms), pass the bag's name last: `view.Error(ctx, "email", "login")` and `view.Errors(ctx, "login")`.
+For a form whose errors go in a [named bag](validation.md#pages-with-several-forms), pass the bag's name last: `view.Error(ctx, "email", "login")` and `view.Errors(ctx, "login")`. To show a form's errors without a redirect, such as for a form that htmx swaps in place, see [Rendering fragments](views.md#rendering-fragments).
 
 <a name="session-data"></a>
 ### Session data

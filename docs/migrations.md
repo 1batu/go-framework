@@ -10,6 +10,7 @@
     - [Creating a missing database](#creating-a-missing-database)
     - [Checking which migrations have run](#checking-which-migrations-have-run)
     - [Dropping all tables](#dropping-all-tables)
+    - [Choosing a connection](#choosing-a-connection)
     - [Running migrations in production](#running-migrations-in-production)
 - [Registering migrations](#registering-migrations)
 - [Testing](#testing)
@@ -181,6 +182,19 @@ go run . migrate:fresh
 ```
 
 `migrate:fresh` drops tables that no migration created too, and deletes all of their data, so don't run it against a database that another application shares.
+
+To fill the new tables with rows to work with, pass `--seed`, which runs your [seeders](seeding.md) after the migrations. `migrate` takes `--seed` too.
+
+<a name="choosing-a-connection"></a>
+### Choosing a connection
+
+Migrations run on the default database, the one that `DATABASE_URL` names. When your application has [another connection](database.md#using-more-than-one-database), such as a reporting database, pass its name to `--database`, which `migrate`, `migrate:fresh`, and `migrate:status` all take:
+
+```shell
+go run . migrate --database reporting
+```
+
+The command runs every migration in `All` on that connection, and keeps its own `migrations` table there, so each database records which migrations it has run. A migration runs on the `tx` it receives, so it changes whichever database the command chose.
 
 <a name="running-migrations-in-production"></a>
 ### Running migrations in production

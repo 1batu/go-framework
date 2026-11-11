@@ -595,6 +595,42 @@ func TestOnlyTheOutermostTransactionRetriesADeadlock(t *testing.T) {
 	})
 }
 
+func TestSkipLockedClaimsRowsThatNoOtherTransactionLocked(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		if conn.Dialect() == db.SQLite {
+			t.Skip("SQLite has no row locks")
+		}
+		ctx := t.Context()
+		posts := func(tx *db.DB) *db.Query {
+			return tx.Table("dbtest_posts").OrderBy("id")
+		}
+
+		worker, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer worker.Rollback(ctx)
+		var claimed Post
+		if err := posts(worker).SkipLocked().First(ctx, &claimed); err != nil || claimed.Title != "Hello" {
+			t.Fatalf("the first worker claimed %q (%v), want Hello", claimed.Title, err)
+		}
+
+		other, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer other.Rollback(ctx)
+		var next Post
+		if err := posts(other).SkipLocked().First(ctx, &next); err != nil || next.Title != "Popular" {
+			t.Errorf("the second worker claimed %q (%v), want Popular, past the locked Hello", next.Title, err)
+		}
+		var hello Post
+		if err := posts(other).NoWait().First(ctx, &hello); db.FailureOf(err) != db.LockTimeout {
+			t.Errorf("NoWait on the locked Hello returned %v, want a LockTimeout failure", err)
+		}
+	})
+}
+
 func TestToSQLWritesEachDialect(t *testing.T) {
 	cases := []struct {
 		url  string

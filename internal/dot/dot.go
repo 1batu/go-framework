@@ -121,3 +121,11 @@ func Name(field reflect.StructField) (string, bool) {
 
 	return field.Name, true
 }
+
+// Sometimes reports whether t is a validation.Sometimes, which binds its
+// input to its Value field and records in its Present field whether the
+// input has the field. The validation package imports this one, so the type
+// is found by its package and name.
+func Sometimes(t reflect.Type) bool {
+	return t.Kind() == reflect.Struct && t.PkgPath() == "github.com/laravel/go-framework/validation" && strings.HasPrefix(t.Name(), "Sometimes[")
+}

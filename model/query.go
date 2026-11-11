@@ -173,6 +173,19 @@ func (b *Builder[T]) SharedLock() *Builder[T] {
 	return b.with(b.query.SharedLock())
 }
 
+// SkipLocked leaves out the rows that another transaction has locked, as
+// [db.Query.SkipLocked] does, so several workers can each claim a
+// different model.
+func (b *Builder[T]) SkipLocked() *Builder[T] {
+	return b.with(b.query.SkipLocked())
+}
+
+// NoWait fails the query at once when another transaction has locked a row
+// it reads, as [db.Query.NoWait] does.
+func (b *Builder[T]) NoWait() *Builder[T] {
+	return b.with(b.query.NoWait())
+}
+
 // When applies fn when condition is true, for a clause that depends on
 // input.
 func (b *Builder[T]) When(condition bool, fn func(*Builder[T]) *Builder[T]) *Builder[T] {

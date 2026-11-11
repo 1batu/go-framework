@@ -298,13 +298,16 @@ func rebuild(ctx context.Context, copyURL string, options *laravel.Options) erro
 }
 
 // A Client sends requests to an application under test, as a
-// [webtest.Client] does, and checks what the application wrote to its
-// database.
+// [webtest.Client] does, runs its commands, and checks what the application
+// wrote to its database.
 type Client struct {
 	*webtest.Client
 
-	t  testing.TB
-	db *db.DB
+	t        testing.TB
+	db       *db.DB
+	cfg      *config.Config
+	sessions sessionMiddleware
+	app      *laravel.App
 }
 
 // AssertDatabaseHas asserts that a row of the table has every one of the

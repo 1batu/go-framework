@@ -9,14 +9,14 @@
 //		})
 //	}
 //
-// [Run] reads the command from the command line: serve, which is the default,
-// route:list, or key:generate. The application is also a plain handler, so
-// [http.Server] and [net/http/httptest] take it as it is.
+// [Run] reads the command from the command line, such as serve, which is the
+// default, migrate, or one of the application's own [Command] values. The
+// application is also a plain handler, so [http.Server] and
+// [net/http/httptest] take it as it is.
 package laravel
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -30,6 +30,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/csrf"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -61,6 +62,9 @@ type Options struct {
 	Middleware func(m *Middleware, cfg *config.Config)
 	// Errors customizes how errors are reported and rendered.
 	Errors web.Errors
+	// Head is the head metadata every page starts from, such as a
+	// description and social tags. See package head.
+	Head head.Config
 	// Logger receives the request log and reported errors. Nil logs to
 	// standard error as LOG_LEVEL and LOG_FORMAT say.
 	//
@@ -77,6 +81,9 @@ type Options struct {
 	// Migrations are the application's migrations, which the migrate
 	// commands run. The skeleton lists them in database/migrations.
 	Migrations []db.Migration
+	// Seeders are the application's seeders, which db:seed runs in order.
+	// The skeleton lists them in database/seeders.
+	Seeders []db.Seeder
 	// Commands are the application's own commands, which it runs by name
 	// as it runs migrate. One with the same name as a package's command
 	// replaces it.
@@ -90,12 +97,15 @@ type Options struct {
 // Routes are an application's routes.
 type Routes struct {
 	// Web registers the routes that browsers visit. They run the web
-	// middleware: encrypted cookies, sessions, and CSRF protection.
-	Web func(route *routing.Router)
+	// middleware: encrypted cookies, sessions, and CSRF protection. It
+	// receives the application's configuration, so some routes may be
+	// registered only in some environments.
+	Web func(route *routing.Router, cfg *config.Config)
 	// API registers the stateless routes, under /api. They run the API
 	// middleware and answer errors as JSON. A path under /api that matches
-	// no route answers with a JSON 404.
-	API func(route *routing.Router)
+	// no route answers with a JSON 404. It receives the configuration as
+	// Web does.
+	API func(route *routing.Router, cfg *config.Config)
 	// Health is the path of the health check, such as /up. It answers GET
 	// requests with a 200 before any middleware runs, on any host, and logs
 	// them at the debug level. A GET route at the same path could never run,
@@ -113,6 +123,7 @@ type App struct {
 	root string
 
 	migrations  []db.Migration
+	seeders     []db.Seeder
 	drivers     []db.Driver
 	ownCommands []Command
 
@@ -140,8 +151,10 @@ func New(options Options) (*App, error) {
 
 	connections, connectionsErr := openConnections(cfg, logger, options.Drivers)
 
-	appCache, cacheErr := cacheStore(cfg, conn, options.Cache)
-	m, sessionsErr := newMiddleware(cfg, conn, packages.middleware, options.Middleware)
+	cacheConn, cacheConnErr := storeConnection(conn, connections, "DB_CACHE_CONNECTION", cfg.Cache.Connection)
+	appCache, cacheErr := cacheStore(cfg, cacheConn, options.Cache)
+	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
+	m, sessionsErr := newMiddleware(cfg, sessionConn, packages.middleware, options.Middleware)
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
 	}
@@ -158,13 +171,13 @@ func New(options Options) (*App, error) {
 	if len(webRoutes) > 0 {
 		group := router.Middleware(m.Web...)
 		for _, routes := range webRoutes {
-			group.Group(routes)
+			routes(group, cfg)
 		}
 	}
 	if len(apiRoutes) > 0 {
 		api := router.Prefix("/api").Middleware(m.API...).JSON()
 		for _, routes := range apiRoutes {
-			api.Group(routes)
+			routes(api, cfg)
 		}
 		// A path under /api that matches no route is a JSON 404, as the
 		// errors of matched API routes are. A fallback of the app's own
@@ -172,15 +185,14 @@ func New(options Options) (*App, error) {
 		api.Fallback(notFound)
 	}
 
-	public := filepath.Join(cfg.App.BasePath, "public")
+	public := cfg.App.PublicPath()
 	router.Static(public)
 	for namespace, files := range packages.assets {
 		router.Assets(namespace, files)
 	}
 
-	// Only the names of Laravel's commands are needed here, and building
-	// them reads nothing but the configuration.
-	builtIn := (&App{kernel: &web.Kernel{Config: cfg}}).commands(context.Background(), "", nil)
+	// Only the names of Laravel's commands are needed here.
+	builtIn := (&App{}).commands("")
 	ownCommands, commandsErr := checkCommands(packages.commands, options.Commands, builtIn)
 
 	health := options.Routes.Health
@@ -189,7 +201,7 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -204,6 +216,7 @@ func New(options Options) (*App, error) {
 			Config:    cfg,
 			Handler:   handler.Through(m.Global...),
 			Errors:    options.Errors,
+			Head:      options.Head,
 			Logger:    logger,
 			Proxies:   proxies,
 			Health:    health,
@@ -220,6 +233,7 @@ func New(options Options) (*App, error) {
 		root:   root,
 
 		migrations:  slices.Concat(packages.migrations, options.Migrations),
+		seeders:     options.Seeders,
 		drivers:     options.Drivers,
 		ownCommands: ownCommands,
 
@@ -457,6 +471,20 @@ func newMiddleware(cfg *config.Config, conn *db.DB, packages []func(m *Middlewar
 	return m, err
 }
 
+// storeConnection returns the database that a session or cache store keeps
+// its data in: the connection that variable names, or the default database
+// when it names none. A nil conn means the application has no database.
+func storeConnection(conn *db.DB, connections map[string]*db.DB, variable, name string) (*db.DB, error) {
+	if name == "" {
+		return conn, nil
+	}
+	if named, ok := connections[name]; ok {
+		return named, nil
+	}
+
+	return conn, fmt.Errorf("laravel: %s is set to %q, which isn't a connection in config.Database.Connections", variable, name)
+}
+
 // cacheStore returns the cache with the application's own store, or else
 // the store CACHE_STORE names. A nil conn means the application has no
 // database.
@@ -493,7 +521,7 @@ func sessionStore(cfg *config.Config, conn *db.DB) (session.Store, error) {
 
 		return session.NewDatabaseStore(conn, cfg.Session.Table, cfg.Session.Lifetime), nil
 	case "file":
-		dir := filepath.Join(cfg.App.BasePath, "storage", "framework", "sessions")
+		dir := cfg.App.StoragePath("framework", "sessions")
 
 		return session.NewFileStore(dir, cfg.Session.Lifetime), nil
 	case "memory":

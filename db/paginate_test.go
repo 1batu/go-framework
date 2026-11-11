@@ -132,6 +132,59 @@ func TestCursorPaginateWalksTiedRowsForwardAndBack(t *testing.T) {
 	})
 }
 
+func TestCursorPaginateReadsTheFirstPageForAValueTheColumnRefuses(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		uuid, date := "char(36)", "date"
+		if conn.Dialect() == db.Postgres {
+			uuid = "uuid"
+		}
+		for _, statement := range []string{
+			"drop table if exists dbtest_tokens",
+			"create table dbtest_tokens (id " + uuid + " primary key, issued_on " + date + " not null)",
+		} {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i, id := range []string{"0b5e9c1a-6d0f-4a5b-9a3e-1f2d3c4b5a61", "0b5e9c1a-6d0f-4a5b-9a3e-1f2d3c4b5a62", "0b5e9c1a-6d0f-4a5b-9a3e-1f2d3c4b5a63"} {
+			if err := conn.Table("dbtest_tokens").Insert(ctx, db.Values{"id": id, "issued_on": time.Date(2026, 11, 1+i, 0, 0, 0, 0, time.UTC)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// The rows read both columns into strings, so each cursor value
+		// fits its field, but PostgreSQL refuses "abc" as a uuid or a date.
+		type token struct {
+			ID       string
+			IssuedOn string
+		}
+		for _, cursor := range []map[string]any{{"id": "abc"}, {"issued_on": "abc", "id": "abc"}} {
+			// In a transaction, the refused query mustn't abort the
+			// transaction's later queries.
+			err := conn.Transaction(ctx, func(tx *db.DB) error {
+				query := tx.Table("dbtest_tokens").OrderBy("id")
+				if len(cursor) == 2 {
+					query = tx.Table("dbtest_tokens").OrderBy("issued_on").OrderBy("id")
+				}
+				page, err := query.CursorPaginate[token](ctx, pagination.Page{Size: 2, Cursor: pagination.Cursor{Values: cursor}})
+				if err != nil {
+					return err
+				}
+				if conn.Dialect() == db.Postgres && (len(page.Items()) != 2 || page.Items()[0].ID != "0b5e9c1a-6d0f-4a5b-9a3e-1f2d3c4b5a61" || !page.OnFirstPage()) {
+					t.Errorf("the cursor %v read %v, want the first page", cursor, page.Items())
+				}
+
+				_, err = tx.Table("dbtest_tokens").Count(ctx)
+				return err
+			})
+			if err != nil {
+				t.Errorf("the cursor %v failed: %v", cursor, err)
+			}
+		}
+	})
+}
+
 func TestCursorPaginateNeedsColumnsWithoutNull(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := t.Context()

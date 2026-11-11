@@ -43,13 +43,13 @@ func (q *quotes) Register(app *laravel.Registrar) error {
 	app.Assets("inspire", fstest.MapFS{
 		"inspire.css": {Data: []byte("q { color: red }")},
 	})
-	app.Web(func(route *routing.Router) {
+	app.Web(func(route *routing.Router, _ *config.Config) {
 		route.Get("/inspire", func(*web.Request) *web.Response { return web.Text(q.quote) }).Name("inspire")
 		route.Get("/inspire/page", func(*web.Request) *web.Response {
 			return web.View(q.page(q.quote))
 		}).Name("inspire.page")
 	})
-	app.API(func(route *routing.Router) {
+	app.API(func(route *routing.Router, _ *config.Config) {
 		route.Get("/inspire", func(*web.Request) *web.Response { return web.JSON(map[string]string{"quote": q.quote}) })
 	})
 	if header {
@@ -102,7 +102,7 @@ func TestTheApplicationHasTheLastWord(t *testing.T) {
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			m.Remove(addInspiration{})
 		},
-		Routes: laravel.Routes{Web: func(route *routing.Router) {
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Get("/quote", func(*web.Request) *web.Response { return web.Text("The app says: " + q.quote) })
 		}},
 	}, laraveltest.Env(map[string]string{"INSPIRE_HEADER": "off"}))

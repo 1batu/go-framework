@@ -1,0 +1,199 @@
+// Package terminal paints console output: the tones and markers of
+// Laravel's messages, help, and tables, colored when the stream is a
+// terminal that shows colors.
+package terminal
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Colors are the colors a stream can show.
+type Colors int
+
+const (
+	// Plain is uncolored output: a stream that isn't a terminal, NO_COLOR,
+	// or TERM=dumb.
+	Plain Colors = iota
+	// ANSI is the 16 ANSI colors.
+	ANSI
+	// Indexed is the xterm 256 colors.
+	Indexed
+	// RGB is 24-bit color.
+	RGB
+)
+
+// Detect returns the colors w shows.
+func Detect(w io.Writer) Colors {
+	if !IsTerminal(w) || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		return Plain
+	}
+
+	switch term := os.Getenv("TERM"); {
+	case os.Getenv("COLORTERM") == "truecolor" || os.Getenv("COLORTERM") == "24bit":
+		return RGB
+	case strings.Contains(term, "256color"):
+		return Indexed
+	default:
+		return ANSI
+	}
+}
+
+// IsTerminal reports whether w is a terminal.
+func IsTerminal(w io.Writer) bool {
+	file, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := file.Stat()
+
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// A Tone is a role in console output, each with one Tailwind shade. Laravel
+// for Rust's console uses the same shades.
+type Tone int
+
+const (
+	// Info is neutral status, such as ● messages and 3xx statuses.
+	Info Tone = iota
+	// Success is completed work, such as ◆ messages and 2xx statuses.
+	Success
+	// Warning is warnings and 4xx statuses.
+	Warning
+	// Error is failures and 5xx statuses.
+	Error
+	// Accent is what the reader acts on: command names, options, and HTTP
+	// methods.
+	Accent
+	// Muted is supporting detail: headers, placeholders, and durations.
+	Muted
+)
+
+// shades are each tone's Tailwind shade, the nearest xterm 256 color, and
+// the nearest of the 16 ANSI colors.
+var shades = [...]struct {
+	rgb     [3]uint8
+	indexed uint8
+	ansi    uint8
+}{
+	Info:    {[3]uint8{0x51, 0xa2, 0xff}, 75, 4},  // blue-400
+	Success: {[3]uint8{0x00, 0xd4, 0x92}, 42, 2},  // emerald-400
+	Warning: {[3]uint8{0xff, 0xb9, 0x00}, 214, 3}, // amber-400
+	Error:   {[3]uint8{0xff, 0x63, 0x7e}, 204, 1}, // rose-400
+	Accent:  {[3]uint8{0x74, 0xd4, 0xff}, 117, 6}, // sky-300
+	Muted:   {[3]uint8{0x71, 0x71, 0x7b}, 243, 8}, // zinc-500
+}
+
+// Paint returns text in the tone, or text unchanged for plain output.
+func (t Tone) Paint(text string, colors Colors) string {
+	shade := shades[t]
+
+	var code string
+	switch colors {
+	case Plain:
+		return text
+	case ANSI:
+		code = fmt.Sprint(30 + shade.ansi)
+		if shade.ansi >= 8 {
+			code = fmt.Sprint(90 + shade.ansi - 8)
+		}
+	case Indexed:
+		code = fmt.Sprintf("38;5;%d", shade.indexed)
+	case RGB:
+		code = fmt.Sprintf("38;2;%d;%d;%d", shade.rgb[0], shade.rgb[1], shade.rgb[2])
+	}
+
+	return "\x1b[" + code + "m" + text + "\x1b[0m"
+}
+
+// Bold returns text in bold, for headings, or unchanged for plain output.
+func Bold(text string, colors Colors) string {
+	if colors == Plain {
+		return text
+	}
+
+	return "\x1b[1m" + text + "\x1b[0m"
+}
+
+// Elapsed formats how long something took, as 12.3ms or 1.25s.
+func Elapsed(d time.Duration) string {
+	if d < time.Second {
+		return fmt.Sprintf("%.1fms", float64(d.Microseconds())/1000)
+	}
+
+	return fmt.Sprintf("%.2fs", d.Seconds())
+}
+
+// Marked returns message with the marker before its first line and its
+// later lines indented beneath it.
+func Marked(marker, message string) string {
+	lines := strings.Split(message, "\n")
+
+	var b strings.Builder
+	b.WriteString(marker)
+	if lines[0] != "" {
+		b.WriteString(" " + lines[0])
+	}
+	for _, line := range lines[1:] {
+		b.WriteString("\n")
+		if line != "" {
+			b.WriteString("  " + line)
+		}
+	}
+
+	return b.String()
+}
+
+// A Column is one column of a table: its header, and the tone of its
+// cells.
+type Column struct {
+	Header string
+	Tone   Tone
+}
+
+// Default is the tone of cells in the terminal's default foreground.
+const Default Tone = -1
+
+// Table returns rows as aligned columns two spaces apart, under muted
+// headers, each line ending in a newline. Each row has a cell for each
+// column.
+func Table(columns []Column, rows [][]string, colors Colors) string {
+	headers := make([]string, len(columns))
+	widths := make([]int, len(columns))
+	for i, column := range columns {
+		headers[i] = column.Header
+		widths[i] = utf8.RuneCountInString(column.Header)
+	}
+	for _, row := range rows {
+		for i, cell := range row {
+			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
+		}
+	}
+
+	var b strings.Builder
+	write := func(cells []string, tone func(column int) Tone) {
+		var line strings.Builder
+		for i, cell := range cells {
+			if i > 0 {
+				line.WriteString(strings.Repeat(" ", widths[i-1]-utf8.RuneCountInString(cells[i-1])+2))
+			}
+			if t := tone(i); t != Default && cell != "" {
+				cell = t.Paint(cell, colors)
+			}
+			line.WriteString(cell)
+		}
+		b.WriteString(strings.TrimRight(line.String(), " ") + "\n")
+	}
+
+	write(headers, func(int) Tone { return Muted })
+	for _, row := range rows {
+		write(row, func(column int) Tone { return columns[column].Tone })
+	}
+
+	return b.String()
+}

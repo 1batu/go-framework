@@ -166,7 +166,7 @@ func TestStoresExpireIdleSessions(t *testing.T) {
 			if payload, err := store.Read(ctx, id); payload != nil || err != nil {
 				t.Fatalf("Read of a missing session = %q, %v", payload, err)
 			}
-			if err := store.Write(ctx, id, []byte(`{"a":1}`)); err != nil {
+			if err := store.Write(ctx, id, []byte(`{"a":1}`), session.Write{}); err != nil {
 				t.Fatal(err)
 			}
 			if payload, _ := store.Read(ctx, id); string(payload) != `{"a":1}` {
@@ -194,7 +194,7 @@ func TestStoresExpireIdleSessions(t *testing.T) {
 				case <-done:
 					return
 				default:
-					store.Write(ctx, id, []byte("{}"))
+					store.Write(ctx, id, []byte("{}"), session.Write{})
 					store.Destroy(ctx, id)
 				}
 			}
@@ -212,7 +212,7 @@ func TestStoresExpireIdleSessions(t *testing.T) {
 	t.Run("memory expiry", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, id, store := context.Background(), session.NewID(), session.NewMemoryStore(time.Hour)
-			store.Write(ctx, id, []byte("{}"))
+			store.Write(ctx, id, []byte("{}"), session.Write{})
 
 			time.Sleep(time.Hour + time.Second)
 

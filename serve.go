@@ -12,10 +12,32 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/crypt"
-	"github.com/laravel/go-framework/internal/console"
 	"github.com/laravel/go-framework/web"
 )
+
+// Serve answers requests at addr, such as ":8080", as the serve command
+// does, for a main of your own that runs the application alongside other
+// work:
+//
+//	app, err := laravel.New(bootstrap.Options())
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	defer app.Close()
+//
+//	if err := app.Serve(ctx, ":8080"); err != nil {
+//		log.Fatal(err)
+//	}
+//
+// It stops when ctx is done or the process is told to stop, and lets the
+// requests in progress finish first, as the serve command does. Unlike
+// [App.Run], it doesn't set the default logger or put the .env file's
+// variables in the process's environment.
+func (a *App) Serve(ctx context.Context, addr string) error {
+	return a.serve(ctx, addr, console.New(nil, os.Stdout, os.Stderr))
+}
 
 // serve answers requests at addr until ctx is done or the process gets
 // SIGINT or SIGTERM. It then stops accepting connections and gives the
@@ -26,7 +48,7 @@ import (
 // An APP_KEY that is set but isn't valid stops serve before it listens,
 // since every encrypted cookie would fail. A missing key doesn't, so an
 // application that encrypts nothing needs none.
-func (a *App) serve(ctx context.Context, addr string, out *console.Output) error {
+func (a *App) serve(ctx context.Context, addr string, c *console.Console) error {
 	if _, err := a.kernel.Encrypter(); err != nil && !errors.Is(err, crypt.ErrMissingKey) {
 		return err
 	}
@@ -55,7 +77,7 @@ func (a *App) serve(ctx context.Context, addr string, out *console.Output) error
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 
-	out.Info(fmt.Sprintf("Server running at `http://%s`. Press Ctrl+C to stop.", listener.Addr()))
+	c.Info(fmt.Sprintf("Server running at `http://%s`. Press Ctrl+C to stop.", listener.Addr()))
 
 	select {
 	case err := <-served:
@@ -67,7 +89,7 @@ func (a *App) serve(ctx context.Context, addr string, out *console.Output) error
 	release()
 
 	timeout := a.Config().Server.ShutdownTimeout
-	out.Info(fmt.Sprintf("Stopping. Waiting up to %s for requests in progress.", timeout))
+	c.Info(fmt.Sprintf("Stopping. Waiting up to %s for requests in progress.", timeout))
 	a.stop()
 
 	deadline, cancel := context.WithTimeout(context.Background(), timeout)
@@ -82,7 +104,7 @@ func (a *App) serve(ctx context.Context, addr string, out *console.Output) error
 		server.Shutdown(moment)
 		server.Close()
 
-		out.Warn(fmt.Sprintf("Stopped with work still in progress after %s.", timeout))
+		c.Warn(fmt.Sprintf("Stopped with work still in progress after %s.", timeout))
 	}
 
 	return nil

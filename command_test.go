@@ -5,21 +5,25 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"flag"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/sqlite"
-	"github.com/laravel/go-framework/internal/console"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
@@ -43,10 +47,10 @@ func application(t *testing.T, dir string, change func(cfg *config.Config)) *App
 	app, err := New(Options{
 		Config: cfg,
 		Routes: Routes{
-			Web: func(route *routing.Router) {
+			Web: func(route *routing.Router, _ *config.Config) {
 				route.Get("/users/{user}", show).Name("users.show")
 			},
-			API: func(route *routing.Router) {
+			API: func(route *routing.Router, _ *config.Config) {
 				route.Post("/orders", show)
 			},
 			Health: "/up",
@@ -66,7 +70,7 @@ func runCommand(t *testing.T, app *App, args ...string) (stdout, stderr string, 
 	t.Helper()
 
 	var out, errs bytes.Buffer
-	err = app.run(t.Context(), "app", args, console.New(&out, &errs))
+	err = app.run(t.Context(), "app", args, console.New(nil, &out, &errs))
 
 	return out.String(), errs.String(), err
 }
@@ -96,8 +100,8 @@ func TestRouteListFiltersAndPrintsJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := `[{"domain":"","methods":["POST"],"uri":"/api/orders","name":"","handler":"github.com/laravel/go-framework.show"},` +
-		`{"domain":"","methods":[],"uri":"/api/{fallback...}","name":"","handler":"github.com/laravel/go-framework.notFound"}]` + "\n"
+	want := `[{"domain":"","methods":["POST"],"uri":"/api/orders","name":"","handler":"github.com/laravel/go-framework.show","middleware":[]},` +
+		`{"domain":"","methods":[],"uri":"/api/{fallback...}","name":"","handler":"github.com/laravel/go-framework.notFound","middleware":[]}]` + "\n"
 	if stdout != want {
 		t.Errorf("route:list --json printed %s, want %s", stdout, want)
 	}
@@ -113,6 +117,32 @@ func TestRouteListFiltersAndPrintsJSON(t *testing.T) {
 	}
 }
 
+func TestRouteListShowsEachRoutesMiddleware(t *testing.T) {
+	app := application(t, t.TempDir(), nil)
+
+	stdout, _, err := runCommand(t, app, "route:list", "--middleware", "--name=users")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "" +
+		"Method    URI            Name        Handler\n" +
+		"GET|HEAD  /users/{user}  users.show  go-framework.show\n" +
+		"                                     ⇂ middleware.EncryptCookies\n" +
+		"                                     ⇂ middleware.StartSession\n" +
+		"                                     ⇂ csrf.Protect\n"
+	if stdout != want {
+		t.Errorf("route:list --middleware printed:\n%s\nwant:\n%s", stdout, want)
+	}
+
+	stdout, _, err = runCommand(t, app, "route:list", "--json", "--name=users")
+	want = `"middleware":["github.com/laravel/go-framework/middleware.EncryptCookies",` +
+		`"github.com/laravel/go-framework/middleware.StartSession","github.com/laravel/go-framework/csrf.Protect"]`
+	if err != nil || !strings.Contains(stdout, want) {
+		t.Errorf("route:list --json printed %s with error %v, want it to contain %s", stdout, err, want)
+	}
+}
+
 func TestRouteListFiltersByMethodAndName(t *testing.T) {
 	app := application(t, t.TempDir(), nil)
 
@@ -124,6 +154,7 @@ func TestRouteListFiltersByMethodAndName(t *testing.T) {
 		{[]string{"--method=HEAD"}, "/up,/users/{user},/api/{fallback...}"},
 		{[]string{"--name=users"}, "/users/{user}"},
 		{[]string{"--name=users", "--method=POST"}, ""},
+		{[]string{"--handler=notFound"}, "/api/{fallback...}"},
 		{[]string{"-name", "users"}, "/users/{user}"},
 		{[]string{"-method=post"}, "/api/orders,/api/{fallback...}"},
 	} {
@@ -281,7 +312,8 @@ func TestCommandLineMistakesAreUsageErrors(t *testing.T) {
 		{[]string{"route:list", "users"}, "unexpected argument `users`\n\nUsage: app route:list [OPTIONS]\n\nFor more information, try `--help`."},
 		{[]string{"route:list", "-bogus=users"}, "unexpected argument `-bogus`\n\nUsage: app route:list [OPTIONS]\n\nFor more information, try `--help`."},
 		{[]string{"serve", "-port", "web"}, "invalid value `web` for `--port`\nexpected a whole number\n\nFor more information, try `--help`."},
-		{[]string{"route:list", "--json=yes"}, "unexpected value `yes` for `--json`; no more values were expected\n\nUsage: app route:list [OPTIONS]\n\nFor more information, try `--help`."},
+		{[]string{"route:list", "--json=yes"}, "invalid value `yes` for `--json`\nexpected true or false\n\nFor more information, try `--help`."},
+		{[]string{"make:migration"}, "missing required argument `<NAME>`\n\nUsage: app make:migration [OPTIONS] <NAME>\n\nFor more information, try `--help`."},
 		{[]string{"serve", "--port=web"}, "invalid value `web` for `--port`\nexpected a whole number\n\nFor more information, try `--help`."},
 		{[]string{"serve", "--port", "99999"}, "invalid value `99999` for `--port`\nexpected a number from 0 to 65535\n\nFor more information, try `--help`."},
 		{[]string{"serve", "--port"}, "argument `--port` requires a value\n\nFor more information, try `--help`."},
@@ -305,7 +337,8 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		}
 		stdout, _, err := runCommand(t, app, args...)
 		if err != nil || !strings.HasPrefix(stdout, "Laravel for Go\n\nUsage: app [OPTIONS] <COMMAND>\n") ||
-			!strings.Contains(stdout, "\n  serve           Serve the application\n\n key\n  key:generate    Generate an application key\n\n make\n  make:migration  Create a migration\n\n migrate\n  migrate:fresh   Drop all tables and run every migration\n  migrate:status  Show whether each migration has run\n\n route\n  route:list      List registered routes\n") {
+			!strings.Contains(stdout, "\nOptions:\n  -q, --quiet           Print only errors\n  -v, --verbose         Print more detail\n  -n, --no-interaction  Answer every prompt with its default\n  -h, --help            Print help\n") ||
+			!strings.Contains(stdout, "\n  serve                 Serve the application\n\n cache\n  cache:clear           Clear the application cache\n\n db\n  db:seed               Seed the database with rows\n\n key\n  key:generate          Generate an application key\n\n make\n  make:command          Create a command\n  make:migration        Create a migration\n\n migrate\n  migrate:fresh         Drop all tables and run every migration\n  migrate:status        Show whether each migration has run\n\n route\n  route:list            List registered routes\n") {
 			t.Errorf("%v printed %q with error %v", args, stdout, err)
 		}
 	}
@@ -313,10 +346,15 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 	want := "List registered routes\n\n" +
 		"Usage: app route:list [OPTIONS]\n\n" +
 		"Options:\n" +
+		"      --handler <TEXT>\n          Only include handlers containing this text\n\n" +
 		"      --json\n          Print the routes as JSON\n\n" +
-		"      --path <TEXT>\n          Only include URIs containing this text\n\n" +
-		"      --name <TEXT>\n          Only include names containing this text\n\n" +
 		"      --method <METHOD>\n          Only include routes that answer this method\n\n" +
+		"      --middleware\n          Show each route's middleware under its handler\n\n" +
+		"      --name <TEXT>\n          Only include names containing this text\n\n" +
+		"      --path <TEXT>\n          Only include URIs containing this text\n\n" +
+		"  -q, --quiet\n          Print only errors\n\n" +
+		"  -v, --verbose\n          Print more detail\n\n" +
+		"  -n, --no-interaction\n          Answer every prompt with its default\n\n" +
 		"  -h, --help\n          Print help\n"
 	for _, args := range [][]string{{"route:list", "--help"}, {"route:list", "-help"}, {"route:list", "-h"}, {"help", "route:list"}} {
 		if stdout, _, err := runCommand(t, app, args...); err != nil || stdout != want {
@@ -335,7 +373,7 @@ func running(t *testing.T, app *App) (url string, stop func(), done <-chan error
 	reader, writer := io.Pipe()
 	finished := make(chan error, 1)
 	go func() {
-		finished <- app.run(ctx, "app", []string{"serve", "--host=127.0.0.1", "--port=0"}, console.New(io.Discard, writer))
+		finished <- app.run(ctx, "app", []string{"serve", "--host=127.0.0.1", "--port=0"}, console.New(nil, io.Discard, writer))
 		writer.Close()
 	}()
 
@@ -415,7 +453,7 @@ func TestServeLetsRequestsInProgressFinish(t *testing.T) {
 	cfg := config.Default()
 	cfg.App.Env = config.Testing
 	t.Chdir(t.TempDir())
-	app, err := New(Options{Config: cfg, Routes: Routes{API: func(route *routing.Router) {
+	app, err := New(Options{Config: cfg, Routes: Routes{API: func(route *routing.Router, _ *config.Config) {
 		route.Get("/slow", func(*web.Request) *web.Response {
 			close(started)
 			<-release
@@ -467,7 +505,7 @@ func TestServeCutsOffRequestsAtTheShutdownDeadline(t *testing.T) {
 	cfg.App.Env = config.Testing
 	cfg.Server.ShutdownTimeout = 20 * time.Millisecond
 	t.Chdir(t.TempDir())
-	app, err := New(Options{Config: cfg, Routes: Routes{API: func(route *routing.Router) {
+	app, err := New(Options{Config: cfg, Routes: Routes{API: func(route *routing.Router, _ *config.Config) {
 		route.Get("/stuck", func(r *web.Request) *web.Response {
 			close(started)
 			<-r.Context().Done()
@@ -523,19 +561,47 @@ func writeFile(t *testing.T, path, contents string) {
 	}
 }
 
+// testCommand is a command whose Run is a function, for tests.
+type testCommand struct {
+	name, description string
+	run               func(ctx context.Context, app *App, c *console.Console) error
+}
+
+func (t *testCommand) Name() string        { return t.name }
+func (t *testCommand) Description() string { return t.description }
+
+func (t *testCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	return t.run(ctx, app, c)
+}
+
 // commandPackage adds a command and a migration, as a package would.
 type commandPackage struct{}
 
 func (commandPackage) Register(app *Registrar) error {
-	app.Commands(Command{
-		Name:        "inspire:list",
-		Description: "List every inspiring quote",
-		Run: func(ctx context.Context, app *App, args []string) error {
-			_, err := fmt.Fprintf(os.Stdout, "%s quotes for %v\n", app.Config().App.Name, args)
-			return err
-		},
-	})
+	app.Commands(&quotesCommand{})
 	app.Migrations(db.Migration{Name: "2026_11_10_125000_create_quotes_table", Run: createTable("quotes")})
+
+	return nil
+}
+
+// quotesCommand lists quotes, with an option and arguments.
+type quotesCommand struct {
+	author string
+}
+
+func (*quotesCommand) Name() string        { return "inspire:list" }
+func (*quotesCommand) Description() string { return "List every inspiring quote" }
+
+func (*quotesCommand) Arguments() []Argument {
+	return []Argument{{Name: "TOPIC", Description: "The topics to list quotes about", Many: true}}
+}
+
+func (q *quotesCommand) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&q.author, "author", "", "Only list quotes by this `name`")
+}
+
+func (q *quotesCommand) Run(_ context.Context, app *App, c *console.Console) error {
+	c.Line(fmt.Sprintf("%s quotes by %q about %v", app.Config().App.Name, q.author, c.Args))
 
 	return nil
 }
@@ -564,86 +630,90 @@ func packagedApp(t *testing.T, commands ...Command) (*App, error) {
 	return app, err
 }
 
-// capture runs a command and returns what it printed to standard output,
-// where a command of the application's own writes.
-func capture(t *testing.T, app *App, args ...string) (string, error) {
-	t.Helper()
-
-	read, write, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout := os.Stdout
-	os.Stdout = write
-	_, _, err = runCommand(t, app, args...)
-	os.Stdout = stdout
-	_ = write.Close()
-
-	printed, _ := io.ReadAll(read)
-
-	return string(printed), err
-}
-
 func TestAPackagesCommandRunsWithItsArguments(t *testing.T) {
 	app, err := packagedApp(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	printed, err := capture(t, app, "inspire:list", "--author=Kay", "first")
-	if err != nil || printed != "Bookings quotes for [--author=Kay first]\n" {
+	printed, _, err := runCommand(t, app, "inspire:list", "first", "--author=Kay", "second")
+	if err != nil || printed != "Bookings quotes by \"Kay\" about [first second]\n" {
 		t.Errorf("inspire:list printed %q with error %v", printed, err)
 	}
 
+	// Each run starts from the command's own values, not the last run's.
+	printed, _, err = runCommand(t, app, "inspire:list")
+	if err != nil || printed != "Bookings quotes by \"\" about []\n" {
+		t.Errorf("inspire:list printed %q the second time, with error %v", printed, err)
+	}
+
 	listing, _, err := runCommand(t, app, "list")
-	if err != nil || !strings.Contains(listing, "\n inspire\n  inspire:list    List every inspiring quote\n") {
+	if err != nil || !strings.Contains(listing, "\n inspire\n  inspire:list          List every inspiring quote\n") {
 		t.Errorf("list printed %q with error %v", listing, err)
 	}
 
 	help, _, err := runCommand(t, app, "inspire:list", "--help")
-	if err != nil || !strings.HasPrefix(help, "List every inspiring quote\n\nUsage: app inspire:list [OPTIONS] [ARGS]\n") {
+	wantHelp := "List every inspiring quote\n\n" +
+		"Usage: app inspire:list [OPTIONS] [TOPIC]...\n\n" +
+		"Arguments:\n  [TOPIC]...\n          The topics to list quotes about\n\n" +
+		"Options:\n      --author <NAME>\n          Only list quotes by this name\n\n"
+	if err != nil || !strings.HasPrefix(help, wantHelp) {
 		t.Errorf("inspire:list --help printed %q with error %v", help, err)
 	}
 }
 
 func TestTheApplicationReplacesAPackagesCommand(t *testing.T) {
-	app, err := packagedApp(t, Command{
-		Name:        "inspire:list",
-		Description: "List the quotes the application allows",
-		Run: func(ctx context.Context, app *App, args []string) error {
-			_, err := fmt.Fprintln(os.Stdout, "the application's own")
-			return err
+	app, err := packagedApp(t, &testCommand{
+		name:        "inspire:list",
+		description: "List the quotes the application allows",
+		run: func(ctx context.Context, app *App, c *console.Console) error {
+			c.Line("the application's own")
+
+			return nil
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if printed, err := capture(t, app, "inspire:list"); err != nil || printed != "the application's own\n" {
+	if printed, _, err := runCommand(t, app, "inspire:list"); err != nil || printed != "the application's own\n" {
 		t.Errorf("inspire:list printed %q with error %v", printed, err)
 	}
 }
 
 func TestCommandsThatCantBeAddedStopTheApplication(t *testing.T) {
-	run := func(context.Context, *App, []string) error { return nil }
+	named := func(name string) Command { return &testCommand{name: name} }
 	_, err := packagedApp(t,
-		Command{Name: "migrate", Run: run},
-		Command{Name: "posts:prune", Run: run},
-		Command{Name: "posts:prune", Run: run},
-		Command{Name: "posts:publish"},
-		Command{Name: "posts publish", Run: run},
+		named("migrate"),
+		named("posts:prune"),
+		named("posts:prune"),
+		named("posts publish"),
+		&quietCommand{},
+		nil,
 	)
 
 	for _, want := range []string{
 		"Options.Commands has a command named migrate, which is one of Laravel's",
 		"Options.Commands has a command named posts:prune, which another command already has",
-		"the command posts:publish from Options.Commands has no Run function",
 		`Options.Commands has a command named "posts publish"`,
+		"the command posts:hush from Options.Commands has the option -q, which every command has",
+		"Options.Commands has a nil command",
 	} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("New returned %v, want an error containing %q", err, want)
 		}
 	}
+}
+
+// quietCommand declares -q, which every command has.
+type quietCommand struct{ quiet bool }
+
+func (*quietCommand) Name() string                                      { return "posts:hush" }
+func (*quietCommand) Description() string                               { return "" }
+func (*quietCommand) Run(context.Context, *App, *console.Console) error { return nil }
+
+func (q *quietCommand) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&q.quiet, "q", false, "")
 }
 
 func TestMigrateRunsThePackagesMigrationsInNameOrder(t *testing.T) {
@@ -659,5 +729,213 @@ func TestMigrateRunsThePackagesMigrationsInNameOrder(t *testing.T) {
 		"3 migrations ran.\n"
 	if err != nil || stderr != want {
 		t.Errorf("migrate printed:\n%s\nwith error %v, want:\n%s", stderr, err, want)
+	}
+}
+
+func TestCacheClearEmptiesTheCache(t *testing.T) {
+	app := application(t, t.TempDir(), nil)
+	if err := app.Cache().Put(t.Context(), "greeting", "hello", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr, err := runCommand(t, app, "cache:clear")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has, _ := app.Cache().Has(t.Context(), "greeting"); has {
+		t.Error("cache:clear kept the cached value")
+	}
+	want := "The `memory` cache store only reaches this process, so other processes keep their entries.\nCache cleared.\n"
+	if stderr != want {
+		t.Errorf("cache:clear printed %q, want %q", stderr, want)
+	}
+}
+
+func TestACommandsContextEndsWhenTheProcessIsToldToStop(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// finish is what the command returns once its context ends.
+		finish func(ctx context.Context) error
+		want   error
+	}{
+		{"returning the context's error", func(ctx context.Context) error { return fmt.Errorf("pruning: %w", ctx.Err()) }, errInterrupted},
+		{"finishing its work", func(context.Context) error { return nil }, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			started := make(chan struct{})
+			app, err := packagedApp(t, &testCommand{
+				name: "posts:prune",
+				run: func(ctx context.Context, app *App, c *console.Console) error {
+					close(started)
+					<-ctx.Done()
+
+					return test.finish(ctx)
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := runCommand(t, app, "posts:prune")
+				done <- err
+			}()
+			<-started
+			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+				t.Fatal(err)
+			}
+
+			select {
+			case err := <-done:
+				if !errors.Is(err, test.want) || (test.want == nil && err != nil) {
+					t.Errorf("the command returned %v, want %v", err, test.want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the command's context didn't end on SIGINT")
+			}
+		})
+	}
+}
+
+// greetCommand greets someone, with an option that has a default.
+type greetCommand struct {
+	greeting string
+}
+
+func (*greetCommand) Name() string        { return "greet" }
+func (*greetCommand) Description() string { return "Greet someone" }
+
+func (*greetCommand) Arguments() []Argument {
+	return []Argument{{Name: "NAME", Description: "Who to greet", Required: true}}
+}
+
+func (g *greetCommand) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&g.greeting, "greeting", "Hello", "Greet with this `word`")
+}
+
+func (g *greetCommand) Run(ctx context.Context, _ *App, c *console.Console) error {
+	c.Info("Greeting...")
+	c.Verbose("Using " + g.greeting)
+	if g.greeting == "Goodbye" {
+		return console.Exit(3)
+	}
+	friendly, err := c.Confirm(ctx, "Be friendly?", false)
+	if err != nil {
+		return err
+	}
+	if friendly {
+		g.greeting += " friend"
+	}
+	c.Line(g.greeting + ", " + c.Args[0])
+
+	return nil
+}
+
+func TestEveryCommandAcceptsQuietVerboseAndNoInteraction(t *testing.T) {
+	app, err := packagedApp(t, &greetCommand{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		args           []string
+		stdout, stderr string
+	}{
+		{[]string{"greet", "Taylor"}, "Hello, Taylor\n", "Greeting...\n"},
+		{[]string{"greet", "-q", "Taylor"}, "", ""},
+		{[]string{"greet", "Taylor", "--verbose", "--greeting=Hi"}, "Hi, Taylor\n", "Greeting...\nUsing Hi\n"},
+		{[]string{"greet", "-v", "--", "-Taylor"}, "Hello, -Taylor\n", "Greeting...\nUsing Hello\n"},
+	} {
+		stdout, stderr, err := runCommand(t, app, test.args...)
+		if err != nil || stdout != test.stdout || stderr != test.stderr {
+			t.Errorf("%v printed %q and %q with error %v, want %q and %q", test.args, stdout, stderr, err, test.stdout, test.stderr)
+		}
+	}
+
+	// With -n, a prompt takes its default even when someone could answer.
+	var stdout, stderr bytes.Buffer
+	c := console.New(strings.NewReader("yes\n"), &stdout, &stderr)
+	if err := app.run(t.Context(), "app", []string{"greet", "-n", "Taylor"}, c); err != nil || stdout.String() != "Hello, Taylor\n" {
+		t.Errorf("greet -n printed %q with error %v", stdout.String(), err)
+	}
+	stdout.Reset()
+	c = console.New(strings.NewReader("yes\n"), &stdout, &stderr)
+	if err := app.run(t.Context(), "app", []string{"greet", "Taylor"}, c); err != nil || stdout.String() != "Hello friend, Taylor\n" {
+		t.Errorf("greet answered yes printed %q with error %v", stdout.String(), err)
+	}
+}
+
+func TestACommandChoosesItsExitStatus(t *testing.T) {
+	app, err := packagedApp(t, &greetCommand{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err = runCommand(t, app, "greet", "--greeting", "Goodbye", "Taylor")
+	if exit, ok := errors.AsType[*console.ExitError](err); !ok || exit.Code != 3 || exit.Err != nil {
+		t.Errorf("greet returned %v, want console.Exit(3)", err)
+	}
+}
+
+func TestHelpListsACommandsOptionsAndDefaults(t *testing.T) {
+	app, err := packagedApp(t, &greetCommand{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	help, _, err := runCommand(t, app, "greet", "--help")
+	want := "Greet someone\n\n" +
+		"Usage: app greet [OPTIONS] <NAME>\n\n" +
+		"Arguments:\n  <NAME>\n          Who to greet\n\n" +
+		"Options:\n      --greeting <WORD>\n          Greet with this word [default: Hello]\n\n" +
+		"  -q, --quiet\n"
+	if err != nil || !strings.HasPrefix(help, want) {
+		t.Errorf("greet --help printed:\n%s\nwith error %v, want it to start with:\n%s", help, err, want)
+	}
+
+	if _, _, err := runCommand(t, app, "greet"); err == nil || err.Error() != "missing required argument `<NAME>`\n\nUsage: app greet [OPTIONS] <NAME>\n\nFor more information, try `--help`." {
+		t.Errorf("greet without a name returned %v", err)
+	}
+}
+
+func TestMakeCommandWritesTheCommandAndListsIt(t *testing.T) {
+	dir := t.TempDir()
+	app := migratingApp(t, dir, "", config.Local, nil)
+
+	_, stderr, err := runCommand(t, app, "make:command", "posts:prune")
+	if err != nil || stderr != "Command created at `commands/prune_posts.go`.\nRegister your commands with `Commands: commands.All` in `bootstrap/app.go`.\n" {
+		t.Fatalf("make:command printed %q with error %v", stderr, err)
+	}
+	if _, stderr, err := runCommand(t, app, "make:command", "SendNewsletter"); err != nil || stderr != "Command created at `commands/send_newsletter.go`.\n" {
+		t.Fatalf("the second make:command printed %q with error %v", stderr, err)
+	}
+	if _, _, err := runCommand(t, app, "make:command", "PrunePosts"); err == nil || err.Error() != "a command already exists in `commands/prune_posts.go`" {
+		t.Errorf("make:command for an existing command returned %v", err)
+	}
+
+	read := func(name string) string {
+		t.Helper()
+		source, err := os.ReadFile(filepath.Join(dir, "commands", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parser.ParseFile(token.NewFileSet(), name, source, 0); err != nil {
+			t.Errorf("%s doesn't parse: %v", name, err)
+		}
+
+		return string(source)
+	}
+
+	if list := read("commands.go"); !strings.Contains(list, "var All = []laravel.Command{\n\t&PrunePosts{},\n\t&SendNewsletter{},\n}\n") {
+		t.Errorf("commands.go is:\n%s", list)
+	}
+	for file, want := range map[string]string{
+		"prune_posts.go":     `func (*PrunePosts) Name() string        { return "posts:prune" }`,
+		"send_newsletter.go": `func (*SendNewsletter) Name() string        { return "send-newsletter" }`,
+	} {
+		if source := read(file); !strings.HasPrefix(source, "package commands\n") || !strings.Contains(source, want) {
+			t.Errorf("%s is:\n%s\nwant it to contain %s", file, source, want)
+		}
 	}
 }

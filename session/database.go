@@ -9,8 +9,8 @@ import (
 
 // DatabaseStore keeps sessions in a database table with Laravel's columns:
 // id, user_id, ip_address, user_agent, payload, and last_activity, a Unix
-// time in seconds. The store writes id, payload, and last_activity, and
-// leaves the others null.
+// time in seconds. Each write records the client's IP address and user
+// agent as of the session's latest request, and leaves user_id null.
 type DatabaseStore struct {
 	conn     *db.DB
 	table    string
@@ -36,11 +36,33 @@ func (d *DatabaseStore) Read(ctx context.Context, id string) ([]byte, error) {
 	return []byte(rows[0].Payload), nil
 }
 
-func (d *DatabaseStore) Write(ctx context.Context, id string, payload []byte) error {
-	row := db.Values{"id": id, "payload": string(payload), "last_activity": time.Now().Unix()}
+// Write updates an existing session's row only if the row is still there,
+// so a request that overlaps a sign-out can't store the session again.
+func (d *DatabaseStore) Write(ctx context.Context, id string, payload []byte, write Write) error {
+	row := db.Values{
+		"payload":       string(payload),
+		"last_activity": time.Now().Unix(),
+		"ip_address":    nullable(write.IP),
+		"user_agent":    nullable(write.UserAgent),
+	}
+	if write.Existing {
+		_, err := d.conn.Table(d.table).Where("id", "=", id).Update(ctx, row)
+		return err
+	}
+
+	row["id"] = id
 	_, err := d.conn.Table(d.table).Upsert(ctx, []db.Values{row}, []string{"id"}, nil)
 
 	return err
+}
+
+// nullable returns nil for an empty value, which the column stores as null.
+func nullable(value string) any {
+	if value == "" {
+		return nil
+	}
+
+	return value
 }
 
 func (d *DatabaseStore) Destroy(ctx context.Context, id string) error {

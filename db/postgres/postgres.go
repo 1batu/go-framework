@@ -154,6 +154,8 @@ func (driver) Failure(err error) db.Failure {
 		return db.Deadlock
 	case "55P03":
 		return db.LockTimeout
+	case "22P02", "22007", "22008", "22003": // invalid text, date, time, or number
+		return db.InvalidValue
 	}
 
 	return db.OtherFailure

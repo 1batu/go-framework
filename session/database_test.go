@@ -12,7 +12,9 @@ import (
 	"github.com/laravel/go-framework/session"
 )
 
-func TestTheDatabaseStoreCollectsOnlyExpiredSessions(t *testing.T) {
+// eachDatabase runs test with a sessions table on SQLite, and on PostgreSQL
+// and MySQL when OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL are set.
+func eachDatabase(t *testing.T, test func(t *testing.T, conn *db.DB, store *session.DatabaseStore)) {
 	for _, u := range []struct{ name, url string }{
 		{"sqlite", "sqlite::memory:"},
 		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
@@ -28,52 +30,97 @@ func TestTheDatabaseStoreCollectsOnlyExpiredSessions(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = conn.Close() })
 
-			ctx := t.Context()
 			for _, statement := range []string{
 				"drop table if exists sessiontest_sessions",
 				"create table sessiontest_sessions (id varchar(255) primary key, user_id bigint null, ip_address varchar(45) null, user_agent text null, payload text not null, last_activity integer not null)",
 			} {
-				if _, err := conn.Exec(ctx, statement); err != nil {
+				if _, err := conn.Exec(t.Context(), statement); err != nil {
 					t.Fatal(err)
 				}
 			}
 
-			store := session.NewDatabaseStore(conn, "sessiontest_sessions", time.Hour)
-			fresh, stale, gone := session.NewID(), session.NewID(), session.NewID()
-			for _, id := range []string{fresh, stale, gone} {
-				if err := store.Write(ctx, id, []byte(`{"id":"`+id+`"}`)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			// A second write replaces the first.
-			if err := store.Write(ctx, fresh, []byte(`{"cart":3}`)); err != nil {
-				t.Fatal(err)
-			}
-			if err := store.Destroy(ctx, gone); err != nil {
-				t.Fatal(err)
-			}
-			idle := time.Now().Add(-time.Hour - time.Minute).Unix()
-			if _, err := conn.Exec(ctx, "update sessiontest_sessions set last_activity = ? where id = ?", idle, stale); err != nil {
-				t.Fatal(err)
-			}
-
-			if payload, err := store.Read(ctx, stale); payload != nil || err != nil {
-				t.Errorf("an expired session read as %q (%v), want nothing", payload, err)
-			}
-			if err := store.CollectGarbage(ctx); err != nil {
-				t.Fatal(err)
-			}
-
-			var ids []string
-			if err := conn.Select(ctx, &ids, "select id from sessiontest_sessions"); err != nil {
-				t.Fatal(err)
-			}
-			if len(ids) != 1 || ids[0] != fresh {
-				t.Errorf("the table holds %v, want only the fresh session", ids)
-			}
-			if payload, err := store.Read(ctx, fresh); string(payload) != `{"cart":3}` || err != nil {
-				t.Errorf("the fresh session read as %q (%v)", payload, err)
-			}
+			test(t, conn, session.NewDatabaseStore(conn, "sessiontest_sessions", time.Hour))
 		})
 	}
+}
+
+func TestTheDatabaseStoreCollectsOnlyExpiredSessions(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB, store *session.DatabaseStore) {
+		ctx := t.Context()
+		fresh, stale, gone := session.NewID(), session.NewID(), session.NewID()
+		for _, id := range []string{fresh, stale, gone} {
+			if err := store.Write(ctx, id, []byte(`{"id":"`+id+`"}`), session.Write{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A second write replaces the first.
+		if err := store.Write(ctx, fresh, []byte(`{"cart":3}`), session.Write{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Destroy(ctx, gone); err != nil {
+			t.Fatal(err)
+		}
+		idle := time.Now().Add(-time.Hour - time.Minute).Unix()
+		if _, err := conn.Exec(ctx, "update sessiontest_sessions set last_activity = ? where id = ?", idle, stale); err != nil {
+			t.Fatal(err)
+		}
+
+		if payload, err := store.Read(ctx, stale); payload != nil || err != nil {
+			t.Errorf("an expired session read as %q (%v), want nothing", payload, err)
+		}
+		if err := store.CollectGarbage(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		var ids []string
+		if err := conn.Select(ctx, &ids, "select id from sessiontest_sessions"); err != nil {
+			t.Fatal(err)
+		}
+		if len(ids) != 1 || ids[0] != fresh {
+			t.Errorf("the table holds %v, want only the fresh session", ids)
+		}
+		if payload, err := store.Read(ctx, fresh); string(payload) != `{"cart":3}` || err != nil {
+			t.Errorf("the fresh session read as %q (%v)", payload, err)
+		}
+	})
+}
+
+func TestTheDatabaseStoreKeepsADestroyedSessionDestroyed(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB, store *session.DatabaseStore) {
+		ctx := t.Context()
+		kept, destroyed := session.NewID(), session.NewID()
+		client := session.Write{IP: "203.0.113.7", UserAgent: "Mozilla/5.0"}
+		for _, id := range []string{kept, destroyed} {
+			if err := store.Write(ctx, id, []byte(`{"cart":1}`), client); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.Destroy(ctx, destroyed); err != nil {
+			t.Fatal(err)
+		}
+
+		again := session.Write{Existing: true, IP: "198.51.100.2", UserAgent: "curl/8.0"}
+		for _, id := range []string{kept, destroyed} {
+			if err := store.Write(ctx, id, []byte(`{"cart":2}`), again); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if payload, err := store.Read(ctx, destroyed); payload != nil || err != nil {
+			t.Errorf("the destroyed session read as %q (%v), want nothing", payload, err)
+		}
+		if payload, err := store.Read(ctx, kept); string(payload) != `{"cart":2}` || err != nil {
+			t.Errorf("the kept session read as %q (%v), want the second write", payload, err)
+		}
+		var rows []struct {
+			IPAddress string
+			UserAgent string
+		}
+		if err := conn.Table("sessiontest_sessions").Select("ip_address", "user_agent").Get(ctx, &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].IPAddress != "198.51.100.2" || rows[0].UserAgent != "curl/8.0" {
+			t.Errorf("the table holds %+v, want the kept session with the latest client", rows)
+		}
+	})
 }

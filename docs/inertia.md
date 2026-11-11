@@ -104,7 +104,7 @@ The middleware's `RootView` field names it, as the skeleton's `bootstrap/app.go`
 | Field | What it holds |
 | --- | --- |
 | `page.Body` | The page itself, which you render with `@page.Body`. |
-| `page.Head` | The head tags that [server-side rendering](#server-side-rendering) returns. Without it, this renders nothing. |
+| `page.Head` | The page's [head metadata](head.md#in-inertia-pages), such as its title, then the other head tags that [server-side rendering](#server-side-rendering) returns. |
 | `page.Component` | The page component's name, such as `Users/Show`. |
 
 The root view is a view like any other, so it may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `view.Vite`, and it may use a layout. To give one area of your application a different document, such as an admin area, return another view from a `RootView` function that checks `page.Component`. Outside [debug mode](errors.md#debug-mode), Laravel reads your Vite build once, so restart your application after you rebuild your assets.
@@ -276,7 +276,7 @@ Inertia's form helpers, such as `useForm` and `<Form>`, submit to your handlers 
 
 Validate a form with [`r.Validate`](validation.md). When validation fails, Laravel redirects the visitor back, and the errors arrive in the page's `errors` prop, where Inertia's form helpers read them. Each field has its first message, such as `{"title": "The title field is required."}`.
 
-For an error you find in the handler itself, such as a name that's already taken, fail with a [`web.InputError`](validation.md#rules-from-the-request). It redirects back the same way.
+For an error you find in the handler itself, such as a name that's already taken, return [`web.Invalid`](validation.md#adding-errors-after-validation) with the field and its message. It redirects back the same way.
 
 A form that sends its errors to a named bag, with `r.ValidateIn("login", &form)`, puts them under that name, such as `errors.login.email`. So does a form that sets Inertia's `errorBag` option.
 
@@ -295,10 +295,14 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
+The value may be anything that encodes to JSON. To flash data to the page you're rendering rather than the next one, call `inertia.Flash` before `inertia.Render`.
+
 <a name="redirects"></a>
 ### Redirects
 
-Redirect with [`web.Redirect`](responses.md#redirects), as you would anywhere else. An Inertia visit can't follow a redirect to another site, though. To send the visitor to an external URL, such as a payment page, or to force a full page load, return `inertia.Location` from your handler:
+Redirect with [`web.Redirect`](responses.md#redirects), as you would anywhere else. After a `PUT`, `PATCH`, or `DELETE` request, the middleware turns a `302` into a `303`, so the browser follows the redirect with a `GET` request.
+
+An Inertia visit can't follow a redirect to another site, though. To send the visitor to an external URL, such as a payment page, or to force a full page load, return `inertia.Location` from your handler:
 
 ```go
 func Billing(r *web.Request) *web.Response {
@@ -370,7 +374,7 @@ Without server-side rendering, a first visit gets an empty page until the browse
 
 While `npm run dev` runs, Vite renders your pages. In production, build the SSR bundle with `npm run build:ssr`, and run it alongside your application with `node bootstrap/ssr/app.js`. Laravel sends it each page at `http://127.0.0.1:13714`, and `INERTIA_SSR_URL` changes that address.
 
-If the SSR server is down, or a page fails to render, Laravel logs the failure and the page renders in the browser instead.
+If the SSR server is down, takes more than 5 seconds, or fails to render a page, Laravel logs the failure and the page renders in the browser instead. While Vite's development server starts up, pages render in the browser too.
 
 <a name="testing-pages"></a>
 ## Testing pages
@@ -407,7 +411,7 @@ func TestTheUserPageShowsTheUser(t *testing.T) {
 }
 ```
 
-Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertProp` compares the prop with the JSON that your value encodes to, so you may pass a struct, a map, or a slice.
+Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertProp` compares the prop with the JSON that your value encodes to, so you may pass a struct, a map, or a slice. `AssertInertia` also checks that the component has a file in `resources/js/pages`, such as `Users/Show.tsx`, so a misspelled component name fails the test.
 
 | Assertion | What it checks |
 | --- | --- |
@@ -415,6 +419,8 @@ Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertPro
 | `AssertProp(path, want)` | A prop's value. |
 | `AssertPropMissing(path)` | That the page doesn't have the prop. |
 | `AssertDeferred(props...)` | That the page loads each prop after it renders. |
+| `AssertFlash(path, want)` | The page's [flash data](#flash-data), such as `AssertFlash("toast", "User created!")`. |
+| `AssertTitle(text)`, `AssertMeta(name, content)` | The page's [head metadata](head.md#testing-the-head). |
 
 To use a prop later in the test, such as a link to follow, decode it with `Prop`, which takes a pointer as `JSON` does:
 

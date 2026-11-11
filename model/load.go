@@ -136,6 +136,74 @@ func LoadMany[T any](ctx context.Context, conn *db.DB, models []T, relations ...
 	return Query[T](conn).With(relations...).loadAll(ctx, models)
 }
 
+// LoadMissing loads the relationships that the model doesn't hold yet, as
+// [Load] does, and keeps the ones it holds. A helper that renders a post
+// with its author can call it whether or not its caller loaded the author,
+// and it runs no query when the post holds one:
+//
+//	err := model.LoadMissing(ctx, conn, &post, "user")
+//
+// A relationship field that isn't nil holds its relationship. A loaded
+// belongs_to or has_one relationship without a model is nil, so
+// LoadMissing reads it again. A dotted name loads the nested relationship
+// into every related model that doesn't hold it, including the ones the
+// model already held.
+func LoadMissing[T any](ctx context.Context, conn *db.DB, m *T, relations ...string) error {
+	b := Query[T](conn).With(relations...)
+
+	return b.schema.loadMissing(ctx, conn, []reflect.Value{reflect.ValueOf(m).Elem()}, b.loading.loads)
+}
+
+// LoadManyMissing loads the relationships that each of the models doesn't
+// hold yet, as [LoadMissing] does, with one query per relationship for the
+// models that need it.
+func LoadManyMissing[T any](ctx context.Context, conn *db.DB, models []T, relations ...string) error {
+	b := Query[T](conn).With(relations...)
+	list := reflect.ValueOf(models)
+	values := make([]reflect.Value, len(models))
+	for i := range values {
+		values[i] = list.Index(i)
+	}
+
+	return b.schema.loadMissing(ctx, conn, values, b.loading.loads)
+}
+
+// loadMissing loads each relationship into the models whose field for it
+// is nil, then its nested relationships into every related model.
+func (s *schema) loadMissing(ctx context.Context, conn *db.DB, models []reflect.Value, loads []load) error {
+	for _, g := range groups(loads) {
+		r := s.relation(g.name)
+		missing := slices.DeleteFunc(slices.Clone(models), func(m reflect.Value) bool { return !m.FieldByIndex(r.index).IsNil() })
+		if len(missing) > 0 {
+			if err := s.loadRelation(ctx, conn, missing, &group{name: g.name}); err != nil {
+				return err
+			}
+		}
+		if len(g.nested) == 0 {
+			continue
+		}
+
+		var held []reflect.Value
+		for _, m := range models {
+			switch field := m.FieldByIndex(r.index); field.Kind() {
+			case reflect.Pointer:
+				if !field.IsNil() {
+					held = append(held, field.Elem())
+				}
+			default:
+				for i := range field.Len() {
+					held = append(held, field.Index(i))
+				}
+			}
+		}
+		if err := schemaFor(r.related).loadMissing(ctx, conn, held, g.nested); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // loadAll loads the builder's relationships and counts into models.
 func (b *Builder[T]) loadAll(ctx context.Context, models []T) error {
 	list := reflect.ValueOf(models)
