@@ -144,7 +144,7 @@ A [package](packages.md#assets) may serve its own CSS, JavaScript, and images. `
 r.VendorAsset("inspire", "inspire.css")   // "http://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe"
 ```
 
-Views call it as `{{vendorAsset "inspire" "inspire.css"}}`.
+Views call it as `view.VendorAsset(ctx, "inspire", "inspire.css")`.
 
 <a name="urls-outside-a-request"></a>
 ## URLs outside a request

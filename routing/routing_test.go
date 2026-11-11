@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/routing"
@@ -276,7 +277,7 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 	router.Domain("{account}.example.com").Post("/", say("closure"))
 	router.Handle("/metrics", http.NotFoundHandler())
 	router.Redirect("/here", "/there")
-	router.View("/about", "about")
+	router.View("/about", templ.Raw("<p>About</p>"))
 	router.Inertia("/pricing", "Pricing")
 	router.Fallback(say("fallback"))
 	router.Prefix("/api").Fallback(showUser)
@@ -287,7 +288,7 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 		{URI: "/", Domain: "{account}.example.com", Methods: []string{"POST"}, Handler: "github.com/laravel/go-framework/routing_test.say.func1"},
 		{URI: "/metrics", Handler: "http.HandlerFunc", Standard: true},
 		{URI: "/here", Handler: "redirect to /there"},
-		{URI: "/about", Methods: []string{"GET", "HEAD"}, Handler: "view about"},
+		{URI: "/about", Methods: []string{"GET", "HEAD"}, Handler: "view"},
 		{URI: "/pricing", Methods: []string{"GET", "HEAD"}, Handler: "inertia Pricing"},
 		{URI: "/{fallback...}", Handler: "github.com/laravel/go-framework/routing_test.say.func1"},
 		{URI: "/api/{fallback...}", Handler: "github.com/laravel/go-framework/routing_test.showUser"},

@@ -370,17 +370,27 @@ See [Inertia's infinite scroll docs](https://inertiajs.com/docs/v3/data-props/in
 <a name="rendering-links-in-views"></a>
 ### Rendering links in views
 
-In a [view](views.md), pass the paginator as data, and link to the pages around the current one with its `PreviousPageURL` and `NextPageURL` methods, which return `""` at either end:
+In a [view](views.md), take the paginator as a parameter, and link to the pages around the current one with its `PreviousPageURL` and `NextPageURL` methods, which return `""` at either end:
 
-```html
-<nav>
-    {{with .posts.PreviousPageURL}}<a href="{{.}}" rel="prev">Previous</a>{{end}}
-    <span>Page {{.posts.CurrentPage}} of {{.posts.LastPage}}</span>
-    {{with .posts.NextPageURL}}<a href="{{.}}" rel="next">Next</a>{{end}}
-</nav>
+```templ
+templ PostsIndex(posts *pagination.Paginator[models.Post]) {
+	for _, post := range posts.Items() {
+		<article>{ post.Title }</article>
+	}
+
+	<nav>
+		if url := posts.PreviousPageURL(); url != "" {
+			<a href={ templ.SafeURL(url) } rel="prev">Previous</a>
+		}
+		<span>Page { posts.CurrentPage() } of { posts.LastPage() }</span>
+		if url := posts.NextPageURL(); url != "" {
+			<a href={ templ.SafeURL(url) } rel="next">Next</a>
+		}
+	</nav>
+}
 ```
 
-For numbered links, range over `.posts.Links`. Each link has a `URL`, a `Label`, a `Page`, and `Active`, and a gap's label is `...`.
+For numbered links, loop over `posts.Links()`. Each link has a `URL`, a `Label`, a `Page`, and `Active`, and a gap's label is `...`.
 
 <a name="paginator-methods"></a>
 ## Paginator methods

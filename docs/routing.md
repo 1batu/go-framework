@@ -425,10 +425,10 @@ Before the fallback, Laravel looks in your application's `public` directory, so 
 
 HTML forms can only send `GET` and `POST`. To reach a `PUT`, `PATCH`, or `DELETE` route from a form, send a `POST` with a hidden `_method` field that names the method:
 
-```html
+```templ
 <form action="/photos/7" method="POST">
-	<input type="hidden" name="_method" value="DELETE">
-	{{csrfField}}
+	@view.MethodField("DELETE")
+	@view.CSRFField()
 
 	<button>Delete photo</button>
 </form>

@@ -164,7 +164,7 @@ Turn debug mode on in `.env` on your machine, and keep it off in production. It'
 <a name="the-base-path"></a>
 ## The base path
 
-Laravel finds the `public`, `resources/views`, and `storage` directories, and relative paths you give to [`web.File` and `web.Download`](responses.md#files), in your application's base path. While you develop, the base path is the directory that holds your `go.mod` file, wherever you run `go run` or `go test` from. A deployed binary has no `go.mod` file beside it, so the base path is the directory you start it from.
+Laravel finds the `public` and `storage` directories, and relative paths you give to [`web.File` and `web.Download`](responses.md#files), in your application's base path. While you develop, the base path is the directory that holds your `go.mod` file, wherever you run `go run` or `go test` from. A deployed binary has no `go.mod` file beside it, so the base path is the directory you start it from.
 
 To keep those directories elsewhere, set `APP_BASE_PATH` to their parent directory:
 

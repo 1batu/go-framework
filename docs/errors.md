@@ -244,12 +244,12 @@ Laravel renders an error for the client that sent the request. A request that [e
 
 Every other request receives a small HTML page with the status and the message. For a server error outside debug mode, both forms say "Server Error" and nothing more.
 
-To show an error page in your application's own design, create a view named for the status, such as `resources/views/errors/404.html`, as [Views](views.md#error-pages) describes. An Inertia application renders errors with the page component that its middleware's `ErrorPage` field names, as [Inertia](inertia.md#error-pages) describes. For any other change, [render errors yourself](#rendering-errors).
+To show an error page in your application's own design, give the `Errors` option a `View` function that returns your view for a status, as [Views](views.md#error-pages) describes. An Inertia application renders errors with the page component that its middleware's `ErrorPage` field names, as [Inertia](inertia.md#error-pages) describes. For any other change, [render errors yourself](#rendering-errors).
 
 <a name="customizing-the-error-handler"></a>
 ## Customizing the error handler
 
-The `Errors` option in `bootstrap/app.go` changes how your application reports and renders errors. Each of its four fields is a function, and each is optional:
+The `Errors` option in `bootstrap/app.go` changes how your application reports and renders errors. Each of its fields is a function, and each is optional. `View` returns your own [error page](views.md#error-pages), and this example sets the other four:
 
 ```go
 package bootstrap

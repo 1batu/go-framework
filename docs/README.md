@@ -28,7 +28,7 @@ import (
 | `validation`, `validation/rule` | Validation and its rules. |
 | `cache` | The cache and its locks. |
 | `rate` | Rate limits. |
-| `view` | The engine that renders views. |
+| `view` | Laravel's helpers for views, which are templ components. |
 | `vite` | The tags that load your Vite build. |
 | `inertia` | Inertia pages. |
 | `crypt` | Encryption. |

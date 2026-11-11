@@ -1,0 +1,137 @@
+// Package testviews holds the views that the framework's tests render.
+package testviews
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/web"
+)
+
+templ Layout(title string, sidebar templ.Component) {
+	<title>{ title }</title>
+	<aside>
+		@Navigation()
+		if sidebar != nil {
+			@sidebar
+		}
+	</aside>
+	<main>
+		{ children... }
+	</main>
+}
+
+templ Navigation() {
+	<nav>Posts</nav>
+}
+
+templ Card(title string) {
+	<section><h2>{ title }</h2>{ children... }</section>
+}
+
+templ Button(attrs templ.Attributes) {
+	<button { view.Merge(attrs, templ.Attributes{"type": "button", "class": "btn"})... }>
+		{ children... }
+	</button>
+}
+
+templ CreatePost(post int) {
+	@Layout("New post", filters()) {
+		@Card("Drafts") {
+			<p>2 drafts</p>
+		}
+		@Card("Published") {
+			<p>5 posts</p>
+		}
+		@templ.Fragment("form") {
+			<form method="POST" action={ view.Route(ctx, "posts.show", "post", post) }>
+				@view.CSRFField()
+				@view.MethodField("PUT")
+				<input name="title" value={ view.Old(ctx, "title", "Untitled") }/>
+				if message := view.Error(ctx, "title"); message != "" {
+					<p>{ message }</p>
+				}
+				@Button(templ.Attributes{"type": "submit", "class": "primary", "disabled": false}) {
+					Save
+				}
+			</form>
+		}
+	}
+}
+
+templ filters() {
+	<p>Filter posts</p>
+}
+
+templ About() {
+	@Layout(view.Config(ctx).App.Name, nil) {
+		<p>About us, at { view.URL(ctx, "/about") }</p>
+		if status, ok := view.Session(ctx, "status").(string); ok {
+			<div class="alert">{ status }</div>
+		}
+		<p>Signed in as { user(ctx) }</p>
+	}
+}
+
+// UserKey is the context key under which a middleware shares the user.
+type UserKey struct{}
+
+func user(ctx context.Context) string {
+	name, _ := ctx.Value(UserKey{}).(string)
+
+	return name
+}
+
+templ Broken() {
+	<a href={ view.Route(ctx, "nope") }>broken</a>
+}
+
+templ Assets() {
+	@view.ViteReactRefresh()
+	@view.Vite("resources/js/app.tsx")
+}
+
+func Error(page web.ErrorPage) templ.Component {
+	switch {
+	case page.Status == http.StatusNotFound:
+		return notFound(page)
+	case page.Status == http.StatusTeapot:
+		return Broken()
+	case page.Status == http.StatusMethodNotAllowed:
+		return nil
+	case page.Status >= 500:
+		return errorPage("Something broke", page)
+	default:
+		return errorPage("Client error", page)
+	}
+}
+
+templ notFound(page web.ErrorPage) {
+	<h1>{ page.Status }: we lost that page</h1>
+}
+
+templ errorPage(kind string, page web.ErrorPage) {
+	<h1>{ kind } { page.Status }: { page.Title }</h1>
+	<p>{ page.Message }</p>
+}
+
+templ Root(page inertia.Root) {
+	<head>
+		@page.Head
+		<title>{ page.Component }</title>
+	</head>
+	<body>
+		@page.Body
+	</body>
+}
+
+templ Quote(quote string) {
+	<link href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
+	<q>{ quote }</q> <a href={ view.Route(ctx, "inspire.page") }>again</a>
+}
+
+templ Blockquote(quote string) {
+	<blockquote>{ quote }</blockquote>
+}
