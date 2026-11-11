@@ -10,12 +10,15 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/mysql"
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/validation"
 )
 
 // inBubble runs test with a memory cache on a fake clock, which time.Sleep
@@ -252,4 +255,23 @@ func databaseStore(t *testing.T, url string) cache.Store {
 	}
 
 	return cache.NewDatabaseStore(conn, "ratetest_cache", "ratetest_locks")
+}
+
+func TestOnReportsTheWaitAsAFieldError(t *testing.T) {
+	for _, tc := range []struct {
+		wait time.Duration
+		want string
+	}{
+		{9200 * time.Millisecond, "Try again in 10 seconds."},
+		{10 * time.Second, "Try again in 10 seconds."},
+		{300 * time.Millisecond, "Try again in 1 seconds."},
+	} {
+		tooMany := &rate.TooManyAttempts{Limit: 3, RetryAfter: tc.wait}
+
+		got := tooMany.On("body", "Try again in :seconds seconds.")
+		want := validation.Errors{{Field: "body", Messages: []string{tc.want}}}
+		if diff := cmp.Diff(want, got.Fields); diff != "" || got.Bag != "" {
+			t.Errorf("waiting %v: the error differs (-want +got):\n%s, bag %q", tc.wait, diff, got.Bag)
+		}
+	}
 }

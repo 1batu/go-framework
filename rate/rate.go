@@ -29,9 +29,12 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/web"
 )
 
 // A Limit is a number of attempts within a span of time.
@@ -100,15 +103,35 @@ func (e *TooManyAttempts) Error() string {
 // StatusCode returns 429.
 func (e *TooManyAttempts) StatusCode() int { return http.StatusTooManyRequests }
 
+// On returns the error as a validation error on a form's field, so a form
+// that's over its limit sends the visitor back with their input instead of
+// to a 429 page. :seconds in message becomes the wait in whole seconds,
+// rounded up:
+//
+//	_, err := rate.Attempt(r.Context(), r.Cache(), key, rate.PerMinute(3))
+//	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
+//		return web.Fail(tooMany.On("body", "You're commenting too often. Try again in :seconds seconds."))
+//	}
+func (e *TooManyAttempts) On(field, message string) *web.InputError {
+	message = strings.ReplaceAll(message, ":seconds", strconv.FormatInt(e.seconds(), 10))
+
+	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
+}
+
+// seconds returns the wait in whole seconds, rounded up and at least 1.
+func (e *TooManyAttempts) seconds() int64 {
+	return int64(max((e.RetryAfter+time.Second-1)/time.Second, 1))
+}
+
 // Header returns the response's rate limit headers: Retry-After, in whole
 // seconds and at least 1, and X-RateLimit-Limit, X-RateLimit-Remaining, and
 // X-RateLimit-Reset, the Unix time when the next attempt is allowed.
 func (e *TooManyAttempts) Header() http.Header {
-	seconds := max((e.RetryAfter+time.Second-1)/time.Second, 1)
-	reset := time.Now().Unix() + int64(seconds)
+	seconds := e.seconds()
+	reset := time.Now().Unix() + seconds
 
 	return http.Header{
-		"Retry-After":           {strconv.FormatInt(int64(seconds), 10)},
+		"Retry-After":           {strconv.FormatInt(seconds, 10)},
 		"X-Ratelimit-Limit":     {strconv.Itoa(e.Limit)},
 		"X-Ratelimit-Remaining": {"0"},
 		"X-Ratelimit-Reset":     {strconv.FormatInt(reset, 10)},

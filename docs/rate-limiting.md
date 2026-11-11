@@ -182,7 +182,7 @@ The functions in the `rate` package take the cache, a key, and a `rate.Limit`. T
 
 `rate.Attempt` counts an attempt. It returns the quota that's left when the attempt is within the limit, or a `*rate.TooManyAttempts` when it isn't. Pass that error to `web.Fail`, and the client gets the same `429` that `Throttle` responds with.
 
-On a form, a `429` page replaces the page the visitor was on, and they lose what they typed. Answer with an error on the form's field instead, which sends them back to the form with their input. This handler lets each signed-in user post 5 comments a minute:
+On a form, a `429` page replaces the page the visitor was on, and they lose what they typed. Answer with an error on the form's field instead, which sends them back to the form with their input. The error's `On` method returns that field error, with `:seconds` in the message replaced by the wait, rounded up to whole seconds. This handler lets each signed-in user post 5 comments a minute:
 
 ```go
 package comments
@@ -190,11 +190,9 @@ package comments
 import (
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/session"
-	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -203,10 +201,7 @@ func Store(r *web.Request) *web.Response {
 
 	_, err := rate.Attempt(r.Context(), r.Cache(), fmt.Sprintf("comments:%d", userID), rate.PerMinute(5))
 	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
-		seconds := math.Ceil(tooMany.RetryAfter.Seconds())
-		message := fmt.Sprintf("You're commenting too often. Try again in %.0f seconds.", seconds)
-
-		return web.Fail(&web.InputError{Fields: validation.Errors{{Field: "body", Messages: []string{message}}}})
+		return web.Fail(tooMany.On("body", "You're commenting too often. Try again in :seconds seconds."))
 	}
 	if err != nil {
 		return web.Fail(err)
