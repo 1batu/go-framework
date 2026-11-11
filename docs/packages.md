@@ -217,7 +217,13 @@ Here, `AddInspiration` is the package's middleware, which adds a quote to each r
 <a name="views"></a>
 ## Views
 
-A package ships its [views](views.md) as templ components in its own Go code, so they compile into the application's binary with the rest of the package. Write them in a `views` package inside your module, such as `github.com/example/inspire/views`, and generate their Go code with `templ generate` before you release:
+A package ships its [views](views.md) as templ components in its own Go code, so they compile into the application's binary with the rest of the package. Write them in a `views` package inside your module, such as `github.com/example/inspire/views`. Add templ to your module as a tool, so every contributor generates the views with the same version:
+
+```shell
+go get -tool github.com/a-h/templ/cmd/templ
+```
+
+Generate the views' Go code with `go tool templ generate`, and commit the `_templ.go` files, since applications build your package from what your repository holds. Here's the package's quote page:
 
 ```templ
 // views/quote.templ
