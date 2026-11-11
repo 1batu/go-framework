@@ -321,6 +321,30 @@ func Show(r *web.Request) *web.Response {
 
 When you already have the ID as a number, such as a post's `UserID`, pass it as it is: `model.Find[models.User](r.Context(), r.DB(), post.UserID)`.
 
+A blog may link to its posts by slug, such as `/blog/hello-world`, while its admin pages keep using the ID. When `Post` has a `Slug` field, query its column and call `First`, which responds with a 404 when no post has the slug:
+
+```go
+post, err := model.Query[models.Post](r.DB()).Where("slug", "=", r.PathValue("post")).First(r.Context())
+```
+
+In a nested route such as `/users/{user}/posts/{post}`, find the post through the user's [relationship](relationships.md#querying-related-models). A request for another user's post then gets a 404, the same as a missing one, so a handler can't show one user's post under another user's URL:
+
+```go
+func Show(r *web.Request) *web.Response {
+	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	post, err := model.Related[models.Post](r.DB(), &user, "posts").Find(r.Context(), r.PathValue("post"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(post)
+}
+```
+
 <a name="creating-models"></a>
 ## Creating models
 

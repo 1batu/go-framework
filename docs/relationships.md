@@ -330,7 +330,19 @@ func Show(r *web.Request) *web.Response {
 err := model.LoadMany(r.Context(), r.DB(), users, "posts")
 ```
 
-Both replace what the relationship fields already hold.
+Both replace what the relationship fields already hold, and run their queries every time. When some of your models may already hold a relationship, use `model.LoadMissing` or `model.LoadManyMissing` instead. Say a helper renders posts with their authors, and some of its callers loaded the authors with `With`. `LoadManyMissing` loads the authors only into the posts that don't hold one yet, and runs no query when every post holds its author:
+
+```go
+func renderFeed(r *web.Request, posts []models.Post) *web.Response {
+	if err := model.LoadManyMissing(r.Context(), r.DB(), posts, "user"); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(posts)
+}
+```
+
+A relationship field that isn't nil holds its relationship. A loaded `belongs_to` or `has_one` relationship without a model is nil too, so these functions query for it again. A dotted name such as `"posts.comments"` loads the comments of every post that doesn't hold them, including the posts that a user already held.
 
 <a name="querying-related-models"></a>
 ## Querying related models
@@ -429,6 +441,7 @@ func UpdateTags(r *web.Request) *web.Response {
 | `model.Attach(ctx, conn, &post, "tags", ids...)` | Inserts a join row for each ID |
 | `model.Detach(ctx, conn, &post, "tags", ids...)` | Deletes the join rows of the IDs, and returns how many it deleted |
 | `model.Sync(ctx, conn, &post, "tags", ids)` | Links exactly `ids`. It attaches the IDs that aren't linked, and detaches the linked IDs that aren't in `ids`, in a transaction |
+| `model.Toggle(ctx, conn, &post, "tags", ids)` | Detaches the IDs in `ids` that are linked, and attaches the others, in a transaction |
 
 Each takes the related models' IDs, of the type of the join table's column:
 
@@ -442,7 +455,7 @@ _, err = model.Detach(r.Context(), r.DB(), &post, "tags", release.ID)
 
 `Attach` inserts a row even when the tag is already linked, which fails on the join table's unique index, so use `Sync` when some of the tags may be linked already. To detach every tag, sync an empty list.
 
-`Sync` returns a `model.Changes`, with the IDs it `Attached` and `Detached`:
+`Sync` and `Toggle` return a `model.Changes`, with the IDs they `Attached` and `Detached`:
 
 ```go
 changes, err := model.Sync(r.Context(), r.DB(), &post, "tags", form.TagIDs)

@@ -602,6 +602,15 @@ func TestAttachDetachAndSyncWriteJoinRows(t *testing.T) {
 			t.Errorf("after Attach, Hello's labels differ (-want +got):\n%s", diff)
 		}
 
+		// Toggle detaches the linked keys it's given, and attaches the others.
+		changes, err = model.Toggle(ctx, conn, &b.guest, "tags", []int64{b.golang.ID, b.rust.ID, b.rust.ID})
+		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.rust.ID}, Detached: []int64{b.golang.ID}}, changes); err != nil || diff != "" {
+			t.Errorf("Toggle's changes differ (%v) (-want +got):\n%s", err, diff)
+		}
+		if diff := cmp.Diff([]string{"rust"}, tags(&b.guest, "tags")); diff != "" {
+			t.Errorf("after Toggle, Guest's tags differ (-want +got):\n%s", diff)
+		}
+
 		unsaved := Article{Title: "Unsaved"}
 		if err := model.Attach(ctx, conn, &unsaved, "tags", b.golang.ID); err == nil || !strings.Contains(err.Error(), "model.Create") {
 			t.Errorf("Attach to an article without an ID returned %v, want an error that says to create it", err)
@@ -628,6 +637,50 @@ func TestEagerLoadingRunsOneQueryPerRelationship(t *testing.T) {
 	// tags, and their comment counts.
 	if n := queries.Load(); n != 6 {
 		t.Errorf("eager loading ran %d queries for 3 articles, want 6", n)
+	}
+}
+
+func TestLoadMissingLoadsOnlyWhatModelsDontHold(t *testing.T) {
+	var queries atomic.Int64
+	conn, err := db.Open(db.Config{URL: "sqlite::memory:", Logger: slog.New(countingHandler{&queries})}, sqlite.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	b := related(t, conn)
+	ctx := t.Context()
+
+	articles := []Article{b.hello, b.second, b.guest}
+	articles[0].User = &User{Name: "Held"}
+	queries.Store(0)
+	if err := model.LoadManyMissing(ctx, conn, articles, "user"); err != nil {
+		t.Fatal(err)
+	}
+	if got := []string{articles[0].User.Name, articles[1].User.Name, articles[2].User.Name}; !slices.Equal(got, []string{"Held", "Taylor", "Abigail"}) || queries.Load() != 1 {
+		t.Errorf("LoadManyMissing loaded the users %v in %d queries, want Held kept and the others loaded in 1", got, queries.Load())
+	}
+
+	queries.Store(0)
+	if err := model.LoadManyMissing(ctx, conn, articles, "user"); err != nil || queries.Load() != 0 {
+		t.Errorf("LoadManyMissing ran %d queries (%v) when every article held its user, want none", queries.Load(), err)
+	}
+
+	// A nested load loads the comments of every article, including the
+	// articles that Taylor already held.
+	users := []User{b.taylor, b.abigail}
+	users[0].Articles = []Article{b.hello}
+	queries.Store(0)
+	if err := model.LoadManyMissing(ctx, conn, users, "articles.comments"); err != nil {
+		t.Fatal(err)
+	}
+	if len(users[0].Articles) != 1 || len(users[0].Articles[0].Comments) != 3 || len(users[1].Articles) != 1 || len(users[1].Articles[0].Comments) != 1 || queries.Load() != 2 {
+		t.Errorf("LoadManyMissing loaded %+v in %d queries, want Taylor's held article and Abigail's loaded one with their comments in 2", users, queries.Load())
+	}
+
+	hello := b.hello
+	hello.Tags = []Tag{{Name: "held"}}
+	if err := model.LoadMissing(ctx, conn, &hello, "tags", "user"); err != nil || len(hello.Tags) != 1 || hello.User == nil || hello.User.Name != "Taylor" {
+		t.Errorf("LoadMissing loaded the tags %v and the user %v (%v), want the held tag kept and Taylor loaded", hello.Tags, hello.User, err)
 	}
 }
 

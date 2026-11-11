@@ -42,7 +42,7 @@ func Detach[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, k
 	return conn.Table(join.table).Where(join.parentColumn, "=", join.key).WhereIn(join.relatedColumn, keys).Delete(ctx)
 }
 
-// Changes are the keys that [Sync] linked and unlinked.
+// Changes are the keys that [Sync] or [Toggle] linked and unlinked.
 type Changes[K any] struct {
 	Attached []K `json:"attached"`
 	Detached []K `json:"detached"`
@@ -56,19 +56,8 @@ type Changes[K any] struct {
 //
 // An empty list unlinks every related model.
 func Sync[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, keys []K) (Changes[K], error) {
-	changes := Changes[K]{Attached: []K{}, Detached: []K{}}
-	join, err := joinOf(m, relation, "Sync")
-	if err != nil {
-		return changes, err
-	}
-
-	err = conn.Transaction(ctx, func(tx *db.DB) error {
-		var linked []K
-		err := tx.Table(join.table).Where(join.parentColumn, "=", join.key).OrderBy(join.relatedColumn).Pluck(ctx, join.relatedColumn, &linked)
-		if err != nil {
-			return err
-		}
-
+	return relink(ctx, conn, m, relation, "Sync", func(linked []K) Changes[K] {
+		changes := Changes[K]{Attached: []K{}, Detached: []K{}}
 		wanted := map[string]bool{}
 		for _, key := range keys {
 			wanted[keyString(key)] = true
@@ -88,6 +77,57 @@ func Sync[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, key
 			}
 		}
 
+		return changes
+	})
+}
+
+// Toggle flips whether the model links to each related model whose key is
+// given, such as the tags a user clicks on and off. It detaches the keys
+// that are linked and attaches the others, in a transaction:
+//
+//	changes, err := model.Toggle(ctx, conn, &post, "tags", []int64{tag.ID})
+func Toggle[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, keys []K) (Changes[K], error) {
+	return relink(ctx, conn, m, relation, "Toggle", func(linked []K) Changes[K] {
+		changes := Changes[K]{Attached: []K{}, Detached: []K{}}
+		isLinked := map[string]bool{}
+		for _, key := range linked {
+			isLinked[keyString(key)] = true
+		}
+		handled := map[string]bool{}
+		for _, key := range keys {
+			if handled[keyString(key)] {
+				continue
+			}
+			handled[keyString(key)] = true
+			if isLinked[keyString(key)] {
+				changes.Detached = append(changes.Detached, key)
+			} else {
+				changes.Attached = append(changes.Attached, key)
+			}
+		}
+
+		return changes
+	})
+}
+
+// relink reads the keys the model links to, and attaches and detaches the
+// keys that change returns for them, in a transaction.
+func relink[T, K any](ctx context.Context, conn *db.DB, m *T, relation, operation string, change func(linked []K) Changes[K]) (Changes[K], error) {
+	none := Changes[K]{Attached: []K{}, Detached: []K{}}
+	join, err := joinOf(m, relation, operation)
+	if err != nil {
+		return none, err
+	}
+
+	var changes Changes[K]
+	err = conn.Transaction(ctx, func(tx *db.DB) error {
+		var linked []K
+		err := tx.Table(join.table).Where(join.parentColumn, "=", join.key).OrderBy(join.relatedColumn).Pluck(ctx, join.relatedColumn, &linked)
+		if err != nil {
+			return err
+		}
+		changes = change(linked)
+
 		if _, err := Detach(ctx, tx, m, relation, changes.Detached...); err != nil {
 			return err
 		}
@@ -95,7 +135,7 @@ func Sync[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, key
 		return Attach(ctx, tx, m, relation, changes.Attached...)
 	})
 	if err != nil {
-		return Changes[K]{Attached: []K{}, Detached: []K{}}, err
+		return none, err
 	}
 
 	return changes, nil
