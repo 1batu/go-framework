@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -301,25 +302,30 @@ func (r *Request) FullURL() string {
 }
 
 // FullURLWithQuery returns the request's URL with the given values set in
-// its query string.
+// its query string. Setting tags also replaces tags[] and tags[0].
 func (r *Request) FullURLWithQuery(values url.Values) string {
-	query := r.URL.Query()
-	for key, value := range values {
-		query[key] = value
-	}
+	query := withoutParams(r.URL.Query(), slices.Collect(maps.Keys(values)))
+	maps.Copy(query, values)
 
 	return r.withQuery(query.Encode())
 }
 
 // FullURLWithoutQuery returns the request's URL without the given query
-// parameters.
+// parameters. Removing tags also removes tags[] and tags[0].
 func (r *Request) FullURLWithoutQuery(keys ...string) string {
-	query := r.URL.Query()
-	for _, key := range keys {
-		query.Del(key)
-	}
+	return r.withQuery(withoutParams(r.URL.Query(), keys).Encode())
+}
 
-	return r.withQuery(query.Encode())
+// withoutParams removes the parameters named names from query, including
+// the bracketed fields of each, such as tags[] for tags.
+func withoutParams(query url.Values, names []string) url.Values {
+	maps.DeleteFunc(query, func(key string, _ []string) bool {
+		return slices.ContainsFunc(names, func(name string) bool {
+			return key == name || strings.HasPrefix(key, name+"[")
+		})
+	})
+
+	return query
 }
 
 func (r *Request) withQuery(query string) string {
@@ -379,13 +385,22 @@ func (r *Request) WantsJSON() bool {
 	return len(accepted) > 0 && isJSON(accepted[0])
 }
 
-// Accepts reports whether the request accepts one of the content types.
+// Accepts reports whether the request accepts one of the content types. A
+// request without an Accept header accepts anything.
 func (r *Request) Accepts(contentTypes ...string) bool {
-	return r.Prefers(contentTypes...) != ""
+	accepted := r.accepted()
+
+	return len(accepted) == 0 || slices.ContainsFunc(accepted, func(accept string) bool {
+		return slices.ContainsFunc(contentTypes, func(contentType string) bool {
+			return acceptMatches(accept, contentType)
+		})
+	})
 }
 
 // Prefers returns the content type the request likes most among the given,
-// or "" when it accepts none of them.
+// or "" when it accepts none of them. A request that asks for a more
+// specific type of one, such as application/vnd.api+json for
+// application/json, prefers it.
 func (r *Request) Prefers(contentTypes ...string) string {
 	accepted := r.accepted()
 	if len(accepted) == 0 {
@@ -394,7 +409,7 @@ func (r *Request) Prefers(contentTypes ...string) string {
 
 	for _, accept := range accepted {
 		for _, contentType := range contentTypes {
-			if acceptMatches(accept, contentType) {
+			if acceptMatches(accept, contentType) || acceptMatches(contentType, accept) {
 				return contentType
 			}
 		}

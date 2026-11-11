@@ -640,8 +640,12 @@ func TestInputAccessors(t *testing.T) {
 	c.PostJSON("/?q=shoes", map[string]any{
 		"user":   map[string]any{"name": "Taylor", "age": 38, "admin": true},
 		"empty":  "",
+		"blank":  "  ",
+		"none":   []any{},
 		"agreed": "on",
 		"count":  "12",
+		"price":  " 9.5",
+		"nan":    "NaN",
 	}).AssertNoContent()
 
 	checks := map[string]bool{
@@ -651,6 +655,9 @@ func TestInputAccessors(t *testing.T) {
 		`Int("user.age")`:          r.Int("user.age") == 38,
 		`Int("count")`:             r.Int("count") == 12,
 		`Int("user.name")`:         r.Int("user.name") == 0,
+		`Float("price")`:           r.Float("price") == 9.5,
+		`Float("user.age")`:        r.Float("user.age") == 38,
+		`Float("nan")`:             r.Float("nan") == 0,
 		`Bool("user.admin")`:       r.Bool("user.admin"),
 		`Bool("agreed")`:           r.Bool("agreed"),
 		`!Bool("user.name")`:       !r.Bool("user.name"),
@@ -662,6 +669,9 @@ func TestInputAccessors(t *testing.T) {
 		`Missing("nope")`:          r.Missing("nope"),
 		`Has("empty")`:             r.Has("empty"),
 		`!Filled("empty")`:         !r.Filled("empty"),
+		`!Filled("blank")`:         !r.Filled("blank"),
+		`!Filled("none")`:          !r.Filled("none"),
+		`Filled("user")`:           r.Filled("user"),
 		`Filled("user.name")`:      r.Filled("user.name"),
 		`!IsSecure()`:              !r.IsSecure(),
 		`Is("/")`:                  r.Is("/"),
@@ -677,7 +687,7 @@ func TestInputAccessors(t *testing.T) {
 	if diff := cmp.Diff(map[string]any{"q": "shoes", "user": map[string]any{"name": "Taylor"}}, r.Only("q", "user.name", "nope")); diff != "" {
 		t.Errorf("Only differs (-want +got):\n%s", diff)
 	}
-	if diff := cmp.Diff(map[string]any{"q": "shoes", "empty": ""}, r.Except("user", "agreed", "count")); diff != "" {
+	if diff := cmp.Diff(map[string]any{"q": "shoes", "empty": ""}, r.Except("user", "blank", "none", "agreed", "count", "price", "nan")); diff != "" {
 		t.Errorf("Except differs (-want +got):\n%s", diff)
 	}
 
@@ -961,16 +971,16 @@ func TestUploadsAreSniffedAndRemovedAfterTheResponse(t *testing.T) {
 
 func TestContentNegotiation(t *testing.T) {
 	c := client(t, func(r *web.Request) *web.Response {
-		return web.Text(fmt.Sprintf("expects=%t wants=%t prefers=%s", r.ExpectsJSON(), r.WantsJSON(), r.Prefers("text/html", "application/json")))
+		return web.Text(fmt.Sprintf("expects=%t wants=%t prefers=%s accepts=%t", r.ExpectsJSON(), r.WantsJSON(), r.Prefers("text/html", "application/json"), r.Accepts("application/json")))
 	})
 
 	for accept, want := range map[string]string{
-		"":                                    "expects=false wants=false prefers=text/html",
-		"text/html, application/json;q=0.9":   "expects=false wants=false prefers=text/html",
-		"application/json;q=0.9, text/html":   "expects=false wants=false prefers=text/html",
-		"application/vnd.api+json, text/html": "expects=true wants=true prefers=text/html",
-		"application/json":                    "expects=true wants=true prefers=application/json",
-		"image/png":                           "expects=false wants=false prefers=",
+		"":                                    "expects=false wants=false prefers=text/html accepts=true",
+		"text/html, application/json;q=0.9":   "expects=false wants=false prefers=text/html accepts=true",
+		"application/json;q=0.9, text/html":   "expects=false wants=false prefers=text/html accepts=true",
+		"application/vnd.api+json, text/html": "expects=true wants=true prefers=application/json accepts=false",
+		"application/json":                    "expects=true wants=true prefers=application/json accepts=true",
+		"image/png":                           "expects=false wants=false prefers= accepts=false",
 	} {
 		if got := c.WithHeader("Accept", accept).Get("/").Body; got != want {
 			t.Errorf("Accept %q gives %q, want %q", accept, got, want)
@@ -1149,6 +1159,17 @@ func TestNewRequestWrapsAStandardRequestForAUnitTest(t *testing.T) {
 
 	if r.Query("tab") != "posts" || r.Hostname() != "example.com" || len(r.ID()) != 32 || !r.Is("users/*") || r.Is("posts/*") {
 		t.Errorf("unexpected request: tab=%q host=%q id=%q", r.Query("tab"), r.Hostname(), r.ID())
+	}
+}
+
+func TestChangingTheQueryReplacesAParametersBracketedFields(t *testing.T) {
+	r := web.NewRequest(httptest.NewRequest(http.MethodGet, "http://example.com/posts?page=2&tags[]=go&tags[]=php&tagline=new", nil))
+
+	if got, want := r.FullURLWithQuery(url.Values{"tags": {"rust"}}), "http://example.com/posts?page=2&tagline=new&tags=rust"; got != want {
+		t.Errorf("FullURLWithQuery gives %s, want %s", got, want)
+	}
+	if got, want := r.FullURLWithoutQuery("tags", "page"), "http://example.com/posts?tagline=new"; got != want {
+		t.Errorf("FullURLWithoutQuery gives %s, want %s", got, want)
 	}
 }
 

@@ -2,6 +2,7 @@ package web
 
 import (
 	"maps"
+	"math"
 	"net/url"
 	"slices"
 	"strconv"
@@ -219,6 +220,24 @@ func (r *Request) Int(key string) int {
 	return 0
 }
 
+// Float returns the input at key as a float64, or 0 when it isn't a number.
+// For a default, use cmp.Or(r.Float("max_price"), 100).
+func (r *Request) Float(key string) float64 {
+	switch value := r.Input(key).(type) {
+	case string:
+		number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err == nil && !math.IsInf(number, 0) && !math.IsNaN(number) {
+			return number
+		}
+	case float64:
+		return value
+	case int64:
+		return float64(value)
+	}
+
+	return 0
+}
+
 // Bool reports whether the input at key is true, 1, "1", "true", "on", or
 // "yes", which covers checkboxes and JSON alike.
 func (r *Request) Bool(key string) bool {
@@ -254,12 +273,21 @@ func (r *Request) Missing(key string) bool {
 	return !r.Has(key)
 }
 
-// Filled reports whether the input has key with a value other than nil and
-// the empty string.
+// Filled reports whether the input has key with a value that isn't blank:
+// nil, a string of only white space, or an empty list or object.
 func (r *Request) Filled(key string) bool {
-	value := r.Input(key)
+	switch value := r.Input(key).(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(value) != ""
+	case []any:
+		return len(value) > 0
+	case map[string]any:
+		return len(value) > 0
+	}
 
-	return value != nil && value != ""
+	return true
 }
 
 // Only returns the input at the given keys, leaving out those it lacks.
