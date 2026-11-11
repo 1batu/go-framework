@@ -9,9 +9,10 @@
 //		})
 //	}
 //
-// [Run] reads the command from the command line: serve, which is the default,
-// route:list, or key:generate. The application is also a plain handler, so
-// [http.Server] and [net/http/httptest] take it as it is.
+// [Run] reads the command from the command line, such as serve, which is the
+// default, migrate, or one of the application's own [Command] values. The
+// application is also a plain handler, so [http.Server] and
+// [net/http/httptest] take it as it is.
 package laravel
 
 import (

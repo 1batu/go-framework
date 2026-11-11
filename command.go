@@ -11,12 +11,15 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/internal/console"
@@ -32,7 +35,8 @@ import (
 //
 // When the application can't be built or the command fails, Run prints the
 // error to standard error and exits with status 1, or with status 2 when the
-// command line is wrong.
+// command line is wrong. A command that stops because the process was told
+// to stop exits with status 130 and prints nothing.
 func Run(options Options) {
 	app, err := New(options)
 	if err == nil {
@@ -42,7 +46,10 @@ func Run(options Options) {
 		return
 	}
 
-	if errors.Is(err, errCancelled) {
+	switch {
+	case errors.Is(err, errInterrupted):
+		os.Exit(130)
+	case errors.Is(err, errCancelled):
 		os.Exit(1)
 	}
 	console.New(os.Stdout, os.Stderr).Error(err.Error())
@@ -55,6 +62,10 @@ func Run(options Options) {
 // Run runs the command the command line names and returns when it is done.
 // With no command it serves the application until ctx is done or the
 // process is told to stop.
+//
+// The command's context ends when the process gets SIGINT or SIGTERM, such
+// as when someone presses Ctrl+C, so the command may finish the work in
+// hand and return. A second signal ends the process at once.
 //
 // Run makes the application's logger the default one and sets the .env
 // file's variables in the process's environment, so call it from main,
@@ -73,6 +84,24 @@ func (a *App) Run(ctx context.Context) error {
 }
 
 func (a *App) run(ctx context.Context, program string, args []string, out *console.Output) error {
+	signalled, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// Once the first signal ends the context, a second ends the process.
+	context.AfterFunc(signalled, stop)
+
+	err := a.runCommand(signalled, program, args, out)
+	if errors.Is(err, context.Canceled) && signalled.Err() != nil && ctx.Err() == nil {
+		return errInterrupted
+	}
+
+	return err
+}
+
+// errInterrupted is a command that stopped because the process was told to
+// stop. It exits with status 130 and prints nothing more.
+var errInterrupted = errors.New("laravel: the command was interrupted")
+
+func (a *App) runCommand(ctx context.Context, program string, args []string, out *console.Output) error {
 	name := "serve"
 	switch {
 	case len(args) == 0:
@@ -185,6 +214,11 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 			run: func([]string) error { return a.generateKey(out, show, force) },
 		},
 		{
+			name:        "cache:clear",
+			description: "Clear the application cache",
+			run:         func([]string) error { return a.clearCache(ctx, out) },
+		},
+		{
 			name:        "migrate",
 			description: "Run the database migrations",
 			options:     []option{boolOption("force", "Run without asking in production, and create a missing database", &force)},
@@ -242,7 +276,9 @@ type Command struct {
 	Description string
 	// Run runs the command with the arguments after its name. Parse
 	// options with a flag.FlagSet of your own. The context ends when the
-	// process is told to stop. An error is printed and exits with status 1.
+	// process gets SIGINT or SIGTERM. An error is printed and exits with
+	// status 1, except one that wraps the context's error after a signal,
+	// which exits with status 130 and prints nothing.
 	Run func(ctx context.Context, app *App, args []string) error
 }
 
@@ -703,6 +739,19 @@ func (a *App) generateKey(out *console.Output, show, force bool) error {
 	}
 
 	out.Success("Application key set.")
+
+	return nil
+}
+
+func (a *App) clearCache(ctx context.Context, out *console.Output) error {
+	if err := a.Cache().Flush(ctx); err != nil {
+		return err
+	}
+
+	if _, ok := a.Cache().Store().(*cache.MemoryStore); ok {
+		out.Warn("The `memory` cache store only reaches this process, so other processes keep their entries.")
+	}
+	out.Success("Cache cleared.")
 
 	return nil
 }

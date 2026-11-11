@@ -5,6 +5,7 @@ package console
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -192,7 +193,8 @@ func (o *Output) message(marker string, tone Tone, message string) {
 // Confirm asks a yes or no question on stderr and returns the answer it
 // reads from Input. An empty answer, or no Input, is the default. An answer
 // is followed by a blank line, which separates it from what comes next.
-func (o *Output) Confirm(question string, fallback bool) (bool, error) {
+// When ctx ends first, such as on Ctrl+C, Confirm returns ctx's error.
+func (o *Output) Confirm(ctx context.Context, question string, fallback bool) (bool, error) {
 	if o.Input == nil {
 		return fallback, nil
 	}
@@ -211,7 +213,11 @@ func (o *Output) Confirm(question string, fallback bool) (bool, error) {
 
 	for {
 		io.WriteString(o.stderr, prompt)
-		line, err := o.input.ReadString('\n')
+		line, err := o.readLine(ctx)
+		if ctx.Err() != nil {
+			io.WriteString(o.stderr, "\n")
+			return false, ctx.Err()
+		}
 		answer := strings.ToLower(strings.TrimSpace(line))
 		switch {
 		case err != nil && !errors.Is(err, io.EOF):
@@ -234,6 +240,27 @@ func (o *Output) Confirm(question string, fallback bool) (bool, error) {
 			return fallback, nil
 		}
 		io.WriteString(o.stderr, Warning.Paint("  Answer yes or no.", o.Stderr)+"\n")
+	}
+}
+
+// readLine reads a line of Input, or returns early when ctx ends. The read
+// then stays blocked, so nothing may read Input again.
+func (o *Output) readLine(ctx context.Context) (string, error) {
+	type read struct {
+		line string
+		err  error
+	}
+	lines := make(chan read, 1)
+	go func() {
+		line, err := o.input.ReadString('\n')
+		lines <- read{line, err}
+	}()
+
+	select {
+	case r := <-lines:
+		return r.line, r.err
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 }
 

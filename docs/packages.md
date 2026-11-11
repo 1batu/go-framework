@@ -351,7 +351,7 @@ The application's `migrate` command runs them with the application's own, in nam
 <a name="commands"></a>
 ## Commands
 
-Add [commands](lifecycle.md#commands-of-your-own) with `app.Commands`. A command's `Run` receives the application, so it reads the same configuration and database as your routes:
+Add [commands](console.md#writing-commands) with `app.Commands`. A command's `Run` receives the application, so it reads the same configuration and database as your routes:
 
 ```go
 app.Commands(laravel.Command{

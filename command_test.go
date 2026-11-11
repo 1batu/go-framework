@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -332,7 +333,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		}
 		stdout, _, err := runCommand(t, app, args...)
 		if err != nil || !strings.HasPrefix(stdout, "Laravel for Go\n\nUsage: app [OPTIONS] <COMMAND>\n") ||
-			!strings.Contains(stdout, "\n  serve           Serve the application\n\n key\n  key:generate    Generate an application key\n\n make\n  make:migration  Create a migration\n\n migrate\n  migrate:fresh   Drop all tables and run every migration\n  migrate:status  Show whether each migration has run\n\n route\n  route:list      List registered routes\n") {
+			!strings.Contains(stdout, "\n  serve           Serve the application\n\n cache\n  cache:clear     Clear the application cache\n\n key\n  key:generate    Generate an application key\n\n make\n  make:migration  Create a migration\n\n migrate\n  migrate:fresh   Drop all tables and run every migration\n  migrate:status  Show whether each migration has run\n\n route\n  route:list      List registered routes\n") {
 			t.Errorf("%v printed %q with error %v", args, stdout, err)
 		}
 	}
@@ -688,5 +689,71 @@ func TestMigrateRunsThePackagesMigrationsInNameOrder(t *testing.T) {
 		"3 migrations ran.\n"
 	if err != nil || stderr != want {
 		t.Errorf("migrate printed:\n%s\nwith error %v, want:\n%s", stderr, err, want)
+	}
+}
+
+func TestCacheClearEmptiesTheCache(t *testing.T) {
+	app := application(t, t.TempDir(), nil)
+	if err := app.Cache().Put(t.Context(), "greeting", "hello", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr, err := runCommand(t, app, "cache:clear")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has, _ := app.Cache().Has(t.Context(), "greeting"); has {
+		t.Error("cache:clear kept the cached value")
+	}
+	want := "The `memory` cache store only reaches this process, so other processes keep their entries.\nCache cleared.\n"
+	if stderr != want {
+		t.Errorf("cache:clear printed %q, want %q", stderr, want)
+	}
+}
+
+func TestACommandsContextEndsWhenTheProcessIsToldToStop(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// finish is what the command returns once its context ends.
+		finish func(ctx context.Context) error
+		want   error
+	}{
+		{"returning the context's error", func(ctx context.Context) error { return fmt.Errorf("pruning: %w", ctx.Err()) }, errInterrupted},
+		{"finishing its work", func(context.Context) error { return nil }, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			started := make(chan struct{})
+			app, err := packagedApp(t, Command{
+				Name: "posts:prune",
+				Run: func(ctx context.Context, app *App, args []string) error {
+					close(started)
+					<-ctx.Done()
+
+					return test.finish(ctx)
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := runCommand(t, app, "posts:prune")
+				done <- err
+			}()
+			<-started
+			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+				t.Fatal(err)
+			}
+
+			select {
+			case err := <-done:
+				if !errors.Is(err, test.want) || (test.want == nil && err != nil) {
+					t.Errorf("the command returned %v, want %v", err, test.want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the command's context didn't end on SIGINT")
+			}
+		})
 	}
 }

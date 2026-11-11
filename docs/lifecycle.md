@@ -38,7 +38,7 @@ The application that `laravel.New` returns is an `http.Handler`. Nothing in it i
 <a name="running-a-command"></a>
 ### Running a command
 
-`Run` then reads the command from the command line. With no command it runs `serve`, which listens on `SERVER_HOST` and `SERVER_PORT` and answers requests until the process is told to stop. Other commands, such as `migrate` and `route:list`, do their work and return.
+`Run` then reads the command from the command line. With no command it runs `serve`, which listens on `SERVER_HOST` and `SERVER_PORT` and answers requests until the process is told to stop. Other [commands](console.md), such as `migrate` and `route:list`, do their work and return.
 
 Before it runs the command, `Run` makes the application's logger the default `slog` logger, and sets the variables from `.env` in the process's environment, so libraries that read the environment themselves see them too.
 
@@ -47,39 +47,11 @@ Before it runs the command, `Run` makes the application's logger the default `sl
 
 Not every job starts with a web request. You may need to delete stale drafts every night, or fix a few rows in production. Add a command for the job to `Commands` in `bootstrap/app.go`, and your application runs it by name, with the same configuration and database as your routes:
 
-```go
-package bootstrap
-
-import (
-	"context"
-	"time"
-
-	laravel "github.com/laravel/go-framework"
-
-	"app/routes"
-)
-
-func Options() laravel.Options {
-	return laravel.Options{
-		Routes: laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
-		Commands: []laravel.Command{{
-			Name:        "posts:prune",
-			Description: "Delete drafts that nobody has edited in a month",
-			Run: func(ctx context.Context, app *laravel.App, args []string) error {
-				_, err := app.DB().Exec(ctx, "delete from posts where published_at is null and updated_at < ?", time.Now().AddDate(0, -1, 0))
-
-				return err
-			},
-		}},
-	}
-}
-```
-
 ```shell
 go run . posts:prune
 ```
 
-`Run` receives the arguments after the command's name as they are. Parse options with a `flag.FlagSet` of your own. An error that `Run` returns is printed, and the command exits with status 1. `list` shows your commands with Laravel's, and a command with the same name as a [package's](packages.md#commands) replaces it.
+A command's context ends when the process is told to stop, as the server's does, so the command may finish the work in hand and return. The [console guide](console.md) covers writing, registering, and testing commands.
 
 <a name="handling-a-request"></a>
 ## Handling a request

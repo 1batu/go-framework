@@ -36,7 +36,7 @@ var migrationsDir = filepath.Join("database", "migrations")
 // migrate runs the pending migrations, or with fresh, drops every table and
 // runs every migration.
 func (a *App) migrate(ctx context.Context, out *console.Output, force, fresh bool) error {
-	if err := a.confirmInProduction(out, force); err != nil {
+	if err := a.confirmInProduction(ctx, out, force); err != nil {
 		return err
 	}
 	if err := a.createMissingDatabase(ctx, out, force); err != nil {
@@ -74,13 +74,13 @@ func (a *App) migrate(ctx context.Context, out *console.Output, force, fresh boo
 
 // confirmInProduction asks before a command changes a production database,
 // unless it was given --force.
-func (a *App) confirmInProduction(out *console.Output, force bool) error {
+func (a *App) confirmInProduction(ctx context.Context, out *console.Output, force bool) error {
 	if force || a.Config().App.Env != config.Production {
 		return nil
 	}
 
 	out.Warn("The application is in production.")
-	confirmed, err := out.Confirm("Are you sure you want to run this command?", false)
+	confirmed, err := out.Confirm(ctx, "Are you sure you want to run this command?", false)
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func (a *App) createMissingDatabase(ctx context.Context, out *console.Output, fo
 			return fmt.Errorf("database `%s` doesn't exist; use `--force` to create it", name)
 		}
 		out.Warn("The database `" + name + "` doesn't exist.")
-		create, err := out.Confirm("Would you like to create it?", true)
+		create, err := out.Confirm(ctx, "Would you like to create it?", true)
 		if err != nil {
 			return err
 		}

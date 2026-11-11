@@ -71,6 +71,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 ## Digging deeper
 
 - [Cache](cache.md)
+- [Console](console.md)
 - [Package development](packages.md)
 - [Rate limiting](rate-limiting.md)
 

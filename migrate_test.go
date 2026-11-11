@@ -6,11 +6,13 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -260,5 +262,47 @@ func TestMakeMigrationWritesTheFileAndListsIt(t *testing.T) {
 	}
 	if _, _, err := runCommand(t, app, "make:migration"); err == nil || !strings.HasPrefix(err.Error(), "missing required argument `<NAME>`") {
 		t.Errorf("make:migration without a name failed with %v", err)
+	}
+}
+
+func TestCtrlCStopsAPromptThatNobodyAnswers(t *testing.T) {
+	dir := t.TempDir()
+	app := migratingApp(t, dir, "sqlite:"+filepath.Join(dir, "database.sqlite"), config.Production, commandMigrations)
+
+	unanswered, _ := io.Pipe()
+	read, write := io.Pipe()
+	output := console.New(io.Discard, write)
+	output.Input = unanswered
+
+	done := make(chan error, 1)
+	go func() {
+		done <- app.run(t.Context(), "app", []string{"migrate"}, output)
+		write.Close()
+	}()
+
+	var printed []byte
+	for !bytes.Contains(printed, []byte("Are you sure")) {
+		chunk := make([]byte, 256)
+		n, err := read.Read(chunk)
+		if err != nil {
+			t.Fatalf("migrate stopped before it asked: %v", <-done)
+		}
+		printed = append(printed, chunk[:n]...)
+	}
+	go io.Copy(io.Discard, read)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, errInterrupted) {
+			t.Errorf("migrate returned %v, want errInterrupted", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the prompt kept waiting after SIGINT")
+	}
+	if has, err := app.DB().Schema().HasTable(t.Context(), "users"); err != nil || has {
+		t.Errorf("HasTable(users) = %t (%v) after Ctrl+C", has, err)
 	}
 }

@@ -17,6 +17,28 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
+// Serve answers requests at addr, such as ":8080", as the serve command
+// does, for a main of your own that runs the application alongside other
+// work:
+//
+//	app, err := laravel.New(bootstrap.Options())
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	defer app.Close()
+//
+//	if err := app.Serve(ctx, ":8080"); err != nil {
+//		log.Fatal(err)
+//	}
+//
+// It stops when ctx is done or the process is told to stop, and lets the
+// requests in progress finish first, as the serve command does. Unlike
+// [App.Run], it doesn't set the default logger or put the .env file's
+// variables in the process's environment.
+func (a *App) Serve(ctx context.Context, addr string) error {
+	return a.serve(ctx, addr, console.New(os.Stdout, os.Stderr))
+}
+
 // serve answers requests at addr until ctx is done or the process gets
 // SIGINT or SIGTERM. It then stops accepting connections and gives the
 // requests in progress the shutdown timeout to finish. A request still
