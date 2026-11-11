@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 
 	"github.com/a-h/templ"
@@ -29,6 +30,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/viewrequest"
+	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
@@ -107,29 +109,105 @@ func MethodField(method string) templ.Component {
 }
 
 // Old returns the value the user submitted for a field before a failed
-// validation, or else the fallback. Name a nested field with dots, as in
-// address.city. Password fields are never kept.
-func Old(ctx context.Context, field string, fallback ...string) string {
-	r := request(ctx, "Old")
-	if r.HasSession() {
-		// A field the user emptied is present as nil, and stays empty
-		// rather than showing the fallback again.
-		if value, ok := r.Session().OldInput(field); ok {
-			switch value := value.(type) {
-			case nil:
-				return ""
-			case string:
-				return value
-			default:
-				return fmt.Sprint(value)
-			}
-		}
+// validation, or else the fallback, such as the value a model holds:
+//
+//	<input name="pages" value={ view.Old(ctx, "pages", book.Pages) }/>
+//
+// A field the user emptied stays empty rather than showing the fallback. The
+// fallback is displayed as fmt.Sprint shows it, and a nil pointer shows
+// nothing. Name a nested field with dots, as in address.city. Password
+// fields are never kept.
+func Old(ctx context.Context, field string, fallback ...any) string {
+	if value, ok := oldInput(ctx, "Old", field); ok {
+		return display(value)
 	}
 	if len(fallback) > 0 {
-		return fallback[0]
+		return display(fallback[0])
 	}
 
 	return ""
+}
+
+// Selected reports whether an option's value is the field's choice: what the
+// user submitted before a failed validation, or else current, such as the
+// value a model holds. Use it for an <option>'s selected attribute:
+//
+//	<option value={ strconv.Itoa(rating) } selected?={ view.Selected(ctx, "rating", rating, book.Rating) }>{ rating }</option>
+//
+// Values match when they display the same, so the number 3 matches the
+// submitted text "3". When the choice is a list, such as a multiple select's,
+// any of its items may match.
+func Selected(ctx context.Context, field string, value, current any) bool {
+	return chosen(ctx, "Selected", field, value, current)
+}
+
+// Checked reports whether a checkbox or radio button is checked, as Selected
+// does for an option. For a single checkbox, current may be a bool:
+//
+//	<input type="hidden" name="published" value="0"/>
+//	<input type="checkbox" name="published" value="1" checked?={ view.Checked(ctx, "published", 1, post.Published) }/>
+//
+// A browser sends nothing for an unchecked box, so put a hidden field with
+// the same name before it, as above, to keep it unchecked after a failed
+// submission.
+func Checked(ctx context.Context, field string, value, current any) bool {
+	return chosen(ctx, "Checked", field, value, current)
+}
+
+// chosen reports whether value is the field's old input, or else current.
+func chosen(ctx context.Context, helper, field string, value, current any) bool {
+	choice, ok := oldInput(ctx, helper, field)
+	if !ok {
+		if checked, isBool := current.(bool); isBool {
+			return checked
+		}
+		choice = current
+	}
+
+	want := display(value)
+	if items := reflect.ValueOf(choice); items.Kind() == reflect.Slice && items.Type().Elem().Kind() != reflect.Uint8 {
+		for i := range items.Len() {
+			if display(items.Index(i).Interface()) == want {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	return display(choice) == want
+}
+
+// oldInput returns the field's old input, and whether the previous request
+// flashed the field.
+func oldInput(ctx context.Context, helper, field string) (any, bool) {
+	r := request(ctx, helper)
+	if !r.HasSession() {
+		return nil, false
+	}
+
+	return r.Session().OldInput(field)
+}
+
+// display returns a value as a form shows it: text as it is, nil and a nil
+// pointer as "", a pointer as what it points to, and anything else as
+// fmt.Sprint formats it.
+func display(value any) string {
+	switch value := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return value
+	}
+	if v := reflect.ValueOf(value); v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return ""
+		}
+
+		return display(v.Elem().Interface())
+	}
+
+	return fmt.Sprint(value)
 }
 
 // Error returns a field's first validation error, or "" when it has none.
@@ -158,15 +236,21 @@ func Errors(ctx context.Context, bag ...string) validation.Errors {
 	return r.Session().Errors(name)
 }
 
-// Session returns a value from the session, such as a flashed status
-// message, or nil when it's missing or the route has no session.
-func Session(ctx context.Context, key string) any {
+// Session returns the session's value at key as a T, such as a flashed
+// status message. It reports false when the key is missing, its value isn't
+// a T, or the route has no session:
+//
+//	if status, ok := view.Session[string](ctx, "status"); ok {
+//		<div class="alert">{ status }</div>
+//	}
+func Session[T any](ctx context.Context, key string) (T, bool) {
 	r := request(ctx, "Session")
 	if !r.HasSession() {
-		return nil
+		var zero T
+		return zero, false
 	}
 
-	return r.Session().Get(key)
+	return session.Value[T](r.Session(), key)
 }
 
 // Vite renders the tags that load Vite entry points: from the development

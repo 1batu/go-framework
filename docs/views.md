@@ -73,7 +73,7 @@ templ turns each `resources/views/greeting.templ` into Go code beside it, in `gr
 go generate ./...
 ```
 
-Commit the generated `_templ.go` files with your views, so `go build` and `go test` work in a fresh checkout. Run `go generate ./...` before you commit. `npm run dev` names each view in its Go file by its path from your project's root, so without it, your commit's views differ from what `go generate` writes.
+Commit the generated `_templ.go` files with your views, so `go build` and `go test` work in a fresh checkout. `npm run dev` and `go generate` write the same files, so either leaves your views ready to commit.
 
 templ's [editor support](https://templ.guide/developer-tools/ide-support) adds highlighting, completion, and formatting for `.templ` files to VS Code, GoLand, Neovim, and other editors.
 

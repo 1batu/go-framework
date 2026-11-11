@@ -83,6 +83,9 @@ func viewApp(debug bool) laravel.Options {
 				return web.NoContent()
 			})
 			route.View("/books/create", testviews.ErrorList())
+			notes := "Long"
+			route.View("/books/edit", testviews.BookForm(412, &notes, 2, true, []string{"go"}))
+			route.View("/books/new", testviews.BookForm(0, nil, 0, false, nil))
 			route.Get("/posts/{post}", func(*web.Request) *web.Response { return web.Text("post") }).Name("posts.show")
 			route.View("/about", testviews.About()).Middleware(web.MiddlewareFunc(shareUser))
 			route.Post("/status", func(r *web.Request) *web.Response {
@@ -265,4 +268,34 @@ func TestPagesReloadWhenTheApplicationOrATemplTextChanges(t *testing.T) {
 
 	// Outside debug mode there is no stream.
 	laraveltest.New(t, viewApp(false)).Get("/_laravel/reload").AssertNotFound()
+}
+
+func TestAFormShowsAModelsValuesUntilItsSubmitted(t *testing.T) {
+	client := laraveltest.New(t, viewApp(false)).WithHeader("Referer", "http://localhost/books/edit")
+
+	client.Get("/books/edit").AssertOK().
+		AssertSee(`<input name="pages" value="412">`).
+		AssertSee(`<input name="notes" value="Long">`).
+		AssertSee(`<option value="1">1</option><option value="2" selected>2</option><option value="3">3</option>`).
+		AssertSee(`<input type="checkbox" name="published" value="1" checked>`).
+		AssertSee(`value="go" checked><input type="checkbox" name="tags[]" value="php"><input type="checkbox" name="tags[]" value="rust">`)
+	client.Get("/books/new").AssertOK().
+		AssertSee(`<input name="notes" value="">`).
+		AssertSee(`<option value="0" selected>0</option>`).
+		AssertSee(`<input type="checkbox" name="published" value="1">`)
+
+	client.Post("/books", url.Values{
+		"pages":     {"9"},
+		"notes":     {""},
+		"rating":    {"3"},
+		"published": {"0"},
+		"tags[]":    {"php", "rust"},
+	}).AssertRedirect("/books/edit")
+
+	client.Get("/books/edit").AssertOK().
+		AssertSee(`<input name="pages" value="9">`).
+		AssertSee(`<input name="notes" value="">`).
+		AssertSee(`<option value="2">2</option><option value="3" selected>3</option>`).
+		AssertSee(`<input type="checkbox" name="published" value="1">`).
+		AssertSee(`value="go"><input type="checkbox" name="tags[]" value="php" checked><input type="checkbox" name="tags[]" value="rust" checked>`)
 }

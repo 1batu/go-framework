@@ -321,10 +321,12 @@ The `view` package has functions for the work most pages share, such as loading 
 | `@view.CSRFField()` | The hidden `_token` field for a form |
 | `view.CSRFToken(ctx)` | The CSRF token itself |
 | `@view.MethodField("PUT")` | The hidden `_method` field that makes a form's POST act as `PUT` |
-| `view.Old(ctx, "title")`, `view.Old(ctx, "title", "Untitled")` | The value the user submitted before a failed validation, or a default |
+| `view.Old(ctx, "title")`, `view.Old(ctx, "title", post.Title)` | The value the user submitted before a failed validation, or a default |
+| `view.Selected(ctx, "rating", 3, book.Rating)` | Whether an option is the field's choice, from old input or the current value |
+| `view.Checked(ctx, "tags", "go", post.Tags)` | Whether a checkbox or radio button is checked, the same way |
 | `view.Error(ctx, "title")` | The field's first validation error, or `""` |
 | `view.Errors(ctx)` | Every field's validation errors, in the order the form declares its fields |
-| `view.Session(ctx, "status")` | A value from the session |
+| `view.Session[string](ctx, "status")` | A value from the session, and whether it's there |
 | `view.Config(ctx)` | The application's [configuration](configuration.md) |
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
 | `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |
@@ -386,7 +388,36 @@ if message := view.Error(ctx, "title"); message != "" {
 }
 ```
 
-Name a nested field with dots, as in `view.Old(ctx, "address.city")`. `view.Old` never returns password fields. The default fills a form that hasn't been submitted, such as an edit form's current value, so a field the user emptied stays empty after a failed submission.
+Name a nested field with dots, as in `view.Old(ctx, "address.city")`. `view.Old` never returns password fields.
+
+An edit form starts with the record's current values. Give `view.Old` the value as its default, whatever its type, and it shows the value until the form is submitted. A number shows as text, and a `nil` pointer shows nothing. After a failed submission, the field shows what the user typed, and a field the user emptied stays empty:
+
+```templ
+<input name="title" value={ view.Old(ctx, "title", book.Title) }/>
+<input name="pages" value={ view.Old(ctx, "pages", book.Pages) }/>
+<textarea name="notes">{ view.Old(ctx, "notes", book.Notes) }</textarea>
+```
+
+For a select, `view.Selected` reports whether an option is the field's choice: what the user submitted, or else the current value. For checkboxes and radio buttons, `view.Checked` does the same. Values match when they display the same, so the number `3` matches the submitted text `"3"`, and a list, such as a post's tags, matches any of its items:
+
+```templ
+<select name="rating">
+	for rating := range 6 {
+		<option value={ strconv.Itoa(rating) } selected?={ view.Selected(ctx, "rating", rating, book.Rating) }>{ rating }</option>
+	}
+</select>
+
+for _, tag := range allTags {
+	<input type="checkbox" name="tags[]" value={ tag } checked?={ view.Checked(ctx, "tags", tag, post.Tags) }/>
+}
+```
+
+A single checkbox may take a `bool` as its current value. A browser sends nothing for a box that isn't checked, so put a hidden field with the same name before the box. After a failed submission, the box then stays unchecked if the user unchecked it:
+
+```templ
+<input type="hidden" name="published" value="0"/>
+<input type="checkbox" name="published" value="1" checked?={ view.Checked(ctx, "published", 1, post.Published) }/>
+```
 
 To list every message above the form, loop over `view.Errors`. It lists the fields in the order your form's struct declares them, so the list reads top to bottom like the form:
 
@@ -407,15 +438,15 @@ For a form whose errors go in a [named bag](validation.md#pages-with-several-for
 <a name="session-data"></a>
 ### Session data
 
-`view.Session` reads a value from the session, such as a status message that a redirect [flashed](responses.md#redirecting-with-flashed-session-data). It returns `nil` for a missing value, so check its type:
+`view.Session` reads a value from the session, such as a status message that a redirect [flashed](responses.md#redirecting-with-flashed-session-data). Name the value's type in brackets, as `session.Value` does in a handler. The second result reports whether the session has a value of that type:
 
 ```templ
-if status, ok := view.Session(ctx, "status").(string); ok {
+if status, ok := view.Session[string](ctx, "status"); ok {
 	<div class="alert">{ status }</div>
 }
 ```
 
-`view.CSRFField`, `view.Old`, `view.Error`, and `view.Session` need a session, so they render nothing, or return nothing, on routes outside the `web` group.
+`view.CSRFField`, `view.Old`, `view.Selected`, `view.Checked`, `view.Error`, and `view.Session` need a session, so they render nothing, or return nothing, on routes outside the `web` group.
 
 <a name="functions-of-your-own"></a>
 ## Functions of your own

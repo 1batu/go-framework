@@ -4,6 +4,7 @@ package testviews
 import (
 	"context"
 	"net/http"
+	"strconv"
 
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/view"
@@ -68,7 +69,7 @@ templ filters() {
 templ About() {
 	@Layout(view.Config(ctx).App.Name, nil) {
 		<p>About us, at { view.URL(ctx, "/about") }</p>
-		if status, ok := view.Session(ctx, "status").(string); ok {
+		if status, ok := view.Session[string](ctx, "status"); ok {
 			<div class="alert">{ status }</div>
 		}
 		<p>Signed in as { user(ctx) }</p>
@@ -82,6 +83,23 @@ func user(ctx context.Context) string {
 	name, _ := ctx.Value(UserKey{}).(string)
 
 	return name
+}
+
+// BookForm fills each field from a book, or from old input after a failed
+// submission.
+templ BookForm(pages int, notes *string, rating int, published bool, tags []string) {
+	<input name="pages" value={ view.Old(ctx, "pages", pages) }/>
+	<input name="notes" value={ view.Old(ctx, "notes", notes) }/>
+	<select name="rating">
+		for r := range 4 {
+			<option value={ strconv.Itoa(r) } selected?={ view.Selected(ctx, "rating", r, rating) }>{ r }</option>
+		}
+	</select>
+	<input type="hidden" name="published" value="0"/>
+	<input type="checkbox" name="published" value="1" checked?={ view.Checked(ctx, "published", 1, published) }/>
+	for _, tag := range []string{"go", "php", "rust"} {
+		<input type="checkbox" name="tags[]" value={ tag } checked?={ view.Checked(ctx, "tags", tag, tags) }/>
+	}
 }
 
 // ErrorList lists a form's errors above it, as a page does.
