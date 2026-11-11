@@ -44,11 +44,19 @@ func Stream(produce func(w io.Writer) error) *Response {
 }
 
 // StreamJSON returns a JSON array that is sent item by item, so a long list
-// needn't fit in memory.
-func StreamJSON[T any](items iter.Seq[T]) *Response {
+// needn't fit in memory, such as a model query's LazyByID:
+//
+//	return web.StreamJSON(model.Query[models.User](r.DB()).LazyByID(r.Context(), 500))
+//
+// An error from items is reported, as [Stream] reports one, and the
+// response ends abruptly, so the client can tell the list was cut short.
+func StreamJSON[T any](items iter.Seq2[T, error]) *Response {
 	res := Stream(func(w io.Writer) error {
 		separator := "["
-		for item := range items {
+		for item, err := range items {
+			if err != nil {
+				return err
+			}
 			encoded, err := json.Marshal(item)
 			if err != nil {
 				return fmt.Errorf("web: encoding a JSON stream's item: %w", err)

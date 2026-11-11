@@ -276,19 +276,22 @@ The route's [timeout](routing.md#timeouts) covers the handler and not the stream
 <a name="streamed-json-responses"></a>
 ### Streamed JSON responses
 
-A long list doesn't have to fit in memory to be sent as JSON. `web.StreamJSON` takes an iterator and sends a JSON array one item at a time. Here, `store.EachUser` returns an `iter.Seq[models.User]`:
+A long list doesn't have to fit in memory to be sent as JSON. `web.StreamJSON` takes an iterator, such as a model query's [`LazyByID`](models.md#chunking-and-streaming), and sends a JSON array one item at a time:
 
 ```go
 import (
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
 
-	"app/store"
+	"app/models"
 )
 
 func Index(r *web.Request) *web.Response {
-	return web.StreamJSON(store.EachUser(r.Context()))
+	return web.StreamJSON(model.Query[models.User](r.DB()).LazyByID(r.Context(), 500))
 }
 ```
+
+When a query fails part way, Laravel reports the error and cuts the response short, so the client can tell the list is incomplete.
 
 <a name="event-streams"></a>
 ### Event streams

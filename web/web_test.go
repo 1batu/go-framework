@@ -1048,19 +1048,52 @@ func TestFilesAnswerRangeRequestsAndDownloadsAreNamed(t *testing.T) {
 	}
 }
 
+func TestAJSONStreamThatFailsIsReportedAndCutShort(t *testing.T) {
+	failure := errors.New("the connection to the database was lost")
+	k, _ := kernel(func(*web.Request) *web.Response {
+		return web.StreamJSON(func(yield func(int, error) bool) {
+			_ = yield(1, nil) && yield(0, failure)
+		})
+	})
+
+	reported := make(chan error, 1)
+	k.Errors.Report = func(_ *web.Request, err error) { reported <- err }
+	server := httptest.NewServer(k)
+	defer server.Close()
+
+	res, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+
+	if err == nil || string(body) != "[1" {
+		t.Errorf("read %q with error %v, want [1 cut short", body, err)
+	}
+	select {
+	case err := <-reported:
+		if err != failure {
+			t.Errorf("reported %v, want %v", err, failure)
+		}
+	case <-time.After(time.Second):
+		t.Error("the stream's error wasn't reported")
+	}
+}
+
 func TestStreamsSendTheirBodyAsItIsMade(t *testing.T) {
 	c := client(t, func(r *web.Request) *web.Response {
 		switch r.URL.Path {
 		case "/json":
-			return web.StreamJSON(func(yield func(map[string]int) bool) {
+			return web.StreamJSON(func(yield func(map[string]int, error) bool) {
 				for id := range 3 {
-					if !yield(map[string]int{"id": id}) {
+					if !yield(map[string]int{"id": id}, nil) {
 						return
 					}
 				}
 			})
 		case "/empty":
-			return web.StreamJSON(func(func(int) bool) {})
+			return web.StreamJSON(func(func(int, error) bool) {})
 		case "/events":
 			return web.Events(func(yield func(web.Event) bool) {
 				_ = yield(web.Event{Data: "one\ntwo"}) &&
