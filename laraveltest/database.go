@@ -144,9 +144,32 @@ type setup struct {
 func once(key string, run func(s *setup)) *setup {
 	value, _ := prepared.LoadOrStore(key, &setup{})
 	s := value.(*setup)
-	s.once.Do(func() { run(s) })
+	s.once.Do(func() {
+		setups <- func() { run(s) }
+		<-setupDone
+	})
 
 	return s
+}
+
+// setups runs each binary's setup on a goroutine that init starts, outside
+// any synctest bubble. The first test to need a database may run in a
+// bubble, and a pool opened in a bubble belongs to it: the pool that holds
+// the claimed copy outlives the test, and the bubble would deadlock waiting
+// for its goroutines. Both channels are made outside the bubbles too, which
+// lets a bubbled test send on them.
+var (
+	setups    = make(chan func())
+	setupDone = make(chan struct{})
+)
+
+func init() {
+	go func() {
+		for run := range setups {
+			run()
+			setupDone <- struct{}{}
+		}
+	}()
 }
 
 // migrateOnce runs the pending migrations on the database at databaseURL

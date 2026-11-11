@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/db"
@@ -354,4 +356,34 @@ func TestAFailedDatabaseAssertionShowsTheTablesRows(t *testing.T) {
 			t.Errorf("failure %d is:\n%s\nwant:\n%s", i, failing.failures[i], want[i])
 		}
 	}
+}
+
+// TestHelperClaimsACopyInABubble is a test binary whose first claim on a
+// copy of the test database happens in a synctest bubble, for
+// TestRefreshDatabaseClaimsACopyInABubble.
+func TestHelperClaimsACopyInABubble(t *testing.T) {
+	if os.Getenv("LARAVELTEST_BUBBLE") == "" {
+		t.Skip("run by TestRefreshDatabaseClaimsACopyInABubble")
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		client := laraveltest.New(t, flights(""), laraveltest.RefreshDatabase)
+		client.PostJSON("/api/flights", map[string]any{"name": "LAX"}).AssertNoContent()
+
+		time.Sleep(time.Hour)
+		client.AssertDatabaseCount("laraveltest_flights", 1)
+	})
+}
+
+func TestRefreshDatabaseClaimsACopyInABubble(t *testing.T) {
+	servers(t, "laraveltest_bubble", func(t *testing.T, serverURL, databaseURL string) {
+		name := strings.TrimPrefix(must(url.Parse(databaseURL)).Path, "/")
+		dropCopies(t, serverURL, name)
+
+		helper := exec.Command(os.Args[0], "-test.run=^TestHelperClaimsACopyInABubble$", "-test.count=1")
+		helper.Env = append(os.Environ(), "LARAVELTEST_BUBBLE=1", "DATABASE_URL="+databaseURL)
+		if output, err := helper.CombinedOutput(); err != nil {
+			t.Fatalf("the test in a bubble failed: %v\n%s", err, output)
+		}
+	})
 }

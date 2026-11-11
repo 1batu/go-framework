@@ -316,3 +316,33 @@ func TestUnsubscribeLinksAreSigned(t *testing.T) {
 	client.Get(strings.Replace(body.URL, "/unsubscribe/1", "/unsubscribe/2", 1)).AssertForbidden()
 }
 ```
+
+To test that a link from `TemporarySignedRoute` expires, run the test in a [`synctest`](https://pkg.go.dev/testing/synctest) bubble, where `time.Sleep` moves the clock forward at once. Tests that use [`RefreshDatabase`](testing.md#refreshing-the-database) work in a bubble too. Say `POST /invoices/7/share` answers with a link that works for 30 minutes:
+
+```go
+package routes_test
+
+import (
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
+func TestSharedInvoiceLinksExpire(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := laraveltest.New(t, bootstrap.Options())
+
+		var body struct {
+			URL string `json:"url"`
+		}
+		client.Post("/invoices/7/share", nil).AssertCreated().JSON(&body)
+
+		time.Sleep(31 * time.Minute)
+		client.Get(body.URL).AssertForbidden().AssertSee("This link has expired.")
+	})
+}
+```
