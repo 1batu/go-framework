@@ -33,7 +33,7 @@ templ Greeting(name string) {
 }
 ```
 
-This page covers creating views and giving them data. To learn the template syntax itself, such as layouts, components, and Laravel's helpers, see [Templates](templates.md).
+This page covers creating views and giving them data. To learn the template syntax itself, such as layouts, components, and Laravel's helpers, see [Templates](templates.md). To give each page its own title, description, and social tags, see [Head metadata](head.md).
 
 Many applications write their pages in React, Vue, or Svelte instead, as the skeleton does. [Inertia](inertia.md) renders those pages from your handlers, and uses one view, `views.App`, as the HTML document around them.
 

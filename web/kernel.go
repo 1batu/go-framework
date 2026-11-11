@@ -24,6 +24,7 @@ import (
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/vite"
 )
@@ -46,6 +47,8 @@ type Kernel struct {
 	Handler Handler
 	// Errors customizes how errors are reported and rendered.
 	Errors Errors
+	// Head is the head metadata every page starts from.
+	Head head.Config
 	// Logger receives the request log and reported errors. Nil means
 	// [slog.Default].
 	Logger *slog.Logger
@@ -248,6 +251,11 @@ func (k *Kernel) request(hr *http.Request) *Request {
 	hr = hr.WithContext(context.WithValue(ctx, requestIDKey{}, id))
 	ip, secure := k.Proxies.apply(hr)
 	k.trimTrailingSlashes(hr)
+	scheme := "http"
+	if secure {
+		scheme = "https"
+	}
+	hr = hr.WithContext(head.NewContext(hr.Context(), k.Head, head.Page{Name: cfg.App.Name, Root: scheme + "://" + hr.Host, URL: hr.URL}))
 
 	cookies := hr.Cookies()
 	for _, c := range cookies {

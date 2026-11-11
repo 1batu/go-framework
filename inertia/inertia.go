@@ -25,6 +25,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
 )
@@ -102,8 +103,16 @@ func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
 		if err != nil {
 			return web.Fail(err)
 		}
+		if err := guardHead("shared", props); err != nil {
+			return web.Fail(err)
+		}
 		maps.Copy(shared, props)
 	}
+	// The head resolves when the page renders, after the handler merged its
+	// own. A partial reload leaves it out, and the client keeps the last.
+	shared[headProp] = Func(func(ctx context.Context) (any, error) {
+		return head.Tags(ctx)
+	})
 	st := &state{view: m.RootView, shared: shared, version: version, encrypt: m.EncryptHistory}
 
 	r = r.WithContext(context.WithValue(r.Context(), contextKey{}, st))
@@ -170,6 +179,7 @@ func (m Middleware) errorPage(r *web.Request, res *web.Response) *web.Response {
 	// state, so the page renders here.
 	page := web.HTML("").WithStatus(res.Status)
 	props := Props{"status": res.Status, "message": web.PublicMessage(r, cause)}
+	head.ErrorPage(r, res.Status)
 	if err := render(r, page, m.ErrorPage, props); err != nil {
 		r.Report(err)
 		return res
@@ -181,6 +191,22 @@ func (m Middleware) errorPage(r *web.Request, res *web.Response) *web.Response {
 	}
 
 	return page
+}
+
+// headProp is the prop that carries the page's head tags, which Inertia's
+// client reads with its serverHead option.
+const headProp = "head"
+
+// guardHead fails for props that would replace the head prop, since
+// Inertia's client adds that prop's strings to the document as markup.
+func guardHead(kind string, props Props) error {
+	for key := range props {
+		if key == headProp || strings.HasPrefix(key, headProp+".") {
+			return fmt.Errorf("inertia: the %s prop %q would replace the page's head, which Laravel sends as the prop %q: rename it", kind, key, headProp)
+		}
+	}
+
+	return nil
 }
 
 func vary(res *web.Response) {

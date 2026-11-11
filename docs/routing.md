@@ -17,6 +17,7 @@
     - [Prefixes](#prefixes)
     - [Middleware](#middleware)
     - [Route name prefixes](#route-name-prefixes)
+    - [Head metadata](#head-metadata)
     - [Domain routing](#domain-routing)
 - [Resource routes](#resource-routes)
     - [Nested resources](#nested-resources)
@@ -401,6 +402,17 @@ An admin area often has routes that mirror the public ones, such as a list of us
 admin := route.Prefix("/admin").Name("admin.")
 
 admin.Get("/users", adminusers.Index).Name("users.index") // Named admin.users.index.
+```
+
+<a name="head-metadata"></a>
+### Head metadata
+
+`WithHead` gives every page in the group [head metadata](head.md#metadata-for-routes), such as a robots rule for an admin area. A route takes its own with `WithHead` too, and its metadata wins over its group's:
+
+```go
+admin := route.Prefix("/admin").WithHead(head.Head{Robots: "noindex, nofollow"})
+
+admin.Get("/dashboard", dashboard.Show).WithHead(head.Head{Title: "Dashboard"})
 ```
 
 <a name="domain-routing"></a>

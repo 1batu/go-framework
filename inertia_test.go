@@ -73,8 +73,8 @@ func TestAFullVisitRendersThePageIntoTheRootView(t *testing.T) {
 	res := client.Get("/users/1?tab=posts").AssertOK().
 		AssertHeader("Content-Type", "text/html; charset=utf-8").
 		AssertHeader("Vary", "X-Inertia").
-		AssertSee(`<title>Users/Show</title>`).
-		AssertSee(`<script data-page="app" type="application/json">{"component":"Users/Show","props":{"app":{"name":"Laravel"},"errors":{},"user":{"name":"\u003c/script\u003e\u003cb\u003eTaylor\u003c/b\u003e"}},"url":"/users/1?tab=posts","version":"v1","sharedProps":["app","errors"]}</script><div id="app"></div>`).
+		AssertSee(`<head><title data-inertia="title">Laravel</title></head>`).
+		AssertSee(`<script data-page="app" type="application/json">{"component":"Users/Show","props":{"app":{"name":"Laravel"},"errors":{},"head":["\u003ctitle data-inertia=\"title\"\u003eLaravel\u003c/title\u003e"],"user":{"name":"\u003c/script\u003e\u003cb\u003eTaylor\u003c/b\u003e"}},"url":"/users/1?tab=posts","version":"v1","sharedProps":["app","errors","head"]}</script><div id="app"></div>`).
 		AssertInertia("Users/Show").
 		AssertProp("user.name", "</script><b>Taylor</b>")
 
@@ -98,7 +98,7 @@ func TestAPagesNestedPropsJoinTheSharedOnes(t *testing.T) {
 	visit(client).Get("/posts").AssertOK().
 		AssertProp("auth", map[string]any{"user": "Taylor", "can": []string{"create"}}).
 		AssertProp("app", map[string]any{"name": "Laravel", "locale": "en"}).
-		AssertJSONPath("sharedProps", []string{"app", "auth", "errors"})
+		AssertJSONPath("sharedProps", []string{"app", "auth", "errors", "head"})
 }
 
 func TestANestedPropJoinsASharedFunc(t *testing.T) {
@@ -135,10 +135,10 @@ func TestAnInertiaVisitReceivesThePageAsJSON(t *testing.T) {
 		AssertHeader("Vary", "X-Inertia").
 		AssertJSON(map[string]any{
 			"component":   "About",
-			"props":       map[string]any{"errors": map[string]any{}},
+			"props":       map[string]any{"errors": map[string]any{}, "head": []string{`<title data-inertia="title">Laravel</title>`}},
 			"url":         "/about",
 			"version":     "v1",
-			"sharedProps": []string{"errors"},
+			"sharedProps": []string{"errors", "head"},
 		})
 }
 
@@ -236,7 +236,7 @@ func TestAPartialReloadResolvesOnlyThePropsItAsksFor(t *testing.T) {
 		AssertJSONPath("props", map[string]any{"filters": map[string]any{"role": "admin"}, "auth": "taylor", "errors": map[string]any{}})
 	// Leaving props out of a reload includes the optional ones it doesn't
 	// name.
-	full.ReloadExcept("users", "stats", "filters.sort").
+	full.ReloadExcept("users", "stats", "filters.sort", "head").
 		AssertJSONPath("props", map[string]any{"filters": map[string]any{"role": "admin"}, "auth": "taylor", "errors": map[string]any{}})
 	if got := queries.Swap(0); got != 0 {
 		t.Errorf("the reloads ran %d props they didn't ask for", got)
@@ -522,7 +522,7 @@ func TestServerSideRenderingFillsTheRootView(t *testing.T) {
 	routes := func(route *routing.Router, _ *config.Config) { route.Inertia("/", "Welcome") }
 
 	inertiaApp(t, inertiaOptions{cfg: enable(ssr.URL), routes: routes}).Get("/").AssertOK().
-		AssertSee("<head><title inertia>Welcome</title>\n<meta name=\"x\"><title>Welcome</title></head>").
+		AssertSee("<head><title data-inertia=\"title\">Laravel</title>\n<title inertia>Welcome</title>\n<meta name=\"x\"></head>").
 		AssertSee(`<body><div id="app" data-server-rendered="true">Hi</div></body>`)
 	if !strings.HasPrefix(received, `/render {"component":"Welcome"`) {
 		t.Errorf("the SSR server received %q", received)

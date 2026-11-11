@@ -12,6 +12,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/session"
@@ -180,6 +181,7 @@ func (k *Kernel) errorView(r *Request, status int, message string) *Response {
 		return nil
 	}
 
+	head.ErrorPage(r, status)
 	res := View(c)
 	if err := res.finish(r); err != nil {
 		k.logger().ErrorContext(r.Context(), "the error view failed, so the built-in page was shown", "status", status, "error", err)

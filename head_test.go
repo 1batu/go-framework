@@ -1,0 +1,134 @@
+package laravel_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/a-h/templ"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/internal/testviews"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
+)
+
+func headApp(t *testing.T) *webtest.Client {
+	cfg := laraveltest.Config()
+	cfg.App.Name = "Laravel"
+	cfg.App.Debug = false
+
+	return laraveltest.New(t, laravel.Options{
+		Config: cfg,
+		Head: head.Config{
+			Defaults: head.Head{
+				Description: "Build something great.",
+				Canonical:   head.CurrentURL("page"),
+				Type:        "website",
+				SiteName:    "Laravel",
+				TwitterCard: "summary_large_image",
+			},
+			Errors: func(status int) head.Head {
+				return head.Head{Robots: "noindex"}
+			},
+		},
+		Errors: web.Errors{View: func(web.ErrorPage) templ.Component { return testviews.Page("") }},
+		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.Web.Append(inertia.Middleware{RootView: testviews.Root})
+		},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.View("/about", testviews.Page("")).WithHead(head.Head{Title: "About", Description: "Who we are."})
+			route.View("/contact", testviews.Page("Contact"))
+			route.Get("/posts/{post}", func(r *web.Request) *web.Response {
+				head.Merge(r, head.Head{
+					Title:  "Hello <World>",
+					Images: []head.Image{{URL: "/images/hero.jpg", Alt: "A sunrise", Width: 1200, Height: 630}},
+					Meta:   map[string]string{"twitter:title": "Hello"},
+				})
+				return web.View(testviews.Page(""))
+			})
+
+			admin := route.Prefix("/admin").WithHead(head.Head{Robots: "noindex, nofollow", TitleTemplate: "%s · Admin", Description: "Group"})
+			admin.Get("/posts", func(r *web.Request) *web.Response {
+				head.Merge(r, head.Head{Title: "Posts"})
+				head.Merge(r, head.Head{Description: "Handler"})
+				return web.View(testviews.Page(""))
+			}).WithHead(head.Head{Description: "Route", Title: "Route"})
+
+			route.Get("/dashboard", func(r *web.Request) *web.Response {
+				head.Merge(r, head.Head{Title: "Dashboard"})
+				return inertia.Render("Dashboard", inertia.Props{"stats": inertia.Optional(func(ctx context.Context) (any, error) { return 7, nil })})
+			})
+			route.Get("/clash", func(*web.Request) *web.Response {
+				return inertia.Render("Dashboard", inertia.Props{"head": "mine"})
+			})
+			route.Get("/template", func(r *web.Request) *web.Response {
+				head.Merge(r, head.Head{Title: "Posts", TitleTemplate: "Posts"})
+				return web.View(testviews.Page(""))
+			})
+		}},
+	}).Client
+}
+
+func TestAPagesHeadLayersItsDefaultsRoutesAndHandler(t *testing.T) {
+	client := headApp(t)
+
+	client.Get("/posts/1?utm_source=news&page=2").AssertOK().
+		AssertTitle("Hello <World> · Laravel").
+		AssertMeta("description", "Build something great.").
+		AssertLink("canonical", "http://example.com/posts/1?page=2").
+		AssertMeta("og:type", "website").
+		AssertMeta("og:site_name", "Laravel").
+		AssertMeta("og:title", "Hello <World> · Laravel").
+		AssertMeta("og:description", "Build something great.").
+		AssertMeta("og:image", "http://example.com/images/hero.jpg").
+		AssertMeta("og:image:alt", "A sunrise").
+		AssertMeta("og:image:width", "1200").
+		AssertMeta("twitter:card", "summary_large_image").
+		AssertMeta("twitter:title", "Hello").
+		AssertMeta("twitter:description", "Build something great.").
+		AssertMeta("twitter:image", "http://example.com/images/hero.jpg").
+		AssertMetaMissing("robots").
+		AssertSee(`<meta property="og:title" content="Hello &lt;World&gt; · Laravel">`)
+
+	// A route's metadata, and a title the layout gives the head.
+	client.Get("/about").AssertTitle("About · Laravel").AssertMeta("description", "Who we are.")
+	client.Get("/contact").AssertTitle("Contact · Laravel").AssertMeta("description", "Build something great.")
+
+	// The handler wins over the route, which wins over its group.
+	client.Get("/admin/posts").AssertTitle("Posts · Admin").
+		AssertMeta("description", "Handler").
+		AssertMeta("robots", "noindex, nofollow")
+
+	// An error page takes its title from the status and its metadata from
+	// the errors' head, without a canonical link.
+	client.Get("/nothing-here").AssertNotFound().AssertTitle("Not Found · Laravel").
+		AssertMeta("robots", "noindex").
+		AssertDontSee(`rel="canonical"`)
+
+	// A title template without %s fails the render.
+	client.Get("/template").AssertStatus(http.StatusInternalServerError)
+}
+
+func TestInertiaPagesCarryTheirHead(t *testing.T) {
+	client := headApp(t)
+
+	page := client.Get("/dashboard").AssertOK().AssertInertia("Dashboard").
+		AssertTitle("Dashboard · Laravel").
+		AssertSee(`<head><title data-inertia="title">Dashboard · Laravel</title>`)
+
+	client.WithHeader("X-Inertia", "true").Get("/dashboard").
+		AssertTitle("Dashboard · Laravel").
+		AssertMeta("og:title", "Dashboard · Laravel")
+
+	// A partial reload leaves the head out, and the client keeps the last.
+	page.ReloadOnly("stats").AssertProp("stats", 7).AssertPropMissing("head")
+
+	// A page prop can't replace the head.
+	client.Get("/clash").AssertStatus(http.StatusInternalServerError)
+}

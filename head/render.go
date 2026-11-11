@@ -1,0 +1,265 @@
+package head
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"html"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// A Page is the page a request renders, which a head describes.
+type Page struct {
+	// Name is the application's name, which titles end with.
+	Name string
+	// Root is the root of the application's URLs, such as
+	// https://example.com, which paths render against.
+	Root string
+	// URL is the page's URL, which the canonical link reads.
+	URL *url.URL
+}
+
+// Render returns the head of the page that ctx's request renders, as HTML
+// tags, with the heads in above over what routes and handlers merged.
+// view.Head calls it, and a response of your own may too. It panics for a
+// context that isn't a request's that Laravel handles.
+//
+// It fails when the title template doesn't hold %s once.
+func Render(ctx context.Context, above ...Head) (string, error) {
+	tags, err := from(ctx, "Render").tags(above)
+	if err != nil {
+		return "", err
+	}
+
+	rendered := make([]string, len(tags))
+	for i, t := range tags {
+		rendered[i] = "<" + t.element + t.rest
+	}
+
+	return strings.Join(rendered, "\n"), nil
+}
+
+// Tags returns the tags that Render renders, each with the data-inertia
+// attribute that Inertia's client finds it by, as Inertia's head prop
+// carries them.
+func Tags(ctx context.Context, above ...Head) ([]string, error) {
+	tags, err := from(ctx, "Tags").tags(above)
+	if err != nil {
+		return nil, err
+	}
+
+	keyed := make([]string, len(tags))
+	for i, t := range tags {
+		keyed[i] = "<" + t.element + ` data-inertia="` + html.EscapeString(t.key) + `"` + t.rest
+	}
+
+	return keyed, nil
+}
+
+// A tag is one element of the head: its name, the rest of its markup, and
+// the key that identifies it among the head's tags.
+type tag struct {
+	key     string
+	element string
+	rest    string
+}
+
+// tags resolves the request's layers and returns the head's tags.
+func (st *state) tags(above []Head) ([]tag, error) {
+	page := st.page
+	st.mu.Lock()
+	merged, status := st.merged, st.status
+	st.mu.Unlock()
+
+	defaults := st.config.Defaults
+	own := merged
+	for _, h := range above {
+		own = overlay(own, h)
+	}
+	var failure Head
+	if status != 0 {
+		failure = Head{Title: http.StatusText(status)}
+		if st.config.Errors != nil {
+			failure = overlay(failure, st.config.Errors(status))
+		}
+	}
+	h := overlay(overlay(defaults, own), failure)
+
+	template := cmp.Or(h.TitleTemplate, "%s · "+page.Name)
+	if strings.Count(template, "%s") != 1 {
+		return nil, fmt.Errorf("head: the title template %q must hold %%s once", template)
+	}
+	title := page.Name
+	switch {
+	case own.Title != "" || failure.Title != "":
+		title = strings.Replace(template, "%s", h.Title, 1)
+	case defaults.Title != "":
+		title = defaults.Title
+	}
+
+	canonical := h.Canonical
+	if status != 0 {
+		canonical = failure.Canonical
+	}
+
+	b := builder{entries: h.Meta, root: page.Root}
+	b.add(tag{"title", "title", ">" + html.EscapeString(title) + "</title>"})
+	b.meta("description", h.Description)
+	if canonical != nil {
+		b.link(Link{Rel: "canonical", Href: canonical.href(page)}, "canonical")
+	}
+	b.meta("robots", h.Robots)
+
+	ogTitle, ogDescription := b.value("og:title", title), b.value("og:description", h.Description)
+	if h.Type != "" || h.SiteName != "" || len(h.Images) > 0 || b.hasMeta("og:") {
+		b.meta("og:type", h.Type)
+		b.meta("og:site_name", h.SiteName)
+		b.meta("og:title", title)
+		b.meta("og:description", h.Description)
+		for i, image := range h.Images {
+			key := "og:image:" + strconv.Itoa(i)
+			b.add(tag{key, "meta", attributes("property", "og:image", "content", b.absolute(image.URL)) + ">"})
+			b.extra(key+":alt", "og:image:alt", image.Alt)
+			if image.Width > 0 && image.Height > 0 {
+				b.extra(key+":width", "og:image:width", strconv.Itoa(image.Width))
+				b.extra(key+":height", "og:image:height", strconv.Itoa(image.Height))
+			}
+		}
+	}
+
+	if h.TwitterCard != "" || b.hasMeta("twitter:") {
+		b.meta("twitter:card", h.TwitterCard)
+		b.meta("twitter:title", ogTitle)
+		b.meta("twitter:description", ogDescription)
+		if len(h.Images) > 0 {
+			b.meta("twitter:image", b.absolute(h.Images[0].URL))
+			b.meta("twitter:image:alt", h.Images[0].Alt)
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(h.Meta)) {
+		b.meta(name, "")
+	}
+	for _, link := range h.Links {
+		b.link(link, "link:"+link.Rel+":"+link.Hreflang)
+	}
+
+	return b.tags, nil
+}
+
+// href returns the canonical link's URL.
+func (c *Canonical) href(page Page) string {
+	if c.url != "" {
+		return absolute(page.Root, c.url)
+	}
+	if page.URL == nil {
+		return page.Root
+	}
+
+	query := page.URL.Query()
+	var kept []string
+	for _, name := range c.keep {
+		for _, value := range query[name] {
+			kept = append(kept, url.QueryEscape(name)+"="+url.QueryEscape(value))
+		}
+	}
+	href := page.Root + page.URL.EscapedPath()
+	if len(kept) > 0 {
+		href += "?" + strings.Join(kept, "&")
+	}
+
+	return href
+}
+
+// builder collects a head's tags, once each.
+type builder struct {
+	tags    []tag
+	entries map[string]string
+	root    string
+}
+
+func (b *builder) add(t tag) {
+	if !slices.ContainsFunc(b.tags, func(added tag) bool { return added.key == t.key }) {
+		b.tags = append(b.tags, t)
+	}
+}
+
+// value returns the Meta entry with the name, or else fallback.
+func (b *builder) value(name, fallback string) string {
+	return cmp.Or(b.entries[name], fallback)
+}
+
+func (b *builder) hasMeta(prefix string) bool {
+	for name := range b.entries {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// meta adds the <meta> tag with the name, whose content is the Meta entry
+// with the name, or else fallback. A tag without content is left out.
+func (b *builder) meta(name, fallback string) {
+	b.extra(name, name, b.value(name, fallback))
+}
+
+// extra adds a <meta> tag under its own key.
+func (b *builder) extra(key, name, content string) {
+	if content == "" {
+		return
+	}
+
+	attribute := "name"
+	if property(name) {
+		attribute = "property"
+	}
+	b.add(tag{key, "meta", attributes(attribute, name, "content", content) + ">"})
+}
+
+func (b *builder) link(link Link, key string) {
+	attrs := attributes("rel", link.Rel, "href", b.absolute(link.Href))
+	if link.Hreflang != "" {
+		attrs += attributes("hreflang", link.Hreflang)
+	}
+	b.add(tag{key, "link", attrs + ">"})
+}
+
+func (b *builder) absolute(path string) string {
+	return absolute(b.root, path)
+}
+
+// absolute returns path as a full URL against root, unless it's one
+// already.
+func absolute(root, path string) string {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") || strings.HasPrefix(path, "//") || root == "" {
+		return path
+	}
+
+	return strings.TrimRight(root, "/") + "/" + strings.TrimLeft(path, "/")
+}
+
+// property reports whether a <meta> tag's name is an Open Graph property,
+// which renders with property rather than name.
+func property(name string) bool {
+	return slices.ContainsFunc([]string{"og:", "article:", "book:", "profile:", "music:", "video:", "fb:"}, func(prefix string) bool {
+		return strings.HasPrefix(name, prefix)
+	})
+}
+
+// attributes renders names and values in pairs as HTML attributes, each
+// with a leading space.
+func attributes(pairs ...string) string {
+	var b strings.Builder
+	for i := 0; i < len(pairs); i += 2 {
+		b.WriteString(" " + pairs[i] + `="` + html.EscapeString(pairs[i+1]) + `"`)
+	}
+
+	return b.String()
+}

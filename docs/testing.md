@@ -255,7 +255,7 @@ When the test doesn't know the destination in advance, read it from the response
 | `AssertSessionHas(key, want)` | The value at a key in the session. |
 | `AssertSessionMissing(key)` | That the session has nothing at the key. |
 
-To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, and `AssertDeferred`. `Prop` decodes a prop for the test to use, as `JSON` decodes the body.
+To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, `AssertDeferred`, and `AssertFlash`. `Prop` decodes a prop for the test to use, as `JSON` decodes the body. To check a page's title, description, and social tags, use `AssertTitle`, `AssertMeta`, `AssertMetaMissing`, and `AssertLink`, which [Testing the head](head.md#testing-the-head) describes.
 
 The response also carries the request as your application saw it, in its `Request` field. Use it to check what no assertion covers, such as which route answered:
 

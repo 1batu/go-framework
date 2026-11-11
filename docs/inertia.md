@@ -104,7 +104,7 @@ The middleware's `RootView` field names it, as the skeleton's `bootstrap/app.go`
 | Field | What it holds |
 | --- | --- |
 | `page.Body` | The page itself, which you render with `@page.Body`. |
-| `page.Head` | The head tags that [server-side rendering](#server-side-rendering) returns. Without it, this renders nothing. |
+| `page.Head` | The page's [head metadata](head.md#in-inertia-pages), such as its title, then the other head tags that [server-side rendering](#server-side-rendering) returns. |
 | `page.Component` | The page component's name, such as `Users/Show`. |
 
 The root view is a view like any other, so it may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `view.Vite`, and it may use a layout. To give one area of your application a different document, such as an admin area, return another view from a `RootView` function that checks `page.Component`. Outside [debug mode](errors.md#debug-mode), Laravel reads your Vite build once, so restart your application after you rebuild your assets.
@@ -420,6 +420,7 @@ Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertPro
 | `AssertPropMissing(path)` | That the page doesn't have the prop. |
 | `AssertDeferred(props...)` | That the page loads each prop after it renders. |
 | `AssertFlash(path, want)` | The page's [flash data](#flash-data), such as `AssertFlash("toast", "User created!")`. |
+| `AssertTitle(text)`, `AssertMeta(name, content)` | The page's [head metadata](head.md#testing-the-head). |
 
 To use a prop later in the test, such as a link to follow, decode it with `Prop`, which takes a pointer as `JSON` does:
 

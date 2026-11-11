@@ -40,6 +40,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/web"
 )
@@ -73,6 +74,7 @@ type scope struct {
 	middleware []web.Middleware
 	without    []web.Middleware
 	json       bool
+	heads      []head.Head
 	limits     web.Limits
 	timeout    time.Duration
 }
@@ -284,6 +286,20 @@ func (rt *Router) Without(middleware ...web.Middleware) *Router {
 	return scoped
 }
 
+// WithHead returns a router whose routes' pages have the head metadata,
+// over any the router already has, such as robots rules for an admin area:
+//
+//	admin := route.Prefix("/admin").WithHead(head.Head{Robots: "noindex, nofollow"})
+//
+// A route's own metadata wins over its routers', and what a handler merges
+// with head.Merge wins over both.
+func (rt *Router) WithHead(h head.Head) *Router {
+	scoped := rt.derive()
+	scoped.scope.heads = append(slices.Clone(rt.scope.heads), h)
+
+	return scoped
+}
+
 // JSON returns a router whose routes answer errors as JSON whatever the
 // request accepts, as API routes do.
 func (rt *Router) JSON() *Router {
@@ -352,6 +368,15 @@ func (route *Route) Middleware(middleware ...web.Middleware) *Route {
 // Without makes the route skip middleware of the given types.
 func (route *Route) Without(middleware ...web.Middleware) *Route {
 	route.without = slices.Concat(route.without, middleware)
+
+	return route
+}
+
+// WithHead gives the route's page head metadata, over its routers':
+//
+//	route.View("/contact", views.Contact()).WithHead(head.Head{Title: "Contact Us"})
+func (route *Route) WithHead(h head.Head) *Route {
+	route.heads = append(slices.Clone(route.heads), h)
 
 	return route
 }

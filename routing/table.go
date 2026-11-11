@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
@@ -250,6 +251,9 @@ func (route *Route) pipeline() web.Handler {
 	return func(r *web.Request) *web.Response {
 		r.SetRoute(info, route.json)
 		r.SetLimits(override(r.Limits(), route.limits))
+		for _, h := range route.heads {
+			head.Merge(r, h)
+		}
 
 		return handler(r)
 	}

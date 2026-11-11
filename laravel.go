@@ -31,6 +31,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/csrf"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -62,6 +63,9 @@ type Options struct {
 	Middleware func(m *Middleware, cfg *config.Config)
 	// Errors customizes how errors are reported and rendered.
 	Errors web.Errors
+	// Head is the head metadata every page starts from, such as a
+	// description and social tags. See package head.
+	Head head.Config
 	// Logger receives the request log and reported errors. Nil logs to
 	// standard error as LOG_LEVEL and LOG_FORMAT say.
 	//
@@ -214,6 +218,7 @@ func New(options Options) (*App, error) {
 			Config:    cfg,
 			Handler:   handler.Through(m.Global...),
 			Errors:    options.Errors,
+			Head:      options.Head,
 			Logger:    logger,
 			Proxies:   proxies,
 			Health:    health,
