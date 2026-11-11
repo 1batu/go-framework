@@ -1,0 +1,178 @@
+package laravel
+
+import (
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/routing"
+)
+
+// A Package adds routes, middleware, views, assets, migrations, and
+// commands to the applications that install it. An application installs a
+// package by listing it in [Options.Packages]:
+//
+//	laravel.Options{
+//		Packages: []laravel.Package{inspire.New()},
+//	}
+type Package interface {
+	// Register adds the package to the application. The application's
+	// configuration is final, so Register may read it, and the package's
+	// own settings from [Registrar.Env], to decide what to add. An error
+	// stops the application from starting.
+	//
+	// Register may run more than once for one package value, such as when
+	// a test finds the application's migrations before it builds the
+	// application, so it should set the package up the same way each time.
+	Register(app *Registrar) error
+}
+
+// A Registrar is what a [Package] adds itself to. Each method matches a
+// field of [Options], and the application's own options apply after every
+// package, so the application has the last word.
+type Registrar struct {
+	env *config.Env
+	cfg *config.Config
+
+	web, api   []func(route *routing.Router)
+	middleware []func(m *Middleware)
+	migrations []db.Migration
+	viewFuncs  template.FuncMap
+	views      map[string]fs.FS
+	assets     map[string]fs.FS
+	commands   []Command
+
+	// problems are the mistakes found while the current package
+	// registers, such as a namespace another package has.
+	problems []error
+}
+
+// Env returns the environment that the package reads its own settings
+// from: the process's and the .env file's variables, or those the
+// application set in [Options.Env]. A variable set to a value that doesn't
+// parse stops the application from starting, alongside Laravel's own.
+func (r *Registrar) Env() *config.Env {
+	return r.env
+}
+
+// Config returns the application's configuration.
+func (r *Registrar) Config() *config.Config {
+	return r.cfg
+}
+
+// Web registers routes that browsers visit, alongside [Routes.Web]. They
+// run the web middleware.
+func (r *Registrar) Web(routes func(route *routing.Router)) {
+	r.web = append(r.web, routes)
+}
+
+// API registers stateless routes under /api, alongside [Routes.API]. They
+// run the API middleware.
+func (r *Registrar) API(routes func(route *routing.Router)) {
+	r.api = append(r.api, routes)
+}
+
+// Middleware changes the middleware the application runs, before
+// [Options.Middleware] does, so the application may remove what a package
+// adds.
+func (r *Registrar) Middleware(change func(m *Middleware)) {
+	r.middleware = append(r.middleware, change)
+}
+
+// Migrations adds migrations that the migrate commands run with the
+// application's, in name order.
+func (r *Registrar) Migrations(migrations ...db.Migration) {
+	r.migrations = append(r.migrations, migrations...)
+}
+
+// ViewFuncs adds functions that every view may call. A name that another
+// package or the application also defines stops the application from
+// starting.
+func (r *Registrar) ViewFuncs(funcs template.FuncMap) {
+	for _, name := range slices.Sorted(maps.Keys(funcs)) {
+		if _, taken := r.viewFuncs[name]; taken {
+			r.problems = append(r.problems, fmt.Errorf("the view function %s is already defined by another package", name))
+			continue
+		}
+		r.viewFuncs[name] = funcs[name]
+	}
+}
+
+// Views adds the package's views under a namespace, such as an embed.FS of
+// its resources/views. Views name them with the namespace and two colons:
+// inspire::quote is quote.html. An application overrides one with its own
+// file in resources/views/vendor/inspire.
+func (r *Registrar) Views(namespace string, views fs.FS) {
+	r.namespace("views", r.views, namespace, views)
+}
+
+// Assets serves the package's files, such as its stylesheets and scripts,
+// at /vendor/<namespace>/. Views link to them with vendorAsset, as in
+// {{vendorAsset "inspire" "inspire.css"}}. An application overrides one
+// with its own file in public/vendor/inspire.
+func (r *Registrar) Assets(namespace string, files fs.FS) {
+	r.namespace("assets", r.assets, namespace, files)
+}
+
+// Commands adds commands that the application runs by name, as it runs
+// its own. An application command of the same name replaces the package's.
+func (r *Registrar) Commands(commands ...Command) {
+	r.commands = append(r.commands, commands...)
+}
+
+func (r *Registrar) namespace(kind string, into map[string]fs.FS, namespace string, files fs.FS) {
+	switch {
+	case namespace == "" || strings.ContainsAny(namespace, "/:."):
+		r.problems = append(r.problems, fmt.Errorf("the %s namespace %q isn't a name: use letters, digits, dashes, and underscores", kind, namespace))
+	case into[namespace] != nil:
+		r.problems = append(r.problems, fmt.Errorf("the %s namespace %s is already taken by another package", kind, namespace))
+	default:
+		into[namespace] = files
+	}
+}
+
+// register runs each package's Register in order. The error names each
+// package that failed.
+func register(packages []Package, env *config.Env, cfg *config.Config) (*Registrar, error) {
+	registrar := &Registrar{
+		env:       env,
+		cfg:       cfg,
+		viewFuncs: template.FuncMap{},
+		views:     map[string]fs.FS{},
+		assets:    map[string]fs.FS{},
+	}
+
+	var errs []error
+	for _, pkg := range packages {
+		registrar.problems = nil
+		if err := pkg.Register(registrar); err != nil {
+			registrar.problems = append(registrar.problems, err)
+		}
+		for _, problem := range registrar.problems {
+			errs = append(errs, fmt.Errorf("laravel: the package %T: %w", pkg, problem))
+		}
+	}
+
+	return registrar, errors.Join(errs...)
+}
+
+// viewFuncsWith returns the packages' view functions with the
+// application's own, and an error naming each function that both define.
+func (r *Registrar) viewFuncsWith(own template.FuncMap) (template.FuncMap, error) {
+	funcs := maps.Clone(r.viewFuncs)
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(own)) {
+		if _, taken := funcs[name]; taken {
+			errs = append(errs, fmt.Errorf("laravel: the view function %s is defined by both a package and Options.ViewFuncs: rename the application's", name))
+		}
+		funcs[name] = own[name]
+	}
+
+	return funcs, errors.Join(errs...)
+}

@@ -53,16 +53,24 @@ func RefreshDatabase(t testing.TB, options *laravel.Options) {
 	t.Helper()
 
 	databaseURL, given := testDatabaseURL(t, options)
+	// The migrations include the packages', which the application adds
+	// itself once it is built.
+	migrations, err := laravel.Migrations(*options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withPackages := *options
+	withPackages.Migrations = migrations
+
 	sqlite := strings.HasPrefix(databaseURL, "sqlite:")
-	var err error
 	switch {
 	case sqlite:
 		// An in-memory database lives as long as its pool, so the client's
 		// own pool migrates it below.
 	case given:
-		err = migrateOnce(databaseURL, options)
+		err = migrateOnce(databaseURL, &withPackages)
 	default:
-		databaseURL, err = claimCopy(databaseURL, options)
+		databaseURL, err = claimCopy(databaseURL, &withPackages)
 	}
 	if err != nil {
 		t.Fatalf("laraveltest: migrating the test database: %v", err)
@@ -78,7 +86,7 @@ func RefreshDatabase(t testing.TB, options *laravel.Options) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	if sqlite {
-		if _, err := (db.Migrator{DB: conn, Migrations: options.Migrations}).Migrate(context.Background()); err != nil {
+		if _, err := (db.Migrator{DB: conn, Migrations: migrations}).Migrate(context.Background()); err != nil {
 			t.Fatalf("laraveltest: migrating the test database: %v", err)
 		}
 	}

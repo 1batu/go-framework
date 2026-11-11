@@ -19,7 +19,7 @@ import (
 
 | Package | What it holds |
 | --- | --- |
-| `laravel` | The application, its options, and its commands. |
+| `laravel` | The application, its options, its commands, and packages. |
 | `web` | Requests, responses, handlers, middleware, and errors. |
 | `routing` | The router. |
 | `middleware` | The middleware that applications run by default. |
@@ -71,6 +71,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 ## Digging deeper
 
 - [Cache](cache.md)
+- [Package development](packages.md)
 - [Rate limiting](rate-limiting.md)
 
 ## Frontend
@@ -107,4 +108,4 @@ Laravel for Go is new, and these guides cover everything it has today: the HTTP 
 - Authentication and authorization.
 - Redis for sessions and the cache. For now, write [a session store](session.md#session-stores-of-your-own) or [a cache store](cache.md#cache-stores-of-your-own) of your own.
 - Route parameter constraints, nested resources, and maintenance mode.
-- Queues, mail, and commands of your own.
+- Queues and mail.

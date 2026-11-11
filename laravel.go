@@ -16,6 +16,7 @@ package laravel
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"html/template"
@@ -44,9 +45,18 @@ const Version = "0.1.0"
 
 // Options describe an application. Every field is optional.
 type Options struct {
-	// Config is the application's configuration. Nil loads it from the
-	// environment and the .env file in the application's root directory.
+	// Config is the application's configuration. Nil loads it from Env.
 	Config *config.Config
+	// Env is the environment that Laravel reads its configuration from when
+	// Config is nil, and that packages read their own settings from. Nil
+	// reads the process's environment and the .env file in the
+	// application's root directory.
+	Env *config.Env
+	// Packages are the packages the application installs, which add their
+	// routes, middleware, views, assets, migrations, and commands. Each
+	// registers in order, before the rest of these options apply, so the
+	// application has the last word.
+	Packages []Package
 	// Routes are the application's routes.
 	Routes Routes
 	// Middleware changes the middleware the application runs. It receives
@@ -75,6 +85,10 @@ type Options struct {
 	// Migrations are the application's migrations, which the migrate
 	// commands run. The skeleton lists them in database/migrations.
 	Migrations []db.Migration
+	// Commands are the application's own commands, which it runs by name
+	// as it runs migrate. One with the same name as a package's command
+	// replaces it.
+	Commands []Command
 	// DB is the application's database, which [App.Close] closes. Nil
 	// opens the one DATABASE_URL names. laraveltest.RefreshDatabase sets it
 	// to a test's transaction.
@@ -106,8 +120,9 @@ type App struct {
 	// root is the directory that holds the .env file.
 	root string
 
-	migrations []db.Migration
-	drivers    []db.Driver
+	migrations  []db.Migration
+	drivers     []db.Driver
+	ownCommands []Command
 
 	stop func()
 }
@@ -117,7 +132,7 @@ type App struct {
 // error lists every problem.
 func New(options Options) (*App, error) {
 	root := config.Root()
-	cfg, envErr := loadConfig(options.Config, root)
+	cfg, packages, prepareErr := prepare(options, root)
 
 	logger := options.Logger
 	if logger == nil {
@@ -134,19 +149,31 @@ func New(options Options) (*App, error) {
 	connections, connectionsErr := openConnections(cfg, logger, options.Drivers)
 
 	appCache, cacheErr := cacheStore(cfg, conn, options.Cache)
-	m, sessionsErr := newMiddleware(cfg, conn, options.Middleware)
+	m, sessionsErr := newMiddleware(cfg, conn, packages.middleware, options.Middleware)
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
 	}
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 
 	router := routing.New()
+	webRoutes, apiRoutes := slices.Clone(packages.web), slices.Clone(packages.api)
 	if options.Routes.Web != nil {
-		router.Middleware(m.Web...).Group(options.Routes.Web)
+		webRoutes = append(webRoutes, options.Routes.Web)
 	}
 	if options.Routes.API != nil {
+		apiRoutes = append(apiRoutes, options.Routes.API)
+	}
+	if len(webRoutes) > 0 {
+		group := router.Middleware(m.Web...)
+		for _, routes := range webRoutes {
+			group.Group(routes)
+		}
+	}
+	if len(apiRoutes) > 0 {
 		api := router.Prefix("/api").Middleware(m.API...).JSON()
-		api.Group(options.Routes.API)
+		for _, routes := range apiRoutes {
+			api.Group(routes)
+		}
 		// A path under /api that matches no route is a JSON 404, as the
 		// errors of matched API routes are. A fallback of the app's own
 		// comes first.
@@ -155,6 +182,15 @@ func New(options Options) (*App, error) {
 
 	public := filepath.Join(cfg.App.BasePath, "public")
 	router.Static(public)
+	for namespace, files := range packages.assets {
+		router.Assets(namespace, files)
+	}
+
+	viewFuncs, viewFuncsErr := packages.viewFuncsWith(options.ViewFuncs)
+	// Only the names of Laravel's commands are needed here, and building
+	// them reads nothing but the configuration.
+	builtIn := (&App{kernel: &web.Kernel{Config: cfg}}).commands(context.Background(), "", nil)
+	ownCommands, commandsErr := checkCommands(packages.commands, options.Commands, builtIn)
 
 	health := options.Routes.Health
 	if health != "" {
@@ -162,7 +198,7 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(envErr, dbErr, connectionsErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), viewFuncsErr, commandsErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -179,27 +215,30 @@ func New(options Options) (*App, error) {
 
 	return &App{
 		kernel: &web.Kernel{
-			Config:  cfg,
-			Handler: handler.Through(m.Global...),
-			Errors:  options.Errors,
-			Logger:  logger,
-			Proxies: proxies,
-			Health:  health,
-			Routes:  router.Lookup,
-			Public:  public,
-			Stop:    stop,
+			Config:    cfg,
+			Handler:   handler.Through(m.Global...),
+			Errors:    options.Errors,
+			Logger:    logger,
+			Proxies:   proxies,
+			Health:    health,
+			Routes:    router.Lookup,
+			AssetHash: router.AssetHash,
+			Public:    public,
+			Stop:      stop,
 
-			Views:       views,
-			ViewFuncs:   options.ViewFuncs,
-			DB:          conn,
-			Connections: connections,
-			Cache:       appCache,
+			Views:          views,
+			ViewNamespaces: packages.views,
+			ViewFuncs:      viewFuncs,
+			DB:             conn,
+			Connections:    connections,
+			Cache:          appCache,
 		},
 		router: router,
 		root:   root,
 
-		migrations: options.Migrations,
-		drivers:    options.Drivers,
+		migrations:  slices.Concat(packages.migrations, options.Migrations),
+		drivers:     options.Drivers,
+		ownCommands: ownCommands,
 
 		stop: sync.OnceFunc(func() { close(stop) }),
 	}, nil
@@ -320,22 +359,44 @@ func notFound(*web.Request) *web.Response {
 	return web.Abort(http.StatusNotFound)
 }
 
-// loadConfig returns a copy of the given configuration, or the one the
-// environment describes, with an absolute base path. The error lists the
-// environment's invalid variables, which keep their defaults.
-func loadConfig(given *config.Config, root string) (*config.Config, error) {
-	cfg, err := given, error(nil)
-	if given == nil {
-		env := config.ReadEnv(root)
-		cfg, err = config.FromEnv(env), env.Err()
+// Migrations returns the migrations of the application that options
+// describe: its own and those its packages add. Packages register to find
+// them, as they do in [New]. laraveltest.RefreshDatabase uses it to build
+// the test database before the application.
+func Migrations(options Options) ([]db.Migration, error) {
+	_, packages, err := prepare(options, config.Root())
+	if err != nil {
+		return nil, err
 	}
 
+	return slices.Concat(packages.migrations, options.Migrations), nil
+}
+
+// prepare returns the application's configuration and what its packages
+// registered. The error lists the environment's invalid variables, which
+// keep their defaults, and every package that failed to register.
+func prepare(options Options, root string) (*config.Config, *Registrar, error) {
+	env := options.Env
+	if env == nil && (options.Config == nil || len(options.Packages) > 0) {
+		env = config.ReadEnv(root)
+	}
+
+	cfg := options.Config
+	if cfg == nil {
+		cfg = config.FromEnv(env)
+	}
 	own := *cfg
 	if !filepath.IsAbs(own.App.BasePath) {
 		own.App.BasePath = filepath.Join(root, own.App.BasePath)
 	}
 
-	return &own, err
+	packages, packagesErr := register(options.Packages, env, &own)
+	var envErr error
+	if env != nil {
+		envErr = env.Err()
+	}
+
+	return &own, packages, errors.Join(envErr, packagesErr)
 }
 
 // Middleware is the middleware an application runs, apart from what its
@@ -376,9 +437,9 @@ func (m *Middleware) Remove(middleware ...web.Middleware) {
 	m.API.Remove(middleware...)
 }
 
-// newMiddleware returns Laravel's default middleware as the Middleware
-// option changes it.
-func newMiddleware(cfg *config.Config, conn *db.DB, change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
+// newMiddleware returns Laravel's default middleware as the packages, then
+// the Middleware option, change it.
+func newMiddleware(cfg *config.Config, conn *db.DB, packages []func(m *Middleware), change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
 	store, err := sessionStore(cfg, conn)
 	m := &Middleware{
 		Global: web.Stack{
@@ -398,6 +459,9 @@ func newMiddleware(cfg *config.Config, conn *db.DB, change func(m *Middleware, c
 		m.Proxies = []string{"*"}
 	}
 
+	for _, change := range packages {
+		change(m)
+	}
 	if change != nil {
 		change(m, cfg)
 	}

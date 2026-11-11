@@ -197,6 +197,7 @@ Every view may call these functions, which know the current request:
 | --- | --- |
 | `{{route "users.show" "user" 7}}` | The URL to a named route, with its parameters as names and values |
 | `{{url "/about"}}` | The URL to a path |
+| `{{vendorAsset "inspire" "inspire.css"}}` | The URL to a [package's](packages.md#assets) file, with a hash that changes with the file |
 | `{{csrfField}}` | The hidden `_token` field for a form |
 | `{{csrfToken}}` | The CSRF token itself |
 | `{{methodField "PUT"}}` | The hidden `_method` field that makes a form's POST act as `PUT` |

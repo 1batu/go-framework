@@ -87,6 +87,13 @@ func (a *App) run(ctx context.Context, program string, args []string, out *conso
 	if command == nil {
 		return unknownCommand(program, name)
 	}
+	if command.raw {
+		if len(args) > 0 && isHelp(args[0]) {
+			return out.Line(command.help(program, out.Stdout))
+		}
+
+		return command.run(args)
+	}
 
 	rest, help, err := command.parse(program, args)
 	switch {
@@ -99,8 +106,8 @@ func (a *App) run(ctx context.Context, program string, args []string, out *conso
 	return command.run(rest)
 }
 
-// commands returns the application's commands, with their options bound to
-// the values that run reads.
+// commands returns Laravel's commands and the application's own, with their
+// options bound to the values that run reads.
 func (a *App) commands(ctx context.Context, program string, out *console.Output) []*command {
 	server := a.Config().Server
 	host, port := server.Host, server.Port
@@ -206,7 +213,91 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 		},
 	}
 
+	// help and list read commands when they run, so they see these too.
+	commands = append(commands, a.own(ctx)...)
+
 	return commands
+}
+
+// A Command is a command of the application's own, which it runs by name,
+// as it runs migrate. Add one with [Options.Commands]:
+//
+//	laravel.Command{
+//		Name:        "posts:prune",
+//		Description: "Delete drafts that nobody has edited in a month",
+//		Run: func(ctx context.Context, app *laravel.App, args []string) error {
+//			_, err := app.DB().Exec(ctx, "delete from posts where published_at is null and updated_at < ?", time.Now().AddDate(0, -1, 0))
+//
+//			return err
+//		},
+//	}
+type Command struct {
+	// Name is the name the command line uses, such as posts:prune. A
+	// colon groups the command with others of the same prefix in list.
+	Name string
+	// Description is the command's line in list and the first line of its
+	// help.
+	Description string
+	// Run runs the command with the arguments after its name. Parse
+	// options with a flag.FlagSet of your own. The context ends when the
+	// process is told to stop. An error is printed and exits with status 1.
+	Run func(ctx context.Context, app *App, args []string) error
+}
+
+// own returns the application's own commands, with their arguments passed
+// to Run as they are.
+func (a *App) own(ctx context.Context) []*command {
+	commands := make([]*command, 0, len(a.ownCommands))
+	for _, own := range a.ownCommands {
+		commands = append(commands, &command{
+			name:         own.Name,
+			description:  own.Description,
+			argument:     "ARGS",
+			argumentHelp: "The command's arguments and options",
+			raw:          true,
+			run:          func(args []string) error { return own.Run(ctx, a, args) },
+		})
+	}
+
+	return commands
+}
+
+// checkCommands returns the commands of the packages and the application,
+// with the application's in place of a package's of the same name. The
+// error names each command that can't be added.
+func checkCommands(packages, application []Command, builtIn []*command) ([]Command, error) {
+	var commands []Command
+	var errs []error
+	add := func(from string, c Command, replace bool) {
+		switch at := slices.IndexFunc(commands, func(other Command) bool { return other.Name == c.Name }); {
+		case c.Name == "" || strings.ContainsAny(c.Name, " \t") || strings.HasPrefix(c.Name, "-"):
+			errs = append(errs, fmt.Errorf("laravel: %s has a command named %q: give it a name without spaces, such as posts:prune", from, c.Name))
+		case c.Run == nil:
+			errs = append(errs, fmt.Errorf("laravel: the command %s from %s has no Run function", c.Name, from))
+		case find(builtIn, c.Name) != nil:
+			errs = append(errs, fmt.Errorf("laravel: %s has a command named %s, which is one of Laravel's: give it another name", from, c.Name))
+		case at >= 0 && replace:
+			commands[at] = c
+		case at >= 0:
+			errs = append(errs, fmt.Errorf("laravel: %s has a command named %s, which another command already has", from, c.Name))
+		default:
+			commands = append(commands, c)
+		}
+	}
+
+	for _, c := range packages {
+		add("a package", c, false)
+	}
+	fromPackages := len(commands)
+	for i, c := range application {
+		// The application's commands replace a package's, but not each
+		// other.
+		replace := slices.IndexFunc(commands[:fromPackages], func(other Command) bool { return other.Name == c.Name }) >= 0 &&
+			!slices.ContainsFunc(application[:i], func(other Command) bool { return other.Name == c.Name })
+		add("Options.Commands", c, replace)
+	}
+
+	return commands, errors.Join(errs...)
 }
 
 // A command is one of the application's commands.
@@ -217,7 +308,10 @@ type command struct {
 	argument, argumentHelp string
 	// required makes the argument one the command can't run without.
 	required bool
-	options  []option
+	// raw passes every argument to run as it is, for the application's own
+	// commands, which parse their options themselves.
+	raw     bool
+	options []option
 	// run runs the command with the arguments that aren't options.
 	run func(args []string) error
 }

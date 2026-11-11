@@ -1,0 +1,405 @@
+# Package development
+
+- [Introduction](#introduction)
+- [Creating a package](#creating-a-package)
+- [Installing a package](#installing-a-package)
+- [Configuration](#configuration)
+    - [Changing a package's settings](#changing-a-packages-settings)
+- [Routes](#routes)
+- [Middleware](#middleware)
+- [Views](#views)
+- [Assets](#assets)
+    - [Building assets with Vite](#building-assets-with-vite)
+- [Migrations](#migrations)
+- [Commands](#commands)
+- [Errors](#errors)
+- [Checks at startup](#checks-at-startup)
+- [Testing packages](#testing-packages)
+
+<a name="introduction"></a>
+## Introduction
+
+Packages are the main way to add features to Laravel. A package might be a client for a payment provider, or a complete admin panel with its own routes, views, and tables.
+
+Many Go modules, such as an SDK for a payment provider, work in any Go program, and you add them with `go get` as usual. This page covers the other kind: modules built for Laravel, which add routes, middleware, views, assets, migrations, and commands to an application. Such a package is an ordinary Go module with a type that implements `laravel.Package`, and any application installs it by adding a value of that type to its options.
+
+The examples on this page build `github.com/example/inspire`, a package that serves inspiring quotes. It adds settings, routes, middleware, a view, and a stylesheet to the applications that install it.
+
+<a name="creating-a-package"></a>
+## Creating a package
+
+Create a module, and add Laravel to it:
+
+```shell
+go mod init github.com/example/inspire
+go get github.com/laravel/go-framework
+```
+
+A package is any type with a `Register` method that takes a `*laravel.Registrar`. Laravel calls `Register` when the application starts, and the package adds itself through the registrar's methods, each of which matches one of the application's own options:
+
+```go
+// Package inspire serves inspiring quotes in a Laravel application.
+package inspire
+
+import (
+	laravel "github.com/laravel/go-framework"
+)
+
+// Quotes are inspiring quotes. Install them with laravel.Options.Packages.
+type Quotes struct {
+	all []string
+}
+
+// New returns the package.
+func New() *Quotes {
+	return &Quotes{}
+}
+
+// Register installs the package in an application.
+func (q *Quotes) Register(app *laravel.Registrar) error {
+	// Read settings, then add routes, middleware, views, and more...
+
+	return nil
+}
+```
+
+The sections below show the registrar's methods one at a time, but your package calls them all from its one `Register` method:
+
+| Method | Adds |
+| --- | --- |
+| `Env()` | Nothing. It returns the environment to read [your settings](#configuration) from. |
+| `Config()` | Nothing. It returns the application's configuration. |
+| `Web`, `API` | [Routes](#routes) in the web or API group |
+| `Middleware` | [Middleware](#middleware), to the global, web, or API stack |
+| `Views` | [Views](#views) under a namespace |
+| `ViewFuncs` | Functions that every view may call |
+| `Assets` | [Files](#assets) served at `/vendor/<namespace>/` |
+| `Migrations` | [Migrations](#migrations) that `migrate` runs |
+| `Commands` | [Commands](#commands) that the application runs by name |
+
+<a name="installing-a-package"></a>
+## Installing a package
+
+Installing a package takes two steps. First, add the module to your application:
+
+```shell
+go get github.com/example/inspire
+```
+
+Then add the package to `Packages` in `bootstrap/app.go`:
+
+```go
+package bootstrap
+
+import (
+	"github.com/example/inspire"
+	laravel "github.com/laravel/go-framework"
+
+	"app/routes"
+)
+
+func Options() laravel.Options {
+	return laravel.Options{
+		Packages: []laravel.Package{inspire.New()},
+		Routes:   laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
+	}
+}
+```
+
+The package's routes, views, migrations, and commands now work. Packages register in the order you list them, and your application's own options apply after every package, so your application can change or remove anything a package adds. Your tests build the same options as `main.go`, so they install the package too.
+
+<a name="configuration"></a>
+## Configuration
+
+Most packages have settings that each application chooses, such as an API key or whether a feature is on. Give your package a `Config` type, and read it in `Register` from `app.Env()`, the same environment that Laravel reads, so the settings come from `.env` on a developer's machine and from the process on a server:
+
+```go
+// Config is the package's settings.
+type Config struct {
+	// Header adds an X-Inspiration header to every web response.
+	// INSPIRE_HEADER sets it, and it is on unless set.
+	Header bool
+	// Quotes are added to the built-in ones. INSPIRE_QUOTES sets them,
+	// separated by |.
+	Quotes []string
+}
+
+func (q *Quotes) Register(app *laravel.Registrar) error {
+	env := app.Env()
+	cfg := Config{
+		Header: env.Bool("INSPIRE_HEADER", true),
+		Quotes: strings.FieldsFunc(env.String("INSPIRE_QUOTES", ""), func(c rune) bool { return c == '|' }),
+	}
+	q.all = slices.Concat(builtIn, cfg.Quotes)
+
+	// ...
+
+	return nil
+}
+```
+
+A variable set to a value that doesn't parse, such as `INSPIRE_HEADER=maybe`, stops the application from starting, in the same error that lists Laravel's own invalid settings.
+
+<a name="changing-a-packages-settings"></a>
+### Changing a package's settings
+
+An application may want to set a value in code instead of in its environment, such as a quote of its own. Let it pass functions to your constructor that change the settings after you read them, as `Options.Middleware` changes Laravel's default middleware:
+
+```go
+// Quotes are inspiring quotes. Install them with laravel.Options.Packages.
+type Quotes struct {
+	configure []func(cfg *Config)
+	all       []string
+}
+
+// New returns the package. Each configure function changes the settings
+// that the package read from the environment.
+func New(configure ...func(cfg *Config)) *Quotes {
+	return &Quotes{configure: configure}
+}
+```
+
+`Register` calls them after it reads the environment, and before it uses the settings:
+
+```go
+for _, change := range q.configure {
+	change(&cfg)
+}
+q.all = slices.Concat(builtIn, cfg.Quotes)
+```
+
+In `bootstrap/app.go`, the application passes its change:
+
+```go
+quotes := inspire.New(func(cfg *inspire.Config) {
+	cfg.Quotes = append(cfg.Quotes, "Ship it. - Taylor")
+})
+```
+
+The value that `New` returns is also the package's service, so the application may hand it to its own handlers, the way it hands them [any other dependency](handlers.md#handlers-with-dependencies). A handler then calls `h.Quotes.Random()`.
+
+<a name="routes"></a>
+## Routes
+
+Add routes to the web group with `app.Web`, or to the API group under `/api` with `app.API`. Each takes a function like your application's route files, and the routes run the group's middleware:
+
+```go
+func (q *Quotes) Register(app *laravel.Registrar) error {
+	app.Web(func(route *routing.Router) {
+		route.Get("/inspire", q.Show).Name("inspire")
+		route.Get("/inspire/page", q.Page).Name("inspire.page")
+	})
+
+	return nil
+}
+
+// Show answers GET /inspire with a random quote.
+func (q *Quotes) Show(r *web.Request) *web.Response {
+	return web.Text(q.Random())
+}
+```
+
+Name your routes with your package's name first, such as `inspire.page`, so applications link to them with `r.URLs().Route("inspire.page", nil)` and their names don't collide with the application's. A route at the same path or with the same name as another route stops the application from starting, and the error says where each was registered.
+
+<a name="middleware"></a>
+## Middleware
+
+Change the application's [middleware](middleware.md) with `app.Middleware`. It receives the same `*laravel.Middleware` that the application's `Middleware` option does. Your settings are read by the time `Register` runs, so you may add a middleware only when its setting is on, instead of checking the setting on every request:
+
+```go
+if cfg.Header {
+	app.Middleware(func(m *laravel.Middleware) {
+		m.Web.Append(AddInspiration{Quotes: q})
+	})
+}
+```
+
+Here, `AddInspiration` is the package's middleware, which adds a quote to each response's headers. The application's `Middleware` option runs after every package, so it may remove yours with `m.Remove(inspire.AddInspiration{})`.
+
+<a name="views"></a>
+## Views
+
+A deployed application may be a single binary, without your package's source files, so a package embeds its files with `//go:embed`. To ship [views](views.md), embed them and register them under a namespace with `app.Views`:
+
+```go
+//go:embed resources/views
+var views embed.FS
+
+func (q *Quotes) Register(app *laravel.Registrar) error {
+	files, err := fs.Sub(views, "resources/views")
+	if err != nil {
+		return err
+	}
+	app.Views("inspire", files)
+
+	return nil
+}
+```
+
+A `//go:embed` directive only reaches files in its own package's directory or below, so keep `resources/views` beside the Go file that embeds it, in your module's root.
+
+Your views take the namespace and two colons in their names, as in `web.View("inspire::quote", data)`, and in `{{template "inspire::layout" .}}` inside another view. The application's engine renders them, so they may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `route`, `csrfField`, and `old`.
+
+An application may replace one of your views by placing its own file in `resources/views/vendor/inspire`, such as `resources/views/vendor/inspire/quote.html`. Laravel looks there first.
+
+<a name="assets"></a>
+## Assets
+
+A package embeds its stylesheets, scripts, and images the same way, and Laravel serves them at `/vendor/<namespace>/<path>`. Register them with `app.Assets`:
+
+```go
+//go:embed public
+var public embed.FS
+
+func (q *Quotes) Register(app *laravel.Registrar) error {
+	files, err := fs.Sub(public, "public")
+	if err != nil {
+		return err
+	}
+	app.Assets("inspire", files)
+
+	return nil
+}
+```
+
+Link to an asset with `vendorAsset` in a view, or with `r.VendorAsset` in a handler:
+
+```html
+<link rel="stylesheet" href="{{vendorAsset "inspire" "inspire.css"}}">
+```
+
+The URL includes a hash of the file, as in `/vendor/inspire/inspire.css?id=34b6aba934cd2bfe`, so browsers may cache it for a year and still pick up each new version. An application may replace one of your assets by placing its own file in `public/vendor/inspire`.
+
+<a name="building-assets-with-vite"></a>
+### Building assets with Vite
+
+A package may build its JavaScript and CSS with its own Vite setup. Build them before you release, and embed the build directory like any other assets. Applications that use your package don't need Node or Vite.
+
+For a single JavaScript entry point, this Vite configuration builds `dist/app.js`, and `dist/style.css` if the entry imports CSS. The file names don't change between builds, so your views can link to them:
+
+```js
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+	base: '/vendor/dashboard/',
+	publicDir: false,
+	build: {
+		outDir: 'dist',
+		cssCodeSplit: false,
+		rolldownOptions: {
+			input: 'resources/js/app.js',
+			output: {
+				entryFileNames: 'app.js',
+				assetFileNames: '[name][extname]',
+				codeSplitting: false,
+			},
+		},
+	},
+});
+```
+
+Set `base` to the URL your package serves its files from, so references to fonts and images resolve.
+
+Go modules hold only the files committed to your repository, so commit `dist`. Don't list it in `.gitignore`, and build it before you tag a release.
+
+<a name="migrations"></a>
+## Migrations
+
+If your package stores data, such as a billing package's invoices, it ships [migrations](migrations.md) that create its tables. Keep them in a `migrations` package of your module, in a list as the application keeps its own, and add them with `app.Migrations`:
+
+```go
+app.Migrations(migrations.All...)
+```
+
+The application's `migrate` command runs them with the application's own, in name order, and `laraveltest.RefreshDatabase` builds them into the test database. Name each migration with the time you made it, as `make:migration` does, such as `2026_11_11_090000_create_invoices_table`, so it runs after the tables it depends on.
+
+<a name="commands"></a>
+## Commands
+
+Add [commands](lifecycle.md#commands-of-your-own) with `app.Commands`. A command's `Run` receives the application, so it reads the same configuration and database as your routes:
+
+```go
+app.Commands(laravel.Command{
+	Name:        "inspire:list",
+	Description: "List every inspiring quote",
+	Run: func(ctx context.Context, app *laravel.App, args []string) error {
+		for _, quote := range q.all {
+			fmt.Println(quote)
+		}
+
+		return nil
+	},
+})
+```
+
+Prefix your commands with your package's name, as `inspire:list` does, so `list` groups them together. An application may replace one of your commands by adding its own command with the same name.
+
+<a name="errors"></a>
+## Errors
+
+When a customer's card is declined, your package's error should reach the browser as a `402`, not a `500`. Give the error type a `StatusCode` method, and Laravel renders it with that status, with nothing for the application to register:
+
+```go
+// CardDeclined is a payment the customer's bank refused.
+type CardDeclined struct{}
+
+func (CardDeclined) Error() string { return "The card was declined." }
+
+func (CardDeclined) StatusCode() int { return http.StatusPaymentRequired }
+```
+
+<a name="checks-at-startup"></a>
+## Checks at startup
+
+A package that can't run with a bad setting should say so when the application starts, rather than on the first request. Return an error from `Register`, and the application doesn't start. The error names your package's type, so the developer knows which package to look at. When its header is on, the quotes package refuses to start if a quote can't be sent in a header:
+
+```go
+if !cfg.Header {
+	return nil
+}
+if i := slices.IndexFunc(q.all, func(quote string) bool { return strings.ContainsFunc(quote, unicode.IsControl) }); i >= 0 {
+	return fmt.Errorf("the quote %q can't be sent in a header: turn off INSPIRE_HEADER, or remove the quote", q.all[i])
+}
+```
+
+`Register` may run more than once for one value, such as when a test finds the application's migrations before it builds the application. Set the package up the same way each time, as the examples on this page do.
+
+<a name="testing-packages"></a>
+## Testing packages
+
+A package's tests build a small application around the package, the same way a real application installs it:
+
+```go
+package inspire_test
+
+import (
+	"testing"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/laraveltest"
+
+	"github.com/example/inspire"
+)
+
+func TestTheRouteAnswersWithAQuote(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Packages: []laravel.Package{inspire.New()},
+	})
+
+	client.Get("/inspire").AssertOK()
+}
+```
+
+Tests shouldn't depend on the machine they run on, so `laraveltest.New` gives packages an empty environment. To test your package with a setting changed, set the variable with `laraveltest.Env`:
+
+```go
+func TestTheHeaderTurnsOff(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Packages: []laravel.Package{inspire.New()},
+	}, laraveltest.Env(map[string]string{"INSPIRE_HEADER": "off"}))
+
+	client.Get("/inspire").AssertOK().AssertHeaderMissing("X-Inspiration")
+}
+```
+
+See [Testing](testing.md) for everything the test client can do.

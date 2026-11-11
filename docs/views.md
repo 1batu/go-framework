@@ -65,6 +65,8 @@ return web.View("admin.profile", map[string]any{"name": "Taylor"})
 
 Views refer to each other by the same names, as in `{{template "layouts.app" .}}`.
 
+A [package's](packages.md#views) view names start with its namespace and two colons, so `inspire::quote` is the package's `quote.html`. To customize one of a package's views, put your own version in `resources/views/vendor/inspire/quote.html`. Laravel checks that directory first.
+
 <a name="passing-data-to-views"></a>
 ## Passing data to views
 

@@ -4,6 +4,7 @@
 - [Starting up](#starting-up)
     - [Building the application](#building-the-application)
     - [Running a command](#running-a-command)
+    - [Commands of your own](#commands-of-your-own)
 - [Handling a request](#handling-a-request)
     - [The kernel](#the-kernel)
     - [Global middleware and routing](#global-middleware-and-routing)
@@ -25,9 +26,10 @@ You use a tool with more confidence when you know how it works. This page follow
 Every Laravel application starts in `main.go`, which passes your options to `laravel.Run`. `Run` builds the application with `laravel.New`, which does all the work that can fail:
 
 1. It finds your application's root directory and reads the [configuration](configuration.md) from the environment and `.env`.
-2. It opens the [database](database.md) that `DATABASE_URL` names, with the driver your options list.
-3. It builds the [default middleware](middleware.md#laravels-default-middleware) and passes it to your `Middleware` option, so you can change it.
-4. It calls your route files, which register your routes, and checks that the routes and the middleware work together.
+2. It calls each of your [packages](packages.md), which add their routes, middleware, views, migrations, and commands.
+3. It opens the [database](database.md) that `DATABASE_URL` names, with the driver your options list.
+4. It builds the [default middleware](middleware.md#laravels-default-middleware), lets your packages change it, and passes it to your `Middleware` option, so you have the last word.
+5. It calls your packages' route functions and your route files, which register your routes, and checks that the routes and the middleware work together.
 
 `laravel.New` returns an error that lists every problem it found, such as an invalid setting or two routes that answer the same request, and `laravel.Run` prints it and exits. So a mistake stops the application before it accepts a request, not when a visitor reaches the broken page.
 
@@ -39,6 +41,45 @@ The application that `laravel.New` returns is an `http.Handler`. Nothing in it i
 `Run` then reads the command from the command line. With no command it runs `serve`, which listens on `SERVER_HOST` and `SERVER_PORT` and answers requests until the process is told to stop. Other commands, such as `migrate` and `route:list`, do their work and return.
 
 Before it runs the command, `Run` makes the application's logger the default `slog` logger, and sets the variables from `.env` in the process's environment, so libraries that read the environment themselves see them too.
+
+<a name="commands-of-your-own"></a>
+### Commands of your own
+
+Not every job starts with a web request. You may need to delete stale drafts every night, or fix a few rows in production. Add a command for the job to `Commands` in `bootstrap/app.go`, and your application runs it by name, with the same configuration and database as your routes:
+
+```go
+package bootstrap
+
+import (
+	"context"
+	"time"
+
+	laravel "github.com/laravel/go-framework"
+
+	"app/routes"
+)
+
+func Options() laravel.Options {
+	return laravel.Options{
+		Routes: laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
+		Commands: []laravel.Command{{
+			Name:        "posts:prune",
+			Description: "Delete drafts that nobody has edited in a month",
+			Run: func(ctx context.Context, app *laravel.App, args []string) error {
+				_, err := app.DB().Exec(ctx, "delete from posts where published_at is null and updated_at < ?", time.Now().AddDate(0, -1, 0))
+
+				return err
+			},
+		}},
+	}
+}
+```
+
+```shell
+go run . posts:prune
+```
+
+`Run` receives the arguments after the command's name as they are. Parse options with a `flag.FlagSet` of your own. An error that `Run` returns is printed, and the command exits with status 1. `list` shows your commands with Laravel's, and a command with the same name as a [package's](packages.md#commands) replaces it.
 
 <a name="handling-a-request"></a>
 ## Handling a request

@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io"
 	"maps"
+	"strings"
 
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
@@ -98,14 +99,14 @@ func (r *Request) render(name, fragment string, data any) ([]byte, error) {
 // with helpers bound to no request, and each render binds them to its own
 // with [helpersFor].
 func (k *Kernel) newViewEngine() *view.Engine {
-	if k.Views == nil {
+	if k.Views == nil && len(k.ViewNamespaces) == 0 {
 		return nil
 	}
 
 	funcs := helpersFor(nil)
 	maps.Copy(funcs, k.ViewFuncs)
 
-	return &view.Engine{FS: k.Views, Funcs: funcs, Reload: k.Config.App.Debug}
+	return &view.Engine{FS: k.Views, Namespaces: k.ViewNamespaces, Funcs: funcs, Reload: k.Config.App.Debug}
 }
 
 // helpersFor returns the view helpers bound to r.
@@ -119,7 +120,8 @@ func helpersFor(r *Request) template.FuncMap {
 
 			return r.URLs().Route(name, values)
 		},
-		"url": func(path string) string { return r.URLs().To(path) },
+		"url":         func(path string) string { return r.URLs().To(path) },
+		"vendorAsset": func(namespace, name string) string { return r.VendorAsset(namespace, name) },
 		"csrfToken": func() string {
 			if !r.HasSession() {
 				return ""
@@ -232,6 +234,27 @@ func (k *Kernel) errorView(r *Request, status int, message string) *Response {
 	}
 
 	return res.WithStatus(status)
+}
+
+// VendorAsset returns the URL of a package's file, such as its
+// stylesheet, which the application serves at /vendor/<namespace>/<name>.
+// The URL ends with a hash of the file, so browsers fetch it again only
+// when it changes:
+//
+//	r.VendorAsset("inspire", "inspire.css") // https://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe
+//
+// Views call it as {{vendorAsset "inspire" "inspire.css"}}. A file that
+// doesn't exist gets a URL without a hash.
+func (r *Request) VendorAsset(namespace, name string) string {
+	name = strings.TrimPrefix(name, "/")
+	link := r.URLs().To("vendor/" + namespace + "/" + name)
+	if hash := r.state.kernel.AssetHash; hash != nil {
+		if id, ok := hash(namespace, name); ok {
+			link += "?id=" + id
+		}
+	}
+
+	return link
 }
 
 // Vite returns the application's Vite assets: the build in the public
