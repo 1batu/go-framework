@@ -98,7 +98,7 @@ func Store(r *web.Request) *web.Response {
 
 `Validate` fills the struct and checks the input against the rules. When the input fails, it returns an error that you pass to `web.Fail` as it is, and Laravel answers as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
 
-A `string` field accepts only text, and an `int` field accepts only whole numbers, so you don't need rules for the type. A value of the wrong type, such as `age=abc`, fails the rule that the field's type stands for, such as `integer` for an `int`, `numeric` for a `float64`, `boolean` for a `bool`, and `list` for a slice. The visitor sees that rule's message, such as "The age field must be an integer.", and the field's other rules don't run. So a [custom message](#custom-messages-and-labels) such as `"age.integer"` replaces the message for text in an `int` field.
+A `string` field accepts only text, and an `int` field accepts only whole numbers, so you don't need rules for the type. A value of the wrong type, such as `age=abc`, fails the rule that the field's type stands for, such as `integer` for an `int`, `numeric` for a `float64`, `boolean` for a `bool`, `list` for a slice, and `date` for a `time.Time`. The visitor sees that rule's message, such as "The age field must be an integer.", and the field's other rules don't run. So a [custom message](#custom-messages-and-labels) such as `"age.integer"` replaces the message for text in an `int` field.
 
 A rule key that names no field of the struct, such as a misspelled `"tilte"`, panics the first time the form is validated, with the key in the message. Your tests catch it before a visitor does.
 
@@ -341,6 +341,8 @@ Size rules measure a field by its Go type: characters for a `string`, the value 
 | `After("starts_on")`, `AfterOrEqual("starts_on")` | After another field's date or time, or on or after it |
 | `Before("ends_on")`, `BeforeOrEqual("ends_on")` | Before another field's date or time, or on or before it |
 | `DateEquals("starts_on")` | The same as another field's date or time |
+
+A `time.Time` field reads only a timestamp with a UTC offset. A browser's `datetime-local` input sends local time without one, such as `2026-02-28T09:30`, so add the offset before you submit the form, or declare the field as a `string` with `rule.DateFormat("2006-01-02T15:04")` and parse it in the handler. A value the field can't read fails with "The starts at field must be a valid date."
 
 <a name="formats"></a>
 ### Formats

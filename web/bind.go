@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/laravel/go-framework/internal/dot"
 	"github.com/laravel/go-framework/validation"
@@ -43,6 +44,7 @@ var (
 	fileType        = reflect.TypeFor[*Upload]()
 	filesType       = reflect.TypeFor[[]*Upload]()
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+	timeType        = reflect.TypeFor[time.Time]()
 )
 
 func (b *binder) fail(path, rule string) {
@@ -78,7 +80,11 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 
 	if text, ok := value.(string); ok && target.CanAddr() && target.Addr().Type().Implements(textUnmarshaler) {
 		if err := target.Addr().Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(text)); err != nil {
-			b.fail(path, "invalid")
+			rule := "invalid"
+			if target.Type() == timeType {
+				rule = "date"
+			}
+			b.fail(path, rule)
 		}
 		return
 	}

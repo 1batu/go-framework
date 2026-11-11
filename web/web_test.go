@@ -811,6 +811,22 @@ func TestBindNamesTheRowThatAFormSent(t *testing.T) {
 	}
 }
 
+func TestBindReportsATimeItCantReadAsAnInvalidDate(t *testing.T) {
+	var form struct {
+		StartsAt time.Time  `json:"starts_at"`
+		EndsAt   *time.Time `json:"ends_at"`
+	}
+
+	got := bindErrors(t, &form, url.Values{"starts_at": {"next tuesday"}, "ends_at": {"2030-01-01T21:00"}})
+	want := map[string][]string{
+		"starts_at": {"The starts at field must be a valid date."},
+		"ends_at":   {"The ends at field must be a valid date."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
+
 func TestBindRejectsTextForAFileAndAFileForText(t *testing.T) {
 	var form struct {
 		Name   string        `json:"name"`
