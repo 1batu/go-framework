@@ -196,7 +196,7 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 			name:         "make:migration",
 			description:  "Create a migration",
 			argument:     "NAME",
-			argumentHelp: "The migration's name, such as create_posts_table",
+			argumentHelp: "The migration's name: create_posts_table creates posts, and add_slug_to_posts_table changes it",
 			required:     true,
 			options: []option{
 				stringOption("create", "TABLE", "The table the migration creates", &create),
