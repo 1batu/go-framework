@@ -340,3 +340,15 @@ func TestTheGreetingShowsTheName(t *testing.T) {
 ```
 
 `AssertSee` finds text whether you write it as it is or as the view escapes it, so `AssertSee("Tom & Jerry")` matches `Tom &amp; Jerry` in the HTML.
+
+To check that a handler rendered the right view with the right data, pass `AssertRenders` the view you expect, called as the handler should call it. Laravel renders it the way the response's view rendered, with the same request, session, and context, and compares the two:
+
+```go
+func TestTheGreetingGreetsJames(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options())
+
+	client.Get("/greeting").AssertOK().AssertRenders(views.Greeting("James"))
+}
+```
+
+The test imports `app/resources/views`. When the two differ, the failure shows where, so a wrong name reads as the two names side by side. A response that rendered a [fragment](#rendering-fragments) is compared with the same fragment of the view you pass.

@@ -3,6 +3,7 @@ package laravel_test
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -298,4 +299,47 @@ func TestAFormShowsAModelsValuesUntilItsSubmitted(t *testing.T) {
 		AssertSee(`<option value="2">2</option><option value="3" selected>3</option>`).
 		AssertSee(`<input type="checkbox" name="published" value="1">`).
 		AssertSee(`value="go"><input type="checkbox" name="tags[]" value="php" checked><input type="checkbox" name="tags[]" value="rust" checked>`)
+}
+
+// failures is a testing.TB that keeps the failures reported to it, to test
+// assertions that should fail.
+type failures struct {
+	testing.TB
+	reported []string
+}
+
+func (f *failures) Errorf(format string, args ...any) {
+	f.reported = append(f.reported, fmt.Sprintf(format, args...))
+}
+
+func TestAssertRendersComparesTheViewAndItsData(t *testing.T) {
+	client := laraveltest.New(t, viewApp(false)).WithHeader("Referer", "http://localhost/posts/create")
+
+	// The view reads a user that middleware put on the context.
+	client.Get("/about").AssertRenders(testviews.About())
+
+	// The view reads the errors and input that the failed form flashed.
+	client.Post("/posts", url.Values{"title": {"<b>"}})
+	client.Get("/posts/create").AssertSee("at least 5 characters").AssertRenders(testviews.CreatePost(7))
+
+	// A fragment is compared with the same fragment.
+	client.Get("/posts/create/form").AssertRenders(testviews.CreatePost(7))
+
+	failing := &failures{TB: t}
+	other := laraveltest.New(failing, viewApp(false))
+	other.Get("/posts/create").AssertRenders(testviews.CreatePost(8))
+	other.Get("/about").AssertRenders(testviews.CreatePost(7))
+	other.Get("/posts/7").AssertRenders(testviews.About())
+	want := []string{"they differ at byte", "they differ at byte", "the response rendered no view"}
+	if len(failing.reported) != len(want) {
+		t.Fatalf("%d assertions failed, want %d: %q", len(failing.reported), len(want), failing.reported)
+	}
+	for i, text := range want {
+		if !strings.Contains(failing.reported[i], text) {
+			t.Errorf("failure %d is %q, want it to contain %q", i, failing.reported[i], text)
+		}
+	}
+	if !strings.Contains(failing.reported[0], `want: ...`) || !strings.Contains(failing.reported[0], `posts/8`) {
+		t.Errorf("the failure doesn't show where the views differ: %s", failing.reported[0])
+	}
 }

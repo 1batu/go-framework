@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/viewrequest"
+	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/vite"
 )
 
@@ -27,14 +29,17 @@ func View(c templ.Component) *Response {
 	res := HTML("")
 	res.view = &viewRender{component: c}
 	res.pending = append(res.pending, func(r *Request, res *Response) error {
-		var html bytes.Buffer
-		var err error
-		if len(res.view.fragments) > 0 {
-			err = templ.RenderFragments(r.viewContext(), &html, res.view.component, res.view.fragments...)
-		} else {
-			err = res.view.component.Render(r.viewContext(), &html)
+		rendered := &renderedView{ctx: r.viewContext(), fragments: res.view.fragments}
+		// A test renders the view again after the session has dropped its
+		// flash data, so it renders with the session as it is now.
+		if r.state.captured && r.HasSession() {
+			current := r.Session()
+			rendered.session = session.New(current.ID(), current.Encode())
 		}
-		res.Body = html.Bytes()
+		r.state.view = rendered
+
+		var err error
+		res.Body, err = rendered.render(res.view.component)
 
 		return err
 	})
@@ -61,6 +66,52 @@ func (res *Response) Fragment(names ...string) *Response {
 type viewRender struct {
 	component templ.Component
 	fragments []any
+}
+
+// renderedView is how a request rendered its view: with the context the
+// handler and its middleware gave the request, and the fragments asked for.
+type renderedView struct {
+	ctx       context.Context
+	fragments []any
+	// session is a copy of the session when the view rendered, kept for
+	// requests that a test captured.
+	session *session.Session
+}
+
+func (v *renderedView) render(c templ.Component) ([]byte, error) {
+	var html bytes.Buffer
+	if len(v.fragments) > 0 {
+		err := templ.RenderFragments(v.ctx, &html, c, v.fragments...)
+		return html.Bytes(), err
+	}
+	err := c.Render(v.ctx, &html)
+
+	return html.Bytes(), err
+}
+
+// ErrNoView means the request rendered no view.
+var ErrNoView = errors.New("web: the request rendered no view")
+
+// Rerender renders c the way the request's view rendered: with the context
+// the handler and its middleware gave the request, and only the same
+// fragments. It works after the response is sent, so a test can render the
+// view it expects and compare, as webtest's AssertRenders does. It returns
+// [ErrNoView] when the request rendered no view.
+func (r *Request) Rerender(c templ.Component) ([]byte, error) {
+	if r.state.view == nil {
+		return nil, ErrNoView
+	}
+	view := *r.state.view
+	// The request's context ends with the request, and templ renders
+	// nothing for a context that has ended.
+	view.ctx = context.WithoutCancel(view.ctx)
+	if view.session != nil {
+		st := *r.state
+		st.session = view.session
+		view.ctx = viewrequest.With(view.ctx, &Request{Request: r.Request, state: &st})
+	}
+
+	return view.render(c)
 }
 
 // RenderView renders a view with the request's helpers and returns its

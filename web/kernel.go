@@ -163,6 +163,7 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 	if capture, ok := hr.Context().Value(captureKey{}).(capture); ok {
 		*capture.into = r
 		r.state.plainCookies = capture.plainCookies
+		r.state.captured = true
 	}
 
 	var res *Response

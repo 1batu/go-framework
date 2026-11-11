@@ -2,6 +2,7 @@ package webtest
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/cookie"
@@ -255,6 +257,60 @@ func (res *Response) AssertHeaderMissing(key string) *Response {
 	}
 
 	return res
+}
+
+// AssertRenders checks that the body is c, rendered the way the response's
+// view rendered: with the request's helpers, the context its middleware
+// gave it, and the same fragments. It checks the view and the data the
+// handler gave it in one assertion:
+//
+//	client.Get("/posts/1").AssertRenders(views.PostsShow(post))
+func (res *Response) AssertRenders(c templ.Component) *Response {
+	res.t.Helper()
+
+	if res.Request == nil {
+		res.fail("the handler isn't an application, so its view can't be rendered again")
+		return res
+	}
+	want, err := res.Request.Rerender(c)
+	if errors.Is(err, web.ErrNoView) {
+		res.fail("the response rendered no view")
+		return res
+	}
+	if err != nil {
+		res.fail("the expected view failed to render: %v", err)
+		return res
+	}
+	if got := res.Body; got != string(want) {
+		res.t.Errorf("the response rendered another view, or the same view with other data\n%s\nthe response is %d %s",
+			firstDifference(string(want), got), res.Status, http.StatusText(res.Status))
+	}
+
+	return res
+}
+
+// firstDifference shows where want and got first differ, with some of
+// what comes before.
+func firstDifference(want, got string) string {
+	at := 0
+	for at < len(want) && at < len(got) && want[at] == got[at] {
+		at++
+	}
+	start := max(at-40, 0)
+	window := func(s string) string {
+		end := min(at+80, len(s))
+		if start >= len(s) {
+			return "(ends here)"
+		}
+		prefix := ""
+		if start > 0 {
+			prefix = "..."
+		}
+
+		return prefix + s[start:end]
+	}
+
+	return fmt.Sprintf("they differ at byte %d:\nwant: %s\ngot:  %s", at, window(want), window(got))
 }
 
 // AssertSee checks that the body contains text, as written or as
