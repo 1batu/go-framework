@@ -390,7 +390,19 @@ templ PostsIndex(posts *pagination.Paginator[models.Post]) {
 }
 ```
 
-For numbered links, loop over `posts.Links()`. Each link has a `URL`, a `Label`, a `Page`, and `Active`, and a gap's label is `...`.
+For numbered links, loop over `posts.Links()`. Each link has a `URL`, a `Label`, a `Page`, and `Active`. The labels are text, such as `« Previous`, `2`, and `Next »`, and a gap's label is `...`:
+
+```templ
+<nav>
+	for _, link := range posts.Links() {
+		if link.URL == "" {
+			<span>{ link.Label }</span>
+		} else {
+			<a href={ templ.SafeURL(link.URL) } class={ templ.KV("active", link.Active) }>{ link.Label }</a>
+		}
+	}
+</nav>
+```
 
 <a name="paginator-methods"></a>
 ## Paginator methods

@@ -119,6 +119,12 @@ func TestLinksShowAWindowAroundTheCurrentPage(t *testing.T) {
 		}
 	}
 
+	// Views display the labels as text, which JSON writes as Laravel does.
+	links := pagination.New(items, 200, pagination.Page{Number: 10, Size: 10}).Links()
+	if first, last := links[0].Label, links[len(links)-1].Label; first != "« Previous" || last != "Next »" {
+		t.Errorf("the previous and next labels are %q and %q", first, last)
+	}
+
 	encodedGap := encode(t, pagination.New(items, 200, pagination.Page{Number: 10, Size: 10})).(map[string]any)["links"].([]any)[3]
 	if diff := cmp.Diff(map[string]any{"url": nil, "label": "...", "active": false}, encodedGap); diff != "" {
 		t.Error(diff)

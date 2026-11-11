@@ -326,8 +326,9 @@ type Link struct {
 	// URL is the page's URL, or "" for a gap and for the previous or next
 	// page past either end.
 	URL string
-	// Label is the text to show: a page number, ..., "&laquo; Previous",
-	// or "Next &raquo;". The previous and next labels hold HTML entities.
+	// Label is the text to show: a page number, ..., "« Previous", or
+	// "Next »". As JSON, the previous and next labels hold the HTML
+	// entities &laquo; and &raquo;, as Laravel's do.
 	Label string
 	// Page is the page's number, or 0 when URL is "".
 	Page int
@@ -342,11 +343,11 @@ type Link struct {
 // A ... link stands for the pages left out.
 func (p *Paginator[T]) Links() []Link {
 	current := p.CurrentPage()
-	previous := Link{URL: p.PreviousPageURL(), Label: "&laquo; Previous"}
+	previous := Link{URL: p.PreviousPageURL(), Label: "« Previous"}
 	if current > 1 {
 		previous.Page = current - 1
 	}
-	next := Link{URL: p.NextPageURL(), Label: "Next &raquo;"}
+	next := Link{URL: p.NextPageURL(), Label: "Next »"}
 	if p.HasMorePages() {
 		next.Page = current + 1
 	}
@@ -397,12 +398,15 @@ type gapLink struct {
 	Active bool    `json:"active"`
 }
 
+// entities writes the previous and next labels as Laravel encodes them.
+var entities = strings.NewReplacer("«", "&laquo;", "»", "&raquo;")
+
 func (l Link) encoded() any {
 	if l.gap {
 		return gapLink{Label: l.Label}
 	}
 
-	encoded := pageLink{Label: l.Label, Active: l.Active}
+	encoded := pageLink{Label: entities.Replace(l.Label), Active: l.Active}
 	if l.URL != "" {
 		encoded.URL, encoded.Page = &l.URL, &l.Page
 	}
