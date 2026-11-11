@@ -138,7 +138,7 @@ route.Redirect("/u/{user}", "/users/{user}/profile")
 When a route only shows a page, you don't need a handler. `View` renders a [view](views.md), and `Inertia` renders an [Inertia page component](inertia.md), each with no data of its own:
 
 ```go
-route.View("/about", "about")
+route.View("/about", views.About())
 
 route.Inertia("/pricing", "Pricing")
 ```

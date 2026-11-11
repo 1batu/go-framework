@@ -73,7 +73,7 @@ templ turns each `resources/views/greeting.templ` into Go code beside it, in `gr
 go generate ./...
 ```
 
-Commit the generated `_templ.go` files with your views, so `go build` and `go test` work in a fresh checkout. Run `go generate ./...` before you commit, since `npm run dev` may leave the text of a view out of its Go file while it watches.
+Commit the generated `_templ.go` files with your views, so `go build` and `go test` work in a fresh checkout. Run `go generate ./...` before you commit. `npm run dev` names each view in its Go file by its path from your project's root, so without it, your commit's views differ from what `go generate` writes.
 
 templ's [editor support](https://templ.guide/developer-tools/ide-support) adds highlighting, completion, and formatting for `.templ` files to VS Code, GoLand, Neovim, and other editors.
 
@@ -307,7 +307,7 @@ A request that expects JSON still receives JSON, and in debug mode a server erro
 <a name="reloading-and-deploying-views"></a>
 ## Reloading and deploying views
 
-`npm run dev` regenerates a view each time you save it and reloads the page in your browser. An edit to a view's text and markup shows almost at once, because the running application reads the new text without a restart. An edit to a view's Go code, such as its parameters or a `{ }` expression, restarts the application first, and the page reloads once the new code is running.
+`npm run dev` regenerates a view each time you save it and reloads the page in your browser. An edit to a view's text and markup shows almost at once, because the running application reads the new text without a restart. An edit to a view's Go code, such as its parameters or a `{ }` expression, or to any other `.go` file or `.env`, restarts the application first, and the page reloads once the new code is running.
 
 Your views are Go code, so `go build` compiles them into your application's binary. A deploy needs no `resources/views` directory, and a view can't go missing on the server.
 
