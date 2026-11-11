@@ -225,10 +225,4 @@ return laravel.Options{
 <a name="testing"></a>
 ## Testing
 
-Tests that use [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) build their database from your migrations. Each test binary runs the pending migrations once before its first test, so you don't need to migrate the test database after you add a migration.
-
-Like your development database, the test database doesn't run a migration again after you edit it. When you edit a migration that the test database has run, rebuild the test database with `migrate:fresh`:
-
-```shell
-DATABASE_URL=postgres://postgres@127.0.0.1/laravel_test go run . migrate:fresh
-```
+Tests that use [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) build their database from your migrations. Each test binary rebuilds its copy of the test database from every migration before its first test, so you don't need to migrate the test database after you add or edit a migration.
