@@ -289,13 +289,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-To find the post by another column, such as its slug in `/blog/{post}`, query that column. `First` answers with a `404` when no row matches, too:
-
-```go
-post, err := model.Query[models.Post](r.DB()).Where("slug", "=", r.PathValue("post")).First(r.Context())
-```
-
-[Finding a model from a route](models.md#finding-a-model-from-a-route) covers scopes, such as finding only a published post.
+[Finding a model from a route](models.md#finding-a-model-from-a-route) covers finding a post by another column, such as its slug, and scopes, such as finding only a published post.
 
 <a name="how-routes-are-matched"></a>
 ### How routes are matched
