@@ -178,6 +178,50 @@ func TestWithoutSkipsMiddlewareByType(t *testing.T) {
 	client.Get("/skipped-by-router").AssertHeaderMissing("X-Audit").AssertHeaderMissing("X-Late")
 }
 
+func poweredBy(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Powered-By", "Laravel")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func noSniff(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func TestWithoutSkipsAStandardMiddlewareByItsFunction(t *testing.T) {
+	client := serve(t, func(route *routing.Router) {
+		wrapped := route.Middleware(web.WrapMiddleware(poweredBy), web.WrapMiddleware(noSniff))
+		wrapped.Get("/both", say("both"))
+		wrapped.Get("/sniffable", say("sniffable")).Without(web.WrapMiddleware(noSniff))
+	})
+
+	client.Get("/both").AssertHeader("X-Powered-By", "Laravel").AssertHeader("X-Content-Type-Options", "nosniff")
+	client.Get("/sniffable").AssertHeader("X-Powered-By", "Laravel").AssertHeaderMissing("X-Content-Type-Options")
+}
+
+func TestRoutesListTheMiddlewareTheyRun(t *testing.T) {
+	router := routing.New()
+	admin := router.Middleware(audit{}, web.WrapMiddleware(poweredBy))
+	admin.Get("/admin", say("admin")).Middleware(tag("route")).Without(audit{})
+	router.Get("/open", say("open"))
+
+	var got [][]string
+	for _, route := range router.Routes() {
+		got = append(got, route.Middleware)
+	}
+	want := [][]string{
+		{"github.com/laravel/go-framework/routing_test.poweredBy", "github.com/laravel/go-framework/routing_test.tag.func1"},
+		nil,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("middleware (-want +got):\n%s", diff)
+	}
+}
+
 func TestDomainsRouteByHost(t *testing.T) {
 	client := serve(t, func(route *routing.Router) {
 		route.Domain("{account}.example.com").Group(func(route *routing.Router) {

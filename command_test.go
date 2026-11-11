@@ -96,8 +96,8 @@ func TestRouteListFiltersAndPrintsJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := `[{"domain":"","methods":["POST"],"uri":"/api/orders","name":"","handler":"github.com/laravel/go-framework.show"},` +
-		`{"domain":"","methods":[],"uri":"/api/{fallback...}","name":"","handler":"github.com/laravel/go-framework.notFound"}]` + "\n"
+	want := `[{"domain":"","methods":["POST"],"uri":"/api/orders","name":"","handler":"github.com/laravel/go-framework.show","middleware":[]},` +
+		`{"domain":"","methods":[],"uri":"/api/{fallback...}","name":"","handler":"github.com/laravel/go-framework.notFound","middleware":[]}]` + "\n"
 	if stdout != want {
 		t.Errorf("route:list --json printed %s, want %s", stdout, want)
 	}
@@ -110,6 +110,32 @@ func TestRouteListFiltersAndPrintsJSON(t *testing.T) {
 	stdout, _, err = runCommand(t, app, "route:list", "--json", "--path=missing")
 	if err != nil || stdout != "[]\n" {
 		t.Errorf("an empty JSON list printed %q with error %v", stdout, err)
+	}
+}
+
+func TestRouteListShowsEachRoutesMiddleware(t *testing.T) {
+	app := application(t, t.TempDir(), nil)
+
+	stdout, _, err := runCommand(t, app, "route:list", "--middleware", "--name=users")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "" +
+		"Method    URI            Name        Handler\n" +
+		"GET|HEAD  /users/{user}  users.show  go-framework.show\n" +
+		"                                     ⇂ middleware.EncryptCookies\n" +
+		"                                     ⇂ middleware.StartSession\n" +
+		"                                     ⇂ csrf.Protect\n"
+	if stdout != want {
+		t.Errorf("route:list --middleware printed:\n%s\nwant:\n%s", stdout, want)
+	}
+
+	stdout, _, err = runCommand(t, app, "route:list", "--json", "--name=users")
+	want = `"middleware":["github.com/laravel/go-framework/middleware.EncryptCookies",` +
+		`"github.com/laravel/go-framework/middleware.StartSession","github.com/laravel/go-framework/csrf.Protect"]`
+	if err != nil || !strings.Contains(stdout, want) {
+		t.Errorf("route:list --json printed %s with error %v, want it to contain %s", stdout, err, want)
 	}
 }
 
@@ -317,6 +343,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"      --path <TEXT>\n          Only include URIs containing this text\n\n" +
 		"      --name <TEXT>\n          Only include names containing this text\n\n" +
 		"      --method <METHOD>\n          Only include routes that answer this method\n\n" +
+		"      --middleware\n          Show each route's middleware under its handler\n\n" +
 		"  -h, --help\n          Print help\n"
 	for _, args := range [][]string{{"route:list", "--help"}, {"route:list", "-help"}, {"route:list", "-h"}, {"help", "route:list"}} {
 		if stdout, _, err := runCommand(t, app, args...); err != nil || stdout != want {

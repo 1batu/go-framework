@@ -112,7 +112,7 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 	server := a.Config().Server
 	host, port := server.Host, server.Port
 	var filter routeFilter
-	var asJSON, show, force bool
+	var asJSON, withMiddleware, show, force bool
 	var create, table string
 
 	var commands []*command
@@ -170,8 +170,9 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 				stringOption("path", "TEXT", "Only include URIs containing this text", &filter.path),
 				stringOption("name", "TEXT", "Only include names containing this text", &filter.name),
 				stringOption("method", "METHOD", "Only include routes that answer this method", &filter.method),
+				boolOption("middleware", "Show each route's middleware under its handler", &withMiddleware),
 			},
-			run: func([]string) error { return a.listRoutes(out, filter, asJSON) },
+			run: func([]string) error { return a.listRoutes(out, filter, asJSON, withMiddleware) },
 		},
 		{
 			name:        "key:generate",
@@ -538,13 +539,14 @@ func (f routeFilter) keeps(route web.Route) bool {
 	return strings.Contains(route.URI, f.path) && strings.Contains(route.Name, f.name) && (f.method == "" || answers)
 }
 
-func (a *App) listRoutes(out *console.Output, filter routeFilter, asJSON bool) error {
+func (a *App) listRoutes(out *console.Output, filter routeFilter, asJSON, withMiddleware bool) error {
 	type row struct {
-		Domain  string   `json:"domain"`
-		Methods []string `json:"methods"`
-		URI     string   `json:"uri"`
-		Name    string   `json:"name"`
-		Handler string   `json:"handler"`
+		Domain     string   `json:"domain"`
+		Methods    []string `json:"methods"`
+		URI        string   `json:"uri"`
+		Name       string   `json:"name"`
+		Handler    string   `json:"handler"`
+		Middleware []string `json:"middleware"`
 	}
 
 	// The health check answers before routing, so it comes first.
@@ -556,7 +558,7 @@ func (a *App) listRoutes(out *console.Output, filter routeFilter, asJSON bool) e
 	rows := []row{}
 	for _, route := range routes {
 		if filter.keeps(route) {
-			rows = append(rows, row{route.Domain, route.Methods, route.URI, route.Name, route.Handler})
+			rows = append(rows, row{route.Domain, route.Methods, route.URI, route.Name, route.Handler, route.Middleware})
 		}
 	}
 
@@ -578,8 +580,10 @@ func (a *App) listRoutes(out *console.Output, filter routeFilter, asJSON bool) e
 	domains := slices.ContainsFunc(rows, func(row row) bool { return row.Domain != "" })
 	names := slices.ContainsFunc(rows, func(row row) bool { return row.Name != "" })
 	handlers := make([]string, len(rows))
+	var middleware []string
 	for i, row := range rows {
 		handlers[i] = row.Handler
+		middleware = append(middleware, row.Middleware...)
 	}
 
 	columns := []console.Column{{Header: "Method", Tone: console.Accent}}
@@ -592,22 +596,31 @@ func (a *App) listRoutes(out *console.Output, filter routeFilter, asJSON bool) e
 	}
 	columns = append(columns, console.Column{Header: "Handler", Tone: console.Default})
 
-	cells := make([][]string, len(rows))
-	for i, row := range rows {
+	var cells [][]string
+	for _, row := range rows {
 		methods := "ANY"
 		if len(row.Methods) > 0 {
 			methods = strings.Join(row.Methods, "|")
 		}
 
-		cells[i] = []string{methods}
+		cell := []string{methods}
 		if domains {
-			cells[i] = append(cells[i], row.Domain)
+			cell = append(cell, row.Domain)
 		}
-		cells[i] = append(cells[i], row.URI)
+		cell = append(cell, row.URI)
 		if names {
-			cells[i] = append(cells[i], row.Name)
+			cell = append(cell, row.Name)
 		}
-		cells[i] = append(cells[i], handlerLabel(row.Handler, handlers))
+		cells = append(cells, append(cell, handlerLabel(row.Handler, handlers)))
+
+		// Each middleware gets a line of its own under the handler.
+		if withMiddleware {
+			for _, name := range row.Middleware {
+				line := make([]string, len(columns))
+				line[len(line)-1] = "⇂ " + handlerLabel(name, middleware)
+				cells = append(cells, line)
+			}
+		}
 	}
 
 	return out.Listing(columns, cells)

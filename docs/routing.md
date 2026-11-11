@@ -152,7 +152,7 @@ The `route:list` command prints every route your application has registered, wit
 go run . route:list
 ```
 
-To narrow the list, pass `--path` for the routes whose URI contains some text, `--name` for the routes whose name contains it, or `--method` for the routes that answer a method. Pass `--json` to print the routes as JSON for another program:
+To narrow the list, pass `--path` for the routes whose URI contains some text, `--name` for the routes whose name contains it, or `--method` for the routes that answer a method. Pass `--middleware` to show each route's [middleware](middleware.md#ordering) under its handler, and `--json` to print the routes as JSON for another program:
 
 ```shell
 go run . route:list --path=api

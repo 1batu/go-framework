@@ -14,6 +14,8 @@
     - [Customizing the defaults](#customizing-the-defaults)
     - [Trusting proxies](#trusting-proxies)
     - [Trusting hosts](#trusting-hosts)
+- [Limits and timeouts](#limits-and-timeouts)
+- [Rate limiting](#rate-limiting)
 - [Cache headers](#cache-headers)
 - [Standard middleware](#standard-middleware)
 
@@ -232,6 +234,12 @@ Middleware runs in the order you'd read it: the global middleware, then the rout
 
 When your middleware reads the session, it must run after `StartSession`. Middleware you add to a route or append to the `web` group always does.
 
+To check the order on a route, list the routes with their middleware. Each route's middleware appears under its handler, in the order it runs, without the global middleware:
+
+```shell
+go run . route:list --middleware
+```
+
 <a name="laravels-default-middleware"></a>
 ## Laravel's default middleware
 
@@ -248,7 +256,7 @@ A new application runs these middleware without any setup. Each is a type in the
 | `StartSession` | `web` | Loads the visitor's [session](session.md) and saves it after the handler. |
 | `csrf.Protect` | `web` | Rejects [cross-site requests](csrf.md) that change state. |
 
-The `api` group is empty.
+The `api` group is empty. Before any of these run, Laravel removes the `X-Forwarded-*` headers of a request that didn't come through a [trusted proxy](#trusting-proxies).
 
 <a name="customizing-the-defaults"></a>
 ### Customizing the defaults
@@ -286,7 +294,10 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-When the proxy's address changes, as it does behind many cloud load balancers, and your application can't be reached except through it, trust every proxy with `"*"`. Laravel Cloud applications trust every proxy by default.
+When the proxy's address changes, as it does behind many cloud load balancers, and your application can't be reached except through it, trust every proxy with `"*"`. The visitor's address is then the first one in `X-Forwarded-For`. Laravel Cloud applications trust every proxy by default.
+
+> [!WARNING]
+> Trust `"*"` only when your load balancer replaces any `X-Forwarded-For` header the visitor sent. A balancer that adds to the visitor's header instead lets the visitor choose the first address, and with it the address that [rate limits](rate-limiting.md) count.
 
 <a name="trusting-hosts"></a>
 ### Trusting hosts
@@ -305,10 +316,42 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 
 Laravel doesn't check hosts in the `local` and `testing` environments, so you may develop on any address.
 
+<a name="limits-and-timeouts"></a>
+## Limits and timeouts
+
+Every route limits the size of the request body it accepts and how long it may take to answer. These are settings of the route rather than middleware, so you raise them where you register the route, as [request limits](routing.md#request-limits) and [timeouts](routing.md#timeouts) show:
+
+```go
+import (
+	"time"
+
+	"github.com/laravel/go-framework/web"
+)
+
+route.Post("/videos", videos.Store).Limits(web.Limits{Uploads: 512 << 20})
+route.Post("/reports", reports.Store).Timeout(2 * time.Minute)
+```
+
+<a name="rate-limiting"></a>
+## Rate limiting
+
+To limit how many requests each visitor may make to a route, add a `Throttle`. A visitor over the limit gets a `429 Too Many Requests`:
+
+```go
+import (
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/rate"
+)
+
+route.Post("/messages", messages.Store).Middleware(middleware.Throttle{Limit: rate.PerMinute(60)})
+```
+
+[Rate limiting](rate-limiting.md) covers whom a throttle counts, several limits on one route, and limits that depend on the request.
+
 <a name="cache-headers"></a>
 ## Cache headers
 
-A page that's the same for every visitor, such as a pricing page, doesn't need your application to render it for each request. The `CacheHeaders` middleware sets the `Cache-Control` header on a route's successful answers to `GET` requests, which tells browsers and CDNs how long they may reuse the response:
+A response that's the same for every visitor, such as the list of plans your pricing page shows, doesn't need your application to build it for each request. The `CacheHeaders` middleware sets the `Cache-Control` header on a route's successful answers to `GET` requests, which tells browsers and CDNs how long they may reuse the response. This route is in `routes/api.go`:
 
 ```go
 import (
@@ -317,14 +360,17 @@ import (
 	"github.com/laravel/go-framework/middleware"
 )
 
-route.Get("/pricing", pricing.Show).Middleware(middleware.CacheHeaders{
+route.Get("/plans", plans.Index).Middleware(middleware.CacheHeaders{
 	Public: true,
 	MaxAge: time.Hour,
 	ETag:   true,
 })
 ```
 
-`Public` lets shared caches such as a CDN store the response, and `Private` lets only the visitor's browser store it. Don't mark a page public when it shows anything about the signed-in visitor. `MaxAge` is how long the response stays fresh.
+`Public` lets shared caches such as a CDN store the response, and `Private` lets only the visitor's browser store it. Don't mark a response public when it shows anything about the signed-in visitor. `MaxAge` is how long the response stays fresh. The other fields, such as `NoStore` and `SharedMaxAge`, are the rest of the `Cache-Control` directives.
+
+> [!WARNING]
+> The `web` group sets cookies on its responses, such as the session cookie, and a shared cache shouldn't keep a response that sets cookies. Use `Public` only on routes outside the `web` group, such as your API's.
 
 With `ETag`, Laravel answers a browser that already has the current version with an empty `304 Not Modified`. The handler still runs, so an ETag saves bandwidth, not work.
 
@@ -353,5 +399,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 ```
 
 A wrapped middleware sees only the headers of a [file](responses.md#files) or a [stream](responses.md#streamed-responses), so one that rewrites the body, such as a compressor, doesn't act on them.
+
+The function you wrap is the middleware's identity, as a type is for other middleware. To [exclude](#excluding-middleware) or [remove](#customizing-the-defaults) a wrapped middleware, wrap the same function again, as in `Without(web.WrapMiddleware(headers.Handler))`.
 
 To go the other way and serve a standard `http.Handler` from a route, see [standard handlers](handlers.md#standard-handlers).

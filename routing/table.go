@@ -237,9 +237,6 @@ func register(mux *http.ServeMux, pattern string, handler http.Handler) (err err
 
 // pipeline returns the route's handler inside its middleware.
 func (route *Route) pipeline() web.Handler {
-	stack := web.Stack(slices.Clone(route.middleware))
-	stack.Remove(route.without...)
-
 	handler := web.Handler(func(r *web.Request) *web.Response {
 		if err := r.ParseInput(); err != nil {
 			return web.Fail(err)
@@ -247,7 +244,7 @@ func (route *Route) pipeline() web.Handler {
 
 		return route.handler(r)
 	})
-	handler = route.within(handler.Through(stack...))
+	handler = route.within(handler.Through(route.stack()...))
 	info := route.info()
 
 	return func(r *web.Request) *web.Response {

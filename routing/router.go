@@ -377,14 +377,23 @@ func (route *Route) answered() []string {
 	return slices.Insert(slices.Clone(route.methods), index+1, http.MethodHead)
 }
 
+// stack returns the middleware the route runs, without those it excludes.
+func (route *Route) stack() web.Stack {
+	stack := web.Stack(slices.Clone(route.middleware))
+	stack.Remove(route.without...)
+
+	return stack
+}
+
 func (route *Route) info() web.Route {
 	return web.Route{
-		Name:     route.name,
-		URI:      route.uri,
-		Domain:   route.domain,
-		Methods:  route.answered(),
-		Handler:  route.action,
-		Standard: route.raw,
+		Name:       route.name,
+		URI:        route.uri,
+		Domain:     route.domain,
+		Methods:    route.answered(),
+		Handler:    route.action,
+		Middleware: route.stack().Names(),
+		Standard:   route.raw,
 	}
 }
 
