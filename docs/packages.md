@@ -197,7 +197,7 @@ func (q *Quotes) Show(r *web.Request) *web.Response {
 }
 ```
 
-Name your routes with your package's name first, such as `inspire.page`, so applications link to them with `r.URLs().Route("inspire.page", nil)` and their names don't collide with the application's. A route at the same path or with the same name as another route stops the application from starting, and the error says where each was registered.
+Name your routes with your package's name first, such as `inspire.page`, so applications link to them with `r.URLs().Route("inspire.page")` and their names don't collide with the application's. A route at the same path or with the same name as another route stops the application from starting, and the error says where each was registered.
 
 <a name="middleware"></a>
 ## Middleware

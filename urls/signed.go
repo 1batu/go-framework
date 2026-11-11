@@ -24,25 +24,36 @@ var (
 	ErrExpired = errors.New("urls: signed URL has expired")
 )
 
-// SignedRoute returns the URL to a named route with a signature. The
-// ValidateSignature middleware rejects the URL once anything in it changes.
-// It fails as Route does, when params has a value named signature or
+// SignedRoute returns the URL to a named route with a signature, with the
+// route's parameters given as [Generator.Route] takes them:
+//
+//	link, err := r.URLs().SignedRoute("unsubscribe", "user", user.ID)
+//
+// The ValidateSignature middleware rejects the URL once anything in it
+// changes. It fails as Route does, when a parameter is named signature or
 // expires, which a signed URL keeps for itself, and with
 // [crypt.ErrMissingKey] when there is no Key.
-func (g *Generator) SignedRoute(name string, params Params) (string, error) {
+func (g *Generator) SignedRoute(name string, params ...any) (string, error) {
 	return g.signedRoute(name, params, Params{})
 }
 
-// TemporarySignedRoute returns a signed URL that stops working after lifetime.
-func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, params Params) (string, error) {
+// TemporarySignedRoute returns a signed URL that stops working after
+// lifetime:
+//
+//	link, err := r.URLs().TemporarySignedRoute("invitations.accept", 7*24*time.Hour, "event", event.ID)
+func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, params ...any) (string, error) {
 	return g.signedRoute(name, params, Params{"expires": g.time().Add(lifetime).Unix()})
 }
 
 // signedRoute signs the URL to a named route with params and the signed
 // URL's own parameters.
-func (g *Generator) signedRoute(name string, params, signed Params) (string, error) {
+func (g *Generator) signedRoute(name string, given []any, signed Params) (string, error) {
 	if g.Key == "" {
 		return "", crypt.ErrMissingKey
+	}
+	params, err := paramsOf(given)
+	if err != nil {
+		return "", fmt.Errorf("urls: route %q: %w", name, err)
 	}
 	for _, reserved := range []string{"signature", "expires"} {
 		if _, ok := params[reserved]; ok {
@@ -51,7 +62,7 @@ func (g *Generator) signedRoute(name string, params, signed Params) (string, err
 	}
 	maps.Copy(signed, params)
 
-	link, err := g.Route(name, signed)
+	link, err := g.route(name, signed)
 	if err != nil {
 		return "", err
 	}

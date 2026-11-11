@@ -74,8 +74,24 @@ func TestRouteReportsWhatIsMissing(t *testing.T) {
 			t.Errorf("Route(%q, %v): err = %v, want %q", test.name, test.params, err, test.want)
 		}
 	}
-	if _, err := generator().Route("nope", nil); err == nil || !strings.Contains(err.Error(), `"nope"`) {
+	if _, err := generator().Route("nope"); err == nil || !strings.Contains(err.Error(), `no route is named "nope"`) {
 		t.Errorf("an unknown route: err = %v", err)
+	}
+}
+
+func TestRouteTakesParametersInPairs(t *testing.T) {
+	got, err := generator().Route("users.show", "user", 7, "tab", "posts")
+	if want := "http://localhost/users/7?tab=posts"; err != nil || got != want {
+		t.Errorf("Route with pairs = %q, %v, want %q", got, err, want)
+	}
+	if got, err := generator().Route("home"); err != nil || got != "http://localhost" {
+		t.Errorf("Route without parameters = %q, %v", got, err)
+	}
+
+	for _, params := range [][]any{{"user"}, {"user", 7, "tab"}, {7, "user"}} {
+		if _, err := generator().Route("users.show", params...); err == nil || !strings.Contains(err.Error(), "pairs") && !strings.Contains(err.Error(), "isn't a string") {
+			t.Errorf("Route(%v): err = %v, want a complaint about the pairs", params, err)
+		}
 	}
 }
 

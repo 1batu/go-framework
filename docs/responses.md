@@ -119,21 +119,18 @@ return web.Back()
 <a name="redirecting-to-routes"></a>
 ### Redirecting to routes
 
-Redirect to a [named route](routing.md#named-routes) so the redirect follows the route when its path changes. Pass `nil` for a route without parameters:
+Redirect to a [named route](routing.md#named-routes) so the redirect follows the route when its path changes. Give the route's parameters as names and values in pairs:
 
 ```go
-import (
-	"github.com/laravel/go-framework/urls"
-	"github.com/laravel/go-framework/web"
-)
+import "github.com/laravel/go-framework/web"
 
-return web.RedirectRoute("posts.show", urls.Params{"post": post.ID})
+return web.RedirectRoute("posts.show", "post", post.ID)
 ```
 
 `WithFragment` adds the part of the URL after `#`:
 
 ```go
-return web.RedirectRoute("posts.show", urls.Params{"post": post.ID}).WithFragment("comments")
+return web.RedirectRoute("posts.show", "post", post.ID).WithFragment("comments")
 ```
 
 <a name="redirecting-with-flashed-session-data"></a>
@@ -142,7 +139,7 @@ return web.RedirectRoute("posts.show", urls.Params{"post": post.ID}).WithFragmen
 After a form succeeds, you usually redirect and show a message on the next page. `With` [flashes](session.md#flash-data) a value to the session, where the next request can read it and the one after can't:
 
 ```go
-return web.RedirectRoute("profile.edit", nil).With("status", "Profile saved.")
+return web.RedirectRoute("profile.edit").With("status", "Profile saved.")
 ```
 
 The next page reads the message from the session:

@@ -270,7 +270,7 @@ func (a *App) Close() error {
 // URLs returns a generator for URLs rooted at the application's URL,
 // APP_URL, for code that runs outside a request, such as a command:
 //
-//	link, err := app.URLs().SignedRoute("unsubscribe", urls.Params{"user": 7})
+//	link, err := app.URLs().SignedRoute("unsubscribe", "user", 7)
 func (a *App) URLs() *urls.Generator {
 	return a.kernel.URLs()
 }

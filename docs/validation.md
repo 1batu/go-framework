@@ -59,7 +59,6 @@ In the handler's package, describe the form's input as a struct with `json` tags
 package posts
 
 import (
-	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
@@ -92,7 +91,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("posts.show", urls.Params{"post": post.ID})
+	return web.RedirectRoute("posts.show", "post", post.ID)
 }
 ```
 

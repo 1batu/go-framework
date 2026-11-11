@@ -29,7 +29,6 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/viewrequest"
-	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
@@ -64,39 +63,7 @@ func URL(ctx context.Context, path string) string {
 // A parameter that isn't in the route's path goes in the query string. A
 // route that doesn't exist, or a missing parameter, fails the render.
 func Route(ctx context.Context, name string, params ...any) (string, error) {
-	values, err := routeParams(params)
-	if err != nil {
-		return "", fmt.Errorf("view: route %q: %w", name, err)
-	}
-
-	return request(ctx, "Route").URLs().Route(name, values)
-}
-
-// routeParams reads Route's parameters: one urls.Params or map, or names
-// and values in pairs.
-func routeParams(params []any) (urls.Params, error) {
-	if len(params) == 1 {
-		switch values := params[0].(type) {
-		case urls.Params:
-			return values, nil
-		case map[string]any:
-			return values, nil
-		}
-	}
-	if len(params)%2 != 0 {
-		return nil, errors.New("pass the parameters as names and values in pairs, or as one urls.Params")
-	}
-
-	values := urls.Params{}
-	for i := 0; i < len(params); i += 2 {
-		key, ok := params[i].(string)
-		if !ok {
-			return nil, fmt.Errorf("the parameter name %v isn't a string", params[i])
-		}
-		values[key] = params[i+1]
-	}
-
-	return values, nil
+	return request(ctx, "Route").URLs().Route(name, params...)
 }
 
 // VendorAsset returns the URL of a file that a package serves, such as its

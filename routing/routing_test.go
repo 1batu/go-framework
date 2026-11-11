@@ -17,7 +17,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/routing"
-	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
@@ -305,11 +304,11 @@ func TestNamedRoutesGenerateURLs(t *testing.T) {
 		route.Get("/users/{user}", say("show")).Name("users.show")
 		route.Domain("{account}.example.com").Get("/posts/{post?}", say("posts")).Name("posts")
 		route.Get("/link", func(r *web.Request) *web.Response {
-			user, err := r.URLs().Route("users.show", urls.Params{"user": 7, "tab": "posts"})
+			user, err := r.URLs().Route("users.show", "user", 7, "tab", "posts")
 			if err != nil {
 				return web.Fail(err)
 			}
-			posts, err := r.URLs().Route("posts", urls.Params{"account": "acme"})
+			posts, err := r.URLs().Route("posts", "account", "acme")
 			if err != nil {
 				return web.Fail(err)
 			}
@@ -317,7 +316,7 @@ func TestNamedRoutesGenerateURLs(t *testing.T) {
 			return web.Text(user + " " + posts + " " + r.Route().Name)
 		}).Name("link")
 		route.Get("/go", func(r *web.Request) *web.Response {
-			return web.RedirectRoute("users.show", urls.Params{"user": 7})
+			return web.RedirectRoute("users.show", "user", 7)
 		})
 	})
 

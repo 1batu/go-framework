@@ -138,7 +138,7 @@ func (subscriptionRequired) Respond(r *web.Request) *web.Response {
 		return web.Abort(http.StatusPaymentRequired)
 	}
 
-	return web.RedirectRoute("billing.plans", nil)
+	return web.RedirectRoute("billing.plans")
 }
 ```
 
