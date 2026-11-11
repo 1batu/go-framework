@@ -174,6 +174,56 @@ func DoesntContain[T Scalar](values ...T) validation.Rule {
 	}, replace: fixed(map[string]string{"values": joined(forbidden)})}
 }
 
+// AllowedKeys passes a map or object whose keys are all among keys, such as
+// a field of settings that accepts only the ones you expect:
+//
+//	"preferences": {rule.AllowedKeys("theme", "locale")},
+//
+// Its message may name the keys that aren't allowed with :unexpected.
+func AllowedKeys(keys ...string) validation.Rule {
+	return check{
+		name: "allowed_keys",
+		passes: func(f validation.Field) bool {
+			submitted, ok := keysOf(f)
+			return ok && !slices.ContainsFunc(submitted, func(key string) bool { return !slices.Contains(keys, key) })
+		},
+		replace: func(f validation.Field) map[string]string {
+			submitted, _ := keysOf(f)
+			unexpected := slices.DeleteFunc(submitted, func(key string) bool { return slices.Contains(keys, key) })
+			return map[string]string{"values": joined(keys), "unexpected": joined(unexpected)}
+		},
+	}
+}
+
+// RequiredKeys passes a map or object that has every one of keys. It
+// doesn't require the field itself, so add [Required] for that.
+func RequiredKeys(keys ...string) validation.Rule {
+	return check{
+		name: "required_keys",
+		passes: func(f validation.Field) bool {
+			submitted, ok := keysOf(f)
+			return ok && !slices.ContainsFunc(keys, func(key string) bool { return !slices.Contains(submitted, key) })
+		},
+		replace: fixed(map[string]string{"values": joined(keys)}),
+	}
+}
+
+// keysOf returns the keys of a map or object field, or of a list's indexes.
+func keysOf(f validation.Field) ([]string, bool) {
+	switch f.Value.(type) {
+	case []any, map[string]any:
+	default:
+		return nil, false
+	}
+
+	var keys []string
+	for _, item := range f.Items() {
+		keys = append(keys, strings.TrimPrefix(item.Path, f.Path+"."))
+	}
+
+	return keys, true
+}
+
 func sized(name string, replace map[string]string, passes func(size float64) bool) validation.Rule {
 	return check{
 		name: name,

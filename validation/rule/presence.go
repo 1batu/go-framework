@@ -17,13 +17,9 @@ var (
 	}}
 	// Present fails a field that the request leaves out. A field sent empty
 	// passes.
-	Present validation.Rule = check{name: "present", implicit: true, passes: func(f validation.Field) bool {
-		return f.Present
-	}}
+	Present validation.Rule = check{name: "present", implicit: true, passes: present}
 	// Missing fails a field that the request sends, even as null.
-	Missing validation.Rule = check{name: "missing", implicit: true, passes: func(f validation.Field) bool {
-		return !f.Present
-	}}
+	Missing validation.Rule = check{name: "missing", implicit: true, passes: missing}
 	// Prohibited fails a field that isn't empty.
 	Prohibited validation.Rule = check{name: "prohibited", implicit: true, passes: func(f validation.Field) bool {
 		return !filled(f)
@@ -37,6 +33,14 @@ var (
 
 func filled(f validation.Field) bool {
 	return !f.Empty()
+}
+
+func present(f validation.Field) bool {
+	return f.Present
+}
+
+func missing(f validation.Field) bool {
+	return !f.Present
 }
 
 func accepted(f validation.Field) bool {

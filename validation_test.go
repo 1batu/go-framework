@@ -126,7 +126,10 @@ func TestFileRulesJudgeTheUploadsBytes(t *testing.T) {
 func TestAFormMayPutItsErrorsInANamedBag(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{Routes: signUpRoutes()})
 
-	client.Post("/login", url.Values{}).AssertRedirect("/")
+	client.Post("/login", url.Values{}).
+		AssertRedirect("/").
+		AssertInvalidIn("login", "name", "email", "password").
+		AssertValid()
 
 	client.Get("/flashed-errors").AssertJSON(map[string]any{"login": map[string]any{
 		"name":     []string{"The name field is required."},

@@ -2,7 +2,9 @@ package rule
 
 import (
 	"context"
+	"slices"
 
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/validation"
 )
 
@@ -16,13 +18,13 @@ import (
 // column that ignores case finds Taylor@example.com in a row that holds
 // taylor@example.com, while PostgreSQL compares text exactly.
 func Unique(table, column string) UniqueRule {
-	return UniqueRule{table: table, column: column}
+	return UniqueRule{lookup: lookup{table: table, column: column}}
 }
 
 // A UniqueRule is the rule that [Unique] returns.
 type UniqueRule struct {
-	table, column string
-	ignore        any
+	lookup
+	ignore any
 }
 
 // Ignore returns the rule without the row whose id column is id, such as
@@ -38,13 +40,25 @@ func (u UniqueRule) Ignore(id any) UniqueRule {
 	return u
 }
 
+// Where returns the rule that looks only at the rows that filter's
+// conditions match, such as the members of one team:
+//
+//	rule.Unique("members", "email").Where(func(q *db.Query) *db.Query {
+//		return q.Where("team_id", "=", teamID)
+//	})
+//
+// The conditions are grouped in parentheses, so an OrWhere stays inside them.
+func (u UniqueRule) Where(filter func(q *db.Query) *db.Query) UniqueRule {
+	u.filters = append(slices.Clip(u.filters), filter)
+
+	return u
+}
+
 func (u UniqueRule) Validate(ctx context.Context, f validation.Field) error {
-	value, ok := comparable(f)
+	q, ok := u.query(f)
 	if !ok {
 		return &validation.Failure{Rule: "unique"}
 	}
-
-	q := f.DB().Table(u.table).Where(u.column, "=", value)
 	if u.ignore != nil {
 		q = q.Where("id", "<>", u.ignore)
 	}
@@ -64,29 +78,62 @@ func (u UniqueRule) Validate(ctx context.Context, f validation.Field) error {
 // To check each item of a list, give the rule to the items, as in
 // "tag_ids.*". That runs one query for each item, so limit the list with
 // [Max] and stop at its first failure with [Bail].
-func Exists(table, column string) validation.Rule {
-	return Func(func(ctx context.Context, f validation.Field) error {
-		value, ok := comparable(f)
-		if !ok {
-			return &validation.Failure{Rule: "exists"}
-		}
-
-		found, err := f.DB().Table(table).Where(column, "=", value).Exists(ctx)
-		if err != nil || found {
-			return err
-		}
-
-		return &validation.Failure{Rule: "exists"}
-	})
+func Exists(table, column string) ExistsRule {
+	return ExistsRule{lookup{table: table, column: column}}
 }
 
-// comparable returns the field's value for a query to compare with a
-// column. A list, an object, or an upload has no value to compare.
-func comparable(f validation.Field) (any, bool) {
-	switch f.Value.(type) {
-	case string, float64, bool:
-		return f.Value, true
+// An ExistsRule is the rule that [Exists] returns.
+type ExistsRule struct {
+	lookup
+}
+
+// Where returns the rule that looks only at the rows that filter's
+// conditions match, such as categories that aren't archived:
+//
+//	rule.Exists("categories", "id").Where(func(q *db.Query) *db.Query {
+//		return q.WhereNull("archived_at")
+//	})
+//
+// The conditions are grouped in parentheses, so an OrWhere stays inside them.
+func (e ExistsRule) Where(filter func(q *db.Query) *db.Query) ExistsRule {
+	e.filters = append(slices.Clip(e.filters), filter)
+
+	return e
+}
+
+func (e ExistsRule) Validate(ctx context.Context, f validation.Field) error {
+	q, ok := e.query(f)
+	if !ok {
+		return &validation.Failure{Rule: "exists"}
+	}
+	found, err := q.Exists(ctx)
+	if err != nil || found {
+		return err
 	}
 
-	return nil, false
+	return &validation.Failure{Rule: "exists"}
+}
+
+// lookup is the query that Unique and Exists share.
+type lookup struct {
+	table, column string
+	filters       []func(q *db.Query) *db.Query
+}
+
+// query returns the query for the rows whose column holds the field's value.
+// It reports false for a list, an object, or an upload, which have no value
+// to compare with a column.
+func (l lookup) query(f validation.Field) (*db.Query, bool) {
+	switch f.Value.(type) {
+	case string, float64, int64, bool:
+	default:
+		return nil, false
+	}
+
+	q := f.DB().Table(l.table).Where(l.column, "=", f.Value)
+	for _, filter := range l.filters {
+		q = q.WhereGroup(filter)
+	}
+
+	return q, true
 }

@@ -161,7 +161,21 @@ func pathOf(location string) string {
 func (res *Response) AssertInvalid(fields ...string) *Response {
 	res.t.Helper()
 
-	errors := res.validationErrors()
+	return res.assertInvalid(res.validationErrors(""), fields)
+}
+
+// AssertInvalidIn is [Response.AssertInvalid] for a form that puts its
+// errors in a named bag with r.ValidateIn. A 422's JSON doesn't name the
+// bag, so for one it checks the JSON's errors.
+func (res *Response) AssertInvalidIn(bag string, fields ...string) *Response {
+	res.t.Helper()
+
+	return res.assertInvalid(res.validationErrors(bag), fields)
+}
+
+func (res *Response) assertInvalid(errors map[string][]string, fields []string) *Response {
+	res.t.Helper()
+
 	var missing []string
 	for _, field := range fields {
 		if len(errors[field]) == 0 {
@@ -184,7 +198,7 @@ func (res *Response) AssertInvalid(fields ...string) *Response {
 func (res *Response) AssertInvalidMessage(field, text string) *Response {
 	res.t.Helper()
 
-	messages := res.validationErrors()[field]
+	messages := res.validationErrors("")[field]
 	if !slices.ContainsFunc(messages, func(message string) bool { return strings.Contains(message, text) }) {
 		res.fail("no error for %q contains %q", field, text)
 	}
@@ -197,7 +211,7 @@ func (res *Response) AssertInvalidMessage(field, text string) *Response {
 func (res *Response) AssertValid(fields ...string) *Response {
 	res.t.Helper()
 
-	errors := res.validationErrors()
+	errors := res.validationErrors("")
 	var invalid []string
 	for _, field := range fields {
 		if len(errors[field]) > 0 {
@@ -217,8 +231,8 @@ func (res *Response) AssertValid(fields ...string) *Response {
 }
 
 // validationErrors returns the errors of a failed validation, from a 422's
-// JSON or from the session after a redirect.
-func (res *Response) validationErrors() map[string][]string {
+// JSON or from the bag's errors in the session after a redirect.
+func (res *Response) validationErrors(bag string) map[string][]string {
 	if res.Status == http.StatusUnprocessableEntity {
 		var body struct {
 			Errors map[string][]string `json:"errors"`
@@ -227,7 +241,7 @@ func (res *Response) validationErrors() map[string][]string {
 		return body.Errors
 	}
 	if res.isRedirect() && res.Request != nil && res.Request.HasSession() {
-		return maps.Collect(res.Request.Session().Errors("").All())
+		return maps.Collect(res.Request.Session().Errors(bag).All())
 	}
 
 	return nil
@@ -519,7 +533,7 @@ func (res *Response) summary() string {
 	if res.Body != "" {
 		summary += "\nbody: " + excerpt(res.Body)
 	}
-	if errors := res.validationErrors(); len(errors) > 0 {
+	if errors := res.validationErrors(""); len(errors) > 0 {
 		summary += fmt.Sprintf("\nvalidation errors: %v", errors)
 	}
 
