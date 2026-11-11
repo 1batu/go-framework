@@ -91,12 +91,15 @@ type Options struct {
 // Routes are an application's routes.
 type Routes struct {
 	// Web registers the routes that browsers visit. They run the web
-	// middleware: encrypted cookies, sessions, and CSRF protection.
-	Web func(route *routing.Router)
+	// middleware: encrypted cookies, sessions, and CSRF protection. It
+	// receives the application's configuration, so some routes may be
+	// registered only in some environments.
+	Web func(route *routing.Router, cfg *config.Config)
 	// API registers the stateless routes, under /api. They run the API
 	// middleware and answer errors as JSON. A path under /api that matches
-	// no route answers with a JSON 404.
-	API func(route *routing.Router)
+	// no route answers with a JSON 404. It receives the configuration as
+	// Web does.
+	API func(route *routing.Router, cfg *config.Config)
 	// Health is the path of the health check, such as /up. It answers GET
 	// requests with a 200 before any middleware runs, on any host, and logs
 	// them at the debug level. A GET route at the same path could never run,
@@ -161,13 +164,13 @@ func New(options Options) (*App, error) {
 	if len(webRoutes) > 0 {
 		group := router.Middleware(m.Web...)
 		for _, routes := range webRoutes {
-			group.Group(routes)
+			routes(group, cfg)
 		}
 	}
 	if len(apiRoutes) > 0 {
 		api := router.Prefix("/api").Middleware(m.API...).JSON()
 		for _, routes := range apiRoutes {
-			api.Group(routes)
+			routes(api, cfg)
 		}
 		// A path under /api that matches no route is a JSON 404, as the
 		// errors of matched API routes are. A fallback of the app's own

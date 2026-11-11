@@ -86,12 +86,13 @@ A route file imports the package and passes its functions to the router:
 package routes
 
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 
 	"app/handlers/posts"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/posts", posts.Index).Name("posts.index")
 	route.Get("/posts/{post}", posts.Show).Name("posts.show")
 	route.Put("/posts/{post}", posts.Update).Name("posts.update")
@@ -172,14 +173,15 @@ A method of a value is a function with the handler's signature, so the route fil
 package routes
 
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 
 	"app/billing"
 	"app/handlers/invoices"
 )
 
-func Web(client *billing.Client) func(route *routing.Router) {
-	return func(route *routing.Router) {
+func Web(client *billing.Client) func(route *routing.Router, cfg *config.Config) {
+	return func(route *routing.Router, cfg *config.Config) {
 		h := invoices.Handlers{Billing: client}
 
 		route.Get("/invoices", h.Index).Name("invoices.index")
@@ -217,10 +219,11 @@ Go's ecosystem is written for `net/http`, and much of it comes as an `http.Handl
 import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Handle("/metrics", promhttp.Handler())
 }
 ```

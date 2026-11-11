@@ -44,10 +44,10 @@ func application(t *testing.T, dir string, change func(cfg *config.Config)) *App
 	app, err := New(Options{
 		Config: cfg,
 		Routes: Routes{
-			Web: func(route *routing.Router) {
+			Web: func(route *routing.Router, _ *config.Config) {
 				route.Get("/users/{user}", show).Name("users.show")
 			},
-			API: func(route *routing.Router) {
+			API: func(route *routing.Router, _ *config.Config) {
 				route.Post("/orders", show)
 			},
 			Health: "/up",
@@ -445,7 +445,7 @@ func TestServeLetsRequestsInProgressFinish(t *testing.T) {
 	cfg := config.Default()
 	cfg.App.Env = config.Testing
 	t.Chdir(t.TempDir())
-	app, err := New(Options{Config: cfg, Routes: Routes{API: func(route *routing.Router) {
+	app, err := New(Options{Config: cfg, Routes: Routes{API: func(route *routing.Router, _ *config.Config) {
 		route.Get("/slow", func(*web.Request) *web.Response {
 			close(started)
 			<-release
@@ -497,7 +497,7 @@ func TestServeCutsOffRequestsAtTheShutdownDeadline(t *testing.T) {
 	cfg.App.Env = config.Testing
 	cfg.Server.ShutdownTimeout = 20 * time.Millisecond
 	t.Chdir(t.TempDir())
-	app, err := New(Options{Config: cfg, Routes: Routes{API: func(route *routing.Router) {
+	app, err := New(Options{Config: cfg, Routes: Routes{API: func(route *routing.Router, _ *config.Config) {
 		route.Get("/stuck", func(r *web.Request) *web.Response {
 			close(started)
 			<-r.Context().Done()

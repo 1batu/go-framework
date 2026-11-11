@@ -243,13 +243,14 @@ Add the `ValidateSignature` middleware to the route. It answers with a `403` whe
 package routes
 
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 
 	"app/handlers/newsletter"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Middleware(middleware.ValidateSignature{}).
 		Get("/unsubscribe/{user}", newsletter.Unsubscribe).
 		Name("unsubscribe")

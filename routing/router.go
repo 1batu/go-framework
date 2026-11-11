@@ -2,7 +2,7 @@
 //
 // A routes function registers the application's routes on a [Router]:
 //
-//	func Web(route *routing.Router) {
+//	func Web(route *routing.Router, cfg *config.Config) {
 //		route.Get("/", home.Show).Name("home")
 //		route.Get("/users/{user}", users.Show).Name("users.show")
 //

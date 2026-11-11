@@ -38,7 +38,7 @@ type Registrar struct {
 	env *config.Env
 	cfg *config.Config
 
-	web, api   []func(route *routing.Router)
+	web, api   []func(route *routing.Router, cfg *config.Config)
 	middleware []func(m *Middleware)
 	migrations []db.Migration
 	assets     map[string]fs.FS
@@ -64,13 +64,13 @@ func (r *Registrar) Config() *config.Config {
 
 // Web registers routes that browsers visit, alongside [Routes.Web]. They
 // run the web middleware.
-func (r *Registrar) Web(routes func(route *routing.Router)) {
+func (r *Registrar) Web(routes func(route *routing.Router, cfg *config.Config)) {
 	r.web = append(r.web, routes)
 }
 
 // API registers stateless routes under /api, alongside [Routes.API]. They
 // run the API middleware.
-func (r *Registrar) API(routes func(route *routing.Router)) {
+func (r *Registrar) API(routes func(route *routing.Router, cfg *config.Config)) {
 	r.api = append(r.api, routes)
 }
 

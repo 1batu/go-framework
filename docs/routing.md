@@ -39,11 +39,12 @@ Every request your application answers starts with a route, which connects a met
 package routes
 
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/greeting", func(r *web.Request) *web.Response {
 		return web.Text("Hello World")
 	})
@@ -54,12 +55,13 @@ Most handlers are named functions in a package under `handlers/`, and the route 
 
 ```go
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 
 	"app/handlers/users"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/users", users.Index)
 	route.Post("/users", users.Store)
 }
@@ -93,6 +95,19 @@ func Options() laravel.Options {
 The routes in `routes/web.go` are the pages that browsers visit. They run the `web` [middleware group](middleware.md#middleware-groups), which gives them encrypted cookies, a [session](session.md), and [CSRF protection](csrf.md). Most applications start here.
 
 The routes in `routes/api.go` are stateless. Laravel puts them under the `/api` prefix, so `route.Get("/version", ...)` in that file answers at `/api/version`. They run the `api` middleware group, which is empty by default, and their [errors](errors.md) are always JSON. Leave `API` out of the options when your application has no API.
+
+Each route function receives your application's [configuration](configuration.md), so you may register some routes only in some environments, such as a page that previews your emails while you work on them:
+
+```go
+// routes/web.go
+func Web(route *routing.Router, cfg *config.Config) {
+	route.Get("/", welcome.Show)
+
+	if cfg.App.Env == config.Local {
+		route.Get("/previews/welcome-email", previews.WelcomeEmail)
+	}
+}
+```
 
 <a name="available-router-methods"></a>
 ### Available router methods

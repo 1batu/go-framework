@@ -21,7 +21,7 @@ func TestLocalRequestLogLinesAreShort(t *testing.T) {
 	app, err := New(Options{
 		Config: config.Default(),
 		Logger: logger,
-		Routes: Routes{API: func(route *routing.Router) {
+		Routes: Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Get("/users/{user}", show)
 		}},
 	})

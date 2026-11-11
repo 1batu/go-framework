@@ -167,13 +167,14 @@ To run middleware on one route, chain `Middleware` onto it:
 
 ```go
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 
 	"app/auth"
 	"app/handlers/profile"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/profile", profile.Show).Middleware(auth.Required{})
 }
 ```

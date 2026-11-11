@@ -42,12 +42,13 @@ Say your application lets users write blog posts. Your `routes/web.go` file has 
 package routes
 
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 
 	"app/handlers/posts"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/posts/create", posts.Create).Name("posts.create")
 	route.Post("/posts", posts.Store).Name("posts.store")
 }

@@ -123,7 +123,7 @@ func TestAssertRedirectFailsForAnotherPath(t *testing.T) {
 // blog returns a client for an application whose posts need a title and
 // whose reports fail.
 func blog(t testing.TB) *webtest.Client {
-	return laraveltest.New(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router) {
+	return laraveltest.New(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Post("/posts", func(r *web.Request) *web.Response {
 			var post struct {
 				Title string `json:"title"`
@@ -227,7 +227,7 @@ func TestAssertInertiaNeedsThePagesFile(t *testing.T) {
 			Middleware: func(m *laravel.Middleware, _ *config.Config) {
 				m.Web.Append(inertia.Middleware{RootView: testviews.Root})
 			},
-			Routes: laravel.Routes{Web: func(route *routing.Router) {
+			Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 				route.Inertia("/users/1", "Users/Show")
 				route.Inertia("/users/2", "Users/Shwo")
 			}},

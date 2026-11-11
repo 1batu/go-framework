@@ -56,6 +56,7 @@ To limit the requests to a route, put a `middleware.Throttle` in front of it in 
 package routes
 
 import (
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/routing"
@@ -63,7 +64,7 @@ import (
 	"app/handlers/messages"
 )
 
-func API(route *routing.Router) {
+func API(route *routing.Router, cfg *config.Config) {
 	route.Post("/messages", messages.Store).Middleware(middleware.Throttle{Limit: rate.PerMinute(60)})
 }
 ```

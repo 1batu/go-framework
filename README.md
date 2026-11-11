@@ -10,11 +10,12 @@ package routes
 import (
 	"net/http"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
 
-func Web(route *routing.Router) {
+func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", home).Name("home")
 	route.Post("/users", store).Name("users.store")
 }
@@ -31,7 +32,7 @@ func store(r *web.Request) *web.Response {
 
 	// ...
 
-	return web.RedirectRoute("home", nil)
+	return web.RedirectRoute("home")
 }
 ```
 

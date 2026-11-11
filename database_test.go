@@ -32,7 +32,7 @@ func sum(r *web.Request) *web.Response {
 
 func TestHandlersQueryTheDatabaseThatDatabaseURLNames(t *testing.T) {
 	options := laravel.Options{
-		Routes:  laravel.Routes{API: func(route *routing.Router) { route.Get("/sum", sum) }},
+		Routes:  laravel.Routes{API: func(route *routing.Router, _ *config.Config) { route.Get("/sum", sum) }},
 		Drivers: []db.Driver{sqlite.Driver},
 		Config:  laraveltest.Config(),
 	}
@@ -42,7 +42,7 @@ func TestHandlersQueryTheDatabaseThatDatabaseURLNames(t *testing.T) {
 }
 
 func TestQueriesWithoutADatabaseURLSayToSetIt(t *testing.T) {
-	options := laravel.Options{Routes: laravel.Routes{API: func(route *routing.Router) { route.Get("/sum", sum) }}}
+	options := laravel.Options{Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) { route.Get("/sum", sum) }}}
 
 	laraveltest.New(t, options).Get("/api/sum").AssertStatus(500).AssertJSONPath("message", "laravel: the application has no database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel")
 }
@@ -60,8 +60,8 @@ func TestARowThatIsntFoundIsAPlain404OutsideDebugMode(t *testing.T) {
 			}
 			options := laravel.Options{
 				Routes: laravel.Routes{
-					Web: func(route *routing.Router) { route.Get("/posts/{post}", show) },
-					API: func(route *routing.Router) { route.Get("/posts/{post}", show) },
+					Web: func(route *routing.Router, _ *config.Config) { route.Get("/posts/{post}", show) },
+					API: func(route *routing.Router, _ *config.Config) { route.Get("/posts/{post}", show) },
 				},
 				Drivers: []db.Driver{sqlite.Driver},
 				Config:  laraveltest.Config(),
@@ -132,7 +132,7 @@ func TestHandlersQueryNamedConnections(t *testing.T) {
 				return web.JSON(map[string]any{"dialect": reporting.Dialect().String(), "total": total})
 			}
 			options := laravel.Options{
-				Routes:  laravel.Routes{API: func(route *routing.Router) { route.Get("/report", report) }},
+				Routes:  laravel.Routes{API: func(route *routing.Router, _ *config.Config) { route.Get("/report", report) }},
 				Drivers: []db.Driver{sqlite.Driver, postgres.Driver, mysql.Driver},
 				Config:  laraveltest.Config(),
 			}
@@ -201,7 +201,7 @@ func TestSessionsAndTheCacheMayUseANamedConnection(t *testing.T) {
 	options := laravel.Options{
 		Config:  cfg,
 		Drivers: []db.Driver{sqlite.Driver},
-		Routes: laravel.Routes{Web: func(route *routing.Router) {
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Post("/name", func(r *web.Request) *web.Response {
 				r.Session().Put("name", r.String("name"))
 				if err := r.Cache().Put(r.Context(), "name", r.String("name"), time.Minute); err != nil {

@@ -17,6 +17,7 @@ import (
 	"github.com/a-h/templ/runtime"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/internal/testviews"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
@@ -63,7 +64,7 @@ func viewApp(debug bool) laravel.Options {
 	return laravel.Options{
 		Config: cfg,
 		Errors: web.Errors{View: testviews.Error},
-		Routes: laravel.Routes{Web: func(route *routing.Router) {
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Get("/posts/create", func(*web.Request) *web.Response {
 				return web.View(testviews.CreatePost(7))
 			})

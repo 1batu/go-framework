@@ -179,11 +179,11 @@ The value that `New` returns is also the package's service, so the application m
 <a name="routes"></a>
 ## Routes
 
-Add routes to the web group with `app.Web`, or to the API group under `/api` with `app.API`. Each takes a function like your application's route files, and the routes run the group's middleware:
+Add routes to the web group with `app.Web`, or to the API group under `/api` with `app.API`. Each takes a function like your application's route files, which receives the application's configuration, and the routes run the group's middleware:
 
 ```go
 func (q *Quotes) Register(app *laravel.Registrar) error {
-	app.Web(func(route *routing.Router) {
+	app.Web(func(route *routing.Router, cfg *config.Config) {
 		route.Get("/inspire", q.Show).Name("inspire")
 		route.Get("/inspire/page", q.Page).Name("inspire.page")
 	})
