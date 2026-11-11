@@ -142,7 +142,7 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 	host, port := server.Host, server.Port
 	var filter routeFilter
 	var asJSON, withMiddleware, show, force bool
-	var create, table string
+	var create, table, database string
 
 	var commands []*command
 	commands = []*command{
@@ -221,19 +221,26 @@ func (a *App) commands(ctx context.Context, program string, out *console.Output)
 		{
 			name:        "migrate",
 			description: "Run the database migrations",
-			options:     []option{boolOption("force", "Run without asking in production, and create a missing database", &force)},
-			run:         func([]string) error { return a.migrate(ctx, out, force, false) },
+			options: []option{
+				boolOption("force", "Run without asking in production, and create a missing database", &force),
+				stringOption("database", "NAME", "The connection to migrate, instead of the default database", &database),
+			},
+			run: func([]string) error { return a.migrate(ctx, out, database, force, false) },
 		},
 		{
 			name:        "migrate:fresh",
 			description: "Drop all tables and run every migration",
-			options:     []option{boolOption("force", "Run without asking in production, and create a missing database", &force)},
-			run:         func([]string) error { return a.migrate(ctx, out, force, true) },
+			options: []option{
+				boolOption("force", "Run without asking in production, and create a missing database", &force),
+				stringOption("database", "NAME", "The connection to migrate, instead of the default database", &database),
+			},
+			run: func([]string) error { return a.migrate(ctx, out, database, force, true) },
 		},
 		{
 			name:        "migrate:status",
 			description: "Show whether each migration has run",
-			run:         func([]string) error { return a.migrationStatus(ctx, out) },
+			options:     []option{stringOption("database", "NAME", "The connection to read, instead of the default database", &database)},
+			run:         func([]string) error { return a.migrationStatus(ctx, out, database) },
 		},
 		{
 			name:         "make:migration",

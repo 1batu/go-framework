@@ -10,6 +10,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -33,24 +34,55 @@ var errCancelled = errors.New("laravel: the command was cancelled")
 // application's base path.
 var migrationsDir = filepath.Join("database", "migrations")
 
+// A migrationTarget is the database that a migrate command runs on: the
+// default database, or the connection that --database names.
+type migrationTarget struct {
+	conn *db.DB
+	url  string
+}
+
+// migrationTarget returns the connection called name, or the default
+// database when name is empty. A name that isn't a connection is an error,
+// since it comes from the command line.
+func (a *App) migrationTarget(name string) (migrationTarget, error) {
+	if name == "" {
+		return migrationTarget{a.DB(), a.Config().Database.URL}, nil
+	}
+	connection, ok := a.Config().Database.Connections[name]
+	if !ok {
+		names := slices.Sorted(maps.Keys(a.Config().Database.Connections))
+		if len(names) == 0 {
+			return migrationTarget{}, fmt.Errorf("the application has no database connection named `%s`; add it to config.Database.Connections", name)
+		}
+
+		return migrationTarget{}, fmt.Errorf("the application has no database connection named `%s`; its connections are `%s`", name, strings.Join(names, "`, `"))
+	}
+
+	return migrationTarget{a.Connection(name), connection.URL}, nil
+}
+
 // migrate runs the pending migrations, or with fresh, drops every table and
-// runs every migration.
-func (a *App) migrate(ctx context.Context, out *console.Output, force, fresh bool) error {
+// runs every migration, on the connection called database, or the default
+// database when it's empty.
+func (a *App) migrate(ctx context.Context, out *console.Output, database string, force, fresh bool) error {
+	target, err := a.migrationTarget(database)
+	if err != nil {
+		return err
+	}
 	if err := a.confirmInProduction(ctx, out, force); err != nil {
 		return err
 	}
-	if err := a.createMissingDatabase(ctx, out, force); err != nil {
+	if err := a.createMissingDatabase(ctx, out, target, force); err != nil {
 		return err
 	}
 
 	migrator := db.Migrator{
-		DB:         a.DB(),
+		DB:         target.conn,
 		Migrations: a.migrations,
 		Starting:   func(name string) { out.Step("Migrating `" + name + "`...") },
 	}
 
 	var ran int
-	var err error
 	if fresh {
 		out.Step("Dropping all tables...")
 		ran, err = migrator.Fresh(ctx)
@@ -93,17 +125,16 @@ func (a *App) confirmInProduction(ctx context.Context, out *console.Output, forc
 	return nil
 }
 
-// createMissingDatabase offers to create the database that DATABASE_URL
-// names when its server doesn't have it, as on a new machine. --force
-// creates it without asking.
-func (a *App) createMissingDatabase(ctx context.Context, out *console.Output, force bool) error {
-	if _, err := a.DB().Exec(ctx, "select 1"); db.FailureOf(err) != db.MissingDatabase {
+// createMissingDatabase offers to create the target's database when its
+// server doesn't have it, as on a new machine. --force creates it without
+// asking.
+func (a *App) createMissingDatabase(ctx context.Context, out *console.Output, target migrationTarget, force bool) error {
+	if _, err := target.conn.Exec(ctx, "select 1"); db.FailureOf(err) != db.MissingDatabase {
 		// migrate reports any other failure when it connects.
 		return nil
 	}
 
-	databaseURL := a.Config().Database.URL
-	name := a.databaseName()
+	name := databaseName(target.url)
 	if !force {
 		if out.Input == nil {
 			return fmt.Errorf("database `%s` doesn't exist; use `--force` to create it", name)
@@ -120,7 +151,7 @@ func (a *App) createMissingDatabase(ctx context.Context, out *console.Output, fo
 		}
 	}
 
-	if err := db.CreateDatabase(ctx, db.Config{URL: databaseURL}, a.drivers...); err != nil {
+	if err := db.CreateDatabase(ctx, db.Config{URL: target.url}, a.drivers...); err != nil {
 		return err
 	}
 	out.Success("Database `" + name + "` created.")
@@ -128,9 +159,8 @@ func (a *App) createMissingDatabase(ctx context.Context, out *console.Output, fo
 	return nil
 }
 
-// databaseName returns the name of the database that DATABASE_URL names.
-func (a *App) databaseName() string {
-	databaseURL := a.Config().Database.URL
+// databaseName returns the name of the database that a URL names.
+func databaseName(databaseURL string) string {
 	if u, err := url.Parse(databaseURL); err == nil {
 		return strings.TrimPrefix(u.Path, "/")
 	}
@@ -140,10 +170,14 @@ func (a *App) databaseName() string {
 
 // migrationStatus lists each migration and whether it has run, then warns
 // about migration files that the application doesn't list.
-func (a *App) migrationStatus(ctx context.Context, out *console.Output) error {
-	statuses, err := db.Migrator{DB: a.DB(), Migrations: a.migrations}.Status(ctx)
+func (a *App) migrationStatus(ctx context.Context, out *console.Output, database string) error {
+	target, err := a.migrationTarget(database)
+	if err != nil {
+		return err
+	}
+	statuses, err := db.Migrator{DB: target.conn, Migrations: a.migrations}.Status(ctx)
 	if db.FailureOf(err) == db.MissingDatabase {
-		return fmt.Errorf("database `%s` doesn't exist; run `migrate` to create it", a.databaseName())
+		return fmt.Errorf("database `%s` doesn't exist; run `migrate` to create it", databaseName(target.url))
 	}
 	if err != nil {
 		return err
