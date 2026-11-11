@@ -235,10 +235,15 @@ templ PostsShow(post models.Post, body templ.Component) {
 A page that updates part of itself, such as with [htmx](https://htmx.org), asks the server for one piece of HTML rather than the whole page. Mark that piece with `@templ.Fragment` in the view:
 
 ```templ
-templ PostsCreate() {
+templ PostsCreate(title string) {
 	@Layout("New post") {
 		@templ.Fragment("form") {
 			<form method="POST" action="/posts" hx-post="/posts" hx-swap="outerHTML">
+				@view.CSRFField()
+				<input name="title" value={ view.Old(ctx, "title", title) }/>
+				if message := view.Error(ctx, "title"); message != "" {
+					<p class="error">{ message }</p>
+				}
 				...
 			</form>
 		}
@@ -249,10 +254,33 @@ templ PostsCreate() {
 Then render only that piece with `Fragment`:
 
 ```go
-return web.View(views.PostsCreate()).Fragment("form")
+return web.View(views.PostsCreate("")).Fragment("form")
 ```
 
 The full page and the fragment come from the same view, so they can't drift apart. To decide per request, such as when htmx sends its `HX-Request` header, call `Fragment` in an `if`.
+
+When a form that htmx swaps in place fails [validation](validation.md), send the form back with its errors instead of redirecting. Catch the validation error with `errors.As`, and give it to the view with `WithErrors`. `view.Error` and `view.Errors` then show these errors in place of the ones the session flashed. This handler validates the `StorePost` form from [Defining the input](validation.md#defining-the-input):
+
+```go
+func Store(r *web.Request) *web.Response {
+	var form StorePost
+	if err := r.Validate(&form); err != nil {
+		var invalid *web.InputError
+		if !errors.As(err, &invalid) {
+			return web.Fail(err)
+		}
+
+		return web.View(views.PostsCreate(form.Title)).Fragment("form").WithErrors(invalid).
+			WithStatus(http.StatusUnprocessableEntity)
+	}
+
+	// Store the post...
+
+	return web.Redirect("/posts")
+}
+```
+
+Nothing is flashed this time, so `view.Old` has no old input to show. Pass what the user typed to the view, as with `form.Title` here, and the view gives it to `view.Old` as the default. htmx swaps a `422` response only when you [configure it to](https://htmx.org/docs/#response-handling).
 
 <a name="error-pages"></a>
 ## Error pages

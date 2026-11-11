@@ -18,6 +18,7 @@
 package view
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -221,16 +222,21 @@ func Error(ctx context.Context, field string, bag ...string) string {
 }
 
 // Errors returns every field's validation errors, from the default bag or
-// the one named, in the order the form declares its fields.
+// the one named, in the order the form declares its fields. They're the
+// errors the session flashed, or those a response gave the view with
+// web.Response.WithErrors.
 func Errors(ctx context.Context, bag ...string) validation.Errors {
 	r := request(ctx, "Errors")
-	if !r.HasSession() {
-		return nil
+	name := session.DefaultBag
+	if len(bag) > 0 {
+		name = cmp.Or(bag[0], session.DefaultBag)
 	}
 
-	name := ""
-	if len(bag) > 0 {
-		name = bag[0]
+	if fields, ok := viewrequest.Errors(ctx, name); ok {
+		return fields
+	}
+	if !r.HasSession() {
+		return nil
 	}
 
 	return r.Session().Errors(name)
