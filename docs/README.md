@@ -88,6 +88,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Pagination](pagination.md)
 - [Schema builder](schema.md)
 - [Migrations](migrations.md)
+- [Seeding](seeding.md)
 - [Models](models.md)
 - [Model relationships](relationships.md)
 
