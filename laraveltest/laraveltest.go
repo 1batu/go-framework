@@ -45,6 +45,8 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	for _, option := range with {
 		option(t, &options)
 	}
+	var sessions sessionMiddleware
+	options.Middleware = sessions.capture(options.Middleware)
 
 	app, err := laravel.New(options)
 	if err != nil {
@@ -52,7 +54,7 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	return &Client{Client: webtest.New(t, app), t: t, db: app.DB()}
+	return &Client{Client: webtest.New(t, app), t: t, db: app.DB(), cfg: app.Config(), sessions: sessions}
 }
 
 // Env gives the application's packages these environment variables, in

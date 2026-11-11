@@ -194,7 +194,7 @@ func TestTheCartRemembersItsItems(t *testing.T) {
 }
 ```
 
-Every test starts with no session. To test a page that needs something in the session, send the request that puts it there first, as the test above does.
+Every test starts with no session. To test a page that needs something in the session, send the request that puts it there first, as the test above does, or start the session with [`WithSession`](session.md#testing).
 
 `AssertSessionHas` and `AssertSessionMissing` check the session as the request left it, including the [flash data](session.md#flash-data) for the next request:
 

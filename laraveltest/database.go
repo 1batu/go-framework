@@ -303,8 +303,10 @@ func rebuild(ctx context.Context, copyURL string, options *laravel.Options) erro
 type Client struct {
 	*webtest.Client
 
-	t  testing.TB
-	db *db.DB
+	t        testing.TB
+	db       *db.DB
+	cfg      *config.Config
+	sessions sessionMiddleware
 }
 
 // AssertDatabaseHas asserts that a row of the table has every one of the

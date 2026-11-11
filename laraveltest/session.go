@@ -1,0 +1,105 @@
+package laraveltest
+
+import (
+	"slices"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/cookie"
+	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/session"
+)
+
+// WithSession starts a session that holds data, and makes it the session
+// that the client's requests carry, as though an earlier request had left
+// data in it. Keys are dot paths, as [session.Session.Put] takes them:
+//
+//	client.WithSession(map[string]any{"coupon": "WELCOME10"}).
+//		Post("/orders", nil).
+//		AssertSessionMissing("coupon")
+//
+// It replaces the session of every client made from the same [New], and
+// returns c. The application must keep sessions in a store, as the memory
+// driver that [Config] sets does, since a cookie session can't be written
+// from outside a request.
+func (c *Client) WithSession(data map[string]any) *Client {
+	c.t.Helper()
+
+	switch {
+	case !c.sessions.found:
+		c.t.Fatal("laraveltest: WithSession needs the StartSession middleware, which the web middleware group starts with")
+	case c.sessions.store == nil:
+		c.t.Fatal("laraveltest: WithSession needs a session store, but SESSION_DRIVER is cookie: test with the memory driver, which laraveltest.Config sets")
+	}
+
+	s := session.New("", nil)
+	for key, value := range data {
+		s.Put(key, value)
+	}
+
+	encrypter, err := crypt.New(c.cfg.App.Key, c.cfg.App.Cipher, c.cfg.App.PreviousKeys...)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	payload := s.Encode()
+	if c.cfg.Session.Encrypt {
+		encrypted, err := encrypter.EncryptString(string(payload))
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		payload = []byte(encrypted)
+	}
+	if err := c.sessions.store.Write(c.t.Context(), s.ID(), payload, session.Write{}); err != nil {
+		c.t.Fatal(err)
+	}
+
+	value := s.ID()
+	if c.sessions.encrypted(c.cfg) {
+		if value, err = cookie.Encrypt(encrypter, c.cfg.Session.Cookie, value); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	c.Client.SetCookie(c.cfg.Session.Cookie, value)
+
+	return c
+}
+
+// sessionMiddleware is what WithSession needs to know about the
+// application's web middleware.
+type sessionMiddleware struct {
+	// found reports whether the middleware starts sessions, and store is
+	// where StartSession keeps them, or nil for cookie sessions.
+	found bool
+	store session.Store
+	// encryptCookies is the middleware that encrypts cookies, if any.
+	encryptCookies *middleware.EncryptCookies
+}
+
+// capture returns an Options.Middleware that runs change, then records the
+// session middleware the application ends up with.
+func (s *sessionMiddleware) capture(change func(m *laravel.Middleware, cfg *config.Config)) func(m *laravel.Middleware, cfg *config.Config) {
+	return func(m *laravel.Middleware, cfg *config.Config) {
+		if change != nil {
+			change(m, cfg)
+		}
+
+		for _, mw := range slices.Concat(m.Global, m.Web) {
+			switch mw := mw.(type) {
+			case middleware.StartSession:
+				s.found, s.store = true, mw.Store
+			case *middleware.StartSession:
+				s.found, s.store = true, mw.Store
+			case middleware.EncryptCookies:
+				s.encryptCookies = &mw
+			case *middleware.EncryptCookies:
+				s.encryptCookies = mw
+			}
+		}
+	}
+}
+
+// encrypted reports whether the session cookie is sent encrypted.
+func (s sessionMiddleware) encrypted(cfg *config.Config) bool {
+	return s.encryptCookies != nil && !slices.Contains(s.encryptCookies.Except, cfg.Session.Cookie)
+}

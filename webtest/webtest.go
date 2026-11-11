@@ -83,6 +83,15 @@ func (c *Client) WithCookie(name, value string) *Client {
 	return &clone
 }
 
+// SetCookie stores a cookie as a response that sets it would, so every
+// client made from the same [New] sends it until a response replaces or
+// removes it. Unlike [Client.WithCookie], the application's middleware
+// reads the value as it reads a browser's copy, so give an encrypted
+// cookie's value encrypted.
+func (c *Client) SetCookie(name, value string) {
+	c.jar[name] = cookie.Escape(value)
+}
+
 // Get sends a GET request.
 func (c *Client) Get(path string) *Response {
 	return c.send(http.MethodGet, path, "", nil)

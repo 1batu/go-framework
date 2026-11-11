@@ -14,6 +14,7 @@
     - [Managing locks](#managing-locks)
     - [Waiting for a lock](#waiting-for-a-lock)
     - [Managing locks across processes](#managing-locks-across-processes)
+    - [Refreshing locks](#refreshing-locks)
 - [Cache stores of your own](#cache-stores-of-your-own)
 - [Testing](#testing)
 
@@ -305,6 +306,38 @@ released, err := r.Cache().RestoreLock("processing", r.String("lock_owner")).Rel
 ```
 
 To release a lock whoever holds it, call `ForceRelease`.
+
+<a name="refreshing-locks"></a>
+### Refreshing locks
+
+For long work, take a short lock and extend it as the work makes progress, rather than guessing a long time up front. `Refresh` extends the lock by its lifetime from now, and returns `false` when someone else holds the lock:
+
+```go
+lock := r.Cache().Lock("yearly-reports", time.Minute)
+
+acquired, err := lock.Acquire(r.Context())
+if err != nil {
+	return web.Fail(err)
+}
+if !acquired {
+	return web.Text("The reports are already being generated.")
+}
+defer lock.Release(r.Context())
+
+for month := 1; month <= 12; month++ {
+	refreshed, err := lock.Refresh(r.Context())
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !refreshed {
+		return web.Text("Another process took over the reports.")
+	}
+
+	// Generate the month's report...
+}
+```
+
+When the lock has expired and nobody else has taken it, `Refresh` takes it again and returns `true`. Another process could have done some of the work while the lock was free, so refresh before each step, not after it, and choose a lifetime longer than one step takes. A restored lock has no lifetime of its own, so `Refresh` returns an error for it.
 
 <a name="cache-stores-of-your-own"></a>
 ## Cache stores of your own

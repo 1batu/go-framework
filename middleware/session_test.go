@@ -1,6 +1,8 @@
 package middleware_test
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +15,7 @@ import (
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
 )
 
 // carts registers routes that keep a cart in the session, behind the given
@@ -164,7 +167,7 @@ func TestAStoredSessionThatDoesNotDecodeStartsEmpty(t *testing.T) {
 	client := serve(t, cfg, carts(middleware.StartSession{Store: store}))
 
 	id := client.Post("/cart", url.Values{"items": {"3"}}).Cookie("laravel_session").Value
-	store.Write(t.Context(), id, []byte("encrypted with a key the application no longer has"))
+	store.Write(t.Context(), id, []byte("encrypted with a key the application no longer has"), session.Write{Existing: true})
 
 	client.Get("/cart").AssertOK().AssertSee("items= ")
 }
@@ -251,4 +254,92 @@ func TestTextThatIsNotUTF8StillSaves(t *testing.T) {
 	client.Get("/register").AssertJSON(map[string]any{"email": "taylor\uFFFD@example.com"})
 
 	client.Do(httptest.NewRequest(http.MethodGet, "/register?q=\xff", nil)).AssertOK()
+}
+
+// A page's other requests may still be running when one of them signs the
+// visitor out, and the one that finishes last must not store the session
+// that the sign-out destroyed.
+func TestARequestThatOverlapsASignOutDoesntBringTheSessionBack(t *testing.T) {
+	stores := map[string]session.Store{
+		"memory": session.NewMemoryStore(time.Hour),
+		"file":   session.NewFileStore(t.TempDir(), time.Hour),
+	}
+
+	for name, store := range stores {
+		t.Run(name, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			router := routing.New()
+			carts(middleware.StartSession{Store: store})(router)
+			router.Middleware(middleware.StartSession{Store: store}).Get("/slow", func(r *web.Request) *web.Response {
+				r.Session().Put("seen", true)
+				close(started)
+				<-release
+
+				return web.NoContent()
+			})
+			router.Middleware(middleware.StartSession{Store: store}).Post("/logout", func(r *web.Request) *web.Response {
+				r.Session().Invalidate()
+
+				return web.NoContent()
+			})
+			handler, err := router.Handler()
+			if err != nil {
+				t.Fatal(err)
+			}
+			kernel := &web.Kernel{Config: settings(), Handler: handler, Routes: router.Lookup, Logger: slog.New(slog.DiscardHandler)}
+			browser := func() *webtest.Client { return webtest.New(t, kernel) }
+
+			id := browser().Post("/cart", url.Values{"items": {"3"}}).Cookie("laravel_session").Value
+
+			slow := make(chan struct{})
+			go func() {
+				defer close(slow)
+				browser().WithCookie("laravel_session", id).Get("/slow").AssertNoContent()
+			}()
+			<-started
+			browser().WithCookie("laravel_session", id).Post("/logout", nil).AssertNoContent()
+			close(release)
+			<-slow
+
+			if stored, err := store.Read(t.Context(), id); stored != nil || err != nil {
+				t.Errorf("the signed-out session is stored again: %s (%v)", stored, err)
+			}
+			browser().WithCookie("laravel_session", id).Get("/cart").AssertSee("items= ")
+		})
+	}
+}
+
+func TestAStoredSessionRecordsTheClient(t *testing.T) {
+	recorder := &recordingStore{Store: session.NewMemoryStore(time.Hour)}
+	client := serve(t, settings(), carts(middleware.StartSession{Store: recorder})).
+		WithHeader("User-Agent", strings.Repeat("é", 600))
+
+	client.Post("/cart", url.Values{"items": {"3"}})
+	client.Get("/cart")
+
+	if len(recorder.writes) != 2 {
+		t.Fatalf("the store got %d writes, want 2", len(recorder.writes))
+	}
+	first, second := recorder.writes[0], recorder.writes[1]
+	if first.Existing || !second.Existing {
+		t.Errorf("Existing was %v then %v, want false then true", first.Existing, second.Existing)
+	}
+	if second.IP != "192.0.2.1" {
+		t.Errorf("IP = %q, want 192.0.2.1", second.IP)
+	}
+	if second.UserAgent != strings.Repeat("é", 500) {
+		t.Errorf("the user agent has %d characters, want its first 500", len([]rune(second.UserAgent)))
+	}
+}
+
+// recordingStore records what each write says about its request.
+type recordingStore struct {
+	session.Store
+	writes []session.Write
+}
+
+func (s *recordingStore) Write(ctx context.Context, id string, payload []byte, write session.Write) error {
+	s.writes = append(s.writes, write)
+
+	return s.Store.Write(ctx, id, payload, write)
 }

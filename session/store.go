@@ -12,14 +12,36 @@ import (
 )
 
 // A Store keeps session payloads between requests. The framework has stores
-// for files and memory, and keeps cookie sessions in the cookie itself.
+// for files, memory, and a database table, and keeps cookie sessions in the
+// cookie itself.
 //
 // Read returns nil when the store has no session with that ID, or when the
 // session has expired.
+//
+// Write stores a payload. When write.Existing is true, Read found the
+// session at the start of the request, and another request may have
+// destroyed it since, such as by signing out. Write must then store the
+// payload only if the session is still stored, so that a destroyed session
+// stays destroyed. Otherwise Write creates the session, or replaces an
+// expired copy.
+//
+// Destroy removes a session. A missing session isn't an error.
 type Store interface {
 	Read(ctx context.Context, id string) ([]byte, error)
-	Write(ctx context.Context, id string, payload []byte) error
+	Write(ctx context.Context, id string, payload []byte, write Write) error
 	Destroy(ctx context.Context, id string) error
+}
+
+// Write describes the request that saves a session, for [Store.Write].
+type Write struct {
+	// Existing reports whether the store had the session when the request
+	// started. It's false for a new session and for a regenerated ID.
+	Existing bool
+	// IP is the client's IP address, as the trusted proxies report it.
+	IP string
+	// UserAgent is the request's User-Agent header, up to its first 500
+	// characters.
+	UserAgent string
 }
 
 // A GarbageCollector is a [Store] that must be asked to remove its expired
@@ -60,10 +82,13 @@ func (m *MemoryStore) Read(_ context.Context, id string) ([]byte, error) {
 	return session.payload, nil
 }
 
-func (m *MemoryStore) Write(_ context.Context, id string, payload []byte) error {
+func (m *MemoryStore) Write(_ context.Context, id string, payload []byte, write Write) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if _, stored := m.sessions[id]; write.Existing && !stored {
+		return nil
+	}
 	m.sessions[id] = memorySession{payload: payload, written: time.Now()}
 
 	return nil
@@ -131,10 +156,13 @@ func (f *FileStore) Read(_ context.Context, id string) ([]byte, error) {
 	return io.ReadAll(file)
 }
 
-func (f *FileStore) Write(_ context.Context, id string, payload []byte) error {
+func (f *FileStore) Write(_ context.Context, id string, payload []byte, write Write) error {
 	path, err := f.path(id)
 	if err != nil {
 		return err
+	}
+	if _, err := os.Stat(path); write.Existing && errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
 	if err := os.MkdirAll(f.dir, 0o700); err != nil {
 		return err

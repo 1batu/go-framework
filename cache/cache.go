@@ -438,6 +438,25 @@ func (l *Lock) Block(ctx context.Context, wait time.Duration) error {
 	}
 }
 
+// Refresh extends the lock by its lifetime from now, for work that takes a
+// short lock and keeps it while it makes progress. It reports false when
+// someone else holds the lock. A lock that expired, and that nobody else
+// took meanwhile, is taken again and reports true, so check the result
+// before each step that the lock protects:
+//
+//	for _, month := range months {
+//		if ok, err := lock.Refresh(ctx); err != nil || !ok {
+//			return err
+//		}
+//		// Generate the month's report...
+//	}
+//
+// A restored lock has no lifetime, so Refresh fails for it, as
+// [Lock.Acquire] does.
+func (l *Lock) Refresh(ctx context.Context) (bool, error) {
+	return l.Acquire(ctx)
+}
+
 // Release releases the lock when this owner holds it, and reports whether
 // it did. It ignores ctx's cancellation, so a deferred Release still
 // releases the lock after the client disconnects.

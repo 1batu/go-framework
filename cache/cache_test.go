@@ -500,6 +500,55 @@ func TestALockHasOneOwnerAtATime(t *testing.T) {
 	})
 }
 
+func TestOnlyTheOwnerRefreshesALock(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		owner, other := c.Lock("reports", time.Minute), c.Lock("reports", time.Minute)
+		if ok, err := owner.Acquire(ctx); !ok || err != nil {
+			t.Fatalf("acquiring returned %v, %v", ok, err)
+		}
+
+		if ok, err := owner.Refresh(ctx); !ok || err != nil {
+			t.Errorf("the owner's refresh returned %v, %v, want true", ok, err)
+		}
+		if ok, err := other.Refresh(ctx); ok || err != nil {
+			t.Errorf("another owner's refresh returned %v, %v, want false", ok, err)
+		}
+		if _, err := c.RestoreLock("reports", owner.Owner()).Refresh(ctx); err == nil {
+			t.Error("a restored lock refreshed, want an error, since it has no lifetime")
+		}
+
+		expire()
+		if ok, err := other.Acquire(ctx); !ok || err != nil {
+			t.Fatalf("acquiring the expired lock returned %v, %v", ok, err)
+		}
+		if ok, err := owner.Refresh(ctx); ok || err != nil {
+			t.Errorf("refreshing a lock someone else took after it expired returned %v, %v, want false", ok, err)
+		}
+	})
+}
+
+func TestRefreshingALockKeepsItPastItsFirstLifetime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		c := cache.New(cache.NewMemoryStore(), "app_")
+		lock := c.Lock("yearly-reports", time.Minute)
+		if ok, _ := lock.Acquire(ctx); !ok {
+			t.Fatal("the lock wasn't acquired")
+		}
+
+		time.Sleep(50 * time.Second)
+		if ok, err := lock.Refresh(ctx); !ok || err != nil {
+			t.Fatalf("refreshing returned %v, %v", ok, err)
+		}
+		time.Sleep(50 * time.Second)
+
+		if ok, _ := c.Lock("yearly-reports", time.Minute).Acquire(ctx); ok {
+			t.Error("another owner took the lock 100 seconds in, though it was refreshed at 50")
+		}
+	})
+}
+
 func TestBlockWaitsForALockAndThenGivesUp(t *testing.T) {
 	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
 		ctx := t.Context()
