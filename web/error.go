@@ -358,7 +358,7 @@ func (k *Kernel) errorResponse(r *Request, err error) *Response {
 // redirectInvalid sends a form back where it came from, with its errors and
 // input flashed, so the form shows both.
 func redirectInvalid(r *Request, invalid *InputError) *Response {
-	r.Session().FlashErrors(invalid.Bag, maps.Collect(invalid.Fields.All()))
+	r.Session().FlashErrors(invalid.Bag, invalid.Fields)
 	r.Session().FlashInput(r.All())
 
 	// The previous URL comes from a header or the session, which can't

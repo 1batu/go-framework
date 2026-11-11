@@ -30,6 +30,7 @@ import (
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/urls"
+	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
 )
@@ -144,12 +145,17 @@ func MethodField(method string) templ.Component {
 func Old(ctx context.Context, field string, fallback ...string) string {
 	r := request(ctx, "Old")
 	if r.HasSession() {
-		switch value := r.Session().OldInput(field).(type) {
-		case nil:
-		case string:
-			return value
-		default:
-			return fmt.Sprint(value)
+		// A field the user emptied is present as nil, and stays empty
+		// rather than showing the fallback again.
+		if value, ok := r.Session().OldInput(field); ok {
+			switch value := value.(type) {
+			case nil:
+				return ""
+			case string:
+				return value
+			default:
+				return fmt.Sprint(value)
+			}
 		}
 	}
 	if len(fallback) > 0 {
@@ -162,7 +168,7 @@ func Old(ctx context.Context, field string, fallback ...string) string {
 // Error returns a field's first validation error, or "" when it has none.
 // On a page with several forms, name the form's bag second.
 func Error(ctx context.Context, field string, bag ...string) string {
-	if messages := Errors(ctx, bag...)[field]; len(messages) > 0 {
+	if messages := Errors(ctx, bag...).Messages(field); len(messages) > 0 {
 		return messages[0]
 	}
 
@@ -170,8 +176,8 @@ func Error(ctx context.Context, field string, bag ...string) string {
 }
 
 // Errors returns every field's validation errors, from the default bag or
-// the one named.
-func Errors(ctx context.Context, bag ...string) map[string][]string {
+// the one named, in the order the form declares its fields.
+func Errors(ctx context.Context, bag ...string) validation.Errors {
 	r := request(ctx, "Errors")
 	if !r.HasSession() {
 		return nil

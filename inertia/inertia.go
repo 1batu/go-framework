@@ -210,7 +210,7 @@ func validationErrors(r *web.Request) Func {
 		bags := map[string]map[string]string{}
 		for name, fields := range r.Session().ErrorBags() {
 			bag := map[string]string{}
-			for field, messages := range fields {
+			for field, messages := range fields.All() {
 				if len(messages) > 0 {
 					bag[field] = messages[0]
 				}

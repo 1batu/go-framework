@@ -45,6 +45,9 @@ func signUpRoutes() laravel.Routes {
 	return laravel.Routes{
 		Web: func(route *routing.Router) {
 			route.Post("/sign-up", storeSignUp)
+			route.Get("/flashed-errors", func(r *web.Request) *web.Response {
+				return web.JSON(r.Session().ErrorBags())
+			})
 			route.Post("/login", func(r *web.Request) *web.Response {
 				var form signUp
 				if err := r.ValidateIn("login", &form); err != nil {
@@ -78,9 +81,13 @@ func TestAnInvalidFormGoesBackWithItsErrorsAndInput(t *testing.T) {
 		AssertRedirect("/sign-up").
 		AssertInvalid("email", "password").
 		AssertValid("name").
-		AssertSessionHas("errors.default.email", []string{"The email field must be a valid email address."}).
 		AssertSessionHas("_old_input.email", "taylor@").
 		AssertSessionMissing("_old_input.password")
+
+	client.Get("/flashed-errors").AssertJSON(map[string]any{"default": map[string]any{
+		"email":    []string{"The email field must be a valid email address."},
+		"password": []string{"The password field must be at least 8 characters."},
+	}})
 }
 
 func TestAValidFormReachesTheHandlerWithItsInputBound(t *testing.T) {
@@ -119,10 +126,13 @@ func TestFileRulesJudgeTheUploadsBytes(t *testing.T) {
 func TestAFormMayPutItsErrorsInANamedBag(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{Routes: signUpRoutes()})
 
-	client.Post("/login", url.Values{}).
-		AssertRedirect("/").
-		AssertSessionHas("errors.login.email", []string{"The email field is required."}).
-		AssertSessionMissing("errors.default")
+	client.Post("/login", url.Values{}).AssertRedirect("/")
+
+	client.Get("/flashed-errors").AssertJSON(map[string]any{"login": map[string]any{
+		"name":     []string{"The name field is required."},
+		"email":    []string{"The email field is required."},
+		"password": []string{"The password field is required."},
+	}})
 }
 
 func TestARuleThatCantDecideIsAServerError(t *testing.T) {

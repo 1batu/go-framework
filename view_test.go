@@ -31,6 +31,24 @@ func (titled) Rules() validation.Rules {
 	return validation.Rules{"title": {rule.Required, rule.Min(5)}}
 }
 
+// book's fields fail in the order it declares them, which isn't the
+// alphabetical order of their names.
+type book struct {
+	Title  string `json:"title"`
+	Pages  int    `json:"pages"`
+	Author string `json:"author"`
+	Blurb  string `json:"blurb"`
+}
+
+func (book) Rules() validation.Rules {
+	return validation.Rules{
+		"title":  {rule.Required},
+		"pages":  {rule.Required},
+		"author": {rule.Required},
+		"blurb":  {rule.Required},
+	}
+}
+
 func shareUser(r *web.Request, next web.Next) *web.Response {
 	return next(r.WithContext(context.WithValue(r.Context(), testviews.UserKey{}, "Taylor")))
 }
@@ -57,6 +75,14 @@ func viewApp(debug bool) laravel.Options {
 				}
 				return web.NoContent()
 			})
+			route.Post("/books", func(r *web.Request) *web.Response {
+				var form book
+				if err := r.Validate(&form); err != nil {
+					return web.Fail(err)
+				}
+				return web.NoContent()
+			})
+			route.View("/books/create", testviews.ErrorList())
 			route.Get("/posts/{post}", func(*web.Request) *web.Response { return web.Text("post") }).Name("posts.show")
 			route.View("/about", testviews.About()).Middleware(web.MiddlewareFunc(shareUser))
 			route.Post("/status", func(r *web.Request) *web.Response {
@@ -104,6 +130,23 @@ func TestAFormShowsItsErrorsAndOldInput(t *testing.T) {
 
 	// Flash data lasts one request.
 	client.Get("/posts/create").AssertDontSee(`<p>The title`)
+
+	// A field the user emptied stays empty, rather than showing its default.
+	client.Post("/posts", url.Values{"title": {""}}).AssertRedirect("/posts/create")
+	client.Get("/posts/create").AssertSee(`<input name="title" value="">`)
+}
+
+func TestErrorsListInTheOrderTheFormDeclaresItsFields(t *testing.T) {
+	client := laraveltest.New(t, viewApp(false)).WithHeader("Referer", "http://localhost/books/create")
+
+	client.Post("/books", nil).AssertRedirect("/books/create")
+
+	client.Get("/books/create").AssertSee("<ul>" +
+		"<li>The title field is required.</li>" +
+		"<li>The pages field is required.</li>" +
+		"<li>The author field is required.</li>" +
+		"<li>The blurb field is required.</li>" +
+		"</ul>")
 }
 
 func TestAFragmentRendersOnlyItself(t *testing.T) {

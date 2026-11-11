@@ -84,6 +84,17 @@ func user(ctx context.Context) string {
 	return name
 }
 
+// ErrorList lists a form's errors above it, as a page does.
+templ ErrorList() {
+	<ul>
+		for _, field := range view.Errors(ctx) {
+			for _, message := range field.Messages {
+				<li>{ message }</li>
+			}
+		}
+	</ul>
+}
+
 templ Broken() {
 	<a href={ view.Route(ctx, "nope") }>broken</a>
 }

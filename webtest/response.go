@@ -3,6 +3,7 @@ package webtest
 import (
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -224,7 +225,7 @@ func (res *Response) validationErrors() map[string][]string {
 		return body.Errors
 	}
 	if res.isRedirect() && res.Request != nil && res.Request.HasSession() {
-		return res.Request.Session().Errors("")
+		return maps.Collect(res.Request.Session().Errors("").All())
 	}
 
 	return nil

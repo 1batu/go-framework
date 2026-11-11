@@ -207,12 +207,12 @@ func TestOldInputNeverKeepsPasswords(t *testing.T) {
 			return web.Redirect("/register").WithInput(r.All())
 		})
 		route.Get("/register", func(r *web.Request) *web.Response {
-			return web.JSON(map[string]any{
-				"email":                 r.Session().OldInput("email"),
-				"password":              r.Session().OldInput("password"),
-				"password_confirmation": r.Session().OldInput("password_confirmation"),
-				"current_password":      r.Session().OldInput("current_password"),
-			})
+			old := map[string]any{}
+			for _, key := range []string{"email", "password", "password_confirmation", "current_password"} {
+				old[key], _ = r.Session().OldInput(key)
+			}
+
+			return web.JSON(old)
 		})
 	}
 	client := serve(t, settings(), forms)
@@ -240,7 +240,9 @@ func TestTextThatIsNotUTF8StillSaves(t *testing.T) {
 			return web.Redirect("/register").WithInput(r.All())
 		})
 		route.Get("/register", func(r *web.Request) *web.Response {
-			return web.JSON(map[string]any{"email": r.Session().OldInput("email")})
+			email, _ := r.Session().OldInput("email")
+
+			return web.JSON(map[string]any{"email": email})
 		})
 	}
 	client := serve(t, settings(), forms)

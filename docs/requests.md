@@ -274,10 +274,10 @@ When a form fails and you send the visitor back to it, they expect to find what 
 return web.Back().WithInput(r.All())
 ```
 
-The handler that shows the form reads it with `OldInput`, and passes it to the template:
+A [view](views.md) shows it with [`view.Old`](templates.md#validation-errors-and-old-input). Elsewhere, read it with `OldInput`, which also reports whether the input had the field:
 
 ```go
-email := r.Session().OldInput("email")
+email, ok := r.Session().OldInput("email")
 ```
 
 Laravel never keeps the `password`, `password_confirmation`, and `current_password` fields in old input, so you may flash the whole input.

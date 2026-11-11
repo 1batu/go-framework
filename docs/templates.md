@@ -323,7 +323,7 @@ The `view` package has functions for the work most pages share, such as loading 
 | `@view.MethodField("PUT")` | The hidden `_method` field that makes a form's POST act as `PUT` |
 | `view.Old(ctx, "title")`, `view.Old(ctx, "title", "Untitled")` | The value the user submitted before a failed validation, or a default |
 | `view.Error(ctx, "title")` | The field's first validation error, or `""` |
-| `view.Errors(ctx)` | Every field's validation errors |
+| `view.Errors(ctx)` | Every field's validation errors, in the order the form declares its fields |
 | `view.Session(ctx, "status")` | A value from the session |
 | `view.Config(ctx)` | The application's [configuration](configuration.md) |
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
@@ -386,13 +386,15 @@ if message := view.Error(ctx, "title"); message != "" {
 }
 ```
 
-Name a nested field with dots, as in `view.Old(ctx, "address.city")`. `view.Old` never returns password fields. To list every message above the form, loop over `view.Errors`:
+Name a nested field with dots, as in `view.Old(ctx, "address.city")`. `view.Old` never returns password fields. The default fills a form that hasn't been submitted, such as an edit form's current value, so a field the user emptied stays empty after a failed submission.
+
+To list every message above the form, loop over `view.Errors`. It lists the fields in the order your form's struct declares them, so the list reads top to bottom like the form:
 
 ```templ
 if errors := view.Errors(ctx); len(errors) > 0 {
 	<ul class="errors">
-		for _, messages := range errors {
-			for _, message := range messages {
+		for _, field := range errors {
+			for _, message := range field.Messages {
 				<li>{ message }</li>
 			}
 		}
