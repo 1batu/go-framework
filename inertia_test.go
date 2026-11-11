@@ -167,7 +167,7 @@ func TestFlashDataLastsUntilAPageShowsIt(t *testing.T) {
 	}
 	client.Get("/articles").AssertRedirect("/posts")
 
-	res := client.Get("/posts").AssertOK().AssertSee(`"flash":{"message":"Saved"}`)
+	res := client.Get("/posts").AssertOK().AssertFlash("message", "Saved")
 	res.AssertSessionMissing("inertia.flash_data")
 
 	client.Get("/posts").AssertDontSee(`"flash"`)
@@ -526,6 +526,21 @@ func TestServerSideRenderingFillsTheRootView(t *testing.T) {
 		AssertSee(`<body><div id="app" data-server-rendered="true">Hi</div></body>`)
 	if !strings.HasPrefix(received, `/render {"component":"Welcome"`) {
 		t.Errorf("the SSR server received %q", received)
+	}
+
+	// Vite's development server answers null while it warms up, which
+	// leaves the page to the browser without a report.
+	warming := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`null`))
+	}))
+	t.Cleanup(warming.Close)
+	var reported error
+	hooks := web.Errors{Report: func(_ *web.Request, err error) { reported = err }}
+	inertiaApp(t, inertiaOptions{cfg: enable(warming.URL), routes: routes, errors: hooks}).Get("/").AssertOK().
+		AssertInertia("Welcome")
+	if reported != nil {
+		t.Errorf("a warming SSR server was reported: %v", reported)
 	}
 
 	// An SSR server that is down or misnamed leaves the page to the browser,

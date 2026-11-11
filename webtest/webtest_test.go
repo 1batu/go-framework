@@ -6,11 +6,16 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/internal/testviews"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/validation"
@@ -203,6 +208,54 @@ func TestAssertInertiaFindsThePageByItsDataPageAttribute(t *testing.T) {
 
 	if len(failing.failures) != 1 || !strings.HasPrefix(failing.failures[0], "the response isn't an Inertia page") {
 		t.Errorf("the failures are %q, want one that the response isn't an Inertia page", failing.failures)
+	}
+}
+
+func TestAssertInertiaNeedsThePagesFile(t *testing.T) {
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "resources", "js", "pages", "Users"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "resources", "js", "pages", "Users", "Show.vue"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := laraveltest.Config()
+	cfg.App.BasePath = base
+	pages := func(t testing.TB) *webtest.Client {
+		return laraveltest.New(t, laravel.Options{
+			Config: cfg,
+			Middleware: func(m *laravel.Middleware, _ *config.Config) {
+				m.Web.Append(inertia.Middleware{RootView: testviews.Root})
+			},
+			Routes: laravel.Routes{Web: func(route *routing.Router) {
+				route.Inertia("/users/1", "Users/Show")
+				route.Inertia("/users/2", "Users/Shwo")
+			}},
+		}).Client
+	}
+
+	pages(t).Get("/users/1").AssertInertia("Users/Show")
+
+	failing := &recorder{TB: t}
+	pages(failing).Get("/users/2").AssertInertia("Users/Shwo")
+
+	if len(failing.failures) != 1 || !strings.HasPrefix(failing.failures[0], `the Inertia page "Users/Shwo" has no file in`) {
+		t.Errorf("the failures are %q, want one that Users/Shwo has no file", failing.failures)
+	}
+}
+
+func TestAssertFlashChecksThePagesFlashData(t *testing.T) {
+	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<script type="application/json" data-page="app">{"component":"Users/Index","props":{"toast":"Prop"},"flash":{"toast":"User created!"}}</script>`)
+	})
+
+	webtest.New(t, page).Get("/users").AssertFlash("toast", "User created!")
+
+	failing := &recorder{TB: t}
+	webtest.New(failing, page).Get("/users").AssertFlash("toast", "Prop").AssertFlash("status", "Saved")
+
+	if len(failing.failures) != 2 {
+		t.Errorf("the failures are %q, want 2", failing.failures)
 	}
 }
 

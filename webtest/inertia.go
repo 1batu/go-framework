@@ -4,6 +4,8 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +22,7 @@ type inertiaPage struct {
 	URL           string              `json:"url"`
 	Version       string              `json:"version"`
 	DeferredProps map[string][]string `json:"deferredProps"`
+	Flash         map[string]any      `json:"flash"`
 }
 
 // pageScript matches the script element that holds a full visit's page. As
@@ -51,13 +54,38 @@ func (res *Response) page() (*inertiaPage, bool) {
 	return &page, true
 }
 
+// pageExtensions are the extensions of the page components that Inertia's
+// clients render.
+var pageExtensions = []string{".tsx", ".jsx", ".ts", ".js", ".vue", ".svelte"}
+
 // AssertInertia checks that the response is an Inertia page of the
-// component, such as Users/Show.
+// component, such as Users/Show. When the application has a
+// resources/js/pages directory, it also checks that the component has a
+// file there, such as Users/Show.tsx, so a misspelled name fails the test.
 func (res *Response) AssertInertia(component string) *Response {
 	res.t.Helper()
 
-	if page, ok := res.page(); ok && page.Component != component {
+	page, ok := res.page()
+	if !ok {
+		return res
+	}
+	if page.Component != component {
 		res.fail("the Inertia page is %q, want %q", page.Component, component)
+		return res
+	}
+
+	if res.Request == nil {
+		return res
+	}
+	pages := filepath.Join(res.Request.Config().App.BasePath, "resources", "js", "pages")
+	if info, err := os.Stat(pages); err != nil || !info.IsDir() {
+		return res
+	}
+	if !slices.ContainsFunc(pageExtensions, func(extension string) bool {
+		info, err := os.Stat(filepath.Join(pages, filepath.FromSlash(component)+extension))
+		return err == nil && !info.IsDir()
+	}) {
+		res.fail("the Inertia page %q has no file in %s, such as %s.tsx", component, pages, component)
 	}
 
 	return res
@@ -68,21 +96,39 @@ func (res *Response) AssertInertia(component string) *Response {
 func (res *Response) AssertProp(path string, want any) *Response {
 	res.t.Helper()
 
-	page, ok := res.page()
-	if !ok {
-		return res
-	}
-
-	got, found := dot.Get(page.Props, path)
-	if !found {
-		res.fail("the Inertia page has no prop %q; its props are %v", path, page.Props)
-		return res
-	}
-	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
-		res.fail("Inertia prop %q differs (-want +got):\n%s", path, diff)
+	if page, ok := res.page(); ok {
+		res.assertAt("prop", page.Props, path, want)
 	}
 
 	return res
+}
+
+// AssertFlash checks the data that [inertia.Flash] flashed to the Inertia
+// page, at a dot path, such as toast. want may be any value that encodes to
+// JSON.
+func (res *Response) AssertFlash(path string, want any) *Response {
+	res.t.Helper()
+
+	if page, ok := res.page(); ok {
+		res.assertAt("flash data", page.Flash, path, want)
+	}
+
+	return res
+}
+
+// assertAt checks the value at a dot path in the page's props or flash
+// data.
+func (res *Response) assertAt(kind string, values map[string]any, path string, want any) {
+	res.t.Helper()
+
+	got, found := dot.Get(values, path)
+	if !found {
+		res.fail("the Inertia page has no %s %q, only %v", kind, path, values)
+		return
+	}
+	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
+		res.fail("Inertia %s %q differs (-want +got):\n%s", kind, path, diff)
+	}
 }
 
 // Prop decodes the Inertia page's prop at a dot path into the value that dst

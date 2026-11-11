@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/a-h/templ"
 
@@ -200,7 +201,7 @@ func ClearHistory(r *web.Request) {
 }
 
 // serverRender renders the page with the SSR server, when INERTIA_SSR is
-// on. A server that is down or fails leaves the page to the client.
+// on. A server that is down, slow, or fails leaves the page to the client.
 func serverRender(r *web.Request, encoded []byte) (head, body string, ok bool) {
 	cfg := r.Config().Inertia
 	if !cfg.SSR {
@@ -217,6 +218,10 @@ func serverRender(r *web.Request, encoded []byte) (head, body string, ok bool) {
 		r.Report(fmt.Errorf("inertia: server-side rendering at %s failed, so the page renders in the browser: %w", url, err))
 		return "", "", false
 	}
+	// Vite's development server answers null while it warms up.
+	if rendered == nil {
+		return "", "", false
+	}
 
 	return strings.Join(rendered.Head, "\n"), rendered.Body, true
 }
@@ -227,23 +232,30 @@ type ssrPage struct {
 	Body string   `json:"body"`
 }
 
-func postPage(ctx context.Context, url string, encoded []byte) (ssrPage, error) {
-	var rendered ssrPage
+// ssrTimeout is how long a page waits for the SSR server before it renders
+// in the browser instead.
+const ssrTimeout = 5 * time.Second
+
+func postPage(ctx context.Context, url string, encoded []byte) (*ssrPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, ssrTimeout)
+	defer cancel()
+
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(encoded))
 	if err != nil {
-		return rendered, err
+		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 
 	reply, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return rendered, err
+		return nil, err
 	}
 	defer reply.Body.Close()
 	if reply.StatusCode != http.StatusOK {
-		return rendered, fmt.Errorf("the server answered %s", reply.Status)
+		return nil, fmt.Errorf("the server answered %s", reply.Status)
 	}
 
+	var rendered *ssrPage
 	err = json.UnmarshalRead(reply.Body, &rendered)
 
 	return rendered, err

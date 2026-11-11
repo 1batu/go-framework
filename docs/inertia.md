@@ -295,10 +295,14 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
+The value may be anything that encodes to JSON. To flash data to the page you're rendering rather than the next one, call `inertia.Flash` before `inertia.Render`.
+
 <a name="redirects"></a>
 ### Redirects
 
-Redirect with [`web.Redirect`](responses.md#redirects), as you would anywhere else. An Inertia visit can't follow a redirect to another site, though. To send the visitor to an external URL, such as a payment page, or to force a full page load, return `inertia.Location` from your handler:
+Redirect with [`web.Redirect`](responses.md#redirects), as you would anywhere else. After a `PUT`, `PATCH`, or `DELETE` request, the middleware turns a `302` into a `303`, so the browser follows the redirect with a `GET` request.
+
+An Inertia visit can't follow a redirect to another site, though. To send the visitor to an external URL, such as a payment page, or to force a full page load, return `inertia.Location` from your handler:
 
 ```go
 func Billing(r *web.Request) *web.Response {
@@ -370,7 +374,7 @@ Without server-side rendering, a first visit gets an empty page until the browse
 
 While `npm run dev` runs, Vite renders your pages. In production, build the SSR bundle with `npm run build:ssr`, and run it alongside your application with `node bootstrap/ssr/app.js`. Laravel sends it each page at `http://127.0.0.1:13714`, and `INERTIA_SSR_URL` changes that address.
 
-If the SSR server is down, or a page fails to render, Laravel logs the failure and the page renders in the browser instead.
+If the SSR server is down, takes more than 5 seconds, or fails to render a page, Laravel logs the failure and the page renders in the browser instead. While Vite's development server starts up, pages render in the browser too.
 
 <a name="testing-pages"></a>
 ## Testing pages
@@ -407,7 +411,7 @@ func TestTheUserPageShowsTheUser(t *testing.T) {
 }
 ```
 
-Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertProp` compares the prop with the JSON that your value encodes to, so you may pass a struct, a map, or a slice.
+Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertProp` compares the prop with the JSON that your value encodes to, so you may pass a struct, a map, or a slice. `AssertInertia` also checks that the component has a file in `resources/js/pages`, such as `Users/Show.tsx`, so a misspelled component name fails the test.
 
 | Assertion | What it checks |
 | --- | --- |
@@ -415,6 +419,7 @@ Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertPro
 | `AssertProp(path, want)` | A prop's value. |
 | `AssertPropMissing(path)` | That the page doesn't have the prop. |
 | `AssertDeferred(props...)` | That the page loads each prop after it renders. |
+| `AssertFlash(path, want)` | The page's [flash data](#flash-data), such as `AssertFlash("toast", "User created!")`. |
 
 To use a prop later in the test, such as a link to follow, decode it with `Prop`, which takes a pointer as `JSON` does:
 
