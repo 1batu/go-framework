@@ -116,7 +116,7 @@ func related(t *testing.T, conn *db.DB) blog {
 		"modeltest_articles": "id " + id + ", user_id bigint not null, editor_id bigint null, author_email varchar(255) not null, title varchar(255) not null, votes integer not null",
 		"modeltest_comments": "id " + id + ", article_id bigint not null, user_id bigint not null, body varchar(255) not null, approved boolean not null",
 		"modeltest_tags":     "id " + id + ", name varchar(255) not null",
-		"article_tag":        "article_id bigint not null, tag_id bigint not null, unique (article_id, tag_id)",
+		"article_tag":        "article_id bigint not null, tag_id bigint not null, pinned boolean not null default false, note varchar(255) null, unique (article_id, tag_id)",
 		"modeltest_labels":   "post_id bigint not null, label_id bigint not null",
 	}
 	for _, table := range slices.Sorted(maps.Keys(tables)) {
@@ -614,6 +614,67 @@ func TestAttachDetachAndSyncWriteJoinRows(t *testing.T) {
 		unsaved := Article{Title: "Unsaved"}
 		if err := model.Attach(ctx, conn, &unsaved, "tags", b.golang.ID); err == nil || !strings.Contains(err.Error(), "model.Create") {
 			t.Errorf("Attach to an article without an ID returned %v, want an error that says to create it", err)
+		}
+	})
+}
+
+func TestJoinRowWritesSetTheirColumns(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		b := related(t, conn)
+		type joinRow struct {
+			TagID  int64
+			Pinned bool
+			Note   *string
+		}
+		rows := func(article *Article) []joinRow {
+			t.Helper()
+			var rows []joinRow
+			if err := conn.Table("article_tag").Select("tag_id", "pinned", "note").Where("article_id", "=", article.ID).OrderBy("tag_id").Get(ctx, &rows); err != nil {
+				t.Fatal(err)
+			}
+			return rows
+		}
+		note := func(text string) *string { return &text }
+
+		// The rows have different columns, so they can't share a statement.
+		err := model.AttachWith(ctx, conn, &b.second, "tags", map[int64]db.Values{
+			b.golang.ID: {"pinned": true},
+			b.php.ID:    {"note": "Legacy"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []joinRow{{b.golang.ID, true, nil}, {b.php.ID, false, note("Legacy")}}
+		if diff := cmp.Diff(want, rows(&b.second)); diff != "" {
+			t.Errorf("after AttachWith, Second's join rows differ (-want +got):\n%s", diff)
+		}
+
+		if err := model.UpdateJoinRow(ctx, conn, &b.second, "tags", b.php.ID, db.Values{"pinned": true}); err != nil {
+			t.Fatal(err)
+		}
+		want[1].Pinned = true
+		if diff := cmp.Diff(want, rows(&b.second)); diff != "" {
+			t.Errorf("after UpdateJoinRow, Second's join rows differ (-want +got):\n%s", diff)
+		}
+
+		// SyncWith detaches go, keeps php with new values, and attaches rust
+		// with its own.
+		changes, err := model.SyncWith(ctx, conn, &b.second, "tags", map[int64]db.Values{
+			b.php.ID:  {"pinned": false, "note": "Kept"},
+			b.rust.ID: {"pinned": true},
+		})
+		if diff := cmp.Diff(model.Changes[int64]{Attached: []int64{b.rust.ID}, Detached: []int64{b.golang.ID}}, changes); err != nil || diff != "" {
+			t.Errorf("SyncWith's changes differ (%v) (-want +got):\n%s", err, diff)
+		}
+		want = []joinRow{{b.rust.ID, true, nil}, {b.php.ID, false, note("Kept")}}
+		slices.SortFunc(want, func(a, b joinRow) int { return int(a.TagID - b.TagID) })
+		if diff := cmp.Diff(want, rows(&b.second)); diff != "" {
+			t.Errorf("after SyncWith, Second's join rows differ (-want +got):\n%s", diff)
+		}
+		// Another article's join rows keep their values.
+		if diff := cmp.Diff([]joinRow{{b.golang.ID, false, nil}}, rows(&b.guest)); diff != "" {
+			t.Errorf("after SyncWith, Guest's join rows differ (-want +got):\n%s", diff)
 		}
 	})
 }
