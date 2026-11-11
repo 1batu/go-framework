@@ -3,11 +3,15 @@ package laravel_test
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/mysql"
+	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
@@ -100,5 +104,72 @@ func TestAnApplicationWithoutTheURLsDriverDoesntStart(t *testing.T) {
 	_, err := laravel.New(laravel.Options{Config: cfg, Drivers: []db.Driver{sqlite.Driver}})
 	if err == nil || !strings.Contains(err.Error(), "add the driver for postgres") || !strings.Contains(err.Error(), "CACHE_STORE") {
 		t.Fatalf("New returned %v, want an error about both the missing driver and CACHE_STORE", err)
+	}
+}
+
+func TestHandlersQueryNamedConnections(t *testing.T) {
+	urls := map[string]string{
+		"sqlite":   "sqlite::memory:",
+		"postgres": os.Getenv("OMEGA_TEST_POSTGRES_URL"),
+		"mysql":    os.Getenv("OMEGA_TEST_MYSQL_URL"),
+	}
+	for name, url := range urls {
+		t.Run(name, func(t *testing.T) {
+			if url == "" {
+				t.Skip("no database URL is set")
+			}
+
+			report := func(r *web.Request) *web.Response {
+				reporting := r.Connection("reporting")
+				var total int64
+				if err := reporting.SelectOne(r.Context(), &total, "select 2 + 3"); err != nil {
+					return web.Fail(err)
+				}
+
+				return web.JSON(map[string]any{"dialect": reporting.Dialect().String(), "total": total})
+			}
+			options := laravel.Options{
+				Routes:  laravel.Routes{API: func(route *routing.Router) { route.Get("/report", report) }},
+				Drivers: []db.Driver{sqlite.Driver, postgres.Driver, mysql.Driver},
+				Config:  laraveltest.Config(),
+			}
+			options.Config.Database.URL = "sqlite::memory:"
+			options.Config.Database.Connections = map[string]config.Connection{"reporting": {URL: url}}
+
+			laraveltest.New(t, options).Get("/api/report").AssertOK().AssertJSON(map[string]any{"dialect": name, "total": 5})
+		})
+	}
+}
+
+func TestNamedConnectionsExplainWhatsMissing(t *testing.T) {
+	options := laravel.Options{Drivers: []db.Driver{sqlite.Driver}, Config: laraveltest.Config()}
+	options.Config.Database.Connections = map[string]config.Connection{"reporting": {}, "audit": {URL: "sqlite::memory:"}}
+	app, err := laravel.New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+
+	_, err = app.Connection("reporting").Exec(t.Context(), "select 1")
+	if want := "laravel: the database connection reporting has no URL: set it in config.Database.Connections"; err == nil || err.Error() != want {
+		t.Errorf("a connection without a URL returned %v, want %q", err, want)
+	}
+
+	defer func() {
+		want := `web: the application has no database connection named "reportng": its connections are audit, reporting`
+		if got := fmt.Sprint(recover()); got != want {
+			t.Errorf("an unknown name panicked with %q, want %q", got, want)
+		}
+	}()
+	app.Connection("reportng")
+}
+
+func TestANamedConnectionWithoutItsDriverDoesntStart(t *testing.T) {
+	options := laravel.Options{Drivers: []db.Driver{sqlite.Driver}, Config: laraveltest.Config()}
+	options.Config.Database.Connections = map[string]config.Connection{"reporting": {URL: "postgres://reports@127.0.0.1/reporting"}}
+
+	_, err := laravel.New(options)
+	if err == nil || !strings.Contains(err.Error(), "the database connection reporting: db: the database URL's scheme is postgres") {
+		t.Errorf("New returned %v, want an error naming the connection and its scheme", err)
 	}
 }

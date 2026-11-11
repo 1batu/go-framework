@@ -45,6 +45,24 @@ type Database struct {
 	// MaxConnections is the most connections the pool opens at once, from
 	// DB_MAX_CONNECTIONS.
 	MaxConnections int
+	// Connections are the application's other databases, by name, which
+	// r.Connection returns. FromEnv leaves it empty, so the application
+	// fills it from the variables it chooses:
+	//
+	//	cfg.Database.Connections = map[string]config.Connection{
+	//		"reporting": {URL: env.String("REPORTING_DATABASE_URL", "")},
+	//	}
+	Connections map[string]Connection
+}
+
+// Connection holds the settings of a named database connection.
+type Connection struct {
+	// URL names the database, as [Database.URL] does. Empty makes every
+	// query on the connection fail with an error that says so.
+	URL string
+	// MaxConnections is the most connections the pool opens at once. Zero
+	// means 10.
+	MaxConnections int
 }
 
 // Cache holds the cache's settings.

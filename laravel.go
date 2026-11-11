@@ -131,6 +131,8 @@ func New(options Options) (*App, error) {
 		}
 	}
 
+	connections, connectionsErr := openConnections(cfg, logger, options.Drivers)
+
 	appCache, cacheErr := cacheStore(cfg, conn, options.Cache)
 	m, sessionsErr := newMiddleware(cfg, conn, options.Middleware)
 	if conn == nil {
@@ -160,8 +162,11 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(envErr, dbErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
+	if err := errors.Join(envErr, dbErr, connectionsErr, cacheErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health)); err != nil {
 		_ = conn.Close()
+		for _, other := range connections {
+			_ = other.Close()
+		}
 		return nil, err
 	}
 
@@ -184,10 +189,11 @@ func New(options Options) (*App, error) {
 			Public:  public,
 			Stop:    stop,
 
-			Views:     views,
-			ViewFuncs: options.ViewFuncs,
-			DB:        conn,
-			Cache:     appCache,
+			Views:       views,
+			ViewFuncs:   options.ViewFuncs,
+			DB:          conn,
+			Connections: connections,
+			Cache:       appCache,
 		},
 		router: router,
 		root:   root,
@@ -215,6 +221,14 @@ func (a *App) DB() *db.DB {
 	return a.kernel.DB
 }
 
+// Connection returns the database connection named name, for code that
+// runs outside a request, such as a command. Handlers use
+// [web.Request.Connection]. It panics when config.Database.Connections has
+// no connection named name.
+func (a *App) Connection(name string) *db.DB {
+	return a.kernel.Connection(name)
+}
+
 // Cache returns the application's cache, for code that runs outside a
 // request, such as a command. Handlers use [web.Request.Cache].
 func (a *App) Cache() *cache.Cache {
@@ -223,7 +237,12 @@ func (a *App) Cache() *cache.Cache {
 
 // Close closes the application's database connections.
 func (a *App) Close() error {
-	return a.kernel.DB.Close()
+	errs := []error{a.kernel.DB.Close()}
+	for _, conn := range a.kernel.Connections {
+		errs = append(errs, conn.Close())
+	}
+
+	return errors.Join(errs...)
 }
 
 // URLs returns a generator for URLs rooted at the application's URL,
@@ -252,6 +271,34 @@ func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) 
 		MaxConnections: cfg.Database.MaxConnections,
 		Logger:         logger,
 	}, drivers...)
+}
+
+// openConnections opens the named connections in config.Database.Connections.
+// Like the default database, a connection doesn't connect until its first
+// query.
+func openConnections(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) (map[string]*db.DB, error) {
+	connections := map[string]*db.DB{}
+	var errs []error
+	for name, connection := range cfg.Database.Connections {
+		if connection.URL == "" {
+			connections[name] = db.Unavailable(fmt.Errorf("laravel: the database connection %s has no URL: set it in config.Database.Connections", name))
+			continue
+		}
+
+		conn, err := db.Open(db.Config{
+			URL:            connection.URL,
+			BasePath:       cfg.App.BasePath,
+			MaxConnections: connection.MaxConnections,
+			Logger:         logger,
+		}, drivers...)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("the database connection %s: %w", name, err))
+			continue
+		}
+		connections[name] = conn
+	}
+
+	return connections, errors.Join(errs...)
 }
 
 // hiddenByHealth reports the routes that the health check answers in place
