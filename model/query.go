@@ -4,6 +4,7 @@ import (
 	"context"
 	"iter"
 	"maps"
+	"reflect"
 
 	"github.com/laravel/go-framework/db"
 )
@@ -20,19 +21,24 @@ import (
 // A model query reads every column of T's table. To read some columns, or
 // to group rows, start a query with [db.DB.Table] instead.
 type Builder[T any] struct {
-	schema *schema
-	query  *db.Query
+	schema  *schema
+	conn    *db.DB
+	query   *db.Query
+	loading loading
 }
 
 // Query starts a query on T's table.
 func Query[T any](conn *db.DB) *Builder[T] {
 	s := schemaOf[T]()
 
-	return &Builder[T]{s, conn.Table(s.table).Select(s.table + ".*")}
+	return &Builder[T]{schema: s, conn: conn, query: conn.Table(s.table).Select(s.table + ".*")}
 }
 
 func (b *Builder[T]) with(q *db.Query) *Builder[T] {
-	return &Builder[T]{b.schema, q}
+	c := *b
+	c.query = q
+
+	return &c
 }
 
 // Where adds a condition, such as Where("votes", ">", 100), as
@@ -194,22 +200,26 @@ func (b *Builder[T]) ToSQL() (string, []any, error) {
 	return b.query.ToSQL()
 }
 
-// Get returns every matching model. No match is an empty slice, which
-// encodes to JSON as [].
+// Get returns every matching model, with the relationships that With
+// loads. No match is an empty slice, which encodes to JSON as [].
 func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
 	models := []T{}
-	err := b.query.Get(ctx, &models)
+	if err := b.query.Get(ctx, &models); err != nil {
+		return models, err
+	}
 
-	return models, err
+	return models, b.loadAll(ctx, models)
 }
 
 // First returns the first matching model. No match is a [*db.NotFoundError],
 // which responds with a 404.
 func (b *Builder[T]) First(ctx context.Context) (T, error) {
 	var m T
-	err := b.query.First(ctx, &m)
+	if err := b.query.First(ctx, &m); err != nil {
+		return m, err
+	}
 
-	return m, err
+	return m, b.load(ctx, []reflect.Value{reflect.ValueOf(&m).Elem()})
 }
 
 // Find returns the model whose ID is key. A string key is parsed to the ID
@@ -234,9 +244,11 @@ func (b *Builder[T]) Find(ctx context.Context, key any) (T, error) {
 // and more than one is a [*db.MultipleRowsError].
 func (b *Builder[T]) Sole(ctx context.Context) (T, error) {
 	var m T
-	err := b.query.Sole(ctx, &m)
+	if err := b.query.Sole(ctx, &m); err != nil {
+		return m, err
+	}
 
-	return m, err
+	return m, b.load(ctx, []reflect.Value{reflect.ValueOf(&m).Elem()})
 }
 
 // Count returns how many models match.
@@ -261,14 +273,37 @@ func (b *Builder[T]) Pluck[V any](ctx context.Context, column string) ([]V, erro
 
 // ChunkByID reads the matching models in pages of size, ordered by ID, as
 // [db.Query.ChunkByID] does, so the loop may change or delete them.
+// Each page loads the relationships that With names.
 func (b *Builder[T]) ChunkByID(ctx context.Context, size int) iter.Seq2[[]T, error] {
-	return b.query.ChunkByID[T](ctx, size, b.schema.key.Column)
+	return func(yield func([]T, error) bool) {
+		for models, err := range b.query.ChunkByID[T](ctx, size, b.schema.key.Column) {
+			if err == nil {
+				err = b.loadAll(ctx, models)
+			}
+			if !yield(models, err) || err != nil {
+				return
+			}
+		}
+	}
 }
 
 // LazyByID reads the models a page at a time, as ChunkByID does, and
 // yields them one at a time.
 func (b *Builder[T]) LazyByID(ctx context.Context, size int) iter.Seq2[T, error] {
-	return b.query.LazyByID[T](ctx, size, b.schema.key.Column)
+	return func(yield func(T, error) bool) {
+		for models, err := range b.ChunkByID(ctx, size) {
+			if err != nil {
+				var zero T
+				yield(zero, err)
+				return
+			}
+			for _, m := range models {
+				if !yield(m, nil) {
+					return
+				}
+			}
+		}
+	}
 }
 
 // Update sets the columns of every matching row, without reading them as

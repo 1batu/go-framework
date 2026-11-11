@@ -207,6 +207,34 @@ func TestAFieldWithoutAColumnFailsAQueryThatReadsEveryColumn(t *testing.T) {
 	})
 }
 
+func TestLimitPerLimitsEachGroupOfRows(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		// Hello and Popular share a published_at, and Draft has none.
+		top := conn.Table("dbtest_posts").OrderByDesc("votes").Limit(1).LimitPer("published_at")
+
+		var titles []string
+		if err := top.Pluck(ctx, "title", &titles); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(titles)
+		if diff := cmp.Diff([]string{"Draft", "Popular"}, titles); diff != "" {
+			t.Errorf("the most voted post of each group differs (-want +got):\n%s", diff)
+		}
+		if count, err := top.Count(ctx); err != nil || count != 2 {
+			t.Errorf("Count returned %d (%v), want 2", count, err)
+		}
+
+		var second []post
+		if err := conn.Table("dbtest_posts").OrderByDesc("votes").Offset(1).LimitPer("published_at").Get(ctx, &second); err != nil {
+			t.Fatal(err)
+		}
+		if len(second) != 1 || second[0].Title != "Hello" {
+			t.Errorf("the posts after each group's first are %+v, want Hello", second)
+		}
+	})
+}
+
 type post struct {
 	ID    int64
 	Title string

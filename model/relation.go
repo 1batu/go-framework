@@ -1,0 +1,369 @@
+package model
+
+import (
+	"cmp"
+	"database/sql/driver"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/laravel/go-framework/db"
+)
+
+// A relation is a relationship field of a model, which a model tag
+// declares, such as Comments []Comment with model:"has_many". It isn't a
+// column. Its name is the field's name in snake case.
+type relation struct {
+	name      string
+	fieldName string
+	kind      relationKind
+	index     []int
+	typ       reflect.Type
+	related   reflect.Type
+	// count is the index of the field that WithCount fills, or nil.
+	count []int
+
+	// The tag's options. An empty option takes its default when the
+	// relation is used, since some defaults need the related model's
+	// schema, and reading it while reading this one could loop.
+	foreignKey, ownerKey, localKey     string
+	table, parentColumn, relatedColumn string
+}
+
+type relationKind string
+
+const (
+	belongsTo     relationKind = "belongs_to"
+	hasOne        relationKind = "has_one"
+	hasMany       relationKind = "has_many"
+	belongsToMany relationKind = "belongs_to_many"
+)
+
+// tagOptions are the tag options each kind takes, as in
+// model:"belongs_to,foreign_key=author_id".
+var tagOptions = map[relationKind][]string{
+	belongsTo:     {"foreign_key", "owner_key"},
+	hasOne:        {"foreign_key", "local_key"},
+	hasMany:       {"foreign_key", "local_key"},
+	belongsToMany: {"table", "parent_column", "related_column"},
+}
+
+// relationsOf reads the fields of t that have a model tag. It panics on a
+// tag it can't use, since that's a mistake in the program.
+func relationsOf(t reflect.Type) []*relation {
+	var relations []*relation
+	counts := map[string]reflect.StructField{}
+	for i := range t.NumField() {
+		f := t.Field(i)
+		tag, ok := f.Tag.Lookup("model")
+		if !ok {
+			continue
+		}
+		kind, opts, _ := strings.Cut(tag, ",")
+		if kind == "count" {
+			counts[db.ColumnName(f.Name)] = f
+			continue
+		}
+
+		r := &relation{name: db.ColumnName(f.Name), fieldName: f.Name, kind: relationKind(kind), index: f.Index, typ: f.Type}
+		r.related = relatedType(t, f, r.kind)
+		for opt := range strings.SplitSeq(opts, ",") {
+			if opt == "" {
+				continue
+			}
+			key, value, _ := strings.Cut(opt, "=")
+			if !slices.Contains(tagOptions[r.kind], key) || value == "" {
+				panic(fmt.Sprintf("model: %s.%s's tag has the option %q, but a %s relationship takes %s, each with a value", t.Name(), f.Name, opt, kind, strings.Join(tagOptions[r.kind], ", ")))
+			}
+			switch key {
+			case "foreign_key":
+				r.foreignKey = value
+			case "owner_key":
+				r.ownerKey = value
+			case "local_key":
+				r.localKey = value
+			case "table":
+				r.table = value
+			case "parent_column":
+				r.parentColumn = value
+			case "related_column":
+				r.relatedColumn = value
+			}
+		}
+		relations = append(relations, r)
+	}
+
+	for name, f := range counts {
+		of, isCount := strings.CutSuffix(name, "_count")
+		i := slices.IndexFunc(relations, func(r *relation) bool { return r.name == of })
+		if !isCount || i < 0 {
+			panic(fmt.Sprintf("model: %s.%s is a count, so its name is a relationship's followed by Count, such as CommentsCount for Comments", t.Name(), f.Name))
+		}
+		if !isInteger(f.Type) && (f.Type.Kind() != reflect.Pointer || !isInteger(f.Type.Elem())) {
+			panic(fmt.Sprintf("model: %s.%s is a count, so it's an int or an *int, but it's a %s", t.Name(), f.Name, f.Type))
+		}
+		relations[i].count = f.Index
+	}
+
+	return relations
+}
+
+// relatedType returns the model type of a relationship field: User for a
+// belongs_to field of type *User, and Comment for a has_many field of type
+// []Comment.
+func relatedType(t reflect.Type, f reflect.StructField, kind relationKind) reflect.Type {
+	switch kind {
+	case belongsTo, hasOne:
+		if f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct {
+			return f.Type.Elem()
+		}
+		panic(fmt.Sprintf("model: %s.%s is a %s relationship, so it's a pointer to a model, but it's a %s", t.Name(), f.Name, kind, f.Type))
+	case hasMany, belongsToMany:
+		if f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct {
+			return f.Type.Elem()
+		}
+		panic(fmt.Sprintf("model: %s.%s is a %s relationship, so it's a slice of models, but it's a %s", t.Name(), f.Name, kind, f.Type))
+	}
+
+	panic(fmt.Sprintf("model: %s.%s's tag is model:%q, but a model tag is belongs_to, has_one, has_many, belongs_to_many, or count", t.Name(), f.Name, kind))
+}
+
+func isInteger(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return true
+	}
+
+	return false
+}
+
+// relation returns the relationship called name. It panics when the model
+// has none by that name, naming the ones it has, as check does for columns.
+func (s *schema) relation(name string) *relation {
+	i := slices.IndexFunc(s.relations, func(r *relation) bool { return r.name == name })
+	if i >= 0 {
+		return s.relations[i]
+	}
+
+	if len(s.relations) == 0 {
+		panic(fmt.Sprintf("model: %s has no relationship %q: it has none, so tag a field such as model:\"has_many\"", s.name, name))
+	}
+	names := make([]string, len(s.relations))
+	for i, r := range s.relations {
+		names[i] = r.name
+	}
+	panic(fmt.Sprintf("model: %s has no relationship %q: its relationships are %s", s.name, name, strings.Join(names, ", ")))
+}
+
+// path splits a dotted relationship name, such as comments.user, and checks
+// each relationship, returning the model type the last one reads.
+func (s *schema) path(name string) ([]string, reflect.Type) {
+	segments := strings.Split(name, ".")
+	var related reflect.Type
+	for _, segment := range segments {
+		related = s.relation(segment).related
+		s = schemaFor(related)
+	}
+
+	return segments, related
+}
+
+// checkRelated panics when the relationship called name doesn't read R
+// models, for a method that takes a function of a *Builder[R].
+func checkRelated[R any](s *schema, name, method string) {
+	if _, related := s.path(name); related != reflect.TypeFor[R]() {
+		panic(fmt.Sprintf("model: %s's %s are %s models, but %s was given a function of a *model.Builder[%s]", s.name, name, related, method, reflect.TypeFor[R]()))
+	}
+}
+
+// keys are the columns that link a model's rows to a relationship's.
+type keys struct {
+	// local is the parent's column whose value finds the related rows.
+	local string
+	// remote is the column of the related query, qualified with its table,
+	// that holds local's value. A belongs_to_many relationship's is the join
+	// table's.
+	remote string
+}
+
+func (r *relation) keys(parent, related *schema) keys {
+	switch r.kind {
+	case belongsTo:
+		local, owner := cmp.Or(r.foreignKey, r.name+"_id"), cmp.Or(r.ownerKey, related.key.Column)
+		return keys{local, related.table + "." + owner}
+	case hasOne, hasMany:
+		foreign := cmp.Or(r.foreignKey, db.ColumnName(parent.name)+"_id")
+		return keys{cmp.Or(r.localKey, parent.key.Column), related.table + "." + foreign}
+	}
+
+	return keys{local: parent.key.Column, remote: r.joinTable(parent, related) + "." + r.parentColumnFor(parent)}
+}
+
+// joinTable returns a belongs_to_many relationship's join table: both
+// models' names in snake case, in alphabetical order, joined by _.
+func (r *relation) joinTable(parent, related *schema) string {
+	if r.table != "" {
+		return r.table
+	}
+	names := []string{db.ColumnName(parent.name), db.ColumnName(related.name)}
+	slices.Sort(names)
+
+	return strings.Join(names, "_")
+}
+
+func (r *relation) parentColumnFor(parent *schema) string {
+	return cmp.Or(r.parentColumn, db.ColumnName(parent.name)+"_id")
+}
+
+func (r *relation) relatedColumnFor(related *schema) string {
+	return cmp.Or(r.relatedColumn, db.ColumnName(related.name)+"_id")
+}
+
+// base starts a query of the related table. A belongs_to_many query joins
+// the join table, so its remote column is there to filter by.
+func (r *relation) base(conn *db.DB, parent, related *schema) *db.Query {
+	q := conn.Table(related.table)
+	if r.kind != belongsToMany {
+		return q
+	}
+	table := r.joinTable(parent, related)
+
+	return q.Join(table, table+"."+r.relatedColumnFor(related), "=", related.table+"."+related.key.Column)
+}
+
+// keyField returns the model's field for column, which a relationship needs
+// to read its keys.
+func (s *schema) keyField(column string, r *relation) field {
+	i := slices.IndexFunc(s.fields, func(f field) bool { return f.Column == column })
+	if i < 0 {
+		panic(fmt.Sprintf("model: the %s relationship reads %s's %s column, but %s has no field for it", r.name, s.name, column, s.name))
+	}
+
+	return s.fields[i]
+}
+
+// keyValue returns the value a key field holds, following pointers and
+// driver.Valuer, and false when it's null.
+func keyValue(v reflect.Value) (any, bool) {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return nil, false
+		}
+		v = v.Elem()
+	}
+	value := v.Interface()
+	if valuer, ok := value.(driver.Valuer); ok {
+		if converted, err := valuer.Value(); err == nil {
+			value = converted
+		}
+	}
+
+	return value, value != nil
+}
+
+// keyString returns a map key that matches equal values of different Go
+// types, such as an int64 ID and the int64 or []byte that a driver scans a
+// column of keys into.
+func keyString(value any) string {
+	if b, ok := value.([]byte); ok {
+		return string(b)
+	}
+
+	return fmt.Sprint(value)
+}
+
+// has adds a condition to q, a query of s's table, that keeps the rows that
+// have a related row on the relationship path, or with exists false, the
+// rows that have none. query adds WhereHas's clauses to the last
+// relationship's rows.
+func (s *schema) has(conn *db.DB, q *db.Query, path []string, exists bool, query constraint) *db.Query {
+	r := s.relation(path[0])
+	related := schemaFor(r.related)
+	k := r.keys(s, related)
+
+	sub := r.base(conn, s, related)
+	switch {
+	case len(path) > 1:
+		sub = related.has(conn, sub, path[1:], true, query)
+	case query != nil:
+		sub, _ = query(conn, sub)
+	}
+	sub = sub.Select(k.remote).WhereNotNull(k.remote)
+
+	local := s.table + "." + k.local
+	if exists {
+		return q.WhereIn(local, sub)
+	}
+	// A null foreign key has no related row, but not in compares it with
+	// null, which matches nothing.
+	return q.WhereGroup(func(g *db.Query) *db.Query {
+		return g.WhereNull(local).OrWhereGroup(func(g *db.Query) *db.Query { return g.WhereNotIn(local, sub) })
+	})
+}
+
+// Has keeps the models that have at least one related model on the
+// relationship, such as the users who have written a post:
+//
+//	authors, err := model.Query[User](conn).Has("posts").Get(ctx)
+//
+// A dotted name, such as posts.comments, keeps the users with a post that
+// has a comment.
+func (b *Builder[T]) Has(relation string) *Builder[T] {
+	path, _ := b.schema.path(relation)
+
+	return b.with(b.schema.has(b.conn, b.query, path, true, nil))
+}
+
+// DoesntHave keeps the models that have no related model on the
+// relationship.
+func (b *Builder[T]) DoesntHave(relation string) *Builder[T] {
+	path, _ := b.schema.path(relation)
+
+	return b.with(b.schema.has(b.conn, b.query, path, false, nil))
+}
+
+// WhereHas keeps the models that have a related model that query's clauses
+// match, such as the users with a popular post:
+//
+//	popular, err := model.Query[User](conn).
+//		WhereHas("posts", func(q *model.Builder[Post]) *model.Builder[Post] {
+//			return q.Where("votes", ">", 100)
+//		}).
+//		Get(ctx)
+//
+// The function's builder must read the relationship's model. With a dotted
+// name, its clauses apply to the last relationship's models.
+func (b *Builder[T]) WhereHas[R any](relation string, query func(*Builder[R]) *Builder[R]) *Builder[T] {
+	path, _ := b.schema.path(relation)
+	checkRelated[R](b.schema, relation, "WhereHas")
+
+	return b.with(b.schema.has(b.conn, b.query, path, true, constrain(query)))
+}
+
+// Related starts a query of one model's related models, such as a post's
+// comments:
+//
+//	comments, err := model.Related[Comment](conn, &post, "comments").Latest("id").Get(ctx)
+//
+// R is the relationship's model. The query has every clause and read of a
+// [Builder], and keeps only this model's related models. Its conditions
+// come after that one, joined with and, so put conditions joined with or
+// in a WhereGroup:
+//
+//	model.Related[Comment](conn, &post, "comments").WhereGroup(func(q *model.Builder[Comment]) *model.Builder[Comment] {
+//		return q.Where("approved", "=", true).OrWhere("user_id", "=", user.ID)
+//	})
+func Related[R, T any](conn *db.DB, m *T, relation string) *Builder[R] {
+	s := schemaOf[T]()
+	r := s.relation(relation)
+	checkRelated[R](s, relation, "Related")
+	related := schemaOf[R]()
+	k := r.keys(s, related)
+
+	value, _ := keyValue(s.keyField(k.local, r).Value(reflect.ValueOf(m).Elem()))
+	q := r.base(conn, s, related).Select(related.table+".*").Where(k.remote, "=", value)
+
+	return &Builder[R]{schema: related, conn: conn, query: q}
+}

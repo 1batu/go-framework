@@ -40,8 +40,11 @@ type Query struct {
 	// limit is the most rows to read, or nil for every row.
 	limit  *int
 	offset int
-	lock   string
-	err    error
+	// limitPer is the column whose groups limit and offset count, or "" for
+	// every row together.
+	limitPer string
+	lock     string
+	err      error
 }
 
 type condition struct {
@@ -381,6 +384,20 @@ func (q *Query) Limit(n int) *Query {
 func (q *Query) Offset(n int) *Query {
 	c := q.clone()
 	c.offset = n
+
+	return c
+}
+
+// LimitPer applies Limit and Offset to each group of rows with the same
+// value in column, rather than to all the rows together, so this reads the
+// three newest comments of each post:
+//
+//	conn.Table("comments").WhereIn("post_id", ids).Latest("id").Limit(3).LimitPer("post_id")
+//
+// Each group's rows follow the query's order.
+func (q *Query) LimitPer(column string) *Query {
+	c := q.clone()
+	c.limitPer = column
 
 	return c
 }

@@ -20,14 +20,15 @@ type Field struct {
 // Fields returns the columns of a struct type. A field's column is its name
 // in snake case, so PublishedAt is published_at, unless a db tag names
 // another column, as in db:"email_address". A db:"-" field isn't a column,
-// and an embedded struct or pointer to a struct adds its fields, as
-// encoding/json does.
+// nor is a field with a model tag, which holds a relationship or a count
+// that the model package loads. An embedded struct or pointer to a struct
+// adds its fields, as encoding/json does.
 func Fields(t reflect.Type) []Field {
 	var out []Field
 	for i := range t.NumField() {
 		f := t.Field(i)
 		tag, _, _ := strings.Cut(f.Tag.Get("db"), ",")
-		if tag == "-" {
+		if _, relationship := f.Tag.Lookup("model"); tag == "-" || relationship {
 			continue
 		}
 		if embedded := f.Type; f.Anonymous && tag == "" {
