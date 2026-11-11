@@ -106,6 +106,8 @@ func (driver) Failure(err error) db.Failure {
 		return db.MissingDatabase
 	case 1044, 1045: // access denied to the database, or for the user
 		return db.ConnectionFailure
+	case 1264, 1292, 1366: // a number out of range, or a value its column's type can't read
+		return db.InvalidValue
 	}
 
 	return db.OtherFailure

@@ -77,7 +77,8 @@ func (q *Query) SimplePaginateFunc[T any](ctx context.Context, page pagination.P
 // hold no NULL. A query without an order is ordered by id. Each row needs
 // a field for every ordered column, and the order must name columns, not
 // raw SQL or select aliases. A cursor from another order, or with a value
-// the row's field for its column can't hold, reads the first page.
+// that the row's field or the column's type can't hold, such as "abc" for a
+// uuid column, reads the first page.
 func (q *Query) CursorPaginate[T any](ctx context.Context, page pagination.Page) (*pagination.CursorPaginator[T], error) {
 	return q.CursorPaginateFunc(ctx, page, getRows[T])
 }
@@ -99,14 +100,17 @@ func (q *Query) CursorPaginateFunc[T any](ctx context.Context, page pagination.P
 	if !cursorFits(cursor, orders, reflect.TypeFor[T]()) {
 		cursor = pagination.Cursor{}
 	}
-	backwards := !cursor.IsZero() && cursor.Before
-	page.Cursor = cursor
-
 	size := max(page.Size, 1)
-	rows, err := get(ctx, q.cursorPage(orders, cursor, backwards, size))
+	rows, err := cursorRows(ctx, q, orders, cursor, size, get)
+	if FailureOf(err) == InvalidValue && !cursor.IsZero() {
+		cursor = pagination.Cursor{}
+		rows, err = cursorRows(ctx, q, orders, cursor, size, get)
+	}
 	if err != nil {
 		return nil, err
 	}
+	backwards := !cursor.IsZero() && cursor.Before
+	page.Cursor = cursor
 
 	hasMore := len(rows) > size
 	if hasMore {
@@ -207,6 +211,29 @@ func fits(value any, t reflect.Type) bool {
 	}
 
 	return false
+}
+
+// cursorRows reads the rows of the page past cursor, and one more. A
+// cursor's value may fit the row's field, as "abc" fits a string, but not
+// the column, such as a PostgreSQL uuid, which fails the query with an
+// InvalidValue. On PostgreSQL, a failed query aborts the transaction it's
+// in, so the query runs in a savepoint there, and the transaction carries
+// on when it fails.
+func cursorRows[T any](ctx context.Context, q *Query, orders []order, cursor pagination.Cursor, size int, get func(context.Context, *Query) ([]T, error)) ([]T, error) {
+	page := q.cursorPage(orders, cursor, !cursor.IsZero() && cursor.Before, size)
+	if cursor.IsZero() || q.db.tx == nil || q.db.dialect != Postgres || q.db.statementSavepoints {
+		return get(ctx, page)
+	}
+
+	var rows []T
+	err := q.db.Transaction(ctx, func(savepoint *DB) error {
+		page.db = savepoint
+		var err error
+		rows, err = get(ctx, page)
+		return err
+	})
+
+	return rows, err
 }
 
 // cursorPage returns q limited to one row more than a page, past cursor in

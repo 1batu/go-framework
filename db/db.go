@@ -102,6 +102,10 @@ const (
 	// ConnectionFailure is any other connection that couldn't open, such as
 	// to a server that's down, or with a password it refused.
 	ConnectionFailure
+	// InvalidValue is a value that a column's type can't hold, such as
+	// "abc" for a PostgreSQL uuid or date column, or a number past its
+	// range.
+	InvalidValue
 )
 
 // Config describes a connection.
