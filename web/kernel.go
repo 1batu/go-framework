@@ -27,6 +27,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
@@ -109,6 +110,9 @@ type Kernel struct {
 	// Notifier sends the application's notifications. Nil means one that
 	// sends email through Mailer and has no other channels.
 	Notifier *notification.Notifier
+	// HTTP is the application's HTTP client. Nil means one with Laravel's
+	// defaults.
+	HTTP *httpclient.Client
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
@@ -199,11 +203,21 @@ func (k *Kernel) init() {
 				Logger:     k.logger(),
 			})
 		}
+		if k.HTTP == nil {
+			k.HTTP = httpclient.New(httpclient.Options{BasePath: app.BasePath, Logger: k.logger()})
+		}
 		if k.Notifier == nil {
 			// A notifier without package channels can't fail to build...
 			k.Notifier, _ = notification.New(notification.Options{Mailer: k.Mailer})
 		}
 	})
+}
+
+// HTTPClient returns the application's HTTP client.
+func (k *Kernel) HTTPClient() *httpclient.Client {
+	k.init()
+
+	return k.HTTP
 }
 
 // storage returns the application's default disk. It panics when the

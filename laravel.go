@@ -35,6 +35,7 @@ import (
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/notification"
@@ -149,6 +150,16 @@ type Options struct {
 	// Notifications receives every notification in place of its channels,
 	// as notificationtest.Fake does in tests. Nil sends them.
 	Notifications notification.Recorder
+
+	// HTTP configures the application's HTTP client, which r.HTTP() and
+	// app.HTTP() return. It receives Laravel's client, and returns the one
+	// the application uses, such as one with a shorter timeout or hooks.
+	// Start from the client it receives, so fakes still answer its
+	// requests in tests.
+	HTTP func(client *httpclient.Client) *httpclient.Client
+	// HTTPFake answers the application's outgoing HTTP requests in place
+	// of the network, as httpclienttest.Fake does in tests.
+	HTTPFake httpclient.Fake
 
 	// Ticks run at an interval inside each server process, alongside the
 	// ticks that packages add. Only the serve command runs them.
@@ -319,6 +330,10 @@ func New(options Options) (*App, error) {
 		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})
+	httpClient := httpclient.New(httpclient.Options{BasePath: cfg.App.BasePath, Logger: logger, UserAgent: "Laravel-Go/" + Version, Fake: options.HTTPFake})
+	if options.HTTP != nil {
+		httpClient = options.HTTP(httpClient)
+	}
 	ticks := slices.Concat(packages.ticks, options.Ticks)
 	ticksErr := checkTicks(ticks)
 	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
@@ -357,6 +372,7 @@ func New(options Options) (*App, error) {
 			Mailer:    mailer,
 			Queue:     jobQueue,
 			Notifier:  notifier,
+			HTTP:      httpClient,
 
 			Background: app.background.start,
 		},
@@ -509,6 +525,12 @@ func (a *App) Queue() *queue.Queue {
 // a request, such as a command. Handlers use [web.Request.Notifier].
 func (a *App) Notifier() *notification.Notifier {
 	return a.kernel.Notifier
+}
+
+// HTTP returns the application's HTTP client, for code that runs outside a
+// request, such as a command or a job. Handlers use [web.Request.HTTP].
+func (a *App) HTTP() *httpclient.Client {
+	return a.kernel.HTTPClient()
 }
 
 // errNoDatabase is the error of every query in an application without
