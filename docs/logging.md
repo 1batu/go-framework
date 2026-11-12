@@ -4,6 +4,8 @@
 - [Configuration](#configuration)
     - [Log levels](#log-levels)
     - [Formats](#formats)
+    - [Channels](#channels)
+    - [Channel levels and formats](#channel-levels-and-formats)
 - [Writing log messages](#writing-log-messages)
     - [Structured fields](#structured-fields)
     - [Adding context](#adding-context)
@@ -18,17 +20,29 @@
 
 When something goes wrong in production, your logs are how you find out what happened. Laravel logs with `log/slog`, Go's structured logger, so you write log messages with the standard library and every Go package that logs with `slog` writes to the same place.
 
-A new application logs to standard error, which is where your terminal shows it in development and where a host such as Laravel Cloud collects it in production. Laravel writes one line for each request and one for each error, and adds the request's ID to every line that a request causes.
+Laravel writes your logs to standard error, to a file for each day, or to both. Standard error is where your terminal shows them in development and where a host such as Laravel Cloud collects them in production. Laravel writes one line for each request and one for each error, and adds the request's ID to every line that a request causes.
 
 <a name="configuration"></a>
 ## Configuration
 
-Two variables in your `.env` file configure the logger:
+Variables in your `.env` file configure the logger. A new application's `.env` writes `info` messages and above to your terminal, and keeps only warnings and errors in its daily files:
 
 ```ini
+LOG_CHANNEL=stderr,daily
 LOG_LEVEL=info
-LOG_FORMAT=text
+LOG_DAILY_LEVEL=warning
 ```
+
+The logger reads these variables:
+
+| Variable | What it sets | Default |
+| --- | --- | --- |
+| `LOG_LEVEL` | The lowest [level](#log-levels) that is written | `info` |
+| `LOG_FORMAT` | The [format](#formats): `text` or `json` | `text` |
+| `LOG_CHANNEL` | The [channels](#channels) to write to, such as `stderr,daily` | `stderr` |
+| `LOG_DAILY_LEVEL`, `LOG_STDERR_LEVEL`, `LOG_STDOUT_LEVEL` | A [channel's own level](#channel-levels-and-formats) | `LOG_LEVEL` |
+| `LOG_DAILY_FORMAT`, `LOG_STDERR_FORMAT`, `LOG_STDOUT_FORMAT` | A [channel's own format](#channel-levels-and-formats) | `LOG_FORMAT` |
+| `LOG_DAILY_DAYS` | How many days of files the `daily` channel keeps, or `0` to keep them all | `14` |
 
 <a name="log-levels"></a>
 ### Log levels
@@ -56,6 +70,45 @@ The `json` format writes each message as one JSON object, which log services par
 ```json
 {"time":"2026-11-10T03:53:15.478Z","level":"INFO","msg":"GET /api/version 200","status":200,"duration_ms":0.309,"request_id":"ab42b08da41e7b2ddd21a1bf552b06d7"}
 ```
+
+<a name="channels"></a>
+### Channels
+
+Channels decide where the logger writes:
+
+| Channel | Where |
+| --- | --- |
+| `stderr` | Standard error, where process managers and containers collect logs. The default. |
+| `stdout` | Standard output. |
+| `daily` | A file for each day in `storage/logs`, such as `laravel-2026-11-12.log`. |
+
+To write to more than one channel, list them with commas, as a new application's `LOG_CHANNEL=stderr,daily` does. Every channel receives every message at or above its level.
+
+The `daily` channel starts a new file at midnight in the server's time zone, and deletes the oldest files once there are more than `LOG_DAILY_DAYS` of them. On a host that collects standard error, such as Laravel Cloud, you may leave `daily` out, since the host already keeps your logs.
+
+<a name="channel-levels-and-formats"></a>
+### Channel levels and formats
+
+`LOG_LEVEL` and `LOG_FORMAT` apply to every channel, unless the channel has its own. Name the channel in the variable to give it a level or format of its own. This `.env` shows `debug` messages in your terminal, and writes only errors to the daily files, as JSON:
+
+```ini
+LOG_CHANNEL=stderr,daily
+LOG_LEVEL=debug
+LOG_DAILY_LEVEL=error
+LOG_DAILY_FORMAT=json
+```
+
+The variables fill the `Log` section of your [configuration](configuration.md), where each channel is a `config.LogChannel`. To set the channels in code instead, change `cfg.Log.Channels` where `main.go` [builds the configuration](configuration.md#your-own-settings):
+
+```go
+cfg := config.FromEnv(env)
+cfg.Log.Channels = []config.LogChannel{
+	{Name: "stderr"},
+	{Name: "daily", Level: slog.LevelError, Format: "json"},
+}
+```
+
+A channel with no `Level` or `Format` uses `cfg.Log.Level` and `cfg.Log.Format`.
 
 <a name="writing-log-messages"></a>
 ## Writing log messages
@@ -160,7 +213,7 @@ Laravel writes one `info` line when each request finishes, with the method, the 
 level=INFO msg="GET /users/7 200" status=200 duration_ms=1.482 request_id=3f9c2a6e5b1d4c7f8a0e9d2b6c4f1a3e
 ```
 
-While you develop, with `APP_ENV=local` and the `text` format, the request lines are shorter, so the server's output is easy to follow:
+While you develop, with `APP_ENV=local` and the `text` format, the request lines on standard error and standard output are shorter, so the server's output is easy to follow. The daily files keep every field:
 
 ```text
 GET     /users/7  200  1.5ms
@@ -171,7 +224,7 @@ To quiet the request lines, raise `LOG_LEVEL` to `warning`. You'll still see eve
 <a name="sending-logs-elsewhere"></a>
 ## Sending logs elsewhere
 
-Writing to standard error suits most hosts, which collect it for you. To send logs to a file, to a service, or through a handler from another package, give your application a logger of your own with the `Logger` option in `bootstrap/app.go`:
+The channels suit most applications. To send logs to a service, or through a handler from another package, give your application a logger of your own with the `Logger` option in `bootstrap/app.go`:
 
 ```go
 package bootstrap
@@ -195,7 +248,7 @@ func Options() laravel.Options {
 }
 ```
 
-`web.LogHandler` wraps any `slog.Handler` and adds the request's ID to each message, so keep it around the handler you choose. A logger you supply ignores `LOG_LEVEL` and `LOG_FORMAT`, because its handler carries its own settings.
+`web.LogHandler` wraps any `slog.Handler` and adds the request's ID to each message, so keep it around the handler you choose. A logger you supply replaces the channels, and ignores the `LOG_` variables, because its handler carries its own settings.
 
 When your application starts, Laravel makes its logger the default for `log/slog`, so the `slog` functions and the application write to the same place.
 

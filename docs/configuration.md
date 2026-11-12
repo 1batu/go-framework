@@ -111,6 +111,7 @@ Treat the configuration as read-only once the application is built. Every reques
 | `Filesystems.Default` | `FILESYSTEM_DISK` | `local` | The default [storage disk](filesystem.md#configuration). |
 | `Log.Level` | `LOG_LEVEL` | `info` | The lowest [log level](logging.md#log-levels) that is written. |
 | `Log.Format` | `LOG_FORMAT` | `text` | Whether log lines are `text` or `json`. |
+| `Log.Channels` | `LOG_CHANNEL` | `stderr` | Where [log lines](logging.md#channels) are written: `stderr`, `stdout`, `daily`, or a list of them. |
 | `Inertia.SSR` | `INERTIA_SSR` | `false` | Whether Inertia pages [render on the server](inertia.md#server-side-rendering) first. |
 | `Mail.Mailer` | `MAIL_MAILER` | `log` | The [mailer](mail.md#mailers) that email goes through. |
 | `Mail.FromAddress` | `MAIL_FROM_ADDRESS` | `hello@example.com` | The sender of every email that doesn't name its own. |
