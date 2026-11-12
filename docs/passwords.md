@@ -119,13 +119,13 @@ err := auth.SendResetLinkWith(r, form.Email, func(ctx context.Context, user *mod
 The reset page shows a form with the email, a new password and its confirmation, and the token in a hidden field. When the user submits it, pass the form's values to `auth.ResetPassword`:
 
 ```go
-type ResetPassword struct {
+type NewPassword struct {
 	Token    string `json:"token"`
 	Email    string `json:"email"`
 	Password string `json:"password"`
 }
 
-func (ResetPassword) Rules() validation.Rules {
+func (NewPassword) Rules() validation.Rules {
 	return validation.Rules{
 		"token":    {rule.Required},
 		"email":    {rule.Required, rule.Email},
@@ -141,7 +141,7 @@ func ShowResetPassword(r *web.Request) *web.Response {
 }
 
 func ResetPassword(r *web.Request) *web.Response {
-	var form ResetPassword
+	var form NewPassword
 	if err := r.Validate(&form); err != nil {
 		return web.Fail(err)
 	}
