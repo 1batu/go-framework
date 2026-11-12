@@ -572,7 +572,7 @@ func TestCheckingAFeatureTheApplicationDoesntListPanics(t *testing.T) {
 	client := flagApp(t)
 
 	defer func() {
-		if message, _ := recover().(string); !strings.Contains(message, "add it to laravel.Options.Features") {
+		if message, _ := recover().(string); !strings.Contains(message, "add it to laravel.Options.Features, or to Registrar.Features in the package that defines it") {
 			t.Errorf("checking an unlisted feature panicked with %q", message)
 		}
 	}()

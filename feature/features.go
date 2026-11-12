@@ -87,7 +87,7 @@ func (f *Features) Find(name string) (Definition, bool) {
 // is part of the program.
 func own[S Scope, V any](f *Features, flag *Flag[S, V]) {
 	if f.shared.flags[flag.name] != Definition(flag) {
-		panic(fmt.Sprintf("feature: %s isn't one of the application's features: add it to laravel.Options.Features", flag.name))
+		panic(fmt.Sprintf("feature: %s isn't one of the application's features: add it to laravel.Options.Features, or to Registrar.Features in the package that defines it", flag.name))
 	}
 }
 
@@ -375,7 +375,7 @@ func (s Scoped[S]) Set(ctx context.Context, flag Definition, value any) error {
 
 func (s Scoped[S]) fits(flag Definition) error {
 	if s.features.shared.flags[flag.Name()] != flag {
-		panic(fmt.Sprintf("feature: %s isn't one of the application's features: add it to laravel.Options.Features", flag.Name()))
+		panic(fmt.Sprintf("feature: %s isn't one of the application's features: add it to laravel.Options.Features, or to Registrar.Features in the package that defines it", flag.Name()))
 	}
 	if want := flag.scope(); want != reflect.TypeFor[S]() {
 		return fmt.Errorf("feature: %s is checked for %s, not %s", flag.Name(), want, reflect.TypeFor[S]())

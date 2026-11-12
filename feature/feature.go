@@ -68,8 +68,9 @@ const guestKey = "__laravel_null"
 // value, whose zero value is inactive. [Define] makes one.
 //
 // Flags are meant to be package-level variables that an application lists
-// in laravel.Options.Features. Set them up with [Flag.Before] and
-// [Flag.ForGuests] where you define them, not while the application runs.
+// in laravel.Options.Features, or a package in Registrar.Features. Set them
+// up with [Flag.Before] and [Flag.ForGuests] where you define them, not
+// while the application runs.
 type Flag[S Scope, V any] struct {
 	name    string
 	resolve func(ctx context.Context, scope S) (V, error)
