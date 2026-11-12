@@ -105,7 +105,7 @@ func TestSendDeliversEachChannelToEachNotifiable(t *testing.T) {
 	taylor := &user{name: "Taylor", email: "taylor@laravel.com", room: "general"}
 	abigail := &user{name: "Abigail", email: "abigail@laravel.com", room: "billing"}
 
-	if err := notification.Send(t.Context(), out.notifier(t), invoicePaid{id: 7}, taylor, abigail); err != nil {
+	if err := out.notifier(t).Send(t.Context(), invoicePaid{id: 7}, taylor, abigail); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,7 +125,7 @@ func TestSendSkipsChannelsTheNotifiableHasNoRouteFor(t *testing.T) {
 	noEmail := &user{name: "Taylor", room: "general"}
 	noRoom := &user{name: "Abigail", email: "abigail@laravel.com"}
 
-	if err := notification.Send(t.Context(), out.notifier(t), invoicePaid{id: 7}, noEmail, noRoom); err != nil {
+	if err := out.notifier(t).Send(t.Context(), invoicePaid{id: 7}, noEmail, noRoom); err != nil {
 		t.Fatal(err)
 	}
 
@@ -148,7 +148,7 @@ func TestSendBuildsEveryMessageBeforeSendingAny(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var out outbox
 			first := &user{name: "Taylor", email: "taylor@laravel.com", room: "general"}
-			err := notification.Send(t.Context(), out.notifier(t), invoicePaid{id: 7}, first, second)
+			err := out.notifier(t).Send(t.Context(), invoicePaid{id: 7}, first, second)
 			if err == nil {
 				t.Fatal("Send succeeded, want an error")
 			}
@@ -165,7 +165,7 @@ func TestAProviderFailureStopsTheSendAndKeepsWhatWasSent(t *testing.T) {
 	abigail := &user{name: "Abigail", email: "abigail@laravel.com", room: "billing"}
 	nuno := &user{name: "Nuno", email: "nuno@laravel.com", room: "design"}
 
-	err := notification.Send(t.Context(), out.notifier(t), invoicePaid{id: 7}, taylor, abigail, nuno)
+	err := out.notifier(t).Send(t.Context(), invoicePaid{id: 7}, taylor, abigail, nuno)
 	if err == nil || !strings.Contains(err.Error(), "the chat service is down") {
 		t.Fatalf("the error is %v, want the chat service's", err)
 	}
@@ -193,7 +193,7 @@ func TestRoutesSendOnDemandToTheChannelsTheyName(t *testing.T) {
 	var out outbox
 	ops := notification.Routes{"mail": mail.Address{Email: "ops@laravel.com"}}
 
-	if err := notification.Send(t.Context(), out.notifier(t), deployed{}, ops); err != nil {
+	if err := out.notifier(t).Send(t.Context(), deployed{}, ops); err != nil {
 		t.Fatal(err)
 	}
 
@@ -235,5 +235,5 @@ func TestAMessageNoChannelSendsPanicsWithTheFix(t *testing.T) {
 		}
 	}()
 
-	_ = notification.Send(t.Context(), out.notifier(t), pager{}, &user{name: "Taylor"})
+	_ = out.notifier(t).Send(t.Context(), pager{}, &user{name: "Taylor"})
 }

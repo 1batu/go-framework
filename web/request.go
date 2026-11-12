@@ -699,7 +699,7 @@ func (r *Request) Queue() *queue.Queue {
 
 // Notifier returns the application's notifier, which sends notifications:
 //
-//	err := notification.Send(r.Context(), r.Notifier(), notifications.InvoicePaid{Invoice: invoice}, customer)
+//	err := r.Notifier().Send(r.Context(), notifications.InvoicePaid{Invoice: invoice}, customer)
 func (r *Request) Notifier() *notification.Notifier {
 	r.state.kernel.init()
 

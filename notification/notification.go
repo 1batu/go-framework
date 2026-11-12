@@ -15,10 +15,9 @@
 //		}, nil
 //	}
 //
-// [Send] delivers it to each notifiable, through the application's
-// [Notifier]:
+// The application's [Notifier] delivers it to each notifiable:
 //
-//	err := notification.Send(r.Context(), r.Notifier(), notifications.InvoicePaid{Invoice: invoice}, customer)
+//	err := r.Notifier().Send(r.Context(), notifications.InvoicePaid{Invoice: invoice}, customer)
 package notification
 
 import (
@@ -116,7 +115,7 @@ func New(options Options) (*Notifier, error) {
 
 // Send delivers notification to each notifiable:
 //
-//	err := notification.Send(ctx, r.Notifier(), notifications.InvoicePaid{Invoice: invoice}, customer)
+//	err := r.Notifier().Send(ctx, notifications.InvoicePaid{Invoice: invoice}, customer)
 //
 // It builds every message for every notifiable before it sends any, so a
 // message that fails to build or render sends nothing. Then it sends the
@@ -127,7 +126,7 @@ func New(options Options) (*Notifier, error) {
 // Send panics when a notifiable can't receive a message its notification
 // built, such as an email to a type that isn't a [mail.Recipient], or when
 // no channel sends a message's type.
-func Send[N any](ctx context.Context, notifier *Notifier, notification Notification[N], notifiables ...N) error {
+func (n *Notifier) Send[N any](ctx context.Context, notification Notification[N], notifiables ...N) error {
 	var outgoing []Sent
 	for _, notifiable := range notifiables {
 		messages, err := notification.Messages(notifiable)
@@ -135,7 +134,7 @@ func Send[N any](ctx context.Context, notifier *Notifier, notification Notificat
 			return fmt.Errorf("notification: %T for %T: %w", notification, notifiable, err)
 		}
 
-		sent, err := notifier.prepare(ctx, notification, notifiable, messages)
+		sent, err := n.prepare(ctx, notification, notifiable, messages)
 		if err != nil {
 			return fmt.Errorf("notification: %T for %T: %w", notification, notifiable, err)
 		}
@@ -144,9 +143,9 @@ func Send[N any](ctx context.Context, notifier *Notifier, notification Notificat
 		}
 	}
 
-	if notifier.recorder != nil {
+	if n.recorder != nil {
 		for _, sent := range outgoing {
-			notifier.recorder.Record(sent)
+			n.recorder.Record(sent)
 		}
 
 		return nil

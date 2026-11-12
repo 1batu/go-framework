@@ -133,7 +133,7 @@ Sending a notification whose messages a notifiable can't receive, such as an ema
 <a name="sending-notifications"></a>
 ## Sending notifications
 
-To send a notification, call `notification.Send` with the request's context, the application's notifier, the notification, and its notifiables. This handler charges an invoice and tells the customer:
+To send a notification, call `Send` on the application's notifier, `r.Notifier()`, with the request's context, the notification, and its notifiables. This handler charges an invoice and tells the customer:
 
 ```go
 // handlers/invoices/pay.go
@@ -160,7 +160,7 @@ func Pay(r *web.Request) *web.Response {
 
 	// Charge the invoice...
 
-	if err := notification.Send(r.Context(), r.Notifier(), notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
+	if err := r.Notifier().Send(r.Context(), notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
 		return web.Fail(err)
 	}
 
@@ -168,7 +168,7 @@ func Pay(r *web.Request) *web.Response {
 }
 ```
 
-`Send` takes any number of notifiables, so to tell a list of users, spread the slice, as in `notification.Send(ctx, notifier, n, users...)`. Code outside a request, such as a [command](console.md), uses `app.Notifier()` in place of `r.Notifier()`.
+`Send` takes any number of notifiables, so to tell a list of users, spread the slice, as in `r.Notifier().Send(ctx, n, users...)`. Code outside a request, such as a [command](console.md), uses `app.Notifier()` in place of `r.Notifier()`.
 
 `Send` builds every message for every notifiable before it sends any, so a template error sends nothing. Then it sends each message in turn and waits for its provider to accept it. If a provider fails, `Send` stops and returns the provider's error, and the messages before it stay sent.
 
@@ -184,7 +184,7 @@ err = r.DB().Transaction(r.Context(), func(tx *db.DB) error {
 	}
 
 	return tx.AfterCommit(r.Context(), func(ctx context.Context) error {
-		return notification.Send(ctx, r.Notifier(), notifications.InvoicePaid{Invoice: invoice}, &customer)
+		return r.Notifier().Send(ctx, notifications.InvoicePaid{Invoice: invoice}, &customer)
 	})
 })
 ```
@@ -201,7 +201,7 @@ ctx := context.WithoutCancel(r.Context())
 notifier := r.Notifier()
 
 r.OnFinish(func() {
-	if err := notification.Send(ctx, notifier, notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
+	if err := notifier.Send(ctx, notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
 		slog.ErrorContext(ctx, "Could not notify the customer.", "error", err)
 	}
 })
@@ -217,7 +217,7 @@ Sometimes a notification goes to someone who isn't one of your models, such as y
 ```go
 ops := notification.Routes{"mail": mail.Address{Name: "Operations", Email: "ops@example.com"}}
 
-err := notification.Send(ctx, app.Notifier(), notifications.Deployed{Version: version}, ops)
+err := app.Notifier().Send(ctx, notifications.Deployed{Version: version}, ops)
 ```
 
 A notification sent on demand takes `notification.Routes` as its `Messages` argument. Each key is a channel's name, and its value is the channel's route type, such as a `mail.Address` for `"mail"`. Channels the routes don't name are skipped.
