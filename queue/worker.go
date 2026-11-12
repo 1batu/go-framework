@@ -197,12 +197,15 @@ func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place,
 			_, err := job.Release(ctx, options.backoff(job.Attempts()))
 			return Retrying, err
 		}
-		held, err := job.Delete(ctx)
+		held, kept, err := remove(ctx, job, res.err)
 		if err != nil {
 			return Failed, err
 		}
 		if held {
-			w.q.failForGood(ctx, p, pl, res.err, job.Payload())
+			if !kept {
+				w.q.recordFailed(ctx, FailedJob{ID: p.ID, Connection: pl.connection, Queue: pl.queue, Payload: job.Payload(), Error: res.err.Error(), FailedAt: time.Now()})
+			}
+			w.q.failForGood(ctx, p, pl, res.err)
 		}
 		if counted != nil {
 			counted.forget(ctx)
@@ -238,25 +241,26 @@ func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, starte
 	}
 	_ = json.Unmarshal(job.Payload(), &stored)
 	name := cmpOr(stored.Job, "an unreadable job")
-	held, deleteErr := job.Delete(ctx)
+	held, kept, deleteErr := remove(ctx, job, err)
 	if deleteErr != nil {
 		return Processed{}, deleteErr
 	}
-	if held {
+	if held && !kept {
 		w.q.recordFailed(ctx, FailedJob{
-			ID: JobID(cmpOr(string(stored.ID), newID())), Connection: w.connection, Queue: job.Queue(),
+			ID: JobID(cmpOr(string(stored.ID), NewID())), Connection: w.connection, Queue: job.Queue(),
 			Payload: job.Payload(), Error: err.Error(), FailedAt: time.Now(),
 		})
+	}
+	if held {
 		w.q.shared.logger.ErrorContext(ctx, err.Error(), "job", name)
 	}
 
 	return Processed{Name: name, Outcome: Failed, Duration: time.Since(started), Err: err}, nil
 }
 
-// failForGood keeps the job with the failed jobs, ends its chain and batch,
-// runs its Failed method, and reports the error.
-func (q *Queue) failForGood(ctx context.Context, p *payload, pl place, err error, stored []byte) {
-	q.recordFailed(ctx, FailedJob{ID: p.ID, Connection: pl.connection, Queue: pl.queue, Payload: stored, Error: err.Error(), FailedAt: time.Now()})
+// failForGood ends the chain and batch of a job that failed for good, runs
+// its Failed method, and reports the error.
+func (q *Queue) failForGood(ctx context.Context, p *payload, pl place, err error) {
 	q.failChainAndBatch(ctx, p, err)
 	q.runFailed(ctx, p, pl, err)
 	q.emit(ctx, JobFailed{Job: info(p, pl), Err: err})

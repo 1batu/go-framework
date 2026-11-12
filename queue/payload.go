@@ -17,6 +17,10 @@ type payload struct {
 	DebounceID   string         `json:"debounce_id,omitempty"`
 	Chain        chain          `json:"chain,omitzero"`
 	Batch        BatchID        `json:"batch,omitempty"`
+	// Group and DeduplicationID are for SQS: the job's message group, and
+	// the ID a FIFO queue drops repeats of.
+	Group           string `json:"group,omitempty"`
+	DeduplicationID string `json:"deduplication_id,omitempty"`
 }
 
 // encoded is a job ready to store: its name and its JSON.

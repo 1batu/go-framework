@@ -165,7 +165,7 @@ func (b *PendingBatch) build() (*batchSpec, error) {
 		}
 	}
 	spec := &batchSpec{
-		ID:         BatchID(newID()),
+		ID:         BatchID(NewID()),
 		Name:       b.name,
 		Jobs:       members,
 		Options:    batchOptions{AllowFailures: b.allowFailures},

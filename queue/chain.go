@@ -152,7 +152,7 @@ func (q *Queue) dispatchChain(ctx context.Context, c chain, batch BatchID, delay
 		return q.dispatchBatch(ctx, &spec)
 	}
 
-	p := newPayload(*first.Job)
+	p := q.payload(*first.Job)
 	p.Chain, p.Batch = rest, batch
 	var own string
 	if d, ok := q.shared.byName[first.Job.Job]; ok {

@@ -31,7 +31,8 @@ const Heartbeat = 15 * time.Second
 // lapses makes the job available again, and the next reservation is another
 // attempt.
 //
-// A driver may also implement [BulkPusher] and [Sizer].
+// A driver may also implement [BulkPusher] and [Sizer], and its reserved
+// jobs [Failer].
 type Driver interface {
 	// Push adds a job to queue, available once delay has passed.
 	Push(ctx context.Context, queue string, payload []byte, delay time.Duration) error
@@ -99,6 +100,28 @@ type Reserved interface {
 	// Release puts the job back on its queue, available after delay, with
 	// its attempts, and reports whether it was still this worker's.
 	Release(ctx context.Context, delay time.Duration) (bool, error)
+}
+
+// A Failer is a [Reserved] job whose backend keeps the jobs that fail for
+// good itself, such as Laravel Cloud's dashboard. The worker calls Fail in
+// place of Delete, and doesn't keep the job with the application's failed
+// jobs.
+type Failer interface {
+	// Fail removes the job, which failed for good with err, keeps the
+	// failure, and reports whether the job was still this worker's.
+	Fail(ctx context.Context, err error) (bool, error)
+}
+
+// remove deletes a job that failed for good with err, and reports whether
+// it was still this worker's, and whether its backend kept the failure.
+func remove(ctx context.Context, job Reserved, err error) (held, kept bool, removeErr error) {
+	if failer, ok := job.(Failer); ok {
+		held, removeErr = failer.Fail(ctx, err)
+		return held, true, removeErr
+	}
+	held, removeErr = job.Delete(ctx)
+
+	return held, false, removeErr
 }
 
 // Unavailable returns a driver that fails each use with err, for a

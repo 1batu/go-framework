@@ -1,9 +1,9 @@
 package queuetest
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,8 +24,23 @@ import (
 // Each check uses queues of its own, named after the test, so the driver
 // may hold other jobs. Delays are two seconds, so a driver that keeps
 // whole seconds passes, and the checks of them wait up to four.
-func TestDriver(t *testing.T, driver queue.Driver) {
+func TestDriver(t *testing.T, driver queue.Driver, options ...DriverOption) {
 	t.Helper()
+	var o driverOptions
+	for _, option := range options {
+		option(&o)
+	}
+	// inOrder checks that a queue's jobs came out in want's order, or,
+	// for a driver that doesn't keep order, each of them once.
+	inOrder := func(t *testing.T, got, want []string) {
+		t.Helper()
+		if o.unordered {
+			got, want = slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("Reserve returned %q, want %q", got, want)
+		}
+	}
 
 	t.Run("jobs come out in order, from the first queue that has one", func(t *testing.T) {
 		first, second := queueName(t, "first"), queueName(t, "second")
@@ -33,13 +48,16 @@ func TestDriver(t *testing.T, driver queue.Driver) {
 		push(t, driver, first, "a", 0)
 		push(t, driver, first, "b", 0)
 
-		for _, want := range []struct{ queue, payload string }{{first, "a"}, {first, "b"}, {second, "c"}} {
+		var got []string
+		for _, want := range []string{first, first, second} {
 			job := reserve(t, driver, first, second)
-			if job == nil || job.Queue() != want.queue || string(job.Payload()) != want.payload || job.Attempts() != 1 {
-				t.Fatalf("Reserve returned %s, want %s from %s on its first attempt", describe(job), want.payload, want.queue)
+			if job == nil || job.Queue() != want || job.Attempts() != 1 {
+				t.Fatalf("Reserve returned %s, want a job from %s on its first attempt", describe(job), want)
 			}
+			got = append(got, string(job.Payload()))
 			deleted(t, job, true)
 		}
+		inOrder(t, got, []string{"a", "b", "c"})
 		if job := reserve(t, driver, first, second); job != nil {
 			t.Errorf("Reserve returned %s from empty queues, want nil", describe(job))
 		}
@@ -165,11 +183,15 @@ func TestDriver(t *testing.T, driver queue.Driver) {
 			if err := bulk.PushBulk(t.Context(), name, [][]byte{[]byte("a"), []byte("b"), []byte("c")}); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"a", "b", "c"} {
-				if job := reserve(t, driver, name); job == nil || string(job.Payload()) != want {
-					t.Fatalf("Reserve returned %s, want %s", describe(job), want)
+			var got []string
+			for range 3 {
+				job := reserve(t, driver, name)
+				if job == nil {
+					t.Fatal("Reserve returned nil, want a job from the bulk push")
 				}
+				got = append(got, string(job.Payload()))
 			}
+			inOrder(t, got, []string{"a", "b", "c"})
 		})
 	}
 
@@ -194,14 +216,28 @@ func TestDriver(t *testing.T, driver queue.Driver) {
 	}
 }
 
-// queueName is a queue that only the current check uses.
+// A DriverOption changes what [TestDriver] expects of a driver.
+type DriverOption func(o *driverOptions)
+
+type driverOptions struct{ unordered bool }
+
+// Unordered expects each job to come out once, in any order, as from an
+// SQS standard queue, which keeps order only as best it can. Queues still
+// come out in the order a worker lists them.
+func Unordered() DriverOption {
+	return func(o *driverOptions) { o.unordered = true }
+}
+
+// queueName is a queue that only the current check uses, named with
+// letters, digits, and dashes, as SQS requires.
 func queueName(t *testing.T, suffix string) string {
-	name := strings.NewReplacer("/", ":", " ", "-").Replace(t.Name())
+	sum := sha256.Sum256([]byte(t.Name()))
+	name := fmt.Sprintf("test-%x-%d", sum[:6], time.Now().UnixNano())
 	if suffix != "" {
-		name += ":" + suffix
+		name += "-" + suffix
 	}
 
-	return fmt.Sprintf("%s:%d", name, time.Now().UnixNano())
+	return name
 }
 
 func push(t *testing.T, driver queue.Driver, name, payload string, delay time.Duration) {

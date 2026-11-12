@@ -6,6 +6,8 @@
     - [Drivers](#drivers)
     - [The jobs table](#the-jobs-table)
     - [Redis](#redis)
+    - [Amazon SQS](#amazon-sqs)
+    - [Laravel Cloud](#laravel-cloud)
 - [Creating jobs](#creating-jobs)
     - [Job names](#job-names)
     - [Debounced jobs](#debounced-jobs)
@@ -51,7 +53,7 @@
 
 While building your web application, you may have work that takes too long to do while a user waits, such as transcoding an uploaded podcast or sending a batch of emails. Queues let you hand that work to a worker as a job, so your application responds right away and the worker does the work a moment later, in another process.
 
-A job is a struct whose fields are the job's data, with a `Handle` method that does the work. Your handler dispatches the job with `r.Queue()`, and a worker that you start with `go run . queue:work` runs it. Laravel can keep queued jobs in your database or Redis, and the code that dispatches and handles jobs is the same for each, and for a [driver of your own](#writing-a-driver).
+A job is a struct whose fields are the job's data, with a `Handle` method that does the work. Your handler dispatches the job with `r.Queue()`, and a worker that you start with `go run . queue:work` runs it. Laravel can keep queued jobs in your database, Redis, Amazon SQS, or Laravel Cloud's managed queues, and the code that dispatches and handles jobs is the same for each, and for a [driver of your own](#writing-a-driver).
 
 For work that only needs to wait until the response is sent, and that may be lost if the server stops, [`r.OnFinish`](context.md#running-work-after-the-response) runs it in the same process without a queue. To run an [event's listener](events.md#queued-listeners) on the queue, register it with `laravel.ListenQueued`.
 
@@ -79,6 +81,7 @@ go run . queue:work --queue=high,default
 | `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE`, `DB_QUEUE` | The `database` connection's [database connection](database.md), table, and default queue | The default database, `jobs`, and `default` |
 | `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | Where [failed jobs](#failed-jobs) are kept | The default database and `failed_jobs` |
 | `REDIS_QUEUE_CONNECTION`, `REDIS_QUEUE` | The `redis` connection's [Redis connection](#redis) and default queue | `default` and `default` |
+| `SQS_QUEUE` and the [SQS variables](#amazon-sqs) | The `sqs` connection's default queue and its SQS queues | `default` |
 
 The connections live in `cfg.Queue.Connections`. You may add your own, and several connections may use the same driver with different settings. This `reports` connection keeps its jobs in a `report_jobs` table on the `reporting` database connection:
 
@@ -100,6 +103,8 @@ Each connection uses one of these drivers:
 | --- | --- |
 | `database` | In a [table](#the-jobs-table) on one of your database connections |
 | `redis` | In [Redis](#redis). Needs the `redisqueue` package |
+| `sqs` | In [Amazon SQS](#amazon-sqs) queues |
+| `cloud` | In [Laravel Cloud](#laravel-cloud)'s managed queues, which Laravel Cloud configures |
 | `sync` | Nowhere. Each job runs as soon as you dispatch it, in the same process, and the dispatch returns its error |
 | `discard` | Nowhere. The driver discards each job |
 
@@ -150,6 +155,72 @@ redisQueue := cfg.Queue.Connections["redis"]
 redisQueue.BlockFor = 5 * time.Second
 cfg.Queue.Connections["redis"] = redisQueue
 ```
+
+<a name="amazon-sqs"></a>
+### Amazon SQS
+
+If your application runs on AWS, you may keep jobs in [Amazon SQS](https://aws.amazon.com/sqs/) queues, so you have no queue server to run. Set `QUEUE_CONNECTION=sqs`. The `sqs` connection reads these variables:
+
+| Variable | Sets | Default |
+| --- | --- | --- |
+| `AWS_DEFAULT_REGION` | The AWS region | `us-east-1` |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | An access key | The [default credential chain](filesystem.md#aws-credentials), such as the server's IAM role |
+| `SQS_PREFIX` | The start of every queue's URL, such as `https://sqs.us-east-1.amazonaws.com/123456789012` | Look each queue's URL up by its name |
+| `SQS_SUFFIX` | Appended to every queue's name, such as `-production` | None |
+| `SQS_QUEUE` | The connection's default queue | `default` |
+| `AWS_ENDPOINT_URL_SQS` | Another SQS endpoint, such as a local emulator's | AWS's endpoint for the region |
+| `SQS_OVERFLOW_ENABLED` | Whether [payloads too large for SQS](#large-payloads) go into your cache | Off |
+
+Each queue name is an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Laravel doesn't create SQS queues, so create them in AWS first. To have an idle worker wait for jobs on a long poll, set each queue's receive message wait time in AWS, up to 20 seconds.
+
+You may dispatch jobs with a delay longer than SQS's 15-minute limit, and they run once they're due. A job's attempt number is SQS's approximate receive count, so a job may now and then run once more or once less than its tries, and a release or backoff ends at most 12 hours after the worker took the job. Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so keep that migration unless you discard failed jobs. `Sizes` counts are SQS's approximate ones, and `queue:clear` purges the queue, which SQS allows once a minute.
+
+<a name="fifo-queues"></a>
+#### FIFO queues
+
+A queue whose name ends in `.fifo` is an SQS FIFO queue, which runs each message group's jobs one at a time, in the order you dispatched them. A suffix goes before `.fifo`, so `orders.fifo` becomes `orders-production.fifo`. Choose a job's group with `OnGroup`. Jobs dispatched without a group share one group. This handler ships an order, and keeps each customer's orders in order:
+
+```go
+func Ship(r *web.Request) *web.Response {
+	order, err := model.Find[models.Order](r.Context(), r.DB(), r.PathValue("order"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	_, err = r.Queue().
+		OnQueue("orders.fifo").
+		OnGroup(fmt.Sprintf("customer-%d", order.CustomerID)).
+		Dispatch(r.Context(), jobs.ShipOrder{OrderID: order.ID})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+```
+
+A FIFO queue drops a job whose deduplication ID matches another job's from the last five minutes. Each job gets a unique ID unless you give it one with `DeduplicationID`, so a job you dispatch twice runs twice by default:
+
+```go
+_, err := r.Queue().
+	OnQueue("orders.fifo").
+	DeduplicationID(fmt.Sprintf("ship-order-%d", order.ID)).
+	Dispatch(r.Context(), jobs.ShipOrder{OrderID: order.ID})
+```
+
+A FIFO queue can't delay a job, so dispatch delayed jobs to a standard queue. Other drivers ignore the group and the deduplication ID.
+
+<a name="large-payloads"></a>
+#### Large payloads
+
+An SQS message holds at most 1 MiB, and dispatching a larger job fails. To dispatch larger jobs, set `SQS_OVERFLOW_ENABLED=true`. A payload too large for SQS then goes into your application's [cache](cache.md) for 14 days, and the message carries its key. Use a cache store that every process shares, such as `database`.
+
+<a name="laravel-cloud"></a>
+### Laravel Cloud
+
+On [Laravel Cloud](https://cloud.laravel.com), an application with managed queues gets a `cloud` connection with no configuration. Set `QUEUE_CONNECTION=cloud` to use it for every job.
+
+Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). Laravel Cloud's queue settings may turn on overflow, and so may `CLOUD_QUEUE_OVERFLOW_ENABLED`. The Laravel Cloud dashboard shows each job's progress, and keeps the jobs that fail for good instead of your `failed_jobs` table, so you retry and delete those jobs from the dashboard.
 
 <a name="creating-jobs"></a>
 ## Creating jobs
@@ -910,6 +981,8 @@ To run a failed job again, pass its ID to `queue:retry`, or pass `all` to retry 
 go run . queue:retry 01a1cd68-56b9-7d71-b378-e1ee2d238aa1
 go run . queue:retry all
 ```
+
+On [Laravel Cloud](#laravel-cloud), the dashboard retries the jobs it kept by running `queue:retry` with a Laravel Cloud URL in place of an ID.
 
 To delete a failed job, pass its ID to `queue:forget`. `queue:flush` deletes every failed job, or with `--hours=48`, only the jobs that failed more than 48 hours ago.
 

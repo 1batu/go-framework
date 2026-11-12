@@ -87,9 +87,11 @@ var DiscardDriver Driver = discardDriver{}
 type Queue struct {
 	shared *shared
 
-	connection string
-	queue      string
-	delay      time.Duration
+	connection      string
+	queue           string
+	delay           time.Duration
+	group           string
+	deduplicationID string
 	// tx is the transaction whose commit the dispatches wait for, from
 	// [Queue.In].
 	tx *db.DB
@@ -179,6 +181,37 @@ func (q *Queue) Delay(d time.Duration) *Queue {
 	return &copied
 }
 
+// OnGroup returns a copy of the queue whose jobs join the message group
+// named group on an SQS queue. A FIFO queue runs a group's jobs one at a
+// time, in the order they were dispatched, and a standard queue shares
+// itself fairly between groups. Other drivers ignore the group.
+func (q *Queue) OnGroup(group string) *Queue {
+	copied := *q
+	copied.group = group
+
+	return &copied
+}
+
+// DeduplicationID returns a copy of the queue whose job has the
+// deduplication ID id on an SQS FIFO queue, which drops a job dispatched
+// with the same ID in the next five minutes. Without one, each job gets an
+// ID of its own. Other queues ignore it.
+func (q *Queue) DeduplicationID(id string) *Queue {
+	copied := *q
+	copied.deduplicationID = id
+
+	return &copied
+}
+
+// payload stores the job e, in the message group and with the
+// deduplication ID that q gives it.
+func (q *Queue) payload(e encoded) *payload {
+	p := newPayload(e)
+	p.Group, p.DeduplicationID = q.group, q.deduplicationID
+
+	return p
+}
+
 // Close closes the drivers of q's connections that implement [io.Closer],
 // once each. laravel.App.Close calls it.
 func (q *Queue) Close() error {
@@ -231,7 +264,7 @@ func (q *Queue) Dispatch(ctx context.Context, job any) (JobID, error) {
 	if err != nil {
 		return "", err
 	}
-	p := newPayload(e)
+	p := q.payload(e)
 	connection, queue := q.route(d)
 
 	return p.ID, q.afterCommit(ctx, func(ctx context.Context) error {
@@ -269,7 +302,7 @@ func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
 			return nil, err
 		}
 		connection, queue := q.route(d)
-		all[i] = pending{newPayload(e), e.value, connection, queue}
+		all[i] = pending{q.payload(e), e.value, connection, queue}
 		ids[i] = e.ID
 	}
 
@@ -390,7 +423,7 @@ func (q *Queue) encode(job any) (encoded, *definition, error) {
 	if err != nil {
 		return encoded{}, nil, fmt.Errorf("queue: the job %s couldn't be encoded: %w", d.name, err)
 	}
-	e := encoded{ID: JobID(newID()), Job: d.name, Data: data, value: job}
+	e := encoded{ID: JobID(NewID()), Job: d.name, Data: data, value: job}
 	if d.options.DebounceFor > 0 {
 		e.DebounceID = d.name
 		if d.debounceID != nil {
@@ -412,7 +445,7 @@ func (q *Queue) encodeCallback(callback any) (encoded, error) {
 		return encoded{}, fmt.Errorf("queue: the callback %s couldn't be encoded: %w", d.name, err)
 	}
 
-	return encoded{ID: JobID(newID()), Job: d.name, Data: data, value: callback}, nil
+	return encoded{ID: JobID(NewID()), Job: d.name, Data: data, value: callback}, nil
 }
 
 func (q *Queue) definitionOf(job any) (*definition, error) {
