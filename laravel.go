@@ -37,6 +37,7 @@ import (
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -138,6 +139,14 @@ type Options struct {
 	// QueueFake records dispatched jobs in place of pushing them, as
 	// queuetest.Fake sets it.
 	QueueFake queue.Recorder
+
+	// NotificationChannels are notification channels of the application's
+	// own, such as one for Discord, alongside those its packages add. See
+	// [notification.NewChannel].
+	NotificationChannels []notification.Channel
+	// Notifications receives every notification in place of its channels,
+	// as notificationtest.Fake does in tests. Nil sends them.
+	Notifications notification.Recorder
 }
 
 // Routes are an application's routes.
@@ -274,7 +283,12 @@ func New(options Options) (*App, error) {
 	handler, routesErr := router.Handler()
 	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat(packages.jobs, options.Jobs), packages.queueConnections, options)
 	mailer, mailErr := newMailer(cfg, logger, router, disks, packages.mailers, options)
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr); err != nil {
+	notifier, notifierErr := notification.New(notification.Options{
+		Mailer:   mailer,
+		Channels: slices.Concat(packages.notificationChannels, options.NotificationChannels),
+		Recorder: options.Notifications,
+	})
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -307,6 +321,7 @@ func New(options Options) (*App, error) {
 			Storage:   disks,
 			Mailer:    mailer,
 			Queue:     jobQueue,
+			Notifier:  notifier,
 		},
 		router: router,
 		root:   root,
@@ -423,6 +438,12 @@ func (a *App) Hasher() hash.Hasher {
 // request, such as a command or a job. Handlers use [web.Request.Queue].
 func (a *App) Queue() *queue.Queue {
 	return a.kernel.Queue
+}
+
+// Notifier returns the application's notifier, for code that runs outside
+// a request, such as a command. Handlers use [web.Request.Notifier].
+func (a *App) Notifier() *notification.Notifier {
+	return a.kernel.Notifier
 }
 
 // errNoDatabase is the error of every query in an application without

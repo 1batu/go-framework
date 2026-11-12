@@ -45,6 +45,7 @@ import (
 | `webtest`, `laraveltest` | The test client. |
 | `broadcast`, `broadcasttest` | Broadcasting events to browsers, and a fake that records broadcasts in tests. |
 | `queue`, `queue/queuetest` | Jobs, workers, chains, batches, and the queue fake. |
+| `notification`, `notificationtest` | Notifications, their channels, and their test fake. |
 
 Each section's first example shows its imports, and the shorter examples after it assume them.
 
@@ -85,6 +86,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Feature flags](feature-flags.md)
 - [File storage](filesystem.md)
 - [Mail](mail.md)
+- [Notifications](notifications.md)
 - [Package development](packages.md)
 - [Rate limiting](rate-limiting.md)
 - [Queues](queues.md)
