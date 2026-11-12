@@ -1,0 +1,267 @@
+package httpclient
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// errorBodyLimit is how much of a failed streamed response's body its
+// error holds.
+const errorBodyLimit = 8 << 10
+
+// errTimedOut is the cause of an attempt's context when its timeout passes.
+var errTimedOut = errors.New("timed out")
+
+// sent is a request's outcome: a whole response, or a streamed one.
+type sent struct {
+	response *Response
+	stream   *http.Response
+}
+
+// send sends a request, and retries it as the client was set to.
+func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool) (sent, error) {
+	if c.err != nil {
+		return sent{}, c.err
+	}
+	u, err := c.resolve(rawURL)
+	if err != nil {
+		return sent{}, err
+	}
+	body, err := c.body()
+	if err != nil {
+		return sent{}, err
+	}
+
+	transport := c.transport
+	if c.fake != nil {
+		transport = c.fake.Transport(transport)
+	}
+	client := &http.Client{Transport: transport, CheckRedirect: c.checkRedirect}
+
+	for attempt := 1; ; attempt++ {
+		result, err := c.attempt(ctx, client, method, u, body, streaming)
+		if !c.retries(ctx, err, attempt) {
+			return result, err
+		}
+		// A fake answers at once, so a test doesn't wait for its retries...
+		if c.fake != nil {
+			continue
+		}
+		wait := time.NewTimer(c.retry.wait(attempt))
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return sent{}, &ConnectionError{URL: redact(u.String()), Err: context.Cause(ctx)}
+		case <-wait.C:
+		}
+	}
+}
+
+// retries reports whether a request that failed with err on this attempt
+// is tried again.
+func (c *Client) retries(ctx context.Context, err error, attempt int) bool {
+	var connection *ConnectionError
+	var status *StatusError
+	if attempt >= c.retry.times || ctx.Err() != nil || !errors.As(err, &connection) && !errors.As(err, &status) {
+		return false
+	}
+
+	return c.retryWhen == nil || c.retryWhen(err, attempt)
+}
+
+// attempt sends a request once.
+func (c *Client) attempt(ctx context.Context, client *http.Client, method string, u *url.URL, body *outgoing, streaming bool) (sent, error) {
+	attemptCtx, cancel := context.WithCancelCause(ctx)
+	watch := watch(c.timeout, cancel)
+	done := func() {
+		watch.stop()
+		cancel(nil)
+	}
+
+	req, err := c.request(attemptCtx, method, u, body)
+	if err != nil {
+		done()
+		return sent{}, err
+	}
+
+	started := time.Now()
+	hres, err := client.Do(req)
+	if err != nil {
+		done()
+		err = connectionError(ctx, attemptCtx, u, err)
+		c.log(ctx, req, 0, err, started)
+		return sent{}, err
+	}
+
+	res := &Response{Status: hres.StatusCode, Header: hres.Header, URL: u}
+	if hres.Request != nil {
+		res.URL = hres.Request.URL
+	}
+	failed := c.ensureSuccessful && !res.Successful()
+	switch {
+	case !streaming:
+		res.Body, err = io.ReadAll(hres.Body)
+		hres.Body.Close()
+		done()
+		if err != nil {
+			err = connectionError(ctx, attemptCtx, u, err)
+			c.log(ctx, req, 0, err, started)
+			return sent{}, err
+		}
+	case failed:
+		// A diagnostic body mustn't hide the status, or grow without a bound...
+		res.Body, _ = io.ReadAll(io.LimitReader(hres.Body, errorBodyLimit))
+		hres.Body.Close()
+		done()
+	default:
+		watch.reset()
+		hres.Body = &idleBody{ReadCloser: hres.Body, ctx: attemptCtx, url: redact(u.String()), done: done, watch: watch}
+	}
+	c.log(ctx, req, res.Status, nil, started)
+
+	for _, hook := range c.afterResponse {
+		hook(res)
+	}
+	if failed {
+		return sent{}, &StatusError{Response: res}
+	}
+
+	return sent{response: res, stream: hres}, nil
+}
+
+// request returns the request for one attempt, after the client's
+// BeforeSending hooks.
+func (c *Client) request(ctx context.Context, method string, u *url.URL, body *outgoing) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("httpclient: the request to %s can't be made: %w", redact(u.String()), err)
+	}
+	req.Header = c.header.Clone()
+
+	if body != nil {
+		contents, err := body.open()
+		if err != nil {
+			return nil, err
+		}
+		req.Body, req.GetBody, req.ContentLength = contents, body.open, body.length
+		if body.length == 0 {
+			contents.Close()
+			req.Body = http.NoBody
+		}
+		// A multipart form's type names its boundary, so nothing may replace it...
+		if req.Header.Get("Content-Type") == "" || strings.HasPrefix(body.contentType, "multipart/") {
+			req.Header.Set("Content-Type", body.contentType)
+		}
+	}
+
+	for _, hook := range c.beforeSending {
+		if err := hook(req); err != nil {
+			if req.Body != nil {
+				req.Body.Close()
+			}
+			return nil, err
+		}
+	}
+
+	return req, nil
+}
+
+// connectionError returns the error of an attempt that got no response.
+func connectionError(ctx, attemptCtx context.Context, u *url.URL, err error) error {
+	// The standard error repeats the URL with its query string...
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+	if errors.Is(err, ErrNotFaked) {
+		return err
+	}
+
+	failed := &ConnectionError{URL: redact(u.String()), Err: err}
+	var netErr net.Error
+	switch {
+	case ctx.Err() != nil:
+		failed.Err = context.Cause(ctx)
+	case context.Cause(attemptCtx) == errTimedOut:
+		failed.Err, failed.timeout = context.DeadlineExceeded, true
+	case errors.As(err, &netErr) && netErr.Timeout():
+		failed.timeout = true
+	}
+
+	return failed
+}
+
+// log logs a debug line for an attempt.
+func (c *Client) log(ctx context.Context, req *http.Request, status int, err error, started time.Time) {
+	elapsed := time.Since(started)
+	durationMS := float64(elapsed.Microseconds()) / 1000
+	target := req.Method + " " + redact(req.URL.String())
+	if err != nil {
+		c.logger.DebugContext(ctx, target+" failed", "error", err, "duration_ms", durationMS)
+		return
+	}
+
+	c.logger.DebugContext(ctx, fmt.Sprintf("%s %d", target, status), "status", status, "duration_ms", durationMS)
+}
+
+// A watchdog cancels an attempt once its timeout passes without a reset.
+type watchdog struct {
+	timeout time.Duration
+	timer   *time.Timer
+}
+
+// watch returns a watchdog that calls cancel once timeout passes. Zero
+// means no limit.
+func watch(timeout time.Duration, cancel context.CancelCauseFunc) *watchdog {
+	w := &watchdog{timeout: timeout}
+	if timeout > 0 {
+		w.timer = time.AfterFunc(timeout, func() { cancel(errTimedOut) })
+	}
+
+	return w
+}
+
+func (w *watchdog) reset() {
+	if w.timer != nil {
+		w.timer.Reset(w.timeout)
+	}
+}
+
+func (w *watchdog) stop() {
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+}
+
+// An idleBody is a streamed response's body, whose timeout limits each wait
+// for more of it rather than the whole of it.
+type idleBody struct {
+	io.ReadCloser
+	ctx   context.Context
+	url   string
+	done  func()
+	watch *watchdog
+}
+
+func (b *idleBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF && context.Cause(b.ctx) == errTimedOut {
+		return n, &ConnectionError{URL: b.url, Err: context.DeadlineExceeded, timeout: true}
+	}
+	b.watch.reset()
+
+	return n, err
+}
+
+func (b *idleBody) Close() error {
+	b.done()
+
+	return b.ReadCloser.Close()
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/hash"
+	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
@@ -744,4 +745,12 @@ func (r *Request) Notifier() *notification.Notifier {
 	r.state.kernel.init()
 
 	return r.state.kernel.Notifier
+}
+
+// HTTP returns the application's HTTP client, which sends requests to
+// other services' APIs:
+//
+//	res, err := r.HTTP().Token(token).AcceptJSON().Get(r.Context(), "https://api.github.com/user")
+func (r *Request) HTTP() *httpclient.Client {
+	return r.state.kernel.HTTPClient()
 }
