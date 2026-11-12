@@ -1,0 +1,175 @@
+package console_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/laravel/go-framework/console"
+)
+
+// screen is a pseudo-terminal: the console reads keys from it and draws on
+// it, and the test types and reads what was drawn.
+type screen struct {
+	keys *os.File
+	tty  *os.File
+
+	mu    sync.Mutex
+	drawn bytes.Buffer
+}
+
+func openScreen(t *testing.T) *screen {
+	t.Helper()
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "1")
+
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Skip("no pseudo-terminals here:", err)
+	}
+	if err := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tty, err := os.OpenFile("/dev/pts/"+strconv.Itoa(n), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &screen{keys: master, tty: tty}
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			n, err := master.Read(buf)
+			s.mu.Lock()
+			s.drawn.Write(buf[:n])
+			s.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		tty.Close()
+		master.Close()
+	})
+
+	return s
+}
+
+// typeKeys sends each key in turn, as someone pressing them would. It runs
+// beside the prompt, so a failed write shows as the prompt's wrong answer.
+func (s *screen) typeKeys(keys ...string) {
+	for _, key := range keys {
+		time.Sleep(20 * time.Millisecond)
+		if _, err := s.keys.WriteString(key); err != nil {
+			return
+		}
+	}
+}
+
+func (s *screen) output() string {
+	time.Sleep(50 * time.Millisecond)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.drawn.String()
+}
+
+func TestSuggestionsCompleteTheAnswerOnATerminal(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		keys []string
+		want string
+	}{
+		{"Tab takes the first match", []string{"r", "\t", "\r"}, "Rust"},
+		{"the arrow keys pick another", []string{"\x1b[B", "\x1b[B", "\r"}, "Rust"},
+		{"what's typed wins over no pick", []string{"Zig", "\r"}, "Zig"},
+		{"keys that arrive in one read", []string{"r\t\r"}, "Rust"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openScreen(t)
+			c := console.New(s.tty, &bytes.Buffer{}, s.tty)
+			go s.typeKeys(tt.keys...)
+
+			// A lost Enter leaves the prompt waiting, so a deadline turns it into a failure.
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			answer, err := c.Ask(ctx, "Which language?", console.Suggest("Go", "Rust", "TypeScript"))
+			if err != nil || answer != tt.want {
+				t.Errorf("Ask returned %q, %v; want %q", answer, err, tt.want)
+			}
+			if out := s.output(); !strings.Contains(out, "› Which language? "+tt.want+"\r\n") {
+				t.Errorf("the terminal shows %q, want the question and its answer", out)
+			}
+		})
+	}
+}
+
+func TestMultilineAnswersOnATerminal(t *testing.T) {
+	s := openScreen(t)
+	c := console.New(s.tty, &bytes.Buffer{}, s.tty)
+	go s.typeKeys("A blog", "\r", "for cats", "\x1b", "\r")
+
+	answer, err := c.Ask(t.Context(), "Describe your project", console.Multiline(), console.Required())
+	if err != nil || answer != "A blog\nfor cats" {
+		t.Errorf("Ask returned %q, %v", answer, err)
+	}
+	if out := s.output(); !strings.Contains(out, "› Describe your project\r\n  A blog\r\n  for cats\r\n") {
+		t.Errorf("the terminal shows %q, want the question and both lines of the answer", out)
+	}
+}
+
+func TestProgressDrawsABarAndEndsWithItsMessage(t *testing.T) {
+	s := openScreen(t)
+	c := console.New(nil, &bytes.Buffer{}, s.tty)
+
+	bar := c.Progress(4, "Deleting drafts...")
+	bar.Advance(2)
+	c.Warn("Skipped a locked draft.")
+	bar.Advance(2)
+	bar.Finish("Drafts deleted.")
+
+	out := s.output()
+	for _, want := range []string{
+		"Deleting drafts...  " + strings.Repeat("━", 24) + "  0/4",
+		"\r\x1b[2K▲ Skipped a locked draft.\r\n",
+		"  4/4",
+		"\r\x1b[2K◆ Drafts deleted.\r\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the terminal shows %q, want it to contain %q", out, want)
+		}
+	}
+	if !strings.HasSuffix(out, "◆ Drafts deleted.\r\n") {
+		t.Errorf("the terminal ends with %q, want the bar replaced by its message", out)
+	}
+}
+
+func TestSpinFailsWithItsMessageOnATerminal(t *testing.T) {
+	s := openScreen(t)
+	c := console.New(nil, &bytes.Buffer{}, s.tty)
+
+	_, err := console.Spin(c, "Loading users...", func() (int, error) {
+		time.Sleep(200 * time.Millisecond)
+
+		return 0, errors.New("the database is down")
+	})
+	if err == nil {
+		t.Fatal("Spin returned no error")
+	}
+	out := s.output()
+	if !strings.Contains(out, "◐ Loading users...") || !strings.HasSuffix(out, "\r\x1b[2K■ Loading users...\r\n") {
+		t.Errorf("the terminal shows %q, want the spinner turning, then the failure", out)
+	}
+}

@@ -14,7 +14,9 @@
 - [Writing output](#writing-output)
     - [Quiet and verbose output](#quiet-and-verbose-output)
 - [Prompting for input](#prompting-for-input)
+    - [Suggestions and multiline answers](#suggestions-and-multiline-answers)
     - [Running unattended](#running-unattended)
+- [Showing progress](#showing-progress)
 - [Stopping a command](#stopping-a-command)
     - [Long-running commands](#long-running-commands)
 - [Background work](#background-work)
@@ -373,10 +375,78 @@ env, err := c.Choice(ctx, "Which environment?", []string{"production", "staging"
 
 Each prompt takes the command's context, so Ctrl+C stops it and the command exits with status 130.
 
+<a name="suggestions-and-multiline-answers"></a>
+### Suggestions and multiline answers
+
+`console.Suggest` offers answers as the person types, from the ones that start with what they've typed. Tab takes the highlighted suggestion, and the arrow keys move between them. For suggestions that depend on what's typed, such as matching rows, pass a function to `console.SuggestFunc` instead:
+
+```go
+language, err := c.Ask(ctx, "Which language?", console.Suggest("Go", "Rust", "TypeScript"))
+
+email, err := c.Ask(ctx, "Which user?", console.SuggestFunc(func(input string) []string {
+	var matches []string
+	for _, email := range emails {
+		if strings.HasPrefix(email, input) {
+			matches = append(matches, email)
+		}
+	}
+
+	return matches
+}))
+```
+
+Suggestions don't restrict the answer, so add `console.Validate` if the answer must be one of them. The function runs on every key, so give it values you've already loaded, such as the `emails` above, rather than querying the database.
+
+For a longer answer, such as a description, add `console.Multiline()`. Enter starts a new line, then Escape shows the answer and Enter submits it:
+
+```go
+description, err := c.Ask(ctx, "Describe your project", console.Multiline())
+```
+
 <a name="running-unattended"></a>
 ### Running unattended
 
 When a deploy script or a cron job runs your command, nobody is there to answer its prompts. Pass `-n`, or `--no-interaction`, and each prompt takes its default. Laravel does the same when standard input isn't a terminal. A prompt without a default then fails with an error that names it, so give every prompt in a command that runs unattended a default, or an option that skips it, as `migrate --force` skips its confirmation.
+
+<a name="showing-progress"></a>
+## Showing progress
+
+When a command works through thousands of rows, a progress bar tells the person running it how far along it is. Show a progress bar when you know how much work there is, or a spinner when you don't. This command deletes every stale draft, advancing the bar after each one:
+
+```go
+func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+	drafts, err := model.Query[models.Post](app.DB()).WhereNull("published_at").Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	bar := c.Progress(len(drafts), "Deleting drafts...")
+	for _, draft := range drafts {
+		if err := model.Delete(ctx, app.DB(), &draft); err != nil {
+			bar.Fail("Couldn't delete the drafts.")
+			return err
+		}
+		bar.Advance(1)
+	}
+	bar.Finish("Drafts deleted.")
+
+	return nil
+}
+```
+
+End every bar with `Finish`, `Cancel`, or `Fail`, which replace it with a message. They change only what's shown, so return an error to fail the command too. `Message` changes the bar's label while it runs, such as to name the draft at hand, and `Advance` is safe to call from several goroutines at once.
+
+`console.Spin` shows a spinner while a function runs, and returns the function's result. If the function fails, the spinner shows the failure, and `Spin` returns the error:
+
+```go
+users, err := console.Spin(c, "Loading users...", func() ([]models.User, error) {
+	return model.Query[models.User](app.DB()).Get(ctx)
+})
+```
+
+To end a spinner yourself, start it with `c.Spinner("Loading users...")` and end it as you'd end a bar.
+
+Messages that the command writes while a bar or spinner is showing, such as `c.Warn`, appear above it. Ask your questions before you start one, and show one at a time. When the output isn't a terminal, such as in a log file or a test, a bar shows only the message it ends with, and `-q` hides everything but `Fail`.
 
 <a name="stopping-a-command"></a>
 ## Stopping a command
@@ -508,7 +578,7 @@ client.Command("user:create",
 ).AssertSuccessful()
 ```
 
-The test fails when the command asks a question the next answer isn't for, or doesn't ask one you answered. Without any answers, each prompt takes its default, as with `-n`.
+The test fails when the command asks a question the next answer isn't for, or doesn't ask one you answered. Without any answers, each prompt takes its default, as with `-n`. Answer a prompt with suggestions as you'd answer any other, and a multiline prompt with the lines joined by `\n`.
 
 > [!WARNING]
 > Commands do their real work in tests. `key:generate` without `--show` writes your `.env` file, for example. `serve` doesn't return until its context ends, so test your routes with [HTTP tests](testing.md#making-requests) instead.
