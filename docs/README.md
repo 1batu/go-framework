@@ -34,6 +34,7 @@ import (
 | `view` | Laravel's helpers for views, which are templ components. |
 | `head` | Head metadata: titles, descriptions, and social tags. |
 | `vite` | The tags that load your Vite build. |
+| `str`, `number`, `date` | Text, numbers, and dates formatted for people to read. |
 | `inertia` | Inertia pages. |
 | `crypt` | Encryption. |
 | `auth`, `auth/social`, `hash` | Authentication, authorization, password resets, email verification, social login, and password hashing. |
@@ -76,6 +77,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Cookies](cookies.md)
 - [Error handling](errors.md)
 - [Logging](logging.md)
+- [Strings, numbers, and dates](strings.md)
 
 ## Digging deeper
 

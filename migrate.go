@@ -21,12 +21,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/terminal"
+	"github.com/laravel/go-framework/str"
 )
 
 // errCancelled is a command that someone declined at its prompt. It exits
@@ -331,8 +331,8 @@ func (a *App) unlistedMigrations() []string {
 // makeMigration writes a migration to the migrations directory and adds it
 // to the All list in its migrations.go.
 func (a *App) makeMigration(c *console.Console, name, create, table string) error {
-	name = snakeCase(name)
-	function := camelCase(name)
+	name = str.Snake(name)
+	function := str.Camel(name)
 	if !regexp.MustCompile(`^[a-z][a-z0-9_]*$`).MatchString(name) || token.IsKeyword(function) {
 		return fmt.Errorf("migration name `%s` needs to start with a letter and have only letters, digits, and underscores", name)
 	}
@@ -491,32 +491,4 @@ func migrationStub(pkg, function, name, create, table string) []byte {
 	}
 
 	return formatted
-}
-
-// snakeCase returns a name in snake case, so CreatePostsTable and
-// create-posts-table are create_posts_table.
-func snakeCase(name string) string {
-	name = strings.NewReplacer("-", "_", " ", "_").Replace(strings.TrimSpace(name))
-
-	return db.ColumnName(name)
-}
-
-// camelCase returns a snake case name in camel case, as a Go function's name:
-// create_posts_table is createPostsTable.
-func camelCase(name string) string {
-	var b strings.Builder
-	upper := false
-	for _, r := range name {
-		switch {
-		case r == '_':
-			upper = b.Len() > 0
-		case upper:
-			b.WriteRune(unicode.ToUpper(r))
-			upper = false
-		default:
-			b.WriteRune(r)
-		}
-	}
-
-	return b.String()
 }

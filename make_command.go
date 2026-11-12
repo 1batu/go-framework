@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/str"
 )
 
 // commandsDir is where make:command writes commands, relative to the
@@ -45,7 +46,7 @@ func (a *App) makeCommand(c *console.Console, name string) error {
 		return fmt.Errorf("command name `%s` needs to start with a letter and have only letters, digits, colons, dashes, and underscores", name)
 	}
 
-	file := snakeCase(typeName)
+	file := str.Snake(typeName)
 	if strings.HasSuffix(file, "_test") {
 		return fmt.Errorf("command name `%s` can't end in `test`, since Go builds a file whose name ends in `_test.go` only for tests", name)
 	}
@@ -110,7 +111,7 @@ func commandNames(name string) (typeName, commandName string) {
 
 	typeName = strings.ToUpper(name[:1]) + name[1:]
 
-	return typeName, strings.ReplaceAll(snakeCase(typeName), "_", "-")
+	return typeName, str.Kebab(typeName)
 }
 
 func isSeparator(r rune) bool {

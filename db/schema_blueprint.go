@@ -2,8 +2,9 @@ package db
 
 import (
 	"fmt"
-	"slices"
 	"strings"
+
+	"github.com/laravel/go-framework/str"
 )
 
 // A Blueprint describes a table that [Schema.Create] creates or the changes
@@ -839,44 +840,5 @@ func (f *ForeignKey) setOnUpdate(action string) *ForeignKey {
 // model's table and the table that [Column.Constrained] references are
 // named this way.
 func TableName(name string) string {
-	name = ColumnName(name)
-	i := strings.LastIndex(name, "_") + 1
-
-	return name[:i] + plural(name[i:])
-}
-
-var irregularPlurals = map[string]string{
-	"person": "people", "child": "children", "man": "men", "woman": "women",
-	"mouse": "mice", "foot": "feet", "tooth": "teeth", "goose": "geese",
-}
-
-var uncountable = []string{"data", "equipment", "fish", "information", "media", "metadata", "news", "series", "sheep", "species", "staff"}
-
-// plural returns an English word's plural, for the common cases.
-func plural(word string) string {
-	if p, ok := irregularPlurals[word]; ok {
-		return p
-	}
-	if slices.Contains(uncountable, word) {
-		return word
-	}
-	// An irregular word longer than three letters also ends compounds,
-	// such as salesperson, but man doesn't, as human shows.
-	for suffix, p := range irregularPlurals {
-		if strings.HasSuffix(word, suffix) && len(suffix) > 3 {
-			return strings.TrimSuffix(word, suffix) + p
-		}
-	}
-
-	switch {
-	case strings.HasSuffix(word, "sis"):
-		return strings.TrimSuffix(word, "is") + "es"
-	case strings.HasSuffix(word, "y") && len(word) > 1 && !strings.ContainsRune("aeiou", rune(word[len(word)-2])):
-		return strings.TrimSuffix(word, "y") + "ies"
-	case strings.HasSuffix(word, "s"), strings.HasSuffix(word, "x"), strings.HasSuffix(word, "z"),
-		strings.HasSuffix(word, "ch"), strings.HasSuffix(word, "sh"):
-		return word + "es"
-	}
-
-	return word + "s"
+	return str.Plural(str.Snake(name))
 }

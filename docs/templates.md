@@ -20,6 +20,7 @@
     - [Forms and CSRF](#forms-and-csrf)
     - [Validation errors and old input](#validation-errors-and-old-input)
     - [Session data](#session-data)
+- [Formatting values](#formatting-values)
 - [Functions of your own](#functions-of-your-own)
 - [What isn't supported](#what-isnt-supported)
 
@@ -453,25 +454,56 @@ if status, ok := view.Session[string](ctx, "status"); ok {
 
 `view.CSRFField`, `view.Old`, `view.Selected`, `view.Checked`, `view.Error`, and `view.Session` need a session, so they render nothing, or return nothing, on routes outside the `web` group.
 
+<a name="formatting-values"></a>
+## Formatting values
+
+Other template languages have filters, such as one that capitalizes a title. In a view, any Go function does that job, and the `str`, `number`, and `date` packages have the ones most pages need:
+
+```templ
+import (
+	"github.com/laravel/go-framework/date"
+	"github.com/laravel/go-framework/number"
+	"github.com/laravel/go-framework/str"
+
+	"app/models"
+)
+
+templ OrderRow(order models.Order) {
+	<tr>
+		<td>{ str.Title(order.CustomerName) }</td>
+		<td>{ len(order.Items) } { str.Plural("item", len(order.Items)) }</td>
+		<td>{ number.Cents(order.TotalCents, "USD") }</td>
+		<td>{ date.ForHumans(order.CreatedAt) }</td>
+	</tr>
+}
+```
+
+[Strings, numbers, and dates](strings.md) lists every function, such as `str.Slug`, `str.Limit`, and `number.FileSize`.
+
 <a name="functions-of-your-own"></a>
 ## Functions of your own
 
-A view may call any Go function, so a helper of your own, such as one that formats prices, is an ordinary function in your `views` package or any package it imports:
+A view may call any Go function, so a helper of your own, such as one that names an order's status for your customers, is an ordinary function in your `views` package or any package it imports:
 
 ```go
 // resources/views/format.go
 
 package views
 
-import "fmt"
-
-func price(cents int) string {
-	return fmt.Sprintf("$%d.%02d", cents/100, cents%100)
+func statusLabel(status string) string {
+	switch status {
+	case "shipped":
+		return "On its way"
+	case "delivered":
+		return "Delivered"
+	default:
+		return "Being prepared"
+	}
 }
 ```
 
 ```templ
-<p>Total: { price(order.TotalCents) }</p>
+<p>{ statusLabel(order.Status) }</p>
 ```
 
 A helper that needs the request takes `ctx` from the view, as Laravel's helpers do. Data a [middleware put on the context](views.md#sharing-data-with-all-views) is there too.

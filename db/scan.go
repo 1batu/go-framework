@@ -6,7 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
-	"unicode"
+
+	"github.com/laravel/go-framework/str"
 )
 
 // A Field is a struct field that maps to a column.
@@ -63,20 +64,7 @@ var timeType = reflect.TypeFor[time.Time]()
 // ColumnName returns the column for a Go field name: the name in snake
 // case, so UserID is user_id and PublishedAt is published_at.
 func ColumnName(name string) string {
-	runes := []rune(name)
-	var out strings.Builder
-	for i, r := range runes {
-		if unicode.IsUpper(r) {
-			startsWord := i > 0 && (unicode.IsLower(runes[i-1]) || i+1 < len(runes) && unicode.IsLower(runes[i+1]))
-			if startsWord {
-				out.WriteByte('_')
-			}
-			r = unicode.ToLower(r)
-		}
-		out.WriteRune(r)
-	}
-
-	return out.String()
+	return str.Snake(name)
 }
 
 // A source is where scanned rows come from: the table a query read, and

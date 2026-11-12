@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/laravel/go-framework/str"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -42,7 +43,7 @@ func (rt *Router) Resource(name string, resource Resource) {
 	name = strings.Trim(name, "/")
 	parameter := resource.Parameter
 	if parameter == "" {
-		parameter = strings.ReplaceAll(singular(name), "-", "_")
+		parameter = strings.ReplaceAll(str.Singular(name), "-", "_")
 	}
 
 	collection := "/" + name
@@ -116,34 +117,4 @@ func (rt *Router) actions(resource string, actions []action) {
 			rt.Match(action.methods, action.uri, action.handler).Name(resource + "." + action.name)
 		}
 	}
-}
-
-var irregular = map[string]string{
-	"children": "child",
-	"men":      "man",
-	"people":   "person",
-	"women":    "woman",
-}
-
-// singular returns the singular of an English plural, for the common
-// shapes. [Resource.Parameter] names the rest.
-func singular(word string) string {
-	prefix := ""
-	if i := strings.LastIndexAny(word, "-_"); i >= 0 {
-		prefix, word = word[:i+1], word[i+1:]
-	}
-
-	if single, ok := irregular[word]; ok {
-		return prefix + single
-	}
-
-	for _, rule := range [][2]string{
-		{"ies", "y"}, {"sses", "ss"}, {"ches", "ch"}, {"shes", "sh"}, {"xes", "x"}, {"ss", "ss"}, {"us", "us"}, {"s", ""},
-	} {
-		if stem, ok := strings.CutSuffix(word, rule[0]); ok && stem != "" {
-			return prefix + stem + rule[1]
-		}
-	}
-
-	return prefix + word
 }
