@@ -61,6 +61,13 @@ func TestDefault(t *testing.T) {
 			"local":  config.LocalDisk{Root: "storage/app/private", Mount: "/storage/private/local"},
 			"public": config.LocalDisk{Root: "storage/app/public", Mount: "/storage", Public: true},
 		}},
+		Mail: config.Mail{
+			Mailer:      "log",
+			FromAddress: "hello@example.com",
+			FromName:    "Laravel",
+			SES:         config.SES{Region: "us-east-1"},
+			SMTP:        config.SMTP{Host: "127.0.0.1", Port: 2525},
+		},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -121,8 +128,19 @@ func TestFromEnv(t *testing.T) {
 		"AWS_ENDPOINT":                "https://objects.example.com",
 		"AWS_USE_PATH_STYLE_ENDPOINT": "true",
 		"AWS_URL":                     "https://cdn.example.com",
-		"AWS_ACCESS_KEY_ID":           "key",
+		"AWS_ACCESS_KEY_ID":           "AKID",
 		"AWS_SECRET_ACCESS_KEY":       "secret",
+		"MAIL_MAILER":                 "SMTP",
+		"MAIL_FROM_ADDRESS":           "orders@orders.test",
+		"MAIL_LOGO_URL":               "https://orders.test/logo.png",
+		"RESEND_KEY":                  "re_123",
+		"SES_CONFIGURATION_SET":       "transactional",
+		"MAIL_SCHEME":                 "SMTPS",
+		"MAIL_HOST":                   "smtp.orders.test",
+		"MAIL_PORT":                   "465",
+		"MAIL_USERNAME":               "orders",
+		"MAIL_PASSWORD":               "hunter2",
+		"MAIL_EHLO_DOMAIN":            "orders.test",
 	})
 
 	want := &config.Config{
@@ -180,9 +198,18 @@ func TestFromEnv(t *testing.T) {
 				Endpoint:    "https://objects.example.com",
 				PathStyle:   true,
 				URL:         "https://cdn.example.com",
-				Credentials: config.AWSCredentials{AccessKeyID: "key", SecretAccessKey: "secret"},
+				Credentials: config.AWSCredentials{AccessKeyID: "AKID", SecretAccessKey: "secret"},
 			},
 		}},
+		Mail: config.Mail{
+			Mailer:      "smtp",
+			FromAddress: "orders@orders.test",
+			FromName:    "Café Orders (EU)",
+			LogoURL:     "https://orders.test/logo.png",
+			Resend:      config.Resend{Key: "re_123"},
+			SES:         config.SES{Region: "eu-west-1", AccessKeyID: "AKID", SecretAccessKey: "secret", ConfigurationSet: "transactional"},
+			SMTP:        config.SMTP{Scheme: "smtps", Host: "smtp.orders.test", Port: 465, Username: "orders", Password: "hunter2", LocalDomain: "orders.test"},
+		},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {

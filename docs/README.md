@@ -28,6 +28,7 @@ import (
 | `validation`, `validation/rule` | Validation and its rules. |
 | `cache` | The cache and its locks. |
 | `storage` | File storage on local and S3-compatible disks. |
+| `mail`, `mailtest` | Mail, its transports in `mail/resend`, `mail/ses`, and `mail/smtp`, and the test fake. |
 | `rate` | Rate limits. |
 | `feature` | Feature flags. |
 | `view` | Laravel's helpers for views, which are templ components. |
@@ -81,6 +82,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Events](events.md)
 - [Feature flags](feature-flags.md)
 - [File storage](filesystem.md)
+- [Mail](mail.md)
 - [Package development](packages.md)
 - [Rate limiting](rate-limiting.md)
 

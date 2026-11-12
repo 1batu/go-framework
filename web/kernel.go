@@ -27,6 +27,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/vite"
@@ -88,6 +89,9 @@ type Kernel struct {
 	// Storage is the application's default disk, from which the others are
 	// reached. Nil means the disks that Config describes.
 	Storage *storage.Disk
+	// Mailer is the application's mailer. Nil means one of the kernel's own
+	// that logs each email.
+	Mailer *mail.Mailer
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
@@ -163,6 +167,14 @@ func (k *Kernel) init() {
 
 		if k.Storage == nil {
 			k.Storage, k.storageErr = storage.New(k.Config.Filesystems, app.BasePath, k.Logger)
+		}
+		if k.Mailer == nil {
+			k.Mailer, _ = mail.New(mail.Options{
+				Config:     k.Config,
+				Transports: map[string]mail.Transport{k.Config.Mail.Mailer: mail.LogTransport{Logger: k.logger()}},
+				URLs:       k.generator,
+				Logger:     k.logger(),
+			})
 		}
 	})
 }

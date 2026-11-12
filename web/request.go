@@ -21,6 +21,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
+	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
@@ -664,4 +665,13 @@ func (r *Request) Broadcast() *broadcast.Broadcaster {
 // Local disks' URLs start at the host the request arrived at.
 func (r *Request) Storage() *storage.Disk {
 	return r.state.kernel.storage().WithURLs(r.URLs())
+}
+
+// Mailer returns the application's mailer:
+//
+//	err := r.Mailer().To(user).Send(r.Context(), mails.Welcome{User: user})
+func (r *Request) Mailer() *mail.Mailer {
+	r.state.kernel.init()
+
+	return r.state.kernel.Mailer
 }

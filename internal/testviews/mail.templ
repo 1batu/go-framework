@@ -1,0 +1,51 @@
+package testviews
+
+import (
+	"strconv"
+
+	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/view"
+)
+
+templ OrderShipped(order int, eta string) {
+	@mail.Layout() {
+		<h1>Your order shipped</h1>
+		<p>Order #{ order } is on its way.</p>
+		@mail.Panel() {
+			Arriving { eta }
+		}
+		@mail.Button("Track your order", view.URL(ctx, "/orders/"+strconv.Itoa(order)+"/track"))
+	}
+}
+
+templ Receipt(url string) {
+	@mail.CustomLayout(mail.Frame{Footer: receiptFooter(), Subcopy: receiptSubcopy(url)}) {
+		<p>Thanks for your order.</p>
+		if !mail.IsText(ctx) {
+			<img src="https://acme.test/hero.png" alt=""/>
+		}
+		@mail.Button("View receipt", url, mail.ButtonStyle{Secondary: true, Align: "center"})
+	}
+}
+
+templ receiptFooter() {
+	@mail.Footer() {
+		Acme Inc.
+	}
+}
+
+templ receiptSubcopy(url string) {
+	@mail.Subcopy() {
+		Or open <a href={ templ.SafeURL(url) }>{ url }</a>
+	}
+}
+
+templ RoutedMail() {
+	if link, err := view.Route(ctx, "orders.show", "order", 7); err == nil {
+		<a href={ templ.SafeURL(link) }>Your order</a>
+	}
+}
+
+templ CSRFMail() {
+	@view.CSRFField()
+}

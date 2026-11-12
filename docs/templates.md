@@ -335,7 +335,7 @@ The `view` package has functions for the work most pages share, such as loading 
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
 | `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |
 
-The helpers work in views that `web.View` and `r.RenderView` render. Called in a view that renders without a request, they panic with a message that says so.
+The helpers work in views that `web.View` and `r.RenderView` render. In a [mail view](mail.md#mail-views), which renders without a request, `view.Config`, `view.URL`, and `view.Route` read the application, and the other helpers panic with a message that says so, as they do in any view that renders without a request.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite

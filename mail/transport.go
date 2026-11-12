@@ -1,0 +1,68 @@
+package mail
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+)
+
+// LogTransport sends email nowhere. It logs each email's sender,
+// recipients, and subject at the info level, and its bodies at debug, so
+// you can read what your application would have sent. It's the default
+// mailer, for local development.
+type LogTransport struct {
+	// Logger receives the lines. Nil means [slog.Default].
+	Logger *slog.Logger
+}
+
+// Send logs the email.
+func (t LogTransport) Send(ctx context.Context, email *Email) error {
+	logger := t.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	logger.InfoContext(ctx, "Mail logged",
+		"id", email.ID,
+		"from", email.From.String(),
+		"to", addressList(email.To),
+		"cc", addressList(email.CC),
+		"bcc", addressList(email.BCC),
+		"subject", email.Subject,
+		"attachments", len(email.Attachments),
+	)
+	logger.DebugContext(ctx, "Mail logged bodies", "id", email.ID, "html", email.HTML, "text", email.Text)
+
+	return nil
+}
+
+// named is a mailer of a failover mailer.
+type named struct {
+	name      string
+	transport Transport
+}
+
+// failover sends through the first of its mailers that works, logging a
+// warning for each that fails.
+type failover struct {
+	mailers []named
+	logger  *slog.Logger
+}
+
+func (f failover) Send(ctx context.Context, email *Email) error {
+	var errs []error
+	for _, mailer := range f.mailers {
+		err := mailer.transport.Send(ctx, email)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		f.logger.WarnContext(ctx, "The "+mailer.name+" mailer failed, so the failover mailer is trying the next one", "id", email.ID, "error", err)
+		errs = append(errs, fmt.Errorf("the %s mailer: %w", mailer.name, err))
+	}
+
+	return errors.Join(errs...)
+}

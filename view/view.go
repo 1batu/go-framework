@@ -14,7 +14,9 @@
 //	}
 //
 // The helpers work in components that web.View and Request.RenderView
-// render. Elsewhere they panic, since there is no request to read.
+// render. In a mail view, which renders without a request, Config, URL, and
+// Route read the application, with URLs rooted at APP_URL, and the other
+// helpers panic, since there is no request to read.
 package view
 
 import (
@@ -33,6 +35,7 @@ import (
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
@@ -42,21 +45,37 @@ import (
 func request(ctx context.Context, helper string) *web.Request {
 	r, ok := viewrequest.From(ctx).(*web.Request)
 	if !ok {
-		panic(fmt.Sprintf("view: %s needs the request, but the component isn't rendering for one: render it with web.View or Request.RenderView", helper))
+		panic(fmt.Sprintf("view: %s needs the request, but the component isn't rendering for one: render it with web.View or Request.RenderView, and leave it out of mail views", helper))
 	}
 
 	return r
 }
 
+// application is what a view reads from the request it renders for, or
+// from the application in a mail view.
+type application interface {
+	Config() *config.Config
+	URLs() *urls.Generator
+}
+
+func app(ctx context.Context, helper string) application {
+	a, ok := viewrequest.From(ctx).(application)
+	if !ok {
+		panic(fmt.Sprintf("view: %s needs the request or the application, but the component isn't rendering for either: render it with web.View, Request.RenderView, or a mailer", helper))
+	}
+
+	return a
+}
+
 // Config returns the application's configuration, as in
 // { view.Config(ctx).App.Name }.
 func Config(ctx context.Context) *config.Config {
-	return request(ctx, "Config").Config()
+	return app(ctx, "Config").Config()
 }
 
 // URL returns the full URL of a path in the application.
 func URL(ctx context.Context, path string) string {
-	return request(ctx, "URL").URLs().To(path)
+	return app(ctx, "URL").URLs().To(path)
 }
 
 // Route returns the URL of a named route. Give the parameters as names and
@@ -67,7 +86,7 @@ func URL(ctx context.Context, path string) string {
 // A parameter that isn't in the route's path goes in the query string. A
 // route that doesn't exist, or a missing parameter, fails the render.
 func Route(ctx context.Context, name string, params ...any) (string, error) {
-	return request(ctx, "Route").URLs().Route(name, params...)
+	return app(ctx, "Route").URLs().Route(name, params...)
 }
 
 // VendorAsset returns the URL of a file that a package serves, such as its
