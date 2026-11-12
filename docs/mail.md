@@ -114,7 +114,7 @@ A Resend template supplies the body, so the first message has no `View` or `Text
 <a name="amazon-ses"></a>
 ### Amazon SES
 
-The `ses` mailer sends through Amazon SES's API in the region in `AWS_DEFAULT_REGION`:
+The `ses` mailer sends through Amazon SES's API, in the region in `AWS_DEFAULT_REGION`, or the [region AWS finds](filesystem.md#aws-credentials) without it:
 
 ```ini
 MAIL_MAILER=ses

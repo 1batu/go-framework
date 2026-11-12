@@ -470,3 +470,17 @@ func TestS3DisksWithoutKeysUseTheDefaultChain(t *testing.T) {
 		t.Errorf("TemporaryURL = %v", err)
 	}
 }
+
+// A disk without a region uses the one the AWS SDKs find, such as AWS_REGION.
+func TestS3DisksWithoutARegionUseTheOneAWSFinds(t *testing.T) {
+	t.Setenv("AWS_REGION", "ap-south-1")
+	disk := open(t, map[string]config.Disk{"main": config.S3Disk{Bucket: "acme", Credentials: config.AWSCredentials{AccessKeyID: "AKID", SecretAccessKey: "secret"}}})
+
+	if link, err := disk.URL(t.Context(), "invoices/1.pdf"); err != nil || link != "https://acme.s3.ap-south-1.amazonaws.com/invoices/1.pdf" {
+		t.Errorf("URL = %s, %v", link, err)
+	}
+	temporary, err := disk.TemporaryURL(t.Context(), "invoices/1.pdf", time.Minute)
+	if err != nil || !strings.Contains(temporary, "%2Fap-south-1%2Fs3%2Faws4_request") {
+		t.Errorf("TemporaryURL = %s, %v", temporary, err)
+	}
+}

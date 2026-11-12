@@ -38,8 +38,9 @@ type LocalDisk struct {
 type S3Disk struct {
 	// Bucket is the bucket's name, from AWS_BUCKET.
 	Bucket string
-	// Region is the bucket's region, from AWS_DEFAULT_REGION. The default is
-	// us-east-1.
+	// Region is the bucket's region, from AWS_DEFAULT_REGION. Empty means the region
+	// the AWS SDKs find: AWS_REGION, the AWS profile's region, or the EC2
+	// instance's region, and otherwise us-east-1.
 	Region string
 	// Endpoint is the service's URL, from AWS_ENDPOINT, for a service other
 	// than Amazon S3. Empty means Amazon S3.
@@ -107,7 +108,7 @@ func filesystemsFromEnv(env *Env) Filesystems {
 	if bucket := env.String("AWS_BUCKET", ""); bucket != "" {
 		disks["s3"] = S3Disk{
 			Bucket:    bucket,
-			Region:    env.String("AWS_DEFAULT_REGION", "us-east-1"),
+			Region:    env.String("AWS_DEFAULT_REGION", ""),
 			Endpoint:  env.String("AWS_ENDPOINT", ""),
 			PathStyle: env.Bool("AWS_USE_PATH_STYLE_ENDPOINT", false),
 			URL:       env.String("AWS_URL", ""),

@@ -69,10 +69,11 @@ type Options struct {
 // Driver keeps jobs in SQS queues. Laravel doesn't create the queues, so
 // create them in AWS first.
 type Driver struct {
-	cfg      config.SQS
-	endpoint string
-	signer   aws.Signer
-	options  Options
+	cfg         config.SQS
+	endpoint    string
+	region      func() string
+	credentials aws.Provider
+	options     Options
 
 	mu   sync.Mutex
 	urls map[string]string
@@ -84,15 +85,15 @@ type Driver struct {
 func New(cfg config.SQS, options Options) *Driver {
 	options.Logger = cmp.Or(options.Logger, slog.Default())
 	options.Client = cmp.Or(options.Client, http.DefaultClient)
-	region := cmp.Or(cfg.Region, "us-east-1")
 	keys := aws.Credentials{AccessKeyID: cfg.Credentials.AccessKeyID, SecretAccessKey: cfg.Credentials.SecretAccessKey, SessionToken: cfg.Credentials.SessionToken}
 
 	return &Driver{
-		cfg:      cfg,
-		endpoint: strings.TrimRight(cmp.Or(cfg.Endpoint, "https://sqs."+region+".amazonaws.com"), "/"),
-		signer:   aws.Signer{Credentials: aws.CredentialsFor(keys), Region: region, Service: "sqs"},
-		options:  options,
-		urls:     map[string]string{},
+		cfg:         cfg,
+		endpoint:    strings.TrimRight(cfg.Endpoint, "/"),
+		region:      aws.Region(cfg.Region),
+		credentials: aws.CredentialsFor(keys),
+		options:     options,
+		urls:        map[string]string{},
 	}
 }
 
@@ -521,13 +522,15 @@ func (d *Driver) call(ctx context.Context, action string, in, out any) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint+"/", bytes.NewReader(body))
+	region := d.region()
+	endpoint := cmp.Or(d.endpoint, "https://sqs."+region+".amazonaws.com")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-amz-json-1.0")
 	req.Header.Set("X-Amz-Target", "AmazonSQS."+action)
-	if err := d.signer.Sign(ctx, req, aws.PayloadHash(body)); err != nil {
+	if err := (aws.Signer{Credentials: d.credentials, Region: region, Service: "sqs"}).Sign(ctx, req, aws.PayloadHash(body)); err != nil {
 		return fmt.Errorf("sqsqueue: couldn't sign the request: %w", err)
 	}
 	res, err := d.options.Client.Do(req)

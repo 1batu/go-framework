@@ -206,52 +206,60 @@ func checkContainerURI(raw string) error {
 	return nil
 }
 
-// fromInstance asks the EC2 instance metadata service, with a session token
-// as IMDSv2 requires.
+// fromInstance asks the EC2 instance metadata service for the instance
+// role's credentials.
 func (e environment) fromInstance(ctx context.Context) (Credentials, error) {
+	read, err := e.metadata(ctx)
+	if err != nil {
+		return Credentials{}, err
+	}
+	roles, err := read("iam/security-credentials/")
+	role, _, _ := strings.Cut(strings.TrimSpace(string(roles)), "\n")
+	if err != nil || role == "" {
+		return Credentials{}, notLoaded{"the EC2 instance has no IAM role"}
+	}
+
+	answer, err := read("iam/security-credentials/" + url.PathEscape(role))
+	var given metadataCredentials
+	if err == nil {
+		err = json.Unmarshal(answer, &given)
+	}
+	if err != nil {
+		return Credentials{}, fmt.Errorf("aws: the EC2 instance metadata service: %w", err)
+	}
+
+	return given.credentials()
+}
+
+// metadata starts a session with the EC2 instance metadata service, as
+// IMDSv2 requires, and returns a function that reads a path under
+// /latest/meta-data/ with the session's token. It fails with notLoaded when
+// the service is turned off or doesn't answer.
+func (e environment) metadata(ctx context.Context) (func(path string) ([]byte, error), error) {
 	if strings.EqualFold(e.getenv("AWS_EC2_METADATA_DISABLED"), "true") {
-		return Credentials{}, notLoaded{"AWS_EC2_METADATA_DISABLED is true"}
+		return nil, notLoaded{"AWS_EC2_METADATA_DISABLED is true"}
 	}
 	endpoint := strings.TrimRight(cmp.Or(e.getenv("AWS_EC2_METADATA_SERVICE_ENDPOINT"), "http://169.254.169.254"), "/")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint+"/latest/api/token", nil)
 	if err != nil {
-		return Credentials{}, err
+		return nil, err
 	}
 	req.Header.Set("X-Aws-Ec2-Metadata-Token-Ttl-Seconds", "21600")
 	token, err := fetchText(e.local, req)
 	if err != nil {
-		return Credentials{}, notLoaded{"the EC2 instance metadata service didn't answer: " + err.Error()}
+		return nil, notLoaded{"the EC2 instance metadata service didn't answer: " + err.Error()}
 	}
 
-	get := func(path string) (*http.Request, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/latest/meta-data/iam/security-credentials/"+path, nil)
-		if err == nil {
-			req.Header.Set("X-Aws-Ec2-Metadata-Token", token)
+	return func(path string) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/latest/meta-data/"+path, nil)
+		if err != nil {
+			return nil, err
 		}
+		req.Header.Set("X-Aws-Ec2-Metadata-Token", token)
 
-		return req, err
-	}
-	req, err = get("")
-	if err != nil {
-		return Credentials{}, err
-	}
-	roles, err := fetchText(e.local, req)
-	role, _, _ := strings.Cut(strings.TrimSpace(roles), "\n")
-	if err != nil || role == "" {
-		return Credentials{}, notLoaded{"the EC2 instance has no IAM role"}
-	}
-
-	req, err = get(url.PathEscape(role))
-	if err != nil {
-		return Credentials{}, err
-	}
-	var answer metadataCredentials
-	if err := fetchJSON(e.local, req, &answer); err != nil {
-		return Credentials{}, fmt.Errorf("aws: the EC2 instance metadata service: %w", err)
-	}
-
-	return answer.credentials()
+		return send(e.local, req)
+	}, nil
 }
 
 // metadataCredentials are what the ECS and EC2 metadata endpoints answer.

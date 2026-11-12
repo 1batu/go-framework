@@ -113,3 +113,20 @@ func TestATransportWithoutKeysSignsWithTheDefaultChain(t *testing.T) {
 		t.Errorf("authorization %s, token %s", authorization, token)
 	}
 }
+
+// A transport without a region signs for the one the AWS SDKs find, such as
+// AWS_REGION.
+func TestSendFindsTheRegion(t *testing.T) {
+	var authorization string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization = r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, `{"MessageId":"ses-1"}`)
+	}))
+	defer srv.Close()
+	t.Setenv("AWS_REGION", "ap-south-1")
+
+	err := ses.New(config.SES{AccessKeyID: "AKID", SecretAccessKey: "secret", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
+	if err != nil || !strings.Contains(authorization, "/ap-south-1/ses/aws4_request") {
+		t.Errorf("Send = %v, signed with %q", err, authorization)
+	}
+}

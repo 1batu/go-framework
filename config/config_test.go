@@ -65,7 +65,7 @@ func TestDefault(t *testing.T) {
 			Mailer:      "log",
 			FromAddress: "hello@example.com",
 			FromName:    "Laravel",
-			SES:         config.SES{Region: "us-east-1"},
+			SES:         config.SES{},
 			SMTP:        config.SMTP{Host: "127.0.0.1", Port: 2525},
 		},
 		Hashing: config.Hashing{Rounds: 12},
@@ -74,7 +74,7 @@ func TestDefault(t *testing.T) {
 			Default: "sync",
 			Connections: map[string]config.QueueConnection{
 				"database": {Driver: "database", Table: "jobs", Queue: "default"},
-				"sqs":      {Driver: "sqs", Queue: "default", SQS: config.SQS{Region: "us-east-1"}},
+				"sqs":      {Driver: "sqs", Queue: "default", SQS: config.SQS{}},
 				"redis":    {Driver: "redis", Connection: "default", Queue: "default"},
 				"sync":     {Driver: "sync", Queue: "default"},
 				"discard":  {Driver: "discard", Queue: "default"},
