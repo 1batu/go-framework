@@ -90,7 +90,7 @@ func New(cfg config.SQS, options Options) *Driver {
 	return &Driver{
 		cfg:         cfg,
 		endpoint:    strings.TrimRight(cfg.Endpoint, "/"),
-		region:      aws.Region(cfg.Region),
+		region:      aws.Region(cfg.Region, cfg.Endpoint),
 		credentials: aws.CredentialsFor(keys),
 		options:     options,
 		urls:        map[string]string{},

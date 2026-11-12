@@ -54,7 +54,7 @@ func newS3(cfg config.S3Disk) (driver, error) {
 	if cfg.Endpoint != "" && !cfg.PathStyle && strings.ContainsAny(cfg.Bucket, "./_") {
 		return nil, fmt.Errorf("the bucket %s can't be part of a host name: set AWS_USE_PATH_STYLE_ENDPOINT", cfg.Bucket)
 	}
-	region, keys := aws.Region(cfg.Region), cfg.Credentials
+	region, keys := aws.Region(cfg.Region, cfg.Endpoint), cfg.Credentials
 
 	return &s3{
 		bucket:   cfg.Bucket,

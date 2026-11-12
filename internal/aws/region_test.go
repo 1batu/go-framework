@@ -56,10 +56,36 @@ func TestRegionComesFromTheEnvironmentThenTheProfileThenTheInstance(t *testing.T
 			env := testEnvironment(t, tt.vars)
 			writeFile(t, env.home, ".aws/config", tt.profiles)
 
-			if got, final := env.findRegion(t.Context()); got != tt.want || final != tt.wantFinal {
+			if got, final := env.findRegion(t.Context(), false); got != tt.want || final != tt.wantFinal {
 				t.Errorf("findRegion() = %q, %t; want %q, %t", got, final, tt.want, tt.wantFinal)
 			}
 		})
+	}
+}
+
+// A client with an endpoint of its own, such as Cloudflare R2, never asks
+// the metadata service, even on an instance whose service would answer.
+func TestRegionOfACustomEndpointDoesntAskTheMetadataService(t *testing.T) {
+	asked := 0
+	imds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		if r.Method == http.MethodPut {
+			fmt.Fprint(w, "imds-token")
+			return
+		}
+		fmt.Fprint(w, "ap-southeast-2")
+	}))
+	t.Cleanup(imds.Close)
+	env := testEnvironment(t, map[string]string{"AWS_REGION": "", "AWS_EC2_METADATA_DISABLED": "", "AWS_EC2_METADATA_SERVICE_ENDPOINT": imds.URL})
+	cache := &regionCache{env: env, offAWS: true}
+
+	if got := cache.get(); got != "us-east-1" || !cache.final || asked != 0 {
+		t.Errorf("get() = %q, final %t, after %d metadata requests; want us-east-1, final, and no requests", got, cache.final, asked)
+	}
+
+	configured := testEnvironment(t, map[string]string{"AWS_REGION": "auto", "AWS_EC2_METADATA_DISABLED": "", "AWS_EC2_METADATA_SERVICE_ENDPOINT": imds.URL})
+	if got, _ := configured.findRegion(t.Context(), true); got != "auto" || asked != 0 {
+		t.Errorf("with AWS_REGION=auto, findRegion() = %q after %d metadata requests; want auto and none", got, asked)
 	}
 }
 
