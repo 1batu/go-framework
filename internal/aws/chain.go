@@ -74,10 +74,16 @@ func systemEnvironment() environment {
 // was asked for and fails shouldn't hand over to another identity.
 type notLoaded struct {
 	reason string
+	// cause is the error that left the provider with nothing, if any.
+	cause error
 }
 
 func (e notLoaded) Error() string {
 	return "aws: " + e.reason
+}
+
+func (e notLoaded) Unwrap() error {
+	return e.cause
 }
 
 // required turns a provider having nothing to offer into a failure, for a
@@ -126,7 +132,7 @@ func (e environment) fromEnvironment(context.Context) (Credentials, error) {
 	id, secret := e.getenv("AWS_ACCESS_KEY_ID"), e.getenv("AWS_SECRET_ACCESS_KEY")
 	switch {
 	case id == "" && secret == "":
-		return Credentials{}, notLoaded{"AWS_ACCESS_KEY_ID isn't set"}
+		return Credentials{}, notLoaded{reason: "AWS_ACCESS_KEY_ID isn't set"}
 	case id == "" || secret == "":
 		return Credentials{}, errors.New("aws: set both AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or neither")
 	}
@@ -138,7 +144,7 @@ func (e environment) fromWebIdentity(ctx context.Context) (Credentials, error) {
 	tokenFile, role := e.getenv("AWS_WEB_IDENTITY_TOKEN_FILE"), e.getenv("AWS_ROLE_ARN")
 	switch {
 	case tokenFile == "" && role == "":
-		return Credentials{}, notLoaded{"AWS_WEB_IDENTITY_TOKEN_FILE isn't set"}
+		return Credentials{}, notLoaded{reason: "AWS_WEB_IDENTITY_TOKEN_FILE isn't set"}
 	case tokenFile == "" || role == "":
 		return Credentials{}, errors.New("aws: set both AWS_WEB_IDENTITY_TOKEN_FILE and AWS_ROLE_ARN, or neither")
 	}
@@ -158,7 +164,7 @@ func (e environment) fromContainer(ctx context.Context) (Credentials, error) {
 		}
 		link = full
 	} else {
-		return Credentials{}, notLoaded{"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI and AWS_CONTAINER_CREDENTIALS_FULL_URI aren't set"}
+		return Credentials{}, notLoaded{reason: "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI and AWS_CONTAINER_CREDENTIALS_FULL_URI aren't set"}
 	}
 
 	token := e.getenv("AWS_CONTAINER_AUTHORIZATION_TOKEN")
@@ -216,7 +222,7 @@ func (e environment) fromInstance(ctx context.Context) (Credentials, error) {
 	roles, err := read("iam/security-credentials/")
 	role, _, _ := strings.Cut(strings.TrimSpace(string(roles)), "\n")
 	if err != nil || role == "" {
-		return Credentials{}, notLoaded{"the EC2 instance has no IAM role"}
+		return Credentials{}, notLoaded{reason: "the EC2 instance has no IAM role"}
 	}
 
 	answer, err := read("iam/security-credentials/" + url.PathEscape(role))
@@ -231,13 +237,17 @@ func (e environment) fromInstance(ctx context.Context) (Credentials, error) {
 	return given.credentials()
 }
 
+func (e environment) metadataDisabled() bool {
+	return strings.EqualFold(e.getenv("AWS_EC2_METADATA_DISABLED"), "true")
+}
+
 // metadata starts a session with the EC2 instance metadata service, as
 // IMDSv2 requires, and returns a function that reads a path under
 // /latest/meta-data/ with the session's token. It fails with notLoaded when
 // the service is turned off or doesn't answer.
 func (e environment) metadata(ctx context.Context) (func(path string) ([]byte, error), error) {
-	if strings.EqualFold(e.getenv("AWS_EC2_METADATA_DISABLED"), "true") {
-		return nil, notLoaded{"AWS_EC2_METADATA_DISABLED is true"}
+	if e.metadataDisabled() {
+		return nil, notLoaded{reason: "AWS_EC2_METADATA_DISABLED is true"}
 	}
 	endpoint := strings.TrimRight(cmp.Or(e.getenv("AWS_EC2_METADATA_SERVICE_ENDPOINT"), "http://169.254.169.254"), "/")
 
@@ -248,7 +258,7 @@ func (e environment) metadata(ctx context.Context) (func(path string) ([]byte, e
 	req.Header.Set("X-Aws-Ec2-Metadata-Token-Ttl-Seconds", "21600")
 	token, err := fetchText(e.local, req)
 	if err != nil {
-		return nil, notLoaded{"the EC2 instance metadata service didn't answer: " + err.Error()}
+		return nil, notLoaded{reason: "the EC2 instance metadata service didn't answer: " + err.Error(), cause: err}
 	}
 
 	return func(path string) ([]byte, error) {

@@ -127,7 +127,7 @@ func (e environment) fromProfile(ctx context.Context) (Credentials, error) {
 			return Credentials{}, fmt.Errorf("aws: AWS_PROFILE is set to %s, which isn't a profile in %s or %s", name, e.path("AWS_CONFIG_FILE", "config"), e.path("AWS_SHARED_CREDENTIALS_FILE", "credentials"))
 		}
 
-		return Credentials{}, notLoaded{"the shared config and credentials files have no default profile"}
+		return Credentials{}, notLoaded{reason: "the shared config and credentials files have no default profile"}
 	}
 
 	return e.profileCredentials(ctx, p, name, nil, explicit)
@@ -202,7 +202,7 @@ func (e environment) profileCredentials(ctx context.Context, p profiles, name st
 		return Credentials{}, fmt.Errorf("aws: the %s profile has no credentials", name)
 	}
 
-	return Credentials{}, notLoaded{"the default profile has no credentials"}
+	return Credentials{}, notLoaded{reason: "the default profile has no credentials"}
 }
 
 // fromSSO trades the token that `aws sso login` cached for the profile's

@@ -143,7 +143,7 @@ A login from `aws sso login` lasts as long as your SSO administrator allows, eig
 > [!NOTE]
 > A profile that needs an MFA code can't sign a server's requests.
 
-The region works the same way. `AWS_DEFAULT_REGION` sets it when you give it one. Otherwise, Laravel looks where the AWS command line tool does: `AWS_REGION`, then the `region` in the profile, then the EC2 instance metadata service, for the instance's own region. Without any of them, the region is `us-east-1`. Laravel looks the region up the first time the disk needs it, so an application that never touches S3 doesn't wait for the metadata service.
+The region works the same way. `AWS_DEFAULT_REGION` sets it when you give it one. Otherwise, Laravel looks where the AWS command line tool does: `AWS_REGION`, then the `region` in the profile, then the EC2 instance metadata service, for the instance's own region. Without any of them, the region is `us-east-1`. Laravel looks the region up the first time the disk needs it, so an application that never touches S3 doesn't wait for the metadata service. If the metadata service fails to answer, Laravel uses `us-east-1` for that request and asks again a minute later.
 
 <a name="read-through-disks"></a>
 ### Read-through disks
