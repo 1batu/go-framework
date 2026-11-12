@@ -30,7 +30,7 @@
 
 Most applications email their users, such as an order confirmation when an order ships or a link that resets a forgotten password. With package `mail`, you describe each kind of email as a mailable, a type whose `Build` method returns the message to send, with a [templ](views.md) view as its body. Then you send it through Resend, Amazon SES, an SMTP server, or a transport of your own.
 
-Laravel renders the view, generates a plain text version of it, checks every address and header, and hands the result to the mailer's transport. A handler sends with `r.Mailer()`:
+Laravel renders the view, generates a plain text version of it, and hands the email to the mailer's transport. A handler sends with `r.Mailer()`:
 
 ```go
 err := r.Mailer().To(customer).Send(r.Context(), mails.OrderShipped{Order: order})
@@ -72,8 +72,6 @@ To send one email through a mailer other than the default, such as `ses`, call `
 err := r.Mailer().Use("ses").To(customer).Send(r.Context(), mails.OrderShipped{Order: order})
 ```
 
-`Use` panics when the application has no mailer with that name, since a misspelled name is a mistake in the program.
-
 <a name="resend"></a>
 ### Resend
 
@@ -83,8 +81,6 @@ err := r.Mailer().Use("ses").To(customer).Send(r.Context(), mails.OrderShipped{O
 MAIL_MAILER=resend
 RESEND_KEY=re_123
 ```
-
-Each email's ID goes to Resend as an idempotency key, so a send that you retry after a network error doesn't deliver the email twice.
 
 <a name="transport-options"></a>
 #### Templates and topics
@@ -114,7 +110,7 @@ A Resend template supplies the body, so the first message has no `View` or `Text
 <a name="amazon-ses"></a>
 ### Amazon SES
 
-The `ses` mailer sends through Amazon SES's API, in the region in `AWS_DEFAULT_REGION`, or the [region AWS finds](filesystem.md#aws-credentials) without it:
+The `ses` mailer sends through Amazon SES's API, in the region that `AWS_DEFAULT_REGION` names:
 
 ```ini
 MAIL_MAILER=ses
@@ -122,7 +118,9 @@ AWS_DEFAULT_REGION=us-east-1
 SES_CONFIGURATION_SET=transactional
 ```
 
-On a server with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, that's all it needs: Laravel finds the role's credentials the way an [S3 disk](filesystem.md#aws-credentials) does. Elsewhere, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or name a profile with `AWS_PROFILE`. `SES_CONFIGURATION_SET` is optional, and SES only sends from addresses and domains that you've verified with it.
+On a server with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, that's all it needs, because Laravel finds the role's credentials the way an [S3 disk](filesystem.md#aws-credentials) does. Elsewhere, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or name a profile with `AWS_PROFILE`. Without `AWS_DEFAULT_REGION`, Laravel looks for the region where the AWS command line tool does: `AWS_REGION`, then the profile's `region`, then the EC2 instance's own region, and otherwise `us-east-1`.
+
+`SES_CONFIGURATION_SET` is optional. SES only sends from addresses and domains that you've verified with it.
 
 <a name="smtp"></a>
 ### SMTP
@@ -277,7 +275,7 @@ Package `mail` holds components for the parts most emails share:
 <a name="plain-text-versions"></a>
 ### Plain text versions
 
-Some people read email as plain text, and spam filters trust an email more when it has a text body. Laravel generates one from every view. It renders the view a second time, with simpler markup for each component, then converts the result to text. The order email above becomes:
+Some people read email as plain text, and spam filters trust an email more when it has a text body, so Laravel generates one from every view. The order email above becomes:
 
 ```text
 Acme: https://acme.test
@@ -294,7 +292,7 @@ Track your order: https://acme.test/orders/42
 © Acme. All rights reserved.
 ```
 
-During the second render, `mail.IsText(ctx)` is true, so your own views may leave out markup that has no place in text:
+Laravel renders the view a second time to make the text, and `mail.IsText(ctx)` is true during that render, so your own views may leave out markup that has no place in text:
 
 ```templ
 if !mail.IsText(ctx) {
@@ -442,9 +440,9 @@ if err := r.Mailer().To(customer).Queue(r.Context(), mails.OrderShipped{Order: o
 }
 ```
 
-`Queue` renders the email now, so a view that fails to render, an invalid address, or an email without recipients fails in the code that queues, as with `Send`. The job holds the rendered email, encrypted with your application key, along with the mailer's name and the mailable's type, such as `mails.OrderShipped`, which stay readable, so the worker's log and a failed job's payload show which email it was. A worker decrypts it with the current key or one of `APP_PREVIOUS_KEYS`, and sends it through the same mailer. The job tries three times, ten seconds and then a minute apart. When the provider rejects the email for good, such as Resend's 422 or an SMTP server's 550 for an address that doesn't exist, the job fails without another try, and you'll find it with `queue:failed`.
+`Queue` renders the email now, so a view that fails to render or an email without recipients fails in the code that queues, as with `Send`. The job holds the rendered email, encrypted with your application key, and a worker sends it through the same mailer. It tries three times, ten seconds and then a minute apart. When the provider rejects the email for good, such as an address that doesn't exist, the job fails without another try, and you'll find it with `queue:failed`.
 
-Since the worker sends the email later, attachments hold where their file is, not the file itself. The worker reads files from `AttachFile`, storage disks from `AttachDisk`, and URLs from `AttachURL` when it sends, and `AttachData` keeps its bytes in the job. An attachment from `AttachFS` can't be stored, so `Queue` fails for it: attach the file with `AttachDisk`, `AttachFile`, or `AttachData` instead.
+The job holds where each attachment's file is, not the file, so the file must still be there when the worker sends. `AttachData` is the exception, and keeps its bytes in the job. `Queue` fails for an attachment from `AttachFS`, which it can't store, so attach the file with `AttachDisk`, `AttachFile`, or `AttachData` instead.
 
 Queued email goes to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. `OnConnection`, `OnQueue`, and `Delay` change them for one email, and `Delay` holds the email before a worker may send it:
 
@@ -528,7 +526,7 @@ These functions cover the places a file comes from:
 | `AttachFS(fsys, name)` | A file in any `fs.FS`, such as files you embed | When the email sends |
 | `AttachURL(url)` | A file at an HTTPS URL. Resend fetches it itself, and other transports download it | When the email sends |
 
-`As` sets the file name that the recipient sees, and `WithMime` the content type, as in `mail.AttachDisk("s3", "contracts/8f3a.pdf").As("Contract.pdf")`. The name defaults to the last part of the path or URL, and the content type to the one the name suggests. An email's attachments may hold up to 25 MiB together. Prefer `AttachDisk` to `AttachFS` for a file on a disk: an email holds the disk's name and the file's path rather than the file, so it encodes to JSON, while an `fs.FS` has no name to encode.
+`As` sets the file name that the recipient sees, and `WithMime` the content type, as in `mail.AttachDisk("s3", "contracts/8f3a.pdf").As("Contract.pdf")`. The name defaults to the last part of the path or URL, and the content type to the one the name suggests. An email's attachments may hold up to 25 MiB together. For a file on a storage disk, use `AttachDisk` rather than `AttachFS`, so you may [queue the email](#queueing-mail).
 
 An [uploaded file](requests.md) is deleted once the response has been sent, so attach it with `AttachFile(upload.Path()).As(upload.Name)` only when you send before the handler returns.
 
@@ -625,15 +623,20 @@ stream, ok, err := mail.Option[MessageStream](email)
 
 The option's value must encode to JSON, since an email that waits in a queue holds its options as JSON.
 
-Add the transport as a mailer in `Options.Mailers`, under the name `MAIL_MAILER` selects:
+Add the transport as a mailer in `Options.Mailers`, under the name `MAIL_MAILER` selects. [Your own settings](configuration.md#your-own-settings) shows how to read your own variables, such as the API token:
 
 ```go
 // bootstrap/app.go
-return laravel.Options{
-	Mailers: map[string]mail.Transport{
-		"postmark": mails.Postmark{Token: env.String("POSTMARK_TOKEN", "")},
-	},
-	// ...
+func Options() laravel.Options {
+	env := config.ReadEnv(config.Root())
+
+	return laravel.Options{
+		Config: config.FromEnv(env),
+		Mailers: map[string]mail.Transport{
+			"postmark": mails.Postmark{Token: env.String("POSTMARK_TOKEN", "")},
+		},
+		// ...
+	}
 }
 ```
 
