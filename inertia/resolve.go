@@ -2,6 +2,7 @@ package inertia
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -37,6 +38,25 @@ type metadata struct {
 	RescuedProps   []string            `json:"rescuedProps,omitempty"`
 	OnceProps      map[string]onceProp `json:"onceProps,omitempty"`
 	ScrollProps    map[string]scroll   `json:"scrollProps,omitempty"`
+	LiveProps      map[string]liveProp `json:"liveProps,omitempty"`
+}
+
+// liveProp is the broadcast events that make the client reload a prop.
+type liveProp struct {
+	Listeners []liveListener `json:"listeners"`
+	Throttle  *int64         `json:"throttle,omitzero"`
+}
+
+// liveListener is the events on one channel that a live prop listens for.
+type liveListener struct {
+	Channel liveChannel `json:"channel"`
+	Events  []string    `json:"events"`
+}
+
+// liveChannel is a channel's name, without its prefix, and its type.
+type liveChannel struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
 // scroll is where an infinite scroll prop's page sits among its pages.
@@ -78,7 +98,7 @@ func newResolver(r *web.Request, component string) *resolver {
 		inertia: r.Header.Get(headerInertia) != "",
 		reset:   list(r.Header.Get(headerReset)),
 		loaded:  list(r.Header.Get(headerExceptOnce)),
-		meta:    metadata{DeferredProps: map[string][]string{}, OnceProps: map[string]onceProp{}, ScrollProps: map[string]scroll{}},
+		meta:    metadata{DeferredProps: map[string][]string{}, OnceProps: map[string]onceProp{}, ScrollProps: map[string]scroll{}, LiveProps: map[string]liveProp{}},
 	}
 	if r.Header.Get(headerPartialComponent) == component {
 		rs.reload = &reload{only: list(r.Header.Get(headerPartialData)), except: list(r.Header.Get(headerPartialExcept))}
@@ -130,11 +150,14 @@ func (rs *resolver) props(ctx context.Context, props map[string]any, prefix stri
 
 		raw := props[key]
 		prop := asProp(raw)
+		if err := prop.checkLive(path); err != nil {
+			return nil, err
+		}
 		if rs.reload != nil && !prop.always && !parentResolved && !rs.reload.wants(path) {
 			continue
 		}
 
-		value, ok, err := rs.prop(ctx, prop, path)
+		value, ok, err := rs.prop(ctx, prop, path, parentResolved)
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +181,7 @@ func (rs *resolver) props(ctx context.Context, props map[string]any, prefix stri
 
 // prop returns the prop's value, running its Func, and reports false when
 // the page leaves it out.
-func (rs *resolver) prop(ctx context.Context, prop Prop, path string) (any, bool, error) {
+func (rs *resolver) prop(ctx context.Context, prop Prop, path string, parentResolved bool) (any, bool, error) {
 	if rs.reload == nil && rs.skipsFullVisit(prop, path) {
 		return nil, false, nil
 	}
@@ -177,7 +200,10 @@ func (rs *resolver) prop(ctx context.Context, prop Prop, path string) (any, bool
 	}
 	// A Func may return a Prop, which then takes part like one.
 	if inner, ok := value.(*Prop); ok {
-		return rs.prop(ctx, *inner, path)
+		if err := inner.checkLive(path); err != nil {
+			return nil, false, err
+		}
+		return rs.prop(ctx, *inner, path, parentResolved)
 	}
 	if prop.scroll {
 		page, ok := value.(interface {
@@ -190,6 +216,7 @@ func (rs *resolver) prop(ctx context.Context, prop Prop, path string) (any, bool
 		rs.meta.ScrollProps[path] = scroll{m.PageName, m.PreviousPage, m.NextPage, m.CurrentPage, slices.Contains(rs.reset, path)}
 	}
 	rs.collect(prop, path)
+	rs.collectLive(prop, path, parentResolved)
 
 	return value, true, nil
 }
@@ -234,9 +261,11 @@ func (rs *resolver) skipsFullVisit(prop Prop, path string) bool {
 			rs.meta.DeferredProps[prop.group] = append(rs.meta.DeferredProps[prop.group], path)
 		}
 		rs.collect(prop, path)
+		rs.collectLive(prop, path, false)
 		return true
 	case rs.inertia && rs.alreadyLoaded(prop, path):
 		rs.collectOnce(prop, path)
+		rs.collectLive(prop, path, false)
 		return true
 	}
 
@@ -285,6 +314,39 @@ func (rs *resolver) collectOnce(prop Prop, path string) {
 		once.ExpiresAt = &at
 	}
 	rs.meta.OnceProps[path] = once
+}
+
+// collectLive records a live prop's listeners. A partial reload describes
+// the props it asks for, and also those it sends without asking, as always
+// props and the props inside a resolved one are, whose listeners may have
+// changed with their values.
+func (rs *resolver) collectLive(prop Prop, path string, parentResolved bool) {
+	if prop.live == nil {
+		return
+	}
+	if rs.reload != nil && !prop.always && !parentResolved && !rs.reload.asksFor(path) {
+		return
+	}
+
+	rs.meta.LiveProps[path] = liveProp{Listeners: prop.live, Throttle: prop.throttle}
+}
+
+// checkLive fails for a live prop the client couldn't follow.
+func (p Prop) checkLive(path string) error {
+	switch {
+	case p.live == nil && p.liveErrs == nil && p.throttle == nil:
+		return nil
+	case len(p.liveErrs) > 0:
+		return fmt.Errorf("inertia: the live prop %s: %w", path, errors.Join(p.liveErrs...))
+	case p.live == nil:
+		return fmt.Errorf("inertia: the prop %s has a Throttle but isn't live: give it Live or LiveOn", path)
+	}
+	// A reload would merge into the old value instead of replacing it.
+	if p.merge != noMerge || p.scroll {
+		return fmt.Errorf("inertia: the prop %s is live, and live props can't merge", path)
+	}
+
+	return nil
 }
 
 // wants reports whether the reload asks for the prop at path or for a prop

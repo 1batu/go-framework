@@ -3,6 +3,7 @@ package laravel_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +11,10 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/internal/testviews"
@@ -555,6 +558,73 @@ func TestServerSideRenderingFillsTheRootView(t *testing.T) {
 			AssertInertia("Welcome")
 		if reported == nil || !strings.Contains(reported.Error(), "server-side rendering at "+url) {
 			t.Errorf("for the SSR server at %s, the report was %v", url, reported)
+		}
+	}
+}
+
+type orderUpdated struct{ ID int64 }
+
+func (e orderUpdated) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("orders.%d", e.ID)), broadcast.Public("orders")}
+}
+
+func (orderUpdated) BroadcastAs() string { return "order.updated" }
+
+type orderShipped struct{ ID int64 }
+
+func (e orderShipped) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("orders.%d", e.ID))}
+}
+
+type nowhere struct{}
+
+func (nowhere) BroadcastOn() []broadcast.Channel { return nil }
+
+func TestALivePropTellsTheClientWhichBroadcastsReloadIt(t *testing.T) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
+		route.Get("/orders/42", func(r *web.Request) *web.Response {
+			return inertia.Render("Orders/Show", inertia.Props{
+				"order": inertia.Optional(func(context.Context) (any, error) { return "shipped", nil }).
+					Live(orderUpdated{ID: 42}).Live(orderShipped{ID: 42}, orderUpdated{ID: 42}),
+				"orders":   inertia.Defer(func(context.Context) (any, error) { return 3, nil }).LiveOn(broadcast.Presence("warehouse"), orderShipped{}).Throttle(5 * time.Second),
+				"count":    inertia.Live(1, orderShipped{ID: 42}),
+				"customer": "Taylor",
+			})
+		})
+	}})
+
+	page := client.Get("/orders/42").AssertOK().AssertPropMissing("order").AssertProp("count", 1).
+		AssertSee(`"liveProps":{` +
+			`"count":{"listeners":[{"channel":{"name":"orders.42","type":"private"},"events":["orderShipped"]}]},` +
+			`"order":{"listeners":[{"channel":{"name":"orders.42","type":"private"},"events":["order.updated","orderShipped"]},{"channel":{"name":"orders","type":"public"},"events":["order.updated"]}]},` +
+			`"orders":{"listeners":[{"channel":{"name":"warehouse","type":"presence"},"events":["orderShipped"]}],"throttle":5000}}`)
+
+	// The reload a broadcast makes describes only the props it reloads.
+	page.ReloadOnly("order").AssertProp("order", "shipped").AssertPropMissing("count").
+		AssertJSONPath("liveProps", map[string]any{"order": map[string]any{"listeners": []any{
+			map[string]any{"channel": map[string]any{"name": "orders.42", "type": "private"}, "events": []any{"order.updated", "orderShipped"}},
+			map[string]any{"channel": map[string]any{"name": "orders", "type": "public"}, "events": []any{"order.updated"}},
+		}}})
+	page.ReloadOnly("customer").AssertDontSee(`"liveProps"`)
+}
+
+func TestALivePropTheClientCantFollowFailsThePage(t *testing.T) {
+	for name, prop := range map[string]*inertia.Prop{
+		"an event without channels": inertia.Live(1, nowhere{}),
+		"merging":                   inertia.Merge([]int{1}).Live(orderShipped{ID: 1}),
+		"no events":                 inertia.Live(1),
+		"a throttle alone":          inertia.Always(1).Throttle(time.Second),
+		"an invalid channel":        inertia.Always(1).LiveOn(broadcast.Private("orders 42"), orderShipped{}),
+	} {
+		client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
+			route.Get("/orders", func(r *web.Request) *web.Response {
+				return inertia.Render("Orders/Index", inertia.Props{"orders": prop})
+			})
+		}})
+
+		res := client.Get("/orders").AssertStatus(http.StatusInternalServerError)
+		if !strings.Contains(res.Body, "orders") || !strings.Contains(res.Body, "live") {
+			t.Errorf("a live prop with %s fails with %q", name, res.Body)
 		}
 	}
 }

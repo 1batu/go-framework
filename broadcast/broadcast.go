@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -158,6 +159,7 @@ func isAlphanumeric(r rune) bool {
 //	BroadcastVia() string  // the connection to publish through, instead of the default
 //	BroadcastNow() bool    // true publishes at once, without the queue
 //	BroadcastQueue() (connection, queue string) // where its job goes, or "" for the default
+//	BroadcastProps() any   // new values for the Inertia live props that listen for it, by prop path
 //
 // The payload must encode as a JSON object, which every subscriber
 // receives, so it should hold only what each of them may see.
@@ -284,10 +286,7 @@ func (b *Broadcaster) Event(ctx context.Context, event Event) error {
 		return nil
 	}
 
-	name := typeName(event)
-	if named, ok := event.(interface{ BroadcastAs() string }); ok {
-		name = named.BroadcastAs()
-	}
+	name := EventName(event)
 	var payload any = event
 	if shaped, ok := event.(interface{ BroadcastWith() any }); ok {
 		payload = shaped.BroadcastWith()
@@ -297,7 +296,11 @@ func (b *Broadcaster) Event(ctx context.Context, event Event) error {
 		connection = via.BroadcastVia()
 	}
 
-	message, err := b.message(ctx, connection, event, name, channels, payload)
+	var props any
+	if live, ok := event.(interface{ BroadcastProps() any }); ok {
+		props = live.BroadcastProps()
+	}
+	message, err := b.message(ctx, connection, event, name, channels, payload, props)
 	if err != nil {
 		return err
 	}
@@ -322,7 +325,7 @@ func (b *Broadcaster) Event(ctx context.Context, event Event) error {
 //
 // It fails as [Broadcaster.Event] does.
 func (b *Broadcaster) Send(ctx context.Context, channel Channel, name string, payload any) error {
-	message, err := b.message(ctx, b.Default, nil, name, []Channel{channel}, payload)
+	message, err := b.message(ctx, b.Default, nil, name, []Channel{channel}, payload, nil)
 	if err != nil {
 		return err
 	}
@@ -333,7 +336,7 @@ func (b *Broadcaster) Send(ctx context.Context, channel Channel, name string, pa
 // SendNow publishes a message as [Broadcaster.Send] does, but at once,
 // without the queue, and returns the connection's error.
 func (b *Broadcaster) SendNow(ctx context.Context, channel Channel, name string, payload any) error {
-	message, err := b.message(ctx, b.Default, nil, name, []Channel{channel}, payload)
+	message, err := b.message(ctx, b.Default, nil, name, []Channel{channel}, payload, nil)
 	if err != nil {
 		return err
 	}
@@ -367,8 +370,9 @@ func (b *Broadcaster) enqueue(ctx context.Context, queued QueuedMessage) error {
 }
 
 // message checks a broadcast and returns it as a message that leaves out
-// the socket ctx names.
-func (b *Broadcaster) message(ctx context.Context, connection string, event any, name string, channels []Channel, payload any) (Message, error) {
+// the socket ctx names. Non-empty props join the payload for Inertia's live
+// props.
+func (b *Broadcaster) message(ctx context.Context, connection string, event any, name string, channels []Channel, payload, props any) (Message, error) {
 	for _, channel := range channels {
 		if err := channel.Validate(); err != nil {
 			return Message{}, err
@@ -383,6 +387,11 @@ func (b *Broadcaster) message(ctx context.Context, connection string, event any,
 	}
 	if len(data) == 0 || data[0] != '{' {
 		return Message{}, fmt.Errorf("broadcast: the payload of %s must be a JSON object, not %s", name, data)
+	}
+	if props != nil {
+		if data, err = withProps(name, data, props); err != nil {
+			return Message{}, err
+		}
 	}
 	socket, err := exceptedSocket(ctx)
 	if err != nil {
@@ -409,6 +418,62 @@ func (b *Broadcaster) connection(name string) (Connection, error) {
 	}
 
 	return conn, nil
+}
+
+// EventName returns the name that subscribers listen for event as: what
+// its BroadcastAs method returns, or else its type's name, without its
+// package, as in OrderShipped.
+func EventName(event Event) string {
+	if named, ok := event.(interface{ BroadcastAs() string }); ok {
+		return named.BroadcastAs()
+	}
+
+	return typeName(event)
+}
+
+// inertiaKey is the payload key that holds the values of Inertia's live
+// props, as {"props": {...}}, which Inertia's client reads.
+const inertiaKey = "__inertia"
+
+// withProps returns the payload with props, which must encode as a JSON
+// object, under the key Inertia's client reads. An empty object leaves the
+// payload as it was.
+func withProps(name string, data jsontext.Value, props any) (jsontext.Value, error) {
+	encoded, err := json.Marshal(props)
+	if err != nil {
+		return nil, fmt.Errorf("broadcast: the Inertia props of %s don't encode as JSON: %w", name, err)
+	}
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal(encoded, &fields); err != nil || fields == nil {
+		return nil, fmt.Errorf("broadcast: the Inertia props of %s must be a JSON object, not %s", name, encoded)
+	}
+	if len(fields) == 0 {
+		return data, nil
+	}
+	var payload map[string]jsontext.Value
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, fmt.Errorf("broadcast: the payload of %s: %w", name, err)
+	}
+	if _, ok := payload[inertiaKey]; ok {
+		return nil, fmt.Errorf("broadcast: the payload of %s has a %s field, which Inertia's live props use: rename it", name, inertiaKey)
+	}
+
+	envelope, err := json.Marshal(map[string]jsontext.Value{"props": encoded})
+	if err != nil {
+		return nil, err
+	}
+	combined := slices.Clone(data)
+	if err := combined.Compact(); err != nil {
+		return nil, err
+	}
+	combined = combined[:len(combined)-1]
+	if len(payload) > 0 {
+		combined = append(combined, ',')
+	}
+	combined = append(combined, `"`+inertiaKey+`":`...)
+	combined = append(combined, envelope...)
+
+	return append(combined, '}'), nil
 }
 
 // typeName is the name of event's type, without its package, as in
