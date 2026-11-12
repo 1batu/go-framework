@@ -228,8 +228,8 @@ func New(options Options) (*App, error) {
 	// listeners run. A failed broadcast doesn't stop them: a WebSocket push
 	// mustn't cost the email another listener sends.
 	broadcaster, broadcastErr := newBroadcaster(cfg, logger, options.Broadcast)
-	listeners := append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(app, slices.Concat(packages.listeners, options.Listeners))...)
-	events := event.New(listeners, options.EventFake)
+	listeners := slices.Concat(packages.listeners, options.Listeners)
+	events := event.New(append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(app, listeners)...), options.EventFake)
 	conn = conn.WithEvents(events)
 	for name, other := range connections {
 		connections[name] = other.WithEvents(events)
@@ -284,7 +284,8 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat([]any{deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs), packages.queueConnections, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat([]any{deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	listenersErr := checkListeners(listeners, jobQueue)
 	mailer, mailErr := newMailer(cfg, logger, router, disks, app, packages.mailers, options)
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
@@ -292,7 +293,7 @@ func New(options Options) (*App, error) {
 		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()

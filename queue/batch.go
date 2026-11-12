@@ -124,7 +124,9 @@ func (b *PendingBatch) Dispatch(ctx context.Context) (BatchID, error) {
 		return "", err
 	}
 
-	return spec.ID, b.q.dispatchBatch(ctx, spec)
+	return spec.ID, b.q.afterCommit(ctx, func(ctx context.Context) error {
+		return b.q.dispatchBatch(ctx, spec)
+	})
 }
 
 // batchSpec is a batch as the queue stores it until it's dispatched, such

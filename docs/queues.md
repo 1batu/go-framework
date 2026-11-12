@@ -12,6 +12,7 @@
     - [Connections, queues, and delays](#connections-queues-and-delays)
     - [Running a job straight away](#running-a-job-straight-away)
     - [Dispatching jobs in bulk](#dispatching-jobs-in-bulk)
+    - [Jobs and database transactions](#jobs-and-database-transactions)
 - [Retries and timeouts](#job-options)
     - [Limiting errors](#limiting-errors)
 - [Inside a job](#inside-a-job)
@@ -36,6 +37,7 @@
     - [Pausing queues](#pausing-queues)
     - [Counting jobs](#counting-jobs)
 - [Failed jobs](#failed-jobs)
+    - [Queue events](#queue-events)
 - [Writing a driver](#writing-a-driver)
 - [Testing](#testing)
     - [Faking the queue](#faking-the-queue)
@@ -50,7 +52,7 @@ While building your web application, you may have work that takes too long to do
 
 A job is a struct whose fields are the job's data, with a `Handle` method that does the work. Your handler dispatches the job with `r.Queue()`, and a worker that you start with `go run . queue:work` runs it. Laravel keeps queued jobs in your database, and the code that dispatches and handles jobs stays the same if you add a [driver of your own](#writing-a-driver).
 
-For work that only needs to wait until the response is sent, and that may be lost if the server stops, [`r.OnFinish`](context.md#running-work-after-the-response) runs it in the same process without a queue.
+For work that only needs to wait until the response is sent, and that may be lost if the server stops, [`r.OnFinish`](context.md#running-work-after-the-response) runs it in the same process without a queue. To run an [event's listener](events.md#queued-listeners) on the queue, register it with `laravel.ListenQueued`.
 
 Some features queue their work for you. [Mail](mail.md#queueing-mail) and [notifications](notifications.md#queueing-notifications) send from a worker when you call `Queue` in place of `Send`.
 
@@ -287,6 +289,26 @@ if _, err := r.Queue().OnQueue("notifications").Bulk(r.Context(), notify...); er
 ```
 
 `Bulk` returns the jobs' IDs in order. If the queue can't push a job, the jobs before it may already be on the queue. To track the jobs together, or to run code once they've all finished, use a [batch](#job-batches).
+
+<a name="jobs-and-database-transactions"></a>
+### Jobs and database transactions
+
+A worker may run a job before the transaction that dispatched it commits, or after it rolls back. Then the job finds no podcast, or processes one that doesn't exist. Inside a [transaction](database.md#transactions), dispatch through `r.Queue().In(tx)`, and the queue pushes the job once the outermost transaction commits, and drops it on a rollback:
+
+```go
+err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
+	podcast := models.Podcast{Title: r.String("title")}
+	if err := model.Create(r.Context(), tx, &podcast); err != nil {
+		return err
+	}
+
+	_, err := r.Queue().In(tx).Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
+
+	return err
+})
+```
+
+`Dispatch` returns the job's ID at once. `Bulk` and the `Dispatch` of [chains](#job-chains) and [batches](#job-batches) wait for the commit too. `DispatchSync` doesn't: it runs the job straight away, inside the transaction, and returns its error. When the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and the data stays committed, as for [work after the commit](database.md#after-commit-work). Outside a transaction, `In` dispatches straight away, so code that takes a `*db.DB` may always dispatch through it.
 
 <a name="job-options"></a>
 ## Retries and timeouts
@@ -859,6 +881,21 @@ To delete the jobs waiting on a queue, use `queue:clear`, which takes a connecti
 ```shell
 go run . queue:clear database --queue=emails
 ```
+
+<a name="queue-events"></a>
+### Queue events
+
+The worker dispatches a `queue.JobProcessed` [event](events.md) after each run of a job, with its `Outcome` and `Duration`, and a `queue.JobFailed` after a job fails for good, with its `Err`. Both hold the job's `ID`, `Name`, `Connection`, `Queue`, and `Attempt` in `Job`. Listen for them to report failures to a service of your own, or to record how long jobs take:
+
+```go
+func ReportFailedJob(ctx context.Context, app *laravel.App, e queue.JobFailed) error {
+	slog.ErrorContext(ctx, "A job failed for good.", "job", e.Job.Name, "id", e.Job.ID, "error", e.Err)
+
+	return nil
+}
+```
+
+Register it in `listeners.All` with `laravel.Listen(ReportFailedJob)`. Nothing waits for these listeners, so the worker logs their errors. Jobs on the `sync` connection run without a worker, so they dispatch neither event.
 
 <a name="writing-a-driver"></a>
 ## Writing a driver

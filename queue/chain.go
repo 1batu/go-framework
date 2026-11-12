@@ -66,7 +66,9 @@ func (c *Chain) Dispatch(ctx context.Context) (JobID, error) {
 		id = first.Job.ID
 	}
 
-	return id, c.q.dispatchChain(ctx, built, "", c.q.delay)
+	return id, c.q.afterCommit(ctx, func(ctx context.Context) error {
+		return c.q.dispatchChain(ctx, built, "", c.q.delay)
+	})
 }
 
 func (c *Chain) build() (chain, error) {

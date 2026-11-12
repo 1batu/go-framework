@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/db"
 )
 
 // Config describes the queue that [New] builds. The laravel package builds
@@ -87,6 +88,9 @@ type Queue struct {
 	connection string
 	queue      string
 	delay      time.Duration
+	// tx is the transaction whose commit the dispatches wait for, from
+	// [Queue.In].
+	tx *db.DB
 }
 
 type shared struct {
@@ -194,7 +198,9 @@ func (q *Queue) Dispatch(ctx context.Context, job any) (JobID, error) {
 	p := newPayload(e)
 	connection, queue := q.route(d)
 
-	return p.ID, q.send(ctx, p, e.value, connection, queue, q.delay)
+	return p.ID, q.afterCommit(ctx, func(ctx context.Context) error {
+		return q.send(ctx, p, e.value, connection, queue, q.delay)
+	})
 }
 
 // DispatchSync runs the job now, in this process, as a worker would run it,
@@ -219,11 +225,6 @@ func (q *Queue) DispatchSync(ctx context.Context, job any) error {
 // before it may be on the queue. To track the jobs together, use
 // [Queue.Batch].
 func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
-	type pending struct {
-		p                 *payload
-		value             any
-		connection, queue string
-	}
 	all := make([]pending, len(jobs))
 	ids := make([]JobID, len(jobs))
 	for i, job := range jobs {
@@ -236,6 +237,20 @@ func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
 		ids[i] = e.ID
 	}
 
+	return ids, q.afterCommit(ctx, func(ctx context.Context) error {
+		return q.pushAll(ctx, all)
+	})
+}
+
+// pending is a job of [Queue.Bulk], encoded and routed.
+type pending struct {
+	p                 *payload
+	value             any
+	connection, queue string
+}
+
+// pushAll pushes Bulk's jobs, grouping those of one connection and queue.
+func (q *Queue) pushAll(ctx context.Context, all []pending) error {
 	var group [][]byte
 	var target [2]string
 	flush := func() error {
@@ -263,27 +278,27 @@ func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
 		}
 		if job.p.DebounceID != "" || driver == SyncDriver {
 			if err := flush(); err != nil {
-				return ids, err
+				return err
 			}
 			if err := q.send(ctx, job.p, job.value, job.connection, job.queue, 0); err != nil {
-				return ids, err
+				return err
 			}
 			continue
 		}
 		if target != [2]string{job.connection, job.queue} {
 			if err := flush(); err != nil {
-				return ids, err
+				return err
 			}
 			target = [2]string{job.connection, job.queue}
 		}
 		data, err := job.p.encode()
 		if err != nil {
-			return ids, err
+			return err
 		}
 		group = append(group, data)
 	}
 
-	return ids, flush()
+	return flush()
 }
 
 // Sizes counts the jobs on a connection's queue. It reports false when the

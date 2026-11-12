@@ -1,6 +1,7 @@
 package laravel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -67,6 +68,13 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 		Cache:       appCache,
 		Fake:        options.QueueFake,
 		Logger:      logger,
+		// The worker's JobProcessed and JobFailed reach the application's
+		// listeners. Nothing waits for them, so their error is logged.
+		Events: func(ctx context.Context, e any) {
+			if err := app.Events().Dispatch(ctx, e); err != nil {
+				logger.ErrorContext(ctx, err.Error(), "event", fmt.Sprintf("%T", e))
+			}
+		},
 	}
 	if hasDB {
 		if !cfg.Queue.Failed.Discard {
