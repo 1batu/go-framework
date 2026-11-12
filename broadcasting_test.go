@@ -251,7 +251,7 @@ func TestTheDefaultBroadcastConnectionMustWork(t *testing.T) {
 		"a driver that isn't one": func(cfg *config.Config) {
 			cfg.Broadcasting.Connections["ably"] = config.BroadcastConnection{Driver: "ably"}
 		},
-		"an unknown queue connection": func(cfg *config.Config) { cfg.Broadcasting.QueueConnection = "redis" },
+		"an unknown queue connection": func(cfg *config.Config) { cfg.Broadcasting.QueueConnection = "nowhere" },
 	} {
 		cfg := laraveltest.Config()
 		change(cfg)
