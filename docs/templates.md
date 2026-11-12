@@ -44,7 +44,7 @@ import "app/models"
 templ PostsShow(post models.Post) {
 	<article>
 		<h1>{ post.Title }</h1>
-		<p>{ post.Excerpt(100) }</p>
+		<p>{ post.Votes } votes</p>
 	</article>
 }
 ```
@@ -58,10 +58,10 @@ To display a value, write a Go expression between single braces:
 
 ```templ
 <h1>Hello, { user.Name }</h1>
-<p>You have { strconv.Itoa(len(orders)) } orders, placed since { user.CreatedAt.Format("January 2, 2006") }.</p>
+<p>You have { len(orders) } orders, placed since { user.CreatedAt.Format("January 2, 2006") }.</p>
 ```
 
-An expression may display a string, a number, or a boolean, such as `{ len(orders) }`. Call any method or function of your own, as with `post.Excerpt(100)`. An expression may also return a string and an error, as in `{ price(order) }` when `price` returns `(string, error)`, and the error fails the render.
+An expression may display a string, a number, or a boolean, and may call any function or method, as `user.CreatedAt.Format` does here. An expression may also return a string and an error, as in `{ price(order) }` when `price` returns `(string, error)`, and the error fails the render.
 
 An attribute's value is an expression too, without quotes:
 
@@ -72,7 +72,7 @@ An attribute's value is an expression too, without quotes:
 <a name="escaping"></a>
 ### Escaping
 
-Every value is escaped for where it appears, so a comment that contains a `<script>` tag shows as text and never runs. In an attribute, it's escaped for the attribute. In an `href`, a `javascript:` URL is replaced, so a link a user typed can't run code. To display HTML you trust as it is, such as the output of your own Markdown renderer, [pass it as markup](views.md#passing-markup).
+Every value is escaped for where it appears, so a comment that contains a `<script>` tag shows as text and never runs, and a `javascript:` link that a user typed can't run code. To display HTML you trust as it is, such as the output of your own Markdown renderer, [pass it as markup](views.md#passing-markup).
 
 <a name="passing-data-to-scripts"></a>
 ### Passing data to scripts
@@ -311,7 +311,7 @@ templ Button(attrs templ.Attributes) {
 <button class="btn mr-2" data-order="42" disabled type="submit">Ship order</button>
 ```
 
-`true` displays the bare name, as in `disabled`, and `false` leaves the attribute out. The attributes are escaped like any other value, and templ refuses event handlers such as `onclick` given as plain strings.
+`true` displays the bare name, as in `disabled`, and `false` leaves the attribute out. The attributes are escaped like any other value.
 
 <a name="laravels-helpers"></a>
 ## Laravel's helpers
@@ -341,7 +341,7 @@ The `view` package has functions for the work most pages share, such as loading 
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
 | `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |
 
-The helpers work in views that `web.View` and `r.RenderView` render. In a [mail view](mail.md#mail-views), which renders without a request, `view.Config`, `view.URL`, and `view.Route` read the application, and the other helpers panic with a message that says so, as they do in any view that renders without a request.
+The helpers work in views that `web.View` and `r.RenderView` render. A [mail view](mail.md#mail-views) renders without a request, so it may call only `view.Config`, `view.URL`, and `view.Route`.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite
@@ -355,9 +355,7 @@ The helpers work in views that `web.View` and `r.RenderView` render. In a [mail 
 </head>
 ```
 
-Each entry point must be listed in `input` in `vite.config.ts`. `view.ViteReactRefresh` is for React and renders nothing without the development server. Until you run `npm run build` or `npm run dev`, `view.Vite` writes an HTML comment in place of the tags and logs a warning, so a page with no styles usually means there's no build yet.
-
-While the development server runs in debug mode, `view.Vite` also adds a script that reloads the page when you change a view or your application restarts with new code.
+List each entry point in `input` in `vite.config.ts`. `view.ViteReactRefresh` is for React and renders nothing without the development server. Until you run `npm run build` or `npm run dev`, `view.Vite` writes an HTML comment in place of the tags and logs a warning, so a page with no styles usually means there's no build yet.
 
 <a name="urls"></a>
 ### URLs
