@@ -34,29 +34,27 @@ Inertia support is built into Laravel, in the `inertia` package. The [applicatio
 <a name="the-inertia-middleware"></a>
 ## The Inertia middleware
 
-Inertia pages need `inertia.Middleware` on their routes. The skeleton adds it to the `web` [middleware group](middleware.md) in `bootstrap/app.go`, shares the application's name with every page, and renders errors with the `Error` page component:
+Inertia pages need `inertia.Middleware` on their routes. The skeleton adds it to the `web` [middleware group](middleware.md) in `bootstrap/app.go`, after the [authentication](authentication.md) middleware, shares the application's name and the logged-in user with every page, and renders errors with the `Error` page component:
 
 ```go
 package bootstrap
 
 import (
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/web"
 
+	"app/models"
 	"app/resources/views"
-	"app/routes"
 )
 
 func Options() laravel.Options {
 	return laravel.Options{
-		Routes: laravel.Routes{
-			Web:    routes.Web,
-			API:    routes.API,
-			Health: "/up",
-		},
+		// ...
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Web.Append(auth.Session[models.User]{})
 			m.Web.Append(inertia.Middleware{
 				RootView:  views.App,
 				Share:     share,
@@ -67,7 +65,10 @@ func Options() laravel.Options {
 }
 
 func share(r *web.Request) (inertia.Props, error) {
-	return inertia.Props{"name": r.Config().App.Name}, nil
+	return inertia.Props{
+		"name":      r.Config().App.Name,
+		"auth.user": r.User[models.User](),
+	}, nil
 }
 ```
 
@@ -140,7 +141,20 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-Page components live in `resources/js/pages`, so `Users/Show` renders `resources/js/pages/Users/Show.tsx`. A first visit receives the root view with the page in it, and a visit from Inertia's client receives the page as JSON.
+Page components live in `resources/js/pages`, so `Users/Show` renders `resources/js/pages/Users/Show.tsx`. The component receives the props as its own:
+
+```tsx
+export default function Show({ user }: { user: { name: string; email: string } }) {
+    return (
+        <div>
+            <h1>{user.name}</h1>
+            <p>{user.email}</p>
+        </div>
+    );
+}
+```
+
+A first visit receives the root view with the page in it, and a visit from Inertia's client receives the page as JSON.
 
 A page that needs no props besides the [shared ones](#shared-data) doesn't need a handler. [`route.Inertia("/about", "About")`](routing.md#view-and-inertia-routes) registers a route that renders the `About` component.
 
@@ -217,19 +231,24 @@ A prop's function takes a context and returns a value and an error, so a query's
 The methods combine, so `inertia.Defer(fn).Merge()` is a deferred prop that merges. When a function prop returns an error, the page fails as if your handler had passed the error to `web.Fail`. To keep a deferred prop that fails from failing the whole page, mark it `.Rescue()`. Laravel reports the error, the page receives the other props, and Inertia's client learns that this one failed:
 
 ```go
-"posts": inertia.Defer(loadPosts).Rescue(),
+"posts": inertia.Defer(model.Query[models.Post](r.DB()).Latest("created_at").Get).Rescue(),
 ```
 
 <a name="shared-data"></a>
 ## Shared data
 
-Some data belongs on every page, such as the signed-in user in your navigation bar. Instead of passing it from every handler, return it from the middleware's `Share` function, and every page receives it along with its own props. A page's own prop replaces a shared prop of the same name. Every response carries the shared props, so share only what most pages use. The skeleton's `share` function, in `bootstrap/app.go`, shares the application's name and the [logged-in user](authentication.md#retrieving-the-logged-in-user), which is `null` for a guest:
+Some data belongs on every page, such as the signed-in user in your navigation bar. Instead of passing it from every handler, return it from the middleware's `Share` function, and every page receives it along with its own props. The skeleton's `share` function, [above](#the-inertia-middleware), shares the application's name and the [logged-in user](authentication.md#retrieving-the-logged-in-user), which is `null` for a guest. A page's own prop replaces a shared prop of the same name, and an error from `Share` fails the request, as an error from your handler does.
+
+Every response carries the shared props, so share only what most pages use. `Share` runs on every request, before your handler. Make a prop a function when your handler changes its value, such as the number of items in a cart kept in the session, or when it's expensive to compute. Inertia runs the function when the page renders, after your handler returns:
 
 ```go
 package bootstrap
 
 import (
+	"context"
+
 	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
 
 	"app/models"
@@ -239,20 +258,13 @@ func share(r *web.Request) (inertia.Props, error) {
 	return inertia.Props{
 		"name":      r.Config().App.Name,
 		"auth.user": r.User[models.User](),
+		"cartCount": inertia.Lazy(func(context.Context) (int, error) {
+			cart, _ := session.Value[[]string](r.Session(), "cart")
+
+			return len(cart), nil
+		}),
 	}, nil
 }
-```
-
-An error from `Share` fails the request, as an error from your handler does.
-
-`Share` runs on every request, before your handler. Make a prop a function when your handler changes its value, such as a count kept in the session, or when it's expensive to compute. Inertia runs the function when the page renders, after your handler returns:
-
-```go
-"cartCount": inertia.Lazy(func(context.Context) (int, error) {
-	cart, _ := session.Value[[]string](r.Session(), "cart")
-
-	return len(cart), nil
-}),
 ```
 
 Because `Share` runs before your handler, redirect after a login or logout, so the next page shares the new user.
@@ -397,7 +409,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-In an application, `OrderUpdated` lives in your `app/events` package with your other events. `Live` only reads the event's channels and its name, from `BroadcastAs` or its type. It doesn't broadcast the event. To reload a prop on several events, pass each of them. Other props take the same method, as in `inertia.Defer(fn).Live(event)`, so a live prop may also be optional, deferred, once, or always, but a prop that merges can't be live, and the page fails to render if you try.
+In an application, `OrderUpdated` lives in your `app/events` package with your other events. `Live` only reads the event's channels and its name. It doesn't broadcast the event. To reload a prop on several events, pass each of them. Other props take the same method, as in `inertia.Defer(fn).Live(event)`, and `inertia.Live(value, event)` makes a plain value live. A prop that merges can't be live.
 
 <a name="set-up-the-client"></a>
 ### Set up the client
@@ -431,10 +443,11 @@ The client subscribes and unsubscribes as the user navigates. Private and presen
 <a name="listen-on-one-channel"></a>
 ### Listen on one channel
 
-A prop listens on every channel its event broadcasts on. If `OrderUpdated` broadcasts on `orders.42` and `orders`, the prop reloads when any order changes. To listen on one channel, or to listen without a particular event, name the channel with `LiveOn`. An event's zero value names the event:
+A prop listens on every channel its event broadcasts on. If `OrderUpdated` broadcasts on `orders.42` and `orders`, the prop reloads when any order changes. To listen on one channel, name it with `LiveOn`. An event's zero value names the event:
 
 ```go
-"orders": inertia.Defer(loadOrders).LiveOn(broadcast.Private("orders"), events.OrderUpdated{}),
+"orders": inertia.Defer(model.Query[models.Order](r.DB()).Latest("id").Get).
+	LiveOn(broadcast.Private("orders"), events.OrderUpdated{}),
 ```
 
 <a name="throttle-reloads"></a>
@@ -443,7 +456,7 @@ A prop listens on every channel its event broadcasts on. If `OrderUpdated` broad
 By default, the client reloads each live prop at most once a second. To change the interval for one prop, pass a length of time to `Throttle`. The client reloads once for all the events it receives in that time:
 
 ```go
-"orders": inertia.Defer(loadOrders).
+"orders": inertia.Defer(model.Query[models.Order](r.DB()).Latest("id").Get).
 	LiveOn(broadcast.Private("orders"), events.OrderUpdated{}).
 	Throttle(5 * time.Second),
 ```
@@ -451,7 +464,7 @@ By default, the client reloads each live prop at most once a second. To change t
 <a name="broadcast-new-values"></a>
 ### Broadcast new values
 
-By default, every page that listens for an event asks for the new value, so a dashboard open in a thousand tabs turns one event into a thousand requests. To avoid them, send the new values with the event: give it a `BroadcastProps` method that returns them, keyed by prop name:
+By default, every page that listens for an event asks for the new value, so a dashboard open in a thousand tabs turns one event into a thousand requests. To avoid them, send the new values with the event. Give it a `BroadcastProps` method that returns them, keyed by prop name:
 
 ```go
 type OrderUpdated struct {
@@ -468,7 +481,7 @@ func (e OrderUpdated) BroadcastProps() any {
 }
 ```
 
-The client writes each value into the page without a request, replacing the prop's value whole. Key each value by the live prop's path, such as `order`, or `order.status` for a live prop nested under `order`. Props that don't listen for the event ignore its values, and a listening prop that the event carries no value for reloads as usual. [Broadcasting](broadcasting.md#inertia-live-props) describes the payload.
+The client writes each value into the page without a request, replacing the prop's value whole. Key each value by the live prop's path, such as `order`, or `order.status` for a live prop nested under `order`. A listening prop that the event carries no value for reloads as usual. [Broadcasting](broadcasting.md#inertia-live-props) describes the payload.
 
 > [!WARNING]
 > Every subscriber to a channel receives the same values. Broadcast only values that every subscriber may see, and leave values that depend on the user to a reload.
