@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/a-h/templ"
 	"github.com/google/go-cmp/cmp"
 
 	laravel "github.com/laravel/go-framework"
@@ -163,6 +164,17 @@ func TestMailViewsReadTheApplicationWithoutARequest(t *testing.T) {
 	_, _ = mailer.Render(context.Background(), mail.Message{View: testviews.CSRFMail()})
 }
 
+func TestInternationalDomainsSendInTheirASCIIForm(t *testing.T) {
+	email, err := newMailer(t, nil).To(mail.Address{Email: "jürgen@bücher.de"}).Render(context.Background(), mail.Message{Text: "Hallo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if email.To[0].Email != "jürgen@xn--bcher-kva.de" || !email.HasTo("JÜRGEN@bücher.de") || !email.HasTo("jürgen@xn--bcher-kva.de") {
+		t.Errorf("to %v", email.To)
+	}
+}
+
 func TestAnInvalidEmailFailsBeforeReachingTheTransport(t *testing.T) {
 	fake := mailtest.New(t)
 	mailer := newMailer(t, func(o *laravel.Options) { o.Mail = fake })
@@ -180,6 +192,7 @@ func TestAnInvalidEmailFailsBeforeReachingTheTransport(t *testing.T) {
 		"a header on two lines":  {mailer.To(to), mail.Message{Headers: map[string]string{"X-Campaign": "a\nb"}}, "X-Campaign header"},
 		"a tag with spaces":      {mailer.To(to), mail.Message{Tags: map[string]string{"category": "order shipped"}}, "category tag's value"},
 		"an HTTP attachment":     {mailer.To(to), mail.Message{Attachments: []mail.Attachment{mail.AttachURL("http://acme.test/a.pdf")}}, "must use HTTPS"},
+		"a bad content type":     {mailer.To(to), mail.Message{Attachments: []mail.Attachment{mail.AttachData(nil, "a.pdf").WithMime("application/pdf\r\nBcc: x")}}, "isn't valid"},
 		"too much attached": {mailer.To(to), mail.Message{Attachments: []mail.Attachment{
 			mail.AttachData(make([]byte, mail.AttachmentLimit), "a.bin"),
 			mail.AttachData([]byte("x"), "b.bin"),
@@ -217,6 +230,37 @@ func TestUseSendsThroughAnotherMailer(t *testing.T) {
 	mailer.Use("sse")
 }
 
+type postmarkPackage struct{ transport mail.Transport }
+
+func (p postmarkPackage) Register(app *laravel.Registrar) error {
+	app.Mailer("postmark", p.transport)
+	return nil
+}
+
+func TestAPackageAddsAMailer(t *testing.T) {
+	fromPackage, own := mailtest.New(t), mailtest.New(t)
+	to := mail.Address{Email: "taylor@laravel.com"}
+	mailer := newMailer(t, func(o *laravel.Options) {
+		o.Config.Mail.Mailer = "postmark"
+		o.Packages = []laravel.Package{postmarkPackage{fromPackage}}
+	})
+	if err := mailer.To(to).Send(context.Background(), mail.Message{Text: "Hi"}); err != nil {
+		t.Fatal(err)
+	}
+	mailtest.AssertSentTimes[mail.Message](fromPackage, 1)
+
+	mailer = newMailer(t, func(o *laravel.Options) {
+		o.Config.Mail.Mailer = "postmark"
+		o.Packages = []laravel.Package{postmarkPackage{fromPackage}}
+		o.Mailers = map[string]mail.Transport{"postmark": own}
+	})
+	if err := mailer.To(to).Send(context.Background(), mail.Message{Text: "Hi"}); err != nil {
+		t.Fatal(err)
+	}
+	mailtest.AssertSentTimes[mail.Message](own, 1)
+	mailtest.AssertSentTimes[mail.Message](fromPackage, 1)
+}
+
 type failing struct{}
 
 func (failing) Send(context.Context, *mail.Email) error { return errors.New("Resend is down") }
@@ -251,5 +295,62 @@ func TestAnUnknownMailerFailsTheApplication(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want an error containing %s", err, want)
 		}
+	}
+}
+
+func TestTheTextVersionFollowsTheHTMLStructure(t *testing.T) {
+	cases := map[string]struct{ html, want string }{
+		"paragraphs, links, and headings": {
+			"<h1>Your order\n shipped</h1><p>Hi <b>Taylor</b>,\n   order #42 is on its way.</p>" +
+				`<p><a href="https://acme.test/track">Track your order</a></p>` +
+				`<p>Questions? <a href="mailto:help@acme.test">help@acme.test</a> or <a href="https://acme.test">https://acme.test</a></p>`,
+			"Your order shipped\n==================\n\nHi Taylor, order #42 is on its way.\n\nTrack your order: https://acme.test/track\n\nQuestions? help@acme.test or https://acme.test",
+		},
+		"entities decode once": {
+			"<p>Q&amp;A with &lt;b&gt;Ann&lt;/b&gt; &copy; Acme&nbsp;Inc &amp;amp; &#x1F600;</p>",
+			"Q&A with <b>Ann</b> © Acme Inc &amp; 😀",
+		},
+		"layout tables are blocks and data tables are rows": {
+			`<table role="presentation"><tr><td>Acme</td></tr><tr><td>Body</td></tr></table>` +
+				`<table><thead><tr><th>Item</th><th>Price</th></tr></thead><tbody><tr><td>Mug<td>$12</tr><tr><td>Tee</td><td>$20</td></tr></tbody></table>`,
+			"Acme\n\nBody\n\nItem | Price\nMug | $12\nTee | $20",
+		},
+		"quotes, lists, breaks, and preformatted text": {
+			"<blockquote><p>Arriving Friday</p><p>Signed for</p></blockquote>" +
+				"<ul><li>One<li>Two</ul><ol><li>First</li><li><p>Second</p><p>more</p></li></ol>" +
+				"<p>Line one<br>Line two</p><pre>  keep\n    this</pre><hr>",
+			"    Arriving Friday\n\n    Signed for\n\n- One\n- Two\n\n1. First\n2. Second\n   more\n\nLine one\nLine two\n\n  keep\n    this\n\n---",
+		},
+		"heads, styles, scripts, comments, and images without alt text disappear": {
+			`<!DOCTYPE html><html><head><title>Acme</title><style>p { color: red; }</style></head>` +
+				`<body><!-- hidden --><script>alert(1)</script><img src="a.png"><img src="b.png" alt="Logo"><p>Shown</p></body></html>`,
+			"Logo\n\nShown",
+		},
+		"broken markup still gives its text": {
+			"<p>Open <b>bold</p><p>Next</i> 3 < 4 <",
+			"Open bold\n\nNext 3 < 4 <",
+		},
+	}
+	mailer := newMailer(t, nil)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			email, err := mailer.Render(context.Background(), mail.Message{View: templ.Raw(tc.html)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tc.want, email.Text); diff != "" {
+				t.Errorf("text body (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestTextReplacesTheGeneratedVersion(t *testing.T) {
+	email, err := newMailer(t, nil).Render(context.Background(), mail.Message{View: templ.Raw("<p>Hi</p>"), Text: "Written by hand"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if email.HTML != "<p>Hi</p>" || email.Text != "Written by hand" {
+		t.Errorf("html %q, text %q", email.HTML, email.Text)
 	}
 }

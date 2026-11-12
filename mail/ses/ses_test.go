@@ -1,0 +1,88 @@
+package ses_test
+
+import (
+	"context"
+	"encoding/json/v2"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/mail/ses"
+)
+
+func render(t *testing.T, message mail.Message) *mail.Email {
+	t.Helper()
+	mailer, err := mail.New(mail.Options{Config: config.Default(), Transports: map[string]mail.Transport{"log": mail.LogTransport{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	email, err := mailer.To(mail.Address{Email: "taylor@laravel.com"}).Render(context.Background(), message)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return email
+}
+
+func TestSendPostsARawMessageToSES(t *testing.T) {
+	var path, authorization string
+	var body struct {
+		FromEmailAddress     string
+		Destination          map[string][]string
+		Content              struct{ Raw struct{ Data []byte } }
+		EmailTags            []map[string]string
+		ConfigurationSetName string
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, authorization = r.URL.Path, r.Header.Get("Authorization")
+		data, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(data, &body); err != nil {
+			t.Error(err)
+		}
+		_, _ = io.WriteString(w, `{"MessageId":"ses-1"}`)
+	}))
+	defer srv.Close()
+	transport := &ses.Transport{Region: "eu-west-1", AccessKeyID: "AKID", SecretAccessKey: "secret", ConfigurationSet: "transactional", Endpoint: srv.URL}
+
+	err := transport.Send(context.Background(), render(t, mail.Message{
+		Subject: "Receipt",
+		Text:    "Thanks",
+		BCC:     []mail.Address{{Email: "audit@acme.test"}},
+		Tags:    map[string]string{"category": "receipts"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if path != "/v2/email/outbound-emails" || !strings.HasPrefix(authorization, "AWS4-HMAC-SHA256 Credential=AKID/") || !strings.Contains(authorization, "/eu-west-1/ses/aws4_request") {
+		t.Errorf("path %s, authorization %s", path, authorization)
+	}
+	if diff := cmp.Diff(map[string][]string{"ToAddresses": {"taylor@laravel.com"}, "BccAddresses": {"audit@acme.test"}}, body.Destination); diff != "" {
+		t.Errorf("destination (-want +got):\n%s", diff)
+	}
+	if body.FromEmailAddress != "hello@example.com" || body.ConfigurationSetName != "transactional" || body.EmailTags[0]["Name"] != "category" {
+		t.Errorf("body %+v", body)
+	}
+	if raw := string(body.Content.Raw.Data); !strings.Contains(raw, "Subject: Receipt\r\n") || strings.Contains(raw, "audit@acme.test") {
+		t.Errorf("raw message:\n%s", raw)
+	}
+}
+
+func TestASESRejectionShowsItsMessage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"message":"Email address is not verified."}`)
+	}))
+	defer srv.Close()
+
+	err := (&ses.Transport{Region: "us-east-1", AccessKeyID: "AKID", SecretAccessKey: "secret", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
+	if err == nil || !strings.Contains(err.Error(), "HTTP 400: Email address is not verified.") {
+		t.Errorf("got %v", err)
+	}
+}

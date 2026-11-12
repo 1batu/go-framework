@@ -192,8 +192,8 @@ func (a Attachment) check() error {
 	if err := checkLine(a.Name(), "an attachment's file name"); err != nil {
 		return err
 	}
-	if err := checkLine(a.ContentType(), "an attachment's content type"); err != nil {
-		return err
+	if _, _, err := mime.ParseMediaType(a.ContentType()); err != nil {
+		return fmt.Errorf("mail: the attachment %s has the content type %q, which isn't valid: %w", a.Name(), a.ContentType(), err)
 	}
 	if a.contentID != "" {
 		if err := checkToken(a.contentID, "an inline image's content ID"); err != nil {

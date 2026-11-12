@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/a-h/templ"
+	"golang.org/x/net/idna"
 )
 
 // An Address is an email address, with the name its owner goes by.
@@ -30,6 +31,18 @@ func (a Address) String() string {
 	}
 
 	return (&mail.Address{Name: a.Name, Address: a.Email}).String()
+}
+
+// ascii returns the address with an international domain in its ASCII
+// form, as in user@xn--bcher-kva.de, which providers and MIME headers
+// accept.
+func (a Address) ascii() Address {
+	local, domain, ok := strings.Cut(a.Email, "@")
+	if ascii, err := idna.Lookup.ToASCII(domain); ok && err == nil {
+		a.Email = local + "@" + ascii
+	}
+
+	return a
 }
 
 func (a Address) check(role string) error {

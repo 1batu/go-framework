@@ -235,7 +235,7 @@ func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) 
 		ID:          uuid.NewV7().String(),
 		Mailable:    mailable,
 		From:        message.From,
-		ReplyTo:     message.ReplyTo,
+		ReplyTo:     slices.Clone(message.ReplyTo),
 		To:          slices.Concat(message.To, m.to),
 		CC:          slices.Concat(message.CC, m.cc),
 		BCC:         slices.Concat(message.BCC, m.bcc),
@@ -259,6 +259,12 @@ func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) 
 	}
 	if err := email.check(); err != nil {
 		return nil, err
+	}
+	email.From = email.From.ascii()
+	for _, list := range [][]Address{email.ReplyTo, email.To, email.CC, email.BCC} {
+		for i := range list {
+			list[i] = list[i].ascii()
+		}
 	}
 
 	if message.View != nil {

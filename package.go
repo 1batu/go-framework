@@ -8,6 +8,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/routing"
 )
 
@@ -45,6 +46,7 @@ type Registrar struct {
 	commands   []Command
 
 	listeners []Listener
+	mailers   map[string]mail.Transport
 
 	// problems are the mistakes found while the current package
 	// registers, such as a namespace another package has.
@@ -107,6 +109,16 @@ func (r *Registrar) Commands(commands ...Command) {
 // listeners of the same events.
 func (r *Registrar) Listeners(listeners ...Listener) {
 	r.listeners = append(r.listeners, listeners...)
+}
+
+// Mailer adds a mailer that sends through transport, such as one for
+// another provider. MAIL_MAILER may then name it. A mailer of the
+// application's own, in [Options.Mailers], replaces one with the same name.
+func (r *Registrar) Mailer(name string, transport mail.Transport) {
+	if r.mailers == nil {
+		r.mailers = map[string]mail.Transport{}
+	}
+	r.mailers[name] = transport
 }
 
 func (r *Registrar) namespace(kind string, into map[string]fs.FS, namespace string, files fs.FS) {

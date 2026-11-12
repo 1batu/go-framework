@@ -42,7 +42,8 @@ type Email struct {
 	Options []any
 }
 
-// HasTo reports whether email is among the recipients, ignoring case.
+// HasTo reports whether email is among the recipients, ignoring case. A
+// domain such as bücher.de matches in either form, as xn--bcher-kva.de too.
 func (e *Email) HasTo(email string) bool {
 	return contains(e.To, email)
 }
@@ -60,6 +61,7 @@ func (e *Email) HasBCC(email string) bool {
 }
 
 func contains(addresses []Address, email string) bool {
+	email = Address{Email: email}.ascii().Email
 	return slices.ContainsFunc(addresses, func(a Address) bool { return strings.EqualFold(a.Email, email) })
 }
 
@@ -173,8 +175,12 @@ func textPart(contentType, text string) part {
 }
 
 func file(attachment Attachment, data []byte, disposition string) part {
+	// check has parsed the content type, which may carry parameters of
+	// its own, such as text/csv; charset=utf-8.
+	mediaType, params, _ := mime.ParseMediaType(attachment.ContentType())
+	params["name"] = attachment.Name()
 	header := textproto.MIMEHeader{
-		"Content-Type":              {mime.FormatMediaType(attachment.ContentType(), map[string]string{"name": attachment.Name()})},
+		"Content-Type":              {mime.FormatMediaType(mediaType, params)},
 		"Content-Disposition":       {mime.FormatMediaType(disposition, map[string]string{"filename": attachment.Name()})},
 		"Content-Transfer-Encoding": {"base64"},
 	}
