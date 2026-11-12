@@ -398,7 +398,7 @@ templ PostsIndex(posts *pagination.Paginator[models.Post]) {
 
 `view.SimpleLinks` renders only **Previous** and **Next**, and suits every paginator, including one from [`SimplePaginate`](#paginating-query-results) or [`CursorPaginate`](#cursor-pagination), which doesn't count its pages.
 
-Tailwind generates only the classes it finds in your own files, so add the classes that these links use to `resources/css/app.css`. Without this line, the links render unstyled:
+Tailwind generates only the classes it finds in your own files, so the skeleton's `resources/css/app.css` names the classes that these links use. If your application started without it, add this line, or the links render unstyled:
 
 ```css
 @source inline("flex items-center justify-between gap-1 rounded-md border border-gray-200 border-gray-300 border-gray-900 bg-gray-900 hover:bg-gray-50 px-3 py-1.5 text-sm text-white text-gray-400 text-gray-700");

@@ -209,6 +209,6 @@ As your application grows, add packages beside the ones you started with. The mo
 Name a package for what it provides, not for the kind of code it holds. A package named `billing` with `billing.Charge` tells a reader more than `services.BillingService`. Two conventions keep the layout readable:
 
 - Put your application's own code in ordinary packages at the root, like `app/billing`. An application doesn't need an `internal` directory, because no other module imports it.
-- Put middleware you write in the package it belongs to, such as `auth.Required` in `app/auth`. A package of your own named `middleware` would share its name with Laravel's, and every file that used both would need an import alias.
+- Put middleware you write in the package it belongs to, such as `billing.Subscribed` in `app/billing`. A package of your own named `middleware` would share its name with Laravel's, and every file that used both would need an import alias.
 
 Handlers get what they need, such as an API client, from the code that registers them, not from a global registry, as [Handlers with dependencies](handlers.md#handlers-with-dependencies) shows. The database comes with the request instead: every handler reaches it with [`r.DB()`](database.md#running-queries).
