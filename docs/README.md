@@ -136,4 +136,4 @@ Laravel for Go is new, and these guides cover everything it has today. Some feat
 
 - Model binding in routes.
 - Text message and Slack notifications. For now, write [a notification channel](notifications.md#channels-of-your-own) of your own.
-- Route parameter constraints, nested resources, and maintenance mode.
+- Route parameter constraints and maintenance mode.
