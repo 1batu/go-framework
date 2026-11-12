@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"mime"
@@ -38,8 +40,114 @@ type Email struct {
 	Headers     map[string]string
 	Tags        map[string]string
 	// Options are the options that only some transports read, such as a
-	// resend.Template.
-	Options []any
+	// resend.Template. A transport reads one with [Option].
+	Options []TransportOption
+}
+
+// A TransportOption is an option that only some transports read, such as
+// a resend.Template. TransportOption returns its name, such as
+// "resend.template", which an email decoded from JSON knows it by. Its
+// value must encode to JSON.
+type TransportOption interface {
+	TransportOption() string
+}
+
+// Option returns the email's option of type T, and reports whether it has
+// one. It decodes the option of an email that was decoded from JSON, and
+// fails when that option doesn't decode as a T.
+func Option[T TransportOption](e *Email) (T, bool, error) {
+	var zero T
+	for _, option := range e.Options {
+		switch option := option.(type) {
+		case T:
+			return option, true, nil
+		case encodedOption:
+			if option.name != zero.TransportOption() {
+				continue
+			}
+			var value T
+			if err := json.Unmarshal(option.value, &value); err != nil {
+				return zero, false, fmt.Errorf("mail: couldn't read the transport option %s: %w", option.name, err)
+			}
+			return value, true, nil
+		}
+	}
+
+	return zero, false, nil
+}
+
+// encodedOption is an option of an email decoded from JSON, which
+// [Option] decodes as the type a transport asks for.
+type encodedOption struct {
+	name  string
+	value jsontext.Value
+}
+
+func (o encodedOption) TransportOption() string { return o.name }
+
+// emailJSON is an email as JSON holds it.
+type emailJSON struct {
+	ID          string            `json:"id"`
+	From        Address           `json:"from"`
+	ReplyTo     []Address         `json:"reply_to,omitzero"`
+	To          []Address         `json:"to,omitzero"`
+	CC          []Address         `json:"cc,omitzero"`
+	BCC         []Address         `json:"bcc,omitzero"`
+	Subject     string            `json:"subject,omitzero"`
+	HTML        string            `json:"html,omitzero"`
+	Text        string            `json:"text,omitzero"`
+	Attachments []Attachment      `json:"attachments,omitzero"`
+	Headers     map[string]string `json:"headers,omitzero"`
+	Tags        map[string]string `json:"tags,omitzero"`
+	Options     []optionJSON      `json:"options,omitzero"`
+}
+
+type optionJSON struct {
+	Name  string         `json:"name"`
+	Value jsontext.Value `json:"value"`
+}
+
+// MarshalJSON encodes the email, such as for a queue to hold, with each
+// attachment's source rather than its contents. Mailable isn't encoded,
+// so it's nil in the decoded email. It fails for an attachment made with
+// AttachFS, and for an option that doesn't encode.
+func (e *Email) MarshalJSON() ([]byte, error) {
+	w := emailJSON{
+		ID: e.ID, From: e.From, ReplyTo: e.ReplyTo, To: e.To, CC: e.CC, BCC: e.BCC,
+		Subject: e.Subject, HTML: e.HTML, Text: e.Text, Attachments: e.Attachments,
+		Headers: e.Headers, Tags: e.Tags,
+	}
+	for _, option := range e.Options {
+		value, err := json.Marshal(option)
+		if encoded, ok := option.(encodedOption); ok {
+			value, err = encoded.value, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("mail: couldn't encode the transport option %s: %w", option.TransportOption(), err)
+		}
+		w.Options = append(w.Options, optionJSON{Name: option.TransportOption(), Value: value})
+	}
+
+	return json.Marshal(w)
+}
+
+// UnmarshalJSON decodes an email that MarshalJSON encoded. A mailer sends
+// it with [Mailer.SendEmail], which opens its attachments' disks.
+func (e *Email) UnmarshalJSON(data []byte) error {
+	var w emailJSON
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	*e = Email{
+		ID: w.ID, From: w.From, ReplyTo: w.ReplyTo, To: w.To, CC: w.CC, BCC: w.BCC,
+		Subject: w.Subject, HTML: w.HTML, Text: w.Text, Attachments: w.Attachments,
+		Headers: w.Headers, Tags: w.Tags,
+	}
+	for _, option := range w.Options {
+		e.Options = append(e.Options, encodedOption{name: option.Name, value: option.Value})
+	}
+
+	return nil
 }
 
 // HasTo reports whether email is among the recipients, ignoring case. A

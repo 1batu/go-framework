@@ -99,7 +99,7 @@ type Message struct {
 	Tags map[string]string
 	// Options are options that only one transport reads, such as a
 	// resend.Template. Other transports ignore them.
-	Options []any
+	Options []TransportOption
 }
 
 // Build returns m, so a Message is a [Mailable].

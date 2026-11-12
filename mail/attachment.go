@@ -3,6 +3,7 @@ package mail
 import (
 	"cmp"
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"io/fs"
@@ -21,13 +22,23 @@ import (
 const AttachmentLimit = 25 << 20
 
 // An Attachment is a file attached to an email, or an image its HTML body
-// shows inline. Make one with [AttachData], [AttachFile], [AttachFS], or
-// [AttachURL]. Each but AttachData reads the file when the email sends.
+// shows inline. Make one with [AttachData], [AttachFile], [AttachDisk],
+// [AttachFS], or [AttachURL]. Each but AttachData reads the file when the
+// email sends.
+//
+// An attachment encodes to JSON with its source, such as a file's path or
+// a disk's name, rather than its contents, so a queued email holds only
+// the path of a file on a disk. One made with AttachFS doesn't encode,
+// since an fs.FS has no name to keep.
 type Attachment struct {
 	data []byte
 	file string
+	disk string
 	fsys fs.FS
 	url  string
+	// base is the application's base path, which a relative file is
+	// relative to, set when a mailer renders or sends the email.
+	base string
 
 	name        string
 	contentType string
@@ -46,7 +57,13 @@ func AttachFile(name string) Attachment {
 	return Attachment{file: name}
 }
 
-// AttachFS attaches the file at name in fsys, such as a storage disk.
+// AttachDisk attaches the file at name on the application's storage disk
+// named disk. Unlike AttachFS, an email that attaches it can be queued.
+func AttachDisk(disk, name string) Attachment {
+	return Attachment{disk: disk, file: name}
+}
+
+// AttachFS attaches the file at name in fsys, such as files you embed.
 func AttachFS(fsys fs.FS, name string) Attachment {
 	return Attachment{fsys: fsys, file: name}
 }
@@ -85,7 +102,7 @@ func (a Attachment) Name() string {
 		link, _, _ := strings.Cut(a.url, "?")
 		link, _, _ = strings.Cut(link, "#")
 		name = path.Base(link)
-	case a.fsys != nil:
+	case a.fsys != nil || a.disk != "":
 		name = path.Base(a.file)
 	case a.file != "":
 		name = filepath.Base(a.file)
@@ -133,8 +150,14 @@ func (a Attachment) readWithin(ctx context.Context, limit int64) ([]byte, error)
 		data, err = download(ctx, a.url, limit)
 	case a.fsys != nil:
 		data, err = readFile(a.fsys.Open, a.file, limit)
+	case a.disk != "":
+		err = fmt.Errorf("the disk %s isn't open: send the email with a mailer that has disks", a.disk)
 	case a.file != "":
-		data, err = readFile(func(name string) (fs.File, error) { return os.Open(name) }, a.file, limit)
+		name := a.file
+		if !filepath.IsAbs(name) {
+			name = filepath.Join(a.base, name)
+		}
+		data, err = readFile(func(name string) (fs.File, error) { return os.Open(name) }, name, limit)
 	default:
 		data = a.data
 	}
@@ -178,14 +201,61 @@ func download(ctx context.Context, link string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(res.Body, limit+1))
 }
 
-// resolve returns the attachment with a relative file path made relative
-// to the application's base path.
-func (a Attachment) resolve(base string) Attachment {
-	if a.fsys == nil && a.file != "" && !filepath.IsAbs(a.file) {
-		a.file = filepath.Join(base, a.file)
+// bind returns the attachment ready to read: a relative file made relative
+// to base, and a disk opened with disks.
+func (a Attachment) bind(base string, disks func(name string) (fs.FS, error)) (Attachment, error) {
+	a.base = base
+	if a.disk == "" || a.fsys != nil {
+		return a, nil
+	}
+	if disks == nil {
+		return a, fmt.Errorf("mail: the attachment %s is on the disk %s, but the mailer has no disks", a.Name(), a.disk)
+	}
+	fsys, err := disks(a.disk)
+	if err != nil {
+		return a, fmt.Errorf("mail: the attachment %s is on the disk %s: %w", a.Name(), a.disk, err)
+	}
+	a.fsys = fsys
+
+	return a, nil
+}
+
+// attachmentJSON is an attachment as JSON holds it.
+type attachmentJSON struct {
+	Data        []byte `json:"data,omitzero"`
+	File        string `json:"file,omitzero"`
+	Disk        string `json:"disk,omitzero"`
+	URL         string `json:"url,omitzero"`
+	Name        string `json:"name,omitzero"`
+	ContentType string `json:"content_type,omitzero"`
+	ContentID   string `json:"content_id,omitzero"`
+}
+
+// MarshalJSON encodes the attachment's source and names. It fails for an
+// attachment made with [AttachFS].
+func (a Attachment) MarshalJSON() ([]byte, error) {
+	if a.fsys != nil && a.disk == "" {
+		return nil, fmt.Errorf("mail: the attachment %s reads from an fs.FS, which can't be encoded: attach it with AttachDisk, AttachFile, or AttachData", a.Name())
 	}
 
-	return a
+	return json.Marshal(attachmentJSON{
+		Data: a.data, File: a.file, Disk: a.disk, URL: a.url,
+		Name: a.name, ContentType: a.contentType, ContentID: a.contentID,
+	})
+}
+
+// UnmarshalJSON decodes an attachment that MarshalJSON encoded.
+func (a *Attachment) UnmarshalJSON(data []byte) error {
+	var w attachmentJSON
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	*a = Attachment{
+		data: w.Data, file: w.File, disk: w.Disk, url: w.URL,
+		name: w.Name, contentType: w.ContentType, contentID: w.ContentID,
+	}
+
+	return nil
 }
 
 func (a Attachment) check() error {

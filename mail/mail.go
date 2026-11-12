@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"slices"
@@ -62,6 +63,9 @@ type Options struct {
 	Transports map[string]Transport
 	// URLs generates the URLs that mail views link to, rooted at APP_URL.
 	URLs *urls.Generator
+	// Disks opens the storage disk with a name, for attachments made with
+	// AttachDisk. Nil means such attachments fail.
+	Disks func(name string) (fs.FS, error)
 	// Logger receives a debug line for each email sent, and a warning
 	// for each mailer that a failover mailer moves past. Nil means
 	// [slog.Default].
@@ -86,6 +90,7 @@ type app struct {
 	from       Address
 	config     *config.Config
 	urls       *urls.Generator
+	disks      func(name string) (fs.FS, error)
 	logger     *slog.Logger
 }
 
@@ -136,6 +141,7 @@ func New(options Options) (*Mailer, error) {
 			from:       Address{Name: cfg.Mail.FromName, Email: cfg.Mail.FromAddress},
 			config:     cfg,
 			urls:       generator,
+			disks:      options.Disks,
 			logger:     logger,
 		},
 		name: cfg.Mail.Mailer,
@@ -254,8 +260,8 @@ func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) 
 		image.contentID = id
 		email.Attachments = append(email.Attachments, image)
 	}
-	for i := range email.Attachments {
-		email.Attachments[i] = email.Attachments[i].resolve(m.app.config.App.BasePath)
+	if err := m.bind(email); err != nil {
+		return nil, err
 	}
 	if err := email.check(); err != nil {
 		return nil, err
@@ -309,11 +315,32 @@ func (m *Mailer) SendEmail(ctx context.Context, email *Email) error {
 	if len(email.To)+len(email.CC)+len(email.BCC) == 0 {
 		return errors.New("mail: the email has no recipients: add them with To, or in the message")
 	}
+	// An email decoded from JSON, such as a queued one, comes without its
+	// open disks and base path.
+	bound := *email
+	bound.Attachments = slices.Clone(email.Attachments)
+	if err := m.bind(&bound); err != nil {
+		return err
+	}
+	email = &bound
 
 	if err := m.app.transports[m.name].Send(ctx, email); err != nil {
 		return fmt.Errorf("mail: the %s mailer didn't send the email: %w", m.name, err)
 	}
 	m.app.logger.DebugContext(ctx, "Mail sent", "mailer", m.name, "id", email.ID, "mailable", fmt.Sprintf("%T", email.Mailable))
+
+	return nil
+}
+
+// bind readies the email's attachments to read.
+func (m *Mailer) bind(email *Email) error {
+	for i, attachment := range email.Attachments {
+		bound, err := attachment.bind(m.app.config.App.BasePath, m.app.disks)
+		if err != nil {
+			return err
+		}
+		email.Attachments[i] = bound
+	}
 
 	return nil
 }

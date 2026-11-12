@@ -2,7 +2,11 @@ package mail_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json/v2"
+	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"mime/multipart"
 	netmail "net/mail"
@@ -13,9 +17,14 @@ import (
 	"testing/fstest"
 
 	"github.com/a-h/templ"
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/mail/resend"
+	"github.com/laravel/go-framework/mailtest"
 )
 
 // part is a MIME part as a mail client reads it.
@@ -164,6 +173,111 @@ func TestAMissingAttachmentFailsTheSend(t *testing.T) {
 	}
 
 	if _, err := email.MIME(context.Background()); err == nil || !strings.Contains(err.Error(), "couldn't read the attachment gone.pdf") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestAnEmailRoundTripsThroughJSON(t *testing.T) {
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "terms.pdf"), []byte("%PDF terms"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s3 := fstest.MapFS{"contracts/8f3a.pdf": {Data: []byte("%PDF contract")}, "logo.png": {Data: []byte("PNG")}}
+	fake := mailtest.New(t)
+	mailer := func(name string) *mail.Mailer {
+		cfg := config.Default()
+		cfg.App.BasePath = base
+		m, err := mail.New(mail.Options{
+			Config:     cfg,
+			Transports: map[string]mail.Transport{"log": fake},
+			Disks: func(disk string) (fs.FS, error) {
+				if disk != "s3" {
+					return nil, fmt.Errorf("no disk %s", disk)
+				}
+				return s3, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		return m
+	}
+
+	rendered, err := mailer("queuing").To(mail.Address{Name: "Taylor", Email: "taylor@laravel.com"}).BCC(mail.Address{Email: "audit@acme.test"}).
+		Render(context.Background(), mail.Message{
+			Subject: "Your contract",
+			View:    templ.Raw(`<p>Signed</p><img src="cid:logo" alt="">`),
+			Headers: map[string]string{"List-Unsubscribe": "<https://acme.test/unsubscribe>"},
+			Tags:    map[string]string{"category": "contracts"},
+			Attachments: []mail.Attachment{
+				mail.AttachData([]byte("a,b"), "report.csv"),
+				mail.AttachFile("terms.pdf"),
+				mail.AttachDisk("s3", "contracts/8f3a.pdf").As("Contract.pdf"),
+				mail.AttachURL("https://acme.test/guide.pdf"),
+			},
+			Inline:  map[string]mail.Attachment{"logo": mail.AttachDisk("s3", "logo.png")},
+			Options: []mail.TransportOption{resend.Topic{ID: "contracts"}},
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	encoded, err := json.Marshal(rendered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), base64.StdEncoding.EncodeToString([]byte("%PDF contract"))) || strings.Contains(string(encoded), "%PDF terms") {
+		t.Errorf("the encoded email holds a file's contents in place of its path:\n%s", encoded)
+	}
+	var decoded mail.Email
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailer("worker").SendEmail(context.Background(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+
+	sent := fake.Emails()[0]
+	opts := cmp.Comparer(func(a, b mail.Attachment) bool {
+		return a.Name() == b.Name() && a.ContentType() == b.ContentType() && a.ContentID() == b.ContentID() && a.URL() == b.URL()
+	})
+	if diff := cmp.Diff(rendered, sent, opts, cmpopts.IgnoreFields(mail.Email{}, "Mailable", "Options")); diff != "" {
+		t.Errorf("the decoded email differs (-rendered +sent):\n%s", diff)
+	}
+	if topic, ok, err := mail.Option[resend.Topic](sent); !ok || err != nil || topic.ID != "contracts" {
+		t.Errorf("the decoded topic is %+v, %v, %v", topic, ok, err)
+	}
+	for i, want := range []string{"a,b", "%PDF terms", "%PDF contract"} {
+		data, err := sent.Attachments[i].Read(context.Background())
+		if err != nil || string(data) != want {
+			t.Errorf("attachment %d read %q, %v", i, data, err)
+		}
+	}
+	if _, err := sent.MIME(context.Background()); err == nil || !strings.Contains(err.Error(), "guide.pdf") {
+		t.Errorf("MIME should try to download the URL attachment, got %v", err)
+	}
+}
+
+func TestAnFSAttachmentDoesntEncode(t *testing.T) {
+	email, err := newMailer(t, nil).To(mail.Address{Email: "taylor@laravel.com"}).Render(context.Background(), mail.Message{
+		Text:        "Hi",
+		Attachments: []mail.Attachment{mail.AttachFS(fstest.MapFS{"a.pdf": {Data: []byte("PDF")}}, "a.pdf")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := json.Marshal(email); err == nil || !strings.Contains(err.Error(), "attach it with AttachDisk, AttachFile, or AttachData") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestADiskAttachmentNeedsAMailerWithDisks(t *testing.T) {
+	_, err := newMailer(t, nil).To(mail.Address{Email: "taylor@laravel.com"}).Render(context.Background(), mail.Message{
+		Text:        "Hi",
+		Attachments: []mail.Attachment{mail.AttachDisk("s3", "a.pdf")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "is on the disk s3, but the mailer has no disks") {
 		t.Errorf("got %v", err)
 	}
 }

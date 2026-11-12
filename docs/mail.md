@@ -97,13 +97,13 @@ import (
 
 welcome := mail.Message{
 	Subject: "Welcome to Acme",
-	Options: []any{resend.Template{ID: "welcome", Variables: map[string]any{"CTA_LINK": "https://acme.test/start"}}},
+	Options: []mail.TransportOption{resend.Template{ID: "welcome", Variables: map[string]any{"CTA_LINK": "https://acme.test/start"}}},
 }
 
 changelog := mail.Message{
 	Subject: "What's new in October",
 	View:    changelogView("October"),
-	Options: []any{resend.Topic{ID: "product-updates"}},
+	Options: []mail.TransportOption{resend.Topic{ID: "product-updates"}},
 }
 ```
 
@@ -497,10 +497,11 @@ These functions cover the places a file comes from:
 | --- | --- | --- |
 | `AttachData(data, name)` | Bytes you already have | Already in memory |
 | `AttachFile(path)` | A file on disk. A relative path is relative to the application's base path | When the email sends |
-| `AttachFS(fsys, name)` | A file in any `fs.FS`, such as a storage disk or files you embed | When the email sends |
+| `AttachDisk(disk, name)` | A file on one of your application's storage disks, by the disk's name | When the email sends |
+| `AttachFS(fsys, name)` | A file in any `fs.FS`, such as files you embed | When the email sends |
 | `AttachURL(url)` | A file at an HTTPS URL. Resend fetches it itself, and other transports download it | When the email sends |
 
-`As` sets the file name that the recipient sees, and `WithMime` the content type, as in `mail.AttachFS(disk, "contracts/8f3a.pdf").As("Contract.pdf")`. The name defaults to the last part of the path or URL, and the content type to the one the name suggests. An email's attachments may hold up to 25 MiB together.
+`As` sets the file name that the recipient sees, and `WithMime` the content type, as in `mail.AttachDisk("s3", "contracts/8f3a.pdf").As("Contract.pdf")`. The name defaults to the last part of the path or URL, and the content type to the one the name suggests. An email's attachments may hold up to 25 MiB together. Prefer `AttachDisk` to `AttachFS` for a file on a disk: an email holds the disk's name and the file's path rather than the file, so it encodes to JSON, while an `fs.FS` has no name to encode.
 
 An [uploaded file](requests.md) is deleted once the response has been sent, so attach it with `AttachFile(upload.Path()).As(upload.Name)` only when you send before the handler returns.
 
@@ -582,6 +583,20 @@ func (p Postmark) Send(ctx context.Context, email *mail.Email) error {
 ```
 
 The transport receives an email that Laravel has already rendered and checked. For a provider that takes a raw message, `email.MIME(ctx)` returns the email as one, with its attachments read. Return the provider's error from `Send`, and the mailer returns it to the code that sent the email.
+
+A transport may also read options that a message sets in `Options`, as the `resend` transport reads its templates. Define one as a type with a `TransportOption` method that returns its name, and read it in `Send` with `mail.Option`:
+
+```go
+type MessageStream struct {
+	ID string `json:"id"`
+}
+
+func (MessageStream) TransportOption() string { return "postmark.message_stream" }
+
+stream, ok, err := mail.Option[MessageStream](email)
+```
+
+The option's value must encode to JSON, since an email that waits in a queue holds its options as JSON.
 
 Add the transport as a mailer in `Options.Mailers`, under the name `MAIL_MAILER` selects:
 

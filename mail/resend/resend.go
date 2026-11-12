@@ -3,7 +3,7 @@
 //
 //	mail.Message{
 //		Subject: "Welcome to Acme",
-//		Options: []any{resend.Template{ID: "welcome", Variables: map[string]any{"CTA_LINK": link}}},
+//		Options: []mail.TransportOption{resend.Template{ID: "welcome", Variables: map[string]any{"CTA_LINK": link}}},
 //	}
 package resend
 
@@ -33,11 +33,17 @@ type Template struct {
 	Variables map[string]any `json:"variables,omitempty"`
 }
 
+// TransportOption names the option, so a Template is a mail.TransportOption.
+func (Template) TransportOption() string { return "resend.template" }
+
 // A Topic lets the recipient unsubscribe from one kind of email, such as
 // product updates, by the topic's ID in Resend.
 type Topic struct {
-	ID string
+	ID string `json:"id"`
 }
+
+// TransportOption names the option, so a Topic is a mail.TransportOption.
+func (Topic) TransportOption() string { return "resend.topic" }
 
 // Transport sends email through Resend.
 type Transport struct {
@@ -158,17 +164,21 @@ func body(ctx context.Context, email *mail.Email) (*payload, error) {
 		p.Attachments = append(p.Attachments, entry)
 	}
 
-	for _, option := range email.Options {
-		switch option := option.(type) {
-		case Template:
-			if email.HTML != "" || email.Text != "" {
-				return nil, errors.New("resend: a Resend template supplies the email's body, so the message can't set View or Text")
-			}
-			p.Template = &option
-		case Topic:
-			p.TopicID = option.ID
-		}
+	template, ok, err := mail.Option[Template](email)
+	if err != nil {
+		return nil, err
 	}
+	if ok {
+		if email.HTML != "" || email.Text != "" {
+			return nil, errors.New("resend: a Resend template supplies the email's body, so the message can't set View or Text")
+		}
+		p.Template = &template
+	}
+	topic, _, err := mail.Option[Topic](email)
+	if err != nil {
+		return nil, err
+	}
+	p.TopicID = topic.ID
 
 	return p, nil
 }

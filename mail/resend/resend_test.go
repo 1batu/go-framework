@@ -62,7 +62,7 @@ func TestSendPostsTheEmailToResend(t *testing.T) {
 		Tags:        map[string]string{"category": "welcome"},
 		Headers:     map[string]string{"X-Campaign": "fall"},
 		Attachments: []mail.Attachment{mail.AttachData([]byte("PDF"), "a.pdf"), mail.AttachURL("https://acme.test/b.pdf")},
-		Options:     []any{resend.Topic{ID: "product-updates"}},
+		Options:     []mail.TransportOption{resend.Topic{ID: "product-updates"}},
 	})
 
 	if err := (&resend.Transport{Key: "re_123", Endpoint: srv.URL}).Send(context.Background(), email); err != nil {
@@ -95,14 +95,14 @@ func TestATemplateSuppliesTheBody(t *testing.T) {
 	srv, got := server(t, http.StatusOK, `{"id":"re_1"}`)
 	template := resend.Template{ID: "welcome", Variables: map[string]any{"CTA_LINK": "https://acme.test/start"}}
 
-	if err := (&resend.Transport{Key: "re_123", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Options: []any{template}})); err != nil {
+	if err := (&resend.Transport{Key: "re_123", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Options: []mail.TransportOption{template}})); err != nil {
 		t.Fatal(err)
 	}
 	if diff := cmp.Diff(map[string]any{"id": "welcome", "variables": map[string]any{"CTA_LINK": "https://acme.test/start"}}, got.body["template"]); diff != "" {
 		t.Errorf("template (-want +got):\n%s", diff)
 	}
 
-	err := (&resend.Transport{Key: "re_123", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi", Options: []any{template}}))
+	err := (&resend.Transport{Key: "re_123", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi", Options: []mail.TransportOption{template}}))
 	if err == nil || !strings.Contains(err.Error(), "can't set View or Text") {
 		t.Errorf("a template with a body sent: %v", err)
 	}
