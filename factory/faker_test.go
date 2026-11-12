@@ -1,6 +1,7 @@
 package factory_test
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -116,36 +117,33 @@ func TestPasswordIsHashedOnceWithTheFakersHasher(t *testing.T) {
 	}
 }
 
-type post struct {
+type draft struct {
 	Title string
 	Votes int
 }
 
-func definition(fake *factory.Faker) post {
-	return post{Title: fake.Sentence(), Votes: 1}
-}
+var drafts = factory.New(func(fake *factory.Faker) draft {
+	return draft{Title: fake.Sentence(), Votes: 1}
+})
 
 func TestMakeAppliesStatesInOrder(t *testing.T) {
 	fake := &factory.Faker{}
+	doubled := drafts.State(func(d *draft) { d.Title = "Draft"; d.Votes = 10 })
 
-	got := factory.Make(fake, definition,
-		func(p *post) { p.Title = "Draft"; p.Votes = 10 },
-		func(p *post) { p.Votes *= 2 },
-	)
-	if got != (post{Title: "Draft", Votes: 20}) {
-		t.Errorf("Make returned %+v, want the first state's title and votes the second state doubled", got)
+	got := doubled.Make(fake, func(d *draft) { d.Votes *= 2 })
+	if got != (draft{Title: "Draft", Votes: 20}) {
+		t.Errorf("Make returned %+v, want the factory's state, then the call's", got)
+	}
+	if again := drafts.Make(fake); again.Votes != 1 {
+		t.Errorf("State changed the factory it was called on: Make returned %+v", again)
 	}
 }
 
-func TestSequenceCountsTheModelsItChanges(t *testing.T) {
+func TestAfterMakingRunsAfterTheStates(t *testing.T) {
 	fake := &factory.Faker{}
-	numbered := factory.Sequence(func(p *post, i int) { p.Votes = i })
+	counted := drafts.AfterMaking(func(d *draft) { d.Title = fmt.Sprintf("%d votes", d.Votes) })
 
-	var votes []int
-	for range 3 {
-		votes = append(votes, factory.Make(fake, definition, numbered).Votes)
-	}
-	if votes[0] != 0 || votes[1] != 1 || votes[2] != 2 {
-		t.Errorf("a sequence's models have votes %v, want [0 1 2]", votes)
+	if got := counted.Make(fake, func(d *draft) { d.Votes = 7 }); got.Title != "7 votes" {
+		t.Errorf("Make returned %+v, want the callback to see the state's votes", got)
 	}
 }

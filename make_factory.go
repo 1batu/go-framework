@@ -259,11 +259,11 @@ import (
 	%q
 )
 
-// %[3]s returns a %[4]s with fake values.
-func %[3]s(fake *factory.Faker) models.%[3]s {
+// %[3]s makes a %[4]s with fake values.
+var %[3]s = factory.New(func(fake *factory.Faker) models.%[3]s {
 	return models.%[3]s{
 %[5]s	}
-}
+})
 `, imports, module+"/"+modelsDir, name, strings.ReplaceAll(str.Snake(name), "_", " "), values.String())
 
 	formatted, err := format.Source([]byte(source))

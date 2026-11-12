@@ -3,18 +3,25 @@
 - [Introduction](#introduction)
 - [Defining factories](#defining-factories)
     - [Generating factories](#generating-factories)
+    - [Parents in a factory](#parents-in-a-factory)
     - [Factory states](#factory-states)
-    - [States that take values](#states-that-take-values)
 - [Creating models with factories](#creating-models-with-factories)
     - [Overriding columns](#overriding-columns)
     - [Making models without saving them](#making-models-without-saving-them)
     - [Sequences](#sequences)
 - [Factory relationships](#factory-relationships)
+    - [Belongs to](#belongs-to)
+    - [Has one and has many](#has-one-and-has-many)
+    - [Belongs to many](#belongs-to-many)
+    - [Recycling models](#recycling-models)
+- [Callbacks](#callbacks)
+- [Inserting many rows](#inserting-many-rows)
 - [Using factories in seeders](#using-factories-in-seeders)
 - [Fake data](#fake-data)
     - [Unique values](#unique-values)
     - [Passwords](#passwords)
     - [Repeatable values](#repeatable-values)
+- [Testing with factories](#testing-with-factories)
 
 <a name="introduction"></a>
 ## Introduction
@@ -25,7 +32,7 @@ A model factory gives a model a default value for each column. Your tests and se
 
 ```go
 user := client.Create(factories.User)
-posts := client.CreateMany(3, factories.Post, factories.ForUser(user))
+posts := client.CreateMany(3, factories.Post.For("user", user))
 ```
 
 The skeleton includes a factory for its `User` model, in `database/factories/user.go`:
@@ -42,15 +49,15 @@ import (
 	"app/models"
 )
 
-// User returns a verified user whose password is "password".
-func User(fake *factory.Faker) models.User {
+// User makes a verified user whose password is "password".
+var User = factory.New(func(fake *factory.Faker) models.User {
 	return models.User{
 		Name:            fake.Name(),
 		Email:           fake.Unique().Email(),
 		EmailVerifiedAt: new(time.Now()),
 		Password:        fake.Password(),
 	}
-}
+})
 
 // Unverified makes the user's email address unverified.
 func Unverified(user *models.User) {
@@ -58,42 +65,14 @@ func Unverified(user *models.User) {
 }
 ```
 
-A factory is a plain function that takes a `*factory.Faker` and returns a model. The faker makes [fake data](#fake-data), such as names and email addresses. `Unverified` is a [state](#factory-states): a plain function that changes a model the factory built. Neither one is registered anywhere, and the compiler checks that each state takes a pointer to the factory's model.
+`factory.New` takes a definition: a function that receives a `*factory.Faker` for [fake data](#fake-data) and returns the model with a value in each column. It returns a `*factory.Factory[models.User]`. `Unverified` is a [state](#factory-states): a plain function that changes a model the factory built. Nothing is registered anywhere, and the compiler checks that each state takes a pointer to the factory's model.
 
-Factories insert their models with [`model.Create`](models.md#creating-models), so [hooks](models.md#hooks), [events](models.md#events), timestamps, and database defaults work as they do in a handler.
+Factories insert their models with [`model.Create`](models.md#creating-models), so [hooks](models.md#hooks), [events](models.md#events), timestamps, and database defaults work as they do in a handler. Each call is one transaction, so a model, its parents, and its children go in together, and an error rolls all of them back.
 
 <a name="defining-factories"></a>
 ## Defining factories
 
-Keep each model's factory in `database/factories`, in a file named for the model, beside its states. Here's a factory for the `Post` model from the [models guide](models.md#introduction):
-
-```go
-// database/factories/post.go
-package factories
-
-import (
-	"time"
-
-	"github.com/laravel/go-framework/factory"
-
-	"app/models"
-)
-
-// Post returns a draft post. Give it a user with ForUser.
-func Post(fake *factory.Faker) models.Post {
-	return models.Post{
-		Title: fake.Sentence(),
-		Body:  new(fake.Paragraph()),
-	}
-}
-
-// Published publishes the post now.
-func Published(post *models.Post) {
-	post.PublishedAt = new(time.Now())
-}
-```
-
-A definition sets each column that has no default in the database. It leaves out the ID and the timestamps, which the database and `model.Create` fill, and columns that you mark `db:",default"`, such as `Votes`. A definition can't create other rows, since it has no database to write to, so `Post` leaves `UserID` for the test to set, as [Factory relationships](#factory-relationships) shows.
+Keep each model's factory in `database/factories`, in a file named for the model, beside its states. A definition sets each column that has no default in the database. It leaves out the ID and the timestamps, which the database and `model.Create` fill, and columns that you mark `db:",default"`.
 
 <a name="generating-factories"></a>
 ### Generating factories
@@ -108,35 +87,56 @@ go run . make:factory Post
 ◆ Factory created at `database/factories/post.go`.
 ```
 
-The factory picks the fake value from each field's name and type, such as `fake.Unique().Email()` for `Email` and `fake.Sentence()` for `Title`. It leaves out the ID, the timestamps, foreign keys such as `UserID`, relationships, and pointer fields, whose columns may be NULL. Read the factory it writes and adjust the values to your data.
+The factory picks each fake value from the field's name and type, such as `fake.Unique().Email()` for `Email` and `fake.Sentence()` for `Title`. It leaves out the ID, the timestamps, foreign keys such as `UserID`, relationships, and pointer fields, whose columns may be NULL. Read the factory it writes, adjust the values to your data, and give it its parents.
+
+<a name="parents-in-a-factory"></a>
+### Parents in a factory
+
+A post belongs to a user, so a post's factory needs a user to create it with. Here's a factory for a `Post` model like the one in the [model relationships guide](model-relationships.md#belongs-to), with a `UserID` column, a `PublishedAt` column that may be NULL, and a `User` field tagged `model:"belongs_to"`:
+
+```go
+// database/factories/post.go
+package factories
+
+import (
+	"time"
+
+	"github.com/laravel/go-framework/factory"
+
+	"app/models"
+)
+
+// Post makes a draft post, with a user of its own.
+var Post = factory.New(func(fake *factory.Faker) models.Post {
+	return models.Post{Title: fake.Sentence()}
+}).For("user", User)
+
+// Published publishes the post now.
+func Published(post *models.Post) {
+	post.PublishedAt = new(time.Now())
+}
+```
+
+`For("user", User)` creates a user with the `User` factory before it inserts each post, sets the post's `user_id`, and puts the user in the post's `User` field, so each post gets a user of its own. When a test gives the post its user, with [`For`](#belongs-to) or a state that sets `UserID`, the `User` factory doesn't run.
 
 <a name="factory-states"></a>
 ### Factory states
 
-A state is a change to a factory's model that tests can combine, such as a post that's published or a user who hasn't verified their email address. Write each state as a function that takes a pointer to the model and sets the columns it changes, as `Published` and the skeleton's `Unverified` do.
+A state is a change to a model that tests can combine, such as a post that's published or a user who hasn't verified their email address. Write each state as a function that takes a pointer to the model and sets the columns it changes, as `Published` and the skeleton's `Unverified` do.
 
-Pass states after the factory. They apply in order, after the factory builds the model, so a later state's value for a column replaces an earlier one's:
+Pass states after the factory. They apply in order, after the definition, so a later state's value for a column replaces an earlier one's:
 
 ```go
 user := client.Create(factories.User, factories.Unverified)
-post := client.Create(factories.Post, factories.ForUser(user), factories.Published)
+post := client.Create(factories.Post, factories.Published)
 ```
 
-<a name="states-that-take-values"></a>
-### States that take values
-
-When a state needs a value, such as the user a post belongs to, write a function that takes the value and returns the state:
+A factory's methods return a new factory and leave the one you call them on unchanged. To name a variation that several tests use, call `State` and keep the result in a variable:
 
 ```go
 // database/factories/post.go
-func ForUser(user models.User) func(post *models.Post) {
-	return func(post *models.Post) {
-		post.UserID = user.ID
-	}
-}
+var PublishedPost = Post.State(Published)
 ```
-
-Tests then pass `factories.ForUser(user)` like any other state.
 
 <a name="creating-models-with-factories"></a>
 ## Creating models with factories
@@ -144,38 +144,11 @@ Tests then pass `factories.ForUser(user)` like any other state.
 In a test, create models with the test client's `Create` and `CreateMany`. Each inserts through the client's database, so with [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) the rows disappear when the test ends, and each fails the test when the insert fails, so you don't check an error:
 
 ```go
-// routes/web_test.go
-package routes_test
-
-import (
-	"fmt"
-	"testing"
-
-	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/laraveltest"
-
-	"app/bootstrap"
-	"app/database/factories"
-)
-
-func TestUsersCanDeleteTheirPosts(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
-	user := client.Create(factories.User)
-	post := client.Create(factories.Post, factories.ForUser(user))
-
-	client.ActingAs(&user).Delete(fmt.Sprintf("/posts/%d", post.ID)).AssertRedirect("/posts")
-
-	client.AssertDatabaseMissing("posts", db.Values{"id": post.ID})
-}
-```
-
-`Create` returns the model as the database stored it, with its ID, timestamps, and defaults. `CreateMany` creates several models in one transaction, so when one insert fails, none of them stay:
-
-```go
+user := client.Create(factories.User)
 users := client.CreateMany(3, factories.User, factories.Unverified)
 ```
 
-Fake values change from one test to the next, so assert the values your test set, or read them from the models that the factory returned, as in `user.Email`.
+`Create` returns the model as the database stored it, with its ID, timestamps, and defaults. `CreateMany` creates several models in one transaction, so when one insert fails, none of them stay.
 
 <a name="overriding-columns"></a>
 ### Overriding columns
@@ -189,12 +162,12 @@ taylor := client.Create(factories.User, func(u *models.User) {
 })
 ```
 
-When a test needs the same change in several places, give it a name, and make it a state in `database/factories`.
+When tests need the same change in several places, make it a named state in `database/factories`.
 
 <a name="making-models-without-saving-them"></a>
 ### Making models without saving them
 
-Some code takes a model but never reads the database, such as a [policy](authorization.md) or a function that formats a user's name. `Make` builds the model the same way without inserting it, so its ID is zero:
+Some code takes a model but never reads the database, such as a [policy](authorization.md) or a function that formats a user's name. `Make` builds the model the same way without inserting it, so its ID is zero. It creates no parents, so the post below has no user unless you give it one that exists:
 
 ```go
 post := client.Make(factories.Post, factories.Published)
@@ -203,47 +176,134 @@ post := client.Make(factories.Post, factories.Published)
 <a name="sequences"></a>
 ### Sequences
 
-Sometimes each model needs a different value, such as a list where every other post is published. `factory.Sequence` turns a function that takes the model and its index, counting from 0, into a state:
+Sometimes each model of a call needs a different value, such as a list where every other post is published. `Sequence` returns a factory that passes each model its index in the call, counting from 0:
 
 ```go
-everyOther := factory.Sequence(func(post *models.Post, i int) {
+posts := client.CreateMany(10, factories.Post.Sequence(func(post *models.Post, i int) {
 	if i%2 == 0 {
 		factories.Published(post)
 	}
-})
-
-posts := client.CreateMany(10, factories.Post, factories.ForUser(user), everyOther)
+}))
 ```
 
-Five of the ten posts are published. A sequence keeps counting each time it's used, so make a new one for each `CreateMany` that should start from 0.
+Five of the ten posts are published. Each `CreateMany` counts from 0 again.
 
 <a name="factory-relationships"></a>
 ## Factory relationships
 
-A factory can't create the rows its model belongs to, because a definition has no database. Create the parent first, then pass it to the children with a [state that takes a value](#states-that-take-values), such as `ForUser`:
+Each relationship method takes the name of a relationship field, in snake case, as `model.Load` does: `"user"` for `User`, and `"posts"` for `Posts`. It panics with the fix when the model has no relationship by that name, or when the relationship is of the wrong kind, so the first test that uses the factory finds the mistake.
+
+<a name="belongs-to"></a>
+### Belongs to
+
+`For` gives every model a parent through a `belongs_to` relationship. It takes a model that exists, or a factory:
 
 ```go
 user := client.Create(factories.User)
 
-posts := client.CreateMany(3, factories.Post, factories.ForUser(user))
+posts := client.CreateMany(3, factories.Post.For("user", user))
+posts = client.CreateMany(3, factories.Post.For("user", factories.User.State(factories.Unverified)))
 ```
 
-All three posts belong to `user`. To give each post a user of its own, create the users first and pass each one:
+The first call gives all three posts to `user`. The second creates an unverified user for each post. In both, the `For("user", User)` in the `Post` factory doesn't run, because a later `For` on the same relationship replaces it. To give several models one new parent, create it first and pass the model, as the first call does.
+
+<a name="has-one-and-has-many"></a>
+### Has one and has many
+
+`Has` creates related models for each model, through a `has_one` or `has_many` relationship. It takes the relationship, how many to create, and their factory:
 
 ```go
-for _, user := range client.CreateMany(3, factories.User) {
-	client.Create(factories.Post, factories.ForUser(user))
-}
+user := client.Create(factories.User.Has("posts", 3, factories.Post.State(factories.Published)))
+
+fmt.Println(len(user.Posts)) // 3
 ```
 
-A post created without `ForUser` has a `UserID` of zero, so its insert fails on the foreign key, and the test fails with the database's error.
+Each post's `user_id` is the new user's ID, so the post factory's own `For("user", User)` doesn't create another user. The models a factory creates come back holding the relationships it wrote, so `user.Posts` holds the three posts without a query, and each post's `User` holds the user. `Has` nests:
 
-For a [many-to-many relationship](model-relationships.md#belongs-to-many), create both models, then link them with [`model.Attach`](model-relationships.md#attaching-and-syncing-join-rows), as a handler would.
+```go
+users := client.CreateMany(5, factories.User.Has("posts", 3, factories.Post.Has("comments", 2, factories.Comment)))
+```
+
+This creates 5 users, 15 posts, and 30 comments in one transaction.
+
+<a name="belongs-to-many"></a>
+### Belongs to many
+
+Through a `belongs_to_many` relationship, `Has` creates the related models and their join rows, and `Attach` links models that exist, by their keys:
+
+```go
+post := client.Create(factories.Post.Has("tags", 3, factories.Tag))
+
+tags := client.CreateMany(3, factories.Tag)
+posts := client.CreateMany(5, factories.Post.Attach("tags", tags[0].ID, tags[1].ID, tags[2].ID))
+```
+
+The second call links the same three tags to each of the five posts, and each post holds its tags. To set columns on the join rows, use `HasWith`, whose function returns the values for each related model by its index, or `AttachWith`, which takes a map of keys to values, as [`model.AttachWith`](model-relationships.md#attaching-and-syncing-join-rows) does:
+
+```go
+post := client.Create(factories.Post.HasWith("tags", 2, factories.Tag, func(i int) db.Values {
+	return db.Values{"pinned": i == 0}
+}))
+```
+
+<a name="recycling-models"></a>
+### Recycling models
+
+A comment belongs to a post and a user, and the post belongs to a user too. Without help, creating a comment with its factory creates two users: the comment's author and the post's author. `Recycle` gives every `For` in the create, including the parents' own, an existing model wherever it would create one of that model's type:
+
+```go
+user := client.Create(factories.User)
+
+comments := client.CreateMany(3, factories.Comment.Recycle(user))
+```
+
+Every comment and every post belong to `user`. `Recycle` also takes a slice, such as `users`, and picks one of its models at random for each parent.
+
+<a name="callbacks"></a>
+## Callbacks
+
+Some rows need work that isn't a column or a related model, such as linking a role that other users share. `AfterCreating` runs a function with each model the factory creates, inside the create's transaction:
+
+```go
+// database/factories/user.go
+var Admin = User.AfterCreating(func(ctx context.Context, tx *db.DB, user *models.User) error {
+	role, err := model.FirstOrCreate[models.Role](ctx, tx, db.Values{"name": "admin"}, nil)
+	if err != nil {
+		return err
+	}
+
+	return model.Attach(ctx, tx, user, "roles", role.ID)
+})
+```
+
+The model already holds the relationships the factory wrote with `Has`. An error from the function rolls the create back, and the caller gets the error. Write through `tx`, so the work belongs to the create's transaction.
+
+`AfterMaking` runs a function with each model once its states and parents are set, before it's inserted, and for `Make` too. Use it for a column that depends on others, such as a slug from the title.
+
+<a name="inserting-many-rows"></a>
+## Inserting many rows
+
+A seeder that needs thousands of rows doesn't need each one back as a model. `InsertMany` writes the rows with multi-row inserts and returns only an error:
+
+```go
+users, err := factories.User.CreateMany(ctx, tx, fake, 10)
+if err != nil {
+	return err
+}
+posts, err := factories.Post.Recycle(users).CreateMany(ctx, tx, fake, 50)
+if err != nil {
+	return err
+}
+
+return factories.Comment.Recycle(users, posts).InsertMany(ctx, tx, fake, 10_000)
+```
+
+`InsertMany` sets timestamps, and runs no hooks, no events, and no `AfterCreating` callbacks. It can't create related models, so give it parents that exist: recycle them, pass a model to `For`, or set the foreign key in a state. Otherwise it returns an error before it writes. In a test, `client.InsertMany` does the same and fails the test on an error.
 
 <a name="using-factories-in-seeders"></a>
 ## Using factories in seeders
 
-[Seeders](seeding.md) use the `factory` package's own `Create` and `CreateMany`, which take a context, the connection to write to, and a faker, and return an error. Give the faker the application's [hasher](hashing.md), so passwords use the rounds that your `BCRYPT_ROUNDS` sets. This seeder creates ten users with three posts each:
+[Seeders](seeding.md) call the factory's own `Create`, `CreateMany`, and `InsertMany`, which take a context, the connection to write to, and a faker, and return an error. Give the faker the application's [hasher](hashing.md), so passwords use the rounds that your `BCRYPT_ROUNDS` sets. This seeder creates ten users with three posts each:
 
 ```go
 // database/seeders/users.go
@@ -262,17 +322,9 @@ import (
 func users(ctx context.Context, app *laravel.App, tx *db.DB) error {
 	fake := &factory.Faker{Hasher: app.Hasher()}
 
-	users, err := factory.CreateMany(ctx, tx, fake, 10, factories.User)
-	if err != nil {
-		return err
-	}
-	for _, user := range users {
-		if _, err := factory.CreateMany(ctx, tx, fake, 3, factories.Post, factories.ForUser(user)); err != nil {
-			return err
-		}
-	}
+	_, err := factories.User.Has("posts", 3, factories.Post).CreateMany(ctx, tx, fake, 10)
 
-	return nil
+	return err
 }
 ```
 
@@ -326,3 +378,35 @@ To make the same values outside a test, such as in a seeder that builds a demo d
 ```go
 fake := &factory.Faker{Hasher: app.Hasher(), Seed: 42}
 ```
+
+<a name="testing-with-factories"></a>
+## Testing with factories
+
+In a test, create the rows you need with factories, make your request, then check the database. `AssertModelExists` and `AssertModelMissing` find a model's row by its ID, and join the other [database assertions](testing.md#database-assertions):
+
+```go
+// routes/web_test.go
+package routes_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+	"app/database/factories"
+)
+
+func TestUsersCanDeleteTheirPosts(t *testing.T) {
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	user := client.Create(factories.User)
+	post := client.Create(factories.Post.For("user", user))
+
+	client.ActingAs(&user).Delete(fmt.Sprintf("/posts/%d", post.ID)).AssertRedirect("/posts")
+
+	client.AssertModelMissing(&post)
+}
+```
+
+Fake values change from one test to the next, so assert the values your test set, or read them from the models that the factory returned, as in `user.Email`.

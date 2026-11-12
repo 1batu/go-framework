@@ -994,8 +994,8 @@ import (
 	"example.com/blog/models"
 )
 
-// Post returns a post with fake values.
-func Post(fake *factory.Faker) models.Post {
+// Post makes a post with fake values.
+var Post = factory.New(func(fake *factory.Faker) models.Post {
 	return models.Post{
 		UUID:        fake.UUID(),
 		Title:       fake.Sentence(),
@@ -1004,7 +1004,7 @@ func Post(fake *factory.Faker) models.Post {
 		Featured:    fake.Boolean(50),
 		ArchivedAt:  fake.Past(365 * 24 * time.Hour),
 	}
-}
+})
 `
 	if string(source) != want {
 		t.Errorf("make:factory wrote:\n%s\nwant:\n%s", source, want)

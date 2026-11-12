@@ -1,6 +1,7 @@
 package laraveltest_test
 
 import (
+	"strings"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -9,6 +10,7 @@ import (
 	"github.com/laravel/go-framework/factory"
 	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/model"
 )
 
 type flight struct {
@@ -19,9 +21,9 @@ type flight struct {
 
 func (flight) TableName() string { return "laraveltest_flights" }
 
-func flightFactory(fake *factory.Faker) flight {
+var flightFactory = factory.New(func(fake *factory.Faker) flight {
 	return flight{Name: fake.Unique().Word()}
-}
+})
 
 func delayed(f *flight) {
 	f.Status = new("delayed")
@@ -49,6 +51,29 @@ func TestCreateInsertsTheFactorysModels(t *testing.T) {
 			t.Errorf("Make returned %+v, want an unsaved, delayed flight", made)
 		}
 		client.AssertDatabaseCount("laraveltest_flights", 4)
+
+		client.InsertMany(10, flightFactory, delayed)
+		client.AssertDatabaseCount("laraveltest_flights", 14)
+	})
+}
+
+func TestModelAssertionsFindTheRowByItsID(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, databaseURL string) {
+		failing := &recorder{TB: t}
+		client := laraveltest.New(failing, flights(databaseURL), laraveltest.RefreshDatabase)
+		kept, deleted := client.Create(flightFactory), client.Create(flightFactory)
+		if err := model.Delete(t.Context(), client.DB(), &deleted); err != nil {
+			t.Fatal(err)
+		}
+
+		client.AssertModelExists(&kept).AssertModelMissing(&deleted)
+		if len(failing.failures) != 0 {
+			t.Fatalf("the right assertions failed with %q", failing.failures)
+		}
+		client.AssertModelExists(&deleted).AssertModelMissing(&kept)
+		if len(failing.failures) != 2 || !strings.Contains(failing.failures[0], "doesn't exist") || !strings.Contains(failing.failures[1], "want it missing") {
+			t.Errorf("the wrong assertions reported %q, want two failures", failing.failures)
+		}
 	})
 }
 
@@ -58,7 +83,7 @@ func TestCreateManyKeepsNoneWhenOneFails(t *testing.T) {
 
 		// Every flight has the same name, so the second insert breaks the
 		// unique index...
-		_, err := factory.CreateMany(t.Context(), client.DB(), client.Faker(), 3, flightFactory, func(f *flight) { f.Name = "LAX" })
+		_, err := flightFactory.CreateMany(t.Context(), client.DB(), client.Faker(), 3, func(f *flight) { f.Name = "LAX" })
 		if !db.IsUniqueViolation(err) {
 			t.Fatalf("CreateMany returned %v, want a unique violation", err)
 		}

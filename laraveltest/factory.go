@@ -1,23 +1,26 @@
 package laraveltest
 
 import (
+	"errors"
 	"hash/fnv"
 	"sync"
 
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/factory"
+	"github.com/laravel/go-framework/model"
 )
 
-// Create inserts the model that a factory builds, with each of states
-// applied in order, through the client's database, and returns it with its
-// ID. An error fails the test:
+// Create inserts a model that the factory builds, with each of states
+// applied after the factory's own, through the client's database, and
+// returns it with its ID. An error fails the test:
 //
 //	user := client.Create(factories.User)
 //	unverified := client.Create(factories.User, factories.Unverified)
-//	post := client.Create(factories.Post, func(p *models.Post) { p.UserID = user.ID })
-func (c *Client) Create[M any](definition func(fake *factory.Faker) M, states ...func(m *M)) M {
+//	post := client.Create(factories.Post.For("user", user))
+func (c *Client) Create[M any](f *factory.Factory[M], states ...func(m *M)) M {
 	c.t.Helper()
 
-	m, err := factory.Create(c.t.Context(), c.db, c.Faker(), definition, states...)
+	m, err := f.Create(c.t.Context(), c.db, c.Faker(), states...)
 	if err != nil {
 		c.t.Fatalf("creating a %T with a factory: %v", m, err)
 	}
@@ -25,12 +28,12 @@ func (c *Client) Create[M any](definition func(fake *factory.Faker) M, states ..
 	return m
 }
 
-// CreateMany inserts count models that a factory builds, as [Client.Create]
-// does, in one transaction.
-func (c *Client) CreateMany[M any](count int, definition func(fake *factory.Faker) M, states ...func(m *M)) []M {
+// CreateMany inserts count models that the factory builds, as
+// [Client.Create] does, in one transaction.
+func (c *Client) CreateMany[M any](count int, f *factory.Factory[M], states ...func(m *M)) []M {
 	c.t.Helper()
 
-	models, err := factory.CreateMany(c.t.Context(), c.db, c.Faker(), count, definition, states...)
+	models, err := f.CreateMany(c.t.Context(), c.db, c.Faker(), count, states...)
 	if err != nil {
 		var m M
 		c.t.Fatalf("creating %d of %T with a factory: %v", count, m, err)
@@ -39,11 +42,62 @@ func (c *Client) CreateMany[M any](count int, definition func(fake *factory.Fake
 	return models
 }
 
-// Make returns the model that a factory builds, with each of states
+// InsertMany inserts count models that the factory builds, with multi-row
+// inserts and without hooks or events, as factory.Factory.InsertMany does.
+// An error fails the test.
+func (c *Client) InsertMany[M any](count int, f *factory.Factory[M], states ...func(m *M)) {
+	c.t.Helper()
+
+	if err := f.InsertMany(c.t.Context(), c.db, c.Faker(), count, states...); err != nil {
+		var m M
+		c.t.Fatalf("inserting %d of %T with a factory: %v", count, m, err)
+	}
+}
+
+// Make returns a model that the factory builds, with each of states
 // applied, without inserting it, for code that takes a model, such as a
 // policy.
-func (c *Client) Make[M any](definition func(fake *factory.Faker) M, states ...func(m *M)) M {
-	return factory.Make(c.Faker(), definition, states...)
+func (c *Client) Make[M any](f *factory.Factory[M], states ...func(m *M)) M {
+	return f.Make(c.Faker(), states...)
+}
+
+// AssertModelExists asserts that the model's row exists, finding it by its
+// ID.
+func (c *Client) AssertModelExists[M any](m *M) *Client {
+	c.t.Helper()
+
+	if !c.modelExists(m) {
+		c.t.Errorf("the row of %T %+v doesn't exist", *m, *m)
+	}
+
+	return c
+}
+
+// AssertModelMissing asserts that the model's row doesn't exist, such as
+// after a request deletes it.
+func (c *Client) AssertModelMissing[M any](m *M) *Client {
+	c.t.Helper()
+
+	if c.modelExists(m) {
+		c.t.Errorf("the row of %T %+v exists, want it missing", *m, *m)
+	}
+
+	return c
+}
+
+func (c *Client) modelExists[M any](m *M) bool {
+	c.t.Helper()
+
+	found := *m
+	err := model.Refresh(c.t.Context(), c.db, &found)
+	if notFound := (*db.NotFoundError)(nil); errors.As(err, &notFound) {
+		return false
+	}
+	if err != nil {
+		c.t.Fatalf("finding the row of %T: %v", *m, err)
+	}
+
+	return true
 }
 
 // fakers holds the faker of each running test, which every client of the

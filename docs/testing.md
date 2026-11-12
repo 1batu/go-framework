@@ -424,13 +424,13 @@ func TestThePostPageShowsThePost(t *testing.T) {
 	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 	user := client.Create(factories.User)
 
-	post := client.Create(factories.Post, factories.ForUser(user), func(p *models.Post) { p.Title = "Hello" })
+	post := client.Create(factories.Post.For("user", user), func(p *models.Post) { p.Title = "Hello" })
 
 	client.Get(fmt.Sprintf("/posts/%d", post.ID)).AssertOK().AssertSee("Hello")
 }
 ```
 
-The skeleton has a factory for `User`. [Model factories](factories.md) shows how to write one for `Post`, with its `ForUser` state. To write rows another way, such as with the [query builder](queries.md), use the client's `DB`, which returns the client's transaction.
+The skeleton has a factory for `User`. [Model factories](factories.md) shows how to write one for `Post`. To check that a model's row exists or is gone, use `AssertModelExists` and `AssertModelMissing`, which the [assertions below](#database-assertions) list. To write rows another way, such as with the [query builder](queries.md), use the client's `DB`, which returns the client's transaction.
 
 <a name="database-assertions"></a>
 ### Database assertions
@@ -450,6 +450,8 @@ client.AssertDatabaseCount("posts", 1)
 | `AssertDatabaseHas(table, values)` | That a row has all the given column values |
 | `AssertDatabaseMissing(table, values)` | That no row has all the given column values |
 | `AssertDatabaseCount(table, count)` | That the table has exactly `count` rows |
+| `AssertModelExists(&model)` | That the model's row exists, found by its ID |
+| `AssertModelMissing(&model)` | That the model's row doesn't exist |
 
 A nil value matches NULL. When `AssertDatabaseHas` fails, it shows the table's first rows, so you can see what the application wrote instead.
 
