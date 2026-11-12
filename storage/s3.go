@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/aws"
 )
 
 // partSize is how much of a stream an S3 write sends at a time. A stream
@@ -31,14 +32,14 @@ type s3 struct {
 	endpoint string
 	region   string
 	public   string
-	signer   signer
+	signer   aws.Signer
 	client   *http.Client
-	now      func() time.Time
 }
 
-// newS3 returns the disk that cfg describes. A disk without a bucket or
-// credentials, such as one whose variables aren't set on this machine,
-// fails each operation with an error that says so.
+// newS3 returns the disk that cfg describes. A disk without a bucket, such
+// as one whose variables aren't set on this machine, fails each operation
+// with an error that says so. A disk without keys signs with the
+// credentials the default AWS chain finds.
 func newS3(cfg config.S3Disk) (driver, error) {
 	for _, link := range []string{cfg.Endpoint, cfg.URL} {
 		if parsed, err := url.Parse(link); link != "" && (err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https") {
@@ -48,10 +49,7 @@ func newS3(cfg config.S3Disk) (driver, error) {
 	if cfg.Bucket == "" {
 		return unavailable{errors.New("storage: the S3 disk has no bucket: set AWS_BUCKET")}, nil
 	}
-	if cfg.Credentials.AccessKeyID == "" || cfg.Credentials.SecretAccessKey == "" {
-		return unavailable{errors.New("storage: the S3 disk has no credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY")}, nil
-	}
-	region := cmp.Or(cfg.Region, "us-east-1")
+	region, keys := cmp.Or(cfg.Region, "us-east-1"), cfg.Credentials
 
 	base := &url.URL{Scheme: "https", Host: cfg.Bucket + ".s3." + region + ".amazonaws.com"}
 	if cfg.PathStyle {
@@ -67,7 +65,7 @@ func newS3(cfg config.S3Disk) (driver, error) {
 			base = &url.URL{Scheme: endpoint.Scheme, Host: cfg.Bucket + "." + endpoint.Host, Path: endpoint.Path}
 		}
 	}
-	base.RawPath = awsEscape(base.Path, true)
+	base.RawPath = aws.Escape(base.Path, true)
 
 	return &s3{
 		bucket:   cfg.Bucket,
@@ -75,9 +73,8 @@ func newS3(cfg config.S3Disk) (driver, error) {
 		endpoint: cfg.Endpoint,
 		region:   region,
 		public:   strings.TrimRight(cmp.Or(cfg.URL, base.String()), "/"),
-		signer:   signer{credentials: cfg.Credentials, region: region},
+		signer:   aws.Signer{Credentials: aws.CredentialsFor(aws.Credentials{AccessKeyID: keys.AccessKeyID, SecretAccessKey: keys.SecretAccessKey, SessionToken: keys.SessionToken}), Region: region, Service: "s3"},
 		client:   &http.Client{},
-		now:      time.Now,
 	}, nil
 }
 
@@ -89,8 +86,8 @@ func (s *s3) publicURL() string {
 func (s *s3) object(key string, query url.Values) *url.URL {
 	link := *s.base
 	link.Path += "/" + key
-	link.RawPath += "/" + awsEscape(key, true)
-	link.RawQuery = canonicalQuery(query)
+	link.RawPath += "/" + aws.Escape(key, true)
+	link.RawQuery = aws.Query(query)
 
 	return &link
 }
@@ -108,7 +105,9 @@ func (s *s3) do(ctx context.Context, method, key string, query url.Values, heade
 	for name, values := range header {
 		req.Header[name] = values
 	}
-	s.signer.sign(req, s.now())
+	if err := s.signer.Sign(ctx, req, aws.UnsignedPayload); err != nil {
+		return nil, fmt.Errorf("storage: S3: %w", err)
+	}
 
 	res, err := s.client.Do(req)
 	if err != nil {
@@ -396,7 +395,7 @@ func (s *s3) copyFrom(ctx context.Context, source *s3, key, destination string) 
 		return false, nil
 	}
 
-	header := http.Header{"X-Amz-Copy-Source": {"/" + source.bucket + "/" + awsEscape(key, true)}}
+	header := http.Header{"X-Amz-Copy-Source": {"/" + source.bucket + "/" + aws.Escape(key, true)}}
 	res, err := s.do(ctx, http.MethodPut, destination, nil, header, nil, 0)
 	var answered *s3Error
 	if errors.As(err, &answered) && (answered.code == "AccessDenied" || answered.code == "NotImplemented") {
@@ -522,11 +521,14 @@ func (s *s3) deleteDirectory(ctx context.Context, key string) error {
 
 // presign returns a URL that sends method to key until lifetime has passed.
 // S3 accepts lifetimes of a second to a week.
-func (s *s3) presign(_ context.Context, method, key string, lifetime time.Duration) (SignedRequest, error) {
+func (s *s3) presign(ctx context.Context, method, key string, lifetime time.Duration) (SignedRequest, error) {
 	if lifetime < time.Second || lifetime > 7*24*time.Hour {
 		return SignedRequest{}, fmt.Errorf("storage: S3 signs URLs for a second to a week, not %s", lifetime)
 	}
-	link := s.signer.presign(method, s.object(key, nil), s.now(), lifetime)
+	link, err := s.signer.Presign(ctx, method, s.object(key, nil), lifetime)
+	if err != nil {
+		return SignedRequest{}, fmt.Errorf("storage: S3: %w", err)
+	}
 
 	return SignedRequest{URL: link, Method: method, Header: http.Header{}}, nil
 }

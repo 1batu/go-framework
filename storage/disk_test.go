@@ -451,16 +451,22 @@ func TestInvalidConfiguration(t *testing.T) {
 	}
 }
 
-// A disk whose variables aren't set on this machine doesn't stop the
-// application. Its operations fail with an error that names them.
-func TestS3DisksWithoutCredentials(t *testing.T) {
+// A disk without keys signs with the credentials the default AWS chain
+// finds. When it finds none, the disk's operations fail with an error that
+// says where it looked.
+func TestS3DisksWithoutKeysUseTheDefaultChain(t *testing.T) {
+	for _, name := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	disk := open(t, map[string]config.Disk{"main": config.S3Disk{Bucket: "acme"}})
 
 	err := disk.Put(t.Context(), "a.txt", []byte("a"))
-	if err == nil || !strings.Contains(err.Error(), "set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY") {
+	if err == nil || !strings.Contains(err.Error(), "no credentials found") || !strings.Contains(err.Error(), "AWS_ACCESS_KEY_ID isn't set") {
 		t.Errorf("Put = %v", err)
 	}
-	if _, err := disk.URL(t.Context(), "a.txt"); err == nil {
-		t.Error("URL succeeded")
+	if _, err := disk.TemporaryURL(t.Context(), "a.txt", time.Minute); err == nil || !strings.Contains(err.Error(), "no credentials found") {
+		t.Errorf("TemporaryURL = %v", err)
 	}
 }

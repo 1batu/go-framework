@@ -50,7 +50,11 @@ type S3Disk struct {
 	// URL is the start of the disk's public URLs, such as a CDN's URL, from
 	// AWS_URL. Empty means the bucket's own URL.
 	URL string
-	// Credentials sign the disk's requests.
+	// Credentials sign the disk's requests. Without an access key ID and a
+	// secret access key, the disk finds credentials as the AWS SDKs do: in
+	// the environment, the shared config and credentials files, a web
+	// identity token, the ECS container endpoint, and the EC2 instance
+	// metadata service.
 	Credentials AWSCredentials
 }
 

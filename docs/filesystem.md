@@ -4,6 +4,7 @@
 - [Configuration](#configuration)
     - [The public disk](#the-public-disk)
     - [S3-compatible disks](#s3-compatible-disks)
+        - [AWS credentials](#aws-credentials)
     - [Read-through disks](#read-through-disks)
 - [Obtaining disk instances](#obtaining-disk-instances)
     - [On-demand disks](#on-demand-disks)
@@ -82,7 +83,7 @@ AWS_DEFAULT_REGION=us-east-1
 AWS_BUCKET=your-bucket
 ```
 
-Laravel talks to S3 over its HTTP API and signs each request itself, so you don't need an AWS SDK. The disk needs an access key ID and a secret access key. A machine that never uses S3 needn't set them: the application still starts, and only the disk's operations fail, with an error that names the variables. `AWS_SESSION_TOKEN` adds a session token, for temporary credentials.
+Laravel talks to S3 over its HTTP API and signs each request itself, so you don't need an AWS SDK. On a server that runs with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, leave out the keys: Laravel finds the role's credentials, as the [next section](#aws-credentials) describes.
 
 The `s3` disk also works with other S3-compatible services, such as Cloudflare R2, DigitalOcean Spaces, and MinIO. Set `AWS_ENDPOINT` to the service's endpoint. MinIO and some other services also need `AWS_USE_PATH_STYLE_ENDPOINT`:
 
@@ -107,6 +108,38 @@ cfg.Filesystems.Disks["documents"] = config.S3Disk{
 	},
 }
 ```
+
+<a name="aws-credentials"></a>
+#### AWS credentials
+
+Long-lived access keys in `.env` work, but on AWS you'll usually give the server an IAM role instead, so there's no secret to copy around or rotate. When a disk has no keys, Laravel looks for credentials where the AWS command line tool does, in this order:
+
+1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the environment, with `AWS_SESSION_TOKEN` for temporary credentials.
+2. The profile that `AWS_PROFILE` names in `~/.aws/config` and `~/.aws/credentials`, or the `default` profile. The profile may hold keys, assume a role with `role_arn`, use a login from `aws sso login`, or run a `credential_process`.
+3. A web identity token from `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`, which EKS gives pods that use IAM roles for service accounts.
+4. The ECS container credentials endpoint, which ECS tasks and EKS Pod Identity provide.
+5. The EC2 instance metadata service, for the instance's IAM role.
+
+On EC2, ECS, and EKS, the platform sets all of this up, so attaching the role is the only step. On your own machine, `AWS_PROFILE` lets you work as a profile you already use with the AWS command line tool:
+
+```ini
+AWS_PROFILE=acme-staging
+AWS_BUCKET=acme-staging-uploads
+```
+
+To assume a role from another profile's keys, such as a deploy role in a second account, name the role and its source in `~/.aws/config`:
+
+```ini
+[profile acme-staging]
+role_arn = arn:aws:iam::123456789012:role/uploads
+source_profile = acme
+region = eu-west-1
+```
+
+Laravel keeps the credentials it finds and fetches new ones a few minutes before they expire, so temporary credentials never interrupt requests. When it finds none, the disk's operations fail with an error that lists where it looked. A machine that never uses S3 needn't have credentials: the application still starts, and only the disk's operations fail.
+
+> [!NOTE]
+> A profile that needs an MFA code can't sign a server's requests. A login from `aws sso login` works until it expires, and then you run the command again.
 
 <a name="read-through-disks"></a>
 ### Read-through disks
