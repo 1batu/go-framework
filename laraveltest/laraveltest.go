@@ -12,7 +12,9 @@
 package laraveltest
 
 import (
+	"context"
 	"log/slog"
+	"net/http"
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
@@ -30,6 +32,9 @@ import (
 // packages an empty environment, and logs to the test, so a failing test
 // shows the errors its requests reported. Each of
 // with, such as [RefreshDatabase], then changes the options.
+//
+// Each request returns once the background work it started has finished,
+// so a test may assert on what the work did.
 func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	t.Helper()
 
@@ -56,12 +61,30 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	client := &Client{Client: webtest.New(t, app), t: t, db: app.DB(), cfg: app.Config(), sessions: sessions, app: app}
+	client := &Client{Client: webtest.New(t, waitingHandler{t, app}), t: t, db: app.DB(), cfg: app.Config(), sessions: sessions, app: app}
 	for _, built := range setup.built {
 		built(client)
 	}
 
 	return client
+}
+
+// waitingHandler waits for the background work a request starts before it
+// returns, so a test's assertions see what the work did.
+type waitingHandler struct {
+	t   testing.TB
+	app *laravel.App
+}
+
+func (h waitingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.app.ServeHTTP(w, r)
+
+	timeout := h.app.Config().Server.ShutdownTimeout
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), timeout)
+	defer cancel()
+	if err := h.app.WaitBackground(ctx); err != nil {
+		h.t.Errorf("the request's background work was still running after %s", timeout)
+	}
 }
 
 // Env gives the application's packages these environment variables, in

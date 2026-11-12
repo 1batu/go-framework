@@ -74,6 +74,10 @@ type Kernel struct {
 	// Stop is closed when the server begins to shut down, which ends event
 	// streams.
 	Stop <-chan struct{}
+	// Background runs the work that [Request.Background] starts, and
+	// tracks it so shutdown waits for it. Nil runs it in a goroutine that
+	// nothing waits for.
+	Background func(ctx context.Context, work func(ctx context.Context))
 	// DB is the application's database. Nil means it has none.
 	DB *db.DB
 	// Connections are the application's other databases, by name.

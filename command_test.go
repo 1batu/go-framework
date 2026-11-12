@@ -540,7 +540,7 @@ func TestServeCutsOffRequestsAtTheShutdownDeadline(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Errorf("serve returned %v", err)
 	}
-	want := "Stopping. Waiting up to 20ms for requests in progress.\nStopped with work still in progress after 20ms.\n"
+	want := "Stopping. Waiting up to 20ms for the work in progress.\nStopped with work still in progress after 20ms.\n"
 	if got := <-output; got != want {
 		t.Errorf("serve wrote %q, want %q", got, want)
 	}

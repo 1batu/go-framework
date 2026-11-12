@@ -142,7 +142,10 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 	}
 	c.Args = rest
 
-	return command.Run(ctx, a, c)
+	err = command.Run(ctx, a, c)
+	a.waitForBackground(ctx, c.Warnf)
+
+	return err
 }
 
 // A Command is a command that the application runs by name, as it runs

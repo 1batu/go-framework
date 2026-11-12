@@ -57,6 +57,7 @@ type Registrar struct {
 	queueConnections map[string]queue.Connection
 
 	notificationChannels []notification.Channel
+	ticks                []Tick
 
 	// problems are the mistakes found while the current package
 	// registers, such as a namespace another package has.
@@ -171,6 +172,14 @@ func (r *Registrar) QueueConnection(name string, connection queue.Connection) {
 // [notification.NewChannel].
 func (r *Registrar) NotificationChannels(channels ...notification.Channel) {
 	r.notificationChannels = append(r.notificationChannels, channels...)
+}
+
+// Ticks adds ticks that run inside each server process, alongside
+// [Options.Ticks]. Start their names with the package's name, such as
+// flags:refresh, since two ticks with one name stop the application from
+// starting.
+func (r *Registrar) Ticks(ticks ...Tick) {
+	r.ticks = append(r.ticks, ticks...)
 }
 
 func (r *Registrar) namespace(kind string, into map[string]fs.FS, namespace string, files fs.FS) {
