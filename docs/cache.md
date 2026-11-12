@@ -269,11 +269,10 @@ if err := lock.Block(r.Context(), 5*time.Second); err != nil {
 defer lock.Release(r.Context())
 ```
 
-To handle the timeout yourself, check the error with `errors.As`:
+To handle the timeout yourself, check the error with `errors.AsType`:
 
 ```go
-var timeout *cache.LockTimeoutError
-if errors.As(err, &timeout) {
+if _, ok := errors.AsType[*cache.LockTimeoutError](err); ok {
 	// Unable to acquire the lock...
 }
 ```

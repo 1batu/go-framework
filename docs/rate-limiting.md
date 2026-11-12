@@ -171,8 +171,8 @@ The `429` is a `*rate.TooManyAttempts` [error](errors.md), so it renders as JSON
 ```go
 Errors: web.Errors{
 	Render: func(r *web.Request, err error) *web.Response {
-		var tooMany *rate.TooManyAttempts
-		if !errors.As(err, &tooMany) || r.ExpectsJSON() {
+		tooMany, ok := errors.AsType[*rate.TooManyAttempts](err)
+		if !ok || r.ExpectsJSON() {
 			return nil
 		}
 
@@ -296,8 +296,7 @@ for _, subscriber := range subscribers {
 	for {
 		_, err := rate.Attempt(ctx, app.Cache(), "newsletter", rate.PerSecond(14))
 
-		var tooMany *rate.TooManyAttempts
-		if errors.As(err, &tooMany) {
+		if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
 			time.Sleep(tooMany.RetryAfter)
 			continue
 		}

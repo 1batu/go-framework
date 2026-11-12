@@ -261,14 +261,14 @@ return web.View(views.PostsCreate("")).Fragment("form")
 
 The full page and the fragment come from the same view, so they can't drift apart. To decide per request, such as when htmx sends its `HX-Request` header, call `Fragment` in an `if`.
 
-When a form that htmx swaps in place fails [validation](validation.md), send the form back with its errors instead of redirecting. Catch the validation error with `errors.As`, and give it to the view with `WithErrors`. `view.Error` and `view.Errors` then show these errors in place of the ones the session flashed. This handler validates the `StorePost` form from [Defining the input](validation.md#defining-the-input):
+When a form that htmx swaps in place fails [validation](validation.md), send the form back with its errors instead of redirecting. Catch the validation error with `errors.AsType`, and give it to the view with `WithErrors`. `view.Error` and `view.Errors` then show these errors in place of the ones the session flashed. This handler validates the `StorePost` form from [Defining the input](validation.md#defining-the-input):
 
 ```go
 func Store(r *web.Request) *web.Response {
 	var form StorePost
 	if err := r.Validate(&form); err != nil {
-		var invalid *web.InputError
-		if !errors.As(err, &invalid) {
+		invalid, ok := errors.AsType[*web.InputError](err)
+		if !ok {
 			return web.Fail(err)
 		}
 

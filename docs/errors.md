@@ -423,7 +423,7 @@ func TestADeclinedCardIsAPaymentError(t *testing.T) {
 }
 ```
 
-To check an error's type, read the response's `Cause` field with `errors.As`. The `Reported` field holds every error the request reported.
+To check an error's type, read the response's `Cause` field with `errors.AsType`. The `Reported` field holds every error the request reported.
 
 To test what visitors see in production, turn debug mode off in the test's [configuration](configuration.md#configuration-in-tests):
 

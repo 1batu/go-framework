@@ -430,14 +430,13 @@ if err != nil {
 <a name="responding-to-invalid-input-yourself"></a>
 ### Responding to invalid input yourself
 
-`web.Fail` covers most handlers. To decide what happens when validation fails, look for a `*web.InputError` with `errors.As`. This handler validates an `ApplyCoupon` form and sends the shopper to the cart, rather than back, with the errors and the input:
+`web.Fail` covers most handlers. To decide what happens when validation fails, look for a `*web.InputError` with `errors.AsType`. This handler validates an `ApplyCoupon` form and sends the shopper to the cart, rather than back, with the errors and the input:
 
 ```go
 var form ApplyCoupon
 err := r.Validate(&form)
 
-var invalid *web.InputError
-if errors.As(err, &invalid) {
+if invalid, ok := errors.AsType[*web.InputError](err); ok {
 	r.Session().FlashErrors(invalid.Bag, invalid.Fields)
 
 	return web.Redirect("/cart").WithInput(r.All())
