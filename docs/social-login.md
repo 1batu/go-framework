@@ -105,7 +105,7 @@ List it in `All`, in `database/migrations/migrations.go`, after the migration th
 {Name: "2026_11_12_000000_add_social_login_to_users_table", Run: addSocialLoginToUsersTable},
 ```
 
-Then add the fields to your `User` model, and make its password a pointer, which is `nil` for a user without one:
+Then add the fields to your `User` model, and make its password a pointer, which is `nil` for a user without one. Keep the model's methods, such as `MailAddress`, which [password reset](passwords.md) emails need:
 
 ```go
 // models/user.go
@@ -306,7 +306,7 @@ Some providers accept other parameters on the redirect. For example, `prompt=sel
 return social.RedirectWith(r, social.Google, social.Options{Params: url.Values{"prompt": {"select_account"}}})
 ```
 
-Social login sets `state`, `scope`, `redirect_uri`, and a few other parameters itself, and `RedirectWith` panics if `Params` holds one of them. Use `Scopes` to ask for scopes.
+Don't put `state`, `scope`, or `redirect_uri` in `Params`. Social login sets them itself, and `RedirectWith` panics on them. Use `Scopes` to ask for scopes.
 
 <a name="retrieving-user-details"></a>
 ## Retrieving user details
