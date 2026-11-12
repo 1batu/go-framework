@@ -31,7 +31,8 @@ type Log struct {
 type LogChannel struct {
 	// Name is where the channel writes: stderr, stdout, or daily, which
 	// writes a file per day in storage/logs, such as
-	// laravel-2026-11-12.log.
+	// laravel-2026-11-12.log. A daily file starts at midnight in the
+	// server's time zone.
 	Name string
 	// Level is the lowest level the channel writes, from
 	// LOG_<NAME>_LEVEL, such as LOG_DAILY_LEVEL. Nil means [Log.Level].

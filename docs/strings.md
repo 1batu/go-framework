@@ -13,7 +13,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-While building your application, you'll often reshape a value before you store or show it. A post's title becomes the slug in its URL, a column's name becomes a heading, a long comment becomes a one-line preview, and an order's total in cents becomes `$1,999.50`. The `str`, `number`, and `date` packages hold functions for this work, and you may call them anywhere: in handlers, views, mail, and commands.
+While building your application, you'll often reshape a value before you store or show it. A post's title becomes the slug in its URL, a column's name becomes a heading, a long post becomes a one-line preview, and an order's total in cents becomes `$1,999.50`. The `str`, `number`, and `date` packages hold functions for this work, and you may call them anywhere: in handlers, views, mail, and commands. Given a `models.Post` loaded from your database:
 
 ```go
 import (
@@ -22,10 +22,10 @@ import (
 	"github.com/laravel/go-framework/str"
 )
 
-slug := str.Slug("My First Post")                      // my-first-post
-preview := str.Limit(comment.Body, 80)                 // Thanks for the detailed write-up on qu...
-total := number.Cents(order.TotalCents, "USD")         // $1,999.50
-posted := date.ForHumans(comment.CreatedAt)            // 3 minutes ago
+slug := str.Slug(post.Title)             // my-first-post
+preview := str.Limit(post.Body, 80)      // the first 80 characters, then ...
+views := number.Abbreviate(post.Views)   // 1.3M
+posted := date.ForHumans(post.CreatedAt) // 3 minutes ago
 ```
 
 For upper and lower case, use the standard library's `strings.ToUpper` and `strings.ToLower`. To format a date, use its `Format` method with a layout, as in `post.CreatedAt.Format("January 2, 2006")`.
@@ -108,9 +108,9 @@ A half rounds away from zero, so `number.Format(1234.5)` is `1,235`. The formats
 Most applications store money as a whole number of cents, so a total never picks up a floating-point error. `number.Cents` shows an amount in cents, and `number.Currency` shows one in whole units:
 
 ```go
-number.Cents(order.TotalCents, "USD") // $1,999.50
-number.Currency(19.5, "EUR")          // €19.50
-number.Currency(1999.5, "CHF")        // 1,999.50 CHF
+number.Cents(199950, "USD")    // $1,999.50
+number.Currency(19.5, "EUR")   // €19.50
+number.Currency(1999.5, "CHF") // 1,999.50 CHF
 ```
 
 `USD`, `EUR`, `GBP`, `JPY`, `CAD`, and `AUD` show their sign before the amount. Other currencies show their code after it.
@@ -118,11 +118,11 @@ number.Currency(1999.5, "CHF")        // 1,999.50 CHF
 <a name="dates"></a>
 ## Dates
 
-A list of comments or notifications reads best with relative times. `date.ForHumans` describes how long ago a time was, or how long until it comes:
+A list of posts or notifications reads best with relative times. `date.ForHumans` describes how long ago a time was, or how long until it comes:
 
 ```go
-date.ForHumans(comment.CreatedAt)   // 3 minutes ago
-date.ForHumans(subscription.EndsAt) // in 2 weeks
+date.ForHumans(post.CreatedAt)               // 3 minutes ago
+date.ForHumans(time.Now().AddDate(0, 0, 15)) // in 2 weeks
 ```
 
 `ForHumans` measures from `time.Now`. To test a page that shows it, run the test in a [`synctest`](https://pkg.go.dev/testing/synctest) bubble, where the clock starts at a fixed time and `time.Sleep` moves it forward at once. [Rate limiting](rate-limiting.md#testing) shows a test in a bubble.

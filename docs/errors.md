@@ -80,48 +80,37 @@ if err != nil {
 
 The wrapped error keeps its identity, so `errors.Is` and `errors.As` still find it, and it keeps the status it chose.
 
-Context is for you, not your visitors. When Laravel reports an error, it logs the whole message, but a response shows only the message of the error that chose the status. So a wrapped `404` still tells the visitor "Not Found", and context may name IDs and tenants.
+Context is for you, not your visitors. Laravel logs the whole message, but a response shows only the message of the error that chose the status. So a wrapped `404` still tells the visitor "Not Found", and your context may name IDs and tenants.
 
 <a name="errors-with-their-own-status"></a>
 ### Errors with their own status
 
-Some failures are the visitor's to fix or to see: the record doesn't exist, or they aren't allowed to change it. An error chooses its status with a `StatusCode` method. Give one to an error that your data layer returns, and no handler has to translate it:
+Some failures are the visitor's to fix or to see: the record doesn't exist, or they aren't allowed to change it. The [database](database.md#handling-errors) handles the most common one for you. A query that finds no row returns a `*db.NotFoundError`, which responds with a `404`, so a handler that loads a model from its route passes the error on as it is:
+
+```go
+user, err := model.FromRoute[models.User](r, "user")
+if err != nil {
+	return web.Fail(err) // a 404 when no user has the ID
+}
+```
+
+An error of your own chooses its status with a `StatusCode` method. Give one to an error that your code returns, and no handler has to translate it:
 
 ```go
 package store
 
 import "net/http"
 
-// ErrNotFound means no record matched.
-var ErrNotFound = notFound{}
+// ErrCouponExpired means the coupon's end date has passed.
+var ErrCouponExpired = couponExpired{}
 
-type notFound struct{}
+type couponExpired struct{}
 
-func (notFound) Error() string   { return "Not Found" }
-func (notFound) StatusCode() int { return http.StatusNotFound }
+func (couponExpired) Error() string   { return "This coupon has expired." }
+func (couponExpired) StatusCode() int { return http.StatusUnprocessableEntity }
 ```
 
-A handler passes whatever `store.FindUser` returned to `web.Fail`, and a missing user is a `404`:
-
-```go
-user, err := store.FindUser(r.Context(), id)
-if err != nil {
-	return web.Fail(err)
-}
-```
-
-The [database](database.md#handling-errors) works this way: a query that finds no row returns a `*db.NotFoundError`, which responds with a `404`. Its message names the table, so outside debug mode the visitor sees only "Not Found".
-
-A response with a status below `500` shows the message of the error that chose the status, so write that message for the visitor. Context you wrap around the error stays out of the response:
-
-```go
-user, err := store.FindUser(r.Context(), id)
-if err != nil {
-	return web.Fail(fmt.Errorf("loading user %d for the profile page: %w", id, err))
-}
-```
-
-When `store.FindUser` returns `store.ErrNotFound`, the visitor sees "Not Found" and not the user's ID.
+A response with a status below `500` shows the message of the error that chose the status, so write that message for the visitor.
 
 <a name="errors-that-build-their-own-response"></a>
 ### Errors that build their own response
@@ -156,20 +145,40 @@ func (subscriptionRequired) Respond(r *web.Request) *web.Response {
 <a name="http-errors"></a>
 ## HTTP errors
 
-When a handler knows the status it wants, `web.Abort` makes the error response for a status code:
+When a handler knows the status it wants, `web.Abort` makes the error response for a status code. This handler lets only a post's author delete it:
 
 ```go
-import "net/http"
+package posts
 
-if !user.IsAdmin {
-	return web.Abort(http.StatusForbidden)
+import (
+	"net/http"
+
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Destroy(r *web.Request) *web.Response {
+	post, err := model.FromRoute[models.Post](r, "post")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if post.UserID != r.User[models.User]().ID {
+		return web.Abort(http.StatusForbidden)
+	}
+
+	// Delete the post...
+
+	return web.RedirectRoute("posts.index")
 }
 ```
 
 The visitor sees the status's standard text, such as "Forbidden". `web.Abortf` shows a message of your own, formatted as `fmt.Errorf` formats it:
 
 ```go
-return web.Abortf(http.StatusForbidden, "Only the owner of %s may delete it.", project.Name)
+return web.Abortf(http.StatusForbidden, "Only the author of %q may delete it.", post.Title)
 ```
 
 An error passed with `%w` is kept as the cause, where `errors.Is` and your log find it.
@@ -179,7 +188,7 @@ An HTTP error is a status you chose, not a fault, so Laravel doesn't report it, 
 The same field gives a status to an error from a library, which has no `StatusCode` method of its own. This handler answers with a `503` when the search service is down:
 
 ```go
-results, err := search.Query(r.Context(), r.String("q"))
+results, err := store.SearchPosts(r.Context(), r.String("q"))
 if err != nil {
 	return web.Fail(&web.Error{Status: http.StatusServiceUnavailable, Err: err})
 }
@@ -207,15 +216,7 @@ return web.Fail(&web.Error{
 <a name="invalid-input"></a>
 ## Invalid input
 
-When input fails [validation](validation.md), or is the wrong type for [`r.Bind`](requests.md#binding-input-to-a-struct), you get a `web.InputError` that names each field and what is wrong with it. To reject a field for your own reasons, return `web.Invalid` with the field and its message:
-
-```go
-if store.EmailTaken(r.Context(), input.Email) {
-	return web.Invalid("email", "That email is already registered.")
-}
-```
-
-For several fields at once, fail with a `web.InputError` of your own, as [Adding errors after validation](validation.md#adding-errors-after-validation) shows.
+When input fails [validation](validation.md), or is the wrong type for [`r.Bind`](requests.md#binding-input-to-a-struct), you get a `web.InputError` that names each field and what is wrong with it. To reject a field for your own reasons, return `web.Invalid` with the field and its message, as [Adding errors after validation](validation.md#adding-errors-after-validation) shows.
 
 A client that expects JSON receives a `422` with the messages by field, in the shape that Laravel's frontend libraries read:
 
@@ -228,7 +229,7 @@ A client that expects JSON receives a `422` with the messages by field, in the s
 }
 ```
 
-A browser form on a route with a session goes back to the page it came from, with the errors and its input in the session, so the form can [show them](validation.md#errors-and-old-input). A route without a session can't carry them, so a browser there gets the `422` error page.
+A browser form on a route with a session goes back to the page it came from, with the errors and its input in the session, so the form can [show them](validation.md#errors-and-old-input).
 
 <a name="failures-and-expected-outcomes"></a>
 ## Failures and expected outcomes
@@ -251,9 +252,9 @@ return web.Created(post)
 <a name="panics"></a>
 ### Panics
 
-Laravel recovers a panic in a handler or a middleware, and answers with a `500`. The error it reports is a `*web.PanicError`, which holds the panic's value and the stack of the goroutine that panicked. The server keeps serving other requests.
+Laravel recovers a panic in a handler or a middleware, answers with a `500`, and reports a `*web.PanicError` that holds the panic's value and its stack. The server keeps serving other requests.
 
-A panic in a goroutine that you start yourself isn't recovered, because Go gives a goroutine's panic to nobody else, and it ends the process. Recover in any goroutine whose work may panic.
+A panic in a goroutine that you start yourself isn't recovered, and it ends the process. Recover in any goroutine whose work may panic.
 
 Panic for a bug, such as an index that can't be out of range. For anything that can happen while your application runs correctly, return an error.
 
@@ -326,7 +327,7 @@ Some server errors aren't worth a log line or an alert, such as a failure from a
 
 ```go
 func ignoreError(err error) bool {
-	return errors.Is(err, billing.ErrProviderUnavailable)
+	return errors.Is(err, store.ErrSearchUnavailable)
 }
 ```
 
@@ -350,7 +351,7 @@ func renderError(r *web.Request, err error) *web.Response {
 }
 ```
 
-`web.StatusOf` returns the status an error responds with. When `Render` builds a page of its own, show `web.PublicMessage(r, err)` rather than `err.Error()`. It leaves out wrapped context and, outside debug mode, hides the details of a server error, as Laravel's own page does.
+`web.StatusOf` returns the status an error responds with. When `Render` builds a page of its own, show `web.PublicMessage(r, err)` rather than `err.Error()`, so the page hides wrapped context and a server error's details as Laravel's own page does.
 
 <a name="adjusting-every-error-response"></a>
 ### Adjusting every error response
@@ -385,11 +386,14 @@ The [test client](testing.md) returns an error response like any other, so asser
 package routes_test
 
 import (
+	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
+	"app/store"
 )
 
 func TestAMissingUserIsNotFound(t *testing.T) {
@@ -410,7 +414,7 @@ func TestARegisteredEmailIsRejected(t *testing.T) {
 }
 ```
 
-A test response also keeps the error it was rendered from, and the errors its request reported. Say your `/checkout` handler fails with `billing.ErrCardDeclined` for a declined card. `AssertError` checks the error with `errors.Is`, `AssertReported` checks that the request reported a matching error, including one passed to `r.Report`, and `AssertNothingReported` checks that it reported none:
+A test response also keeps the error it was rendered from, and the errors its request reported. Say your `/checkout` handler fails with `store.ErrCardDeclined` for a declined card. `AssertError` checks the error with `errors.Is`, `AssertReported` checks that the request reported a matching error, including one passed to `r.Report`, and `AssertNothingReported` checks that it reported none:
 
 ```go
 func TestADeclinedCardIsAPaymentError(t *testing.T) {
@@ -418,7 +422,7 @@ func TestADeclinedCardIsAPaymentError(t *testing.T) {
 
 	client.Post("/checkout", url.Values{"card": {"4000000000000002"}}).
 		AssertStatus(http.StatusPaymentRequired).
-		AssertError(billing.ErrCardDeclined).
+		AssertError(store.ErrCardDeclined).
 		AssertNothingReported()
 }
 ```

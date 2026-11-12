@@ -77,7 +77,9 @@ return web.Text("Saved").
 	WithCookie(cookie.Forever("cookie_consent", "accepted"))
 ```
 
-Each function returns an `*http.Cookie`, so you set any other attribute on its fields:
+The cookies that the `cookie` package builds are `HttpOnly`, so JavaScript can't read them. When Laravel sends a response, each cookie takes your [session cookie's](session.md#configuration) `Path`, `Domain`, `Secure`, and `SameSite` attributes unless you set them yourself. These defaults are right for most cookies, so you'll usually choose only the name, the value, and the lifetime.
+
+Each function returns a standard `*http.Cookie`, so you may set any other attribute on its fields. This cookie is for a page that other sites embed in a frame:
 
 ```go
 import "net/http"
@@ -89,18 +91,7 @@ embed.Secure = true
 return web.Text("Saved").WithCookie(embed)
 ```
 
-| Field | Attribute | Effect |
-| --- | --- | --- |
-| `MaxAge` | `Max-Age` | Keeps the cookie for this many seconds. `cookie.Lasting` sets it from a duration. |
-| `Expires` | `Expires` | Keeps the cookie until a time. |
-| `Path`, `Domain` | `Path`, `Domain` | Where the browser sends the cookie. |
-| `Secure` | `Secure` | Sends the cookie only over HTTPS. |
-| `HttpOnly` | `HttpOnly` | Hides the cookie from JavaScript. Set it to `false` to let scripts read the cookie. |
-| `SameSite` | `SameSite` | Whether the browser sends the cookie with requests from other sites: `http.SameSiteLaxMode`, `http.SameSiteStrictMode`, or `http.SameSiteNoneMode`. |
-
-The cookies that the `cookie` package builds are `HttpOnly`. When Laravel sends a response, each cookie takes your [session cookie's](session.md#configuration) `Path`, `Domain`, and `SameSite` attributes unless you set them yourself, and it is `Secure` when the session cookie is. These defaults are right for most cookies, so you'll usually choose only the name, the value, and the lifetime. A value may hold any text.
-
-Browsers ignore a cookie over 4096 bytes. When a cookie grows past that, Laravel fails the request in [debug mode](errors.md#debug-mode) and in tests, and reports the error otherwise, so you find out before visitors lose the cookie.
+Browsers ignore a cookie over 4 KB, so keep values short. A cookie past that limit fails the request in [debug mode](errors.md#debug-mode) and in tests, and Laravel reports the error otherwise.
 
 <a name="deleting-cookies"></a>
 ### Deleting cookies
@@ -127,7 +118,7 @@ return web.Text("Dismissed").WithCookie(tour)
 
 The `EncryptCookies` middleware, the first in the `web` middleware group, encrypts the cookies on each response with your application's [encryption key](encryption.md#configuration). When the browser sends them back, the middleware decrypts them before your handler runs. If a value doesn't decrypt, such as one the visitor edited, the middleware drops the cookie, and `r.Cookie` returns `http.ErrNoCookie` as if the browser hadn't sent it.
 
-Encryption makes a value about twice as long, so an encrypted cookie reaches the [4096-byte limit](#cookie-attributes) of browsers sooner.
+Encryption makes a value about twice as long, so an encrypted cookie reaches the [4 KB limit](#cookie-attributes) of browsers sooner.
 
 > [!WARNING]
 > `EncryptCookies` encrypts only the cookies on the response that passes back through it. A middleware that runs outside it, such as a global middleware, sends its cookies unencrypted.
