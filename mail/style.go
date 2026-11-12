@@ -43,6 +43,19 @@ func (s ButtonStyle) background() string {
 	return "#09090b"
 }
 
+// tableStyle sets the margins that align the button, since a margin of 0
+// on either side would override the table's align attribute in browsers.
+func (s ButtonStyle) tableStyle() string {
+	switch s.Align {
+	case "center":
+		return "margin: 8px auto 24px;"
+	case "right":
+		return "margin: 8px 0 24px auto;"
+	}
+
+	return "margin: 8px 0 24px;"
+}
+
 func (s ButtonStyle) cellStyle() string {
 	style := "border-radius: 6px; background-color: " + s.background() + ";"
 	if s.Secondary {
