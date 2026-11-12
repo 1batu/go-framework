@@ -30,6 +30,7 @@ import (
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
+	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/vite"
@@ -85,6 +86,9 @@ type Kernel struct {
 	// Cache is the application's cache. Nil means a memory cache of the
 	// kernel's own.
 	Cache *cache.Cache
+	// Redis are the application's Redis connections. Nil means those that
+	// Config describes.
+	Redis *redis.Connections
 
 	// Features are the application's feature flags. Nil means none, in a
 	// memory store of the kernel's own.
@@ -152,6 +156,9 @@ func (k *Kernel) init() {
 		}
 		if k.Cache == nil {
 			k.Cache = cache.New(cache.NewMemoryStore(), "")
+		}
+		if k.Redis == nil {
+			k.Redis = redis.New(k.Config.Redis)
 		}
 		if k.Features == nil {
 			k.Features, _ = feature.New(feature.NewMemoryStore())
@@ -477,6 +484,20 @@ func (c *Captured) record(change func()) {
 // they aren't encrypted. The webtest package uses it.
 func Capture(hr *http.Request, into *Captured, plainCookies ...string) *http.Request {
 	return hr.WithContext(context.WithValue(hr.Context(), captureKey{}, capture{into, plainCookies}))
+}
+
+// RedisClient returns the client of the Redis connection named name, one of
+// the connections in config.Redis.Connections. A handler should use
+// [Request.Redis]. It panics when there's no connection named name, or when
+// the connection's URL is invalid.
+func (k *Kernel) RedisClient(name string) *redis.Client {
+	k.init()
+	client, err := k.Redis.Client(name)
+	if err != nil {
+		panic(err)
+	}
+
+	return client
 }
 
 // Connection returns the kernel's database connection named name. It panics

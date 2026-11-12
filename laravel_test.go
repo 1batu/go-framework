@@ -292,7 +292,7 @@ func TestTheFileSessionDriverKeepsSessionsInStorage(t *testing.T) {
 
 func TestASessionStoreOfYourOwnTakesAnyDriverName(t *testing.T) {
 	cfg := laraveltest.Config()
-	cfg.Session.Driver = "redis"
+	cfg.Session.Driver = "dynamodb"
 
 	client := laraveltest.New(t, laravel.Options{
 		Config: cfg,

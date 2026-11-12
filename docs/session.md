@@ -30,16 +30,17 @@ Routes in the `web` [middleware group](middleware.md#middleware-groups) have a s
 | `cookie` | In the visitor's own cookie, encrypted. This is the default, and it needs no storage on the server. |
 | `file` | In files under `storage/framework/sessions`. |
 | `database` | In a [table](#the-database-session-table) in the database that `DATABASE_URL` names. |
+| `redis` | In [Redis](#redis-sessions). |
 | `memory` | In the process's memory, where it is lost on restart. Tests use this driver. |
 
-The `cookie` driver suits small sessions, because a browser keeps at most 4096 bytes in a cookie. When a session grows past that, Laravel fails the request in development and reports the error in production, so you find out before visitors lose their data. Use the `database` driver for larger sessions, for applications that must be able to end a session from the server, and for applications that run on several servers, which can't share the `file` driver's disk.
+The `cookie` driver suits small sessions, because a browser keeps at most 4096 bytes in a cookie. When a session grows past that, Laravel fails the request in development and reports the error in production, so you find out before visitors lose their data. Use the `database` or `redis` driver for larger sessions, for applications that must be able to end a session from the server, and for applications that run on several servers, which can't share the `file` driver's disk.
 
 These variables configure the session and its cookie. The framework reads them once at startup into [`cfg.Session`](configuration.md#the-built-in-settings):
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SESSION_DRIVER` | `cookie` | Where session data is kept. |
-| `SESSION_CONNECTION` | none | The `database` driver's connection, from [`cfg.Database.Connections`](database.md#using-more-than-one-database). None means the database that `DATABASE_URL` names. |
+| `SESSION_CONNECTION` | none | The `database` driver's connection, from [`cfg.Database.Connections`](database.md#using-more-than-one-database), or the `redis` driver's, from [`cfg.Redis.Connections`](redis.md#connections). None means the database that `DATABASE_URL` names, or the `default` Redis connection. |
 | `SESSION_TABLE` | `sessions` | The `database` driver's table. |
 | `SESSION_LIFETIME` | `120` | How many minutes an idle session lasts. |
 | `SESSION_EXPIRE_ON_CLOSE` | `false` | End the session when the browser closes. |
@@ -85,6 +86,17 @@ SESSION_DRIVER=database
 ```
 
 Each row records the session's data, and the logged-in user's ID, the time, the IP address, and the user agent of its latest request, so you may use the table to show users the devices they're logged in on. When a user [changes their password](authentication.md#changing-a-password), Laravel deletes their other sessions from the table. You don't need to schedule a cleanup, because Laravel deletes the sessions that have been idle longer than `SESSION_LIFETIME` for you.
+
+<a name="redis-sessions"></a>
+### Redis sessions
+
+The `redis` driver keeps each session in Redis, which every server shares, and Redis expires the sessions that go idle, so nothing has to clean them up. Set the driver:
+
+```ini
+SESSION_DRIVER=redis
+```
+
+Sessions go on the `default` [Redis connection](redis.md#connections), under keys that start with the cache prefix, `CACHE_PREFIX`. The cache's [Redis store](cache.md#the-redis-store) uses another database, so clearing the cache keeps your visitors signed in. A user who [changes their password](authentication.md#changing-a-password) is still logged out on their other devices, and Redis removes those sessions once they expire.
 
 <a name="interacting-with-the-session"></a>
 ## Interacting with the session
@@ -231,7 +243,7 @@ Signing out is the exception. When one request [invalidates](#regenerating-the-s
 <a name="session-stores-of-your-own"></a>
 ## Session stores of your own
 
-To keep sessions somewhere the built-in drivers don't cover, such as Redis, implement `session.Store`. A store reads, writes, and removes one session's data by its ID, and never needs to understand the data:
+To keep sessions somewhere the built-in drivers don't cover, such as DynamoDB, implement `session.Store`. A store reads, writes, and removes one session's data by its ID, and never needs to understand the data:
 
 ```go
 package sessions
@@ -245,45 +257,45 @@ import (
 	"app/store"
 )
 
-// A RedisStore keeps sessions in Redis.
-type RedisStore struct {
-	Client   *store.Redis
+// A DynamoStore keeps sessions in a DynamoDB table.
+type DynamoStore struct {
+	Client   *store.Dynamo
 	Lifetime time.Duration
 }
 
-func (s RedisStore) Read(ctx context.Context, id string) ([]byte, error) {
+func (s DynamoStore) Read(ctx context.Context, id string) ([]byte, error) {
 	return s.Client.Get(ctx, "session:"+id)
 }
 
-func (s RedisStore) Write(ctx context.Context, id string, payload []byte, write session.Write) error {
+func (s DynamoStore) Write(ctx context.Context, id string, payload []byte, write session.Write) error {
 	if write.Existing {
-		// Redis's SET ... XX writes only a key that still exists...
+		// A conditional write that fails when the item is gone...
 		return s.Client.SetIfExists(ctx, "session:"+id, payload, s.Lifetime)
 	}
 
 	return s.Client.Set(ctx, "session:"+id, payload, s.Lifetime)
 }
 
-func (s RedisStore) Destroy(ctx context.Context, id string) error {
+func (s DynamoStore) Destroy(ctx context.Context, id string) error {
 	return s.Client.Delete(ctx, "session:"+id)
 }
 ```
 
 `Read` returns `nil` and no error when it has no session with that ID or the session has expired. The store is responsible for expiry: `Write` is called with every request, so setting the lifetime on each write expires a session once it has been idle that long.
 
-`write.Existing` is `true` when `Read` found the session at the start of the request. Another request may have destroyed it since, such as by signing out, so store the payload only if the session is still there, as `SET ... XX` does above. Otherwise the request would bring a signed-out session back. `write` also carries the client's `IP` and `UserAgent`, and the logged-in user's `UserID`, for a store that keeps them. A store that keeps user IDs may also implement `session.UserSessions`, whose `DestroyOthers` method deletes a user's other sessions when they change their password.
+`write.Existing` is `true` when `Read` found the session at the start of the request. Another request may have destroyed it since, such as by signing out, so store the payload only if the session is still there, as `SetIfExists` does above. Otherwise the request would bring a signed-out session back. `write` also carries the client's `IP` and `UserAgent`, and the logged-in user's `UserID`, for a store that keeps them. A store that keeps user IDs may also implement `session.UserSessions`, whose `DestroyOthers` method deletes a user's other sessions when they change their password.
 
-Register the store by replacing the `StartSession` middleware in your application's [`Middleware` option](middleware.md#customizing-the-defaults), in `bootstrap/app.go`. In this example, `redis` is the `*store.Redis` that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
+Register the store by replacing the `StartSession` middleware in your application's [`Middleware` option](middleware.md#customizing-the-defaults), in `bootstrap/app.go`. In this example, `dynamo` is the `*store.Dynamo` that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
 
 ```go
 Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 	m.Replace(middleware.StartSession{
-		Store: sessions.RedisStore{Client: redis, Lifetime: cfg.Session.Lifetime},
+		Store: sessions.DynamoStore{Client: dynamo, Lifetime: cfg.Session.Lifetime},
 	})
 },
 ```
 
-Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=redis`. When `SESSION_ENCRYPT` is `true`, Laravel encrypts the payload before it reaches your store.
+Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=dynamodb`. When `SESSION_ENCRYPT` is `true`, Laravel encrypts the payload before it reaches your store.
 
 A store that can't expire sessions by itself, such as a directory of files, may implement `session.GarbageCollector`. Laravel then calls its `CollectGarbage` method now and then to delete the expired sessions.
 

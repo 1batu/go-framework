@@ -27,6 +27,7 @@ import (
 | `urls` | URL generation and signed URLs. |
 | `validation`, `validation/rule` | Validation and its rules. |
 | `cache` | The cache and its locks. |
+| `redis` | Redis connections, and the Redis cache store and session driver. |
 | `storage` | File storage on local and S3-compatible disks. |
 | `mail`, `mailtest` | Mail, its transports in `mail/resend`, `mail/ses`, and `mail/smtp`, and the test fake. |
 | `rate` | Rate limits. |
@@ -112,6 +113,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Seeding](seeding.md)
 - [Models](models.md)
 - [Model relationships](model-relationships.md)
+- [Redis](redis.md)
 
 ## Security
 
@@ -133,6 +135,5 @@ Examples also assume your own application's packages. The skeleton's module is n
 Laravel for Go is new, and these guides cover everything it has today. Some features aren't built yet:
 
 - Model binding in routes.
-- Redis for sessions and the cache. For now, write [a session store](session.md#session-stores-of-your-own) or [a cache store](cache.md#cache-stores-of-your-own) of your own.
 - Text message and Slack notifications. For now, write [a notification channel](notifications.md#channels-of-your-own) of your own.
 - Route parameter constraints, nested resources, and maintenance mode.

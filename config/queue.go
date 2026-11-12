@@ -33,8 +33,7 @@ type Queue struct {
 // join by default.
 type QueueConnection struct {
 	// Driver keeps the connection's jobs: database, redis, sqs, cloud,
-	// sync, or discard. The redis driver needs redisqueue.Package in
-	// laravel.Options.Packages. A connection of the same name in
+	// sync, or discard. A connection of the same name in
 	// laravel.Options.QueueConnections replaces this one, with a driver of
 	// its own.
 	Driver string

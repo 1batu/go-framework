@@ -140,7 +140,7 @@ func TestDatabaseStoresWithoutADatabaseURLDontStart(t *testing.T) {
 func TestAnApplicationWithoutTheURLsDriverDoesntStart(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Database.URL = "postgres://postgres@127.0.0.1/laravel"
-	cfg.Cache.Store = "redis"
+	cfg.Cache.Store = "memcached"
 
 	_, err := laravel.New(laravel.Options{Config: cfg, Drivers: []db.Driver{sqlite.Driver}})
 	if err == nil || !strings.Contains(err.Error(), "add the driver for postgres") || !strings.Contains(err.Error(), "CACHE_STORE") {

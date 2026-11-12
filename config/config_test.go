@@ -44,7 +44,10 @@ func TestDefault(t *testing.T) {
 			SameSite: http.SameSiteLaxMode,
 		},
 		Database: config.Database{MaxConnections: 10},
-		Cache:    config.Cache{Store: "memory", Prefix: "laravel_cache_", Table: "cache", LockTable: "cache_locks"},
+		Cache: config.Cache{
+			Store: "memory", Prefix: "laravel_cache_", Table: "cache", LockTable: "cache_locks",
+			RedisConnection: "cache", RedisLockConnection: "default", FailoverStores: []string{"database", "memory"},
+		},
 		Log:      config.Log{Level: slog.LevelInfo, Format: "text", Channels: []config.LogChannel{{Name: "stderr"}}, Days: 14},
 		Inertia:  config.Inertia{SSRURL: "http://127.0.0.1:13714"},
 		Features: config.Features{Table: "features"},
@@ -82,7 +85,10 @@ func TestDefault(t *testing.T) {
 			Failed:  config.FailedJobs{Table: "failed_jobs"},
 			Batches: config.JobBatches{Table: "job_batches", JobsTable: "job_batch_jobs"},
 		},
-		Redis: config.Redis{Connections: map[string]config.RedisConnection{"default": {URL: "redis://127.0.0.1:6379"}}},
+		Redis: config.Redis{Connections: map[string]config.RedisConnection{
+			"default": {URL: "redis://127.0.0.1:6379"},
+			"cache":   {URL: "redis://127.0.0.1:6379", DB: 1},
+		}},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -179,6 +185,10 @@ func TestFromEnv(t *testing.T) {
 		"BROADCAST_QUEUE":              "broadcasts",
 		"REDIS_URL":                    "rediss://app:secret@redis.internal:6380",
 		"REDIS_DB":                     "3",
+		"REDIS_CACHE_DB":               "4",
+		"REDIS_CACHE_CONNECTION":       "values",
+		"REDIS_CACHE_LOCK_CONNECTION":  "locks",
+		"CACHE_FAILOVER_STORES":        "Redis, database",
 		"REDIS_QUEUE_CONNECTION":       "queues",
 		"REDIS_QUEUE":                  "emails",
 		"SQS_PREFIX":                   "https://sqs.eu-west-1.amazonaws.com/123456789012",
@@ -225,7 +235,10 @@ func TestFromEnv(t *testing.T) {
 			SameSite:      http.SameSiteStrictMode,
 		},
 		Database: config.Database{URL: "postgres://orders@db.internal/orders", MaxConnections: 25},
-		Cache:    config.Cache{Store: "database", Connection: "cache", Prefix: "caf_orders_eu_cache_", Table: "app_cache", LockTable: "app_cache_locks"},
+		Cache: config.Cache{
+			Store: "database", Connection: "cache", Prefix: "caf_orders_eu_cache_", Table: "app_cache", LockTable: "app_cache_locks",
+			RedisConnection: "values", RedisLockConnection: "locks", FailoverStores: []string{"redis", "database"},
+		},
 		Log: config.Log{
 			Level:    slog.LevelWarn,
 			Format:   "json",
@@ -297,7 +310,10 @@ func TestFromEnv(t *testing.T) {
 			Failed:  config.FailedJobs{Connection: "jobs", Table: "app_failed_jobs"},
 			Batches: config.JobBatches{Table: "job_batches", JobsTable: "job_batch_jobs"},
 		},
-		Redis: config.Redis{Connections: map[string]config.RedisConnection{"default": {URL: "rediss://app:secret@redis.internal:6380", DB: 3}}},
+		Redis: config.Redis{Connections: map[string]config.RedisConnection{
+			"default": {URL: "rediss://app:secret@redis.internal:6380", DB: 3},
+			"cache":   {URL: "rediss://app:secret@redis.internal:6380", DB: 4},
+		}},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {

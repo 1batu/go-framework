@@ -27,6 +27,7 @@ import (
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
+	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
@@ -187,6 +188,19 @@ func (r *Request) DB() *db.DB {
 // connection names are part of the program.
 func (r *Request) Connection(name string) *db.DB {
 	return r.state.kernel.Connection(name)
+}
+
+// Redis returns the client of the application's Redis connection named
+// name, one of the connections in config.Redis.Connections, such as
+// default:
+//
+//	views, err := r.Redis("default").Incr(r.Context(), "post:42:views").Result()
+//
+// Every call for a name returns the same client, which connects on its
+// first command. It panics when there's no connection named name, or when
+// the connection's URL is invalid.
+func (r *Request) Redis(name string) *redis.Client {
+	return r.state.kernel.RedisClient(name)
 }
 
 // Cache returns the application's cache, which CACHE_STORE picks:

@@ -1,11 +1,7 @@
 // Package redisqueue keeps a queue's jobs in Redis, through
-// [github.com/redis/go-redis/v9]. An application that lists [Package] in
-// laravel.Options.Packages gets a queue connection for each connection in
-// config.Queue.Connections whose Driver is redis:
-//
-//	laravel.Options{
-//		Packages: []laravel.Package{redisqueue.Package{}},
-//	}
+// [github.com/redis/go-redis/v9]. An application has a queue connection
+// with this driver for each connection in config.Queue.Connections whose
+// Driver is redis.
 //
 // Each queue keeps its jobs under keys that share the queue's name as a
 // hash tag, so a Redis Cluster keeps them on one node:
@@ -149,21 +145,15 @@ type Driver struct {
 	blockFor time.Duration
 }
 
-// New returns a driver that keeps jobs through client, which it owns:
-// laravel.App.Close closes it. When blockFor isn't zero, a worker that
-// finds no job waits up to blockFor, in whole seconds, for one to be
-// pushed, so it takes the job as soon as it's pushed. Set the client's
-// ContextTimeoutEnabled option, as [Package] does, so that a worker told
-// to stop stops waiting. A cluster client works too, as long as each
-// worker that blocks works one queue, since a queue's keys are on one
-// node.
+// New returns a driver that keeps jobs through client, which the caller
+// closes. When blockFor isn't zero, a worker that finds no job waits up to
+// blockFor, in whole seconds, for one to be pushed, so it takes the job as
+// soon as it's pushed. Set the client's ContextTimeoutEnabled option, as
+// the redis package does, so that a worker told to stop stops waiting. A
+// cluster client works too, as long as each worker that blocks works one
+// queue, since a queue's keys are on one node.
 func New(client redis.UniversalClient, blockFor time.Duration) *Driver {
 	return &Driver{client: client, blockFor: blockFor}
-}
-
-// Close closes the driver's Redis client.
-func (d *Driver) Close() error {
-	return d.client.Close()
 }
 
 func (d *Driver) Push(ctx context.Context, queue string, payload []byte, delay time.Duration) error {
