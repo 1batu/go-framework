@@ -9,6 +9,7 @@ import (
 	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/pagination"
 	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/web"
 )
@@ -101,6 +102,15 @@ templ Toolbar(authorID int64) {
 	@view.Cannot(editPost(authorID)) {
 		<span>Read only</span>
 	}
+}
+
+// PostPages lists a page of posts with links to the other pages.
+templ PostPages(posts *pagination.Paginator[string]) {
+	for _, post := range posts.Items() {
+		<p>{ post }</p>
+	}
+	@view.Links(posts)
+	@view.SimpleLinks(posts)
 }
 
 // editPost lets only the post's author edit it.

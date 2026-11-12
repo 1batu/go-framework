@@ -336,6 +336,7 @@ The `view` package has functions for the work most pages share, such as loading 
 | `@view.Auth()`, `@view.Guest()` | Their content, only for a logged-in user, or only for a guest |
 | `@view.Can(policies.UpdatePost(&post))`, `@view.Cannot(...)` | Their content, only when the user may, or may not, do what an [ability](authorization.md) decides |
 | `view.Config(ctx)` | The application's [configuration](configuration.md) |
+| `@view.Links(posts)`, `@view.SimpleLinks(posts)` | A paginator's [page links](pagination.md#rendering-links-in-views) |
 | `@view.Head(head.Head{Title: "Users"})` | The page's title, description, and social tags, from its [head metadata](head.md) |
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
 | `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |

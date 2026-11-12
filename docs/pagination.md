@@ -368,7 +368,21 @@ See [Inertia's infinite scroll docs](https://inertiajs.com/docs/v3/data-props/in
 <a name="rendering-links-in-views"></a>
 ### Rendering links in views
 
-In a [view](views.md), take the paginator as a parameter, and link to the pages around the current one with its `PreviousPageURL` and `NextPageURL` methods, which return `""` at either end:
+In a [view](views.md), take the paginator as a parameter, and render its links with `view.Links`. It renders numbered links styled with Tailwind, with **Previous** and **Next** at either end, and nothing when every item fits on one page:
+
+```templ
+templ PostsIndex(posts *pagination.Paginator[models.Post]) {
+	for _, post := range posts.Items() {
+		<article>{ post.Title }</article>
+	}
+
+	@view.Links(posts)
+}
+```
+
+`view.SimpleLinks` renders only **Previous** and **Next**, and suits every paginator, including one from [`SimplePaginate`](#paginating-query-results) or [`CursorPaginate`](#cursor-pagination), which doesn't count its pages.
+
+For markup of your own, link to the pages around the current one with the paginator's `PreviousPageURL` and `NextPageURL` methods, which return `""` at either end:
 
 ```templ
 templ PostsIndex(posts *pagination.Paginator[models.Post]) {

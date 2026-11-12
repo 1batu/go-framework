@@ -21,6 +21,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/internal/testviews"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/pagination"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
@@ -106,6 +107,10 @@ func viewApp(debug bool) laravel.Options {
 			route.View("/about", testviews.About()).Middleware(web.MiddlewareFunc(shareUser))
 			route.View("/greeting", testviews.Greeting()).Middleware(auth.Session[testviews.Member]{})
 			route.View("/toolbar", testviews.Toolbar(1)).Middleware(auth.Session[testviews.Member]{})
+			route.Get("/pages", func(r *web.Request) *web.Response {
+				total := r.Int("total")
+				return web.View(testviews.PostPages(pagination.New([]string{"Hello"}, total, r.Page(10))))
+			})
 			route.Post("/status", func(r *web.Request) *web.Response {
 				return web.Redirect("/about").With("status", "Saved!")
 			})
@@ -165,6 +170,25 @@ func TestViewsShowWhatTheUserMayDo(t *testing.T) {
 	client.ActingAs(&testviews.Member{ID: 2, Name: "Jess"}).Get("/toolbar").AssertOK().
 		AssertSee(`<p>Signed in as Jess</p><span>Read only</span>`).
 		AssertDontSee("Edit")
+}
+
+func TestViewsLinkToTheOtherPages(t *testing.T) {
+	client := laraveltest.New(t, viewApp(false))
+
+	page := client.Get("/pages?total=30&page=2").AssertOK()
+	for _, want := range []string{
+		`<a href="http://example.com/pages?page=1" rel="prev"`,
+		`<span aria-current="page" class="`,
+		`>2</span>`,
+		`<a href="http://example.com/pages?page=3" rel="next"`,
+		`>Next »</a>`,
+	} {
+		page.AssertSee(want)
+	}
+
+	client.Get("/pages?total=30").AssertOK().
+		AssertSee(`<span aria-disabled="true" class="rounded-md border border-gray-200 px-3 py-1.5 text-sm text-gray-400">« Previous</span>`)
+	client.Get("/pages?total=5").AssertOK().AssertSee("<p>Hello</p>").AssertDontSee("<nav")
 }
 
 func TestAFormShowsItsErrorsAndOldInput(t *testing.T) {
