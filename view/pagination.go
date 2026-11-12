@@ -20,6 +20,11 @@ import (
 //
 // It renders nothing when every item fits on one page. For other markup,
 // loop over the paginator's Links method yourself.
+//
+// Tailwind generates only the classes it finds in the application's files,
+// so the application's CSS names the classes that Links and SimpleLinks use:
+//
+//	@source inline("flex items-center justify-between gap-1 rounded-md border border-gray-200 border-gray-300 border-gray-900 bg-gray-900 hover:bg-gray-50 px-3 py-1.5 text-sm text-white text-gray-400 text-gray-700");
 func Links(paginator interface{ Links() []pagination.Link }) templ.Component {
 	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
 		links := paginator.Links()

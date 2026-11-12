@@ -22,7 +22,7 @@ Laravel gives you a [go-redis](https://redis.uptrace.dev) client for each Redis 
 <a name="connections"></a>
 ## Configuration
 
-Your application's Redis connections live in `cfg.Redis.Connections`. It has two, and both read `REDIS_URL`, so the defaults suit a local Redis server. Laravel makes a connection's client the first time your code or a store asks for it, and the client connects on its first command, so an application that doesn't use Redis never connects:
+Your application's Redis connections live in `cfg.Redis.Connections`. It has two, and both read `REDIS_URL`, so the defaults suit a local Redis server. A connection connects on its first command, so an application that doesn't use Redis never connects:
 
 | Connection | Server | Database, when the URL doesn't name one |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ func View(r *web.Request) *web.Response {
 }
 ```
 
-Each name has one client, which keeps a pool of connections that every request shares, so `r.Redis` returns the same client each time you ask. It panics for a name that `cfg.Redis.Connections` doesn't have, as `r.Connection` does for a database.
+Every call for a name returns the same client, with a pool of connections that every request shares, so there's no client for you to keep or close. `r.Redis` panics for a name that `cfg.Redis.Connections` doesn't have.
 
 Each command's reply has a Go type, such as `string` for `Get`, `int64` for `Incr`, and `[]string` for `LRange`. Methods such as `Int`, `Bytes`, and `Bool` read a reply as another type. A command whose key has no value fails with `redis.Nil`, so check for it when a missing key is expected:
 
@@ -141,30 +141,43 @@ func (j RecordView) Handle(ctx context.Context, app *laravel.App) error {
 
 Sometimes you need to run hundreds of commands at once. Instead of waiting for a round trip to Redis for each one, `Pipelined` sends them together. Redis runs them in order, but other clients' commands may run between them.
 
-A pipeline's function takes go-redis's `Pipeliner`, so import `github.com/redis/go-redis/v9`. Name it `goredis`, so it doesn't clash with Laravel's `redis` package, which holds `redis.Nil`. This pipeline resets the view counts of a thousand posts:
+A pipeline's function takes go-redis's `Pipeliner`, so import `github.com/redis/go-redis/v9`. Name it `goredis`, so it doesn't clash with Laravel's `redis` package, which holds `redis.Nil`. This command's `Run` method resets the view counts of a thousand posts:
 
 ```go
 import goredis "github.com/redis/go-redis/v9"
 
-_, err := r.Redis("default").Pipelined(ctx, func(pipe goredis.Pipeliner) error {
-	for id := 1; id <= 1000; id++ {
-		pipe.Set(ctx, fmt.Sprintf("post:%d:views", id), 0, 0)
-	}
+func (*ResetViews) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+	_, err := app.Redis("default").Pipelined(ctx, func(pipe goredis.Pipeliner) error {
+		for id := 1; id <= 1000; id++ {
+			pipe.Set(ctx, fmt.Sprintf("post:%d:views", id), 0, 0)
+		}
 
-	return nil
-})
+		return nil
+	})
+
+	return err
+}
 ```
 
-When no other client's command may run between yours, use `TxPipelined` instead. It sends the commands in one `MULTI` and `EXEC` transaction:
+When no other client's command may run between yours, use `TxPipelined` instead. It sends the commands in one `MULTI` and `EXEC` transaction. Each command holds its reply once `TxPipelined` returns:
 
 ```go
-var userVisits, totalVisits *goredis.IntCmd
-_, err := r.Redis("default").TxPipelined(ctx, func(tx goredis.Pipeliner) error {
-	userVisits = tx.Incr(ctx, "user_visits")
-	totalVisits = tx.Incr(ctx, "total_visits")
+func Visit(r *web.Request) *web.Response {
+	ctx := r.Context()
 
-	return nil
-})
+	var userVisits, totalVisits *goredis.IntCmd
+	_, err := r.Redis("default").TxPipelined(ctx, func(tx goredis.Pipeliner) error {
+		userVisits = tx.Incr(ctx, fmt.Sprintf("user:%d:visits", r.User[models.User]().ID))
+		totalVisits = tx.Incr(ctx, "visits")
+
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]int64{"yours": userVisits.Val(), "total": totalVisits.Val()})
+}
 ```
 
 Redis runs a transaction's commands only once it receives the whole transaction, so one command can't use another's result. Use a Lua script for that.
@@ -185,15 +198,15 @@ end
 return counter
 `)
 
-counter, err := countVisit.Run(ctx, r.Redis("default"), []string{"first-counter", "second-counter"}).Int64()
+counter, err := countVisit.Run(r.Context(), r.Redis("default"), []string{"first-counter", "second-counter"}).Int64()
 ```
 
-`Run` sends the script's SHA-1 hash, and sends the whole script only when Redis hasn't cached it yet. See the [Redis documentation](https://redis.io/docs/latest/develop/programmability/eval-intro/) for more on scripting.
+See the [Redis documentation](https://redis.io/docs/latest/develop/programmability/eval-intro/) for more on scripting.
 
 <a name="pubsub"></a>
 ## Pub / Sub
 
-Redis can pass messages from one process to many others. A handler may announce that an order shipped, and every process that listens on the `orders` channel receives the announcement. `Publish` sends a message, which is a string or bytes, so encode a struct as JSON:
+Redis can pass messages from one process to many others. A handler may announce that an order shipped, and every process that listens on the `orders` channel receives the announcement. `Publish` sends a message, which is a string or bytes, so encode a struct of your own, such as `OrderShipped`, as JSON:
 
 ```go
 message, err := json.Marshal(OrderShipped{ID: 42})

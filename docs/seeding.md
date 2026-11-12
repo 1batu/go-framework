@@ -73,7 +73,33 @@ func roles(ctx context.Context, tx *db.DB) error {
 
 Then add it to `All`, as `{Name: "roles", Run: roles}`. Write every row on `tx`, so it belongs to the run's transaction.
 
-A seeder's writes through the `model` package run the models' [hooks](models.md#hooks), so a slug that a `Creating` hook sets is set for seeded rows too.
+A seeder's writes through the `model` package run the models' [hooks](models.md#hooks), so a slug that a `Creating` hook sets is set for seeded rows too. They also dispatch model events, whose listeners might send a welcome email to every seeded user. To write without events, pass the writes `tx.WithoutEvents()`:
+
+```go
+// database/seeders/users.go
+package seeders
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/hash"
+	"github.com/laravel/go-framework/model"
+
+	"app/models"
+)
+
+func users(ctx context.Context, tx *db.DB) error {
+	password, err := hash.Hasher{}.Make("password")
+	if err != nil {
+		return err
+	}
+
+	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: password}
+
+	return model.Create(ctx, tx.WithoutEvents(), &user)
+}
+```
 
 <a name="writing-many-rows"></a>
 ### Writing many rows
@@ -111,7 +137,7 @@ func products(ctx context.Context, tx *db.DB) error {
 }
 ```
 
-`model.Create` runs one insert for each product. When you seed thousands of rows and don't need them back as models, build a slice and write it with [`model.Upsert`](models.md#upserts) or the query builder's [`Insert`](queries.md#inserts), which write every row in one statement. PostgreSQL and MySQL allow 65,535 values in one statement, so insert a very large slice in chunks.
+`model.Create` runs one insert for each product. When you seed thousands of rows and don't need them back as models, build a slice and write it with [`model.Upsert`](models.md#upserts) or the query builder's [`Insert`](queries.md#inserts), which write every row in one statement. Databases limit how many values one statement may bind, so insert a very large slice in chunks of a few thousand values.
 
 When two seeders need the same rows with different values, such as two teams of different sizes, write a plain function that takes them, and call it from both.
 
@@ -141,6 +167,8 @@ go run . db:seed roles
 ```
 
 A seeder that you run alone doesn't run the seeders before it, so the rows it needs, such as the users that posts belong to, must already exist.
+
+An installed [package](packages.md#seeders) may add seeders of its own, such as a billing package's plans. `db:seed` runs them before yours, so your seeders may use their rows.
 
 Every seeder of a run shares one transaction, so if one fails, nothing that it or any other seeder wrote is kept. Fix the seeder, and run `db:seed` again. On MySQL and MariaDB, a statement that changes a table, such as `truncate`, commits the transaction early, so the rows written before it stay.
 

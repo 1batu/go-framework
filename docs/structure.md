@@ -7,6 +7,8 @@
     - [The `database` directory](#the-database-directory)
     - [The `features` directory](#the-features-directory)
     - [The `handlers` directory](#the-handlers-directory)
+    - [The `jobs` directory](#the-jobs-directory)
+    - [The `listeners` directory](#the-listeners-directory)
     - [The `models` directory](#the-models-directory)
     - [The `public` directory](#the-public-directory)
     - [The `resources` directory](#the-resources-directory)
@@ -29,7 +31,7 @@ The root of a new application holds these files and directories:
 | `main.go` | The program's entry point. It builds the application and runs it. |
 | `bootstrap/` | The application's options: its routes, middleware, database drivers, migrations, and commands. |
 | `commands/` | Your [console commands](console.md#writing-commands) and your [schedule](scheduling.md). |
-| `database/` | The migrations that create and change your tables. |
+| `database/` | The migrations that create and change your tables, and the seeders that fill them. |
 | `features/` | Your [feature flags](feature-flags.md). |
 | `handlers/` | The functions that answer requests, in a package for each part of your application. |
 | `jobs/` | Your [queued jobs](queues.md#creating-jobs), and `jobs.All`, which lists them. |
@@ -62,13 +64,14 @@ func main() {
 <a name="the-bootstrap-directory"></a>
 ### The `bootstrap` directory
 
-`bootstrap/app.go` has one function, `Options`, which describes your application. It names your route files and the path of the [health route](routing.md#the-health-route), lists the [database drivers](database.md#drivers) and your [migrations](migrations.md#registering-migrations), and adds the [Inertia middleware](inertia.md#the-inertia-middleware) to your web routes:
+`bootstrap/app.go` has one function, `Options`, which describes your application. It names your route files and the path of the [health route](routing.md#the-health-route), lists the [database drivers](database.md#drivers) and the lists your other directories keep, such as your [migrations](migrations.md#registering-migrations), and adds the [session authentication](authentication.md) and [Inertia](inertia.md#the-inertia-middleware) middleware to your web routes:
 
 ```go
 package bootstrap
 
 import (
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/postgres"
@@ -77,26 +80,35 @@ import (
 
 	"app/commands"
 	"app/database/migrations"
-	"app/listeners"
+	"app/database/seeders"
 	"app/features"
+	"app/jobs"
+	"app/listeners"
+	"app/models"
+	"app/resources/views"
 	"app/routes"
 )
 
 func Options() laravel.Options {
 	return laravel.Options{
 		Routes: laravel.Routes{
-			Web:    routes.Web,
-			API:    routes.API,
-			Health: "/up",
+			Web:      routes.Web,
+			API:      routes.API,
+			Channels: routes.Channels,
+			Health:   "/up",
 		},
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
+		Seeders:    seeders.All,
 		Commands:   commands.All,
 		Schedule:   commands.Schedule,
 		Listeners:  listeners.All,
 		Features:   features.All,
+		Jobs:       jobs.All,
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Web.Append(auth.Session[models.User]{})
 			m.Web.Append(inertia.Middleware{
+				RootView:  views.App,
 				Share:     share,
 				ErrorPage: "Error",
 			})
@@ -105,7 +117,10 @@ func Options() laravel.Options {
 }
 
 func share(r *web.Request) (inertia.Props, error) {
-	return inertia.Props{"name": r.Config().App.Name}, nil
+	return inertia.Props{
+		"name":      r.Config().App.Name,
+		"auth.user": r.User[models.User](),
+	}, nil
 }
 ```
 
@@ -121,7 +136,9 @@ This is also where you [change the default middleware](middleware.md#customizing
 <a name="the-database-directory"></a>
 ### The `database` directory
 
-`database/migrations` holds your [migrations](migrations.md), one file each, and `migrations.go`, which lists them in `All`. The skeleton starts with a migration that creates the `users` table. `go run . make:migration` writes a new migration and adds it to the list.
+`database/migrations` holds your [migrations](migrations.md), one file each, and `migrations.go`, which lists them in `All`. The skeleton starts with migrations that create the `users` table, the `features` table for [feature flags](feature-flags.md), and the `jobs` table for the [database queue](queues.md#the-jobs-table). `go run . make:migration` writes a new migration and adds it to the list.
+
+`database/seeders` holds your [seeders](seeding.md), which fill your tables with data for development, and `seeders.go`, which lists them in `All` in the order `db:seed` runs them. The skeleton starts with an empty list.
 
 <a name="the-features-directory"></a>
 ### The `features` directory
@@ -144,6 +161,11 @@ handlers/
 ```
 
 The skeleton's `welcome` package renders the `Welcome` page component with `inertia.Render`.
+
+<a name="the-jobs-directory"></a>
+### The `jobs` directory
+
+`jobs` holds your [queued jobs](queues.md#creating-jobs) and `jobs.go`, which lists a value of each job type in `All`. A worker runs only the job types the list names, so add each new job to it. The skeleton starts with an empty list.
 
 <a name="the-listeners-directory"></a>
 ### The `listeners` directory
@@ -187,6 +209,6 @@ As your application grows, add packages beside the ones you started with. The mo
 Name a package for what it provides, not for the kind of code it holds. A package named `billing` with `billing.Charge` tells a reader more than `services.BillingService`. Two conventions keep the layout readable:
 
 - Put your application's own code in ordinary packages at the root, like `app/billing`. An application doesn't need an `internal` directory, because no other module imports it.
-- Put middleware you write in the package it belongs to, such as `auth.Required` in `app/auth`. A package of your own named `middleware` would share its name with Laravel's, and every file that used both would need an import alias.
+- Put middleware you write in the package it belongs to, such as `billing.Subscribed` in `app/billing`. A package of your own named `middleware` would share its name with Laravel's, and every file that used both would need an import alias.
 
 Handlers get what they need, such as an API client, from the code that registers them, not from a global registry, as [Handlers with dependencies](handlers.md#handlers-with-dependencies) shows. The database comes with the request instead: every handler reaches it with [`r.DB()`](database.md#running-queries).

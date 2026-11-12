@@ -162,7 +162,10 @@ func isAlphanumeric(r rune) bool {
 //	BroadcastProps() any   // new values for the Inertia live props that listen for it, by prop path
 //
 // The payload must encode as a JSON object, which every subscriber
-// receives, so it should hold only what each of them may see.
+// receives, so it should hold only what each of them may see. The values
+// that BroadcastProps returns travel in the payload under __inertia, as
+// {"__inertia":{"props":{...}}}, so a payload with an __inertia field
+// fails to broadcast, and an empty object adds nothing.
 type Event interface {
 	BroadcastOn() []Channel
 }

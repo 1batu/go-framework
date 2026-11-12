@@ -17,7 +17,7 @@ Laravel is built on Go's `net/http` package. Your application is an `http.Handle
 <a name="creating-an-application"></a>
 ## Creating an application
 
-New applications start from the `laravel/go` application skeleton, which has a welcome page built with [Inertia](inertia.md) and React, an API route, a `users` table, and tests.
+New applications start from the `laravel/go` application skeleton. It has a welcome page built with [Inertia](inertia.md) and React, an API route, migrations that create the tables for your users, feature flags, and queued jobs, and tests.
 
 Before you begin, install Go 1.27 or later, Node.js 22.18 or later, and PostgreSQL. For now, the skeleton depends on the framework through a sibling path, so follow the [workspace setup](https://github.com/laravel/omega-workspace#setup) and work in its `go/` directory. A standalone copy won't build until you change the `replace` line in `go.mod`.
 
@@ -54,14 +54,14 @@ When the `laravel` database doesn't exist yet, `migrate` offers to create it. To
 <a name="running-the-application"></a>
 ### Running the application
 
-Install the frontend's packages, then start your application and Vite's development server together:
+Install the frontend's packages, then start everything your application needs while you work on it:
 
 ```shell
 npm install
 npm run dev
 ```
 
-Your application is now running at `http://127.0.0.1:8000`, ready for [your first route](routing.md). `npm run dev` restarts your application when a `.go` file or `.env` changes, regenerates your [views](views.md#generating-views) as you save them, and reloads the page in your browser. Vite updates your pages as you edit the files in `resources/js`.
+Your application is now running at `http://127.0.0.1:8000`, ready for [your first route](routing.md). `npm run dev` runs four processes side by side: the server, a [queue worker](queues.md#running-the-worker), the [scheduler](scheduling.md#running-the-scheduler-locally), and Vite. It restarts the first three when a `.go` file or `.env` changes, regenerates your [views](views.md#generating-views) as you save them, and reloads the page in your browser. Vite updates your pages as you edit the files in `resources/js`.
 
 To run only the server, without Vite, run `go run .`. Pages then load the assets of your last `npm run build`. `go run .` runs the `serve` command, which is the default. To listen on another address, name the command and pass `--host` or `--port`:
 
@@ -89,7 +89,7 @@ go build -o app .
 ./app
 ```
 
-The binary holds your code, your [views](views.md), and the files you embed in it. Your `.env` file and the `public` and `storage` directories stay on disk, and `npm run build` writes your assets to `public/build`. Start the binary from the directory that holds them, or keep the directories elsewhere and set [`APP_BASE_PATH`](configuration.md#the-base-path). To serve the first visit to each page with its HTML already rendered, also run the [server-side rendering](inertia.md#server-side-rendering) server. When you [schedule tasks](scheduling.md), also add the scheduler's [cron entry](scheduling.md#running-the-scheduler).
+The binary holds your code, your [views](views.md), and the files you embed in it. Your `.env` file and the `public` and `storage` directories stay on disk, and `npm run build` writes your assets to `public/build`. Start the binary from the directory that holds them, or keep the directories elsewhere and set [`APP_BASE_PATH`](configuration.md#the-base-path). Alongside the server, keep a [queue worker](queues.md#running-workers-in-production) running to process your queued jobs. When you [schedule tasks](scheduling.md), add the scheduler's [cron entry](scheduling.md#running-the-scheduler). To serve the first visit to each page with its HTML already rendered, also run the [server-side rendering](inertia.md#server-side-rendering) server.
 
 > [!WARNING]
 > Before you deploy, check that `APP_ENV` is `production` and `APP_DEBUG` is `false`. With debug mode on, a server error's page shows the error's message, and a panic's stack, to anyone who visits it.

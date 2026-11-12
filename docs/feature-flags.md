@@ -124,7 +124,7 @@ return laravel.Options{
 }
 ```
 
-Checking a feature that isn't in the list panics, with a message that says to add it.
+Checking a feature that isn't in the list panics, with a message that says to add it. A [package](packages.md#feature-flags) adds its own features with `app.Features` when it registers, so you don't list those.
 
 <a name="names"></a>
 ### Names
@@ -185,8 +185,6 @@ var PurchaseButton = feature.Define("purchase-button", func(ctx context.Context,
 })
 ```
 
-Laravel stores the value as JSON, such as `"seafoam-green"`. When a stored value no longer fits the type, such as after you change the type to a struct, Laravel runs the function again and stores the new value.
-
 <a name="checking-features"></a>
 ## Checking features
 
@@ -245,7 +243,7 @@ if color == "" {
 }
 ```
 
-Laravel remembers each value for the rest of the request, so checking a feature twice for one user reads the store once and gives the same answer both times. The next request reads the store again. Code outside a request, such as a [command](console.md), uses the `Features` method of the `*laravel.App` it receives, and each call returns features that remember values of their own.
+Laravel remembers each value for the rest of the request, so checking a feature twice for one user reads the store once and gives the same answer both times. Code outside a request, such as a [command](console.md) or a [queued job](queues.md), checks features with `app.Features()` instead.
 
 <a name="teams-and-other-scopes"></a>
 ### Teams and other scopes

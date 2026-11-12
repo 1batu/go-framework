@@ -101,10 +101,14 @@ func (o Options) backoff(attempt int) time.Duration {
 // calls next to run the rest of the job, and may return [Release],
 // [Delete], or [Fail] in place of running it:
 //
-//	func mailRateLimit(limiter *rate.Limiter) queue.Middleware {
+//	func MailRateLimit(app *laravel.App) queue.Middleware {
 //		return func(ctx context.Context, next func(ctx context.Context) error) error {
-//			if wait, ok := limiter.Allow("mail"); !ok {
-//				return queue.Release(wait)
+//			_, err := rate.Attempt(ctx, app.Cache(), "mail", rate.PerSecond(14))
+//			if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
+//				return queue.Release(tooMany.RetryAfter)
+//			}
+//			if err != nil {
+//				return err
 //			}
 //
 //			return next(ctx)

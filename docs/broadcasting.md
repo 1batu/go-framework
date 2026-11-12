@@ -55,7 +55,7 @@ REVERB_PORT=8080
 REVERB_SCHEME=http
 ```
 
-Keep `REVERB_APP_SECRET` on the server. The browser needs only the application key. With `BROADCAST_CONNECTION=reverb`, the application refuses to start until the ID, key, and secret are set.
+Keep `REVERB_APP_SECRET` on the server. The browser needs only the application key.
 
 Reverb speaks the Pusher protocol, so the `reverb` connection also publishes to [Pusher Channels](https://pusher.com/channels) or any other server that speaks it. To publish to a second server, add a connection to `config.Broadcasting.Connections`, as its documentation shows, and name it with `BROADCAST_CONNECTION` or an [event's `BroadcastVia`](#names-conditions-and-connections).
 
@@ -122,17 +122,6 @@ func Ship(r *web.Request) *web.Response {
 
 This queues a broadcast of the `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. Code that runs outside a request, such as a [command](console.md), reaches the same broadcaster with `app.Broadcast()`.
 
-<a name="dispatching-broadcast-events"></a>
-### Dispatching broadcast events
-
-A broadcast event is also an ordinary [event](events.md), so you may dispatch it instead, and its listeners run as well. When the order ships, the same `OrderShipped` may email the tracking number and reach the browser:
-
-```go
-err := r.Events().Dispatch(r.Context(), events.OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
-```
-
-Dispatch queues the broadcast first, so browsers hear of the event before slower listeners finish. A broadcast that fails to queue, or to [publish at once](#publishing-at-once), doesn't stop the listeners, so a Reverb outage doesn't cost the email that one of them sends. Dispatch still returns the broadcast's error, joined with any listener's, so `errors.Is` finds each of them.
-
 <a name="channels"></a>
 ### Channels
 
@@ -142,13 +131,12 @@ Dispatch queues the broadcast first, so browsers hear of the event before slower
 func (e OrderShipped) BroadcastOn() []broadcast.Channel {
 	return []broadcast.Channel{
 		broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID)),
-		broadcast.Private(fmt.Sprintf("users.%d", e.UserID)),
 		broadcast.Public("shipping"),
 	}
 }
 ```
 
-Use private channels for anything about one user or one order, because anyone may subscribe to a public channel. A channel's name may hold letters, digits, and `_ - = @ , . ;`, so separate its parts with dots, as in `orders.42`. A broadcast to a channel with any other character fails. Returning no channels skips the broadcast.
+Use private channels for anything about one user or one order, because anyone may subscribe to a public channel. Separate the parts of a channel's name with dots, as in `orders.42`, since a name may hold only letters, digits, and `_ - = @ , . ;`. Returning no channels skips the broadcast.
 
 <a name="the-payload"></a>
 ### The payload
@@ -175,6 +163,17 @@ An event may have three more methods, and each is optional:
 | `BroadcastVia() string` | Publishes through another connection in `config.Broadcasting.Connections`. |
 
 To listen for a name that contains dots, such as `order.shipped`, Echo needs a leading dot, as in `'.order.shipped'`. [Listening for events](#listening-for-events) explains why. Two more methods, `BroadcastQueue` and `BroadcastNow`, choose how the broadcast travels, as [When broadcasts publish](#when-broadcasts-publish) describes.
+
+<a name="dispatching-broadcast-events"></a>
+### Dispatching broadcast events
+
+A broadcast event is also an ordinary [event](events.md), so you may dispatch it instead, and its listeners run as well. When the order ships, the same `OrderShipped` may email the tracking number and reach the browser:
+
+```go
+err := r.Events().Dispatch(r.Context(), events.OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
+```
+
+A broadcast that fails doesn't stop the listeners, so a Reverb outage doesn't cost the email that one of them sends. `Dispatch` still returns the broadcast's error, joined with any listener's.
 
 <a name="authorizing-subscriptions"></a>
 ## Authorizing subscriptions
@@ -222,7 +221,7 @@ func Channels(channel *routing.Channels) {
 
 A private channel's callback returns `true` to let the user subscribe. Patterns leave out the `private-` or `presence-` prefix, and each `{parameter}` matches one dot-separated part of the channel's name, which the callback reads with `r.PathValue`, as a handler reads a route's. An error that would respond with a `404`, such as a missing order, refuses the subscription with a `403`, and any other error fails the request as it would fail a handler.
 
-A browser can't subscribe to a private or presence channel that no pattern matches. When a pattern matches, its callback decides, even if a later pattern would match too.
+A browser can't subscribe to a private or presence channel that no pattern matches. A [package](packages.md) authorizes its own channels from its `Register` method with `app.Channels`, which takes the same kind of function.
 
 > [!WARNING]
 > Registering a channel doesn't sign anyone in. A callback that returns `true` without checking the user lets guests subscribe too.
@@ -482,12 +481,12 @@ func (e OrderUpdated) BroadcastProps() any {
 }
 ```
 
-The values must encode as a JSON object. They travel in the payload under `__inertia`, as `{"__inertia":{"props":{"order":{"id":42,"status":"shipped"}}}}`, beside the event's own fields, so the event can't have a field named `__inertia`. An empty object adds nothing. Every subscriber receives the values, so return only what each of them may see.
+The values must encode as a JSON object. They travel beside the event's payload, so every subscriber receives them, and you should return only what each of them may see.
 
 <a name="when-broadcasts-publish"></a>
 ## When broadcasts publish
 
-`Event`, `Send`, and `Dispatch` prepare the broadcast's channels, name, and payload, then queue a job that publishes them. If Reverb is down, the job tries again: it runs up to three times, one second and then five seconds apart. Every try publishes the message the dispatch prepared, with the worker's Reverb credentials.
+`Event`, `Send`, and `Dispatch` prepare the broadcast's channels, name, and payload, then queue a job that publishes them. If Reverb is down, the job tries again, up to three times, one second and then five seconds apart.
 
 An event may choose its own queue connection and queue with a `BroadcastQueue` method. An empty string keeps the default, so this event changes only the queue:
 

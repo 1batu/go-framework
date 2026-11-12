@@ -24,16 +24,16 @@
 - [Deleting models](#deleting-models)
 - [Models in transactions](#models-in-transactions)
 - [Hooks](#hooks)
-    - [Which writes run hooks](#which-writes-run-hooks)
 - [Events](#events)
     - [Muting events](#muting-events)
+    - [Which writes run hooks and events](#which-writes-run-hooks)
 
 <a name="introduction"></a>
 ## Introduction
 
 Nearly every page of an application reads or writes rows, such as the users who sign up and the posts they write. A model is a Go struct that stands for one table. Each field is a column, and each value of the struct is one row. The `model` package reads rows into your structs and writes your structs back, with the clauses of the query builder, and it returns your own types, so a query for posts returns a `[]Post`.
 
-Before you start, set `DATABASE_URL` in your `.env` file, list its driver in your application's `Options.Drivers`, and create the model's table. Models usually live in a `models` package, one file per model. Here's a `Post` model, which the examples on this page use:
+Before you start, [configure your database](database.md), and create the model's table in a [migration](migrations.md). Models usually live in a `models` package, one file per model. Here's a `Post` model, which the examples on this page use:
 
 ```go
 // models/post.go
@@ -127,9 +127,7 @@ The key may be a `string` instead, or a type of your own, such as a UUID type. T
 <a name="timestamps"></a>
 ### Timestamps
 
-When a model has fields for the `created_at` and `updated_at` columns, such as `CreatedAt` and `UpdatedAt`, `Create` sets both, and every update sets `UpdatedAt`, so you don't need to set them yourself. The fields may be `time.Time` or `*time.Time`. Laravel writes them in UTC, to the second.
-
-A create that sets a timestamp itself keeps your value, which lets an import keep the original times.
+When a model has `CreatedAt` and `UpdatedAt` fields, `Create` sets both, and every update sets `UpdatedAt`, so you don't need to set them yourself. The fields may be `time.Time` or `*time.Time`. A create that sets a timestamp itself keeps your value, which lets an import keep the original times.
 
 <a name="database-defaults"></a>
 ### Database defaults
@@ -353,7 +351,7 @@ func Show(r *web.Request) *web.Response {
 <a name="creating-models"></a>
 ## Creating models
 
-`model.Create` inserts a model and sets its fields to the row the database stored. Afterward the model holds its new ID, its [timestamps](#timestamps), and the [database's defaults](#database-defaults):
+Applications don't only read rows. They add new ones too, such as the post a user just wrote. `model.Create` inserts a model and sets its fields to the row the database stored. Afterward the model holds its new ID, its [timestamps](#timestamps), and the [database's defaults](#database-defaults):
 
 ```go
 post := models.Post{Title: "My first post"}
@@ -429,7 +427,7 @@ if err := model.CreateMany(r.Context(), r.DB(), posts); err != nil {
 // posts[0].ID and posts[1].ID hold the new IDs.
 ```
 
-Each model runs its [`Creating` hook](#hooks), and its [`model.Created` event](#events) waits for the transaction to commit. To create a model through a relationship, such as a comment on a post, see [creating related models](model-relationships.md#creating-related-models).
+To create a model through a relationship, such as a comment on a post, see [creating related models](model-relationships.md#creating-related-models).
 
 <a name="finding-or-creating-models"></a>
 ### Finding or creating models
@@ -478,7 +476,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-The first values find the row, and a new row gets both, along with its timestamps and the database's defaults. The second values may be `nil`.
+The first values find the row, and a new row gets both. The second values may be `nil`.
 
 `model.UpdateOrCreate` takes the same arguments. When it finds the row, it updates the row with the second values, as [`model.Update`](#updating-models) does, instead of returning it unchanged:
 
@@ -489,7 +487,7 @@ tag, err := model.UpdateOrCreate[models.Tag](r.Context(), r.DB(),
 )
 ```
 
-Add a unique index on the columns that find the row, such as `slug`. Two requests may both look for the row before either inserts it. With the index, the second insert fails, and the second call returns the row the other request inserted. Without the index, you get two rows.
+Give the columns that find the row a unique index, such as on `slug`. When two requests add the same tag at once, the index makes the second insert fail, and that call returns the tag the first one created. Without the index, you get two tags.
 
 <a name="upserts"></a>
 ### Upserts
@@ -523,14 +521,14 @@ func ImportProducts(ctx context.Context, conn *db.DB) error {
 }
 ```
 
-`Upsert` inserts a product with a new SKU and sets both timestamps. For a SKU that exists, it updates `name`, `price`, and `updated_at`, and keeps the rest of the row. Without update columns, it updates every column but the ID and `created_at`. The identifying columns need a unique index, as with the query builder's `Upsert`.
+`Upsert` inserts a product with a new SKU. For a SKU that exists, it updates `name`, `price`, and `updated_at`, and keeps the rest of the row. Without update columns, it updates every column but the ID, `created_at`, and the identifying columns, which need a unique index.
 
 `Upsert` writes the rows without reading them back, so the models you pass keep a zero ID.
 
 <a name="updating-models"></a>
 ## Updating models
 
-`model.Update` writes the columns you name, along with `updated_at`, then sets those fields on the model to what the database stored. This handler finds the post from the route and changes its title from an `UpdatePost` form, a form struct like `StorePost` above:
+When a user edits their post, only the columns they changed need writing. `model.Update` writes the columns you name, along with `updated_at`, then sets those fields on the model to what the database stored. This handler finds the post from the route and changes its title from an `UpdatePost` form, a form struct like `StorePost` above:
 
 ```go
 package posts
@@ -562,7 +560,7 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-The model's other fields keep the values they have, including changes you made to the struct and didn't write. When the row is gone, `Update` returns a `*db.NotFoundError`. A model with a zero ID has no row yet, so `Update` returns an error that says to create it.
+The model's other fields keep the values they have, including changes you made to the struct and didn't write. When the row is gone, `Update` returns a `*db.NotFoundError`.
 
 To update many rows without loading them, run `Update` on a query. It sets `updated_at` too, and returns how many rows it changed. This publishes every draft:
 
@@ -585,7 +583,7 @@ post.PublishedAt = &published
 err := model.Save(r.Context(), r.DB(), &post)
 ```
 
-`Save` updates a model that exists, and a model with a zero ID returns an error. Use `model.Create` for a new one.
+`Save` only updates. A model with a zero ID returns an error, so use `model.Create` for a new one.
 
 <a name="incrementing-a-column"></a>
 ### Incrementing a column
@@ -728,20 +726,9 @@ The slug needs both hooks. `Creating` sets it on the new model, and `Updating` s
 
 A handler passes a hook's error to `web.Fail` like any other, which answers with a `500`. To answer a locked article with a `409` instead, check `errors.Is(err, models.ErrLocked)` and return `web.Abort(http.StatusConflict)`, or give the error a [status of its own](errors.md#errors-with-their-own-status) with a `StatusCode` method.
 
-A write that has a hook runs the hook and the write in one transaction, and `tx` is that transaction, so a hook's own writes, such as a row in an audit table, roll back when the write fails. Run the hook's queries on `tx`. Inside a transaction of your own, the write and its hook join it, as a savepoint.
+The hook and the write run in one transaction, and `tx` is that transaction. Run the hook's own queries on `tx`, such as a row in an audit table, so they roll back when the write fails.
 
-<a name="which-writes-run-hooks"></a>
-### Which writes run hooks
-
-Hooks run for the writes of one model. Query writes and `model.Upsert` change rows without reading them as models, so they run no hooks:
-
-| Write | Hook |
-| --- | --- |
-| `model.Create`, `model.CreateMany`, `model.CreateRelated`, and `model.CreateManyRelated` | `Creating` |
-| `model.FirstOrCreate` and `model.UpdateOrCreate` | `Creating` when they insert, and `UpdateOrCreate` runs `Updating` when it finds the row |
-| `model.Update` and `model.Save` | `Updating` |
-| `model.Delete` | `Deleting` |
-| `model.Upsert`, and `Update` and `Delete` on a query | None |
+Query writes and `model.Upsert` change rows without reading them as models, so they skip hooks, as the [table below](#which-writes-run-hooks) shows.
 
 <a name="events"></a>
 ## Events
@@ -773,19 +760,15 @@ Each event has a `Model` field. `Created` and `Updated` hold the row as the data
 `Updated` also has `Changes`, the columns whose values the write changed, each with its `Column` name and its `Old` and `New` values. `Changed` finds one column's change:
 
 ```go
-func VerifyNewEmail(ctx context.Context, app *laravel.App, e model.Updated[models.User]) error {
-	if change, ok := e.Changed("email"); ok {
-		previous := change.Old.(string)
-
-		// Tell the previous address about the change...
-		_ = previous
+func NotifyPreviousEmail(ctx context.Context, app *laravel.App, e model.Updated[models.User]) error {
+	change, ok := e.Changed("email")
+	if !ok {
+		return nil
 	}
 
-	return nil
+	return store.NotifyEmailChanged(ctx, change.Old.(string), e.Model.Email)
 }
 ```
-
-`model.Update` knows each column's old value from the model you pass. `model.Save` writes every column, so when `Updated` has a listener, it reads the row first, in a transaction with the update, to find which columns changed.
 
 <a name="muting-events"></a>
 ### Muting events
@@ -802,12 +785,16 @@ for _, user := range users {
 }
 ```
 
-Events follow the same rule as hooks: the writes of one model dispatch them, and query writes and `model.Upsert` don't.
+<a name="which-writes-run-hooks"></a>
+### Which writes run hooks and events
 
-| Write | Event |
-| --- | --- |
-| `model.Create`, `model.CreateMany`, `model.CreateRelated`, and `model.CreateManyRelated` | `Created` |
-| `model.FirstOrCreate` and `model.UpdateOrCreate` | `Created` when they insert, and `UpdateOrCreate` dispatches `Updated` when it finds the row |
-| `model.Update` and `model.Save` | `Updated` |
-| `model.Delete` | `Deleted` |
-| `model.Upsert`, and `Update` and `Delete` on a query | None |
+Hooks and events follow the same rule: the writes of one model run them, and query writes and `model.Upsert` don't.
+
+| Write | Hook | Event |
+| --- | --- | --- |
+| `model.Create`, `model.CreateMany`, `model.CreateRelated`, and `model.CreateManyRelated` | `Creating` | `Created` |
+| `model.FirstOrCreate` | `Creating` when it inserts | `Created` when it inserts |
+| `model.UpdateOrCreate` | `Creating` when it inserts, or `Updating` when it finds the row | `Created` or `Updated` |
+| `model.Update` and `model.Save` | `Updating` | `Updated` |
+| `model.Delete` | `Deleting` | `Deleted` |
+| `model.Upsert`, and `Update` and `Delete` on a query | None | None |

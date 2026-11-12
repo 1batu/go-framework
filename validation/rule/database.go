@@ -17,6 +17,16 @@ import (
 // request's. The comparison follows the column's collation, so a MySQL
 // column that ignores case finds Taylor@example.com in a row that holds
 // taylor@example.com, while PostgreSQL compares text exactly.
+//
+// Unique reads the table before the handler writes to it, so two requests
+// with one email address that arrive at the same moment may both pass. A
+// unique index on the column refuses the second write, and
+// [db.IsUniqueViolation] answers it as a validation error:
+//
+//	_, err := r.DB().Table("users").InsertGetID(ctx, db.Values{"email": form.Email})
+//	if db.IsUniqueViolation(err) {
+//		return web.Invalid("email", "The email has already been taken.")
+//	}
 func Unique(table, column string) UniqueRule {
 	return UniqueRule{lookup: lookup{table: table, column: column}}
 }

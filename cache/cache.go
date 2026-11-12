@@ -1,8 +1,9 @@
 // Package cache keeps values for a while, so later requests read a stored
 // result instead of doing slow work again.
 //
-// A [Cache] stores values in a [Store]: in memory, in a database table, or
-// nowhere. Handlers reach the application's cache with r.Cache():
+// A [Cache] stores values in a [Store]: in memory, in a database table, in
+// Redis, in the first of several stores that works, or nowhere. Handlers
+// reach the application's cache with r.Cache():
 //
 //	users, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
 //		return r.DB().Table("users").Count(ctx)
@@ -25,7 +26,8 @@ import (
 )
 
 // A Store keeps encoded values by key. The framework's stores are
-// [MemoryStore], [DatabaseStore], and [DiscardStore]. A store of your own
+// [MemoryStore], [DatabaseStore], [FailoverStore], [DiscardStore], and the
+// redis package's CacheStore. A store of your own
 // implements these methods, and [Cache] adds prefixes, encoding, and
 // counters on top.
 //
@@ -389,8 +391,8 @@ func (c *Cache) RestoreLock(name, owner string) *Lock {
 }
 
 // A Lock is a lock in a cache's store. Every process that uses a database
-// store shares its locks. A memory store's locks cover one process, and a
-// discard store's locks exclude nothing.
+// or Redis store shares its locks. A memory store's locks cover one
+// process, and a discard store's locks exclude nothing.
 type Lock struct {
 	cache *Cache
 	name  string

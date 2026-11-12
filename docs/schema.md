@@ -94,7 +94,7 @@ return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 })
 ```
 
-SQLite can't make some changes in place, such as changing or dropping a column, or adding a foreign key. For those, Laravel rebuilds the table for you: it creates a new table with the change, copies the rows into it, and replaces the old table, along with its indexes and triggers. Make these changes in a [migration](migrations.md), which turns off SQLite's foreign key checks while the table is rebuilt, and checks every reference before it commits.
+SQLite can't change or drop a column, or add a foreign key, in place, so Laravel rebuilds the table with its rows for you. Make these changes in a [migration](migrations.md), which lets SQLite rebuild a table that other tables refer to.
 
 <a name="renaming-and-dropping-tables"></a>
 ### Renaming and dropping tables
@@ -298,7 +298,7 @@ return tx.Schema().Create(ctx, "users", func(table *db.Blueprint) {
 | `Unique(columns...)` | A unique index |
 | `Index(columns...)` | An index |
 | `FullText(columns...)` | A full-text index for a [full-text search](queries.md#full-text-search), on PostgreSQL, MySQL, and MariaDB |
-| `SpatialIndex(columns...)` | A spatial index on a `Geometry` or `Geography` column, except on SQLite. MySQL and MariaDB index only a column that isn't nullable |
+| `SpatialIndex(columns...)` | A spatial index on a `Geometry` or `Geography` column, except on SQLite |
 | `VectorIndex(column)` | A cosine-distance index for [vector similarity](queries.md#vector-similarity) search, on PostgreSQL and MariaDB |
 
 Laravel names an index `{table}_{columns}_{kind}`, such as `users_email_unique` or `users_team_id_created_at_index`. Give it another name with `.Name`:
@@ -424,7 +424,7 @@ func createDocumentsTable(ctx context.Context, tx *db.DB) error {
 }
 ```
 
-`.Index()` on a vector column adds a cosine-distance index, as `table.VectorIndex("embedding")` does, so similarity searches don't read every row. MariaDB can index only one vector column per table, and only one that isn't nullable.
+`.Index()` on a vector column adds a cosine-distance index, as `table.VectorIndex("embedding")` does, so similarity searches don't read every row.
 
 <a name="inspecting-the-schema"></a>
 ## Inspecting the schema

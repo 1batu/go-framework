@@ -38,7 +38,7 @@ go run . help route:list       # show a command's help
 
 In production, run the binary you built the same way, such as `./app migrate --force`.
 
-Before it runs a command, Laravel makes your application's logger the default `slog` logger and sets the variables from `.env` in the process's environment, so the libraries your command calls see them too.
+This page covers the commands every application uses and how to write your own. Each feature's guide covers the commands that come with it, such as `migrate` in [Migrations](migrations.md), `db:seed` in [Seeding](seeding.md), `queue:work` in [Queues](queues.md#running-the-worker), and `schedule:run` in [Task scheduling](scheduling.md#running-the-scheduler).
 
 <a name="serving-your-application"></a>
 ## Serving your application
@@ -97,7 +97,7 @@ func main() {
 
 `Serve` stops gracefully, as the `serve` command does, when its context ends or the process gets `SIGINT` or `SIGTERM`. Unlike `laravel.Run`, it doesn't set the default logger or load `.env` into the process's environment. Laravel still reads `.env` for your configuration.
 
-The application is also a plain `http.Handler`, so you may pass it to an `http.Server` of your own instead. Your server then decides when to stop. Once it has, call `app.WaitBackground` with a deadline to let the requests' [background work](context.md#background-work) finish, then `app.Close` to close the database connections. A server of your own doesn't run [ticks](scheduling.md#ticks).
+The application is also a plain `http.Handler`, so you may pass it to an `http.Server` of your own instead. Your server then decides when to stop, and it doesn't run [ticks](scheduling.md#ticks). Once it has stopped, call `app.WaitBackground` with a deadline to let the requests' [background work](context.md#background-work) finish, then `app.Close`.
 
 <a name="listing-routes"></a>
 ## Listing routes
@@ -200,9 +200,7 @@ go run . posts:prune --help
 <a name="arguments-and-options"></a>
 ### Arguments and options
 
-`Flags` declares the command's options on a standard `flag.FlagSet`, usually bound to the command's fields, as `--days` is above. Laravel parses them before it calls `Run`. A value in backquotes in an option's description, such as `` `days` ``, names the option's value in `--help`, and a default other than zero is listed there too. Options take one dash or two, and may come before or after the arguments. Everything after `--` is an argument, even when it starts with a dash.
-
-Each run starts from the value you registered, so an option set on one run doesn't stay for the next. Leave out `Flags` when a command has no options.
+`Flags` declares the command's options on a standard `flag.FlagSet`, usually bound to the command's fields, as `--days` is above. Laravel parses them before it calls `Run`, and lists them in `--help`. Each run starts from the value you registered, so an option set on one run doesn't stay for the next. Leave out `Flags` when a command has no options.
 
 The command's arguments, after its options, are in `c.Args`. A command that takes arguments describes them in an `Arguments` method, which `--help` lists, and Laravel exits with status 2 when a required one is missing. This command publishes the posts whose IDs it receives:
 
@@ -381,7 +379,7 @@ Each prompt takes the command's context, so Ctrl+C stops it and the command exit
 `console.Suggest` offers answers as the person types, from the ones that start with what they've typed. Tab takes the highlighted suggestion, and the arrow keys move between them. For suggestions that depend on what's typed, such as matching rows, pass a function to `console.SuggestFunc` instead:
 
 ```go
-language, err := c.Ask(ctx, "Which language?", console.Suggest("Go", "Rust", "TypeScript"))
+language, err := c.Ask(ctx, "Which language?", console.Suggest("Go", "Python", "TypeScript"))
 
 email, err := c.Ask(ctx, "Which user?", console.SuggestFunc(func(input string) []string {
 	var matches []string

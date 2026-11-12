@@ -147,7 +147,7 @@ go run . migrate
 
 `migrate` creates the `migrations` table the first time, then runs the pending migrations in name order. If a migration fails, `migrate` stops and prints the database's error with the SQL that caused it. The migrations before it stay applied, so once you fix the failing migration, run `migrate` again to run the rest.
 
-`migrate` locks the database while it runs, so when several servers deploy at once, each migration still runs only once.
+When several servers deploy at once, each runs `migrate` safely: the command locks the database while it runs, so each migration runs only once.
 
 <a name="creating-a-missing-database"></a>
 ### Creating a missing database
@@ -235,6 +235,8 @@ return laravel.Options{
 ```
 
 `migrate` runs the migrations in name order, whatever their order in `All`, so a migration you merge from another branch may go anywhere in the list. Two migrations with the same name are a mistake, and `migrate` refuses to run either.
+
+An installed [package](packages.md#migrations) may add migrations of its own, such as the tables a billing package stores invoices in. `migrate` runs them with yours, in name order.
 
 <a name="testing"></a>
 ## Testing

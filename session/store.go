@@ -12,8 +12,8 @@ import (
 )
 
 // A Store keeps session payloads between requests. The framework has stores
-// for files, memory, and a database table, and keeps cookie sessions in the
-// cookie itself.
+// for files, memory, and a database table, the redis package has one for
+// Redis, and cookie sessions live in the cookie itself.
 //
 // Read returns nil when the store has no session with that ID, or when the
 // session has expired.

@@ -105,9 +105,9 @@ func Store(r *web.Request) *web.Response {
 
 `Validate` fills the struct and checks the input against the rules. When the input fails, it returns an error that you pass to `web.Fail` as it is, and Laravel answers as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
 
-A `string` field accepts only text, and an `int` field accepts only whole numbers, so you don't need rules for the type. A value of the wrong type, such as `age=abc`, fails the rule that the field's type stands for, such as `integer` for an `int`, `numeric` for a `float64`, `boolean` for a `bool`, `list` for a slice, and `date` for a `time.Time`. The visitor sees that rule's message, such as "The age field must be an integer.", and the field's other rules don't run. So a [custom message](#custom-messages-and-labels) such as `"age.integer"` replaces the message for text in an `int` field.
+The field's Go type is a rule too, so you don't need rules for it. A string field accepts only text, and an `int` field accepts only whole numbers: `age=abc` fails with "The age field must be an integer.", and the field's other rules don't run. To change that message, give the form a [custom message](#custom-messages-and-labels) for `age.integer`.
 
-A rule key that names no field of the struct, such as a misspelled `"tilte"`, panics the first time the form is validated, with the key in the message. Your tests catch it before a visitor does.
+A rule key that names no field of the struct, such as a misspelled `"tilte"`, panics the first time the form is validated, so your tests catch it before a visitor does.
 
 <a name="optional-fields"></a>
 ### Optional fields
@@ -187,8 +187,6 @@ func Update(r *web.Request) *web.Response {
 
 So `rule.Required` on a `Sometimes` field means "not empty, if sent". A `Sometimes` struct skips the rules of the fields inside it too, so `"address.city": {rule.Required}` applies only when the request sends an `address`.
 
-As JSON, a `Sometimes` is its value. Tag a field `omitzero`, as in `json:"bio,omitzero"`, to leave it out when the request did.
-
 <a name="bail"></a>
 ### Stopping on a field's first failure
 
@@ -262,6 +260,7 @@ Both are flash data, so they're gone after the request that shows the form. `vie
 When a page has two forms with the same field names, such as a login form and a sign-up form that both have `email`, give each form's errors a bag of their own. Validate with `r.ValidateIn` and the bag's name, and show the errors with the same name:
 
 ```go
+var form Login
 if err := r.ValidateIn("login", &form); err != nil {
 	return web.Fail(err)
 }
@@ -284,11 +283,12 @@ Some rules depend on the request, such as a name limit that's longer on a premiu
 package teams
 
 import (
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
 
-	"app/store"
+	"app/models"
 )
 
 type UpdateTeam struct {
@@ -302,7 +302,7 @@ func (UpdateTeam) Rules() validation.Rules {
 }
 
 func Update(r *web.Request) *web.Response {
-	team, err := store.FindTeam(r.Context(), r.PathValue("team"))
+	team, err := model.FromRoute[models.Team](r, "team")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -317,7 +317,9 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	// ...
+	// Rename the team...
+
+	return web.Back()
 }
 ```
 
@@ -326,13 +328,14 @@ The same approach covers any rule that only applies sometimes. An `if` before th
 <a name="authorizing-the-request"></a>
 ### Authorizing the request
 
-An update form should check that the user may change the record before it checks the input. Give the form type an `Authorize` method, and `Validate` calls it first. When it returns an error, `Validate` returns that error without validating the input, so the user gets its response rather than validation errors:
+An update form should check that the user may change the record before it checks the input, so a stranger who submits it sees a `403` rather than validation errors. Give the form type an `Authorize` method, and `Validate` calls it first. When it returns an error, `Validate` returns that error without validating the input, so the user gets its response rather than validation errors:
 
 ```go
 package teams
 
 import (
 	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
@@ -345,9 +348,14 @@ type RenameTeam struct {
 }
 
 func (RenameTeam) Authorize(r *web.Request) error {
+	team, err := model.FromRoute[models.Team](r, "team")
+	if err != nil {
+		return err
+	}
+
 	user := r.User[models.User]()
-	if user == nil || !user.IsTeamAdmin {
-		return auth.Deny("Only team admins can rename a team.")
+	if user == nil || user.ID != team.OwnerID {
+		return auth.Deny("Only the team's owner can rename it.")
 	}
 
 	return nil
@@ -363,7 +371,7 @@ Two answers are common enough to have their own functions. `auth.Authenticated(r
 <a name="adding-errors-after-validation"></a>
 ### Adding errors after validation
 
-Some checks need more than the rules can express, such as comparing a date with today. To reject the input from your handler, return `web.Invalid` with the field and its message. The user gets the same response as from a failed rule: a redirect back with the errors and old input, or a `422` for a JSON client:
+Some checks need more than the rules can express, such as a booking that can't start in the past. To reject the input from your handler, return `web.Invalid` with the field and its message. The user gets the same response as from a failed rule: a redirect back with the errors and old input, or a `422` for a JSON client:
 
 ```go
 package bookings
@@ -413,18 +421,6 @@ return web.Fail(&web.InputError{
 		{Field: "guests", Messages: []string{"Only 4 guests fit in this room."}},
 	},
 })
-```
-
-A `rule.Unique` checks the table before your insert, so two sign-ups with one email address that arrive at the same moment may both pass it. The unique index on the column refuses the second insert, and `db.IsUniqueViolation` lets you answer it as a validation error:
-
-```go
-_, err := r.DB().Table("users").InsertGetID(r.Context(), db.Values{"email": form.Email})
-if db.IsUniqueViolation(err) {
-	return web.Invalid("email", "The email has already been taken.")
-}
-if err != nil {
-	return web.Fail(err)
-}
 ```
 
 <a name="responding-to-invalid-input-yourself"></a>
@@ -491,7 +487,7 @@ func Index(r *web.Request) *web.Response {
 }
 ```
 
-`/issues?priority=bogus&assignee=7` reaches the rest of the handler with `Priority` empty and `Assignee` set to `7`. A field fails as a whole, so `labels[]=1&labels[]=urgent` leaves `Labels` empty, and a `Sometimes` field that fails isn't present. `ValidateLenient` returns an error only when validation couldn't run, such as a [`Unique` rule](#database-records) whose query failed.
+`/issues?priority=bogus&assignee=7` reaches the rest of the handler with `Priority` empty and `Assignee` set to `7`. A field fails as a whole, so `labels[]=1&labels[]=urgent` leaves `Labels` empty. `ValidateLenient` returns an error only when validation couldn't run, such as a [`Unique` rule](#database-records) whose query failed.
 
 <a name="rules"></a>
 ## Available rules
@@ -534,7 +530,7 @@ These rules check whether a field is there, so they run even when it's missing o
 | `MinDigits(4)`, `MaxDigits(6)` | At least 4 digits, or at most 6 |
 | `String` | Text, for a field of type `any` |
 
-`In` and `NotIn` also take the constants of a Go enum type. They compare each constant as a request sends it: its `MarshalText` form if the type has one, otherwise its number or string. So `rule.In(StatusDraft, StatusPublished)` on an `int` enum passes `0` and `1`, whatever the type's `String` method returns. The values in one call share a type, which the `rule.Scalar` constraint describes, so spread a `[]string` into `In` rather than a `[]any`.
+`In` and `NotIn` also take the constants of an enum type, such as `rule.In(StatusDraft, StatusPublished)`. They compare each constant as a request would send it, so an `int` enum without a `MarshalText` method passes `0` and `1`. To pass a list of choices, spread a `[]string` into `In`.
 
 <a name="sizes-and-numbers"></a>
 ### Sizes and numbers
@@ -587,7 +583,7 @@ func (UpdatePreferences) Rules() validation.Rules {
 | `Before("ends_on")`, `BeforeOrEqual("ends_on")` | Before another field's date or time, or on or before it |
 | `DateEquals("starts_on")` | The same as another field's date or time |
 
-A `time.Time` field reads only a timestamp with a UTC offset. A browser's `datetime-local` input sends local time without one, such as `2026-02-28T09:30`, so add the offset before you submit the form, or declare the field as a `string` with `rule.DateFormat("2006-01-02T15:04")` and parse it in the handler. A value the field can't read fails with "The starts at field must be a valid date."
+A browser's `datetime-local` input sends local time without a UTC offset, such as `2026-02-28T09:30`, which a `time.Time` field can't read. Declare that field as a `string` with `rule.DateFormat("2006-01-02T15:04")`, and parse it in the handler.
 
 <a name="formats"></a>
 ### Formats
@@ -659,25 +655,24 @@ func (StoreMember) Rules() validation.Rules {
 }
 ```
 
-The rules query the request's database, so they need `DATABASE_URL`. They fail with the messages "The email has already been taken." and "The selected team id is invalid."
+The rules query the request's [database](database.md), and fail with the messages "The email has already been taken." and "The selected team id is invalid." To check each ID in a list, give the rule to the list's items, as `tag_ids.*` does above.
 
-Each rule checks one value. To check each ID in a list, give the rule to the list's items, as `tag_ids.*` above. Each item runs its own query, so for a list that may be long, check the IDs in the handler with one query instead: count the rows `WhereIn` finds, and compare the count with the list's length.
-
-The comparison follows the column's collation. MySQL's default collation ignores case, so it finds `Taylor@example.com` when the row has `taylor@example.com`, while PostgreSQL and SQLite compare text exactly and would let both addresses sign up. Lowercase email addresses with `strings.ToLower` before you validate and store them.
+PostgreSQL and SQLite compare text exactly, so `Unique` lets `Taylor@example.com` sign up when `taylor@example.com` already has. Lowercase email addresses with `strings.ToLower` before you validate and store them.
 
 <a name="ignoring-a-row"></a>
 #### Ignoring a row
 
-When users update their profile, their current email address is already in the `users` table, so a plain `Unique` rule reports it as taken. Add the rule in the handler, where you know whose row it is, and skip that row with `Ignore`:
+When users update their profile, their current email address is already in the `users` table, so a plain `Unique` rule reports it as taken. Add the rule in the handler, where you know whose row it is, and skip that row with `Ignore`. This handler runs behind the [`auth` middleware](authentication.md), so it has a user:
 
 ```go
 package profile
 
 import (
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
+
+	"app/models"
 )
 
 type UpdateProfile struct {
@@ -691,17 +686,19 @@ func (UpdateProfile) Rules() validation.Rules {
 }
 
 func Update(r *web.Request) *web.Response {
-	userID, _ := session.Value[int64](r.Session(), "user_id")
+	user := r.User[models.User]()
 
 	var form UpdateProfile
 	err := r.Validate(&form, validation.Rules{
-		"email": {rule.Unique("users", "email").Ignore(userID)},
+		"email": {rule.Unique("users", "email").Ignore(user.ID)},
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	// ...
+	// Save the email address...
+
+	return web.Back()
 }
 ```
 
@@ -763,8 +760,6 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-The conditions sit in parentheses after the column's, so an `OrWhere` in the function can't widen the rule to other values.
-
 <a name="current-password"></a>
 ### Current password
 
@@ -806,7 +801,7 @@ These rules make a field required, or prohibited, depending on another field:
 | `Prohibits("phone", "email")` | The other fields must be empty when this one isn't |
 | `AcceptedIf("delivery", "ship")`, `DeclinedIf("delivery", "ship")` | Accepted, or declined, when `delivery` is `ship` |
 
-Each `Required` and `Prohibited` rule has `Present` and `Missing` forms too, which ask whether the request sent a field at all, rather than whether it's empty: `PresentIf`, `PresentUnless`, `PresentWith`, `PresentWithAll`, `MissingIf`, `MissingUnless`, `MissingWith`, and `MissingWithAll`. So `rule.MissingWith("email")` fails a `phone` field sent as `null` when the request sends an `email`.
+The `Present` and `Missing` forms, `PresentIf`, `PresentUnless`, `PresentWith`, `PresentWithAll`, `MissingIf`, `MissingUnless`, `MissingWith`, and `MissingWithAll`, ask whether the request sent the field at all rather than whether it's empty.
 
 For a condition these don't cover, add the rule with an `if`, as [Rules from the request](#rules-from-the-request) shows.
 
@@ -880,7 +875,7 @@ A message key is the field's path and the rule's name in snake case, such as `ma
 <a name="custom-rules"></a>
 ## Custom rules
 
-When none of the built-in rules fits, you may write your own. A rule is any type with a `Validate(ctx context.Context, field validation.Field) error` method. Return `nil` when the field passes, and `field.Fail` with a message when it doesn't. The context is the request's, and `field.DB()` is the request's database. Any other error stops validation and becomes a `500`, because the rule couldn't decide.
+When none of the built-in rules fits, you may write your own. A rule is any type with a `Validate(ctx context.Context, field validation.Field) error` method. Return `nil` when the field passes, and `field.Fail` with a message when it doesn't. Any other error, such as a failed query, means the rule couldn't decide, so validation stops and the request gets a `500`.
 
 This rule passes a coupon code that exists and hasn't expired:
 
@@ -912,7 +907,7 @@ func (ValidCoupon) Validate(ctx context.Context, field validation.Field) error {
 }
 ```
 
-Use it in a form's rules like a built-in rule, as in `"coupon": {rule.Required, rules.ValidCoupon{}}`. A rule that needs a dependency of your own, such as a client for another service, holds it in a field, and the handler passes the rule to `r.Validate` with the field set.
+`field.DB()` is the request's database, and `ctx` is the request's context. Use the rule in a form's rules like a built-in one, as in `"coupon": {rule.Required, rules.ValidCoupon{}}`.
 
 For a check that only one form needs, `rule.Func` turns a function into a rule:
 
@@ -926,7 +921,7 @@ For a check that only one form needs, `rule.Func` turns a function into a rule:
 })},
 ```
 
-Like the built-in rules, a custom rule doesn't run on a field that's missing or empty. To check those values too, give the rule an `Implicit() bool` method that returns `true`. `field.Value` holds the value as the request sent it, so a number from a form is a string. `field.String`, `field.Number`, and `field.File` read it as the type you need, and `field.Other("starts_on")` reads another field.
+Like the built-in rules, a custom rule doesn't run on a field that's missing or empty. To check those values too, give the rule an `Implicit() bool` method that returns `true`. A number from a form arrives as text, so read the value with `field.String`, `field.Number`, or `field.File`, and another field with `field.Other("starts_on")`.
 
 To let a form replace your rule's message, return a `*validation.Failure` with a name in `Rule`. A form's `Messages` then reaches it as it does a built-in rule, such as `"coupon.coupon"` or `"coupon"`. `Replace` fills in placeholders of your own:
 
@@ -968,9 +963,9 @@ func (ImportedUser) Rules() validation.Rules {
 }
 
 func checkRow(ctx context.Context, database *db.DB, row []string) (validation.Errors, error) {
-	v := validation.Validator{Rules: ImportedUser{}.Rules()}
+	validator := validation.Validator{Rules: ImportedUser{}.Rules()}
 
-	return v.Validate(ctx, validation.Input{
+	return validator.Validate(ctx, validation.Input{
 		Data: map[string]any{"name": row[0], "email": row[1]},
 		Type: reflect.TypeFor[ImportedUser](),
 		DB:   database,
@@ -978,7 +973,7 @@ func checkRow(ctx context.Context, database *db.DB, row []string) (validation.Er
 }
 ```
 
-`Validate` returns the fields that failed, in the order the struct declares them, with their messages. `failed.All()` ranges over each field's path and messages. `Validate` doesn't fill the struct, so build it from the data once the row passes.
+`Validate` returns the fields that failed, in the order the struct declares them, and an empty list when the row passes. Each `validation.FieldError` holds a field's path and messages. `Validate` doesn't fill the struct, so build it from the data once the row passes.
 
 <a name="testing"></a>
 ## Testing

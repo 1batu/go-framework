@@ -58,6 +58,12 @@ var (
 )
 
 // In passes one of the values. A list passes when every item is one of them.
+//
+// The values may be the constants of an enum type. In compares each one as a
+// request sends it: its MarshalText form if the type has one, otherwise its
+// number or string. So In(StatusDraft, StatusPublished) on an int enum
+// passes 0 and 1, whatever the type's String method returns. The values share
+// one type, so spread a []string into In rather than a []any.
 func In[T Scalar](values ...T) validation.Rule {
 	allowed := texts(values)
 

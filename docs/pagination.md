@@ -196,12 +196,12 @@ return inertia.Render("Dashboard", inertia.Props{
 `r.Page` reads the page from the query string. When the page comes from somewhere else, such as a JSON body, set the `Number` of the page `r.Page` returns:
 
 ```go
-type Search struct {
+type UserSearch struct {
 	Page int `json:"page"`
 }
 
 func Search(r *web.Request) *web.Response {
-	var search Search
+	var search UserSearch
 	if err := r.Bind(&search); err != nil {
 		return web.Fail(err)
 	}
@@ -217,7 +217,7 @@ func Search(r *web.Request) *web.Response {
 }
 ```
 
-For a cursor from a body, set `page.Cursor` from `pagination.ParseCursor(search.Cursor)`. On an error, it returns the zero cursor, which reads the first page.
+For a cursor from a body, parse the text with `pagination.ParseCursor` and set `page.Cursor`. The zero cursor that it returns on an error reads the first page.
 
 A command or a test has no request, so it builds the page itself. Without a `URL`, page URLs start from `/`:
 
@@ -238,6 +238,11 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
+type Subscriber struct {
+	ID    int64  `json:"id"`
+	Email string `json:"email"`
+}
+
 func Index(r *web.Request) *web.Response {
 	page := r.Page(15)
 
@@ -255,6 +260,8 @@ func Index(r *web.Request) *web.Response {
 	return web.JSON(pagination.New(subscribers, total, page))
 }
 ```
+
+Without a count, `pagination.NewSimple` builds a simple paginator instead. Read one row more than the page holds, so it knows whether another page follows.
 
 <a name="displaying-pagination-results"></a>
 ## Displaying pagination results
@@ -371,6 +378,15 @@ See [Inertia's infinite scroll docs](https://inertiajs.com/docs/v3/data-props/in
 In a [view](views.md), take the paginator as a parameter, and render its links with `view.Links`. It renders numbered links styled with Tailwind, with **Previous** and **Next** at either end, and nothing when every item fits on one page:
 
 ```templ
+package views
+
+import (
+	"github.com/laravel/go-framework/pagination"
+	"github.com/laravel/go-framework/view"
+
+	"app/models"
+)
+
 templ PostsIndex(posts *pagination.Paginator[models.Post]) {
 	for _, post := range posts.Items() {
 		<article>{ post.Title }</article>
@@ -381,6 +397,12 @@ templ PostsIndex(posts *pagination.Paginator[models.Post]) {
 ```
 
 `view.SimpleLinks` renders only **Previous** and **Next**, and suits every paginator, including one from [`SimplePaginate`](#paginating-query-results) or [`CursorPaginate`](#cursor-pagination), which doesn't count its pages.
+
+Tailwind generates only the classes it finds in your own files, so the skeleton's `resources/css/app.css` names the classes that these links use. If your application started without it, add this line, or the links render unstyled:
+
+```css
+@source inline("flex items-center justify-between gap-1 rounded-md border border-gray-200 border-gray-300 border-gray-900 bg-gray-900 hover:bg-gray-50 px-3 py-1.5 text-sm text-white text-gray-400 text-gray-700");
+```
 
 For markup of your own, link to the pages around the current one with the paginator's `PreviousPageURL` and `NextPageURL` methods, which return `""` at either end:
 

@@ -200,6 +200,8 @@ Your tests build the application too, so a mistake in your routes fails them.
 Sometimes a segment of the path is a value, such as a user's ID. Name the segment in braces, and read it in the handler with `r.PathValue`:
 
 ```go
+import "github.com/laravel/go-framework/web"
+
 route.Get("/users/{user}", func(r *web.Request) *web.Response {
 	return web.Text("User " + r.PathValue("user"))
 })
@@ -338,15 +340,17 @@ link, err := r.URLs().Route("users.show", "user", 7)
 return web.RedirectRoute("users.show", "user", 7)
 ```
 
-When you change the route's path later, every link follows. Route names must be unique, and Laravel refuses to start when two routes share one. The [URL generation guide](urls.md) covers parameters, query strings, and signed URLs.
+When you change the route's path later, every link follows. The [URL generation guide](urls.md) covers parameters, query strings, and signed URLs.
 
 <a name="route-groups"></a>
 ## Route groups
 
-Routes often share a prefix, middleware, or a domain, such as an admin area where every route needs a signed-in user. Rather than repeat the setting on each route, ask the router for another router that has it. `Prefix`, `Name`, `Middleware`, and `Domain` each return a new router that registers into the same application, so a group of routes is a variable. Here, `auth.Required{}` is a [middleware of your own](middleware.md#defining-middleware) that redirects visitors who haven't signed in:
+Routes often share a prefix, middleware, or a domain, such as an admin area where every route needs a signed-in user. Rather than repeat the setting on each route, ask the router for another router that has it. `Prefix`, `Name`, `Middleware`, and `Domain` each return a new router that registers into the same application, so a group of routes is a variable. Here, [`auth.Authenticate`](authentication.md#protecting-routes) sends visitors who haven't signed in to the login page:
 
 ```go
-admin := route.Prefix("/admin").Middleware(auth.Required{})
+import "github.com/laravel/go-framework/auth"
+
+admin := route.Prefix("/admin").Middleware(auth.Authenticate{})
 
 admin.Get("/", dashboard.Show)
 admin.Get("/users", adminusers.Index)
@@ -357,7 +361,7 @@ The original router is unchanged, so routes you register on `route` afterward ha
 When you'd like the group's routes indented under their settings, `Group` calls a function with the router. Both forms register the same routes:
 
 ```go
-route.Prefix("/admin").Middleware(auth.Required{}).Group(func(route *routing.Router) {
+route.Prefix("/admin").Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 	route.Get("/", dashboard.Show)
 	route.Get("/users", adminusers.Index)
 })
@@ -379,10 +383,10 @@ admin.Get("/users", adminusers.Index) // Answers /admin/users.
 <a name="middleware"></a>
 ### Middleware
 
-`Middleware` runs [middleware](middleware.md) on every route in the group, in the order you list them:
+`Middleware` runs [middleware](middleware.md) on every route in the group, in the order you list them. Here, `billing.Subscribed{}` is a [middleware of your own](middleware.md#defining-middleware) that runs after Laravel's `auth.Authenticate`:
 
 ```go
-account := route.Middleware(auth.Required{}, billing.Subscribed{})
+account := route.Middleware(auth.Authenticate{}, billing.Subscribed{})
 
 account.Get("/invoices", invoices.Index)
 ```
@@ -390,6 +394,8 @@ account.Get("/invoices", invoices.Index)
 `Without` returns a router whose routes skip a middleware, wherever it was added. You most often need it to leave a route out of [CSRF protection](csrf.md#excluding-uris-from-protection):
 
 ```go
+import "github.com/laravel/go-framework/middleware"
+
 route.Without(middleware.ValidateCSRFToken{}).Post("/webhooks/stripe", webhooks.Stripe)
 ```
 
@@ -410,6 +416,8 @@ admin.Get("/users", adminusers.Index).Name("users.index") // Named admin.users.i
 `WithHead` gives every page in the group [head metadata](head.md#metadata-for-routes), such as a robots rule for an admin area. A route takes its own with `WithHead` too, and its metadata wins over its group's:
 
 ```go
+import "github.com/laravel/go-framework/head"
+
 admin := route.Prefix("/admin").WithHead(head.Head{Robots: "noindex, nofollow"})
 
 admin.Get("/dashboard", dashboard.Show).WithHead(head.Head{Title: "Dashboard"})
@@ -421,6 +429,11 @@ admin.Get("/dashboard", dashboard.Show).WithHead(head.Head{Title: "Dashboard"})
 A group may answer on one host only. A label of the host in braces is a parameter, which you read with `r.PathValue` as you read a path's:
 
 ```go
+import (
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+)
+
 route.Domain("{account}.example.com").Group(func(route *routing.Router) {
 	route.Get("/users/{user}", func(r *web.Request) *web.Response {
 		account, user := r.PathValue("account"), r.PathValue("user")
@@ -525,7 +538,7 @@ A singleton may belong to another resource, such as each user's avatar at `/user
 
 ```go
 route.Prefix("/users/{user}").Name("users.").Singleton("avatar", routing.Singleton{
-	Show:   avatars.Show,   // GET /users/{user}/avatar, named users.avatar.show.
+	Show:   avatars.Show, // GET /users/{user}/avatar, named users.avatar.show.
 	Update: avatars.Update,
 })
 ```
@@ -533,17 +546,17 @@ route.Prefix("/users/{user}").Name("users.").Singleton("avatar", routing.Singlet
 <a name="resource-middleware"></a>
 ### Middleware on some actions
 
-The actions of a resource are independent routes, so you may register them through different routers. Here, anyone signed in may list and show photos, and only users who verified their email address may store, change, or delete one. `auth.Verified{}` is a middleware of your own:
+The actions of a resource are independent routes, so you may register them through different routers. Here, anyone signed in may list and show photos, and only users who [verified their email address](verification.md#requiring-a-verified-email) may store, change, or delete one:
 
 ```go
-signedIn := route.Middleware(auth.Required{})
+signedIn := route.Middleware(auth.Authenticate{})
 
 signedIn.Resource("photos", routing.Resource{
 	Index: photos.Index,
 	Show:  photos.Show,
 })
 
-signedIn.Middleware(auth.Verified{}).Resource("photos", routing.Resource{
+signedIn.Middleware(auth.EnsureEmailIsVerified{}).Resource("photos", routing.Resource{
 	Store:   photos.Store,
 	Update:  photos.Update,
 	Destroy: photos.Destroy,
@@ -561,15 +574,7 @@ When no route matches a request, Laravel answers with a `404`. A fallback route 
 route.Fallback(spa.Show)
 ```
 
-A fallback in `routes/web.go` runs the `web` middleware, so it has the session. In a group with a prefix or a domain, a fallback only answers requests under that prefix or on that domain, so an API version may answer its unknown paths while the rest of the application keeps the default `404` page:
-
-```go
-import "net/http"
-
-route.Prefix("/v2").Fallback(func(r *web.Request) *web.Response {
-	return web.Abortf(http.StatusNotFound, "No such endpoint. See https://example.com/docs/api.")
-})
-```
+A fallback in `routes/web.go` runs the `web` middleware, so it has the session. A fallback registered on a group with a prefix, such as `route.Prefix("/v2").Fallback(...)`, answers only the unknown paths under that prefix, and the rest of the application keeps the default `404` page.
 
 Before the fallback, Laravel looks in your application's `public` directory, so a request for `/robots.txt` that matches no route gets `public/robots.txt` when that file exists.
 

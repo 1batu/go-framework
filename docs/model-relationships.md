@@ -346,7 +346,7 @@ func renderFeed(r *web.Request, posts []models.Post) *web.Response {
 }
 ```
 
-A relationship field that isn't nil holds its relationship. A loaded `belongs_to` or `has_one` relationship without a model is nil too, so these functions query for it again. A dotted name such as `"posts.comments"` loads the comments of every post that doesn't hold them, including the posts that a user already held.
+A relationship field that isn't nil holds its relationship. A loaded `belongs_to` or `has_one` relationship without a model is nil too, so these functions query for it again.
 
 <a name="querying-related-models"></a>
 ## Querying related models
@@ -505,15 +505,29 @@ func UpdateTags(r *web.Request) *web.Response {
 | `model.Sync(ctx, conn, &post, "tags", ids)` | Links exactly `ids`. It attaches the IDs that aren't linked, and detaches the linked IDs that aren't in `ids`, in a transaction |
 | `model.Toggle(ctx, conn, &post, "tags", ids)` | Detaches the IDs in `ids` that are linked, and attaches the others, in a transaction |
 
-Each takes the related models' IDs, of the type of the join table's column:
+Each takes the related models' IDs, of the type of the join table's column. This handler adds one tag to a post, from a route such as `/posts/{post}/tags/{tag}`:
 
 ```go
-if err := model.Attach(r.Context(), r.DB(), &post, "tags", rust.ID, release.ID); err != nil {
-	return web.Fail(err)
-}
+func AddTag(r *web.Request) *web.Response {
+	post, err := model.FromRoute[models.Post](r, "post")
+	if err != nil {
+		return web.Fail(err)
+	}
 
-_, err = model.Detach(r.Context(), r.DB(), &post, "tags", release.ID)
+	tag, err := model.FromRoute[models.Tag](r, "tag")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := model.Attach(r.Context(), r.DB(), &post, "tags", tag.ID); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
 ```
+
+Removing it is the same, with `model.Detach(r.Context(), r.DB(), &post, "tags", tag.ID)`.
 
 `Attach` inserts a row even when the tag is already linked, which fails on the join table's unique index, so use `Sync` when some of the tags may be linked already. To detach every tag, sync an empty list.
 
@@ -570,7 +584,7 @@ func Grant(r *web.Request) *web.Response {
 }
 ```
 
-`SyncWith` sets each ID's values on the join rows it inserts, and on the rows it keeps, so a form that sends every role with its level both links the roles and updates their levels. It returns a `model.Changes`, as `Sync` does:
+`SyncWith` sets each ID's values on the join rows it inserts, and on the rows it keeps, so a form that sends every role with its level both links the roles and updates their levels. It returns a `model.Changes`, as `Sync` does. Here `owner` and `editor` are `models.Role` values:
 
 ```go
 changes, err := model.SyncWith(r.Context(), r.DB(), &user, "roles", map[int64]db.Values{
@@ -618,7 +632,7 @@ type UserRole struct {
 
 The join row's fields map to columns as a model's do, so `CreatedAt` reads `created_at`. List only the columns you need. The key columns, `user_id` and `role_id`, may be fields too.
 
-As on a model, `CreatedAt` and `UpdatedAt` fields turn on timestamps. The writes of this relationship set both columns to the current time when they insert a join row, through `model.Attach`, `model.Sync`, `model.Toggle`, and `model.CreateRelated`. They set `updated_at` when they change one, through `model.UpdateJoinRow` and the rows that `model.SyncWith` keeps. A value you pass for either column wins. A relationship whose field holds plain `[]Role` declares no join row, so its writes leave these columns alone.
+As on a model, `CreatedAt` and `UpdatedAt` fields turn on timestamps. The relationship's writes set both columns when they insert a join row, and `updated_at` when they change one, unless you pass a value for the column. A relationship whose field holds plain `[]Role` declares no join row, so its writes leave these columns alone.
 
 Then give the relationship field the element type. The relationship still reads the `Role` table, with `role_user` as its join table:
 

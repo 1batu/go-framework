@@ -35,6 +35,8 @@ import (
 | `view` | Laravel's helpers for views, which are templ components. |
 | `head` | Head metadata: titles, descriptions, and social tags. |
 | `vite` | The tags that load your Vite build. |
+| `pagination` | Paginators, and the page links in the `view` package. |
+| `console` | A command's output, progress bars, and prompts. |
 | `str`, `number`, `date` | Text, numbers, and dates formatted for people to read. |
 | `inertia` | Inertia pages. |
 | `crypt` | Encryption. |
@@ -52,7 +54,7 @@ import (
 
 Each section's first example shows its imports, and the shorter examples after it assume them.
 
-Examples also assume your own application's packages. The skeleton's module is named `app`, so its handlers are in packages such as `app/handlers/users`, and a route file refers to them as `users.Show`. Examples that load data use the skeleton's [models](models.md) in `app/models`, such as `models.User`. A few call an `app/store` package, which stands for code of your own that the example doesn't need to show, such as signing a user in or placing an order.
+Examples also assume your own application's packages. The skeleton's module is named `app`, so its handlers are in packages such as `app/handlers/users`, and a route file refers to them as `users.Show`. Examples that load data use the [models](models.md) in `app/models`: the skeleton's `models.User`, and models of your own, such as the `models.Post` that the models guide defines, or a `models.Team`. A few call an `app/store` package, which stands for code of your own that the example doesn't need to show, such as signing a user in or placing an order.
 
 ## Getting started
 
@@ -134,6 +136,6 @@ Examples also assume your own application's packages. The skeleton's module is n
 
 Laravel for Go is new, and these guides cover everything it has today. Some features aren't built yet:
 
-- Model binding in routes.
+- Binding a model to a route parameter automatically. For now, load it with [`model.FromRoute`](routing.md#models-in-route-parameters).
 - Text message and Slack notifications. For now, write [a notification channel](notifications.md#channels-of-your-own) of your own.
 - Route parameter constraints and maintenance mode.

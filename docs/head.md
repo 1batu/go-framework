@@ -19,7 +19,7 @@
 
 When someone finds your blog post in a search result or shares it in a chat, the title, description, and image they see come from the page's `<head>`. Each page needs its own, and crawlers read only the first HTML response, so the tags must be there before any JavaScript runs. The `head` package builds these tags on the server, for [views](views.md) and [Inertia](inertia.md) pages alike.
 
-You describe metadata with a `head.Head`. Your application sets defaults for every page, a route may add its own, and a handler adds the metadata that depends on the request. This handler gives a post's page its title, and a description from the post's `Excerpt` field:
+You describe metadata with a `head.Head`. Your application sets defaults for every page, a route may add its own, and a handler adds the metadata that depends on the request. This handler gives each post's page the post's title, and tells social sites that the page is an article:
 
 ```go
 package posts
@@ -39,7 +39,7 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	head.Merge(r, head.Head{Title: post.Title, Description: post.Excerpt})
+	head.Merge(r, head.Head{Title: post.Title, Type: "article"})
 
 	return web.View(views.PostsShow(post))
 }
@@ -176,6 +176,19 @@ Groups nest, and a route's metadata wins over its groups', as an inner group's w
 Most metadata depends on the request, such as the title of the post being viewed. `head.Merge` adds metadata to the current request's page. Call it in a handler or a middleware before the response renders. You may call it more than once, and later calls win. This handler gives a post its social image, and hides unpublished posts from search engines:
 
 ```go
+package posts
+
+import (
+	"fmt"
+
+	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+	"app/resources/views"
+)
+
 func Show(r *web.Request) *web.Response {
 	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
@@ -185,7 +198,7 @@ func Show(r *web.Request) *web.Response {
 	head.Merge(r, head.Head{
 		Title:  post.Title,
 		Type:   "article",
-		Images: []head.Image{{URL: post.HeroURL, Alt: post.HeroAlt, Width: 1200, Height: 630}},
+		Images: []head.Image{{URL: fmt.Sprintf("/images/posts/%d.jpg", post.ID), Alt: post.Title, Width: 1200, Height: 630}},
 	})
 
 	if post.PublishedAt == nil {
@@ -280,6 +293,16 @@ Tags that are the same on every page, such as your icons, theme color, and font 
 In your [HTTP tests](testing.md), these assertions read the `<head>` of an HTML response, or the `head` prop of an Inertia visit, so one test covers views and Inertia pages alike:
 
 ```go
+package routes_test
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
 func TestPostPagesHaveSocialTags(t *testing.T) {
 	client := laraveltest.New(t, bootstrap.Options())
 

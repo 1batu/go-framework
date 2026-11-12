@@ -61,7 +61,7 @@ func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) 
 
 The method's argument is the notifiable that receives the messages, here a `*models.User`, and its type decides who the notification can go to. To tell teams too, write a second notification type whose `Messages` takes a `*models.Team`.
 
-Laravel calls `Messages` once for each notifiable, in the code that sends the notification, before it sends anything. Load what the messages need before you send, since `Messages` takes no context and can't query the database. An error it returns fails the send before any message goes out.
+`Messages` takes no context and can't query the database, so load what the messages need before you send. An error it returns fails the send before any message goes out.
 
 <a name="mail-messages"></a>
 ### Mail messages
@@ -127,9 +127,7 @@ func (u User) MailAddress() mail.Address {
 }
 ```
 
-Give any other notifiable a `MailAddress` method of its own, such as a team that receives its invoices at a billing address. When `MailAddress` returns the zero `mail.Address`, the send skips email for that notifiable without an error. Each [channel of your own](#channels-of-your-own) asks for a method of its own in the same way.
-
-Sending a notification whose messages a notifiable can't receive, such as an email to a type without `MailAddress`, panics with the method to add, since the program can never deliver it.
+Give any other notifiable a `MailAddress` method of its own, such as a team that receives its invoices at a billing address. When `MailAddress` returns the zero `mail.Address`, the send skips email for that notifiable. Each [channel of your own](#channels-of-your-own) asks for a method of its own in the same way. If a notifiable lacks the method for a message its notification builds, such as `MailAddress` for an email, `Send` panics and names the method to add.
 
 <a name="sending-notifications"></a>
 ## Sending notifications
@@ -171,7 +169,7 @@ func Pay(r *web.Request) *web.Response {
 
 `Send` takes any number of notifiables, so to tell a list of users, spread the slice, as in `r.Notifier().Send(ctx, n, users...)`. Code outside a request, such as a [command](console.md), uses `app.Notifier()` in place of `r.Notifier()`.
 
-`Send` builds every message for every notifiable before it sends any, so a template error sends nothing. Then it sends each message in turn and waits for its provider to accept it. If a provider fails, `Send` stops and returns the provider's error, and the messages before it stay sent.
+`Send` builds every message for every notifiable before it sends any, so a template error sends nothing. Then it waits for each provider to accept each message. If a provider fails, `Send` returns its error, and the messages before it stay sent.
 
 <a name="queueing-notifications"></a>
 ### Queueing notifications
@@ -184,9 +182,9 @@ if err := r.Notifier().Queue(r.Context(), notifications.InvoicePaid{Invoice: inv
 }
 ```
 
-`Queue` builds and renders every message now, as `Send` does, so a template error queues nothing. Then it queues one job for each notifiable and channel, and the worker delivers each one on its own: if Discord is down, the email still goes out, and only the Discord message retries. Each job tries three times, ten seconds and then a minute apart.
+`Queue` builds and renders every message now, as `Send` does, so a template error queues nothing. Then it queues one job for each notifiable and channel, and the worker delivers each one on its own. If Discord is down, the email still goes out, and only the Discord message retries. Each job tries three times, ten seconds and then a minute apart.
 
-A notification's email goes through [queued mail](mail.md#queueing-mail), to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. A message on a [channel of your own](#channels-of-your-own) is stored as JSON, encrypted with your application key, and goes to the queue's default connection and queue. `OnConnection`, `OnQueue`, and `Delay` change them for every message of one notification:
+A notification's email goes through [queued mail](mail.md#queueing-mail), to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. A message on a [channel of your own](#channels-of-your-own) goes to the queue's default connection and queue. `OnConnection`, `OnQueue`, and `Delay` change them for every message of one notification:
 
 ```go
 err := r.Notifier().
@@ -194,8 +192,6 @@ err := r.Notifier().
 	Delay(5*time.Minute).
 	Queue(r.Context(), notifications.InvoicePaid{Invoice: invoice}, &customer)
 ```
-
-If a job can't be queued, `Queue` returns its error, and the jobs before it stay queued.
 
 <a name="sending-after-the-commit"></a>
 ### Sending after the commit
@@ -235,15 +231,29 @@ Laravel reports a failed send. A notification sent this way isn't retried, and a
 <a name="on-demand-notifications"></a>
 ### On-demand notifications
 
-Sometimes a notification goes to someone who isn't one of your models, such as your operations mailbox. `notification.Routes` is a notifiable that names an address for each channel:
+Sometimes a notification goes to someone who isn't one of your models, such as your operations mailbox. `notification.Routes` is a notifiable that names an address for each channel. A [command](console.md) that imports data could tell operations when it finishes:
 
 ```go
 ops := notification.Routes{"mail": mail.Address{Name: "Operations", Email: "ops@example.com"}}
 
-err := app.Notifier().Send(ctx, notifications.Deployed{Version: version}, ops)
+err := app.Notifier().Send(ctx, notifications.ImportFinished{Rows: count}, ops)
 ```
 
-A notification sent on demand takes `notification.Routes` as its `Messages` argument. Each key is a channel's name, and its value is the channel's route type, such as a `mail.Address` for `"mail"`. Channels the routes don't name are skipped.
+A notification sent on demand takes `notification.Routes` as its `Messages` argument:
+
+```go
+type ImportFinished struct {
+	Rows int
+}
+
+func (n ImportFinished) Messages(ops notification.Routes) (notification.Messages, error) {
+	return notification.Messages{
+		Mail: mail.Message{Subject: fmt.Sprintf("Imported %d rows", n.Rows)},
+	}, nil
+}
+```
+
+Each key in the routes is a channel's name, and its value has the channel's route type, such as a `mail.Address` for `"mail"`. Channels that the routes don't name are skipped.
 
 <a name="channels-of-your-own"></a>
 ## Channels of your own
@@ -317,7 +327,7 @@ The send function's argument types are the channel's route and message types. A 
 
 When the message type has a `Validate() error` method, as `Message` does, Laravel validates each message as the notification builds it. A message the provider would refuse then fails in the code that sends it, and in your tests, before anything is sent.
 
-A [queued notification](#queueing-notifications) stores each route and message as JSON until a worker sends it, so both types must encode to JSON and decode back, as a string and a struct with `json` tags do. The worker finds the channel by its name, so keep the name the same while messages wait in the queue. When the send function fails, the job tries again, unless its error has a `Permanent() bool` method that returns true, such as for a webhook that no longer exists. Then the job fails without another try.
+A [queued notification](#queueing-notifications) stores each route and message as JSON until a worker sends it, so both types must encode to JSON and decode back, as a string and a struct with `json` tags do. When the send function fails, the job tries again, unless the error has a `Permanent() bool` method that returns true, such as for a webhook that no longer exists.
 
 List the channel in your application's options, in `bootstrap/app.go`:
 
