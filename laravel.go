@@ -73,7 +73,7 @@ type Options struct {
 	// description and social tags. See package head.
 	Head head.Config
 	// Logger receives the request log and reported errors. Nil logs to
-	// standard error as LOG_LEVEL and LOG_FORMAT say.
+	// the channels that LOG_CHANNEL lists, as config.Log describes.
 	//
 	// The request log has one info line per request, with its status and
 	// duration. A request whose client left before the response was ready
@@ -187,6 +187,8 @@ type App struct {
 	ownCommands []Command
 
 	stop func()
+	// logs are the daily log channel's files, or nil.
+	logs *dailyFiles
 }
 
 // New returns the application that options describe. It fails when the
@@ -200,8 +202,10 @@ func New(options Options) (*App, error) {
 	cfg, packages, prepareErr := prepare(options, root)
 
 	logger := options.Logger
+	var logs *dailyFiles
+	var loggerErr error
 	if logger == nil {
-		logger = newLogger(cfg)
+		logger, logs, loggerErr = newLogger(cfg)
 	}
 
 	conn, dbErr := options.DB, error(nil)
@@ -292,7 +296,7 @@ func New(options Options) (*App, error) {
 		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	if err := errors.Join(prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -336,6 +340,7 @@ func New(options Options) (*App, error) {
 		ownCommands: ownCommands,
 
 		stop: sync.OnceFunc(func() { close(stop) }),
+		logs: logs,
 	}
 
 	return app, nil
@@ -379,12 +384,16 @@ func (a *App) Features() *feature.Features {
 	return a.kernel.Features.Fresh()
 }
 
-// Close closes the application's database connections, and the queue
-// drivers that hold connections of their own, such as Redis clients.
+// Close closes the application's database connections, the queue
+// drivers that hold connections of their own, such as Redis clients, and
+// the daily log file.
 func (a *App) Close() error {
 	errs := []error{a.kernel.DB.Close(), a.kernel.Queue.Close()}
 	for _, conn := range a.kernel.Connections {
 		errs = append(errs, conn.Close())
+	}
+	if a.logs != nil {
+		errs = append(errs, a.logs.Close())
 	}
 
 	return errors.Join(errs...)

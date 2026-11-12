@@ -15,7 +15,6 @@ package config
 
 import (
 	"errors"
-	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -218,16 +217,6 @@ const (
 	SecureNever                // never
 )
 
-// Log holds the logger's settings.
-type Log struct {
-	// Level is the lowest level that is logged, from LOG_LEVEL: debug,
-	// info, warning, or error. It also accepts warn for warning, notice for
-	// info, and critical, alert, and emergency for error.
-	Level slog.Level
-	// Format is text or json, from LOG_FORMAT.
-	Format string
-}
-
 // Inertia holds the settings of Inertia's server-side rendering.
 type Inertia struct {
 	// SSR renders Inertia pages on the server first, from INERTIA_SSR.
@@ -288,10 +277,7 @@ func FromEnv(env *Env) *Config {
 			Table:      env.String("DB_CACHE_TABLE", "cache"),
 			LockTable:  env.String("DB_CACHE_LOCK_TABLE", "cache_locks"),
 		},
-		Log: Log{
-			Level:  Value(env, "LOG_LEVEL", slog.LevelInfo, parseLevel),
-			Format: Value(env, "LOG_FORMAT", "text", parseLogFormat),
-		},
+		Log: logFromEnv(env),
 		Inertia: Inertia{
 			SSR:    env.Bool("INERTIA_SSR", false),
 			SSRURL: strings.TrimRight(env.String("INERTIA_SSR_URL", "http://127.0.0.1:13714"), "/"),
@@ -381,32 +367,6 @@ func parseSameSite(value string) (http.SameSite, error) {
 	}
 
 	return 0, errors.New("isn't lax, strict, or none")
-}
-
-// parseLevel accepts slog's level names and Laravel's, which have more levels
-// than slog does.
-func parseLevel(value string) (slog.Level, error) {
-	switch strings.ToLower(value) {
-	case "debug":
-		return slog.LevelDebug, nil
-	case "info", "notice":
-		return slog.LevelInfo, nil
-	case "warn", "warning":
-		return slog.LevelWarn, nil
-	case "error", "critical", "alert", "emergency":
-		return slog.LevelError, nil
-	}
-
-	return 0, errors.New("isn't a log level: debug, info, warning, or error")
-}
-
-func parseLogFormat(value string) (string, error) {
-	switch format := strings.ToLower(value); format {
-	case "text", "json":
-		return format, nil
-	}
-
-	return "", errors.New("isn't text or json")
 }
 
 // slug returns name's ASCII letters and digits in lower case, with each run of

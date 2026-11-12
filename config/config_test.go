@@ -45,7 +45,7 @@ func TestDefault(t *testing.T) {
 		},
 		Database: config.Database{MaxConnections: 10},
 		Cache:    config.Cache{Store: "memory", Prefix: "laravel_cache_", Table: "cache", LockTable: "cache_locks"},
-		Log:      config.Log{Level: slog.LevelInfo, Format: "text"},
+		Log:      config.Log{Level: slog.LevelInfo, Format: "text", Channels: []config.LogChannel{{Name: "stderr"}}, Days: 14},
 		Inertia:  config.Inertia{SSRURL: "http://127.0.0.1:13714"},
 		Features: config.Features{Table: "features"},
 		Broadcasting: config.Broadcasting{
@@ -125,6 +125,11 @@ func TestFromEnv(t *testing.T) {
 		"DB_CACHE_LOCK_TABLE":          "app_cache_locks",
 		"LOG_LEVEL":                    "warning",
 		"LOG_FORMAT":                   "JSON",
+		"LOG_CHANNEL":                  "Daily, stdout,",
+		"LOG_DAILY_LEVEL":              "error",
+		"LOG_STDOUT_FORMAT":            "Text",
+		"LOG_STDERR_LEVEL":             "debug",
+		"LOG_DAILY_DAYS":               "30",
 		"INERTIA_SSR":                  "true",
 		"INERTIA_SSR_URL":              "http://ssr.internal:13714/",
 		"FEATURE_STORE":                "Memory",
@@ -221,7 +226,12 @@ func TestFromEnv(t *testing.T) {
 		},
 		Database: config.Database{URL: "postgres://orders@db.internal/orders", MaxConnections: 25},
 		Cache:    config.Cache{Store: "database", Connection: "cache", Prefix: "caf_orders_eu_cache_", Table: "app_cache", LockTable: "app_cache_locks"},
-		Log:      config.Log{Level: slog.LevelWarn, Format: "json"},
+		Log: config.Log{
+			Level:    slog.LevelWarn,
+			Format:   "json",
+			Channels: []config.LogChannel{{Name: "daily", Level: slog.LevelError}, {Name: "stdout", Format: "text"}},
+			Days:     30,
+		},
 		Inertia:  config.Inertia{SSR: true, SSRURL: "http://ssr.internal:13714"},
 		Features: config.Features{Store: "memory", Connection: "flags", Table: "app_features"},
 		Broadcasting: config.Broadcasting{
@@ -306,6 +316,7 @@ func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 		"SESSION_LIFETIME":  "-5",
 		"SESSION_SAME_SITE": "loose",
 		"LOG_LEVEL":         "verbose",
+		"LOG_CHANNEL":       "stderr,slack",
 		"BCRYPT_ROUNDS":     "40",
 	})
 
@@ -325,6 +336,7 @@ func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 		`config: SESSION_LIFETIME is set to "-5", which isn't a whole number of zero or more`,
 		`config: SESSION_SAME_SITE is set to "loose", which isn't lax, strict, or none`,
 		`config: LOG_LEVEL is set to "verbose", which isn't a log level`,
+		`config: LOG_CHANNEL is set to "stderr,slack", which isn't a list of the log channels stderr, stdout, and daily`,
 		`config: BCRYPT_ROUNDS is set to "40", which isn't a whole number from 4 to 31`,
 	} {
 		if !strings.Contains(err.Error(), want) {

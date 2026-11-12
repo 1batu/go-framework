@@ -1,13 +1,17 @@
 package laravel
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/laravel/go-framework/config"
@@ -15,21 +19,117 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-// newLogger returns the logger of an application without one of its own. It
-// writes to standard error as LOG_FORMAT says, with short request lines in
-// the local environment.
-func newLogger(cfg *config.Config) *slog.Logger {
-	options := &slog.HandlerOptions{Level: cfg.Log.Level}
+// newLogger returns the logger of an application without one of its own,
+// which writes to each configured channel, and the daily channel's files,
+// which [App.Close] closes, or nil without that channel. Text lines on
+// standard error and standard output show requests as short lines in the
+// local environment. The error lists the channels that are invalid, which
+// the logger leaves out.
+func newLogger(cfg *config.Config) (*slog.Logger, *dailyFiles, error) {
+	var (
+		handlers []slog.Handler
+		files    *dailyFiles
+		errs     []error
+		listed   = map[string]bool{}
+	)
+	for _, channel := range cfg.Log.Channels {
+		format := cmp.Or(channel.Format, cfg.Log.Format)
+		var w io.Writer
+		switch {
+		case listed[channel.Name]:
+			errs = append(errs, fmt.Errorf("log: the %s channel is listed twice", channel.Name))
+		case format != "text" && format != "json":
+			errs = append(errs, fmt.Errorf("log: the %s channel's format is %q, which isn't text or json", channel.Name, format))
+		case channel.Name == "stderr":
+			w = os.Stderr
+		case channel.Name == "stdout":
+			w = os.Stdout
+		case channel.Name == "daily":
+			files = &dailyFiles{dir: cfg.App.StoragePath("logs"), days: cfg.Log.Days}
+			if err := os.MkdirAll(files.dir, 0o755); err != nil {
+				errs = append(errs, fmt.Errorf("log: log files can't be written in %s: %w", files.dir, err))
+			}
+			w = files
+		default:
+			errs = append(errs, fmt.Errorf("log: %q isn't a log channel: stderr, stdout, or daily", channel.Name))
+		}
+		listed[channel.Name] = true
+		if w == nil {
+			continue
+		}
 
-	var handler slog.Handler = slog.NewTextHandler(os.Stderr, options)
-	switch {
-	case cfg.Log.Format == "json":
-		handler = slog.NewJSONHandler(os.Stderr, options)
-	case cfg.App.Env == config.Local:
-		handler = requestLines{handler, os.Stderr, terminal.Detect(os.Stderr)}
+		options := &slog.HandlerOptions{Level: cmp.Or[slog.Leveler](channel.Level, cfg.Log.Level)}
+		var handler slog.Handler = slog.NewTextHandler(w, options)
+		switch {
+		case format == "json":
+			handler = slog.NewJSONHandler(w, options)
+		case cfg.App.Env == config.Local && channel.Name != "daily":
+			handler = requestLines{handler, w, terminal.Detect(w)}
+		}
+		handlers = append(handlers, handler)
+	}
+	return slog.New(web.LogHandler(slog.NewMultiHandler(handlers...))), files, errors.Join(errs...)
+}
+
+// dailyFiles writes to a file for each day in dir, such as
+// laravel-2026-11-12.log, and removes the oldest files beyond the newest
+// days of them.
+type dailyFiles struct {
+	dir  string
+	days int
+
+	mu   sync.Mutex
+	day  string
+	file *os.File
+}
+
+func (d *dailyFiles) Write(p []byte) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if day := time.Now().Format(time.DateOnly); day != d.day || d.file == nil {
+		if err := d.open(day); err != nil {
+			return 0, err
+		}
 	}
 
-	return slog.New(web.LogHandler(handler))
+	return d.file.Write(p)
+}
+
+func (d *dailyFiles) open(day string) error {
+	if d.file != nil {
+		_ = d.file.Close()
+		d.file = nil
+	}
+	file, err := os.OpenFile(filepath.Join(d.dir, "laravel-"+day+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	d.day, d.file = day, file
+
+	if d.days > 0 {
+		// Dates sort by name, so the oldest files come first.
+		old, _ := filepath.Glob(filepath.Join(d.dir, "laravel-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].log"))
+		for _, name := range old[:max(len(old)-d.days, 0)] {
+			_ = os.Remove(name)
+		}
+	}
+
+	return nil
+}
+
+// Close closes the day's file. A later line opens it again.
+func (d *dailyFiles) Close() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.file == nil {
+		return nil
+	}
+	err := d.file.Close()
+	d.file = nil
+
+	return err
 }
 
 // requestLines writes the request log as short lines, such as
