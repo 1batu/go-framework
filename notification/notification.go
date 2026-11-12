@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/laravel/go-framework/mail"
 )
@@ -71,6 +72,10 @@ type Notifier struct {
 	channels map[string]Channel
 	byType   map[reflect.Type]Channel
 	recorder Recorder
+	queue    QueueFunc
+
+	connection, onQueue string
+	delay               time.Duration
 }
 
 // Options describe a [Notifier].
@@ -82,6 +87,10 @@ type Options struct {
 	// Recorder receives every notification in place of its channels, as
 	// a test's fake does. Nil sends them.
 	Recorder Recorder
+	// Queue pushes a message on a package channel that [Notifier.Queue]
+	// queues. laravel.New sets it. Nil means Queue fails for package
+	// channels.
+	Queue QueueFunc
 }
 
 // New returns the notifier that options describe. It fails when two
@@ -92,6 +101,7 @@ func New(options Options) (*Notifier, error) {
 		channels: map[string]Channel{},
 		byType:   map[reflect.Type]Channel{},
 		recorder: options.Recorder,
+		queue:    options.Queue,
 	}
 	n.channels[mailChannel] = n.newMailChannel()
 
@@ -127,20 +137,9 @@ func New(options Options) (*Notifier, error) {
 // built, such as an email to a type that isn't a [mail.Recipient], or when
 // no channel sends a message's type.
 func (n *Notifier) Send[N any](ctx context.Context, notification Notification[N], notifiables ...N) error {
-	var outgoing []Sent
-	for _, notifiable := range notifiables {
-		messages, err := notification.Messages(notifiable)
-		if err != nil {
-			return fmt.Errorf("notification: %T for %T: %w", notification, notifiable, err)
-		}
-
-		sent, err := n.prepare(ctx, notification, notifiable, messages)
-		if err != nil {
-			return fmt.Errorf("notification: %T for %T: %w", notification, notifiable, err)
-		}
-		if len(sent.deliveries) > 0 {
-			outgoing = append(outgoing, sent)
-		}
+	outgoing, err := prepareAll(ctx, n, notification, notifiables)
+	if err != nil {
+		return err
 	}
 
 	if n.recorder != nil {
@@ -160,6 +159,68 @@ func (n *Notifier) Send[N any](ctx context.Context, notification Notification[N]
 	}
 
 	return nil
+}
+
+// Queue builds every message for every notifiable now, as [Notifier.Send]
+// does, then queues one job for each notifiable and channel, so a queue
+// worker sends them:
+//
+//	err := r.Notifier().OnQueue("notifications").Queue(ctx, notifications.InvoicePaid{Invoice: invoice}, customer)
+//
+// Email goes through [mail.Mailer.QueueEmail], to MAIL_QUEUE_CONNECTION
+// and MAIL_QUEUE unless [Notifier.OnConnection] or [Notifier.OnQueue]
+// names others. A message on a package channel is stored as JSON,
+// encrypted with the application key, and goes to the default connection
+// and its default queue unless they're named. Each job tries three times,
+// ten seconds and then a minute apart, and fails without another try when
+// the channel's error has a Permanent() bool method that reports true.
+//
+// When a job can't be queued, Queue returns its error, and the jobs before
+// it stay queued.
+func (n *Notifier) Queue[N any](ctx context.Context, notification Notification[N], notifiables ...N) error {
+	outgoing, err := prepareAll(ctx, n, notification, notifiables)
+	if err != nil {
+		return err
+	}
+
+	if n.recorder != nil {
+		for _, sent := range outgoing {
+			sent.Queued = true
+			n.recorder.Record(sent)
+		}
+
+		return nil
+	}
+
+	for _, sent := range outgoing {
+		for _, delivery := range sent.deliveries {
+			if err := n.queueDelivery(ctx, delivery); err != nil {
+				return fmt.Errorf("notification: %T on %s: %w", notification, delivery.channel.name, err)
+			}
+		}
+	}
+
+	return nil
+}
+
+func prepareAll[N any](ctx context.Context, n *Notifier, notification Notification[N], notifiables []N) ([]Sent, error) {
+	var outgoing []Sent
+	for _, notifiable := range notifiables {
+		messages, err := notification.Messages(notifiable)
+		if err != nil {
+			return nil, fmt.Errorf("notification: %T for %T: %w", notification, notifiable, err)
+		}
+
+		sent, err := n.prepare(ctx, notification, notifiable, messages)
+		if err != nil {
+			return nil, fmt.Errorf("notification: %T for %T: %w", notification, notifiable, err)
+		}
+		if len(sent.deliveries) > 0 {
+			outgoing = append(outgoing, sent)
+		}
+	}
+
+	return outgoing, nil
 }
 
 // prepare builds and checks the messages one notifiable receives, and

@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"reflect"
 )
@@ -18,6 +19,16 @@ type Channel struct {
 	route    func(notifiable any) (any, bool)
 	send     func(ctx context.Context, route, message any) error
 	validate func(message any) error
+	// encode stores a route and a message for a queued delivery, and
+	// deliver sends what encode stored.
+	encode  func(route, message any) ([]byte, error)
+	deliver func(ctx context.Context, data []byte) error
+}
+
+// stored is a queued delivery's route and message.
+type stored[R, M any] struct {
+	Route   R `json:"route"`
+	Message M `json:"message"`
 }
 
 // NewChannel returns a channel named name, which sends messages of type M
@@ -39,6 +50,10 @@ type Channel struct {
 // M has a Validate() error method, each message is validated as the
 // notification builds it, so a message the provider would refuse fails in
 // the code that sends it and in its tests, before anything is sent.
+//
+// A queued notification stores each route and message as JSON, so R and M
+// must encode to JSON and decode back, and name must stay the same while
+// deliveries wait in the queue, since the worker finds the channel by it.
 func NewChannel[N any, R comparable, M any](name string, route func(notifiable N) R, send func(ctx context.Context, route R, message M) error) Channel {
 	var zero R
 
@@ -77,6 +92,17 @@ func NewChannel[N any, R comparable, M any](name string, route func(notifiable N
 			}
 
 			return nil
+		},
+		encode: func(r, message any) ([]byte, error) {
+			return json.Marshal(stored[R, M]{Route: r.(R), Message: message.(M)})
+		},
+		deliver: func(ctx context.Context, data []byte) error {
+			var s stored[R, M]
+			if err := json.Unmarshal(data, &s); err != nil {
+				return fmt.Errorf("notification: the queued %s message doesn't decode: %w", name, err)
+			}
+
+			return send(ctx, s.Route, s.Message)
 		},
 	}
 }

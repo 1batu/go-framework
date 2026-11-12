@@ -6,6 +6,7 @@
     - [Choosing channels for each notifiable](#choosing-channels)
 - [Notifiables](#notifiables)
 - [Sending notifications](#sending-notifications)
+    - [Queueing notifications](#queueing-notifications)
     - [Sending after the commit](#sending-after-the-commit)
     - [Sending after the response](#sending-after-the-response)
     - [On-demand notifications](#on-demand-notifications)
@@ -172,6 +173,30 @@ func Pay(r *web.Request) *web.Response {
 
 `Send` builds every message for every notifiable before it sends any, so a template error sends nothing. Then it sends each message in turn and waits for its provider to accept it. If a provider fails, `Send` stops and returns the provider's error, and the messages before it stay sent.
 
+<a name="queueing-notifications"></a>
+### Queueing notifications
+
+To answer the visitor straight away and let a [queue worker](queues.md#running-the-worker) deliver the notification, call `Queue` in place of `Send`:
+
+```go
+if err := r.Notifier().Queue(r.Context(), notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
+	return web.Fail(err)
+}
+```
+
+`Queue` builds and renders every message now, as `Send` does, so a template error queues nothing. Then it queues one job for each notifiable and channel, and the worker delivers each one on its own: if Discord is down, the email still goes out, and only the Discord message retries. Each job tries three times, ten seconds and then a minute apart.
+
+A notification's email goes through [queued mail](mail.md#queueing-mail), to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. A message on a [channel of your own](#channels-of-your-own) is stored as JSON, encrypted with your application key, and goes to the queue's default connection and queue. `OnConnection`, `OnQueue`, and `Delay` change them for every message of one notification:
+
+```go
+err := r.Notifier().
+	OnQueue("notifications").
+	Delay(5*time.Minute).
+	Queue(r.Context(), notifications.InvoicePaid{Invoice: invoice}, &customer)
+```
+
+If a job can't be queued, `Queue` returns its error, and the jobs before it stay queued.
+
 <a name="sending-after-the-commit"></a>
 ### Sending after the commit
 
@@ -194,7 +219,7 @@ If the send fails, `Transaction` returns its error in a `*db.AfterCommitError`, 
 <a name="sending-after-the-response"></a>
 ### Sending after the response
 
-`Send` makes the visitor wait for each provider. Laravel has no queue yet, so to answer first, send from [`r.OnFinish`](context.md#running-work-after-the-response), which runs once the response has been sent. The request's context has ended by then, so give `Send` one that hasn't:
+Without a queue worker, you may still let the visitor go first: send from [`r.OnFinish`](context.md#running-work-after-the-response), which runs once the response has been sent. The request's context has ended by then, so give `Send` one that hasn't:
 
 ```go
 ctx := context.WithoutCancel(r.Context())
@@ -207,7 +232,7 @@ r.OnFinish(func() {
 })
 ```
 
-A notification sent this way isn't retried, and a deploy that stops the server partway through loses it.
+A notification sent this way isn't retried, and a deploy that stops the server partway through loses it. A [queued notification](#queueing-notifications) has neither problem.
 
 <a name="on-demand-notifications"></a>
 ### On-demand notifications
@@ -293,6 +318,8 @@ func send(ctx context.Context, webhookURL string, message Message) error {
 The send function's argument types are the channel's route and message types. A notifiable whose method returns the zero route, such as an empty URL, doesn't receive the channel.
 
 When the message type has a `Validate() error` method, as `Message` does, Laravel validates each message as the notification builds it. A message the provider would refuse then fails in the code that sends it, and in your tests, before anything is sent.
+
+A [queued notification](#queueing-notifications) stores each route and message as JSON until a worker sends it, so both types must encode to JSON and decode back, as a string and a struct with `json` tags do. The worker finds the channel by its name, so keep the name the same while messages wait in the queue. When the send function fails, the job tries again, unless its error has a `Permanent() bool` method that returns true, such as for a webhook that no longer exists. Then the job fails without another try.
 
 List the channel in your application's options, in `bootstrap/app.go`:
 
@@ -394,3 +421,11 @@ The fake records one `notificationtest.Sent` for each notifiable. Its `Notificat
 | `fake.AssertNothingSent()` | No notification was sent |
 
 `notificationtest.SentOf[T](fake)` returns each recorded notification of type `T`, in order, for checks of your own. A failing assertion lists every notification the fake recorded.
+
+The fake records a [queued notification](#queueing-notifications) in place of queueing it, so the test needs no worker. The assertions cover queued notifications too, and `sent.Queued` tells the two apart:
+
+```go
+notificationtest.AssertSentToWhere(fake, customer, func(sent notificationtest.Sent[notifications.InvoicePaid]) bool {
+	return sent.Queued
+})
+```

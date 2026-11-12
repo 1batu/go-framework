@@ -30,6 +30,9 @@ type Sent struct {
 	// Messages are the messages on package channels that the notifiable
 	// received, in order.
 	Messages []any
+	// Queued reports whether the notification was queued, with
+	// [Notifier.Queue], rather than sent.
+	Queued bool
 
 	deliveries []delivery
 }
@@ -60,5 +63,10 @@ func (s Sent) String() string {
 		channels = append(channels, fmt.Sprintf("%s to %v: %+v", delivery.channel.name, delivery.route, delivery.message))
 	}
 
-	return fmt.Sprintf("%T by %s", s.Notification, strings.Join(channels, " and "))
+	queued := ""
+	if s.Queued {
+		queued = " (queued)"
+	}
+
+	return fmt.Sprintf("%T%s by %s", s.Notification, queued, strings.Join(channels, " and "))
 }

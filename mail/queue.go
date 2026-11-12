@@ -78,6 +78,13 @@ func (m *Mailer) Queue(ctx context.Context, mailable Mailable) error {
 	if err != nil {
 		return err
 	}
+
+	return m.QueueEmail(ctx, email)
+}
+
+// QueueEmail queues an email that [Mailer.Render] returned, as
+// [Mailer.Queue] does, such as a notification's email.
+func (m *Mailer) QueueEmail(ctx context.Context, email *Email) error {
 	if len(email.To)+len(email.CC)+len(email.BCC) == 0 {
 		return errors.New("mail: the email has no recipients: add them with To, or in the message")
 	}
