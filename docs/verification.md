@@ -18,7 +18,7 @@ Before you start, set up [authentication](authentication.md), so users can log i
 <a name="setting-up-verification"></a>
 ## Setting up verification
 
-Laravel reads the user's `Email` and `EmailVerifiedAt` fields. The skeleton's `User` has both, and its migration creates the nullable `email_verified_at` column. `auth.ModelUsers`, which the session middleware uses unless you give it users of your own, sets the column when a user verifies. If you [wrote your own users](authentication.md#choosing-who-can-log-in) by embedding `ModelUsers`, they store verifications already.
+Laravel reads the user's `Email` and `EmailVerifiedAt` fields. The skeleton's `User` has both, and its migration creates the nullable `email_verified_at` column. Laravel sets the column when a user verifies. If you [wrote your own users](authentication.md#choosing-who-can-log-in) by embedding `auth.ModelUsers`, they store verifications already.
 
 Verification needs four routes. Name the notice page `verification.notice` and the link's handler `verification.verify`, since Laravel sends users to them, and put them behind `Authenticate`, since only a logged-in user can verify:
 
@@ -78,7 +78,7 @@ To send an email of your own, call `auth.SendVerificationLinkWith`. It takes a f
 
 ```go
 mailer := r.Mailer()
-err = auth.SendVerificationLinkWith(r, user, func(ctx context.Context, user *models.User, link string) error {
+err := auth.SendVerificationLinkWith(r, user, func(ctx context.Context, user *models.User, link string) error {
 	return mailer.To(user).Send(ctx, mails.VerifyEmail{Link: link})
 })
 ```
