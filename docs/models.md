@@ -14,6 +14,7 @@
 - [Finding a model from a route](#finding-a-model-from-a-route)
 - [Creating models](#creating-models)
     - [Taking values from a form](#taking-values-from-a-form)
+    - [Creating many models](#creating-many-models)
     - [Finding or creating models](#finding-or-creating-models)
     - [Upserts](#upserts)
 - [Updating models](#updating-models)
@@ -100,7 +101,7 @@ Laravel names the table and the columns for you, so most models need no override
 | --- | --- | --- |
 | Table | The type's name in snake case, made plural: `Post` is `posts`, `BlogPost` is `blog_posts`, and `Category` is `categories` | A `TableName` method |
 | Column | The field's name in snake case: `UserID` is `user_id`, and `PublishedAt` is `published_at` | A `db` tag, as in `db:"is_admin"` |
-| Not a column | | `db:"-"`, or a `model` tag for a [relationship](relationships.md) |
+| Not a column | | `db:"-"`, or a `model` tag for a [relationship](model-relationships.md) |
 
 A model whose table doesn't follow the convention, such as one that keeps people in `members`, has a `TableName` method:
 
@@ -331,7 +332,7 @@ A blog may link to its posts by slug, such as `/blog/hello-world`, while its adm
 post, err := model.Query[models.Post](r.DB()).Where("slug", "=", r.PathValue("post")).First(r.Context())
 ```
 
-In a nested route such as `/users/{user}/posts/{post}`, find the post through the user's [relationship](relationships.md#querying-related-models). A request for another user's post then gets a 404, the same as a missing one, so a handler can't show one user's post under another user's URL:
+In a nested route such as `/users/{user}/posts/{post}`, find the post through the user's [relationship](model-relationships.md#querying-related-models). A request for another user's post then gets a 404, the same as a missing one, so a handler can't show one user's post under another user's URL:
 
 ```go
 func Show(r *web.Request) *web.Response {
@@ -410,6 +411,25 @@ func Store(r *web.Request) *web.Response {
 ```
 
 A request can't set a column that the handler doesn't copy, such as `votes` here, whatever it sends. Don't validate input into the model struct itself, because then every field is one the request may set.
+
+<a name="creating-many-models"></a>
+### Creating many models
+
+Sometimes one action creates several rows, such as an import that adds a few posts at once. `model.CreateMany` creates each model in a slice, as `model.Create` does, in one transaction. If any insert fails, none of the rows stay, and the slice keeps the values it had:
+
+```go
+posts := []models.Post{
+	{Title: "Release notes", UserID: user.ID},
+	{Title: "Upgrade guide", UserID: user.ID},
+}
+if err := model.CreateMany(r.Context(), r.DB(), posts); err != nil {
+	return web.Fail(err)
+}
+
+// posts[0].ID and posts[1].ID hold the new IDs.
+```
+
+Each model runs its [`Creating` hook](#hooks), and its [`model.Created` event](#events) waits for the transaction to commit. To create a model through a relationship, such as a comment on a post, see [creating related models](model-relationships.md#creating-related-models).
 
 <a name="finding-or-creating-models"></a>
 ### Finding or creating models
@@ -717,7 +737,7 @@ Hooks run for the writes of one model. Query writes and `model.Upsert` change ro
 
 | Write | Hook |
 | --- | --- |
-| `model.Create` | `Creating` |
+| `model.Create`, `model.CreateMany`, `model.CreateRelated`, and `model.CreateManyRelated` | `Creating` |
 | `model.FirstOrCreate` and `model.UpdateOrCreate` | `Creating` when they insert, and `UpdateOrCreate` runs `Updating` when it finds the row |
 | `model.Update` and `model.Save` | `Updating` |
 | `model.Delete` | `Deleting` |
@@ -786,7 +806,7 @@ Events follow the same rule as hooks: the writes of one model dispatch them, and
 
 | Write | Event |
 | --- | --- |
-| `model.Create` | `Created` |
+| `model.Create`, `model.CreateMany`, `model.CreateRelated`, and `model.CreateManyRelated` | `Created` |
 | `model.FirstOrCreate` and `model.UpdateOrCreate` | `Created` when they insert, and `UpdateOrCreate` dispatches `Updated` when it finds the row |
 | `model.Update` and `model.Save` | `Updated` |
 | `model.Delete` | `Deleted` |

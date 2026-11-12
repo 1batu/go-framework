@@ -30,6 +30,19 @@
 //	}
 //
 //	posts, err := model.Query[Post](conn).With("user", "comments.user").Get(ctx)
+//
+// A belongs_to_many relationship may hold each related model with its row
+// of the join table, in an element type that embeds the model and has a
+// field tagged model:"join" for the join table's columns:
+//
+//	type PostTag struct {
+//		Tag
+//		Join struct {
+//			Pinned bool `json:"pinned"`
+//		} `json:"join" model:"join"`
+//	}
+//
+//	tags, err := model.Related[PostTag](conn, &post, "tags").Where("post_tag.pinned", "=", true).Get(ctx)
 package model
 
 import (
@@ -44,7 +57,10 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-// schema is what the package knows about a model type.
+// schema is what the package knows about a model type, or about an element
+// type that embeds a model and holds its join row, such as UserRole. An
+// element type's fields and relations are the model's, at their index in
+// the element.
 type schema struct {
 	name   string
 	table  string
@@ -53,6 +69,19 @@ type schema struct {
 	// createdAt and updatedAt are the timestamp fields, or nil.
 	createdAt, updatedAt *field
 	relations            []*relation
+	// model is the model's type: the type itself, or the model an element
+	// type embeds.
+	model reflect.Type
+	// join is an element type's join row, or nil for a model.
+	join *joinRow
+}
+
+// A joinRow is the field of an element type, tagged model:"join", that
+// holds the join table's columns, such as UserRole's Join Membership.
+type joinRow struct {
+	index []int
+	// fields are its columns, with indexes into the join row's struct.
+	fields []field
 }
 
 type field struct {
@@ -77,7 +106,15 @@ func schemaFor(t reflect.Type) *schema {
 		panic(fmt.Sprintf("model: a model is a struct with an ID field, but %s is a %s", t, t.Kind()))
 	}
 
-	s := &schema{name: t.Name(), table: db.TableName(t.Name())}
+	s := &schema{name: t.Name(), table: db.TableName(t.Name()), model: t}
+	embedded, join, isElement := elementOf(t)
+	if isElement {
+		s.name, s.table, s.model = embedded.Type.Name(), db.TableName(embedded.Type.Name()), embedded.Type
+		s.join = &joinRow{index: join.Index}
+		for _, f := range db.Fields(join.Type) {
+			s.join.fields = append(s.join.fields, field{Field: f, typ: join.Type.FieldByIndex(f.Index).Type})
+		}
+	}
 	if named, ok := reflect.New(t).Interface().(interface{ TableName() string }); ok {
 		s.table = named.TableName()
 	}
@@ -103,9 +140,88 @@ func schemaFor(t reflect.Type) *schema {
 	if s.key.Index == nil {
 		panic(fmt.Sprintf("model: a model's key is its ID field, but %s has no ID column", t))
 	}
-	s.relations = relationsOf(t)
+	if !isElement {
+		s.relations = relationsOf(t)
+		return s
+	}
+	for _, r := range relationsOf(embedded.Type) {
+		promoted := *r
+		promoted.index = slices.Concat(embedded.Index, r.index)
+		if r.count != nil {
+			promoted.count = slices.Concat(embedded.Index, r.count)
+		}
+		s.relations = append(s.relations, &promoted)
+	}
 
 	return s
+}
+
+// elementOf returns the model that t embeds and t's join row, when t is an
+// element type of a belongs_to_many relationship that holds each related
+// model with its join row:
+//
+//	type UserRole struct {
+//		Role
+//		Join Membership `json:"join" model:"join"`
+//	}
+//
+// It panics when t has a join row but isn't shaped like this.
+func elementOf(t reflect.Type) (embedded, join reflect.StructField, ok bool) {
+	if !holdsJoinRow(t) {
+		return embedded, join, false
+	}
+	for i := range t.NumField() {
+		switch f := t.Field(i); {
+		case f.Tag.Get("model") == "join" && f.Type.Kind() == reflect.Struct:
+			join = f
+		case f.Anonymous && f.Type.Kind() == reflect.Struct && f.IsExported():
+			embedded = f
+		}
+	}
+	if t.NumField() != 2 || embedded.Type == nil || join.Type == nil {
+		panic(fmt.Sprintf("model: %s holds a join row, so it embeds the related model and has one other field, a struct tagged model:\"join\", as in struct { Role; Join Membership `model:\"join\"` }", t))
+	}
+
+	return embedded, join, true
+}
+
+// holdsJoinRow reports whether the struct t has a field tagged model:"join".
+func holdsJoinRow(t reflect.Type) bool {
+	for i := range t.NumField() {
+		if t.Field(i).Tag.Get("model") == "join" {
+			return true
+		}
+	}
+
+	return false
+}
+
+// rowType returns the struct that a query of s's models, as values of t,
+// scans each row into: t embedded, then the join row's columns, which the
+// query selects as laravel_join_0 and on, then extra.
+func (s *schema) rowType(t reflect.Type, extra ...reflect.StructField) reflect.Type {
+	fields := []reflect.StructField{{Name: "Model", Type: t, Anonymous: true}}
+	if s.join != nil {
+		for i, f := range s.join.fields {
+			fields = append(fields, reflect.StructField{Name: "LaravelJoin" + strconv.Itoa(i), Type: f.typ, Tag: reflect.StructTag(`db:"laravel_join_` + strconv.Itoa(i) + `"`)})
+		}
+	}
+
+	return reflect.StructOf(append(fields, extra...))
+}
+
+// fromRow returns the model that row, a value of a rowType, holds, with its
+// join row filled in.
+func (s *schema) fromRow(row reflect.Value) reflect.Value {
+	m := row.Field(0)
+	if s.join != nil {
+		join := m.FieldByIndex(s.join.index)
+		for i, f := range s.join.fields {
+			f.Value(join).Set(row.Field(1 + i))
+		}
+	}
+
+	return m
 }
 
 // check panics when column isn't one of the model's, naming the columns it

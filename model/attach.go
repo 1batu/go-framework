@@ -19,6 +19,11 @@ import (
 // A key that's already linked gets a second join row, or fails on the join
 // table's unique index. To link only the keys that aren't linked yet, use
 // [Sync]. To set the join rows' other columns, use [AttachWith].
+//
+// When the relationship's element type holds a join row with CreatedAt or
+// UpdatedAt fields, as model:"join" describes, every write of its join rows
+// sets those columns to the current time, unless the values set them: an
+// insert sets both, and an update sets updated_at.
 func Attach[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, keys ...K) error {
 	join, err := joinOf(m, relation, "Attach")
 	if err != nil {
@@ -50,7 +55,9 @@ func AttachWith[T any, K comparable](ctx context.Context, conn *db.DB, m *T, rel
 //
 //	err := model.UpdateJoinRow(ctx, conn, &user, "roles", admin.ID, db.Values{"level": "member"})
 //
-// When the model isn't linked to the key, it changes nothing.
+// It sets updated_at too, when the relationship's join row has an
+// UpdatedAt field and values doesn't name the column. When the model isn't
+// linked to the key, it changes nothing.
 func UpdateJoinRow[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, key K, values db.Values) error {
 	join, err := joinOf(m, relation, "UpdateJoinRow")
 	if err != nil || len(values) == 0 {
@@ -216,12 +223,39 @@ type join struct {
 	table, parentColumn, relatedColumn string
 	// key is the model's key, which its join rows hold.
 	key any
+	// createdAt and updatedAt are the timestamp columns that the
+	// relationship's join row declares, or empty.
+	createdAt, updatedAt string
+}
+
+// joinFor returns the join table of r, a belongs_to_many relationship of
+// the parent model whose key is given. When r's element type holds a join
+// row with CreatedAt or UpdatedAt fields, its writes set those columns.
+func (r *relation) joinFor(parent, related *schema, key any) join {
+	j := join{table: r.joinTable(parent, related), parentColumn: r.parentColumnFor(parent), relatedColumn: r.relatedColumnFor(related), key: key}
+	if related.join == nil {
+		return j
+	}
+	for _, f := range related.join.fields {
+		if f.typ != timeType && f.typ != reflect.PointerTo(timeType) {
+			continue
+		}
+		switch f.Column {
+		case "created_at":
+			j.createdAt = f.Column
+		case "updated_at":
+			j.updatedAt = f.Column
+		}
+	}
+
+	return j
 }
 
 // insert inserts a join row for each key, with the key's values when
 // values isn't nil. Rows with the same columns share one statement.
 func (j join) insert[K any](ctx context.Context, conn *db.DB, keys []K, values func(K) db.Values) error {
 	var rows []db.Values
+	at := now()
 	for _, key := range keys {
 		row := db.Values{}
 		if values != nil {
@@ -231,6 +265,11 @@ func (j join) insert[K any](ctx context.Context, conn *db.DB, keys []K, values f
 			}
 		}
 		row[j.parentColumn], row[j.relatedColumn] = j.key, key
+		for _, column := range []string{j.createdAt, j.updatedAt} {
+			if _, set := row[column]; column != "" && !set {
+				row[column] = at
+			}
+		}
 		if len(rows) > 0 && !sameColumns(rows[0], row) {
 			if err := conn.Table(j.table).Insert(ctx, rows...); err != nil {
 				return err
@@ -246,8 +285,13 @@ func (j join) insert[K any](ctx context.Context, conn *db.DB, keys []K, values f
 	return conn.Table(j.table).Insert(ctx, rows...)
 }
 
-// update sets values on the join row of key.
+// update sets values on the join row of key, and its updated_at unless
+// values sets it.
 func (j join) update(ctx context.Context, conn *db.DB, key any, values db.Values) error {
+	if _, set := values[j.updatedAt]; j.updatedAt != "" && !set {
+		values = maps.Clone(values)
+		values[j.updatedAt] = now()
+	}
 	_, err := conn.Table(j.table).Where(j.parentColumn, "=", j.key).Where(j.relatedColumn, "=", key).Update(ctx, values)
 
 	return err
@@ -299,7 +343,5 @@ func joinOf[T any](m *T, relation, operation string) (join, error) {
 		return join{}, err
 	}
 
-	related := schemaFor(r.related)
-
-	return join{r.joinTable(s, related), r.parentColumnFor(s), r.relatedColumnFor(related), s.keyOf(v)}, nil
+	return r.joinFor(s, schemaFor(r.related), s.keyOf(v)), nil
 }

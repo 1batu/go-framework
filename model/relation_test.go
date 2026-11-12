@@ -12,12 +12,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/pagination"
 )
 
 type User struct {
@@ -49,13 +52,15 @@ type Article struct {
 	Title       string `json:"title"`
 	Votes       int64  `json:"votes"`
 
-	User          *User     `json:"user,omitzero" model:"belongs_to"`
-	Editor        *User     `json:"editor,omitzero" model:"belongs_to"`
-	Author        *User     `json:"author,omitzero" model:"belongs_to,foreign_key=author_email,owner_key=email"`
-	Comments      []Comment `json:"comments,omitzero" model:"has_many"`
-	CommentsCount *int      `json:"comments_count,omitzero" model:"count"`
-	Tags          []Tag     `json:"tags,omitzero" model:"belongs_to_many"`
-	Labels        []Tag     `json:"labels,omitzero" model:"belongs_to_many,table=modeltest_labels,parent_column=post_id,related_column=label_id"`
+	User          *User        `json:"user,omitzero" model:"belongs_to"`
+	Editor        *User        `json:"editor,omitzero" model:"belongs_to"`
+	Author        *User        `json:"author,omitzero" model:"belongs_to,foreign_key=author_email,owner_key=email"`
+	Comments      []Comment    `json:"comments,omitzero" model:"has_many"`
+	CommentsCount *int         `json:"comments_count,omitzero" model:"count"`
+	Tags          []Tag        `json:"tags,omitzero" model:"belongs_to_many"`
+	Labels        []Tag        `json:"labels,omitzero" model:"belongs_to_many,table=modeltest_labels,parent_column=post_id,related_column=label_id"`
+	Taggings      []ArticleTag `json:"taggings,omitzero" model:"belongs_to_many"`
+	Stamped       []StampedTag `json:"stamped,omitzero" model:"belongs_to_many"`
 }
 
 func (Article) TableName() string { return "modeltest_articles" }
@@ -81,6 +86,33 @@ type Tag struct {
 
 func (Tag) TableName() string { return "modeltest_tags" }
 
+// StampedTag is a tag of an article, with the timestamps of its row of
+// article_tag.
+type StampedTag struct {
+	Tag
+	Join struct {
+		CreatedAt time.Time  `json:"created_at"`
+		UpdatedAt *time.Time `json:"updated_at"`
+	} `json:"join" model:"join"`
+}
+
+// JoinedComments wrongly holds join rows through a has_many relationship.
+type JoinedComments struct {
+	ID       int64
+	Taggings []ArticleTag `model:"has_many"`
+}
+
+// ArticleTag is a tag of an article, with its row of article_tag.
+type ArticleTag struct {
+	Tag
+	Join Tagging `json:"join" model:"join"`
+}
+
+type Tagging struct {
+	Pinned bool    `json:"pinned"`
+	Note   *string `json:"note"`
+}
+
 // blog is the rows that related creates, by name.
 type blog struct {
 	taylor, abigail, nuno User
@@ -103,10 +135,10 @@ func related(t *testing.T, conn *db.DB) blog {
 	t.Helper()
 	ctx := t.Context()
 
-	id := "integer primary key autoincrement"
+	id, timestamp := "integer primary key autoincrement", "datetime"
 	switch conn.Dialect() {
 	case db.Postgres:
-		id = "bigserial primary key"
+		id, timestamp = "bigserial primary key", "timestamp(0)"
 	case db.MySQL, db.MariaDB:
 		id = "bigint unsigned auto_increment primary key"
 	}
@@ -116,7 +148,7 @@ func related(t *testing.T, conn *db.DB) blog {
 		"modeltest_articles": "id " + id + ", user_id bigint not null, editor_id bigint null, author_email varchar(255) not null, title varchar(255) not null, votes integer not null",
 		"modeltest_comments": "id " + id + ", article_id bigint not null, user_id bigint not null, body varchar(255) not null, approved boolean not null",
 		"modeltest_tags":     "id " + id + ", name varchar(255) not null",
-		"article_tag":        "article_id bigint not null, tag_id bigint not null, pinned boolean not null default false, note varchar(255) null, unique (article_id, tag_id)",
+		"article_tag":        "article_id bigint not null, tag_id bigint not null, pinned boolean not null default false, note varchar(255) null, created_at " + timestamp + " null, updated_at " + timestamp + " null, unique (article_id, tag_id)",
 		"modeltest_labels":   "post_id bigint not null, label_id bigint not null",
 	}
 	for _, table := range slices.Sorted(maps.Keys(tables)) {
@@ -776,7 +808,7 @@ func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 	}{
 		"unknown": {
 			func() { model.Query[Article](conn).With("coments") },
-			`model: Article has no relationship "coments": its relationships are user, editor, author, comments, tags, labels`,
+			`model: Article has no relationship "coments": its relationships are user, editor, author, comments, tags, labels, taggings, stamped`,
 		},
 		"unknown nested": {
 			func() { model.Query[Article](conn).With("comments.author") },
@@ -800,6 +832,30 @@ func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 			func() { _ = model.Attach(t.Context(), conn, &article, "comments", 1) },
 			"model: Attach writes a join table, but Article's comments is a has_many relationship, not belongs_to_many",
 		},
+		"join row in a model query": {
+			func() { model.Query[ArticleTag](conn) },
+			"model: model_test.ArticleTag holds a Tag with its join row, so it's read through the relationship that joins them, with model.Related[model_test.ArticleTag] or With",
+		},
+		"join row in a write": {
+			func() { _ = model.Create(t.Context(), conn, &ArticleTag{}) },
+			"model: Create takes a model, but model_test.ArticleTag holds a Tag with its join row: pass the Tag it embeds, such as &x.Tag",
+		},
+		"join row through has many": {
+			func() { model.Query[JoinedComments](conn) },
+			"model: JoinedComments.Taggings is a has_many relationship, but model_test.ArticleTag holds a join row, which only a belongs_to_many relationship has",
+		},
+		"join row through a relationship without one": {
+			func() { model.Related[ArticleTag](conn, &User{ID: 1}, "articles") },
+			"model: User's articles are model_test.Article models, but Related was given a function of a *model.Builder[model_test.ArticleTag]",
+		},
+		"create through belongs to": {
+			func() { _ = model.CreateRelated(t.Context(), conn, &article, "user", &User{}) },
+			"model: CreateRelated creates a model whose row refers to the Article, but Article's user is the Article's foreign key: create the User with model.Create, then set the key",
+		},
+		"create the wrong model": {
+			func() { _ = model.CreateRelated(t.Context(), conn, &article, "comments", &Tag{}) },
+			"model: Article's comments are model_test.Comment models, but CreateRelated was given a model_test.Tag",
+		},
 		"wrong field type": {
 			func() { model.Query[Broken](conn) },
 			"model: Broken.Owner is a belongs_to relationship, so it's a pointer to a model, but it's a model_test.User",
@@ -814,4 +870,267 @@ func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 			c.use()
 		})
 	}
+}
+
+func TestJoinRowsLoadWithTheirRelatedModels(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		b := related(t, conn)
+		if err := model.UpdateJoinRow(ctx, conn, &b.hello, "tags", b.rust.ID, db.Values{"pinned": true, "note": "Fast"}); err != nil {
+			t.Fatal(err)
+		}
+		fast := "Fast"
+		golang := tagging(b.golang, Tagging{})
+		rust := tagging(b.rust, Tagging{Pinned: true, Note: &fast})
+		byName := func(taggings []ArticleTag) []ArticleTag {
+			return slices.SortedFunc(slices.Values(taggings), func(a, b ArticleTag) int { return strings.Compare(a.Name, b.Name) })
+		}
+
+		articles, err := model.Query[Article](conn).With("taggings.articles").OrderBy("id").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hello, second := articles[0], articles[1]
+		if diff := cmp.Diff([]ArticleTag{golang, rust}, byName(hello.Taggings), ignoreArticles); diff != "" {
+			t.Errorf("Hello's taggings differ (-want +got):\n%s", diff)
+		}
+		if second.Taggings == nil || len(second.Taggings) != 0 {
+			t.Errorf("Second's taggings are %#v, want an empty slice that isn't nil", second.Taggings)
+		}
+		// The tags' own relationships load into each element.
+		if diff := cmp.Diff([]string{"Guest", "Hello"}, names(byName(hello.Taggings)[0].Articles, articleTitle)); diff != "" {
+			t.Errorf("the go tagging's articles differ (-want +got):\n%s", diff)
+		}
+
+		pinned, err := model.Query[Article](conn).
+			WithQuery("taggings", func(q *model.Builder[ArticleTag]) *model.Builder[ArticleTag] {
+				return q.Where("article_tag.pinned", "=", true)
+			}).
+			Find(ctx, b.hello.ID)
+		if diff := cmp.Diff([]ArticleTag{rust}, pinned.Taggings, ignoreArticles); err != nil || diff != "" {
+			t.Errorf("WithQuery on a join-row column returned (%v) (-want +got):\n%s", err, diff)
+		}
+
+		// Related reads join rows through any belongs_to_many relationship,
+		// including one whose field holds plain tags.
+		for _, relation := range []string{"taggings", "tags"} {
+			got, err := model.Related[ArticleTag](conn, &b.hello, relation).OrderByDesc("article_tag.pinned").Get(ctx)
+			if diff := cmp.Diff([]ArticleTag{rust, golang}, got, ignoreArticles); err != nil || diff != "" {
+				t.Errorf("Related[ArticleTag] through %s returned (%v) (-want +got):\n%s", relation, err, diff)
+			}
+		}
+		found, err := model.Related[ArticleTag](conn, &b.hello, "tags").Find(ctx, b.rust.ID)
+		if diff := cmp.Diff(rust, found, ignoreArticles); err != nil || diff != "" {
+			t.Errorf("Find of a tagging returned (%v) (-want +got):\n%s", err, diff)
+		}
+		if _, err := model.Related[ArticleTag](conn, &b.second, "tags").First(ctx); !errors.As(err, new(*db.NotFoundError)) {
+			t.Errorf("First of an article without tags returned %v, want a *db.NotFoundError", err)
+		}
+		var chunks [][]ArticleTag
+		for chunk, err := range model.Related[ArticleTag](conn, &b.hello, "tags").ChunkByID(ctx, 1) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			chunks = append(chunks, chunk)
+		}
+		if diff := cmp.Diff([][]ArticleTag{{golang}, {rust}}, chunks, ignoreArticles); diff != "" {
+			t.Errorf("ChunkByID's pages differ (-want +got):\n%s", diff)
+		}
+
+		page, err := model.Related[ArticleTag](conn, &b.hello, "tags").OrderBy("name").Paginate(ctx, pagination.Page{Number: 2, Size: 1})
+		if err != nil || page.Total() != 2 || len(page.Items()) != 1 || cmp.Diff(rust, page.Items()[0], ignoreArticles) != "" {
+			t.Errorf("Paginate's second page returned %+v (%v), want rust with its join row of 2 taggings", page, err)
+		}
+
+		// A plain query of the related models filters and orders by the
+		// join table's columns too.
+		order, err := model.Related[Tag](conn, &b.hello, "tags").OrderByDesc("article_tag.pinned").Pluck[string](ctx, "name")
+		if diff := cmp.Diff([]string{"rust", "go"}, order); err != nil || diff != "" {
+			t.Errorf("ordering by a join-row column returned (%v) (-want +got):\n%s", err, diff)
+		}
+		withPinned, err := model.Query[Article](conn).
+			WhereHas("tags", func(q *model.Builder[Tag]) *model.Builder[Tag] { return q.Where("article_tag.pinned", "=", true) }).
+			Pluck[string](ctx, "title")
+		if diff := cmp.Diff([]string{"Hello"}, withPinned); err != nil || diff != "" {
+			t.Errorf("WhereHas on a join-row column returned (%v) (-want +got):\n%s", err, diff)
+		}
+		encoded, err := json.Marshal(rust)
+		if want := fmt.Sprintf(`{"id":%d,"name":"rust","join":{"pinned":true,"note":"Fast"}}`, b.rust.ID); err != nil || string(encoded) != want {
+			t.Errorf("a tagging encodes as %s (%v), want %s", encoded, err, want)
+		}
+	})
+}
+
+var ignoreArticles = cmp.FilterPath(func(p cmp.Path) bool { return p.Last().String() == ".Articles" }, cmp.Ignore())
+
+func tagging(tag Tag, join Tagging) ArticleTag {
+	tag.Articles = nil
+	return ArticleTag{Tag: tag, Join: join}
+}
+
+func TestCreateRelatedSetsTheKeysThatLinkTheModels(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		b := related(t, conn)
+		var heard []string
+		conn = conn.WithEvents(event.New([]event.Listener{
+			event.Listen(func(_ context.Context, e model.Created[Comment]) error {
+				heard = append(heard, "comment "+e.Model.Body)
+				return nil
+			}),
+			event.Listen(func(_ context.Context, e model.Created[Tag]) error {
+				heard = append(heard, "tag "+e.Model.Name)
+				return nil
+			}),
+		}, nil))
+
+		comment := Comment{UserID: b.nuno.ID, Body: "First!"}
+		if err := model.CreateRelated(ctx, conn, &b.second, "comments", &comment); err != nil {
+			t.Fatal(err)
+		}
+		if comment.ID == 0 || comment.ArticleID != b.second.ID {
+			t.Errorf("CreateRelated left the comment %+v, want its ID and article_id %d", comment, b.second.ID)
+		}
+
+		profile := Profile{Bio: "Pest"}
+		if err := model.CreateRelated(ctx, conn, &b.nuno, "profile", &profile); err != nil || profile.UserID != b.nuno.ID {
+			t.Errorf("CreateRelated of a has_one profile returned %v and %+v, want user_id %d", err, profile, b.nuno.ID)
+		}
+
+		// authored matches author_email with the user's email, not an ID.
+		authored := Article{UserID: b.taylor.ID, Title: "By email"}
+		if err := model.CreateRelated(ctx, conn, &b.nuno, "authored", &authored); err != nil || authored.AuthorEmail != b.nuno.Email {
+			t.Errorf("CreateRelated through a local_key returned %v and author_email %q, want %q", err, authored.AuthorEmail, b.nuno.Email)
+		}
+
+		laravel := Tag{Name: "laravel"}
+		if err := model.CreateRelated(ctx, conn, &b.second, "tags", &laravel); err != nil || laravel.ID == 0 {
+			t.Fatalf("CreateRelated of a tag returned %v and %+v", err, laravel)
+		}
+		got, err := model.Related[Tag](conn, &b.second, "tags").Pluck[string](ctx, "name")
+		if diff := cmp.Diff([]string{"laravel"}, got); err != nil || diff != "" {
+			t.Errorf("Second's tags after CreateRelated differ (%v) (-want +got):\n%s", err, diff)
+		}
+		label := Tag{Name: "label"}
+		if err := model.CreateRelated(ctx, conn, &b.second, "labels", &label); err != nil {
+			t.Fatal(err)
+		}
+		var labelIDs []int64
+		if err := conn.Table("modeltest_labels").Where("post_id", "=", b.second.ID).Pluck(ctx, "label_id", &labelIDs); err != nil || !slices.Equal(labelIDs, []int64{label.ID}) {
+			t.Errorf("the join table the tag names holds %v (%v), want the new label %d", labelIDs, err, label.ID)
+		}
+
+		comments := []Comment{{UserID: b.taylor.ID, Body: "One"}, {UserID: b.nuno.ID, Body: "Two"}}
+		if err := model.CreateManyRelated(ctx, conn, &b.guest, "comments", comments); err != nil {
+			t.Fatal(err)
+		}
+		if comments[0].ArticleID != b.guest.ID || comments[1].ArticleID != b.guest.ID || comments[1].ID == 0 {
+			t.Errorf("CreateManyRelated left %+v, want both on Guest", comments)
+		}
+		if diff := cmp.Diff([]string{"comment First!", "tag laravel", "tag label", "comment One", "comment Two"}, heard); diff != "" {
+			t.Errorf("the Created events differ (-want +got):\n%s", diff)
+		}
+
+		// When the join row can't be inserted, the tag rolls back with it,
+		// and its event is discarded.
+		heard = nil
+		if _, err := conn.Exec(ctx, "drop table modeltest_labels"); err != nil {
+			t.Fatal(err)
+		}
+		lost := Tag{Name: "lost"}
+		if err := model.CreateRelated(ctx, conn, &b.hello, "labels", &lost); err == nil {
+			t.Fatal("CreateRelated without its join table succeeded")
+		}
+		if exists, err := model.Query[Tag](conn).Where("name", "=", "lost").Exists(ctx); err != nil || exists || len(heard) != 0 {
+			t.Errorf("after a failed join row, the tag exists: %v (%v), and heard %v, want neither", exists, err, heard)
+		}
+
+		if err := model.CreateRelated(ctx, conn, &Article{}, "comments", &Comment{}); err == nil || !strings.Contains(err.Error(), "model.Create") {
+			t.Errorf("CreateRelated on an article without an ID returned %v, want an error that says to create it", err)
+		}
+	})
+}
+
+func TestJoinRowTimestampsAreSetWhenTheJoinRowDeclaresThem(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		b := related(t, conn)
+		type stamps struct {
+			CreatedAt *time.Time
+			UpdatedAt *time.Time
+		}
+		stampsOf := func(article *Article, tag int64) stamps {
+			t.Helper()
+			var row stamps
+			if err := conn.Table("article_tag").Select("created_at", "updated_at").Where("article_id", "=", article.ID).Where("tag_id", "=", tag).First(ctx, &row); err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		start := time.Now().UTC().Truncate(time.Second)
+		isNow := func(at *time.Time) bool {
+			return at != nil && !at.Before(start) && at.Before(time.Now().Add(2*time.Second))
+		}
+		past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+
+		// A relationship whose field holds plain tags declares no timestamps.
+		if err := model.Attach(ctx, conn, &b.second, "tags", b.golang.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := stampsOf(&b.second, b.golang.ID); got.CreatedAt != nil || got.UpdatedAt != nil {
+			t.Errorf("Attach through tags stamped %+v, want no timestamps", got)
+		}
+
+		if err := model.Attach(ctx, conn, &b.second, "stamped", b.rust.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := stampsOf(&b.second, b.rust.ID); !isNow(got.CreatedAt) || !isNow(got.UpdatedAt) {
+			t.Errorf("Attach through stamped stamped %+v, want both now", got)
+		}
+
+		// A value the write is given wins over the current time.
+		err := model.AttachWith(ctx, conn, &b.second, "stamped", map[int64]db.Values{b.php.ID: {"created_at": past, "updated_at": past}})
+		if got := stampsOf(&b.second, b.php.ID); err != nil || !got.CreatedAt.Equal(past) || !got.UpdatedAt.Equal(past) {
+			t.Errorf("AttachWith with timestamps stamped %+v (%v), want both %v", got, err, past)
+		}
+
+		if err := model.UpdateJoinRow(ctx, conn, &b.second, "stamped", b.php.ID, db.Values{"pinned": true}); err != nil {
+			t.Fatal(err)
+		}
+		if got := stampsOf(&b.second, b.php.ID); !got.CreatedAt.Equal(past) || !isNow(got.UpdatedAt) {
+			t.Errorf("UpdateJoinRow stamped %+v, want created_at kept at %v and updated_at now", got, past)
+		}
+
+		// SyncWith stamps the row it keeps and changes, and the row it inserts.
+		if err := model.UpdateJoinRow(ctx, conn, &b.second, "stamped", b.php.ID, db.Values{"updated_at": past}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = model.SyncWith(ctx, conn, &b.hello, "stamped", map[int64]db.Values{b.golang.ID: {"note": "Kept"}, b.php.ID: nil})
+		if got := stampsOf(&b.hello, b.golang.ID); err != nil || got.CreatedAt != nil || !isNow(got.UpdatedAt) {
+			t.Errorf("SyncWith stamped the kept row %+v (%v), want only updated_at now", got, err)
+		}
+		if got := stampsOf(&b.hello, b.php.ID); !isNow(got.CreatedAt) || !isNow(got.UpdatedAt) {
+			t.Errorf("SyncWith stamped the new row %+v, want both now", got)
+		}
+
+		if _, err := model.Toggle(ctx, conn, &b.guest, "stamped", []int64{b.rust.ID}); err != nil {
+			t.Fatal(err)
+		}
+		if got := stampsOf(&b.guest, b.rust.ID); !isNow(got.CreatedAt) || !isNow(got.UpdatedAt) {
+			t.Errorf("Toggle stamped %+v, want both now", got)
+		}
+
+		laravel := Tag{Name: "laravel"}
+		if err := model.CreateRelated(ctx, conn, &b.guest, "stamped", &laravel); err != nil {
+			t.Fatal(err)
+		}
+		if got := stampsOf(&b.guest, laravel.ID); !isNow(got.CreatedAt) || !isNow(got.UpdatedAt) {
+			t.Errorf("CreateRelated stamped %+v, want both now", got)
+		}
+
+		loaded, err := model.Related[StampedTag](conn, &b.guest, "stamped").Find(ctx, laravel.ID)
+		if err != nil || !isNow(&loaded.Join.CreatedAt) || !isNow(loaded.Join.UpdatedAt) {
+			t.Errorf("reading the stamped join row returned %+v (%v), want both timestamps now", loaded.Join, err)
+		}
+	})
 }

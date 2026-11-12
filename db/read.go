@@ -397,6 +397,12 @@ func (q *Query) aggregate(ctx context.Context, fn string, dst any) error {
 // place of any order the query has. Reading stops when the loop ends, so a
 // break or return runs no more queries.
 func (q *Query) ChunkByID[T any](ctx context.Context, size int, key string) iter.Seq2[[]T, error] {
+	return q.ChunkByIDFunc(ctx, size, key, getRows[T])
+}
+
+// ChunkByIDFunc reads pages as [Query.ChunkByID] does, with get reading
+// each page's rows from the query for the page.
+func (q *Query) ChunkByIDFunc[T any](ctx context.Context, size int, key string, get func(context.Context, *Query) ([]T, error)) iter.Seq2[[]T, error] {
 	return func(yield func([]T, error) bool) {
 		base := q.grouped()
 		var last any
@@ -408,8 +414,8 @@ func (q *Query) ChunkByID[T any](ctx context.Context, size int, key string) iter
 				page = page.Where(q.qualify(key), ">", last)
 			}
 
-			var rows []T
-			if err := page.Get(ctx, &rows); err != nil {
+			rows, err := get(ctx, page)
+			if err != nil {
 				yield(nil, err)
 				return
 			}

@@ -916,3 +916,41 @@ func TestModelEventsWaitForTheTransactionToCommit(t *testing.T) {
 		}
 	})
 }
+
+func TestCreateManyCreatesEveryModelOrNone(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		var heard []string
+		conn = listening(conn, &heard)
+
+		posts := []Post{{Title: "One", Slug: "one"}, {Title: "Two", Slug: "two", Status: "published"}}
+		if err := model.CreateMany(ctx, conn, posts); err != nil {
+			t.Fatal(err)
+		}
+		if posts[0].ID == 0 || posts[1].ID <= posts[0].ID || posts[0].Status != "draft" || posts[1].Status != "published" || posts[0].CreatedAt.IsZero() {
+			t.Errorf("CreateMany left the posts %+v, want each with its ID, timestamps, and stored status", posts)
+		}
+		if diff := cmp.Diff([]string{"created One", "created Two"}, heard); diff != "" {
+			t.Errorf("CreateMany's events differ (-want +got):\n%s", diff)
+		}
+
+		// hello's slug is taken, so the second insert fails and the first
+		// rolls back with it.
+		heard = nil
+		failing := []Post{{Title: "Three", Slug: "three"}, {Title: "Hello again", Slug: "hello"}}
+		if err := model.CreateMany(ctx, conn, failing); !db.IsUniqueViolation(err) {
+			t.Fatalf("CreateMany with a taken slug returned %v, want a unique violation", err)
+		}
+		if exists, err := model.Query[Post](conn).Where("slug", "=", "three").Exists(ctx); err != nil || exists {
+			t.Errorf("after a failed CreateMany, three exists: %v (%v), want it rolled back", exists, err)
+		}
+		if failing[0].ID != 0 || !failing[0].CreatedAt.IsZero() || len(heard) != 0 {
+			t.Errorf("a failed CreateMany left %+v and heard %v, want the models unchanged and no events", failing[0], heard)
+		}
+
+		stories := []Story{{Title: "First Story"}, {Title: "Second Story"}}
+		if err := model.CreateMany(ctx, conn, stories); err != nil || stories[0].Slug != "first-story" || stories[1].Slug != "second-story" {
+			t.Errorf("CreateMany of stories returned %v and %+v, want each slug set by its Creating hook", err, stories)
+		}
+	})
+}

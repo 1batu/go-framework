@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/laravel/go-framework/db"
@@ -111,22 +112,29 @@ func relationsOf(t reflect.Type) []*relation {
 
 // relatedType returns the model type of a relationship field: User for a
 // belongs_to field of type *User, and Comment for a has_many field of type
-// []Comment.
+// []Comment. A belongs_to_many field's may be an element type that holds a
+// join row.
 func relatedType(t reflect.Type, f reflect.StructField, kind relationKind) reflect.Type {
+	var related reflect.Type
 	switch kind {
 	case belongsTo, hasOne:
-		if f.Type.Kind() == reflect.Pointer && f.Type.Elem().Kind() == reflect.Struct {
-			return f.Type.Elem()
+		if f.Type.Kind() != reflect.Pointer || f.Type.Elem().Kind() != reflect.Struct {
+			panic(fmt.Sprintf("model: %s.%s is a %s relationship, so it's a pointer to a model, but it's a %s", t.Name(), f.Name, kind, f.Type))
 		}
-		panic(fmt.Sprintf("model: %s.%s is a %s relationship, so it's a pointer to a model, but it's a %s", t.Name(), f.Name, kind, f.Type))
+		related = f.Type.Elem()
 	case hasMany, belongsToMany:
-		if f.Type.Kind() == reflect.Slice && f.Type.Elem().Kind() == reflect.Struct {
-			return f.Type.Elem()
+		if f.Type.Kind() != reflect.Slice || f.Type.Elem().Kind() != reflect.Struct {
+			panic(fmt.Sprintf("model: %s.%s is a %s relationship, so it's a slice of models, but it's a %s", t.Name(), f.Name, kind, f.Type))
 		}
-		panic(fmt.Sprintf("model: %s.%s is a %s relationship, so it's a slice of models, but it's a %s", t.Name(), f.Name, kind, f.Type))
+		related = f.Type.Elem()
+	default:
+		panic(fmt.Sprintf("model: %s.%s's tag is model:%q, but a model tag is belongs_to, has_one, has_many, belongs_to_many, or count", t.Name(), f.Name, kind))
+	}
+	if kind != belongsToMany && holdsJoinRow(related) {
+		panic(fmt.Sprintf("model: %s.%s is a %s relationship, but %s holds a join row, which only a belongs_to_many relationship has", t.Name(), f.Name, kind, related))
 	}
 
-	panic(fmt.Sprintf("model: %s.%s's tag is model:%q, but a model tag is belongs_to, has_one, has_many, belongs_to_many, or count", t.Name(), f.Name, kind))
+	return related
 }
 
 func isInteger(t reflect.Type) bool {
@@ -171,10 +179,24 @@ func (s *schema) path(name string) ([]string, reflect.Type) {
 }
 
 // checkRelated panics when the relationship called name doesn't read R
-// models, for a method that takes a function of a *Builder[R].
+// models, for a method that takes a function of a *Builder[R]. R may be the
+// relationship's model, or an element type that embeds it and holds a join
+// row, such as UserRole, when the relationship is belongs_to_many.
 func checkRelated[R any](s *schema, name, method string) {
-	if _, related := s.path(name); related != reflect.TypeFor[R]() {
+	segments, related := s.path(name)
+	r := schemaOf[R]()
+	if r.model != schemaFor(related).model {
 		panic(fmt.Sprintf("model: %s's %s are %s models, but %s was given a function of a *model.Builder[%s]", s.name, name, related, method, reflect.TypeFor[R]()))
+	}
+	if r.join == nil {
+		return
+	}
+	last := s
+	for _, segment := range segments[:len(segments)-1] {
+		last = schemaFor(last.relation(segment).related)
+	}
+	if kind := last.relation(segments[len(segments)-1]).kind; kind != belongsToMany {
+		panic(fmt.Sprintf("model: %s holds a join row, but %s's %s is a %s relationship, which has none", reflect.TypeFor[R](), s.name, name, kind))
 	}
 }
 
@@ -231,6 +253,22 @@ func (r *relation) base(conn *db.DB, parent, related *schema) *db.Query {
 	table := r.joinTable(parent, related)
 
 	return q.Join(table, table+"."+r.relatedColumnFor(related), "=", related.table+"."+related.key.Column)
+}
+
+// columns returns the columns a query of the related models selects: the
+// related table's, and the join row's when related holds one, as rowType
+// names them.
+func (r *relation) columns(parent, related *schema) []string {
+	columns := []string{related.table + ".*"}
+	if related.join == nil {
+		return columns
+	}
+	table := r.joinTable(parent, related)
+	for i, f := range related.join.fields {
+		columns = append(columns, table+"."+f.Column+" as laravel_join_"+strconv.Itoa(i))
+	}
+
+	return columns
 }
 
 // keyField returns the model's field for column, which a relationship needs
@@ -363,7 +401,7 @@ func Related[R, T any](conn *db.DB, m *T, relation string) *Builder[R] {
 	k := r.keys(s, related)
 
 	value, _ := keyValue(s.keyField(k.local, r).Value(reflect.ValueOf(m).Elem()))
-	q := r.base(conn, s, related).Select(related.table+".*").Where(k.remote, "=", value)
+	q := r.base(conn, s, related).Select(r.columns(s, related)...).Where(k.remote, "=", value)
 
 	return &Builder[R]{schema: related, conn: conn, query: q}
 }

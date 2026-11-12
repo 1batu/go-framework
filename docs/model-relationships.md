@@ -12,8 +12,11 @@
     - [Loading into models you already have](#loading-into-models-you-already-have)
 - [Querying related models](#querying-related-models)
 - [Filtering by related models](#filtering-by-related-models)
+- [Creating related models](#creating-related-models)
 - [Attaching and syncing join rows](#attaching-and-syncing-join-rows)
     - [Writing join-row columns](#writing-join-row-columns)
+- [Reading join-row columns](#reading-join-row-columns)
+    - [Filtering and ordering by join-row columns](#filtering-and-ordering-by-join-row-columns)
 - [Relationships in JSON](#relationships-in-json)
 
 <a name="introduction"></a>
@@ -401,6 +404,64 @@ popular, err := model.Query[models.User](r.DB()).
 
 A dotted name looks through each relationship, so `Has("posts.comments")` keeps the users who have a post with a comment.
 
+<a name="creating-related-models"></a>
+## Creating related models
+
+When a reader comments on a post, the new comment's `post_id` must hold the post's ID. `model.CreateRelated` sets it for you. It takes the post, the relationship's name, and the comment, then creates the comment as [`model.Create`](models.md#creating-models) does:
+
+```go
+type StoreComment struct {
+	Body string `json:"body"`
+}
+
+func (StoreComment) Rules() validation.Rules {
+	return validation.Rules{
+		"body": {rule.Required, rule.Max(2000)},
+	}
+}
+
+func Store(r *web.Request) *web.Response {
+	post, err := model.FromRoute[models.Post](r, "post")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var form StoreComment
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	comment := models.Comment{UserID: r.User[models.User]().ID, Body: form.Body}
+	if err := model.CreateRelated(r.Context(), r.DB(), &post, "comments", &comment); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+```
+
+Afterward `comment` holds its new ID and `post_id`. A relationship that names its own keys, such as `foreign_key=author_email,local_key=email`, sets those columns instead. `model.CreateRelated` works through `has_one`, `has_many`, and `belongs_to_many` relationships. A `belongs_to` relationship's foreign key is on the model you already have, so create the related model with `model.Create` and set the key yourself.
+
+Through a `belongs_to_many` relationship, `model.CreateRelated` inserts the related model and the join row that links it, in one transaction. If the join row fails, the tag doesn't stay either:
+
+```go
+tag := models.Tag{Name: "Go"}
+if err := model.CreateRelated(r.Context(), r.DB(), &post, "tags", &tag); err != nil {
+	return web.Fail(err)
+}
+```
+
+To create several related models at once, pass a slice to `model.CreateManyRelated`. It creates them all in one transaction, or none of them, as [`model.CreateMany`](models.md#creating-many-models) does:
+
+```go
+tags := []models.Tag{{Name: "Go"}, {Name: "Laravel"}}
+if err := model.CreateManyRelated(r.Context(), r.DB(), &post, "tags", tags); err != nil {
+	return web.Fail(err)
+}
+```
+
+Each created model runs its `Creating` [hook](models.md#hooks) and dispatches its `model.Created` [event](models.md#events), as `model.Create` does.
+
 <a name="attaching-and-syncing-join-rows"></a>
 ## Attaching and syncing join rows
 
@@ -524,12 +585,116 @@ To change the columns of one join row, pass the related model's ID and the value
 err := model.UpdateJoinRow(r.Context(), r.DB(), &user, "roles", owner.ID, db.Values{"level": "member"})
 ```
 
-The values may name any column of the join table, and Laravel doesn't set timestamps on join rows, so give a `created_at` column a default, or set it in the values. Loading a relationship reads only the related models' columns. To read a join row's columns, query the join table with the [query builder](queries.md):
+The values may name any column of the join table. To have Laravel set a join row's `created_at` and `updated_at`, declare them on the relationship's join row, as [reading join-row columns](#reading-join-row-columns) shows.
+
+<a name="reading-join-row-columns"></a>
+## Reading join-row columns
+
+Once a join row holds a user's level, the admin page wants to show each role with it. To read join-row columns with the related models, declare a struct with a field for each column you use, and an element type that embeds the related model and holds the join row in a field tagged `model:"join"`:
 
 ```go
-var level string
-err := r.DB().Table("role_user").Where("user_id", "=", user.ID).Where("role_id", "=", owner.ID).Value(r.Context(), "level", &level)
+// models/role.go
+package models
+
+import "time"
+
+type Role struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// Membership is a row of role_user: a user's level in a role.
+type Membership struct {
+	Level     string    `json:"level"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// UserRole is one of a user's roles, with its row of role_user.
+type UserRole struct {
+	Role
+	Join Membership `json:"join" model:"join"`
+}
 ```
+
+The join row's fields map to columns as a model's do, so `CreatedAt` reads `created_at`. List only the columns you need. The key columns, `user_id` and `role_id`, may be fields too.
+
+As on a model, `CreatedAt` and `UpdatedAt` fields turn on timestamps. The writes of this relationship set both columns to the current time when they insert a join row, through `model.Attach`, `model.Sync`, `model.Toggle`, and `model.CreateRelated`. They set `updated_at` when they change one, through `model.UpdateJoinRow` and the rows that `model.SyncWith` keeps. A value you pass for either column wins. A relationship whose field holds plain `[]Role` declares no join row, so its writes leave these columns alone.
+
+Then give the relationship field the element type. The relationship still reads the `Role` table, with `role_user` as its join table:
+
+```go
+// models/user.go
+type User struct {
+	ID int64 `json:"id"`
+	// ...
+
+	Roles []UserRole `json:"roles,omitzero" model:"belongs_to_many"`
+}
+```
+
+Loading the relationship reads each role's join row with it. A `UserRole` reads like a `Role`, because it embeds one, and holds its row in `Join`:
+
+```go
+func Show(r *web.Request) *web.Response {
+	user, err := model.Query[models.User](r.DB()).With("roles").Find(r.Context(), r.PathValue("user"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	for _, role := range user.Roles {
+		fmt.Println(role.Name, "as", role.Join.Level)
+	}
+
+	// {"id":1,...,"roles":[{"id":2,"name":"admin","join":{"level":"owner","created_at":"..."}}]}
+	return web.JSON(user)
+}
+```
+
+To pass a role to a function that takes a `models.Role`, or to a write such as `model.Update`, pass `role.Role`.
+
+To read one user's roles with their join rows without loading them into the user, such as a page of them, pass the element type to `model.Related`. This works on every `belongs_to_many` relationship, including one whose field holds plain `[]Role`, so a relationship that only some pages need join rows for can stay plain:
+
+```go
+roles, err := model.Related[models.UserRole](r.DB(), &user, "roles").
+	OrderBy("name").
+	Paginate(r.Context(), r.Page(15))
+```
+
+The query is a model query of roles, so `Get`, `First`, `Find`, the paginators, and `ChunkByID` return `UserRole` values. You may still read plain roles with `model.Related[models.Role]`.
+
+<a name="filtering-and-ordering-by-join-row-columns"></a>
+### Filtering and ordering by join-row columns
+
+A query of a `belongs_to_many` relationship joins the join table, so its columns work in clauses when you name them with the table, as in `role_user.level`. That's true of `model.Related`, of the function you pass to `WithQuery` and `WithCountQuery`, and of the one you pass to `WhereHas`. This loads each user's owner roles, newest first:
+
+```go
+users, err := model.Query[models.User](r.DB()).
+	WithQuery("roles", func(q *model.Builder[models.UserRole]) *model.Builder[models.UserRole] {
+		return q.Where("role_user.level", "=", "owner").Latest("role_user.created_at")
+	}).
+	Get(r.Context())
+```
+
+To check one user's level without loading their roles, such as in a policy, filter the relationship's query:
+
+```go
+isOwner, err := model.Related[models.Role](r.DB(), &user, "roles").
+	Where("name", "=", "billing").
+	Where("role_user.level", "=", "owner").
+	Exists(r.Context())
+```
+
+And to find the users who own any role, filter `WhereHas` by the join table's column:
+
+```go
+owners, err := model.Query[models.User](r.DB()).
+	WhereHas("roles", func(q *model.Builder[models.Role]) *model.Builder[models.Role] {
+		return q.Where("role_user.level", "=", "owner")
+	}).
+	Get(r.Context())
+```
+
+A column without a table is the related model's, and Laravel checks it against the model's fields. A column of the join table isn't checked, so a misspelled one fails in the database.
 
 <a name="relationships-in-json"></a>
 ## Relationships in JSON
