@@ -1,0 +1,275 @@
+package laravel
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/str"
+)
+
+// factoriesDir is where make:factory writes factories, and modelsDir is
+// where it finds their models, relative to the application's base path.
+const (
+	factoriesDir = "database/factories"
+	modelsDir    = "models"
+)
+
+type makeFactoryCommand struct{}
+
+func (*makeFactoryCommand) Name() string        { return "make:factory" }
+func (*makeFactoryCommand) Description() string { return "Create a model factory" }
+
+func (*makeFactoryCommand) Arguments() []Argument {
+	return []Argument{{Name: "MODEL", Description: "The model's type, such as Post", Required: true}}
+}
+
+func (*makeFactoryCommand) Run(_ context.Context, app *App, c *console.Console) error {
+	return app.makeFactory(c, c.Args[0])
+}
+
+// makeFactory writes a factory for the model called name to the factories
+// directory, with a fake value for each of the model's columns that it
+// knows how to fill.
+func (a *App) makeFactory(c *console.Console, name string) error {
+	name = strings.TrimSpace(name)
+	if !regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`).MatchString(name) {
+		return fmt.Errorf("model name `%s` needs to start with a letter and have only letters and digits", name)
+	}
+	name = str.UpperFirst(name)
+	file := str.Snake(name)
+	if strings.HasSuffix(file, "_test") {
+		return fmt.Errorf("model name `%s` can't end in `Test`, since Go builds a file whose name ends in `_test.go` only for tests", name)
+	}
+
+	base := a.Config().App.BasePath
+	module, err := modulePath(base)
+	if err != nil {
+		return err
+	}
+	fields, err := modelFields(filepath.Join(base, modelsDir), name)
+	if err != nil {
+		return err
+	}
+
+	dir := filepath.Join(base, factoriesDir)
+	display := filepath.ToSlash(filepath.Join(factoriesDir, file+".go"))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(filepath.Join(dir, file+".go"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("a factory already exists in `%s`", display)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(factoryStub(module, name, fields))
+	if err := errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+
+	c.Success("Factory created at `" + display + "`.")
+
+	return nil
+}
+
+// modulePath returns the module path that the go.mod in dir declares, such
+// as app.
+func modulePath(dir string) (string, error) {
+	file, err := os.Open(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return "", fmt.Errorf("the application's `go.mod` can't be read: %w", err)
+	}
+	defer file.Close()
+
+	lines := bufio.NewScanner(file)
+	for lines.Scan() {
+		if path, ok := strings.CutPrefix(strings.TrimSpace(lines.Text()), "module "); ok {
+			return strings.Trim(strings.TrimSpace(path), `"`), nil
+		}
+	}
+
+	return "", errors.New("the application's `go.mod` declares no module")
+}
+
+// A factoryField is a column that a new factory fills, with the Go
+// expression of its fake value.
+type factoryField struct {
+	name, value string
+}
+
+// modelFields returns the fields of the struct called name in the package
+// in dir that a new factory fills.
+func modelFields(dir, name string) ([]factoryField, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, fmt.Errorf("`%s` can't be read: %w", filepath.ToSlash(filepath.Join(modelsDir, filepath.Base(path))), err)
+		}
+		if model := findStruct(parsed, name); model != nil {
+			return factoryFields(model), nil
+		}
+	}
+
+	return nil, fmt.Errorf("the `%s` package has no `%s` model; create the model first", modelsDir, name)
+}
+
+// findStruct returns the struct type called name in file, or nil.
+func findStruct(file *ast.File, name string) *ast.StructType {
+	for _, decl := range file.Decls {
+		decl, ok := decl.(*ast.GenDecl)
+		if !ok || decl.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range decl.Specs {
+			spec := spec.(*ast.TypeSpec)
+			if structType, ok := spec.Type.(*ast.StructType); ok && spec.Name.Name == name {
+				return structType
+			}
+		}
+	}
+
+	return nil
+}
+
+// factoryFields returns the columns of model that a factory fills: each
+// exported column but the key, the timestamps, foreign keys, and columns
+// that may be NULL or have a default, with a fake value for its name and
+// type. Other fields are left for the developer.
+func factoryFields(model *ast.StructType) []factoryField {
+	var fields []factoryField
+	for _, field := range model.Fields.List {
+		var tag reflect.StructTag
+		if field.Tag != nil {
+			tag = reflect.StructTag(strings.Trim(field.Tag.Value, "`"))
+		}
+		column, options, _ := strings.Cut(tag.Get("db"), ",")
+		if _, relationship := tag.Lookup("model"); relationship || column == "-" || strings.Contains(options, "default") {
+			continue
+		}
+		for _, name := range field.Names {
+			foreignKey := strings.HasSuffix(name.Name, "ID") && name.Name != "UUID"
+			if !name.IsExported() || foreignKey || name.Name == "CreatedAt" || name.Name == "UpdatedAt" {
+				continue
+			}
+			if value := fakeValue(name.Name, types.ExprString(field.Type)); value != "" {
+				fields = append(fields, factoryField{name.Name, value})
+			}
+		}
+	}
+
+	return fields
+}
+
+// fakeValue returns the Go expression of a fake value for a field, or ""
+// for a type that a factory doesn't fill.
+func fakeValue(name, typ string) string {
+	column := db.ColumnName(name)
+	switch typ {
+	case "string":
+		return fakeText(column)
+	case "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64":
+		if typ == "int" {
+			return "fake.Number(1, 100)"
+		}
+
+		return typ + "(fake.Number(1, 100))"
+	case "float32", "float64":
+		return typ + "(fake.Number(100, 10000)) / 100"
+	case "bool":
+		return "fake.Boolean(50)"
+	case "time.Time":
+		return "fake.Past(365 * 24 * time.Hour)"
+	}
+
+	return ""
+}
+
+// fakeText returns the Go expression of fake text for a string column.
+func fakeText(column string) string {
+	switch {
+	case column == "email" || strings.HasSuffix(column, "_email"):
+		return "fake.Unique().Email()"
+	case column == "password":
+		return "fake.Password()"
+	case column == "name":
+		return "fake.Name()"
+	case column == "first_name", column == "last_name", column == "company", column == "city":
+		return "fake." + str.Studly(column) + "()"
+	case column == "username" || column == "user_name":
+		return "fake.Unique().UserName()"
+	case column == "slug":
+		return "fake.Unique().Word()"
+	case column == "uuid":
+		return "fake.UUID()"
+	case column == "title" || column == "subject" || column == "headline":
+		return "fake.Sentence()"
+	case column == "body" || column == "content" || column == "description" || column == "bio" || column == "summary":
+		return "fake.Paragraph()"
+	case strings.Contains(column, "phone"):
+		return "fake.PhoneNumber()"
+	case strings.Contains(column, "address"):
+		return "fake.StreetAddress()"
+	case column == "url" || column == "website" || strings.HasSuffix(column, "_url"):
+		return "fake.URL()"
+	}
+
+	return "fake.Word()"
+}
+
+// factoryStub returns a new factory's source.
+func factoryStub(module, name string, fields []factoryField) []byte {
+	var values strings.Builder
+	usesTime := false
+	for _, field := range fields {
+		fmt.Fprintf(&values, "\t\t%s: %s,\n", field.name, field.value)
+		usesTime = usesTime || strings.Contains(field.value, "time.")
+	}
+	imports := `"github.com/laravel/go-framework/factory"`
+	if usesTime {
+		imports = `"time"` + "\n\n" + imports
+	}
+
+	source := fmt.Sprintf(`package factories
+
+import (
+	%s
+
+	%q
+)
+
+// %[3]s makes a %[4]s with fake values.
+var %[3]s = factory.New(func(fake *factory.Faker) models.%[3]s {
+	return models.%[3]s{
+%[5]s	}
+})
+`, imports, module+"/"+modelsDir, name, strings.ReplaceAll(str.Snake(name), "_", " "), values.String())
+
+	formatted, err := format.Source([]byte(source))
+	if err != nil {
+		panic("laravel: the factory stub doesn't parse: " + err.Error())
+	}
+
+	return formatted
+}

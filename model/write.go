@@ -168,22 +168,40 @@ func creator[T, R any](m *T, relation, operation string) (func(context.Context, 
 		}, nil
 	}
 
+	relate, err := relater[R](s, r, related, v, operation)
+	if err != nil {
+		return nil, err
+	}
+
+	return func(ctx context.Context, conn *db.DB, m *R) error {
+		if err := relate(m); err != nil {
+			return err
+		}
+
+		return Create(ctx, conn, m)
+	}, nil
+}
+
+// relater returns the function that sets an R's foreign key to the key of
+// the model that v holds, through r, a has_one or has_many relationship. It
+// returns an error when the model's key is null.
+func relater[R any](s *schema, r *relation, related *schema, v reflect.Value, operation string) (func(m *R) error, error) {
 	k := r.keys(s, related)
 	local := s.keyField(k.local, r).Value(v)
 	if _, ok := keyValue(local); !ok {
-		return nil, fmt.Errorf("model: %s creates %s's %s, which refer to its %s, but this %s's %s is null", operation, s.name, relation, k.local, s.name, k.local)
+		return nil, fmt.Errorf("model: %s sets the keys of %s's %s, which refer to its %s, but this %s's %s is null", operation, s.name, r.name, k.local, s.name, k.local)
 	}
 	for local.Kind() == reflect.Pointer {
 		local = local.Elem()
 	}
 	foreign := related.keyField(strings.TrimPrefix(k.remote, related.table+"."), r)
 
-	return func(ctx context.Context, conn *db.DB, m *R) error {
+	return func(m *R) error {
 		if err := assign(foreign.Value(reflect.ValueOf(m).Elem()), local.Interface()); err != nil {
 			return fmt.Errorf("model: %s sets %s.%s to the %s's %s: %w", operation, related.name, foreign.Column, s.name, k.local, err)
 		}
 
-		return Create(ctx, conn, m)
+		return nil
 	}, nil
 }
 
@@ -471,6 +489,60 @@ func Upsert[T any](ctx context.Context, conn *db.DB, models []T, unique []string
 		return 0, nil
 	}
 
+	columns, rows := rowsOf(s, models)
+	if len(update) == 0 {
+		update = []string{}
+		for _, f := range columns {
+			if f.Column != s.key.Column && (s.createdAt == nil || f.Column != s.createdAt.Column) && !slices.Contains(unique, f.Column) {
+				update = append(update, f.Column)
+			}
+		}
+	}
+	if s.updatedAt != nil && !slices.Contains(update, s.updatedAt.Column) {
+		update = append(slices.Clip(update), s.updatedAt.Column)
+	}
+
+	return conn.Table(s.table).Upsert(ctx, rows, unique, update)
+}
+
+// InsertMany inserts the models with multi-row inserts, in one
+// transaction, for writing many rows fast, such as in a seeder:
+//
+//	err := model.InsertMany(ctx, tx, comments)
+//
+// It runs no hooks, dispatches no events, and leaves the models as they
+// were, so their IDs stay zero. It sets each row's timestamps to the
+// current time, unless the model sets them. The ID and the db:",default"
+// fields are left out when they're zero in every model. Each statement
+// binds at most 30,000 values, below every supported database's limit.
+func InsertMany[T any](ctx context.Context, conn *db.DB, models []T) error {
+	s := writeSchema[T]("InsertMany")
+	if len(models) == 0 {
+		return nil
+	}
+
+	columns, rows := rowsOf(s, models)
+	size := max(1, maxBindings/max(1, len(columns)))
+
+	return conn.Transaction(ctx, func(tx *db.DB) error {
+		for chunk := range slices.Chunk(rows, size) {
+			if err := tx.Table(s.table).Insert(ctx, chunk...); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+}
+
+// maxBindings is the most values InsertMany binds in one statement.
+// SQLite allows 32,766, and PostgreSQL and MySQL 65,535.
+const maxBindings = 30_000
+
+// rowsOf returns the rows that insert the models, with their timestamps
+// set unless they're set, and the columns that every row has. The ID and
+// the db:",default" fields are left out when they're zero in every model.
+func rowsOf[T any](s *schema, models []T) ([]field, []db.Values) {
 	at := now()
 	stamped := make([]reflect.Value, len(models))
 	for i := range models {
@@ -497,19 +569,7 @@ func Upsert[T any](ctx context.Context, conn *db.DB, models []T, unique []string
 		}
 	}
 
-	if len(update) == 0 {
-		update = []string{}
-		for _, f := range columns {
-			if f.Column != s.key.Column && (s.createdAt == nil || f.Column != s.createdAt.Column) && !slices.Contains(unique, f.Column) {
-				update = append(update, f.Column)
-			}
-		}
-	}
-	if s.updatedAt != nil && !slices.Contains(update, s.updatedAt.Column) {
-		update = append(slices.Clip(update), s.updatedAt.Column)
-	}
-
-	return conn.Table(s.table).Upsert(ctx, rows, unique, update)
+	return columns, rows
 }
 
 // requireID returns an error for a model without an ID, which has no row

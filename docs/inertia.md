@@ -515,19 +515,16 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/laraveltest"
-	"github.com/laravel/go-framework/model"
 
 	"app/bootstrap"
+	"app/database/factories"
 	"app/models"
 )
 
 func TestTheUserPageShowsTheUser(t *testing.T) {
 	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 
-	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: "secret"}
-	if err := model.Create(t.Context(), client.DB(), &user); err != nil {
-		t.Fatal(err)
-	}
+	user := client.Create(factories.User, func(u *models.User) { u.Name = "Taylor" })
 
 	client.Get(fmt.Sprintf("/users/%d", user.ID)).
 		AssertOK().

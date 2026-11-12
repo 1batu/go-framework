@@ -140,6 +140,8 @@ This is also where you [change the default middleware](middleware.md#customizing
 
 `database/seeders` holds your [seeders](seeding.md), which fill your tables with data for development, and `seeders.go`, which lists them in `All` in the order `db:seed` runs them. The skeleton starts with an empty list.
 
+`database/factories` holds your [model factories](factories.md), which make models with fake values for tests and seeders. The skeleton starts with a factory for `User`. `go run . make:factory Post` writes a factory for a model.
+
 <a name="the-features-directory"></a>
 ### The `features` directory
 

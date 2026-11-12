@@ -40,6 +40,7 @@ func (a *App) commands(program string) []Command {
 		&dbSeedCommand{},
 		&makeMigrationCommand{},
 		&makeCommandCommand{},
+		&makeFactoryCommand{},
 		&featurePurgeCommand{},
 	}, slices.Concat(queueCommands(), scheduleCommands(), a.ownCommands)...)
 

@@ -44,6 +44,7 @@ import (
 | `db` | Database connections, raw queries, transactions, the query builder, the schema builder, and migrations. |
 | `db/postgres`, `db/mysql`, `db/sqlite` | The database drivers. |
 | `model` | Models, which read and write a table's rows as structs. |
+| `factory` | Model factories and fake data, for tests and seeders. |
 | `event`, `eventtest` | Events, their listeners, and the event fake. |
 | `config` | Configuration and environment variables. |
 | `webtest`, `laraveltest` | The test client. |
@@ -115,6 +116,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Schema builder](schema.md)
 - [Migrations](migrations.md)
 - [Seeding](seeding.md)
+- [Model factories](factories.md)
 - [Models](models.md)
 - [Model relationships](model-relationships.md)
 - [Redis](redis.md)

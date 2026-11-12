@@ -141,6 +141,8 @@ func products(ctx context.Context, app *laravel.App, tx *db.DB) error {
 }
 ```
 
+To fill each column with realistic values instead, such as names and email addresses, use [model factories](factories.md#using-factories-in-seeders), which also hash a user's password once for every user they create.
+
 `model.Create` runs one insert for each product. When you seed thousands of rows and don't need them back as models, build a slice and write it with [`model.Upsert`](models.md#upserts) or the query builder's [`Insert`](queries.md#inserts), which write every row in one statement. Databases limit how many values one statement may bind, so insert a very large slice in chunks of a few thousand values.
 
 When two seeders need the same rows with different values, such as two teams of different sizes, write a plain function that takes them, and call it from both.
