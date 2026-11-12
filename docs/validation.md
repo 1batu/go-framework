@@ -345,10 +345,7 @@ type RenameTeam struct {
 }
 
 func (RenameTeam) Authorize(r *web.Request) error {
-	user, err := auth.User[models.User](r)
-	if err != nil {
-		return err
-	}
+	user := r.User[models.User]()
 	if user == nil || !user.IsTeamAdmin {
 		return auth.Deny("Only team admins can rename a team.")
 	}

@@ -104,12 +104,7 @@ func Can[U any, A ~func(user *U) error](r *web.Request, ability A) (bool, error)
 //		return web.Fail(err)
 //	}
 func Authorize[U any, A ~func(user *U) error](r *web.Request, ability A) error {
-	user, err := User[U](r)
-	if err != nil {
-		return err
-	}
-
-	return decide(user, ability)
+	return decide(r.User[U](), ability)
 }
 
 // Allows reports whether user may do what ability decides, for a user other

@@ -13,8 +13,12 @@ import (
 // the feature is active for the scope that scope finds in the request, such
 // as the logged-in user:
 //
-//	route.Middleware(middleware.EnsureFeatureIsActive(features.NewAPI, auth.User[models.User])).
+//	route.Middleware(middleware.EnsureFeatureIsActive(features.NewAPI, loggedIn)).
 //		Get("/api/servers", servers.Index)
+//
+//	func loggedIn(r *web.Request) (*models.User, error) {
+//		return r.User[models.User](), nil
+//	}
 //
 // A request without the feature gets a 400 Bad Request, unless
 // [EnsureFeature.Otherwise] gives it a handler. A guest, for whom scope
@@ -41,7 +45,7 @@ type EnsureFeature[S feature.Scope, V any] struct {
 // Otherwise returns the middleware with a handler that answers in place of
 // the route's when the feature isn't active, such as a redirect:
 //
-//	middleware.EnsureFeatureIsActive(features.NewAPI, auth.User[models.User]).Otherwise(func(r *web.Request) *web.Response {
+//	middleware.EnsureFeatureIsActive(features.NewAPI, loggedIn).Otherwise(func(r *web.Request) *web.Response {
 //		return web.Redirect("/upgrade")
 //	})
 func (m EnsureFeature[S, V]) Otherwise(handler web.Handler) EnsureFeature[S, V] {

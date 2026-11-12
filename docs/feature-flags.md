@@ -204,13 +204,12 @@ func (u *User) FeatureScope() string {
 }
 ```
 
-Then check the feature in a handler, for the logged-in user that `auth.User` returns:
+Then check the feature in a handler, for the logged-in user that `r.User` returns:
 
 ```go
 package servers
 
 import (
-	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/web"
 
 	"app/features"
@@ -220,11 +219,7 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	user, err := auth.User[models.User](r)
-	if err != nil {
-		return web.Fail(err)
-	}
-
+	user := r.User[models.User]()
 	active, err := r.Features().For(user).Active(r.Context(), features.NewAPI)
 	if err != nil {
 		return web.Fail(err)
@@ -291,7 +286,7 @@ Each feature checks one scope type, so checking a team feature for a user doesn'
 <a name="guests"></a>
 ### Guests
 
-A nil user is a guest, such as a visitor who isn't logged in. `auth.User` returns nil for one, so the handlers above work on pages that guests may also see. A feature is inactive for guests, and its function doesn't run for them. To decide for guests too, call `ForGuests` where you define the feature. The function then runs with a nil user for a guest, and every guest shares one stored value:
+A nil user is a guest, such as a visitor who isn't logged in. `r.User` returns nil for one, so the handlers above work on pages that guests may also see. A feature is inactive for guests, and its function doesn't run for them. To decide for guests too, call `ForGuests` where you define the feature. The function then runs with a nil user for a guest, and every guest shares one stored value:
 
 ```go
 var HolidayBanner = feature.Define("holiday_banner", func(ctx context.Context, user *models.User) (bool, error) {
@@ -319,16 +314,16 @@ active, err := r.Features().Active(r.Context(), features.MaintenanceBanner)
 <a name="middleware"></a>
 ### Middleware
 
-To keep users without a feature out of a route, add the `middleware.EnsureFeatureIsActive` middleware in your route file. It takes the feature and a function that finds the scope in the request, such as `auth.User[models.User]`, and responds with `400 Bad Request` when the scope doesn't have the feature:
+To keep users without a feature out of a route, add the `middleware.EnsureFeatureIsActive` middleware in your route file. It takes the feature and a function that finds the scope in the request, such as the logged-in user, and responds with `400 Bad Request` when the scope doesn't have the feature:
 
 ```go
 package routes
 
 import (
-	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
 
 	"app/features"
 	"app/handlers/servers"
@@ -336,15 +331,19 @@ import (
 )
 
 func API(route *routing.Router, cfg *config.Config) {
-	route.Middleware(middleware.EnsureFeatureIsActive(features.NewAPI, auth.User[models.User])).
+	route.Middleware(middleware.EnsureFeatureIsActive(features.NewAPI, loggedIn)).
 		Get("/servers", servers.Index)
+}
+
+func loggedIn(r *web.Request) (*models.User, error) {
+	return r.User[models.User](), nil
 }
 ```
 
 To require several features, add one `EnsureFeatureIsActive` for each. To respond some other way, pass a handler to `Otherwise`. It runs instead of the route's handler:
 
 ```go
-route.Middleware(middleware.EnsureFeatureIsActive(features.NewAPI, auth.User[models.User]).Otherwise(func(r *web.Request) *web.Response {
+route.Middleware(middleware.EnsureFeatureIsActive(features.NewAPI, loggedIn).Otherwise(func(r *web.Request) *web.Response {
 	return web.Redirect("/upgrade")
 })).Get("/servers", servers.Index)
 ```
@@ -364,11 +363,7 @@ With [Inertia](inertia.md), return the map from the `share` function in `bootstr
 
 ```go
 func share(r *web.Request) (inertia.Props, error) {
-	user, err := auth.User[models.User](r)
-	if err != nil {
-		return nil, err
-	}
-
+	user := r.User[models.User]()
 	flags, err := r.Features().For(user).All(r.Context())
 	if err != nil {
 		return nil, err

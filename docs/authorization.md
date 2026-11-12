@@ -279,10 +279,7 @@ For abilities that every page needs, such as whether the user may create posts, 
 
 ```go
 func share(r *web.Request) (inertia.Props, error) {
-	user, err := auth.User[models.User](r)
-	if err != nil {
-		return nil, err
-	}
+	user := r.User[models.User]()
 	canCreate, err := auth.Can(r, policies.CreatePost())
 	if err != nil {
 		return nil, err

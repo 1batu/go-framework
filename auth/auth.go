@@ -7,9 +7,9 @@
 //	m.Web.Append(auth.Session[models.User]{})
 //
 // Handlers then log users in with [Attempt] or [Login], read them with
-// [User], and log them out with [Logout]. The [Authenticate] middleware keeps
-// guests out of routes, and [Can] and [Authorize] check abilities, which are
-// plain functions of the user:
+// r.User[models.User](), and log them out with [Logout]. The [Authenticate]
+// middleware keeps guests out of routes, and [Can] and [Authorize] check
+// abilities, which are plain functions of the user:
 //
 //	func UpdatePost(post *models.Post) auth.Ability[models.User] {
 //		return func(user *models.User) error {
@@ -32,14 +32,9 @@ import (
 	"net/http"
 	"reflect"
 
+	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/web"
 )
-
-// guardKey is the context key of the request's [guard].
-type guardKey struct{}
-
-// actingKey is the context key of the user that [ActingAs] logs in.
-type actingKey struct{}
 
 // current is what the request's guard does for code that doesn't name the
 // user type, such as middleware.
@@ -50,18 +45,6 @@ type current interface {
 	updatePassword(ctx context.Context, password string) error
 	checkPassword(ctx context.Context, password string) (bool, error)
 	emailVerified(ctx context.Context) (verified, loggedIn bool, err error)
-}
-
-// User returns the logged-in user, or nil for a guest:
-//
-//	user, err := auth.User[models.User](r)
-//
-// The error is a failure to load the user, such as a failed query. Laravel
-// loads the user once per request, so every call returns a copy of the same
-// user. User panics when no [Session] or [Via] middleware runs on the route
-// for users of type U.
-func User[U any](r *web.Request) (*U, error) {
-	return guardOf[U](r.Context()).currentUser(r.Context())
 }
 
 // Check reports whether a user is logged in.
@@ -149,10 +132,7 @@ func currentOf(ctx context.Context) current {
 // find returns the request's guard: the one the middleware made, or else the
 // one ActingAs made.
 func find(ctx context.Context) (current, bool) {
-	if c, ok := ctx.Value(guardKey{}).(current); ok {
-		return c, true
-	}
-	c, ok := ctx.Value(actingKey{}).(current)
+	c, ok := authguard.Find(ctx).(current)
 
 	return c, ok
 }
@@ -165,12 +145,12 @@ func find(ctx context.Context) (current, bool) {
 //
 // No client can set a request's context, so this doesn't open a way in.
 func ActingAs[U any](ctx context.Context, user *U) context.Context {
-	return context.WithValue(ctx, actingKey{}, &guard[U]{preset: user, loaded: true, user: user})
+	return authguard.WithActing(ctx, &guard[U]{preset: user, loaded: true, user: user})
 }
 
 // actingAs returns the user ActingAs logged in, when it's a U.
 func actingAs[U any](ctx context.Context) (*U, bool) {
-	g, ok := ctx.Value(actingKey{}).(*guard[U])
+	g, ok := authguard.Acting(ctx).(*guard[U])
 	if !ok {
 		return nil, false
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/a-h/templ/runtime"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/internal/testviews"
 	"github.com/laravel/go-framework/laraveltest"
@@ -103,6 +104,7 @@ func viewApp(debug bool) laravel.Options {
 			route.View("/books/new", testviews.BookForm(0, nil, 0, false, nil))
 			route.Get("/posts/{post}", func(*web.Request) *web.Response { return web.Text("post") }).Name("posts.show")
 			route.View("/about", testviews.About()).Middleware(web.MiddlewareFunc(shareUser))
+			route.View("/greeting", testviews.Greeting()).Middleware(auth.Session[testviews.Member]{})
 			route.Post("/status", func(r *web.Request) *web.Response {
 				return web.Redirect("/about").With("status", "Saved!")
 			})
@@ -135,6 +137,16 @@ func TestAPageFillsItsLayout(t *testing.T) {
 		AssertSee(`Signed in as Taylor`)
 	client.Post("/status", nil).AssertRedirect("/about")
 	client.Get("/about").AssertSee(`<div class="alert">Saved!</div>`)
+}
+
+func TestViewsGreetTheLoggedInUser(t *testing.T) {
+	client := laraveltest.New(t, viewApp(false))
+
+	client.Get("/greeting").AssertOK().AssertSee(`<a href="/login">Log in</a>`).AssertDontSee("Signed in")
+	client.ActingAs(&testviews.Member{ID: 1, Name: "Taylor"}).Get("/greeting").
+		AssertOK().
+		AssertSee(`<p>Signed in as Taylor</p>`).
+		AssertDontSee("Log in")
 }
 
 func TestAFormShowsItsErrorsAndOldInput(t *testing.T) {

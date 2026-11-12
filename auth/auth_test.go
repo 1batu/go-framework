@@ -167,10 +167,7 @@ func routes() func(route *routing.Router, cfg *config.Config) {
 		})
 		route.Middleware(auth.RedirectIfAuthenticated{}).Get("/guests", func(*web.Request) *web.Response { return web.Text("Hello, guest") })
 		route.Get("/whoami", func(r *web.Request) *web.Response {
-			user, err := auth.User[User](r)
-			if err != nil {
-				return web.Fail(err)
-			}
+			user := r.User[User]()
 			if user == nil {
 				return web.Text("guest")
 			}
@@ -216,10 +213,7 @@ func routes() func(route *routing.Router, cfg *config.Config) {
 
 		route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 			route.Get("/dashboard", func(r *web.Request) *web.Response {
-				user, err := auth.User[User](r)
-				if err != nil {
-					return web.Fail(err)
-				}
+				user := r.User[User]()
 
 				return web.Text("Hello, " + user.Name)
 			}).Name("dashboard")
@@ -233,10 +227,7 @@ func routes() func(route *routing.Router, cfg *config.Config) {
 				return web.Redirect("/billing")
 			}).Name("verification.verify")
 			route.Post("/email/verification-notification", func(r *web.Request) *web.Response {
-				user, err := auth.User[User](r)
-				if err != nil {
-					return web.Fail(err)
-				}
+				user := r.User[User]()
 				if err := auth.SendVerificationLink(r, user); err != nil {
 					return web.Fail(err)
 				}
@@ -290,10 +281,7 @@ func apiRoutes(route *routing.Router, cfg *config.Config) {
 		return auth.Found(&user, err)
 	})
 	route.Middleware(tokens, middleware.Throttle{Limit: rate.PerMinute(1)}).Get("/me", func(r *web.Request) *web.Response {
-		user, err := auth.User[User](r)
-		if err != nil {
-			return web.Fail(err)
-		}
+		user := r.User[User]()
 
 		return web.JSON(user)
 	})
@@ -358,6 +346,18 @@ func TestUsersLogInAndReturnToTheirIntendedPage(t *testing.T) {
 	client.Get("/whoami").AssertSee("guest")
 	client.Get("/billing").AssertRedirect("/login")
 	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/billing")
+}
+
+func TestAUserWhoFailsToLoadFailsTheRequestRatherThanBecomingAGuest(t *testing.T) {
+	client, _ := newClient(t)
+	createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/dashboard")
+
+	if err := client.DB().Schema().Drop(t.Context(), "users"); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Get("/whoami").AssertStatus(http.StatusInternalServerError).AssertDontSee("guest")
 }
 
 func TestLoggingInGivesTheSessionANewID(t *testing.T) {

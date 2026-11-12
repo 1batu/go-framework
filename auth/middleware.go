@@ -1,9 +1,9 @@
 package auth
 
 import (
-	"context"
 	"net/http"
 
+	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -80,9 +80,9 @@ func (EnsureEmailIsVerified) Handle(r *web.Request, next web.Next) *web.Response
 //
 //	route.Middleware(auth.Via(apiTokens)).Get("/me", users.Me)
 //
-// [User], [Can], and the other functions then return the guard's user. The
-// route needs no session, so it works on API routes, but [Attempt],
-// [Login], [Logout], and [UpdatePassword] fail there.
+// Request.User, [Can], and the other functions then return the guard's
+// user. The route needs no session, so it works on API routes, but
+// [Attempt], [Login], [Logout], and [UpdatePassword] fail there.
 func Via[U any](user func(r *web.Request) (*U, error)) web.Middleware {
 	return via[U]{user}
 }
@@ -104,7 +104,7 @@ func (m via[U]) Handle(r *web.Request, next web.Next) *web.Response {
 	}
 
 	// On a route with a session, the session's guard holds the user.
-	if g, ok := r.Context().Value(guardKey{}).(*guard[U]); ok {
+	if g, ok := authguard.Middleware(r.Context()).(*guard[U]); ok {
 		g.preset = user
 		g.set(user)
 
@@ -113,7 +113,7 @@ func (m via[U]) Handle(r *web.Request, next web.Next) *web.Response {
 
 	g := &guard[U]{preset: user, loaded: true, user: user}
 
-	return next(r.WithContext(context.WithValue(r.Context(), guardKey{}, g)))
+	return next(r.WithContext(authguard.With(r.Context(), g)))
 }
 
 // RedirectIntended returns a redirect to the page the user tried to visit

@@ -155,7 +155,7 @@ Laravel's [helpers](templates.md#laravels-helpers), such as `view.CSRFField` and
 <a name="sharing-data-with-all-views"></a>
 ### Sharing data with all views
 
-Some data belongs on every page, such as the signed-in user in your layout's navigation. Rather than pass it to each view, put it on the request's context in a [middleware](middleware.md), and read it from the context that templ gives every view as `ctx`. A small package of your own keeps the context key and the function that reads it together:
+Some data belongs on every page, such as the team the user is working in, which your layout's navigation shows. Rather than pass it to each view, put it on the request's context in a [middleware](middleware.md), and read it from the context that templ gives every view as `ctx`. A small package of your own keeps the context key and the function that reads it together:
 
 ```go
 package shared
@@ -170,39 +170,41 @@ import (
 	"app/models"
 )
 
-type userKey struct{}
+type teamKey struct{}
 
-// User returns the signed-in user that ShareUser found, or nil.
-func User(ctx context.Context) *models.User {
-	user, _ := ctx.Value(userKey{}).(*models.User)
+// Team returns the team that ShareTeam found, or nil.
+func Team(ctx context.Context) *models.Team {
+	team, _ := ctx.Value(teamKey{}).(*models.Team)
 
-	return user
+	return team
 }
 
-// ShareUser makes the user whose ID the session holds available to every
+// ShareTeam makes the team whose ID the session holds available to every
 // view.
-func ShareUser(r *web.Request, next web.Next) *web.Response {
-	id, ok := session.Value[int64](r.Session(), "user_id")
+func ShareTeam(r *web.Request, next web.Next) *web.Response {
+	id, ok := session.Value[int64](r.Session(), "team_id")
 	if !ok {
 		return next(r)
 	}
 
-	user, err := model.Find[models.User](r.Context(), r.DB(), id)
+	team, err := model.Find[models.Team](r.Context(), r.DB(), id)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	return next(r.WithContext(context.WithValue(r.Context(), userKey{}, &user)))
+	return next(r.WithContext(context.WithValue(r.Context(), teamKey{}, &team)))
 }
 ```
 
-Add the middleware to the web group in `bootstrap/app.go`, with `m.Web.Append(web.MiddlewareFunc(shared.ShareUser))`. Then any view may read the user:
+Add the middleware to the web group in `bootstrap/app.go`, with `m.Web.Append(web.MiddlewareFunc(shared.ShareTeam))`. Then any view may read the team:
 
 ```templ
-if user := shared.User(ctx); user != nil {
-	<span>Signed in as { user.Name }</span>
+if team := shared.Team(ctx); team != nil {
+	<span>{ team.Name }</span>
 }
 ```
+
+You don't need a middleware for the logged-in user. `view.User` [returns it](authentication.md#retrieving-the-logged-in-user) in any view.
 
 For your application's name, URL, and other settings, `view.Config(ctx)` returns its [configuration](configuration.md), as in `{ view.Config(ctx).App.Name }`.
 

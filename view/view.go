@@ -279,6 +279,16 @@ func Session[T any](ctx context.Context, key string) (T, bool) {
 	return session.Value[T](r.Session(), key)
 }
 
+// User returns the logged-in user, or nil for a guest, as Request.User
+// does in a handler:
+//
+//	if user := view.User[models.User](ctx); user != nil {
+//		<span>Signed in as { user.Name }</span>
+//	}
+func User[U any](ctx context.Context) *U {
+	return request(ctx, "User").User[U]()
+}
+
 // Head renders the page's head metadata: its title, description,
 // canonical link, and social tags. They come from the application's head
 // defaults, the route, what handlers merged with head.Merge, and then the

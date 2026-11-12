@@ -271,13 +271,12 @@ func Store(r *web.Request) *web.Response {
 <a name="retrieving-the-logged-in-user"></a>
 ## Retrieving the logged-in user
 
-`auth.User` returns the logged-in user, or nil for a guest. Name your user type in brackets:
+Most pages need the user who's looking at them, to greet them by name or to show their own orders. `r.User` returns the logged-in user, or nil for a guest. Name your user type in brackets:
 
 ```go
 package dashboard
 
 import (
-	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/web"
 
@@ -285,16 +284,23 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	user, err := auth.User[models.User](r)
-	if err != nil {
-		return web.Fail(err)
-	}
+	user := r.User[models.User]()
 
 	return inertia.Render("Dashboard", inertia.Props{"name": user.Name})
 }
 ```
 
-On a route that [`Authenticate`](#protecting-routes) protects, the user is never nil. The error is a failure to load the user, such as a failed query.
+On a route that [`Authenticate`](#protecting-routes) protects, the user is never nil. The session middleware loads the user before your handler runs, so `r.User` can't fail. If the query fails, the request fails with a `500` before your handler runs.
+
+In a [templ view](templates.md), `view.User` returns the same user from the `ctx` that templ gives every view, so a layout can show the user without each handler passing it in:
+
+```templ
+if user := view.User[models.User](ctx); user != nil {
+	<span>Signed in as { user.Name }</span>
+} else {
+	<a href={ view.Route(ctx, "login") }>Log in</a>
+}
+```
 
 `auth.Check` reports whether a user is logged in, and `auth.ID` returns the user's ID as text. Both work wherever you have the request, such as in [middleware](middleware.md) and in your Inertia middleware's `Share` function. Laravel loads the user once per request, so every call returns the same user.
 
@@ -520,16 +526,11 @@ func API(route *routing.Router, cfg *config.Config) {
 }
 ```
 
-If the guard returns nil, the request gets what `Authenticate` gives a guest: a `401` on an API route. Otherwise, `auth.User`, `auth.Can`, and the other functions return the guard's user in your handlers:
+If the guard returns nil, the request gets what `Authenticate` gives a guest: a `401` on an API route. Otherwise, `r.User`, `auth.Can`, and the other functions return the guard's user in your handlers:
 
 ```go
 func Me(r *web.Request) *web.Response {
-	user, err := auth.User[models.User](r)
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	return web.JSON(user)
+	return web.JSON(r.User[models.User]())
 }
 ```
 

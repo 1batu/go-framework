@@ -46,9 +46,9 @@ type channelRoute struct {
 // request's user may subscribe:
 //
 //	channel.Private("orders.{order}", func(r *web.Request) (bool, error) {
-//		user, err := auth.User[models.User](r)
-//		if err != nil || user == nil {
-//			return false, err
+//		user := r.User[models.User]()
+//		if user == nil {
+//			return false, nil
 //		}
 //		order, err := model.Find[models.Order](r.Context(), r.DB(), r.PathValue("order"))
 //		if err != nil {
@@ -75,9 +75,9 @@ func (c *Channels) Private(pattern string, authorize func(r *web.Request) (bool,
 // the channel's other subscribers see, or nil to refuse:
 //
 //	channel.Presence("teams.{team}", func(r *web.Request) (*broadcast.Member, error) {
-//		user, err := auth.User[models.User](r)
-//		if err != nil || user == nil || strconv.FormatInt(user.TeamID, 10) != r.PathValue("team") {
-//			return nil, err
+//		user := r.User[models.User]()
+//		if user == nil || strconv.FormatInt(user.TeamID, 10) != r.PathValue("team") {
+//			return nil, nil
 //		}
 //
 //		return &broadcast.Member{ID: strconv.FormatInt(user.ID, 10), Info: map[string]any{"name": user.Name}}, nil

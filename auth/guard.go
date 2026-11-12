@@ -16,6 +16,7 @@ import (
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/hash"
+	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/web"
@@ -42,6 +43,9 @@ const (
 // password hash, so changing a password logs the user out of every other
 // session. A remembered user also gets an encrypted cookie that lasts 400
 // days, which logs them in again after their session ends.
+//
+// Session loads the logged-in user before the handler runs, so reading the
+// user with Request.User can't fail. A failed query fails the request.
 type Session[U any] struct {
 	// Users finds the users who log in. Nil uses [ModelUsers], which finds
 	// them in U's table.
@@ -82,8 +86,13 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 	if user, ok := actingAs[U](r.Context()); ok {
 		g.preset, g.loaded, g.user = user, true, user
 	}
+	// The user loads before the handler runs, so a failed query fails the
+	// request here and reading the user later can't fail.
+	if _, err := g.currentUser(r.Context()); err != nil {
+		return web.Fail(err)
+	}
 
-	res := next(r.WithContext(context.WithValue(r.Context(), guardKey{}, g)))
+	res := next(r.WithContext(authguard.With(r.Context(), g)))
 
 	for _, c := range g.takeCookies() {
 		res.WithCookie(c)
@@ -196,6 +205,20 @@ func (g *guard[U]) rememberedBy(user *U, sent *remembered) bool {
 	matches := token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(sent.Token)) == 1
 
 	return matches && g.fingerprintMatches(user, sent.Fingerprint)
+}
+
+// User returns a copy of the logged-in user, as a *U, for Request.User. The
+// Session middleware loaded it before the handler ran.
+func (g *guard[U]) User() any {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.user == nil {
+		return (*U)(nil)
+	}
+	copied := *g.user
+
+	return &copied
 }
 
 func (g *guard[U]) set(user *U) {

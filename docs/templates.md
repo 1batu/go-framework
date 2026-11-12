@@ -330,6 +330,7 @@ The `view` package has functions for the work most pages share, such as loading 
 | `view.Error(ctx, "title")` | The field's first validation error, or `""` |
 | `view.Errors(ctx)` | Every field's validation errors, in the order the form declares its fields |
 | `view.Session[string](ctx, "status")` | A value from the session, and whether it's there |
+| `view.User[models.User](ctx)` | The [logged-in user](authentication.md#retrieving-the-logged-in-user), or nil for a guest |
 | `view.Config(ctx)` | The application's [configuration](configuration.md) |
 | `@view.Head(head.Head{Title: "Users"})` | The page's title, description, and social tags, from its [head metadata](head.md) |
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
