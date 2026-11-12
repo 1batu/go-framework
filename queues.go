@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"time"
 
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
@@ -47,6 +48,14 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 				continue
 			}
 			if _, ok := packages[name]; ok {
+				continue
+			}
+			if c.Driver == "redis" {
+				missing := fmt.Errorf("laravel: the queue connection %s has the redis driver, which needs redisqueue.Package{} in Options.Packages", name)
+				if name == cfg.Queue.Default {
+					errs = append(errs, missing)
+				}
+				queueConnections[name] = queue.Connection{Driver: missingDriver{missing}, Queue: c.Queue}
 				continue
 			}
 			errs = append(errs, fmt.Errorf("laravel: the queue connection %s has the driver %q, which isn't a queue driver: use database, sync, or discard, or set Options.QueueConnections[%q] to a driver of your own", name, c.Driver, name))
@@ -91,3 +100,13 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 
 	return q, errors.Join(append(errs, err)...)
 }
+
+// missingDriver stands in for a driver whose package the application
+// doesn't install, and fails each use with the reason.
+type missingDriver struct{ err error }
+
+func (d missingDriver) Push(context.Context, string, []byte, time.Duration) error { return d.err }
+
+func (d missingDriver) Reserve(context.Context, []string) (queue.Reserved, error) { return nil, d.err }
+
+func (d missingDriver) Clear(context.Context, string) (int64, error) { return 0, d.err }

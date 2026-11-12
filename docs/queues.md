@@ -5,6 +5,7 @@
 - [Configuration](#configuration)
     - [Drivers](#drivers)
     - [The jobs table](#the-jobs-table)
+    - [Redis](#redis)
 - [Creating jobs](#creating-jobs)
     - [Job names](#job-names)
     - [Debounced jobs](#debounced-jobs)
@@ -50,7 +51,7 @@
 
 While building your web application, you may have work that takes too long to do while a user waits, such as transcoding an uploaded podcast or sending a batch of emails. Queues let you hand that work to a worker as a job, so your application responds right away and the worker does the work a moment later, in another process.
 
-A job is a struct whose fields are the job's data, with a `Handle` method that does the work. Your handler dispatches the job with `r.Queue()`, and a worker that you start with `go run . queue:work` runs it. Laravel keeps queued jobs in your database, and the code that dispatches and handles jobs stays the same if you add a [driver of your own](#writing-a-driver).
+A job is a struct whose fields are the job's data, with a `Handle` method that does the work. Your handler dispatches the job with `r.Queue()`, and a worker that you start with `go run . queue:work` runs it. Laravel can keep queued jobs in your database or Redis, and the code that dispatches and handles jobs is the same for each, and for a [driver of your own](#writing-a-driver).
 
 For work that only needs to wait until the response is sent, and that may be lost if the server stops, [`r.OnFinish`](context.md#running-work-after-the-response) runs it in the same process without a queue. To run an [event's listener](events.md#queued-listeners) on the queue, register it with `laravel.ListenQueued`.
 
@@ -59,7 +60,7 @@ Some features queue their work for you. [Mail](mail.md#queueing-mail) and [notif
 <a name="connections-and-queues"></a>
 ### Connections and queues
 
-Before you dispatch a job, you need to know the difference between connections and queues. A connection is a backend that keeps jobs, such as your database. A queue is a named list of jobs on a connection, and a connection may have any number of them.
+Before you dispatch a job, you need to know the difference between connections and queues. A connection is a backend that keeps jobs, such as your database or a Redis server. A queue is a named list of jobs on a connection, and a connection may have any number of them.
 
 Every connection has a default queue, named `default`, and a job joins it unless you send the job to another queue. Separate queues let you prioritize work. For example, you may send urgent jobs to a `high` queue and have the worker run them first:
 
@@ -77,6 +78,7 @@ go run . queue:work --queue=high,default
 | `QUEUE_CONNECTION` | The default connection | `database`, or `sync` without a database |
 | `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE`, `DB_QUEUE` | The `database` connection's [database connection](database.md), table, and default queue | The default database, `jobs`, and `default` |
 | `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | Where [failed jobs](#failed-jobs) are kept | The default database and `failed_jobs` |
+| `REDIS_QUEUE_CONNECTION`, `REDIS_QUEUE` | The `redis` connection's [Redis connection](#redis) and default queue | `default` and `default` |
 
 The connections live in `cfg.Queue.Connections`. You may add your own, and several connections may use the same driver with different settings. This `reports` connection keeps its jobs in a `report_jobs` table on the `reporting` database connection:
 
@@ -97,6 +99,7 @@ Each connection uses one of these drivers:
 | Driver | Keeps jobs |
 | --- | --- |
 | `database` | In a [table](#the-jobs-table) on one of your database connections |
+| `redis` | In [Redis](#redis). Needs the `redisqueue` package |
 | `sync` | Nowhere. Each job runs as soon as you dispatch it, in the same process, and the dispatch returns its error |
 | `discard` | Nowhere. The driver discards each job |
 
@@ -113,6 +116,40 @@ go run . migrate
 ```
 
 If you change `DB_QUEUE_TABLE` or `DB_QUEUE_FAILED_TABLE`, change the table names in that migration too. If you'd rather not keep failed jobs at all, set `cfg.Queue.Failed.Discard = true`.
+
+<a name="redis"></a>
+### Redis
+
+When your workers take thousands of jobs a minute, or you'd rather not have them poll your database, you may keep jobs in Redis. The Redis driver lives in its own package, so applications that don't use it don't build the Redis client. Install `redisqueue.Package` in your application's options, then set `QUEUE_CONNECTION=redis`:
+
+```go
+import "github.com/laravel/go-framework/queue/redisqueue"
+
+laravel.Options{
+	Packages: []laravel.Package{redisqueue.Package{}},
+}
+```
+
+The `redis` connection uses the `default` Redis connection, which `REDIS_URL` and `REDIS_DB` set. It defaults to `redis://127.0.0.1:6379` and database 0. A database in the URL, such as the `2` in `redis://redis.internal:6379/2`, wins over `REDIS_DB`. Use `rediss://` for TLS.
+
+To keep jobs on another Redis server, add a Redis connection in `cfg.Redis.Connections` and set `REDIS_QUEUE_CONNECTION` to its name:
+
+```go
+cfg.Redis.Connections["queues"] = config.RedisConnection{URL: env.String("REDIS_QUEUES_URL", "redis://queues.internal:6379")}
+```
+
+Laravel doesn't prefix the queue's keys, so applications that share a Redis server need different databases. Failed jobs and [batches](#job-batches) still go to your database, so keep the [jobs table migration](#the-jobs-table) if you use them.
+
+<a name="blocking"></a>
+#### Blocking
+
+By default, a worker that finds no job waits for `--sleep` seconds before it checks again. With `BlockFor`, the worker instead waits on Redis for up to that long, and takes a job the moment it's pushed:
+
+```go
+redisQueue := cfg.Queue.Connections["redis"]
+redisQueue.BlockFor = 5 * time.Second
+cfg.Queue.Connections["redis"] = redisQueue
+```
 
 <a name="creating-jobs"></a>
 ## Creating jobs
@@ -900,7 +937,7 @@ Register it in `listeners.All` with `laravel.Listen(ReportFailedJob)`. Nothing w
 <a name="writing-a-driver"></a>
 ## Writing a driver
 
-A package may keep jobs somewhere else, such as Redis or Beanstalkd, by adding a driver. A driver implements `queue.Driver`, which pushes and reserves jobs, and its reserved jobs implement `queue.Reserved`, which renews, deletes, and releases a job that a worker reserved. The worker handles retries, timeouts, and failed jobs, so a driver only stores jobs and hands them out. The `queue.Driver` docs give the rules each method follows.
+A package may keep jobs somewhere else, such as Beanstalkd, by adding a driver. A driver implements `queue.Driver`, which pushes and reserves jobs, and its reserved jobs implement `queue.Reserved`, which renews, deletes, and releases a job that a worker reserved. The worker handles retries, timeouts, and failed jobs, so a driver only stores jobs and hands them out. The `queue.Driver` docs give the rules each method follows.
 
 An application adds a connection with a driver of its own in `Options.QueueConnections`, and a package with `Registrar.QueueConnection`:
 
@@ -916,6 +953,14 @@ func (p *Package) Register(app *laravel.Registrar) error {
 ```
 
 Set `QUEUE_CONNECTION=beanstalkd` to make it the default. A package's jobs go in `Registrar.Jobs`, alongside the application's `Options.Jobs`.
+
+`queuetest.TestDriver` checks that a driver keeps the contract that the worker relies on: the order jobs come out in, delays, attempts, releases, and reservations that lapsed and went to another worker. Run it against a real server in your driver's tests:
+
+```go
+func TestTheDriverKeepsTheContract(t *testing.T) {
+	queuetest.TestDriver(t, beanstalkd.New("127.0.0.1:11300"))
+}
+```
 
 <a name="testing"></a>
 ## Testing

@@ -1,5 +1,7 @@
 package config
 
+import "time"
+
 // Queue holds the queue's settings: its connections, and where failed jobs
 // and batches are kept.
 type Queue struct {
@@ -24,17 +26,25 @@ type Queue struct {
 // A QueueConnection is a backend that keeps jobs, and the queue its jobs
 // join by default.
 type QueueConnection struct {
-	// Driver keeps the connection's jobs: database, sync, or discard. A
-	// connection of the same name in laravel.Options.QueueConnections
-	// replaces this one, with a driver of its own.
+	// Driver keeps the connection's jobs: database, redis, sync, or
+	// discard. The redis driver needs redisqueue.Package in
+	// laravel.Options.Packages. A connection of the same name in
+	// laravel.Options.QueueConnections replaces this one, with a driver of
+	// its own.
 	Driver string
 	// Connection names the database connection of the database driver in
-	// [Database.Connections]. Empty means the default database.
+	// [Database.Connections], where empty means the default database, or
+	// the Redis connection of the redis driver in [Redis.Connections].
 	Connection string
 	// Table is the database driver's table.
 	Table string
 	// Queue is the queue that jobs join unless they name another.
 	Queue string
+	// BlockFor is how long a worker on the redis driver waits for a job to
+	// be pushed when none is available, so it takes the job as soon as
+	// it's pushed. Zero returns straight away, and the worker sleeps
+	// between polls.
+	BlockFor time.Duration
 }
 
 // FailedJobs says where jobs that fail for good are kept, so that
@@ -72,6 +82,11 @@ func queueFromEnv(env *Env) Queue {
 				Connection: env.String("DB_QUEUE_CONNECTION", ""),
 				Table:      env.String("DB_QUEUE_TABLE", "jobs"),
 				Queue:      env.String("DB_QUEUE", "default"),
+			},
+			"redis": {
+				Driver:     "redis",
+				Connection: env.String("REDIS_QUEUE_CONNECTION", "default"),
+				Queue:      env.String("REDIS_QUEUE", "default"),
 			},
 			"sync":    {Driver: "sync", Queue: "default"},
 			"discard": {Driver: "discard", Queue: "default"},

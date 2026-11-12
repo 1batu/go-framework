@@ -380,9 +380,10 @@ func (a *App) Features() *feature.Features {
 	return a.kernel.Features.Fresh()
 }
 
-// Close closes the application's database connections.
+// Close closes the application's database connections, and the queue
+// drivers that hold connections of their own, such as Redis clients.
 func (a *App) Close() error {
-	errs := []error{a.kernel.DB.Close()}
+	errs := []error{a.kernel.DB.Close(), a.kernel.Queue.Close()}
 	for _, conn := range a.kernel.Connections {
 		errs = append(errs, conn.Close())
 	}

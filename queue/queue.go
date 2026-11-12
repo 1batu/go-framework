@@ -18,6 +18,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"reflect"
@@ -66,7 +67,8 @@ type Config struct {
 }
 
 // A Connection is a backend that keeps jobs, and the queue its jobs join by
-// default.
+// default. A driver that holds connections of its own, such as a Redis
+// client, implements [io.Closer], and [Queue.Close] closes it.
 type Connection struct {
 	Driver Driver
 	Queue  string
@@ -175,6 +177,23 @@ func (q *Queue) Delay(d time.Duration) *Queue {
 	copied.delay = d
 
 	return &copied
+}
+
+// Close closes the drivers of q's connections that implement [io.Closer],
+// once each. laravel.App.Close calls it.
+func (q *Queue) Close() error {
+	var errs []error
+	closed := map[io.Closer]bool{}
+	for _, name := range slices.Sorted(maps.Keys(q.shared.cfg.Connections)) {
+		closer, ok := q.shared.cfg.Connections[name].Driver.(io.Closer)
+		if !ok || closed[closer] {
+			continue
+		}
+		closed[closer] = true
+		errs = append(errs, closer.Close())
+	}
+
+	return errors.Join(errs...)
 }
 
 // DefaultConnection names the connection that jobs go to unless they name

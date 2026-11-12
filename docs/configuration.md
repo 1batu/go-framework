@@ -115,6 +115,7 @@ Treat the configuration as read-only once the application is built. Every reques
 | `Mail.Mailer` | `MAIL_MAILER` | `log` | The [mailer](mail.md#mailers) that email goes through. |
 | `Mail.FromAddress` | `MAIL_FROM_ADDRESS` | `hello@example.com` | The sender of every email that doesn't name its own. |
 | `Queue.Default` | `QUEUE_CONNECTION` | `database` when `DATABASE_URL` is set, otherwise `sync` | Where [jobs](queues.md#connections-and-queues) are pushed. |
+| `Redis.Connections["default"]` | `REDIS_URL`, `REDIS_DB` | `redis://127.0.0.1:6379`, database 0 | The Redis server that the [redis queue](queues.md#redis) uses. |
 
 The `config` package's documentation lists every field with the variable it reads, and each feature's guide covers its own settings.
 
