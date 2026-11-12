@@ -13,16 +13,20 @@ import (
 	"testing/synctest"
 	"time"
 
+	goredis "github.com/redis/go-redis/v9"
+
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/mysql"
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/redis"
 )
 
 // each runs test on a memory store, and on a database store on SQLite, and
 // on PostgreSQL and MySQL when OMEGA_TEST_POSTGRES_URL and
-// OMEGA_TEST_MYSQL_URL are set. expire makes every value and lock expire,
+// OMEGA_TEST_MYSQL_URL are set, and on a Redis store when
+// OMEGA_TEST_REDIS_URL is set. expire makes every value and lock expire,
 // as time passing would.
 func each(t *testing.T, test func(t *testing.T, c *cache.Cache, expire func())) {
 	t.Helper()
@@ -54,6 +58,40 @@ func each(t *testing.T, test func(t *testing.T, c *cache.Cache, expire func())) 
 			test(t, cache.New(cache.NewDatabaseStore(conn, "cachetest_cache", "cachetest_locks"), "app_"), expire)
 		})
 	}
+
+	t.Run("redis", func(t *testing.T) {
+		url := os.Getenv("OMEGA_TEST_REDIS_URL")
+		if url == "" {
+			t.Skip("OMEGA_TEST_REDIS_URL isn't set")
+		}
+		// Databases 12 and 13 are this package's alone, since other
+		// packages' tests run at the same time.
+		values, locks := redisClient(t, url, 12), redisClient(t, url, 13)
+		expire := func() {
+			for _, client := range []*goredis.Client{values, locks} {
+				if err := client.FlushDB(t.Context()).Err(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		expire()
+
+		test(t, cache.New(redis.NewCacheStore(values, locks), "app_"), expire)
+	})
+}
+
+func redisClient(t *testing.T, url string, db int) *goredis.Client {
+	t.Helper()
+
+	options, err := goredis.ParseURL(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	options.DB = db
+	client := goredis.NewClient(options)
+	t.Cleanup(func() { _ = client.Close() })
+
+	return client
 }
 
 func open(t *testing.T, url string) *db.DB {

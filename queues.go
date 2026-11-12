@@ -6,19 +6,23 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"sync"
+	"time"
 
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/queue"
+	"github.com/laravel/go-framework/queue/redisqueue"
 	"github.com/laravel/go-framework/queue/sqsqueue"
+	"github.com/laravel/go-framework/redis"
 )
 
 // newQueue builds the application's queue from config.Queue: a database
 // connection keeps its jobs on its database connection, and failed jobs
 // and batches go to the database. Options.QueueConnections and the
 // packages' connections add their own.
-func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, appCache *cache.Cache, logger *slog.Logger, app *App, jobs []any, packages map[string]queue.Connection, options Options) (*queue.Queue, error) {
+func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, redisConnections *redis.Connections, appCache *cache.Cache, logger *slog.Logger, app *App, jobs []any, packages map[string]queue.Connection, options Options) (*queue.Queue, error) {
 	hasDB := options.DB != nil || cfg.Database.URL != ""
 	database := func(variable, name string) (*db.DB, error) {
 		if name == "" {
@@ -48,6 +52,17 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 			queueConnections[name] = queue.Connection{Driver: queue.SyncDriver, Queue: c.Queue}
 		case "discard":
 			queueConnections[name] = queue.Connection{Driver: queue.DiscardDriver, Queue: c.Queue}
+		case "redis":
+			// Every application has a redis connection, so the client is
+			// made on its first use, and an application without Redis makes
+			// none. One whose Redis connection isn't configured fails when
+			// the application uses it.
+			if _, ok := cfg.Redis.Connections[c.Connection]; !ok {
+				err := fmt.Errorf("laravel: the queue connection %s uses the Redis connection %q, which isn't in config.Redis.Connections", name, c.Connection)
+				queueConnections[name] = queue.Connection{Driver: queue.Unavailable(err), Queue: c.Queue}
+				continue
+			}
+			queueConnections[name] = queue.Connection{Driver: newRedisQueue(redisConnections, c.Connection, c.BlockFor), Queue: c.Queue}
 		default:
 			if _, ok := options.QueueConnections[name]; ok {
 				continue
@@ -55,12 +70,7 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 			if _, ok := packages[name]; ok {
 				continue
 			}
-			if c.Driver == "redis" {
-				missing := fmt.Errorf("laravel: the queue connection %s has the redis driver, which needs redisqueue.Package{} in Options.Packages", name)
-				queueConnections[name] = queue.Connection{Driver: queue.Unavailable(missing), Queue: c.Queue}
-				continue
-			}
-			errs = append(errs, fmt.Errorf("laravel: the queue connection %s has the driver %q, which isn't a queue driver: use database, sqs, sync, or discard, or set Options.QueueConnections[%q] to a driver of your own", name, c.Driver, name))
+			errs = append(errs, fmt.Errorf("laravel: the queue connection %s has the driver %q, which isn't a queue driver: use database, redis, sqs, sync, or discard, or set Options.QueueConnections[%q] to a driver of your own", name, c.Driver, name))
 		}
 	}
 	maps.Copy(queueConnections, packages)
@@ -108,8 +118,8 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 
 // checkQueueConnections fails when BROADCAST_QUEUE_CONNECTION or
 // MAIL_QUEUE_CONNECTION names a queue connection that can't take jobs,
-// such as one the queue doesn't have, or a redis connection without
-// redisqueue.Package{}.
+// such as one the queue doesn't have, or a redis connection whose Redis
+// connection isn't configured.
 func checkQueueConnections(cfg *config.Config, q *queue.Queue) error {
 	if q == nil {
 		return nil
@@ -128,4 +138,66 @@ func checkQueueConnections(cfg *config.Config, q *queue.Queue) error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// redisQueue is a redis queue driver that makes its Redis client the first
+// time it's used.
+type redisQueue struct {
+	driver func() (*redisqueue.Driver, error)
+}
+
+func newRedisQueue(connections *redis.Connections, name string, blockFor time.Duration) redisQueue {
+	return redisQueue{driver: sync.OnceValues(func() (*redisqueue.Driver, error) {
+		client, err := connections.Client(name)
+		if err != nil {
+			return nil, err
+		}
+
+		return redisqueue.New(client, blockFor), nil
+	})}
+}
+
+func (q redisQueue) Push(ctx context.Context, name string, payload []byte, delay time.Duration) error {
+	d, err := q.driver()
+	if err != nil {
+		return err
+	}
+
+	return d.Push(ctx, name, payload, delay)
+}
+
+func (q redisQueue) PushBulk(ctx context.Context, name string, payloads [][]byte) error {
+	d, err := q.driver()
+	if err != nil {
+		return err
+	}
+
+	return d.PushBulk(ctx, name, payloads)
+}
+
+func (q redisQueue) Reserve(ctx context.Context, queues []string) (queue.Reserved, error) {
+	d, err := q.driver()
+	if err != nil {
+		return nil, err
+	}
+
+	return d.Reserve(ctx, queues)
+}
+
+func (q redisQueue) Clear(ctx context.Context, name string) (int64, error) {
+	d, err := q.driver()
+	if err != nil {
+		return 0, err
+	}
+
+	return d.Clear(ctx, name)
+}
+
+func (q redisQueue) Sizes(ctx context.Context, name string) (queue.Sizes, error) {
+	d, err := q.driver()
+	if err != nil {
+		return queue.Sizes{}, err
+	}
+
+	return d.Sizes(ctx, name)
 }

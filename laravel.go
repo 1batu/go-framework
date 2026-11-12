@@ -38,6 +38,7 @@ import (
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
+	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/session"
@@ -83,8 +84,8 @@ type Options struct {
 	// Drivers are the database drivers the application may connect with,
 	// such as postgres.Driver. DATABASE_URL's scheme picks one.
 	Drivers []db.Driver
-	// Cache is the store the cache keeps its values in, such as a Redis
-	// store of your own. Nil uses the store that CACHE_STORE names.
+	// Cache is the store the cache keeps its values in, such as a store of
+	// your own. Nil uses the store that CACHE_STORE names.
 	Cache cache.Store
 	// Migrations are the application's migrations, which the migrate
 	// commands run. The skeleton lists them in database/migrations.
@@ -232,9 +233,10 @@ func New(options Options) (*App, error) {
 	connections, connectionsErr := openConnections(cfg, logger, options.Drivers)
 
 	cacheConn, cacheConnErr := storeConnection(conn, connections, "DB_CACHE_CONNECTION", cfg.Cache.Connection)
-	appCache, cacheErr := cacheStore(cfg, cacheConn, options.Cache)
+	redisConnections := redis.New(cfg.Redis)
+	appCache, cacheErr := cacheStore(cfg, cacheConn, redisConnections, options.Cache)
 	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
-	m, sessionsErr := newMiddleware(cfg, sessionConn, packages.middleware, options.Middleware)
+	m, sessionsErr := newMiddleware(cfg, sessionConn, redisConnections, packages.middleware, options.Middleware)
 	featureConn, featureConnErr := storeConnection(conn, connections, "DB_FEATURE_CONNECTION", cfg.Features.Connection)
 	appFeatures, featuresErr := newFeatures(cfg, featureConn, slices.Concat(packages.features, options.Features), options.FeatureStore)
 	disks, storageErr := storage.New(cfg.Filesystems, cfg.App.BasePath, logger)
@@ -307,7 +309,7 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
 	mailer, mailErr := newMailer(cfg, logger, router, disks, app, packages.mailers, options)
 	notifier, notifierErr := notification.New(notification.Options{
@@ -323,6 +325,7 @@ func New(options Options) (*App, error) {
 		for _, other := range connections {
 			_ = other.Close()
 		}
+		_ = redisConnections.Close()
 		return nil, err
 	}
 
@@ -344,6 +347,7 @@ func New(options Options) (*App, error) {
 
 			DB:          conn,
 			Connections: connections,
+			Redis:       redisConnections,
 			Cache:       appCache,
 
 			Features:  appFeatures,
@@ -400,6 +404,14 @@ func (a *App) Connection(name string) *db.DB {
 	return a.kernel.Connection(name)
 }
 
+// Redis returns the client of the application's Redis connection named
+// name, for code that runs outside a request, such as a command or a job.
+// Handlers use [web.Request.Redis]. It panics when config.Redis.Connections
+// has no connection named name, or when the connection's URL is invalid.
+func (a *App) Redis(name string) *redis.Client {
+	return a.kernel.RedisClient(name)
+}
+
 // Cache returns the application's cache, for code that runs outside a
 // request, such as a command. Handlers use [web.Request.Cache].
 func (a *App) Cache() *cache.Cache {
@@ -414,11 +426,11 @@ func (a *App) Features() *feature.Features {
 	return a.kernel.Features.Fresh()
 }
 
-// Close closes the application's database connections, the queue
-// drivers that hold connections of their own, such as Redis clients, and
-// the daily log file.
+// Close closes the application's database and Redis connections, the
+// queue drivers that hold connections of their own, and the daily log
+// file.
 func (a *App) Close() error {
-	errs := []error{a.kernel.DB.Close(), a.kernel.Queue.Close()}
+	errs := []error{a.kernel.DB.Close(), a.kernel.Queue.Close(), a.kernel.Redis.Close()}
 	for _, conn := range a.kernel.Connections {
 		errs = append(errs, conn.Close())
 	}
@@ -635,8 +647,8 @@ func (m *Middleware) Remove(middleware ...web.Middleware) {
 
 // newMiddleware returns Laravel's default middleware as the packages, then
 // the Middleware option, change it.
-func newMiddleware(cfg *config.Config, conn *db.DB, packages []func(m *Middleware), change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
-	store, err := sessionStore(cfg, conn)
+func newMiddleware(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages []func(m *Middleware), change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
+	store, err := sessionStore(cfg, conn, redisConnections)
 	m := &Middleware{
 		Global: web.Stack{
 			middleware.TrustHosts{},
@@ -687,23 +699,55 @@ func storeConnection(conn *db.DB, connections map[string]*db.DB, variable, name 
 // cacheStore returns the cache with the application's own store, or else
 // the store CACHE_STORE names. A nil conn means the application has no
 // database.
-func cacheStore(cfg *config.Config, conn *db.DB, own cache.Store) (*cache.Cache, error) {
-	store := own
-	switch name := cfg.Cache.Store; {
-	case store != nil:
-	case name == "memory":
-		store = cache.NewMemoryStore()
-	case name == "database" && conn == nil:
-		return nil, errors.New("laravel: CACHE_STORE is set to database, but the application has no database: set DATABASE_URL")
-	case name == "database":
-		store = cache.NewDatabaseStore(conn, cfg.Cache.Table, cfg.Cache.LockTable)
-	case name == "discard":
-		store = cache.DiscardStore{}
-	default:
-		return nil, fmt.Errorf("laravel: CACHE_STORE is set to %q, which isn't a cache store: use memory, database, or discard, or set Options.Cache to a store of your own", name)
+func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, own cache.Store) (*cache.Cache, error) {
+	if own != nil {
+		return cache.New(own, cfg.Cache.Prefix), nil
+	}
+	if cfg.Cache.Store != "failover" {
+		store, err := namedCacheStore(cfg, conn, redisConnections, cfg.Cache.Store, "CACHE_STORE is set to")
+		return cache.New(store, cfg.Cache.Prefix), err
 	}
 
-	return cache.New(store, cfg.Cache.Prefix), nil
+	if len(cfg.Cache.FailoverStores) == 0 {
+		return nil, errors.New("laravel: CACHE_STORE is set to failover, but config.Cache.FailoverStores lists no stores")
+	}
+	var stores []cache.Store
+	var errs []error
+	for _, name := range cfg.Cache.FailoverStores {
+		store, err := namedCacheStore(cfg, conn, redisConnections, name, "CACHE_FAILOVER_STORES lists")
+		stores = append(stores, store)
+		errs = append(errs, err)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+
+	return cache.New(cache.NewFailoverStore(stores...), cfg.Cache.Prefix), nil
+}
+
+// namedCacheStore returns the store called name. Setting says where the
+// name came from, such as "CACHE_STORE is set to", for the error.
+func namedCacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, name, setting string) (cache.Store, error) {
+	switch {
+	case name == "memory":
+		return cache.NewMemoryStore(), nil
+	case name == "database" && conn == nil:
+		return nil, fmt.Errorf("laravel: %s database, but the application has no database: set DATABASE_URL", setting)
+	case name == "database":
+		return cache.NewDatabaseStore(conn, cfg.Cache.Table, cfg.Cache.LockTable), nil
+	case name == "redis":
+		values, valuesErr := redisConnections.Client(cfg.Cache.RedisConnection)
+		locks, locksErr := redisConnections.Client(cfg.Cache.RedisLockConnection)
+		if err := errors.Join(valuesErr, locksErr); err != nil {
+			return nil, fmt.Errorf("laravel: %s redis, but REDIS_CACHE_CONNECTION or REDIS_CACHE_LOCK_CONNECTION can't be used: %w", setting, err)
+		}
+
+		return redis.NewCacheStore(values, locks), nil
+	case name == "discard":
+		return cache.DiscardStore{}, nil
+	default:
+		return nil, fmt.Errorf("laravel: %s %q, which isn't a cache store: use memory, database, redis, failover, or discard, or set Options.Cache to a store of your own", setting, name)
+	}
 }
 
 // newFeatures returns the application's features, in its own store or else
@@ -728,7 +772,7 @@ func newFeatures(cfg *config.Config, conn *db.DB, flags []feature.Definition, st
 // sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
 // driver, which keeps each session in its own cookie. A nil conn means the
 // application has no database.
-func sessionStore(cfg *config.Config, conn *db.DB) (session.Store, error) {
+func sessionStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections) (session.Store, error) {
 	switch driver := cfg.Session.Driver; driver {
 	case "cookie":
 		return nil, nil
@@ -744,8 +788,15 @@ func sessionStore(cfg *config.Config, conn *db.DB) (session.Store, error) {
 		return session.NewFileStore(dir, cfg.Session.Lifetime), nil
 	case "memory":
 		return session.NewMemoryStore(cfg.Session.Lifetime), nil
+	case "redis":
+		client, err := redisConnections.Client(cmp.Or(cfg.Session.Connection, "default"))
+		if err != nil {
+			return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to redis, but SESSION_CONNECTION can't be used: %w", err)
+		}
+
+		return redis.NewSessionStore(client, cfg.Cache.Prefix, cfg.Session.Lifetime), nil
 	default:
-		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, database, or memory, or replace the StartSession middleware with one that has your store", driver)
+		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, database, redis, or memory, or replace the StartSession middleware with one that has your store", driver)
 	}
 }
 

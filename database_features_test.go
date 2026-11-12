@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -338,7 +339,7 @@ func TestThrottleCountsInTheDatabaseStore(t *testing.T) {
 
 func TestAStoreOfTheApplicationsOwnReplacesCacheStore(t *testing.T) {
 	cfg := laraveltest.Config()
-	cfg.Cache.Store = "redis"
+	cfg.Cache.Store = "memcached"
 	own := cache.NewMemoryStore()
 
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Cache: own, Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
@@ -357,11 +358,39 @@ func TestAStoreOfTheApplicationsOwnReplacesCacheStore(t *testing.T) {
 }
 
 func TestAnUnknownCacheStoreStopsTheApplication(t *testing.T) {
-	cfg := laraveltest.Config()
-	cfg.Cache.Store = "redis"
+	for _, test := range []struct {
+		store    string
+		failover []string
+		want     string
+	}{
+		{"memcached", nil, `laravel: CACHE_STORE is set to "memcached", which isn't a cache store: use memory, database, redis, failover, or discard, or set Options.Cache to a store of your own`},
+		{"failover", []string{"memory", "memcached"}, `laravel: CACHE_FAILOVER_STORES lists "memcached", which isn't a cache store`},
+		{"failover", []string{"failover"}, `laravel: CACHE_FAILOVER_STORES lists "failover", which isn't a cache store`},
+		{"failover", []string{"database", "memory"}, `laravel: CACHE_FAILOVER_STORES lists database, but the application has no database`},
+	} {
+		cfg := laraveltest.Config()
+		cfg.Cache.Store, cfg.Cache.FailoverStores = test.store, test.failover
 
-	_, err := laravel.New(laravel.Options{Config: cfg})
-	if err == nil || err.Error() != `laravel: CACHE_STORE is set to "redis", which isn't a cache store: use memory, database, or discard, or set Options.Cache to a store of your own` {
-		t.Errorf("New returned %v", err)
+		_, err := laravel.New(laravel.Options{Config: cfg})
+		if err == nil || !strings.HasPrefix(err.Error(), test.want) {
+			t.Errorf("with %s over %v, New returned %v, want %s", test.store, test.failover, err, test.want)
+		}
+	}
+}
+
+func TestTheFailoverStoreKeepsValuesInItsFirstStoreThatWorks(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Cache.Store, cfg.Cache.FailoverStores = "failover", []string{"discard", "memory"}
+	ctx := t.Context()
+	c := laraveltest.New(t, laravel.Options{Config: cfg}).App().Cache()
+
+	if _, ok := c.Store().(*cache.FailoverStore); !ok {
+		t.Fatalf("the cache keeps values in a %T, want a failover store", c.Store())
+	}
+	if err := c.Put(ctx, "theme", "dark", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if has, err := c.Has(ctx, "theme"); has || err != nil {
+		t.Errorf("the value reached the second store while the first worked (%v)", err)
 	}
 }

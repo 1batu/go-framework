@@ -102,7 +102,7 @@ Each connection uses one of these drivers:
 | Driver | Keeps jobs |
 | --- | --- |
 | `database` | In a [table](#the-jobs-table) on one of your database connections |
-| `redis` | In [Redis](#redis). Needs the `redisqueue` package |
+| `redis` | In [Redis](#redis) |
 | `sqs` | In [Amazon SQS](#amazon-sqs) queues |
 | `cloud` | In [Laravel Cloud](#laravel-cloud)'s managed queues, which Laravel Cloud configures |
 | `sync` | Nowhere. Each job runs as soon as you dispatch it, in the same process, and the dispatch returns its error |
@@ -125,17 +125,9 @@ If you change `DB_QUEUE_TABLE` or `DB_QUEUE_FAILED_TABLE`, change the table name
 <a name="redis"></a>
 ### Redis
 
-When your workers take thousands of jobs a minute, or you'd rather not have them poll your database, you may keep jobs in Redis. The Redis driver lives in its own package, so applications that don't use it don't build the Redis client. Install `redisqueue.Package` in your application's options, then set `QUEUE_CONNECTION=redis`:
+When your workers take thousands of jobs a minute, or you'd rather not have them poll your database, you may keep jobs in Redis. Set `QUEUE_CONNECTION=redis`.
 
-```go
-import "github.com/laravel/go-framework/queue/redisqueue"
-
-laravel.Options{
-	Packages: []laravel.Package{redisqueue.Package{}},
-}
-```
-
-The `redis` connection uses the `default` Redis connection, which `REDIS_URL` and `REDIS_DB` set. It defaults to `redis://127.0.0.1:6379` and database 0. A database in the URL, such as the `2` in `redis://redis.internal:6379/2`, wins over `REDIS_DB`. Use `rediss://` for TLS.
+The `redis` connection uses the `default` [Redis connection](redis.md#connections), which `REDIS_URL` and `REDIS_DB` set. It defaults to `redis://127.0.0.1:6379` and database 0.
 
 To keep jobs on another Redis server, add a Redis connection in `cfg.Redis.Connections` and set `REDIS_QUEUE_CONNECTION` to its name:
 

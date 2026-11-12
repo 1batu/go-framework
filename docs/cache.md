@@ -3,6 +3,8 @@
 - [Introduction](#introduction)
 - [Configuration](#configuration)
     - [The database store](#the-database-store)
+    - [The Redis store](#the-redis-store)
+    - [The failover store](#the-failover-store)
 - [Using the cache](#using-the-cache)
     - [Retrieving items](#retrieving-items)
     - [Retrieve and store](#retrieve-and-store)
@@ -57,9 +59,11 @@ func Show(r *web.Request) *web.Response {
 | --- | --- |
 | `memory` | In each process's memory, for as long as the process runs. The default. |
 | `database` | In a database table that every server shares. See [The database store](#the-database-store). |
+| `redis` | In Redis, which every server shares. See [The Redis store](#the-redis-store). |
+| `failover` | In the first of several stores that works. See [The failover store](#the-failover-store). |
 | `discard` | Nowhere. Every read misses, which turns caching off. |
 
-The `memory` store is fine while your application runs on one server. Once you run several servers that should share cached values, [locks](#atomic-locks), and [rate limits](rate-limiting.md), switch to the `database` store:
+The `memory` store is fine while your application runs on one server. Once you run several servers that should share cached values, [locks](#atomic-locks), and [rate limits](rate-limiting.md), switch to the `database` store, or to `redis` when you run a Redis server:
 
 ```ini
 CACHE_STORE=database
@@ -101,6 +105,31 @@ func createCacheTable(ctx context.Context, tx *db.DB) error {
 ```
 
 `DB_CACHE_TABLE` and `DB_CACHE_LOCK_TABLE` name other tables. To keep the cache on another database, add the database to [`cfg.Database.Connections`](database.md#using-more-than-one-database) and name it in `DB_CACHE_CONNECTION`. The store deletes expired rows for you, so you don't need to schedule a cleanup.
+
+<a name="the-redis-store"></a>
+### The Redis store
+
+Redis keeps values in memory, so reads and writes are faster than a database's, and it expires each value by itself. Set the store, and the [Redis connections](redis.md#connections) do the rest:
+
+```ini
+CACHE_STORE=redis
+```
+
+The store keeps values on the `cache` [Redis connection](redis.md#connections), which uses database 1 unless `REDIS_CACHE_DB` says otherwise, and locks on the `default` connection. Flushing the cache empties the cache connection's database, so keep your own keys elsewhere. Locks stay on `default`, so a flush doesn't release them. `REDIS_CACHE_CONNECTION` and `REDIS_CACHE_LOCK_CONNECTION` name other connections.
+
+<a name="the-failover-store"></a>
+### The failover store
+
+When the cache's server goes down, every request that reads the cache fails with it. The `failover` store keeps values in the first of several stores that works, so the cache carries on in the next store during an outage:
+
+```ini
+CACHE_STORE=failover
+CACHE_FAILOVER_STORES=redis,database
+```
+
+`CACHE_FAILOVER_STORES` lists the stores in order. It defaults to `database,memory`. When a store fails, the store tries the next, logs a warning, and skips the failed store for 10 seconds before trying it again. The last store is always tried, so a full outage returns its error.
+
+Locks stay in the first store and don't fail over. A lock taken in the second store during an outage would let another process take the same lock in the first store once it recovers, so taking a lock fails while the first store is down.
 
 <a name="using-the-cache"></a>
 ## Using the cache
@@ -341,7 +370,7 @@ When the lock has expired and nobody else has taken it, `Refresh` takes it again
 <a name="cache-stores-of-your-own"></a>
 ## Cache stores of your own
 
-To keep values in a backend that Laravel has no store for, such as Redis, implement `cache.Store`. A store keeps encoded values by key. `cache.Cache` handles the prefix and JSON for you:
+To keep values in a backend that Laravel has no store for, such as Memcached or DynamoDB, implement `cache.Store`. A store keeps encoded values by key. `cache.Cache` handles the prefix and JSON for you:
 
 ```go
 type Store interface {
@@ -358,17 +387,17 @@ type Store interface {
 
 Each method's Go doc comment says what it must do. `CompareAndSwap` must check and write in one step, because `Add` and [rate limiting](rate-limiting.md) depend on it.
 
-Give the store to your application in the `Cache` option of `bootstrap/app.go`. Laravel adds the prefix, and handlers reach the store through `r.Cache()` as before. In this example, `redis` is the client that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
+Give the store to your application in the `Cache` option of `bootstrap/app.go`. Laravel adds the prefix, and handlers reach the store through `r.Cache()` as before. In this example, `memcached` is the client that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
 
 ```go
 return laravel.Options{
 	// ...
 
-	Cache: stores.RedisStore{Client: redis},
+	Cache: stores.MemcachedStore{Client: memcached},
 }
 ```
 
-With the `Cache` option set, `CACHE_STORE` is ignored.
+With the `Cache` option set, `CACHE_STORE` is ignored. To use your store as one of the failover store's, wrap them yourself, as in `Cache: cache.NewFailoverStore(stores.MemcachedStore{Client: memcached}, cache.NewMemoryStore())`.
 
 <a name="testing"></a>
 ## Testing

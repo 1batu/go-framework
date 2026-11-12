@@ -49,7 +49,7 @@ type Config struct {
 // Cache holds the cache's settings.
 type Cache struct {
 	// Store is where cached values are kept, from CACHE_STORE: memory,
-	// database, or discard.
+	// database, redis, failover, or discard.
 	Store string
 	// Connection names the database store's connection in
 	// [Database.Connections], from DB_CACHE_CONNECTION. Empty means the
@@ -64,6 +64,19 @@ type Cache struct {
 	// LockTable is the database store's table for locks, from
 	// DB_CACHE_LOCK_TABLE.
 	LockTable string
+	// RedisConnection names the redis store's connection in
+	// [Redis.Connections], from REDIS_CACHE_CONNECTION. The default is
+	// cache, which keeps values in their own database, so flushing the
+	// cache leaves the application's other keys alone.
+	RedisConnection string
+	// RedisLockConnection names the connection that the redis store keeps
+	// locks on, from REDIS_CACHE_LOCK_CONNECTION. The default is default,
+	// so flushing the cache doesn't release locks.
+	RedisLockConnection string
+	// FailoverStores are the stores that the failover store tries in
+	// order, from CACHE_FAILOVER_STORES, such as redis,database. The
+	// default is database,memory.
+	FailoverStores []string
 }
 
 // App holds the settings that describe the application itself.
@@ -144,11 +157,12 @@ type Server struct {
 // Path, Domain, Secure, and SameSite.
 type Session struct {
 	// Driver is where session data is kept, from SESSION_DRIVER: cookie,
-	// file, database, or memory.
+	// file, database, redis, or memory.
 	Driver string
 	// Connection names the database driver's connection in
-	// [Database.Connections], from SESSION_CONNECTION. Empty means the
-	// default database.
+	// [Database.Connections], or the redis driver's in
+	// [Redis.Connections], from SESSION_CONNECTION. Empty means the default
+	// database, or the default Redis connection.
 	Connection string
 	// Table is the database driver's table, from SESSION_TABLE.
 	Table string
@@ -244,6 +258,10 @@ func FromEnv(env *Env) *Config {
 			Prefix:     env.String("CACHE_PREFIX", slug(name)+"_cache_"),
 			Table:      env.String("DB_CACHE_TABLE", "cache"),
 			LockTable:  env.String("DB_CACHE_LOCK_TABLE", "cache_locks"),
+
+			RedisConnection:     env.String("REDIS_CACHE_CONNECTION", "cache"),
+			RedisLockConnection: env.String("REDIS_CACHE_LOCK_CONNECTION", "default"),
+			FailoverStores:      failoverStores(env),
 		},
 		Log: logFromEnv(env),
 		Inertia: Inertia{
@@ -353,4 +371,18 @@ func slug(name string) string {
 	})
 
 	return strings.Join(words, "_")
+}
+
+// failoverStores returns the stores in CACHE_FAILOVER_STORES, in lower case,
+// or database then memory.
+func failoverStores(env *Env) []string {
+	stores := env.List("CACHE_FAILOVER_STORES")
+	if len(stores) == 0 {
+		return []string{"database", "memory"}
+	}
+	for i, store := range stores {
+		stores[i] = strings.ToLower(store)
+	}
+
+	return stores
 }
