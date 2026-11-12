@@ -40,7 +40,10 @@ type S3Disk struct {
 	Bucket string
 	// Region is the bucket's region, from AWS_DEFAULT_REGION. Empty means the region
 	// the AWS SDKs find: AWS_REGION, the AWS profile's region, or the EC2
-	// instance's region, and otherwise us-east-1.
+	// instance's region, and otherwise us-east-1. A disk with an Endpoint
+	// never asks the instance metadata service. The disk looks the region
+	// up on its first request, and when the metadata service fails to
+	// answer, it uses us-east-1 and asks again a minute later.
 	Region string
 	// Endpoint is the service's URL, from AWS_ENDPOINT, for a service other
 	// than Amazon S3. Empty means Amazon S3.
@@ -55,7 +58,13 @@ type S3Disk struct {
 	// secret access key, the disk finds credentials as the AWS SDKs do: in
 	// the environment, the shared config and credentials files, a web
 	// identity token, the ECS container endpoint, and the EC2 instance
-	// metadata service.
+	// metadata service. A profile may hold keys, assume a role with
+	// role_arn and source_profile, use an aws sso login, or run a
+	// credential_process. The disk fetches new temporary credentials a few
+	// minutes before they expire, and refreshes an SSO login's token as the
+	// AWS command line tool does, writing it back to ~/.aws/sso/cache. When
+	// it finds no credentials, the disk's operations fail with an error
+	// that lists where it looked, but the application still starts.
 	Credentials AWSCredentials
 }
 

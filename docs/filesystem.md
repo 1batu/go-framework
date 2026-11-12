@@ -42,7 +42,8 @@ Files live on named disks. Each disk is a directory on your server or a bucket i
 ```go
 // bootstrap/app.go
 func Options() laravel.Options {
-	cfg := config.FromEnv(config.ReadEnv(config.Root()))
+	env := config.ReadEnv(config.Root())
+	cfg := config.FromEnv(env)
 	cfg.Filesystems.Disks["documents"] = config.LocalDisk{Root: "storage/app/documents"}
 
 	return laravel.Options{
@@ -51,8 +52,6 @@ func Options() laravel.Options {
 	}
 }
 ```
-
-The application checks the disks when it starts, and stops with a list of the problems it finds, such as two disks with the same mount or a `FILESYSTEM_DISK` that names no disk.
 
 <a name="the-public-disk"></a>
 ### The public disk
@@ -110,7 +109,7 @@ AWS_URL=https://pub-<HASH>.r2.dev
 
 Set `AWS_URL` to the bucket's public URL, its `r2.dev` address or a custom domain you've connected, so `URL` returns links that browsers can open. [Temporary URLs](#temporary-urls) are signed for R2's API, so they point at the `AWS_ENDPOINT` host rather than `AWS_URL`, and they work on a private bucket. To let browsers upload to a `TemporaryUploadURL`, add a CORS rule to the bucket in Cloudflare's dashboard that allows `PUT` from your application's origin, with the `Content-Type` header.
 
-To add another S3 disk, such as a second bucket, add a `config.S3Disk`:
+To add another S3 disk, such as a second bucket, add a `config.S3Disk` in `bootstrap/app.go`, and read its keys from the `env` that your configuration came from:
 
 ```go
 cfg.Filesystems.Disks["documents"] = config.S3Disk{
@@ -142,23 +141,9 @@ AWS_PROFILE=acme-staging
 AWS_BUCKET=acme-staging-uploads
 ```
 
-To assume a role from another profile's keys, such as a deploy role in a second account, name the role and its source in `~/.aws/config`:
+Laravel refreshes temporary credentials before they expire, including a login from `aws sso login`. When it finds no credentials, or your SSO session has ended, the disk's operations fail with an error that says where it looked or tells you to log in again. The application still starts, so a machine that never uses S3 needn't have credentials. A profile that needs an MFA code can't sign a server's requests.
 
-```ini
-[profile acme-staging]
-role_arn = arn:aws:iam::123456789012:role/uploads
-source_profile = acme
-region = eu-west-1
-```
-
-Laravel keeps the credentials it finds and fetches new ones a few minutes before they expire, so temporary credentials never interrupt requests. When it finds none, the disk's operations fail with an error that lists where it looked. A machine that never uses S3 needn't have credentials: the application still starts, and only the disk's operations fail.
-
-A login from `aws sso login` lasts as long as your SSO administrator allows, eight hours by default. Laravel refreshes the login's short-lived token as the AWS command line tool does, and writes the new token back to `~/.aws/sso/cache`. When the session itself ends, the disk's operations fail with an error that tells you to run `aws sso login` again.
-
-> [!NOTE]
-> A profile that needs an MFA code can't sign a server's requests.
-
-The region works the same way. `AWS_DEFAULT_REGION` sets it when you give it one. Otherwise, Laravel looks where the AWS command line tool does: `AWS_REGION`, then the `region` in the profile, then the EC2 instance metadata service, for the instance's own region. Without any of them, the region is `us-east-1`. A disk with an `AWS_ENDPOINT`, such as R2 or MinIO, isn't on AWS, so Laravel skips the metadata service for it and uses `us-east-1` straight away. Laravel looks the region up the first time the disk needs it, so an application that never touches S3 doesn't wait for the metadata service. If the metadata service fails to answer, Laravel uses `us-east-1` for that request and asks again a minute later.
+The region works the same way. `AWS_DEFAULT_REGION` sets it when you give it one. Otherwise, Laravel looks where the AWS command line tool does: `AWS_REGION`, then the `region` in the profile, then the EC2 instance metadata service, for the instance's own region. Without any of them, the region is `us-east-1`. A disk with an `AWS_ENDPOINT`, such as R2 or MinIO, isn't on AWS, so Laravel never asks the metadata service for its region.
 
 <a name="read-through-disks"></a>
 ### Read-through disks
@@ -201,9 +186,9 @@ To use another disk, pass its name to `Disk`. The disk it returns has the same m
 err := r.Storage().Disk("s3").Put(r.Context(), "reports/monthly.csv", report)
 ```
 
-`Disk` panics when no disk has the name, since disk names are part of your program. Outside a request, such as in a [command](console.md), `app.Storage()` returns the same disks.
+`Disk` panics when no disk has the name, since disk names are part of your program. Outside a request, such as in a [command](console.md) or a [queued job](queues.md), `app.Storage()` returns the same disks.
 
-Paths are relative to the disk's root and use slashes, so on the `local` disk, `reports/monthly.csv` is `storage/app/private/reports/monthly.csv`. A path that starts with `/` or has a `..` segment fails with an error that matches `fs.ErrInvalid`.
+Paths are relative to the disk's root and use slashes, so on the `local` disk, `reports/monthly.csv` is `storage/app/private/reports/monthly.csv`.
 
 <a name="on-demand-disks"></a>
 ### On-demand disks
@@ -349,12 +334,10 @@ The MIME type comes from the file's name or from the storage service, not from t
 err := r.Storage().Put(r.Context(), "reports/monthly.csv", []byte("name,total\nTaylor,42\n"))
 ```
 
-On a local disk, a file only appears once it's complete, so a request that reads it while it's being written never sees half a file. Only your application's user may read the files on a private local disk.
-
 <a name="streaming-large-files"></a>
 ### Streaming large files
 
-`Put` holds the whole file in memory. For a large file, such as a video or a database export, use `WriteStream`, which writes what an `io.Reader` reads as it arrives. This command saves a large export from a partner's API to S3:
+`Put` holds the whole file in memory. For a large file, such as a video or a database export, use `WriteStream`, which writes what an `io.Reader` reads as it arrives, so the file never has to fit in memory. This command saves a large export from a partner's API to S3:
 
 ```go
 package commands
@@ -385,8 +368,6 @@ func importOrders(ctx context.Context, app *laravel.App) error {
 }
 ```
 
-On S3, a stream over 8 MiB goes up in 8 MiB parts, so the file never has to fit in memory.
-
 `ReadStream` opens a file for reading, whatever its size. The `*storage.File` it returns is an `io.ReadSeekCloser` with the file's `Size`, `ContentType`, and `LastModified`. Close it when you're done. You may pass it to `WriteStream` on another disk, or to `io.Copy`.
 
 <a name="copying-and-moving-files"></a>
@@ -395,29 +376,33 @@ On S3, a stream over 8 MiB goes up in 8 MiB parts, so the file never has to fit 
 `Copy` and `Move` copy or move a file within a disk. `CopyToDisk` and `MoveToDisk` copy or move a file to another disk, at the path you give, or at the same path when you give `""`:
 
 ```go
-err := r.Storage().Copy(ctx, "reports/annual.pdf", "archive/annual.pdf")
+err := r.Storage().Copy(r.Context(), "reports/annual.pdf", "archive/annual.pdf")
 
 local := r.Storage().Disk("local")
 s3 := r.Storage().Disk("s3")
 
-err = local.CopyToDisk(ctx, "reports/annual.pdf", s3, "")
-err = local.MoveToDisk(ctx, "reports/annual.pdf", s3, "archive/annual.pdf")
+err = local.CopyToDisk(r.Context(), "reports/annual.pdf", s3, "")
+err = local.MoveToDisk(r.Context(), "reports/annual.pdf", s3, "archive/annual.pdf")
 ```
 
-Moving a file to another disk copies it, then deletes the original. If the copy fails, the original stays where it was. Between two disks in the same S3 region, the copy happens inside S3, without the file passing through your application.
+Moving a file to another disk copies it, then deletes the original. If the copy fails, the original stays where it was.
 
 <a name="file-uploads"></a>
 ### File uploads
 
-Most files that your users send you, such as avatars and documents, arrive as uploads. Declare the upload as a `*web.Upload` field of a [validated struct](validation.md#files), then call `Store` with a disk and a directory. `Store` saves the file in that directory under a random name, with an extension that matches its contents. It returns the file's path on the disk, for you to keep in your database:
+Most files that your users send you, such as avatars and documents, arrive as uploads. Declare the upload as a `*web.Upload` field of a [validated struct](validation.md#files), then call `Store` with a disk and a directory. `Store` saves the file in that directory under a random name, with an extension that matches its contents. It returns the file's path on the disk, for you to keep in your database. Say your `User` model has an `AvatarPath` field for an `avatar_path` column:
 
 ```go
 package avatars
 
 import (
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
+
+	"app/models"
 )
 
 type UpdateAvatar struct {
@@ -441,7 +426,10 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	// Save the path on the user...
+	user := r.User[models.User]()
+	if err := model.Update(r.Context(), r.DB(), user, db.Values{"avatar_path": path}); err != nil {
+		return web.Fail(err)
+	}
 
 	return web.Back()
 }
@@ -450,6 +438,11 @@ func Update(r *web.Request) *web.Response {
 Pass `r.Storage()` to store the file on the default disk. To choose the file's name, use `StoreAs`. This handler, for a route such as `POST /users/{user}/avatar`, names each user's avatar after their ID:
 
 ```go
+import (
+	"fmt"
+	"net/http"
+)
+
 func UpdateFor(r *web.Request) *web.Response {
 	// Check that the visitor may change this user's avatar...
 

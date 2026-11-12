@@ -165,37 +165,18 @@ Decrypt each value with the method that matches the one that encrypted it. `Encr
 <a name="outside-a-handler"></a>
 ### Outside a handler
 
-The encrypter is a dependency of your application, like a database connection. Code below the handler, such as a function in your `store` package, receives it as an argument and doesn't look for it anywhere:
+The encrypter is a dependency, like a database connection, so code below the handler, such as a function in your `store` package, takes it as an argument. The handler passes in the encrypter that `r.Encrypter()` returned.
+
+Code that runs without a request, such as a [command](console.md) or a [queued job](queues.md), receives the application instead. Build the same encrypter from the application's [configuration](configuration.md) with `crypt.New`:
 
 ```go
-package store
-
 import "github.com/laravel/go-framework/crypt"
-
-func GitHubToken(encrypter *crypt.Encrypter, account *Account) (string, error) {
-	return encrypter.DecryptString(account.GitHubToken)
-}
-```
-
-The handler passes in the encrypter that `r.Encrypter()` returned. Code that runs without a request, such as a [program of your own](database.md#queries-outside-a-request), builds the same encrypter with `crypt.New` from the [configuration](configuration.md) of the application that `laravel.New` returns:
-
-```go
-import (
-	"log"
-
-	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/crypt"
-
-	"app/bootstrap"
-)
-
-app, err := laravel.New(bootstrap.Options())
-if err != nil {
-	log.Fatal(err)
-}
 
 keys := app.Config().App
 encrypter, err := crypt.New(keys.Key, keys.Cipher, keys.PreviousKeys...)
+if err != nil {
+	return err
+}
 ```
 
 <a name="testing"></a>
@@ -203,18 +184,21 @@ encrypter, err := crypt.New(keys.Key, keys.Cipher, keys.PreviousKeys...)
 
 An application built with [`laraveltest.New`](testing.md#configuring-your-tests) has a new random key, so tests encrypt and decrypt without a `.env` file. Test the behavior your visitors see: store a value through one route, then check that another route reads it back.
 
-To check that a stored value is encrypted, or to prepare an encrypted value for a test, build an encrypter with the key of the application under test:
+To check that a stored value is encrypted, or to prepare an encrypted value for a test, build an encrypter with the key of the application under test. This test saves a token through the `StoreGitHubToken` handler from [Encrypting a value](#encrypting-a-value), at a route such as `POST /accounts/{account}/github-token`, then decrypts what it stored:
 
 ```go
 package routes_test
 
 import (
+	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
+	"app/store"
 )
 
 func TestTheGitHubTokenIsStoredEncrypted(t *testing.T) {
@@ -222,12 +206,21 @@ func TestTheGitHubTokenIsStoredEncrypted(t *testing.T) {
 	options.Config = laraveltest.Config()
 
 	client := laraveltest.New(t, options)
+	client.Post("/accounts/1/github-token", url.Values{"token": {"ghp_secret"}}).AssertStatus(http.StatusFound)
 
 	encrypter, err := crypt.New(options.Config.App.Key, options.Config.App.Cipher)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Send requests with client, then decrypt what they stored with encrypter...
+	account, err := store.FindAccount(t.Context(), "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	token, err := encrypter.DecryptString(account.GitHubToken)
+	if err != nil || token != "ghp_secret" {
+		t.Errorf("the stored token decrypts to %q, %v", token, err)
+	}
 }
 ```

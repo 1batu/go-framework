@@ -20,7 +20,9 @@ func (d *Disk) Move(ctx context.Context, path, destination string) error {
 }
 
 // CopyToDisk copies a file to another disk, at as, or at the same path when
-// as is "":
+// as is "". Between two S3 disks on the same service and region, S3 copies
+// a file of up to 5 GiB itself, without the bytes passing through the
+// application:
 //
 //	err := local.CopyToDisk(ctx, "reports/annual.pdf", s3, "")
 func (d *Disk) CopyToDisk(ctx context.Context, path string, to *Disk, as string) error {

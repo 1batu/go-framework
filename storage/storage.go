@@ -224,7 +224,10 @@ func (d *Disk) ReadStream(ctx context.Context, path string) (*File, error) {
 }
 
 // WriteStream writes what r reads to path, replacing any file there. A
-// local disk replaces the file only once r is read to its end.
+// local disk replaces the file only once r is read to its end, so a reader
+// never sees half a file, and only the application's user may read the
+// files of a disk that isn't Public. An S3 disk sends a stream over 8 MiB
+// in 8 MiB parts.
 func (d *Disk) WriteStream(ctx context.Context, path string, r io.Reader) error {
 	path, err := clean("write", path, false)
 	if err != nil {

@@ -24,7 +24,7 @@ The `middleware.Throttle` middleware limits the requests to a route, and the fun
 <a name="cache-configuration"></a>
 ### Cache configuration
 
-Laravel counts attempts in your application's [cache](cache.md). The `memory` store keeps counts in one process, so when you run more than one server, use the `database` store so that every server shares the counts. The `discard` store keeps no counts, so with it nothing is throttled.
+Laravel counts attempts in your application's [cache](cache.md). The `memory` store keeps counts in one process, so when you run more than one server, use the `database` or `redis` store so that every server shares the counts. The `discard` store keeps no counts, so with it nothing is throttled.
 
 <a name="defining-limits"></a>
 ## Defining limits
@@ -289,26 +289,46 @@ func Store(r *web.Request) *web.Response {
 <a name="outside-a-request"></a>
 ### Outside a request
 
-Code that runs outside a request, such as a [program of your own](database.md#queries-outside-a-request) that sends a newsletter, passes the cache of the application that `laravel.New` returns, and checks the error itself. `RetryAfter` says how long to wait before the next attempt is allowed. This loop sends at most 14 emails a second:
+Outside a handler, check the error yourself. A [queued job](queues.md) can put itself back on the queue until the limit allows it to run. This job sends at most 14 newsletters a second, however many workers run it:
 
 ```go
-for _, subscriber := range subscribers {
-	for {
-		_, err := rate.Attempt(ctx, app.Cache(), "newsletter", rate.PerSecond(14))
+// jobs/send_newsletter.go
+package jobs
 
-		if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
-			time.Sleep(tooMany.RetryAfter)
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		break
+import (
+	"context"
+	"errors"
+	"time"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/queue"
+	"github.com/laravel/go-framework/rate"
+)
+
+type SendNewsletter struct {
+	UserID int64
+}
+
+func (SendNewsletter) JobOptions() queue.Options {
+	return queue.Options{RetryFor: time.Hour}
+}
+
+func (j SendNewsletter) Handle(ctx context.Context, app *laravel.App) error {
+	_, err := rate.Attempt(ctx, app.Cache(), "newsletter", rate.PerSecond(14))
+	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
+		return queue.Release(tooMany.RetryAfter)
+	}
+	if err != nil {
+		return err
 	}
 
-	// Send the newsletter to the subscriber...
+	// Send the newsletter...
+
+	return nil
 }
 ```
+
+A job that releases itself often needs a `RetryFor` rather than a number of tries, as [Queues](queues.md#limiting-errors) describes. When several kinds of job share one limit, put the check in [job middleware](queues.md#job-middleware) instead.
 
 <a name="testing"></a>
 ## Testing
@@ -348,4 +368,4 @@ func TestMessagesAreThrottled(t *testing.T) {
 
 Keep tests that use a bubble on the `memory` store, which tests use by default. A database connection that a bubble opens can't outlive it.
 
-Requests from a test come from `192.0.2.1`, the address `httptest` gives them. To send a request from another client, build it with `httptest.NewRequest`, set its `RemoteAddr`, and send it with `client.Do`.
+Requests from a test come from `192.0.2.1`, the address `httptest` gives them. To send a request from another client, build it with `httptest.NewRequest`, set its `RemoteAddr`, and send it with `client.Do`. To send requests as a logged-in user, whose requests a throttle counts together, use `client.ActingAs(&user)`.
