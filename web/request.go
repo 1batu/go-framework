@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/hash"
+	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
@@ -498,6 +500,29 @@ func (r *Request) Session() *session.Session {
 	}
 
 	return r.state.session
+}
+
+// User returns the logged-in user, or nil for a guest. Name your user type
+// in brackets:
+//
+//	user := r.User[models.User]()
+//
+// The auth.Session middleware loads the user before the handler runs, so
+// every call returns a copy of the same user. User panics when neither
+// auth.Session nor auth.Via runs on the route, or when the route logs in
+// users of another type.
+func (r *Request) User[U any]() *U {
+	g := authguard.Find(r.Context())
+	if g == nil {
+		panic(fmt.Sprintf("web: %s %s has no authentication for %s: append auth.Session[%[3]s]{} to the web middleware group, after StartSession, or protect the route with auth.Via", r.Method, r.URL.Path, reflect.TypeFor[U]()))
+	}
+	logged := g.User()
+	user, ok := logged.(*U)
+	if !ok {
+		panic(fmt.Sprintf("web: %s %s logs in %s, not %s", r.Method, r.URL.Path, reflect.TypeOf(logged).Elem(), reflect.TypeFor[U]()))
+	}
+
+	return user
 }
 
 // HasSession reports whether the request has a session.

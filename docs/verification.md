@@ -54,11 +54,7 @@ func Notice(r *web.Request) *web.Response {
 }
 
 func Send(r *web.Request) *web.Response {
-	user, err := auth.User[models.User](r)
-	if err != nil {
-		return web.Fail(err)
-	}
-
+	user := r.User[models.User]()
 	if err := auth.SendVerificationLink(r, user); err != nil {
 		return web.Fail(err)
 	}

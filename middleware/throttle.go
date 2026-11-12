@@ -48,11 +48,7 @@ func (m Throttle) Handle(r *web.Request, next web.Next) *web.Response {
 		limit = rate.PerMinute(60)
 	}
 
-	key, err := m.key(r, limit)
-	if err != nil {
-		return web.Fail(err)
-	}
-	quota, err := rate.Attempt(r.Context(), r.Cache(), key, limit, m.And...)
+	quota, err := rate.Attempt(r.Context(), r.Cache(), m.key(r, limit), limit, m.And...)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -71,7 +67,7 @@ func (m Throttle) Handle(r *web.Request, next web.Next) *web.Response {
 }
 
 // key names whose requests count together.
-func (m Throttle) key(r *web.Request, limit rate.Limit) (string, error) {
+func (m Throttle) key(r *web.Request, limit rate.Limit) string {
 	var key strings.Builder
 	key.WriteString("throttle:" + limit.String())
 	for _, more := range m.And {
@@ -80,7 +76,7 @@ func (m Throttle) key(r *web.Request, limit rate.Limit) (string, error) {
 	if m.Bucket != "" {
 		key.WriteString("|bucket:" + strconv.Quote(m.Bucket))
 	}
-	user, err := auth.ID(r)
+	user := auth.ID(r)
 	switch {
 	case m.Global:
 		key.WriteString("|global")
@@ -90,5 +86,5 @@ func (m Throttle) key(r *web.Request, limit rate.Limit) (string, error) {
 		key.WriteString("|ip:" + r.IP())
 	}
 
-	return key.String(), err
+	return key.String()
 }

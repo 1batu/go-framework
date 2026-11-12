@@ -196,7 +196,6 @@ Laravel then answers Echo's requests at `POST /broadcasting/auth`, with the web 
 package routes
 
 import (
-	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
@@ -206,9 +205,9 @@ import (
 
 func Channels(channel *routing.Channels) {
 	channel.Private("orders.{order}", func(r *web.Request) (bool, error) {
-		user, err := auth.User[models.User](r)
-		if err != nil || user == nil {
-			return false, err
+		user := r.User[models.User]()
+		if user == nil {
+			return false, nil
 		}
 
 		order, err := model.Find[models.Order](r.Context(), r.DB(), r.PathValue("order"))
@@ -237,12 +236,8 @@ A presence channel also tells each subscriber who else is subscribed, which suit
 
 ```go
 channel.Presence("teams.{team}", func(r *web.Request) (*broadcast.Member, error) {
-	user, err := auth.User[models.User](r)
-	if err != nil || user == nil {
-		return nil, err
-	}
-
-	if strconv.FormatInt(user.TeamID, 10) != r.PathValue("team") {
+	user := r.User[models.User]()
+	if user == nil || strconv.FormatInt(user.TeamID, 10) != r.PathValue("team") {
 		return nil, nil
 	}
 

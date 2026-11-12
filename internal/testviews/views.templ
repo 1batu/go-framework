@@ -77,6 +77,23 @@ templ About() {
 	}
 }
 
+// Greeting greets the logged-in member, or links a guest to the login page.
+templ Greeting() {
+	if member := view.User[Member](ctx); member != nil {
+		<p>Signed in as { member.Name }</p>
+	} else {
+		<a href="/login">Log in</a>
+	}
+}
+
+// Member is the user type that Greeting's route logs in.
+type Member struct {
+	ID            int64
+	Name          string
+	Password      string
+	RememberToken string
+}
+
 // UserKey is the context key under which a middleware shares the user.
 type UserKey struct{}
 
