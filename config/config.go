@@ -35,6 +35,7 @@ type Config struct {
 	Cache    Cache
 	Log      Log
 	Inertia  Inertia
+	Features Features
 }
 
 // Database holds the database connection's settings.
@@ -286,6 +287,7 @@ func FromEnv(env *Env) *Config {
 			SSR:    env.Bool("INERTIA_SSR", false),
 			SSRURL: strings.TrimRight(env.String("INERTIA_SSR_URL", "http://127.0.0.1:13714"), "/"),
 		},
+		Features: featuresFromEnv(env),
 	}
 }
 

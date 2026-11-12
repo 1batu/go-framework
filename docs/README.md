@@ -28,6 +28,7 @@ import (
 | `validation`, `validation/rule` | Validation and its rules. |
 | `cache` | The cache and its locks. |
 | `rate` | Rate limits. |
+| `feature` | Feature flags. |
 | `view` | Laravel's helpers for views, which are templ components. |
 | `head` | Head metadata: titles, descriptions, and social tags. |
 | `vite` | The tags that load your Vite build. |
@@ -75,6 +76,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Cache](cache.md)
 - [Console](console.md)
 - [Events](events.md)
+- [Feature flags](feature-flags.md)
 - [Package development](packages.md)
 - [Rate limiting](rate-limiting.md)
 

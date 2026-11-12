@@ -24,6 +24,7 @@ import (
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/vite"
@@ -76,6 +77,10 @@ type Kernel struct {
 	// kernel's own.
 	Cache *cache.Cache
 
+	// Features are the application's feature flags. Nil means none, in a
+	// memory store of the kernel's own.
+	Features *feature.Features
+
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
 	encrypterErr error
@@ -121,6 +126,9 @@ func (k *Kernel) init() {
 		}
 		if k.Cache == nil {
 			k.Cache = cache.New(cache.NewMemoryStore(), "")
+		}
+		if k.Features == nil {
+			k.Features, _ = feature.New(feature.NewMemoryStore())
 		}
 
 		app := k.Config.App
@@ -270,6 +278,8 @@ func (k *Kernel) request(hr *http.Request) *Request {
 		cookies: cookies,
 		cancel:  cancel,
 		cleanup: &cleanup{},
+
+		features: k.Features.Fresh(),
 		limits: &Limits{
 			Body:    2 << 20,
 			Uploads: 16 << 20,

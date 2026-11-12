@@ -72,7 +72,7 @@ func Env(vars map[string]string) Option {
 // Config returns the configuration of an application under test. It
 // ignores the process's environment and .env, so a test behaves the same
 // on every machine: the environment is testing, debug mode is on, the key
-// is a new one, and sessions are kept in memory.
+// is a new one, and sessions and feature values are kept in memory.
 //
 // Change the result to test another setting:
 //
@@ -87,5 +87,6 @@ func Config() *config.Config {
 		"APP_DEBUG":      "true",
 		"APP_KEY":        crypt.GenerateKey(crypt.AES256CBC),
 		"SESSION_DRIVER": "memory",
+		"FEATURE_STORE":  "memory",
 	}))
 }
