@@ -79,7 +79,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Code that runs outside a request, such as a command or a seeder, uses the application's hasher too: `app.Hasher().Make(password)`.
+Code that runs outside a request, such as a [command](console.md), uses the application's hasher too: `app.Hasher().Make(password)`. A [seeder](seeding.md) receives only its transaction, so it may hash with a `hash.Hasher{}`, whose zero value uses the default 12 rounds.
 
 <a name="password-length"></a>
 #### Password length
@@ -109,6 +109,12 @@ To log a user in, use [`auth.Attempt`](authentication.md#attempting-a-login) ins
 `NeedsRehash` tells you when a hash was made with different rounds from your configuration. Hash the password again right after `Check` accepts it, while you still have the plain text:
 
 ```go
+import (
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/hash"
+	"github.com/laravel/go-framework/model"
+)
+
 if hash.Check(form.Password, user.Password) {
 	if r.Hasher().NeedsRehash(user.Password) {
 		hashed, err := r.Hasher().Make(form.Password)
