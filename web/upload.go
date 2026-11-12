@@ -1,10 +1,14 @@
 package web
 
 import (
+	"context"
+	"crypto/rand"
 	"os"
 	"strings"
 
 	"github.com/gabriel-vasile/mimetype"
+
+	"github.com/laravel/go-framework/storage"
 )
 
 // An Upload is an uploaded file. The framework keeps it in a temporary file
@@ -50,4 +54,62 @@ func (u *Upload) detect() *mimetype.MIME {
 	}
 
 	return detected
+}
+
+// Store saves the file on disk in directory, under a random 40-character
+// name that ends with the file's [Upload.Extension], and returns its path
+// on the disk, for you to keep in your database:
+//
+//	path, err := form.Avatar.Store(r.Context(), r.Storage().Disk("public"), "avatars")
+//
+// An empty directory is the disk's root.
+func (u *Upload) Store(ctx context.Context, disk *storage.Disk, directory string) (string, error) {
+	name := randomName()
+	if extension := u.Extension(); extension != "" {
+		name += "." + extension
+	}
+
+	return u.StoreAs(ctx, disk, directory, name)
+}
+
+// StoreAs saves the file on disk as directory/name, replacing any file
+// there, and returns its path on the disk. Never pass [Upload.Name], which
+// the client chooses: one user could name an upload after another's file
+// and replace it.
+func (u *Upload) StoreAs(ctx context.Context, disk *storage.Disk, directory, name string) (string, error) {
+	path := name
+	if directory = strings.TrimSuffix(directory, "/"); directory != "" {
+		path = directory + "/" + name
+	}
+
+	file, err := u.Open()
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+
+	if err := disk.WriteStream(ctx, path, file); err != nil {
+		return "", err
+	}
+
+	return path, nil
+}
+
+// randomName returns 40 random letters and digits.
+func randomName() string {
+	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	name := make([]byte, 0, 40)
+	random := make([]byte, 64)
+	for len(name) < cap(name) {
+		rand.Read(random)
+		for _, b := range random {
+			// Bytes past the last whole run of the alphabet would favor its
+			// first letters.
+			if int(b) < 256/len(alphabet)*len(alphabet) && len(name) < cap(name) {
+				name = append(name, alphabet[int(b)%len(alphabet)])
+			}
+		}
+	}
+
+	return string(name)
 }

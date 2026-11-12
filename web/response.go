@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/laravel/go-framework/cookie"
 )
@@ -377,6 +378,11 @@ func serveFile(w http.ResponseWriter, r *Request, path string) {
 		return
 	}
 
+	serveContent(w, r, filepath.Base(path), info.ModTime(), file)
+}
+
+// serveContent sends content, answering range and conditional requests.
+func serveContent(w http.ResponseWriter, r *Request, name string, modified time.Time, content io.ReadSeeker) {
 	request := r.Request
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		// Range and conditional headers describe a GET. On a POST that
@@ -387,7 +393,7 @@ func serveFile(w http.ResponseWriter, r *Request, path string) {
 		}
 	}
 
-	http.ServeContent(w, request, filepath.Base(path), info.ModTime(), file)
+	http.ServeContent(w, request, name, modified, content)
 }
 
 // Attachment returns content the application makes as a download named

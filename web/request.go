@@ -22,6 +22,7 @@ import (
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 )
 
@@ -651,4 +652,16 @@ func (r *Request) Broadcast() *broadcast.Broadcaster {
 	r.state.kernel.init()
 
 	return r.state.kernel.Broadcast
+}
+
+// Storage returns the application's default disk, which FILESYSTEM_DISK
+// names. Its Disk method returns the others:
+//
+//	err := r.Storage().Put(r.Context(), "reports/monthly.csv", report)
+//
+//	link, err := r.Storage().Disk("public").URL(r.Context(), "avatars/1.png")
+//
+// Local disks' URLs start at the host the request arrived at.
+func (r *Request) Storage() *storage.Disk {
+	return r.state.kernel.storage().WithURLs(r.URLs())
 }

@@ -82,11 +82,13 @@ func TestRouteListPrintsATable(t *testing.T) {
 	}
 
 	want := "" +
-		"Method    URI                 Name        Handler\n" +
-		"GET|HEAD  /up                             health check\n" +
-		"GET|HEAD  /users/{user}       users.show  go-framework.show\n" +
-		"POST      /api/orders                     go-framework.show\n" +
-		"ANY       /api/{fallback...}              go-framework.notFound\n"
+		"Method    URI                                   Name            Handler\n" +
+		"GET|HEAD  /up                                                   health check\n" +
+		"GET|HEAD  /users/{user}                         users.show      go-framework.show\n" +
+		"POST      /api/orders                                           go-framework.show\n" +
+		"ANY       /api/{fallback...}                                    go-framework.notFound\n" +
+		"ANY       /storage/private/local/{fallback...}  storage.local   go-framework.mountedDisk.serve\n" +
+		"ANY       /storage/{fallback...}                storage.public  go-framework.mountedDisk.serve\n"
 	if stdout != want {
 		t.Errorf("route:list printed:\n%s\nwant:\n%s", stdout, want)
 	}
@@ -150,13 +152,13 @@ func TestRouteListFiltersByMethodAndName(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--method=post"}, "/api/orders,/api/{fallback...}"},
-		{[]string{"--method=HEAD"}, "/up,/users/{user},/api/{fallback...}"},
+		{[]string{"--method=post"}, "/api/orders,/api/{fallback...},/storage/private/local/{fallback...},/storage/{fallback...}"},
+		{[]string{"--method=HEAD"}, "/up,/users/{user},/api/{fallback...},/storage/private/local/{fallback...},/storage/{fallback...}"},
 		{[]string{"--name=users"}, "/users/{user}"},
 		{[]string{"--name=users", "--method=POST"}, ""},
 		{[]string{"--handler=notFound"}, "/api/{fallback...}"},
 		{[]string{"-name", "users"}, "/users/{user}"},
-		{[]string{"-method=post"}, "/api/orders,/api/{fallback...}"},
+		{[]string{"-method=post"}, "/api/orders,/api/{fallback...},/storage/private/local/{fallback...},/storage/{fallback...}"},
 	} {
 		stdout, _, err := runCommand(t, app, append([]string{"route:list", "--json"}, test.args...)...)
 		if err != nil {

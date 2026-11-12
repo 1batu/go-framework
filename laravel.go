@@ -37,6 +37,7 @@ import (
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
@@ -188,6 +189,7 @@ func New(options Options) (*App, error) {
 	m, sessionsErr := newMiddleware(cfg, sessionConn, packages.middleware, options.Middleware)
 	featureConn, featureConnErr := storeConnection(conn, connections, "DB_FEATURE_CONNECTION", cfg.Features.Connection)
 	appFeatures, featuresErr := newFeatures(cfg, featureConn, options)
+	disks, storageErr := storage.New(cfg.Filesystems, cfg.App.BasePath, logger)
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
 	}
@@ -228,6 +230,7 @@ func New(options Options) (*App, error) {
 		options.Routes.Channels(channels)
 		router.Middleware(m.Web...).Post("/broadcasting/auth", channels.Authorize)
 	}
+	mountDisks(router, cfg.Filesystems)
 
 	public := cfg.App.PublicPath()
 	router.Static(public)
@@ -247,7 +250,7 @@ func New(options Options) (*App, error) {
 	broadcaster, broadcastErr := newBroadcaster(cfg, logger, options.Broadcast)
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -277,6 +280,7 @@ func New(options Options) (*App, error) {
 
 			Features:  appFeatures,
 			Broadcast: broadcaster,
+			Storage:   disks,
 		},
 		router: router,
 		root:   root,
@@ -366,6 +370,14 @@ func (a *App) Events() *event.Dispatcher {
 // [web.Request.Broadcast].
 func (a *App) Broadcast() *broadcast.Broadcaster {
 	return a.kernel.Broadcast
+}
+
+// Storage returns the application's default disk, from which the others
+// are reached, for code that runs outside a request, such as a command.
+// Handlers use [web.Request.Storage]. Local disks' URLs start at the
+// application's URL, APP_URL.
+func (a *App) Storage() *storage.Disk {
+	return a.kernel.Storage.WithURLs(a.kernel.URLs())
 }
 
 // errNoDatabase is the error of every query in an application without
