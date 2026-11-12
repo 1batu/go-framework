@@ -46,35 +46,6 @@ type Config struct {
 	Redis       Redis
 }
 
-// Database holds the database connection's settings.
-type Database struct {
-	// URL names the database, from DATABASE_URL, such as
-	// postgres://postgres@127.0.0.1/laravel. Its scheme picks the driver.
-	// Empty means the application has no database.
-	URL string
-	// MaxConnections is the most connections the pool opens at once, from
-	// DB_MAX_CONNECTIONS.
-	MaxConnections int
-	// Connections are the application's other databases, by name, which
-	// r.Connection returns. FromEnv leaves it empty, so the application
-	// fills it from the variables it chooses:
-	//
-	//	cfg.Database.Connections = map[string]config.Connection{
-	//		"reporting": {URL: env.String("REPORTING_DATABASE_URL", "")},
-	//	}
-	Connections map[string]Connection
-}
-
-// Connection holds the settings of a named database connection.
-type Connection struct {
-	// URL names the database, as [Database.URL] does. Empty makes every
-	// query on the connection fail with an error that says so.
-	URL string
-	// MaxConnections is the most connections the pool opens at once. Zero
-	// means 10.
-	MaxConnections int
-}
-
 // Cache holds the cache's settings.
 type Cache struct {
 	// Store is where cached values are kept, from CACHE_STORE: memory,
@@ -266,10 +237,7 @@ func FromEnv(env *Env) *Config {
 			HTTPOnly:      env.Bool("SESSION_HTTP_ONLY", true),
 			SameSite:      Value(env, "SESSION_SAME_SITE", http.SameSiteLaxMode, parseSameSite),
 		},
-		Database: Database{
-			URL:            env.String("DATABASE_URL", ""),
-			MaxConnections: Value(env, "DB_MAX_CONNECTIONS", 10, parseCount),
-		},
+		Database: databaseFromEnv(env),
 		Cache: Cache{
 			Store:      strings.ToLower(env.String("CACHE_STORE", "memory")),
 			Connection: env.String("DB_CACHE_CONNECTION", ""),

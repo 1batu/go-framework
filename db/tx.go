@@ -85,6 +85,8 @@ func (d *DB) Begin(ctx context.Context) (*DB, error) {
 		return tx, nil
 	}
 
+	// A transaction runs on the writer, and may write.
+	d.wrote(ctx)
 	sqlTx, err := d.pool.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, d.finish(ctx, "begin", time.Now(), err)

@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 	"time"
+
+	"github.com/laravel/go-framework/db"
 )
 
 // errorsTTL is how long the worker counts a job's errors for MaxErrors.
@@ -79,6 +81,7 @@ type place struct {
 // as its run asks. The error is a job that couldn't be settled, such as
 // when the database couldn't be reached.
 func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
+	ctx = db.TrackWrites(ctx)
 	started := time.Now()
 	p, err := decodePayload(job.Payload())
 	if err != nil {
