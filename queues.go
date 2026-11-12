@@ -11,6 +11,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/queue"
+	"github.com/laravel/go-framework/queue/sqsqueue"
 )
 
 // newQueue builds the application's queue from config.Queue: a database
@@ -30,6 +31,7 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 		return conn, fmt.Errorf("laravel: %s is set to %q, which isn't a connection in config.Database.Connections", variable, name)
 	}
 
+	sqsOptions := sqsqueue.Options{Cache: appCache, Logger: logger}
 	var errs []error
 	queueConnections := map[string]queue.Connection{}
 	for name, c := range cfg.Queue.Connections {
@@ -38,6 +40,10 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 			jobsDB, err := database(fmt.Sprintf("the %s queue connection's Connection", name), c.Connection)
 			errs = append(errs, err)
 			queueConnections[name] = queue.Connection{Driver: queue.NewDatabaseDriver(jobsDB, c.Table), Queue: c.Queue}
+		case "sqs":
+			queueConnections[name] = queue.Connection{Driver: sqsqueue.New(c.SQS, sqsOptions), Queue: c.Queue}
+		case "cloud":
+			queueConnections[name] = queue.Connection{Driver: sqsqueue.NewCloud(c.SQS, c.Cloud, sqsOptions), Queue: c.Queue}
 		case "sync":
 			queueConnections[name] = queue.Connection{Driver: queue.SyncDriver, Queue: c.Queue}
 		case "discard":
@@ -54,7 +60,7 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 				queueConnections[name] = queue.Connection{Driver: queue.Unavailable(missing), Queue: c.Queue}
 				continue
 			}
-			errs = append(errs, fmt.Errorf("laravel: the queue connection %s has the driver %q, which isn't a queue driver: use database, sync, or discard, or set Options.QueueConnections[%q] to a driver of your own", name, c.Driver, name))
+			errs = append(errs, fmt.Errorf("laravel: the queue connection %s has the driver %q, which isn't a queue driver: use database, sqs, sync, or discard, or set Options.QueueConnections[%q] to a driver of your own", name, c.Driver, name))
 		}
 	}
 	maps.Copy(queueConnections, packages)

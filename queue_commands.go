@@ -14,6 +14,7 @@ import (
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/internal/terminal"
 	"github.com/laravel/go-framework/queue"
+	"github.com/laravel/go-framework/queue/sqsqueue"
 )
 
 // queueCommands are the queue:* commands.
@@ -468,10 +469,27 @@ func (*queueRetryCommand) Description() string {
 }
 
 func (*queueRetryCommand) Arguments() []Argument {
-	return []Argument{{Name: "ID", Description: "The IDs of the failed jobs, or all", Required: true, Many: true}}
+	return []Argument{{Name: "ID", Description: "The IDs of the failed jobs, all, or a Laravel Cloud URL for failed jobs it kept", Required: true, Many: true}}
 }
 
 func (*queueRetryCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	failing := false
+	var ids []string
+	for _, id := range c.Args {
+		if !sqsqueue.IsCloudURL(id) {
+			ids = append(ids, id)
+			continue
+		}
+		failing = !retryFromCloud(ctx, app, c, id) || failing
+	}
+	if len(ids) == 0 && len(c.Args) > 0 {
+		if failing {
+			return console.Exit(1)
+		}
+		return nil
+	}
+	c.Args = ids
+
 	failed := app.Queue().Failed()
 	if failed == nil {
 		c.Warn(failedNotKept)
@@ -508,7 +526,6 @@ func (*queueRetryCommand) Run(ctx context.Context, app *App, c *console.Console)
 		}
 	}
 
-	failing := false
 	for _, id := range missing {
 		c.Error(fmt.Sprintf("no failed job has the ID `%s`", id))
 		failing = true
@@ -526,6 +543,43 @@ func (*queueRetryCommand) Run(ctx context.Context, app *App, c *console.Console)
 	}
 
 	return nil
+}
+
+// retryFromCloud puts the failed jobs that Laravel Cloud kept, at url,
+// back on their queues, and reports whether every one went back.
+func retryFromCloud(ctx context.Context, app *App, c *console.Console, url string) bool {
+	cloud, ok := app.Config().Queue.Connections["cloud"]
+	if !ok || cloud.Driver != "cloud" {
+		c.Error(fmt.Sprintf("no failed job has the ID `%s`", url))
+		return false
+	}
+	encrypter, err := app.kernel.Encrypter()
+	if err != nil {
+		c.Error(err.Error())
+		return false
+	}
+	jobs, err := sqsqueue.CloudFailedJobs(ctx, url, encrypter, nil)
+	if err != nil {
+		c.Error(err.Error())
+		return false
+	}
+	if len(jobs) == 0 {
+		c.Error(fmt.Sprintf("no failed jobs were found at `%s`", url))
+		return false
+	}
+
+	retried := true
+	for _, job := range jobs {
+		if err := app.Queue().Retry(ctx, job); err != nil {
+			c.Error(fmt.Sprintf("failed job `%s` couldn't be retried: %v", job.ID, err))
+			retried = false
+			continue
+		}
+		sqsqueue.Retried(ctx, cloud.Cloud, app.kernel.Logger, job)
+		c.Success(fmt.Sprintf("Failed job `%s` retried.", job.ID))
+	}
+
+	return retried
 }
 
 type queueForgetCommand struct{}

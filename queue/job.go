@@ -19,9 +19,9 @@ type JobID string
 // A BatchID identifies a [Batch].
 type BatchID string
 
-// newID returns a version 7 UUID: 48 bits of Unix milliseconds, then random
-// bits, with the version and variant set.
-func newID() string {
+// NewID returns a version 7 UUID, as job and batch IDs are: 48 bits of
+// Unix milliseconds, then random bits, with the version and variant set.
+func NewID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	binary.BigEndian.PutUint64(b[:8], uint64(time.Now().UnixMilli())<<16|binary.BigEndian.Uint64(b[:8])&0xffff)
