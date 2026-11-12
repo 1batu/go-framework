@@ -40,6 +40,7 @@ type Config struct {
 	Broadcasting Broadcasting
 
 	Filesystems Filesystems
+	Mail        Mail
 }
 
 // Database holds the database connection's settings.
@@ -296,6 +297,7 @@ func FromEnv(env *Env) *Config {
 		Broadcasting: broadcastingFromEnv(env),
 
 		Filesystems: filesystemsFromEnv(env),
+		Mail:        mailFromEnv(env, name),
 	}
 }
 

@@ -34,6 +34,7 @@ import (
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -116,6 +117,14 @@ type Options struct {
 	// private and presence channels are still authorized with the
 	// configured connection's credentials.
 	Broadcast broadcast.Connection
+	// Mailers are the application's own mailers, by name, such as a
+	// transport for another provider. MAIL_MAILER may name one, and one
+	// with the name of a built-in mailer, such as smtp, replaces it.
+	Mailers map[string]mail.Transport
+	// Mail is the transport that sends every email, in place of every
+	// mailer, such as a mailtest.Fake that records them. Nil sends through
+	// the mailer that MAIL_MAILER names.
+	Mail mail.Transport
 }
 
 // Routes are an application's routes.
@@ -250,7 +259,8 @@ func New(options Options) (*App, error) {
 	broadcaster, broadcastErr := newBroadcaster(cfg, logger, options.Broadcast)
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr); err != nil {
+	mailer, mailErr := newMailer(cfg, logger, router, options)
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -281,6 +291,7 @@ func New(options Options) (*App, error) {
 			Features:  appFeatures,
 			Broadcast: broadcaster,
 			Storage:   disks,
+			Mailer:    mailer,
 		},
 		router: router,
 		root:   root,
@@ -378,6 +389,12 @@ func (a *App) Broadcast() *broadcast.Broadcaster {
 // application's URL, APP_URL.
 func (a *App) Storage() *storage.Disk {
 	return a.kernel.Storage.WithURLs(a.kernel.URLs())
+}
+
+// Mailer returns the application's mailer, for code that runs outside a
+// request, such as a command. Handlers use [web.Request.Mailer].
+func (a *App) Mailer() *mail.Mailer {
+	return a.kernel.Mailer
 }
 
 // errNoDatabase is the error of every query in an application without
