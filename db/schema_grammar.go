@@ -293,9 +293,13 @@ func (b *Blueprint) indexSQL(index *Index) ([]string, error) {
 	table, name, columns := b.quote(b.table), b.quote(index.name), b.columnList(index.columns)
 
 	if b.mysql() {
-		kind := map[indexKind]string{primaryIndex: "primary key", uniqueIndex: "unique " + name, plainIndex: "index " + name, fullTextIndex: "fulltext " + name, spatialIndex: "spatial index " + name}[index.kind]
+		kind := map[indexKind]string{primaryIndex: "primary key", uniqueIndex: "unique " + name, plainIndex: "index " + name, fullTextIndex: "fulltext " + name, spatialIndex: "spatial index " + name, vectorIndex: "vector index " + name}[index.kind]
+		sql := "alter table " + table + " add " + kind + " " + b.algorithm(index) + "(" + columns + ")"
+		if index.kind == vectorIndex {
+			sql += " distance=cosine"
+		}
 
-		return []string{"alter table " + table + " add " + kind + " " + b.algorithm(index) + "(" + columns + ")"}, nil
+		return []string{sql}, nil
 	}
 
 	if index.kind == primaryIndex {
@@ -324,6 +328,8 @@ func (b *Blueprint) indexSQL(index *Index) ([]string, error) {
 		return []string{"create index " + concurrently + name + " on " + table + using + " (" + columns + ")"}, nil
 	case spatialIndex:
 		return []string{"create index " + concurrently + name + " on " + table + " using gist (" + columns + ")"}, nil
+	case vectorIndex:
+		return []string{"create index " + concurrently + name + " on " + table + " using hnsw (" + columns + " vector_cosine_ops)"}, nil
 	case fullTextIndex:
 		language, err := searchLanguage(index.language)
 		if err != nil {
@@ -754,6 +760,8 @@ func (b *Blueprint) columnType(c *Column) string {
 		}
 
 		return "geometry"
+	case vectorColumn:
+		return "vector(" + strconv.Itoa(c.length) + ")"
 	case macAddressColumn:
 		switch {
 		case pg:

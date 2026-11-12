@@ -19,6 +19,7 @@
 - [Foreign keys](#foreign-keys)
     - [Turning foreign key checks off](#turning-foreign-key-checks-off)
 - [Check constraints](#check-constraints)
+- [Vector columns](#vector-columns)
 - [Inspecting the schema](#inspecting-the-schema)
 
 <a name="introduction"></a>
@@ -153,6 +154,7 @@ Each column type is a blueprint method that takes the column's name:
 | `ForeignID`, `ForeignUUID`, `ForeignULID` | A key of another table, ready for [a foreign key](#foreign-keys) |
 | `IPAddress`, `MACAddress` | A network address |
 | `Geometry`, `Geography` | A spatial value. PostgreSQL needs the PostGIS extension |
+| `Vector(name, dimensions)` | An embedding, on PostgreSQL with pgvector and on MariaDB 11.7 or later. See [Vector columns](#vector-columns) |
 | `Morphs`, `UUIDMorphs`, `ULIDMorphs`, and their `Nullable` forms | `{name}_type` and `{name}_id` columns, with an index on both, for a row of any of several tables |
 | `RememberToken()` | A nullable `remember_token` of 100 characters |
 
@@ -170,6 +172,7 @@ Each column reads into the same Go type on every database, in a struct field tha
 | `Time`, `TimeTZ` | `string` |
 | `Year` | `int64` |
 | `Binary` | `[]byte` |
+| `Vector` | `db.Vector` |
 
 A nullable column reads into a pointer to its type, such as `*string` or `*time.Time`, which is nil for NULL.
 
@@ -296,6 +299,7 @@ return tx.Schema().Create(ctx, "users", func(table *db.Blueprint) {
 | `Index(columns...)` | An index |
 | `FullText(columns...)` | A full-text index for a [full-text search](queries.md#full-text-search), on PostgreSQL, MySQL, and MariaDB |
 | `SpatialIndex(columns...)` | A spatial index on a `Geometry` or `Geography` column, except on SQLite. MySQL and MariaDB index only a column that isn't nullable |
+| `VectorIndex(column)` | A cosine-distance index for [vector similarity](queries.md#vector-similarity) search, on PostgreSQL and MariaDB |
 
 Laravel names an index `{table}_{columns}_{kind}`, such as `users_email_unique` or `users_team_id_created_at_index`. Give it another name with `.Name`:
 
@@ -326,7 +330,7 @@ return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 })
 ```
 
-Use `DropUnique` for a unique index, `DropFullText` and `DropSpatialIndex` for those kinds, and `DropIndex` for the others, because PostgreSQL keeps a unique index as a constraint. `DropPrimary()` takes no arguments, because a table has only one primary key.
+Use `DropUnique` for a unique index, `DropFullText`, `DropSpatialIndex`, and `DropVectorIndex` for those kinds, and `DropIndex` for the others, because PostgreSQL keeps a unique index as a constraint. `DropPrimary()` takes no arguments, because a table has only one primary key.
 
 <a name="foreign-keys"></a>
 ## Foreign keys
@@ -400,6 +404,27 @@ return tx.Schema().Create(ctx, "products", func(table *db.Blueprint) {
 ```
 
 Write values into the condition, since it can't bind them. Drop a check by its name with `table.DropCheck("products_price_check")`. SQLite adds and drops a check by rebuilding the table, as it does when a column changes.
+
+<a name="vector-columns"></a>
+## Vector columns
+
+A vector column stores an embedding for [vector similarity](queries.md#vector-similarity) search, with the number of dimensions your AI model's embeddings have. Vector columns work on PostgreSQL with the pgvector extension, and on MariaDB 11.7 or later. On PostgreSQL, `EnsureVectorExtension` installs pgvector if the database doesn't have it yet. MariaDB has vectors built in, so there it does nothing:
+
+```go
+func createDocumentsTable(ctx context.Context, tx *db.DB) error {
+	if err := tx.Schema().EnsureVectorExtension(ctx); err != nil {
+		return err
+	}
+
+	return tx.Schema().Create(ctx, "documents", func(table *db.Blueprint) {
+		table.ID()
+		table.String("title")
+		table.Vector("embedding", 1536).Index()
+	})
+}
+```
+
+`.Index()` on a vector column adds a cosine-distance index, as `table.VectorIndex("embedding")` does, so similarity searches don't read every row. MariaDB can index only one vector column per table, and only one that isn't nullable.
 
 <a name="inspecting-the-schema"></a>
 ## Inspecting the schema
