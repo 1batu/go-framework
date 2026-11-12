@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -59,6 +60,7 @@ type Article struct {
 	Tags          []Tag        `json:"tags,omitzero" model:"belongs_to_many"`
 	Labels        []Tag        `json:"labels,omitzero" model:"belongs_to_many,table=modeltest_labels,parent_column=post_id,related_column=label_id"`
 	Taggings      []ArticleTag `json:"taggings,omitzero" model:"belongs_to_many"`
+	Stamped       []StampedTag `json:"stamped,omitzero" model:"belongs_to_many"`
 }
 
 func (Article) TableName() string { return "modeltest_articles" }
@@ -83,6 +85,16 @@ type Tag struct {
 }
 
 func (Tag) TableName() string { return "modeltest_tags" }
+
+// StampedTag is a tag of an article, with the timestamps of its row of
+// article_tag.
+type StampedTag struct {
+	Tag
+	Join struct {
+		CreatedAt time.Time  `json:"created_at"`
+		UpdatedAt *time.Time `json:"updated_at"`
+	} `json:"join" model:"join"`
+}
 
 // JoinedComments wrongly holds join rows through a has_many relationship.
 type JoinedComments struct {
@@ -123,10 +135,10 @@ func related(t *testing.T, conn *db.DB) blog {
 	t.Helper()
 	ctx := t.Context()
 
-	id := "integer primary key autoincrement"
+	id, timestamp := "integer primary key autoincrement", "datetime"
 	switch conn.Dialect() {
 	case db.Postgres:
-		id = "bigserial primary key"
+		id, timestamp = "bigserial primary key", "timestamp(0)"
 	case db.MySQL, db.MariaDB:
 		id = "bigint unsigned auto_increment primary key"
 	}
@@ -136,7 +148,7 @@ func related(t *testing.T, conn *db.DB) blog {
 		"modeltest_articles": "id " + id + ", user_id bigint not null, editor_id bigint null, author_email varchar(255) not null, title varchar(255) not null, votes integer not null",
 		"modeltest_comments": "id " + id + ", article_id bigint not null, user_id bigint not null, body varchar(255) not null, approved boolean not null",
 		"modeltest_tags":     "id " + id + ", name varchar(255) not null",
-		"article_tag":        "article_id bigint not null, tag_id bigint not null, pinned boolean not null default false, note varchar(255) null, unique (article_id, tag_id)",
+		"article_tag":        "article_id bigint not null, tag_id bigint not null, pinned boolean not null default false, note varchar(255) null, created_at " + timestamp + " null, updated_at " + timestamp + " null, unique (article_id, tag_id)",
 		"modeltest_labels":   "post_id bigint not null, label_id bigint not null",
 	}
 	for _, table := range slices.Sorted(maps.Keys(tables)) {
@@ -796,7 +808,7 @@ func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 	}{
 		"unknown": {
 			func() { model.Query[Article](conn).With("coments") },
-			`model: Article has no relationship "coments": its relationships are user, editor, author, comments, tags, labels, taggings`,
+			`model: Article has no relationship "coments": its relationships are user, editor, author, comments, tags, labels, taggings, stamped`,
 		},
 		"unknown nested": {
 			func() { model.Query[Article](conn).With("comments.author") },
@@ -1035,6 +1047,90 @@ func TestCreateRelatedSetsTheKeysThatLinkTheModels(t *testing.T) {
 
 		if err := model.CreateRelated(ctx, conn, &Article{}, "comments", &Comment{}); err == nil || !strings.Contains(err.Error(), "model.Create") {
 			t.Errorf("CreateRelated on an article without an ID returned %v, want an error that says to create it", err)
+		}
+	})
+}
+
+func TestJoinRowTimestampsAreSetWhenTheJoinRowDeclaresThem(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		b := related(t, conn)
+		type stamps struct {
+			CreatedAt *time.Time
+			UpdatedAt *time.Time
+		}
+		stampsOf := func(article *Article, tag int64) stamps {
+			t.Helper()
+			var row stamps
+			if err := conn.Table("article_tag").Select("created_at", "updated_at").Where("article_id", "=", article.ID).Where("tag_id", "=", tag).First(ctx, &row); err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		start := time.Now().UTC().Truncate(time.Second)
+		isNow := func(at *time.Time) bool {
+			return at != nil && !at.Before(start) && at.Before(time.Now().Add(2*time.Second))
+		}
+		past := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+
+		// A relationship whose field holds plain tags declares no timestamps.
+		if err := model.Attach(ctx, conn, &b.second, "tags", b.golang.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := stampsOf(&b.second, b.golang.ID); got.CreatedAt != nil || got.UpdatedAt != nil {
+			t.Errorf("Attach through tags stamped %+v, want no timestamps", got)
+		}
+
+		if err := model.Attach(ctx, conn, &b.second, "stamped", b.rust.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := stampsOf(&b.second, b.rust.ID); !isNow(got.CreatedAt) || !isNow(got.UpdatedAt) {
+			t.Errorf("Attach through stamped stamped %+v, want both now", got)
+		}
+
+		// A value the write is given wins over the current time.
+		err := model.AttachWith(ctx, conn, &b.second, "stamped", map[int64]db.Values{b.php.ID: {"created_at": past, "updated_at": past}})
+		if got := stampsOf(&b.second, b.php.ID); err != nil || !got.CreatedAt.Equal(past) || !got.UpdatedAt.Equal(past) {
+			t.Errorf("AttachWith with timestamps stamped %+v (%v), want both %v", got, err, past)
+		}
+
+		if err := model.UpdateJoinRow(ctx, conn, &b.second, "stamped", b.php.ID, db.Values{"pinned": true}); err != nil {
+			t.Fatal(err)
+		}
+		if got := stampsOf(&b.second, b.php.ID); !got.CreatedAt.Equal(past) || !isNow(got.UpdatedAt) {
+			t.Errorf("UpdateJoinRow stamped %+v, want created_at kept at %v and updated_at now", got, past)
+		}
+
+		// SyncWith stamps the row it keeps and changes, and the row it inserts.
+		if err := model.UpdateJoinRow(ctx, conn, &b.second, "stamped", b.php.ID, db.Values{"updated_at": past}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = model.SyncWith(ctx, conn, &b.hello, "stamped", map[int64]db.Values{b.golang.ID: {"note": "Kept"}, b.php.ID: nil})
+		if got := stampsOf(&b.hello, b.golang.ID); err != nil || got.CreatedAt != nil || !isNow(got.UpdatedAt) {
+			t.Errorf("SyncWith stamped the kept row %+v (%v), want only updated_at now", got, err)
+		}
+		if got := stampsOf(&b.hello, b.php.ID); !isNow(got.CreatedAt) || !isNow(got.UpdatedAt) {
+			t.Errorf("SyncWith stamped the new row %+v, want both now", got)
+		}
+
+		if _, err := model.Toggle(ctx, conn, &b.guest, "stamped", []int64{b.rust.ID}); err != nil {
+			t.Fatal(err)
+		}
+		if got := stampsOf(&b.guest, b.rust.ID); !isNow(got.CreatedAt) || !isNow(got.UpdatedAt) {
+			t.Errorf("Toggle stamped %+v, want both now", got)
+		}
+
+		laravel := Tag{Name: "laravel"}
+		if err := model.CreateRelated(ctx, conn, &b.guest, "stamped", &laravel); err != nil {
+			t.Fatal(err)
+		}
+		if got := stampsOf(&b.guest, laravel.ID); !isNow(got.CreatedAt) || !isNow(got.UpdatedAt) {
+			t.Errorf("CreateRelated stamped %+v, want both now", got)
+		}
+
+		loaded, err := model.Related[StampedTag](conn, &b.guest, "stamped").Find(ctx, laravel.ID)
+		if err != nil || !isNow(&loaded.Join.CreatedAt) || !isNow(loaded.Join.UpdatedAt) {
+			t.Errorf("reading the stamped join row returned %+v (%v), want both timestamps now", loaded.Join, err)
 		}
 	})
 }

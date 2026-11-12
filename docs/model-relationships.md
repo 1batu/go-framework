@@ -585,7 +585,7 @@ To change the columns of one join row, pass the related model's ID and the value
 err := model.UpdateJoinRow(r.Context(), r.DB(), &user, "roles", owner.ID, db.Values{"level": "member"})
 ```
 
-The values may name any column of the join table, and Laravel doesn't set timestamps on join rows, so give a `created_at` column a default, or set it in the values.
+The values may name any column of the join table. To have Laravel set a join row's `created_at` and `updated_at`, declare them on the relationship's join row, as [reading join-row columns](#reading-join-row-columns) shows.
 
 <a name="reading-join-row-columns"></a>
 ## Reading join-row columns
@@ -617,6 +617,8 @@ type UserRole struct {
 ```
 
 The join row's fields map to columns as a model's do, so `CreatedAt` reads `created_at`. List only the columns you need. The key columns, `user_id` and `role_id`, may be fields too.
+
+As on a model, `CreatedAt` and `UpdatedAt` fields turn on timestamps. The writes of this relationship set both columns to the current time when they insert a join row, through `model.Attach`, `model.Sync`, `model.Toggle`, and `model.CreateRelated`. They set `updated_at` when they change one, through `model.UpdateJoinRow` and the rows that `model.SyncWith` keeps. A value you pass for either column wins. A relationship whose field holds plain `[]Role` declares no join row, so its writes leave these columns alone.
 
 Then give the relationship field the element type. The relationship still reads the `Role` table, with `role_user` as its join table:
 

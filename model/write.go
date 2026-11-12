@@ -155,14 +155,14 @@ func creator[T, R any](m *T, relation, operation string) (func(context.Context, 
 	}
 
 	if r.kind == belongsToMany {
-		j := join{r.joinTable(s, related), r.parentColumnFor(s), r.relatedColumnFor(related), s.keyOf(v)}
+		j := r.joinFor(s, related, s.keyOf(v))
 		return func(ctx context.Context, conn *db.DB, m *R) error {
 			return conn.Transaction(ctx, func(tx *db.DB) error {
 				if err := Create(ctx, tx, m); err != nil {
 					return err
 				}
 
-				return j.insert(ctx, tx, []any{related.keyOf(reflect.ValueOf(m).Elem())}, nil)
+				return j.insert(ctx, tx, []any{schemaFor(related.model).keyOf(reflect.ValueOf(m).Elem())}, nil)
 			})
 		}, nil
 	}
