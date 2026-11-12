@@ -570,9 +570,9 @@ func (e orderUpdated) BroadcastOn() []broadcast.Channel {
 
 func (orderUpdated) BroadcastAs() string { return "order.updated" }
 
-type orderShipped struct{ ID int64 }
+type parcelShipped struct{ ID int64 }
 
-func (e orderShipped) BroadcastOn() []broadcast.Channel {
+func (e parcelShipped) BroadcastOn() []broadcast.Channel {
 	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("orders.%d", e.ID))}
 }
 
@@ -585,9 +585,9 @@ func TestALivePropTellsTheClientWhichBroadcastsReloadIt(t *testing.T) {
 		route.Get("/orders/42", func(r *web.Request) *web.Response {
 			return inertia.Render("Orders/Show", inertia.Props{
 				"order": inertia.Optional(func(context.Context) (any, error) { return "shipped", nil }).
-					Live(orderUpdated{ID: 42}).Live(orderShipped{ID: 42}, orderUpdated{ID: 42}),
-				"orders":   inertia.Defer(func(context.Context) (any, error) { return 3, nil }).LiveOn(broadcast.Presence("warehouse"), orderShipped{}).Throttle(5 * time.Second),
-				"count":    inertia.Live(1, orderShipped{ID: 42}),
+					Live(orderUpdated{ID: 42}).Live(parcelShipped{ID: 42}, orderUpdated{ID: 42}),
+				"orders":   inertia.Defer(func(context.Context) (any, error) { return 3, nil }).LiveOn(broadcast.Presence("warehouse"), parcelShipped{}).Throttle(5 * time.Second),
+				"count":    inertia.Live(1, parcelShipped{ID: 42}),
 				"customer": "Taylor",
 			})
 		})
@@ -595,14 +595,14 @@ func TestALivePropTellsTheClientWhichBroadcastsReloadIt(t *testing.T) {
 
 	page := client.Get("/orders/42").AssertOK().AssertPropMissing("order").AssertProp("count", 1).
 		AssertSee(`"liveProps":{` +
-			`"count":{"listeners":[{"channel":{"name":"orders.42","type":"private"},"events":["orderShipped"]}]},` +
-			`"order":{"listeners":[{"channel":{"name":"orders.42","type":"private"},"events":["order.updated","orderShipped"]},{"channel":{"name":"orders","type":"public"},"events":["order.updated"]}]},` +
-			`"orders":{"listeners":[{"channel":{"name":"warehouse","type":"presence"},"events":["orderShipped"]}],"throttle":5000}}`)
+			`"count":{"listeners":[{"channel":{"name":"orders.42","type":"private"},"events":["parcelShipped"]}]},` +
+			`"order":{"listeners":[{"channel":{"name":"orders.42","type":"private"},"events":["order.updated","parcelShipped"]},{"channel":{"name":"orders","type":"public"},"events":["order.updated"]}]},` +
+			`"orders":{"listeners":[{"channel":{"name":"warehouse","type":"presence"},"events":["parcelShipped"]}],"throttle":5000}}`)
 
 	// The reload a broadcast makes describes only the props it reloads.
 	page.ReloadOnly("order").AssertProp("order", "shipped").AssertPropMissing("count").
 		AssertJSONPath("liveProps", map[string]any{"order": map[string]any{"listeners": []any{
-			map[string]any{"channel": map[string]any{"name": "orders.42", "type": "private"}, "events": []any{"order.updated", "orderShipped"}},
+			map[string]any{"channel": map[string]any{"name": "orders.42", "type": "private"}, "events": []any{"order.updated", "parcelShipped"}},
 			map[string]any{"channel": map[string]any{"name": "orders", "type": "public"}, "events": []any{"order.updated"}},
 		}}})
 	page.ReloadOnly("customer").AssertDontSee(`"liveProps"`)
@@ -611,10 +611,10 @@ func TestALivePropTellsTheClientWhichBroadcastsReloadIt(t *testing.T) {
 func TestALivePropTheClientCantFollowFailsThePage(t *testing.T) {
 	for name, prop := range map[string]*inertia.Prop{
 		"an event without channels": inertia.Live(1, nowhere{}),
-		"merging":                   inertia.Merge([]int{1}).Live(orderShipped{ID: 1}),
+		"merging":                   inertia.Merge([]int{1}).Live(parcelShipped{ID: 1}),
 		"no events":                 inertia.Live(1),
 		"a throttle alone":          inertia.Always(1).Throttle(time.Second),
-		"an invalid channel":        inertia.Always(1).LiveOn(broadcast.Private("orders 42"), orderShipped{}),
+		"an invalid channel":        inertia.Always(1).LiveOn(broadcast.Private("orders 42"), parcelShipped{}),
 	} {
 		client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 			route.Get("/orders", func(r *web.Request) *web.Response {
