@@ -120,7 +120,7 @@ func (t *Transport) Send(ctx context.Context, email *mail.Email) error {
 			message = rejection.Message
 		}
 
-		return fmt.Errorf("ses: SES rejected the email with HTTP %d: %s", res.StatusCode, message)
+		return &mail.RejectedError{Status: res.StatusCode, Err: fmt.Errorf("ses: SES rejected the email with HTTP %d: %s", res.StatusCode, message)}
 	}
 
 	return nil

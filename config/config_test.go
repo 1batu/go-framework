@@ -165,6 +165,8 @@ func TestFromEnv(t *testing.T) {
 		"DB_QUEUE":                    "orders",
 		"DB_QUEUE_FAILED_CONNECTION":  "jobs",
 		"DB_QUEUE_FAILED_TABLE":       "app_failed_jobs",
+		"MAIL_QUEUE_CONNECTION":       "sync",
+		"MAIL_QUEUE":                  "mail",
 	})
 
 	want := &config.Config{
@@ -226,13 +228,15 @@ func TestFromEnv(t *testing.T) {
 			},
 		}},
 		Mail: config.Mail{
-			Mailer:      "smtp",
-			FromAddress: "orders@orders.test",
-			FromName:    "Café Orders (EU)",
-			LogoURL:     "https://orders.test/logo.png",
-			Resend:      config.Resend{Key: "re_123"},
-			SES:         config.SES{Region: "eu-west-1", AccessKeyID: "AKID", SecretAccessKey: "secret", ConfigurationSet: "transactional"},
-			SMTP:        config.SMTP{Scheme: "smtps", Host: "smtp.orders.test", Port: 465, Username: "orders", Password: "hunter2", LocalDomain: "orders.test"},
+			Mailer:          "smtp",
+			FromAddress:     "orders@orders.test",
+			FromName:        "Café Orders (EU)",
+			LogoURL:         "https://orders.test/logo.png",
+			Resend:          config.Resend{Key: "re_123"},
+			SES:             config.SES{Region: "eu-west-1", AccessKeyID: "AKID", SecretAccessKey: "secret", ConfigurationSet: "transactional"},
+			SMTP:            config.SMTP{Scheme: "smtps", Host: "smtp.orders.test", Port: 465, Username: "orders", Password: "hunter2", LocalDomain: "orders.test"},
+			QueueConnection: "sync",
+			Queue:           "mail",
 		},
 		Hashing: config.Hashing{Rounds: 10},
 		Social: config.Social{

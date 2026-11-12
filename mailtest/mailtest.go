@@ -37,6 +37,7 @@ type Fake struct {
 
 	mu     sync.Mutex
 	emails []*mail.Email
+	queued []mail.QueuedEmail
 }
 
 // New returns a fake that fails t when an assertion fails.
@@ -53,6 +54,25 @@ func (f *Fake) Send(_ context.Context, email *mail.Email) error {
 	return nil
 }
 
+// RecordQueued records an email that [mail.Mailer.Queue] would have
+// queued, in place of queueing it.
+func (f *Fake) RecordQueued(_ context.Context, email mail.QueuedEmail) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queued = append(f.queued, email)
+
+	return nil
+}
+
+// QueuedEmails returns every email the fake recorded as queued, in the
+// order they were queued.
+func (f *Fake) QueuedEmails() []mail.QueuedEmail {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]mail.QueuedEmail(nil), f.queued...)
+}
+
 // Emails returns every email the fake recorded, in the order they were
 // sent.
 func (f *Fake) Emails() []*mail.Email {
@@ -62,11 +82,14 @@ func (f *Fake) Emails() []*mail.Email {
 	return append([]*mail.Email(nil), f.emails...)
 }
 
-// AssertNothingSent fails the test when any email was sent.
+// AssertNothingSent fails the test when any email was sent or queued.
 func (f *Fake) AssertNothingSent() {
 	f.t.Helper()
 	if emails := f.Emails(); len(emails) > 0 {
 		f.t.Errorf("mailtest: expected no email, but %d were sent:\n%s", len(emails), describe(emails))
+	}
+	if queued := f.QueuedEmails(); len(queued) > 0 {
+		f.t.Errorf("mailtest: expected no email, but %d were queued:\n%s", len(queued), describeQueued(queued))
 	}
 }
 
@@ -121,11 +144,65 @@ func AssertSentTimes[M mail.Mailable](f *Fake, count int) {
 	}
 }
 
-// AssertNotSent fails the test when a mailable of type M was sent.
+// AssertNotSent fails the test when a mailable of type M was sent or
+// queued.
 func AssertNotSent[M mail.Mailable](f *Fake) {
 	f.t.Helper()
 	if sent := len(Sent[M](f)); sent > 0 {
 		f.t.Errorf("mailtest: expected no %s to be sent, but %d were", typeName[M](), sent)
+	}
+	if queued := len(Queued[M](f)); queued > 0 {
+		f.t.Errorf("mailtest: expected no %s to be sent, but %d were queued", typeName[M](), queued)
+	}
+}
+
+// Queued returns the mailables of type M that were queued, and where each
+// went, in the order they were queued.
+func Queued[M mail.Mailable](f *Fake) []QueuedEmail[M] {
+	var queued []QueuedEmail[M]
+	for _, email := range f.QueuedEmails() {
+		if mailable, ok := email.Mailable.(M); ok {
+			queued = append(queued, QueuedEmail[M]{Mailable: mailable, QueuedEmail: email})
+		}
+	}
+
+	return queued
+}
+
+// A QueuedEmail is a mailable of type M that was queued, the email
+// rendered from it, and where it went.
+type QueuedEmail[M mail.Mailable] struct {
+	Mailable M
+	mail.QueuedEmail
+}
+
+// AssertQueued fails the test unless a mailable of type M was queued. With
+// a match function, one of them must also match:
+//
+//	mailtest.AssertQueued(fake, func(m mails.OrderShipped, email mail.QueuedEmail) bool {
+//		return email.HasTo("taylor@laravel.com") && email.Queue == "mail"
+//	})
+func AssertQueued[M mail.Mailable](f *Fake, match ...func(M, mail.QueuedEmail) bool) {
+	f.t.Helper()
+	for _, queued := range Queued[M](f) {
+		if len(match) == 0 || match[0](queued.Mailable, queued.QueuedEmail) {
+			return
+		}
+	}
+
+	what := "a"
+	if len(match) > 0 {
+		what = "a matching"
+	}
+	f.t.Errorf("mailtest: expected %s %s to be queued, but none was. Queued:\n%s", what, typeName[M](), describeQueued(f.QueuedEmails()))
+}
+
+// AssertQueuedTimes fails the test unless exactly count mailables of type
+// M were queued.
+func AssertQueuedTimes[M mail.Mailable](f *Fake, count int) {
+	f.t.Helper()
+	if queued := len(Queued[M](f)); queued != count {
+		f.t.Errorf("mailtest: expected %s to be queued %d times, but it was queued %d times. Queued:\n%s", typeName[M](), count, queued, describeQueued(f.QueuedEmails()))
 	}
 }
 
@@ -148,4 +225,13 @@ func describe(emails []*mail.Email) string {
 	}
 
 	return strings.Join(lines, "\n")
+}
+
+func describeQueued(queued []mail.QueuedEmail) string {
+	emails := make([]*mail.Email, len(queued))
+	for i, email := range queued {
+		emails[i] = email.Email
+	}
+
+	return describe(emails)
 }

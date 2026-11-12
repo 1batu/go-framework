@@ -1,16 +1,21 @@
 package laravel
 
 import (
+	"context"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
+	"time"
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/mail/resend"
 	"github.com/laravel/go-framework/mail/ses"
 	"github.com/laravel/go-framework/mail/smtp"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
@@ -18,7 +23,7 @@ import (
 
 // newMailer returns the application's mailer, with Laravel's mailers and
 // those of its packages, and its own. Options.Mail replaces every one of them.
-func newMailer(cfg *config.Config, logger *slog.Logger, router *routing.Router, disks *storage.Disk, packages map[string]mail.Transport, options Options) (*mail.Mailer, error) {
+func newMailer(cfg *config.Config, logger *slog.Logger, router *routing.Router, disks *storage.Disk, app *App, packages map[string]mail.Transport, options Options) (*mail.Mailer, error) {
 	transports := map[string]mail.Transport{
 		"log":    mail.LogTransport{Logger: logger},
 		"resend": &resend.Transport{Key: cfg.Mail.Resend.Key},
@@ -58,6 +63,64 @@ func newMailer(cfg *config.Config, logger *slog.Logger, router *routing.Router, 
 			}
 			return disks.Disk(name), nil
 		},
+		Queue:  app.queueEmail,
 		Logger: logger,
 	})
+}
+
+// queueEmail dispatches a job that sends the email, encrypted with the
+// application key.
+func (a *App) queueEmail(ctx context.Context, email mail.QueuedEmail, encoded []byte) error {
+	encrypter, err := a.kernel.Encrypter()
+	if err != nil {
+		return err
+	}
+	encrypted, err := encrypter.EncryptString(string(encoded))
+	if err != nil {
+		return err
+	}
+	q := a.Queue().Delay(email.Delay)
+	if email.Connection != "" {
+		q = q.Connection(email.Connection)
+	}
+	if email.Queue != "" {
+		q = q.OnQueue(email.Queue)
+	}
+	_, err = q.Dispatch(ctx, deliverMail{Mailer: email.Mailer, Email: encrypted})
+
+	return err
+}
+
+// deliverMail is the job that sends a queued email through a mailer.
+type deliverMail struct {
+	Mailer string `json:"mailer"`
+	Email  string `json:"email"`
+}
+
+func (deliverMail) JobName() string { return "laravel.mail.deliver" }
+
+func (deliverMail) JobOptions() queue.Options {
+	return queue.Options{Tries: 3, Backoff: []time.Duration{10 * time.Second, time.Minute}}
+}
+
+func (j deliverMail) Handle(ctx context.Context, app *App) error {
+	encrypter, err := app.kernel.Encrypter()
+	if err != nil {
+		return err
+	}
+	decrypted, err := encrypter.DecryptString(j.Email)
+	if err != nil {
+		return queue.Fail(err)
+	}
+	var email mail.Email
+	if err := json.Unmarshal([]byte(decrypted), &email); err != nil {
+		return queue.Fail(err)
+	}
+
+	err = app.Mailer().Use(j.Mailer).SendEmail(ctx, &email)
+	if rejected, ok := errors.AsType[*mail.RejectedError](err); ok && rejected.Permanent() {
+		return queue.Fail(err)
+	}
+
+	return err
 }
