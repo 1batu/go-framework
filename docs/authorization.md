@@ -146,6 +146,8 @@ func DeletePost(post *models.Post) auth.Ability[models.User] {
 }
 ```
 
+The wrapper runs before the ability it wraps, and it decides in one of three ways: return `nil` to allow, return a denial to refuse, such as `auth.Deny("Your account is suspended.")` for a suspended user, or call the ability to let it decide. Guests are denied before an `auth.Ability` runs, so `orAdmin` never receives a `nil` user.
+
 <a name="abilities-that-query-the-database"></a>
 ### Abilities that query the database
 
