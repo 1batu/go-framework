@@ -6,7 +6,7 @@
 // laravel.Options.Jobs, a handler dispatches a job with r.Queue(), and a
 // worker started with queue:work runs it:
 //
-//	err := r.Queue().Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
+//	_, err := r.Queue().Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
 //
 // A job's Handle returns nil when it succeeds, an error to fail (and retry,
 // if its options allow), or one of [Release], [Delete], and [Fail] to

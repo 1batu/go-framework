@@ -53,11 +53,9 @@
 
 While building your web application, you may have work that takes too long to do while a user waits, such as transcoding an uploaded podcast or sending a batch of emails. Queues let you hand that work to a worker as a job, so your application responds right away and the worker does the work a moment later, in another process.
 
-A job is a struct whose fields are the job's data, with a `Handle` method that does the work. Your handler dispatches the job with `r.Queue()`, and a worker that you start with `go run . queue:work` runs it. Laravel can keep queued jobs in your database, Redis, Amazon SQS, or Laravel Cloud's managed queues, and the code that dispatches and handles jobs is the same for each, and for a [driver of your own](#writing-a-driver).
+A job is a struct whose fields are the job's data, with a `Handle` method that does the work. Your handler dispatches the job with `r.Queue()`, and a worker that you start with `go run . queue:work` runs it. Laravel can keep queued jobs in your database, Redis, Amazon SQS, or Laravel Cloud's managed queues, and your jobs are the same code on each.
 
-For work that the visitor shouldn't wait for, and that you can afford to lose in a crash, [`r.Background`](context.md#background-work) runs it in the same process without a queue. To run an [event's listener](events.md#queued-listeners) on the queue, register it with `laravel.ListenQueued`.
-
-Some features queue their work for you. [Mail](mail.md#queueing-mail) and [notifications](notifications.md#queueing-notifications) send from a worker when you call `Queue` in place of `Send`.
+For quick work that you can afford to lose in a crash, [`r.Background`](context.md#background-work) runs it in the same process without a queue. Some features queue their work for you: [mail](mail.md#queueing-mail) and [notifications](notifications.md#queueing-notifications) send from a worker when you call `Queue` in place of `Send`, and a [queued listener](events.md#queued-listeners) runs an event's listener on the queue.
 
 <a name="connections-and-queues"></a>
 ### Connections and queues
@@ -83,7 +81,7 @@ go run . queue:work --queue=high,default
 | `REDIS_QUEUE_CONNECTION`, `REDIS_QUEUE` | The `redis` connection's [Redis connection](#redis) and default queue | `default` and `default` |
 | `SQS_QUEUE` and the [SQS variables](#amazon-sqs) | The `sqs` connection's default queue and its SQS queues | `default` |
 
-The connections live in `cfg.Queue.Connections`. You may add your own, and several connections may use the same driver with different settings. This `reports` connection keeps its jobs in a `report_jobs` table on the `reporting` database connection:
+The connections live in `cfg.Queue.Connections`, in the configuration that `main` builds as [Your own settings](configuration.md#your-own-settings) shows. You may add your own, and several connections may use the same driver with different settings. This `reports` connection keeps its jobs in a `report_jobs` table on the `reporting` database connection:
 
 ```go
 cfg.Queue.Connections["reports"] = config.QueueConnection{
@@ -165,12 +163,12 @@ If your application runs on AWS, you may keep jobs in [Amazon SQS](https://aws.a
 
 Each queue name is an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Laravel doesn't create SQS queues, so create them in AWS first. To have an idle worker wait for jobs on a long poll, set each queue's receive message wait time in AWS, up to 20 seconds.
 
-You may dispatch jobs with a delay longer than SQS's 15-minute limit, and they run once they're due. A job's attempt number is SQS's approximate receive count, so a job may now and then run once more or once less than its tries, and a release or backoff ends at most 12 hours after the worker took the job. Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so keep that migration unless you discard failed jobs. `Sizes` counts are SQS's approximate ones, and `queue:clear` purges the queue, which SQS allows once a minute.
+Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so keep that migration unless you discard failed jobs.
 
 <a name="fifo-queues"></a>
 #### FIFO queues
 
-A queue whose name ends in `.fifo` is an SQS FIFO queue, which runs each message group's jobs one at a time, in the order you dispatched them. A suffix goes before `.fifo`, so `orders.fifo` becomes `orders-production.fifo`. Choose a job's group with `OnGroup`. Jobs dispatched without a group share one group. This handler ships an order, and keeps each customer's orders in order:
+A queue whose name ends in `.fifo` is an SQS FIFO queue, which runs each message group's jobs one at a time, in the order you dispatched them. A suffix goes before `.fifo`, so `orders.fifo` becomes `orders-production.fifo`. Choose a job's group with `OnGroup`, or every job shares one group. This handler ships an order, and keeps each customer's orders in order:
 
 ```go
 func Ship(r *web.Request) *web.Response {
@@ -191,7 +189,7 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
-A FIFO queue drops a job whose deduplication ID matches another job's from the last five minutes. Each job gets a unique ID unless you give it one with `DeduplicationID`, so a job you dispatch twice runs twice by default:
+A FIFO queue drops a job whose deduplication ID matches another job's from the last five minutes. Each job gets a unique ID by default, so to keep a job from running twice, give it one with `DeduplicationID`:
 
 ```go
 _, err := r.Queue().
@@ -205,14 +203,14 @@ A FIFO queue can't delay a job, so dispatch delayed jobs to a standard queue. Ot
 <a name="large-payloads"></a>
 #### Large payloads
 
-An SQS message holds at most 1 MiB, and dispatching a larger job fails. To dispatch larger jobs, set `SQS_OVERFLOW_ENABLED=true`. A payload too large for SQS then goes into your application's [cache](cache.md) for 14 days, and the message carries its key. Use a cache store that every process shares, such as `database`.
+An SQS message holds at most 1 MiB, and dispatching a larger job fails. To dispatch larger jobs, set `SQS_OVERFLOW_ENABLED=true`, and a payload too large for SQS goes into your application's [cache](cache.md) instead. Use a cache store that every process shares, such as `database`.
 
 <a name="laravel-cloud"></a>
 ### Laravel Cloud
 
 On [Laravel Cloud](https://cloud.laravel.com), an application with managed queues gets a `cloud` connection with no configuration. Set `QUEUE_CONNECTION=cloud` to use it for every job.
 
-Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). Laravel Cloud's queue settings may turn on overflow, and so may `CLOUD_QUEUE_OVERFLOW_ENABLED`. The Laravel Cloud dashboard shows each job's progress, and keeps the jobs that fail for good instead of your `failed_jobs` table, so you retry and delete those jobs from the dashboard.
+Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). The Laravel Cloud dashboard shows each job's progress, and keeps the jobs that fail for good instead of your `failed_jobs` table, so you retry and delete those jobs from the dashboard.
 
 <a name="creating-jobs"></a>
 ## Creating jobs
@@ -353,7 +351,7 @@ _, err := r.Queue().
 	Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
 ```
 
-The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead. `OnQueue` overrides it. `Connection` panics on a name that isn't in `cfg.Queue.Connections`, since connection names are part of your program.
+The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead, which `OnQueue` overrides. `Connection` panics on a name that isn't in `cfg.Queue.Connections`.
 
 <a name="running-a-job-straight-away"></a>
 ### Running a job straight away
@@ -369,7 +367,7 @@ The job runs as a worker would run it, through its middleware, and `DispatchSync
 <a name="dispatching-jobs-in-bulk"></a>
 ### Dispatching jobs in bulk
 
-To dispatch many jobs at once, pass them to `Bulk`. The queue pushes them in as few database writes as it can, rather than one for each job. This dispatches a job for each of a podcast's subscribers:
+To dispatch many jobs at once, pass them to `Bulk`, which pushes them in as few writes as it can rather than one for each job. This dispatches a job for each of a podcast's subscribers:
 
 ```go
 var subscriberIDs []int64
@@ -388,7 +386,7 @@ if _, err := r.Queue().OnQueue("notifications").Bulk(r.Context(), notify...); er
 }
 ```
 
-`Bulk` returns the jobs' IDs in order. If the queue can't push a job, the jobs before it may already be on the queue. To track the jobs together, or to run code once they've all finished, use a [batch](#job-batches).
+`Bulk` returns the jobs' IDs in order. To track the jobs together, or to run code once they've all finished, use a [batch](#job-batches).
 
 <a name="jobs-and-database-transactions"></a>
 ### Jobs and database transactions
@@ -408,7 +406,7 @@ err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
 })
 ```
 
-`Dispatch` returns the job's ID at once. `Bulk` and the `Dispatch` of [chains](#job-chains) and [batches](#job-batches) wait for the commit too. `DispatchSync` doesn't: it runs the job straight away, inside the transaction, and returns its error. When the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and the data stays committed, as for [work after the commit](database.md#after-commit-work). Outside a transaction, `In` dispatches straight away, so code that takes a `*db.DB` may always dispatch through it.
+`Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too, but `DispatchSync` runs the job straight away, inside the transaction. When the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and the data stays committed, as for [work after the commit](database.md#after-commit-work). Outside a transaction, `In` dispatches straight away, so code that takes a `*db.DB` may always dispatch through it.
 
 <a name="job-options"></a>
 ## Retries and timeouts
@@ -438,9 +436,7 @@ With these options, a job that keeps failing waits 10 seconds before its second 
 | `MaxErrors` | How many runs may fail. See [Limiting errors](#limiting-errors) | No limit besides `Tries` |
 | `DebounceFor`, `MaxWait` | See [Debounced jobs](#debounced-jobs) | Not debounced |
 
-A job's options are part of its type, so changing them also changes the jobs already on the queue.
-
-A timeout ends the run's context with a `*queue.TimeoutError` as its cause, and fails the run. Go can't stop a goroutine from outside, so pass `ctx` to the queries and requests your job makes, and they stop when it ends.
+A timeout ends the run's context and fails the run. Go can't stop a goroutine from outside, so pass `ctx` to the queries and requests your job makes, and they stop when it ends.
 
 When a job fails for good, the worker moves it to the [failed jobs table](#failed-jobs), runs its [`Failed` method](#handling-failures), and logs the error.
 
@@ -599,9 +595,9 @@ func Publish(r *web.Request) *web.Response {
 }
 ```
 
-`Then` adds jobs to the end, so you may build a chain in steps when you only know its jobs at runtime. Each job keeps its own [options](#job-options), so it's retried on its own before the chain continues. A job that releases itself holds up the chain until it runs again and succeeds, and a job that deletes itself lets the chain continue.
+`Then` adds jobs to the end, so you may build a chain in steps when you only know its jobs at runtime. Each job keeps its own [options](#job-options), so it's retried on its own before the chain continues. The queue's `Connection` and `OnQueue` apply to every job in the chain, and its `Delay` to the first.
 
-The queue's `Connection` and `OnQueue` apply to every job in the chain, and its `Delay` to the first. Make each job in a chain safe to run twice: if a job succeeds but the worker can't dispatch the next one, the worker retries the job.
+Make each job in a chain safe to run twice. If a job succeeds but the worker can't dispatch the next one, the worker retries the job.
 
 <a name="adding-jobs-to-the-chain"></a>
 ### Adding jobs to the chain
@@ -647,7 +643,7 @@ _, err := r.Queue().Chain(jobs.ProcessPodcast{PodcastID: id}, jobs.OptimizePodca
 	Dispatch(r.Context())
 ```
 
-A chain's callback receives a nil batch. The worker calls it straight away, before the failed job's `Failed` method. A callback isn't queued, so it isn't retried, and its error is logged. For work that must happen, or that takes a while, dispatch a job from the callback.
+A chain's callback receives a nil batch. The worker calls it once and logs its error without retrying it, so for work that must happen, or that takes a while, dispatch a job from the callback.
 
 If you [retry the failed job](#failed-jobs) and the retry succeeds, the chain continues after it.
 
@@ -688,7 +684,7 @@ func Start(r *web.Request) *web.Response {
 <a name="the-batches-tables"></a>
 ### The batches tables
 
-Batches keep their progress in two tables on your default database, which the skeleton doesn't create. Create them in a [migration](migrations.md) before you dispatch a batch:
+Batches keep their progress in two tables on your default database, which the skeleton doesn't create. Before you dispatch a batch, run `go run . make:migration create_job_batches_tables`, which writes the [migration](migrations.md) and lists it in `migrations.All`, then fill it in to create both tables:
 
 ```go
 // database/migrations/2026_11_12_000000_create_job_batches_tables.go
@@ -892,7 +888,7 @@ go run . queue:work --queue=high,default
 | `--max-time=3600` | Stop after this many seconds | No limit |
 | `--stop-when-empty` | Stop once the queues are empty | Off |
 
-Each job runs in a goroutine of its own, so `--concurrency` suits jobs that wait on the network or the database as well as jobs that use the CPU. You may also run several workers, on one server or many. Only one worker takes each job. Before it stops, the worker waits for the jobs it's running to finish.
+Each job runs in a goroutine of its own, so `--concurrency` suits jobs that wait on the network or the database. You may also run several workers, on one server or many, and only one worker takes each job.
 
 <a name="running-workers-in-production"></a>
 ### Running workers in production
@@ -982,8 +978,6 @@ go run . queue:retry 01a1cd68-56b9-7d71-b378-e1ee2d238aa1
 go run . queue:retry all
 ```
 
-On [Laravel Cloud](#laravel-cloud), the dashboard retries the jobs it kept by running `queue:retry` with a Laravel Cloud URL in place of an ID.
-
 To delete a failed job, pass its ID to `queue:forget`. `queue:flush` deletes every failed job, or with `--hours=48`, only the jobs that failed more than 48 hours ago.
 
 To delete the jobs waiting on a queue, use `queue:clear`, which takes a connection and a `--queue`:
@@ -1010,7 +1004,7 @@ Register it in `listeners.All` with `laravel.Listen(ReportFailedJob)`. Nothing w
 <a name="writing-a-driver"></a>
 ## Writing a driver
 
-A package may keep jobs somewhere else, such as Beanstalkd, by adding a driver. A driver implements `queue.Driver`, which pushes and reserves jobs, and its reserved jobs implement `queue.Reserved`, which renews, deletes, and releases a job that a worker reserved. The worker handles retries, timeouts, and failed jobs, so a driver only stores jobs and hands them out. The `queue.Driver` docs give the rules each method follows.
+A package may keep jobs somewhere else, such as Beanstalkd, by adding a driver. A driver implements `queue.Driver`, which pushes and reserves jobs, and its reserved jobs implement `queue.Reserved`. The worker handles retries, timeouts, and failed jobs, so a driver only stores jobs and hands them out, following the rules in the `queue.Driver` docs.
 
 An application adds a connection with a driver of its own in `Options.QueueConnections`, and a package with `Registrar.QueueConnection`:
 
@@ -1027,7 +1021,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 
 Set `QUEUE_CONNECTION=beanstalkd` to make it the default. A package's jobs go in `Registrar.Jobs`, alongside the application's `Options.Jobs`.
 
-`queuetest.TestDriver` checks that a driver keeps the contract that the worker relies on: the order jobs come out in, delays, attempts, releases, and reservations that lapsed and went to another worker. Run it against a real server in your driver's tests:
+`queuetest.TestDriver` checks that a driver keeps the contract that the worker relies on. Run it against a real server in your driver's tests:
 
 ```go
 func TestTheDriverKeepsTheContract(t *testing.T) {
@@ -1040,7 +1034,7 @@ func TestTheDriverKeepsTheContract(t *testing.T) {
 
 When you test code that dispatches jobs, you'll usually check that it dispatched the right job without running the job, then test the job on its own.
 
-Tests run every job on the default connection, which is `sync` without a `DATABASE_URL`, even a job, chain, or batch that names another connection. A job that you don't fake runs as soon as it's dispatched. To test against a real queue, set `cfg.Queue.Default` in the test, and every job goes there instead.
+Tests run every job on the `sync` connection, even a job, chain, or batch that names another connection, so a job that you don't fake runs as soon as it's dispatched. To [test against a real queue](#testing-the-worker), set `cfg.Queue.Default` in the test, and every job goes there instead.
 
 <a name="faking-the-queue"></a>
 ### Faking the queue
@@ -1074,9 +1068,7 @@ func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
 }
 ```
 
-The match function receives the job with its `ID`, `Connection`, `Queue`, and `Delay`. `Connection` is the connection the dispatch named, though the fake doesn't push the job there. The fake also has `AssertNotPushed`, `AssertNothingPushed()`, and `Pushed[T]()`, which returns the recorded jobs of a type.
-
-The fake stores each job and reads it back, as the queue would, so the match function sees the job as a worker would.
+The match function receives the job with its `ID`, `Connection`, `Queue`, and `Delay`, and sees the job's fields as a worker would after the queue stores them. The fake also has `AssertNotPushed`, `AssertNothingPushed()`, and `Pushed[T]()`, which returns the recorded jobs of a type.
 
 To fake only some jobs, pass `queuetest.Only(jobs.ProcessPodcast{})`, or fake every job except some with `queuetest.Except(jobs.SendInvoice{})`. The others dispatch as usual.
 

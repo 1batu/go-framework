@@ -80,7 +80,8 @@ type SQS struct {
 	Credentials AWSCredentials
 	// Overflow keeps payloads too large for an SQS message in the
 	// application's cache, from SQS_OVERFLOW_ENABLED. Without it,
-	// dispatching such a job fails.
+	// dispatching such a job fails. The cloud connection takes it from
+	// Laravel Cloud's queue settings, or from CLOUD_QUEUE_OVERFLOW_ENABLED.
 	Overflow bool
 	// OverflowAlways keeps every payload in the cache, not only those too
 	// large for SQS.
