@@ -91,7 +91,7 @@ func SendResetLink(r *web.Request) *web.Response {
 
 Inertia pages receive flashed messages in their `flash` field, as [Flash data](inertia.md#flash-data) describes, so the handler flashes its status with `inertia.Flash` before it redirects.
 
-`SendResetLink` sends Laravel's reset email through your [mailer](mail.md), so set up a mailer before you go to production. The email has your application's name, a **Reset password** button, and the link for mail clients where the button doesn't work. It goes to the address that your `User` model's `MailAddress` method returns, which the skeleton's model has. `SendResetLink` returns once your mail provider accepts the email, and when the provider fails, the request fails and Laravel forgets the token, so the user may ask again at once.
+`SendResetLink` sends Laravel's reset email through your [mailer](mail.md), so set up a mailer before you go to production. The email has your application's name, a **Reset password** button, and the link for mail clients where the button doesn't work. It goes to the address that your `User` model's `MailAddress` method returns, which the skeleton's model has. `SendResetLink` [queues](queues.md) the email, so the request doesn't wait for your mail provider, and a worker sends it. When the email can't be queued, the request fails and Laravel forgets the token, so the user may ask again at once.
 
 The link opens your `password.reset` route, with the token in its `{token}` parameter and the email in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. It works once, for 60 minutes.
 
@@ -111,7 +111,7 @@ err := auth.SendResetLinkWith(r, form.Email, func(ctx context.Context, user *mod
 })
 ```
 
-`mails.ResetPassword` is a [mailable](mail.md#writing-mailables) of your own, with the link in a field. An error your function returns fails the request and forgets the token, as a failed send does with `SendResetLink`.
+`mails.ResetPassword` is a [mailable](mail.md#writing-mailables) of your own, with the link in a field. An error your function returns fails the request and forgets the token, as a failed queue does with `SendResetLink`.
 
 <a name="resetting-the-password"></a>
 ## Resetting the password
@@ -202,7 +202,7 @@ func ShowResetPassword(r *web.Request) *web.Response {
 <a name="testing"></a>
 ## Testing
 
-To test the whole flow, give your application a [mail fake](mail.md#testing), post the email, read the link from the `auth.ResetPasswordEmail` it recorded, and post the reset form with the link's token. The test client's database and cache start empty for each test, so tokens from one test never reach another:
+To test the whole flow, give your application a [mail fake](mail.md#testing), post the email, read the link from the `auth.ResetPasswordEmail` it recorded as queued, and post the reset form with the link's token. The test client's database and cache start empty for each test, so tokens from one test never reach another:
 
 ```go
 package passwords_test
@@ -233,9 +233,9 @@ func TestUsersResetTheirPasswordFromTheEmail(t *testing.T) {
 
 	client.Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}}).AssertRedirect("/")
 
-	sent := emails.Sent[auth.ResetPasswordEmail]()
+	sent := emails.Queued[auth.ResetPasswordEmail]()
 	if len(sent) != 1 || !sent[0].HasTo("taylor@laravel.com") {
-		t.Fatalf("sent %d reset emails, want one to taylor@laravel.com", len(sent))
+		t.Fatalf("queued %d reset emails, want one to taylor@laravel.com", len(sent))
 	}
 	link, _ := url.Parse(sent[0].Mailable.URL)
 	token := strings.TrimPrefix(link.Path, "/reset-password/")

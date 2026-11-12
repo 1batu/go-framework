@@ -123,10 +123,10 @@ func (editPost) Rules() validation.Rules {
 	return validation.Rules{"title": {rule.Required}}
 }
 
-// resetLinks returns the links of the reset emails the application sent.
+// resetLinks returns the links of the reset emails the application queued.
 func resetLinks(fake *mailtest.Fake) []string {
 	var links []string
-	for _, sent := range fake.Sent[auth.ResetPasswordEmail]() {
+	for _, sent := range fake.Queued[auth.ResetPasswordEmail]() {
 		links = append(links, sent.Mailable.URL)
 	}
 
@@ -134,10 +134,10 @@ func resetLinks(fake *mailtest.Fake) []string {
 }
 
 // verificationLinks returns the links of the verification emails the
-// application sent.
+// application queued.
 func verificationLinks(fake *mailtest.Fake) []string {
 	var links []string
-	for _, sent := range fake.Sent[auth.VerificationEmail]() {
+	for _, sent := range fake.Queued[auth.VerificationEmail]() {
 		links = append(links, sent.Mailable.URL)
 	}
 
@@ -250,7 +250,7 @@ func routes() func(route *routing.Router, cfg *config.Config) {
 					return errors.New("the mail provider is down")
 				}
 
-				return mailer.To(user).Send(ctx, auth.ResetPasswordEmail{URL: link})
+				return mailer.To(user).Queue(ctx, auth.ResetPasswordEmail{URL: link})
 			})
 			if err != nil {
 				return web.Fail(err)
@@ -542,7 +542,7 @@ func TestPasswordResetLinksWorkOnce(t *testing.T) {
 	if link.Query().Get("email") != "taylor@laravel.com" || token == "" {
 		t.Fatalf("the link %s lacks the token or the email", link)
 	}
-	assertEmail(t, fake.Sent[auth.ResetPasswordEmail]()[0].Email, "Reset your password", "Reset password", links[0])
+	assertEmail(t, fake.Queued[auth.ResetPasswordEmail]()[0].Email, "Reset your password", "Reset password", links[0])
 
 	client.Post("/reset-password", url.Values{"email": {"taylor@laravel.com"}, "token": {"wrong"}, "password": {"new-secret"}}).
 		AssertInvalidMessage("email", "This password reset token is invalid.")
@@ -624,7 +624,7 @@ func TestAResetLinkThatFailsToSendIsForgotten(t *testing.T) {
 	client.Post("/forgot-password/flaky", url.Values{"email": {"broken@laravel.com"}})
 
 	if links := resetLinks(fake); len(links) != 1 {
-		t.Errorf("sent %d links, want one: a failed send doesn't start the resend window", len(links))
+		t.Errorf("queued %d links, want one: a failed send doesn't start the resend window", len(links))
 	}
 }
 
@@ -644,7 +644,7 @@ func TestUsersVerifyTheirEmailFromTheLink(t *testing.T) {
 	if want := "/email/verify/" + itoa(user.ID) + "/"; !strings.HasPrefix(link.Path, want) {
 		t.Fatalf("the link %s doesn't start with %s", link, want)
 	}
-	assertEmail(t, fake.Sent[auth.VerificationEmail]()[0].Email, "Verify your email address", "Verify email address", links[0])
+	assertEmail(t, fake.Queued[auth.VerificationEmail]()[0].Email, "Verify your email address", "Verify email address", links[0])
 
 	client.Get(strings.Replace(link.RequestURI(), "signature=", "signature=0", 1)).AssertForbidden()
 	other := createUser(t, client, "Abigail", "abigail@laravel.com", "secret")

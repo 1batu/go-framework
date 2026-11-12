@@ -33,15 +33,15 @@ type resetEntry struct {
 //	err := auth.SendResetLink[models.User](r, form.Email)
 //
 // The route takes a {token} parameter, and the link puts the email in the
-// query string. The email goes to the user's MailAddress through the
-// request's mailer, and SendResetLink returns once the mail provider has
-// accepted it.
+// query string. The email is queued to the user's MailAddress through the
+// request's mailer, so a worker sends it and the request doesn't wait for
+// the mail provider.
 //
 // When no user has the email, SendResetLink sends nothing and returns nil,
 // so the response doesn't tell anyone who has an account. A user who asks
 // again within a minute of their last link gets nothing, and otherwise a new
-// link replaces the old one. When the email fails, the token is forgotten,
-// so the user may ask again at once.
+// link replaces the old one. When the email can't be queued, the token is
+// forgotten, so the user may ask again at once.
 //
 // The token lives in the application's cache, so servers that share a
 // cache share tokens. To send an email of your own, use [SendResetLinkWith].
@@ -52,7 +52,7 @@ func SendResetLink[U any, P interface {
 	mailer := r.Mailer()
 
 	return SendResetLinkWith(r, email, func(ctx context.Context, user *U, link string) error {
-		return mailer.To(P(user)).Send(ctx, ResetPasswordEmail{URL: link})
+		return mailer.To(P(user)).Queue(ctx, ResetPasswordEmail{URL: link})
 	})
 }
 

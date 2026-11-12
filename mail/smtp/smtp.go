@@ -6,9 +6,11 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"slices"
 	"strconv"
 	"time"
@@ -66,11 +68,11 @@ func (t *Transport) Send(ctx context.Context, email *mail.Email) error {
 	}
 
 	if err := client.Mail(email.From.Email); err != nil {
-		return fmt.Errorf("smtp: the server refused the sender: %w", err)
+		return rejected(fmt.Errorf("smtp: the server refused the sender: %w", err))
 	}
 	for _, recipient := range slices.Concat(email.To, email.CC, email.BCC) {
 		if err := client.Rcpt(recipient.Email); err != nil {
-			return fmt.Errorf("smtp: the server refused the recipient %s: %w", recipient.Email, err)
+			return rejected(fmt.Errorf("smtp: the server refused the recipient %s: %w", recipient.Email, err))
 		}
 	}
 	w, err := client.Data()
@@ -81,7 +83,7 @@ func (t *Transport) Send(ctx context.Context, email *mail.Email) error {
 		return fmt.Errorf("smtp: %w", err)
 	}
 	if err := w.Close(); err != nil {
-		return fmt.Errorf("smtp: the server didn't accept the email: %w", err)
+		return rejected(fmt.Errorf("smtp: the server didn't accept the email: %w", err))
 	}
 
 	return client.Quit()
@@ -137,4 +139,37 @@ func (t *Transport) tlsConfig() *tls.Config {
 	}
 
 	return &tls.Config{ServerName: t.Host}
+}
+
+// A RejectedError is the server's refusal of the email's sender, one of
+// its recipients, or the message itself, with the SMTP reply code it
+// answered, such as 550 for a mailbox that doesn't exist.
+type RejectedError struct {
+	Code int
+	Err  error
+}
+
+func (e *RejectedError) Error() string {
+	return e.Err.Error()
+}
+
+func (e *RejectedError) Unwrap() error {
+	return e.Err
+}
+
+// Permanent reports whether sending again can't succeed: a 5xx reply.
+// A queued email then fails without another try, and a 4xx reply, such
+// as a full mailbox or greylisting, tries again.
+func (e *RejectedError) Permanent() bool {
+	return e.Code >= 500 && e.Code < 600
+}
+
+// rejected wraps err in a [RejectedError] when the server answered with
+// an SMTP reply code, and returns it unchanged when the connection failed.
+func rejected(err error) error {
+	if reply, ok := errors.AsType[*textproto.Error](err); ok {
+		return &RejectedError{Code: reply.Code, Err: err}
+	}
+
+	return err
 }

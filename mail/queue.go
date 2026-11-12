@@ -67,8 +67,9 @@ func (m *Mailer) Delay(d time.Duration) *Mailer {
 //
 // The job holds the rendered email encrypted with the application key. It
 // tries three times, ten seconds and then a minute apart, and fails
-// without another try when the provider rejects the email for good, with a
-// [RejectedError] whose Permanent method reports true.
+// without another try when the provider rejects the email for good: an
+// error whose Permanent method reports true, such as a [RejectedError] for
+// an HTTP provider's 4xx answer, or an SMTP server's 5xx reply.
 //
 // Queue fails when the view fails to render, the email has no recipients,
 // an attachment can't be stored, such as one from AttachFS, or the job
