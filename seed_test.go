@@ -28,7 +28,7 @@ var userTable = db.Migration{Name: "2026_11_10_120000_create_users_table", Run: 
 
 // seedingApp returns an application rooted at dir with a users table and
 // the seeders, on a SQLite database, with a reporting connection beside it.
-func seedingApp(t *testing.T, dir string, env config.Environment, seeders []db.Seeder) *App {
+func seedingApp(t *testing.T, dir string, env config.Environment, seeders []db.Seeder, packages ...Package) *App {
 	t.Helper()
 
 	cfg := config.Default()
@@ -37,7 +37,7 @@ func seedingApp(t *testing.T, dir string, env config.Environment, seeders []db.S
 	cfg.App.BasePath = dir
 	cfg.Database.URL = "sqlite:" + filepath.Join(dir, "database.sqlite")
 	cfg.Database.Connections = map[string]config.Connection{"reporting": {URL: "sqlite:" + filepath.Join(dir, "reporting.sqlite")}}
-	app, err := New(Options{Config: cfg, Drivers: []db.Driver{sqlite.Driver}, Migrations: []db.Migration{userTable}, Seeders: seeders})
+	app, err := New(Options{Config: cfg, Drivers: []db.Driver{sqlite.Driver}, Migrations: []db.Migration{userTable}, Seeders: seeders, Packages: packages})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,5 +145,29 @@ func TestDBSeedAsksInProduction(t *testing.T) {
 	}
 	if _, _, err := runCommand(t, app, "db:seed", "--force"); err != nil || len(userNames(t, app.DB())) != 1 {
 		t.Errorf("db:seed --force returned %v, want Taylor seeded", err)
+	}
+}
+
+type seedingPackage []db.Seeder
+
+func (p seedingPackage) Register(app *Registrar) error {
+	app.Seeders(p...)
+
+	return nil
+}
+
+func TestDBSeedRunsAPackagesSeedersFirstUnlessTheApplicationReplacesThem(t *testing.T) {
+	billing := seedingPackage{{Name: "plans", Run: insertUser("Plan seeder")}, {Name: "admins", Run: insertUser("Package admin")}}
+	app := seedingApp(t, t.TempDir(), config.Local, []db.Seeder{{Name: "admins", Run: insertUser("Taylor")}}, billing)
+	if _, _, err := runCommand(t, app, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr, err := runCommand(t, app, "db:seed")
+	if want := "Seeding `plans`...\nSeeding `admins`...\nDatabase seeded.\n"; err != nil || stderr != want {
+		t.Errorf("db:seed printed %q with error %v, want %q", stderr, err, want)
+	}
+	if names := userNames(t, app.DB()); strings.Join(names, ",") != "Plan seeder,Taylor" {
+		t.Errorf("db:seed wrote the users %v, want the package's plans, then the application's admins", names)
 	}
 }

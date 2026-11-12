@@ -521,6 +521,34 @@ func TestFeaturePurgeDeletesStoredValuesByName(t *testing.T) {
 	client.Command("feature:purge --except new_api").AssertSuccessful().AssertErrorOutputContains("No features to purge.")
 }
 
+type flagPackage []feature.Definition
+
+func (p flagPackage) Register(app *laravel.Registrar) error {
+	app.Features(p...)
+
+	return nil
+}
+
+func TestFeaturePurgeKeepsAPackagesFeatures(t *testing.T) {
+	newAPI := feature.Define("new_api", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
+	billingV2 := feature.Define("billing_v2", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
+	client := flagAppWith(t, []feature.Definition{newAPI}, func(_ testing.TB, setup *laraveltest.Setup) {
+		setup.Options.Packages = []laravel.Package{flagPackage{billingV2}}
+	})
+	store := client.App().Features().Store()
+	for _, name := range []string{"new_api", "billing_v2", "removed_flag"} {
+		must(t, store.Set(t.Context(), name, "User|1", []byte("true")))
+	}
+
+	client.Command("feature:purge --except-defined").AssertSuccessful()
+	names, err := store.Names(t.Context())
+	must(t, err)
+	slices.Sort(names)
+	if diff := cmp.Diff([]string{"billing_v2", "new_api"}, names); diff != "" {
+		t.Errorf("after --except-defined (-want +got):\n%s", diff)
+	}
+}
+
 func TestAnApplicationsFeaturesNeedUniqueNamesAndAKnownStore(t *testing.T) {
 	first := feature.Define("new_api", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
 	second := feature.Define("new_api", func(ctx context.Context, team *flagTeam) (bool, error) { return true, nil })
