@@ -215,6 +215,12 @@ r.OnFinish(func() { os.Remove(path) })
 return web.Download(path, "export.zip")
 ```
 
+For a file on one of your [storage disks](filesystem.md), including S3, use `web.DiskFile` and `web.DiskDownload`, which take the disk and the file's path on it:
+
+```go
+return web.DiskDownload(r.Storage(), "invoices/2026-11.pdf", "invoice.pdf")
+```
+
 > [!NOTE]
 > Laravel serves the files in your `public` directory without a route. `web.File` and `web.Download` are for files that your handlers decide to serve, after any checks the route needs.
 

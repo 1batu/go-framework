@@ -38,6 +38,8 @@ type Config struct {
 	Features Features
 
 	Broadcasting Broadcasting
+
+	Filesystems Filesystems
 }
 
 // Database holds the database connection's settings.
@@ -292,6 +294,8 @@ func FromEnv(env *Env) *Config {
 		Features: featuresFromEnv(env),
 
 		Broadcasting: broadcastingFromEnv(env),
+
+		Filesystems: filesystemsFromEnv(env),
 	}
 }
 

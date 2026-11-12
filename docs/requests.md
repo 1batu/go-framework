@@ -401,17 +401,13 @@ Decide what to accept from `ContentType`, and build the stored file's name yours
 <a name="keeping-uploaded-files"></a>
 ### Keeping uploaded files
 
-Laravel keeps an upload in a temporary file and deletes it once the response has been sent. To keep the file, copy it to where it belongs before your handler returns:
+Laravel keeps an upload in a temporary file and deletes it once the response has been sent. To keep the file, store it on one of your [storage disks](filesystem.md) before your handler returns. `Store` saves it in a directory under a random name with the right extension, and returns its path on the disk:
 
 ```go
 package avatars
 
 import (
-	"fmt"
-	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 
 	"github.com/laravel/go-framework/web"
 )
@@ -422,26 +418,18 @@ func Store(r *web.Request) *web.Response {
 		return web.Abortf(http.StatusUnprocessableEntity, "Upload a PNG image.")
 	}
 
-	source, err := avatar.Open()
+	path, err := avatar.Store(r.Context(), r.Storage().Disk("public"), "avatars")
 	if err != nil {
 		return web.Fail(err)
 	}
-	defer source.Close()
 
-	name := fmt.Sprintf("%s.%s", r.ID(), avatar.Extension())
-	stored, err := os.Create(filepath.Join(r.Config().App.BasePath, "storage", "avatars", name))
-	if err != nil {
-		return web.Fail(err)
-	}
-	defer stored.Close()
-
-	if _, err := io.Copy(stored, source); err != nil {
-		return web.Fail(err)
-	}
+	// Save the path on the user...
 
 	return web.Back().With("status", "Photo saved.")
 }
 ```
+
+`StoreAs` takes the name to store the file under. [File uploads](filesystem.md#file-uploads) covers both.
 
 `avatar.Path()` returns the temporary file's location, for a library that takes a path. To read a small file whole, such as a CSV to import, pass the path to `os.ReadFile`:
 

@@ -1,0 +1,129 @@
+package storage
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"io/fs"
+)
+
+// Copy copies a file to destination on the same disk, replacing any file
+// there.
+func (d *Disk) Copy(ctx context.Context, path, destination string) error {
+	return transfer(ctx, d.driver, path, d.driver, destination, false)
+}
+
+// Move moves a file to destination on the same disk, replacing any file
+// there.
+func (d *Disk) Move(ctx context.Context, path, destination string) error {
+	return transfer(ctx, d.driver, path, d.driver, destination, true)
+}
+
+// CopyToDisk copies a file to another disk, at as, or at the same path when
+// as is "":
+//
+//	err := local.CopyToDisk(ctx, "reports/annual.pdf", s3, "")
+func (d *Disk) CopyToDisk(ctx context.Context, path string, to *Disk, as string) error {
+	return transfer(ctx, d.driver, path, to.driver, cmp.Or(as, path), false)
+}
+
+// MoveToDisk moves a file to another disk, at as, or at the same path when
+// as is "". It copies the file, then deletes the original, which stays
+// where it was when the copy fails.
+func (d *Disk) MoveToDisk(ctx context.Context, path string, to *Disk, as string) error {
+	return transfer(ctx, d.driver, path, to.driver, cmp.Or(as, path), true)
+}
+
+// transfer copies path on source to destination on target, inside S3 or
+// by renaming when it can, and by streaming the file otherwise. A move
+// then deletes the original. A read-through source reads the file from
+// whichever disk has it, without promoting it, and a move deletes it from
+// both.
+func transfer(ctx context.Context, source driver, path string, target driver, destination string, move bool) error {
+	path, err := clean("copy", path, false)
+	if err != nil {
+		return err
+	}
+	destination, err = clean("copy", destination, false)
+	if err != nil {
+		return err
+	}
+
+	from, err := storeOf(ctx, source, path)
+	if err != nil {
+		return err
+	}
+	to := writeStore(target)
+	checked := []driver{from}
+	if move {
+		checked = leaves(source)
+	}
+	for _, store := range checked {
+		if sameObject(store, path, to, destination) {
+			return &fs.PathError{Op: "copy", Path: destination, Err: fmt.Errorf("%w: a file can't be copied or moved onto itself", fs.ErrInvalid)}
+		}
+	}
+
+	done, err := fastTransfer(ctx, from, path, to, destination, move)
+	if err != nil {
+		return err
+	}
+	if !done {
+		file, err := from.open(ctx, path)
+		if err != nil {
+			return err
+		}
+		err = to.write(ctx, destination, file)
+		file.Close()
+		if err != nil {
+			return err
+		}
+	}
+	if move {
+		return source.delete(ctx, path)
+	}
+
+	return nil
+}
+
+// fastTransfer copies inside S3 or renames on one local disk, and reports
+// whether it could.
+func fastTransfer(ctx context.Context, from driver, path string, to driver, destination string, move bool) (bool, error) {
+	switch from := from.(type) {
+	case *s3:
+		if to, ok := to.(*s3); ok {
+			return to.copyFrom(ctx, from, path, destination)
+		}
+	case *local:
+		if to, ok := to.(*local); ok && move && from.sameRoot(to) {
+			return true, from.rename(path, destination)
+		}
+	}
+
+	return false, nil
+}
+
+// leaves returns the local and S3 disks that d keeps files on.
+func leaves(d driver) []driver {
+	if through, ok := d.(*readThrough); ok {
+		return append(leaves(through.primary), leaves(through.fallback)...)
+	}
+
+	return []driver{d}
+}
+
+// sameObject reports whether path on a and destination on b are one file.
+func sameObject(a driver, path string, b driver, destination string) bool {
+	switch a := a.(type) {
+	case *local:
+		if b, ok := b.(*local); ok {
+			return path == destination && a.sameRoot(b) || a.sameFile(path, b, destination)
+		}
+	case *s3:
+		if b, ok := b.(*s3); ok {
+			return path == destination && a.bucket == b.bucket
+		}
+	}
+
+	return false
+}

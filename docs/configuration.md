@@ -108,6 +108,7 @@ Treat the configuration as read-only once the application is built. Every reques
 | `Session.Driver` | `SESSION_DRIVER` | `cookie` | Where [session](session.md#configuration) data is kept. |
 | `Session.Lifetime` | `SESSION_LIFETIME` | `120` minutes | How long an idle session lasts. |
 | `Cache.Store` | `CACHE_STORE` | `memory` | Where the [cache](cache.md#configuration) keeps its values. |
+| `Filesystems.Default` | `FILESYSTEM_DISK` | `local` | The default [storage disk](filesystem.md#configuration). |
 | `Log.Level` | `LOG_LEVEL` | `info` | The lowest [log level](logging.md#log-levels) that is written. |
 | `Log.Format` | `LOG_FORMAT` | `text` | Whether log lines are `text` or `json`. |
 | `Inertia.SSR` | `INERTIA_SSR` | `false` | Whether Inertia pages [render on the server](inertia.md#server-side-rendering) first. |

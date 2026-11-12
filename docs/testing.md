@@ -495,6 +495,8 @@ func TestInvoicesAreListed(t *testing.T) {
 }
 ```
 
+To keep a test's files away from your real ones, `laraveltest.FakeDisk` replaces [storage disks](filesystem.md#testing) with temporary directories.
+
 When a handler depends on an interface, pass a small type of your own that implements it. Either way, the test builds the whole application, and only the edge of it that leaves your process is fake.
 
 Laravel's own fakes plug into the options the same way. `eventtest.Fake(t, &options)` records the events the application dispatches instead of running their listeners, as [Testing events](events.md#testing-events) describes.

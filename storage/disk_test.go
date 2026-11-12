@@ -1,0 +1,472 @@
+package storage_test
+
+import (
+	"bytes"
+	"crypto/rand"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/storage"
+)
+
+// s3Config returns the S3 disk that OMEGA_TEST_S3_URL names, such as
+// http://minio:password@127.0.0.1:9000/omega for MinIO's omega bucket, or
+// skips the test without it.
+func s3Config(t *testing.T) config.S3Disk {
+	t.Helper()
+
+	raw := os.Getenv("OMEGA_TEST_S3_URL")
+	if raw == "" {
+		t.Skip("set OMEGA_TEST_S3_URL to test S3, such as http://minio:password@127.0.0.1:9000/omega")
+	}
+	link, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, _ := link.User.Password()
+	cfg := config.S3Disk{
+		Bucket:      strings.Trim(link.Path, "/"),
+		Region:      "us-east-1",
+		Endpoint:    link.Scheme + "://" + link.Host,
+		PathStyle:   true,
+		Credentials: config.AWSCredentials{AccessKeyID: link.User.Username(), SecretAccessKey: secret},
+	}
+	if err := storage.CreateBucket(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	return cfg
+}
+
+func open(t *testing.T, disks map[string]config.Disk) *storage.Disk {
+	t.Helper()
+
+	disk, err := storage.New(config.Filesystems{Default: "main", Disks: disks}, t.TempDir(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return disk
+}
+
+// eachDisk runs test on a local disk, and on S3 when OMEGA_TEST_S3_URL is
+// set, with a directory of its own to work in.
+func eachDisk(t *testing.T, test func(t *testing.T, disk *storage.Disk, dir string)) {
+	t.Run("local", func(t *testing.T) {
+		test(t, open(t, map[string]config.Disk{"main": config.LocalDisk{Root: t.TempDir()}}), "run")
+	})
+	t.Run("s3", func(t *testing.T) {
+		test(t, open(t, map[string]config.Disk{"main": s3Config(t)}), "run-"+rand.Text())
+	})
+}
+
+func collect(t *testing.T, paths func(func(string, error) bool)) []string {
+	t.Helper()
+
+	var got []string
+	for path, err := range paths {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, path)
+	}
+	slices.Sort(got)
+
+	return got
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadingAndWriting(t *testing.T) {
+	eachDisk(t, func(t *testing.T, disk *storage.Disk, dir string) {
+		ctx := t.Context()
+		path := dir + "/reports/monthly.csv"
+
+		must(t, disk.Put(ctx, path, []byte("name,total\nTaylor,42\n")))
+		must(t, disk.Put(ctx, path, []byte("name,total\nTaylor,43\n")))
+
+		got, err := disk.Get(ctx, path)
+		must(t, err)
+		if string(got) != "name,total\nTaylor,43\n" {
+			t.Errorf("Get = %q, want the second Put's contents", got)
+		}
+
+		metadata, err := disk.Metadata(ctx, path)
+		must(t, err)
+		if metadata.Size != 21 || !strings.HasPrefix(metadata.ContentType, "text/csv") || time.Since(metadata.LastModified) > time.Minute {
+			t.Errorf("Metadata = %+v, want 21 bytes of text/csv modified just now", metadata)
+		}
+
+		if exists, err := disk.Exists(ctx, path); err != nil || !exists {
+			t.Errorf("Exists = %v, %v, want true", exists, err)
+		}
+		if missing, err := disk.Missing(ctx, dir+"/reports/annual.csv"); err != nil || !missing {
+			t.Errorf("Missing = %v, %v, want true", missing, err)
+		}
+
+		must(t, disk.Delete(ctx, path))
+		must(t, disk.Delete(ctx, path))
+		if _, err := disk.Get(ctx, path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Get after Delete = %v, want fs.ErrNotExist", err)
+		}
+	})
+}
+
+func TestInvalidPaths(t *testing.T) {
+	disk := open(t, map[string]config.Disk{"main": config.LocalDisk{Root: t.TempDir()}})
+
+	for _, path := range []string{"/etc/passwd", "../secrets.txt", "reports/../../secrets.txt", "", "a\\b", "a\x00b", ".laravel-storage-123"} {
+		if err := disk.Put(t.Context(), path, []byte("x")); !errors.Is(err, fs.ErrInvalid) {
+			t.Errorf("Put(%q) = %v, want fs.ErrInvalid", path, err)
+		}
+	}
+
+	must(t, disk.Put(t.Context(), "./reports//monthly.csv", []byte("x")))
+	if exists, _ := disk.Exists(t.Context(), "reports/monthly.csv"); !exists {
+		t.Error("Put(./reports//monthly.csv) didn't store reports/monthly.csv")
+	}
+}
+
+func TestReadLimits(t *testing.T) {
+	eachDisk(t, func(t *testing.T, disk *storage.Disk, dir string) {
+		ctx := t.Context()
+		must(t, disk.Put(ctx, dir+"/settings.json", []byte(`{"theme":"dark"}`)))
+
+		if _, err := disk.GetWithLimit(ctx, dir+"/settings.json", 10); !errors.Is(err, storage.ErrTooLarge) {
+			t.Errorf("GetWithLimit(10) = %v, want ErrTooLarge", err)
+		}
+
+		var settings struct {
+			Theme string `json:"theme"`
+		}
+		must(t, disk.JSON(ctx, dir+"/settings.json", &settings))
+		if settings.Theme != "dark" {
+			t.Errorf("JSON decoded %+v", settings)
+		}
+	})
+}
+
+// A stream larger than S3's part size goes up in parts, and a read that
+// seeks asks S3 for the rest of the file from there.
+func TestStreamingLargeFiles(t *testing.T) {
+	eachDisk(t, func(t *testing.T, disk *storage.Disk, dir string) {
+		ctx := t.Context()
+		contents := make([]byte, 17<<20+5)
+		rand.Read(contents)
+
+		must(t, disk.WriteStream(ctx, dir+"/export.bin", bytes.NewReader(contents)))
+
+		file, err := disk.ReadStream(ctx, dir+"/export.bin")
+		must(t, err)
+		defer file.Close()
+		if file.Size != int64(len(contents)) {
+			t.Fatalf("Size = %d, want %d", file.Size, len(contents))
+		}
+		if _, err := file.Seek(9<<20, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		rest, err := io.ReadAll(file)
+		must(t, err)
+		if !bytes.Equal(rest, contents[9<<20:]) {
+			t.Errorf("read %d bytes after seeking, which don't match the file's last %d", len(rest), len(contents)-9<<20)
+		}
+	})
+}
+
+func TestDirectories(t *testing.T) {
+	eachDisk(t, func(t *testing.T, disk *storage.Disk, dir string) {
+		ctx := t.Context()
+		for _, path := range []string{"a.txt", "b/c.txt", "b/d/e.txt"} {
+			must(t, disk.Put(ctx, dir+"/"+path, []byte(path)))
+		}
+		must(t, disk.MakeDirectory(ctx, dir+"/empty"))
+
+		in := func(paths ...string) []string {
+			for i, path := range paths {
+				paths[i] = dir + "/" + path
+			}
+
+			return paths
+		}
+		for name, check := range map[string]struct {
+			got, want []string
+		}{
+			"Files":          {collect(t, disk.Files(ctx, dir)), in("a.txt")},
+			"AllFiles":       {collect(t, disk.AllFiles(ctx, dir)), in("a.txt", "b/c.txt", "b/d/e.txt")},
+			"Directories":    {collect(t, disk.Directories(ctx, dir)), in("b", "empty")},
+			"AllDirectories": {collect(t, disk.AllDirectories(ctx, dir)), in("b", "b/d", "empty")},
+		} {
+			if diff := cmp.Diff(check.want, check.got); diff != "" {
+				t.Errorf("%s (-want +got):\n%s", name, diff)
+			}
+		}
+
+		if exists, err := disk.DirectoryExists(ctx, dir+"/b"); err != nil || !exists {
+			t.Errorf("DirectoryExists(b) = %v, %v", exists, err)
+		}
+		must(t, disk.DeleteDirectory(ctx, dir+"/b"))
+		if diff := cmp.Diff(in("a.txt"), collect(t, disk.AllFiles(ctx, dir))); diff != "" {
+			t.Errorf("AllFiles after DeleteDirectory (-want +got):\n%s", diff)
+		}
+		if exists, err := disk.DirectoryExists(ctx, dir+"/b"); err != nil || exists {
+			t.Errorf("DirectoryExists(b) after DeleteDirectory = %v, %v", exists, err)
+		}
+	})
+}
+
+func TestCopyingAndMoving(t *testing.T) {
+	eachDisk(t, func(t *testing.T, disk *storage.Disk, dir string) {
+		ctx := t.Context()
+		must(t, disk.Put(ctx, dir+"/annual.pdf", []byte("report")))
+
+		must(t, disk.Copy(ctx, dir+"/annual.pdf", dir+"/archive/annual.pdf"))
+		must(t, disk.Move(ctx, dir+"/annual.pdf", dir+"/moved/annual.pdf"))
+
+		for path, want := range map[string]bool{"annual.pdf": false, "archive/annual.pdf": true, "moved/annual.pdf": true} {
+			if exists, err := disk.Exists(ctx, dir+"/"+path); err != nil || exists != want {
+				t.Errorf("Exists(%s) = %v, %v, want %v", path, exists, err, want)
+			}
+		}
+		if err := disk.Move(ctx, dir+"/moved/annual.pdf", dir+"/moved/annual.pdf"); !errors.Is(err, fs.ErrInvalid) {
+			t.Errorf("Move onto itself = %v, want fs.ErrInvalid", err)
+		}
+		if got, _ := disk.Get(ctx, dir+"/moved/annual.pdf"); string(got) != "report" {
+			t.Errorf("after a Move onto itself, the file holds %q", got)
+		}
+	})
+}
+
+func TestTransfersBetweenDisks(t *testing.T) {
+	ctx := t.Context()
+	disk := open(t, map[string]config.Disk{
+		"main":  config.LocalDisk{Root: t.TempDir()},
+		"other": config.LocalDisk{Root: t.TempDir()},
+	})
+	other := disk.Disk("other")
+	must(t, disk.Put(ctx, "reports/annual.pdf", []byte("report")))
+
+	must(t, disk.CopyToDisk(ctx, "reports/annual.pdf", other, ""))
+	must(t, disk.MoveToDisk(ctx, "reports/annual.pdf", other, "archive/annual.pdf"))
+
+	if exists, _ := disk.Exists(ctx, "reports/annual.pdf"); exists {
+		t.Error("MoveToDisk left the original")
+	}
+	for _, path := range []string{"reports/annual.pdf", "archive/annual.pdf"} {
+		if got, err := other.Get(ctx, path); err != nil || string(got) != "report" {
+			t.Errorf("other disk's %s = %q, %v", path, got, err)
+		}
+	}
+}
+
+func TestDisksAreFileSystems(t *testing.T) {
+	disk := open(t, map[string]config.Disk{"main": config.LocalDisk{Root: t.TempDir()}})
+	must(t, disk.Put(t.Context(), "invoices/1.pdf", []byte("%PDF")))
+
+	var files fs.FS = disk
+	got, err := fs.ReadFile(files, "invoices/1.pdf")
+	if err != nil || string(got) != "%PDF" {
+		t.Errorf("fs.ReadFile = %q, %v", got, err)
+	}
+	info, err := fs.Stat(files, "invoices/1.pdf")
+	if err != nil || info.Name() != "1.pdf" || info.Size() != 4 {
+		t.Errorf("fs.Stat = %v, %v", info, err)
+	}
+	if _, err := files.Open("invoices/2.pdf"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Open of a missing file = %v, want fs.ErrNotExist", err)
+	}
+	if _, err := files.Open("../secrets"); !errors.Is(err, fs.ErrInvalid) {
+		t.Errorf("Open(../secrets) = %v, want fs.ErrInvalid", err)
+	}
+}
+
+func TestS3URLs(t *testing.T) {
+	cfg := s3Config(t)
+	disk := open(t, map[string]config.Disk{"main": cfg})
+	ctx := t.Context()
+	path := "run-" + rand.Text() + "/invoices/1 2.pdf"
+	must(t, disk.Put(ctx, path, []byte("%PDF")))
+
+	link, err := disk.URL(ctx, path)
+	must(t, err)
+	if want := cfg.Endpoint + "/" + cfg.Bucket + "/" + strings.ReplaceAll(path, " ", "%20"); link != want {
+		t.Errorf("URL = %s, want %s", link, want)
+	}
+
+	temporary, err := disk.TemporaryURL(ctx, path, 5*time.Minute)
+	must(t, err)
+	res, err := http.Get(temporary)
+	must(t, err)
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || string(body) != "%PDF" {
+		t.Errorf("GET of the temporary URL = %d %q", res.StatusCode, body)
+	}
+
+	upload, err := disk.TemporaryUploadURL(ctx, path+".new", 5*time.Minute)
+	must(t, err)
+	req, _ := http.NewRequestWithContext(ctx, upload.Method, upload.URL, strings.NewReader("uploaded"))
+	res, err = http.DefaultClient.Do(req)
+	must(t, err)
+	res.Body.Close()
+	if got, err := disk.Get(ctx, path+".new"); res.StatusCode != http.StatusOK || err != nil || string(got) != "uploaded" {
+		t.Errorf("PUT to the temporary upload URL = %d, then Get = %q, %v", res.StatusCode, got, err)
+	}
+
+	if _, err := disk.TemporaryURL(ctx, path, 8*24*time.Hour); err == nil {
+		t.Error("TemporaryURL for 8 days succeeded, but S3 signs for a week at most")
+	}
+}
+
+func TestS3CopiesInsideS3(t *testing.T) {
+	cfg := s3Config(t)
+	disk := open(t, map[string]config.Disk{"main": cfg, "local": config.LocalDisk{Root: t.TempDir()}})
+	ctx := t.Context()
+	dir := "run-" + rand.Text()
+	must(t, disk.Put(ctx, dir+"/a.txt", []byte("a")))
+
+	must(t, disk.Copy(ctx, dir+"/a.txt", dir+"/b.txt"))
+	must(t, disk.MoveToDisk(ctx, dir+"/b.txt", disk.Disk("local"), "b.txt"))
+
+	if got, err := disk.Disk("local").Get(ctx, "b.txt"); err != nil || string(got) != "a" {
+		t.Errorf("local b.txt = %q, %v", got, err)
+	}
+	if missing, _ := disk.Missing(ctx, dir+"/b.txt"); !missing {
+		t.Error("MoveToDisk left the S3 original")
+	}
+}
+
+func TestReadThroughDisks(t *testing.T) {
+	ctx := t.Context()
+	through := func(t *testing.T, promotion config.Promotion, primary config.Disk) (*storage.Disk, *storage.Disk, *storage.Disk) {
+		disk := open(t, map[string]config.Disk{
+			"main":     config.ReadThroughDisk{Primary: "primary", Fallback: "fallback", Promotion: promotion},
+			"primary":  primary,
+			"fallback": config.LocalDisk{Root: t.TempDir()},
+		})
+		must(t, disk.Disk("fallback").Put(ctx, "old.txt", []byte("old")))
+
+		return disk, disk.Disk("primary"), disk.Disk("fallback")
+	}
+
+	t.Run("a read from the fallback copies the file to the primary", func(t *testing.T) {
+		disk, primary, _ := through(t, config.PromoteBestEffort, config.LocalDisk{Root: t.TempDir()})
+
+		if got, err := disk.Get(ctx, "old.txt"); err != nil || string(got) != "old" {
+			t.Fatalf("Get = %q, %v", got, err)
+		}
+		if got, err := primary.Get(ctx, "old.txt"); err != nil || string(got) != "old" {
+			t.Errorf("primary's copy = %q, %v", got, err)
+		}
+	})
+
+	t.Run("PromoteNever leaves the file on the fallback", func(t *testing.T) {
+		disk, primary, _ := through(t, config.PromoteNever, config.LocalDisk{Root: t.TempDir()})
+
+		if got, err := disk.Get(ctx, "old.txt"); err != nil || string(got) != "old" {
+			t.Fatalf("Get = %q, %v", got, err)
+		}
+		if exists, _ := primary.Exists(ctx, "old.txt"); exists {
+			t.Error("the file was copied to the primary")
+		}
+	})
+
+	// A directory where the file would go makes the copy fail.
+	broken := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(broken, "old.txt", "x"), 0o755))
+
+	t.Run("a copy that fails still returns the file", func(t *testing.T) {
+		disk, _, _ := through(t, config.PromoteBestEffort, config.LocalDisk{Root: broken})
+
+		if got, err := disk.Get(ctx, "old.txt"); err != nil || string(got) != "old" {
+			t.Errorf("Get = %q, %v", got, err)
+		}
+	})
+
+	t.Run("PromoteRequired fails the read when the copy fails", func(t *testing.T) {
+		disk, _, _ := through(t, config.PromoteRequired, config.LocalDisk{Root: broken})
+
+		if _, err := disk.Get(ctx, "old.txt"); err == nil {
+			t.Error("Get succeeded")
+		}
+	})
+
+	t.Run("writes go to the primary and deletes remove both copies", func(t *testing.T) {
+		disk, primary, fallback := through(t, config.PromoteNever, config.LocalDisk{Root: t.TempDir()})
+
+		must(t, disk.Put(ctx, "new.txt", []byte("new")))
+		if exists, _ := primary.Exists(ctx, "new.txt"); !exists {
+			t.Error("Put didn't write to the primary")
+		}
+
+		must(t, primary.Put(ctx, "old.txt", []byte("newer")))
+		must(t, disk.Delete(ctx, "old.txt"))
+		for name, d := range map[string]*storage.Disk{"primary": primary, "fallback": fallback} {
+			if exists, _ := d.Exists(ctx, "old.txt"); exists {
+				t.Errorf("Delete left the %s's copy", name)
+			}
+		}
+	})
+}
+
+func TestInvalidConfiguration(t *testing.T) {
+	_, err := storage.New(config.Filesystems{Default: "missing", Disks: map[string]config.Disk{
+		"a":     config.LocalDisk{Root: "a", Mount: "/files"},
+		"b":     config.LocalDisk{Root: "b", Mount: "/files"},
+		"c":     config.LocalDisk{Root: "c", Mount: "files/"},
+		"loop":  config.ReadThroughDisk{Primary: "loop", Fallback: "a"},
+		"s3":    config.S3Disk{Bucket: "acme", Endpoint: "objects.example.com"},
+		"empty": config.LocalDisk{},
+	}}, t.TempDir(), nil)
+
+	for _, problem := range []string{
+		"the a and b disks both mount /files",
+		`the mount "files/" isn't a URL path`,
+		"the loop disk: a read-through cycle reaches the loop disk again",
+		`"objects.example.com" isn't an HTTP or HTTPS URL`,
+		"a local disk needs a root",
+		`FILESYSTEM_DISK is set to "missing"`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), problem) {
+			t.Errorf("New's error doesn't say %q:\n%v", problem, err)
+		}
+	}
+}
+
+// A disk without keys signs with the credentials the default AWS chain
+// finds. When it finds none, the disk's operations fail with an error that
+// says where it looked.
+func TestS3DisksWithoutKeysUseTheDefaultChain(t *testing.T) {
+	for _, name := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	disk := open(t, map[string]config.Disk{"main": config.S3Disk{Bucket: "acme"}})
+
+	err := disk.Put(t.Context(), "a.txt", []byte("a"))
+	if err == nil || !strings.Contains(err.Error(), "no credentials found") || !strings.Contains(err.Error(), "AWS_ACCESS_KEY_ID isn't set") {
+		t.Errorf("Put = %v", err)
+	}
+	if _, err := disk.TemporaryURL(t.Context(), "a.txt", time.Minute); err == nil || !strings.Contains(err.Error(), "no credentials found") {
+		t.Errorf("TemporaryURL = %v", err)
+	}
+}

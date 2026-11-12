@@ -229,6 +229,8 @@ link, err := r.URLs().TemporarySignedRoute("invoices.download", 30*time.Minute, 
 // "http://example.com/invoices/7/download?expires=1794268800&signature=9b3c..."
 ```
 
+For a path that no named route has, `TemporarySignedURL` signs the path itself, with any query parameters you give it. [Storage disks](filesystem.md#temporary-urls) use it for their temporary URLs.
+
 The signature covers the whole URL. It proves that your application made the link, but it doesn't hide what's in it, so don't put a secret in a parameter.
 
 > [!NOTE]

@@ -1,0 +1,534 @@
+package storage
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"iter"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/aws"
+)
+
+// partSize is how much of a stream an S3 write sends at a time. A stream
+// that ends sooner is one plain upload.
+const partSize = 8 << 20
+
+// s3 keeps files in an S3-compatible bucket, through its REST API.
+type s3 struct {
+	bucket string
+	// base is the bucket's URL, without a trailing slash.
+	base     *url.URL
+	endpoint string
+	region   string
+	public   string
+	signer   aws.Signer
+	client   *http.Client
+}
+
+// newS3 returns the disk that cfg describes. A disk without a bucket, such
+// as one whose variables aren't set on this machine, fails each operation
+// with an error that says so. A disk without keys signs with the
+// credentials the default AWS chain finds.
+func newS3(cfg config.S3Disk) (driver, error) {
+	for _, link := range []string{cfg.Endpoint, cfg.URL} {
+		if parsed, err := url.Parse(link); link != "" && (err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return nil, fmt.Errorf("%q isn't an HTTP or HTTPS URL", link)
+		}
+	}
+	if cfg.Bucket == "" {
+		return unavailable{errors.New("storage: the S3 disk has no bucket: set AWS_BUCKET")}, nil
+	}
+	region, keys := cmp.Or(cfg.Region, "us-east-1"), cfg.Credentials
+
+	base := &url.URL{Scheme: "https", Host: cfg.Bucket + ".s3." + region + ".amazonaws.com"}
+	if cfg.PathStyle {
+		base = &url.URL{Scheme: "https", Host: "s3." + region + ".amazonaws.com", Path: "/" + cfg.Bucket}
+	}
+	if cfg.Endpoint != "" {
+		endpoint, _ := url.Parse(strings.TrimRight(cfg.Endpoint, "/"))
+		base = &url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host, Path: endpoint.Path + "/" + cfg.Bucket}
+		if !cfg.PathStyle {
+			if strings.ContainsAny(cfg.Bucket, "./_") {
+				return nil, fmt.Errorf("the bucket %s can't be part of a host name: set AWS_USE_PATH_STYLE_ENDPOINT", cfg.Bucket)
+			}
+			base = &url.URL{Scheme: endpoint.Scheme, Host: cfg.Bucket + "." + endpoint.Host, Path: endpoint.Path}
+		}
+	}
+	base.RawPath = aws.Escape(base.Path, true)
+
+	return &s3{
+		bucket:   cfg.Bucket,
+		base:     base,
+		endpoint: cfg.Endpoint,
+		region:   region,
+		public:   strings.TrimRight(cmp.Or(cfg.URL, base.String()), "/"),
+		signer:   aws.Signer{Credentials: aws.CredentialsFor(aws.Credentials{AccessKeyID: keys.AccessKeyID, SecretAccessKey: keys.SecretAccessKey, SessionToken: keys.SessionToken}), Region: region, Service: "s3"},
+		client:   &http.Client{},
+	}, nil
+}
+
+func (s *s3) publicURL() string {
+	return s.public
+}
+
+// object returns the URL of key in the bucket.
+func (s *s3) object(key string, query url.Values) *url.URL {
+	link := *s.base
+	link.Path += "/" + key
+	link.RawPath += "/" + aws.Escape(key, true)
+	link.RawQuery = aws.Query(query)
+
+	return &link
+}
+
+// do sends a signed request about key, and fails with an *s3Error when S3
+// answers with an error.
+func (s *s3) do(ctx context.Context, method, key string, query url.Values, header http.Header, body io.Reader, length int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "", body)
+	if err != nil {
+		return nil, err
+	}
+	req.URL = s.object(key, query)
+	req.Host = req.URL.Host
+	req.ContentLength = length
+	for name, values := range header {
+		req.Header[name] = values
+	}
+	if err := s.signer.Sign(ctx, req, aws.UnsignedPayload); err != nil {
+		return nil, fmt.Errorf("storage: S3: %w", err)
+	}
+
+	res, err := s.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("storage: S3: %w", err)
+	}
+	if res.StatusCode >= 300 {
+		defer res.Body.Close()
+
+		return nil, readS3Error(res)
+	}
+
+	return res, nil
+}
+
+// An s3Error is an error S3 answered with.
+type s3Error struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *s3Error) Error() string {
+	return fmt.Sprintf("storage: S3 answered %d %s: %s", e.status, e.code, e.message)
+}
+
+func readS3Error(res *http.Response) error {
+	var body struct {
+		Code    string
+		Message string
+	}
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	_ = xml.Unmarshal(raw, &body)
+
+	return &s3Error{status: res.StatusCode, code: body.Code, message: cmp.Or(body.Message, http.StatusText(res.StatusCode))}
+}
+
+// missing turns S3's answer for a key that isn't there into an error that
+// matches fs.ErrNotExist.
+func missing(op, key string, err error) error {
+	var answered *s3Error
+	if errors.As(err, &answered) && answered.status == http.StatusNotFound && answered.code != "NoSuchBucket" {
+		return &fs.PathError{Op: op, Path: key, Err: fs.ErrNotExist}
+	}
+
+	return err
+}
+
+func s3Metadata(header http.Header, size int64) Metadata {
+	modified, _ := http.ParseTime(header.Get("Last-Modified"))
+
+	return Metadata{Size: size, ContentType: header.Get("Content-Type"), LastModified: modified}
+}
+
+func (s *s3) open(ctx context.Context, key string) (*File, error) {
+	res, err := s.do(ctx, http.MethodGet, key, nil, nil, nil, 0)
+	if err != nil {
+		return nil, missing("open", key, err)
+	}
+
+	object := &s3Object{s3: s, ctx: ctx, key: key, etag: res.Header.Get("ETag"), size: res.ContentLength, body: res.Body}
+
+	return &File{Metadata: s3Metadata(res.Header, res.ContentLength), path: key, content: object}, nil
+}
+
+// An s3Object reads an object as it's read. A Seek drops the response in
+// progress, and the next Read asks for the rest of the object from there,
+// as long as it hasn't changed since it was opened.
+type s3Object struct {
+	s3     *s3
+	ctx    context.Context
+	key    string
+	etag   string
+	size   int64
+	offset int64
+	body   io.ReadCloser
+	bodyAt int64
+}
+
+func (o *s3Object) Read(p []byte) (int, error) {
+	if o.offset >= o.size {
+		return 0, io.EOF
+	}
+	if o.body != nil && o.bodyAt != o.offset {
+		o.body.Close()
+		o.body = nil
+	}
+	if o.body == nil {
+		header := http.Header{"Range": {fmt.Sprintf("bytes=%d-%d", o.offset, o.size-1)}}
+		if o.etag != "" {
+			header.Set("If-Match", o.etag)
+		}
+		res, err := o.s3.do(o.ctx, http.MethodGet, o.key, nil, header, nil, 0)
+		if err != nil {
+			return 0, err
+		}
+		if res.StatusCode != http.StatusPartialContent {
+			res.Body.Close()
+			return 0, fmt.Errorf("storage: S3 answered a range request for %s with %d", o.key, res.StatusCode)
+		}
+		o.body, o.bodyAt = res.Body, o.offset
+	}
+
+	n, err := o.body.Read(p)
+	o.offset += int64(n)
+	o.bodyAt += int64(n)
+	if errors.Is(err, io.EOF) && o.offset < o.size {
+		err = io.ErrUnexpectedEOF
+	}
+
+	return n, err
+}
+
+func (o *s3Object) Seek(offset int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekCurrent:
+		offset += o.offset
+	case io.SeekEnd:
+		offset += o.size
+	}
+	if offset < 0 {
+		return 0, errors.New("storage: seek before the start of the file")
+	}
+	o.offset = offset
+
+	return offset, nil
+}
+
+func (o *s3Object) Close() error {
+	if o.body == nil {
+		return nil
+	}
+
+	return o.body.Close()
+}
+
+func (s *s3) stat(ctx context.Context, key string) (Metadata, error) {
+	res, err := s.do(ctx, http.MethodHead, key, nil, nil, nil, 0)
+	if err != nil {
+		return Metadata{}, missing("stat", key, err)
+	}
+	res.Body.Close()
+
+	return s3Metadata(res.Header, res.ContentLength), nil
+}
+
+// write sends a stream that fits in one part as one upload, and a larger
+// one as a multipart upload, a part at a time.
+func (s *s3) write(ctx context.Context, key string, r io.Reader) error {
+	header := http.Header{}
+	if kind := contentType(key); kind != "" {
+		header.Set("Content-Type", kind)
+	}
+
+	part := make([]byte, partSize)
+	n, err := io.ReadFull(r, part)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		res, err := s.do(ctx, http.MethodPut, key, nil, header, bytes.NewReader(part[:n]), int64(n))
+		if err != nil {
+			return err
+		}
+
+		return res.Body.Close()
+	}
+	if err != nil {
+		return err
+	}
+
+	res, err := s.do(ctx, http.MethodPost, key, url.Values{"uploads": {""}}, header, nil, 0)
+	if err != nil {
+		return err
+	}
+	var created struct{ UploadId string }
+	err = decodeXML(res, &created)
+	if err != nil {
+		return err
+	}
+
+	if err := s.upload(ctx, key, created.UploadId, part, r); err != nil {
+		// The upload's parts cost money until it's aborted, even when the
+		// caller has given up.
+		res, abortErr := s.do(context.WithoutCancel(ctx), http.MethodDelete, key, url.Values{"uploadId": {created.UploadId}}, nil, nil, 0)
+		if abortErr == nil {
+			res.Body.Close()
+		}
+
+		return errors.Join(err, abortErr)
+	}
+
+	return nil
+}
+
+// upload sends the parts of a multipart upload, starting with first, and
+// completes it.
+func (s *s3) upload(ctx context.Context, key, id string, first []byte, r io.Reader) error {
+	type completed struct {
+		PartNumber int
+		ETag       string
+	}
+	var parts []completed
+	part := first
+	for number := 1; ; number++ {
+		if number > 10000 {
+			return errors.New("storage: S3 takes at most 10,000 parts of 8 MiB in one upload")
+		}
+		res, err := s.do(ctx, http.MethodPut, key, url.Values{"partNumber": {strconv.Itoa(number)}, "uploadId": {id}}, nil, bytes.NewReader(part), int64(len(part)))
+		if err != nil {
+			return err
+		}
+		res.Body.Close()
+		parts = append(parts, completed{PartNumber: number, ETag: res.Header.Get("ETag")})
+
+		n, err := io.ReadFull(r, first)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+			return err
+		}
+		part = first[:n]
+	}
+
+	body, err := xml.Marshal(struct {
+		XMLName xml.Name    `xml:"CompleteMultipartUpload"`
+		Parts   []completed `xml:"Part"`
+	}{Parts: parts})
+	if err != nil {
+		return err
+	}
+	res, err := s.do(ctx, http.MethodPost, key, url.Values{"uploadId": {id}}, nil, bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		return err
+	}
+	// S3 may answer a completion that failed with a 200 and an error in the
+	// body.
+	var result struct{ XMLName xml.Name }
+	if err := decodeXML(res, &result); err != nil {
+		return err
+	}
+	if result.XMLName.Local == "Error" {
+		return &s3Error{status: http.StatusOK, code: "CompleteMultipartUpload", message: "S3 couldn't complete the upload"}
+	}
+
+	return nil
+}
+
+func decodeXML(res *http.Response, dst any) error {
+	defer res.Body.Close()
+	if err := xml.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(dst); err != nil {
+		return fmt.Errorf("storage: reading S3's answer: %w", err)
+	}
+
+	return nil
+}
+
+func (s *s3) delete(ctx context.Context, key string) error {
+	res, err := s.do(ctx, http.MethodDelete, key, nil, nil, nil, 0)
+	if err != nil {
+		return missingIsFine(err)
+	}
+
+	return res.Body.Close()
+}
+
+func missingIsFine(err error) error {
+	if errors.Is(missing("delete", "", err), fs.ErrNotExist) {
+		return nil
+	}
+
+	return err
+}
+
+// copyFrom copies key from source to destination inside S3, without the
+// bytes passing through the application. It reports false when S3 can't,
+// such as across regions or for an object over 5 GiB, so the caller
+// streams the file instead.
+func (s *s3) copyFrom(ctx context.Context, source *s3, key, destination string) (bool, error) {
+	if s.endpoint != source.endpoint || s.region != source.region {
+		return false, nil
+	}
+	metadata, err := source.stat(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	if metadata.Size > 5<<30 {
+		return false, nil
+	}
+
+	header := http.Header{"X-Amz-Copy-Source": {"/" + source.bucket + "/" + aws.Escape(key, true)}}
+	res, err := s.do(ctx, http.MethodPut, destination, nil, header, nil, 0)
+	var answered *s3Error
+	if errors.As(err, &answered) && (answered.code == "AccessDenied" || answered.code == "NotImplemented") {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var result struct{ XMLName xml.Name }
+	if err := decodeXML(res, &result); err != nil {
+		return false, err
+	}
+	if result.XMLName.Local == "Error" {
+		return false, &s3Error{status: http.StatusOK, code: "CopyObject", message: "S3 couldn't copy " + key}
+	}
+
+	return true, nil
+}
+
+func (s *s3) list(ctx context.Context, directory string, recursive, directories bool) iter.Seq2[string, error] {
+	prefix := directory
+	if prefix != "" {
+		prefix += "/"
+	}
+
+	return s.listPrefix(ctx, prefix, recursive, directories)
+}
+
+func (s *s3) listPrefix(ctx context.Context, prefix string, recursive, directories bool) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		token := ""
+		for {
+			query := url.Values{"list-type": {"2"}, "prefix": {prefix}, "max-keys": {"1000"}}
+			if !recursive || directories {
+				query.Set("delimiter", "/")
+			}
+			if token != "" {
+				query.Set("continuation-token", token)
+			}
+			page, err := s.listPage(ctx, query)
+			if err != nil {
+				yield("", err)
+				return
+			}
+
+			if directories {
+				for _, common := range page.CommonPrefixes {
+					if !yield(strings.TrimSuffix(common.Prefix, "/"), nil) {
+						return
+					}
+					if recursive {
+						for nested, err := range s.listPrefix(ctx, common.Prefix, true, true) {
+							if !yield(nested, err) || err != nil {
+								return
+							}
+						}
+					}
+				}
+			} else {
+				for _, object := range page.Contents {
+					if !strings.HasSuffix(object.Key, "/") && !yield(object.Key, nil) {
+						return
+					}
+				}
+			}
+
+			if token = page.NextContinuationToken; !page.IsTruncated || token == "" {
+				return
+			}
+		}
+	}
+}
+
+type listing struct {
+	Contents []struct {
+		Key string
+	}
+	CommonPrefixes []struct {
+		Prefix string
+	}
+	IsTruncated           bool
+	NextContinuationToken string
+}
+
+func (s *s3) listPage(ctx context.Context, query url.Values) (listing, error) {
+	var page listing
+	res, err := s.do(ctx, http.MethodGet, "", query, nil, nil, 0)
+	if err != nil {
+		return page, err
+	}
+
+	return page, decodeXML(res, &page)
+}
+
+func (s *s3) makeDirectory(ctx context.Context, key string) error {
+	res, err := s.do(ctx, http.MethodPut, key+"/", nil, nil, http.NoBody, 0)
+	if err != nil {
+		return err
+	}
+
+	return res.Body.Close()
+}
+
+func (s *s3) directoryExists(ctx context.Context, key string) (bool, error) {
+	page, err := s.listPage(ctx, url.Values{"list-type": {"2"}, "prefix": {key + "/"}, "max-keys": {"1"}})
+
+	return len(page.Contents) > 0, err
+}
+
+func (s *s3) deleteDirectory(ctx context.Context, key string) error {
+	for object, err := range s.listPrefix(ctx, key+"/", true, false) {
+		if err != nil {
+			return err
+		}
+		if err := s.delete(ctx, object); err != nil {
+			return err
+		}
+	}
+	// The marker that makeDirectory leaves ends with a slash, so the files
+	// above skip it.
+	return s.delete(ctx, key+"/")
+}
+
+// presign returns a URL that sends method to key until lifetime has passed.
+// S3 accepts lifetimes of a second to a week.
+func (s *s3) presign(ctx context.Context, method, key string, lifetime time.Duration) (SignedRequest, error) {
+	if lifetime < time.Second || lifetime > 7*24*time.Hour {
+		return SignedRequest{}, fmt.Errorf("storage: S3 signs URLs for a second to a week, not %s", lifetime)
+	}
+	link, err := s.signer.Presign(ctx, method, s.object(key, nil), lifetime)
+	if err != nil {
+		return SignedRequest{}, fmt.Errorf("storage: S3: %w", err)
+	}
+
+	return SignedRequest{URL: link, Method: method, Header: http.Header{}}, nil
+}

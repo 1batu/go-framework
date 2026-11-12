@@ -45,6 +45,31 @@ func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, pa
 	return g.signedRoute(name, params, Params{"expires": g.time().Add(lifetime).Unix()})
 }
 
+// TemporarySignedURL returns the URL to path, with query, signed so that it
+// stops working after lifetime. Give path escaped, as a request sends it:
+//
+//	link, err := r.URLs().TemporarySignedURL("/downloads/report%201.pdf", time.Hour, nil)
+//
+// It fails when query has a signature or expires parameter, which a signed
+// URL keeps for itself, and with [crypt.ErrMissingKey] when there is no Key.
+func (g *Generator) TemporarySignedURL(path string, lifetime time.Duration, query url.Values) (string, error) {
+	if g.Key == "" {
+		return "", crypt.ErrMissingKey
+	}
+	values := url.Values{}
+	for name, value := range query {
+		if name == "signature" || name == "expires" {
+			return "", fmt.Errorf("urls: %q is reserved in signed URLs, so rename the parameter", name)
+		}
+		values[name] = value
+	}
+	values.Set("expires", strconv.FormatInt(g.time().Add(lifetime).Unix(), 10))
+
+	link := join(g.Root, "/"+strings.TrimLeft(path, "/")) + "?" + values.Encode()
+
+	return link + "&signature=" + hex.EncodeToString(mac(g.Key, link)), nil
+}
+
 // signedRoute signs the URL to a named route with params and the signed
 // URL's own parameters.
 func (g *Generator) signedRoute(name string, given []any, signed Params) (string, error) {

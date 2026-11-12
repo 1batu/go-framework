@@ -27,6 +27,7 @@ import (
 | `urls` | URL generation and signed URLs. |
 | `validation`, `validation/rule` | Validation and its rules. |
 | `cache` | The cache and its locks. |
+| `storage` | File storage on local and S3-compatible disks. |
 | `rate` | Rate limits. |
 | `feature` | Feature flags. |
 | `view` | Laravel's helpers for views, which are templ components. |
@@ -79,6 +80,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Console](console.md)
 - [Events](events.md)
 - [Feature flags](feature-flags.md)
+- [File storage](filesystem.md)
 - [Package development](packages.md)
 - [Rate limiting](rate-limiting.md)
 

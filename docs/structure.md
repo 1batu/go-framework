@@ -173,7 +173,7 @@ The skeleton keeps a test file beside each route file, `routes/web_test.go` and 
 <a name="the-storage-directory"></a>
 ### The `storage` directory
 
-`storage` holds files the application writes while it runs, such as sessions when `SESSION_DRIVER` is `file`. The user your application runs as must be able to write to it.
+`storage` holds files the application writes while it runs, such as sessions when `SESSION_DRIVER` is `file`. `storage/app/private` and `storage/app/public` hold the files of the `local` and `public` [storage disks](filesystem.md). The user your application runs as must be able to write to it.
 
 <a name="adding-your-own-packages"></a>
 ## Adding your own packages

@@ -27,6 +27,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/vite"
 )
@@ -84,12 +85,16 @@ type Kernel struct {
 	// Broadcast publishes the application's broadcasts. Nil means a
 	// broadcaster that discards them.
 	Broadcast *broadcast.Broadcaster
+	// Storage is the application's default disk, from which the others are
+	// reached. Nil means the disks that Config describes.
+	Storage *storage.Disk
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
 	encrypterErr error
 	generator    *urls.Generator
 	assets       *vite.Vite
+	storageErr   error
 }
 
 func (k *Kernel) config() *config.Config {
@@ -155,7 +160,23 @@ func (k *Kernel) init() {
 
 		k.assets = vite.New(cmp.Or(k.Public, "public"))
 		k.assets.Cache = !app.Debug
+
+		if k.Storage == nil {
+			k.Storage, k.storageErr = storage.New(k.Config.Filesystems, app.BasePath, k.Logger)
+		}
 	})
+}
+
+// storage returns the application's default disk. It panics when the
+// configuration's disks are invalid, which the laravel package reports
+// before the application starts.
+func (k *Kernel) storage() *storage.Disk {
+	k.init()
+	if k.storageErr != nil {
+		panic(k.storageErr)
+	}
+
+	return k.Storage
 }
 
 // ServeHTTP answers a standard request.
