@@ -375,7 +375,7 @@ The application's `migrate` command runs them with the application's own, in nam
 When your tables need rows before the application works, such as a billing package's plans, ship a [seeder](seeding.md) and add it with `app.Seeders`:
 
 ```go
-app.Seeders(db.Seeder{Name: "billing:plans", Run: seedPlans})
+app.Seeders(laravel.Seeder{Name: "billing:plans", Run: seedPlans})
 ```
 
 `db:seed` runs your seeders before the application's own, so the application's seeders may refer to the rows yours wrote. Name each seeder with your package's name first, as with commands. An application may replace one of your seeders by adding its own seeder with the same name.

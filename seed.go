@@ -11,6 +11,33 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
+// A Seeder fills a database with rows to work with, such as a user to log
+// in as, or the roles an application expects. The db:seed command runs an
+// application's seeders, which the skeleton lists in database/seeders:
+//
+//	var All = []laravel.Seeder{
+//		{Name: "users", Run: users},
+//	}
+//
+//	func users(ctx context.Context, app *laravel.App, tx *db.DB) error {
+//		password, err := app.Hasher().Make("password")
+//		if err != nil {
+//			return err
+//		}
+//
+//		return tx.Table("users").Insert(ctx, db.Values{"email": "taylor@laravel.com", "password": password})
+//	}
+type Seeder struct {
+	// Name is the name that db:seed takes to run only this seeder.
+	Name string
+	// Run writes the seeder's rows through tx, a transaction that every
+	// seeder of the run shares, so when one fails, nothing the run wrote
+	// is kept. The app reaches the application's other services, such as
+	// its hasher and storage. Its DB is outside the transaction, so write
+	// rows through tx.
+	Run func(ctx context.Context, app *App, tx *db.DB) error
+}
+
 type dbSeedCommand struct {
 	force    bool
 	database string
@@ -59,9 +86,9 @@ func (a *App) seed(ctx context.Context, c *console.Console, database, name strin
 
 // seeders returns the packages' seeders, then the application's, leaving
 // out a package's seeder that one of the application's replaces.
-func seeders(packages, own []db.Seeder) []db.Seeder {
-	kept := slices.DeleteFunc(slices.Clone(packages), func(seeder db.Seeder) bool {
-		return slices.ContainsFunc(own, func(mine db.Seeder) bool { return mine.Name == seeder.Name })
+func seeders(packages, own []Seeder) []Seeder {
+	kept := slices.DeleteFunc(slices.Clone(packages), func(seeder Seeder) bool {
+		return slices.ContainsFunc(own, func(mine Seeder) bool { return mine.Name == seeder.Name })
 	})
 
 	return slices.Concat(kept, own)
@@ -69,11 +96,11 @@ func seeders(packages, own []db.Seeder) []db.Seeder {
 
 // seeder returns the seeder called name, alone in a list. A name that isn't
 // a seeder's is an error, since it comes from the command line.
-func (a *App) seeder(name string) ([]db.Seeder, error) {
+func (a *App) seeder(name string) ([]Seeder, error) {
 	names := make([]string, len(a.seeders))
 	for i, seeder := range a.seeders {
 		if seeder.Name == name {
-			return []db.Seeder{seeder}, nil
+			return []Seeder{seeder}, nil
 		}
 		names[i] = seeder.Name
 	}
@@ -86,7 +113,7 @@ func (a *App) seeder(name string) ([]db.Seeder, error) {
 
 // runSeeders runs the seeders in order, in one transaction, so that when
 // one fails, nothing the run wrote is kept.
-func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, seeders []db.Seeder) error {
+func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, seeders []Seeder) error {
 	if len(seeders) == 0 {
 		c.Info("No seeders found.")
 
@@ -96,7 +123,7 @@ func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, s
 	err := conn.Transaction(ctx, func(tx *db.DB) error {
 		for _, seeder := range seeders {
 			c.Step("Seeding `" + seeder.Name + "`...")
-			if err := seeder.Run(ctx, tx); err != nil {
+			if err := seeder.Run(ctx, a, tx); err != nil {
 				return err
 			}
 		}

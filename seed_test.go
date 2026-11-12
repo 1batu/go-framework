@@ -13,8 +13,8 @@ import (
 	"github.com/laravel/go-framework/db/sqlite"
 )
 
-func insertUser(name string) func(ctx context.Context, tx *db.DB) error {
-	return func(ctx context.Context, tx *db.DB) error {
+func insertUser(name string) func(ctx context.Context, app *App, tx *db.DB) error {
+	return func(ctx context.Context, app *App, tx *db.DB) error {
 		return tx.Table("users").Insert(ctx, db.Values{"name": name})
 	}
 }
@@ -28,7 +28,7 @@ var userTable = db.Migration{Name: "2026_11_10_120000_create_users_table", Run: 
 
 // seedingApp returns an application rooted at dir with a users table and
 // the seeders, on a SQLite database, with a reporting connection beside it.
-func seedingApp(t *testing.T, dir string, env config.Environment, seeders []db.Seeder, packages ...Package) *App {
+func seedingApp(t *testing.T, dir string, env config.Environment, seeders []Seeder, packages ...Package) *App {
 	t.Helper()
 
 	cfg := config.Default()
@@ -58,7 +58,7 @@ func userNames(t *testing.T, conn *db.DB) []string {
 }
 
 func TestDBSeedRunsTheSeedersInOrder(t *testing.T) {
-	seeders := []db.Seeder{{Name: "admins", Run: insertUser("Taylor")}, {Name: "members", Run: insertUser("Abigail")}}
+	seeders := []Seeder{{Name: "admins", Run: insertUser("Taylor")}, {Name: "members", Run: insertUser("Abigail")}}
 	app := seedingApp(t, t.TempDir(), config.Local, seeders)
 	if _, _, err := runCommand(t, app, "migrate"); err != nil {
 		t.Fatal(err)
@@ -83,10 +83,10 @@ func TestDBSeedRunsTheSeedersInOrder(t *testing.T) {
 
 func TestASeederThatFailsKeepsNothingTheRunWrote(t *testing.T) {
 	failed := errors.New("the import feed is down")
-	seeders := []db.Seeder{
+	seeders := []Seeder{
 		{Name: "admins", Run: insertUser("Taylor")},
-		{Name: "imports", Run: func(ctx context.Context, tx *db.DB) error {
-			if err := insertUser("Imported")(ctx, tx); err != nil {
+		{Name: "imports", Run: func(ctx context.Context, app *App, tx *db.DB) error {
+			if err := insertUser("Imported")(ctx, app, tx); err != nil {
 				return err
 			}
 			return failed
@@ -105,8 +105,28 @@ func TestASeederThatFailsKeepsNothingTheRunWrote(t *testing.T) {
 	}
 }
 
+func TestASeederReceivesTheApplication(t *testing.T) {
+	var received *App
+	seeders := []Seeder{{Name: "admins", Run: func(ctx context.Context, app *App, tx *db.DB) error {
+		received = app
+
+		return insertUser(app.Config().App.Name)(ctx, app, tx)
+	}}}
+	app := seedingApp(t, t.TempDir(), config.Local, seeders)
+	if _, _, err := runCommand(t, app, "migrate", "--seed"); err != nil {
+		t.Fatal(err)
+	}
+
+	if received != app {
+		t.Errorf("the seeder received %p, want the application %p", received, app)
+	}
+	if names := userNames(t, app.DB()); len(names) != 1 || names[0] != app.Config().App.Name {
+		t.Errorf("the seeder wrote the users %v, want the application's name", names)
+	}
+}
+
 func TestMigrateSeedsAfterMigrating(t *testing.T) {
-	app := seedingApp(t, t.TempDir(), config.Local, []db.Seeder{{Name: "admins", Run: insertUser("Taylor")}})
+	app := seedingApp(t, t.TempDir(), config.Local, []Seeder{{Name: "admins", Run: insertUser("Taylor")}})
 
 	if _, stderr, err := runCommand(t, app, "migrate", "--seed"); err != nil || !strings.HasSuffix(stderr, "1 migration ran.\nSeeding `admins`...\nDatabase seeded.\n") {
 		t.Errorf("migrate --seed printed %q with error %v", stderr, err)
@@ -132,7 +152,7 @@ func TestMigrateSeedsAfterMigrating(t *testing.T) {
 }
 
 func TestDBSeedAsksInProduction(t *testing.T) {
-	app := seedingApp(t, t.TempDir(), config.Production, []db.Seeder{{Name: "admins", Run: insertUser("Taylor")}})
+	app := seedingApp(t, t.TempDir(), config.Production, []Seeder{{Name: "admins", Run: insertUser("Taylor")}})
 	if _, _, err := runCommand(t, app, "migrate", "--force"); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +168,7 @@ func TestDBSeedAsksInProduction(t *testing.T) {
 	}
 }
 
-type seedingPackage []db.Seeder
+type seedingPackage []Seeder
 
 func (p seedingPackage) Register(app *Registrar) error {
 	app.Seeders(p...)
@@ -158,7 +178,7 @@ func (p seedingPackage) Register(app *Registrar) error {
 
 func TestDBSeedRunsAPackagesSeedersFirstUnlessTheApplicationReplacesThem(t *testing.T) {
 	billing := seedingPackage{{Name: "plans", Run: insertUser("Plan seeder")}, {Name: "admins", Run: insertUser("Package admin")}}
-	app := seedingApp(t, t.TempDir(), config.Local, []db.Seeder{{Name: "admins", Run: insertUser("Taylor")}}, billing)
+	app := seedingApp(t, t.TempDir(), config.Local, []Seeder{{Name: "admins", Run: insertUser("Taylor")}}, billing)
 	if _, _, err := runCommand(t, app, "migrate"); err != nil {
 		t.Fatal(err)
 	}

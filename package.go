@@ -46,7 +46,7 @@ type Registrar struct {
 	web, api   []func(route *routing.Router, cfg *config.Config)
 	middleware []func(m *Middleware)
 	migrations []db.Migration
-	seeders    []db.Seeder
+	seeders    []Seeder
 	assets     map[string]fs.FS
 	commands   []Command
 	channels   []func(channel *routing.Channels)
@@ -107,7 +107,7 @@ func (r *Registrar) Migrations(migrations ...db.Migration) {
 // Seeders adds seeders, which db:seed runs in order before the
 // application's own. An application seeder of the same name replaces the
 // package's.
-func (r *Registrar) Seeders(seeders ...db.Seeder) {
+func (r *Registrar) Seeders(seeders ...Seeder) {
 	r.seeders = append(r.seeders, seeders...)
 }
 

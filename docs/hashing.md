@@ -79,7 +79,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Code that runs outside a request, such as a [command](console.md), uses the application's hasher too: `app.Hasher().Make(password)`. A [seeder](seeding.md) receives only its transaction, so it may hash with a `hash.Hasher{}`, whose zero value uses the default 12 rounds.
+Code that runs outside a request, such as a [command](console.md) or a [seeder](seeding.md), uses the application's hasher too: `app.Hasher().Make(password)`.
 
 <a name="password-length"></a>
 #### Password length
