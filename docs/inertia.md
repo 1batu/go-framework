@@ -14,6 +14,11 @@
 - [Error pages](#error-pages)
     - [Rendering an error as a page](#rendering-an-error-as-a-page)
 - [History encryption](#history-encryption)
+- [Live props](#live-props)
+    - [Set up the client](#set-up-the-client)
+    - [Listen on one channel](#listen-on-one-channel)
+    - [Throttle reloads](#throttle-reloads)
+    - [Broadcast new values](#broadcast-new-values)
 - [Asset versioning](#asset-versioning)
 - [Server-side rendering](#server-side-rendering)
 - [Testing pages](#testing-pages)
@@ -361,6 +366,128 @@ m.Web.Append(inertia.Middleware{EncryptHistory: true})
 Then call `inertia.ClearHistory(r)` in the handler that logs the visitor out. The next page tells the client to discard its key, so the back button can't restore the encrypted pages. To encrypt only some pages, leave the middleware's field alone and call `inertia.EncryptHistory(r)` in their handlers instead.
 
 The client encrypts with the browser's Web Crypto API, which works only on HTTPS sites and `localhost`.
+
+<a name="live-props"></a>
+## Live props
+
+Some pages show values that change while the user looks at them, such as an order's status or an unread count. A live prop reloads when the page receives one of its [broadcast events](broadcasting.md). The client reloads the prop with a partial reload, so it gets whatever your handler returns at that moment.
+
+To make a prop live, pass the event to its `Live` method. The prop listens for the event on each channel the event's `BroadcastOn` returns:
+
+```go
+package orders
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/laravel/go-framework/broadcast"
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+type OrderUpdated struct {
+	OrderID int64 `json:"order_id"`
+}
+
+func (e OrderUpdated) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID))}
+}
+
+func Show(r *web.Request) *web.Response {
+	id, err := r.PathInt("order")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Orders/Show", inertia.Props{
+		"order": inertia.Live(inertia.Func(func(ctx context.Context) (any, error) {
+			return model.Find[models.Order](ctx, r.DB(), id)
+		}), OrderUpdated{OrderID: int64(id)}),
+	})
+}
+```
+
+In an application, `OrderUpdated` lives in your `app/events` package with your other events. `Live` only reads the event's channels and its name, from `BroadcastAs` or its type. It doesn't broadcast the event. To reload a prop on several events, pass each of them. Other props take the same method, as in `inertia.Defer(fn).Live(event)`, so a live prop may also be optional, deferred, once, or always, but a prop that merges can't be live, and the page fails to render if you try.
+
+<a name="set-up-the-client"></a>
+### Set up the client
+
+Live props need Inertia's client 3.11 or later, with a transport passed to the `live` option of `createInertiaApp`. Update the client first:
+
+```shell
+npm install @inertiajs/react@^3.11.0 @inertiajs/vite@^3.11.0
+```
+
+For Reverb, [install and configure Echo](broadcasting.md#installing-echo), then pass the `echo()` transport in `resources/js/app.tsx`:
+
+```js
+import { createInertiaApp } from '@inertiajs/react';
+import { echo } from '@inertiajs/react/echo';
+import { configureEcho } from '@laravel/echo-react';
+
+configureEcho({
+    broadcaster: 'reverb',
+    namespace: false,
+});
+
+createInertiaApp({
+    live: echo(),
+    // ...
+});
+```
+
+The client subscribes and unsubscribes as the user navigates. Private and presence channels need authorization, as [Authorizing subscriptions](broadcasting.md#authorizing-subscriptions) describes.
+
+<a name="listen-on-one-channel"></a>
+### Listen on one channel
+
+A prop listens on every channel its event broadcasts on. If `OrderUpdated` broadcasts on `orders.42` and `orders`, the prop reloads when any order changes. To listen on one channel, or to listen without a particular event, name the channel with `LiveOn`. An event's zero value names the event:
+
+```go
+"orders": inertia.Defer(loadOrders).LiveOn(broadcast.Private("orders"), events.OrderUpdated{}),
+```
+
+<a name="throttle-reloads"></a>
+### Throttle reloads
+
+By default, the client reloads each live prop at most once a second. To change the interval for one prop, pass a length of time to `Throttle`. The client reloads once for all the events it receives in that time:
+
+```go
+"orders": inertia.Defer(loadOrders).
+	LiveOn(broadcast.Private("orders"), events.OrderUpdated{}).
+	Throttle(5 * time.Second),
+```
+
+<a name="broadcast-new-values"></a>
+### Broadcast new values
+
+By default, every page that listens for an event asks for the new value, so a dashboard open in a thousand tabs turns one event into a thousand requests. To avoid them, send the new values with the event: give it a `BroadcastProps` method that returns them, keyed by prop name:
+
+```go
+type OrderUpdated struct {
+	OrderID int64  `json:"order_id"`
+	Status  string `json:"status"`
+}
+
+func (e OrderUpdated) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID))}
+}
+
+func (e OrderUpdated) BroadcastProps() any {
+	return map[string]any{"order": map[string]any{"id": e.OrderID, "status": e.Status}}
+}
+```
+
+The client writes each value into the page without a request, replacing the prop's value whole. Key each value by the live prop's path, such as `order`, or `order.status` for a live prop nested under `order`. Props that don't listen for the event ignore its values, and a listening prop that the event carries no value for reloads as usual. [Broadcasting](broadcasting.md#inertia-live-props) describes the payload.
+
+> [!WARNING]
+> Every subscriber to a channel receives the same values. Broadcast only values that every subscriber may see, and leave values that depend on the user to a reload.
+
+Inertia's client sends the page's socket ID with each of its requests, so when your handler broadcasts the event with [`broadcast.ToOthers`](broadcasting.md#only-to-others), the page that made the change doesn't reload.
 
 <a name="asset-versioning"></a>
 ## Asset versioning

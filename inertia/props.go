@@ -2,7 +2,13 @@ package inertia
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
 	"time"
+
+	"github.com/laravel/go-framework/broadcast"
 )
 
 // Props are a page's props, by name. A value may be any value that encodes
@@ -16,7 +22,7 @@ type Props map[string]any
 type Func func(ctx context.Context) (any, error)
 
 // A Prop is a prop with a behavior, made by [Always], [Optional], [Defer],
-// [Merge], [DeepMerge], [Once], or [Scroll]. Its methods add more behaviors, so a
+// [Merge], [DeepMerge], [Once], [Scroll], or [Live]. Its methods add more behaviors, so a
 // deferred prop may also merge:
 //
 //	"comments": inertia.Defer(loadComments).Merge().MatchOn("id"),
@@ -36,6 +42,10 @@ type Prop struct {
 	once    bool
 	expires time.Time
 	fresh   bool
+
+	live     []liveListener
+	liveErrs []error
+	throttle *int64
 }
 
 type merging int
@@ -104,6 +114,90 @@ func Scroll(page any) *Prop {
 // on later pages that have it, until it expires.
 func Once(value any) *Prop {
 	return &Prop{value: value, once: true}
+}
+
+// Live returns a prop that the page reloads whenever it receives one of
+// the broadcast events, as [Prop.Live] does.
+func Live(value any, events ...broadcast.Event) *Prop {
+	return (&Prop{value: value}).Live(events...)
+}
+
+// Live makes the page reload the prop whenever it receives one of the
+// broadcast events, on each channel the event's BroadcastOn returns:
+//
+//	"order": inertia.Optional(loadOrder).Live(events.OrderUpdated{OrderID: id}),
+//
+// Live only reads each event's channels and name, from its BroadcastAs
+// method or its type. It doesn't broadcast the event or call its
+// BroadcastWhen. The client reloads the props that listen for one event
+// together, in one request. An event that broadcasts on no channels, or a
+// live prop that merges, fails the page when it renders.
+func (p *Prop) Live(events ...broadcast.Event) *Prop {
+	if len(events) == 0 {
+		p.liveErrs = append(p.liveErrs, errors.New("Live needs at least one event"))
+	}
+	for _, event := range events {
+		channels := event.BroadcastOn()
+		if len(channels) == 0 {
+			p.liveErrs = append(p.liveErrs, fmt.Errorf("%s broadcasts on no channels, so the prop can't listen for it: return its channels from BroadcastOn, or name one with LiveOn", reflect.TypeOf(event)))
+		}
+		for _, channel := range channels {
+			p.listen(channel, broadcast.EventName(event))
+		}
+	}
+
+	return p
+}
+
+// LiveOn makes the page reload the prop whenever it receives one of the
+// events on channel alone, rather than on every channel the events
+// broadcast on. An event's zero value names it:
+//
+//	"orders": inertia.Defer(loadOrders).LiveOn(broadcast.Private("orders"), events.OrderUpdated{}),
+func (p *Prop) LiveOn(channel broadcast.Channel, events ...broadcast.Event) *Prop {
+	if len(events) == 0 {
+		p.liveErrs = append(p.liveErrs, errors.New("LiveOn needs at least one event"))
+	}
+	for _, event := range events {
+		p.listen(channel, broadcast.EventName(event))
+	}
+
+	return p
+}
+
+// Throttle makes the client reload a live prop at most once per d, in
+// place of once a second. It reloads once for all the events it receives
+// in that time.
+func (p *Prop) Throttle(d time.Duration) *Prop {
+	ms := d.Milliseconds()
+	p.throttle = &ms
+
+	return p
+}
+
+// listen adds event to the prop's listener on channel, keeping at most one
+// listener per channel.
+func (p *Prop) listen(channel broadcast.Channel, event string) {
+	if err := channel.Validate(); err != nil {
+		p.liveErrs = append(p.liveErrs, err)
+		return
+	}
+	wire := liveChannel{Name: channel.Name(), Type: channelTypes[channel.Kind()]}
+	i := slices.IndexFunc(p.live, func(l liveListener) bool { return l.Channel == wire })
+	if i < 0 {
+		p.live = append(p.live, liveListener{Channel: wire})
+		i = len(p.live) - 1
+	}
+	if !slices.Contains(p.live[i].Events, event) {
+		p.live[i].Events = append(p.live[i].Events, event)
+	}
+}
+
+// channelTypes are the channel types the client's live transports take.
+var channelTypes = map[broadcast.Kind]string{
+	broadcast.PublicChannel:   "public",
+	broadcast.PrivateChannel:  "private",
+	broadcast.PresenceChannel: "presence",
 }
 
 // Merge makes a partial reload append the prop's items to the page's.

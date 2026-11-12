@@ -348,3 +348,44 @@ func TestAMessageSurvivesJSON(t *testing.T) {
 		t.Error("a message with an invalid channel decodes")
 	}
 }
+
+type OrderUpdated struct {
+	OrderID int64  `json:"order_id"`
+	Props   any    `json:"-"`
+	Extra   string `json:"__inertia,omitzero"`
+}
+
+func (e OrderUpdated) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID))}
+}
+
+func (e OrderUpdated) BroadcastProps() any { return e.Props }
+
+func TestAnEventsInertiaPropsJoinItsPayload(t *testing.T) {
+	settings, events := reverb(t, http.StatusOK)
+	b := broadcaster(settings)
+	status := map[string]any{"order": map[string]any{"status": "shipped"}, "order.total": 99}
+
+	for _, e := range []OrderUpdated{{OrderID: 42, Props: status}, {OrderID: 7, Props: map[string]any{}}, {OrderID: 8}} {
+		if err := b.Event(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, e := range map[string]OrderUpdated{
+		"props that aren't an object":      {OrderID: 1, Props: []string{"shipped"}},
+		"a payload with its own __inertia": {OrderID: 1, Props: status, Extra: "mine"},
+	} {
+		if err := b.Event(t.Context(), e); err == nil || !strings.Contains(err.Error(), "Inertia") {
+			t.Errorf("an event with %s broadcasts, or fails with %v", name, err)
+		}
+	}
+
+	want := []published{
+		{Name: "OrderUpdated", Channels: []string{"private-orders.42"}, Data: `{"order_id":42,"__inertia":{"props":{"order":{"status":"shipped"},"order.total":99}}}`},
+		{Name: "OrderUpdated", Channels: []string{"private-orders.7"}, Data: `{"order_id":7}`},
+		{Name: "OrderUpdated", Channels: []string{"private-orders.8"}, Data: `{"order_id":8}`},
+	}
+	if diff := cmp.Diff(want, events()); diff != "" {
+		t.Errorf("Reverb received (-want +got):\n%s", diff)
+	}
+}

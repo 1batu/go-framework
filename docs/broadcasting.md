@@ -17,6 +17,7 @@
     - [Connection status](#connection-status)
 - [Only to others](#only-to-others)
 - [One-off broadcasts](#one-off-broadcasts)
+- [Inertia live props](#inertia-live-props)
 - [When broadcasts publish](#when-broadcasts-publish)
     - [Publishing at once](#publishing-at-once)
     - [Database transactions](#database-transactions)
@@ -465,6 +466,28 @@ err := r.Broadcast().Send(r.Context(), broadcast.Private("exports.42"), "export.
 ```
 
 The payload must encode as a JSON object. Echo listens for this message as `'.export.progress'`, with a leading dot because the name contains dots. `Send` goes through the queue, as events do, and `SendNow` publishes at once. Both take `ToOthers` and `ExceptSocket` through their context, and `r.Broadcast().Connection("pusher")` publishes through another connection.
+
+<a name="inertia-live-props"></a>
+## Inertia live props
+
+A page built with [Inertia](inertia.md) may reload a prop whenever it receives a broadcast event, with no Echo code of your own. [Live props](inertia.md#live-props) describes them. To spare each page the reload, give the event a `BroadcastProps` method that returns the props' new values, keyed by each prop's path. This `OrderUpdated` event carries its order's new status:
+
+```go
+type OrderUpdated struct {
+	OrderID int64  `json:"order_id"`
+	Status  string `json:"status"`
+}
+
+func (e OrderUpdated) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID))}
+}
+
+func (e OrderUpdated) BroadcastProps() any {
+	return map[string]any{"order": map[string]any{"id": e.OrderID, "status": e.Status}}
+}
+```
+
+The values must encode as a JSON object. They travel in the payload under `__inertia`, as `{"__inertia":{"props":{"order":{"id":42,"status":"shipped"}}}}`, beside the event's own fields, so the event can't have a field named `__inertia`. An empty object adds nothing. Every subscriber receives the values, so return only what each of them may see.
 
 <a name="when-broadcasts-publish"></a>
 ## When broadcasts publish
