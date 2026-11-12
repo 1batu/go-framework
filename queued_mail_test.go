@@ -1,0 +1,183 @@
+package laravel_test
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/mailtest"
+)
+
+type orderShipped struct{ Order int }
+
+func (m orderShipped) Build() mail.Message {
+	return mail.Message{Subject: "Order shipped", Text: "Your order has shipped"}
+}
+
+// outbox is a transport that keeps the email it sends, or fails with err.
+type outbox struct {
+	mu     sync.Mutex
+	emails []*mail.Email
+	err    error
+}
+
+func (o *outbox) Send(_ context.Context, email *mail.Email) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.err != nil {
+		return o.err
+	}
+	o.emails = append(o.emails, email)
+
+	return nil
+}
+
+// logs is a log writer that requests and the worker may write at once.
+type logs struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logs) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.Write(p)
+}
+
+func (l *logs) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.String()
+}
+
+func queuedMailClient(t *testing.T, cfg *config.Config, transport mail.Transport, written ...*logs) *laraveltest.Client {
+	options := queueOptions(cfg)
+	options.Mailers = map[string]mail.Transport{"log": transport}
+	if len(written) > 0 {
+		options.Logger = slog.New(slog.NewTextHandler(written[0], &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
+
+	return laraveltest.New(t, options)
+}
+
+func TestAQueuedEmailIsEncryptedAndTheWorkerSendsIt(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		useQueueTables(t, cfg, conn)
+		sent := &outbox{}
+		written := &logs{}
+		client := queuedMailClient(t, cfg, sent, written)
+
+		customer := mail.Address{Email: "taylor@laravel.com"}
+		if err := client.App().Mailer().To(customer).Queue(t.Context(), orderShipped{Order: 42}); err != nil {
+			t.Fatal(err)
+		}
+		if len(sent.emails) != 0 {
+			t.Fatal("Queue sent the email at once")
+		}
+		var payload string
+		if err := conn.Table("apptest_jobs").Value(t.Context(), "payload", &payload); err != nil {
+			t.Fatal(err)
+		}
+		for _, plain := range []string{"Order shipped", "taylor@laravel.com"} {
+			if strings.Contains(payload, plain) {
+				t.Errorf("the job's payload holds %q in plain text: %s", plain, payload)
+			}
+		}
+		if !strings.Contains(payload, `"mailable":"laravel_test.orderShipped"`) {
+			t.Errorf("the job's payload doesn't name the mailable: %s", payload)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		if len(sent.emails) != 1 || sent.emails[0].Subject != "Order shipped" || !sent.emails[0].HasTo("taylor@laravel.com") {
+			t.Fatalf("the worker sent %+v, want the order email to taylor@laravel.com", sent.emails)
+		}
+		client.AssertDatabaseCount("apptest_jobs", 0)
+		if !strings.Contains(written.String(), "msg=\"Mail sent\" mailer=log id="+sent.emails[0].ID+" mailable=laravel_test.orderShipped") {
+			t.Errorf("the worker's log doesn't name the mailable:\n%s", written.String())
+		}
+	})
+}
+
+func TestAQueuedEmailFailsForGoodOnlyWhenTheProviderRejectsItForGood(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		for _, status := range []int{422, 429, 503} {
+			useQueueTables(t, cfg, conn)
+			rejecting := &outbox{err: &mail.RejectedError{Status: status, Err: context.DeadlineExceeded}}
+			client := queuedMailClient(t, cfg, rejecting)
+
+			if err := client.App().Mailer().To(mail.Address{Email: "taylor@laravel.com"}).Queue(t.Context(), orderShipped{}); err != nil {
+				t.Fatal(err)
+			}
+			client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+			permanent := status == 422
+			failed, waiting := 0, 1
+			if permanent {
+				failed, waiting = 1, 0
+			}
+			client.AssertDatabaseCount("apptest_failed_jobs", failed)
+			client.AssertDatabaseCount("apptest_jobs", waiting)
+		}
+	})
+}
+
+func TestTheMailFakeRecordsQueuedEmailWithWhereItWent(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Mail.Queue = "mail"
+	fake := mailtest.New(t)
+	client := laraveltest.New(t, laravel.Options{Config: cfg, Mail: fake})
+	mailer := client.App().Mailer().To(mail.Address{Email: "taylor@laravel.com"})
+
+	if err := mailer.Delay(10*time.Minute).Queue(t.Context(), orderShipped{Order: 42}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailer.OnConnection("sync").OnQueue("priority").Queue(t.Context(), orderShipped{Order: 7}); err != nil {
+		t.Fatal(err)
+	}
+
+	mailtest.AssertQueued(fake, func(m orderShipped, email mail.QueuedEmail) bool {
+		return m.Order == 42 && email.Queue == "mail" && email.Connection == "" && email.Delay == 10*time.Minute && email.HasTo("taylor@laravel.com")
+	})
+	mailtest.AssertQueued(fake, func(m orderShipped, email mail.QueuedEmail) bool {
+		return m.Order == 7 && email.Queue == "priority" && email.Connection == "sync" && email.Delay == 0
+	})
+	mailtest.AssertQueuedTimes[orderShipped](fake, 2)
+	mailtest.AssertSentTimes[orderShipped](fake, 0)
+
+	err := mailer.Queue(t.Context(), mail.Message{
+		Subject:     "Report",
+		Text:        "Attached",
+		Attachments: []mail.Attachment{mail.AttachFS(fstest.MapFS{"report.csv": {Data: []byte("a,b")}}, "report.csv")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "AttachDisk") {
+		t.Errorf("queueing an AttachFS attachment returned %v, want an error that names AttachDisk", err)
+	}
+	mailtest.AssertQueuedTimes[mail.Message](fake, 0)
+}
+
+func TestTheMailFakeRecordsQueuedEmailThroughTheFailoverMailer(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Mail.Mailer = "failover"
+	cfg.Mail.Failover = []string{"resend", "ses"}
+	fake := mailtest.New(t)
+	client := laraveltest.New(t, laravel.Options{Config: cfg, Mail: fake})
+
+	if err := client.App().Mailer().To(mail.Address{Email: "taylor@laravel.com"}).Queue(t.Context(), orderShipped{Order: 42}); err != nil {
+		t.Fatal(err)
+	}
+	mailtest.AssertQueued(fake, func(m orderShipped, email mail.QueuedEmail) bool {
+		return m.Order == 42 && email.Mailer == "failover"
+	})
+}

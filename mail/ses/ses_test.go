@@ -3,6 +3,7 @@ package ses_test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -86,6 +87,9 @@ func TestASESRejectionShowsItsMessage(t *testing.T) {
 	err := ses.New(config.SES{Region: "us-east-1", AccessKeyID: "AKID", SecretAccessKey: "secret", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
 	if err == nil || !strings.Contains(err.Error(), "HTTP 400: Email address is not verified.") {
 		t.Errorf("got %v", err)
+	}
+	if rejected, ok := errors.AsType[*mail.RejectedError](err); !ok || rejected.Status != 400 {
+		t.Errorf("got %#v, want a *mail.RejectedError with status 400", err)
 	}
 }
 

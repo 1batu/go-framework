@@ -233,15 +233,22 @@ func eachQueueDatabase(t *testing.T, test func(t *testing.T, client *laraveltest
 	t.Helper()
 
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
-		createQueueTables(t, conn)
-		cfg.Queue.Default = "database"
-		jobs := cfg.Queue.Connections["database"]
-		jobs.Table = "apptest_jobs"
-		cfg.Queue.Connections["database"] = jobs
-		cfg.Queue.Failed.Table = "apptest_failed_jobs"
-		cfg.Queue.Batches = config.JobBatches{Table: "apptest_job_batches", JobsTable: "apptest_job_batch_jobs"}
+		useQueueTables(t, cfg, conn)
 		test(t, laraveltest.New(t, queueOptions(cfg)), conn)
 	})
+}
+
+// useQueueTables creates empty queue tables, and points cfg's default
+// queue connection at them.
+func useQueueTables(t *testing.T, cfg *config.Config, conn *db.DB) {
+	t.Helper()
+	createQueueTables(t, conn)
+	cfg.Queue.Default = "database"
+	jobs := cfg.Queue.Connections["database"]
+	jobs.Table = "apptest_jobs"
+	cfg.Queue.Connections["database"] = jobs
+	cfg.Queue.Failed.Table = "apptest_failed_jobs"
+	cfg.Queue.Batches = config.JobBatches{Table: "apptest_job_batches", JobsTable: "apptest_job_batch_jobs"}
 }
 
 func createQueueTables(t *testing.T, conn *db.DB) {

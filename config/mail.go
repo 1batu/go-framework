@@ -27,6 +27,11 @@ type Mail struct {
 	SES SES
 	// SMTP holds the smtp mailer's settings.
 	SMTP SMTP
+	// QueueConnection and Queue are where queued email goes, from
+	// MAIL_QUEUE_CONNECTION and MAIL_QUEUE. Empty means the queue's default
+	// connection, and that connection's default queue.
+	QueueConnection string
+	Queue           string
 }
 
 // Resend holds the settings of the mailer that sends through Resend.
@@ -95,5 +100,7 @@ func mailFromEnv(env *Env, appName string) Mail {
 			Password:    env.String("MAIL_PASSWORD", ""),
 			LocalDomain: env.String("MAIL_EHLO_DOMAIN", ""),
 		},
+		QueueConnection: env.String("MAIL_QUEUE_CONNECTION", ""),
+		Queue:           env.String("MAIL_QUEUE", ""),
 	}
 }

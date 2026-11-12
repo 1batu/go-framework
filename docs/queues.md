@@ -52,6 +52,8 @@ A job is a struct whose fields are the job's data, with a `Handle` method that d
 
 For work that only needs to wait until the response is sent, and that may be lost if the server stops, [`r.OnFinish`](context.md#running-work-after-the-response) runs it in the same process without a queue.
 
+Some features queue their work for you. [Mail](mail.md#queueing-mail) sends an email from a worker when you call `Queue` in place of `Send`.
+
 <a name="connections-and-queues"></a>
 ### Connections and queues
 

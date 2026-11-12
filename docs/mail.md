@@ -17,6 +17,7 @@
     - [Previewing mail](#previewing-mail)
 - [Sending mail](#sending-mail)
     - [Recipients](#recipients)
+    - [Queueing mail](#queueing-mail)
     - [Sending after the response](#sending-after-the-response)
     - [Sending after a commit](#sending-after-a-commit)
 - [Attachments](#attachments)
@@ -45,6 +46,7 @@ Most applications only set these variables in `.env`:
 | `MAIL_MAILER` | The mailer that email goes through | `log` |
 | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | The sender of every email that doesn't name its own | `hello@example.com`, named after `APP_NAME` |
 | `MAIL_LOGO_URL` | The image in the [email header](#mail-views) | None, so the header shows `APP_NAME` |
+| `MAIL_QUEUE_CONNECTION`, `MAIL_QUEUE` | Where [queued email](#queueing-mail) goes | The queue's default connection, and that connection's default queue |
 
 Laravel reads them into `cfg.Mail`, which also holds each mailer's settings.
 
@@ -429,10 +431,37 @@ mailer := r.Mailer().To(user).CC(mail.Address{Email: "sales@example.com"}).BCC(m
 
 A mailable may name recipients of its own, in its message's `To`, `CC`, and `BCC`, and Laravel adds them to those of the mailer.
 
+<a name="queueing-mail"></a>
+### Queueing mail
+
+`Send` makes the handler wait for the provider, which usually takes a few hundred milliseconds, and a failed send isn't retried. To answer the visitor straight away and let a [queue worker](queues.md#running-the-worker) send the email, call `Queue` in place of `Send`:
+
+```go
+if err := r.Mailer().To(customer).Queue(r.Context(), mails.OrderShipped{Order: order}); err != nil {
+	return web.Fail(err)
+}
+```
+
+`Queue` renders the email now, so a view that fails to render, an invalid address, or an email without recipients fails in the code that queues, as with `Send`. The job holds the rendered email, encrypted with your application key, along with the mailer's name and the mailable's type, such as `mails.OrderShipped`, which stay readable, so the worker's log and a failed job's payload show which email it was. A worker decrypts it with the current key or one of `APP_PREVIOUS_KEYS`, and sends it through the same mailer. The job tries three times, ten seconds and then a minute apart. When the provider rejects the email for good, such as Resend's 422 for an invalid address, the job fails without another try, and you'll find it with `queue:failed`.
+
+Since the worker sends the email later, attachments hold where their file is, not the file itself. The worker reads files from `AttachFile`, storage disks from `AttachDisk`, and URLs from `AttachURL` when it sends, and `AttachData` keeps its bytes in the job. An attachment from `AttachFS` can't be stored, so `Queue` fails for it: attach the file with `AttachDisk`, `AttachFile`, or `AttachData` instead.
+
+Queued email goes to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. `OnConnection`, `OnQueue`, and `Delay` change them for one email, and `Delay` holds the email before a worker may send it:
+
+```go
+err := r.Mailer().
+	To(customer).
+	OnQueue("mail").
+	Delay(10*time.Minute).
+	Queue(r.Context(), mails.OrderShipped{Order: order})
+```
+
+`Send` ignores all three, and sends straight away.
+
 <a name="sending-after-the-response"></a>
 ### Sending after the response
 
-`Send` makes the handler wait for the provider, which usually takes a few hundred milliseconds. When the visitor shouldn't wait, send from [`r.OnFinish`](context.md#running-work-after-the-response), which runs once the response has been sent. In the `Ship` handler above, give it a context that stays live after the request, and report a failure, since there's no response left to fail:
+Without a queue worker, you may still let the visitor go first: send from [`r.OnFinish`](context.md#running-work-after-the-response), which runs once the response has been sent. In the `Ship` handler above, give it a context that stays live after the request, and report a failure, since there's no response left to fail:
 
 ```go
 mailer := r.Mailer().To(customer)
@@ -447,7 +476,7 @@ r.OnFinish(func() {
 return web.Back()
 ```
 
-Laravel waits for these functions when the server shuts down, but an email that fails here isn't retried, and one that a crash interrupts is lost.
+Laravel waits for these functions when the server shuts down, but an email that fails here isn't retried, and one that a crash interrupts is lost. A queued email has neither problem.
 
 <a name="sending-after-a-commit"></a>
 ### Sending after a commit
@@ -659,10 +688,22 @@ The assertions take the mailable's type, and an optional function that receives 
 | `mailtest.AssertSent[T](fake, match...)` | A mailable of type `T` was sent, and matches when you pass `match` |
 | `mailtest.AssertSentTimes[T](fake, count)` | Exactly `count` mailables of type `T` were sent |
 | `mailtest.AssertNotSent[T](fake)` | No mailable of type `T` was sent |
-| `fake.AssertNothingSent()` | No email was sent |
+| `mailtest.AssertQueued[T](fake, match...)` | A mailable of type `T` was queued, and matches when you pass `match` |
+| `mailtest.AssertQueuedTimes[T](fake, count)` | Exactly `count` mailables of type `T` were queued |
+| `mailtest.AssertNotSent[T](fake)` | No mailable of type `T` was sent or queued |
+| `fake.AssertNothingSent()` | No email was sent or queued |
 | `mailtest.Sent[T](fake)` | Each sent mailable of type `T` with its email, in order |
-| `fake.Emails()` | Every email that was sent, in order |
+| `mailtest.Queued[T](fake)` | Each queued mailable of type `T` with its email and where it went, in order |
+| `fake.Emails()`, `fake.QueuedEmails()` | Every email that was sent, or queued, in order |
 
 The email has the fields a transport reads, such as `Subject`, `HTML`, `Text`, and `Attachments`, and `HasTo`, `HasCC`, and `HasBCC` to check recipients. When an assertion fails, the test shows each email that was sent.
+
+The fake records queued email in place of queueing it, so the test needs no worker. The match function of `AssertQueued` receives a `mail.QueuedEmail`, which is the rendered email with the `Mailer`, `Connection`, `Queue`, and `Delay` it was queued with. An empty `Connection` or `Queue` means the default:
+
+```go
+mailtest.AssertQueued(fake, func(m mails.OrderShipped, email mail.QueuedEmail) bool {
+	return m.Order.ID == 42 && email.HasTo("taylor@laravel.com") && email.Queue == "mail"
+})
+```
 
 To test a mailable on its own, render it with `Render`, as in [Previewing mail](#previewing-mail), and check the email it returns.

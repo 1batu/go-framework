@@ -3,6 +3,7 @@ package resend_test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -114,6 +115,9 @@ func TestAResendRejectionShowsItsMessage(t *testing.T) {
 	err := (&resend.Transport{Key: "re_123", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
 	if err == nil || !strings.Contains(err.Error(), "HTTP 422: Invalid to field.") {
 		t.Errorf("got %v", err)
+	}
+	if rejected, ok := errors.AsType[*mail.RejectedError](err); !ok || rejected.Status != 422 || !rejected.Permanent() {
+		t.Errorf("got %#v, want a permanent *mail.RejectedError with status 422", err)
 	}
 	if err := (&resend.Transport{Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"})); err == nil || !strings.Contains(err.Error(), "set RESEND_KEY") {
 		t.Errorf("without a key: %v", err)

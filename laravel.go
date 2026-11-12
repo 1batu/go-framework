@@ -284,8 +284,8 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat(packages.jobs, options.Jobs), packages.queueConnections, options)
-	mailer, mailErr := newMailer(cfg, logger, router, disks, packages.mailers, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat([]any{deliverMail{}}, packages.jobs, options.Jobs), packages.queueConnections, options)
+	mailer, mailErr := newMailer(cfg, logger, router, disks, app, packages.mailers, options)
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
 		Channels: slices.Concat(packages.notificationChannels, options.NotificationChannels),

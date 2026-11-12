@@ -66,6 +66,9 @@ type Options struct {
 	// Disks opens the storage disk with a name, for attachments made with
 	// AttachDisk. Nil means such attachments fail.
 	Disks func(name string) (fs.FS, error)
+	// Queue pushes the email that [Mailer.Queue] renders to the queue.
+	// laravel.New sets it. Nil means Queue fails.
+	Queue QueueFunc
 	// Logger receives a debug line for each email sent, and a warning
 	// for each mailer that a failover mailer moves past. Nil means
 	// [slog.Default].
@@ -82,6 +85,7 @@ type Mailer struct {
 	name string
 
 	to, cc, bcc []Address
+	placement   placement
 }
 
 // app is what every mailer of an application shares.
@@ -91,6 +95,7 @@ type app struct {
 	config     *config.Config
 	urls       *urls.Generator
 	disks      func(name string) (fs.FS, error)
+	queue      QueueFunc
 	logger     *slog.Logger
 }
 
@@ -142,6 +147,7 @@ func New(options Options) (*Mailer, error) {
 			config:     cfg,
 			urls:       generator,
 			disks:      options.Disks,
+			queue:      options.Queue,
 			logger:     logger,
 		},
 		name: cfg.Mail.Mailer,
@@ -219,9 +225,8 @@ func appendAddresses(addresses []Address, recipients []Recipient) []Address {
 // address, or an email without recipients fails before anything reaches
 // the transport.
 //
-// The caller waits for the provider. To answer the visitor first, send
-// from r.OnFinish, and to send only once a transaction commits, from
-// tx.AfterCommit.
+// The caller waits for the provider. To answer the visitor first, use
+// [Mailer.Queue], which a worker sends.
 func (m *Mailer) Send(ctx context.Context, mailable Mailable) error {
 	email, err := m.Render(ctx, mailable)
 	if err != nil {
@@ -238,19 +243,20 @@ func (m *Mailer) Send(ctx context.Context, mailable Mailable) error {
 func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) {
 	message := mailable.Build()
 	email := &Email{
-		ID:          uuid.NewV7().String(),
-		Mailable:    mailable,
-		From:        message.From,
-		ReplyTo:     slices.Clone(message.ReplyTo),
-		To:          slices.Concat(message.To, m.to),
-		CC:          slices.Concat(message.CC, m.cc),
-		BCC:         slices.Concat(message.BCC, m.bcc),
-		Subject:     message.Subject,
-		Text:        message.Text,
-		Attachments: slices.Clone(message.Attachments),
-		Headers:     message.Headers,
-		Tags:        message.Tags,
-		Options:     message.Options,
+		ID:           uuid.NewV7().String(),
+		Mailable:     mailable,
+		MailableName: fmt.Sprintf("%T", mailable),
+		From:         message.From,
+		ReplyTo:      slices.Clone(message.ReplyTo),
+		To:           slices.Concat(message.To, m.to),
+		CC:           slices.Concat(message.CC, m.cc),
+		BCC:          slices.Concat(message.BCC, m.bcc),
+		Subject:      message.Subject,
+		Text:         message.Text,
+		Attachments:  slices.Clone(message.Attachments),
+		Headers:      message.Headers,
+		Tags:         message.Tags,
+		Options:      message.Options,
 	}
 	if email.From == (Address{}) {
 		email.From = m.app.from
@@ -327,7 +333,7 @@ func (m *Mailer) SendEmail(ctx context.Context, email *Email) error {
 	if err := m.app.transports[m.name].Send(ctx, email); err != nil {
 		return fmt.Errorf("mail: the %s mailer didn't send the email: %w", m.name, err)
 	}
-	m.app.logger.DebugContext(ctx, "Mail sent", "mailer", m.name, "id", email.ID, "mailable", fmt.Sprintf("%T", email.Mailable))
+	m.app.logger.DebugContext(ctx, "Mail sent", "mailer", m.name, "id", email.ID, "mailable", email.MailableName)
 
 	return nil
 }
