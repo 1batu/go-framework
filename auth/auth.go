@@ -39,7 +39,7 @@ import (
 // current is what the request's guard does for code that doesn't name the
 // user type, such as middleware.
 type current interface {
-	userID(ctx context.Context) (string, error)
+	userID() string
 	attempt(ctx context.Context, login, password string, remember bool) error
 	logout(ctx context.Context) error
 	updatePassword(ctx context.Context, password string) error
@@ -48,22 +48,20 @@ type current interface {
 }
 
 // Check reports whether a user is logged in.
-func Check(r *web.Request) (bool, error) {
-	id, err := currentOf(r.Context()).userID(r.Context())
-
-	return id != "", err
+func Check(r *web.Request) bool {
+	return currentOf(r.Context()).userID() != ""
 }
 
 // ID returns the logged-in user's ID as text, or "" for a guest or a route
 // without authentication. The Throttle middleware counts each user's
 // requests by it.
-func ID(r *web.Request) (string, error) {
+func ID(r *web.Request) string {
 	g, ok := find(r.Context())
 	if !ok {
-		return "", nil
+		return ""
 	}
 
-	return g.userID(r.Context())
+	return g.userID()
 }
 
 // Authenticated returns nil when a user is logged in, or else
@@ -74,9 +72,8 @@ func ID(r *web.Request) (string, error) {
 //		return auth.Authenticated(r)
 //	}
 func Authenticated(r *web.Request) error {
-	ok, err := Check(r)
-	if err != nil || ok {
-		return err
+	if Check(r) {
+		return nil
 	}
 
 	return ErrUnauthenticated

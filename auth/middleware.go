@@ -34,11 +34,8 @@ func (Authenticate) Handle(r *web.Request, next web.Next) *web.Response {
 type RedirectIfAuthenticated struct{}
 
 func (RedirectIfAuthenticated) Handle(r *web.Request, next web.Next) *web.Response {
-	ok, err := Check(r)
 	switch {
-	case err != nil:
-		return web.Fail(err)
-	case !ok:
+	case !Check(r):
 		return next(r)
 	case hasRoute(r, "dashboard"):
 		return web.RedirectRoute("dashboard")

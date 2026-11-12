@@ -228,13 +228,17 @@ func (g *guard[U]) set(user *U) {
 	g.loaded, g.user = true, user
 }
 
-func (g *guard[U]) userID(ctx context.Context) (string, error) {
-	user, err := g.currentUser(ctx)
+// userID returns the logged-in user's ID as text, or "" for a guest.
+func (g *guard[U]) userID() string {
+	g.mu.Lock()
+	user := g.user
+	g.mu.Unlock()
+
 	if user == nil {
-		return "", err
+		return ""
 	}
 
-	return fieldsOf(user).id(), nil
+	return fieldsOf(user).id()
 }
 
 // validate returns the user whose login and password match, or nil. A user
