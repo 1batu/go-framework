@@ -52,7 +52,7 @@ func Schedule(s *schedule.Schedule, app *laravel.App) {
 }
 ```
 
-`Call` takes the task's name, which `schedule:list`, the log, and the scheduler's locks use, and a function. When the function returns an error or panics, the task fails. The function's context keeps running when the scheduler is told to stop, so a task in progress gets to finish.
+`Call` takes the task's name, which `schedule:list`, the log, and the scheduler's locks use, and a function. When the function returns an error or panics, the task fails.
 
 <a name="scheduling-commands-and-programs"></a>
 ### Scheduling commands and programs
@@ -183,7 +183,7 @@ The scheduler reads every time in UTC unless you give a task a time zone. Say a 
 s.Command("reports:send").Timezone("America/Chicago").DailyAt("08:00")
 ```
 
-On the days the clocks change, a time that falls in the skipped or repeated hour runs once, or not at all. Keep tasks that must run every day out of the small hours, or schedule them in UTC.
+On the days the clocks change, a time in the hour the clocks skip doesn't run, and a time in the hour they repeat runs twice. Keep tasks that must run once a day out of the small hours, or schedule them in UTC.
 
 <a name="preventing-overlap"></a>
 ## Preventing overlap
@@ -194,7 +194,7 @@ By default, a task starts even if its previous run is still going. To skip a run
 s.Command("emails:send").EveryMinute().WithoutOverlapping()
 ```
 
-`WithoutOverlapping` helps most with tasks whose run time varies, when you can't predict how long a run will take. It holds a lock in your [cache](cache.md) while the task runs. Each `schedule:run` is its own process, so the lock needs a store that every process shares, such as the [`database` store](cache.md#the-database-store) with its lock table. The `memory` store keeps the lock inside one process, where the next minute's `schedule:run` can't see it, and `schedule:list` warns you when a task needs a lock that your store can't share.
+`WithoutOverlapping` holds a lock in your [cache](cache.md) while the task runs. Each `schedule:run` is its own process, so the lock needs a store that every process shares, such as the [`database` store](cache.md#the-database-store) with its lock table. The `memory` store keeps the lock inside one process, where the next minute's `schedule:run` can't see it, and `schedule:list` warns you when you use it with a lock.
 
 The lock expires after 24 hours, in case a crash leaves it behind. To choose a shorter time, use `WithoutOverlappingFor`, and pick a length longer than the task's longest run:
 
@@ -217,7 +217,7 @@ When `schedule:run` runs on several servers, every server runs every task. Say y
 s.Command("reports:generate").Fridays().At("17:00").OnOneRunner()
 ```
 
-The first server to reach the task takes a lock in your cache for that minute, and the others skip the task. Every server must share the same cache store, so set it up as [preventing overlap](#preventing-overlap) describes. Servers recognize a task by its name, schedule, and the command it runs, so when you schedule one function several times with different values, give each its own name.
+The first server to reach the task takes a lock in your cache for that minute, and the others skip the task. Every server must share the same cache store, so set it up as [preventing overlap](#preventing-overlap) describes. Servers recognize a task by its name, schedule, and the command it runs, so when you schedule one function or job type several times with different values, give each task its own name. A job's task takes one from `Name`, such as `s.Job(jobs.SendDigest{Plan: "pro"}).Name("pro-digest")`.
 
 `OnOneRunner` doesn't stop a long task from overlapping the next minute's run, so combine it with `WithoutOverlapping` when a run may last longer than a minute.
 

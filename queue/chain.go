@@ -8,7 +8,9 @@ import (
 
 // A Chain is a list of jobs that run one after another. Each job is
 // dispatched only after the one before it succeeds, so if one fails for
-// good, the rest don't run. Build one with [Queue.Chain].
+// good, the rest don't run. A job that releases itself holds up the chain
+// until it runs again and succeeds, and a job that deletes itself lets the
+// chain continue. Build one with [Queue.Chain].
 type Chain struct {
 	q     *Queue
 	steps []any
@@ -43,7 +45,8 @@ func (c *Chain) Then(jobs ...any) *Chain {
 // its jobs fails for good. A callback is a value of a type with a method
 // Catch(ctx, app, batch *queue.Batch, err error) error, listed in
 // laravel.Options.Jobs. A chain's callback receives a nil batch. The worker
-// calls it straight away, without retrying it.
+// calls it straight away, before the failed job's Failed method, and logs
+// its error without retrying it.
 func (c *Chain) Catch(callbacks ...any) *Chain {
 	copied := *c
 	copied.catch = append(append([]any(nil), c.catch...), callbacks...)

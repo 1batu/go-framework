@@ -4,7 +4,8 @@
 // Laravel Cloud, without installing anything.
 //
 // A job's attempts are its message's receive count, which SQS keeps only
-// approximately. A release hides the message for its delay, at most until
+// approximately, so a job may now and then run once more or once less than
+// its Tries. A release hides the message for its delay, at most until
 // 12 hours after it was received, so the job keeps its place and its
 // count. SQS delays a message at most 15 minutes, so a longer delay is sent
 // in hops of up to 15 minutes: each message wraps its payload in an
@@ -15,7 +16,8 @@
 // would hold up its whole group, so dispatching one fails.
 //
 // An SQS message holds at most 1 MiB. With overflow on, a larger payload
-// goes into the application's cache, and the message carries its key.
+// goes into the application's cache for 14 days, and the message carries
+// its key.
 package sqsqueue
 
 import (

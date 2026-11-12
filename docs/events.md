@@ -181,7 +181,7 @@ func Store(r *web.Request) *web.Response {
 <a name="failures"></a>
 ### Failures
 
-When a listener returns an error, the event's remaining listeners don't run, and `Dispatch` returns that error. A failed [broadcast](broadcasting.md#dispatching-broadcast-events) is the exception: the listeners still run, and `Dispatch` returns the broadcast's error joined with theirs. The handler above passes it to `web.Fail`, which responds with an [error](errors.md). The order is already saved, so to keep a failing listener from failing the request, report its error instead:
+When a listener returns an error, the event's remaining listeners don't run, and `Dispatch` returns that error. The handler above passes it to `web.Fail`, which responds with an [error](errors.md). The order is already saved, so to keep a failing listener from failing the request, report its error instead:
 
 ```go
 placed := events.OrderPlaced{OrderID: order.ID, Email: order.Email, Total: order.Total}
@@ -208,7 +208,7 @@ func (ImportOrders) Run(ctx context.Context, app *laravel.App, c *console.Consol
 }
 ```
 
-Code deeper in your application, which takes a `ctx` and a `*db.DB` rather than a request, dispatches through the database it's given, as `conn.Events()`. The application's databases all carry its listeners, so `r.DB().Events()` is the same as `r.Events()`. Inside a transaction, dispatching through `tx` makes the listeners wait for the commit, as the next section describes.
+Code deeper in your application, which takes a `ctx` and a `*db.DB` rather than a request, dispatches through the database it's given, as `conn.Events()`, which runs the same listeners. Inside a transaction, dispatching through `tx` makes the listeners wait for the commit, as the next section describes.
 
 <a name="dispatching-in-the-background"></a>
 <a name="running-listeners-after-the-response"></a>
@@ -359,7 +359,7 @@ Dispatching `OrderPlaced` now pushes a `SendReceipt` job, and a [queue worker](q
 
 The job is an ordinary job, so it may have everything a job has: [retries and timeouts](queues.md#job-options), a [`Failed` method](queues.md#handling-failures), [middleware](queues.md#job-middleware), and [debouncing](queues.md#debounced-jobs). The queue stores the job's fields as JSON, so copy the values the work needs out of the event, as `QueueReceipt` does. When the event holds a model, store its ID and read the row again in `Handle`, so the job sees the row as it is when it runs.
 
-An event dispatched through [`tx.Events()`](#database-transactions) pushes the job once the transaction commits, and a rollback drops it, so a worker never emails a receipt for an order that doesn't exist. If the queue can't take the job, the push's error is the listener's error, as any listener's is. On the `sync` connection, the job runs in the dispatch, and its error fails the dispatch.
+An event dispatched through [`tx.Events()`](#database-transactions) pushes the job once the transaction commits, and a rollback drops it, so a worker never emails a receipt for an order that doesn't exist. If the queue can't take the job, the push's error is the listener's error, as any listener's is.
 
 <a name="queue-options"></a>
 ### Queue options
