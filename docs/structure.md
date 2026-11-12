@@ -166,7 +166,7 @@ Anyone may download the files in this directory, so keep templates, uploads you 
 <a name="the-routes-directory"></a>
 ### The `routes` directory
 
-`routes/web.go` registers the routes that browsers visit, which have sessions, encrypted cookies, and CSRF protection. `routes/api.go` registers stateless routes, which answer under `/api` and report errors as JSON. The [routing guide](routing.md#the-default-route-files) covers both.
+`routes/web.go` registers the routes that browsers visit, which have sessions, encrypted cookies, and CSRF protection. `routes/api.go` registers stateless routes, which answer under `/api` and report errors as JSON. The [routing guide](routing.md#the-default-route-files) covers both. `routes/channels.go` decides who may subscribe to your [broadcast channels](broadcasting.md#authorizing-subscriptions).
 
 The skeleton keeps a test file beside each route file, `routes/web_test.go` and `routes/api_test.go`, which send requests to those routes.
 

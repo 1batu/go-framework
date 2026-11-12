@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
@@ -640,4 +641,14 @@ func (r *Request) Events() *event.Dispatcher {
 //	active, err := r.Features().For(user).Active(r.Context(), features.NewAPI)
 func (r *Request) Features() *feature.Features {
 	return r.state.features
+}
+
+// Broadcast returns the application's broadcaster, which publishes events
+// and messages to browsers:
+//
+//	err := r.Broadcast().Event(r.Context(), events.OrderShipped{OrderID: 42})
+func (r *Request) Broadcast() *broadcast.Broadcaster {
+	r.state.kernel.init()
+
+	return r.state.kernel.Broadcast
 }

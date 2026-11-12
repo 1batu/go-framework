@@ -1,0 +1,384 @@
+// Package broadcast sends an application's events to the browser over
+// WebSockets, so a page updates when an order ships or a teammate joins a
+// room.
+//
+// An event broadcasts when it has a BroadcastOn method that names its
+// channels. Its JSON encoding is the payload that subscribers receive:
+//
+//	type OrderShipped struct {
+//		OrderID        int64  `json:"order_id"`
+//		TrackingNumber string `json:"tracking_number"`
+//		InternalNote   string `json:"-"`
+//	}
+//
+//	func (e OrderShipped) BroadcastOn() []broadcast.Channel {
+//		return []broadcast.Channel{broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID))}
+//	}
+//
+// Handlers reach the application's [Broadcaster] with r.Broadcast(), which
+// publishes an event, or a message that isn't one, through a [Reverb]
+// server:
+//
+//	err := r.Broadcast().Event(r.Context(), OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
+//
+// Publishing happens before the call returns, and its error is the
+// server's. [ToOthers] leaves out the browser tab that sent the request.
+// The routing package's Channels decides who may subscribe to private and
+// presence channels.
+package broadcast
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+)
+
+// A Channel is a channel to broadcast on. [Public], [Private], and
+// [Presence] make one from its name, which leaves out the private- or
+// presence- prefix, such as orders.42.
+//
+// A name holds ASCII letters, digits, and _ - = @ , . ;, and the name with
+// its prefix may be up to 200 bytes. A broadcast to an invalid channel
+// fails.
+type Channel struct {
+	kind Kind
+	name string
+}
+
+// Kind says who may subscribe to a [Channel].
+type Kind int
+
+const (
+	// PublicChannel lets anyone subscribe.
+	PublicChannel Kind = iota
+	// PrivateChannel lets only those subscribe whom the application
+	// authorizes.
+	PrivateChannel
+	// PresenceChannel authorizes subscribers as PrivateChannel does, and
+	// tells each of them who else is subscribed.
+	PresenceChannel
+)
+
+// Public returns the channel name that anyone may subscribe to.
+func Public(name string) Channel {
+	return Channel{PublicChannel, name}
+}
+
+// Private returns the private channel name, such as orders.42, whose
+// subscribers the application authorizes.
+func Private(name string) Channel {
+	return Channel{PrivateChannel, name}
+}
+
+// Presence returns the presence channel name, such as teams.7, which
+// tells each authorized subscriber who else is subscribed.
+func Presence(name string) Channel {
+	return Channel{PresenceChannel, name}
+}
+
+// Kind returns who may subscribe to the channel.
+func (c Channel) Kind() Kind {
+	return c.kind
+}
+
+// Name returns the channel's name, without its prefix.
+func (c Channel) Name() string {
+	return c.name
+}
+
+// String returns the name subscribers use, with its prefix, such as
+// private-orders.42.
+func (c Channel) String() string {
+	switch c.kind {
+	case PrivateChannel:
+		return "private-" + c.name
+	case PresenceChannel:
+		return "presence-" + c.name
+	}
+
+	return c.name
+}
+
+// MarshalText returns the channel's name with its prefix, as
+// [Channel.String] does, so a channel encodes as a JSON string.
+func (c Channel) MarshalText() ([]byte, error) {
+	return []byte(c.String()), nil
+}
+
+// UnmarshalText reads a channel from its name with its prefix, such as
+// private-orders.42. It fails for a name that [Channel.Validate] rejects.
+func (c *Channel) UnmarshalText(text []byte) error {
+	name := string(text)
+	if private, ok := strings.CutPrefix(name, "private-"); ok {
+		*c = Private(private)
+	} else if presence, ok := strings.CutPrefix(name, "presence-"); ok {
+		*c = Presence(presence)
+	} else {
+		*c = Public(name)
+	}
+
+	return c.Validate()
+}
+
+// Validate reports whether the channel's name is one that subscribers can
+// use.
+func (c Channel) Validate() error {
+	valid := c.name != "" && len(c.String()) <= 200 && !strings.ContainsFunc(c.name, func(r rune) bool {
+		return !isAlphanumeric(r) && !strings.ContainsRune("_-=@,.;", r)
+	})
+	if !valid {
+		return fmt.Errorf("broadcast: the channel %q must contain ASCII letters, digits, or _ - = @ , . ;, up to 200 bytes with its prefix", c.String())
+	}
+
+	return nil
+}
+
+func isAlphanumeric(r rune) bool {
+	return 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9'
+}
+
+// An Event is an event that broadcasts. BroadcastOn returns the channels to
+// publish it on, and an empty list skips the broadcast.
+//
+// The event's JSON encoding is its payload, so json tags rename fields and
+// leave them out. An event may also have any of these methods:
+//
+//	BroadcastAs() string   // the name subscribers listen for, instead of the type's name
+//	BroadcastWith() any    // the payload, instead of the event itself
+//	BroadcastWhen() bool   // false skips this broadcast
+//	BroadcastVia() string  // the connection to publish through, instead of the default
+//
+// The payload must encode as a JSON object, which every subscriber
+// receives, so it should hold only what each of them may see.
+type Event interface {
+	BroadcastOn() []Channel
+}
+
+// A Message is one broadcast on its way to subscribers, which a
+// [Connection] publishes. It encodes as JSON, without its Event, so a
+// connection may store it and publish it later.
+type Message struct {
+	// Event is the event that broadcast, or nil for a message that
+	// [Broadcaster.Send] sent, or one decoded from JSON.
+	Event any `json:"-"`
+	// Name is the event name that subscribers listen for.
+	Name string `json:"name"`
+	// Channels are the channels to publish on.
+	Channels []Channel `json:"channels"`
+	// Data is the payload, a JSON object.
+	Data jsontext.Value `json:"data"`
+	// Socket is the socket to leave out, such as 123.456, or "".
+	Socket string `json:"socket,omitzero"`
+	// Connection names the connection the message publishes through.
+	Connection string `json:"connection"`
+}
+
+// Payload returns the message's payload, decoded.
+func (m Message) Payload() map[string]any {
+	var payload map[string]any
+	_ = json.Unmarshal(m.Data, &payload)
+
+	return payload
+}
+
+// A Connection publishes messages: [Reverb], [Log], [Discard], or a test's
+// fake, such as the one package broadcasttest provides.
+type Connection interface {
+	Publish(ctx context.Context, message Message) error
+}
+
+// A Broadcaster publishes events and messages through its connections. The
+// laravel package builds the application's from config.Broadcasting.
+// Its methods are safe for concurrent use.
+type Broadcaster struct {
+	// Default names the connection that broadcasts publish through, unless
+	// an event's BroadcastVia or [Broadcaster.Connection] names another.
+	Default string
+	// Connections are the connections, by name.
+	Connections map[string]Connection
+	// Fake, when set, publishes every broadcast in place of its connection,
+	// as a test's fake does. Subscriptions are still authorized with the
+	// connection's credentials.
+	Fake Connection
+}
+
+// Connection returns a broadcaster that publishes through the connection
+// named name.
+func (b *Broadcaster) Connection(name string) *Broadcaster {
+	other := *b
+	other.Default = name
+
+	return &other
+}
+
+// Event publishes event, unless its BroadcastWhen method returns false or
+// it has no channels. It fails when a channel, the event's name, the
+// payload, or the socket to leave out is invalid, and when the connection
+// fails to publish.
+func (b *Broadcaster) Event(ctx context.Context, event Event) error {
+	if conditional, ok := event.(interface{ BroadcastWhen() bool }); ok && !conditional.BroadcastWhen() {
+		return nil
+	}
+	channels := event.BroadcastOn()
+	if len(channels) == 0 {
+		return nil
+	}
+
+	name := typeName(event)
+	if named, ok := event.(interface{ BroadcastAs() string }); ok {
+		name = named.BroadcastAs()
+	}
+	var payload any = event
+	if shaped, ok := event.(interface{ BroadcastWith() any }); ok {
+		payload = shaped.BroadcastWith()
+	}
+	connection := b.Default
+	if via, ok := event.(interface{ BroadcastVia() string }); ok {
+		connection = via.BroadcastVia()
+	}
+
+	return b.publish(ctx, connection, event, name, channels, payload)
+}
+
+// Send publishes a message that isn't an event, such as an export's
+// progress, on channel. Subscribers listen for name and receive payload,
+// which must encode as a JSON object:
+//
+//	err := r.Broadcast().Send(ctx, broadcast.Private("exports.42"), "export.progress", map[string]any{"percent": 75})
+//
+// It fails as [Broadcaster.Event] does.
+func (b *Broadcaster) Send(ctx context.Context, channel Channel, name string, payload any) error {
+	return b.publish(ctx, b.Default, nil, name, []Channel{channel}, payload)
+}
+
+func (b *Broadcaster) publish(ctx context.Context, connection string, event any, name string, channels []Channel, payload any) error {
+	for _, channel := range channels {
+		if err := channel.Validate(); err != nil {
+			return err
+		}
+	}
+	if err := validateName(name); err != nil {
+		return err
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("broadcast: the payload of %s doesn't encode as JSON: %w", name, err)
+	}
+	if len(data) == 0 || data[0] != '{' {
+		return fmt.Errorf("broadcast: the payload of %s must be a JSON object, not %s", name, data)
+	}
+	socket, err := exceptedSocket(ctx)
+	if err != nil {
+		return err
+	}
+	conn, err := b.connection(connection)
+	if err != nil {
+		return err
+	}
+	if b.Fake != nil {
+		conn = b.Fake
+	}
+
+	return conn.Publish(ctx, Message{
+		Event:      event,
+		Name:       name,
+		Channels:   channels,
+		Data:       data,
+		Socket:     socket,
+		Connection: connection,
+	})
+}
+
+func (b *Broadcaster) connection(name string) (Connection, error) {
+	conn, ok := b.Connections[name]
+	if !ok {
+		return nil, fmt.Errorf("broadcast: there's no connection named %q: add it to config.Broadcasting.Connections", name)
+	}
+
+	return conn, nil
+}
+
+// typeName is the name of event's type, without its package, as in
+// OrderShipped.
+func typeName(event any) string {
+	t := reflect.TypeOf(event)
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	return t.Name()
+}
+
+func validateName(name string) error {
+	if name == "" || len(name) > 200 || strings.HasPrefix(name, "pusher:") || strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return fmt.Errorf("broadcast: the event name %q needs 1 to 200 bytes, no control characters, and no pusher: prefix", name)
+	}
+
+	return nil
+}
+
+// A Member is who a presence channel's subscriber is: an ID, and the
+// information that the channel's other subscribers see. Take both from the
+// authenticated user, never from the request's input.
+type Member struct {
+	ID   string
+	Info any
+}
+
+// A Grant lets one socket subscribe to a private or presence channel. It's
+// the JSON body that answers the client's authorization request.
+type Grant struct {
+	Auth        string `json:"auth"`
+	ChannelData string `json:"channel_data,omitzero"`
+}
+
+// Authorize returns the grant that lets socket subscribe to channel, which
+// must be private or presence, signed with the connection's credentials. A
+// presence channel's grant carries member, which must have an ID.
+//
+// Only a [Reverb] connection signs grants, so for another connection the
+// error responds with a 403.
+func (b *Broadcaster) Authorize(socket string, channel Channel, member *Member) (Grant, error) {
+	if err := ValidateSocket(socket); err != nil {
+		return Grant{}, err
+	}
+	conn, err := b.connection(b.Default)
+	if err != nil {
+		return Grant{}, err
+	}
+	reverb, ok := conn.(*Reverb)
+	if !ok {
+		return Grant{}, statusError{http.StatusForbidden, fmt.Sprintf("broadcast: the connection %q can't authorize subscriptions: only a Reverb connection can", b.Default)}
+	}
+
+	var channelData string
+	if channel.kind == PresenceChannel {
+		if member == nil || member.ID == "" {
+			return Grant{}, errors.New("broadcast: a presence channel's member needs an ID")
+		}
+		data, err := json.Marshal(struct {
+			UserID   string `json:"user_id"`
+			UserInfo any    `json:"user_info"`
+		}{member.ID, member.Info})
+		if err != nil {
+			return Grant{}, fmt.Errorf("broadcast: the member's information doesn't encode as JSON: %w", err)
+		}
+		channelData = string(data)
+	}
+
+	return reverb.grant(socket, channel.String(), channelData)
+}
+
+// A statusError is an error that responds with its status.
+type statusError struct {
+	status  int
+	message string
+}
+
+func (e statusError) Error() string   { return e.message }
+func (e statusError) StatusCode() int { return e.status }

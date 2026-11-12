@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/csrf"
@@ -109,6 +110,11 @@ type Options struct {
 	// FeatureStore is the store that feature values are kept in, such as a
 	// Redis store of your own. Nil uses the store that FEATURE_STORE names.
 	FeatureStore feature.Store
+	// Broadcast publishes every broadcast in place of the connections in
+	// config.Broadcasting, such as a broadcasttest.Fake. Subscriptions to
+	// private and presence channels are still authorized with the
+	// configured connection's credentials.
+	Broadcast broadcast.Connection
 }
 
 // Routes are an application's routes.
@@ -129,6 +135,11 @@ type Routes struct {
 	// so it's an error when the application starts. Empty means there is
 	// none.
 	Health string
+
+	// Channels authorizes subscriptions to the application's private and
+	// presence channels. Browsers ask at POST /broadcasting/auth, which
+	// runs the web middleware.
+	Channels func(channel *routing.Channels)
 }
 
 // An App is a Laravel application. It answers requests as an
@@ -212,6 +223,12 @@ func New(options Options) (*App, error) {
 		api.Fallback(notFound)
 	}
 
+	if options.Routes.Channels != nil {
+		channels := &routing.Channels{}
+		options.Routes.Channels(channels)
+		router.Middleware(m.Web...).Post("/broadcasting/auth", channels.Authorize)
+	}
+
 	public := cfg.App.PublicPath()
 	router.Static(public)
 	for namespace, files := range packages.assets {
@@ -227,8 +244,10 @@ func New(options Options) (*App, error) {
 		health = "/" + strings.Trim(health, "/")
 	}
 
+	broadcaster, broadcastErr := newBroadcaster(cfg, logger, options.Broadcast)
+
 	handler, routesErr := router.Handler()
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -256,7 +275,8 @@ func New(options Options) (*App, error) {
 			Connections: connections,
 			Cache:       appCache,
 
-			Features: appFeatures,
+			Features:  appFeatures,
+			Broadcast: broadcaster,
 		},
 		router: router,
 		root:   root,
@@ -339,6 +359,13 @@ func (a *App) Routes() []web.Route {
 // and code in a transaction uses tx.Events().
 func (a *App) Events() *event.Dispatcher {
 	return a.kernel.DB.Events()
+}
+
+// Broadcast returns the application's broadcaster, for code that runs
+// outside a request, such as a command. Handlers use
+// [web.Request.Broadcast].
+func (a *App) Broadcast() *broadcast.Broadcaster {
+	return a.kernel.Broadcast
 }
 
 // errNoDatabase is the error of every query in an application without
