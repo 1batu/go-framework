@@ -152,3 +152,44 @@ func TestFormattedMessages(t *testing.T) {
 		t.Errorf("the messages were %q, want %q", stderr.String(), want)
 	}
 }
+
+func TestAMultilineAnswerFromAPipeEndsAtAnEmptyLine(t *testing.T) {
+	c, _, _ := answering("A blog\nfor cats\n\nnext answer\n")
+
+	description, err := c.Ask(t.Context(), "Describe your project", console.Multiline())
+	if err != nil || description != "A blog\nfor cats" {
+		t.Errorf("Ask returned %q, %v", description, err)
+	}
+	if next, err := c.Ask(t.Context(), "Next?"); err != nil || next != "next answer" {
+		t.Errorf("the next Ask returned %q, %v", next, err)
+	}
+}
+
+func TestProgressOffATerminalShowsOnlyItsLastMessage(t *testing.T) {
+	c, stdout, stderr := answering("")
+	bar := c.Progress(3, "Deleting drafts...")
+	bar.Advance(3)
+	bar.Finish("Drafts deleted.")
+	bar.Fail("Ended twice.")
+
+	users, err := console.Spin(c, "Loading users...", func() ([]string, error) { return []string{"Taylor"}, nil })
+	if err != nil || len(users) != 1 {
+		t.Errorf("Spin returned %v, %v", users, err)
+	}
+
+	if want := "Drafts deleted.\nLoading users...\n"; stderr.String() != want || stdout.Len() != 0 {
+		t.Errorf("progress printed %q to stderr and %q to stdout, want %q", stderr, stdout, want)
+	}
+}
+
+func TestQuietProgressShowsOnlyAFailure(t *testing.T) {
+	c, _, stderr := answering("")
+	c.Verbosity = console.Quiet
+
+	c.Progress(1, "Importing...").Finish("Imported.")
+	c.Spinner("Syncing...").Fail("Couldn't sync.")
+
+	if want := "Couldn't sync.\n"; stderr.String() != want {
+		t.Errorf("quiet progress printed %q, want %q", stderr, want)
+	}
+}

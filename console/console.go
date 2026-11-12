@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync/atomic"
 
 	"github.com/laravel/go-framework/internal/terminal"
 )
@@ -60,6 +61,8 @@ type Console struct {
 	marks bool
 	// lines reads Input a line at a time.
 	lines *bufio.Reader
+	// progress is the display that's redrawing in place, if any.
+	progress atomic.Pointer[Progress]
 }
 
 // New returns a console that writes results to stdout and messages to
@@ -124,7 +127,7 @@ func (c *Console) Stderr() io.Writer {
 
 // Line writes text and a newline to standard output.
 func (c *Console) Line(text string) {
-	io.WriteString(c.Stdout(), text+"\n")
+	c.above(func() { io.WriteString(c.Stdout(), text+"\n") })
 }
 
 // Linef writes text formatted as fmt.Sprintf formats it, and a newline, to
@@ -139,7 +142,7 @@ func (c *Console) Table(headers []string, rows [][]string) {
 		columns[i] = terminal.Column{Header: header, Tone: terminal.Default}
 	}
 
-	io.WriteString(c.Stdout(), terminal.Table(columns, rows, c.colors.stdout))
+	c.above(func() { io.WriteString(c.Stdout(), terminal.Table(columns, rows, c.colors.stdout)) })
 }
 
 // Info writes a neutral message to standard error, marked with ●.
@@ -164,7 +167,7 @@ func (c *Console) Error(message string) {
 // each file an import reads.
 func (c *Console) Verbose(message string) {
 	if c.Verbosity >= Verbose {
-		io.WriteString(c.stderr, terminal.Muted.Paint(message, c.colors.stderr)+"\n")
+		c.above(func() { io.WriteString(c.stderr, terminal.Muted.Paint(message, c.colors.stderr)+"\n") })
 	}
 }
 
@@ -203,7 +206,7 @@ func (c *Console) write(w io.Writer, marker string, tone terminal.Tone, message 
 		message = terminal.Marked(tone.Paint(marker, c.colors.stderr), message)
 	}
 
-	io.WriteString(w, message+"\n")
+	c.above(func() { io.WriteString(w, message+"\n") })
 }
 
 // An ExitError ends a command with an exit status other than 1. Laravel

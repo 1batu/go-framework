@@ -36,6 +36,37 @@ func Validate(check func(answer string) error) Option {
 	return func(p *prompt) { p.checks = append(p.checks, check) }
 }
 
+// Suggest offers suggestions as the person types: the ones that start
+// with what they've typed, ignoring case. Tab takes the highlighted
+// suggestion, and the arrow keys move between them. Suggestions don't
+// restrict the answer, so add [Validate] when it must be one of them.
+func Suggest(suggestions ...string) Option {
+	return SuggestFunc(func(input string) []string {
+		var matches []string
+		for _, suggestion := range suggestions {
+			if strings.HasPrefix(strings.ToLower(suggestion), strings.ToLower(input)) {
+				matches = append(matches, suggestion)
+			}
+		}
+
+		return matches
+	})
+}
+
+// SuggestFunc offers the suggestions that suggest returns for what the
+// person has typed so far, as [Suggest] does. It runs on every key, so keep
+// it fast.
+func SuggestFunc(suggest func(input string) []string) Option {
+	return func(p *prompt) { p.suggest = suggest }
+}
+
+// Multiline accepts an answer of several lines. On a terminal, Enter starts
+// a new line, then Escape shows the answer and Enter submits it. Elsewhere,
+// the answer ends at an empty line.
+func Multiline() Option {
+	return func(p *prompt) { p.multiline = true }
+}
+
 // prompt is one question and the answers it accepts.
 type prompt struct {
 	question string
@@ -49,6 +80,10 @@ type prompt struct {
 	parse func(answer string) (string, error)
 	// secret hides what's typed.
 	secret bool
+	// suggest returns the suggestions for what's typed so far, or is nil.
+	suggest func(input string) []string
+	// multiline accepts an answer of several lines.
+	multiline bool
 }
 
 // notAccepted is the message shown for an answer that a prompt doesn't
@@ -209,6 +244,10 @@ func (c *Console) ask(ctx context.Context, p *prompt) (string, error) {
 		return value, nil
 	}
 
+	if file, ok := c.Input.(*os.File); ok && c.marks && (p.suggest != nil || p.multiline) && !p.secret {
+		return c.edit(ctx, file, p)
+	}
+
 	question := p.question
 	if p.hint != "" {
 		question += " " + terminal.Muted.Paint(p.hint, c.colors.stderr)
@@ -220,6 +259,14 @@ func (c *Console) ask(ctx context.Context, p *prompt) (string, error) {
 	for {
 		io.WriteString(c.stderr, question+" ")
 		line, err := c.readLine(ctx, p.secret)
+		for p.multiline && err == nil && strings.TrimSpace(line) != "" {
+			var next string
+			if next, err = c.readLine(ctx, false); strings.TrimSpace(next) != "" {
+				line += next
+			} else {
+				break
+			}
+		}
 		switch {
 		case ctx.Err() != nil:
 			io.WriteString(c.stderr, "\n")

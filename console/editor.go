@@ -1,0 +1,276 @@
+package console
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"unicode"
+
+	"golang.org/x/term"
+
+	"github.com/laravel/go-framework/internal/terminal"
+)
+
+// maxSuggestions is how many suggestions show under the answer at once.
+const maxSuggestions = 5
+
+// editor is the state of a prompt that's answered on a terminal in raw
+// mode, for suggestions and answers of several lines.
+type editor struct {
+	answer []rune
+	// suggestions match the answer. selected is the highlighted one, or -1
+	// before the arrow keys pick one.
+	suggestions []string
+	selected    int
+	// reviewing shows a multiline answer before it's submitted.
+	reviewing bool
+	// invalid is why the last answer submitted wasn't accepted.
+	invalid string
+	// rows is how many rows the last draw took, to redraw over them.
+	rows int
+}
+
+// edit asks p on a terminal in raw mode, and returns the answer once the
+// prompt accepts it.
+func (c *Console) edit(ctx context.Context, file *os.File, p *prompt) (string, error) {
+	fd := int(file.Fd())
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return "", err
+	}
+	defer term.Restore(fd, state)
+
+	e := &editor{selected: -1}
+	e.suggest(p)
+	c.drawEditor(e, p, true)
+	for {
+		read, err := readKey(ctx, file)
+		switch {
+		case ctx.Err() != nil:
+			c.finishEditor(e, p, "")
+			return "", ctx.Err()
+		case err != nil:
+			return "", err
+		}
+
+		for _, key := range splitKeys(read) {
+			if key == "\x03" {
+				c.finishEditor(e, p, "")
+				return "", interrupted
+			}
+			if value, done := e.press(key, p); done {
+				c.finishEditor(e, p, value)
+				return value, nil
+			}
+		}
+		c.drawEditor(e, p, false)
+	}
+}
+
+// press handles one key, and reports the answer once one is accepted.
+func (e *editor) press(key string, p *prompt) (string, bool) {
+	switch key {
+	case "\x1b":
+		if p.multiline {
+			e.reviewing = !e.reviewing
+		}
+	case "\x1b[A":
+		if len(e.suggestions) > 0 {
+			e.selected = (max(e.selected, 0) + len(e.suggestions) - 1) % len(e.suggestions)
+		}
+	case "\x1b[B":
+		if len(e.suggestions) > 0 {
+			e.selected = (e.selected + 1) % len(e.suggestions)
+		}
+	case "\t":
+		if len(e.suggestions) > 0 {
+			e.answer = []rune(e.suggestions[max(e.selected, 0)])
+			e.suggest(p)
+		}
+	case "\r", "\n":
+		if p.multiline && !e.reviewing {
+			e.answer = append(e.answer, '\n')
+			break
+		}
+		answer := string(e.answer)
+		if !p.multiline && e.selected >= 0 {
+			answer = e.suggestions[e.selected]
+		}
+		value, invalid := p.check(strings.TrimSpace(answer))
+		if invalid == nil {
+			return value, true
+		}
+		e.invalid, e.reviewing = invalid.Error(), false
+	case "\x7f", "\b":
+		if len(e.answer) > 0 {
+			e.answer = e.answer[:len(e.answer)-1]
+			e.suggest(p)
+		}
+	case "\x15":
+		e.answer = e.answer[:0]
+		e.suggest(p)
+	default:
+		if r := []rune(key); len(r) > 0 && unicode.IsPrint(r[0]) {
+			e.answer = append(e.answer, r...)
+			e.reviewing = false
+			e.suggest(p)
+		}
+	}
+
+	return "", false
+}
+
+// splitKeys splits what one read returned into the keys pressed: an escape
+// sequence such as \x1b[A, a lone Escape, a control key, or a run of
+// printable text, as a paste or fast typing sends.
+func splitKeys(read string) []string {
+	var keys []string
+	for read != "" {
+		n := len(read)
+		switch r := read[0]; {
+		case r == '\x1b' && len(read) > 2 && read[1] == '[':
+			n = 2 + strings.IndexFunc(read[2:], func(r rune) bool { return unicode.IsLetter(r) || r == '~' }) + 1
+			if n < 3 {
+				n = len(read)
+			}
+		case r < 0x20 || r == 0x7f:
+			n = 1
+		default:
+			if end := strings.IndexFunc(read, func(r rune) bool { return r < 0x20 || r == 0x7f }); end > 0 {
+				n = end
+			}
+		}
+		keys, read = append(keys, read[:n]), read[n:]
+	}
+
+	return keys
+}
+
+// suggest finds the suggestions for the answer so far.
+func (e *editor) suggest(p *prompt) {
+	e.selected = -1
+	if p.suggest == nil {
+		return
+	}
+	e.suggestions = p.suggest(string(e.answer))
+	if len(e.suggestions) == 1 && strings.EqualFold(e.suggestions[0], string(e.answer)) {
+		e.suggestions = nil
+	}
+}
+
+// drawEditor draws the question, the answer so far, and the suggestions or
+// the review hint under it.
+func (c *Console) drawEditor(e *editor, p *prompt, first bool) {
+	colors := c.colors.stderr
+	marker := terminal.Accent
+	if e.invalid != "" {
+		marker = terminal.Warning
+	}
+
+	lines := []string{marker.Paint("›", colors) + " " + p.question}
+	answer := strings.Split(string(e.answer), "\n")
+	if p.multiline {
+		for _, line := range answer {
+			lines = append(lines, "  "+line)
+		}
+	} else {
+		lines[0] += " " + answer[0]
+	}
+	cursor := len(lines) - 1
+
+	if e.invalid != "" {
+		lines = append(lines, terminal.Warning.Paint("  "+e.invalid, colors))
+	}
+	switch {
+	case e.reviewing:
+		lines = append(lines, terminal.Muted.Paint("  Press Enter to submit, or Escape to keep editing.", colors))
+	case p.multiline:
+		lines = append(lines, terminal.Muted.Paint("  Press Escape, then Enter, to submit.", colors))
+	}
+	for i, suggestion := range e.suggestions[:min(len(e.suggestions), maxSuggestions)] {
+		if i == e.selected {
+			lines = append(lines, "  "+terminal.Accent.Paint("●", colors)+" "+terminal.Accent.Paint(suggestion, colors))
+		} else {
+			lines = append(lines, "  "+terminal.Muted.Paint("○", colors)+" "+suggestion)
+		}
+	}
+
+	var b strings.Builder
+	if !first {
+		c.clearEditor(&b, e)
+	}
+	// The terminal is raw, so each line returns the cursor itself.
+	b.WriteString(strings.Join(lines, "\r\n"))
+	e.rows = c.rows(lines)
+	// Put the cursor back at the end of the answer.
+	if below := c.rows(lines[cursor+1:]); below > 0 {
+		b.WriteString(fmt.Sprintf("\x1b[%dA\r", below))
+		if column := visibleWidth(lines[cursor]) % c.width(); column > 0 {
+			fmt.Fprintf(&b, "\x1b[%dC", column)
+		}
+	}
+	e.rows -= c.rows(lines[cursor+1:])
+	io.WriteString(c.stderr, b.String())
+}
+
+// finishEditor replaces the prompt with the question and its answer.
+func (c *Console) finishEditor(e *editor, p *prompt, answer string) {
+	var b strings.Builder
+	c.clearEditor(&b, e)
+	question := terminal.Accent.Paint("›", c.colors.stderr) + " " + p.question
+	if p.multiline && answer != "" {
+		fmt.Fprintf(&b, "%s\r\n  %s\r\n\r\n", question, strings.ReplaceAll(answer, "\n", "\r\n  "))
+	} else {
+		fmt.Fprintf(&b, "%s %s\r\n\r\n", question, answer)
+	}
+	io.WriteString(c.stderr, b.String())
+}
+
+// clearEditor moves to the prompt's first row and clears everything below.
+func (c *Console) clearEditor(b *strings.Builder, e *editor) {
+	if e.rows > 1 {
+		fmt.Fprintf(b, "\x1b[%dA", e.rows-1)
+	}
+	b.WriteString("\r\x1b[J")
+}
+
+// width returns the terminal's width in columns, or 80 when it's unknown.
+func (c *Console) width() int {
+	if file, ok := c.stderr.(*os.File); ok {
+		if width, _, err := term.GetSize(int(file.Fd())); err == nil && width > 0 {
+			return width
+		}
+	}
+
+	return 80
+}
+
+// rows returns how many terminal rows lines take, as they wrap.
+func (c *Console) rows(lines []string) int {
+	width := c.width()
+	rows := 0
+	for _, line := range lines {
+		rows += max(1, (visibleWidth(line)+width-1)/width)
+	}
+
+	return rows
+}
+
+// visibleWidth counts a line's characters, leaving out color codes.
+func visibleWidth(line string) int {
+	width, escaped := 0, false
+	for _, r := range line {
+		switch {
+		case r == '\x1b':
+			escaped = true
+		case escaped:
+			escaped = !unicode.IsLetter(r)
+		default:
+			width++
+		}
+	}
+
+	return width
+}
