@@ -14,7 +14,7 @@ import (
 // Attach links the model to the related models whose keys are given, on a
 // belongs_to_many relationship, by inserting a join row for each:
 //
-//	err := model.Attach(ctx, conn, &post, "tags", rust.ID, release.ID)
+//	err := model.Attach(ctx, conn, &post, "tags", tag.ID)
 //
 // A key that's already linked gets a second join row, or fails on the join
 // table's unique index. To link only the keys that aren't linked yet, use

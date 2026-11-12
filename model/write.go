@@ -25,7 +25,8 @@ func Find[T any](ctx context.Context, conn *db.DB, key any) (T, error) {
 
 // Create inserts the model and sets its fields to the row the database
 // stored, so they hold the new ID and the database's defaults. It sets
-// CreatedAt and UpdatedAt first, unless they're already set.
+// CreatedAt and UpdatedAt first, to the current time in UTC truncated to the
+// second, unless they're already set.
 //
 // Every column is written, zero values included, except a zero ID and a
 // zero field tagged db:",default", which take the column's default. On
