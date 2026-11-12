@@ -210,7 +210,7 @@ func Channels(channel *routing.Channels) {
 			return false, nil
 		}
 
-		order, err := model.Find[models.Order](r.Context(), r.DB(), r.PathValue("order"))
+		order, err := model.FromRoute[models.Order](r, "order")
 		if err != nil {
 			return false, err
 		}

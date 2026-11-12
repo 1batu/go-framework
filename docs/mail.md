@@ -355,7 +355,7 @@ import (
 )
 
 func OrderShipped(r *web.Request) *web.Response {
-	order, err := model.Find[models.Order](r.Context(), r.DB(), r.PathValue("order"))
+	order, err := model.FromRoute[models.Order](r, "order")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -386,7 +386,7 @@ import (
 )
 
 func Ship(r *web.Request) *web.Response {
-	order, err := model.Find[models.Order](r.Context(), r.DB(), r.PathValue("order"))
+	order, err := model.FromRoute[models.Order](r, "order")
 	if err != nil {
 		return web.Fail(err)
 	}

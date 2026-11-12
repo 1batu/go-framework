@@ -312,7 +312,7 @@ When you already have a model, such as one that a helper returned, `model.Load` 
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
+	user, err := model.FromRoute[models.User](r, "user")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -351,7 +351,7 @@ A relationship field that isn't nil holds its relationship. A loaded `belongs_to
 Sometimes you want one model's related models with clauses of their own, such as a post's newest approved comments, or only how many there are. `model.Related` starts a query of them. Its type argument is the related model, and it takes the model and the relationship's name:
 
 ```go
-post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+post, err := model.FromRoute[models.Post](r, "post")
 if err != nil {
 	return web.Fail(err)
 }
@@ -419,7 +419,7 @@ func (PostTags) Rules() validation.Rules {
 }
 
 func UpdateTags(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -488,7 +488,7 @@ func (GrantRole) Rules() validation.Rules {
 }
 
 func Grant(r *web.Request) *web.Response {
-	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
+	user, err := model.FromRoute[models.User](r, "user")
 	if err != nil {
 		return web.Fail(err)
 	}

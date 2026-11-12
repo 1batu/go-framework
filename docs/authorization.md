@@ -194,7 +194,7 @@ import (
 )
 
 func Edit(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -207,7 +207,7 @@ func Edit(r *web.Request) *web.Response {
 }
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -236,7 +236,7 @@ type UpdatePost struct {
 }
 
 func (UpdatePost) Authorize(r *web.Request) error {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return err
 	}

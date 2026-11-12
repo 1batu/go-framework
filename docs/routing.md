@@ -278,12 +278,12 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-`r.PathInt` does the same for numbers, and `model.Find` for a model's ID, so most handlers don't need a check of their own.
+`r.PathInt` does the same for numbers, and `model.FromRoute` for a model's ID, so most handlers don't need a check of their own.
 
 <a name="models-in-route-parameters"></a>
 ### Models in route parameters
 
-When a parameter holds a [model](models.md)'s ID, such as the post in `/posts/{post}`, pass the string to `model.Find` as it is. When no row has that ID, or the value isn't an ID at all, the error answers with a `404`:
+When a parameter holds a [model](models.md)'s ID, such as the post in `/posts/{post}`, `model.FromRoute` finds the model. When no row has that ID, or the value isn't an ID at all, the error answers with a `404`:
 
 ```go
 package posts
@@ -296,7 +296,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}

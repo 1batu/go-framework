@@ -494,7 +494,7 @@ func UpdateFeature(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 
-	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
+	user, err := model.FromRoute[models.User](r, "user")
 	if err != nil {
 		return web.Fail(err)
 	}

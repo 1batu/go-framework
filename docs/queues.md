@@ -182,7 +182,7 @@ A queue whose name ends in `.fifo` is an SQS FIFO queue, which runs each message
 
 ```go
 func Ship(r *web.Request) *web.Response {
-	order, err := model.Find[models.Order](r.Context(), r.DB(), r.PathValue("order"))
+	order, err := model.FromRoute[models.Order](r, "order")
 	if err != nil {
 		return web.Fail(err)
 	}

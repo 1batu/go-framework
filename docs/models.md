@@ -121,7 +121,7 @@ func (Person) TableName() string {
 
 A model's key is its `ID` field, which is usually an `int64` that the database assigns, such as from an auto-incrementing column. When you [create a model](#creating-models) with a zero ID, the database assigns one and `Create` sets the field.
 
-The key may be a `string` instead, or a type of your own, such as a UUID type. Then set the ID before you create the model. A key type that implements `encoding.TextUnmarshaler` lets [`model.Find`](#finding-a-model-from-a-route) parse it from a route parameter.
+The key may be a `string` instead, or a type of your own, such as a UUID type. Then set the ID before you create the model. A key type that implements `encoding.TextUnmarshaler` lets [`model.FromRoute`](#finding-a-model-from-a-route) parse it from a route parameter.
 
 <a name="timestamps"></a>
 ### Timestamps
@@ -303,7 +303,7 @@ func DeleteUnvotedPosts(ctx context.Context, conn *db.DB) error {
 <a name="finding-a-model-from-a-route"></a>
 ## Finding a model from a route
 
-A route that shows or changes one model usually takes its ID in the URL, such as `/posts/42`. Pass the route parameter to `model.Find` as it is:
+A route that shows or changes one model usually takes its ID in the URL, such as `/posts/42`. `model.FromRoute` finds the model whose ID the route parameter holds:
 
 ```go
 // routes/web.go
@@ -312,7 +312,7 @@ route.Get("/posts/{post}", posts.Show).Name("posts.show")
 
 ```go
 func Show(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -321,9 +321,9 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-`Find` parses the key to the type of the model's `ID` field. A key with no row responds with a 404, and so does a key that doesn't parse, such as `/posts/hello`. A query's `Find` method does the same, so `model.Query[models.Post](r.DB()).Scope(models.Published).Find(r.Context(), r.PathValue("post"))` finds only a published post.
+`FromRoute` parses the parameter to the type of the model's `ID` field. An ID with no row responds with a 404, and so does a parameter that doesn't parse, such as `/posts/hello`. To add conditions, pass the parameter to a query's `Find` method, which works the same way, so `model.Query[models.Post](r.DB()).Scope(models.Published).Find(r.Context(), r.PathValue("post"))` finds only a published post.
 
-When you already have the ID as a number, such as a post's `UserID`, pass it as it is: `model.Find[models.User](r.Context(), r.DB(), post.UserID)`.
+When you already have the ID, such as a post's `UserID`, pass it to `model.Find`: `model.Find[models.User](r.Context(), r.DB(), post.UserID)`.
 
 A blog may link to its posts by slug, such as `/blog/hello-world`, while its admin pages keep using the ID. When `Post` has a `Slug` field, query its column and call `First`, which responds with a 404 when no post has the slug:
 
@@ -335,7 +335,7 @@ In a nested route such as `/users/{user}/posts/{post}`, find the post through th
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
+	user, err := model.FromRoute[models.User](r, "user")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -524,7 +524,7 @@ import (
 )
 
 func Update(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -594,7 +594,7 @@ if err := model.Refresh(r.Context(), r.DB(), &post); err != nil {
 
 ```go
 func Destroy(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -616,7 +616,7 @@ Every function in the `model` package takes the connection to run on, and a tran
 
 ```go
 func Vote(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}

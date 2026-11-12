@@ -17,6 +17,7 @@ import (
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
@@ -86,6 +87,43 @@ func TestARowThatIsntFoundIsAPlain404OutsideDebugMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAModelIsFoundFromItsRouteParameter(t *testing.T) {
+	type Post struct {
+		ID    int64  `json:"id"`
+		Title string `json:"title"`
+	}
+	options := laravel.Options{
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Get("/posts/{post}", func(r *web.Request) *web.Response {
+				post, err := model.FromRoute[Post](r, "post")
+				if err != nil {
+					return web.Fail(err)
+				}
+
+				return web.JSON(post)
+			})
+		}},
+		Drivers: []db.Driver{sqlite.Driver},
+		Config:  laraveltest.Config(),
+		Migrations: []db.Migration{{Name: "2026_11_12_000000_create_posts_table", Run: func(ctx context.Context, tx *db.DB) error {
+			return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+				table.ID()
+				table.String("title")
+			})
+		}}},
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	post := Post{Title: "Hello"}
+	if err := model.Create(t.Context(), client.DB(), &post); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Get(fmt.Sprintf("/api/posts/%d", post.ID)).AssertOK().AssertJSON(map[string]any{"id": post.ID, "title": "Hello"})
+	client.Get("/api/posts/99").AssertNotFound()
+	client.Get("/api/posts/hello").AssertNotFound()
 }
 
 func TestDatabaseStoresWithoutADatabaseURLDontStart(t *testing.T) {

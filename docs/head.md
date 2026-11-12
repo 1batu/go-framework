@@ -34,7 +34,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -177,7 +177,7 @@ Most metadata depends on the request, such as the title of the post being viewed
 
 ```go
 func Show(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}

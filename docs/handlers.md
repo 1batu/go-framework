@@ -43,7 +43,7 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -52,7 +52,7 @@ func Show(r *web.Request) *web.Response {
 }
 
 func Update(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -72,7 +72,7 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-`Show` reads the post's ID from the [route's parameter](routing.md#route-parameters), and `model.Find` answers with a `404` when no post has it. `Update` [binds the request's input](requests.md#binding-input-to-a-struct) to a struct, saves the new title, and redirects to the post's page.
+`Show` reads the post's ID from the [route's parameter](routing.md#route-parameters), and `model.FromRoute` answers with a `404` when no post has it. `Update` [binds the request's input](requests.md#binding-input-to-a-struct) to a struct, saves the new title, and redirects to the post's page.
 
 Every handler has the same signature, `func(r *web.Request) *web.Response`. The request embeds Go's `*http.Request`, so `r.Context()`, `r.Header`, `r.URL`, and `r.PathValue` are the standard ones. Pass `r.Context()` to anything that waits, such as a query, so the work stops [when the request ends](context.md#when-a-request-ends).
 
@@ -119,7 +119,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+	post, err := model.FromRoute[models.Post](r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}

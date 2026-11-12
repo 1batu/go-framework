@@ -150,7 +150,7 @@ import (
 )
 
 func Pay(r *web.Request) *web.Response {
-	invoice, err := model.Find[models.Invoice](r.Context(), r.DB(), r.PathValue("invoice"))
+	invoice, err := model.FromRoute[models.Invoice](r, "invoice")
 	if err != nil {
 		return web.Fail(err)
 	}

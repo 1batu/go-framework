@@ -32,7 +32,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	user, err := model.Find[models.User](r.Context(), r.DB(), r.PathValue("user"))
+	user, err := model.FromRoute[models.User](r, "user")
 	if err != nil {
 		return web.Fail(err)
 	}
