@@ -12,10 +12,14 @@
     - [Running listeners after the response](#running-listeners-after-the-response)
 - [Database transactions](#database-transactions)
     - [Running listeners in the transaction](#running-listeners-in-the-transaction)
+- [Queued listeners](#queued-listeners)
+    - [Queue options](#queue-options)
+    - [Skipping the queue](#skipping-the-queue)
 - [Model events](#model-events)
 - [Testing events](#testing-events)
     - [Faking selected events](#faking-selected-events)
     - [Testing a listener](#testing-a-listener)
+    - [Testing queued listeners](#testing-queued-listeners)
 
 <a name="introduction"></a>
 ## Introduction
@@ -209,7 +213,7 @@ Code deeper in your application, which takes a `ctx` and a `*db.DB` rather than 
 <a name="running-listeners-after-the-response"></a>
 ### Running listeners after the response
 
-Laravel has no queue yet, so every listener runs while something waits for it. When a visitor shouldn't wait for slow listeners, such as one that calls another service, dispatch the event once the response has been sent, with `r.OnFinish`. The request's context has ended by then, so keep its values without its cancellation, and report the error, since nobody is waiting for it:
+Every listener runs while something waits for it, unless it's a [queued listener](#queued-listeners). For a listener that's quick but shouldn't hold up the visitor, you may instead dispatch the event once the response has been sent, with `r.OnFinish`. The request's context has ended by then, so keep its values without its cancellation, and report the error, since nobody is waiting for it:
 
 ```go
 placed := events.OrderPlaced{OrderID: order.ID, Email: order.Email, Total: order.Total}
@@ -221,7 +225,7 @@ r.OnFinish(func() {
 })
 ```
 
-The server waits for these listeners when it [shuts down](lifecycle.md#shutting-down), but nothing stores the event, so a crash loses it, and nothing retries a failed listener.
+The server waits for these listeners when it [shuts down](lifecycle.md#shutting-down), but nothing stores the event, so a crash loses it, and nothing retries a failed listener. For work that must happen, use a queued listener.
 
 <a name="database-transactions"></a>
 ## Database transactions
@@ -310,6 +314,97 @@ var All = []laravel.Listener{
 
 Run the listener's queries on `tx`, so that its writes commit or roll back with the order. Its error fails `Dispatch`, and returning that error from the transaction rolls the transaction back. The event's other listeners still wait for the commit. Keep these listeners fast, because the transaction holds its row locks while they run. Outside a transaction, `tx` is the database the event was dispatched through, and the listener runs like any other.
 
+<a name="queued-listeners"></a>
+## Queued listeners
+
+When a listener does slow work, such as sending an email or calling another service, run it on the [queue](queues.md) instead. A queued listener turns each event into a [job](queues.md#creating-jobs), which the queue stores until a worker runs it, so the visitor doesn't wait, and a failure retries.
+
+A queued listener is two things: a job, with the fields the work needs and a `Handle` method, and a function that builds the job from the event. This one emails a receipt, where `receipts.Send` stands for your own mail code:
+
+```go
+// listeners/send_receipt.go
+package listeners
+
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+
+	"app/events"
+	"app/receipts"
+)
+
+type SendReceipt struct {
+	OrderID int64
+	Email   string
+}
+
+func QueueReceipt(e events.OrderPlaced) SendReceipt {
+	return SendReceipt{OrderID: e.OrderID, Email: e.Email}
+}
+
+func (j SendReceipt) Handle(ctx context.Context, app *laravel.App) error {
+	return receipts.Send(ctx, j.Email, j.OrderID)
+}
+```
+
+Register it with `laravel.ListenQueued`, which takes the function and finds the event's type from its argument:
+
+```go
+var All = []laravel.Listener{
+	laravel.ListenQueued(listeners.QueueReceipt),
+}
+```
+
+Dispatching `OrderPlaced` now pushes a `SendReceipt` job, and a [queue worker](queues.md#running-the-worker) runs it. The event's other listeners run in the dispatch as usual. You don't need to add the job to `jobs.All`, because Laravel adds the job of each queued listener to the queue's jobs.
+
+The job is an ordinary job, so it may have everything a job has: [retries and timeouts](queues.md#job-options), a [`Failed` method](queues.md#handling-failures), [middleware](queues.md#job-middleware), and [debouncing](queues.md#debounced-jobs). The queue stores the job's fields as JSON, so copy the values the work needs out of the event, as `QueueReceipt` does. When the event holds a model, store its ID and read the row again in `Handle`, so the job sees the row as it is when it runs.
+
+An event dispatched through [`tx.Events()`](#database-transactions) pushes the job once the transaction commits, and a rollback drops it, so a worker never emails a receipt for an order that doesn't exist. If the queue can't take the job, the push's error is the listener's error, as any listener's is. On the `sync` connection, the job runs in the dispatch, and its error fails the dispatch.
+
+<a name="queue-options"></a>
+### Queue options
+
+Give the job a `JobOptions` method to choose its queue, tries, backoff, and timeout, as for any job. To push to another connection, or to delay the job, call `Connection` and `Delay` on the listener when you register it:
+
+```go
+func (SendReceipt) JobOptions() queue.Options {
+	return queue.Options{Queue: "emails", Tries: 3, Backoff: []time.Duration{time.Minute}}
+}
+```
+
+```go
+laravel.ListenQueued(listeners.QueueReceipt).Connection("reports").Delay(10 * time.Minute)
+```
+
+The queue stores the job under its type's name, such as `app/listeners.SendReceipt`. Before you move or rename a queued listener whose jobs may be waiting, give it a [`JobName`](queues.md#job-names) method that returns the old name.
+
+<a name="skipping-the-queue"></a>
+### Skipping the queue
+
+Some events don't need the listener's work. Say your application gives a gift card for each order of $50 or more, where `Total` is in cents. Give the job a `ShouldQueue` method, and the listener pushes the job only when it returns `true`:
+
+```go
+type RewardGiftCard struct {
+	OrderID int64
+	Total   int64
+}
+
+func QueueGiftCard(e events.OrderPlaced) RewardGiftCard {
+	return RewardGiftCard{OrderID: e.OrderID, Total: e.Total}
+}
+
+func (j RewardGiftCard) ShouldQueue() bool {
+	return j.Total >= 5000
+}
+
+func (j RewardGiftCard) Handle(ctx context.Context, app *laravel.App) error {
+	return model.Create(ctx, app.DB(), &models.GiftCard{OrderID: j.OrderID, Amount: 500})
+}
+```
+
+`ShouldQueue` runs before the job is pushed, so a skipped event never reaches the queue. Inside a transaction, it runs once the transaction commits.
+
 <a name="model-events"></a>
 ## Model events
 
@@ -391,3 +486,24 @@ func TestReservingStock(t *testing.T) {
 ```
 
 With [`RefreshDatabase`](testing.md#refreshing-the-database), listeners that wait for a commit still run once your application's own transaction commits, even though the test rolls everything back afterwards.
+
+<a name="testing-queued-listeners"></a>
+### Testing queued listeners
+
+A queued listener pushes a job, so check it with the [queue fake](queues.md#faking-the-queue). This test checks that placing an order queues the receipt on the `emails` queue:
+
+```go
+func TestPlacingAnOrderQueuesTheReceipt(t *testing.T) {
+	options := bootstrap.Options()
+	fake := queuetest.Fake(t, &options)
+	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+
+	client.PostJSON("/api/orders", map[string]any{"email": "taylor@example.com", "total": 2500}).AssertStatus(201)
+
+	queuetest.AssertPushed(fake, func(job queuetest.Job[listeners.SendReceipt]) bool {
+		return job.Job.Email == "taylor@example.com" && job.Queue == "emails"
+	})
+}
+```
+
+An event fake records the event without running any listener, so nothing reaches the queue. Use the queue fake on its own when you test queued listeners. To test the job's work, run it with [`queuetest.Attempt`](queues.md#testing-a-job), as for any job.

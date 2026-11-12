@@ -500,7 +500,7 @@ err := conn.Transaction(ctx, func(tx *db.DB) error {
 
 Inside a savepoint, the function waits for the outermost transaction to commit, and a rollback of the savepoint discards it. Outside a transaction, `AfterCommit` runs the function at once and returns its error, so code that takes a `*db.DB` works the same both ways.
 
-Held functions run in the order they were registered, with the context you gave `AfterCommit`. When one fails, the rest don't run, and `Transaction` returns the error in a `*db.AfterCommitError`. The data is committed by then, so don't run the transaction again. Check for it with `errors.AsType[*db.AfterCommitError](err)`. [Events](events.md#database-transactions) dispatched through `tx.Events()` wait for the commit in the same way.
+Held functions run in the order they were registered, with the context you gave `AfterCommit`. When one fails, the rest don't run, and `Transaction` returns the error in a `*db.AfterCommitError`. The data is committed by then, so don't run the transaction again. Check for it with `errors.AsType[*db.AfterCommitError](err)`. [Events](events.md#database-transactions) dispatched through `tx.Events()`, and [jobs](queues.md#jobs-and-database-transactions) dispatched through `r.Queue().In(tx)`, wait for the commit in the same way.
 
 <a name="queries-outside-a-request"></a>
 ## Queries outside a request
