@@ -14,6 +14,7 @@
 - [Migrations](#migrations)
     - [Seeders](#seeders)
 - [Commands](#commands)
+- [Jobs, listeners, and scheduled tasks](#jobs-listeners-and-scheduled-tasks)
 - [Feature flags](#feature-flags)
 - [Errors](#errors)
 - [Checks at startup](#checks-at-startup)
@@ -73,10 +74,14 @@ The sections below show the registrar's methods one at a time, but your package 
 | `Env()` | Nothing. It returns the environment to read [your settings](#configuration) from. |
 | `Config()` | Nothing. It returns the application's configuration. |
 | `Web`, `API` | [Routes](#routes) in the web or API group |
+| `Channels` | [Broadcast channels](#broadcast-channels) and who may subscribe to them |
 | `Middleware` | [Middleware](#middleware), to the global, web, or API stack |
 | `Assets` | [Files](#assets) served at `/vendor/<namespace>/` |
-| `Migrations` | [Migrations](#migrations) that `migrate` runs |
+| `Migrations`, `Seeders` | [Migrations](#migrations) that `migrate` runs, and [seeders](#seeders) that `db:seed` runs |
 | `Commands` | [Commands](#commands) that the application runs by name |
+| `Jobs`, `Listeners`, `Schedule` | [Queued jobs, event listeners, and scheduled tasks](#jobs-listeners-and-scheduled-tasks) |
+| `Features` | [Feature flags](#feature-flags) |
+| `Mailer`, `NotificationChannels`, `QueueConnection`, `Ticks` | A [mailer](mail.md#writing-a-transport), [notification channels](notifications.md#channels-of-your-own), a [queue connection](queues.md#writing-a-driver), or [ticks](scheduling.md#ticks), which work as the application's own do |
 
 <a name="installing-a-package"></a>
 ## Installing a package
@@ -405,6 +410,33 @@ app.Commands(&ListQuotes{quotes: q})
 ```
 
 Prefix your commands with your package's name, as `inspire:list` does, so `list` groups them together. An application may replace one of your commands by adding its own command with the same name.
+
+<a name="jobs-listeners-and-scheduled-tasks"></a>
+## Jobs, listeners, and scheduled tasks
+
+A package may do its work outside a request too, such as emailing a quote of the day to its subscribers each morning. Write the work as a [queued job](queues.md#creating-jobs), and add a value of its type with `app.Jobs`, so the application's workers can run it. Dispatching a job whose type isn't added returns an error. Then schedule it with `app.Schedule`, which takes the same kind of function as the application's [schedule](scheduling.md#scheduling-from-packages):
+
+```go
+// SendDailyQuote emails the quote of the day to subscribers.
+type SendDailyQuote struct{}
+
+func (SendDailyQuote) Handle(ctx context.Context, app *laravel.App) error {
+	// Email today's quote...
+
+	return nil
+}
+
+func (q *Quotes) Register(app *laravel.Registrar) error {
+	app.Jobs(SendDailyQuote{})
+	app.Schedule(func(s *schedule.Schedule, app *laravel.App) {
+		s.Job(SendDailyQuote{}).DailyAt("08:00")
+	})
+
+	return nil
+}
+```
+
+Your package's tasks are defined before the application's own. To react to the application's [events](events.md), add your listeners with `app.Listeners`, as [Listeners from packages](events.md#listeners-from-packages) shows. They run before the application's own listeners of the same event.
 
 <a name="feature-flags"></a>
 ## Feature flags
