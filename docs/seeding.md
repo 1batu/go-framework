@@ -21,9 +21,9 @@ A seeder is a function that writes rows, with a name. Like [migrations](migratio
 // database/seeders/seeders.go
 package seeders
 
-import "github.com/laravel/go-framework/db"
+import laravel "github.com/laravel/go-framework"
 
-var All = []db.Seeder{
+var All = []laravel.Seeder{
 	{Name: "roles", Run: roles},
 	{Name: "products", Run: products},
 }
@@ -48,7 +48,7 @@ go run . db:seed
 <a name="writing-seeders"></a>
 ## Writing seeders
 
-A seeder's `Run` function takes a context and `tx`, the transaction to write in, and returns an error. Inside it, write rows however you like: with [models](models.md), the [query builder](queries.md), or raw SQL. Give each seeder a file of its own in `database/seeders`. This seeder creates the roles an application expects:
+A seeder's `Run` function takes a context, the application, and `tx`, the transaction to write in, and returns an error. Inside it, write rows however you like: with [models](models.md), the [query builder](queries.md), or raw SQL. Give each seeder a file of its own in `database/seeders`. This seeder creates the roles an application expects:
 
 ```go
 // database/seeders/roles.go
@@ -57,10 +57,11 @@ package seeders
 import (
 	"context"
 
+	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/db"
 )
 
-func roles(ctx context.Context, tx *db.DB) error {
+func roles(ctx context.Context, app *laravel.App, tx *db.DB) error {
 	_, err := tx.Table("roles").InsertOrIgnore(ctx,
 		db.Values{"name": "admin"},
 		db.Values{"name": "editor"},
@@ -73,7 +74,9 @@ func roles(ctx context.Context, tx *db.DB) error {
 
 Then add it to `All`, as `{Name: "roles", Run: roles}`. Write every row on `tx`, so it belongs to the run's transaction.
 
-A seeder's writes through the `model` package run the models' [hooks](models.md#hooks), so a slug that a `Creating` hook sets is set for seeded rows too. They also dispatch model events, whose listeners might send a welcome email to every seeded user. To write without events, pass the writes `tx.WithoutEvents()`:
+The application reaches the rest of Laravel, as it does in a [command](console.md): `app.Hasher()`, `app.Storage()`, `app.Config()`, and so on. `app.DB()` is outside the run's transaction, so don't write rows with it.
+
+A seeder's writes through the `model` package run the models' [hooks](models.md#hooks), so a slug that a `Creating` hook sets is set for seeded rows too. They also dispatch model events, whose listeners might send a welcome email to every seeded user. To write without events, pass the writes `tx.WithoutEvents()`. This seeder also hashes its user's password with the application's [hasher](hashing.md), so it uses the rounds your `BCRYPT_ROUNDS` sets:
 
 ```go
 // database/seeders/users.go
@@ -82,15 +85,15 @@ package seeders
 import (
 	"context"
 
+	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/model"
 
 	"app/models"
 )
 
-func users(ctx context.Context, tx *db.DB) error {
-	password, err := hash.Hasher{}.Make("password")
+func users(ctx context.Context, app *laravel.App, tx *db.DB) error {
+	password, err := app.Hasher().Make("password")
 	if err != nil {
 		return err
 	}
@@ -115,13 +118,14 @@ import (
 	"fmt"
 	"math/rand/v2"
 
+	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
 
 	"app/models"
 )
 
-func products(ctx context.Context, tx *db.DB) error {
+func products(ctx context.Context, app *laravel.App, tx *db.DB) error {
 	for i := range 50 {
 		product := models.Product{
 			SKU:   fmt.Sprintf("SKU-%03d", i+1),
@@ -202,7 +206,7 @@ Seeding can change or replace data, so in production `db:seed` asks before it ru
 <a name="seeding-in-tests"></a>
 ## Seeding in tests
 
-A seeder is a function, so a test runs it on the test's database. With [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database), `client.DB()` is the test's transaction, and the seeded rows disappear when the test ends. This test seeds every seeder, then checks a page that lists the products:
+A seeder is a function, so a test runs it on the test's database, with the test's application. With [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database), `client.DB()` is the test's transaction, and the seeded rows disappear when the test ends. This test seeds every seeder, then checks a page that lists the products:
 
 ```go
 // routes/web_test.go
@@ -220,7 +224,7 @@ import (
 func TestTheCatalogListsTheProducts(t *testing.T) {
 	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 	for _, seeder := range seeders.All {
-		if err := seeder.Run(t.Context(), client.DB()); err != nil {
+		if err := seeder.Run(t.Context(), client.App(), client.DB()); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -93,7 +93,7 @@ type Options struct {
 	Migrations []db.Migration
 	// Seeders are the application's seeders, which db:seed runs in order.
 	// The skeleton lists them in database/seeders.
-	Seeders []db.Seeder
+	Seeders []Seeder
 	// Commands are the application's own commands, which it runs by name
 	// as it runs migrate. One with the same name as a package's command
 	// replaces it.
@@ -193,7 +193,7 @@ type App struct {
 	root string
 
 	migrations  []db.Migration
-	seeders     []db.Seeder
+	seeders     []Seeder
 	drivers     []db.Driver
 	ownCommands []Command
 
