@@ -42,6 +42,7 @@ type Config struct {
 	Filesystems Filesystems
 	Mail        Mail
 	Hashing     Hashing
+	Social      Social
 }
 
 // Database holds the database connection's settings.
@@ -300,6 +301,7 @@ func FromEnv(env *Env) *Config {
 		Filesystems: filesystemsFromEnv(env),
 		Mail:        mailFromEnv(env, name),
 		Hashing:     hashingFromEnv(env),
+		Social:      socialFromEnv(env),
 	}
 }
 

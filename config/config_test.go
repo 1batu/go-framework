@@ -69,6 +69,7 @@ func TestDefault(t *testing.T) {
 			SMTP:        config.SMTP{Host: "127.0.0.1", Port: 2525},
 		},
 		Hashing: config.Hashing{Rounds: 12},
+		Social:  config.Social{MicrosoftTenant: "common"},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -143,6 +144,11 @@ func TestFromEnv(t *testing.T) {
 		"MAIL_PASSWORD":               "hunter2",
 		"MAIL_EHLO_DOMAIN":            "orders.test",
 		"BCRYPT_ROUNDS":               "10",
+		"GITHUB_CLIENT_ID":            "Iv1.8a61f9b3a7aba766",
+		"GITHUB_CLIENT_SECRET":        "github-secret",
+		"GITHUB_REDIRECT_URI":         "/login/github/callback",
+		"GOOGLE_CLIENT_ID":            "only-an-id.apps.googleusercontent.com",
+		"MICROSOFT_TENANT":            "organizations",
 	})
 
 	want := &config.Config{
@@ -213,6 +219,10 @@ func TestFromEnv(t *testing.T) {
 			SMTP:        config.SMTP{Scheme: "smtps", Host: "smtp.orders.test", Port: 465, Username: "orders", Password: "hunter2", LocalDomain: "orders.test"},
 		},
 		Hashing: config.Hashing{Rounds: 10},
+		Social: config.Social{
+			GitHub:          &config.OAuthClient{ClientID: "Iv1.8a61f9b3a7aba766", ClientSecret: "github-secret", RedirectURI: "/login/github/callback"},
+			MicrosoftTenant: "organizations",
+		},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {
