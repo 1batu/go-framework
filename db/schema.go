@@ -150,6 +150,22 @@ func (s *Schema) HasColumn(ctx context.Context, table, column string) (bool, err
 	return s.exists(ctx, query, table, column)
 }
 
+// EnsureVectorExtension installs the pgvector extension on PostgreSQL if
+// the database doesn't have it, so the schema can hold [Blueprint.Vector]
+// columns. MariaDB has vectors built in, so there it does nothing.
+// Installing an extension needs a role that may create it.
+func (s *Schema) EnsureVectorExtension(ctx context.Context) error {
+	switch s.db.dialect {
+	case Postgres:
+		_, err := s.db.Exec(ctx, "create extension if not exists vector")
+		return err
+	case MariaDB:
+		return nil
+	}
+
+	return vectorError(s.db.dialect)
+}
+
 // dialect returns MySQL for MariaDB, whose catalog queries are the same.
 func (s *Schema) dialect() Dialect {
 	if s.db.dialect == MariaDB {

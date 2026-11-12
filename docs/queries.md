@@ -14,6 +14,7 @@
     - [JSON columns](#json-columns)
     - [Dates](#dates)
     - [Full-text search](#full-text-search)
+    - [Vector similarity](#vector-similarity)
 - [Ordering, grouping, limit, and offset](#ordering-grouping-limit-and-offset)
 - [Conditional clauses](#conditional-clauses)
 - [Joins](#joins)
@@ -423,6 +424,79 @@ A search in another database's mode fails when it runs. PostgreSQL finds forms o
 > `db.Boolean` mode fails with a syntax error on ordinary input such as `taylor@example.com` or `C++`. Use it only for terms your application writes. For text from a search box, use the default mode, or `db.WebSearch` on PostgreSQL.
 
 MySQL and MariaDB can't search rows that aren't committed yet, so a test that inserts rows in its own transaction finds nothing. Seed those rows outside the test's transaction.
+
+<a name="vector-similarity"></a>
+### Vector similarity
+
+A full-text search finds the words you typed, so a search for "car" misses a document about automobiles. Vector search finds rows by meaning instead. You store an embedding for each row, the list of numbers an AI model returns for a piece of text, and then look for the rows whose embeddings are closest to the embedding of the search. Vector search runs on PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension, and on MariaDB 11.7 or later. Create the column with [`table.Vector`](schema.md#vector-columns).
+
+Store an embedding as a `db.Vector`, which is a `[]float32`:
+
+```go
+// The embedding your AI provider returns for the document's text...
+embedding := []float32{0.12, -0.53, 0.88}
+
+err := r.DB().Table("documents").Insert(r.Context(), db.Values{
+	"title":     "Napa Valley wineries",
+	"embedding": db.Vector(embedding),
+})
+```
+
+`WhereVectorSimilarTo(column, embedding, minSimilarity)` keeps the rows whose similarity to the embedding is at least `minSimilarity`, and puts the most similar first. Similarity runs from 0 to 1, where 1 means the same meaning, and 0.4 is a reasonable start for embeddings of text. A stored embedding reads back into a `db.Vector` field:
+
+```go
+type Document struct {
+	ID        int64     `json:"id"`
+	Title     string    `json:"title"`
+	Embedding db.Vector `json:"-"`
+}
+
+func Search(r *web.Request) *web.Response {
+	// The embedding your AI provider returns for the search box's text...
+	embedding := []float32{0.12, -0.53, 0.88}
+
+	var documents []Document
+	err := r.DB().Table("documents").
+		WhereVectorSimilarTo("embedding", embedding, 0.4).
+		Limit(10).
+		Get(r.Context(), &documents)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(documents)
+}
+```
+
+To find the closest rows however similar they are, use `OrderByVectorDistance` with a limit. This handler lists the five documents nearest to the one a reader is viewing:
+
+```go
+func Related(r *web.Request) *web.Response {
+	id, err := r.PathInt("document")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var document Document
+	if err := r.DB().Table("documents").Find(r.Context(), &document, id); err != nil {
+		return web.Fail(err)
+	}
+
+	var related []Document
+	err = r.DB().Table("documents").
+		Where("id", "<>", document.ID).
+		OrderByVectorDistance("embedding", document.Embedding).
+		Limit(5).
+		Get(r.Context(), &related)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(related)
+}
+```
+
+The embedding you search with must have as many dimensions as the column. Vector search on MySQL or SQLite fails when the query runs.
 
 <a name="ordering-grouping-limit-and-offset"></a>
 ## Ordering, grouping, limit, and offset

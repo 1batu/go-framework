@@ -225,8 +225,8 @@ func (q *Query) where(boolean, column, operator string, value any) *Query {
 	return q.add(boolean, left+" "+op+" "+operand.SQL, operand.Args...)
 }
 
-// operand returns the SQL for a value: a placeholder, a raw expression, or
-// a subquery.
+// operand returns the SQL for a value: a placeholder, a raw expression, a
+// subquery, or a vector.
 func (q *Query) operand(value any) (Expr, error) {
 	switch v := value.(type) {
 	case Expr:
@@ -234,6 +234,8 @@ func (q *Query) operand(value any) (Expr, error) {
 	case *Query:
 		sql, args, err := v.compileSelect()
 		return Expr{SQL: "(" + sql + ")", Args: args}, err
+	case Vector:
+		return vectorValue(q.db.dialect, v)
 	}
 
 	return Expr{SQL: "?", Args: []any{value}}, nil

@@ -297,6 +297,24 @@ func (b *Blueprint) Set(name string, values ...string) *Column {
 	return c
 }
 
+// Vector adds a column for an embedding with the number of dimensions,
+// which [Query.WhereVectorSimilarTo] searches. Vector columns run on
+// PostgreSQL with the pgvector extension, which
+// [Schema.EnsureVectorExtension] installs, and on MariaDB 11.7 or later.
+// [Column.Index] on a vector column adds a [Blueprint.VectorIndex].
+func (b *Blueprint) Vector(name string, dimensions int) *Column {
+	if b.dialect != Postgres && b.dialect != MariaDB {
+		b.fail(fmt.Errorf("db: the vector column `%s` can't be created: %w", name, vectorError(b.dialect)))
+	}
+	if dimensions < 1 {
+		b.fail(fmt.Errorf("db: the vector column `%s` needs at least one dimension", name))
+	}
+	c := b.column(vectorColumn, name)
+	c.length = dimensions
+
+	return c
+}
+
 // Geometry adds a column for a spatial value. PostgreSQL needs the PostGIS
 // extension.
 func (b *Blueprint) Geometry(name string) *Column { return b.column(geometryColumn, name) }
@@ -417,6 +435,18 @@ func (b *Blueprint) SpatialIndex(columns ...string) *Index {
 	return b.index(spatialIndex, columns)
 }
 
+// VectorIndex adds a cosine-distance index on a [Blueprint.Vector] column,
+// which speeds up [Query.WhereVectorSimilarTo] and
+// [Query.OrderByVectorDistance]. MariaDB indexes only one vector column per
+// table, and only one that isn't nullable.
+func (b *Blueprint) VectorIndex(column string) *Index {
+	if b.dialect != Postgres && b.dialect != MariaDB {
+		b.fail(fmt.Errorf("db: the vector index on `%s` can't be created: %w", b.table, vectorError(b.dialect)))
+	}
+
+	return b.index(vectorIndex, []string{column})
+}
+
 // Check adds a check constraint, a condition in SQL that every row must
 // meet. The database refuses an insert or an update that breaks it:
 //
@@ -511,6 +541,12 @@ func (b *Blueprint) DropSpatialIndex(name string) {
 	b.add(&schemaCommand{kind: dropIndex, name: name, index: &Index{kind: spatialIndex}})
 }
 
+// DropVectorIndex drops a vector index by its name, such as
+// documents_embedding_vectorindex.
+func (b *Blueprint) DropVectorIndex(name string) {
+	b.add(&schemaCommand{kind: dropIndex, name: name, index: &Index{kind: vectorIndex}})
+}
+
 // DropCheck drops a check constraint by its name.
 func (b *Blueprint) DropCheck(name string) {
 	b.add(&schemaCommand{kind: dropCheck, name: name})
@@ -556,6 +592,8 @@ func (b *Blueprint) finish() error {
 			b.index(primaryIndex, []string{c.name})
 		case c.unique:
 			b.index(uniqueIndex, []string{c.name})
+		case c.indexed && c.kind == vectorColumn:
+			b.index(vectorIndex, []string{c.name})
 		case c.indexed:
 			b.index(plainIndex, []string{c.name})
 		}
@@ -632,6 +670,7 @@ const (
 	setColumn
 	geometryColumn
 	geographyColumn
+	vectorColumn
 )
 
 func (k columnKind) isInteger() bool {
@@ -855,10 +894,11 @@ const (
 	plainIndex
 	fullTextIndex
 	spatialIndex
+	vectorIndex
 )
 
 func (k indexKind) String() string {
-	return [...]string{"primary", "unique", "index", "fulltext", "spatialindex"}[k]
+	return [...]string{"primary", "unique", "index", "fulltext", "spatialindex", "vectorindex"}[k]
 }
 
 // Name names the index, in place of its conventional name, such as
