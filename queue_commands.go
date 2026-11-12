@@ -84,6 +84,9 @@ func (w *queueWorkCommand) Run(ctx context.Context, app *App, c *console.Console
 	if !ok {
 		return fmt.Errorf("queue connection `%s` isn't defined", connection)
 	}
+	if err := q.CheckConnection(connection); err != nil {
+		return err
+	}
 	worker, err := q.Worker(connection)
 	if err != nil {
 		return err

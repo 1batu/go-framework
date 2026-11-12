@@ -196,6 +196,23 @@ func (q *Queue) Close() error {
 	return errors.Join(errs...)
 }
 
+// CheckConnection reports whether the connection named name can take jobs.
+// It fails when there's no such connection, or when its driver is
+// [Unavailable]. An application checks the connections it routes jobs to
+// when it starts, so a missing driver stops it there rather than at the
+// first dispatch.
+func (q *Queue) CheckConnection(name string) error {
+	conn, ok := q.shared.cfg.Connections[name]
+	if !ok {
+		return fmt.Errorf("queue: there is no queue connection named %q: add it to config.Queue.Connections", name)
+	}
+	if unavailable, ok := conn.Driver.(unavailableDriver); ok {
+		return unavailable.err
+	}
+
+	return nil
+}
+
 // DefaultConnection names the connection that jobs go to unless they name
 // another.
 func (q *Queue) DefaultConnection() string {

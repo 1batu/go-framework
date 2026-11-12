@@ -161,6 +161,31 @@ func TestARedisQueueWithoutThePackageStopsTheApplication(t *testing.T) {
 	}
 }
 
+func TestARedisConnectionWithoutThePackageCantTakeJobs(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()})
+	q := client.App().Queue()
+
+	if err := q.CheckConnection("sync"); err != nil {
+		t.Errorf("CheckConnection(sync) returned %v, want nil", err)
+	}
+	for name, want := range map[string]string{
+		"redis":   "needs redisqueue.Package{} in Options.Packages",
+		"nowhere": `there is no queue connection named "nowhere"`,
+	} {
+		if err := q.CheckConnection(name); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("CheckConnection(%s) returned %v, want an error containing %q", name, err, want)
+		}
+	}
+	if result := client.Command("queue:work redis --stop-when-empty").AssertFailed(); result.Err == nil || !strings.Contains(result.Err.Error(), "needs redisqueue.Package{}") {
+		t.Errorf("queue:work redis returned %v, want an error that names the package", result.Err)
+	}
+
+	withPackage := laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Packages: []laravel.Package{redisqueue.Package{}}})
+	if err := withPackage.App().Queue().CheckConnection("redis"); err != nil {
+		t.Errorf("CheckConnection(redis) with the package returned %v, want nil", err)
+	}
+}
+
 func TestARedisQueueOnAnUnknownConnectionStopsTheApplication(t *testing.T) {
 	cfg := laraveltest.Config()
 	redisQueue := cfg.Queue.Connections["redis"]
