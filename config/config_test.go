@@ -48,6 +48,14 @@ func TestDefault(t *testing.T) {
 		Log:      config.Log{Level: slog.LevelInfo, Format: "text"},
 		Inertia:  config.Inertia{SSRURL: "http://127.0.0.1:13714"},
 		Features: config.Features{Table: "features"},
+		Broadcasting: config.Broadcasting{
+			Connection: "discard",
+			Connections: map[string]config.BroadcastConnection{
+				"reverb":  {Driver: "reverb", URL: "http://localhost:8080"},
+				"log":     {Driver: "log"},
+				"discard": {Driver: "discard"},
+			},
+		},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -95,6 +103,13 @@ func TestFromEnv(t *testing.T) {
 		"FEATURE_STORE":           "Memory",
 		"DB_FEATURE_CONNECTION":   "flags",
 		"DB_FEATURE_TABLE":        "app_features",
+		"BROADCAST_CONNECTION":    "Reverb",
+		"REVERB_APP_ID":           "orders",
+		"REVERB_APP_KEY":          "orders-key",
+		"REVERB_APP_SECRET":       "orders-secret",
+		"REVERB_HOST":             "::1",
+		"REVERB_PORT":             "6001",
+		"REVERB_SCHEME":           "HTTPS",
 	})
 
 	want := &config.Config{
@@ -134,6 +149,14 @@ func TestFromEnv(t *testing.T) {
 		Log:      config.Log{Level: slog.LevelWarn, Format: "json"},
 		Inertia:  config.Inertia{SSR: true, SSRURL: "http://ssr.internal:13714"},
 		Features: config.Features{Store: "memory", Connection: "flags", Table: "app_features"},
+		Broadcasting: config.Broadcasting{
+			Connection: "reverb",
+			Connections: map[string]config.BroadcastConnection{
+				"reverb":  {Driver: "reverb", AppID: "orders", Key: "orders-key", Secret: "orders-secret", URL: "https://[::1]:6001"},
+				"log":     {Driver: "log"},
+				"discard": {Driver: "discard"},
+			},
+		},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {

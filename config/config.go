@@ -36,6 +36,8 @@ type Config struct {
 	Log      Log
 	Inertia  Inertia
 	Features Features
+
+	Broadcasting Broadcasting
 }
 
 // Database holds the database connection's settings.
@@ -288,6 +290,8 @@ func FromEnv(env *Env) *Config {
 			SSRURL: strings.TrimRight(env.String("INERTIA_SSR_URL", "http://127.0.0.1:13714"), "/"),
 		},
 		Features: featuresFromEnv(env),
+
+		Broadcasting: broadcastingFromEnv(env),
 	}
 }
 

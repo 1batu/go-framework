@@ -40,6 +40,7 @@ import (
 | `event`, `eventtest` | Events, their listeners, and the event fake. |
 | `config` | Configuration and environment variables. |
 | `webtest`, `laraveltest` | The test client. |
+| `broadcast`, `broadcasttest` | Broadcasting events to browsers, and a fake that records broadcasts in tests. |
 
 Each section's first example shows its imports, and the shorter examples after it assume them.
 
@@ -73,6 +74,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 
 ## Digging deeper
 
+- [Broadcasting](broadcasting.md)
 - [Cache](cache.md)
 - [Console](console.md)
 - [Events](events.md)

@@ -1,0 +1,523 @@
+# Broadcasting
+
+- [Introduction](#introduction)
+- [Configuration](#configuration)
+- [Broadcasting events](#broadcasting-events)
+    - [Channels](#channels)
+    - [The payload](#the-payload)
+    - [Names, conditions, and connections](#names-conditions-and-connections)
+- [Authorizing subscriptions](#authorizing-subscriptions)
+    - [Presence channels](#presence-channels)
+- [Receiving broadcasts](#receiving-broadcasts)
+    - [Installing Echo](#installing-echo)
+    - [Listening for events](#listening-for-events)
+    - [Public and presence channels](#public-and-presence-channels)
+    - [Client events](#client-events)
+    - [Connection status](#connection-status)
+- [Only to others](#only-to-others)
+- [One-off broadcasts](#one-off-broadcasts)
+- [When broadcasts publish](#when-broadcasts-publish)
+- [Testing](#testing)
+
+<a name="introduction"></a>
+## Introduction
+
+While a user looks at a page, the data behind it may change: their order ships, a deploy finishes, or a teammate joins the room. Instead of having the page poll your server for changes, your application may broadcast an event to the browser over a WebSocket connection.
+
+Say a user keeps their order's page open while the warehouse packs it. When the order ships, your handler broadcasts an `OrderShipped` event, and the page shows the tracking number without a refresh.
+
+Laravel publishes events to a [Reverb](https://reverb.laravel.com) server, which holds the browsers' WebSocket connections. Each event goes to one or more named channels, and each page subscribes to the channels it needs with Laravel Echo. Anyone may subscribe to a public channel. Your application decides who may subscribe to a private channel, and to a presence channel, which also tells each subscriber who else is subscribed.
+
+<a name="configuration"></a>
+## Configuration
+
+`BROADCAST_CONNECTION` in your `.env` file chooses how Laravel publishes:
+
+| Connection | Publishes |
+| --- | --- |
+| `reverb` | To a Reverb server. |
+| `log` | Nowhere. It writes each broadcast's event name, channels, and payload to the log, which suits local development. |
+| `discard` | Nowhere, and logs nothing. A missing `BROADCAST_CONNECTION` selects it. |
+
+To publish to Reverb, you need a running Reverb server. [Reverb's documentation](https://laravel.com/docs/reverb) describes how to run one. Then set the same application credentials that your Reverb server uses:
+
+```ini
+BROADCAST_CONNECTION=reverb
+REVERB_APP_ID=my-app
+REVERB_APP_KEY=my-key
+REVERB_APP_SECRET=my-secret
+REVERB_HOST=localhost
+REVERB_PORT=8080
+REVERB_SCHEME=http
+```
+
+Keep `REVERB_APP_SECRET` on the server. The browser needs only the application key. With `BROADCAST_CONNECTION=reverb`, the application refuses to start until the ID, key, and secret are set.
+
+Reverb speaks the Pusher protocol, so the `reverb` connection also publishes to [Pusher Channels](https://pusher.com/channels) or any other server that speaks it. To publish to a second server, add a connection to `config.Broadcasting.Connections`, as its documentation shows, and name it with `BROADCAST_CONNECTION` or an [event's `BroadcastVia`](#names-conditions-and-connections).
+
+<a name="broadcasting-events"></a>
+## Broadcasting events
+
+Any struct may broadcast. Give it a `BroadcastOn` method that returns its channels, and it's a `broadcast.Event`. This `OrderShipped` event, in the skeleton's `app/events` package, broadcasts on a private channel for its order:
+
+```go
+package events
+
+import (
+	"fmt"
+
+	"github.com/laravel/go-framework/broadcast"
+)
+
+type OrderShipped struct {
+	OrderID        int64  `json:"order_id"`
+	TrackingNumber string `json:"tracking_number"`
+	InternalNote   string `json:"-"`
+}
+
+func (e OrderShipped) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID))}
+}
+```
+
+Then broadcast it with `r.Broadcast()`, such as from the handler that ships the order:
+
+```go
+package orders
+
+import (
+	"github.com/laravel/go-framework/web"
+
+	"app/events"
+)
+
+func Ship(r *web.Request) *web.Response {
+	// Ship the order...
+
+	err := r.Broadcast().Event(r.Context(), events.OrderShipped{
+		OrderID:        42,
+		TrackingNumber: "TRACK-123",
+		InternalNote:   "Packed by warehouse B",
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+```
+
+This publishes an `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. Code that runs outside a request, such as a [command](console.md), reaches the same broadcaster with `app.Broadcast()`.
+
+<a name="channels"></a>
+### Channels
+
+`broadcast.Public`, `broadcast.Private`, and `broadcast.Presence` choose each channel's type, and take its name without the `private-` or `presence-` prefix. Return several to publish to each of them:
+
+```go
+func (e OrderShipped) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{
+		broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID)),
+		broadcast.Private(fmt.Sprintf("users.%d", e.UserID)),
+		broadcast.Public("shipping"),
+	}
+}
+```
+
+Use private channels for anything about one user or one order, because anyone may subscribe to a public channel. A channel's name may hold letters, digits, and `_ - = @ , . ;`, so separate its parts with dots, as in `orders.42`. A broadcast to a channel with any other character fails. Returning no channels skips the broadcast.
+
+<a name="the-payload"></a>
+### The payload
+
+The payload is the event's JSON encoding, so the `json` tags you already know decide it: a tag renames a field, `json:"-"` leaves it out, and unexported fields never reach the browser. Above, `InternalNote` stays on the server.
+
+Every subscriber receives the same payload, so broadcast only what every subscriber may see. When the payload needs a shape of its own, give the event a `BroadcastWith` method, which returns any value that encodes as a JSON object:
+
+```go
+func (e OrderShipped) BroadcastWith() any {
+	return map[string]any{"id": e.OrderID, "tracking": e.TrackingNumber}
+}
+```
+
+<a name="names-conditions-and-connections"></a>
+### Names, conditions, and connections
+
+An event may have three more methods, and each is optional:
+
+| Method | Does |
+| --- | --- |
+| `BroadcastAs() string` | Names the event for subscribers. It defaults to the type's name, such as `OrderShipped`. |
+| `BroadcastWhen() bool` | Returning `false` skips this broadcast, such as for an update that only some changes should announce. |
+| `BroadcastVia() string` | Publishes through another connection in `config.Broadcasting.Connections`. |
+
+To listen for a name that contains dots, such as `order.shipped`, Echo needs a leading dot, as in `'.order.shipped'`. [Listening for events](#listening-for-events) explains why.
+
+<a name="authorizing-subscriptions"></a>
+## Authorizing subscriptions
+
+Before a browser subscribes to a private or presence channel, Echo asks your application whether the current user may subscribe. The skeleton registers its channels in `routes/channels.go`, and `bootstrap/app.go` names that function in `Routes.Channels`:
+
+```go
+Routes: laravel.Routes{
+	Web:      routes.Web,
+	API:      routes.API,
+	Channels: routes.Channels,
+	Health:   "/up",
+},
+```
+
+Laravel then answers Echo's requests at `POST /broadcasting/auth`, with the web middleware, so the request has the user's session. Each channel takes a pattern and a callback. Say your application has an `Order` [model](models.md) with a `UserID`. This channel lets each user subscribe to their own orders:
+
+```go
+package routes
+
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Channels(channel *routing.Channels) {
+	channel.Private("orders.{order}", func(r *web.Request) (bool, error) {
+		user, err := auth.User[models.User](r)
+		if err != nil || user == nil {
+			return false, err
+		}
+
+		order, err := model.Find[models.Order](r.Context(), r.DB(), r.PathValue("order"))
+		if err != nil {
+			return false, err
+		}
+
+		return order.UserID == user.ID, nil
+	})
+}
+```
+
+A private channel's callback returns `true` to let the user subscribe. Patterns leave out the `private-` or `presence-` prefix, and each `{parameter}` matches one dot-separated part of the channel's name, which the callback reads with `r.PathValue`, as a handler reads a route's. An error that would respond with a `404`, such as a missing order, refuses the subscription with a `403`, and any other error fails the request as it would fail a handler.
+
+A browser can't subscribe to a private or presence channel that no pattern matches. When a pattern matches, its callback decides, even if a later pattern would match too.
+
+> [!WARNING]
+> Registering a channel doesn't sign anyone in. A callback that returns `true` without checking the user lets guests subscribe too.
+
+The skeleton registers an `example-channel` that returns `true`. Replace it with your application's channels.
+
+<a name="presence-channels"></a>
+### Presence channels
+
+A presence channel also tells each subscriber who else is subscribed, which suits a chat room or a list of who's viewing a document. Its callback returns the `broadcast.Member` that the channel's other subscribers see, or `nil` to refuse. Say each user belongs to a team through a `TeamID` field:
+
+```go
+channel.Presence("teams.{team}", func(r *web.Request) (*broadcast.Member, error) {
+	user, err := auth.User[models.User](r)
+	if err != nil || user == nil {
+		return nil, err
+	}
+
+	if strconv.FormatInt(user.TeamID, 10) != r.PathValue("team") {
+		return nil, nil
+	}
+
+	return &broadcast.Member{
+		ID:   strconv.FormatInt(user.ID, 10),
+		Info: map[string]any{"id": user.ID, "name": user.Name},
+	}, nil
+})
+```
+
+Return only the member information every subscriber may see. Take it from the signed-in user, never from the request's input.
+
+To sign a set of channels with another connection's credentials, call `channel.Via("pusher")` in `Channels`.
+
+<a name="receiving-broadcasts"></a>
+## Receiving broadcasts
+
+In the browser, [Laravel Echo](https://github.com/laravel/echo) subscribes to channels and listens for events. Echo provides hooks for React, which the skeleton uses.
+
+<a name="installing-echo"></a>
+### Installing Echo
+
+Reverb speaks the Pusher protocol, so install Echo's React package along with `laravel-echo` and `pusher-js`:
+
+```shell
+npm install @laravel/echo-react laravel-echo pusher-js
+```
+
+Echo reads the Reverb server's address from Vite's environment. The skeleton's `.env.example` passes the server's values to Vite with these lines, and the browser gets the application key, never the secret:
+
+```ini
+VITE_REVERB_APP_KEY="${REVERB_APP_KEY}"
+VITE_REVERB_HOST="${REVERB_HOST}"
+VITE_REVERB_PORT="${REVERB_PORT}"
+VITE_REVERB_SCHEME="${REVERB_SCHEME}"
+```
+
+Then configure Echo once, at the top of `resources/js/app.tsx`:
+
+```js
+import { configureEcho } from '@laravel/echo-react';
+
+configureEcho({
+    broadcaster: 'reverb',
+    namespace: false,
+});
+```
+
+By default, Echo puts an `App.Events` namespace in front of every event name, which Laravel's events don't have. `namespace: false` turns the namespace off, so you listen for an event by the name it broadcasts with, such as `'OrderShipped'`.
+
+Finally, rebuild your assets with `npm run build`, or run `npm run dev` while you develop.
+
+<a name="listening-for-events"></a>
+### Listening for events
+
+Call `useEcho` in a component with the channel's name, the event's name, and a callback. Echo sends the authorization request for the private channel, and leaves the channel when the component unmounts:
+
+```js
+import { useEcho } from '@laravel/echo-react';
+
+export function OrderStatus({ order }) {
+    useEcho(`orders.${order.id}`, 'OrderShipped', (event) => {
+        console.log(event.tracking_number);
+    });
+
+    // ...
+}
+```
+
+The callback receives the event's payload. You may listen for several events on the same channel by passing an array of names:
+
+```js
+useEcho(`orders.${order.id}`, ['OrderShipped', 'OrderCancelled'], (event) => {
+    console.log(event.order_id);
+});
+```
+
+In TypeScript, you may describe the payload so the callback is typed:
+
+```ts
+type OrderShippedPayload = {
+    order_id: number;
+    tracking_number: string;
+};
+
+useEcho<OrderShippedPayload>(`orders.${order.id}`, 'OrderShipped', (event) => {
+    console.log(event.tracking_number);
+});
+```
+
+`useEcho` also returns functions that stop and restart listening, or leave the channel early:
+
+```js
+const { stopListening, listen, leaveChannel } = useEcho(`orders.${order.id}`, 'OrderShipped', (event) => {
+    console.log(event.tracking_number);
+});
+
+// Stop listening without leaving the channel...
+stopListening();
+
+// Start listening again...
+listen();
+
+// Leave the channel...
+leaveChannel();
+```
+
+> [!WARNING]
+> With `namespace: false`, Echo turns each dot in a name into a backslash. Put a dot before a name that contains dots, as in `'.order.shipped'` or `'.export.progress'`. The leading dot tells Echo to use the rest of the name as it is.
+
+<a name="public-and-presence-channels"></a>
+### Public and presence channels
+
+`useEcho` subscribes to private channels. To subscribe to a public channel, use `useEchoPublic`:
+
+```js
+import { useEchoPublic } from '@laravel/echo-react';
+
+useEchoPublic('deploys', 'DeployFinished', (event) => {
+    console.log(event.environment);
+});
+```
+
+Subscribe to a presence channel with `useEchoPresence`, then pass callbacks to the channel's `here`, `joining`, and `leaving` methods. `here` receives the members already on the channel, and `joining` and `leaving` receive one member each. A member is the `Info` your channel's callback returned:
+
+```js
+import { useEffect, useState } from 'react';
+import { useEchoPresence } from '@laravel/echo-react';
+
+export function TeamMembers({ team }) {
+    const [members, setMembers] = useState([]);
+    const { channel } = useEchoPresence(`teams.${team.id}`);
+
+    useEffect(() => {
+        channel()
+            ?.here((members) => setMembers(members))
+            .joining((member) => setMembers((members) => [...members, member]))
+            .leaving((member) => setMembers((members) => members.filter((other) => other.id !== member.id)));
+    }, [channel]);
+
+    return members.map((member) => <span key={member.id}>{member.name}</span>);
+}
+```
+
+<a name="client-events"></a>
+### Client events
+
+Sometimes a browser needs to tell other browsers something that your application doesn't need to hear, such as "this user is typing". Send it straight through Reverb with the channel's `whisper` method, and listen for it with `listenForWhisper`. Client events work on private and presence channels:
+
+```js
+import { useEffect } from 'react';
+import { useEchoPresence } from '@laravel/echo-react';
+
+export function MessageBox({ team, user }) {
+    const { channel } = useEchoPresence(`teams.${team.id}`);
+
+    useEffect(() => {
+        channel()?.listenForWhisper('typing', (event) => {
+            console.log(`${event.name} is typing...`);
+        });
+    }, [channel]);
+
+    const typing = () => channel()?.whisper('typing', { name: user.name });
+
+    return <textarea onChange={typing} />;
+}
+```
+
+<a name="connection-status"></a>
+### Connection status
+
+To show whether the browser is connected, read the connection's status with `useConnectionStatus`. The status is `connected`, `connecting`, `reconnecting`, `disconnected`, or `failed`:
+
+```js
+import { useConnectionStatus } from '@laravel/echo-react';
+
+export function ConnectionIndicator() {
+    const status = useConnectionStatus();
+
+    return <div>Connection: {status}</div>;
+}
+```
+
+<a name="only-to-others"></a>
+## Only to others
+
+The browser whose request caused a broadcast usually doesn't need to hear about it, because it already shows the change. To leave that browser out, broadcast with the context that `broadcast.ToOthers` returns:
+
+```go
+import "github.com/laravel/go-framework/broadcast"
+
+err := r.Broadcast().Event(broadcast.ToOthers(r.Context()), events.OrderShipped{OrderID: 42})
+```
+
+`ToOthers` leaves out only the browser tab named in the request's `X-Socket-ID` header, not the user's other tabs. Without the header, nobody is left out.
+
+Echo adds the header to the requests of a global Axios instance. Inertia's own requests and `fetch` don't send it, so add it yourself, with the ID from Echo's `useSocketId` hook:
+
+```js
+import { router } from '@inertiajs/react';
+import { useSocketId } from '@laravel/echo-react';
+
+export function ShipButton({ order }) {
+    const socketId = useSocketId();
+
+    const ship = () => router.post(`/orders/${order.id}/ship`, {}, { headers: { 'X-Socket-ID': socketId } });
+
+    return <button onClick={ship}>Ship</button>;
+}
+```
+
+Outside a request, such as in a command, name the socket to leave out with `broadcast.ExceptSocket(ctx, "123.456")`.
+
+<a name="one-off-broadcasts"></a>
+## One-off broadcasts
+
+Some messages don't need an event type of their own, such as the progress of a long export. To publish one, name the channel, the event name, and the payload with `Send`:
+
+```go
+err := r.Broadcast().Send(r.Context(), broadcast.Private("exports.42"), "export.progress", map[string]any{"percent": 75})
+```
+
+The payload must encode as a JSON object. Echo listens for this message as `'.export.progress'`, with a leading dot because the name contains dots. `Send` takes `ToOthers` and `ExceptSocket` through its context too, and `r.Broadcast().Connection("pusher")` publishes through another connection.
+
+<a name="when-broadcasts-publish"></a>
+## When broadcasts publish
+
+`Event` and `Send` publish before they return, and their error is Reverb's, such as when the server is down. The browsers may hear about the change before your handler responds.
+
+The visitor waits while Laravel publishes. When a broadcast shouldn't hold up the response, or a Reverb outage shouldn't fail the request, publish once the response is sent with [`r.OnFinish`](context.md#running-work-after-the-response), and report a failure instead of returning it:
+
+```go
+ctx := context.WithoutCancel(r.Context())
+r.OnFinish(func() {
+	if err := r.Broadcast().Event(ctx, events.OrderShipped{OrderID: 42}); err != nil {
+		r.Report(err)
+	}
+})
+```
+
+`context.WithoutCancel` keeps the context's values, so `ToOthers` still works, while the request's own context has ended by the time the function runs. A broadcast that fails this way isn't retried.
+
+<a name="testing"></a>
+## Testing
+
+`broadcasttest.New` returns a fake connection that records broadcasts instead of publishing them. Set it as the application's `Broadcast` option, then assert on what it recorded:
+
+```go
+package orders_test
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/broadcast"
+	"github.com/laravel/go-framework/broadcasttest"
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+	"app/events"
+)
+
+func TestShippingAnOrderBroadcastsIt(t *testing.T) {
+	broadcasts := broadcasttest.New(t)
+	options := bootstrap.Options()
+	options.Broadcast = broadcasts
+	client := laraveltest.New(t, options)
+
+	client.Post("/orders/42/ship", nil).AssertNoContent()
+
+	broadcasts.AssertBroadcastedWhere[events.OrderShipped](func(m broadcast.Message) bool {
+		return m.Channels[0] == broadcast.Private("orders.42") &&
+			m.Payload()["tracking_number"] == "TRACK-123" &&
+			m.Payload()["InternalNote"] == nil
+	})
+}
+```
+
+`Payload` decodes the payload as JSON, so a number in it is a `float64`. The fake also has `AssertBroadcasted`, `AssertBroadcastedTimes`, `AssertNotBroadcasted`, and `AssertNothingBroadcasted`, and `Broadcasted` returns an event type's broadcasts. To check a one-off broadcast, read it by its event name:
+
+```go
+progress := broadcasts.Named("export.progress")
+if len(progress) != 1 || progress[0].Payload()["percent"] != 75.0 {
+	t.Errorf("the export's progress was broadcast as %v", progress)
+}
+```
+
+Subscriptions are still authorized with your configured connection's credentials, so a test of your channels sets them in its configuration and posts to `/broadcasting/auth`:
+
+```go
+options := bootstrap.Options()
+options.Config = laraveltest.Config()
+options.Config.Broadcasting.Connection = "reverb"
+reverb := options.Config.Broadcasting.Connections["reverb"]
+reverb.AppID, reverb.Key, reverb.Secret = "app", "key", "secret"
+options.Config.Broadcasting.Connections["reverb"] = reverb
+client := laraveltest.New(t, options)
+
+client.Post("/broadcasting/auth", url.Values{
+	"socket_id":    {"123.456"},
+	"channel_name": {"private-orders.42"},
+}).AssertForbidden()
+```

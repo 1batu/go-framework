@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
@@ -80,6 +81,9 @@ type Kernel struct {
 	// Features are the application's feature flags. Nil means none, in a
 	// memory store of the kernel's own.
 	Features *feature.Features
+	// Broadcast publishes the application's broadcasts. Nil means a
+	// broadcaster that discards them.
+	Broadcast *broadcast.Broadcaster
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
@@ -129,6 +133,9 @@ func (k *Kernel) init() {
 		}
 		if k.Features == nil {
 			k.Features, _ = feature.New(feature.NewMemoryStore())
+		}
+		if k.Broadcast == nil {
+			k.Broadcast = &broadcast.Broadcaster{Default: "discard", Connections: map[string]broadcast.Connection{"discard": broadcast.Discard{}}}
 		}
 
 		app := k.Config.App
@@ -264,6 +271,9 @@ func (k *Kernel) request(hr *http.Request) *Request {
 		scheme = "https"
 	}
 	hr = hr.WithContext(head.NewContext(hr.Context(), k.Head, head.Page{Name: cfg.App.Name, Root: scheme + "://" + hr.Host, URL: hr.URL}))
+	if socket := hr.Header.Get(broadcast.SocketHeader); socket != "" {
+		hr = hr.WithContext(broadcast.WithRequestSocket(hr.Context(), socket))
+	}
 
 	cookies := hr.Cookies()
 	for _, c := range cookies {
