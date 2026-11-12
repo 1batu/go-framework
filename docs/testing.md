@@ -43,7 +43,7 @@ func TestTheWelcomePageRenders(t *testing.T) {
 }
 ```
 
-`laraveltest.New` builds your application and returns a client for it. `Get` sends a `GET` request, and `AssertOK` checks for a `200` status code. The request goes through middleware, routing, and error handling, as a request from a browser does. Most of your tests should look like this one, because a test that sends a request checks your routes, middleware, and handlers together.
+`laraveltest.New` builds your application and returns a client for it. `Get` sends a `GET` request, and `AssertOK` checks for a `200` status code. The request goes through middleware, routing, and error handling, as a request from a browser does. When a handler starts [background work](context.md#background-work), the request returns once the work has finished, so the test may check what it did. Most of your tests should look like this one, because a test that sends a request checks your routes, middleware, and handlers together.
 
 <a name="writing-tests"></a>
 ## Writing tests
@@ -89,7 +89,8 @@ A test shouldn't depend on the machine it runs on, so the application under test
 - The [environment](configuration.md#determining-the-current-environment) is `testing`.
 - [Debug mode](errors.md#debug-mode) is on, so an error response describes the error.
 - The [encryption key](encryption.md#configuration) is a new random one.
-- [Sessions](session.md#configuration) are kept in memory.
+- [Sessions](session.md#configuration) and [feature flag](feature-flags.md) values are kept in memory.
+- [Passwords](hashing.md) are hashed with bcrypt's fewest rounds, so tests that log users in stay fast.
 
 To test with another setting, take that configuration, change it, and pass it in the options. This test checks a page with debug mode off, as production runs:
 
@@ -104,6 +105,8 @@ func TestErrorsHideTheirDetailsInProduction(t *testing.T) {
 	client.Get("/reports/broken").AssertStatus(500).AssertDontSee("connection refused")
 }
 ```
+
+[Packages](packages.md) read their settings from an empty environment in tests. To give them values, pass `laraveltest.Env` to `laraveltest.New`, as [Testing packages](packages.md#testing-packages) shows.
 
 Settings of [your own](configuration.md#your-own-settings) don't come from the configuration. Your `Options` function takes them as arguments, so a test passes the values it wants, as [Replacing dependencies](#replacing-dependencies) shows.
 
@@ -344,7 +347,9 @@ client.Get("/users/999").AssertNotFound()
 client.GetJSON("/api/users/999").AssertNotFound().AssertJSONPath("message", "Not Found")
 ```
 
-Because the application under test runs in debug mode and logs to the test, a `500` you didn't expect explains itself: the failing test's output includes the error that the application reported. The [error handling guide](errors.md#testing-errors) shows how to test an error handler of your own.
+Because the application under test runs in debug mode and logs to the test, a `500` you didn't expect explains itself: the failing test's output includes the error that the application reported.
+
+To check which error a response came from, use `AssertError`, which matches it as `errors.Is` does. `AssertReported` and `AssertNothingReported` check the errors the request reported. The [error handling guide](errors.md#testing-errors) shows them, and how to test an error handler of your own.
 
 <a name="testing-the-database"></a>
 ## Testing the database
@@ -379,6 +384,8 @@ func TestPublishingAPostSavesIt(t *testing.T) {
 ```
 
 Tests don't run against the database that `DATABASE_URL` names, because they would change your development data. They use a numbered copy of a test database beside it, whose name adds `_test` and a number: when `DATABASE_URL` is `postgres://postgres@127.0.0.1/laravel`, tests use `laravel_test_1`. `RefreshDatabase` reads `DATABASE_URL` from your `.env` file or the process's environment, even though the rest of the test's configuration ignores them, and creates the copies when they're missing.
+
+On SQLite, each client gets a new database in memory, and your migrations run for each client.
 
 To use another database, such as on your CI server, set its URL in the test's configuration, and `RefreshDatabase` uses that URL as it is, running only the migrations it hasn't run:
 

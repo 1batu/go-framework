@@ -22,7 +22,7 @@ Before you start, set up [authentication](authentication.md), so users can log i
 
 Laravel keeps reset tokens in your [cache](cache.md). When you run more than one server, use a store that every server shares, such as `database`, not `memory`.
 
-Reset links start with the request's host. In production, answer only requests for the host in your `APP_URL`, as [trusted hosts](middleware.md) do, so a forged `Host` header can't point a link at another site.
+Reset links start with the request's host. The [`TrustHosts`](middleware.md#trusting-hosts) middleware, which runs by default, rejects requests for hosts other than your `APP_URL`'s host and its subdomains, so set `APP_URL` to your production URL and a forged `Host` header can't point a link at another site.
 
 <a name="routing"></a>
 ## Routing
@@ -91,7 +91,7 @@ func SendResetLink(r *web.Request) *web.Response {
 
 Inertia pages receive flashed messages in their `flash` field, as [Flash data](inertia.md#flash-data) describes, so the handler flashes its status with `inertia.Flash` before it redirects.
 
-`SendResetLink` sends Laravel's reset email through your [mailer](mail.md), so set up a mailer before you go to production. The email has your application's name, a **Reset password** button, and the link for mail clients where the button doesn't work. It goes to the address that your `User` model's `MailAddress` method returns, which the skeleton's model has. `SendResetLink` [queues](queues.md) the email, so the request doesn't wait for your mail provider, and a worker sends it. When the email can't be queued, the request fails and Laravel forgets the token, so the user may ask again at once.
+`SendResetLink` sends Laravel's reset email through your [mailer](mail.md), so set up a mailer before you go to production. The email has your application's name, a **Reset password** button, and the link for mail clients where the button doesn't work. It goes to the address that your `User` model's `MailAddress` method returns, which the skeleton's model has. `SendResetLink` [queues](queues.md) the email, so the request doesn't wait for your mail provider, and a worker sends it.
 
 The link opens your `password.reset` route, with the token in its `{token}` parameter and the email in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. It works once, for 60 minutes.
 
@@ -111,7 +111,7 @@ err := auth.SendResetLinkWith(r, form.Email, func(ctx context.Context, user *mod
 })
 ```
 
-`mails.ResetPassword` is a [mailable](mail.md#writing-mailables) of your own, with the link in a field. An error your function returns fails the request and forgets the token, as a failed queue does with `SendResetLink`.
+`mails.ResetPassword` is a [mailable](mail.md#writing-mailables) of your own, with the link in a field.
 
 <a name="resetting-the-password"></a>
 ## Resetting the password
