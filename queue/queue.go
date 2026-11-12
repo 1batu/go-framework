@@ -18,6 +18,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"reflect"
@@ -66,7 +67,8 @@ type Config struct {
 }
 
 // A Connection is a backend that keeps jobs, and the queue its jobs join by
-// default.
+// default. A driver that holds connections of its own, such as a Redis
+// client, implements [io.Closer], and [Queue.Close] closes it.
 type Connection struct {
 	Driver Driver
 	Queue  string
@@ -175,6 +177,40 @@ func (q *Queue) Delay(d time.Duration) *Queue {
 	copied.delay = d
 
 	return &copied
+}
+
+// Close closes the drivers of q's connections that implement [io.Closer],
+// once each. laravel.App.Close calls it.
+func (q *Queue) Close() error {
+	var errs []error
+	closed := map[io.Closer]bool{}
+	for _, name := range slices.Sorted(maps.Keys(q.shared.cfg.Connections)) {
+		closer, ok := q.shared.cfg.Connections[name].Driver.(io.Closer)
+		if !ok || closed[closer] {
+			continue
+		}
+		closed[closer] = true
+		errs = append(errs, closer.Close())
+	}
+
+	return errors.Join(errs...)
+}
+
+// CheckConnection reports whether the connection named name can take jobs.
+// It fails when there's no such connection, or when its driver is
+// [Unavailable]. An application checks the connections it routes jobs to
+// when it starts, so a missing driver stops it there rather than at the
+// first dispatch.
+func (q *Queue) CheckConnection(name string) error {
+	conn, ok := q.shared.cfg.Connections[name]
+	if !ok {
+		return fmt.Errorf("queue: there is no queue connection named %q: add it to config.Queue.Connections", name)
+	}
+	if unavailable, ok := conn.Driver.(unavailableDriver); ok {
+		return unavailable.err
+	}
+
+	return nil
 }
 
 // DefaultConnection names the connection that jobs go to unless they name

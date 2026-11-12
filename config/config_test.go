@@ -74,12 +74,14 @@ func TestDefault(t *testing.T) {
 			Default: "sync",
 			Connections: map[string]config.QueueConnection{
 				"database": {Driver: "database", Table: "jobs", Queue: "default"},
+				"redis":    {Driver: "redis", Connection: "default", Queue: "default"},
 				"sync":     {Driver: "sync", Queue: "default"},
 				"discard":  {Driver: "discard", Queue: "default"},
 			},
 			Failed:  config.FailedJobs{Table: "failed_jobs"},
 			Batches: config.JobBatches{Table: "job_batches", JobsTable: "job_batch_jobs"},
 		},
+		Redis: config.Redis{Connections: map[string]config.RedisConnection{"default": {URL: "redis://127.0.0.1:6379"}}},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -169,6 +171,10 @@ func TestFromEnv(t *testing.T) {
 		"MAIL_QUEUE":                  "mail",
 		"BROADCAST_QUEUE_CONNECTION":  "database",
 		"BROADCAST_QUEUE":             "broadcasts",
+		"REDIS_URL":                   "rediss://app:secret@redis.internal:6380",
+		"REDIS_DB":                    "3",
+		"REDIS_QUEUE_CONNECTION":      "queues",
+		"REDIS_QUEUE":                 "emails",
 	})
 
 	want := &config.Config{
@@ -251,12 +257,14 @@ func TestFromEnv(t *testing.T) {
 			Default: "sync",
 			Connections: map[string]config.QueueConnection{
 				"database": {Driver: "database", Connection: "jobs", Table: "app_jobs", Queue: "orders"},
+				"redis":    {Driver: "redis", Connection: "queues", Queue: "emails"},
 				"sync":     {Driver: "sync", Queue: "default"},
 				"discard":  {Driver: "discard", Queue: "default"},
 			},
 			Failed:  config.FailedJobs{Connection: "jobs", Table: "app_failed_jobs"},
 			Batches: config.JobBatches{Table: "job_batches", JobsTable: "job_batch_jobs"},
 		},
+		Redis: config.Redis{Connections: map[string]config.RedisConnection{"default": {URL: "rediss://app:secret@redis.internal:6380", DB: 3}}},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {

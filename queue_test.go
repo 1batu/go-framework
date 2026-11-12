@@ -384,6 +384,13 @@ func TestTheWorkerRunsTheJobsOnADatabaseQueue(t *testing.T) {
 	})
 }
 
+func TestTheDatabaseDriverKeepsTheDriverContract(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		createQueueTables(t, conn)
+		queuetest.TestDriver(t, queue.NewDatabaseDriver(conn, "apptest_jobs"))
+	})
+}
+
 func TestAJobRetriesThenFailsForGoodAndQueueRetryRunsItAgain(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		key := t.Name()

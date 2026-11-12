@@ -44,6 +44,7 @@ type Config struct {
 	Hashing     Hashing
 	Social      Social
 	Queue       Queue
+	Redis       Redis
 }
 
 // Database holds the database connection's settings.
@@ -304,6 +305,7 @@ func FromEnv(env *Env) *Config {
 		Hashing:     hashingFromEnv(env),
 		Social:      socialFromEnv(env),
 		Queue:       queueFromEnv(env),
+		Redis:       redisFromEnv(env),
 	}
 }
 

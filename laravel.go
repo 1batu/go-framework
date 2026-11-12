@@ -293,7 +293,7 @@ func New(options Options) (*App, error) {
 		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr, checkBroadcastQueue(cfg, jobQueue)); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -380,9 +380,10 @@ func (a *App) Features() *feature.Features {
 	return a.kernel.Features.Fresh()
 }
 
-// Close closes the application's database connections.
+// Close closes the application's database connections, and the queue
+// drivers that hold connections of their own, such as Redis clients.
 func (a *App) Close() error {
-	errs := []error{a.kernel.DB.Close()}
+	errs := []error{a.kernel.DB.Close(), a.kernel.Queue.Close()}
 	for _, conn := range a.kernel.Connections {
 		errs = append(errs, conn.Close())
 	}

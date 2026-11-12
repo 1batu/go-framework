@@ -177,8 +177,11 @@ func checkListeners(listeners []Listener, q *queue.Queue) error {
 			errs = append(errs, fmt.Errorf("laravel: %s applies to a queued listener, but this listener isn't one: make it with laravel.ListenQueued", l.misused))
 			continue
 		}
-		if _, ok := q.QueueOf(l.connection); l.connection != "" && !ok {
-			errs = append(errs, fmt.Errorf("laravel: the queued listener %T pushes to the queue connection %q, which isn't one: add it to config.Queue.Connections", l.job, l.connection))
+		if l.connection == "" || q == nil {
+			continue
+		}
+		if err := q.CheckConnection(l.connection); err != nil {
+			errs = append(errs, fmt.Errorf("laravel: the queued listener %T can't push to the queue connection %q: %w", l.job, l.connection, err))
 		}
 	}
 

@@ -57,20 +57,6 @@ func newBroadcaster(cfg *config.Config, logger *slog.Logger, app *App, fake broa
 	}, nil
 }
 
-// checkBroadcastQueue fails when BROADCAST_QUEUE_CONNECTION names a queue
-// connection that the queue doesn't have.
-func checkBroadcastQueue(cfg *config.Config, q *queue.Queue) error {
-	name := cfg.Broadcasting.QueueConnection
-	if name == "" || q == nil {
-		return nil
-	}
-	if _, ok := q.QueueOf(name); !ok {
-		return fmt.Errorf("laravel: BROADCAST_QUEUE_CONNECTION is set to %q, which isn't a queue connection, so broadcasts can't be queued: add it to config.Queue.Connections", name)
-	}
-
-	return nil
-}
-
 // queueBroadcast dispatches a job that publishes the message.
 func (a *App) queueBroadcast(ctx context.Context, message broadcast.QueuedMessage) error {
 	q := a.Queue()

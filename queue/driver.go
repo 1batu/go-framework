@@ -101,6 +101,22 @@ type Reserved interface {
 	Release(ctx context.Context, delay time.Duration) (bool, error)
 }
 
+// Unavailable returns a driver that fails each use with err, for a
+// connection that's configured but can't take jobs, such as one whose
+// driver's package the application doesn't install.
+// [Queue.CheckConnection] reports err.
+func Unavailable(err error) Driver {
+	return unavailableDriver{err}
+}
+
+type unavailableDriver struct{ err error }
+
+func (d unavailableDriver) Push(context.Context, string, []byte, time.Duration) error { return d.err }
+
+func (d unavailableDriver) Reserve(context.Context, []string) (Reserved, error) { return nil, d.err }
+
+func (d unavailableDriver) Clear(context.Context, string) (int64, error) { return 0, d.err }
+
 // discardDriver keeps nothing.
 type discardDriver struct{}
 

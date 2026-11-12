@@ -49,6 +49,11 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 			if _, ok := packages[name]; ok {
 				continue
 			}
+			if c.Driver == "redis" {
+				missing := fmt.Errorf("laravel: the queue connection %s has the redis driver, which needs redisqueue.Package{} in Options.Packages", name)
+				queueConnections[name] = queue.Connection{Driver: queue.Unavailable(missing), Queue: c.Queue}
+				continue
+			}
 			errs = append(errs, fmt.Errorf("laravel: the queue connection %s has the driver %q, which isn't a queue driver: use database, sync, or discard, or set Options.QueueConnections[%q] to a driver of your own", name, c.Driver, name))
 		}
 	}
@@ -88,6 +93,33 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, ap
 	}
 
 	q, err := queue.New(queueCfg)
+	if _, ok := queueConnections[cfg.Queue.Default]; ok {
+		errs = append(errs, q.CheckConnection(cfg.Queue.Default))
+	}
 
 	return q, errors.Join(append(errs, err)...)
+}
+
+// checkQueueConnections fails when BROADCAST_QUEUE_CONNECTION or
+// MAIL_QUEUE_CONNECTION names a queue connection that can't take jobs,
+// such as one the queue doesn't have, or a redis connection without
+// redisqueue.Package{}.
+func checkQueueConnections(cfg *config.Config, q *queue.Queue) error {
+	if q == nil {
+		return nil
+	}
+	var errs []error
+	for _, setting := range []struct{ name, connection, what string }{
+		{"BROADCAST_QUEUE_CONNECTION", cfg.Broadcasting.QueueConnection, "broadcasts"},
+		{"MAIL_QUEUE_CONNECTION", cfg.Mail.QueueConnection, "email"},
+	} {
+		if setting.connection == "" {
+			continue
+		}
+		if err := q.CheckConnection(setting.connection); err != nil {
+			errs = append(errs, fmt.Errorf("laravel: %s is set to %q, so %s can't be queued: %w", setting.name, setting.connection, setting.what, err))
+		}
+	}
+
+	return errors.Join(errs...)
 }
