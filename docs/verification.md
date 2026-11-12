@@ -47,8 +47,8 @@ import (
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/web"
 
+	"app/mails"
 	"app/models"
-	"app/store"
 )
 
 func Notice(r *web.Request) *web.Response {
@@ -61,14 +61,36 @@ func Send(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	mailer := r.Mailer()
 	err = auth.SendVerificationLink(r, user, func(ctx context.Context, user *models.User, link string) error {
-		return store.SendVerificationEmail(ctx, user, link)
+		return mailer.To(user).Send(ctx, mails.VerifyEmail{Link: link})
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	return web.Back().With("status", "We've sent you a new verification link.")
+	inertia.Flash(r, "status", "We've sent you a new verification link.")
+
+	return web.Back()
+}
+```
+
+Inertia pages receive flashed messages in their `flash` field, as [Flash data](inertia.md#flash-data) describes, so the handler flashes its status with `inertia.Flash` before it redirects.
+
+The function sends the email with your [mailer](mail.md), so your `User` model needs the `MailAddress` method that [Recipients](mail.md#recipients) shows. `mails.VerifyEmail` is a [mailable](mail.md#writing-mailables) of your own, which may be as short as this:
+
+```go
+// mails/verify_email.go
+package mails
+
+import "github.com/laravel/go-framework/mail"
+
+type VerifyEmail struct {
+	Link string
+}
+
+func (m VerifyEmail) Build() mail.Message {
+	return mail.Message{Subject: "Verify your email address", Text: "Verify your email address by opening this link: " + m.Link}
 }
 ```
 

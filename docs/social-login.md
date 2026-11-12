@@ -184,6 +184,7 @@ import (
 	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/auth/social"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
 
@@ -201,7 +202,9 @@ func Callback(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if user == nil {
-		return web.Redirect("/login").With("status", "We couldn't confirm your email address.")
+		inertia.Flash(r, "status", "We couldn't confirm your email address.")
+
+		return web.Redirect("/login")
 	}
 
 	if err := auth.Login(r, user, true); err != nil {
@@ -256,7 +259,7 @@ func findOrCreateUser(r *web.Request, profile *social.Profile) (*models.User, er
 
 The handler finds a returning user by their ID at the provider, which stays the same when they change their email address there. Always look users up by `profile.Provider` and `profile.ID` first, and never by email alone.
 
-The provider confirmed the new user's email address, so the handler marks it verified, and the user doesn't get a [verification email](verification.md). When the provider sends no verified address, `findOrCreateUser` returns no user, and the handler sends the user back to the login page with a message instead.
+The provider confirmed the new user's email address, so the handler marks it verified, and the user doesn't get a [verification email](verification.md). When the provider sends no verified address, `findOrCreateUser` returns no user, and the handler sends the user back to the login page with a message instead, which it flashes with [`inertia.Flash`](inertia.md#flash-data) so the Inertia login page receives it.
 
 <a name="linking-existing-accounts"></a>
 ### Linking existing accounts

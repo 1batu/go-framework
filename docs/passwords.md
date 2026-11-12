@@ -59,8 +59,8 @@ import (
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
 
+	"app/mails"
 	"app/models"
-	"app/store"
 )
 
 type ForgotPassword struct {
@@ -81,18 +81,40 @@ func SendResetLink(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	mailer := r.Mailer()
 	err := auth.SendResetLink(r, form.Email, func(ctx context.Context, user *models.User, link string) error {
-		return store.SendResetPasswordEmail(ctx, user, link)
+		return mailer.To(user).Send(ctx, mails.ResetPassword{Link: link})
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	return web.Back().With("status", "If that email has an account, we've sent it a reset link.")
+	inertia.Flash(r, "status", "If that email has an account, we've sent it a reset link.")
+
+	return web.Back()
 }
 ```
 
-The link opens your `password.reset` route, with the token in its `{token}` parameter and the email in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. It works once, for 60 minutes. Your function sends the email, such as with your mail provider's API, and an error it returns fails the request and forgets the token.
+Inertia pages receive flashed messages in their `flash` field, as [Flash data](inertia.md#flash-data) describes, so the handler flashes its status with `inertia.Flash` before it redirects.
+
+The function sends the email with your [mailer](mail.md), so your `User` model needs the `MailAddress` method that [Recipients](mail.md#recipients) shows. `mails.ResetPassword` is a [mailable](mail.md#writing-mailables) of your own. A text email with the link is enough to start:
+
+```go
+// mails/reset_password.go
+package mails
+
+import "github.com/laravel/go-framework/mail"
+
+type ResetPassword struct {
+	Link string
+}
+
+func (m ResetPassword) Build() mail.Message {
+	return mail.Message{Subject: "Reset your password", Text: "Reset your password by opening this link: " + m.Link}
+}
+```
+
+The link opens your `password.reset` route, with the token in its `{token}` parameter and the email in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. It works once, for 60 minutes. An error your function returns, such as a mail provider that's down, fails the request and forgets the token.
 
 When no user has the email, `SendResetLink` doesn't call your function and returns `nil`, so the response doesn't tell anyone who has an account. Word your status message the same way. If the user asks again within a minute of their last link, `SendResetLink` sends nothing. Otherwise, the new link replaces their previous one.
 
@@ -135,7 +157,9 @@ func ResetPassword(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("login").With("status", "Your password has been reset.")
+	inertia.Flash(r, "status", "Your password has been reset.")
+
+	return web.RedirectRoute("login")
 }
 ```
 

@@ -385,7 +385,9 @@ func LogoutOthers(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.Back().With("status", "You're logged out on your other devices.")
+	inertia.Flash(r, "status", "You're logged out on your other devices.")
+
+	return web.Back()
 }
 ```
 
@@ -423,7 +425,9 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.Back().With("status", "Password updated.")
+	inertia.Flash(r, "status", "Password updated.")
+
+	return web.Back()
 }
 ```
 
