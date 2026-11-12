@@ -126,7 +126,7 @@ func (editPost) Rules() validation.Rules {
 // resetLinks returns the links of the reset emails the application sent.
 func resetLinks(fake *mailtest.Fake) []string {
 	var links []string
-	for _, sent := range mailtest.Sent[auth.ResetPasswordEmail](fake) {
+	for _, sent := range fake.Sent[auth.ResetPasswordEmail]() {
 		links = append(links, sent.Mailable.URL)
 	}
 
@@ -137,7 +137,7 @@ func resetLinks(fake *mailtest.Fake) []string {
 // application sent.
 func verificationLinks(fake *mailtest.Fake) []string {
 	var links []string
-	for _, sent := range mailtest.Sent[auth.VerificationEmail](fake) {
+	for _, sent := range fake.Sent[auth.VerificationEmail]() {
 		links = append(links, sent.Mailable.URL)
 	}
 
@@ -406,8 +406,9 @@ func rememberOnly(header string) string {
 func TestUpdatingThePasswordLogsOutOtherDevices(t *testing.T) {
 	fake := mailtest.New(t)
 	opts := options(fake)
-	laraveltest.RefreshDatabase(t, &opts)
-	app, err := laravel.New(opts)
+	setup := laraveltest.Setup{Options: opts}
+	laraveltest.RefreshDatabase(t, &setup)
+	app, err := laravel.New(setup.Options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +542,7 @@ func TestPasswordResetLinksWorkOnce(t *testing.T) {
 	if link.Query().Get("email") != "taylor@laravel.com" || token == "" {
 		t.Fatalf("the link %s lacks the token or the email", link)
 	}
-	assertEmail(t, mailtest.Sent[auth.ResetPasswordEmail](fake)[0].Email, "Reset your password", "Reset password", links[0])
+	assertEmail(t, fake.Sent[auth.ResetPasswordEmail]()[0].Email, "Reset your password", "Reset password", links[0])
 
 	client.Post("/reset-password", url.Values{"email": {"taylor@laravel.com"}, "token": {"wrong"}, "password": {"new-secret"}}).
 		AssertInvalidMessage("email", "This password reset token is invalid.")
@@ -558,8 +559,9 @@ func TestPasswordResetLinksWorkOnce(t *testing.T) {
 func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
 	fake := mailtest.New(t)
 	opts := options(fake)
-	laraveltest.RefreshDatabase(t, &opts)
-	app, err := laravel.New(opts)
+	setup := laraveltest.Setup{Options: opts}
+	laraveltest.RefreshDatabase(t, &setup)
+	app, err := laravel.New(setup.Options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -642,7 +644,7 @@ func TestUsersVerifyTheirEmailFromTheLink(t *testing.T) {
 	if want := "/email/verify/" + itoa(user.ID) + "/"; !strings.HasPrefix(link.Path, want) {
 		t.Fatalf("the link %s doesn't start with %s", link, want)
 	}
-	assertEmail(t, mailtest.Sent[auth.VerificationEmail](fake)[0].Email, "Verify your email address", "Verify email address", links[0])
+	assertEmail(t, fake.Sent[auth.VerificationEmail]()[0].Email, "Verify your email address", "Verify email address", links[0])
 
 	client.Get(strings.Replace(link.RequestURI(), "signature=", "signature=0", 1)).AssertForbidden()
 	other := createUser(t, client, "Abigail", "abigail@laravel.com", "secret")
@@ -691,8 +693,9 @@ func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
 	opts := options(mailtest.New(t))
 	opts.Config.Session.Driver = "database"
 	opts.Migrations = append(opts.Migrations, db.Migration{Name: "0002_create_sessions_table", Run: createSessions})
-	laraveltest.RefreshDatabase(t, &opts)
-	app, err := laravel.New(opts)
+	setup := laraveltest.Setup{Options: opts}
+	laraveltest.RefreshDatabase(t, &setup)
+	app, err := laravel.New(setup.Options)
 	if err != nil {
 		t.Fatal(err)
 	}

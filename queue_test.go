@@ -682,7 +682,8 @@ func TestAttemptReportsHowAJobEnded(t *testing.T) {
 
 func TestTheFakeRecordsJobsWithoutRunningThem(t *testing.T) {
 	options := queueOptions(laraveltest.Config())
-	fake := queuetest.Fake(t, &options, queuetest.Except(uploadJob{}))
+	fake := queuetest.New(t, queuetest.Except(uploadJob{}))
+	fake.Install(&options)
 	q := laraveltest.New(t, options).App().Queue()
 	key, ctx := t.Name(), t.Context()
 
@@ -699,12 +700,12 @@ func TestTheFakeRecordsJobsWithoutRunningThem(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	queuetest.AssertPushed(fake, func(job queuetest.Job[noteJob]) bool {
+	fake.AssertPushed(func(job queuetest.Job[noteJob]) bool {
 		return job.Job.Note == "queued" && job.Queue == "podcasts" && job.Delay == 10*time.Minute
 	})
-	queuetest.AssertPushedTimes[noteJob](fake, 1)
-	queuetest.AssertChained[numberJob](fake, noteJob{})
-	queuetest.AssertNotPushed[uploadJob](fake)
+	fake.AssertPushedTimes[noteJob](1)
+	fake.AssertChained[numberJob](noteJob{})
+	fake.AssertNotPushed[uploadJob]()
 	fake.AssertBatched(func(batch queue.Batched) bool {
 		return batch.Name == "Import" && len(batch.Jobs) == 1 && batch.Jobs[0] == noteJob{Key: key, Note: "batched"}
 	})

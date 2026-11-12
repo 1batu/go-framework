@@ -147,14 +147,14 @@ func TestTheMailFakeRecordsQueuedEmailWithWhereItWent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	mailtest.AssertQueued(fake, func(m orderShipped, email mail.QueuedEmail) bool {
+	fake.AssertQueued(func(m orderShipped, email mail.QueuedEmail) bool {
 		return m.Order == 42 && email.Queue == "mail" && email.Connection == "" && email.Delay == 10*time.Minute && email.HasTo("taylor@laravel.com")
 	})
-	mailtest.AssertQueued(fake, func(m orderShipped, email mail.QueuedEmail) bool {
+	fake.AssertQueued(func(m orderShipped, email mail.QueuedEmail) bool {
 		return m.Order == 7 && email.Queue == "priority" && email.Connection == "sync" && email.Delay == 0
 	})
-	mailtest.AssertQueuedTimes[orderShipped](fake, 2)
-	mailtest.AssertSentTimes[orderShipped](fake, 0)
+	fake.AssertQueuedTimes[orderShipped](2)
+	fake.AssertSentTimes[orderShipped](0)
 
 	err := mailer.Queue(t.Context(), mail.Message{
 		Subject:     "Report",
@@ -164,7 +164,7 @@ func TestTheMailFakeRecordsQueuedEmailWithWhereItWent(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "AttachDisk") {
 		t.Errorf("queueing an AttachFS attachment returned %v, want an error that names AttachDisk", err)
 	}
-	mailtest.AssertQueuedTimes[mail.Message](fake, 0)
+	fake.AssertQueuedTimes[mail.Message](0)
 }
 
 func TestTheMailFakeRecordsQueuedEmailThroughTheFailoverMailer(t *testing.T) {
@@ -177,7 +177,7 @@ func TestTheMailFakeRecordsQueuedEmailThroughTheFailoverMailer(t *testing.T) {
 	if err := client.App().Mailer().To(mail.Address{Email: "taylor@laravel.com"}).Queue(t.Context(), orderShipped{Order: 42}); err != nil {
 		t.Fatal(err)
 	}
-	mailtest.AssertQueued(fake, func(m orderShipped, email mail.QueuedEmail) bool {
+	fake.AssertQueued(func(m orderShipped, email mail.QueuedEmail) bool {
 		return m.Order == 42 && email.Mailer == "failover"
 	})
 }

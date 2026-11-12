@@ -1,16 +1,15 @@
 // Package queuetest fakes the queue in tests and runs single attempts of
 // jobs.
 //
-// [Fake] records the jobs an application dispatches, without pushing or
+// A [Fake] records the jobs an application dispatches, without pushing or
 // running them:
 //
-//	options := bootstrap.Options()
-//	fake := queuetest.Fake(t, &options)
-//	client := laraveltest.New(t, options)
+//	queue := queuetest.New(t)
+//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(queue))
 //
 //	client.Post("/podcasts", form).AssertRedirect()
 //
-//	queuetest.AssertPushed(fake, func(job queuetest.Job[jobs.ProcessPodcast]) bool {
+//	queue.AssertPushed(func(job queuetest.Job[jobs.ProcessPodcast]) bool {
 //		return job.Queue == "podcasts"
 //	})
 package queuetest
@@ -28,9 +27,9 @@ import (
 	"github.com/laravel/go-framework/queue"
 )
 
-// A Recorder is a fake queue: it records dispatched jobs and batches in
+// A Fake is a fake queue: it records dispatched jobs and batches in
 // place of pushing them.
-type Recorder struct {
+type Fake struct {
 	t      testing.TB
 	only   []reflect.Type
 	except []reflect.Type
@@ -41,50 +40,56 @@ type Recorder struct {
 }
 
 // An Option chooses which jobs the fake records.
-type Option func(r *Recorder)
+type Option func(r *Fake)
 
 // Only fakes only the jobs of the given values' types, such as
 // jobs.ProcessPodcast{}. The others dispatch as usual.
 func Only(jobs ...any) Option {
-	return func(r *Recorder) { r.only = append(r.only, types(jobs)...) }
+	return func(r *Fake) { r.only = append(r.only, types(jobs)...) }
 }
 
 // Except fakes every job except those of the given values' types.
 func Except(jobs ...any) Option {
-	return func(r *Recorder) { r.except = append(r.except, types(jobs)...) }
+	return func(r *Fake) { r.except = append(r.except, types(jobs)...) }
 }
 
-// Fake sets options to record dispatched jobs, and returns the recorder.
-// A job the fake records doesn't run. Inside a transaction, a job is
-// recorded once the transaction commits. Each job is stored and read back,
-// as the queue would, so a job the queue can't store fails the test. Every
-// batch is recorded, and its jobs don't run.
-func Fake(t testing.TB, options *laravel.Options, with ...Option) *Recorder {
-	r := &Recorder{t: t}
+// New returns a fake queue that fails t when an assertion fails. Give it
+// to laraveltest.Fake, and the application records the jobs it dispatches
+// in place of pushing them. A job the fake records doesn't run. Inside a
+// transaction, a job is recorded once the transaction commits. Each job is
+// stored and read back, as the queue would, so a job the queue can't store
+// fails the test. Every batch is recorded, and its jobs don't run.
+func New(t testing.TB, with ...Option) *Fake {
+	r := &Fake{t: t}
 	for _, option := range with {
 		option(r)
 	}
-	options.QueueFake = r
 
 	return r
 }
 
+// Install makes the application that options describe record its jobs in
+// r. laraveltest.Fake calls it.
+func (r *Fake) Install(options *laravel.Options) {
+	options.QueueFake = r
+}
+
 // Records reports whether the fake takes the job.
-func (r *Recorder) Records(job any) bool {
+func (r *Fake) Records(job any) bool {
 	t := reflect.TypeOf(job)
 
 	return (len(r.only) == 0 || slices.Contains(r.only, t)) && !slices.Contains(r.except, t)
 }
 
 // Record records a job.
-func (r *Recorder) Record(job queue.Pushed) {
+func (r *Fake) Record(job queue.Pushed) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.pushed = append(r.pushed, job)
 }
 
 // RecordBatch records a batch.
-func (r *Recorder) RecordBatch(batch queue.Batched) {
+func (r *Fake) RecordBatch(batch queue.Batched) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.batches = append(r.batches, batch)
@@ -107,7 +112,7 @@ type Job[T any] struct {
 
 // Pushed returns the recorded jobs of type T, in the order they were
 // dispatched.
-func Pushed[T any](r *Recorder) []Job[T] {
+func (r *Fake) Pushed[T any]() []Job[T] {
 	var jobs []Job[T]
 	for _, pushed := range r.recorded() {
 		if job, ok := pushed.Job.(T); ok {
@@ -120,10 +125,10 @@ func Pushed[T any](r *Recorder) []Job[T] {
 
 // AssertPushed checks that a job of type T was dispatched, and that one of
 // them matches every match function.
-func AssertPushed[T any](r *Recorder, match ...func(Job[T]) bool) {
+func (r *Fake) AssertPushed[T any](match ...func(Job[T]) bool) {
 	r.t.Helper()
 
-	pushed := Pushed[T](r)
+	pushed := r.Pushed[T]()
 	switch {
 	case len(matching(pushed, match)) > 0:
 	case len(match) > 0 && len(pushed) > 0:
@@ -134,26 +139,26 @@ func AssertPushed[T any](r *Recorder, match ...func(Job[T]) bool) {
 }
 
 // AssertPushedTimes checks that times jobs of type T were dispatched.
-func AssertPushedTimes[T any](r *Recorder, times int) {
+func (r *Fake) AssertPushedTimes[T any](times int) {
 	r.t.Helper()
 
-	if pushed := len(Pushed[T](r)); pushed != times {
+	if pushed := len(r.Pushed[T]()); pushed != times {
 		r.t.Errorf("queuetest: expected %s to be dispatched %d times, but it was dispatched %d", name[T](), times, pushed)
 	}
 }
 
 // AssertNotPushed checks that no job of type T that matches every match
 // function was dispatched.
-func AssertNotPushed[T any](r *Recorder, match ...func(Job[T]) bool) {
+func (r *Fake) AssertNotPushed[T any](match ...func(Job[T]) bool) {
 	r.t.Helper()
 
-	if found := len(matching(Pushed[T](r), match)); found > 0 {
+	if found := len(matching(r.Pushed[T](), match)); found > 0 {
 		r.t.Errorf("queuetest: expected no %s to be dispatched, but %d were", name[T](), found)
 	}
 }
 
 // AssertNothingPushed checks that no job was dispatched.
-func (r *Recorder) AssertNothingPushed() {
+func (r *Fake) AssertNothingPushed() {
 	r.t.Helper()
 
 	if len(r.recorded()) > 0 {
@@ -164,12 +169,12 @@ func (r *Recorder) AssertNothingPushed() {
 // AssertChained checks that a job of type T was dispatched with a chain of
 // jobs of the given values' types, in order:
 //
-//	queuetest.AssertChained[jobs.ShipOrder](fake, jobs.RecordShipment{}, jobs.UpdateInventory{})
-func AssertChained[T any](r *Recorder, next ...any) {
+//	fake.AssertChained[jobs.ShipOrder](jobs.RecordShipment{}, jobs.UpdateInventory{})
+func (r *Fake) AssertChained[T any](next ...any) {
 	r.t.Helper()
 
 	want := types(next)
-	pushed := Pushed[T](r)
+	pushed := r.Pushed[T]()
 	for _, job := range pushed {
 		if slices.Equal(types(job.Chain), want) {
 			return
@@ -183,7 +188,7 @@ func AssertChained[T any](r *Recorder, next ...any) {
 }
 
 // Batches returns the recorded batches, in the order they were dispatched.
-func (r *Recorder) Batches() []queue.Batched {
+func (r *Fake) Batches() []queue.Batched {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -191,7 +196,7 @@ func (r *Recorder) Batches() []queue.Batched {
 }
 
 // AssertBatched checks that a batch that matches was dispatched.
-func (r *Recorder) AssertBatched(match func(batch queue.Batched) bool) {
+func (r *Fake) AssertBatched(match func(batch queue.Batched) bool) {
 	r.t.Helper()
 
 	batches := r.Batches()
@@ -201,7 +206,7 @@ func (r *Recorder) AssertBatched(match func(batch queue.Batched) bool) {
 }
 
 // AssertNothingBatched checks that no batch was dispatched.
-func (r *Recorder) AssertNothingBatched() {
+func (r *Fake) AssertNothingBatched() {
 	r.t.Helper()
 
 	if batches := r.Batches(); len(batches) > 0 {
@@ -209,14 +214,14 @@ func (r *Recorder) AssertNothingBatched() {
 	}
 }
 
-func (r *Recorder) recorded() []queue.Pushed {
+func (r *Fake) recorded() []queue.Pushed {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	return slices.Clone(r.pushed)
 }
 
-func (r *Recorder) names() string {
+func (r *Fake) names() string {
 	pushed := r.recorded()
 	if len(pushed) == 0 {
 		return "nothing"

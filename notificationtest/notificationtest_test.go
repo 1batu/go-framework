@@ -75,7 +75,7 @@ func TestTheNotificationFakeKeepsEmailFromTheMailFake(t *testing.T) {
 
 	client.Post("/api/users/1/pay", nil).AssertNoContent()
 
-	notificationtest.AssertSentTimes[invoicePaid](notifications, 1)
+	notifications.AssertSentTimes[invoicePaid](1)
 	emails.AssertNothingSent()
 }
 
@@ -90,7 +90,7 @@ func TestWithoutTheNotificationFakeEmailReachesTheMailFake(t *testing.T) {
 
 	client.Post("/api/users/1/pay", nil).AssertNoContent()
 
-	mailtest.AssertSent(emails, func(_ mail.Message, email *mail.Email) bool {
+	emails.AssertSent(func(_ mail.Message, email *mail.Email) bool {
 		return email.HasTo("taylor@laravel.com") && email.Subject == "Invoice #7 is paid"
 	})
 }
@@ -101,14 +101,14 @@ func TestTheFakeRecordsWhatAHandlerSent(t *testing.T) {
 
 	client.Post("/api/users/1/pay", nil).AssertNoContent()
 
-	notificationtest.AssertSent[invoicePaid](notifications)
-	notificationtest.AssertSentTo[invoicePaid](notifications, &user{ID: 1, Email: "taylor@laravel.com"})
-	notificationtest.AssertSentToWhere(notifications, users["1"], func(sent notificationtest.Sent[invoicePaid]) bool {
+	notifications.AssertSent[invoicePaid]()
+	notifications.AssertSentTo[invoicePaid](&user{ID: 1, Email: "taylor@laravel.com"})
+	notifications.AssertSentToWhere(users["1"], func(sent notificationtest.Sent[invoicePaid]) bool {
 		return sent.Notification.Invoice == 7 && sent.Mail.Subject == "Invoice #7 is paid"
 	})
-	notificationtest.AssertNotSentTo[invoicePaid](notifications, users["2"])
-	notificationtest.AssertSentTimes[invoicePaid](notifications, 1)
-	notificationtest.AssertNotSent[invoiceOverdue](notifications)
+	notifications.AssertNotSentTo[invoicePaid](users["2"])
+	notifications.AssertSentTimes[invoicePaid](1)
+	notifications.AssertNotSent[invoiceOverdue]()
 }
 
 // recorder is a testing.TB that keeps the failures reported to it, to test
@@ -129,10 +129,10 @@ func TestFailingAssertionsListWhatWasSent(t *testing.T) {
 
 	client.Post("/api/users/1/pay", nil).AssertNoContent()
 
-	notificationtest.AssertSentTo[invoicePaid](notifications, users["2"])
-	notificationtest.AssertNotSentTo[invoicePaid](notifications, users["1"])
-	notificationtest.AssertSentTimes[invoicePaid](notifications, 2)
-	notificationtest.AssertSent[invoiceOverdue](notifications)
+	notifications.AssertSentTo[invoicePaid](users["2"])
+	notifications.AssertNotSentTo[invoicePaid](users["1"])
+	notifications.AssertSentTimes[invoicePaid](2)
+	notifications.AssertSent[invoiceOverdue]()
 	notifications.AssertNothingSent()
 
 	if len(failing.failures) != 5 {

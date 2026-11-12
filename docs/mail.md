@@ -648,7 +648,7 @@ A [package](packages.md) adds a mailer of its own from its `Register` method, wi
 <a name="testing"></a>
 ## Testing
 
-When you test code that sends email, you want to know which email it sent and to whom, without reaching a provider. `mailtest.New` returns a fake transport that records each email, and `Options.Mail` sends every email through it. The fake records the rendered email, so your assertions cover the views, and a view that fails to render fails the test:
+When you test code that sends email, you want to know which email it sent and to whom, without reaching a provider. `mailtest.New` returns a fake transport that records each email, and `laraveltest.Fake` sends every email through it. The fake records the rendered email, so your assertions cover the views, and a view that fails to render fails the test:
 
 ```go
 package routes_test
@@ -666,42 +666,39 @@ import (
 )
 
 func TestShippingAnOrderEmailsTheCustomer(t *testing.T) {
-	fake := mailtest.New(t)
-	options := bootstrap.Options()
-	options.Mail = fake
-	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	emails := mailtest.New(t)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(emails))
 
 	// Create the user and the order...
 
 	client.Post("/orders/42/ship", nil).AssertRedirect("/orders/42")
 
-	mailtest.AssertSent(fake, func(m mails.OrderShipped, email *mail.Email) bool {
+	emails.AssertSent(func(m mails.OrderShipped, email *mail.Email) bool {
 		return m.Order.ID == 42 && email.HasTo("taylor@laravel.com") && strings.Contains(email.HTML, "Track your order")
 	})
 }
 ```
 
-The assertions take the mailable's type, and an optional function that receives the mailable and its rendered email:
+The fake's assertions take the mailable's type, and an optional function that receives the mailable and its rendered email. When you pass the function, Go infers the type from it:
 
-| Function | Asserts or returns |
+| Method | Asserts or returns |
 | --- | --- |
-| `mailtest.AssertSent[T](fake, match...)` | A mailable of type `T` was sent, and matches when you pass `match` |
-| `mailtest.AssertSentTimes[T](fake, count)` | Exactly `count` mailables of type `T` were sent |
-| `mailtest.AssertNotSent[T](fake)` | No mailable of type `T` was sent |
-| `mailtest.AssertQueued[T](fake, match...)` | A mailable of type `T` was queued, and matches when you pass `match` |
-| `mailtest.AssertQueuedTimes[T](fake, count)` | Exactly `count` mailables of type `T` were queued |
-| `mailtest.AssertNotSent[T](fake)` | No mailable of type `T` was sent or queued |
-| `fake.AssertNothingSent()` | No email was sent or queued |
-| `mailtest.Sent[T](fake)` | Each sent mailable of type `T` with its email, in order |
-| `mailtest.Queued[T](fake)` | Each queued mailable of type `T` with its email and where it went, in order |
-| `fake.Emails()`, `fake.QueuedEmails()` | Every email that was sent, or queued, in order |
+| `AssertSent[T](match...)` | A mailable of type `T` was sent, and matches when you pass `match` |
+| `AssertSentTimes[T](count)` | Exactly `count` mailables of type `T` were sent |
+| `AssertNotSent[T]()` | No mailable of type `T` was sent or queued |
+| `AssertQueued[T](match...)` | A mailable of type `T` was queued, and matches when you pass `match` |
+| `AssertQueuedTimes[T](count)` | Exactly `count` mailables of type `T` were queued |
+| `AssertNothingSent()` | No email was sent or queued |
+| `Sent[T]()` | Each sent mailable of type `T` with its email, in order |
+| `Queued[T]()` | Each queued mailable of type `T` with its email and where it went, in order |
+| `Emails()`, `QueuedEmails()` | Every email that was sent, or queued, in order |
 
 The email has the fields a transport reads, such as `Subject`, `HTML`, `Text`, and `Attachments`, and `HasTo`, `HasCC`, and `HasBCC` to check recipients. When an assertion fails, the test shows each email that was sent.
 
 The fake records queued email in place of queueing it, so the test needs no worker. The match function of `AssertQueued` receives a `mail.QueuedEmail`, which is the rendered email with the `Mailer`, `Connection`, `Queue`, and `Delay` it was queued with. An empty `Connection` or `Queue` means the default:
 
 ```go
-mailtest.AssertQueued(fake, func(m mails.OrderShipped, email mail.QueuedEmail) bool {
+emails.AssertQueued(func(m mails.OrderShipped, email mail.QueuedEmail) bool {
 	return m.Order.ID == 42 && email.HasTo("taylor@laravel.com") && email.Queue == "mail"
 })
 ```

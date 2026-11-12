@@ -551,7 +551,7 @@ With the `FeatureStore` option set, `FEATURE_STORE` is ignored.
 
 Tests use the `memory` store, and each test builds its own application, so every test starts with no stored values and needs no features table.
 
-To control a feature's value in a test, call `Fake` on the application's features. It pins the value for every scope, for the rest of the test:
+To control a feature's value in a test, pass `laraveltest.FakeFeature` when you build the client. It pins the value for every scope, for the whole test:
 
 ```go
 package routes_test
@@ -566,15 +566,16 @@ import (
 )
 
 func TestTheNewAPIListsServers(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
-	client.App().Features().Fake(features.NewAPI, true)
-	client.App().Features().Fake(features.PurchaseButton, features.TartOrange)
+	client := laraveltest.New(t, bootstrap.Options(),
+		laraveltest.FakeFeature(features.NewAPI, true),
+		laraveltest.FakeFeature(features.PurchaseButton, features.TartOrange),
+	)
 
 	client.Get("/api/servers").AssertOK()
 }
 ```
 
-To give each user a different value, call `FakeUsing` with a function. It takes the feature's scope and returns its value:
+To change a value partway through a test, call `Fake` on the application's features, as in `client.App().Features().Fake(features.NewAPI, false)`. To give each user a different value, call `FakeUsing` with a function. It takes the feature's scope and returns its value:
 
 ```go
 client.App().Features().FakeUsing(features.NewAPI, func(user *models.User) bool {

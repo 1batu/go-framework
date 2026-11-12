@@ -42,9 +42,11 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	if options.Env == nil {
 		options.Env = config.NewEnv(nil)
 	}
+	setup := Setup{Options: options}
 	for _, option := range with {
-		option(t, &options)
+		option(t, &setup)
 	}
+	options = setup.Options
 	var sessions sessionMiddleware
 	options.Middleware = sessions.capture(options.Middleware)
 
@@ -54,7 +56,12 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	return &Client{Client: webtest.New(t, app), t: t, db: app.DB(), cfg: app.Config(), sessions: sessions, app: app}
+	client := &Client{Client: webtest.New(t, app), t: t, db: app.DB(), cfg: app.Config(), sessions: sessions, app: app}
+	for _, built := range setup.built {
+		built(client)
+	}
+
+	return client
 }
 
 // Env gives the application's packages these environment variables, in
@@ -64,8 +71,8 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 //
 // Laravel's own settings still come from options.Config.
 func Env(vars map[string]string) Option {
-	return func(t testing.TB, options *laravel.Options) {
-		options.Env = config.NewEnv(vars)
+	return func(t testing.TB, setup *Setup) {
+		setup.Options.Env = config.NewEnv(vars)
 	}
 }
 

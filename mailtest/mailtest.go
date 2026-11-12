@@ -1,16 +1,14 @@
 // Package mailtest records the email an application sends, so a test can
-// assert on it without reaching a provider. Set a [Fake] as the
-// application's Mail option:
+// assert on it without reaching a provider. Give a [Fake] to
+// laraveltest.Fake:
 //
 //	func TestShippingEmailsTheCustomer(t *testing.T) {
-//		fake := mailtest.New(t)
-//		options := bootstrap.Options()
-//		options.Mail = fake
-//		client := laraveltest.New(t, options)
+//		sent := mailtest.New(t)
+//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(sent))
 //
 //		client.Post("/orders/1/ship").AssertRedirect("/orders/1")
 //
-//		mailtest.AssertSent(fake, func(m mails.OrderShipped, email *mail.Email) bool {
+//		sent.AssertSent(func(m mails.OrderShipped, email *mail.Email) bool {
 //			return email.HasTo("taylor@laravel.com")
 //		})
 //	}
@@ -27,6 +25,7 @@ import (
 	"sync"
 	"testing"
 
+	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/mail"
 )
 
@@ -43,6 +42,12 @@ type Fake struct {
 // New returns a fake that fails t when an assertion fails.
 func New(t testing.TB) *Fake {
 	return &Fake{t: t}
+}
+
+// Install makes the application that options describe send every email to
+// f, in place of its mailers. laraveltest.Fake calls it.
+func (f *Fake) Install(options *laravel.Options) {
+	options.Mail = f
 }
 
 // Send records the email.
@@ -95,7 +100,7 @@ func (f *Fake) AssertNothingSent() {
 
 // Sent returns the mailables of type M that were sent, and the emails
 // rendered from them, in the order they were sent.
-func Sent[M mail.Mailable](f *Fake) []Email[M] {
+func (f *Fake) Sent[M mail.Mailable]() []Email[M] {
 	var sent []Email[M]
 	for _, email := range f.Emails() {
 		if mailable, ok := email.Mailable.(M); ok {
@@ -116,13 +121,13 @@ type Email[M mail.Mailable] struct {
 // AssertSent fails the test unless a mailable of type M was sent. With a
 // match function, one of them must also match:
 //
-//	mailtest.AssertSent[mails.Welcome](fake)
-//	mailtest.AssertSent(fake, func(m mails.OrderShipped, email *mail.Email) bool {
+//	fake.AssertSent[mails.Welcome]()
+//	fake.AssertSent(func(m mails.OrderShipped, email *mail.Email) bool {
 //		return m.Order.ID == order.ID && email.HasTo("taylor@laravel.com")
 //	})
-func AssertSent[M mail.Mailable](f *Fake, match ...func(M, *mail.Email) bool) {
+func (f *Fake) AssertSent[M mail.Mailable](match ...func(M, *mail.Email) bool) {
 	f.t.Helper()
-	for _, sent := range Sent[M](f) {
+	for _, sent := range f.Sent[M]() {
 		if len(match) == 0 || match[0](sent.Mailable, sent.Email) {
 			return
 		}
@@ -137,28 +142,28 @@ func AssertSent[M mail.Mailable](f *Fake, match ...func(M, *mail.Email) bool) {
 
 // AssertSentTimes fails the test unless exactly count mailables of type M
 // were sent.
-func AssertSentTimes[M mail.Mailable](f *Fake, count int) {
+func (f *Fake) AssertSentTimes[M mail.Mailable](count int) {
 	f.t.Helper()
-	if sent := len(Sent[M](f)); sent != count {
+	if sent := len(f.Sent[M]()); sent != count {
 		f.t.Errorf("mailtest: expected %s to be sent %d times, but it was sent %d times. Sent:\n%s", typeName[M](), count, sent, describe(f.Emails()))
 	}
 }
 
 // AssertNotSent fails the test when a mailable of type M was sent or
 // queued.
-func AssertNotSent[M mail.Mailable](f *Fake) {
+func (f *Fake) AssertNotSent[M mail.Mailable]() {
 	f.t.Helper()
-	if sent := len(Sent[M](f)); sent > 0 {
+	if sent := len(f.Sent[M]()); sent > 0 {
 		f.t.Errorf("mailtest: expected no %s to be sent, but %d were", typeName[M](), sent)
 	}
-	if queued := len(Queued[M](f)); queued > 0 {
+	if queued := len(f.Queued[M]()); queued > 0 {
 		f.t.Errorf("mailtest: expected no %s to be sent, but %d were queued", typeName[M](), queued)
 	}
 }
 
 // Queued returns the mailables of type M that were queued, and where each
 // went, in the order they were queued.
-func Queued[M mail.Mailable](f *Fake) []QueuedEmail[M] {
+func (f *Fake) Queued[M mail.Mailable]() []QueuedEmail[M] {
 	var queued []QueuedEmail[M]
 	for _, email := range f.QueuedEmails() {
 		if mailable, ok := email.Mailable.(M); ok {
@@ -179,12 +184,12 @@ type QueuedEmail[M mail.Mailable] struct {
 // AssertQueued fails the test unless a mailable of type M was queued. With
 // a match function, one of them must also match:
 //
-//	mailtest.AssertQueued(fake, func(m mails.OrderShipped, email mail.QueuedEmail) bool {
+//	fake.AssertQueued(func(m mails.OrderShipped, email mail.QueuedEmail) bool {
 //		return email.HasTo("taylor@laravel.com") && email.Queue == "mail"
 //	})
-func AssertQueued[M mail.Mailable](f *Fake, match ...func(M, mail.QueuedEmail) bool) {
+func (f *Fake) AssertQueued[M mail.Mailable](match ...func(M, mail.QueuedEmail) bool) {
 	f.t.Helper()
-	for _, queued := range Queued[M](f) {
+	for _, queued := range f.Queued[M]() {
 		if len(match) == 0 || match[0](queued.Mailable, queued.QueuedEmail) {
 			return
 		}
@@ -199,9 +204,9 @@ func AssertQueued[M mail.Mailable](f *Fake, match ...func(M, mail.QueuedEmail) b
 
 // AssertQueuedTimes fails the test unless exactly count mailables of type
 // M were queued.
-func AssertQueuedTimes[M mail.Mailable](f *Fake, count int) {
+func (f *Fake) AssertQueuedTimes[M mail.Mailable](count int) {
 	f.t.Helper()
-	if queued := len(Queued[M](f)); queued != count {
+	if queued := len(f.Queued[M]()); queued != count {
 		f.t.Errorf("mailtest: expected %s to be queued %d times, but it was queued %d times. Queued:\n%s", typeName[M](), count, queued, describeQueued(f.QueuedEmails()))
 	}
 }

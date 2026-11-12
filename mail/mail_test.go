@@ -87,11 +87,11 @@ func newMailer(t *testing.T, change func(*laravel.Options)) *mail.Mailer {
 
 func TestAMailableRendersItsViewAndATextVersion(t *testing.T) {
 	fake := mailtest.New(t)
-	client := laraveltest.New(t, options(t, fake))
+	client := laraveltest.New(t, options(t, nil), laraveltest.Fake(fake))
 
 	client.Post("/orders/42/ship", nil).AssertRedirect("/orders/42")
 
-	sent := mailtest.Sent[orderShipped](fake)
+	sent := fake.Sent[orderShipped]()
 	if len(sent) != 1 {
 		t.Fatalf("sent %d emails, want 1", len(sent))
 	}
@@ -219,7 +219,7 @@ func TestUseSendsThroughAnotherMailer(t *testing.T) {
 	if err := mailer.Use("ses").To(mail.Address{Email: "taylor@laravel.com"}).Send(context.Background(), mail.Message{Text: "Hi"}); err != nil {
 		t.Fatal(err)
 	}
-	mailtest.AssertSentTimes[mail.Message](ses, 1)
+	ses.AssertSentTimes[mail.Message](1)
 	postmark.AssertNothingSent()
 
 	defer func() {
@@ -247,7 +247,7 @@ func TestAPackageAddsAMailer(t *testing.T) {
 	if err := mailer.To(to).Send(context.Background(), mail.Message{Text: "Hi"}); err != nil {
 		t.Fatal(err)
 	}
-	mailtest.AssertSentTimes[mail.Message](fromPackage, 1)
+	fromPackage.AssertSentTimes[mail.Message](1)
 
 	mailer = newMailer(t, func(o *laravel.Options) {
 		o.Config.Mail.Mailer = "postmark"
@@ -257,8 +257,8 @@ func TestAPackageAddsAMailer(t *testing.T) {
 	if err := mailer.To(to).Send(context.Background(), mail.Message{Text: "Hi"}); err != nil {
 		t.Fatal(err)
 	}
-	mailtest.AssertSentTimes[mail.Message](own, 1)
-	mailtest.AssertSentTimes[mail.Message](fromPackage, 1)
+	own.AssertSentTimes[mail.Message](1)
+	fromPackage.AssertSentTimes[mail.Message](1)
 }
 
 type failing struct{}
@@ -279,7 +279,7 @@ func TestTheFailoverMailerTriesEachMailerInTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mailtest.AssertSent[mail.Message](backup)
+	backup.AssertSent[mail.Message]()
 	if !strings.Contains(logs.String(), "The resend mailer failed") || !strings.Contains(logs.String(), "Resend is down") {
 		t.Errorf("logs lack the failover warning:\n%s", logs.String())
 	}

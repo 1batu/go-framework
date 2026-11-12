@@ -1,14 +1,11 @@
 // Package broadcasttest records an application's broadcasts in a test,
 // instead of publishing them.
 //
-// Give the application a [Fake] as its broadcast connection, then assert on
-// what it recorded:
+// Give a [Fake] to laraveltest.Fake, then assert on what it recorded:
 //
 //	func TestShippingAnOrderBroadcastsIt(t *testing.T) {
 //		broadcasts := broadcasttest.New(t)
-//		options := bootstrap.Options()
-//		options.Broadcast = broadcasts
-//		client := laraveltest.New(t, options)
+//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(broadcasts))
 //
 //		client.Post("/orders/42/ship", nil).AssertOK()
 //
@@ -27,6 +24,7 @@ import (
 	"sync"
 	"testing"
 
+	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/broadcast"
 )
 
@@ -50,6 +48,12 @@ type Broadcast struct {
 // New returns a fake that fails t when an assertion fails.
 func New(t testing.TB) *Fake {
 	return &Fake{t: t}
+}
+
+// Install makes the application that options describe record every
+// broadcast in f, in place of publishing it. laraveltest.Fake calls it.
+func (f *Fake) Install(options *laravel.Options) {
+	options.Broadcast = f
 }
 
 // Publish records a message that would have been published at once.

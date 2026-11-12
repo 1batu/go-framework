@@ -173,10 +173,10 @@ func TestTheNotificationFakeRecordsQueuedNotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	notificationtest.AssertSentToWhere(fake, team[0], func(sent notificationtest.Sent[deployFinished]) bool {
+	fake.AssertSentToWhere(team[0], func(sent notificationtest.Sent[deployFinished]) bool {
 		return sent.Queued && sent.Notification.Version == "v2" && sent.Mail.Subject == "Deployed v2"
 	})
-	notificationtest.AssertSentToWhere(fake, team[1], func(sent notificationtest.Sent[deployFinished]) bool {
+	fake.AssertSentToWhere(team[1], func(sent notificationtest.Sent[deployFinished]) bool {
 		return !sent.Queued && sent.Notification.Version == "v3"
 	})
 	if len(chat.posts) != 0 {
