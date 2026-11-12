@@ -21,6 +21,7 @@ package event
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sync"
 )
@@ -31,9 +32,10 @@ import (
 // A listener whose event type is an interface receives every event that
 // implements it, so a listener of any receives every event.
 type Listener struct {
-	event      reflect.Type
-	handle     func(ctx context.Context, conn Conn, event any) error
-	atDispatch bool
+	event           reflect.Type
+	handle          func(ctx context.Context, conn Conn, event any) error
+	atDispatch      bool
+	continueOnError bool
 }
 
 // Listen returns a listener that calls handle with each event of type E.
@@ -61,6 +63,16 @@ func ListenAtDispatch[E any](handle func(ctx context.Context, conn Conn, event E
 		},
 		atDispatch: true,
 	}
+}
+
+// ContinueOnError returns a copy of l whose error doesn't stop the
+// listeners after it. Dispatch runs them, then returns l's error joined
+// with theirs. Laravel's broadcasting listener uses it, so a failed
+// broadcast doesn't skip the work that other listeners do.
+func (l Listener) ContinueOnError() Listener {
+	l.continueOnError = true
+
+	return l
 }
 
 // receives reports whether the listener receives events of type t.
@@ -126,7 +138,9 @@ func (d *Dispatcher) In(conn Conn) *Dispatcher {
 
 // Dispatch runs the listeners of event, one after another in the order
 // they were registered, and returns the first one's error, which stops the
-// listeners after it. Listeners run in the caller's goroutine with ctx.
+// listeners after it, unless the failed listener is from
+// [Listener.ContinueOnError]. Listeners run in the caller's goroutine with
+// ctx.
 //
 // Inside a transaction, which a dispatcher from tx.Events() is, Dispatch
 // runs the listeners from [ListenAtDispatch] and holds the others until
@@ -190,13 +204,20 @@ func (d *Dispatcher) HasListeners(event any) bool {
 }
 
 func (d *Dispatcher) run(ctx context.Context, listeners []Listener, event any) error {
+	var errs []error
 	for _, l := range listeners {
 		if err := l.handle(ctx, d.conn, event); err != nil {
-			return err
+			errs = append(errs, err)
+			if !l.continueOnError {
+				break
+			}
 		}
 	}
+	if len(errs) == 1 {
+		return errs[0]
+	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // of returns the listeners of events of type t.

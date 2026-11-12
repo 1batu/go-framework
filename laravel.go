@@ -224,10 +224,11 @@ func New(options Options) (*App, error) {
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
 	}
-	// Broadcasting listens first, so an event broadcasts before its own
-	// listeners run, and a failed broadcast stops them.
+	// Broadcasting listens first, so browsers hear of an event before slow
+	// listeners run. A failed broadcast doesn't stop them: a WebSocket push
+	// mustn't cost the email another listener sends.
 	broadcaster, broadcastErr := newBroadcaster(cfg, logger, options.Broadcast)
-	listeners := append([]event.Listener{event.Listen(broadcaster.Event)}, bind(app, slices.Concat(packages.listeners, options.Listeners))...)
+	listeners := append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(app, slices.Concat(packages.listeners, options.Listeners))...)
 	events := event.New(listeners, options.EventFake)
 	conn = conn.WithEvents(events)
 	for name, other := range connections {

@@ -301,26 +301,44 @@ func TestADispatchedEventBroadcastsBeforeItsListenersRun(t *testing.T) {
 	}
 }
 
-func TestAFailedBroadcastStopsTheDispatch(t *testing.T) {
-	ran := false
-	client := laraveltest.New(t, laravel.Options{
+func TestAFailedBroadcastDoesntStopTheListeners(t *testing.T) {
+	errWarehouse := errors.New("the warehouse is closed")
+	ran := 0
+	options := laravel.Options{
 		Broadcast: failing{},
+		Drivers:   []db.Driver{sqlite.Driver},
+		Config:    laraveltest.Config(),
 		Listeners: []laravel.Listener{
-			laravel.Listen(func(context.Context, *laravel.App, OrderShipped) error {
-				ran = true
+			laravel.Listen(func(_ context.Context, _ *laravel.App, e OrderShipped) error {
+				ran++
+				if e.Note == "fail" {
+					return errWarehouse
+				}
 				return nil
 			}),
 		},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
-				return web.Fail(r.Events().Dispatch(r.Context(), OrderShipped{OrderID: 42}))
+				err := r.Events().Dispatch(r.Context(), OrderShipped{OrderID: 42, Note: "fail"})
+				txErr := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
+					return tx.Events().Dispatch(r.Context(), OrderShipped{OrderID: 42})
+				})
+				_, afterCommit := errors.AsType[*db.AfterCommitError](txErr)
+
+				return web.JSON(map[string]bool{
+					"broadcast":        errors.Is(err, errReverbDown),
+					"listener":         errors.Is(err, errWarehouse),
+					"after the commit": afterCommit && errors.Is(txErr, errReverbDown),
+				})
 			})
 		}},
-	})
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	client := laraveltest.New(t, options)
 
-	client.PostJSON("/api/ship", nil).AssertStatus(http.StatusInternalServerError).AssertReported(errReverbDown)
-	if ran {
-		t.Error("the listener ran after the broadcast failed")
+	client.PostJSON("/api/ship", nil).AssertOK().AssertJSON(map[string]bool{"broadcast": true, "listener": true, "after the commit": true})
+	if ran != 2 {
+		t.Errorf("the listener ran %d times, want once for each dispatch, despite the failed broadcasts", ran)
 	}
 }
 

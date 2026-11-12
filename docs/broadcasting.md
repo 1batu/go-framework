@@ -120,7 +120,7 @@ A broadcast event is also an ordinary [event](events.md), so you may dispatch it
 err := r.Events().Dispatch(r.Context(), events.OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
 ```
 
-Dispatch broadcasts the event first, then runs its listeners. When the broadcast fails, Dispatch returns its error, and the listeners don't run.
+Dispatch broadcasts the event first, so browsers hear of it before slower listeners run. A failed broadcast doesn't stop the listeners, so a Reverb outage doesn't cost the email that one of them sends. Dispatch still returns the broadcast's error, joined with any listener's, so `errors.Is` finds each of them.
 
 <a name="channels"></a>
 ### Channels

@@ -177,7 +177,7 @@ func Store(r *web.Request) *web.Response {
 <a name="failures"></a>
 ### Failures
 
-When a listener returns an error, the event's remaining listeners don't run, and `Dispatch` returns that error. The handler above passes it to `web.Fail`, which responds with an [error](errors.md). The order is already saved, so to keep a failing listener from failing the request, report its error instead:
+When a listener returns an error, the event's remaining listeners don't run, and `Dispatch` returns that error. A failed [broadcast](broadcasting.md#dispatching-broadcast-events) is the exception: the listeners still run, and `Dispatch` returns the broadcast's error joined with theirs. The handler above passes it to `web.Fail`, which responds with an [error](errors.md). The order is already saved, so to keep a failing listener from failing the request, report its error instead:
 
 ```go
 placed := events.OrderPlaced{OrderID: order.ID, Email: order.Email, Total: order.Total}
