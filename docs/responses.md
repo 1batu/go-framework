@@ -204,7 +204,7 @@ return web.File("storage/reports/summary.pdf")
 Both `web.File` and `web.Download` take the content type from the file's extension, and answer range requests, so a browser can seek within a video and resume a download that was cut off. When a file has no extension, set its type yourself:
 
 ```go
-return web.File("storage/avatars/" + strconv.FormatInt(user.ID, 10)).WithHeader("Content-Type", "image/png")
+return web.File("storage/avatars/"+strconv.FormatInt(user.ID, 10)).WithHeader("Content-Type", "image/png")
 ```
 
 For a file you wrote only for this response, such as a temporary export, remove it once it's sent with `r.OnFinish`:
@@ -260,41 +260,7 @@ func Download(r *web.Request) *web.Response {
 }
 ```
 
-For a large export, `web.StreamDownload` takes a function that writes the file as it's sent, as [`web.Stream`](#streamed-responses) does, so the whole file never needs to fit in memory:
-
-```go
-package users
-
-import (
-	"encoding/csv"
-	"io"
-
-	"github.com/laravel/go-framework/model"
-	"github.com/laravel/go-framework/web"
-
-	"app/models"
-)
-
-func Export(r *web.Request) *web.Response {
-	users := model.Query[models.User](r.DB()).LazyByID(r.Context(), 1000)
-
-	return web.StreamDownload("users.csv", func(w io.Writer) error {
-		rows := csv.NewWriter(w)
-		for user, err := range users {
-			if err != nil {
-				return err
-			}
-			if err := rows.Write([]string{user.Name, user.Email}); err != nil {
-				return err
-			}
-		}
-
-		rows.Flush()
-
-		return rows.Error()
-	})
-}
-```
+For an export too large to hold in memory, use [`web.StreamDownload`](#streamed-responses), which writes the file as it's sent.
 
 <a name="streamed-responses"></a>
 ## Streamed responses
@@ -334,6 +300,16 @@ func Export(r *web.Request) *web.Response {
 		return rows.Error()
 	}).WithHeader("Content-Type", "text/csv")
 }
+```
+
+To have the browser save the stream as a file, such as `posts.csv`, use `web.StreamDownload` in place of `web.Stream`. It takes the file's name first, and the same function:
+
+```go
+return web.StreamDownload("posts.csv", func(w io.Writer) error {
+	// Write the rows as above...
+
+	return nil
+})
 ```
 
 Laravel calls the function after your handler has returned and the middleware has finished, so keep these in mind:
@@ -438,7 +414,19 @@ func Count(r *web.Request) *web.Response {
 }
 ```
 
-An event's `Data` is sent as it is when it's a string or a `[]byte`, and as JSON otherwise. A [view](views.md) is rendered as HTML, so a page can add a row as each task arrives, as in `web.Event{Name: "task-added", Data: views.TaskRow(task)}`. The stream ends when the iterator returns. Make the iterator stop when `r.Context()` is done, as the example does, or it keeps running after the visitor leaves.
+An event's `Data` is sent as it is when it's a string or a `[]byte`, and as JSON otherwise. A [view](views.md) is rendered as HTML, so a page can add a row as each post is published, as in `web.Event{Name: "post-published", Data: views.PostRow(post)}`. The stream ends when the iterator returns. Make the iterator stop when `r.Context()` is done, as the example does, or it keeps running after the visitor leaves.
+
+An event without a `Name` is an `update` event, which the `useEventStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads. The hook sends a `GET` request, as `EventSource` does, and joins the events' data in `message` as they arrive:
+
+```tsx
+import { useEventStream } from "@laravel/stream-react";
+
+export default function Summary() {
+    const { message } = useEventStream("/posts/summary");
+
+    return <p>{message}</p>;
+}
+```
 
 <a name="responses-of-your-own"></a>
 ## Responses of your own
