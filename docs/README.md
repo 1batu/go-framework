@@ -36,6 +36,7 @@ import (
 | `db` | Database connections, raw queries, transactions, the query builder, the schema builder, and migrations. |
 | `db/postgres`, `db/mysql`, `db/sqlite` | The database drivers. |
 | `model` | Models, which read and write a table's rows as structs. |
+| `event`, `eventtest` | Events, their listeners, and the event fake. |
 | `config` | Configuration and environment variables. |
 | `webtest`, `laraveltest` | The test client. |
 
@@ -73,6 +74,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 
 - [Cache](cache.md)
 - [Console](console.md)
+- [Events](events.md)
 - [Package development](packages.md)
 - [Rate limiting](rate-limiting.md)
 

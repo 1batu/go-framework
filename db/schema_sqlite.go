@@ -375,7 +375,7 @@ func (d *DB) sqliteWithoutForeignKeys(ctx context.Context, check bool, fn func(t
 	if err != nil {
 		return d.wrap("begin", err)
 	}
-	tx := &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: sqlTx, depth: 1}
+	tx := &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: sqlTx, depth: 1, frame: &frame{}, events: d.events}
 
 	defer func() {
 		if recovered := recover(); recovered != nil {

@@ -806,3 +806,148 @@ func TestChunkingByIDReplacesTheQuerysOrder(t *testing.T) {
 		}
 	})
 }
+
+func TestAfterCommitWaitsForTheOutermostCommit(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		var ran []string
+		record := func(name string) func(context.Context) error {
+			return func(context.Context) error {
+				ran = append(ran, name)
+				return nil
+			}
+		}
+		failed := errors.New("failed")
+
+		if err := conn.AfterCommit(ctx, record("outside")); err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.AfterCommit(ctx, func(context.Context) error { return failed }); !errors.Is(err, failed) {
+			t.Errorf("outside a transaction, AfterCommit returned %v, want fn's error", err)
+		}
+
+		err := conn.Transaction(ctx, func(tx *db.DB) error {
+			if err := tx.AfterCommit(ctx, record("outer")); err != nil {
+				return err
+			}
+			if err := tx.Transaction(ctx, func(tx *db.DB) error { return tx.AfterCommit(ctx, record("released savepoint")) }); err != nil {
+				return err
+			}
+			_ = tx.Transaction(ctx, func(tx *db.DB) error {
+				if err := tx.AfterCommit(ctx, record("rolled-back savepoint")); err != nil {
+					return err
+				}
+				return failed
+			})
+			if len(ran) != 1 {
+				t.Errorf("before the commit, ran %v", ran)
+			}
+			return tx.AfterCommit(ctx, record("after the savepoints"))
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Transaction(ctx, func(tx *db.DB) error {
+			if err := tx.AfterCommit(ctx, record("rolled-back transaction")); err != nil {
+				return err
+			}
+			return failed
+		})
+		if diff := cmp.Diff([]string{"outside", "outer", "released savepoint", "after the savepoints"}, ran); diff != "" {
+			t.Errorf("ran (-want +got):\n%s", diff)
+		}
+
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.AfterCommit(ctx, record("too late")); err == nil {
+			t.Error("AfterCommit on a rolled-back transaction succeeded, want an error")
+		}
+	})
+}
+
+func TestAfterCommitFailuresReturnFromTheCommittedTransaction(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		failed := errors.New("the email failed")
+		skipped := true
+
+		err := conn.Transaction(ctx, func(tx *db.DB) error {
+			if _, err := tx.Table("dbtest_posts").Where("title", "=", "Hello").Update(ctx, db.Values{"title": "Committed"}); err != nil {
+				return err
+			}
+			if err := tx.AfterCommit(ctx, func(context.Context) error { return failed }); err != nil {
+				return err
+			}
+			return tx.AfterCommit(ctx, func(context.Context) error {
+				skipped = false
+				return nil
+			})
+		})
+
+		afterCommit, ok := errors.AsType[*db.AfterCommitError](err)
+		if !ok || !errors.Is(afterCommit, failed) {
+			t.Fatalf("the transaction returned %v, want an *AfterCommitError with the email's error", err)
+		}
+		if !skipped {
+			t.Error("the work after the failure ran, want it skipped")
+		}
+		count, err := conn.Table("dbtest_posts").Where("title", "=", "Committed").Count(ctx)
+		if err != nil || count != 1 {
+			t.Errorf("found %d committed posts (%v), want the transaction's write kept", count, err)
+		}
+	})
+}
+
+func TestAfterCommitOnACommittedCopyRunsWhenItsSavepointsAreReleased(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		committed := tx.AsCommitted()
+
+		ran := 0
+		count := func(context.Context) error {
+			ran++
+			return nil
+		}
+		if err := committed.AfterCommit(ctx, count); err != nil || ran != 1 {
+			t.Errorf("AfterCommit on the copy ran %d times (%v), want once at once", ran, err)
+		}
+		err = committed.Transaction(ctx, func(tx *db.DB) error {
+			if err := tx.AfterCommit(ctx, count); err != nil {
+				return err
+			}
+			if ran != 1 {
+				t.Errorf("in the savepoint, the work ran before its release")
+			}
+			return nil
+		})
+		if err != nil || ran != 2 {
+			t.Errorf("after the savepoint, ran %d times (%v), want the work run at its release", ran, err)
+		}
+	})
+}
+
+func TestACommittedTransactionDoesntRetryWhenItsAfterCommitWorkDeadlocks(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		attempts := 0
+		err := conn.TransactionWithAttempts(ctx, 3, func(tx *db.DB) error {
+			attempts++
+			return tx.AfterCommit(ctx, func(context.Context) error {
+				return &db.QueryError{SQL: "update dbtest_posts set votes = 1", Err: errors.New("deadlock"), Failure: db.Deadlock}
+			})
+		})
+		if _, ok := errors.AsType[*db.AfterCommitError](err); !ok || attempts != 1 {
+			t.Errorf("the transaction ran %d times and returned %v, want 1 run and an *AfterCommitError", attempts, err)
+		}
+	})
+}

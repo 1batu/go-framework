@@ -18,6 +18,7 @@ import (
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/urls"
 )
@@ -618,4 +619,14 @@ func (r *Request) OnFinish(clean func()) {
 	if finished {
 		clean()
 	}
+}
+
+// Events returns the application's event dispatcher:
+//
+//	err := r.Events().Dispatch(r.Context(), events.OrderPlaced{OrderID: order.ID})
+//
+// Inside a transaction, dispatch from tx.Events() instead, so the
+// listeners wait for the commit.
+func (r *Request) Events() *event.Dispatcher {
+	return r.DB().Events()
 }

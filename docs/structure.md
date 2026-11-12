@@ -30,6 +30,7 @@ The root of a new application holds these files and directories:
 | `commands/` | Your [console commands](console.md#writing-commands). |
 | `database/` | The migrations that create and change your tables. |
 | `handlers/` | The functions that answer requests, in a package for each part of your application. |
+| `listeners/` | Your [event listeners](events.md#defining-listeners). |
 | `models/` | The structs that stand for your tables. |
 | `public/` | Files that browsers load directly, such as the favicon and your built assets. |
 | `resources/` | Your frontend: page components, CSS, and images, and the views. |
@@ -73,6 +74,7 @@ import (
 
 	"app/commands"
 	"app/database/migrations"
+	"app/listeners"
 	"app/routes"
 )
 
@@ -86,6 +88,7 @@ func Options() laravel.Options {
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
 		Commands:   commands.All,
+		Listeners:  listeners.All,
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			m.Web.Append(inertia.Middleware{
 				Share:     share,
@@ -128,6 +131,11 @@ handlers/
 ```
 
 The skeleton's `welcome` package renders the `Welcome` page component with `inertia.Render`.
+
+<a name="the-listeners-directory"></a>
+### The `listeners` directory
+
+`listeners` holds your [event listeners](events.md), one file each, and `listeners.go`, which lists them in `All`. The skeleton starts with an empty list.
 
 <a name="the-models-directory"></a>
 ### The `models` directory

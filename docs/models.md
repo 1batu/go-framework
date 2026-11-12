@@ -24,6 +24,8 @@
 - [Models in transactions](#models-in-transactions)
 - [Hooks](#hooks)
     - [Which writes run hooks](#which-writes-run-hooks)
+- [Events](#events)
+    - [Muting events](#muting-events)
 
 <a name="introduction"></a>
 ## Introduction
@@ -719,4 +721,73 @@ Hooks run for the writes of one model. Query writes and `model.Upsert` change ro
 | `model.FirstOrCreate` and `model.UpdateOrCreate` | `Creating` when they insert, and `UpdateOrCreate` runs `Updating` when it finds the row |
 | `model.Update` and `model.Save` | `Updating` |
 | `model.Delete` | `Deleting` |
+| `model.Upsert`, and `Update` and `Delete` on a query | None |
+
+<a name="events"></a>
+## Events
+
+Hooks run inside a write. Sometimes you want to react to a write without changing the code that makes it, such as to send a welcome email when a user signs up. After each write of one model, Laravel dispatches an [event](events.md) through the database the write was given: `model.Created`, `model.Updated`, or `model.Deleted`, each with the model's type. Register a listener for one in `listeners.All`, as for any other event:
+
+```go
+// listeners/send_welcome_email.go
+package listeners
+
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/model"
+
+	"app/models"
+)
+
+func SendWelcomeEmail(ctx context.Context, app *laravel.App, e model.Created[models.User]) error {
+	// Send the welcome email to e.Model.Email...
+
+	return nil
+}
+```
+
+Each event has a `Model` field. `Created` and `Updated` hold the row as the database stored it, and `Deleted` holds the model whose row is gone. Inside a [transaction](#models-in-transactions), the listener waits until the transaction commits, and doesn't run after a rollback, so the email never goes out for a user who doesn't exist. A listener registered with [`laravel.ListenAtDispatch`](events.md#running-listeners-in-the-transaction) runs during the write instead, so its own writes roll back with the transaction.
+
+`Updated` also has `Changes`, the columns whose values the write changed, each with its `Column` name and its `Old` and `New` values. `Changed` finds one column's change:
+
+```go
+func VerifyNewEmail(ctx context.Context, app *laravel.App, e model.Updated[models.User]) error {
+	if change, ok := e.Changed("email"); ok {
+		previous := change.Old.(string)
+
+		// Tell the previous address about the change...
+		_ = previous
+	}
+
+	return nil
+}
+```
+
+`model.Update` knows each column's old value from the model you pass. `model.Save` writes every column, so when `Updated` has a listener, it reads the row first, in a transaction with the update, to find which columns changed.
+
+<a name="muting-events"></a>
+### Muting events
+
+To write without dispatching events, such as in a seeder that shouldn't send email, pass the writes a database from `WithoutEvents`. Hooks still run, so a slug that `Creating` sets is still written:
+
+```go
+quiet := tx.WithoutEvents()
+
+for _, user := range users {
+	if err := model.Create(ctx, quiet, &user); err != nil {
+		return err
+	}
+}
+```
+
+Events follow the same rule as hooks: the writes of one model dispatch them, and query writes and `model.Upsert` don't.
+
+| Write | Event |
+| --- | --- |
+| `model.Create` | `Created` |
+| `model.FirstOrCreate` and `model.UpdateOrCreate` | `Created` when they insert, and `UpdateOrCreate` dispatches `Updated` when it finds the row |
+| `model.Update` and `model.Save` | `Updated` |
+| `model.Delete` | `Deleted` |
 | `model.Upsert`, and `Update` and `Delete` on a query | None |

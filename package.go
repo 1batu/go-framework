@@ -44,6 +44,8 @@ type Registrar struct {
 	assets     map[string]fs.FS
 	commands   []Command
 
+	listeners []Listener
+
 	// problems are the mistakes found while the current package
 	// registers, such as a namespace another package has.
 	problems []error
@@ -99,6 +101,12 @@ func (r *Registrar) Assets(namespace string, files fs.FS) {
 // its own. An application command of the same name replaces the package's.
 func (r *Registrar) Commands(commands ...Command) {
 	r.commands = append(r.commands, commands...)
+}
+
+// Listeners adds event listeners, which run before the application's own
+// listeners of the same events.
+func (r *Registrar) Listeners(listeners ...Listener) {
+	r.listeners = append(r.listeners, listeners...)
 }
 
 func (r *Registrar) namespace(kind string, into map[string]fs.FS, namespace string, files fs.FS) {
