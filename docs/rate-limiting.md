@@ -88,7 +88,14 @@ When a route has throttles from several groups, each one counts the request. To 
 <a name="who-a-throttle-counts"></a>
 ### Who a throttle counts
 
-A throttle counts each client by IP address, as your [trusted proxies](middleware.md#trusting-proxies) report it. Behind a load balancer, name the balancer as a trusted proxy, or every request counts as the balancer's.
+A throttle counts each logged-in user's requests together, from any device or IP address. It counts each guest by IP address, as your [trusted proxies](middleware.md#trusting-proxies) report it. Behind a load balancer, name the balancer as a trusted proxy, or every guest counts as the balancer.
+
+The logged-in user comes from the session, or from a [request guard](authentication.md#authenticating-requests-without-a-session), such as one that reads API tokens. A request guard authenticates the user in its own middleware, so put the throttle after `auth.Via`. Otherwise the throttle runs first and counts every request by IP address:
+
+```go
+route.Middleware(auth.Via(apitokens.User), middleware.Throttle{Limit: rate.PerMinute(60)}).
+	Get("/me", users.Me)
+```
 
 <a name="several-limits"></a>
 ### Several limits
@@ -224,20 +231,20 @@ Sometimes only some outcomes should count, such as failed logins. To check the l
 This login handler allows 5 failed attempts a minute for each email address and IP address, and forgets the failures once the user logs in:
 
 ```go
-package auth
+package sessions
 
 import (
+	"errors"
 	"strings"
 
+	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
-
-	"app/store"
 )
 
-var login = rate.PerMinute(5)
+var failedLogins = rate.PerMinute(5)
 
 type Login struct {
 	Email    string `json:"email"`
@@ -258,25 +265,24 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	key := "login:" + strings.ToLower(form.Email) + "|" + r.IP()
-	if _, err := rate.Check(r.Context(), r.Cache(), key, login); err != nil {
+	if _, err := rate.Check(r.Context(), r.Cache(), key, failedLogins); err != nil {
 		return web.Fail(err)
 	}
 
-	user, err := store.Attempt(r.Context(), form.Email, form.Password)
-	if err != nil {
-		if hitErr := rate.Hit(r.Context(), r.Cache(), key, login); hitErr != nil {
-			return web.Fail(hitErr)
+	if err := auth.Attempt(r, form.Email, form.Password, false); err != nil {
+		if _, failed := errors.AsType[*web.InputError](err); failed {
+			if hitErr := rate.Hit(r.Context(), r.Cache(), key, failedLogins); hitErr != nil {
+				return web.Fail(hitErr)
+			}
 		}
 		return web.Fail(err)
 	}
 
-	if err := rate.Clear(r.Context(), r.Cache(), key, login); err != nil {
+	if err := rate.Clear(r.Context(), r.Cache(), key, failedLogins); err != nil {
 		return web.Fail(err)
 	}
-	r.Session().Regenerate()
-	r.Session().Put("user_id", user.ID)
 
-	return web.Redirect("/dashboard")
+	return auth.RedirectIntended("/dashboard")
 }
 ```
 

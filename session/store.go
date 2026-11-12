@@ -42,6 +42,15 @@ type Write struct {
 	// UserAgent is the request's User-Agent header, up to its first 500
 	// characters.
 	UserAgent string
+	// UserID is the logged-in user's ID, as the session holds it at
+	// [UserIDKey], or "" for a guest.
+	UserID string
+}
+
+// UserSessions is a [Store] that knows each session's user, so it can end a
+// user's other sessions when they change their password.
+type UserSessions interface {
+	DestroyOthers(ctx context.Context, userID, except string) error
 }
 
 // A GarbageCollector is a [Store] that must be asked to remove its expired

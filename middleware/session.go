@@ -184,6 +184,14 @@ func (d *storeDriver) save(r *web.Request, s *session.Session) (string, error) {
 		}
 	}
 
+	if userID := s.OthersDestroyed(); userID != "" {
+		if sessions, ok := d.store.(session.UserSessions); ok {
+			if err := sessions.DestroyOthers(r.Context(), userID, s.ID()); err != nil {
+				return "", err
+			}
+		}
+	}
+
 	payload := s.Encode()
 	if d.encrypter != nil {
 		encrypted, err := d.encrypter.EncryptString(string(payload))
@@ -199,6 +207,7 @@ func (d *storeDriver) save(r *web.Request, s *session.Session) (string, error) {
 		IP:        r.IP(),
 		UserAgent: truncate(r.UserAgent(), 500),
 	}
+	write.UserID, _ = session.Value[string](s, session.UserIDKey)
 
 	return s.ID(), d.store.Write(r.Context(), s.ID(), payload, write)
 }

@@ -10,6 +10,7 @@
 - [Displaying errors and old input](#errors-and-old-input)
     - [Pages with several forms](#pages-with-several-forms)
 - [Rules from the request](#rules-from-the-request)
+    - [Authorizing the request](#authorizing-the-request)
     - [Adding errors after validation](#adding-errors-after-validation)
     - [Responding to invalid input yourself](#responding-to-invalid-input-yourself)
 - [Filters that ignore bad values](#lenient-input)
@@ -21,6 +22,7 @@
     - [Formats](#formats)
     - [Files](#files)
     - [Database records](#database-records)
+    - [Current password](#current-password)
 - [Conditional rules](#conditional-rules)
 - [Nested objects and lists](#nested-objects-and-lists)
 - [Custom messages and labels](#custom-messages-and-labels)
@@ -320,6 +322,46 @@ func Update(r *web.Request) *web.Response {
 ```
 
 The same approach covers any rule that only applies sometimes. An `if` before the call is a conditional rule. It also covers a rule that needs a value from the request, such as the row that [`Unique`](#ignoring-a-row) should ignore.
+
+<a name="authorizing-the-request"></a>
+### Authorizing the request
+
+An update form should check that the user may change the record before it checks the input. Give the form type an `Authorize` method, and `Validate` calls it first. When it returns an error, `Validate` returns that error without validating the input, so the user gets its response rather than validation errors:
+
+```go
+package teams
+
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+type RenameTeam struct {
+	Name string `json:"name"`
+}
+
+func (RenameTeam) Authorize(r *web.Request) error {
+	user, err := auth.User[models.User](r)
+	if err != nil {
+		return err
+	}
+	if user == nil || !user.IsTeamAdmin {
+		return auth.Deny("Only team admins can rename a team.")
+	}
+
+	return nil
+}
+
+func (RenameTeam) Rules() validation.Rules {
+	return validation.Rules{"name": {rule.Required, rule.Max(255)}}
+}
+```
+
+Two answers are common enough to have their own functions. `auth.Authenticated(r)` lets any logged-in user submit the form, and sends a guest to the login page, or gives a `401` to a request that expects JSON. `auth.Authorize(r, ability)` checks one of your [abilities](authorization.md#authorizing-a-form).
 
 <a name="adding-errors-after-validation"></a>
 ### Adding errors after validation
@@ -726,6 +768,27 @@ func Store(r *web.Request) *web.Response {
 ```
 
 The conditions sit in parentheses after the column's, so an `OrWhere` in the function can't widen the rule to other values.
+
+<a name="current-password"></a>
+### Current password
+
+`auth.CurrentPassword` checks that the field matches the logged-in user's password. Use it on forms that change a user's password or email address:
+
+```go
+type UpdatePassword struct {
+	CurrentPassword string `json:"current_password"`
+	Password        string `json:"password"`
+}
+
+func (UpdatePassword) Rules() validation.Rules {
+	return validation.Rules{
+		"current_password": {rule.Required, auth.CurrentPassword},
+		"password":         {rule.Required, rule.Min(8), rule.Max(72), rule.Confirmed},
+	}
+}
+```
+
+The rule fails with "The password is incorrect." for a wrong password and for a guest. It reads the user from the session or a [request guard](authentication.md#authenticating-requests-without-a-session), so it works on routes that run either.
 
 <a name="conditional-rules"></a>
 ## Conditional rules

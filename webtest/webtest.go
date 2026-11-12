@@ -19,6 +19,7 @@ package webtest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"io"
 	"maps"
@@ -26,6 +27,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +41,8 @@ type Client struct {
 	t       testing.TB
 	handler http.Handler
 	header  http.Header
+	// contexts change each request's context, in order.
+	contexts []func(ctx context.Context) context.Context
 	// cookies holds the plain cookies from [Client.WithCookie], escaped.
 	cookies map[string]string
 	// jar holds the cookies that responses set, as the browser holds them.
@@ -67,6 +71,16 @@ func (c *Client) WithHeader(key, value string) *Client {
 	clone := *c
 	clone.header = c.header.Clone()
 	clone.header.Set(key, value)
+
+	return &clone
+}
+
+// WithContext returns a client that changes each request's context with
+// change, such as to add a value the application reads. It shares its
+// cookies with c.
+func (c *Client) WithContext(change func(ctx context.Context) context.Context) *Client {
+	clone := *c
+	clone.contexts = append(slices.Clip(c.contexts), change)
 
 	return &clone
 }
@@ -224,6 +238,10 @@ func (c *Client) Do(request *http.Request) *Response {
 		if _, given := c.cookies[name]; given {
 			plain = append(plain, name)
 		}
+	}
+
+	for _, change := range c.contexts {
+		request = request.WithContext(change(request.Context()))
 	}
 
 	var captured web.Captured

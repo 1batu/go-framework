@@ -124,3 +124,39 @@ func TestTheDatabaseStoreKeepsADestroyedSessionDestroyed(t *testing.T) {
 		}
 	})
 }
+
+func TestTheDatabaseStoreEndsAUsersOtherSessions(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB, store *session.DatabaseStore) {
+		ctx := t.Context()
+		current, other, someoneElse, guest := session.NewID(), session.NewID(), session.NewID(), session.NewID()
+		for id, user := range map[string]string{current: "7", other: "7", someoneElse: "8", guest: ""} {
+			if err := store.Write(ctx, id, []byte(`{}`), session.Write{UserID: user}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if err := store.DestroyOthers(ctx, "7", current); err != nil {
+			t.Fatal(err)
+		}
+
+		var rows []struct {
+			ID     string
+			UserID *int64
+		}
+		if err := conn.Table("sessiontest_sessions").Select("id", "user_id").Get(ctx, &rows); err != nil {
+			t.Fatal(err)
+		}
+		left := map[string]any{}
+		for _, row := range rows {
+			if row.UserID == nil {
+				left[row.ID] = nil
+			} else {
+				left[row.ID] = *row.UserID
+			}
+		}
+		want := map[string]any{current: int64(7), someoneElse: int64(8), guest: nil}
+		if len(left) != len(want) || left[current] != want[current] || left[someoneElse] != want[someoneElse] || left[guest] != nil {
+			t.Errorf("the table holds %v, want %v", left, want)
+		}
+	})
+}

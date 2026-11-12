@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/web"
 )
@@ -14,7 +15,10 @@ import (
 //	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(60)}).
 //		Post("/messages", messages.Store)
 //
-// It counts each client by IP address, as the trusted proxies report it. A
+// It counts each logged-in user's requests together, from any device or IP
+// address, and each guest by IP address, as the trusted proxies report it.
+// The user comes from auth.Session or a request guard's auth.Via, so put the
+// throttle after auth.Via on a route that has one. A
 // request over the limit doesn't reach the handler: it gets a 429 with a
 // Retry-After header. Every response says how many requests are left, in
 // X-RateLimit-Limit and X-RateLimit-Remaining.
@@ -44,7 +48,11 @@ func (m Throttle) Handle(r *web.Request, next web.Next) *web.Response {
 		limit = rate.PerMinute(60)
 	}
 
-	quota, err := rate.Attempt(r.Context(), r.Cache(), m.key(r, limit), limit, m.And...)
+	key, err := m.key(r, limit)
+	if err != nil {
+		return web.Fail(err)
+	}
+	quota, err := rate.Attempt(r.Context(), r.Cache(), key, limit, m.And...)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -63,7 +71,7 @@ func (m Throttle) Handle(r *web.Request, next web.Next) *web.Response {
 }
 
 // key names whose requests count together.
-func (m Throttle) key(r *web.Request, limit rate.Limit) string {
+func (m Throttle) key(r *web.Request, limit rate.Limit) (string, error) {
 	var key strings.Builder
 	key.WriteString("throttle:" + limit.String())
 	for _, more := range m.And {
@@ -72,11 +80,15 @@ func (m Throttle) key(r *web.Request, limit rate.Limit) string {
 	if m.Bucket != "" {
 		key.WriteString("|bucket:" + strconv.Quote(m.Bucket))
 	}
-	if m.Global {
+	user, err := auth.ID(r)
+	switch {
+	case m.Global:
 		key.WriteString("|global")
-	} else {
+	case user != "":
+		key.WriteString("|user:" + user)
+	default:
 		key.WriteString("|ip:" + r.IP())
 	}
 
-	return key.String()
+	return key.String(), err
 }

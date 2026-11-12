@@ -42,7 +42,13 @@ type Session struct {
 	id        string
 	destroyed []string
 	payload   payload
+	// othersOf is the user whose other sessions this request ends, or "".
+	othersOf string
 }
+
+// UserIDKey is the key of the logged-in user's ID, which package auth keeps
+// as text. [DatabaseStore] records it in the user_id column.
+const UserIDKey = "_auth.web.id"
 
 // payload is what a store keeps for a session: everything but its ID.
 type payload struct {
@@ -410,6 +416,26 @@ func (s *Session) Destroyed() []string {
 	defer s.mu.Unlock()
 
 	return slices.Clone(s.destroyed)
+}
+
+// DestroyOtherSessions asks the store to end every other session of the
+// user whose ID is userID when this request saves the session, as when the
+// user changes their password. Only a store that is a [UserSessions] can
+// find a user's sessions.
+func (s *Session) DestroyOtherSessions(userID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.othersOf = userID
+}
+
+// OthersDestroyed returns the user ID that [Session.DestroyOtherSessions]
+// was given, or "". StartSession reads it.
+func (s *Session) OthersDestroyed() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.othersOf
 }
 
 // PreviousURL returns the URL of the last page the visitor loaded, or "".
