@@ -476,6 +476,8 @@ func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) 
 		URL:            cfg.Database.URL,
 		BasePath:       cfg.App.BasePath,
 		MaxConnections: cfg.Database.MaxConnections,
+		ReadHosts:      cfg.Database.ReadHosts,
+		Sticky:         cfg.Database.Sticky,
 		Logger:         logger,
 	}, drivers...)
 }
@@ -496,6 +498,8 @@ func openConnections(cfg *config.Config, logger *slog.Logger, drivers []db.Drive
 			URL:            connection.URL,
 			BasePath:       cfg.App.BasePath,
 			MaxConnections: connection.MaxConnections,
+			ReadHosts:      connection.ReadHosts,
+			Sticky:         connection.Sticky,
 			Logger:         logger,
 		}, drivers...)
 		if err != nil {

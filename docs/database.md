@@ -20,6 +20,7 @@
 - [Queries outside a request](#queries-outside-a-request)
 - [Using more than one database](#using-more-than-one-database)
     - [Opening databases at runtime](#opening-databases-at-runtime)
+- [Read and write connections](#read-and-write-connections)
 - [Logging queries](#logging-queries)
 - [Using database/sql directly](#using-databasesql-directly)
 - [Testing](#testing)
@@ -630,6 +631,36 @@ func (d *Databases) For(url string) (*db.DB, error) {
 ```
 
 A `*db.DB` is a pool of connections, so open each database once and reuse it, as `For` does. Opening one for each request would leave its connections open. Like a configured connection, `db.Open` doesn't connect until the first query.
+
+<a name="read-and-write-connections"></a>
+## Read and write connections
+
+As your traffic grows, you may want to send `select` statements to read replicas and every write to your primary database. List the replicas' hosts in `DB_READ_HOSTS`:
+
+```ini
+DATABASE_URL=postgres://app:secret@primary.internal/app
+DB_READ_HOSTS=replica-1.internal,replica-2.internal:5433
+DB_STICKY=true
+```
+
+Each replica connects with `DATABASE_URL`'s credentials, database, and options, and changes only the host. Laravel picks a replica at random for each select. A named connection takes the same settings as the `ReadHosts` and `Sticky` fields of its `config.Connection`.
+
+Laravel routes each query by its SQL. A select outside a transaction reads from a replica. Every other statement, including an `insert ... returning`, and every query in a transaction, uses the primary. Raw queries, the query builder, and models all follow these rules, so your handlers don't change.
+
+Replicas can lag a moment behind the primary, so a page that saves a form and then reads the row back might not find it yet. With `DB_STICKY` on, once a request, console command, or queued job writes to a connection, its later reads use the primary, and it reads its own writes. To read one query from the primary, such as a row another request has just written, call `Writer`:
+
+```go
+var order Order
+err := r.DB().Writer().Table("orders").Find(r.Context(), &order, id)
+```
+
+To send every read to the primary for the rest of the request, call `db.ReadFromWriter` with the request's context:
+
+```go
+db.ReadFromWriter(r.Context())
+```
+
+`db.TrackWrites` gives a context of your own a fresh record of writes, for a unit of work that runs outside a request, a command, or a job, such as each message a long-running consumer handles.
 
 <a name="logging-queries"></a>
 ## Logging queries

@@ -19,6 +19,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/terminal"
 )
 
@@ -66,6 +67,7 @@ func Run(options Options) {
 // before the program starts other goroutines.
 func (a *App) Run(ctx context.Context) error {
 	slog.SetDefault(a.kernel.Logger)
+	ctx = db.TrackWrites(ctx)
 
 	if err := config.ReadEnv(a.root).Export(); err != nil {
 		return err

@@ -276,3 +276,45 @@ func TestAStoreOnAConnectionThatIsntConfiguredDoesntStart(t *testing.T) {
 		}
 	}
 }
+
+func TestStickyConnectionsReadTheirOwnWritesForTheRestOfTheRequest(t *testing.T) {
+	writerURL, replicaURL := os.Getenv("OMEGA_TEST_MYSQL_URL"), os.Getenv("OMEGA_TEST_MARIADB_URL")
+	if writerURL == "" || replicaURL == "" {
+		t.Skip("OMEGA_TEST_MYSQL_URL and OMEGA_TEST_MARIADB_URL name the writer and the replica")
+	}
+	replica, err := url.Parse(replicaURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The replica is the MariaDB server, whose version says so.
+	onReplica := func(r *web.Request) bool {
+		var mariadb bool
+		if err := r.Connection("primary").SelectOne(r.Context(), &mariadb, "select @@version like '%MariaDB%'"); err != nil {
+			t.Fatal(err)
+		}
+		return mariadb
+	}
+	reads := func(r *web.Request) *web.Response {
+		before := onReplica(r)
+		if _, err := r.Connection("primary").Exec(r.Context(), "do 1"); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.JSON(map[string]bool{"before": before, "after": onReplica(r)})
+	}
+	options := laravel.Options{
+		Routes:  laravel.Routes{API: func(route *routing.Router, _ *config.Config) { route.Get("/reads", reads) }},
+		Drivers: []db.Driver{sqlite.Driver, mysql.Driver},
+		Config:  laraveltest.Config(),
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	options.Config.Database.Connections = map[string]config.Connection{
+		"primary": {URL: writerURL, ReadHosts: []string{replica.Host}, Sticky: true},
+	}
+
+	client := laraveltest.New(t, options)
+	for range 2 {
+		client.Get("/api/reads").AssertOK().AssertJSON(map[string]bool{"before": true, "after": false})
+	}
+}

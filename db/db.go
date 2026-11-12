@@ -128,6 +128,14 @@ type Config struct {
 	// Logger receives each query at the debug level, with its SQL and how
 	// long it took, but not its values. Nil logs nothing.
 	Logger *slog.Logger
+	// ReadHosts are read replicas, such as replica-1:5432. Selects outside a
+	// transaction go to one of them at random, and every other statement
+	// goes to URL's host. A replica connects with URL's credentials,
+	// database, and options. Empty sends every query to URL.
+	ReadHosts []string
+	// Sticky sends a request's or command's reads to the writer once it
+	// has written, so it reads its own writes while the replicas catch up.
+	Sticky bool
 	// StatementSavepoints runs each statement of a PostgreSQL transaction
 	// after a savepoint, so a statement that fails leaves the transaction
 	// usable, as it does on MySQL and SQLite. It costs a round trip a
@@ -157,7 +165,10 @@ func cmpOr[T comparable](value, fallback T) T {
 // from [DB.Transaction] or [DB.Begin]. A *DB is safe for concurrent use,
 // except that a transaction runs one query at a time.
 type DB struct {
-	pool    *sql.DB
+	pool *sql.DB
+	// readers are the read replicas' pools, or none.
+	readers []*sql.DB
+	sticky  bool
 	dialect Dialect
 	driver  Driver
 	logger  *slog.Logger
@@ -189,8 +200,13 @@ func Open(cfg Config, drivers ...Driver) (*DB, error) {
 			if err != nil {
 				return nil, err
 			}
+			readers, err := openReaders(cfg, driver)
+			if err != nil {
+				_ = pool.Close()
+				return nil, err
+			}
 
-			return &DB{pool: pool, dialect: dialect, driver: driver, logger: cfg.Logger, statementSavepoints: cfg.StatementSavepoints && dialect == Postgres}, nil
+			return &DB{pool: pool, readers: readers, sticky: cfg.Sticky, dialect: dialect, driver: driver, logger: cfg.Logger, statementSavepoints: cfg.StatementSavepoints && dialect == Postgres}, nil
 		}
 		schemes = append(schemes, driver.Schemes()...)
 	}
@@ -233,14 +249,18 @@ func (f failing) Driver() driver.Driver { return f }
 
 func (f failing) Open(string) (driver.Conn, error) { return nil, f.err }
 
-// Close closes the pool. Closing a transaction does nothing: commit it or
-// roll it back.
+// Close closes the pool and its read replicas' pools. Closing a
+// transaction does nothing: commit it or roll it back.
 func (d *DB) Close() error {
 	if d.pool == nil || d.tx != nil {
 		return nil
 	}
+	errs := []error{d.pool.Close()}
+	for _, reader := range d.readers {
+		errs = append(errs, reader.Close())
+	}
 
-	return d.pool.Close()
+	return errors.Join(errs...)
 }
 
 // Dialect returns the SQL the database speaks.
@@ -249,8 +269,8 @@ func (d *DB) Dialect() Dialect {
 }
 
 // Pool returns the underlying pool, for a library that needs a *sql.DB, or
-// nil when the database is [Unavailable]. Its queries don't join a
-// transaction this DB is on.
+// nil when the database is [Unavailable]. It's the writer's pool. Its
+// queries don't join a transaction this DB is on.
 func (d *DB) Pool() *sql.DB {
 	return d.pool
 }
@@ -307,6 +327,7 @@ func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 		d.guard(ctx)
 		result, err = d.tx.ExecContext(ctx, query, args...)
 	} else {
+		d.wrote(ctx)
 		result, err = d.pool.ExecContext(ctx, query, args...)
 	}
 
@@ -326,7 +347,7 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 		d.guard(ctx)
 		rows, err = d.tx.QueryContext(ctx, query, args...)
 	} else {
-		rows, err = d.pool.QueryContext(ctx, query, args...)
+		rows, err = d.reader(ctx, query).QueryContext(ctx, query, args...)
 	}
 
 	return rows, d.finish(ctx, query, start, err)
@@ -370,7 +391,7 @@ func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sq
 		return d.tx.QueryRowContext(ctx, query, args...)
 	}
 
-	return d.pool.QueryRowContext(ctx, query, args...)
+	return d.reader(ctx, query).QueryRowContext(ctx, query, args...)
 }
 
 // PrepareContext prepares a statement as written.
@@ -382,6 +403,7 @@ func (d *DB) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error
 		d.guard(ctx)
 		return d.tx.PrepareContext(ctx, query)
 	}
+	d.wrote(ctx)
 
 	return d.pool.PrepareContext(ctx, query)
 }

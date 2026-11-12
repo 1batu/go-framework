@@ -311,7 +311,7 @@ const healthy = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><tit
 func (k *Kernel) request(hr *http.Request) *Request {
 	cfg := k.config()
 	id := requestID(hr.Header)
-	ctx, cancel := context.WithCancel(hr.Context())
+	ctx, cancel := context.WithCancel(db.TrackWrites(hr.Context()))
 	hr = hr.WithContext(context.WithValue(ctx, requestIDKey{}, id))
 	ip, secure := k.Proxies.apply(hr)
 	k.trimTrailingSlashes(hr)
