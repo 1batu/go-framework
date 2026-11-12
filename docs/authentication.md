@@ -162,7 +162,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-When the email or password is wrong, `Attempt` returns a [validation](validation.md) error. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. If you set the middleware's `Username`, the error goes on that field instead, so give the form field the same name. A wrong password takes as long to fail as an email that has no account, so the time a login takes doesn't tell anyone who has one.
+When the email or password is wrong, `Attempt` returns a [validation](validation.md) error. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. If you set the middleware's `Username`, the error goes on that field instead, so give the form field the same name.
 
 On success, `Attempt` gives the session a new ID and stores the user in it. `auth.RedirectIntended` sends the user to the page they tried to visit before [`Authenticate`](#redirecting-guests) sent them to log in, or else to the path you give it.
 
@@ -290,7 +290,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-On a route that [`Authenticate`](#protecting-routes) protects, the user is never nil. The session middleware loads the user before your handler runs, so `r.User` can't fail. If the query fails, the request fails with a `500` before your handler runs.
+On a route that [`Authenticate`](#protecting-routes) protects, the user is never nil. The session middleware loads the user before your handler runs, so `r.User` returns no error.
 
 In a [templ view](templates.md), `view.User` returns the same user from the `ctx` that templ gives every view, so a layout can show the user without each handler passing it in. `view.Auth` and `view.Guest` render their content only for a logged-in user, or only for a guest:
 
@@ -449,7 +449,7 @@ The form's [`Authorize`](validation.md#authorizing-the-request) method sends a g
 
 To stop some users from logging in, such as suspended accounts, give the session middleware users of your own. They implement `auth.Users`, which has four methods. `FindForLogin` finds the user who logs in with an email. `Find` loads the logged-in user on every later request, from the ID in the session or the "remember me" cookie. Leave a user out of `FindForLogin` to keep them from logging in. Leave them out of `Find` too, to log them out if they're already logged in.
 
-The easiest way to write them is to embed `auth.ModelUsers`, which has all four, and replace the two finders. Say your `users` table has a nullable `suspended_at` column. These users, in `models/users.go`, leave suspended users out of both queries:
+The shortest way to write them is to embed `auth.ModelUsers`, which has all four, and replace the two finders. Say your `users` table has a nullable `suspended_at` column. These users, in `models/users.go`, leave suspended users out of both queries:
 
 ```go
 package models
@@ -484,8 +484,6 @@ func (Users) FindForLogin(ctx context.Context, conn *db.DB, email string) (*User
 ```go
 m.Web.Append(auth.Session[models.User]{Users: models.Users{}})
 ```
-
-`ModelUsers` stores a new remember token without touching `updated_at`, so logging in and out doesn't count as changing the user.
 
 <a name="authenticating-requests-without-a-session"></a>
 ## Authenticating requests without a session
