@@ -118,7 +118,7 @@ func TestQueueSettingsOnListenersThatCantUseThemStopTheApplication(t *testing.T)
 
 	for _, want := range []string{
 		"laravel: Delay applies to a queued listener, but this listener isn't one: make it with laravel.ListenQueued",
-		`laravel: the queued listener laravel_test.receiptJob pushes to the queue connection "reports", which isn't one`,
+		`laravel: the queued listener laravel_test.receiptJob can't push to the queue connection "reports": queue: there is no queue connection named "reports"`,
 	} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("New returned %v, want an error that contains %q", err, want)

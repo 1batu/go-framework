@@ -186,6 +186,26 @@ func TestARedisConnectionWithoutThePackageCantTakeJobs(t *testing.T) {
 	}
 }
 
+func TestQueueSettingsThatNameRedisWithoutThePackageStopTheApplication(t *testing.T) {
+	for name, change := range map[string]func(cfg *config.Config){
+		"BROADCAST_QUEUE_CONNECTION": func(cfg *config.Config) { cfg.Broadcasting.QueueConnection = "redis" },
+		"MAIL_QUEUE_CONNECTION":      func(cfg *config.Config) { cfg.Mail.QueueConnection = "redis" },
+	} {
+		cfg := laraveltest.Config()
+		change(cfg)
+		_, err := laravel.New(laravel.Options{Config: cfg})
+		if want := name + ` is set to "redis"`; err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "needs redisqueue.Package{}") {
+			t.Errorf("with %s=redis and no package, New returned %v, want an error that names the setting and the package", name, err)
+		}
+
+		cfg = laraveltest.Config()
+		change(cfg)
+		if _, err := laravel.New(laravel.Options{Config: cfg, Packages: []laravel.Package{redisqueue.Package{}}}); err != nil {
+			t.Errorf("with %s=redis and the package, New returned %v", name, err)
+		}
+	}
+}
+
 func TestARedisQueueOnAnUnknownConnectionStopsTheApplication(t *testing.T) {
 	cfg := laraveltest.Config()
 	redisQueue := cfg.Queue.Connections["redis"]
