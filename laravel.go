@@ -284,12 +284,13 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat([]any{deliverMail{}}, packages.jobs, options.Jobs), packages.queueConnections, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat([]any{deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs), packages.queueConnections, options)
 	mailer, mailErr := newMailer(cfg, logger, router, disks, app, packages.mailers, options)
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
 		Channels: slices.Concat(packages.notificationChannels, options.NotificationChannels),
 		Recorder: options.Notifications,
+		Queue:    app.queueNotification,
 	})
 	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr); err != nil {
 		_ = conn.Close()

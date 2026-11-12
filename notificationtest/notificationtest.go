@@ -62,6 +62,9 @@ type Sent[T any] struct {
 	// Messages are the messages on package channels, in order. [Message]
 	// finds one by its type.
 	Messages []any
+	// Queued reports whether the notification was queued, with
+	// Notifier.Queue, rather than sent.
+	Queued bool
 
 	sent notification.Sent
 }
@@ -92,7 +95,7 @@ func SentOf[T any](f *Fake) []Sent[T] {
 	var sent []Sent[T]
 	for _, s := range f.recorded() {
 		if n, ok := s.Notification.(T); ok {
-			sent = append(sent, Sent[T]{Notification: n, Notifiable: s.Notifiable, Mail: s.Mail, Messages: s.Messages, sent: s})
+			sent = append(sent, Sent[T]{Notification: n, Notifiable: s.Notifiable, Mail: s.Mail, Messages: s.Messages, Queued: s.Queued, sent: s})
 		}
 	}
 

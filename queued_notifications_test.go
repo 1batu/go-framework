@@ -1,0 +1,186 @@
+package laravel_test
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/notification"
+	"github.com/laravel/go-framework/notificationtest"
+)
+
+// member receives email and chat messages.
+type member struct {
+	Name, Email, Room string
+}
+
+func (m member) MailAddress() mail.Address { return mail.Address{Name: m.Name, Email: m.Email} }
+
+func (m member) ChatRoom() string { return m.Room }
+
+type chatter interface{ ChatRoom() string }
+
+type chatPost struct {
+	Text string `json:"text"`
+}
+
+// chatRejected is a chat service's refusal, which retrying can't fix when
+// it's permanent.
+type chatRejected struct{ permanent bool }
+
+func (e chatRejected) Error() string   { return "the chat service rejected the message" }
+func (e chatRejected) Permanent() bool { return e.permanent }
+
+// chatService keeps what its channel posts, or fails with err.
+type chatService struct {
+	mu    sync.Mutex
+	posts []string
+	err   error
+}
+
+func (s *chatService) channel() notification.Channel {
+	return notification.NewChannel("chat", chatter.ChatRoom, func(_ context.Context, room string, post chatPost) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.err != nil {
+			return s.err
+		}
+		s.posts = append(s.posts, room+": "+post.Text)
+
+		return nil
+	})
+}
+
+type deployFinished struct{ Version string }
+
+func (n deployFinished) Messages(m member) (notification.Messages, error) {
+	return notification.Messages{
+		Mail:     mail.Message{Subject: "Deployed " + n.Version, Text: "Hi " + m.Name},
+		Channels: []any{chatPost{Text: fmt.Sprintf("%s deployed for %s", n.Version, m.Name)}},
+	}, nil
+}
+
+func queuedNotificationClient(t *testing.T, cfg *config.Config, emails *outbox, chat *chatService) *laraveltest.Client {
+	options := queueOptions(cfg)
+	options.Mailers = map[string]mail.Transport{"log": emails}
+	options.NotificationChannels = []notification.Channel{chat.channel()}
+
+	return laraveltest.New(t, options)
+}
+
+var team = []member{{Name: "Taylor", Email: "taylor@laravel.com", Room: "ops"}, {Name: "Abigail", Email: "abigail@laravel.com", Room: "web"}}
+
+func TestAQueuedNotificationQueuesAJobForEachNotifiableAndChannel(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		useQueueTables(t, cfg, conn)
+		emails, chat := &outbox{}, &chatService{}
+		client := queuedNotificationClient(t, cfg, emails, chat)
+
+		err := client.App().Notifier().OnQueue("notifications").Queue(t.Context(), deployFinished{Version: "v2"}, team...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(emails.emails) != 0 || len(chat.posts) != 0 {
+			t.Fatal("Queue sent the notification at once")
+		}
+		var rows []struct {
+			Queue   string
+			Payload string
+		}
+		if err := conn.Table("apptest_jobs").OrderBy("id").Get(t.Context(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 4 {
+			t.Fatalf("Queue pushed %d jobs, want one for each of 2 notifiables on 2 channels", len(rows))
+		}
+		for _, row := range rows {
+			if row.Queue != "notifications" {
+				t.Errorf("a job went to the %q queue, want notifications", row.Queue)
+			}
+			for _, plain := range []string{"v2 deployed", "taylor@laravel.com", `"ops"`} {
+				if strings.Contains(row.Payload, plain) {
+					t.Errorf("a job's payload holds %q in plain text: %s", plain, row.Payload)
+				}
+			}
+		}
+		if !strings.Contains(rows[1].Payload, `"channel":"chat"`) {
+			t.Errorf("the chat job doesn't name its channel: %s", rows[1].Payload)
+		}
+
+		client.Command("queue:work --stop-when-empty --queue notifications").AssertSuccessful()
+		slices.Sort(chat.posts)
+		if want := []string{"ops: v2 deployed for Taylor", "web: v2 deployed for Abigail"}; !slices.Equal(chat.posts, want) {
+			t.Errorf("the worker posted %q, want %q", chat.posts, want)
+		}
+		if len(emails.emails) != 2 || !slices.ContainsFunc(emails.emails, func(e *mail.Email) bool { return e.HasTo("abigail@laravel.com") && e.Text == "Hi Abigail" }) {
+			t.Errorf("the worker sent %d emails, want one to each member", len(emails.emails))
+		}
+		client.AssertDatabaseCount("apptest_jobs", 0)
+	})
+}
+
+func TestAQueuedNotificationFailsForGoodOnlyWhenTheChannelSaysSo(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		for _, permanent := range []bool{true, false} {
+			useQueueTables(t, cfg, conn)
+			chat := &chatService{err: chatRejected{permanent: permanent}}
+			client := queuedNotificationClient(t, cfg, &outbox{}, chat)
+
+			if err := client.App().Notifier().Queue(t.Context(), deployFinished{Version: "v2"}, team[0]); err != nil {
+				t.Fatal(err)
+			}
+			client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+			failed, waiting := 0, 1
+			if permanent {
+				failed, waiting = 1, 0
+			}
+			client.AssertDatabaseCount("apptest_failed_jobs", failed)
+			client.AssertDatabaseCount("apptest_jobs", waiting)
+		}
+	})
+}
+
+func TestAQueuedMessageForAChannelThatIsGoneFails(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()})
+
+	err := client.App().Notifier().Deliver(t.Context(), "chat", []byte(`{}`))
+	if err == nil || !strings.Contains(err.Error(), `there's no channel named "chat"`) {
+		t.Errorf("Deliver returned %v, want an error that names the channel", err)
+	}
+}
+
+func TestTheNotificationFakeRecordsQueuedNotifications(t *testing.T) {
+	fake := notificationtest.New(t)
+	chat := &chatService{}
+	options := laravel.Options{Config: laraveltest.Config(), Notifications: fake, NotificationChannels: []notification.Channel{chat.channel()}}
+	client := laraveltest.New(t, options)
+	notifier := client.App().Notifier()
+
+	if err := notifier.Delay(time.Minute).Queue(t.Context(), deployFinished{Version: "v2"}, team[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := notifier.Send(t.Context(), deployFinished{Version: "v3"}, team[1]); err != nil {
+		t.Fatal(err)
+	}
+
+	notificationtest.AssertSentToWhere(fake, team[0], func(sent notificationtest.Sent[deployFinished]) bool {
+		return sent.Queued && sent.Notification.Version == "v2" && sent.Mail.Subject == "Deployed v2"
+	})
+	notificationtest.AssertSentToWhere(fake, team[1], func(sent notificationtest.Sent[deployFinished]) bool {
+		return !sent.Queued && sent.Notification.Version == "v3"
+	})
+	if len(chat.posts) != 0 {
+		t.Errorf("the fake let the chat channel post %q", chat.posts)
+	}
+
+}

@@ -102,9 +102,7 @@ type deliverMail struct {
 
 func (deliverMail) JobName() string { return "laravel.mail.deliver" }
 
-func (deliverMail) JobOptions() queue.Options {
-	return queue.Options{Tries: 3, Backoff: []time.Duration{10 * time.Second, time.Minute}}
-}
+func (deliverMail) JobOptions() queue.Options { return deliveryOptions }
 
 func (j deliverMail) Handle(ctx context.Context, app *App) error {
 	encrypter, err := app.kernel.Encrypter()
@@ -120,10 +118,23 @@ func (j deliverMail) Handle(ctx context.Context, app *App) error {
 		return queue.Fail(err)
 	}
 
-	err = app.Mailer().Use(j.Mailer).SendEmail(ctx, &email)
-	if rejected, ok := errors.AsType[*mail.RejectedError](err); ok && rejected.Permanent() {
+	return settle(app.Mailer().Use(j.Mailer).SendEmail(ctx, &email))
+}
+
+// settle ends a delivery job: a provider's error whose Permanent method
+// reports true fails the job without another try, since sending again
+// can't succeed, and other errors retry.
+func settle(err error) error {
+	if permanent, ok := errors.AsType[interface {
+		error
+		Permanent() bool
+	}](err); ok && permanent.Permanent() {
 		return queue.Fail(err)
 	}
 
 	return err
 }
+
+// deliveryOptions are the options of a job that delivers a message to a
+// provider.
+var deliveryOptions = queue.Options{Tries: 3, Backoff: []time.Duration{10 * time.Second, time.Minute}}
