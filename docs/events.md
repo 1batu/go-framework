@@ -42,6 +42,8 @@ type OrderPlaced struct {
 
 An event needs no methods and no tags. Copy the values listeners need into it rather than a `*web.Request`, so that the listeners also work when a command or a test dispatches the event.
 
+An event with a `BroadcastOn` method also reaches the browser when you dispatch it, before its listeners run. [Broadcasting](broadcasting.md#dispatching-broadcast-events) describes it.
+
 <a name="defining-listeners"></a>
 ## Defining listeners
 
