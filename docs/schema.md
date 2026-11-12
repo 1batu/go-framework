@@ -289,6 +289,7 @@ return tx.Schema().Create(ctx, "users", func(table *db.Blueprint) {
 | `Primary(columns...)` | The primary key |
 | `Unique(columns...)` | A unique index |
 | `Index(columns...)` | An index |
+| `FullText(columns...)` | A full-text index for a [full-text search](queries.md#full-text-search), on PostgreSQL, MySQL, and MariaDB |
 
 Laravel names an index `{table}_{columns}_{kind}`, such as `users_email_unique` or `users_team_id_created_at_index`. Give it another name with `.Name`:
 
@@ -301,6 +302,8 @@ table.Unique("team_id", "email").Name("users_team_email_unique")
 ```go
 table.Index("attributes").Algorithm("gin")
 ```
+
+A full-text index on PostgreSQL uses the `english` text search configuration. To use another, set it with `.Language("simple")`, and give the search the same `Language`, so searches use the index.
 
 On PostgreSQL, building an index blocks writes to the table until the index is built. `.Online()` builds it without blocking writes. It can't run inside a transaction, so put it in a [migration without one](migrations.md#running-a-migration-without-a-transaction). Other databases ignore `.Online()`.
 
@@ -317,7 +320,7 @@ return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 })
 ```
 
-Use `DropUnique` for a unique index and `DropIndex` for the others, because PostgreSQL keeps a unique index as a constraint. `DropPrimary()` takes no arguments, because a table has only one primary key.
+Use `DropUnique` for a unique index, `DropFullText` for a full-text index, and `DropIndex` for the others, because PostgreSQL keeps a unique index as a constraint. `DropPrimary()` takes no arguments, because a table has only one primary key.
 
 <a name="foreign-keys"></a>
 ## Foreign keys

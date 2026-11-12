@@ -24,17 +24,22 @@ var drivers = []db.Driver{postgres.Driver, mysql.Driver, sqlite.Driver}
 
 // each runs test on SQLite in memory, and on PostgreSQL, MySQL, and MariaDB's
 // dialect when OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL are set. The
-// MariaDB run uses the MySQL server, which accepts MariaDB's upsert syntax.
+// MariaDB run uses OMEGA_TEST_MARIADB_URL's server when it's set, and the
+// MySQL server otherwise, which accepts MariaDB's upsert syntax.
 // Each run starts with a users table and a posts table holding three rows.
 func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 	t.Helper()
 
 	mysqlURL := os.Getenv("OMEGA_TEST_MYSQL_URL")
+	mariadbURL := os.Getenv("OMEGA_TEST_MARIADB_URL")
+	if mariadbURL == "" {
+		mariadbURL = strings.Replace(mysqlURL, "mysql://", "mariadb://", 1)
+	}
 	urls := []struct{ name, url string }{
 		{"sqlite", "sqlite::memory:"},
 		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
 		{"mysql", mysqlURL},
-		{"mariadb", strings.Replace(mysqlURL, "mysql://", "mariadb://", 1)},
+		{"mariadb", mariadbURL},
 	}
 
 	for _, u := range urls {

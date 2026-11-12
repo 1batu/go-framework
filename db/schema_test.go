@@ -57,6 +57,7 @@ func databaseURLs(t *testing.T) []struct{ name, url string } {
 		{"sqlite", "sqlite:" + t.TempDir() + "/database.sqlite"},
 		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
 		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+		{"mariadb", os.Getenv("OMEGA_TEST_MARIADB_URL")},
 	}
 }
 
