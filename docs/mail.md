@@ -112,17 +112,15 @@ A Resend template supplies the body, so the first message has no `View` or `Text
 <a name="amazon-ses"></a>
 ### Amazon SES
 
-The `ses` mailer sends through Amazon SES's API with the credentials in these variables:
+The `ses` mailer sends through Amazon SES's API in the region in `AWS_DEFAULT_REGION`:
 
 ```ini
 MAIL_MAILER=ses
 AWS_DEFAULT_REGION=us-east-1
-AWS_ACCESS_KEY_ID=AKIA...
-AWS_SECRET_ACCESS_KEY=...
 SES_CONFIGURATION_SET=transactional
 ```
 
-`AWS_SESSION_TOKEN` is for temporary credentials, and `SES_CONFIGURATION_SET` is optional. SES only sends from addresses and domains that you've verified with it.
+On a server with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, that's all it needs: Laravel finds the role's credentials the way an [S3 disk](filesystem.md#aws-credentials) does. Elsewhere, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or name a profile with `AWS_PROFILE`. `SES_CONFIGURATION_SET` is optional, and SES only sends from addresses and domains that you've verified with it.
 
 <a name="smtp"></a>
 ### SMTP

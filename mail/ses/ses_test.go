@@ -48,7 +48,9 @@ func TestSendPostsARawMessageToSES(t *testing.T) {
 		_, _ = io.WriteString(w, `{"MessageId":"ses-1"}`)
 	}))
 	defer srv.Close()
-	transport := &ses.Transport{Region: "eu-west-1", AccessKeyID: "AKID", SecretAccessKey: "secret", ConfigurationSet: "transactional", Endpoint: srv.URL}
+	t.Setenv("AWS_ACCESS_KEY_ID", "ENVKEY")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "env-secret")
+	transport := ses.New(config.SES{Region: "eu-west-1", AccessKeyID: "AKID", SecretAccessKey: "secret", ConfigurationSet: "transactional", Endpoint: srv.URL})
 
 	err := transport.Send(context.Background(), render(t, mail.Message{
 		Subject: "Receipt",
@@ -81,8 +83,29 @@ func TestASESRejectionShowsItsMessage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	err := (&ses.Transport{Region: "us-east-1", AccessKeyID: "AKID", SecretAccessKey: "secret", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
+	err := ses.New(config.SES{Region: "us-east-1", AccessKeyID: "AKID", SecretAccessKey: "secret", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
 	if err == nil || !strings.Contains(err.Error(), "HTTP 400: Email address is not verified.") {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestATransportWithoutKeysSignsWithTheDefaultChain(t *testing.T) {
+	var authorization, token string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization, token = r.Header.Get("Authorization"), r.Header.Get("X-Amz-Security-Token")
+		_, _ = io.WriteString(w, `{"MessageId":"ses-1"}`)
+	}))
+	defer srv.Close()
+	t.Setenv("AWS_ACCESS_KEY_ID", "ASIAROLE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "role-secret")
+	t.Setenv("AWS_SESSION_TOKEN", "role-token")
+
+	err := ses.New(config.SES{Region: "us-east-1", Endpoint: srv.URL}).Send(context.Background(), render(t, mail.Message{Text: "Hi"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.HasPrefix(authorization, "AWS4-HMAC-SHA256 Credential=ASIAROLE/") || token != "role-token" {
+		t.Errorf("authorization %s, token %s", authorization, token)
 	}
 }

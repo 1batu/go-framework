@@ -19,14 +19,7 @@ func newMailer(cfg *config.Config, logger *slog.Logger, router *routing.Router, 
 	transports := map[string]mail.Transport{
 		"log":    mail.LogTransport{Logger: logger},
 		"resend": &resend.Transport{Key: cfg.Mail.Resend.Key},
-		"ses": &ses.Transport{
-			Region:           cfg.Mail.SES.Region,
-			AccessKeyID:      cfg.Mail.SES.AccessKeyID,
-			SecretAccessKey:  cfg.Mail.SES.SecretAccessKey,
-			SessionToken:     cfg.Mail.SES.SessionToken,
-			ConfigurationSet: cfg.Mail.SES.ConfigurationSet,
-			Endpoint:         cfg.Mail.SES.Endpoint,
-		},
+		"ses":    ses.New(cfg.Mail.SES),
 		"smtp": &smtp.Transport{
 			Scheme:      cfg.Mail.SMTP.Scheme,
 			Host:        cfg.Mail.SMTP.Host,

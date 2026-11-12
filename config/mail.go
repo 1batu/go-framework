@@ -41,6 +41,8 @@ type SES struct {
 	Region string
 	// AccessKeyID, SecretAccessKey, and SessionToken are the credentials,
 	// from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and AWS_SESSION_TOKEN.
+	// Without keys, the mailer finds credentials as the AWS SDKs do, such
+	// as a server's IAM role.
 	AccessKeyID     string
 	SecretAccessKey string
 	SessionToken    string
