@@ -114,6 +114,7 @@ Treat the configuration as read-only once the application is built. Every reques
 | `Inertia.SSR` | `INERTIA_SSR` | `false` | Whether Inertia pages [render on the server](inertia.md#server-side-rendering) first. |
 | `Mail.Mailer` | `MAIL_MAILER` | `log` | The [mailer](mail.md#mailers) that email goes through. |
 | `Mail.FromAddress` | `MAIL_FROM_ADDRESS` | `hello@example.com` | The sender of every email that doesn't name its own. |
+| `Queue.Default` | `QUEUE_CONNECTION` | `database` when `DATABASE_URL` is set, otherwise `sync` | Where [jobs](queues.md#connections-and-queues) are pushed. |
 
 The `config` package's documentation lists every field with the variable it reads, and each feature's guide covers its own settings.
 

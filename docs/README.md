@@ -44,6 +44,7 @@ import (
 | `config` | Configuration and environment variables. |
 | `webtest`, `laraveltest` | The test client. |
 | `broadcast`, `broadcasttest` | Broadcasting events to browsers, and a fake that records broadcasts in tests. |
+| `queue`, `queue/queuetest` | Jobs, workers, chains, batches, and the queue fake. |
 
 Each section's first example shows its imports, and the shorter examples after it assume them.
 
@@ -86,6 +87,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Mail](mail.md)
 - [Package development](packages.md)
 - [Rate limiting](rate-limiting.md)
+- [Queues](queues.md)
 
 ## Frontend
 
