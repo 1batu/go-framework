@@ -18,7 +18,7 @@
 - [Sending mail](#sending-mail)
     - [Recipients](#recipients)
     - [Queueing mail](#queueing-mail)
-    - [Sending after the response](#sending-after-the-response)
+    - [Sending in the background](#sending-in-the-background)
     - [Sending after a commit](#sending-after-a-commit)
 - [Attachments](#attachments)
     - [Inline images](#inline-images)
@@ -458,25 +458,23 @@ err := r.Mailer().
 
 `Send` ignores all three, and sends straight away.
 
+<a name="sending-in-the-background"></a>
 <a name="sending-after-the-response"></a>
-### Sending after the response
+### Sending in the background
 
-Without a queue worker, you may still let the visitor go first: send from [`r.OnFinish`](context.md#running-work-after-the-response), which runs once the response has been sent. In the `Ship` handler above, give it a context that stays live after the request, and report a failure, since there's no response left to fail:
+Without a queue worker, you may still let the visitor go first, and send the email as [background work](context.md#background-work). In the `Ship` handler above, the handler returns without waiting for the provider:
 
 ```go
 mailer := r.Mailer().To(customer)
-ctx := context.WithoutCancel(r.Context())
 
-r.OnFinish(func() {
-	if err := mailer.Send(ctx, mails.OrderShipped{Order: order}); err != nil {
-		r.Report(err)
-	}
+r.Background(func(ctx context.Context) error {
+	return mailer.Send(ctx, mails.OrderShipped{Order: order})
 })
 
 return web.Back()
 ```
 
-Laravel waits for these functions when the server shuts down, but an email that fails here isn't retried, and one that a crash interrupts is lost. A queued email has neither problem.
+Laravel reports a failed send, and the server waits for the email when it shuts down. But a failed send isn't retried, and one that a crash interrupts is lost. A queued email has neither problem, so use `Queue` for email that must arrive.
 
 <a name="sending-after-a-commit"></a>
 ### Sending after a commit

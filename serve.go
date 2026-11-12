@@ -39,10 +39,13 @@ func (a *App) Serve(ctx context.Context, addr string) error {
 }
 
 // serve answers requests at addr until ctx is done or the process gets
-// SIGINT or SIGTERM. It then stops accepting connections and gives the
-// requests in progress the shutdown timeout to finish. A request still
-// running at that deadline has its context canceled with [web.ErrShutdown],
-// and a handler that fails because of it answers with a 503.
+// SIGINT or SIGTERM, and runs the application's ticks meanwhile. It then
+// stops accepting connections and starting ticks, and gives the requests,
+// ticks, and background work in progress the shutdown timeout to finish.
+// The ticks that run on shutdown then run once more within what's left of
+// it. A request still running at that deadline has its context canceled
+// with [web.ErrShutdown], and a handler that fails because of it answers
+// with a 503. Background work and ticks have theirs canceled the same way.
 //
 // An APP_KEY that is set but isn't valid stops serve before it listens,
 // since every encrypted cookie would fail. A missing key doesn't, so an
@@ -75,6 +78,7 @@ func (a *App) serve(ctx context.Context, addr string, c *console.Console) error 
 
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
+	ticking := a.startTicks(a.kernel.Stop)
 
 	c.Infof("Server running at `http://%s`. Press Ctrl+C to stop.", listener.Addr())
 
@@ -88,12 +92,13 @@ func (a *App) serve(ctx context.Context, addr string, c *console.Console) error 
 	release()
 
 	timeout := a.Config().Server.ShutdownTimeout
-	c.Infof("Stopping. Waiting up to %s for requests in progress.", timeout)
+	c.Infof("Stopping. Waiting up to %s for the work in progress.", timeout)
 	a.stop()
 
 	deadline, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
+	cutShort := false
 	if err := server.Shutdown(deadline); err != nil {
 		cutOff(web.ErrShutdown)
 
@@ -102,7 +107,17 @@ func (a *App) serve(ctx context.Context, addr string, c *console.Console) error 
 		defer cancel()
 		server.Shutdown(moment)
 		server.Close()
+		cutShort = true
+	}
 
+	select {
+	case <-ticking:
+	case <-deadline.Done():
+	}
+	if a.background.wait(deadline) == nil {
+		a.runShutdownTicks()
+	}
+	if a.background.finish(deadline) || cutShort {
 		c.Warnf("Stopped with work still in progress after %s.", timeout)
 	}
 

@@ -28,7 +28,7 @@ The root of a new application holds these files and directories:
 | --- | --- |
 | `main.go` | The program's entry point. It builds the application and runs it. |
 | `bootstrap/` | The application's options: its routes, middleware, database drivers, migrations, and commands. |
-| `commands/` | Your [console commands](console.md#writing-commands). |
+| `commands/` | Your [console commands](console.md#writing-commands) and your [schedule](scheduling.md). |
 | `database/` | The migrations that create and change your tables. |
 | `features/` | Your [feature flags](feature-flags.md). |
 | `handlers/` | The functions that answer requests, in a package for each part of your application. |
@@ -92,6 +92,7 @@ func Options() laravel.Options {
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
 		Commands:   commands.All,
+		Schedule:   commands.Schedule,
 		Listeners:  listeners.All,
 		Features:   features.All,
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
@@ -114,6 +115,8 @@ This is also where you [change the default middleware](middleware.md#customizing
 ### The `commands` directory
 
 `commands` holds your [console commands](console.md), one file each, and `commands.go`, which lists them in `All`. The skeleton starts with an empty list. `go run . make:command posts:prune` writes a new command and adds it to the list.
+
+`schedule.go` holds the `Schedule` function, which defines your [scheduled tasks](scheduling.md), such as a command that runs every night. The skeleton's schedule starts empty.
 
 <a name="the-database-directory"></a>
 ### The `database` directory

@@ -1,6 +1,6 @@
 # Laravel for Go documentation
 
-Welcome to Laravel for Go! It's a web framework built on Go's `net/http` package, with routing, middleware, validation, sessions, encrypted cookies, a database layer with models and migrations, a cache, authentication and authorization, file storage, mail, notifications, events, broadcasting, feature flags, queues, and a test client.
+Welcome to Laravel for Go! It's a web framework built on Go's `net/http` package, with routing, middleware, validation, sessions, encrypted cookies, a database layer with models and migrations, a cache, authentication and authorization, file storage, mail, notifications, events, broadcasting, feature flags, queues, task scheduling, and a test client.
 
 If you're new here, start with [Installation](installation.md), then read [Routing](routing.md).
 
@@ -46,6 +46,7 @@ import (
 | `webtest`, `laraveltest` | The test client. |
 | `broadcast`, `broadcasttest` | Broadcasting events to browsers, and a fake that records broadcasts in tests. |
 | `queue`, `queuetest` | Jobs, workers, chains, batches, and the queue fake. |
+| `schedule` | Scheduled tasks, which `schedule:run` runs when they're due. |
 | `notification`, `notificationtest` | Notifications, their channels, and their test fake. |
 
 Each section's first example shows its imports, and the shorter examples after it assume them.
@@ -92,6 +93,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Package development](packages.md)
 - [Rate limiting](rate-limiting.md)
 - [Queues](queues.md)
+- [Task scheduling](scheduling.md)
 
 ## Frontend
 

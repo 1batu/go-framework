@@ -1,0 +1,211 @@
+package laravel
+
+import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/schedule"
+)
+
+type reportsPackage struct{}
+
+func (reportsPackage) Register(app *Registrar) error {
+	app.Commands(&testCommand{name: "reports:generate", run: func(ctx context.Context, app *App, c *console.Console) error {
+		c.Line("generated " + strings.Join(c.Args, ","))
+		return nil
+	}})
+	app.Schedule(func(s *schedule.Schedule, app *App) {
+		s.Command("reports:generate").DailyAt("06:00")
+	})
+
+	return nil
+}
+
+type digestJob struct{ Week int }
+
+func (j digestJob) Handle(_ context.Context, app *App) error {
+	return os.WriteFile(filepath.Join(app.Config().App.BasePath, "digest"), []byte(strconv.Itoa(j.Week)), 0o644)
+}
+
+// callCommand runs a command as runCommand does, but without listening for
+// signals, which a synctest bubble can't.
+func callCommand(t *testing.T, app *App, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+
+	var out, errs bytes.Buffer
+	err = app.Call(t.Context(), console.New(nil, &out, &errs), args...)
+
+	return out.String(), errs.String(), err
+}
+
+type sendEmails struct{}
+
+func (sendEmails) Name() string        { return "emails:send" }
+func (sendEmails) Description() string { return "Send the emails" }
+func (sendEmails) Arguments() []Argument {
+	return []Argument{{Name: "USER", Many: true}}
+}
+
+func (sendEmails) Run(_ context.Context, _ *App, c *console.Console) error {
+	c.Line("sent to " + strings.Join(c.Args, " and "))
+	return nil
+}
+
+func scheduledApp(t *testing.T, define func(s *schedule.Schedule, app *App)) *App {
+	t.Helper()
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	cfg := config.Default()
+	cfg.App.Env = config.Testing
+	cfg.App.BasePath = dir
+	cfg.Queue.Default = "sync"
+	app, err := New(Options{
+		Config:   cfg,
+		Packages: []Package{reportsPackage{}},
+		Jobs:     []any{digestJob{}},
+		Commands: []Command{sendEmails{}},
+		Schedule: define,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { app.Close() })
+
+	return app
+}
+
+func TestScheduleRunRunsTheDueTasks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app := scheduledApp(t, func(s *schedule.Schedule, app *App) {
+			s.Command("emails:send Taylor", "Abigail Otwell").DailyAt("06:00").SendOutputTo("emails.log")
+			s.Job(digestJob{Week: 41}).DailyAt("06:00")
+			s.Call("never", func(context.Context) error { t.Error("a task that isn't due ran"); return nil }).HourlyAt(30)
+		})
+
+		time.Sleep(time.Until(time.Date(2026, 10, 6, 6, 0, 0, 0, time.UTC)))
+		stdout, stderr, err := callCommand(t, app, "schedule:run")
+		if err != nil {
+			t.Fatalf("schedule:run returned %v:\n%s%s", err, stdout, stderr)
+		}
+
+		for _, line := range []string{"reports:generate", "emails:send Taylor 'Abigail Otwell'", "laravel.digestJob"} {
+			if !strings.Contains(stderr, line) {
+				t.Errorf("schedule:run didn't report %q:\n%s", line, stderr)
+			}
+		}
+		if week, _ := os.ReadFile(filepath.Join(app.Config().App.BasePath, "digest")); string(week) != "41" {
+			t.Errorf("the scheduled job wrote %q, want 41", week)
+		}
+		if written, _ := os.ReadFile(filepath.Join(app.Config().App.BasePath, "emails.log")); string(written) != "sent to Taylor and Abigail Otwell\n" {
+			t.Errorf("the command's output file holds %q", written)
+		}
+	})
+}
+
+func TestScheduleRunFailsWhenATaskFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app := scheduledApp(t, func(s *schedule.Schedule, app *App) {
+			s.Shell("exit 3")
+		})
+
+		_, stderr, err := callCommand(t, app, "schedule:run")
+		if err == nil || !strings.Contains(stderr, "exit 3 failed") || !strings.Contains(stderr, "the process exited with status 3") {
+			t.Errorf("schedule:run returned %v and printed:\n%s", err, stderr)
+		}
+	})
+}
+
+func TestScheduleListShowsEachTasksNextRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app := scheduledApp(t, func(s *schedule.Schedule, app *App) {
+			s.Call("prune-users", func(context.Context) error { return nil }).EveryTenSeconds().OnOneRunner().Environments("production")
+			s.Exec("node", "scripts/report.js").Timezone("America/Chicago").WeeklyOn(time.Monday, "08:00")
+		})
+		time.Sleep(time.Until(time.Date(2026, 10, 6, 5, 59, 30, 0, time.UTC))) // a Tuesday
+
+		stdout, _, err := callCommand(t, app, "schedule:list")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "" +
+			"Task                    Schedule   Repeat  Next run\n" +
+			"reports:generate        0 6 * * *          2026-10-06 06:00:00 UTC\n" +
+			"prune-users             * * * * *  10s     2026-10-06 05:59:40 UTC\n" +
+			"node scripts/report.js  0 8 * * 1          2026-10-12 08:00:00 CDT\n"
+		if stdout != want {
+			t.Errorf("schedule:list printed:\n%s\nwant:\n%s", stdout, want)
+		}
+
+		stdout, _, err = callCommand(t, app, "schedule:list", "--json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []map[string]any
+		if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 3 || rows[1]["command"] != "prune-users" || rows[1]["repeat_seconds"] != 10.0 || rows[1]["on_one_server"] != true ||
+			rows[1]["next_due_date_human"] != "10 seconds from now" || rows[2]["next_due_date"] != "2026-10-12 08:00:00 -05:00" ||
+			rows[2]["timezone"] != "America/Chicago" || rows[0]["command"] != filepath.Base(os.Args[0])+" reports:generate" ||
+			rows[0]["description"] != nil || rows[1]["description"] != "prune-users" {
+			t.Errorf("schedule:list --json printed %s", stdout)
+		}
+	})
+}
+
+func TestScheduleClearCacheReleasesOverlapLocks(t *testing.T) {
+	app := scheduledApp(t, func(s *schedule.Schedule, app *App) {
+		s.Call("import", func(context.Context) error { return nil }).WithoutOverlapping()
+	})
+	running := make(chan struct{})
+	release := make(chan struct{})
+	app.schedule = schedule.New(schedule.Config{Cache: app.Cache()})
+	app.schedule.Call("import", func(context.Context) error {
+		close(running)
+		<-release
+		return nil
+	}).WithoutOverlapping()
+	done := make(chan struct{})
+	go func() {
+		app.schedule.Run(context.Background(), nil)
+		close(done)
+	}()
+	<-running
+
+	stdout, _, _ := callCommand(t, app, "schedule:list")
+	_, stderr, err := callCommand(t, app, "schedule:clear-cache")
+	close(release)
+	<-done
+
+	if !strings.Contains(stdout, "import [locked]") {
+		t.Errorf("schedule:list didn't show the held lock:\n%s", stdout)
+	}
+	if err != nil || !strings.Contains(stderr, "Released the overlap lock of `import`.") {
+		t.Errorf("schedule:clear-cache returned %v and printed:\n%s", err, stderr)
+	}
+	if _, stderr, _ := callCommand(t, app, "schedule:clear-cache"); !strings.Contains(stderr, "No overlap locks found.") {
+		t.Errorf("a second schedule:clear-cache printed:\n%s", stderr)
+	}
+}
+
+func TestATaskThatCantRunStopsTheApplication(t *testing.T) {
+	t.Chdir(t.TempDir())
+	cfg := config.Default()
+	_, err := New(Options{Config: cfg, Schedule: func(s *schedule.Schedule, app *App) {
+		s.Command("posts:prune").Daily()
+	}})
+	if err == nil || !strings.Contains(err.Error(), "the application has no command named posts:prune") {
+		t.Errorf("New returned %v, want the task's problem", err)
+	}
+}

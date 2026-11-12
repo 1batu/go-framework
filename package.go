@@ -13,6 +13,7 @@ import (
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/schedule"
 )
 
 // A Package adds routes, middleware, assets, migrations, and commands to
@@ -57,6 +58,8 @@ type Registrar struct {
 	queueConnections map[string]queue.Connection
 
 	notificationChannels []notification.Channel
+	ticks                []Tick
+	schedules            []func(s *schedule.Schedule, app *App)
 
 	// problems are the mistakes found while the current package
 	// registers, such as a namespace another package has.
@@ -171,6 +174,24 @@ func (r *Registrar) QueueConnection(name string, connection queue.Connection) {
 // [notification.NewChannel].
 func (r *Registrar) NotificationChannels(channels ...notification.Channel) {
 	r.notificationChannels = append(r.notificationChannels, channels...)
+}
+
+// Ticks adds ticks that run inside each server process, alongside
+// [Options.Ticks]. Start their names with the package's name, such as
+// flags:refresh, since two ticks with one name stop the application from
+// starting.
+func (r *Registrar) Ticks(ticks ...Tick) {
+	r.ticks = append(r.ticks, ticks...)
+}
+
+// Schedule defines tasks that the scheduler runs, before the application's
+// own [Options.Schedule]:
+//
+//	app.Schedule(func(s *schedule.Schedule, app *laravel.App) {
+//		s.Command("reports:generate").DailyAt("06:00")
+//	})
+func (r *Registrar) Schedule(define func(s *schedule.Schedule, app *App)) {
+	r.schedules = append(r.schedules, define)
 }
 
 func (r *Registrar) namespace(kind string, into map[string]fs.FS, namespace string, files fs.FS) {

@@ -39,6 +39,7 @@ import (
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
@@ -146,6 +147,14 @@ type Options struct {
 	// Notifications receives every notification in place of its channels,
 	// as notificationtest.Fake does in tests. Nil sends them.
 	Notifications notification.Recorder
+
+	// Ticks run at an interval inside each server process, alongside the
+	// ticks that packages add. Only the serve command runs them.
+	Ticks []Tick
+	// Schedule defines the application's scheduled tasks, after those that
+	// packages define. It runs once the application is built, so its tasks
+	// may use app. The skeleton defines it in commands.Schedule.
+	Schedule func(s *schedule.Schedule, app *App)
 }
 
 // Routes are an application's routes.
@@ -189,6 +198,11 @@ type App struct {
 	stop func()
 	// logs are the daily log channel's files, or nil.
 	logs *dailyFiles
+
+	ticks    []Tick
+	schedule *schedule.Schedule
+	// background is the work that Background and r.Background start.
+	background group
 }
 
 // New returns the application that options describe. It fails when the
@@ -302,7 +316,9 @@ func New(options Options) (*App, error) {
 		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})
-	if err := errors.Join(prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	ticks := slices.Concat(packages.ticks, options.Ticks)
+	ticksErr := checkTicks(ticks)
+	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -336,6 +352,8 @@ func New(options Options) (*App, error) {
 			Mailer:    mailer,
 			Queue:     jobQueue,
 			Notifier:  notifier,
+
+			Background: app.background.start,
 		},
 		router: router,
 		root:   root,
@@ -347,6 +365,12 @@ func New(options Options) (*App, error) {
 
 		stop: sync.OnceFunc(func() { close(stop) }),
 		logs: logs,
+
+		ticks: ticks,
+	}
+	if err := app.buildSchedule(append(packages.schedules, options.Schedule)...); err != nil {
+		_ = app.Close()
+		return nil, err
 	}
 
 	return app, nil

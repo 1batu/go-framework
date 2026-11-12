@@ -89,7 +89,7 @@ go build -o app .
 ./app
 ```
 
-The binary holds your code, your [views](views.md), and the files you embed in it. Your `.env` file and the `public` and `storage` directories stay on disk, and `npm run build` writes your assets to `public/build`. Start the binary from the directory that holds them, or keep the directories elsewhere and set [`APP_BASE_PATH`](configuration.md#the-base-path). To serve the first visit to each page with its HTML already rendered, also run the [server-side rendering](inertia.md#server-side-rendering) server.
+The binary holds your code, your [views](views.md), and the files you embed in it. Your `.env` file and the `public` and `storage` directories stay on disk, and `npm run build` writes your assets to `public/build`. Start the binary from the directory that holds them, or keep the directories elsewhere and set [`APP_BASE_PATH`](configuration.md#the-base-path). To serve the first visit to each page with its HTML already rendered, also run the [server-side rendering](inertia.md#server-side-rendering) server. When you [schedule tasks](scheduling.md), also add the scheduler's [cron entry](scheduling.md#running-the-scheduler).
 
 > [!WARNING]
 > Before you deploy, check that `APP_ENV` is `production` and `APP_DEBUG` is `false`. With debug mode on, a server error's page shows the error's message, and a panic's stack, to anyone who visits it.

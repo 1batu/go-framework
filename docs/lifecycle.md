@@ -101,4 +101,6 @@ It waits up to 20 seconds. To change that, set `SERVER_SHUTDOWN_TIMEOUT` to a nu
 SERVER_SHUTDOWN_TIMEOUT=30
 ```
 
-A request still running at the deadline has its [context canceled](context.md#when-a-request-ends) and gets a `503`. Pressing Ctrl+C a second time ends the process at once.
+The server also stops starting [ticks](scheduling.md#ticks), and waits for the ticks and [background work](context.md#background-work) in progress, within the same time. Once they're done, it runs the ticks marked `RunOnShutdown` one last time, so they can save what the requests left in memory.
+
+A request still running at the deadline has its [context canceled](context.md#when-a-request-ends) and gets a `503`. Background work and ticks still running then have their contexts canceled too. Pressing Ctrl+C a second time ends the process at once.

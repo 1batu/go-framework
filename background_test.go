@@ -1,0 +1,316 @@
+package laravel
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+)
+
+// lockedBuffer is a log that background goroutines may write to while the
+// test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+func backgroundApp(t *testing.T, routes func(route *routing.Router, _ *config.Config), change func(options *Options)) (*App, *lockedBuffer) {
+	t.Helper()
+
+	t.Chdir(t.TempDir())
+	cfg := config.Default()
+	cfg.App.Env = config.Testing
+	cfg.Server.ShutdownTimeout = 2 * time.Second
+	logs := &lockedBuffer{}
+	options := Options{Config: cfg, Routes: Routes{API: routes}, Logger: slog.New(slog.NewTextHandler(logs, nil))}
+	if change != nil {
+		change(&options)
+	}
+	app, err := New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { app.Close() })
+
+	return app, logs
+}
+
+func TestRequestBackgroundWorkOutlivesTheResponse(t *testing.T) {
+	release := make(chan struct{})
+	type seen struct {
+		id       string
+		canceled error
+	}
+	ran := make(chan seen, 1)
+
+	app, logs := backgroundApp(t, func(route *routing.Router, _ *config.Config) {
+		route.Post("/orders", func(r *web.Request) *web.Response {
+			r.Background(func(ctx context.Context) error {
+				<-release
+				ran <- seen{web.RequestID(ctx), ctx.Err()}
+
+				return errors.New("the webhook answered 502")
+			})
+
+			return web.Text("placed")
+		})
+	}, nil)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/orders", nil)
+	req.Header.Set(web.RequestIDHeader, "order-request")
+	res := httptest.NewRecorder()
+	app.ServeHTTP(res, req)
+
+	if res.Body.String() != "placed" {
+		t.Fatalf("the response was %q before the work finished, want placed", res.Body.String())
+	}
+	close(release)
+	got := <-ran
+	if err := app.WaitBackground(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if got.id != "order-request" || got.canceled != nil {
+		t.Errorf("the work saw the request ID %q and the context error %v, want order-request and none", got.id, got.canceled)
+	}
+	if log := logs.String(); !strings.Contains(log, "the webhook answered 502") || !strings.Contains(log, "path=/api/orders") {
+		t.Errorf("the work's error wasn't reported with its request:\n%s", log)
+	}
+}
+
+func TestBackgroundPanicsAreReported(t *testing.T) {
+	app, logs := backgroundApp(t, nil, nil)
+
+	app.Background(t.Context(), func(context.Context) error { panic("the export broke") })
+	if err := app.WaitBackground(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if log := logs.String(); !strings.Contains(log, "panic: the export broke") {
+		t.Errorf("the panic wasn't logged:\n%s", log)
+	}
+}
+
+func TestCommandsWaitForTheirBackgroundWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var done atomic.Bool
+		app, _ := backgroundApp(t, nil, func(options *Options) {
+			options.Commands = []Command{&testCommand{name: "posts:announce", run: func(ctx context.Context, app *App, c *console.Console) error {
+				app.Background(ctx, func(ctx context.Context) error {
+					time.Sleep(time.Second)
+					done.Store(true)
+
+					return nil
+				})
+
+				return nil
+			}}}
+		})
+
+		if err := app.Call(t.Context(), console.New(nil, io.Discard, io.Discard), "posts:announce"); err != nil {
+			t.Fatal(err)
+		}
+		if !done.Load() {
+			t.Error("the command returned before its background work finished")
+		}
+	})
+}
+
+func TestCommandsCutOffBackgroundWorkAtTheShutdownTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cause := make(chan error, 1)
+		app, logs := backgroundApp(t, nil, func(options *Options) {
+			options.Commands = []Command{&testCommand{name: "posts:announce", run: func(ctx context.Context, app *App, c *console.Console) error {
+				app.Background(ctx, func(ctx context.Context) error {
+					<-ctx.Done()
+					cause <- context.Cause(ctx)
+
+					return ctx.Err()
+				})
+
+				return nil
+			}}}
+		})
+
+		var stderr bytes.Buffer
+		started := time.Now()
+		if err := app.Call(t.Context(), console.New(nil, io.Discard, &stderr), "posts:announce"); err != nil {
+			t.Fatal(err)
+		}
+
+		if waited := time.Since(started); waited != 2*time.Second {
+			t.Errorf("the command waited %s for its background work, want the shutdown timeout of 2s", waited)
+		}
+		if got := <-cause; !errors.Is(got, web.ErrShutdown) {
+			t.Errorf("the work's context ended with %v, want web.ErrShutdown", got)
+		}
+		if !strings.Contains(stderr.String(), "Stopped background work still in progress after 2s.") {
+			t.Errorf("the command didn't warn about the work it cut off:\n%s", stderr.String())
+		}
+		if strings.Contains(logs.String(), "level=ERROR") {
+			t.Errorf("work cut off at shutdown was reported:\n%s", logs.String())
+		}
+	})
+}
+
+func TestServeWaitsForBackgroundWorkAndRunsShutdownTicks(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var order []string
+	var mu sync.Mutex
+	record := func(what string) {
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, what)
+	}
+
+	app, _ := backgroundApp(t, func(route *routing.Router, _ *config.Config) {
+		route.Post("/views", func(r *web.Request) *web.Response {
+			r.Background(func(ctx context.Context) error {
+				close(started)
+				<-release
+				record("background")
+
+				return nil
+			})
+
+			return web.Text("counted")
+		})
+	}, func(options *Options) {
+		options.Ticks = []Tick{{Name: "flush-view-counts", Every: time.Hour, RunOnShutdown: true, Run: func(ctx context.Context, app *App) error {
+			record("tick")
+
+			return nil
+		}}}
+	})
+
+	url, stop, done, _ := running(t, app)
+	res, err := http.Post(url+"/api/views", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	<-started
+	stop()
+
+	select {
+	case err := <-done:
+		t.Fatalf("serve returned %v while background work was in progress", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("serve returned %v", err)
+	}
+	if strings.Join(order, ",") != "background,tick" {
+		t.Errorf("shutdown ran %v, want the background work, then the shutdown tick", order)
+	}
+}
+
+func TestTicksRunAtTheirInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var at []string
+		start := time.Now()
+
+		app, logs := backgroundApp(t, nil, func(options *Options) {
+			options.Ticks = []Tick{
+				{Name: "flush-view-counts", Every: 10 * time.Second, Run: func(ctx context.Context, app *App) error {
+					mu.Lock()
+					defer mu.Unlock()
+					at = append(at, "flush@"+time.Since(start).String())
+					time.Sleep(time.Second)
+
+					return errors.New("the counts table is locked")
+				}},
+				{Name: "refresh-flags", Every: time.Minute, Immediately: true, Run: func(ctx context.Context, app *App) error {
+					mu.Lock()
+					defer mu.Unlock()
+					at = append(at, "refresh@"+time.Since(start).String())
+
+					return nil
+				}},
+			}
+		})
+
+		stop := make(chan struct{})
+		ticking := app.startTicks(stop)
+		time.Sleep(25 * time.Second)
+		close(stop)
+		<-ticking
+
+		// flush-view-counts waits 10s after each run, which takes 1s.
+		want := "refresh@0s flush@10s flush@21s"
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.Join(at, " ") != want {
+			t.Errorf("the ticks ran at %v, want %v", at, want)
+		}
+		if n := strings.Count(logs.String(), "the counts table is locked"); n != 2 || !strings.Contains(logs.String(), "tick=flush-view-counts") {
+			t.Errorf("logged %d tick errors, want 2 with the tick's name:\n%s", n, logs.String())
+		}
+	})
+}
+
+func TestTickJitterStaysWithinItsBounds(t *testing.T) {
+	tick := Tick{Every: 10 * time.Second, Jitter: 2 * time.Second}
+	for range 1000 {
+		if wait := tick.wait(); wait < 8*time.Second || wait > 12*time.Second {
+			t.Fatalf("waited %s, want 8s to 12s", wait)
+		}
+	}
+}
+
+func TestTicksThatCantRunStopTheApplication(t *testing.T) {
+	run := func(context.Context, *App) error { return nil }
+	t.Chdir(t.TempDir())
+	cfg := config.Default()
+	_, err := New(Options{Config: cfg, Ticks: []Tick{
+		{Every: time.Second, Run: run},
+		{Name: "a", Every: time.Second, Run: run},
+		{Name: "a", Every: time.Second, Run: run},
+		{Name: "b", Run: run},
+		{Name: "c", Every: time.Second, Jitter: time.Second, Run: run},
+		{Name: "d", Every: time.Second},
+	}})
+
+	for _, want := range []string{
+		`the tick "" has no name`,
+		`the tick "a" has the name of another tick`,
+		`the tick "b" needs an interval longer than zero`,
+		`the tick "c" has a jitter of 1s, which must be shorter than its interval of 1s`,
+		`the tick "d" has no Run function`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("New returned %v, want an error that says %s", err, want)
+		}
+	}
+}
