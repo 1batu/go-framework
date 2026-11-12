@@ -9,7 +9,7 @@
 - [Dispatching events](#dispatching-events)
     - [Failures](#failures)
     - [Dispatching outside a request](#dispatching-outside-a-request)
-    - [Running listeners after the response](#running-listeners-after-the-response)
+    - [Dispatching in the background](#dispatching-in-the-background)
 - [Database transactions](#database-transactions)
     - [Running listeners in the transaction](#running-listeners-in-the-transaction)
 - [Queued listeners](#queued-listeners)
@@ -210,22 +210,21 @@ func (ImportOrders) Run(ctx context.Context, app *laravel.App, c *console.Consol
 
 Code deeper in your application, which takes a `ctx` and a `*db.DB` rather than a request, dispatches through the database it's given, as `conn.Events()`. The application's databases all carry its listeners, so `r.DB().Events()` is the same as `r.Events()`. Inside a transaction, dispatching through `tx` makes the listeners wait for the commit, as the next section describes.
 
+<a name="dispatching-in-the-background"></a>
 <a name="running-listeners-after-the-response"></a>
-### Running listeners after the response
+### Dispatching in the background
 
-Every listener runs while something waits for it, unless it's a [queued listener](#queued-listeners). For a listener that's quick but shouldn't hold up the visitor, you may instead dispatch the event once the response has been sent, with `r.OnFinish`. The request's context has ended by then, so keep its values without its cancellation, and report the error, since nobody is waiting for it:
+Every listener runs while something waits for it, unless it's a [queued listener](#queued-listeners). For a listener that's quick but shouldn't hold up the visitor, you may dispatch the event as [background work](context.md#background-work) instead. The handler returns without waiting for the listeners:
 
 ```go
 placed := events.OrderPlaced{OrderID: order.ID, Email: order.Email, Total: order.Total}
 
-r.OnFinish(func() {
-	if err := r.Events().Dispatch(context.WithoutCancel(r.Context()), placed); err != nil {
-		r.Report(err)
-	}
+r.Background(func(ctx context.Context) error {
+	return r.Events().Dispatch(ctx, placed)
 })
 ```
 
-The server waits for these listeners when it [shuts down](lifecycle.md#shutting-down), but nothing stores the event, so a crash loses it, and nothing retries a failed listener. For work that must happen, use a queued listener.
+Because nobody waits for the listeners, Laravel reports their errors. The server waits for background work when it [shuts down](lifecycle.md#shutting-down), but nothing stores the event, so a crash loses it, and nothing retries a failed listener. For work that must happen, use a queued listener.
 
 <a name="database-transactions"></a>
 ## Database transactions

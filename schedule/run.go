@@ -423,6 +423,9 @@ type Listed struct {
 	// Next is when the task runs next, in its time zone. It is zero for a
 	// task that doesn't run in the next four years.
 	Next time.Time
+	// WithoutOverlapping reports whether a run of the task holds a lock
+	// that the next run waits for.
+	WithoutOverlapping bool
 	// Locked reports whether a run of the task holds its overlap lock.
 	Locked bool
 	// Named reports whether the task was given its name, rather than
@@ -439,6 +442,7 @@ func (s *Schedule) List(ctx context.Context, now time.Time) ([]Listed, error) {
 		listed[i].Next, _ = task.next(now)
 		listed[i].Named = task.named || task.kind == runFunc
 		if task.overlapFor > 0 {
+			listed[i].WithoutOverlapping = true
 			locked, err := s.locked(ctx, task)
 			if err != nil {
 				return nil, err

@@ -55,7 +55,7 @@ While building your web application, you may have work that takes too long to do
 
 A job is a struct whose fields are the job's data, with a `Handle` method that does the work. Your handler dispatches the job with `r.Queue()`, and a worker that you start with `go run . queue:work` runs it. Laravel can keep queued jobs in your database, Redis, Amazon SQS, or Laravel Cloud's managed queues, and the code that dispatches and handles jobs is the same for each, and for a [driver of your own](#writing-a-driver).
 
-For work that only needs to wait until the response is sent, and that may be lost if the server stops, [`r.OnFinish`](context.md#running-work-after-the-response) runs it in the same process without a queue. To run an [event's listener](events.md#queued-listeners) on the queue, register it with `laravel.ListenQueued`.
+For work that the visitor shouldn't wait for, and that you can afford to lose in a crash, [`r.Background`](context.md#background-work) runs it in the same process without a queue. To run an [event's listener](events.md#queued-listeners) on the queue, register it with `laravel.ListenQueued`.
 
 Some features queue their work for you. [Mail](mail.md#queueing-mail) and [notifications](notifications.md#queueing-notifications) send from a worker when you call `Queue` in place of `Send`.
 
@@ -851,7 +851,15 @@ go run . queue:retry-batch 01a1cd68-56b9-78a0-97cb-35ffb6a41b05
 <a name="pruning-batches"></a>
 ### Pruning batches
 
-The batches tables keep every batch until you delete it. `queue:prune-batches` deletes the batches that finished more than 24 hours ago, and `--hours` keeps them longer. Run it daily, such as from cron. `--unfinished=N` also deletes unfinished batches created more than N hours ago, and `--cancelled=N` does the same for cancelled batches. Delete an unfinished batch only when you've given up on it, because its callbacks will never run.
+The batches tables keep every batch until you delete it. `queue:prune-batches` deletes the batches that finished more than 24 hours ago, and `--hours` keeps them longer. [Schedule](scheduling.md) it to run daily, in `commands/schedule.go`:
+
+```go
+func Schedule(s *schedule.Schedule, app *laravel.App) {
+	s.Command("queue:prune-batches --hours=48").Daily()
+}
+```
+
+`--unfinished=N` also deletes unfinished batches created more than N hours ago, and `--cancelled=N` does the same for cancelled batches. Delete an unfinished batch only when you've given up on it, because its callbacks will never run.
 
 <a name="running-the-worker"></a>
 ## Running the worker

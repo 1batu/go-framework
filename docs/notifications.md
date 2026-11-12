@@ -8,7 +8,7 @@
 - [Sending notifications](#sending-notifications)
     - [Queueing notifications](#queueing-notifications)
     - [Sending after the commit](#sending-after-the-commit)
-    - [Sending after the response](#sending-after-the-response)
+    - [Sending in the background](#sending-in-the-background)
     - [On-demand notifications](#on-demand-notifications)
 - [Channels of your own](#channels-of-your-own)
     - [Writing a channel](#writing-a-channel)
@@ -216,23 +216,21 @@ err = r.DB().Transaction(r.Context(), func(tx *db.DB) error {
 
 If the send fails, `Transaction` returns its error in a `*db.AfterCommitError`, and the invoice stays paid.
 
+<a name="sending-in-the-background"></a>
 <a name="sending-after-the-response"></a>
-### Sending after the response
+### Sending in the background
 
-Without a queue worker, you may still let the visitor go first: send from [`r.OnFinish`](context.md#running-work-after-the-response), which runs once the response has been sent. The request's context has ended by then, so give `Send` one that hasn't:
+Without a queue worker, you may still let the visitor go first, and send the notification as [background work](context.md#background-work):
 
 ```go
-ctx := context.WithoutCancel(r.Context())
 notifier := r.Notifier()
 
-r.OnFinish(func() {
-	if err := notifier.Send(ctx, notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
-		slog.ErrorContext(ctx, "Could not notify the customer.", "error", err)
-	}
+r.Background(func(ctx context.Context) error {
+	return notifier.Send(ctx, notifications.InvoicePaid{Invoice: invoice}, &customer)
 })
 ```
 
-A notification sent this way isn't retried, and a deploy that stops the server partway through loses it. A [queued notification](#queueing-notifications) has neither problem.
+Laravel reports a failed send. A notification sent this way isn't retried, and a crash loses it. A [queued notification](#queueing-notifications) has neither problem.
 
 <a name="on-demand-notifications"></a>
 ### On-demand notifications

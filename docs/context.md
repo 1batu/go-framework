@@ -7,7 +7,7 @@
 - [What the context carries](#what-the-context-carries)
     - [Adding values of your own](#adding-values-of-your-own)
 - [Running work after the response](#running-work-after-the-response)
-- [Goroutines that outlive the request](#goroutines-that-outlive-the-request)
+- [Background work](#background-work)
 
 <a name="introduction"></a>
 ## Introduction
@@ -170,48 +170,53 @@ func Download(r *web.Request) *web.Response {
 }
 ```
 
-The request's context has ended by the time these functions run. Work that takes a context needs one that is still live, which `context.WithoutCancel` returns. It keeps the context's values, so log lines still carry the request's ID:
+The request's context has ended by the time these functions run, and the connection stays busy until they return, so a browser that reuses the connection waits for them before its next request starts. Keep `OnFinish` for quick cleanup like this, and run anything slower as [background work](#background-work).
 
-```go
-ctx := context.WithoutCancel(r.Context())
-
-r.OnFinish(func() {
-	if err := recordDownload(ctx, path); err != nil {
-		slog.ErrorContext(ctx, "Could not record the download.", "error", err)
-	}
-})
-```
-
-Keep this work short. The connection stays busy until the functions return, so a browser that reuses the connection waits for them before its next request starts.
-
+<a name="background-work"></a>
 <a name="goroutines-that-outlive-the-request"></a>
-## Goroutines that outlive the request
+## Background work
 
-For work that takes longer, such as sending a welcome email, you may start a goroutine and return the response without waiting for it. Three rules keep that safe:
-
-- Give the goroutine `context.WithoutCancel(r.Context())`. The request's own context ends when the response is sent, which would stop the goroutine's work partway through.
-- Read what you need from the request before you start the goroutine, and pass the values in. Once the handler returns, Laravel closes the request's body and removes its uploaded files.
-- Recover panics in the goroutine. Laravel recovers a panic in a handler and answers with a `500`, but a panic in a goroutine that you started ends the whole process.
+Some work doesn't need to hold up the response at all, such as telling a webhook that an order shipped. Start it with `r.Background`, and the handler returns without waiting for it:
 
 ```go
-func Store(r *web.Request) *web.Response {
-	email := r.String("email")
-	ctx := context.WithoutCancel(r.Context())
+package orders
 
-	go func() {
-		defer func() {
-			if value := recover(); value != nil {
-				slog.ErrorContext(ctx, "Sending the welcome email panicked.", "panic", value)
-			}
-		}()
+import (
+	"context"
 
-		if err := mail.SendWelcome(ctx, email); err != nil {
-			slog.ErrorContext(ctx, "Could not send the welcome email.", "error", err)
-		}
-	}()
+	"github.com/laravel/go-framework/web"
 
-	return web.NoContent()
+	"app/store"
+	"app/webhooks"
+)
+
+func Ship(r *web.Request) *web.Response {
+	order, err := store.ShipOrder(r.Context(), r.PathValue("order"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	r.Background(func(ctx context.Context) error {
+		return webhooks.OrderShipped(ctx, order.ID)
+	})
+
+	return web.Back()
 }
 ```
 
-The server waits for requests during shutdown, but not for the goroutines they started, so a goroutine like this is lost when the process stops. Use it only for work you can afford to lose.
+Here `app/webhooks` stands for code of your own that calls another service. The work starts right away, in a goroutine of its own, and receives a context that keeps the request's values, so its log lines carry the request's ID, but not the request's cancellation, so it carries on once the response is sent. Pass that context to the work, not `r.Context()`. Read what the work needs from the request before you start it, as `order` is here, because Laravel closes the request's body and removes its uploaded files once the handler returns.
+
+Laravel [reports](errors.md#reporting-errors) the error the work returns, as it reports a handler's, and recovers and reports a panic, which would otherwise end the whole process. When the server [shuts down](lifecycle.md#shutting-down), it waits for background work, up to `SERVER_SHUTDOWN_TIMEOUT`. Work still running at that deadline has its context canceled.
+
+Code that has the application rather than a request, such as a [command](console.md#background-work) or a [scheduled task](scheduling.md), starts background work with `app.Background`, which takes the context to keep the values of:
+
+```go
+app.Background(ctx, func(ctx context.Context) error {
+	return webhooks.PostPublished(ctx, post.ID)
+})
+```
+
+> [!WARNING]
+> Background work isn't a [queue](queues.md). Nothing retries it, and a crash or a deploy that outlasts the shutdown timeout loses it. For work that must happen, such as charging a card or sending a receipt, dispatch a queued job instead.
+
+In tests, `laraveltest` waits for the background work a request starts before the request returns, so your assertions see what the work did.

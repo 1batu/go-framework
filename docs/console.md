@@ -17,6 +17,7 @@
     - [Running unattended](#running-unattended)
 - [Stopping a command](#stopping-a-command)
     - [Long-running commands](#long-running-commands)
+- [Background work](#background-work)
 - [Testing commands](#testing-commands)
 
 <a name="introduction"></a>
@@ -54,10 +55,10 @@ The server logs one line for each request, with its status and duration. `LOG_LE
 <a name="stopping-gracefully"></a>
 ### Stopping gracefully
 
-When you deploy, your process manager stops the old server with `SIGTERM`. The server stops accepting connections and gives the requests in progress time to finish. Ctrl+C does the same:
+When you deploy, your process manager stops the old server with `SIGTERM`. The server stops accepting connections and gives the requests, [background work](context.md#background-work), and [ticks](scheduling.md#ticks) in progress time to finish. Ctrl+C does the same:
 
 ```text
-● Stopping. Waiting up to 20s for requests in progress.
+● Stopping. Waiting up to 20s for the work in progress.
 ```
 
 `SERVER_SHUTDOWN_TIMEOUT` sets how long the server waits, 20 seconds by default. Keep it below your process manager's grace period, so the server finishes stopping before the process manager kills it. [Shutting down](lifecycle.md#shutting-down) covers what happens to a request still running at the deadline.
@@ -94,7 +95,7 @@ func main() {
 
 `Serve` stops gracefully, as the `serve` command does, when its context ends or the process gets `SIGINT` or `SIGTERM`. Unlike `laravel.Run`, it doesn't set the default logger or load `.env` into the process's environment. Laravel still reads `.env` for your configuration.
 
-The application is also a plain `http.Handler`, so you may pass it to an `http.Server` of your own instead. Your server then decides when to stop, and you call `app.Close` to close the database connections once it has.
+The application is also a plain `http.Handler`, so you may pass it to an `http.Server` of your own instead. Your server then decides when to stop. Once it has, call `app.WaitBackground` with a deadline to let the requests' [background work](context.md#background-work) finish, then `app.Close` to close the database connections. A server of your own doesn't run [ticks](scheduling.md#ticks).
 
 <a name="listing-routes"></a>
 ## Listing routes
@@ -434,6 +435,27 @@ func (*WatchFeeds) Run(ctx context.Context, app *laravel.App, c *console.Console
 	}
 }
 ```
+
+When the work only needs to happen on a timetable, [schedule](scheduling.md) it instead. The scheduler runs your command each time it's due, and you don't need a process manager to keep it running.
+
+<a name="background-work"></a>
+## Background work
+
+A command may start [background work](context.md#background-work) with `app.Background`, as a handler starts it with `r.Background`. When the command returns, Laravel waits for the work before the process exits. This `posts:announce` command tells a webhook about a post in the background, and reports back right away:
+
+```go
+func (a *AnnouncePost) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+	app.Background(ctx, func(ctx context.Context) error {
+		return webhooks.PostPublished(ctx, a.post)
+	})
+
+	c.Info("Announcing the post.")
+
+	return nil
+}
+```
+
+Here `webhooks` stands for code of your own that calls another service. The wait lasts up to `SERVER_SHUTDOWN_TIMEOUT`, 20 seconds by default, and Laravel cancels the context of work still running then. The work's errors and panics are logged, but don't change the command's exit status.
 
 <a name="testing-commands"></a>
 ## Testing commands
