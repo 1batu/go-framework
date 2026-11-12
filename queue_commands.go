@@ -1,0 +1,656 @@
+package laravel
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/internal/terminal"
+	"github.com/laravel/go-framework/queue"
+)
+
+// queueCommands are the queue:* commands.
+func queueCommands() []Command {
+	return []Command{
+		&queueWorkCommand{},
+		&queueClearCommand{},
+		&queueRestartCommand{},
+		&queuePauseCommand{},
+		&queuePauseCommand{resume: true},
+		&queueFailedCommand{},
+		&queueRetryCommand{},
+		&queueForgetCommand{},
+		&queueFlushCommand{},
+		&queueRetryBatchCommand{},
+		&queuePruneBatchesCommand{},
+	}
+}
+
+const (
+	restartKey    = "laravel:queue-restart"
+	allPausedKey  = "laravel:queues-paused"
+	signalsKeptOn = 10 * 365 * 24 * time.Hour
+	maxErrorWait  = time.Minute
+)
+
+func pausedKey(connection, queue string) string {
+	return "laravel:queue-paused:" + connection + ":" + queue
+}
+
+type queueWorkCommand struct {
+	queues        string
+	concurrency   int
+	sleep         int
+	maxJobs       int
+	maxTime       int
+	stopWhenEmpty bool
+}
+
+func (*queueWorkCommand) Name() string { return "queue:work" }
+func (*queueWorkCommand) Description() string {
+	return "Run the jobs on a queue connection as they become available"
+}
+
+func (*queueWorkCommand) Arguments() []Argument {
+	return []Argument{{Name: "CONNECTION", Description: "The connection to work; omit it for the default connection"}}
+}
+
+func (w *queueWorkCommand) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&w.queues, "queue", "", "The `QUEUES` to work, in priority order, such as high,default")
+	flags.IntVar(&w.concurrency, "concurrency", 1, "Run this many jobs at the same `COUNT`")
+	flags.IntVar(&w.sleep, "sleep", 3, "Wait this many `SECONDS` before checking again when no job is available")
+	flags.IntVar(&w.maxJobs, "max-jobs", 0, "Stop after this many jobs, the `COUNT`")
+	flags.IntVar(&w.maxTime, "max-time", 0, "Stop after this many `SECONDS`")
+	flags.BoolVar(&w.stopWhenEmpty, "stop-when-empty", false, "Stop once the queues are empty")
+}
+
+func (w *queueWorkCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	if w.concurrency < 1 {
+		return errors.New("--concurrency must be at least 1")
+	}
+	q := app.Queue()
+	connection := q.DefaultConnection()
+	if len(c.Args) > 0 {
+		connection = c.Args[0]
+	}
+	own, ok := q.QueueOf(connection)
+	if !ok {
+		return fmt.Errorf("queue connection `%s` isn't defined", connection)
+	}
+	worker, err := q.Worker(connection)
+	if err != nil {
+		return err
+	}
+	queues := []string{own}
+	if w.queues != "" {
+		queues = strings.Split(w.queues, ",")
+	}
+	named := make([]string, len(queues))
+	for i, name := range queues {
+		named[i] = fmt.Sprintf("`%s:%s`", connection, name)
+	}
+	c.Info(fmt.Sprintf("Processing jobs from %s. Press Ctrl+C to stop.", strings.Join(named, ", ")))
+
+	var deadline time.Time
+	if w.maxTime > 0 {
+		deadline = time.Now().Add(time.Duration(w.maxTime) * time.Second)
+	}
+	signals := newWorkerSignals(ctx, app.Cache(), connection, queues)
+	sleep := time.Duration(w.sleep) * time.Second
+	slots := make(chan struct{}, w.concurrency)
+	var running sync.WaitGroup
+	var printing sync.Mutex
+	errorWait := time.Duration(0)
+	taken := 0
+	// jobs run to the end when the worker is told to stop.
+	jobCtx := context.WithoutCancel(ctx)
+
+	wait := func(d time.Duration) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(d):
+		}
+	}
+loop:
+	for {
+		if ctx.Err() != nil || (w.maxJobs > 0 && taken >= w.maxJobs) || (!deadline.IsZero() && !time.Now().Before(deadline)) {
+			break
+		}
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			continue
+		}
+
+		restart, unpaused := signals.check(ctx, c, &printing)
+		if restart {
+			<-slots
+			printing.Lock()
+			c.Info("Restart signal received.")
+			printing.Unlock()
+			break
+		}
+		var job queue.Reserved
+		err = nil
+		if len(unpaused) > 0 {
+			job, err = worker.Reserve(ctx, unpaused)
+		}
+		switch {
+		case ctx.Err() != nil:
+			<-slots
+		case err != nil:
+			<-slots
+			if w.stopWhenEmpty {
+				running.Wait()
+				return err
+			}
+			errorWait = min(max(cmp.Or(errorWait*2, sleep), time.Second), maxErrorWait)
+			printing.Lock()
+			c.Error(fmt.Sprintf("couldn't reserve a job, trying again in %s: %v", terminal.Elapsed(errorWait), err))
+			printing.Unlock()
+			wait(errorWait)
+		case job == nil:
+			<-slots
+			errorWait = 0
+			if w.stopWhenEmpty {
+				if len(slots) == 0 {
+					break loop
+				}
+				// A running job may dispatch more, so look again once it's done.
+				running.Wait()
+				continue
+			}
+			wait(sleep)
+		default:
+			errorWait = 0
+			taken++
+			running.Go(func() { w.process(jobCtx, worker, job, c, &printing, slots) })
+		}
+	}
+
+	if n := len(slots); n > 0 {
+		printing.Lock()
+		if n == 1 {
+			c.Info("Waiting for 1 running job to finish.")
+		} else {
+			c.Info(fmt.Sprintf("Waiting for %d running jobs to finish.", n))
+		}
+		printing.Unlock()
+	}
+	running.Wait()
+
+	return nil
+}
+
+func (w *queueWorkCommand) process(ctx context.Context, worker *queue.Worker, job queue.Reserved, c *console.Console, printing *sync.Mutex, slots chan struct{}) {
+	defer func() { <-slots }()
+	processed, err := worker.Process(ctx, job)
+	printing.Lock()
+	defer printing.Unlock()
+	if err != nil {
+		c.Error(fmt.Sprintf("a job couldn't be settled: %v", err))
+		return
+	}
+
+	line := jobLabel(processed.Name)
+	if processed.Outcome != queue.Succeeded {
+		line += " " + processed.Outcome.String()
+	}
+	line += "  " + terminal.Muted.Paint(terminal.Elapsed(processed.Duration), terminal.Detect(c.Stderr()))
+	if processed.Err != nil {
+		line += "\n" + processed.Err.Error()
+	}
+	switch processed.Outcome {
+	case queue.Succeeded:
+		c.Success(line)
+	case queue.Retrying:
+		c.Warn(line)
+	case queue.Failed:
+		c.Error(line)
+	default:
+		c.Info(line)
+	}
+}
+
+// jobLabel is a job's name without the application's module, as the worker
+// prints it.
+func jobLabel(name string) string {
+	return strings.TrimPrefix(name, "app/")
+}
+
+// workerSignals reads queue:restart's and queue:pause's signals from the
+// cache before each job.
+type workerSignals struct {
+	cache       *cache.Cache
+	connection  string
+	queues      []string
+	startedWith string
+	paused      []bool
+}
+
+func newWorkerSignals(ctx context.Context, c *cache.Cache, connection string, queues []string) *workerSignals {
+	s := &workerSignals{cache: c, connection: connection, queues: queues, paused: make([]bool, len(queues))}
+	s.startedWith, _, _ = c.Get[string](ctx, restartKey)
+
+	return s
+}
+
+// check reports whether a restart was signalled since the worker started,
+// and which of its queues aren't paused.
+func (s *workerSignals) check(ctx context.Context, c *console.Console, printing *sync.Mutex) (bool, []string) {
+	restart, _, err := s.cache.Get[string](ctx, restartKey)
+	if err == nil && restart != s.startedWith {
+		return true, nil
+	}
+	all, _ := s.cache.Has(ctx, allPausedKey)
+	var unpaused []string
+	for i, name := range s.queues {
+		paused, _ := s.cache.Has(ctx, pausedKey(s.connection, name))
+		paused = paused || all
+		if paused != s.paused[i] {
+			s.paused[i] = paused
+			printing.Lock()
+			if paused {
+				c.Info(fmt.Sprintf("Queue `%s` paused.", name))
+			} else {
+				c.Info(fmt.Sprintf("Queue `%s` resumed.", name))
+			}
+			printing.Unlock()
+		}
+		if !paused {
+			unpaused = append(unpaused, name)
+		}
+	}
+
+	return false, unpaused
+}
+
+type queueClearCommand struct{ queue string }
+
+func (*queueClearCommand) Name() string        { return "queue:clear" }
+func (*queueClearCommand) Description() string { return "Delete the jobs waiting on a queue" }
+
+func (*queueClearCommand) Arguments() []Argument {
+	return []Argument{{Name: "CONNECTION", Description: "The connection; omit it for the default connection"}}
+}
+
+func (q *queueClearCommand) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&q.queue, "queue", "", "The `QUEUE` to clear; omit it for the connection's queue")
+}
+
+func (q *queueClearCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	connection := app.Queue().DefaultConnection()
+	if len(c.Args) > 0 {
+		connection = c.Args[0]
+	}
+	own, ok := app.Queue().QueueOf(connection)
+	if !ok {
+		return fmt.Errorf("queue connection `%s` isn't defined", connection)
+	}
+	name := cmp.Or(q.queue, own)
+	deleted, err := app.Queue().Clear(ctx, connection, name)
+	switch {
+	case err != nil:
+		return err
+	case deleted == 0:
+		c.Info(fmt.Sprintf("No jobs found on `%s:%s`.", connection, name))
+	case deleted == 1:
+		c.Success(fmt.Sprintf("1 job cleared from `%s:%s`.", connection, name))
+	default:
+		c.Success(fmt.Sprintf("%d jobs cleared from `%s:%s`.", deleted, connection, name))
+	}
+
+	return nil
+}
+
+// sharedCache returns the cache that reaches every worker, failing for one
+// that keeps nothing and warning for one that reaches only this process.
+func sharedCache(app *App, c *console.Console) (*cache.Cache, error) {
+	switch app.Cache().Store().(type) {
+	case cache.DiscardStore, *cache.DiscardStore:
+		return nil, fmt.Errorf("the cache store `%s` keeps nothing, so no worker would see this; set `CACHE_STORE` to a shared store, such as `database`", app.Config().Cache.Store)
+	case *cache.MemoryStore:
+		c.Warn(fmt.Sprintf("The `%s` cache store only reaches this process. Set `CACHE_STORE` to a shared store, such as `database`.", app.Config().Cache.Store))
+	}
+
+	return app.Cache(), nil
+}
+
+type queueRestartCommand struct{}
+
+func (*queueRestartCommand) Name() string { return "queue:restart" }
+func (*queueRestartCommand) Description() string {
+	return "Tell the workers to exit once their running jobs finish"
+}
+
+func (*queueRestartCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	shared, err := sharedCache(app, c)
+	if err != nil {
+		return err
+	}
+	if err := shared.Put(ctx, restartKey, time.Now().Format(time.RFC3339Nano), signalsKeptOn); err != nil {
+		return err
+	}
+	c.Success("Restart signal sent.")
+
+	return nil
+}
+
+type queuePauseCommand struct {
+	resume bool
+	all    bool
+}
+
+func (p *queuePauseCommand) Name() string {
+	if p.resume {
+		return "queue:continue"
+	}
+
+	return "queue:pause"
+}
+
+func (p *queuePauseCommand) Description() string {
+	if p.resume {
+		return "Let the workers take a paused queue's jobs again"
+	}
+
+	return "Stop the workers from taking a queue's jobs"
+}
+
+func (*queuePauseCommand) Arguments() []Argument {
+	return []Argument{{Name: "QUEUE", Description: "The queue, as connection:queue, or a queue on the default connection"}}
+}
+
+func (p *queuePauseCommand) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&p.all, "all", false, "Every queue on every connection")
+}
+
+func (p *queuePauseCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	key, label := allPausedKey, "All queues"
+	switch {
+	case p.all && len(c.Args) > 0:
+		return errors.New("pass a queue or --all, not both")
+	case !p.all && len(c.Args) == 0:
+		return errors.New("missing required argument `QUEUE`")
+	case !p.all:
+		connection, name, ok := strings.Cut(c.Args[0], ":")
+		if !ok {
+			connection, name = app.Queue().DefaultConnection(), c.Args[0]
+		}
+		own, defined := app.Queue().QueueOf(connection)
+		if !defined {
+			return fmt.Errorf("queue connection `%s` isn't defined", connection)
+		}
+		name = cmp.Or(name, own)
+		key, label = pausedKey(connection, name), fmt.Sprintf("Queue `%s:%s`", connection, name)
+	}
+	shared, err := sharedCache(app, c)
+	if err != nil {
+		return err
+	}
+
+	if !p.resume {
+		if err := shared.Put(ctx, key, true, signalsKeptOn); err != nil {
+			return err
+		}
+		c.Success(label + " paused.")
+
+		return nil
+	}
+
+	wasPaused, err := shared.Has(ctx, key)
+	if err == nil {
+		err = shared.Forget(ctx, key)
+	}
+	switch {
+	case err != nil:
+		return err
+	case p.all:
+		c.Success("All queues resumed.")
+		return nil
+	case wasPaused:
+		c.Success(label + " resumed.")
+	default:
+		c.Info(label + " isn't paused.")
+	}
+	if all, _ := shared.Has(ctx, allPausedKey); all {
+		c.Warn("All queues are still paused. Continue them with `queue:continue --all`.")
+	}
+
+	return nil
+}
+
+const failedNotKept = "Failed jobs aren't kept. The application has no database, or config.Queue.Failed.Discard is set."
+
+type queueFailedCommand struct{}
+
+func (*queueFailedCommand) Name() string        { return "queue:failed" }
+func (*queueFailedCommand) Description() string { return "List the failed jobs" }
+
+func (*queueFailedCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	failed := app.Queue().Failed()
+	if failed == nil {
+		c.Warn(failedNotKept)
+		return nil
+	}
+	jobs, err := failed.All(ctx)
+	if err != nil {
+		return err
+	}
+	if len(jobs) == 0 {
+		c.Info("No failed jobs found.")
+		return nil
+	}
+	rows := make([][]string, len(jobs))
+	for i, job := range jobs {
+		rows[i] = []string{string(job.ID), job.Connection + ":" + job.Queue, jobLabel(job.Name()), job.FailedAt.Local().Format(time.DateTime)}
+	}
+	c.Table([]string{"ID", "Queue", "Job", "Failed at"}, rows)
+
+	return nil
+}
+
+type queueRetryCommand struct{}
+
+func (*queueRetryCommand) Name() string { return "queue:retry" }
+func (*queueRetryCommand) Description() string {
+	return "Put failed jobs back on their queues"
+}
+
+func (*queueRetryCommand) Arguments() []Argument {
+	return []Argument{{Name: "ID", Description: "The IDs of the failed jobs, or all", Required: true, Many: true}}
+}
+
+func (*queueRetryCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	failed := app.Queue().Failed()
+	if failed == nil {
+		c.Warn(failedNotKept)
+		return console.Exit(1)
+	}
+	if len(c.Args) == 0 {
+		return errors.New("missing required argument `ID`")
+	}
+
+	var jobs []queue.FailedJob
+	var missing []string
+	if c.Args[0] == "all" {
+		all, err := failed.All(ctx)
+		if err != nil {
+			return err
+		}
+		if len(all) == 0 {
+			c.Info("No failed jobs found.")
+		}
+		for i := len(all) - 1; i >= 0; i-- {
+			jobs = append(jobs, all[i])
+		}
+	} else {
+		for _, id := range c.Args {
+			job, ok, err := failed.Find(ctx, queue.JobID(id))
+			if err != nil {
+				return err
+			}
+			if !ok {
+				missing = append(missing, id)
+				continue
+			}
+			jobs = append(jobs, job)
+		}
+	}
+
+	failing := false
+	for _, id := range missing {
+		c.Error(fmt.Sprintf("no failed job has the ID `%s`", id))
+		failing = true
+	}
+	for _, job := range jobs {
+		if err := app.Queue().Retry(ctx, job); err != nil {
+			c.Error(fmt.Sprintf("failed job `%s` couldn't be retried: %v", job.ID, err))
+			failing = true
+			continue
+		}
+		c.Success(fmt.Sprintf("Failed job `%s` retried.", job.ID))
+	}
+	if failing {
+		return console.Exit(1)
+	}
+
+	return nil
+}
+
+type queueForgetCommand struct{}
+
+func (*queueForgetCommand) Name() string        { return "queue:forget" }
+func (*queueForgetCommand) Description() string { return "Delete a failed job" }
+
+func (*queueForgetCommand) Arguments() []Argument {
+	return []Argument{{Name: "ID", Description: "The ID of the failed job", Required: true}}
+}
+
+func (*queueForgetCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	failed := app.Queue().Failed()
+	if failed == nil {
+		c.Warn(failedNotKept)
+		return console.Exit(1)
+	}
+	if len(c.Args) == 0 {
+		return errors.New("missing required argument `ID`")
+	}
+	forgotten, err := failed.Forget(ctx, queue.JobID(c.Args[0]))
+	switch {
+	case err != nil:
+		return err
+	case !forgotten:
+		return fmt.Errorf("no failed job has the ID `%s`", c.Args[0])
+	}
+	c.Success(fmt.Sprintf("Failed job `%s` deleted.", c.Args[0]))
+
+	return nil
+}
+
+type queueFlushCommand struct{ hours int }
+
+func (*queueFlushCommand) Name() string        { return "queue:flush" }
+func (*queueFlushCommand) Description() string { return "Delete the failed jobs" }
+
+func (f *queueFlushCommand) Flags(flags *flag.FlagSet) {
+	flags.IntVar(&f.hours, "hours", 0, "Only delete the jobs that failed more than this many `HOURS` ago")
+}
+
+func (f *queueFlushCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	failed := app.Queue().Failed()
+	if failed == nil {
+		c.Warn(failedNotKept)
+		return nil
+	}
+	var before time.Time
+	if f.hours > 0 {
+		before = time.Now().Add(-time.Duration(f.hours) * time.Hour)
+	}
+	deleted, err := failed.Flush(ctx, before)
+	switch {
+	case err != nil:
+		return err
+	case deleted == 0:
+		c.Info("No failed jobs found.")
+	case deleted == 1:
+		c.Success("1 failed job deleted.")
+	default:
+		c.Success(fmt.Sprintf("%d failed jobs deleted.", deleted))
+	}
+
+	return nil
+}
+
+type queueRetryBatchCommand struct{}
+
+func (*queueRetryBatchCommand) Name() string        { return "queue:retry-batch" }
+func (*queueRetryBatchCommand) Description() string { return "Retry the failed jobs of a batch" }
+
+func (*queueRetryBatchCommand) Arguments() []Argument {
+	return []Argument{{Name: "ID", Description: "The ID of the batch", Required: true}}
+}
+
+func (*queueRetryBatchCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	if len(c.Args) == 0 {
+		return errors.New("missing required argument `ID`")
+	}
+	retried, err := app.Queue().RetryBatch(ctx, queue.BatchID(c.Args[0]))
+	switch {
+	case err != nil:
+		return err
+	case retried == 0:
+		c.Info(fmt.Sprintf("Batch `%s` has no failed jobs.", c.Args[0]))
+	case retried == 1:
+		c.Success(fmt.Sprintf("1 failed job of batch `%s` retried.", c.Args[0]))
+	default:
+		c.Success(fmt.Sprintf("%d failed jobs of batch `%s` retried.", retried, c.Args[0]))
+	}
+
+	return nil
+}
+
+type queuePruneBatchesCommand struct{ hours, unfinished, cancelled int }
+
+func (*queuePruneBatchesCommand) Name() string { return "queue:prune-batches" }
+func (*queuePruneBatchesCommand) Description() string {
+	return "Delete old batches from the batches tables"
+}
+
+func (p *queuePruneBatchesCommand) Flags(flags *flag.FlagSet) {
+	flags.IntVar(&p.hours, "hours", 24, "Delete the batches that finished more than this many `HOURS` ago")
+	flags.IntVar(&p.unfinished, "unfinished", 0, "Also delete unfinished batches created more than this many `HOURS` ago")
+	flags.IntVar(&p.cancelled, "cancelled", 0, "Also delete cancelled batches created more than this many `HOURS` ago")
+}
+
+func (p *queuePruneBatchesCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	ago := func(hours int) time.Time { return time.Now().Add(-time.Duration(hours) * time.Hour) }
+	deleted, err := app.Queue().PruneBatches(ctx, ago(p.hours), queue.PruneFinished)
+	if err == nil && p.unfinished > 0 {
+		var n int64
+		n, err = app.Queue().PruneBatches(ctx, ago(p.unfinished), queue.PruneUnfinished)
+		deleted += n
+	}
+	if err == nil && p.cancelled > 0 {
+		var n int64
+		n, err = app.Queue().PruneBatches(ctx, ago(p.cancelled), queue.PruneCancelled)
+		deleted += n
+	}
+	switch {
+	case err != nil:
+		return err
+	case deleted == 1:
+		c.Success("1 batch pruned.")
+	default:
+		c.Success(fmt.Sprintf("%d batches pruned.", deleted))
+	}
+
+	return nil
+}

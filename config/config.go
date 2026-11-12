@@ -43,6 +43,7 @@ type Config struct {
 	Mail        Mail
 	Hashing     Hashing
 	Social      Social
+	Queue       Queue
 }
 
 // Database holds the database connection's settings.
@@ -302,6 +303,7 @@ func FromEnv(env *Env) *Config {
 		Mail:        mailFromEnv(env, name),
 		Hashing:     hashingFromEnv(env),
 		Social:      socialFromEnv(env),
+		Queue:       queueFromEnv(env),
 	}
 }
 

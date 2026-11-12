@@ -37,6 +37,7 @@ import (
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/storage"
@@ -126,6 +127,17 @@ type Options struct {
 	// mailer, such as a mailtest.Fake that records them. Nil sends through
 	// the mailer that MAIL_MAILER names.
 	Mail mail.Transport
+	// Jobs are a value of each job and callback type the application
+	// dispatches, such as jobs.ProcessPodcast{}, so a worker can find a
+	// job's type by its name. The skeleton lists them in jobs.All.
+	Jobs []any
+	// QueueConnections add queue connections, or replace the ones in
+	// config.Queue.Connections, by name, such as a connection with a
+	// driver of your own.
+	QueueConnections map[string]queue.Connection
+	// QueueFake records dispatched jobs in place of pushing them, as
+	// queuetest.Fake sets it.
+	QueueFake queue.Recorder
 }
 
 // Routes are an application's routes.
@@ -260,8 +272,9 @@ func New(options Options) (*App, error) {
 	broadcaster, broadcastErr := newBroadcaster(cfg, logger, options.Broadcast)
 
 	handler, routesErr := router.Handler()
+	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat(packages.jobs, options.Jobs), packages.queueConnections, options)
 	mailer, mailErr := newMailer(cfg, logger, router, disks, packages.mailers, options)
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -293,6 +306,7 @@ func New(options Options) (*App, error) {
 			Broadcast: broadcaster,
 			Storage:   disks,
 			Mailer:    mailer,
+			Queue:     jobQueue,
 		},
 		router: router,
 		root:   root,
@@ -403,6 +417,12 @@ func (a *App) Mailer() *mail.Mailer {
 // [web.Request.Hasher].
 func (a *App) Hasher() hash.Hasher {
 	return hash.Hasher{Rounds: a.kernel.Config.Hashing.Rounds}
+}
+
+// Queue returns the application's queue, for code that runs outside a
+// request, such as a command or a job. Handlers use [web.Request.Queue].
+func (a *App) Queue() *queue.Queue {
+	return a.kernel.Queue
 }
 
 // errNoDatabase is the error of every query in an application without

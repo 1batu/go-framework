@@ -1,0 +1,85 @@
+package laravel
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+
+	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/queue"
+)
+
+// newQueue builds the application's queue from config.Queue: a database
+// connection keeps its jobs on its database connection, and failed jobs
+// and batches go to the database. Options.QueueConnections and the
+// packages' connections add their own.
+func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, appCache *cache.Cache, logger *slog.Logger, app *App, jobs []any, packages map[string]queue.Connection, options Options) (*queue.Queue, error) {
+	hasDB := options.DB != nil || cfg.Database.URL != ""
+	database := func(variable, name string) (*db.DB, error) {
+		if name == "" {
+			return conn, nil
+		}
+		if named, ok := connections[name]; ok {
+			return named, nil
+		}
+
+		return conn, fmt.Errorf("laravel: %s is set to %q, which isn't a connection in config.Database.Connections", variable, name)
+	}
+
+	var errs []error
+	queueConnections := map[string]queue.Connection{}
+	for name, c := range cfg.Queue.Connections {
+		switch c.Driver {
+		case "database":
+			jobsDB, err := database(fmt.Sprintf("the %s queue connection's Connection", name), c.Connection)
+			errs = append(errs, err)
+			queueConnections[name] = queue.Connection{Driver: queue.NewDatabaseDriver(jobsDB, c.Table), Queue: c.Queue}
+		case "sync":
+			queueConnections[name] = queue.Connection{Driver: queue.SyncDriver, Queue: c.Queue}
+		case "discard":
+			queueConnections[name] = queue.Connection{Driver: queue.DiscardDriver, Queue: c.Queue}
+		default:
+			if _, ok := options.QueueConnections[name]; ok {
+				continue
+			}
+			if _, ok := packages[name]; ok {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("laravel: the queue connection %s has the driver %q, which isn't a queue driver: use database, sync, or discard, or set Options.QueueConnections[%q] to a driver of your own", name, c.Driver, name))
+		}
+	}
+	maps.Copy(queueConnections, packages)
+	maps.Copy(queueConnections, options.QueueConnections)
+
+	if c, ok := cfg.Queue.Connections[cfg.Queue.Default]; ok && c.Driver == "database" && !hasDB {
+		errs = append(errs, errors.New("laravel: QUEUE_CONNECTION is set to database, but the application has no database: set DATABASE_URL, or use QUEUE_CONNECTION=sync"))
+	}
+
+	queueCfg := queue.Config{
+		Default:     cfg.Queue.Default,
+		Connections: queueConnections,
+		Testing:     cfg.App.Env == config.Testing,
+		Jobs:        jobs,
+		App:         app,
+		Cache:       appCache,
+		Fake:        options.QueueFake,
+		Logger:      logger,
+	}
+	if hasDB {
+		if !cfg.Queue.Failed.Discard {
+			failedDB, err := database("DB_QUEUE_FAILED_CONNECTION", cfg.Queue.Failed.Connection)
+			errs = append(errs, err)
+			queueCfg.Failed = queue.NewFailedJobs(failedDB, cfg.Queue.Failed.Table)
+		}
+		batchesDB, err := database("the job batches' Connection", cfg.Queue.Batches.Connection)
+		errs = append(errs, err)
+		queueCfg.Batches = queue.NewBatchStore(batchesDB, cfg.Queue.Batches.Table, cfg.Queue.Batches.JobsTable)
+	}
+
+	q, err := queue.New(queueCfg)
+
+	return q, errors.Join(append(errs, err)...)
+}

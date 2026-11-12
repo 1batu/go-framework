@@ -70,6 +70,16 @@ func TestDefault(t *testing.T) {
 		},
 		Hashing: config.Hashing{Rounds: 12},
 		Social:  config.Social{MicrosoftTenant: "common"},
+		Queue: config.Queue{
+			Default: "sync",
+			Connections: map[string]config.QueueConnection{
+				"database": {Driver: "database", Table: "jobs", Queue: "default"},
+				"sync":     {Driver: "sync", Queue: "default"},
+				"discard":  {Driver: "discard", Queue: "default"},
+			},
+			Failed:  config.FailedJobs{Table: "failed_jobs"},
+			Batches: config.JobBatches{Table: "job_batches", JobsTable: "job_batch_jobs"},
+		},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -149,6 +159,12 @@ func TestFromEnv(t *testing.T) {
 		"GITHUB_REDIRECT_URI":         "/login/github/callback",
 		"GOOGLE_CLIENT_ID":            "only-an-id.apps.googleusercontent.com",
 		"MICROSOFT_TENANT":            "organizations",
+		"QUEUE_CONNECTION":            "sync",
+		"DB_QUEUE_CONNECTION":         "jobs",
+		"DB_QUEUE_TABLE":              "app_jobs",
+		"DB_QUEUE":                    "orders",
+		"DB_QUEUE_FAILED_CONNECTION":  "jobs",
+		"DB_QUEUE_FAILED_TABLE":       "app_failed_jobs",
 	})
 
 	want := &config.Config{
@@ -222,6 +238,16 @@ func TestFromEnv(t *testing.T) {
 		Social: config.Social{
 			GitHub:          &config.OAuthClient{ClientID: "Iv1.8a61f9b3a7aba766", ClientSecret: "github-secret", RedirectURI: "/login/github/callback"},
 			MicrosoftTenant: "organizations",
+		},
+		Queue: config.Queue{
+			Default: "sync",
+			Connections: map[string]config.QueueConnection{
+				"database": {Driver: "database", Connection: "jobs", Table: "app_jobs", Queue: "orders"},
+				"sync":     {Driver: "sync", Queue: "default"},
+				"discard":  {Driver: "discard", Queue: "default"},
+			},
+			Failed:  config.FailedJobs{Connection: "jobs", Table: "app_failed_jobs"},
+			Batches: config.JobBatches{Table: "job_batches", JobsTable: "job_batch_jobs"},
 		},
 	}
 

@@ -23,6 +23,7 @@ import (
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
@@ -683,4 +684,14 @@ func (r *Request) Mailer() *mail.Mailer {
 //	hashed, err := r.Hasher().Make(form.Password)
 func (r *Request) Hasher() hash.Hasher {
 	return hash.Hasher{Rounds: r.Config().Hashing.Rounds}
+}
+
+// Queue returns the application's queue, which dispatches jobs to a
+// worker:
+//
+//	_, err := r.Queue().Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
+func (r *Request) Queue() *queue.Queue {
+	r.state.kernel.init()
+
+	return r.state.kernel.Queue
 }
