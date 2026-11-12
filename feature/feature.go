@@ -84,7 +84,9 @@ type Flag[S Scope, V any] struct {
 // the next check runs the function again.
 //
 // The name is what the store keeps values under, so renaming it loses
-// every stored value. A guest has the feature inactive, and the function
+// every stored value. The store keeps each value as JSON. A stored value
+// that no longer decodes as V, such as after V changes from a string to a
+// struct, is decided again and replaced. A guest has the feature inactive, and the function
 // doesn't run for one, unless [Flag.ForGuests] says it should.
 func Define[S Scope, V any](name string, resolve func(ctx context.Context, scope S) (V, error)) *Flag[S, V] {
 	return &Flag[S, V]{name: name, resolve: resolve}
