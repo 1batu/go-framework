@@ -645,7 +645,7 @@ DB_STICKY=true
 
 Each replica connects with `DATABASE_URL`'s credentials, database, and options, and changes only the host. Laravel picks a replica at random for each select. A named connection takes the same settings as the `ReadHosts` and `Sticky` fields of its `config.Connection`.
 
-Laravel routes each query by its SQL. A select outside a transaction reads from a replica. Every other statement, including an `insert ... returning`, and every query in a transaction, uses the primary. Raw queries, the query builder, and models all follow these rules, so your handlers don't change.
+Laravel routes each query by its SQL. A select outside a transaction reads from a replica, unless it locks rows with `LockForUpdate` or `SharedLock`, since a replica can't lock the primary's rows. Every other statement, including a `with` query and an `insert ... returning`, and every query in a transaction, uses the primary. Raw queries, the query builder, and models all follow these rules, so your handlers don't change.
 
 Replicas can lag a moment behind the primary, so a page that saves a form and then reads the row back might not find it yet. With `DB_STICKY` on, once a request, console command, or queued job writes to a connection, its later reads use the primary, and it reads its own writes. To read one query from the primary, such as a row another request has just written, call `Writer`:
 
