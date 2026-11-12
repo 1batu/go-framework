@@ -213,14 +213,11 @@ func (q *Queue) DispatchSync(ctx context.Context, job any) error {
 	p := newPayload(e)
 	p.DebounceID = ""
 	queue := cmpOr(q.queue, d.options.Queue, "default")
+	if q.recorded(p, e.value, "sync", queue, 0) {
+		return nil
+	}
 
-	return q.afterCommit(ctx, func(ctx context.Context) error {
-		if q.recorded(p, e.value, "sync", queue, 0) {
-			return nil
-		}
-
-		return q.runOnce(ctx, p, "sync", queue)
-	})
+	return q.runOnce(ctx, p, "sync", queue)
 }
 
 // Bulk dispatches the jobs in as few requests to the backend as it can,

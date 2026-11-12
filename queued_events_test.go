@@ -238,3 +238,25 @@ func TestTheWorkersQueueEventsReachTheApplicationsListeners(t *testing.T) {
 		}
 	})
 }
+
+func TestDispatchSyncInATransactionRunsTheJobAtOnce(t *testing.T) {
+	key := t.Name()
+	options := laravel.Options{Drivers: []db.Driver{sqlite.Driver}, Config: laraveltest.Config(), Jobs: []any{noteJob{}}}
+	options.Config.Database.URL = "sqlite::memory:"
+	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	app := client.App()
+
+	err := app.DB().Transaction(t.Context(), func(tx *db.DB) error {
+		err := app.Queue().In(tx).DispatchSync(t.Context(), noteJob{Key: key, Note: "now", Fail: 1})
+		if err == nil || err.Error() != "now failed" {
+			t.Errorf("DispatchSync returned %v, want the job's own error", err)
+		}
+		if diff := cmp.Diff([]string{"now", "failed: now failed"}, noted(key)); diff != "" {
+			t.Errorf("before the commit, noted (-want +got):\n%s", diff)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Errorf("the transaction returned %v, want nil", err)
+	}
+}

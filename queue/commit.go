@@ -19,11 +19,12 @@ import (
 //		return err
 //	})
 //
-// Dispatch, DispatchSync, Bulk, and the Dispatch of chains and batches
-// return their IDs at once, and push the jobs once the outermost
-// transaction commits, as [db.DB.AfterCommit] holds work. A rollback drops
-// them. An error from the push, or from a job on the sync connection,
-// returns from the transaction as a *db.AfterCommitError. Outside a
+// Dispatch, Bulk, and the Dispatch of chains and batches return their IDs
+// at once, and push the jobs once the outermost transaction commits, as
+// [db.DB.AfterCommit] holds work. A rollback drops them. An error from the
+// push, or from a job on the sync connection, returns from the transaction
+// as a *db.AfterCommitError. [Queue.DispatchSync] still runs its job at
+// once, inside the transaction, and returns its error. Outside a
 // transaction, the copy dispatches at once.
 func (q *Queue) In(conn *db.DB) *Queue {
 	copied := *q

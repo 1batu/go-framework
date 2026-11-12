@@ -308,7 +308,7 @@ err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
 })
 ```
 
-`Dispatch` returns the job's ID at once. `Bulk`, `DispatchSync`, and the `Dispatch` of [chains](#job-chains) and [batches](#job-batches) wait for the commit too. When the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and the data stays committed, as for [work after the commit](database.md#after-commit-work). Outside a transaction, `In` dispatches straight away, so code that takes a `*db.DB` may always dispatch through it.
+`Dispatch` returns the job's ID at once. `Bulk` and the `Dispatch` of [chains](#job-chains) and [batches](#job-batches) wait for the commit too. `DispatchSync` doesn't: it runs the job straight away, inside the transaction, and returns its error. When the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and the data stays committed, as for [work after the commit](database.md#after-commit-work). Outside a transaction, `In` dispatches straight away, so code that takes a `*db.DB` may always dispatch through it.
 
 <a name="job-options"></a>
 ## Retries and timeouts
