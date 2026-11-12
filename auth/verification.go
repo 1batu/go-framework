@@ -28,14 +28,14 @@ func VerificationLink[U any](r *web.Request, user *U) (string, error) {
 	return r.URLs().TemporarySignedRoute("verification.verify", verificationLifetime, "id", f.id(), "hash", emailHash(f.email()))
 }
 
-// SendVerificationLink emails a [VerificationEmail] with the user's
+// SendVerificationLink queues a [VerificationEmail] with the user's
 // [VerificationLink] to their MailAddress, unless they have verified their
 // email already:
 //
 //	err := auth.SendVerificationLink(r, user)
 //
-// It returns once the mail provider has accepted the email. To send an
-// email of your own, use [SendVerificationLinkWith].
+// A worker sends the email, so the request doesn't wait for the mail
+// provider. To send an email of your own, use [SendVerificationLinkWith].
 func SendVerificationLink[U any, P interface {
 	*U
 	mail.Recipient
@@ -43,7 +43,7 @@ func SendVerificationLink[U any, P interface {
 	mailer := r.Mailer()
 
 	return SendVerificationLinkWith(r, (*U)(user), func(ctx context.Context, user *U, link string) error {
-		return mailer.To(P(user)).Send(ctx, VerificationEmail{URL: link})
+		return mailer.To(P(user)).Queue(ctx, VerificationEmail{URL: link})
 	})
 }
 

@@ -67,7 +67,7 @@ func Send(r *web.Request) *web.Response {
 
 Inertia pages receive flashed messages in their `flash` field, as [Flash data](inertia.md#flash-data) describes, so the handler flashes its status with `inertia.Flash` before it redirects.
 
-`SendVerificationLink` sends Laravel's verification email through your [mailer](mail.md), with your application's name, a **Verify email address** button, and the link for mail clients where the button doesn't work. It goes to the address that your `User` model's `MailAddress` method returns, which the skeleton's model has, and returns once your mail provider accepts the email.
+`SendVerificationLink` sends Laravel's verification email through your [mailer](mail.md), with your application's name, a **Verify email address** button, and the link for mail clients where the button doesn't work. It goes to the address that your `User` model's `MailAddress` method returns, which the skeleton's model has. `SendVerificationLink` [queues](queues.md) the email, so the request doesn't wait for your mail provider, and a worker sends it.
 
 The link works for 60 minutes, and stops working if the user changes their email address.
 
@@ -130,14 +130,14 @@ if err := model.Create(t.Context(), client.DB(), &user); err != nil {
 client.ActingAs(&user).Get("/billing").AssertOK()
 ```
 
-To test the link itself, give your application a [mail fake](mail.md#testing) named `emails`, send the link, and request the URL of the `auth.VerificationEmail` the fake recorded as the same user:
+To test the link itself, give your application a [mail fake](mail.md#testing) named `emails`, send the link, and request the URL of the `auth.VerificationEmail` the fake recorded as queued, as the same user:
 
 ```go
 client.ActingAs(&user).Post("/email/verification-notification", nil)
 
-sent := emails.Sent[auth.VerificationEmail]()
+sent := emails.Queued[auth.VerificationEmail]()
 if len(sent) != 1 {
-	t.Fatalf("sent %d verification emails, want one", len(sent))
+	t.Fatalf("queued %d verification emails, want one", len(sent))
 }
 link, _ := url.Parse(sent[0].Mailable.URL)
 

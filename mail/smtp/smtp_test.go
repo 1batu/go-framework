@@ -3,6 +3,7 @@ package smtp_test
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"net/textproto"
 	"strconv"
@@ -22,9 +23,9 @@ type session struct {
 	data     string
 }
 
-// listen serves one SMTP session, replying with reject to the command
+// listen serves one SMTP session, replying with rejection to the command
 // that starts with rejected.
-func listen(t *testing.T, rejected string) (port int, done <-chan session) {
+func listen(t *testing.T, rejected, rejection string) (port int, done <-chan session) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -52,7 +53,7 @@ func listen(t *testing.T, rejected string) (port int, done <-chan session) {
 			}
 			s.commands = append(s.commands, line)
 			if rejected != "" && strings.HasPrefix(line, rejected) {
-				reply("550 5.1.1 No such user")
+				reply(rejection)
 				continue
 			}
 			switch verb, _, _ := strings.Cut(line, " "); strings.ToUpper(verb) {
@@ -93,7 +94,7 @@ func render(t *testing.T) *mail.Email {
 }
 
 func TestSendDeliversToEveryRecipient(t *testing.T) {
-	port, done := listen(t, "")
+	port, done := listen(t, "", "")
 	transport := &smtp.Transport{Host: "127.0.0.1", Port: port, Username: "app", Password: "secret", LocalDomain: "acme.test"}
 
 	if err := transport.Send(context.Background(), render(t)); err != nil {
@@ -111,11 +112,32 @@ func TestSendDeliversToEveryRecipient(t *testing.T) {
 }
 
 func TestARefusedRecipientFailsTheSend(t *testing.T) {
-	port, _ := listen(t, "RCPT TO:<audit@acme.test>")
+	port, _ := listen(t, "RCPT TO:<audit@acme.test>", "550 5.1.1 No such user")
 
 	err := (&smtp.Transport{Host: "127.0.0.1", Port: port}).Send(context.Background(), render(t))
 	if err == nil || !strings.Contains(err.Error(), "refused the recipient audit@acme.test: 550") {
 		t.Errorf("got %v", err)
+	}
+}
+
+func TestOnlyA5xxRejectionIsPermanent(t *testing.T) {
+	for _, tt := range []struct {
+		command, rejection string
+		code               int
+		permanent          bool
+	}{
+		{"MAIL FROM", "553 5.7.1 Sender address rejected", 553, true},
+		{"RCPT TO:<audit@acme.test>", "550 5.1.1 No such user", 550, true},
+		{"RCPT TO:<audit@acme.test>", "452 4.2.2 Mailbox full", 452, false},
+		{"RCPT TO:<taylor@laravel.com>", "451 4.7.1 Greylisted, try again later", 451, false},
+	} {
+		port, _ := listen(t, tt.command, tt.rejection)
+
+		err := (&smtp.Transport{Host: "127.0.0.1", Port: port}).Send(context.Background(), render(t))
+		rejected, ok := errors.AsType[*smtp.RejectedError](err)
+		if !ok || rejected.Code != tt.code || rejected.Permanent() != tt.permanent {
+			t.Errorf("%s answered %q: got %#v, want a RejectedError with code %d that's permanent: %t", tt.command, tt.rejection, err, tt.code, tt.permanent)
+		}
 	}
 }
 
