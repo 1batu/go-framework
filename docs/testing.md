@@ -394,6 +394,8 @@ client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 - Auto-increment IDs keep counting from one test to the next, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
 - Create tables in migrations, not in tests. On MySQL, a statement such as `CREATE TABLE` commits the transaction.
 
+Your application's own transactions run as savepoints of the test's transaction. Work that waits for a commit, such as [`tx.AfterCommit`](database.md#after-commit-work) and the listeners of events dispatched through `tx.Events()`, runs once your transaction's savepoint is released, as it would after a real commit.
+
 To give a test the rows it needs, create them with the client's `DB`, which returns the client's transaction:
 
 ```go
@@ -494,6 +496,8 @@ func TestInvoicesAreListed(t *testing.T) {
 ```
 
 When a handler depends on an interface, pass a small type of your own that implements it. Either way, the test builds the whole application, and only the edge of it that leaves your process is fake.
+
+Laravel's own fakes plug into the options the same way. `eventtest.Fake(t, &options)` records the events the application dispatches instead of running their listeners, as [Testing events](events.md#testing-events) describes.
 
 <a name="testing-without-the-application"></a>
 ## Testing without the application

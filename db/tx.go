@@ -38,7 +38,9 @@ func (d *DB) Transaction(ctx context.Context, fn func(tx *DB) error) (err error)
 // TransactionWithAttempts runs fn as [DB.Transaction] does, and runs it
 // again when the database cancels it to break a deadlock or a lock wait, up
 // to attempts times in all. Other errors don't retry. Keep work that can't
-// run twice, such as sending an email, out of fn.
+// run twice, such as sending an email, out of fn, or hold it with
+// [DB.AfterCommit]: a failed attempt discards it, and once the transaction
+// commits, an error from the held work doesn't retry.
 //
 // Inside another transaction, fn runs once, as a savepoint, and a deadlock
 // returns to the outer transaction: MySQL rolls back the whole transaction
@@ -50,6 +52,11 @@ func (d *DB) TransactionWithAttempts(ctx context.Context, attempts int, fn func(
 	var err error
 	for range max(attempts, 1) {
 		err = d.Transaction(ctx, fn)
+		// Work after the commit can fail with a deadlock of its own, but
+		// the transaction has committed, so it mustn't run again.
+		if _, committed := errors.AsType[*AfterCommitError](err); committed {
+			return err
+		}
 		if failure := FailureOf(err); failure != Deadlock && failure != LockTimeout {
 			return err
 		}

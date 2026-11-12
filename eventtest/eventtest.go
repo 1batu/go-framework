@@ -135,7 +135,7 @@ func AssertNotDispatched[E any](r *Recorder, match ...func(E) bool) {
 	r.t.Helper()
 
 	if found := len(matching(Dispatched[E](r), match)); found > 0 {
-		r.t.Errorf("eventtest: expected no %s to be dispatched, but %d was", name[E](), found)
+		r.t.Errorf("eventtest: expected no %s to be dispatched, but %d were", name[E](), found)
 	}
 }
 

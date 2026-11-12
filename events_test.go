@@ -1,0 +1,217 @@
+package laravel_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/eventtest"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+)
+
+type orderPlaced struct {
+	OrderID int
+	Name    string
+}
+
+type announced interface{ Announcement() string }
+
+func (e orderPlaced) Announcement() string { return e.Name }
+
+// heard records what listeners heard, from handlers and commands alike.
+type heard struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (h *heard) add(line string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.lines = append(h.lines, line)
+}
+
+func (h *heard) all() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.lines...)
+}
+
+type listeningPackage struct{ heard *heard }
+
+func (p listeningPackage) Register(app *laravel.Registrar) error {
+	app.Listeners(laravel.Listen(func(_ context.Context, _ *laravel.App, e orderPlaced) error {
+		p.heard.add("package " + e.Name)
+		return nil
+	}))
+
+	return nil
+}
+
+var errListener = errors.New("the warehouse is closed")
+
+func TestListenersRunWhenAnApplicationWithoutADatabaseDispatches(t *testing.T) {
+	h := &heard{}
+	options := laravel.Options{
+		Packages: []laravel.Package{listeningPackage{heard: h}},
+		Listeners: []laravel.Listener{
+			laravel.Listen(func(_ context.Context, app *laravel.App, e orderPlaced) error {
+				h.add("app " + e.Name + " for " + app.Config().App.Name)
+				return nil
+			}),
+			laravel.Listen(func(_ context.Context, _ *laravel.App, e announced) error {
+				h.add("announced " + e.Announcement())
+				return nil
+			}),
+			laravel.ListenAtDispatch(func(ctx context.Context, _ *laravel.App, tx *db.DB, e orderPlaced) error {
+				h.add("at dispatch " + e.Name)
+				if e.Name == "Closed" {
+					return errListener
+				}
+				return nil
+			}),
+			laravel.Listen(func(_ context.Context, _ *laravel.App, e orderPlaced) error {
+				h.add("last " + e.Name)
+				return nil
+			}),
+		},
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/orders", func(r *web.Request) *web.Response {
+				if err := r.Events().Dispatch(r.Context(), orderPlaced{OrderID: 1, Name: r.String("name")}); err != nil {
+					return web.Fail(err)
+				}
+				return web.NoContent()
+			})
+		}},
+	}
+	client := laraveltest.New(t, options)
+
+	client.PostJSON("/api/orders", map[string]string{"name": "Taylor"}).AssertNoContent()
+	if err := client.App().Events().Dispatch(t.Context(), orderPlaced{OrderID: 2, Name: "Command"}); err != nil {
+		t.Fatal(err)
+	}
+	failed := client.PostJSON("/api/orders", map[string]string{"name": "Closed"}).AssertStatus(500)
+	if !errors.Is(failed.Cause, errListener) {
+		t.Errorf("the failed dispatch rendered %v, want the listener's error", failed.Cause)
+	}
+
+	want := []string{
+		"package Taylor", "app Taylor for Laravel", "announced Taylor", "at dispatch Taylor", "last Taylor",
+		"package Command", "app Command for Laravel", "announced Command", "at dispatch Command", "last Command",
+		"package Closed", "app Closed for Laravel", "announced Closed", "at dispatch Closed",
+	}
+	if diff := cmp.Diff(want, h.all()); diff != "" {
+		t.Errorf("heard (-want +got):\n%s", diff)
+	}
+}
+
+func TestListenersOfEventsDispatchedInATransactionWaitForTheCommit(t *testing.T) {
+	h := &heard{}
+	options := laravel.Options{
+		Drivers: []db.Driver{sqlite.Driver},
+		Config:  laraveltest.Config(),
+		Migrations: []db.Migration{{Name: "2026_11_12_000000_create_eventtest_orders_table", Run: func(ctx context.Context, tx *db.DB) error {
+			return tx.Schema().Create(ctx, "eventtest_orders", func(table *db.Blueprint) {
+				table.ID()
+				table.String("name")
+			})
+		}}},
+		Listeners: []laravel.Listener{
+			laravel.ListenAtDispatch(func(ctx context.Context, _ *laravel.App, tx *db.DB, e orderPlaced) error {
+				count, err := tx.Table("eventtest_orders").Where("name", "=", e.Name).Count(ctx)
+				h.add("reserved " + e.Name + " in the transaction: " + map[bool]string{true: "sees the order", false: "doesn't"}[count == 1])
+				return err
+			}),
+			laravel.Listen(func(ctx context.Context, app *laravel.App, e orderPlaced) error {
+				count, err := app.DB().Table("eventtest_orders").Where("name", "=", e.Name).Count(ctx)
+				h.add("emailed " + e.Name + map[bool]string{true: " after the commit", false: " too early"}[count == 1])
+				if err == nil && e.Name == "Unlucky" {
+					err = errListener
+				}
+				return err
+			}),
+		},
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/orders", func(r *web.Request) *web.Response {
+				name := r.String("name")
+				err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
+					if err := tx.Table("eventtest_orders").Insert(r.Context(), db.Values{"name": name}); err != nil {
+						return err
+					}
+					if err := tx.Events().Dispatch(r.Context(), orderPlaced{Name: name}); err != nil {
+						return err
+					}
+					h.add("dispatched " + name)
+					if name == "Rolled back" {
+						return errors.New("payment declined")
+					}
+					return nil
+				})
+				if _, ok := errors.AsType[*db.AfterCommitError](err); ok {
+					return web.JSON(map[string]string{"committed": "but the email failed"})
+				}
+				if err != nil {
+					return web.Abort(402)
+				}
+				return web.NoContent()
+			})
+		}},
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+
+	client.PostJSON("/api/orders", map[string]string{"name": "Taylor"}).AssertNoContent()
+	client.PostJSON("/api/orders", map[string]string{"name": "Rolled back"}).AssertStatus(402)
+	client.PostJSON("/api/orders", map[string]string{"name": "Unlucky"}).AssertOK().AssertJSON(map[string]string{"committed": "but the email failed"})
+	client.AssertDatabaseHas("eventtest_orders", db.Values{"name": "Unlucky"})
+	client.AssertDatabaseMissing("eventtest_orders", db.Values{"name": "Rolled back"})
+
+	want := []string{
+		"reserved Taylor in the transaction: sees the order", "dispatched Taylor", "emailed Taylor after the commit",
+		"reserved Rolled back in the transaction: sees the order", "dispatched Rolled back",
+		"reserved Unlucky in the transaction: sees the order", "dispatched Unlucky", "emailed Unlucky after the commit",
+	}
+	if diff := cmp.Diff(want, h.all()); diff != "" {
+		t.Errorf("heard (-want +got):\n%s", diff)
+	}
+}
+
+func TestAnEventFakeRecordsEventsInPlaceOfTheirListeners(t *testing.T) {
+	h := &heard{}
+	options := laravel.Options{
+		Listeners: []laravel.Listener{
+			laravel.Listen(func(_ context.Context, _ *laravel.App, e orderPlaced) error {
+				h.add("listener " + e.Name)
+				return nil
+			}),
+		},
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/orders", func(r *web.Request) *web.Response {
+				if err := r.Events().Dispatch(r.Context(), orderPlaced{OrderID: r.Int("id"), Name: r.String("name")}); err != nil {
+					return web.Fail(err)
+				}
+				return web.NoContent()
+			})
+		}},
+	}
+	fake := eventtest.Fake(t, &options)
+	client := laraveltest.New(t, options)
+
+	client.PostJSON("/api/orders", map[string]any{"id": 42, "name": "Taylor"}).AssertNoContent()
+
+	eventtest.AssertDispatched[orderPlaced](fake)
+	eventtest.AssertDispatched(fake, func(e orderPlaced) bool { return e.OrderID == 42 && e.Name == "Taylor" })
+	eventtest.AssertDispatchedTimes[orderPlaced](fake, 1)
+	eventtest.AssertNotDispatched(fake, func(e orderPlaced) bool { return e.OrderID == 7 })
+	if len(h.all()) > 0 {
+		t.Errorf("the faked event ran its listeners: %v", h.all())
+	}
+}

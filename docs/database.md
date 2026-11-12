@@ -481,6 +481,27 @@ return tx.Commit(ctx)
 
 Calling `Begin` on a transaction creates a savepoint, whose `Rollback` undoes only the writes since it began.
 
+<a name="after-commit-work"></a>
+### Work after the commit
+
+Some work should happen only once a transaction's writes are saved, such as emailing a receipt for an order. If the transaction rolled back after the email went out, the customer would have a receipt for an order that doesn't exist. `AfterCommit` holds a function until the transaction commits, and a rollback discards it:
+
+```go
+err := conn.Transaction(ctx, func(tx *db.DB) error {
+	if _, err := tx.Exec(ctx, "insert into orders (email, total) values (?, ?)", email, total); err != nil {
+		return err
+	}
+
+	return tx.AfterCommit(ctx, func(ctx context.Context) error {
+		return receipts.Send(ctx, email, total)
+	})
+})
+```
+
+Inside a savepoint, the function waits for the outermost transaction to commit, and a rollback of the savepoint discards it. Outside a transaction, `AfterCommit` runs the function at once and returns its error, so code that takes a `*db.DB` works the same both ways.
+
+Held functions run in the order they were registered, with the context you gave `AfterCommit`. When one fails, the rest don't run, and `Transaction` returns the error in a `*db.AfterCommitError`. The data is committed by then, so don't run the transaction again. Check for it with `errors.AsType[*db.AfterCommitError](err)`. [Events](events.md#database-transactions) dispatched through `tx.Events()` wait for the commit in the same way.
+
 <a name="queries-outside-a-request"></a>
 ## Queries outside a request
 

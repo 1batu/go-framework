@@ -17,6 +17,7 @@ import (
 	"github.com/laravel/go-framework/db/mysql"
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/model"
 )
 
@@ -789,6 +790,129 @@ func TestHooksRunInTheWritesTransaction(t *testing.T) {
 		story.Status = "draft"
 		if err := model.Delete(ctx, conn, &story); err != nil {
 			t.Errorf("deleting an unlocked story returned %v", err)
+		}
+	})
+}
+
+// listening returns conn with listeners that record each model event of a
+// Post, as "created Hello", "updated Hello: title Hello→Hi", or
+// "deleted Hello".
+func listening(conn *db.DB, heard *[]string) *db.DB {
+	return conn.WithEvents(event.New([]event.Listener{
+		event.Listen(func(_ context.Context, e model.Created[Post]) error {
+			*heard = append(*heard, "created "+e.Model.Title)
+			return nil
+		}),
+		event.Listen(func(_ context.Context, e model.Updated[Post]) error {
+			heardUpdate := "updated " + e.Model.Title + ":"
+			for _, change := range e.Changes {
+				if change.Column != "updated_at" {
+					heardUpdate += fmt.Sprintf(" %s %v→%v", change.Column, change.Old, change.New)
+				}
+			}
+			*heard = append(*heard, heardUpdate)
+			return nil
+		}),
+		event.Listen(func(_ context.Context, e model.Deleted[Post]) error {
+			*heard = append(*heard, "deleted "+e.Model.Title)
+			return nil
+		}),
+	}, nil))
+}
+
+func TestWritesOfOneModelDispatchModelEvents(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		var heard []string
+		conn = listening(conn, &heard)
+
+		post := Post{Title: "Events", Slug: "events"}
+		if err := model.Create(ctx, conn, &post); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Update(ctx, conn, &post, db.Values{"title": "Listeners", "votes": 0}); err != nil {
+			t.Fatal(err)
+		}
+		post.Votes = 7
+		if err := model.Save(ctx, conn, &post); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Delete(ctx, conn, &post); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := model.FirstOrCreate[Post](ctx, conn, db.Values{"slug": "hello"}, db.Values{"title": "Not created"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := model.UpdateOrCreate[Post](ctx, conn, db.Values{"slug": "new"}, db.Values{"title": "New"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := model.UpdateOrCreate[Post](ctx, conn, db.Values{"slug": "new"}, db.Values{"title": "Renamed"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Table("modeltest_posts").Where("slug", "=", "hello").Update(ctx, db.Values{"votes": 1}); err != nil {
+			t.Fatal(err)
+		}
+		quiet := Post{Title: "Quiet", Slug: "quiet"}
+		if err := model.Create(ctx, conn.WithoutEvents(), &quiet); err != nil {
+			t.Fatal(err)
+		}
+
+		want := []string{
+			"created Events",
+			"updated Listeners: title Events→Listeners",
+			"updated Listeners: votes 0→7",
+			"deleted Listeners",
+			"created New",
+			"updated Renamed: title New→Renamed",
+		}
+		if diff := cmp.Diff(want, heard); diff != "" {
+			t.Errorf("heard (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestModelEventsWaitForTheTransactionToCommit(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		var heard []string
+		conn = conn.WithEvents(event.New([]event.Listener{
+			event.Listen(func(_ context.Context, e model.Created[Post]) error {
+				heard = append(heard, "created "+e.Model.Title)
+				return nil
+			}),
+			event.ListenAtDispatch(func(ctx context.Context, tx event.Conn, e model.Created[Post]) error {
+				heard = append(heard, "reserved "+e.Model.Title)
+				return tx.(*db.DB).Table("modeltest_tickets").Insert(ctx, db.Values{"priority": 1})
+			}),
+		}, nil))
+		failed := errors.New("failed")
+
+		err := conn.Transaction(ctx, func(tx *db.DB) error {
+			if err := model.Create(ctx, tx, &Post{Title: "Committed", Slug: "committed"}); err != nil {
+				return err
+			}
+			if diff := cmp.Diff([]string{"reserved Committed"}, heard); diff != "" {
+				t.Errorf("before the commit, heard (-want +got):\n%s", diff)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Transaction(ctx, func(tx *db.DB) error {
+			if err := model.Create(ctx, tx, &Post{Title: "Rolled back", Slug: "rolled-back"}); err != nil {
+				return err
+			}
+			return failed
+		})
+
+		want := []string{"reserved Committed", "created Committed", "reserved Rolled back"}
+		if diff := cmp.Diff(want, heard); diff != "" {
+			t.Errorf("heard (-want +got):\n%s", diff)
+		}
+		tickets, err := conn.Table("modeltest_tickets").Count(ctx)
+		if err != nil || tickets != 1 {
+			t.Errorf("found %d tickets (%v), want the rolled-back listener's write rolled back", tickets, err)
 		}
 	})
 }
