@@ -19,6 +19,7 @@
     - [URLs](#urls)
     - [Forms and CSRF](#forms-and-csrf)
     - [Validation errors and old input](#validation-errors-and-old-input)
+    - [Users and abilities](#users-and-abilities)
     - [Session data](#session-data)
 - [Formatting values](#formatting-values)
 - [Functions of your own](#functions-of-your-own)
@@ -332,6 +333,8 @@ The `view` package has functions for the work most pages share, such as loading 
 | `view.Errors(ctx)` | Every field's validation errors, in the order the form declares its fields |
 | `view.Session[string](ctx, "status")` | A value from the session, and whether it's there |
 | `view.User[models.User](ctx)` | The [logged-in user](authentication.md#retrieving-the-logged-in-user), or nil for a guest |
+| `@view.Auth()`, `@view.Guest()` | Their content, only for a logged-in user, or only for a guest |
+| `@view.Can(policies.UpdatePost(&post))`, `@view.Cannot(...)` | Their content, only when the user may, or may not, do what an [ability](authorization.md) decides |
 | `view.Config(ctx)` | The application's [configuration](configuration.md) |
 | `@view.Head(head.Head{Title: "Users"})` | The page's title, description, and social tags, from its [head metadata](head.md) |
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
@@ -440,6 +443,52 @@ if errors := view.Errors(ctx); len(errors) > 0 {
 ```
 
 For a form whose errors go in a [named bag](validation.md#pages-with-several-forms), pass the bag's name last: `view.Error(ctx, "email", "login")` and `view.Errors(ctx, "login")`. To show a form's errors without a redirect, such as for a form that htmx swaps in place, see [Rendering fragments](views.md#rendering-fragments).
+
+<a name="users-and-abilities"></a>
+### Users and abilities
+
+Most layouts show something different to a logged-in user, such as their name and a **Log out** button in place of **Log in**. `view.Auth` renders what it wraps only for a logged-in user, and `view.Guest` only for a guest:
+
+```templ
+<nav>
+	@view.Auth() {
+		<span>{ user(ctx).Name }</span>
+	}
+	@view.Guest() {
+		<a href={ view.Route(ctx, "login") }>Log in</a>
+	}
+</nav>
+```
+
+`user` is a function of your own, in `resources/views/auth.go`, that returns your `User` type. `view.User` takes your user type in brackets, so naming it once keeps your views short:
+
+```go
+package views
+
+import (
+	"github.com/laravel/go-framework/view"
+
+	"app/models"
+)
+
+// user returns the logged-in user, or nil for a guest.
+var user = view.User[models.User]
+```
+
+To show a link only to users who may follow it, such as **Edit** on a post its author is reading, give `view.Can` an [ability](authorization.md). `view.Cannot` does the opposite:
+
+```templ
+for _, post := range posts {
+	<article>
+		<h2>{ post.Title }</h2>
+		@view.Can(policies.UpdatePost(&post)) {
+			<a href={ view.Route(ctx, "posts.edit", "post", post.ID) }>Edit</a>
+		}
+	</article>
+}
+```
+
+`view.Can` checks the ability as `auth.Can` does in a handler, so your handler doesn't need to work out what each post's user may do. A hidden link doesn't protect anything, so the handler for the action still calls [`auth.Authorize`](authorization.md#checking-abilities).
 
 <a name="session-data"></a>
 ### Session data

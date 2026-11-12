@@ -1,16 +1,18 @@
 package auth
 
 import (
+	"context"
 	"strconv"
 
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/mail"
-	"github.com/laravel/go-framework/view"
 )
 
 templ resetPasswordView(url string) {
 	@mail.CustomLayout(mail.Frame{Subcopy: linkSubcopy(url)}) {
 		<h1>Reset your password</h1>
-		<p>We received a request to reset the password for your { view.Config(ctx).App.Name } account. Use the button below to choose a new password.</p>
+		<p>We received a request to reset the password for your { appName(ctx) } account. Use the button below to choose a new password.</p>
 		@mail.Button("Reset password", url)
 		<p>This link expires in { strconv.Itoa(int(resetLifetime.Minutes())) } minutes. If you didn't ask to reset your password, you can ignore this email.</p>
 	}
@@ -19,7 +21,7 @@ templ resetPasswordView(url string) {
 templ verifyEmailView(url string) {
 	@mail.CustomLayout(mail.Frame{Subcopy: linkSubcopy(url)}) {
 		<h1>Verify your email address</h1>
-		<p>Use the button below to verify the email address for your { view.Config(ctx).App.Name } account.</p>
+		<p>Use the button below to verify the email address for your { appName(ctx) } account.</p>
 		@mail.Button("Verify email address", url)
 		<p>This link expires in { strconv.Itoa(int(verificationLifetime.Minutes())) } minutes. If you didn't create an account, you can ignore this email.</p>
 	}
@@ -31,4 +33,10 @@ templ linkSubcopy(url string) {
 	@mail.Subcopy() {
 		If the button doesn't work, paste this URL into your browser: <a href={ templ.SafeURL(url) }>{ url }</a>
 	}
+}
+
+// appName is the application's name, from the mailer the email renders for.
+// The emails read it without package view, so that view may import auth.
+func appName(ctx context.Context) string {
+	return viewrequest.From(ctx).(interface{ Config() *config.Config }).Config().App.Name
 }

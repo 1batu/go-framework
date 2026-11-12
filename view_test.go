@@ -105,6 +105,7 @@ func viewApp(debug bool) laravel.Options {
 			route.Get("/posts/{post}", func(*web.Request) *web.Response { return web.Text("post") }).Name("posts.show")
 			route.View("/about", testviews.About()).Middleware(web.MiddlewareFunc(shareUser))
 			route.View("/greeting", testviews.Greeting()).Middleware(auth.Session[testviews.Member]{})
+			route.View("/toolbar", testviews.Toolbar(1)).Middleware(auth.Session[testviews.Member]{})
 			route.Post("/status", func(r *web.Request) *web.Response {
 				return web.Redirect("/about").With("status", "Saved!")
 			})
@@ -147,6 +148,23 @@ func TestViewsGreetTheLoggedInUser(t *testing.T) {
 		AssertOK().
 		AssertSee(`<p>Signed in as Taylor</p>`).
 		AssertDontSee("Log in")
+}
+
+func TestViewsShowWhatTheUserMayDo(t *testing.T) {
+	client := laraveltest.New(t, viewApp(false))
+
+	client.Get("/toolbar").AssertOK().
+		AssertSee(`<a href="/login">Log in</a>`).
+		AssertSee(`<span>Read only</span>`).
+		AssertDontSee("Signed in").
+		AssertDontSee("Edit")
+	client.ActingAs(&testviews.Member{ID: 1, Name: "Taylor"}).Get("/toolbar").AssertOK().
+		AssertSee(`<p>Signed in as Taylor</p><a href="/edit">Edit</a>`).
+		AssertDontSee("Log in").
+		AssertDontSee("Read only")
+	client.ActingAs(&testviews.Member{ID: 2, Name: "Jess"}).Get("/toolbar").AssertOK().
+		AssertSee(`<p>Signed in as Jess</p><span>Read only</span>`).
+		AssertDontSee("Edit")
 }
 
 func TestAFormShowsItsErrorsAndOldInput(t *testing.T) {

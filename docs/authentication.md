@@ -292,15 +292,18 @@ func Show(r *web.Request) *web.Response {
 
 On a route that [`Authenticate`](#protecting-routes) protects, the user is never nil. The session middleware loads the user before your handler runs, so `r.User` can't fail. If the query fails, the request fails with a `500` before your handler runs.
 
-In a [templ view](templates.md), `view.User` returns the same user from the `ctx` that templ gives every view, so a layout can show the user without each handler passing it in:
+In a [templ view](templates.md), `view.User` returns the same user from the `ctx` that templ gives every view, so a layout can show the user without each handler passing it in. `view.Auth` and `view.Guest` render their content only for a logged-in user, or only for a guest:
 
 ```templ
-if user := view.User[models.User](ctx); user != nil {
-	<span>Signed in as { user.Name }</span>
-} else {
+@view.Auth() {
+	<span>Signed in as { view.User[models.User](ctx).Name }</span>
+}
+@view.Guest() {
 	<a href={ view.Route(ctx, "login") }>Log in</a>
 }
 ```
+
+To skip the type in brackets, name it once in your views package, as [Users and abilities](templates.md#users-and-abilities) shows.
 
 `auth.Check` reports whether a user is logged in, and `auth.ID` returns the user's ID as text. Both work wherever you have the request, such as in [middleware](middleware.md) and in your Inertia middleware's `Share` function. Laravel loads the user once per request, so every call returns the same user.
 

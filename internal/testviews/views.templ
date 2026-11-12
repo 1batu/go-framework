@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/view"
@@ -83,6 +84,29 @@ templ Greeting() {
 		<p>Signed in as { member.Name }</p>
 	} else {
 		<a href="/login">Log in</a>
+	}
+}
+
+// Toolbar shows a post's actions to the members who may take them.
+templ Toolbar(authorID int64) {
+	@view.Auth() {
+		<p>Signed in as { view.User[Member](ctx).Name }</p>
+	}
+	@view.Guest() {
+		<a href="/login">Log in</a>
+	}
+	@view.Can(editPost(authorID)) {
+		<a href="/edit">Edit</a>
+	}
+	@view.Cannot(editPost(authorID)) {
+		<span>Read only</span>
+	}
+}
+
+// editPost lets only the post's author edit it.
+func editPost(authorID int64) auth.Ability[Member] {
+	return func(member *Member) error {
+		return auth.Allow(member.ID == authorID)
 	}
 }
 
