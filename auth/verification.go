@@ -1,0 +1,144 @@
+package auth
+
+import (
+	"context"
+	"crypto/sha1"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/urls"
+	"github.com/laravel/go-framework/web"
+)
+
+// verificationLifetime is how long an email verification link works.
+const verificationLifetime = time.Hour
+
+// VerificationLink returns a signed link to the route named
+// verification.verify, which works for 60 minutes. The route takes {id} and
+// {hash} parameters: the user's ID, and a hash of their email address, so
+// a link stops working once the address changes.
+func VerificationLink[U any](r *web.Request, user *U) (string, error) {
+	f := fieldsOf(user)
+
+	return r.URLs().TemporarySignedRoute("verification.verify", verificationLifetime, "id", f.id(), "hash", emailHash(f.email()))
+}
+
+// SendVerificationLink emails a [VerificationEmail] with the user's
+// [VerificationLink] to their MailAddress, unless they have verified their
+// email already:
+//
+//	err := auth.SendVerificationLink(r, user)
+//
+// It returns once the mail provider has accepted the email. To send an
+// email of your own, use [SendVerificationLinkWith].
+func SendVerificationLink[U any, P interface {
+	*U
+	mail.Recipient
+}](r *web.Request, user P) error {
+	mailer := r.Mailer()
+
+	return SendVerificationLinkWith(r, (*U)(user), func(ctx context.Context, user *U, link string) error {
+		return mailer.To(P(user)).Send(ctx, VerificationEmail{URL: link})
+	})
+}
+
+// SendVerificationLinkWith is [SendVerificationLink] with an email of your
+// own: it calls send with the user and their [VerificationLink], unless they
+// have verified their email already:
+//
+//	mailer := r.Mailer()
+//	err := auth.SendVerificationLinkWith(r, user, func(ctx context.Context, user *models.User, link string) error {
+//		return mailer.To(user).Send(ctx, mails.VerifyEmail{Link: link})
+//	})
+func SendVerificationLinkWith[U any](r *web.Request, user *U, send func(ctx context.Context, user *U, link string) error) error {
+	if fieldsOf(user).emailVerified() {
+		return nil
+	}
+	link, err := VerificationLink(r, user)
+	if err != nil {
+		return err
+	}
+
+	return send(r.Context(), user, link)
+}
+
+// A VerificationEmail is the email that [SendVerificationLink] sends: a
+// button that opens URL, the link that verifies the address, and how long
+// the link works.
+type VerificationEmail struct {
+	URL string
+}
+
+// Build returns the email, with the subject "Verify your email address".
+func (m VerificationEmail) Build() mail.Message {
+	return mail.Message{Subject: "Verify your email address", View: verifyEmailView(m.URL)}
+}
+
+// VerifyEmail verifies the logged-in user's email from the link that
+// [VerificationLink] made, and returns the user. Call it in the handler of
+// the route named verification.verify. A guest gets [ErrUnauthenticated],
+// and a link that has expired, was changed, or is another user's gets a
+// 403. A user who verified already is returned as they are.
+//
+// The [Session]'s Users stores the verification, so it must be an
+// [EmailVerifier], as ModelUsers is.
+func VerifyEmail[U any](r *web.Request) (*U, error) {
+	ctx := r.Context()
+	g := guardOf[U](ctx)
+	user, err := g.currentUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, ErrUnauthenticated
+	}
+
+	switch err := r.URLs().Verify(r.URL); {
+	case errors.Is(err, urls.ErrExpired):
+		return nil, &web.Error{Status: http.StatusForbidden, Message: "This link has expired.", Err: err}
+	case errors.Is(err, urls.ErrInvalidSignature):
+		return nil, &web.Error{Status: http.StatusForbidden, Message: "Invalid signature.", Err: err}
+	case err != nil:
+		return nil, err
+	}
+
+	f := fieldsOf(user)
+	matches := func(name, expected string) int {
+		return subtle.ConstantTimeCompare([]byte(r.PathValue(name)), []byte(expected))
+	}
+	if matches("id", f.id())&matches("hash", emailHash(f.email())) != 1 {
+		return nil, &web.Error{Status: http.StatusForbidden, Message: "This verification link is invalid."}
+	}
+	if f.emailVerified() {
+		return user, nil
+	}
+
+	verifier, ok := g.users.(EmailVerifier[U])
+	if !ok {
+		return nil, fmt.Errorf("auth: VerifyEmail stores the verification with the Session's Users, but %T has no MarkEmailAsVerified method: add one, or embed auth.ModelUsers", g.users)
+	}
+	if err := verifier.MarkEmailAsVerified(ctx, g.conn, user); err != nil {
+		return nil, err
+	}
+	fresh, err := g.users.Find(ctx, g.conn, f.id())
+	if err != nil {
+		return nil, err
+	}
+	if fresh == nil {
+		return nil, ErrUnauthenticated
+	}
+	g.set(fresh)
+
+	return fresh, nil
+}
+
+func emailHash(email string) string {
+	sum := sha1.Sum([]byte(email))
+
+	return hex.EncodeToString(sum[:])
+}

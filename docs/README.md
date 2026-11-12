@@ -36,6 +36,7 @@ import (
 | `vite` | The tags that load your Vite build. |
 | `inertia` | Inertia pages. |
 | `crypt` | Encryption. |
+| `auth`, `auth/social`, `hash` | Authentication, authorization, password resets, email verification, social login, and password hashing. |
 | `db` | Database connections, raw queries, transactions, the query builder, the schema builder, and migrations. |
 | `db/postgres`, `db/mysql`, `db/sqlite` | The database drivers. |
 | `model` | Models, which read and write a table's rows as structs. |
@@ -106,7 +107,13 @@ Examples also assume your own application's packages. The skeleton's module is n
 
 ## Security
 
+- [Authentication](authentication.md)
+- [Authorization](authorization.md)
+- [Email verification](verification.md)
 - [Encryption](encryption.md)
+- [Hashing](hashing.md)
+- [Password reset](passwords.md)
+- [Social login](social-login.md)
 
 ## Testing
 

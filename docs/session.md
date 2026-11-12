@@ -84,7 +84,7 @@ Then select the driver:
 SESSION_DRIVER=database
 ```
 
-Each row records the session's data, and the time, IP address, and user agent of its latest request, so you may use the table to show visitors the devices they're signed in on. The driver leaves `user_id` null. You don't need to schedule a cleanup, because Laravel deletes the sessions that have been idle longer than `SESSION_LIFETIME` for you.
+Each row records the session's data, and the logged-in user's ID, the time, the IP address, and the user agent of its latest request, so you may use the table to show users the devices they're logged in on. When a user [changes their password](authentication.md#changing-a-password), Laravel deletes their other sessions from the table. You don't need to schedule a cleanup, because Laravel deletes the sessions that have been idle longer than `SESSION_LIFETIME` for you.
 
 <a name="interacting-with-the-session"></a>
 ## Interacting with the session
@@ -207,13 +207,13 @@ r.Session().Flush()
 <a name="regenerating-the-session-id"></a>
 ### Regenerating the session ID
 
-Give the session a new ID when a visitor signs in, so that an attacker who planted a session ID in the visitor's browser can't use it. `Regenerate` keeps the session's data under the new ID:
+Give the session a new ID when a visitor signs in, so that an attacker who planted a session ID in the visitor's browser can't use it. [Authentication](authentication.md) does this for you when users log in. If you write your own login, call `Regenerate`. It keeps the session's data under the new ID:
 
 ```go
 r.Session().Regenerate()
 ```
 
-When a visitor signs out, `Invalidate` removes the session's data and gives it a new ID:
+When a visitor signs out, `Invalidate` removes the session's data and gives it a new ID. Authentication's `auth.Logout` calls it for you:
 
 ```go
 r.Session().Invalidate()
@@ -271,7 +271,7 @@ func (s RedisStore) Destroy(ctx context.Context, id string) error {
 
 `Read` returns `nil` and no error when it has no session with that ID or the session has expired. The store is responsible for expiry: `Write` is called with every request, so setting the lifetime on each write expires a session once it has been idle that long.
 
-`write.Existing` is `true` when `Read` found the session at the start of the request. Another request may have destroyed it since, such as by signing out, so store the payload only if the session is still there, as `SET ... XX` does above. Otherwise the request would bring a signed-out session back. `write` also carries the client's `IP` and `UserAgent`, for a store that keeps them.
+`write.Existing` is `true` when `Read` found the session at the start of the request. Another request may have destroyed it since, such as by signing out, so store the payload only if the session is still there, as `SET ... XX` does above. Otherwise the request would bring a signed-out session back. `write` also carries the client's `IP` and `UserAgent`, and the logged-in user's `UserID`, for a store that keeps them. A store that keeps user IDs may also implement `session.UserSessions`, whose `DestroyOthers` method deletes a user's other sessions when they change their password.
 
 Register the store by replacing the `StartSession` middleware in your application's [`Middleware` option](middleware.md#customizing-the-defaults), in `bootstrap/app.go`. In this example, `redis` is the `*store.Redis` that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
 

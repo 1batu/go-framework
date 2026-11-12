@@ -29,6 +29,14 @@ import (
 //		return web.Fail(err)
 //	}
 //
+// A struct with an Authorize method decides who may submit it. Validate
+// calls it first, and returns its error without binding the input, such as
+// package auth's error for a guest:
+//
+//	func (UpdatePassword) Authorize(r *web.Request) error {
+//		return auth.Authenticated(r)
+//	}
+//
 // More rules, such as ones that depend on the request, are added to the
 // struct's own. Input that fails is an [InputError]: pass it to [Fail],
 // and a form goes back to its page with the errors, while a request that
@@ -49,6 +57,12 @@ func (r *Request) Validate(dst any, more ...validation.Rules) error {
 // ValidateIn is [Request.Validate] for one of several forms on a page. Its
 // errors go in the named bag, so each form shows only its own.
 func (r *Request) ValidateIn(bag string, dst any, more ...validation.Rules) error {
+	if form, ok := dst.(interface{ Authorize(r *Request) error }); ok {
+		if err := form.Authorize(r); err != nil {
+			return err
+		}
+	}
+
 	v := validation.Validator{Rules: validation.Rules{}}
 	if form, ok := dst.(interface{ Rules() validation.Rules }); ok {
 		maps.Copy(v.Rules, form.Rules())

@@ -21,6 +21,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/storage"
@@ -674,4 +675,12 @@ func (r *Request) Mailer() *mail.Mailer {
 	r.state.kernel.init()
 
 	return r.state.kernel.Mailer
+}
+
+// Hasher returns the application's password hasher, which hashes with the
+// rounds that BCRYPT_ROUNDS sets:
+//
+//	hashed, err := r.Hasher().Make(form.Password)
+func (r *Request) Hasher() hash.Hasher {
+	return hash.Hasher{Rounds: r.Config().Hashing.Rounds}
 }

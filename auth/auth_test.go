@@ -1,0 +1,731 @@
+package auth_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/hash"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/mailtest"
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
+)
+
+type User struct {
+	ID              int64      `json:"id"`
+	Name            string     `json:"name"`
+	Email           string     `json:"email"`
+	EmailVerifiedAt *time.Time `json:"email_verified_at"`
+	Password        string     `json:"-"`
+	RememberToken   *string    `json:"-"`
+	APIToken        *string    `json:"-"`
+	IsAdmin         bool       `json:"is_admin"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+func (u User) MailAddress() mail.Address {
+	return mail.Address{Name: u.Name, Email: u.Email}
+}
+
+type Post struct {
+	ID     int64
+	UserID int64
+	Draft  bool
+}
+
+func UpdatePost(post *Post) auth.Ability[User] {
+	return func(user *User) error {
+		if user.IsAdmin || user.ID == post.UserID {
+			return nil
+		}
+
+		return auth.Deny("You do not own this post.")
+	}
+}
+
+func ViewPost(post *Post) auth.GuestAbility[User] {
+	return func(user *User) error {
+		if post.Draft && (user == nil || user.ID != post.UserID) {
+			return auth.DenyAsNotFound()
+		}
+
+		return nil
+	}
+}
+
+func createUsers(ctx context.Context, tx *db.DB) error {
+	return tx.Schema().Create(ctx, "users", func(table *db.Blueprint) {
+		table.ID()
+		table.String("name")
+		table.String("email").Unique()
+		table.Timestamp("email_verified_at").Nullable()
+		table.String("password")
+		table.RememberToken()
+		table.String("api_token").Nullable()
+		table.Boolean("is_admin").Default(false)
+		table.Timestamps()
+	})
+}
+
+type login struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Remember bool   `json:"remember"`
+}
+
+func (login) Rules() validation.Rules {
+	return validation.Rules{"email": {rule.Required}, "password": {rule.Required}}
+}
+
+type changePassword struct {
+	CurrentPassword string `json:"current_password"`
+	Password        string `json:"password"`
+}
+
+func (changePassword) Authorize(r *web.Request) error {
+	return auth.Authenticated(r)
+}
+
+func (changePassword) Rules() validation.Rules {
+	return validation.Rules{"current_password": {rule.Required, auth.CurrentPassword}, "password": {rule.Required}}
+}
+
+type editPost struct {
+	Title string `json:"title"`
+}
+
+func (editPost) Authorize(r *web.Request) error {
+	return auth.Authorize(r, UpdatePost(&Post{UserID: 1}))
+}
+
+func (editPost) Rules() validation.Rules {
+	return validation.Rules{"title": {rule.Required}}
+}
+
+// resetLinks returns the links of the reset emails the application sent.
+func resetLinks(fake *mailtest.Fake) []string {
+	var links []string
+	for _, sent := range mailtest.Sent[auth.ResetPasswordEmail](fake) {
+		links = append(links, sent.Mailable.URL)
+	}
+
+	return links
+}
+
+// verificationLinks returns the links of the verification emails the
+// application sent.
+func verificationLinks(fake *mailtest.Fake) []string {
+	var links []string
+	for _, sent := range mailtest.Sent[auth.VerificationEmail](fake) {
+		links = append(links, sent.Mailable.URL)
+	}
+
+	return links
+}
+
+func routes() func(route *routing.Router, cfg *config.Config) {
+	return func(route *routing.Router, cfg *config.Config) {
+		route.Get("/login", func(*web.Request) *web.Response { return web.Text("Log in") }).Name("login")
+		route.Post("/login", func(r *web.Request) *web.Response {
+			var form login
+			if err := r.Validate(&form); err != nil {
+				return web.Fail(err)
+			}
+			if err := auth.Attempt(r, form.Email, form.Password, form.Remember); err != nil {
+				return web.Fail(err)
+			}
+
+			return auth.RedirectIntended("/dashboard")
+		})
+		route.Post("/logout", func(r *web.Request) *web.Response {
+			if err := auth.Logout(r); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Redirect("/")
+		})
+		route.Middleware(auth.RedirectIfAuthenticated{}).Get("/guests", func(*web.Request) *web.Response { return web.Text("Hello, guest") })
+		route.Get("/whoami", func(r *web.Request) *web.Response {
+			user, err := auth.User[User](r)
+			if err != nil {
+				return web.Fail(err)
+			}
+			if user == nil {
+				return web.Text("guest")
+			}
+
+			return web.Text(user.Name)
+		})
+		route.Post("/password", func(r *web.Request) *web.Response {
+			var form changePassword
+			if err := r.Validate(&form); err != nil {
+				return web.Fail(err)
+			}
+			if err := auth.UpdatePassword(r, form.Password); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Text("updated")
+		})
+		route.Post("/posts", func(r *web.Request) *web.Response {
+			var form editPost
+			if err := r.Validate(&form); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Text("saved")
+		})
+		route.Get("/posts/{owner}", func(r *web.Request) *web.Response {
+			owner, _ := r.PathInt("owner")
+			post := &Post{UserID: int64(owner), Draft: r.URL.Query().Has("draft")}
+			if err := auth.Authorize(r, ViewPost(post)); err != nil {
+				return web.Fail(err)
+			}
+			canEdit, err := auth.Can(r, UpdatePost(post))
+			if err != nil {
+				return web.Fail(err)
+			}
+			if canEdit {
+				return web.Text("view, edit")
+			}
+
+			return web.Text("view")
+		})
+		route.Middleware(middleware.Throttle{Limit: rate.PerMinute(2)}).Get("/limited", func(*web.Request) *web.Response { return web.Text("ok") })
+
+		route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
+			route.Get("/dashboard", func(r *web.Request) *web.Response {
+				user, err := auth.User[User](r)
+				if err != nil {
+					return web.Fail(err)
+				}
+
+				return web.Text("Hello, " + user.Name)
+			}).Name("dashboard")
+			route.Middleware(auth.EnsureEmailIsVerified{}).Get("/billing", func(*web.Request) *web.Response { return web.Text("billing") })
+			route.Get("/email/verify", func(*web.Request) *web.Response { return web.Text("verify your email") }).Name("verification.notice")
+			route.Get("/email/verify/{id}/{hash}", func(r *web.Request) *web.Response {
+				if _, err := auth.VerifyEmail[User](r); err != nil {
+					return web.Fail(err)
+				}
+
+				return web.Redirect("/billing")
+			}).Name("verification.verify")
+			route.Post("/email/verification-notification", func(r *web.Request) *web.Response {
+				user, err := auth.User[User](r)
+				if err != nil {
+					return web.Fail(err)
+				}
+				if err := auth.SendVerificationLink(r, user); err != nil {
+					return web.Fail(err)
+				}
+
+				return web.Back()
+			})
+		})
+
+		route.Post("/forgot-password", func(r *web.Request) *web.Response {
+			if err := auth.SendResetLink[User](r, r.String("email")); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Back()
+		})
+		route.Post("/forgot-password/flaky", func(r *web.Request) *web.Response {
+			mailer := r.Mailer()
+			err := auth.SendResetLinkWith(r, r.String("email"), func(ctx context.Context, user *User, link string) error {
+				if user.Name == "Broken" {
+					return errors.New("the mail provider is down")
+				}
+
+				return mailer.To(user).Send(ctx, auth.ResetPasswordEmail{URL: link})
+			})
+			if err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Back()
+		})
+		route.Get("/reset-password/{token}", func(*web.Request) *web.Response { return web.Text("reset") }).Name("password.reset")
+		route.Post("/reset-password", func(r *web.Request) *web.Response {
+			user, err := auth.ResetPassword[User](r, r.String("email"), r.String("token"), r.String("password"))
+			if err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Text("reset " + user.Name)
+		})
+	}
+}
+
+func apiRoutes(route *routing.Router, cfg *config.Config) {
+	tokens := auth.Via(func(r *web.Request) (*User, error) {
+		token := r.BearerToken()
+		if token == "" {
+			return nil, nil
+		}
+		user, err := model.Query[User](r.DB()).Where("api_token", "=", token).First(r.Context())
+
+		return auth.Found(&user, err)
+	})
+	route.Middleware(tokens, middleware.Throttle{Limit: rate.PerMinute(1)}).Get("/me", func(r *web.Request) *web.Response {
+		user, err := auth.User[User](r)
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		return web.JSON(user)
+	})
+}
+
+// options describes an application with users in SQLite.
+func options(fake *mailtest.Fake) laravel.Options {
+	cfg := laraveltest.Config()
+	cfg.Database.URL = "sqlite::memory:"
+	cfg.Hashing.Rounds = hash.MinRounds
+
+	return laravel.Options{
+		Config:     cfg,
+		Drivers:    []db.Driver{sqlite.Driver},
+		Migrations: []db.Migration{{Name: "0001_create_users_table", Run: createUsers}},
+		Mail:       fake,
+		Routes:     laravel.Routes{Web: routes(), API: apiRoutes},
+		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Web.Append(auth.Session[User]{})
+		},
+	}
+}
+
+func newClient(t *testing.T) (*laraveltest.Client, *mailtest.Fake) {
+	fake := mailtest.New(t)
+
+	return laraveltest.New(t, options(fake), laraveltest.RefreshDatabase), fake
+}
+
+func createUser(t *testing.T, client *laraveltest.Client, name, email, password string) User {
+	t.Helper()
+
+	hashed, err := hash.Hasher{Rounds: hash.MinRounds}.Make(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := User{Name: name, Email: email, Password: hashed}
+	if err := model.Create(t.Context(), client.DB(), &user); err != nil {
+		t.Fatal(err)
+	}
+
+	return user
+}
+
+func TestUsersLogInAndReturnToTheirIntendedPage(t *testing.T) {
+	client, _ := newClient(t)
+	createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+
+	client.Get("/dashboard").AssertRedirect("/login")
+	client.GetJSON("/dashboard").AssertUnauthorized().AssertJSONPath("message", "Unauthenticated.")
+
+	client.WithHeader("Referer", "/login").Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"wrong"}}).
+		AssertRedirect("/login").
+		AssertInvalidMessage("email", "These credentials do not match our records.")
+	client.Get("/whoami").AssertSee("guest")
+
+	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/dashboard")
+	client.Get("/dashboard").AssertOK().AssertSee("Hello, Taylor")
+	client.Get("/guests").AssertRedirect("/dashboard")
+
+	client.Post("/logout", nil).AssertRedirect("/")
+	client.Get("/whoami").AssertSee("guest")
+	client.Get("/billing").AssertRedirect("/login")
+	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/billing")
+}
+
+func TestLoggingInGivesTheSessionANewID(t *testing.T) {
+	client, _ := newClient(t)
+	createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+	cookie := client.Get("/login").Cookie(laraveltest.Config().Session.Cookie)
+	if cookie == nil {
+		t.Fatal("the login page didn't start a session")
+	}
+
+	loggedIn := client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).Cookie(laraveltest.Config().Session.Cookie)
+
+	if loggedIn == nil || loggedIn.Value == cookie.Value {
+		t.Errorf("the session kept its ID across the login")
+	}
+}
+
+func TestRememberedUsersLogInAgainAfterTheirSessionEnds(t *testing.T) {
+	client, _ := newClient(t)
+	createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+	sessionCookie := laraveltest.Config().Session.Cookie
+
+	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}, "remember": {"1"}}).AssertRedirect("/dashboard")
+	client.SetCookie(sessionCookie, "")
+	client.Get("/whoami").AssertSee("Taylor")
+
+	// Logging out on one device ends the remember cookie on every device.
+	stolen := client.Get("/whoami").Request.Header.Get("Cookie")
+	client.Post("/logout", nil)
+	request := httptest.NewRequest(http.MethodGet, "/whoami", nil)
+	request.Header.Set("Cookie", rememberOnly(stolen))
+	client.Do(request).AssertSee("guest").AssertCookieExpired("remember_web")
+}
+
+// rememberOnly returns the remember cookie of a Cookie header.
+func rememberOnly(header string) string {
+	for part := range strings.SplitSeq(header, "; ") {
+		if strings.HasPrefix(part, "remember_web=") {
+			return part
+		}
+	}
+
+	return ""
+}
+
+func TestUpdatingThePasswordLogsOutOtherDevices(t *testing.T) {
+	fake := mailtest.New(t)
+	opts := options(fake)
+	laraveltest.RefreshDatabase(t, &opts)
+	app, err := laravel.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	hashed, _ := app.Hasher().Make("secret")
+	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
+	if err := model.Create(t.Context(), app.DB(), &user); err != nil {
+		t.Fatal(err)
+	}
+	laptop, phone := webtest.New(t, app), webtest.New(t, app)
+	for _, device := range []*webtest.Client{laptop, phone} {
+		device.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}, "remember": {"1"}}).AssertRedirect("/dashboard")
+	}
+
+	laptop.Post("/password", url.Values{"current_password": {"wrong"}, "password": {"new-secret"}}).
+		AssertInvalidMessage("current_password", "The password is incorrect.")
+	laptop.Post("/password", url.Values{"current_password": {"secret"}, "password": {"new-secret"}}).AssertOK()
+
+	laptop.Get("/whoami").AssertSee("Taylor")
+	phone.Get("/whoami").AssertSee("guest")
+	phone.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"new-secret"}}).AssertRedirect("/dashboard")
+}
+
+func TestFormsAuthorizeBeforeTheyValidate(t *testing.T) {
+	client, _ := newClient(t)
+	author := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+	other := createUser(t, client, "Abigail", "abigail@laravel.com", "secret")
+
+	client.Post("/password", url.Values{}).AssertRedirect("/login")
+	client.ActingAs(&other).PostJSON("/posts", map[string]string{}).AssertForbidden().AssertJSONPath("message", "You do not own this post.")
+	client.ActingAs(&author).PostJSON("/posts", map[string]string{}).AssertInvalid("title")
+	client.ActingAs(&author).PostJSON("/posts", map[string]string{"title": "Hello"}).AssertOK()
+}
+
+func TestAbilitiesDecideForUsersAndGuests(t *testing.T) {
+	client, _ := newClient(t)
+	author := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+	other := createUser(t, client, "Abigail", "abigail@laravel.com", "secret")
+	admin := createUser(t, client, "Admin", "admin@laravel.com", "secret")
+	admin.IsAdmin = true
+	ownPosts := "/posts/" + itoa(author.ID)
+
+	client.Get(ownPosts).AssertOK().AssertSee("view")
+	client.Get(ownPosts + "?draft").AssertNotFound()
+	client.ActingAs(&other).Get(ownPosts + "?draft").AssertNotFound()
+	client.ActingAs(&other).Get(ownPosts).AssertOK().AssertDontSee("edit")
+	client.ActingAs(&author).Get(ownPosts + "?draft").AssertOK().AssertSee("view, edit")
+	client.ActingAs(&admin).Get(ownPosts).AssertSee("view, edit")
+
+	if ok, err := auth.Allows(nil, UpdatePost(&Post{})); ok || err != nil {
+		t.Errorf("a guest may update a post (%v)", err)
+	}
+	failing := auth.Ability[User](func(*User) error { return errors.New("the database is down") })
+	if ok, err := auth.Allows(&author, failing); ok || err == nil {
+		t.Errorf("a failing ability allowed the action, or its error was lost")
+	}
+}
+
+func TestRequestGuardsAuthenticateAPIRequests(t *testing.T) {
+	client, _ := newClient(t)
+	user := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+	if _, err := client.DB().Table("users").Where("id", "=", user.ID).Update(t.Context(), db.Values{"api_token": "token-1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	client.GetJSON("/api/me").AssertUnauthorized()
+	client.WithHeader("Authorization", "Bearer token-1").GetJSON("/api/me").AssertOK().AssertJSONPath("name", "Taylor")
+	client.ActingAs(&User{ID: 9, Name: "Abigail"}).GetJSON("/api/me").AssertOK().AssertJSONPath("name", "Abigail")
+}
+
+func TestThrottlesCountEachUserRatherThanTheirAddress(t *testing.T) {
+	client, _ := newClient(t)
+	taylor := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+	abigail := createUser(t, client, "Abigail", "abigail@laravel.com", "secret")
+
+	client.ActingAs(&taylor).Get("/limited").AssertOK()
+	client.ActingAs(&taylor).Get("/limited").AssertOK()
+	client.ActingAs(&taylor).Get("/limited").AssertStatus(http.StatusTooManyRequests)
+	client.ActingAs(&abigail).Get("/limited").AssertOK()
+	client.Get("/limited").AssertOK()
+
+	// The request guard runs first, so the API throttle counts the user.
+	if _, err := client.DB().Table("users").Where("id", "=", taylor.ID).Update(t.Context(), db.Values{"api_token": "token-1"}); err != nil {
+		t.Fatal(err)
+	}
+	api := client.WithHeader("Authorization", "Bearer token-1")
+	api.GetJSON("/api/me").AssertOK()
+	api.WithHeader("X-Forwarded-For", "203.0.113.9").GetJSON("/api/me").AssertStatus(http.StatusTooManyRequests)
+	client.ActingAs(&abigail).GetJSON("/api/me").AssertOK()
+}
+
+func TestLoggingInRehashesPasswordsWithOtherRounds(t *testing.T) {
+	client, _ := newClient(t)
+	old, err := hash.Hasher{Rounds: hash.MinRounds + 1}.Make("secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: old}
+	if err := model.Create(t.Context(), client.DB(), &user); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/dashboard")
+
+	stored, err := model.Find[User](t.Context(), client.DB(), user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Password == old || (hash.Hasher{Rounds: hash.MinRounds}).NeedsRehash(stored.Password) || !hash.Check("secret", stored.Password) {
+		t.Errorf("the hash wasn't replaced with one of %d rounds", hash.MinRounds)
+	}
+	client.Get("/whoami").AssertSee("Taylor")
+}
+
+func TestPasswordResetLinksWorkOnce(t *testing.T) {
+	client, fake := newClient(t)
+	createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+
+	client.Post("/forgot-password", url.Values{"email": {"nobody@laravel.com"}}).AssertRedirect("/")
+	client.Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}})
+	client.Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}})
+	links := resetLinks(fake)
+	if len(links) != 1 {
+		t.Fatalf("sent %d links, want one: no user has the first email, and the third request is within a minute", len(links))
+	}
+	link, err := url.Parse(links[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.TrimPrefix(link.Path, "/reset-password/")
+	if link.Query().Get("email") != "taylor@laravel.com" || token == "" {
+		t.Fatalf("the link %s lacks the token or the email", link)
+	}
+	assertEmail(t, mailtest.Sent[auth.ResetPasswordEmail](fake)[0].Email, "Reset your password", "Reset password", links[0])
+
+	client.Post("/reset-password", url.Values{"email": {"taylor@laravel.com"}, "token": {"wrong"}, "password": {"new-secret"}}).
+		AssertInvalidMessage("email", "This password reset token is invalid.")
+	client.Post("/reset-password", url.Values{"email": {"abigail@laravel.com"}, "token": {token}, "password": {"new-secret"}}).
+		AssertInvalid("email")
+	client.Post("/reset-password", url.Values{"email": {"taylor@laravel.com"}, "token": {token}, "password": {"new-secret"}}).
+		AssertOK().AssertSee("reset Taylor")
+	client.Post("/reset-password", url.Values{"email": {"taylor@laravel.com"}, "token": {token}, "password": {"other"}}).
+		AssertInvalid("email")
+
+	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"new-secret"}}).AssertRedirect("/dashboard")
+}
+
+func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
+	fake := mailtest.New(t)
+	opts := options(fake)
+	laraveltest.RefreshDatabase(t, &opts)
+	app, err := laravel.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	hashed, _ := app.Hasher().Make("secret")
+	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
+	if err := model.Create(t.Context(), app.DB(), &user); err != nil {
+		t.Fatal(err)
+	}
+	webtest.New(t, app).Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}})
+	link, err := url.Parse(resetLinks(fake)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.TrimPrefix(link.Path, "/reset-password/")
+
+	passwords := []string{"first-secret", "second-secret"}
+	clients := []*webtest.Client{webtest.New(t, app), webtest.New(t, app)}
+	statuses := make([]int, len(passwords))
+	start := make(chan struct{})
+	var done sync.WaitGroup
+	for i, password := range passwords {
+		done.Go(func() {
+			<-start
+			form := url.Values{"email": {"taylor@laravel.com"}, "token": {token}, "password": {password}}
+			statuses[i] = clients[i].Post("/reset-password", form).Status
+		})
+	}
+	close(start)
+	done.Wait()
+
+	var winners []string
+	for i, status := range statuses {
+		if status == http.StatusOK {
+			winners = append(winners, passwords[i])
+		}
+	}
+	if len(winners) != 1 {
+		t.Fatalf("%d resets succeeded with statuses %v, want exactly one", len(winners), statuses)
+	}
+	stored, err := model.Find[User](t.Context(), app.DB(), user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, password := range passwords {
+		if hash.Check(password, stored.Password) != (password == winners[0]) {
+			t.Errorf("the stored password is %q's, want the winner's, %q", password, winners[0])
+		}
+	}
+}
+
+func TestAResetLinkThatFailsToSendIsForgotten(t *testing.T) {
+	client, fake := newClient(t)
+	createUser(t, client, "Broken", "broken@laravel.com", "secret")
+
+	client.Post("/forgot-password/flaky", url.Values{"email": {"broken@laravel.com"}}).AssertStatus(http.StatusInternalServerError)
+	if _, err := client.DB().Table("users").Where("email", "=", "broken@laravel.com").Update(t.Context(), db.Values{"name": "Fixed"}); err != nil {
+		t.Fatal(err)
+	}
+	client.Post("/forgot-password/flaky", url.Values{"email": {"broken@laravel.com"}})
+
+	if links := resetLinks(fake); len(links) != 1 {
+		t.Errorf("sent %d links, want one: a failed send doesn't start the resend window", len(links))
+	}
+}
+
+func TestUsersVerifyTheirEmailFromTheLink(t *testing.T) {
+	client, fake := newClient(t)
+	user := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}})
+
+	client.Get("/billing").AssertRedirect("/email/verify")
+	client.GetJSON("/billing").AssertForbidden().AssertJSONPath("message", "Your email address is not verified.")
+	client.Post("/email/verification-notification", nil)
+	links := verificationLinks(fake)
+	if len(links) != 1 {
+		t.Fatalf("sent %d verification links, want one", len(links))
+	}
+	link, _ := url.Parse(links[0])
+	if want := "/email/verify/" + itoa(user.ID) + "/"; !strings.HasPrefix(link.Path, want) {
+		t.Fatalf("the link %s doesn't start with %s", link, want)
+	}
+	assertEmail(t, mailtest.Sent[auth.VerificationEmail](fake)[0].Email, "Verify your email address", "Verify email address", links[0])
+
+	client.Get(strings.Replace(link.RequestURI(), "signature=", "signature=0", 1)).AssertForbidden()
+	other := createUser(t, client, "Abigail", "abigail@laravel.com", "secret")
+	client.ActingAs(&other).Get(link.RequestURI()).AssertForbidden()
+
+	client.Get(link.RequestURI()).AssertRedirect("/billing")
+	client.Get("/billing").AssertOK()
+	client.AssertDatabaseMissing("users", db.Values{"id": user.ID, "email_verified_at": nil})
+}
+
+// assertEmail checks that a built-in email went to Taylor, with its button
+// and its link in both bodies.
+func assertEmail(t *testing.T, email *mail.Email, subject, button, link string) {
+	t.Helper()
+
+	escaped := strings.ReplaceAll(link, "&", "&amp;")
+	if !email.HasTo("taylor@laravel.com") || email.Subject != subject {
+		t.Errorf("the email went to %v with the subject %q", email.To, email.Subject)
+	}
+	for _, want := range []string{button, `href="` + escaped + `"`, "Laravel account", "This link expires in 60 minutes."} {
+		if !strings.Contains(email.HTML, want) {
+			t.Errorf("the HTML lacks %q:\n%s", want, email.HTML)
+		}
+	}
+	if !strings.Contains(email.Text, link) {
+		t.Errorf("the text lacks the link %s:\n%s", link, email.Text)
+	}
+}
+
+func itoa(id int64) string {
+	return strconv.FormatInt(id, 10)
+}
+
+func createSessions(ctx context.Context, tx *db.DB) error {
+	return tx.Schema().Create(ctx, "sessions", func(table *db.Blueprint) {
+		table.String("id").Primary()
+		table.BigInteger("user_id").Nullable().Index()
+		table.String("ip_address").Length(45).Nullable()
+		table.Text("user_agent").Nullable()
+		table.LongText("payload")
+		table.Integer("last_activity").Index()
+	})
+}
+
+func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
+	opts := options(mailtest.New(t))
+	opts.Config.Session.Driver = "database"
+	opts.Migrations = append(opts.Migrations, db.Migration{Name: "0002_create_sessions_table", Run: createSessions})
+	laraveltest.RefreshDatabase(t, &opts)
+	app, err := laravel.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	hashed, _ := app.Hasher().Make("secret")
+	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
+	if err := model.Create(t.Context(), app.DB(), &user); err != nil {
+		t.Fatal(err)
+	}
+	laptop, phone, guest := webtest.New(t, app), webtest.New(t, app), webtest.New(t, app)
+	for _, device := range []*webtest.Client{laptop, phone} {
+		device.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/dashboard")
+	}
+	guest.Get("/whoami").AssertSee("guest")
+
+	count := func(query func(q *db.Query) *db.Query) int {
+		n, err := query(app.DB().Table("sessions")).Count(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(func(q *db.Query) *db.Query { return q.Where("user_id", "=", user.ID) }); n != 2 {
+		t.Fatalf("%d sessions record the user, want the laptop's and the phone's", n)
+	}
+
+	laptop.Post("/password", url.Values{"current_password": {"secret"}, "password": {"new-secret"}}).AssertOK()
+
+	if n := count(func(q *db.Query) *db.Query { return q.Where("user_id", "=", user.ID) }); n != 1 {
+		t.Errorf("%d sessions record the user after the change, want only the laptop's", n)
+	}
+	if n := count(func(q *db.Query) *db.Query { return q.WhereNull("user_id") }); n != 1 {
+		t.Errorf("%d guest sessions are left, want the guest's", n)
+	}
+	laptop.Get("/whoami").AssertSee("Taylor")
+}

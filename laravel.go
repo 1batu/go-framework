@@ -33,6 +33,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/middleware"
@@ -395,6 +396,13 @@ func (a *App) Storage() *storage.Disk {
 // request, such as a command. Handlers use [web.Request.Mailer].
 func (a *App) Mailer() *mail.Mailer {
 	return a.kernel.Mailer
+}
+
+// Hasher returns the application's password hasher, for code that runs
+// outside a request, such as a command or a seeder. Handlers use
+// [web.Request.Hasher].
+func (a *App) Hasher() hash.Hasher {
+	return hash.Hasher{Rounds: a.kernel.Config.Hashing.Rounds}
 }
 
 // errNoDatabase is the error of every query in an application without

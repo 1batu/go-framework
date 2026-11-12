@@ -1,0 +1,52 @@
+package laraveltest
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/auth/social"
+)
+
+// ActingAs returns a client whose requests are sent as user, logged in
+// without a password, a session, or the route's request guard:
+//
+//	client.ActingAs(&user).Get("/dashboard").AssertOK()
+//
+// It shares its cookies with c. On routes that run auth.Session, the
+// session's operations still work, so the user can log out.
+func (c *Client) ActingAs[U any](user *U) *Client {
+	return c.withContext(func(ctx context.Context) context.Context {
+		return auth.ActingAs(ctx, user)
+	})
+}
+
+// FakeSocial returns a client whose logins with provider skip the provider,
+// as social.Fake describes: the redirect goes to
+// https://social.fake/{provider}/authorize, and the callback's social.User
+// returns profile.
+//
+//	google := client.FakeSocial(social.Google, &social.Profile{ID: "google-123", Email: "taylor@laravel.com", EmailVerified: true})
+//	google.Get("/auth/google/callback").AssertRedirect("/dashboard")
+//
+// It shares its cookies with c.
+func (c *Client) FakeSocial(provider social.Provider, profile *social.Profile) *Client {
+	return c.withContext(func(ctx context.Context) context.Context {
+		return social.Fake(ctx, provider, profile)
+	})
+}
+
+// FakeSocialDenied returns a client whose logins with provider skip the
+// provider, and whose callback's social.User fails with social.ErrDenied, as
+// when the user cancels. It shares its cookies with c.
+func (c *Client) FakeSocialDenied(provider social.Provider) *Client {
+	return c.withContext(func(ctx context.Context) context.Context {
+		return social.FakeDenied(ctx, provider)
+	})
+}
+
+func (c *Client) withContext(change func(ctx context.Context) context.Context) *Client {
+	clone := *c
+	clone.Client = c.Client.WithContext(change)
+
+	return &clone
+}

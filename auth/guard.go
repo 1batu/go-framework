@@ -1,0 +1,515 @@
+package auth
+
+import (
+	"cmp"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json/v2"
+	"fmt"
+	"net/http"
+	"sync"
+
+	"github.com/laravel/go-framework/cookie"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/hash"
+	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/web"
+)
+
+const (
+	// rememberCookie holds a remembered user's ID, remember token, and
+	// password fingerprint.
+	rememberCookie = "remember_web"
+	// fingerprintKey is the session key of the logged-in user's password
+	// fingerprint, next to [session.UserIDKey].
+	fingerprintKey = "_auth.web.fingerprint"
+	failed         = "These credentials do not match our records."
+)
+
+// Session is the middleware that logs users in with the session. Append it
+// to the web middleware group, after StartSession, with your user type:
+//
+//	Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+//		m.Web.Append(auth.Session[models.User]{})
+//	},
+//
+// The session holds the logged-in user's ID and a fingerprint of their
+// password hash, so changing a password logs the user out of every other
+// session. A remembered user also gets an encrypted cookie that lasts 400
+// days, which logs them in again after their session ends.
+type Session[U any] struct {
+	// Users finds the users who log in. Nil uses [ModelUsers], which finds
+	// them in U's table.
+	Users Users[U]
+	// Username is the input field and column users log in with, which a
+	// failed [Attempt] puts its error on. Empty means email.
+	Username string
+}
+
+func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
+	if !r.HasSession() {
+		return web.Fail(fmt.Errorf("auth: Session[%s] needs a session: append it to the web middleware group, after StartSession", typeName[U]()))
+	}
+	encrypter, err := r.Encrypter()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	username := cmp.Or(m.Username, "email")
+	users := m.Users
+	if users == nil {
+		users = ModelUsers[U]{Username: username}
+	}
+	g := &guard[U]{
+		users:    users,
+		username: username,
+		conn:     r.DB(),
+		hasher:   r.Hasher(),
+		session:  r.Session(),
+		keys:     append([][]byte{encrypter.Key()}, encrypter.PreviousKeys()...),
+	}
+	if sent, err := r.Cookie(rememberCookie); err == nil {
+		var remembered remembered
+		if json.Unmarshal([]byte(sent.Value), &remembered) == nil {
+			g.sent = &remembered
+		}
+	}
+	if user, ok := actingAs[U](r.Context()); ok {
+		g.preset, g.loaded, g.user = user, true, user
+	}
+
+	res := next(r.WithContext(context.WithValue(r.Context(), guardKey{}, g)))
+
+	for _, c := range g.takeCookies() {
+		res.WithCookie(c)
+	}
+
+	return res
+}
+
+// remembered is the remember cookie's value.
+type remembered struct {
+	ID          string `json:"id"`
+	Token       string `json:"token"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// guard is one request's authentication for users of type U.
+type guard[U any] struct {
+	users    Users[U]
+	username string
+	conn     *db.DB
+	hasher   hash.Hasher
+	// session is nil when a request guard authenticated the user on a
+	// route without a session.
+	session *session.Session
+	// keys sign fingerprints, the current key first.
+	keys [][]byte
+	// sent is the remember cookie the browser sent, or nil.
+	sent *remembered
+	// preset is the user that ActingAs or a request guard logged in.
+	preset *U
+
+	mu     sync.Mutex
+	loaded bool
+	user   *U
+	// token is the remember token this request's cookie holds, or "".
+	token   string
+	cookies []*http.Cookie
+}
+
+// currentUser returns a copy of the logged-in user, or nil for a guest.
+func (g *guard[U]) currentUser(ctx context.Context) (*U, error) {
+	g.mu.Lock()
+	loaded, user := g.loaded, g.user
+	g.mu.Unlock()
+
+	if !loaded {
+		var err error
+		if user, err = g.load(ctx); err != nil {
+			return nil, err
+		}
+		g.set(user)
+	}
+	if user == nil {
+		return nil, nil
+	}
+	copied := *user
+
+	return &copied, nil
+}
+
+// load finds the user whose ID the session holds, or else the one the
+// remember cookie names.
+func (g *guard[U]) load(ctx context.Context) (*U, error) {
+	if g.session == nil {
+		return nil, nil
+	}
+
+	if id, ok := session.Value[string](g.session, session.UserIDKey); ok {
+		fingerprint, _ := session.Value[string](g.session, fingerprintKey)
+		user, err := g.users.Find(ctx, g.conn, id)
+		if err != nil {
+			return nil, err
+		}
+		if user != nil && g.fingerprintMatches(user, fingerprint) {
+			return user, nil
+		}
+
+		// The user is gone, or their password changed since this session
+		// logged in.
+		g.session.Invalidate()
+		g.forgetRememberCookie()
+
+		return nil, nil
+	}
+
+	if g.sent == nil {
+		return nil, nil
+	}
+	user, err := g.users.Find(ctx, g.conn, g.sent.ID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil || !g.rememberedBy(user, g.sent) {
+		g.forgetRememberCookie()
+
+		return nil, nil
+	}
+
+	g.startSession(user)
+	g.mu.Lock()
+	g.token = g.sent.Token
+	g.mu.Unlock()
+
+	return user, nil
+}
+
+// rememberedBy reports whether the remember cookie is the user's.
+func (g *guard[U]) rememberedBy(user *U, sent *remembered) bool {
+	token := fieldsOf(user).rememberToken()
+	matches := token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(sent.Token)) == 1
+
+	return matches && g.fingerprintMatches(user, sent.Fingerprint)
+}
+
+func (g *guard[U]) set(user *U) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.loaded, g.user = true, user
+}
+
+func (g *guard[U]) userID(ctx context.Context) (string, error) {
+	user, err := g.currentUser(ctx)
+	if user == nil {
+		return "", err
+	}
+
+	return fieldsOf(user).id(), nil
+}
+
+// validate returns the user whose login and password match, or nil. A user
+// whose hash has other rounds than BCRYPT_ROUNDS gets a new one.
+func (g *guard[U]) validate(ctx context.Context, login, password string) (*U, error) {
+	user, err := g.users.FindForLogin(ctx, g.conn, login)
+	if err != nil {
+		return nil, err
+	}
+	hashed := ""
+	if user != nil {
+		hashed = fieldsOf(user).password()
+	}
+	if !g.hasher.CheckLogin(password, hashed) {
+		return nil, nil
+	}
+
+	if g.hasher.NeedsRehash(hashed) && len(password) <= hash.MaxBytes {
+		rehashed, err := g.hasher.Make(password)
+		if err != nil {
+			return nil, err
+		}
+		if err := g.users.UpdatePassword(ctx, g.conn, user, rehashed); err != nil {
+			return nil, err
+		}
+
+		return g.users.Find(ctx, g.conn, fieldsOf(user).id())
+	}
+
+	return user, nil
+}
+
+func (g *guard[U]) attempt(ctx context.Context, login, password string, remember bool) error {
+	if err := g.requireSession("Attempt"); err != nil {
+		return err
+	}
+	user, err := g.validate(ctx, login, password)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return &web.InputError{Fields: validation.Errors{{Field: g.username, Messages: []string{failed}}}}
+	}
+
+	return g.login(ctx, user, remember)
+}
+
+func (g *guard[U]) login(ctx context.Context, user *U, remember bool) error {
+	if err := g.requireSession("Login"); err != nil {
+		return err
+	}
+	g.startSession(user)
+
+	if remember {
+		token := fieldsOf(user).rememberToken()
+		if token == "" {
+			token = newToken()
+			if err := g.users.UpdateRememberToken(ctx, g.conn, user, token); err != nil {
+				return err
+			}
+		}
+		g.queueRememberCookie(user, token)
+	}
+
+	copied := *user
+	g.set(&copied)
+
+	return nil
+}
+
+func (g *guard[U]) logout(ctx context.Context) error {
+	if err := g.requireSession("Logout"); err != nil {
+		return err
+	}
+	user, err := g.currentUser(ctx)
+	if err != nil {
+		return err
+	}
+
+	// A new remember token logs out the user's remember cookies on every
+	// device.
+	if user != nil {
+		if err := g.users.UpdateRememberToken(ctx, g.conn, user, newToken()); err != nil {
+			return err
+		}
+	}
+	g.forgetRememberCookie()
+	g.session.Invalidate()
+
+	g.mu.Lock()
+	g.loaded, g.user, g.token = true, nil, ""
+	g.mu.Unlock()
+
+	return nil
+}
+
+func (g *guard[U]) checkPassword(ctx context.Context, password string) (bool, error) {
+	user, err := g.currentUser(ctx)
+	if user == nil {
+		return false, err
+	}
+
+	return hash.Check(password, fieldsOf(user).password()), nil
+}
+
+func (g *guard[U]) updatePassword(ctx context.Context, password string) error {
+	if err := g.requireSession("UpdatePassword"); err != nil {
+		return err
+	}
+	user, err := g.currentUser(ctx)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return ErrUnauthenticated
+	}
+	hashed, err := g.hasher.Make(password)
+	if err != nil {
+		return err
+	}
+	if err := g.users.UpdatePassword(ctx, g.conn, user, hashed); err != nil {
+		return err
+	}
+
+	fresh, err := g.users.Find(ctx, g.conn, fieldsOf(user).id())
+	if err != nil {
+		return err
+	}
+	if fresh == nil {
+		return g.logout(ctx)
+	}
+
+	// The new fingerprint keeps this session logged in and ends the others.
+	g.startSession(fresh)
+	g.session.DestroyOtherSessions(fieldsOf(fresh).id())
+	if token := g.rememberToken(fresh); token != "" {
+		g.queueRememberCookie(fresh, token)
+	}
+	g.set(fresh)
+
+	return nil
+}
+
+func (g *guard[U]) emailVerified(ctx context.Context) (verified, loggedIn bool, err error) {
+	user, err := g.currentUser(ctx)
+	if user == nil {
+		return false, false, err
+	}
+
+	return fieldsOf(user).emailVerified(), true, nil
+}
+
+// startSession gives the session a new ID, so one an attacker planted stops
+// working, and stores the user in it.
+func (g *guard[U]) startSession(user *U) {
+	g.session.Regenerate()
+	g.session.Put(session.UserIDKey, fieldsOf(user).id())
+	g.session.Put(fingerprintKey, g.fingerprint(user))
+}
+
+// rememberToken returns the remember token this request's cookie holds for
+// the user, or "".
+func (g *guard[U]) rememberToken(user *U) string {
+	g.mu.Lock()
+	token := g.token
+	g.mu.Unlock()
+	if token != "" {
+		return token
+	}
+
+	f := fieldsOf(user)
+	if g.sent != nil && g.sent.ID == f.id() && g.sent.Token == f.rememberToken() {
+		return g.sent.Token
+	}
+
+	return ""
+}
+
+func (g *guard[U]) queueRememberCookie(user *U, token string) {
+	value, _ := json.Marshal(remembered{ID: fieldsOf(user).id(), Token: token, Fingerprint: g.fingerprint(user)})
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.token = token
+	g.cookies = append(g.cookies, cookie.Forever(rememberCookie, string(value)))
+}
+
+func (g *guard[U]) forgetRememberCookie() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.sent != nil || g.token != "" {
+		g.cookies = append(g.cookies, cookie.Forget(rememberCookie))
+	}
+}
+
+// takeCookies returns the cookies this request sets, the last one for each
+// name.
+func (g *guard[U]) takeCookies() []*http.Cookie {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if len(g.cookies) == 0 {
+		return nil
+	}
+
+	return g.cookies[len(g.cookies)-1:]
+}
+
+func (g *guard[U]) requireSession(operation string) error {
+	if g.session != nil {
+		return nil
+	}
+
+	return fmt.Errorf("auth: %s needs a session, but this request's user came from a request guard or ActingAs: use it on routes that run auth.Session", operation)
+}
+
+// fingerprint signs the user's password hash, so a session or remember
+// cookie stops working once the hash changes.
+func (g *guard[U]) fingerprint(user *U) string {
+	return sign(g.keys[0], fieldsOf(user).password())
+}
+
+func (g *guard[U]) fingerprintMatches(user *U, fingerprint string) bool {
+	password := fieldsOf(user).password()
+	for _, key := range g.keys {
+		if hmac.Equal([]byte(sign(key, password)), []byte(fingerprint)) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func sign(key []byte, value string) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(value))
+
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// newToken returns a random remember token.
+func newToken() string {
+	return rand.Text() + rand.Text()
+}
+
+// Attempt logs in the user whose login, such as an email address, and
+// password match, and remembers them when remember is true:
+//
+//	if err := auth.Attempt(r, form.Email, form.Password, form.Remember); err != nil {
+//		return web.Fail(err)
+//	}
+//
+//	return auth.RedirectIntended("/dashboard")
+//
+// When they don't match, the error is a [*web.InputError] with "These
+// credentials do not match our records." on the email field, or the field
+// that [Session.Username] names, so the browser goes back to the form. A
+// wrong password takes as long to fail as an unknown email address.
+//
+// On success, the session gets a new ID and holds the user. A user whose
+// password hash has other rounds than BCRYPT_ROUNDS gets a new hash.
+func Attempt(r *web.Request, login, password string, remember bool) error {
+	return currentOf(r.Context()).attempt(r.Context(), login, password, remember)
+}
+
+// Validate returns the user whose login and password match, without logging
+// them in, or nil. Call it, then [Login], to decide what a failed login
+// does yourself.
+func Validate[U any](r *web.Request, login, password string) (*U, error) {
+	return guardOf[U](r.Context()).validate(r.Context(), login, password)
+}
+
+// Login logs in a user you already have, such as one who just signed up,
+// without checking a password. With remember, the user also gets a remember
+// cookie.
+func Login[U any](r *web.Request, user *U, remember bool) error {
+	return guardOf[U](r.Context()).login(r.Context(), user, remember)
+}
+
+// Logout logs the user out. It removes the session's data, gives the session
+// a new ID and CSRF token, and logs out the user's remember cookies on
+// every device.
+func Logout(r *web.Request) error {
+	return currentOf(r.Context()).logout(r.Context())
+}
+
+// CheckPassword reports whether password is the logged-in user's. It's
+// false for a guest.
+func CheckPassword(r *web.Request, password string) (bool, error) {
+	return currentOf(r.Context()).checkPassword(r.Context(), password)
+}
+
+// UpdatePassword hashes password and stores it as the logged-in user's.
+// The user stays logged in on this device, and every other session and
+// remember cookie stops working. With the same password, it logs the user
+// out of their other devices. A guest gets [ErrUnauthenticated].
+func UpdatePassword(r *web.Request, password string) error {
+	return currentOf(r.Context()).updatePassword(r.Context(), password)
+}

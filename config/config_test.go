@@ -68,6 +68,8 @@ func TestDefault(t *testing.T) {
 			SES:         config.SES{Region: "us-east-1"},
 			SMTP:        config.SMTP{Host: "127.0.0.1", Port: 2525},
 		},
+		Hashing: config.Hashing{Rounds: 12},
+		Social:  config.Social{MicrosoftTenant: "common"},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -141,6 +143,12 @@ func TestFromEnv(t *testing.T) {
 		"MAIL_USERNAME":               "orders",
 		"MAIL_PASSWORD":               "hunter2",
 		"MAIL_EHLO_DOMAIN":            "orders.test",
+		"BCRYPT_ROUNDS":               "10",
+		"GITHUB_CLIENT_ID":            "Iv1.8a61f9b3a7aba766",
+		"GITHUB_CLIENT_SECRET":        "github-secret",
+		"GITHUB_REDIRECT_URI":         "/login/github/callback",
+		"GOOGLE_CLIENT_ID":            "only-an-id.apps.googleusercontent.com",
+		"MICROSOFT_TENANT":            "organizations",
 	})
 
 	want := &config.Config{
@@ -210,6 +218,11 @@ func TestFromEnv(t *testing.T) {
 			SES:         config.SES{Region: "eu-west-1", AccessKeyID: "AKID", SecretAccessKey: "secret", ConfigurationSet: "transactional"},
 			SMTP:        config.SMTP{Scheme: "smtps", Host: "smtp.orders.test", Port: 465, Username: "orders", Password: "hunter2", LocalDomain: "orders.test"},
 		},
+		Hashing: config.Hashing{Rounds: 10},
+		Social: config.Social{
+			GitHub:          &config.OAuthClient{ClientID: "Iv1.8a61f9b3a7aba766", ClientSecret: "github-secret", RedirectURI: "/login/github/callback"},
+			MicrosoftTenant: "organizations",
+		},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {
@@ -228,10 +241,11 @@ func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 		"SESSION_LIFETIME":  "-5",
 		"SESSION_SAME_SITE": "loose",
 		"LOG_LEVEL":         "verbose",
+		"BCRYPT_ROUNDS":     "40",
 	})
 
 	cfg := config.FromEnv(env)
-	if cfg.App.Debug || cfg.Server.Port != 8000 || cfg.Session.Lifetime != 2*time.Hour || cfg.Session.SameSite != http.SameSiteLaxMode {
+	if cfg.App.Debug || cfg.Server.Port != 8000 || cfg.Session.Lifetime != 2*time.Hour || cfg.Session.SameSite != http.SameSiteLaxMode || cfg.Hashing.Rounds != 12 {
 		t.Errorf("invalid settings changed the configuration: %+v", cfg)
 	}
 
@@ -246,6 +260,7 @@ func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 		`config: SESSION_LIFETIME is set to "-5", which isn't a whole number of zero or more`,
 		`config: SESSION_SAME_SITE is set to "loose", which isn't lax, strict, or none`,
 		`config: LOG_LEVEL is set to "verbose", which isn't a log level`,
+		`config: BCRYPT_ROUNDS is set to "40", which isn't a whole number from 4 to 31`,
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("Err() = %v\nwant it to contain %q", err, want)

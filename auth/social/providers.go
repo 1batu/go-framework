@@ -1,0 +1,370 @@
+package social
+
+import (
+	"cmp"
+	"context"
+	"encoding/base64"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/laravel/go-framework/config"
+)
+
+// An endpoint is where a provider authorizes users and issues tokens.
+type endpoint struct {
+	authorizeURL func(social config.Social) string
+	tokenURL     func(social config.Social) string
+	// scopes are asked for on every login.
+	scopes []string
+}
+
+func fixed(url string) func(config.Social) string {
+	return func(config.Social) string { return url }
+}
+
+func microsoftURL(path string) func(config.Social) string {
+	return func(social config.Social) string {
+		return "https://login.microsoftonline.com/" + url.PathEscape(social.MicrosoftTenant) + path
+	}
+}
+
+var endpoints = map[Provider]endpoint{
+	Google: {
+		authorizeURL: fixed("https://accounts.google.com/o/oauth2/v2/auth"),
+		tokenURL:     fixed("https://oauth2.googleapis.com/token"),
+		scopes:       []string{"openid", "email", "profile"},
+	},
+	GitHub: {
+		authorizeURL: fixed("https://github.com/login/oauth/authorize"),
+		tokenURL:     fixed("https://github.com/login/oauth/access_token"),
+		scopes:       []string{"read:user", "user:email"},
+	},
+	Microsoft: {
+		authorizeURL: microsoftURL("/oauth2/v2.0/authorize"),
+		tokenURL:     microsoftURL("/oauth2/v2.0/token"),
+		scopes:       []string{"openid", "email", "profile"},
+	},
+}
+
+// microsoftConsumers is the tenant of personal Microsoft accounts, whose
+// email addresses Microsoft verifies.
+const microsoftConsumers = "9188040d-6c67-4c5b-b112-36a304b66dad"
+
+// maxResponse bounds what a provider's response may hold.
+const maxResponse = 1 << 20
+
+func (p Provider) label() string {
+	switch p {
+	case GitHub:
+		return "GitHub"
+	case Microsoft:
+		return "Microsoft"
+	}
+
+	return "Google"
+}
+
+// transportKey is the context key of a transport that replaces the
+// providers in this package's tests.
+type transportKey struct{}
+
+var defaultClient = &http.Client{Timeout: 15 * time.Second}
+
+func httpClient(ctx context.Context) *http.Client {
+	if transport, ok := ctx.Value(transportKey{}).(http.RoundTripper); ok {
+		return &http.Client{Transport: transport}
+	}
+
+	return defaultClient
+}
+
+// tokens is the token endpoint's response.
+type tokens struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+	ExpiresIn    int64  `json:"expires_in"`
+	Scope        string `json:"scope"`
+	IDToken      string `json:"id_token"`
+}
+
+func (t *tokens) token() Token {
+	token := Token{
+		Access:  t.AccessToken,
+		Refresh: t.RefreshToken,
+		Scopes:  strings.FieldsFunc(t.Scope, func(c rune) bool { return c == ' ' || c == ',' }),
+	}
+	if t.ExpiresIn > 0 {
+		token.ExpiresAt = time.Now().Add(time.Duration(t.ExpiresIn) * time.Second)
+	}
+
+	return token
+}
+
+// exchange trades the callback's code for the provider's tokens.
+func exchange(ctx context.Context, provider Provider, social config.Social, client *config.OAuthClient, login pendingLogin, code string) (*tokens, error) {
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {login.CallbackURL},
+		"client_id":     {client.ClientID},
+		"client_secret": {client.ClientSecret},
+		"code_verifier": {login.Verifier},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoints[provider].tokenURL(social), strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+
+	status, body, err := send(ctx, req)
+	if err != nil {
+		return nil, providerError(provider, "couldn't reach %s's token endpoint: %v", provider.label(), err)
+	}
+	var refused struct {
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+	}
+	if json.Unmarshal(body, &refused) == nil && refused.Error != "" {
+		if refused.Description != "" {
+			refused.Error += ": " + refused.Description
+		}
+
+		return nil, providerError(provider, "%s refused the token exchange with HTTP %d and %s", provider.label(), status, refused.Error)
+	}
+	if status < 200 || status > 299 {
+		return nil, providerError(provider, "%s refused the token exchange with HTTP %d: %s", provider.label(), status, body)
+	}
+
+	var issued tokens
+	if err := json.Unmarshal(body, &issued); err != nil || issued.AccessToken == "" {
+		return nil, providerError(provider, "%s's token response is invalid: %s", provider.label(), body)
+	}
+
+	return &issued, nil
+}
+
+// send sends req and returns its status and up to maxResponse bytes of its
+// body.
+func send(ctx context.Context, req *http.Request) (int, []byte, error) {
+	res, err := httpClient(ctx).Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponse))
+
+	return res.StatusCode, body, err
+}
+
+// profileOf returns the user's profile, from the ID token's claims or the
+// provider's API.
+func profileOf(ctx context.Context, provider Provider, client *config.OAuthClient, issued *tokens, appName string) (*Profile, error) {
+	switch provider {
+	case GitHub:
+		return github(ctx, issued, appName)
+	case Microsoft:
+		return microsoft(client, issued)
+	}
+
+	return google(client, issued)
+}
+
+func google(client *config.OAuthClient, issued *tokens) (*Profile, error) {
+	claims, err := idTokenClaims(Google, issued)
+	if err != nil {
+		return nil, err
+	}
+	if issuer := text(claims, "iss"); issuer != "https://accounts.google.com" && issuer != "accounts.google.com" {
+		return nil, untrusted(Google, "iss", issuer)
+	}
+	if err := checkAudience(Google, claims, client.ClientID); err != nil {
+		return nil, err
+	}
+	id, err := required(Google, claims, "sub")
+	if err != nil {
+		return nil, err
+	}
+	verified, _ := claims["email_verified"].(bool)
+
+	return &Profile{
+		Provider:      Google,
+		ID:            id,
+		Name:          text(claims, "name"),
+		Email:         text(claims, "email"),
+		EmailVerified: verified && text(claims, "email") != "",
+		Avatar:        text(claims, "picture"),
+		Token:         issued.token(),
+		Raw:           claims,
+	}, nil
+}
+
+func microsoft(client *config.OAuthClient, issued *tokens) (*Profile, error) {
+	claims, err := idTokenClaims(Microsoft, issued)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAudience(Microsoft, claims, client.ClientID); err != nil {
+		return nil, err
+	}
+	tenant, err := required(Microsoft, claims, "tid")
+	if err != nil {
+		return nil, err
+	}
+	if issuer := text(claims, "iss"); issuer != "https://login.microsoftonline.com/"+tenant+"/v2.0" {
+		return nil, untrusted(Microsoft, "iss", issuer)
+	}
+	id, err := required(Microsoft, claims, "oid")
+	if err != nil {
+		return nil, err
+	}
+
+	// Work and school accounts verify their address only with the xms_edov
+	// optional claim.
+	verified := tenant == microsoftConsumers
+	switch edov := claims["xms_edov"].(type) {
+	case bool:
+		verified = verified || edov
+	case string:
+		verified = verified || edov == "1" || edov == "true"
+	}
+
+	return &Profile{
+		Provider:      Microsoft,
+		ID:            id,
+		Name:          text(claims, "name"),
+		Email:         text(claims, "email"),
+		EmailVerified: verified && text(claims, "email") != "",
+		Token:         issued.token(),
+		Raw:           claims,
+	}, nil
+}
+
+func github(ctx context.Context, issued *tokens, appName string) (*Profile, error) {
+	get := func(path string, dst any) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com"+path, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", cmp.Or(appName, "Laravel"))
+
+		status, body, err := send(ctx, req)
+		if err != nil {
+			return err
+		}
+		if status < 200 || status > 299 {
+			return fmt.Errorf("HTTP %d: %s", status, body)
+		}
+
+		return json.Unmarshal(body, dst)
+	}
+
+	var raw map[string]any
+	if err := get("/user", &raw); err != nil {
+		return nil, providerError(GitHub, "couldn't fetch the GitHub profile: %v", err)
+	}
+	var id string
+	switch value := raw["id"].(type) {
+	case float64:
+		id = strconv.FormatFloat(value, 'f', -1, 64)
+	case string:
+		id = value
+	}
+	if id == "" {
+		return nil, providerError(GitHub, "GitHub's profile has no id")
+	}
+
+	profile := &Profile{
+		Provider: GitHub,
+		ID:       id,
+		Name:     text(raw, "name"),
+		Nickname: text(raw, "login"),
+		Email:    text(raw, "email"),
+		Avatar:   text(raw, "avatar_url"),
+		Token:    issued.token(),
+		Raw:      raw,
+	}
+
+	// Only the emails API says whether GitHub verified an address. Without
+	// it, the profile's public address stays unverified.
+	var emails []githubEmail
+	if get("/user/emails", &emails) == nil {
+		if primary := slices.IndexFunc(emails, func(email githubEmail) bool { return email.Primary }); primary >= 0 {
+			profile.Email, profile.EmailVerified = emails[primary].Email, emails[primary].Verified
+		}
+	}
+
+	return profile, nil
+}
+
+// A githubEmail is one of the addresses GitHub's emails API lists.
+type githubEmail struct {
+	Email    string `json:"email"`
+	Primary  bool   `json:"primary"`
+	Verified bool   `json:"verified"`
+}
+
+// idTokenClaims decodes the ID token's claims. The token came straight from
+// the token endpoint over TLS, so OpenID Connect Core 3.1.3.7 waives the
+// check of its signature.
+func idTokenClaims(provider Provider, issued *tokens) (map[string]any, error) {
+	invalid := providerError(provider, "%s's token response has no valid ID token", provider.label())
+	parts := strings.Split(issued.IDToken, ".")
+	if len(parts) != 3 {
+		return nil, invalid
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, invalid
+	}
+	var claims map[string]any
+	if json.Unmarshal(payload, &claims) != nil || claims == nil {
+		return nil, invalid
+	}
+
+	return claims, nil
+}
+
+func checkAudience(provider Provider, claims map[string]any, clientID string) error {
+	switch audience := claims["aud"].(type) {
+	case string:
+		if audience == clientID {
+			return nil
+		}
+	case []any:
+		if slices.Contains(audience, any(clientID)) {
+			return nil
+		}
+	}
+
+	return untrusted(provider, "aud", fmt.Sprint(claims["aud"]))
+}
+
+func untrusted(provider Provider, claim, value string) error {
+	return providerError(provider, "%s's ID token has an unexpected %s: %q", provider.label(), claim, value)
+}
+
+func required(provider Provider, claims map[string]any, name string) (string, error) {
+	value := text(claims, name)
+	if value == "" {
+		return "", providerError(provider, "%s's ID token has no %s", provider.label(), name)
+	}
+
+	return value, nil
+}
+
+func text(values map[string]any, name string) string {
+	value, _ := values[name].(string)
+
+	return value
+}

@@ -9,8 +9,9 @@ import (
 
 // DatabaseStore keeps sessions in a database table with Laravel's columns:
 // id, user_id, ip_address, user_agent, payload, and last_activity, a Unix
-// time in seconds. Each write records the client's IP address and user
-// agent as of the session's latest request, and leaves user_id null.
+// time in seconds. Each write records the logged-in user's ID, and the
+// client's IP address and user agent, as of the session's latest request,
+// so the table shows the devices each user is logged in on.
 type DatabaseStore struct {
 	conn     *db.DB
 	table    string
@@ -44,6 +45,7 @@ func (d *DatabaseStore) Write(ctx context.Context, id string, payload []byte, wr
 		"last_activity": time.Now().Unix(),
 		"ip_address":    nullable(write.IP),
 		"user_agent":    nullable(write.UserAgent),
+		"user_id":       nullable(write.UserID),
 	}
 	if write.Existing {
 		_, err := d.conn.Table(d.table).Where("id", "=", id).Update(ctx, row)
@@ -67,6 +69,14 @@ func nullable(value string) any {
 
 func (d *DatabaseStore) Destroy(ctx context.Context, id string) error {
 	_, err := d.conn.Table(d.table).Where("id", "=", id).Delete(ctx)
+
+	return err
+}
+
+// DestroyOthers deletes the sessions of the user whose ID is userID, except
+// the one whose ID is except.
+func (d *DatabaseStore) DestroyOthers(ctx context.Context, userID, except string) error {
+	_, err := d.conn.Table(d.table).Where("user_id", "=", userID).Where("id", "<>", except).Delete(ctx)
 
 	return err
 }
