@@ -168,6 +168,53 @@ func (s *Schema) exists(ctx context.Context, query string, args ...any) (bool, e
 	return count > 0, nil
 }
 
+// WithoutForeignKeyConstraints runs fn in a transaction with foreign key
+// checks off, so a seeder or a command may truncate or fill tables in any
+// order. The checks come back on when the transaction ends, even when fn
+// fails:
+//
+//	err := conn.Schema().WithoutForeignKeyConstraints(ctx, func(tx *db.DB) error {
+//		if _, err := tx.Table("posts").Delete(ctx); err != nil {
+//			return err
+//		}
+//		_, err := tx.Table("users").Delete(ctx)
+//		return err
+//	})
+//
+// Leave every reference valid by the time fn returns on PostgreSQL and
+// SQLite. SQLite checks every reference before the commit. PostgreSQL can't
+// turn checks off, so it delays the checks of foreign keys made
+// [ForeignKey.Deferrable] until fn returns, and checks the others at once.
+// On SQLite, the checks stay on inside a transaction already under way,
+// since a transaction can't change them.
+func (s *Schema) WithoutForeignKeyConstraints(ctx context.Context, fn func(tx *DB) error) error {
+	switch s.dialect() {
+	case SQLite:
+		return s.db.sqliteWithoutForeignKeys(ctx, true, fn)
+	case Postgres:
+		return s.db.Transaction(ctx, func(tx *DB) error {
+			if _, err := tx.ExecContext(ctx, "set constraints all deferred"); err != nil {
+				return err
+			}
+			if err := fn(tx); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, "set constraints all immediate")
+			return err
+		})
+	}
+
+	// The setting is per connection, so it changes on the transaction's.
+	return s.db.Transaction(ctx, func(tx *DB) error {
+		if _, err := tx.ExecContext(ctx, "set foreign_key_checks = 0"); err != nil {
+			return err
+		}
+		defer func() { _, _ = tx.ExecContext(context.WithoutCancel(ctx), "set foreign_key_checks = 1") }()
+
+		return fn(tx)
+	})
+}
+
 // DropAllTables drops every table and view in the database, with their
 // rows, whichever application created them. On PostgreSQL it drops those in
 // the current schema.
@@ -210,12 +257,8 @@ func (s *Schema) DropAllTables(ctx context.Context) error {
 			}
 		}
 
-		// Foreign key checks are per connection, so the drops run on the
-		// transaction's connection.
-		return s.db.Transaction(ctx, func(tx *DB) error {
-			defer func() { _, _ = tx.ExecContext(context.WithoutCancel(ctx), "set foreign_key_checks = 1") }()
-
-			statements := []string{"set foreign_key_checks = 0"}
+		return s.WithoutForeignKeyConstraints(ctx, func(tx *DB) error {
+			var statements []string
 			if len(views) > 0 {
 				statements = append(statements, "drop view if exists "+tx.quoteAll(views))
 			}

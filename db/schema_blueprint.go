@@ -43,9 +43,11 @@ type schemaCommand struct {
 	foreign *ForeignKey
 	// columns are the columns dropColumn drops.
 	columns []string
-	// name is the index or foreign key a drop names, or what a rename
-	// renames, and to is its new name.
+	// name is the index, foreign key, or check a drop names, a new check's
+	// name, or what a rename renames, and to is its new name.
 	name, to string
+	// condition is a new check's SQL.
+	condition string
 }
 
 type commandKind int
@@ -62,6 +64,8 @@ const (
 	dropForeign
 	renameIndex
 	tableComment
+	addCheck
+	dropCheck
 )
 
 func (b *Blueprint) add(command *schemaCommand) {
@@ -279,6 +283,59 @@ func (b *Blueprint) IPAddress(name string) *Column { return b.column(ipAddressCo
 // MACAddress adds a column for a MAC address.
 func (b *Blueprint) MACAddress(name string) *Column { return b.column(macAddressColumn, name) }
 
+// Set adds a column that holds any number of values, on MySQL and MariaDB.
+func (b *Blueprint) Set(name string, values ...string) *Column {
+	if !b.mysql() {
+		b.fail(fmt.Errorf("db: the set column `%s` runs on MySQL and MariaDB, not %s: use a JSON column", name, b.dialect))
+	}
+	if len(values) == 0 {
+		b.fail(fmt.Errorf("db: the set column `%s` needs at least one value", name))
+	}
+	c := b.column(setColumn, name)
+	c.values = values
+
+	return c
+}
+
+// Geometry adds a column for a spatial value. PostgreSQL needs the PostGIS
+// extension.
+func (b *Blueprint) Geometry(name string) *Column { return b.column(geometryColumn, name) }
+
+// Geography adds a column for a spatial value on the earth, in the WGS 84
+// coordinates of GPS, SRID 4326. PostgreSQL needs the PostGIS extension.
+func (b *Blueprint) Geography(name string) *Column { return b.column(geographyColumn, name) }
+
+// Morphs adds the {name}_type and {name}_id columns that point at a row of
+// any of several tables, and an index on both. The ID is an unsigned big
+// integer:
+//
+//	table.Morphs("commentable")
+func (b *Blueprint) Morphs(name string) { b.morphs(name, b.ForeignID, false) }
+
+// NullableMorphs adds the columns of [Blueprint.Morphs], nullable.
+func (b *Blueprint) NullableMorphs(name string) { b.morphs(name, b.ForeignID, true) }
+
+// UUIDMorphs adds the columns of [Blueprint.Morphs] with a UUID.
+func (b *Blueprint) UUIDMorphs(name string) { b.morphs(name, b.UUID, false) }
+
+// NullableUUIDMorphs adds the columns of [Blueprint.UUIDMorphs], nullable.
+func (b *Blueprint) NullableUUIDMorphs(name string) { b.morphs(name, b.UUID, true) }
+
+// ULIDMorphs adds the columns of [Blueprint.Morphs] with a ULID.
+func (b *Blueprint) ULIDMorphs(name string) { b.morphs(name, b.ULID, false) }
+
+// NullableULIDMorphs adds the columns of [Blueprint.ULIDMorphs], nullable.
+func (b *Blueprint) NullableULIDMorphs(name string) { b.morphs(name, b.ULID, true) }
+
+func (b *Blueprint) morphs(name string, key func(name string) *Column, nullable bool) {
+	kind, id := b.String(name+"_type"), key(name+"_id")
+	if nullable {
+		kind.Nullable()
+		id.Nullable()
+	}
+	b.Index(name+"_type", name+"_id")
+}
+
 // ForeignID adds an unsigned big integer column for another table's ID,
 // ready for [Column.Constrained]:
 //
@@ -347,6 +404,28 @@ func (b *Blueprint) FullText(columns ...string) *Index {
 	}
 
 	return b.index(fullTextIndex, columns)
+}
+
+// SpatialIndex adds a spatial index on a [Blueprint.Geometry] or
+// [Blueprint.Geography] column, on PostgreSQL, MySQL, and MariaDB. MySQL
+// and MariaDB index only a column that isn't nullable.
+func (b *Blueprint) SpatialIndex(columns ...string) *Index {
+	if b.dialect == SQLite {
+		b.fail(fmt.Errorf("db: the spatial index on `%s` can't be created: spatial indexes don't run on SQLite", b.table))
+	}
+
+	return b.index(spatialIndex, columns)
+}
+
+// Check adds a check constraint, a condition in SQL that every row must
+// meet. The database refuses an insert or an update that breaks it:
+//
+//	table.Check("products_price_check", "price >= 0")
+//
+// Write the condition for the database it runs on, with values written
+// into it, not bound.
+func (b *Blueprint) Check(name, condition string) {
+	b.add(&schemaCommand{kind: addCheck, name: name, condition: condition})
 }
 
 func (b *Blueprint) index(kind indexKind, columns []string) *Index {
@@ -424,6 +503,24 @@ func (b *Blueprint) DropIndex(name string) {
 // posts_title_body_fulltext.
 func (b *Blueprint) DropFullText(name string) {
 	b.add(&schemaCommand{kind: dropIndex, name: name, index: &Index{kind: fullTextIndex}})
+}
+
+// DropSpatialIndex drops a spatial index by its name, such as
+// places_location_spatialindex.
+func (b *Blueprint) DropSpatialIndex(name string) {
+	b.add(&schemaCommand{kind: dropIndex, name: name, index: &Index{kind: spatialIndex}})
+}
+
+// DropCheck drops a check constraint by its name.
+func (b *Blueprint) DropCheck(name string) {
+	b.add(&schemaCommand{kind: dropCheck, name: name})
+}
+
+// DropMorphs drops the columns that [Blueprint.Morphs] adds, and their
+// index.
+func (b *Blueprint) DropMorphs(name string) {
+	b.DropIndex(indexName(b.table, "index", []string{name + "_type", name + "_id"}))
+	b.DropColumn(name+"_type", name+"_id")
 }
 
 // RenameIndex renames an index.
@@ -532,6 +629,9 @@ const (
 	uuidColumn
 	ipAddressColumn
 	macAddressColumn
+	setColumn
+	geometryColumn
+	geographyColumn
 )
 
 func (k columnKind) isInteger() bool {
@@ -754,10 +854,11 @@ const (
 	uniqueIndex
 	plainIndex
 	fullTextIndex
+	spatialIndex
 )
 
 func (k indexKind) String() string {
-	return [...]string{"primary", "unique", "index", "fulltext"}[k]
+	return [...]string{"primary", "unique", "index", "fulltext", "spatialindex"}[k]
 }
 
 // Name names the index, in place of its conventional name, such as
@@ -804,6 +905,7 @@ type ForeignKey struct {
 	onDelete   string
 	onUpdate   string
 	name       string
+	deferrable bool
 }
 
 // References points the foreign key at the columns of table, or at its id.
@@ -849,6 +951,15 @@ func (f *ForeignKey) NullOnUpdate() *ForeignKey { return f.setOnUpdate("set null
 // NoActionOnUpdate refuses to change a key that others reference, checked
 // at the end of the statement.
 func (f *ForeignKey) NoActionOnUpdate() *ForeignKey { return f.setOnUpdate("no action") }
+
+// Deferrable lets a transaction delay the foreign key's check until it
+// commits, as [Schema.WithoutForeignKeyConstraints] does on PostgreSQL.
+// MySQL and MariaDB ignore it.
+func (f *ForeignKey) Deferrable() *ForeignKey {
+	f.deferrable = true
+
+	return f
+}
 
 func (f *ForeignKey) setOnDelete(action string) *ForeignKey {
 	f.onDelete = action

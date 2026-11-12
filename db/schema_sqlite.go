@@ -61,7 +61,7 @@ func (s *Schema) alterSQLite(ctx context.Context, b *Blueprint) error {
 // rebuilding the table.
 func needsRebuild(command *schemaCommand) bool {
 	switch command.kind {
-	case changeColumn, dropColumn, addForeign, dropForeign, dropPrimary:
+	case changeColumn, dropColumn, addForeign, dropForeign, dropPrimary, addCheck, dropCheck:
 		return true
 	case addIndex:
 		return command.index.kind == primaryIndex
@@ -283,12 +283,15 @@ func (t *sqliteTable) apply(b *Blueprint, command *schemaCommand) error {
 		return t.dropPrimary()
 	case addForeign:
 		t.items = append(t.items, sqliteItem{sql: b.foreignKeySQL(command.foreign)})
-	case dropForeign:
+	case addCheck:
+		t.items = append(t.items, sqliteItem{sql: b.checkSQL(command)})
+	case dropForeign, dropCheck:
+		kind := map[commandKind]string{dropForeign: "foreign key", dropCheck: "check"}[command.kind]
 		at := slices.IndexFunc(t.items, func(item sqliteItem) bool {
-			return item.constraint.kind == "foreign key" && strings.EqualFold(item.constraint.name, command.name)
+			return item.constraint.kind == kind && strings.EqualFold(item.constraint.name, command.name)
 		})
 		if at < 0 {
-			return fmt.Errorf("db: `%s` has no foreign key named `%s`", t.name, command.name)
+			return fmt.Errorf("db: `%s` has no %s named `%s`", t.name, kind, command.name)
 		}
 		t.items = slices.Delete(t.items, at, at+1)
 	}
