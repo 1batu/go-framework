@@ -15,7 +15,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/queue"
-	"github.com/laravel/go-framework/queue/queuetest"
+	"github.com/laravel/go-framework/queuetest"
 )
 
 // notes records what jobs and callbacks did, by test key, since a job is

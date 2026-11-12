@@ -1055,7 +1055,7 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/laraveltest"
-	"github.com/laravel/go-framework/queue/queuetest"
+	"github.com/laravel/go-framework/queuetest"
 
 	"app/bootstrap"
 	"app/jobs"

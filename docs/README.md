@@ -45,7 +45,7 @@ import (
 | `config` | Configuration and environment variables. |
 | `webtest`, `laraveltest` | The test client. |
 | `broadcast`, `broadcasttest` | Broadcasting events to browsers, and a fake that records broadcasts in tests. |
-| `queue`, `queue/queuetest` | Jobs, workers, chains, batches, and the queue fake. |
+| `queue`, `queuetest` | Jobs, workers, chains, batches, and the queue fake. |
 | `notification`, `notificationtest` | Notifications, their channels, and their test fake. |
 
 Each section's first example shows its imports, and the shorter examples after it assume them.

@@ -16,7 +16,7 @@ import (
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/queue"
-	"github.com/laravel/go-framework/queue/queuetest"
+	"github.com/laravel/go-framework/queuetest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )

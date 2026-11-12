@@ -14,8 +14,8 @@ import (
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/laraveltest"
-	"github.com/laravel/go-framework/queue/queuetest"
 	"github.com/laravel/go-framework/queue/redisqueue"
+	"github.com/laravel/go-framework/queuetest"
 )
 
 // server returns the URL of the Redis server in OMEGA_TEST_REDIS_URL, and
