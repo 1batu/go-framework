@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -523,6 +524,62 @@ func TestPasswordResetLinksWorkOnce(t *testing.T) {
 		AssertInvalid("email")
 
 	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"new-secret"}}).AssertRedirect("/dashboard")
+}
+
+func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
+	mail := &sent{}
+	opts := options(mail)
+	laraveltest.RefreshDatabase(t, &opts)
+	app, err := laravel.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	hashed, _ := app.Hasher().Make("secret")
+	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
+	if err := model.Create(t.Context(), app.DB(), &user); err != nil {
+		t.Fatal(err)
+	}
+	webtest.New(t, app).Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}})
+	link, err := url.Parse(mail.links[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.TrimPrefix(link.Path, "/reset-password/")
+
+	passwords := []string{"first-secret", "second-secret"}
+	clients := []*webtest.Client{webtest.New(t, app), webtest.New(t, app)}
+	statuses := make([]int, len(passwords))
+	start := make(chan struct{})
+	var done sync.WaitGroup
+	for i, password := range passwords {
+		done.Go(func() {
+			<-start
+			form := url.Values{"email": {"taylor@laravel.com"}, "token": {token}, "password": {password}}
+			statuses[i] = clients[i].Post("/reset-password", form).Status
+		})
+	}
+	close(start)
+	done.Wait()
+
+	var winners []string
+	for i, status := range statuses {
+		if status == http.StatusOK {
+			winners = append(winners, passwords[i])
+		}
+	}
+	if len(winners) != 1 {
+		t.Fatalf("%d resets succeeded with statuses %v, want exactly one", len(winners), statuses)
+	}
+	stored, err := model.Find[User](t.Context(), app.DB(), user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, password := range passwords {
+		if hash.Check(password, stored.Password) != (password == winners[0]) {
+			t.Errorf("the stored password is %q's, want the winner's, %q", password, winners[0])
+		}
+	}
 }
 
 func TestAResetLinkThatFailsToSendIsForgotten(t *testing.T) {
