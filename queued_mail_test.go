@@ -134,3 +134,18 @@ func TestTheMailFakeRecordsQueuedEmailWithWhereItWent(t *testing.T) {
 	}
 	mailtest.AssertQueuedTimes[mail.Message](fake, 0)
 }
+
+func TestTheMailFakeRecordsQueuedEmailThroughTheFailoverMailer(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Mail.Mailer = "failover"
+	cfg.Mail.Failover = []string{"resend", "ses"}
+	fake := mailtest.New(t)
+	client := laraveltest.New(t, laravel.Options{Config: cfg, Mail: fake})
+
+	if err := client.App().Mailer().To(mail.Address{Email: "taylor@laravel.com"}).Queue(t.Context(), orderShipped{Order: 42}); err != nil {
+		t.Fatal(err)
+	}
+	mailtest.AssertQueued(fake, func(m orderShipped, email mail.QueuedEmail) bool {
+		return m.Order == 42 && email.Mailer == "failover"
+	})
+}
