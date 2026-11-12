@@ -166,24 +166,78 @@ func (q *Query) insertSQL(verb string, rows []Values) (string, []any, error) {
 	return sql, args, nil
 }
 
+// InsertUsing inserts the rows another query reads, into the columns,
+// in the order the query selects them, and returns how many it inserted:
+//
+//	inactive := conn.Table("users").Select("id", "email").Where("active", "=", false)
+//	n, err := conn.Table("archived_users").InsertUsing(ctx, []string{"user_id", "email"}, inactive)
+func (q *Query) InsertUsing(ctx context.Context, columns []string, query *Query) (int64, error) {
+	if q.err != nil {
+		return 0, q.err
+	}
+	sql, args, err := query.compileSelect()
+	if err != nil {
+		return 0, err
+	}
+
+	result, err := q.db.ExecContext(ctx, q.db.rebind("insert into "+q.db.quote(q.table)+" ("+q.db.quoteAll(columns)+") "+sql), args...)
+	if err != nil {
+		return 0, err
+	}
+
+	return result.RowsAffected()
+}
+
 // Update sets the columns of every matching row and returns how many rows
 // matched, including rows that already held the values. A value may be an
 // [Expr], such as db.Raw("votes + 1").
+//
+// A column with a JSON path, such as "options->language", sets that key
+// of the column's document and keeps its other keys. Values are written as
+// JSON, so a number stays a number.
 func (q *Query) Update(ctx context.Context, values Values) (int64, error) {
 	if len(values) == 0 {
 		return 0, nil
 	}
 
-	columns := slices.Sorted(maps.Keys(values))
-	sets := make([]string, len(columns))
-	var args []any
-	for i, column := range columns {
-		operand, err := q.operand(values[column])
+	// Writes to the keys of one JSON column set the column once.
+	writes := map[string][]jsonWrite{}
+	paths := map[string]jsonPath{}
+	for column, value := range values {
+		if !strings.Contains(column, "->") {
+			continue
+		}
+		path, err := parseColumn(column)
 		if err != nil {
 			return 0, err
 		}
-		sets[i] = q.db.quote(column) + " = " + operand.SQL
-		args = append(args, operand.Args...)
+		paths[column] = path
+		writes[path.column] = append(writes[path.column], jsonWrite{path.steps, value})
+	}
+	for _, w := range writes {
+		slices.SortFunc(w, func(a, b jsonWrite) int { return strings.Compare(pathLiteral(a.steps), pathLiteral(b.steps)) })
+	}
+
+	var sets []string
+	var args []any
+	for _, column := range slices.Sorted(maps.Keys(values)) {
+		sql, more, err := "", []any(nil), error(nil)
+		if path, ok := paths[column]; ok {
+			if writes[path.column] == nil {
+				continue
+			}
+			sql, more, err = q.db.dialect.jsonAssignment(path.column, writes[path.column])
+			writes[path.column] = nil
+		} else {
+			var operand Expr
+			operand, err = q.operand(values[column])
+			sql, more = q.db.quote(column)+" = "+operand.SQL, operand.Args
+		}
+		if err != nil {
+			return 0, err
+		}
+		sets = append(sets, sql)
+		args = append(args, more...)
 	}
 
 	return q.write(ctx, "update "+q.db.quote(q.table)+" set "+strings.Join(sets, ", "), args)

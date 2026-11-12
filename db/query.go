@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A Query is a query on one table, which [DB.Table] starts. Its clause
@@ -34,7 +35,7 @@ type Query struct {
 	columns  []Expr
 	joins    []Expr
 	wheres   []condition
-	groups   []string
+	groups   []Expr
 	havings  []condition
 	orders   []order
 	// limit is the most rows to read, or nil for every row.
@@ -46,8 +47,15 @@ type Query struct {
 	lock     string
 	// wait is what a locking read does about rows that another
 	// transaction locked: "" waits, and "nowait" and "skip locked" don't.
-	wait string
-	err  error
+	wait   string
+	unions []union
+	err    error
+}
+
+// A union is another query whose rows a query adds to its own.
+type union struct {
+	query *Query
+	all   bool
 }
 
 type condition struct {
@@ -95,6 +103,7 @@ func (q *Query) clone() *Query {
 	c.groups = slices.Clone(q.groups)
 	c.havings = slices.Clone(q.havings)
 	c.orders = slices.Clone(q.orders)
+	c.unions = slices.Clone(q.unions)
 
 	return &c
 }
@@ -109,11 +118,16 @@ func (q *Query) fail(err error) *Query {
 }
 
 // Select names the columns to read, which may have aliases, as in
-// "users.name as author". A query without Select reads every column.
+// "users.name as author", and JSON paths, as in "options->language as
+// language". A query without Select reads every column.
 func (q *Query) Select(columns ...string) *Query {
 	c := q.clone()
 	for _, column := range columns {
-		c.columns = append(c.columns, Expr{SQL: q.db.quote(column)})
+		sql, err := q.db.dialect.column(column)
+		if err != nil {
+			return q.fail(err)
+		}
+		c.columns = append(c.columns, Expr{SQL: sql})
 	}
 
 	return c
@@ -171,6 +185,11 @@ func checkOperator(operator string) (string, error) {
 // Where adds a condition, such as Where("votes", ">", 100). Comparing with
 // nil, as Where("deleted_at", "=", nil), is is null, and "<>" with nil is is
 // not null. A value may be an [Expr] or a subquery.
+//
+// A column may have a path into the JSON document it holds, such as
+// Where("options->language", "=", "en"), or "options->languages[0]" for an
+// array's element. Compare with the type the document holds: a number for a
+// JSON number, and a string for a JSON string.
 func (q *Query) Where(column, operator string, value any) *Query {
 	return q.where("and", column, operator, value)
 }
@@ -185,21 +204,25 @@ func (q *Query) where(boolean, column, operator string, value any) *Query {
 	if err != nil {
 		return q.fail(err)
 	}
+	left, bind, err := q.db.dialect.compared(column, value)
+	if err != nil {
+		return q.fail(err)
+	}
 	if value == nil {
 		switch op {
 		case "=":
-			return q.add(boolean, q.db.quote(column)+" is null")
+			return q.add(boolean, left+" is null")
 		case "<>", "!=":
-			return q.add(boolean, q.db.quote(column)+" is not null")
+			return q.add(boolean, left+" is not null")
 		}
 	}
 
-	operand, err := q.operand(value)
+	operand, err := q.operand(bind(value))
 	if err != nil {
 		return q.fail(err)
 	}
 
-	return q.add(boolean, q.db.quote(column)+" "+op+" "+operand.SQL, operand.Args...)
+	return q.add(boolean, left+" "+op+" "+operand.SQL, operand.Args...)
 }
 
 // operand returns the SQL for a value: a placeholder, a raw expression, or
@@ -266,11 +289,15 @@ func (q *Query) WhereNotIn(column string, values any) *Query {
 
 func (q *Query) whereIn(column, operator string, values any) *Query {
 	if sub, ok := values.(*Query); ok {
+		left, err := q.db.dialect.column(column)
+		if err != nil {
+			return q.fail(err)
+		}
 		operand, err := q.operand(sub)
 		if err != nil {
 			return q.fail(err)
 		}
-		return q.add("and", q.db.quote(column)+" "+operator+" "+operand.SQL, operand.Args...)
+		return q.add("and", left+" "+operator+" "+operand.SQL, operand.Args...)
 	}
 
 	list := reflect.ValueOf(values)
@@ -288,8 +315,15 @@ func (q *Query) whereIn(column, operator string, values any) *Query {
 	for i := range args {
 		args[i] = list.Index(i).Interface()
 	}
+	left, bind, err := q.db.dialect.compared(column, args...)
+	if err != nil {
+		return q.fail(err)
+	}
+	for i, arg := range args {
+		args[i] = bind(arg)
+	}
 
-	return q.add("and", q.db.quote(column)+" "+operator+" ("+placeholders(len(args))+")", args...)
+	return q.add("and", left+" "+operator+" ("+placeholders(len(args))+")", args...)
 }
 
 func placeholders(n int) string {
@@ -298,18 +332,33 @@ func placeholders(n int) string {
 
 // WhereNull adds a condition that the column is null.
 func (q *Query) WhereNull(column string) *Query {
-	return q.add("and", q.db.quote(column)+" is null")
+	return q.addColumn(column, "%s is null")
 }
 
 // WhereNotNull adds a condition that the column isn't null.
 func (q *Query) WhereNotNull(column string) *Query {
-	return q.add("and", q.db.quote(column)+" is not null")
+	return q.addColumn(column, "%s is not null")
+}
+
+// addColumn adds a condition on a column, which format places.
+func (q *Query) addColumn(column, format string, args ...any) *Query {
+	sql, err := q.db.dialect.column(column)
+	if err != nil {
+		return q.fail(err)
+	}
+
+	return q.add("and", fmt.Sprintf(format, sql), args...)
 }
 
 // WhereBetween adds a condition that the column is from low to high,
 // inclusive.
 func (q *Query) WhereBetween(column string, low, high any) *Query {
-	return q.add("and", q.db.quote(column)+" between ? and ?", low, high)
+	left, bind, err := q.db.dialect.compared(column, low, high)
+	if err != nil {
+		return q.fail(err)
+	}
+
+	return q.add("and", left+" between ? and ?", bind(low), bind(high))
 }
 
 // WhereColumn compares two columns, such as WhereColumn("updated_at", ">",
@@ -319,8 +368,106 @@ func (q *Query) WhereColumn(first, operator, second string) *Query {
 	if err != nil {
 		return q.fail(err)
 	}
+	left, err := q.db.dialect.column(first)
+	if err != nil {
+		return q.fail(err)
+	}
+	right, err := q.db.dialect.column(second)
+	if err != nil {
+		return q.fail(err)
+	}
 
-	return q.add("and", q.db.quote(first)+" "+op+" "+q.db.quote(second))
+	return q.add("and", left+" "+op+" "+right)
+}
+
+// WhereDate adds a condition on the date part of a date and time column,
+// such as WhereDate("created_at", "=", "2026-10-31"). A [time.Time]
+// compares by its date in its own location.
+func (q *Query) WhereDate(column, operator string, value any) *Query {
+	if t, ok := value.(time.Time); ok {
+		value = t.Format(time.DateOnly)
+	}
+
+	return q.wherePart(datePart, column, operator, value)
+}
+
+// WhereTime adds a condition on the time of day of a date and time column,
+// such as WhereTime("created_at", ">=", "17:00:00"). A [time.Time]
+// compares by its time of day in its own location.
+func (q *Query) WhereTime(column, operator string, value any) *Query {
+	if t, ok := value.(time.Time); ok {
+		value = t.Format(time.TimeOnly)
+	}
+
+	return q.wherePart(timePart, column, operator, value)
+}
+
+// WhereYear adds a condition on the year of a date column, such as
+// WhereYear("created_at", "=", 2026).
+func (q *Query) WhereYear(column, operator string, year int) *Query {
+	return q.wherePart(yearPart, column, operator, year)
+}
+
+// WhereMonth adds a condition on the month of a date column, from 1 for
+// January to 12.
+func (q *Query) WhereMonth(column, operator string, month int) *Query {
+	return q.wherePart(monthPart, column, operator, month)
+}
+
+// WhereDay adds a condition on the day of the month of a date column.
+func (q *Query) WhereDay(column, operator string, day int) *Query {
+	return q.wherePart(dayPart, column, operator, day)
+}
+
+type part int
+
+const (
+	datePart part = iota
+	timePart
+	yearPart
+	monthPart
+	dayPart
+)
+
+func (q *Query) wherePart(p part, column, operator string, value any) *Query {
+	op, err := checkOperator(operator)
+	if err != nil {
+		return q.fail(err)
+	}
+	sql, err := q.db.dialect.column(column)
+	if err != nil {
+		return q.fail(err)
+	}
+	operand, err := q.operand(value)
+	if err != nil {
+		return q.fail(err)
+	}
+
+	return q.add("and", q.db.dialect.part(p, sql)+" "+op+" "+operand.SQL, operand.Args...)
+}
+
+// part returns the SQL that takes part of a date and time.
+func (d Dialect) part(p part, sql string) string {
+	switch d {
+	case Postgres:
+		return [...]string{
+			"(" + sql + ")::date",
+			"(" + sql + ")::time",
+			"extract(year from " + sql + ")::integer",
+			"extract(month from " + sql + ")::integer",
+			"extract(day from " + sql + ")::integer",
+		}[p]
+	case SQLite:
+		return [...]string{
+			"strftime('%Y-%m-%d', " + sql + ")",
+			"strftime('%H:%M:%S', " + sql + ")",
+			"cast(strftime('%Y', " + sql + ") as integer)",
+			"cast(strftime('%m', " + sql + ") as integer)",
+			"cast(strftime('%d', " + sql + ") as integer)",
+		}[p]
+	}
+
+	return [...]string{"date(", "time(", "year(", "month(", "day("}[p] + sql + ")"
 }
 
 // WhereRaw adds a raw condition, joined with and.
@@ -336,7 +483,13 @@ func (q *Query) OrWhereRaw(sql string, args ...any) *Query {
 // GroupBy groups the rows by the columns.
 func (q *Query) GroupBy(columns ...string) *Query {
 	c := q.clone()
-	c.groups = append(c.groups, columns...)
+	for _, column := range columns {
+		sql, err := q.db.dialect.column(column)
+		if err != nil {
+			return q.fail(err)
+		}
+		c.groups = append(c.groups, Expr{SQL: sql})
+	}
 
 	return c
 }
@@ -350,14 +503,28 @@ func (q *Query) HavingRaw(sql string, args ...any) *Query {
 }
 
 // OrderBy sorts the rows by the column, smallest first. Each later OrderBy
-// sorts the rows the earlier ones leave tied.
+// sorts the rows the earlier ones leave tied. A column with a JSON path
+// sorts numbers as numbers, except on MariaDB, which sorts the JSON's text.
 func (q *Query) OrderBy(column string) *Query {
-	return q.order(order{column, false, Expr{SQL: q.db.quote(column) + " asc"}})
+	return q.orderBy(column, false)
 }
 
 // OrderByDesc sorts the rows by the column, largest first.
 func (q *Query) OrderByDesc(column string) *Query {
-	return q.order(order{column, true, Expr{SQL: q.db.quote(column) + " desc"}})
+	return q.orderBy(column, true)
+}
+
+func (q *Query) orderBy(column string, desc bool) *Query {
+	sql, err := q.db.dialect.ordered(column)
+	if err != nil {
+		return q.fail(err)
+	}
+	direction := " asc"
+	if desc {
+		direction = " desc"
+	}
+
+	return q.order(order{column, desc, Expr{SQL: sql + direction}})
 }
 
 // OrderByRaw sorts the rows by raw SQL.
@@ -458,6 +625,29 @@ func (q *Query) waiting(wait string) *Query {
 	if c.lock == "" {
 		c.lock = "update"
 	}
+
+	return c
+}
+
+// Union adds the rows of another query that the query doesn't already
+// have, so each row appears once. The queries must read the same number of
+// columns. The query's order, limit, and offset apply to all the rows:
+//
+//	unnamed := conn.Table("users").WhereNull("first_name")
+//	err := conn.Table("users").WhereNull("last_name").Union(unnamed).OrderBy("id").Get(ctx, &users)
+func (q *Query) Union(other *Query) *Query {
+	return q.union(other, false)
+}
+
+// UnionAll adds the rows of another query, keeping the rows both have, as
+// [Query.Union] does without removing duplicates.
+func (q *Query) UnionAll(other *Query) *Query {
+	return q.union(other, true)
+}
+
+func (q *Query) union(other *Query, all bool) *Query {
+	c := q.clone()
+	c.unions = append(c.unions, union{query: other, all: all})
 
 	return c
 }

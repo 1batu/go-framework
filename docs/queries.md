@@ -11,9 +11,13 @@
     - [Combining conditions](#combining-conditions)
     - [Lists, nulls, and ranges](#lists-nulls-and-ranges)
     - [Subqueries and exists](#subqueries-and-exists)
+    - [JSON columns](#json-columns)
+    - [Dates](#dates)
+    - [Full-text search](#full-text-search)
 - [Ordering, grouping, limit, and offset](#ordering-grouping-limit-and-offset)
 - [Conditional clauses](#conditional-clauses)
 - [Joins](#joins)
+- [Unions](#unions)
 - [Raw expressions](#raw-expressions)
 - [Inserts](#inserts)
     - [Upserts](#upserts)
@@ -157,6 +161,12 @@ err = conn.Table("posts").Avg(ctx, "votes", &average)
 ```go
 var highest *int64
 err := conn.Table("posts").Where("user_id", "=", 42).Max(ctx, "votes", &highest)
+```
+
+`CountDistinct` counts the different values a column holds, such as how many customers placed this month's orders. It leaves out `NULL`:
+
+```go
+buyers, err := conn.Table("orders").WhereMonth("created_at", "=", 11).CountDistinct(ctx, "user_id")
 ```
 
 <a name="chunking-and-streaming"></a>
@@ -320,6 +330,100 @@ To keep the rows for which another table has a matching row, write `exists` with
 conn.Table("users").WhereRaw("exists (select 1 from orders where orders.user_id = users.id)")
 ```
 
+<a name="json-columns"></a>
+### JSON columns
+
+A JSON column holds a document, such as a user's preferences. To read inside it, write `->` between the column and each key, and `[n]` for an array's element. A column with a path works in `Where`, `WhereIn`, `WhereNull`, `Select`, `OrderBy`, `GroupBy`, and the aggregates:
+
+```go
+conn.Table("users").Where("options->language", "=", "en")
+conn.Table("users").Where("options->languages[0]", "=", "en")
+conn.Table("users").Where("options->notifications->mentions", "=", true)
+```
+
+Compare with the type the document holds: a number for a JSON number, and a string for a JSON string. On SQLite, `Where("options->size", "=", "3")` doesn't match `{"size": 3}`. A key may hold letters, digits, `_`, and `-`.
+
+`WhereJSONContains` keeps the rows whose array holds a value, or every value of a slice. `WhereJSONDoesntContain` keeps the others, including rows without the path. `WhereJSONLength` compares an array's length:
+
+```go
+conn.Table("users").WhereJSONContains("options->languages", "en")
+conn.Table("users").WhereJSONContains("options->languages", []string{"en", "de"})
+conn.Table("users").WhereJSONDoesntContain("roles", "admin")
+conn.Table("users").WhereJSONLength("options->languages", ">", 1)
+```
+
+A selected path scans into a `string` when it holds text. Give it an alias to scan it into a struct field:
+
+```go
+var users []struct {
+	Name     string
+	Language string
+}
+err := conn.Table("users").Select("name", "options->language as language").Get(ctx, &users)
+```
+
+`OrderBy` on a path sorts numbers as numbers on PostgreSQL, MySQL, and SQLite. MariaDB keeps JSON as text, so it sorts `12` before `3` there. To [update](#updates) one key of a document and keep the others, name the path in the update's values.
+
+<a name="dates"></a>
+### Dates
+
+Reports often filter by part of a timestamp, such as the orders placed on one day or in one month. `WhereDate`, `WhereTime`, `WhereYear`, `WhereMonth`, and `WhereDay` compare that part of a date and time column:
+
+```go
+conn.Table("orders").WhereDate("created_at", "=", "2026-10-31")
+conn.Table("orders").WhereDate("created_at", "=", time.Now())
+conn.Table("orders").WhereTime("created_at", ">=", "17:00:00")
+conn.Table("orders").WhereYear("created_at", "=", 2026)
+conn.Table("orders").WhereMonth("created_at", "=", 10)
+conn.Table("orders").WhereDay("created_at", "<=", 15)
+```
+
+`WhereDate` and `WhereTime` take text, or a `time.Time`, which compares by its date or time of day in its own location. Laravel stores times in UTC, so a time in another location compares by a date the column may not hold. Convert it with `.UTC()` first when you mean the stored date.
+
+These clauses wrap the column in a function, so the database can't use an index on it. On a large table, compare the column with a range instead, such as `WhereBetween("created_at", start, end)`.
+
+<a name="full-text-search"></a>
+### Full-text search
+
+A `like` condition gets slow on large text columns and can't rank what it finds. For a search box over articles or posts, use a full-text search instead. It matches rows whose columns hold the search terms as words, not as an exact substring. Describe the search with a `db.FullText`, then pass it to `WhereFullText` to keep the matching rows, and to `OrderByRelevance` to put the best matches first:
+
+```go
+func Search(r *web.Request) *web.Response {
+	search := db.FullText{Columns: []string{"title", "body"}, Terms: r.Query("q")}
+
+	var articles []Article
+	err := r.DB().Table("articles").
+		WhereFullText(search).
+		OrderByRelevance(search).
+		Limit(10).
+		Get(r.Context(), &articles)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(articles)
+}
+```
+
+Full-text search runs on PostgreSQL, MySQL, and MariaDB. The columns need a full-text index on exactly the searched columns. Create it in a migration with [`table.FullText`](schema.md#creating-indexes), such as `table.FullText("title", "body")`.
+
+`Mode` changes how the database reads the terms:
+
+| Mode | Database | Terms |
+| --- | --- | --- |
+| `db.NaturalLanguage` | Every database | Words to find. The default |
+| `db.WebSearch` | PostgreSQL | Search engine syntax: quotes for a phrase, `or`, and `-` to leave out a word |
+| `db.Phrase` | PostgreSQL | The words next to each other, in order |
+| `db.Boolean` | MySQL and MariaDB | `+` before a required word, `-` before one to leave out, and `*` after a prefix |
+| `db.Expanded` | MySQL and MariaDB | The terms, plus words from the best matches |
+
+A search in another database's mode fails when it runs. PostgreSQL finds forms of a word, so "running" finds "run", and `Language` sets its text search configuration, `english` unless you set one. MySQL and MariaDB don't, so search for `run*` in `db.Boolean` mode to match word beginnings.
+
+> [!WARNING]
+> `db.Boolean` mode fails with a syntax error on ordinary input such as `taylor@example.com` or `C++`. Use it only for terms your application writes. For text from a search box, use the default mode, or `db.WebSearch` on PostgreSQL.
+
+MySQL and MariaDB can't search rows that aren't committed yet, so a test that inserts rows in its own transaction finds nothing. Seed those rows outside the test's transaction.
+
 <a name="ordering-grouping-limit-and-offset"></a>
 ## Ordering, grouping, limit, and offset
 
@@ -431,6 +535,25 @@ err := conn.Table("orders as o").
 
 A left join's columns are `NULL` when no row matches, so scan them into pointer fields. Name the columns of a joined query with their table, as above, since a column such as `id` is in more than one table. `Find` does this itself and compares the first table's `id`.
 
+<a name="unions"></a>
+## Unions
+
+`Union` adds another query's rows, each row once, and `UnionAll` keeps the rows both queries read. The queries must read the same number of columns. The first query's order, limit, and offset apply to all the rows:
+
+```go
+unnamed := conn.Table("users").Select("id", "email").WhereNull("first_name")
+
+var users []User
+err := conn.Table("users").
+	Select("id", "email").
+	WhereNull("last_name").
+	Union(unnamed).
+	OrderBy("id").
+	Get(ctx, &users)
+```
+
+`Count`, `Exists`, and the [paginators](pagination.md) count the combined rows.
+
 <a name="raw-expressions"></a>
 ## Raw expressions
 
@@ -511,6 +634,14 @@ inserted, err := conn.Table("subscribers").InsertOrIgnore(ctx,
 )
 ```
 
+`InsertUsing` inserts the rows another query reads, without loading them into Go. It fills the columns you name, in the order the query selects them, and returns how many rows it inserted:
+
+```go
+inactive := conn.Table("users").Select("id", "email").Where("active", "=", false)
+
+archived, err := conn.Table("archived_users").InsertUsing(ctx, []string{"user_id", "email"}, inactive)
+```
+
 <a name="upserts"></a>
 ### Upserts
 
@@ -538,6 +669,14 @@ The identifying columns need a unique index. Pass `nil` as the last argument to 
 changed, err := conn.Table("users").
 	Where("id", "=", 1).
 	Update(ctx, db.Values{"name": "Taylor", "votes": db.Raw("votes * ?", 2)})
+```
+
+A column with a [JSON path](#json-columns) sets one key of the document and keeps the rest. The value is written as JSON, so a number stays a number:
+
+```go
+_, err := conn.Table("users").
+	Where("id", "=", 1).
+	Update(ctx, db.Values{"options->language": "es", "options->notifications->mentions": false})
 ```
 
 `Increment` and `Decrement` add to or subtract from one column, in the database, so two requests that change the same row at once don't overwrite each other:

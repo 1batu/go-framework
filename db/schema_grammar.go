@@ -152,7 +152,7 @@ func (b *Blueprint) alterSQL(command *schemaCommand) ([]string, error) {
 
 		return []string{"alter table " + table + " " + strings.Join(parts, ", ")}, nil
 	case addIndex:
-		return b.indexSQL(command.index), nil
+		return b.indexSQL(command.index)
 	case addForeign:
 		return []string{"alter table " + table + " add " + b.foreignKeySQL(command.foreign)}, nil
 	case dropPrimary:
@@ -276,17 +276,17 @@ func (b *Blueprint) changeSQL(c *Column) ([]string, error) {
 	}, nil
 }
 
-func (b *Blueprint) indexSQL(index *Index) []string {
+func (b *Blueprint) indexSQL(index *Index) ([]string, error) {
 	table, name, columns := b.quote(b.table), b.quote(index.name), b.columnList(index.columns)
 
 	if b.mysql() {
-		kind := map[indexKind]string{primaryIndex: "primary key", uniqueIndex: "unique " + name, plainIndex: "index " + name}[index.kind]
+		kind := map[indexKind]string{primaryIndex: "primary key", uniqueIndex: "unique " + name, plainIndex: "index " + name, fullTextIndex: "fulltext " + name}[index.kind]
 
-		return []string{"alter table " + table + " add " + kind + " " + b.algorithm(index) + "(" + columns + ")"}
+		return []string{"alter table " + table + " add " + kind + " " + b.algorithm(index) + "(" + columns + ")"}, nil
 	}
 
 	if index.kind == primaryIndex {
-		return []string{"alter table " + table + " add primary key (" + columns + ")"}
+		return []string{"alter table " + table + " add primary key (" + columns + ")"}, nil
 	}
 
 	if b.dialect == SQLite {
@@ -295,7 +295,7 @@ func (b *Blueprint) indexSQL(index *Index) []string {
 			create = "create unique index "
 		}
 
-		return []string{create + name + " on " + table + " (" + columns + ")"}
+		return []string{create + name + " on " + table + " (" + columns + ")"}, nil
 	}
 
 	concurrently := ""
@@ -306,8 +306,17 @@ func (b *Blueprint) indexSQL(index *Index) []string {
 	if index.algorithm != "" {
 		using = " using " + index.algorithm
 	}
-	if index.kind == plainIndex {
-		return []string{"create index " + concurrently + name + " on " + table + using + " (" + columns + ")"}
+	switch index.kind {
+	case plainIndex:
+		return []string{"create index " + concurrently + name + " on " + table + using + " (" + columns + ")"}, nil
+	case fullTextIndex:
+		language, err := searchLanguage(index.language)
+		if err != nil {
+			return nil, err
+		}
+		vector := tsvector(b.dialect, language, index.columns)
+
+		return []string{"create index " + concurrently + name + " on " + table + " using gin ((" + vector + "))"}, nil
 	}
 
 	// A unique index is a constraint on PostgreSQL, so DropUnique drops the
@@ -317,10 +326,10 @@ func (b *Blueprint) indexSQL(index *Index) []string {
 		return []string{
 			"create unique index " + concurrently + name + " on " + table + using + " (" + columns + ")",
 			"alter table " + table + " add constraint " + name + " unique using index " + name,
-		}
+		}, nil
 	}
 
-	return []string{"alter table " + table + " add constraint " + name + " unique (" + columns + ")"}
+	return []string{"alter table " + table + " add constraint " + name + " unique (" + columns + ")"}, nil
 }
 
 // algorithm returns MySQL's using clause for an index, with a space after

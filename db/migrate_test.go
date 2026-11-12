@@ -111,9 +111,9 @@ func TestAFailedMigrationLeavesNoRecord(t *testing.T) {
 			t.Errorf("statuses are %+v, want the failed migration and the one after it pending", statuses)
 		}
 
-		// MySQL commits when a statement creates a table, so only the
-		// databases with transactional DDL roll the table back.
-		if conn.Dialect() != db.MySQL {
+		// MySQL and MariaDB commit when a statement creates a table, so only
+		// the databases with transactional DDL roll the table back.
+		if conn.Dialect() != db.MySQL && conn.Dialect() != db.MariaDB {
 			if has, err := conn.Schema().HasTable(ctx, "flights"); err != nil || has {
 				t.Errorf("HasTable(flights) = %t (%v), want the failed migration rolled back", has, err)
 			}

@@ -339,6 +339,16 @@ func (b *Blueprint) Index(columns ...string) *Index {
 	return b.index(plainIndex, columns)
 }
 
+// FullText adds a full-text index on the columns, for a [FullText] search
+// on exactly those columns, on PostgreSQL, MySQL, and MariaDB.
+func (b *Blueprint) FullText(columns ...string) *Index {
+	if b.dialect == SQLite {
+		b.fail(fmt.Errorf("db: the full-text index on `%s` can't be created: full-text indexes run on PostgreSQL, MySQL, and MariaDB, not SQLite", b.table))
+	}
+
+	return b.index(fullTextIndex, columns)
+}
+
 func (b *Blueprint) index(kind indexKind, columns []string) *Index {
 	if len(columns) == 0 {
 		b.fail(fmt.Errorf("db: an index on `%s` needs at least one column", b.table))
@@ -408,6 +418,12 @@ func (b *Blueprint) DropUnique(name string) {
 // DropIndex drops an index by its name, such as posts_user_id_index.
 func (b *Blueprint) DropIndex(name string) {
 	b.add(&schemaCommand{kind: dropIndex, name: name, index: &Index{kind: plainIndex}})
+}
+
+// DropFullText drops a full-text index by its name, such as
+// posts_title_body_fulltext.
+func (b *Blueprint) DropFullText(name string) {
+	b.add(&schemaCommand{kind: dropIndex, name: name, index: &Index{kind: fullTextIndex}})
 }
 
 // RenameIndex renames an index.
@@ -728,6 +744,7 @@ type Index struct {
 	name      string
 	algorithm string
 	online    bool
+	language  string
 }
 
 type indexKind int
@@ -736,10 +753,11 @@ const (
 	primaryIndex indexKind = iota
 	uniqueIndex
 	plainIndex
+	fullTextIndex
 )
 
 func (k indexKind) String() string {
-	return [...]string{"primary", "unique", "index"}[k]
+	return [...]string{"primary", "unique", "index", "fulltext"}[k]
 }
 
 // Name names the index, in place of its conventional name, such as
@@ -754,6 +772,15 @@ func (i *Index) Name(name string) *Index {
 // column, or hash on MySQL.
 func (i *Index) Algorithm(algorithm string) *Index {
 	i.algorithm = algorithm
+
+	return i
+}
+
+// Language sets a full-text index's text search configuration on
+// PostgreSQL, english unless you set one. Search with the same
+// [FullText.Language], so searches use the index.
+func (i *Index) Language(language string) *Index {
+	i.language = language
 
 	return i
 }

@@ -104,7 +104,9 @@ func (s *Schema) sqliteInPlace(ctx context.Context, b *Blueprint, command *schem
 			kind = uniqueIndex
 		}
 
-		return append([]string{"drop index " + b.quote(command.name)}, b.indexSQL(&Index{kind: kind, name: command.to, columns: columns})...), nil
+		statements, err := b.indexSQL(&Index{kind: kind, name: command.to, columns: columns})
+
+		return append([]string{"drop index " + b.quote(command.name)}, statements...), err
 	}
 
 	return b.alterSQL(command)
