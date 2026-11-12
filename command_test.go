@@ -340,7 +340,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		stdout, _, err := runCommand(t, app, args...)
 		if err != nil || !strings.HasPrefix(stdout, "Laravel for Go\n\nUsage: app [OPTIONS] <COMMAND>\n") ||
 			!strings.Contains(stdout, "\nOptions:\n  -q, --quiet           Print only errors\n  -v, --verbose         Print more detail\n  -n, --no-interaction  Answer every prompt with its default\n  -h, --help            Print help\n") ||
-			!strings.Contains(stdout, "\n  serve                 Serve the application\n\n cache\n  cache:clear           Clear the application cache\n\n db\n  db:seed               Seed the database with rows\n\n feature\n  feature:purge         Purge features from storage\n\n key\n  key:generate          Generate an application key\n\n make\n  make:command          Create a command\n  make:migration        Create a migration\n\n migrate\n  migrate:fresh         Drop all tables and run every migration\n  migrate:status        Show whether each migration has run\n\n queue\n  queue:clear           Delete the jobs waiting on a queue\n  queue:continue        Let the workers take a paused queue's jobs again\n  queue:failed          List the failed jobs\n  queue:flush           Delete the failed jobs\n  queue:forget          Delete a failed job\n  queue:pause           Stop the workers from taking a queue's jobs\n  queue:prune-batches   Delete old batches from the batches tables\n  queue:restart         Tell the workers to exit once their running jobs finish\n  queue:retry           Put failed jobs back on their queues\n  queue:retry-batch     Retry the failed jobs of a batch\n  queue:work            Run the jobs on a queue connection as they become available\n\n route\n  route:list            List registered routes\n") {
+			!strings.Contains(stdout, "\n  serve                 Serve the application\n\n cache\n  cache:clear           Clear the application cache\n\n db\n  db:seed               Seed the database with rows\n\n feature\n  feature:purge         Purge features from storage\n\n key\n  key:generate          Generate an application key\n\n make\n  make:command          Create a command\n  make:factory          Create a model factory\n  make:migration        Create a migration\n\n migrate\n  migrate:fresh         Drop all tables and run every migration\n  migrate:status        Show whether each migration has run\n\n queue\n  queue:clear           Delete the jobs waiting on a queue\n  queue:continue        Let the workers take a paused queue's jobs again\n  queue:failed          List the failed jobs\n  queue:flush           Delete the failed jobs\n  queue:forget          Delete a failed job\n  queue:pause           Stop the workers from taking a queue's jobs\n  queue:prune-batches   Delete old batches from the batches tables\n  queue:restart         Tell the workers to exit once their running jobs finish\n  queue:retry           Put failed jobs back on their queues\n  queue:retry-batch     Retry the failed jobs of a batch\n  queue:work            Run the jobs on a queue connection as they become available\n\n route\n  route:list            List registered routes\n") {
 			t.Errorf("%v printed %q with error %v", args, stdout, err)
 		}
 	}
@@ -939,5 +939,81 @@ func TestMakeCommandWritesTheCommandAndListsIt(t *testing.T) {
 		if source := read(file); !strings.HasPrefix(source, "package commands\n") || !strings.Contains(source, want) {
 			t.Errorf("%s is:\n%s\nwant it to contain %s", file, source, want)
 		}
+	}
+}
+
+func TestMakeFactoryWritesAFactoryThatFillsTheModelsColumns(t *testing.T) {
+	dir := t.TempDir()
+	app := migratingApp(t, dir, "", config.Local, nil)
+	files := map[string]string{
+		"go.mod": "module example.com/blog\n\ngo 1.27\n",
+		"models/post.go": `package models
+
+import "time"
+
+type Post struct {
+	ID          int64
+	UUID        string
+	UserID      int64
+	Title       string
+	Body        string
+	AuthorEmail string
+	Votes       int64      ` + "`db:\",default\"`" + `
+	Featured    bool
+	PublishedAt *time.Time
+	ArchivedAt  time.Time
+	User        *User ` + "`model:\"belongs_to\"`" + `
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+`,
+	}
+	for name, contents := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, stderr, err := runCommand(t, app, "make:factory", "post"); err != nil || stderr != "Factory created at `database/factories/post.go`.\n" {
+		t.Fatalf("make:factory printed %q with error %v", stderr, err)
+	}
+	source, err := os.ReadFile(filepath.Join(dir, "database", "factories", "post.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `package factories
+
+import (
+	"time"
+
+	"github.com/laravel/go-framework/factory"
+
+	"example.com/blog/models"
+)
+
+// Post returns a post with fake values.
+func Post(fake *factory.Faker) models.Post {
+	return models.Post{
+		UUID:        fake.UUID(),
+		Title:       fake.Sentence(),
+		Body:        fake.Paragraph(),
+		AuthorEmail: fake.Unique().Email(),
+		Featured:    fake.Boolean(50),
+		ArchivedAt:  fake.Past(365 * 24 * time.Hour),
+	}
+}
+`
+	if string(source) != want {
+		t.Errorf("make:factory wrote:\n%s\nwant:\n%s", source, want)
+	}
+
+	if _, _, err := runCommand(t, app, "make:factory", "Post"); err == nil || err.Error() != "a factory already exists in `database/factories/post.go`" {
+		t.Errorf("make:factory for an existing factory returned %v", err)
+	}
+	if _, _, err := runCommand(t, app, "make:factory", "Comment"); err == nil || err.Error() != "the `models` package has no `Comment` model; create the model first" {
+		t.Errorf("make:factory for a missing model returned %v", err)
 	}
 }

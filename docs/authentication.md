@@ -549,18 +549,15 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/laraveltest"
-	"github.com/laravel/go-framework/model"
 
 	"app/bootstrap"
+	"app/database/factories"
 	"app/models"
 )
 
 func TestTheDashboardGreetsTheUser(t *testing.T) {
 	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
-	user := models.User{Name: "Taylor", Email: "taylor@laravel.com"}
-	if err := model.Create(t.Context(), client.DB(), &user); err != nil {
-		t.Fatal(err)
-	}
+	user := client.Create(factories.User, func(u *models.User) { u.Name = "Taylor" })
 
 	client.ActingAs(&user).Get("/dashboard").AssertOK().AssertSee("Taylor")
 }
@@ -568,19 +565,12 @@ func TestTheDashboardGreetsTheUser(t *testing.T) {
 
 `ActingAs` works on routes that a [request guard](#authenticating-requests-without-a-session) protects too, without running the guard.
 
-To test logging in itself, create a user with a hashed password and post to your login route. The client keeps the response's cookies, and with them the session, for its next request:
+The skeleton's [`User` factory](factories.md) creates a user whose password is `password`. To test logging in itself, create one and post to your login route. The client keeps the response's cookies, and with them the session, for its next request:
 
 ```go
 func TestUsersCanLogIn(t *testing.T) {
 	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
-	hashed, err := client.App().Hasher().Make("password")
-	if err != nil {
-		t.Fatal(err)
-	}
-	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(t.Context(), client.DB(), &user); err != nil {
-		t.Fatal(err)
-	}
+	client.Create(factories.User, func(u *models.User) { u.Email = "taylor@laravel.com" })
 
 	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"password"}}).
 		AssertRedirect("/dashboard")

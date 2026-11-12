@@ -1,0 +1,387 @@
+package factory
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/laravel/go-framework/hash"
+)
+
+// A Faker makes random values that look like real data, such as names,
+// email addresses, and text, for a factory's definition and states. Its
+// methods are safe to call from several goroutines.
+//
+// Its zero value works. A seeder sets Hasher to the application's, so
+// [Faker.Password] uses the rounds that BCRYPT_ROUNDS sets:
+//
+//	fake := &factory.Faker{Hasher: app.Hasher()}
+//
+// In a test, laraveltest's client.Faker returns the client's faker, which
+// the client's Create and Make use.
+type Faker struct {
+	// Hasher hashes [Faker.Password]'s password. Its zero value uses 12
+	// rounds.
+	Hasher hash.Hasher
+	// Seed starts the faker's random values, so that a faker with the same
+	// seed makes the same values in the same order. Zero means a random
+	// seed. laraveltest seeds each test's faker from the test's name, so a
+	// test that fails gets the same values when it runs again.
+	Seed uint64
+
+	mu   sync.Mutex
+	rand *rand.Rand
+	// unique holds the values that Unique gave out, by the method that made
+	// them.
+	unique   map[string]map[string]bool
+	password string
+}
+
+// generator returns the faker's random source, which the caller uses while
+// it holds f.mu.
+func (f *Faker) generator() *rand.Rand {
+	if f.rand == nil {
+		seed := f.Seed
+		if seed == 0 {
+			seed = rand.Uint64()
+		}
+		f.rand = rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	}
+
+	return f.rand
+}
+
+// draw calls value with the faker's random source, while it holds the lock.
+func draw[T any](f *Faker, value func(r *rand.Rand) T) T {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return value(f.generator())
+}
+
+func pick[T any](r *rand.Rand, items []T) T {
+	return items[r.IntN(len(items))]
+}
+
+// Name returns a person's full name, such as Ayla Hirthe.
+func (f *Faker) Name() string {
+	return draw(f, func(r *rand.Rand) string { return pick(r, firstNames) + " " + pick(r, lastNames) })
+}
+
+// FirstName returns a first name.
+func (f *Faker) FirstName() string {
+	return draw(f, func(r *rand.Rand) string { return pick(r, firstNames) })
+}
+
+// LastName returns a last name.
+func (f *Faker) LastName() string {
+	return draw(f, func(r *rand.Rand) string { return pick(r, lastNames) })
+}
+
+// UserName returns a user name, such as ayla.hirthe or ayla42.
+func (f *Faker) UserName() string {
+	return draw(f, func(r *rand.Rand) string {
+		first := strings.ToLower(pick(r, firstNames))
+		if r.IntN(2) == 0 {
+			return first + "." + strings.ToLower(pick(r, lastNames))
+		}
+
+		return first + strconv.Itoa(r.IntN(100))
+	})
+}
+
+// Email returns an address at example.com, example.org, or example.net,
+// which are reserved, so mail sent to it goes nowhere.
+func (f *Faker) Email() string {
+	return draw(f, func(r *rand.Rand) string {
+		return strings.ToLower(pick(r, firstNames)+"."+pick(r, lastNames)) + "@" + pick(r, emailDomains)
+	})
+}
+
+// Word returns a lorem ipsum word.
+func (f *Faker) Word() string {
+	return draw(f, func(r *rand.Rand) string { return pick(r, words) })
+}
+
+// Words returns count lorem ipsum words, separated by spaces.
+func (f *Faker) Words(count int) string {
+	return draw(f, func(r *rand.Rand) string { return wordsOf(r, count) })
+}
+
+func wordsOf(r *rand.Rand, count int) string {
+	picked := make([]string, count)
+	for i := range picked {
+		picked[i] = pick(r, words)
+	}
+
+	return strings.Join(picked, " ")
+}
+
+// Sentence returns a lorem ipsum sentence of four to ten words.
+func (f *Faker) Sentence() string {
+	return draw(f, sentence)
+}
+
+func sentence(r *rand.Rand) string {
+	text := wordsOf(r, 4+r.IntN(7))
+
+	return strings.ToUpper(text[:1]) + text[1:] + "."
+}
+
+// Paragraph returns a lorem ipsum paragraph of three to six sentences.
+func (f *Faker) Paragraph() string {
+	return draw(f, paragraph)
+}
+
+func paragraph(r *rand.Rand) string {
+	sentences := make([]string, 3+r.IntN(4))
+	for i := range sentences {
+		sentences[i] = sentence(r)
+	}
+
+	return strings.Join(sentences, " ")
+}
+
+// Paragraphs returns count paragraphs, separated by blank lines.
+func (f *Faker) Paragraphs(count int) string {
+	return draw(f, func(r *rand.Rand) string {
+		paragraphs := make([]string, count)
+		for i := range paragraphs {
+			paragraphs[i] = paragraph(r)
+		}
+
+		return strings.Join(paragraphs, "\n\n")
+	})
+}
+
+// Number returns a whole number from low to high, including both.
+func (f *Faker) Number(low, high int) int {
+	return draw(f, func(r *rand.Rand) int { return low + r.IntN(high-low+1) })
+}
+
+// Boolean returns true percent percent of the time, so Boolean(25) is true
+// about once in four calls.
+func (f *Faker) Boolean(percent int) bool {
+	return draw(f, func(r *rand.Rand) bool { return r.IntN(100) < percent })
+}
+
+// Pick returns one of items.
+func (f *Faker) Pick[T any](items ...T) T {
+	return draw(f, func(r *rand.Rand) T { return pick(r, items) })
+}
+
+// Past returns a time within d before now, to the second.
+func (f *Faker) Past(d time.Duration) time.Time {
+	return draw(f, func(r *rand.Rand) time.Time { return time.Now().Add(-randomSpan(r, d)) })
+}
+
+// Future returns a time within d after now, to the second.
+func (f *Faker) Future(d time.Duration) time.Time {
+	return draw(f, func(r *rand.Rand) time.Time { return time.Now().Add(randomSpan(r, d)) })
+}
+
+// randomSpan returns a whole number of seconds from one to d.
+func randomSpan(r *rand.Rand, d time.Duration) time.Duration {
+	return time.Duration(1+r.Int64N(max(int64(d/time.Second), 1))) * time.Second
+}
+
+// Company returns a company's name, such as Hirthe Group.
+func (f *Faker) Company() string {
+	return draw(f, func(r *rand.Rand) string { return pick(r, lastNames) + " " + pick(r, companySuffixes) })
+}
+
+// City returns a city's name.
+func (f *Faker) City() string {
+	return draw(f, func(r *rand.Rand) string { return pick(r, cities) })
+}
+
+// StreetAddress returns a street address, such as 4120 Maple Avenue.
+func (f *Faker) StreetAddress() string {
+	return draw(f, func(r *rand.Rand) string {
+		return fmt.Sprintf("%d %s %s", 1+r.IntN(9999), pick(r, streetNames), pick(r, streetSuffixes))
+	})
+}
+
+// PhoneNumber returns a phone number in the 555 range, which is reserved
+// for fiction, such as (412) 555-0187.
+func (f *Faker) PhoneNumber() string {
+	return draw(f, func(r *rand.Rand) string {
+		return fmt.Sprintf("(%d) 555-%04d", 201+r.IntN(780), 100+r.IntN(100))
+	})
+}
+
+// URL returns a website's address at one of the reserved example domains.
+func (f *Faker) URL() string {
+	return draw(f, func(r *rand.Rand) string {
+		return "https://" + pick(r, words) + "." + pick(r, emailDomains)
+	})
+}
+
+// UUID returns a random version 4 UUID, such as
+// 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed.
+func (f *Faker) UUID() string {
+	return draw(f, func(r *rand.Rand) string {
+		var b [16]byte
+		for i := range b {
+			b[i] = byte(r.UintN(256))
+		}
+		b[6] = b[6]&0x0f | 0x40
+		b[8] = b[8]&0x3f | 0x80
+
+		return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+	})
+}
+
+const alphanumerics = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+// Alphanumeric returns length random letters and digits.
+func (f *Faker) Alphanumeric(length int) string {
+	return draw(f, func(r *rand.Rand) string {
+		b := make([]byte, length)
+		for i := range b {
+			b[i] = alphanumerics[r.IntN(len(alphanumerics))]
+		}
+
+		return string(b)
+	})
+}
+
+// Password returns the hash of "password", which a factory sets on a user
+// so a test can log in as them. The faker hashes it once, with its Hasher,
+// and returns the same hash every time after, so creating many users costs
+// one hash.
+//
+// It panics when the hasher can't hash, which only rounds outside
+// [hash.MinRounds] and [hash.MaxRounds] cause.
+func (f *Faker) Password() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.password == "" {
+		hashed, err := f.Hasher.Make("password")
+		if err != nil {
+			panic("factory: the faker's hasher can't hash a password: " + err.Error())
+		}
+		f.password = hashed
+	}
+
+	return f.password
+}
+
+// Unique returns a faker whose values don't repeat, for columns with a
+// unique index:
+//
+//	Email: fake.Unique().Email(),
+//
+// It knows the values that this faker's Unique gave out, not the rows in
+// the table.
+func (f *Faker) Unique() Unique {
+	return Unique{f}
+}
+
+// Unique makes values that its [Faker] hasn't given out from the same
+// method before. When ten values in a row repeat, it adds a number to the
+// next one, as in ayla.hirthe.2@example.net, so it doesn't run out.
+type Unique struct {
+	f *Faker
+}
+
+// draws is how many repeated values Unique draws before it adds a number.
+const draws = 10
+
+// Name returns a full name that Unique hasn't given out.
+func (u Unique) Name() string {
+	return u.text("name", u.f.Name, func(name string, n int) string { return fmt.Sprintf("%s %d", name, n) })
+}
+
+// FirstName returns a first name that Unique hasn't given out.
+func (u Unique) FirstName() string {
+	return u.text("first_name", u.f.FirstName, func(name string, n int) string { return fmt.Sprintf("%s %d", name, n) })
+}
+
+// LastName returns a last name that Unique hasn't given out.
+func (u Unique) LastName() string {
+	return u.text("last_name", u.f.LastName, func(name string, n int) string { return fmt.Sprintf("%s %d", name, n) })
+}
+
+// UserName returns a user name that Unique hasn't given out.
+func (u Unique) UserName() string {
+	return u.text("user_name", u.f.UserName, func(name string, n int) string { return fmt.Sprintf("%s%d", name, n) })
+}
+
+// Email returns an email address that Unique hasn't given out.
+func (u Unique) Email() string {
+	return u.text("email", u.f.Email, func(email string, n int) string {
+		local, domain, _ := strings.Cut(email, "@")
+
+		return fmt.Sprintf("%s.%d@%s", local, n, domain)
+	})
+}
+
+// Word returns a word that Unique hasn't given out.
+func (u Unique) Word() string {
+	return u.text("word", u.f.Word, func(word string, n int) string { return fmt.Sprintf("%s%d", word, n) })
+}
+
+// Company returns a company's name that Unique hasn't given out.
+func (u Unique) Company() string {
+	return u.text("company", u.f.Company, func(name string, n int) string { return fmt.Sprintf("%s %d", name, n) })
+}
+
+// Number returns a whole number from low to high that Unique hasn't given
+// out. It panics once it has given out every number in the range.
+func (u Unique) Number(low, high int) int {
+	for range draws {
+		n := u.f.Number(low, high)
+		if u.claim("number", strconv.Itoa(n)) {
+			return n
+		}
+	}
+	for n := low; n <= high; n++ {
+		if u.claim("number", strconv.Itoa(n)) {
+			return n
+		}
+	}
+
+	panic(fmt.Sprintf("factory: Unique().Number gave out every number from %d to %d", low, high))
+}
+
+// text returns a value of next that method hasn't given out. After draws
+// repeats, vary adds a number to a value until it's new.
+func (u Unique) text(method string, next func() string, vary func(value string, n int) string) string {
+	for range draws {
+		if value := next(); u.claim(method, value) {
+			return value
+		}
+	}
+	value := next()
+	for n := 2; ; n++ {
+		if varied := vary(value, n); u.claim(method, varied) {
+			return varied
+		}
+	}
+}
+
+// claim records value for method, and reports whether it's new.
+func (u Unique) claim(method, value string) bool {
+	u.f.mu.Lock()
+	defer u.f.mu.Unlock()
+
+	if u.f.unique == nil {
+		u.f.unique = map[string]map[string]bool{}
+	}
+	given := u.f.unique[method]
+	if given == nil {
+		given = map[string]bool{}
+		u.f.unique[method] = given
+	}
+	if given[value] {
+		return false
+	}
+	given[value] = true
+
+	return true
+}
