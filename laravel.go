@@ -29,6 +29,7 @@ import (
 	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
@@ -488,6 +489,14 @@ func (a *App) Mailer() *mail.Mailer {
 // [web.Request.Hasher].
 func (a *App) Hasher() hash.Hasher {
 	return hash.Hasher{Rounds: a.kernel.Config.Hashing.Rounds}
+}
+
+// Encrypter returns the application's encrypter, for code that runs
+// outside a request, such as a command or a job. Handlers use
+// [web.Request.Encrypter]. It fails when the application has no APP_KEY,
+// or one that isn't valid for its cipher.
+func (a *App) Encrypter() (*crypt.Encrypter, error) {
+	return a.kernel.Encrypter()
 }
 
 // Queue returns the application's queue, for code that runs outside a

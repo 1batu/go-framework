@@ -3,6 +3,7 @@
 //
 //	number.Format(1234567.891, 2)   // 1,234,567.89
 //	number.Currency(1999.5, "USD")  // $1,999.50
+//	number.Currency(1999, "JPY")    // ¥1,999
 //	number.FileSize(1536)           // 1.5 KB
 //	number.Abbreviate(1_250_000)    // 1.3M
 //	number.Ordinal(22)              // 22nd
@@ -63,26 +64,45 @@ func Format[N Number](n N, decimals ...int) string {
 // amount. Other currencies show their code, as in "1,999.50 CHF".
 var symbols = map[string]string{"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "CAD": "CA$", "AUD": "A$"}
 
-// Currency returns an amount of money, with two decimals and the
-// currency's sign: Currency(1999.5, "USD") is "$1,999.50". For an amount
-// in cents, as most models store money, use Cents.
+// zeroDecimal are the currencies that have no minor unit, such as the yen,
+// whose amounts Currency writes without decimals.
+var zeroDecimal = map[string]bool{
+	"BIF": true, "CLP": true, "DJF": true, "GNF": true, "ISK": true, "JPY": true, "KMF": true, "KRW": true,
+	"PYG": true, "RWF": true, "UGX": true, "VND": true, "VUV": true, "XAF": true, "XOF": true, "XPF": true,
+}
+
+// Currency returns an amount of money, with the currency's sign and two
+// decimals: Currency(1999.5, "USD") is "$1,999.50". A currency without a
+// minor unit, such as the yen, has no decimals: Currency(1999, "JPY") is
+// "¥1,999". For an amount in cents, as most models store money, use Cents.
 func Currency[N Number](amount N, currency string) string {
-	text := Format(math.Abs(float64(amount)), 2)
+	currency = strings.ToUpper(currency)
+	text := Format(math.Abs(float64(amount)), decimals(currency))
 	sign := ""
 	if amount < 0 {
 		sign = "-"
 	}
-	if symbol, ok := symbols[strings.ToUpper(currency)]; ok {
+	if symbol, ok := symbols[currency]; ok {
 		return sign + symbol + text
 	}
 
-	return sign + text + " " + strings.ToUpper(currency)
+	return sign + text + " " + currency
 }
 
-// Cents returns an amount of money stored in cents: Cents(199950, "USD")
-// is "$1,999.50".
+// Cents returns an amount of money stored in the currency's smallest unit,
+// such as cents: Cents(199950, "USD") is "$1,999.50". A currency without a
+// minor unit, such as the yen, is stored in whole units, so
+// Cents(1999, "JPY") is "¥1,999".
 func Cents[N ~int | ~int32 | ~int64](cents N, currency string) string {
-	return Currency(float64(cents)/100, currency)
+	return Currency(float64(cents)/math.Pow10(decimals(strings.ToUpper(currency))), currency)
+}
+
+func decimals(currency string) int {
+	if zeroDecimal[currency] {
+		return 0
+	}
+
+	return 2
 }
 
 // FileSize returns a number of bytes in the largest unit that keeps it
