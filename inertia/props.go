@@ -21,6 +21,18 @@ type Props map[string]any
 // doesn't ask for the prop doesn't run it.
 type Func func(ctx context.Context) (any, error)
 
+// Lazy returns a prop that runs fn only when the page needs the prop, as a
+// [Func] does, for a function that returns any type.
+func Lazy[T any](fn func(ctx context.Context) (T, error)) *Prop {
+	return &Prop{value: lazy(fn)}
+}
+
+func lazy[T any](fn func(ctx context.Context) (T, error)) Func {
+	return func(ctx context.Context) (any, error) {
+		return fn(ctx)
+	}
+}
+
 // A Prop is a prop with a behavior, made by [Always], [Optional], [Defer],
 // [Merge], [DeepMerge], [Once], [Scroll], or [Live]. Its methods add more behaviors, so a
 // deferred prop may also merge:
@@ -64,16 +76,21 @@ func Always(value any) *Prop {
 }
 
 // Optional returns a prop that a page receives only when a partial reload
-// asks for it.
-func Optional(fn Func) *Prop {
-	return &Prop{value: fn, optional: true}
+// asks for it. fn may return any type, so a query's Get method works as it
+// is:
+//
+//	"posts": inertia.Optional(model.Query[models.Post](r.DB()).Latest("id").Get),
+func Optional[T any](fn func(ctx context.Context) (T, error)) *Prop {
+	return &Prop{value: lazy(fn), optional: true}
 }
 
 // Defer returns a prop that the page loads in a request of its own, right
 // after it renders, so a slow query doesn't hold up the page. Props in the
 // same group load together, and no group is the group "default".
-func Defer(fn Func, group ...string) *Prop {
-	p := &Prop{value: fn, deferred: true, group: "default"}
+//
+//	"posts": inertia.Defer(model.Query[models.Post](r.DB()).Latest("id").Get),
+func Defer[T any](fn func(ctx context.Context) (T, error), group ...string) *Prop {
+	p := &Prop{value: lazy(fn), deferred: true, group: "default"}
 	if len(group) > 0 {
 		p.group = group[0]
 	}

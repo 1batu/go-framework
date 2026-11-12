@@ -181,8 +181,6 @@ This page loads the user's posts right after the first render, so the slow query
 package users
 
 import (
-	"context"
-
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
@@ -198,18 +196,16 @@ func Show(r *web.Request) *web.Response {
 
 	return inertia.Render("Users/Show", inertia.Props{
 		"user": user,
-		"posts": inertia.Defer(func(ctx context.Context) (any, error) {
-			return model.Query[models.Post](r.DB()).Where("user_id", "=", user.ID).Latest("created_at").Get(ctx)
-		}),
+		"posts": inertia.Defer(model.Query[models.Post](r.DB()).Where("user_id", "=", user.ID).Latest("created_at").Get),
 	})
 }
 ```
 
-A function prop runs after your handler returns, when the page renders, and receives the request's context. A partial reload that doesn't ask for the prop doesn't run it.
+A prop's function takes a context and returns a value and an error, so a query's `Get` method is a prop function as it is. For other work, pass a function literal, as in `inertia.Defer(func(ctx context.Context) (int, error) { ... })`. A function prop runs after your handler returns, when the page renders, and receives the request's context. A partial reload that doesn't ask for the prop doesn't run it.
 
 | Prop | Behavior |
 | --- | --- |
-| `inertia.Func(func(ctx context.Context) (any, error) { ... })` | Computed only when the response includes the prop. |
+| `inertia.Lazy(fn)` | Computed only when the response includes the prop. |
 | `inertia.Optional(fn)` | Sent only when a partial reload asks for it. |
 | `inertia.Defer(fn)` | Left out of the first render. The page fetches it right after, with the other deferred props. `inertia.Defer(fn, "sidebar")` fetches it in a separate request with the other props in the `sidebar` group. |
 | `inertia.Always(value)` | Sent with every response, even partial reloads that didn't ask for it. |
@@ -227,33 +223,23 @@ The methods combine, so `inertia.Defer(fn).Merge()` is a deferred prop that merg
 <a name="shared-data"></a>
 ## Shared data
 
-Some data belongs on every page, such as the signed-in user in your navigation bar. Instead of passing it from every handler, return it from the middleware's `Share` function, and every page receives it along with its own props. A page's own prop replaces a shared prop of the same name. Every response carries the shared props, so share only what most pages use. This `share` function, in `bootstrap/app.go`, shares the signed-in user that a login handler stored in the session:
+Some data belongs on every page, such as the signed-in user in your navigation bar. Instead of passing it from every handler, return it from the middleware's `Share` function, and every page receives it along with its own props. A page's own prop replaces a shared prop of the same name. Every response carries the shared props, so share only what most pages use. The skeleton's `share` function, in `bootstrap/app.go`, shares the application's name and the [logged-in user](authentication.md#retrieving-the-logged-in-user), which is `null` for a guest:
 
 ```go
 package bootstrap
 
 import (
 	"github.com/laravel/go-framework/inertia"
-	"github.com/laravel/go-framework/model"
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
 
 	"app/models"
 )
 
 func share(r *web.Request) (inertia.Props, error) {
-	props := inertia.Props{"name": r.Config().App.Name}
-
-	if id, ok := session.Value[int64](r.Session(), "user_id"); ok {
-		user, err := model.Find[models.User](r.Context(), r.DB(), id)
-		if err != nil {
-			return nil, err
-		}
-
-		props["auth.user"] = user
-	}
-
-	return props, nil
+	return inertia.Props{
+		"name":      r.Config().App.Name,
+		"auth.user": r.User[models.User](),
+	}, nil
 }
 ```
 
@@ -262,7 +248,7 @@ An error from `Share` fails the request, as an error from your handler does.
 `Share` runs on every request, before your handler. Make a prop a function when your handler changes its value, such as a count kept in the session, or when it's expensive to compute. Inertia runs the function when the page renders, after your handler returns:
 
 ```go
-"cartCount": inertia.Func(func(context.Context) (any, error) {
+"cartCount": inertia.Lazy(func(context.Context) (int, error) {
 	cart, _ := session.Value[[]string](r.Session(), "cart")
 
 	return len(cart), nil
@@ -404,9 +390,9 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("Orders/Show", inertia.Props{
-		"order": inertia.Live(inertia.Func(func(ctx context.Context) (any, error) {
+		"order": inertia.Lazy(func(ctx context.Context) (models.Order, error) {
 			return model.Find[models.Order](ctx, r.DB(), id)
-		}), OrderUpdated{OrderID: int64(id)}),
+		}).Live(OrderUpdated{OrderID: int64(id)}),
 	})
 }
 ```

@@ -214,7 +214,10 @@ func TestAPartialReloadResolvesOnlyThePropsItAsksFor(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Get("/users", func(r *web.Request) *web.Response {
 			return inertia.Render("Users/Index", inertia.Props{
-				"users":   count([]string{"Taylor"}),
+				"users": inertia.Lazy(func(context.Context) ([]string, error) {
+					queries.Add(1)
+					return []string{"Taylor"}, nil
+				}),
 				"filters": map[string]any{"role": "admin", "sort": "name"},
 				"auth":    inertia.Always("taylor"),
 				"stats":   inertia.Optional(count(7)),
@@ -254,9 +257,9 @@ func TestDeferredPropsLoadAfterThePageInTheirGroups(t *testing.T) {
 	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
 		route.Get("/dashboard", func(r *web.Request) *web.Response {
 			return inertia.Render("Dashboard", inertia.Props{
-				"activity": inertia.Defer(func(context.Context) (any, error) { return []string{"Signed in"}, nil }),
-				"sales":    inertia.Defer(func(context.Context) (any, error) { return 120, nil }, "reports"),
-				"visits":   inertia.Defer(func(context.Context) (any, error) { return 9, nil }, "reports"),
+				"activity": inertia.Defer(func(context.Context) ([]string, error) { return []string{"Signed in"}, nil }),
+				"sales":    inertia.Defer(func(context.Context) (int, error) { return 120, nil }, "reports"),
+				"visits":   inertia.Defer(func(context.Context) (int, error) { return 9, nil }, "reports"),
 				"feed": inertia.Defer(func(context.Context) (any, error) {
 					return nil, errors.New("the feed is down")
 				}).Rescue(),

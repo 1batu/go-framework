@@ -338,9 +338,7 @@ func Index(r *web.Request) *web.Response {
 		"posts": inertia.Scroll(func(ctx context.Context) (any, error) {
 			return model.Query[models.Post](r.DB()).Latest("id").CursorPaginate(ctx, r.Page(15))
 		}),
-		"authors": inertia.Func(func(ctx context.Context) (any, error) {
-			return model.Query[models.User](r.DB()).OrderBy("name").Get(ctx)
-		}),
+		"authors": inertia.Lazy(model.Query[models.User](r.DB()).OrderBy("name").Get),
 	})
 }
 ```
