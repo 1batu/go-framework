@@ -272,12 +272,12 @@ func TestAnFSAttachmentDoesntEncode(t *testing.T) {
 	}
 }
 
-func TestADiskAttachmentNeedsAMailerWithDisks(t *testing.T) {
+func TestADiskAttachmentFailsWithoutItsDisk(t *testing.T) {
 	_, err := newMailer(t, nil).To(mail.Address{Email: "taylor@laravel.com"}).Render(context.Background(), mail.Message{
 		Text:        "Hi",
 		Attachments: []mail.Attachment{mail.AttachDisk("s3", "a.pdf")},
 	})
-	if err == nil || !strings.Contains(err.Error(), "is on the disk s3, but the mailer has no disks") {
+	if err == nil || !strings.Contains(err.Error(), "the attachment a.pdf is on the disk s3") {
 		t.Errorf("got %v", err)
 	}
 }

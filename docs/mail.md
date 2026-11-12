@@ -412,7 +412,7 @@ Code outside a request, such as a [command](console.md), sends with `app.Mailer(
 <a name="recipients"></a>
 ### Recipients
 
-`To`, `CC`, and `BCC` take any value with a `MailAddress` method, such as a `mail.Address`. Give your user model one, in `models/user.go`, and you may pass a user:
+`To`, `CC`, and `BCC` take any value with a `MailAddress` method, such as a `mail.Address`. The skeleton's `User` model already has one, in `models/user.go`, so you may pass a user:
 
 ```go
 // models/user.go
@@ -420,6 +420,8 @@ func (u User) MailAddress() mail.Address {
 	return mail.Address{Name: u.Name, Email: u.Email}
 }
 ```
+
+Give any other model that receives email a `MailAddress` method of its own, such as a team that emails its billing address.
 
 Each call adds to the recipients and returns a new mailer, so you may chain them, and keep a mailer with recipients to send several emails:
 
