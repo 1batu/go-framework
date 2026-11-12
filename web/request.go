@@ -23,6 +23,7 @@ import (
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/storage"
@@ -694,4 +695,13 @@ func (r *Request) Queue() *queue.Queue {
 	r.state.kernel.init()
 
 	return r.state.kernel.Queue
+}
+
+// Notifier returns the application's notifier, which sends notifications:
+//
+//	err := notification.Send(r.Context(), r.Notifier(), notifications.InvoicePaid{Invoice: invoice}, customer)
+func (r *Request) Notifier() *notification.Notifier {
+	r.state.kernel.init()
+
+	return r.state.kernel.Notifier
 }

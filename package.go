@@ -9,6 +9,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 )
@@ -50,6 +51,8 @@ type Registrar struct {
 	mailers          map[string]mail.Transport
 	jobs             []any
 	queueConnections map[string]queue.Connection
+
+	notificationChannels []notification.Channel
 
 	// problems are the mistakes found while the current package
 	// registers, such as a namespace another package has.
@@ -135,6 +138,13 @@ func (r *Registrar) Jobs(jobs ...any) {
 // replaces it.
 func (r *Registrar) QueueConnection(name string, connection queue.Connection) {
 	r.queueConnections[name] = connection
+}
+
+// NotificationChannels adds notification channels, such as one for
+// Discord, alongside [Options.NotificationChannels]. See
+// [notification.NewChannel].
+func (r *Registrar) NotificationChannels(channels ...notification.Channel) {
+	r.notificationChannels = append(r.notificationChannels, channels...)
 }
 
 func (r *Registrar) namespace(kind string, into map[string]fs.FS, namespace string, files fs.FS) {

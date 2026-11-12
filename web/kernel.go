@@ -28,6 +28,7 @@ import (
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
@@ -96,6 +97,10 @@ type Kernel struct {
 	// Queue is the application's queue. Nil means a queue whose jobs run
 	// as they're dispatched.
 	Queue *queue.Queue
+
+	// Notifier sends the application's notifications. Nil means one that
+	// sends email through Mailer and has no other channels.
+	Notifier *notification.Notifier
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
@@ -182,6 +187,10 @@ func (k *Kernel) init() {
 				URLs:       k.generator,
 				Logger:     k.logger(),
 			})
+		}
+		if k.Notifier == nil {
+			// A notifier without package channels can't fail to build...
+			k.Notifier, _ = notification.New(notification.Options{Mailer: k.Mailer})
 		}
 	})
 }
