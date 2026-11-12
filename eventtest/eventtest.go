@@ -3,13 +3,12 @@
 // exercises dispatched the right ones:
 //
 //	func TestPlacingAnOrder(t *testing.T) {
-//		options := bootstrap.Options()
-//		fake := eventtest.Fake(t, &options)
-//		client := laraveltest.New(t, options)
+//		dispatched := eventtest.New(t)
+//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(dispatched))
 //
 //		client.Post("/orders", url.Values{"total": {"2500"}}).AssertRedirect("/orders")
 //
-//		eventtest.AssertDispatched(fake, func(e events.OrderPlaced) bool {
+//		dispatched.AssertDispatched(func(e events.OrderPlaced) bool {
 //			return e.Total == 2500
 //		})
 //	}
@@ -25,9 +24,9 @@ import (
 	laravel "github.com/laravel/go-framework"
 )
 
-// A Recorder holds the events an application dispatched. [Fake] returns
-// one.
-type Recorder struct {
+// A Fake holds the events an application dispatched, in place of running
+// their listeners. [New] returns one.
+type Fake struct {
 	t      testing.TB
 	only   []reflect.Type
 	except []reflect.Type
@@ -36,14 +35,14 @@ type Recorder struct {
 	events []any
 }
 
-// An Option selects the events a [Recorder] records.
-type Option func(r *Recorder)
+// An Option selects the events a [Fake] records.
+type Option func(r *Fake)
 
 // Only records only events of the types of these, such as
 // eventtest.Only(events.OrderPlaced{}). Other events run their listeners,
 // and the recorder doesn't record them.
 func Only(events ...any) Option {
-	return func(r *Recorder) {
+	return func(r *Fake) {
 		r.only = append(r.only, types(events)...)
 	}
 }
@@ -51,35 +50,40 @@ func Only(events ...any) Option {
 // Except records every event but those of the types of these, which run
 // their listeners.
 func Except(events ...any) Option {
-	return func(r *Recorder) {
+	return func(r *Fake) {
 		r.except = append(r.except, types(events)...)
 	}
 }
 
-// Fake makes the application that options describe record its events in
-// place of running their listeners, and returns the recorder that holds
-// them. It records model events too, such as model.Created. Inside a
-// transaction, it records an event when the transaction commits, and not
-// at all when it rolls back.
-func Fake(t testing.TB, options *laravel.Options, with ...Option) *Recorder {
-	r := &Recorder{t: t}
+// New returns a fake that fails t when an assertion fails. Give it to
+// laraveltest.Fake, and the application records its events in place of
+// running their listeners. It records model events too, such as
+// model.Created. Inside a transaction, it records an event when the
+// transaction commits, and not at all when it rolls back.
+func New(t testing.TB, with ...Option) *Fake {
+	r := &Fake{t: t}
 	for _, option := range with {
 		option(r)
 	}
-	options.EventFake = r
 
 	return r
 }
 
+// Install makes the application that options describe record its events
+// in r. laraveltest.Fake calls it.
+func (r *Fake) Install(options *laravel.Options) {
+	options.EventFake = r
+}
+
 // Records reports whether r records events of this one's type.
-func (r *Recorder) Records(event any) bool {
+func (r *Fake) Records(event any) bool {
 	t := reflect.TypeOf(event)
 
 	return (len(r.only) == 0 || slices.Contains(r.only, t)) && !slices.Contains(r.except, t)
 }
 
 // Record records an event.
-func (r *Recorder) Record(event any) {
+func (r *Fake) Record(event any) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -89,7 +93,7 @@ func (r *Recorder) Record(event any) {
 // Dispatched returns the recorded events of type E, in the order they were
 // dispatched. When E is an interface, they're the events that implement
 // it.
-func Dispatched[E any](r *Recorder) []E {
+func (r *Fake) Dispatched[E any]() []E {
 	var dispatched []E
 	for _, event := range r.recorded() {
 		if e, ok := event.(E); ok {
@@ -103,12 +107,12 @@ func Dispatched[E any](r *Recorder) []E {
 // AssertDispatched asserts that an event of type E was dispatched, and
 // that every match, when there are any, accepts it:
 //
-//	eventtest.AssertDispatched[events.OrderPlaced](fake)
-//	eventtest.AssertDispatched(fake, func(e events.OrderPlaced) bool { return e.Total == 2500 })
-func AssertDispatched[E any](r *Recorder, match ...func(E) bool) {
+//	fake.AssertDispatched[events.OrderPlaced]()
+//	fake.AssertDispatched(func(e events.OrderPlaced) bool { return e.Total == 2500 })
+func (r *Fake) AssertDispatched[E any](match ...func(E) bool) {
 	r.t.Helper()
 
-	dispatched := Dispatched[E](r)
+	dispatched := r.Dispatched[E]()
 	if len(matching(dispatched, match)) > 0 {
 		return
 	}
@@ -121,26 +125,26 @@ func AssertDispatched[E any](r *Recorder, match ...func(E) bool) {
 
 // AssertDispatchedTimes asserts that events of type E were dispatched
 // times times.
-func AssertDispatchedTimes[E any](r *Recorder, times int) {
+func (r *Fake) AssertDispatchedTimes[E any](times int) {
 	r.t.Helper()
 
-	if dispatched := len(Dispatched[E](r)); dispatched != times {
+	if dispatched := len(r.Dispatched[E]()); dispatched != times {
 		r.t.Errorf("eventtest: expected %s to be dispatched %d times, but it was dispatched %d", name[E](), times, dispatched)
 	}
 }
 
 // AssertNotDispatched asserts that no event of type E was dispatched, or,
 // with match, that none was that every match accepts.
-func AssertNotDispatched[E any](r *Recorder, match ...func(E) bool) {
+func (r *Fake) AssertNotDispatched[E any](match ...func(E) bool) {
 	r.t.Helper()
 
-	if found := len(matching(Dispatched[E](r), match)); found > 0 {
+	if found := len(matching(r.Dispatched[E](), match)); found > 0 {
 		r.t.Errorf("eventtest: expected no %s to be dispatched, but %d were", name[E](), found)
 	}
 }
 
 // AssertNothingDispatched asserts that r recorded no events.
-func (r *Recorder) AssertNothingDispatched() {
+func (r *Fake) AssertNothingDispatched() {
 	r.t.Helper()
 
 	if len(r.recorded()) > 0 {
@@ -148,14 +152,14 @@ func (r *Recorder) AssertNothingDispatched() {
 	}
 }
 
-func (r *Recorder) recorded() []any {
+func (r *Fake) recorded() []any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	return slices.Clone(r.events)
 }
 
-func (r *Recorder) names() string {
+func (r *Fake) names() string {
 	events := r.recorded()
 	if len(events) == 0 {
 		return "nothing"

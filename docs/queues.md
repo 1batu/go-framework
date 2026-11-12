@@ -1045,7 +1045,7 @@ Tests run every job on the default connection, which is `sync` without a `DATABA
 <a name="faking-the-queue"></a>
 ### Faking the queue
 
-`queuetest.Fake` records dispatched jobs without pushing or running them. Call it with your options before you build the client, then make assertions on the recorder it returns:
+`queuetest.New` returns a fake queue that records dispatched jobs without pushing or running them. Give it to `laraveltest.Fake` when you build the client, then make assertions on the fake:
 
 ```go
 package podcasts_test
@@ -1062,20 +1062,19 @@ import (
 )
 
 func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
-	options := bootstrap.Options()
-	fake := queuetest.Fake(t, &options)
-	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	queued := queuetest.New(t)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(queued))
 
 	client.Post("/podcasts", url.Values{"title": {"Episode 1"}}).AssertRedirect("/podcasts")
 
-	queuetest.AssertPushed(fake, func(job queuetest.Job[jobs.ProcessPodcast]) bool {
+	queued.AssertPushed(func(job queuetest.Job[jobs.ProcessPodcast]) bool {
 		return job.Job.PodcastID == 1 && job.Queue == "default"
 	})
-	queuetest.AssertPushedTimes[jobs.ProcessPodcast](fake, 1)
+	queued.AssertPushedTimes[jobs.ProcessPodcast](1)
 }
 ```
 
-The match function receives the job with its `ID`, `Connection`, `Queue`, and `Delay`. `Connection` is the connection the dispatch named, though the fake doesn't push the job there. The fake also has `AssertNotPushed`, `fake.AssertNothingPushed()`, and `queuetest.Pushed[T]`, which returns the recorded jobs of a type.
+The match function receives the job with its `ID`, `Connection`, `Queue`, and `Delay`. `Connection` is the connection the dispatch named, though the fake doesn't push the job there. The fake also has `AssertNotPushed`, `AssertNothingPushed()`, and `Pushed[T]()`, which returns the recorded jobs of a type.
 
 The fake stores each job and reads it back, as the queue would, so the match function sees the job as a worker would.
 
@@ -1109,18 +1108,18 @@ The job runs through its [middleware](#job-middleware), as a worker would run it
 The fake records the first job of a chain, together with the rest of the chain. `AssertChained` takes the first job's type and a value of each chained job's type, in order:
 
 ```go
-queuetest.AssertChained[jobs.ShipOrder](fake, jobs.RecordShipment{}, jobs.UpdateInventory{})
+queued.AssertChained[jobs.ShipOrder](jobs.RecordShipment{}, jobs.UpdateInventory{})
 ```
 
 A recorded job's `Chain` holds the chained jobs themselves, for checking their data. The fake records each batch without storing it or running its jobs. Assert on it with `AssertBatched`:
 
 ```go
-fake.AssertBatched(func(batch queue.Batched) bool {
+queued.AssertBatched(func(batch queue.Batched) bool {
 	return batch.Name == "Import CSV" && len(batch.Jobs) == 3
 })
 ```
 
-The batch also holds its `Then`, `Catch`, and `Finally` callbacks, and `AllowFailures`. `fake.AssertNothingBatched()` checks that no batch was dispatched. Test a callback by calling its method with `client.App()` and a `*queue.Batch` you build.
+The batch also holds its `Then`, `Catch`, and `Finally` callbacks, and `AllowFailures`. `queued.AssertNothingBatched()` checks that no batch was dispatched. Test a callback by calling its method with `client.App()` and a `*queue.Batch` you build.
 
 To test a job that adds jobs to its chain or batch, run it with `queuetest.Attempt`, with `queuetest.InBatch()` for a batch. The result's `Chained` and `AddedToBatch` list the jobs it added, without running them, and `AssertBatchCancelled` checks that it cancelled its batch.
 

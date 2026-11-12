@@ -16,8 +16,23 @@ import (
 	"github.com/laravel/go-framework/webtest"
 )
 
-// An Option changes the application that [New] builds, before it is built.
-type Option func(t testing.TB, options *laravel.Options)
+// An Option changes the application that [New] builds, such as
+// [RefreshDatabase] or [Fake].
+type Option func(t testing.TB, setup *Setup)
+
+// Setup is what an [Option] changes: the options that [New] builds the
+// application from, and the work to do once it's built.
+type Setup struct {
+	Options laravel.Options
+
+	built []func(client *Client)
+}
+
+// Built runs fn once [New] has built the application, before New returns
+// its client, as [FakeFeature] does to pin a flag.
+func (s *Setup) Built(fn func(client *Client)) {
+	s.built = append(s.built, fn)
+}
 
 // RefreshDatabase gives the client a database that the application's
 // migrations built, inside a transaction that is never committed, so the
@@ -49,8 +64,10 @@ type Option func(t testing.TB, options *laravel.Options)
 // another client's in the same test. Tests that run in parallel each have a
 // transaction of their own, so a test that inserts a unique value that a
 // running test has already inserted waits for that test to end.
-func RefreshDatabase(t testing.TB, options *laravel.Options) {
+func RefreshDatabase(t testing.TB, setup *Setup) {
 	t.Helper()
+
+	options := &setup.Options
 
 	databaseURL, given := testDatabaseURL(t, options)
 	// The migrations include the packages', which the application adds

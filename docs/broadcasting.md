@@ -537,7 +537,7 @@ A broadcast that fails to queue or publish after the commit makes `Transaction` 
 <a name="testing"></a>
 ## Testing
 
-`broadcasttest.New` returns a fake connection that records broadcasts instead of queueing or publishing them. Set it as the application's `Broadcast` option, then assert on what it recorded:
+`broadcasttest.New` returns a fake connection that records broadcasts instead of queueing or publishing them. Give it to `laraveltest.Fake` when you build the client, then assert on what it recorded:
 
 ```go
 package orders_test
@@ -555,9 +555,7 @@ import (
 
 func TestShippingAnOrderBroadcastsIt(t *testing.T) {
 	broadcasts := broadcasttest.New(t)
-	options := bootstrap.Options()
-	options.Broadcast = broadcasts
-	client := laraveltest.New(t, options)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(broadcasts))
 
 	client.Post("/orders/42/ship", nil).AssertNoContent()
 

@@ -17,6 +17,7 @@
     - [Database assertions](#database-assertions)
 - [Testing commands](#testing-commands)
 - [Replacing dependencies](#replacing-dependencies)
+    - [Laravel's fakes](#laravels-fakes)
 - [Testing without the application](#testing-without-the-application)
 
 <a name="introduction"></a>
@@ -495,13 +496,35 @@ func TestInvoicesAreListed(t *testing.T) {
 }
 ```
 
-To keep a test's files away from your real ones, `laraveltest.FakeDisk` replaces [storage disks](filesystem.md#testing) with temporary directories.
-
 When a handler depends on an interface, pass a small type of your own that implements it. Either way, the test builds the whole application, and only the edge of it that leaves your process is fake.
 
-Laravel's own fakes plug into the options the same way. `eventtest.Fake(t, &options)` records the events the application dispatches instead of running their listeners, as [Testing events](events.md#testing-events) describes.
+<a name="laravels-fakes"></a>
+### Laravel's fakes
 
-To check which jobs a request dispatches without running them, [fake the queue](queues.md#testing).
+Laravel has a fake for each service that reaches outside your process, so a test can check what a request sent without sending it. Make each fake with its package's `New`, give them all to `laraveltest.Fake` when you build the client, and assert with the fake's own methods once the request has run:
+
+```go
+func TestPlacingAnOrder(t *testing.T) {
+	emails := mailtest.New(t)
+	dispatched := eventtest.New(t)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(emails, dispatched))
+
+	client.Post("/orders", url.Values{"total": {"2500"}}).AssertRedirect("/orders")
+
+	emails.AssertSent[mails.OrderConfirmed]()
+	dispatched.AssertDispatched[events.OrderPlaced]()
+}
+```
+
+| Fake | Records, in place of doing it | Guide |
+| --- | --- | --- |
+| `mailtest.New(t)` | Each email | [Mail](mail.md#testing) |
+| `notificationtest.New(t)` | Each notification | [Notifications](notifications.md#testing) |
+| `eventtest.New(t)` | Each event, in place of running its listeners | [Events](events.md#testing-events) |
+| `queuetest.New(t)` | Each dispatched job | [Queues](queues.md#faking-the-queue) |
+| `broadcasttest.New(t)` | Each broadcast | [Broadcasting](broadcasting.md#testing) |
+
+Two more options fake what a request reads rather than what it sends. `laraveltest.FakeDisk` replaces [storage disks](filesystem.md#testing) with temporary directories, and `laraveltest.FakeFeature` pins a [feature flag](feature-flags.md#testing) to a value.
 
 <a name="testing-without-the-application"></a>
 ## Testing without the application

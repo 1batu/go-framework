@@ -45,13 +45,13 @@ func TestAssertionsPassForWhatWasSent(t *testing.T) {
 	fake := mailtest.New(t)
 	send(t, fake, welcome{"Taylor"}, welcome{"Abigail"})
 
-	mailtest.AssertSent[welcome](fake)
-	mailtest.AssertSent(fake, func(m welcome, email *mail.Email) bool {
+	fake.AssertSent[welcome]()
+	fake.AssertSent(func(m welcome, email *mail.Email) bool {
 		return m.name == "Abigail" && email.Subject == "Welcome, Abigail" && email.HasTo("taylor@laravel.com")
 	})
-	mailtest.AssertSentTimes[welcome](fake, 2)
-	mailtest.AssertNotSent[receipt](fake)
-	if sent := mailtest.Sent[welcome](fake); len(sent) != 2 || sent[1].Mailable.name != "Abigail" {
+	fake.AssertSentTimes[welcome](2)
+	fake.AssertNotSent[receipt]()
+	if sent := fake.Sent[welcome](); len(sent) != 2 || sent[1].Mailable.name != "Abigail" {
 		t.Errorf("Sent returned %+v", sent)
 	}
 }
@@ -61,10 +61,10 @@ func TestAssertionsFailWithWhatWasSent(t *testing.T) {
 	fake := mailtest.New(failing)
 	send(t, fake, welcome{"Taylor"})
 
-	mailtest.AssertSent[receipt](fake)
-	mailtest.AssertSent(fake, func(m welcome, _ *mail.Email) bool { return m.name == "Abigail" })
-	mailtest.AssertSentTimes[welcome](fake, 2)
-	mailtest.AssertNotSent[welcome](fake)
+	fake.AssertSent[receipt]()
+	fake.AssertSent(func(m welcome, _ *mail.Email) bool { return m.name == "Abigail" })
+	fake.AssertSentTimes[welcome](2)
+	fake.AssertNotSent[welcome]()
 	fake.AssertNothingSent()
 
 	want := []string{

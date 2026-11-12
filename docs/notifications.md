@@ -371,7 +371,7 @@ The application fails to start when two channels share a name or a message type.
 <a name="testing"></a>
 ## Testing
 
-Most tests should check that your code sent a notification, not that a provider delivered it. A `notificationtest.Fake` records notifications instead of sending them. Give it to the application as its `Notifications` option:
+Most tests should check that your code sent a notification, not that a provider delivered it. A `notificationtest.Fake` records notifications instead of sending them. Make one with `notificationtest.New`, and give it to `laraveltest.Fake`:
 
 ```go
 package invoices_test
@@ -388,19 +388,17 @@ import (
 )
 
 func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
-	fake := notificationtest.New(t)
-	options := bootstrap.Options()
-	options.Notifications = fake
-	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	sent := notificationtest.New(t)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(sent))
 	customer := &models.User{Name: "Taylor", Email: "taylor@laravel.com"}
 
 	// Create the customer and their invoice...
 
 	client.Post("/invoices/1/pay", nil).AssertRedirect("/invoices")
 
-	notificationtest.AssertSentTo[notifications.InvoicePaid](fake, customer)
-	notificationtest.AssertSentToWhere(fake, customer, func(sent notificationtest.Sent[notifications.InvoicePaid]) bool {
-		return sent.Mail.Subject == "Invoice #1 is paid"
+	sent.AssertSentTo[notifications.InvoicePaid](customer)
+	sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
+		return paid.Mail.Subject == "Invoice #1 is paid"
 	})
 }
 ```
@@ -409,23 +407,23 @@ The fake still builds, renders, and validates each message as a real send would,
 
 The fake records one `notificationtest.Sent` for each notifiable. Its `Notification` field is the notification, `Mail` is the rendered email, or `nil` when the notifiable received none, and `notificationtest.Message[discord.Message](sent)` returns the message on a channel of your own.
 
-| Assertion | Checks |
+| Method | Checks |
 | --- | --- |
-| `AssertSent[T](fake)` | A notification of type `T` was sent at least once |
-| `AssertSentTo[T](fake, notifiable)` | A notification of type `T` was sent to this notifiable |
-| `AssertSentToWhere(fake, notifiable, match)` | A notification sent to this notifiable matches `match` |
-| `AssertNotSentTo[T](fake, notifiable)` | No notification of type `T` was sent to this notifiable |
-| `AssertSentWhere(fake, match)` | A notification, for one notifiable, matches `match` |
-| `AssertSentTimes[T](fake, count)` | Notifications of type `T` reached exactly `count` notifiables |
-| `AssertNotSent[T](fake)` | No notification of type `T` was sent |
-| `fake.AssertNothingSent()` | No notification was sent |
+| `AssertSent[T]()` | A notification of type `T` was sent at least once |
+| `AssertSentTo[T](notifiable)` | A notification of type `T` was sent to this notifiable |
+| `AssertSentToWhere(notifiable, match)` | A notification sent to this notifiable matches `match` |
+| `AssertNotSentTo[T](notifiable)` | No notification of type `T` was sent to this notifiable |
+| `AssertSentWhere(match)` | A notification, for one notifiable, matches `match` |
+| `AssertSentTimes[T](count)` | Notifications of type `T` reached exactly `count` notifiables |
+| `AssertNotSent[T]()` | No notification of type `T` was sent |
+| `AssertNothingSent()` | No notification was sent |
 
-`notificationtest.SentOf[T](fake)` returns each recorded notification of type `T`, in order, for checks of your own. A failing assertion lists every notification the fake recorded.
+The fake's `Sent[T]()` returns each recorded notification of type `T`, in order, for checks of your own. A failing assertion lists every notification the fake recorded.
 
 The fake records a [queued notification](#queueing-notifications) in place of queueing it, so the test needs no worker. The assertions cover queued notifications too, and `sent.Queued` tells the two apart:
 
 ```go
-notificationtest.AssertSentToWhere(fake, customer, func(sent notificationtest.Sent[notifications.InvoicePaid]) bool {
-	return sent.Queued
+sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
+	return paid.Queued
 })
 ```

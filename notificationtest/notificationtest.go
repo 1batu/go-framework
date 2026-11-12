@@ -1,17 +1,15 @@
 // Package notificationtest records notifications in tests, in place of
 // sending them, and asserts what was sent.
 //
-// Give the application a [Fake] as its Notifications option:
+// Give a [Fake] to laraveltest.Fake:
 //
 //	func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
-//		notifications := notificationtest.New(t)
-//		options := bootstrap.Options()
-//		options.Notifications = notifications
-//		client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+//		sent := notificationtest.New(t)
+//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(sent))
 //
 //		client.Post("/invoices/1/pay", nil).AssertRedirect("/invoices/1")
 //
-//		notificationtest.AssertSentTo[notifications.InvoicePaid](notifications, user)
+//		sent.AssertSentTo[notifications.InvoicePaid](user)
 //	}
 //
 // The fake still builds, renders, and validates every message, so a
@@ -25,6 +23,7 @@ import (
 	"sync"
 	"testing"
 
+	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 )
@@ -40,6 +39,12 @@ type Fake struct {
 // New returns a fake that fails t when an assertion fails.
 func New(t testing.TB) *Fake {
 	return &Fake{t: t}
+}
+
+// Install makes the application that options describe record every
+// notification in f, in place of sending it. laraveltest.Fake calls it.
+func (f *Fake) Install(options *laravel.Options) {
+	options.Notifications = f
 }
 
 // Record keeps one notifiable's messages.
@@ -91,7 +96,7 @@ func Message[M, T any](sent Sent[T]) (M, bool) {
 
 // SentOf returns each notification of type T, one for each notifiable that
 // received it, in order.
-func SentOf[T any](f *Fake) []Sent[T] {
+func (f *Fake) Sent[T any]() []Sent[T] {
 	var sent []Sent[T]
 	for _, s := range f.recorded() {
 		if n, ok := s.Notification.(T); ok {
@@ -103,20 +108,20 @@ func SentOf[T any](f *Fake) []Sent[T] {
 }
 
 // AssertSent checks that a notification of type T was sent at least once.
-func AssertSent[T any](f *Fake) {
+func (f *Fake) AssertSent[T any]() {
 	f.t.Helper()
 
-	if len(SentOf[T](f)) == 0 {
+	if len(f.Sent[T]()) == 0 {
 		f.fail("no %s was sent", typeName[T]())
 	}
 }
 
 // AssertSentWhere checks that a notification of type T, for one
 // notifiable, matches match.
-func AssertSentWhere[T any](f *Fake, match func(sent Sent[T]) bool) {
+func (f *Fake) AssertSentWhere[T any](match func(sent Sent[T]) bool) {
 	f.t.Helper()
 
-	for _, sent := range SentOf[T](f) {
+	for _, sent := range f.Sent[T]() {
 		if match(sent) {
 			return
 		}
@@ -127,18 +132,18 @@ func AssertSentWhere[T any](f *Fake, match func(sent Sent[T]) bool) {
 // AssertSentTo checks that a notification of type T was sent to
 // notifiable. Notifiables are told apart by their address and routes, so
 // the test's own copy of a user matches the one the handler loaded.
-func AssertSentTo[T any](f *Fake, notifiable any) {
+func (f *Fake) AssertSentTo[T any](notifiable any) {
 	f.t.Helper()
 
-	AssertSentToWhere(f, notifiable, func(Sent[T]) bool { return true })
+	f.AssertSentToWhere(notifiable, func(Sent[T]) bool { return true })
 }
 
 // AssertSentToWhere checks that a notification of type T, sent to
 // notifiable, matches match.
-func AssertSentToWhere[T any](f *Fake, notifiable any, match func(sent Sent[T]) bool) {
+func (f *Fake) AssertSentToWhere[T any](notifiable any, match func(sent Sent[T]) bool) {
 	f.t.Helper()
 
-	for _, sent := range SentOf[T](f) {
+	for _, sent := range f.Sent[T]() {
 		if sent.To(notifiable) && match(sent) {
 			return
 		}
@@ -148,10 +153,10 @@ func AssertSentToWhere[T any](f *Fake, notifiable any, match func(sent Sent[T]) 
 
 // AssertNotSentTo checks that no notification of type T was sent to
 // notifiable.
-func AssertNotSentTo[T any](f *Fake, notifiable any) {
+func (f *Fake) AssertNotSentTo[T any](notifiable any) {
 	f.t.Helper()
 
-	for _, sent := range SentOf[T](f) {
+	for _, sent := range f.Sent[T]() {
 		if sent.To(notifiable) {
 			f.fail("a %s was sent to the %T", typeName[T](), notifiable)
 
@@ -162,19 +167,19 @@ func AssertNotSentTo[T any](f *Fake, notifiable any) {
 
 // AssertSentTimes checks that notifications of type T reached exactly count
 // notifiables.
-func AssertSentTimes[T any](f *Fake, count int) {
+func (f *Fake) AssertSentTimes[T any](count int) {
 	f.t.Helper()
 
-	if sent := len(SentOf[T](f)); sent != count {
+	if sent := len(f.Sent[T]()); sent != count {
 		f.fail("want %s sent %d times, got %d", typeName[T](), count, sent)
 	}
 }
 
 // AssertNotSent checks that no notification of type T was sent.
-func AssertNotSent[T any](f *Fake) {
+func (f *Fake) AssertNotSent[T any]() {
 	f.t.Helper()
 
-	AssertSentTimes[T](f, 0)
+	f.AssertSentTimes[T](0)
 }
 
 // AssertNothingSent checks that no notification was sent.

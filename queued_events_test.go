@@ -89,7 +89,8 @@ func TestAQueuedListenerPushesToItsConnectionWithItsDelay(t *testing.T) {
 	// Tests send every job to the default connection, so the listener's
 	// own connection shows outside the testing environment.
 	options.Config.App.Env = config.Local
-	fake := queuetest.Fake(t, &options)
+	fake := queuetest.New(t)
+	fake.Install(&options)
 	app, err := laravel.New(options)
 	if err != nil {
 		t.Fatal(err)
@@ -100,10 +101,10 @@ func TestAQueuedListenerPushesToItsConnectionWithItsDelay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	queuetest.AssertPushed(fake, func(job queuetest.Job[receiptJob]) bool {
+	fake.AssertPushed(func(job queuetest.Job[receiptJob]) bool {
 		return job.Job.OrderID == 7 && job.Connection == "discard" && job.Queue == "emails" && job.Delay == 10*time.Minute
 	})
-	queuetest.AssertPushedTimes[receiptJob](fake, 1)
+	fake.AssertPushedTimes[receiptJob](1)
 }
 
 func TestQueueSettingsOnListenersThatCantUseThemStopTheApplication(t *testing.T) {
@@ -127,7 +128,7 @@ func TestQueueSettingsOnListenersThatCantUseThemStopTheApplication(t *testing.T)
 }
 
 func TestJobsDispatchedThroughATransactionWaitForItsCommit(t *testing.T) {
-	var recorder *queuetest.Recorder
+	var recorder *queuetest.Fake
 	options := laravel.Options{
 		Drivers:   []db.Driver{sqlite.Driver},
 		Config:    laraveltest.Config(),
@@ -153,7 +154,7 @@ func TestJobsDispatchedThroughATransactionWaitForItsCommit(t *testing.T) {
 					if _, err := q.Batch(noteJob{Note: name + " batched"}).Name(name).Dispatch(r.Context()); err != nil {
 						return err
 					}
-					if len(queuetest.Pushed[noteJob](recorder)) > 0 || len(queuetest.Pushed[receiptJob](recorder)) > 0 || len(recorder.Batches()) > 0 {
+					if len(recorder.Pushed[noteJob]()) > 0 || len(recorder.Pushed[receiptJob]()) > 0 || len(recorder.Batches()) > 0 {
 						return errors.New("a job was pushed before the commit")
 					}
 					if name == "Rolled back" {
@@ -169,17 +170,18 @@ func TestJobsDispatchedThroughATransactionWaitForItsCommit(t *testing.T) {
 		}},
 	}
 	options.Config.Database.URL = "sqlite::memory:"
-	recorder = queuetest.Fake(t, &options)
+	recorder = queuetest.New(t)
+	recorder.Install(&options)
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 
 	client.PostJSON("/api/orders", map[string]string{"name": "Taylor"}).AssertNoContent()
 	client.PostJSON("/api/orders", map[string]string{"name": "Rolled back"}).AssertStatus(402)
 
 	var notes []string
-	for _, job := range queuetest.Pushed[noteJob](recorder) {
+	for _, job := range recorder.Pushed[noteJob]() {
 		notes = append(notes, job.Job.Note)
 	}
-	for _, job := range queuetest.Pushed[receiptJob](recorder) {
+	for _, job := range recorder.Pushed[receiptJob]() {
 		notes = append(notes, "receipt for "+job.Job.Name)
 	}
 	for _, batch := range recorder.Batches() {

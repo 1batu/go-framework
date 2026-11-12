@@ -44,13 +44,14 @@ func dispatch(t *testing.T, options laravel.Options, events ...any) {
 func TestFailedAssertionsNameTheEvents(t *testing.T) {
 	failing := &recorder{TB: t}
 	options := laravel.Options{Env: config.NewEnv(nil)}
-	fake := eventtest.Fake(failing, &options)
+	fake := eventtest.New(failing)
+	fake.Install(&options)
 	dispatch(t, options, orderPlaced{Total: 2500}, orderPlaced{Total: 100})
 
-	eventtest.AssertDispatched[orderShipped](fake)
-	eventtest.AssertDispatched(fake, func(e orderPlaced) bool { return e.Total == 7 })
-	eventtest.AssertDispatchedTimes[orderPlaced](fake, 1)
-	eventtest.AssertNotDispatched[orderPlaced](fake)
+	fake.AssertDispatched[orderShipped]()
+	fake.AssertDispatched(func(e orderPlaced) bool { return e.Total == 7 })
+	fake.AssertDispatchedTimes[orderPlaced](1)
+	fake.AssertNotDispatched[orderPlaced]()
 	fake.AssertNothingDispatched()
 
 	want := []string{
@@ -79,11 +80,12 @@ func TestOnlyAndExceptLetOtherEventsRunTheirListeners(t *testing.T) {
 				laravel.Listen(func(context.Context, *laravel.App, orderPlaced) error { ran++; return nil }),
 				laravel.Listen(func(context.Context, *laravel.App, orderShipped) error { ran += 10; return nil }),
 			}}
-			fake := eventtest.Fake(t, &options, test.option)
+			fake := eventtest.New(t, test.option)
+			fake.Install(&options)
 			dispatch(t, options, orderPlaced{Total: 1}, orderShipped{})
 
-			eventtest.AssertDispatchedTimes[orderPlaced](fake, 1)
-			eventtest.AssertNotDispatched[orderShipped](fake)
+			fake.AssertDispatchedTimes[orderPlaced](1)
+			fake.AssertNotDispatched[orderShipped]()
 			if ran != 10 {
 				t.Errorf("listeners ran %d, want only orderShipped's (10)", ran)
 			}

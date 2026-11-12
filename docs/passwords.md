@@ -222,10 +222,8 @@ import (
 )
 
 func TestUsersResetTheirPasswordFromTheEmail(t *testing.T) {
-	fake := mailtest.New(t)
-	options := bootstrap.Options()
-	options.Mail = fake
-	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	emails := mailtest.New(t)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(emails))
 
 	hashed, _ := client.App().Hasher().Make("old-password")
 	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
@@ -235,7 +233,7 @@ func TestUsersResetTheirPasswordFromTheEmail(t *testing.T) {
 
 	client.Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}}).AssertRedirect("/")
 
-	sent := mailtest.Sent[auth.ResetPasswordEmail](fake)
+	sent := emails.Sent[auth.ResetPasswordEmail]()
 	if len(sent) != 1 || !sent[0].HasTo("taylor@laravel.com") {
 		t.Fatalf("sent %d reset emails, want one to taylor@laravel.com", len(sent))
 	}

@@ -202,15 +202,16 @@ func TestAnEventFakeRecordsEventsInPlaceOfTheirListeners(t *testing.T) {
 			})
 		}},
 	}
-	fake := eventtest.Fake(t, &options)
+	fake := eventtest.New(t)
+	fake.Install(&options)
 	client := laraveltest.New(t, options)
 
 	client.PostJSON("/api/orders", map[string]any{"id": 42, "name": "Taylor"}).AssertNoContent()
 
-	eventtest.AssertDispatched[orderPlaced](fake)
-	eventtest.AssertDispatched(fake, func(e orderPlaced) bool { return e.OrderID == 42 && e.Name == "Taylor" })
-	eventtest.AssertDispatchedTimes[orderPlaced](fake, 1)
-	eventtest.AssertNotDispatched(fake, func(e orderPlaced) bool { return e.OrderID == 7 })
+	fake.AssertDispatched[orderPlaced]()
+	fake.AssertDispatched(func(e orderPlaced) bool { return e.OrderID == 42 && e.Name == "Taylor" })
+	fake.AssertDispatchedTimes[orderPlaced](1)
+	fake.AssertNotDispatched(func(e orderPlaced) bool { return e.OrderID == 7 })
 	if len(h.all()) > 0 {
 		t.Errorf("the faked event ran its listeners: %v", h.all())
 	}

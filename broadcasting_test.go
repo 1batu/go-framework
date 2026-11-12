@@ -397,12 +397,13 @@ func TestAFakedEventDoesntBroadcast(t *testing.T) {
 			})
 		}},
 	}
-	events := eventtest.Fake(t, &options)
+	events := eventtest.New(t)
+	events.Install(&options)
 	client := laraveltest.New(t, options)
 
 	client.PostJSON("/api/ship", nil)
 
-	eventtest.AssertDispatched[OrderShipped](events)
+	events.AssertDispatched[OrderShipped]()
 	broadcasts.AssertNothingBroadcasted()
 }
 

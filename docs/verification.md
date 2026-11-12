@@ -134,12 +134,12 @@ if err := model.Create(t.Context(), client.DB(), &user); err != nil {
 client.ActingAs(&user).Get("/billing").AssertOK()
 ```
 
-To test the link itself, give your application a [mail fake](mail.md#testing), send the link, and request the URL of the `auth.VerificationEmail` the fake recorded as the same user:
+To test the link itself, give your application a [mail fake](mail.md#testing) named `emails`, send the link, and request the URL of the `auth.VerificationEmail` the fake recorded as the same user:
 
 ```go
 client.ActingAs(&user).Post("/email/verification-notification", nil)
 
-sent := mailtest.Sent[auth.VerificationEmail](fake)
+sent := emails.Sent[auth.VerificationEmail]()
 if len(sent) != 1 {
 	t.Fatalf("sent %d verification emails, want one", len(sent))
 }

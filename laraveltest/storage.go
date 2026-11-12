@@ -5,7 +5,6 @@ import (
 	"maps"
 	"testing"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/storage"
 )
@@ -19,9 +18,10 @@ import (
 // A faked local disk keeps its mount, so its URLs work as before. A faked
 // S3 disk is public, and serves its files at /<name>.
 func FakeDisk(names ...string) Option {
-	return func(t testing.TB, options *laravel.Options) {
+	return func(t testing.TB, setup *Setup) {
 		t.Helper()
 
+		options := &setup.Options
 		cfg := *options.Config
 		cfg.Filesystems.Disks = maps.Clone(cfg.Filesystems.Disks)
 		for _, name := range names {

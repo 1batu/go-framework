@@ -422,7 +422,7 @@ func SendWelcomeEmail(ctx context.Context, app *laravel.App, e model.Created[mod
 <a name="testing-events"></a>
 ## Testing events
 
-When you test code that dispatches an event, you usually want to check that it dispatched the right event, and test the listeners on their own. `eventtest.Fake` makes the application record its events instead of running their listeners. Call it on the options before you build the client, then make assertions on the recorder it returns. This test places an order through your `/orders` route:
+When you test code that dispatches an event, you usually want to check that it dispatched the right event, and test the listeners on their own. `eventtest.New` returns a fake that records the application's events instead of running their listeners. Give it to `laraveltest.Fake` when you build the client, then make assertions on the fake. This test places an order through your `/orders` route:
 
 ```go
 package routes_test
@@ -438,23 +438,22 @@ import (
 )
 
 func TestPlacingAnOrderDispatchesAnEvent(t *testing.T) {
-	options := bootstrap.Options()
-	fake := eventtest.Fake(t, &options)
-	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	dispatched := eventtest.New(t)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(dispatched))
 
 	client.PostJSON("/api/orders", map[string]any{"email": "taylor@example.com", "total": 2500}).AssertStatus(201)
 
-	eventtest.AssertDispatched[events.OrderPlaced](fake)
-	eventtest.AssertDispatched(fake, func(e events.OrderPlaced) bool {
+	dispatched.AssertDispatched[events.OrderPlaced]()
+	dispatched.AssertDispatched(func(e events.OrderPlaced) bool {
 		return e.Email == "taylor@example.com" && e.Total == 2500
 	})
-	eventtest.AssertDispatchedTimes[events.OrderPlaced](fake, 1)
+	dispatched.AssertDispatchedTimes[events.OrderPlaced](1)
 }
 ```
 
-`eventtest.AssertNotDispatched` checks that no event of a type was dispatched, or none that matches, and `fake.AssertNothingDispatched()` checks that none was at all. To inspect the events yourself, `eventtest.Dispatched[events.OrderPlaced](fake)` returns them in the order they were dispatched.
+`AssertNotDispatched` checks that no event of a type was dispatched, or none that matches, and `AssertNothingDispatched()` checks that none was at all. To inspect the events yourself, `dispatched.Dispatched[events.OrderPlaced]()` returns them in the order they were dispatched.
 
-The fake records model events too, so `eventtest.AssertDispatched[model.Created[models.User]](fake)` checks that a user was created. Inside a transaction, the fake records an event once the transaction commits, so an event that rolled back isn't recorded.
+The fake records model events too, so `dispatched.AssertDispatched[model.Created[models.User]]()` checks that a user was created. Inside a transaction, the fake records an event once the transaction commits, so an event that rolled back isn't recorded.
 
 <a name="faking-selected-events"></a>
 ### Faking selected events
@@ -462,10 +461,10 @@ The fake records model events too, so `eventtest.AssertDispatched[model.Created[
 To fake only some events, name them with `eventtest.Only`. Other events run their listeners, and the fake doesn't record them:
 
 ```go
-fake := eventtest.Fake(t, &options, eventtest.Only(events.OrderPlaced{}, events.OrderCancelled{}))
+dispatched := eventtest.New(t, eventtest.Only(events.OrderPlaced{}, events.OrderCancelled{}))
 ```
 
-To fake every event except some, use `eventtest.Except`, as in `eventtest.Fake(t, &options, eventtest.Except(events.OrderShipped{}))`.
+To fake every event except some, use `eventtest.Except`, as in `eventtest.New(t, eventtest.Except(events.OrderShipped{}))`.
 
 <a name="testing-a-listener"></a>
 ### Testing a listener
@@ -494,13 +493,12 @@ A queued listener pushes a job, so check it with the [queue fake](queues.md#faki
 
 ```go
 func TestPlacingAnOrderQueuesTheReceipt(t *testing.T) {
-	options := bootstrap.Options()
-	fake := queuetest.Fake(t, &options)
-	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	queued := queuetest.New(t)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(queued))
 
 	client.PostJSON("/api/orders", map[string]any{"email": "taylor@example.com", "total": 2500}).AssertStatus(201)
 
-	queuetest.AssertPushed(fake, func(job queuetest.Job[listeners.SendReceipt]) bool {
+	queued.AssertPushed(func(job queuetest.Job[listeners.SendReceipt]) bool {
 		return job.Job.Email == "taylor@example.com" && job.Queue == "emails"
 	})
 }

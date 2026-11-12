@@ -58,6 +58,12 @@ type buttonColor string
 func flagApp(t *testing.T, flags ...feature.Definition) *laraveltest.Client {
 	t.Helper()
 
+	return flagAppWith(t, flags)
+}
+
+func flagAppWith(t *testing.T, flags []feature.Definition, with ...laraveltest.Option) *laraveltest.Client {
+	t.Helper()
+
 	return laraveltest.New(t, laravel.Options{
 		Features: flags,
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
@@ -74,7 +80,7 @@ func flagApp(t *testing.T, flags ...feature.Definition) *laraveltest.Client {
 				return web.JSON(all)
 			})
 		}},
-	})
+	}, with...)
 }
 
 func stored(t *testing.T, client *laraveltest.Client, name string, scopes ...string) map[string]string {
@@ -423,9 +429,8 @@ func TestFakesPinValuesWithoutTheStore(t *testing.T) {
 		decided.Add(1)
 		return "", nil
 	})
-	client := flagApp(t, newAPI, button)
+	client := flagAppWith(t, []feature.Definition{newAPI, button}, laraveltest.FakeFeature(button, "tart-orange"))
 
-	client.App().Features().Fake(button, "tart-orange")
 	client.App().Features().FakeUsing(newAPI, func(user *flagUser) bool { return user.ID == 1 })
 
 	client.WithHeader("X-User", "1").Get("/features").AssertJSON(map[string]any{"new_api": true, "purchase-button": "tart-orange"})
