@@ -28,6 +28,7 @@ import (
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/vite"
@@ -92,6 +93,9 @@ type Kernel struct {
 	// Mailer is the application's mailer. Nil means one of the kernel's own
 	// that logs each email.
 	Mailer *mail.Mailer
+	// Queue is the application's queue. Nil means a queue whose jobs run
+	// as they're dispatched.
+	Queue *queue.Queue
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
@@ -145,6 +149,9 @@ func (k *Kernel) init() {
 		}
 		if k.Broadcast == nil {
 			k.Broadcast = &broadcast.Broadcaster{Default: "discard", Connections: map[string]broadcast.Connection{"discard": broadcast.Discard{}}}
+		}
+		if k.Queue == nil {
+			k.Queue, _ = queue.New(queue.Config{Default: "sync", Connections: map[string]queue.Connection{"sync": {Driver: queue.SyncDriver}}})
 		}
 
 		app := k.Config.App

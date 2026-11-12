@@ -32,6 +32,7 @@ The root of a new application holds these files and directories:
 | `database/` | The migrations that create and change your tables. |
 | `features/` | Your [feature flags](feature-flags.md). |
 | `handlers/` | The functions that answer requests, in a package for each part of your application. |
+| `jobs/` | Your [queued jobs](queues.md#creating-jobs), and `jobs.All`, which lists them. |
 | `listeners/` | Your [event listeners](events.md#defining-listeners). |
 | `models/` | The structs that stand for your tables. |
 | `public/` | Files that browsers load directly, such as the favicon and your built assets. |

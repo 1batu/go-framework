@@ -1,0 +1,426 @@
+// Package queue runs slow work in a worker process, as jobs, so that a
+// request can respond right away.
+//
+// A job is a struct whose fields are its data, with a Handle method that
+// does the work. The application lists its job types in
+// laravel.Options.Jobs, a handler dispatches a job with r.Queue(), and a
+// worker started with queue:work runs it:
+//
+//	err := r.Queue().Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
+//
+// A job's Handle returns nil when it succeeds, an error to fail (and retry,
+// if its options allow), or one of [Release], [Delete], and [Fail] to
+// choose what happens next.
+package queue
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"reflect"
+	"slices"
+	"time"
+
+	"github.com/laravel/go-framework/cache"
+)
+
+// Config describes the queue that [New] builds. The laravel package builds
+// it from the application's configuration and options.
+type Config struct {
+	// Default names the connection that jobs go to unless their dispatch
+	// names another.
+	Default string
+	// Connections are the queue connections by name.
+	Connections map[string]Connection
+	// Testing sends every dispatch to the default connection, whichever
+	// connection it names, so tests run every job on the default,
+	// usually sync, connection.
+	Testing bool
+	// Jobs are a value of each job and callback type that the queue may
+	// store, such as jobs.ProcessPodcast{}.
+	Jobs []any
+	// App is the value that each job's methods receive after ctx, such as
+	// the *laravel.App. Its type is the type the methods take.
+	App any
+	// Cache keeps the queue's shared state: debounced dispatches, error
+	// counts, and the restart and pause signals of queue:restart and
+	// queue:pause. Nil keeps it in memory.
+	Cache *cache.Cache
+	// Failed keeps the jobs that fail for good. Nil keeps none.
+	Failed *FailedJobs
+	// Batches keeps the progress of job batches. Nil makes every batch
+	// fail to dispatch.
+	Batches *BatchStore
+	// Fake records dispatched jobs in place of pushing them, for tests.
+	Fake Recorder
+	// Logger receives the errors of failed jobs and of the worker. Nil
+	// means [slog.Default].
+	Logger *slog.Logger
+	// Events receives a [JobProcessed] after each run of a job on a
+	// worker, and a [JobFailed] after a job that fails for good.
+	Events func(ctx context.Context, event any)
+}
+
+// A Connection is a backend that keeps jobs, and the queue its jobs join by
+// default.
+type Connection struct {
+	Driver Driver
+	Queue  string
+}
+
+// SyncDriver is a connection's driver whose jobs run as they're dispatched,
+// in the same process, and whose dispatch returns the job's error.
+var SyncDriver Driver = syncDriver{}
+
+// DiscardDriver is a connection's driver that discards every job.
+var DiscardDriver Driver = discardDriver{}
+
+// A Queue dispatches jobs. Its methods that choose a connection, a queue,
+// or a delay return a copy, so a Queue may be shared. Its
+// methods are safe for concurrent use.
+type Queue struct {
+	shared *shared
+
+	connection string
+	queue      string
+	delay      time.Duration
+}
+
+type shared struct {
+	cfg     Config
+	app     reflect.Value
+	byName  map[string]*definition
+	byType  map[reflect.Type]*definition
+	cache   *cache.Cache
+	logger  *slog.Logger
+	testing bool
+}
+
+// New returns the queue that cfg describes. It fails when a job type is
+// invalid, two job types share a name, or the default connection isn't one
+// of the connections.
+func New(cfg Config) (*Queue, error) {
+	s := &shared{
+		cfg:     cfg,
+		app:     reflect.ValueOf(cfg.App),
+		byName:  map[string]*definition{},
+		byType:  map[reflect.Type]*definition{},
+		cache:   cfg.Cache,
+		logger:  cfg.Logger,
+		testing: cfg.Testing,
+	}
+	if s.cache == nil {
+		s.cache = cache.New(cache.NewMemoryStore(), "")
+	}
+	if s.logger == nil {
+		s.logger = slog.Default()
+	}
+
+	appType := reflect.TypeOf(cfg.App)
+	if appType == nil {
+		appType = reflect.TypeFor[any]()
+	}
+	var errs []error
+	for _, job := range cfg.Jobs {
+		d, err := define(job, appType)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("queue: %w", err))
+		case s.byName[d.name] != nil && s.byName[d.name].typ != d.typ:
+			errs = append(errs, fmt.Errorf("queue: %s and %s are both named %s: give one a JobName method", s.byName[d.name].typ, d.typ, d.name))
+		default:
+			s.byName[d.name], s.byType[d.typ] = d, d
+		}
+	}
+	if _, ok := cfg.Connections[cfg.Default]; !ok {
+		errs = append(errs, fmt.Errorf("laravel: QUEUE_CONNECTION is set to %q, which isn't a queue connection: use one of %v", cfg.Default, slices.Sorted(maps.Keys(cfg.Connections))))
+	}
+
+	return &Queue{shared: s}, errors.Join(errs...)
+}
+
+// Connection returns a copy of the queue that dispatches to the connection
+// named name. It panics when there is no such connection, since connection
+// names are part of the program.
+func (q *Queue) Connection(name string) *Queue {
+	if _, ok := q.shared.cfg.Connections[name]; !ok {
+		panic(fmt.Sprintf("queue: there is no queue connection named %q: add it to config.Queue.Connections", name))
+	}
+	copied := *q
+	copied.connection = name
+
+	return &copied
+}
+
+// OnQueue returns a copy of the queue that dispatches to the queue named
+// name, in place of the job's own queue and the connection's.
+func (q *Queue) OnQueue(name string) *Queue {
+	copied := *q
+	copied.queue = name
+
+	return &copied
+}
+
+// Delay returns a copy of the queue whose jobs wait d before they may run.
+// The sync connection runs them straight away.
+func (q *Queue) Delay(d time.Duration) *Queue {
+	copied := *q
+	copied.delay = d
+
+	return &copied
+}
+
+// DefaultConnection names the connection that jobs go to unless they name
+// another.
+func (q *Queue) DefaultConnection() string {
+	return q.shared.cfg.Default
+}
+
+// Dispatch pushes the job to its connection and returns its ID. On the sync
+// connection, the job runs now and Dispatch returns its error.
+//
+// A job type with DebounceFor in its options and a DebounceID method waits
+// that long, and is removed without running when a later dispatch with the
+// same debounce ID is waiting, so only the latest of many quick dispatches
+// runs.
+func (q *Queue) Dispatch(ctx context.Context, job any) (JobID, error) {
+	e, d, err := q.encode(job)
+	if err != nil {
+		return "", err
+	}
+	p := newPayload(e)
+	connection, queue := q.route(d)
+
+	return p.ID, q.send(ctx, p, e.value, connection, queue, q.delay)
+}
+
+// DispatchSync runs the job now, in this process, as a worker would run it,
+// and returns its error.
+func (q *Queue) DispatchSync(ctx context.Context, job any) error {
+	e, d, err := q.encode(job)
+	if err != nil {
+		return err
+	}
+	p := newPayload(e)
+	p.DebounceID = ""
+	queue := cmpOr(q.queue, d.options.Queue, "default")
+	if q.recorded(p, e.value, "sync", queue, 0) {
+		return nil
+	}
+
+	return q.runOnce(ctx, p, "sync", queue)
+}
+
+// Bulk dispatches the jobs in as few requests to the backend as it can,
+// and returns their IDs in order. When a job can't be pushed, the jobs
+// before it may be on the queue. To track the jobs together, use
+// [Queue.Batch].
+func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
+	type pending struct {
+		p                 *payload
+		value             any
+		connection, queue string
+	}
+	all := make([]pending, len(jobs))
+	ids := make([]JobID, len(jobs))
+	for i, job := range jobs {
+		e, d, err := q.encode(job)
+		if err != nil {
+			return nil, err
+		}
+		connection, queue := q.route(d)
+		all[i] = pending{newPayload(e), e.value, connection, queue}
+		ids[i] = e.ID
+	}
+
+	var group [][]byte
+	var target [2]string
+	flush := func() error {
+		if len(group) == 0 {
+			return nil
+		}
+		driver := q.shared.cfg.Connections[target[0]].Driver
+		payloads := group
+		group = nil
+		if bulk, ok := driver.(BulkPusher); ok {
+			return bulk.PushBulk(ctx, target[1], payloads)
+		}
+		for _, payload := range payloads {
+			if err := driver.Push(ctx, target[1], payload, 0); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}
+	for _, job := range all {
+		driver := q.shared.cfg.Connections[job.connection].Driver
+		if q.recorded(job.p, job.value, job.connection, job.queue, 0) {
+			continue
+		}
+		if job.p.DebounceID != "" || driver == SyncDriver {
+			if err := flush(); err != nil {
+				return ids, err
+			}
+			if err := q.send(ctx, job.p, job.value, job.connection, job.queue, 0); err != nil {
+				return ids, err
+			}
+			continue
+		}
+		if target != [2]string{job.connection, job.queue} {
+			if err := flush(); err != nil {
+				return ids, err
+			}
+			target = [2]string{job.connection, job.queue}
+		}
+		data, err := job.p.encode()
+		if err != nil {
+			return ids, err
+		}
+		group = append(group, data)
+	}
+
+	return ids, flush()
+}
+
+// Sizes counts the jobs on a connection's queue. It reports false when the
+// connection's driver can't count its jobs.
+func (q *Queue) Sizes(ctx context.Context, connection, queue string) (Sizes, bool, error) {
+	conn, ok := q.shared.cfg.Connections[connection]
+	if !ok {
+		return Sizes{}, false, fmt.Errorf("queue: there is no queue connection named %q", connection)
+	}
+	sizer, ok := conn.Driver.(Sizer)
+	if !ok {
+		return Sizes{}, false, nil
+	}
+	sizes, err := sizer.Sizes(ctx, cmpOr(queue, conn.Queue))
+
+	return sizes, err == nil, err
+}
+
+// Clear deletes the jobs waiting on a connection's queue, and returns how
+// many there were. An empty queue means the connection's queue.
+func (q *Queue) Clear(ctx context.Context, connection, queue string) (int64, error) {
+	conn, ok := q.shared.cfg.Connections[connection]
+	if !ok {
+		return 0, fmt.Errorf("queue: there is no queue connection named %q", connection)
+	}
+
+	return conn.Driver.Clear(ctx, cmpOr(queue, conn.Queue))
+}
+
+// QueueOf names the default queue of a connection, and reports whether the
+// connection exists.
+func (q *Queue) QueueOf(connection string) (string, bool) {
+	conn, ok := q.shared.cfg.Connections[connection]
+
+	return cmpOr(conn.Queue, "default"), ok
+}
+
+// Failed returns where failed jobs are kept, or nil when none are.
+func (q *Queue) Failed() *FailedJobs {
+	return q.shared.cfg.Failed
+}
+
+// encode finds the job's type and encodes its data.
+func (q *Queue) encode(job any) (encoded, *definition, error) {
+	d, err := q.definitionOf(job)
+	if err != nil {
+		return encoded{}, nil, err
+	}
+	if !d.handle.IsValid() {
+		return encoded{}, nil, fmt.Errorf("queue: %s is a callback, not a job: give it to a batch's Then, Catch, or Finally, or a chain's Catch", d.typ)
+	}
+	data, err := json.Marshal(job)
+	if err != nil {
+		return encoded{}, nil, fmt.Errorf("queue: the job %s couldn't be encoded: %w", d.name, err)
+	}
+	e := encoded{ID: JobID(newID()), Job: d.name, Data: data, value: job}
+	if d.options.DebounceFor > 0 {
+		e.DebounceID = d.name
+		if d.debounceID != nil {
+			e.DebounceID = d.debounceID(job)
+		}
+	}
+
+	return e, d, nil
+}
+
+// encodeCallback encodes a batch's or chain's callback.
+func (q *Queue) encodeCallback(callback any) (encoded, error) {
+	d, err := q.definitionOf(callback)
+	if err != nil {
+		return encoded{}, err
+	}
+	data, err := json.Marshal(callback)
+	if err != nil {
+		return encoded{}, fmt.Errorf("queue: the callback %s couldn't be encoded: %w", d.name, err)
+	}
+
+	return encoded{ID: JobID(newID()), Job: d.name, Data: data, value: callback}, nil
+}
+
+func (q *Queue) definitionOf(job any) (*definition, error) {
+	d, ok := q.shared.byType[reflect.TypeOf(job)]
+	if !ok {
+		return nil, fmt.Errorf("queue: %T isn't a job the application knows: add %T{} to laravel.Options.Jobs", job, job)
+	}
+
+	return d, nil
+}
+
+// route returns the connection and queue a job goes to.
+func (q *Queue) route(d *definition) (connection, queue string) {
+	return q.routeTo(q.connection, cmpOr(q.queue, d.options.Queue))
+}
+
+// routeTo returns the connection a job named for connection goes to, and
+// its queue: queue, or else the connection's.
+func (q *Queue) routeTo(connection, queue string) (string, string) {
+	connection = cmpOr(connection, q.shared.cfg.Default)
+	own := q.shared.cfg.Connections[connection].Queue
+	if q.shared.testing {
+		connection = q.shared.cfg.Default
+	}
+
+	return connection, cmpOr(queue, own, q.shared.cfg.Connections[connection].Queue, "default")
+}
+
+// send pushes a payload, or runs it on the sync connection.
+func (q *Queue) send(ctx context.Context, p *payload, value any, connection, queue string, delay time.Duration) error {
+	if q.recorded(p, value, connection, queue, delay) {
+		return nil
+	}
+	driver := q.shared.cfg.Connections[connection].Driver
+	if driver == SyncDriver {
+		p.DebounceID = ""
+		return q.runOnce(ctx, p, connection, queue)
+	}
+	delay, claim, err := q.claimDebounce(ctx, p, delay)
+	if err != nil {
+		return err
+	}
+	data, err := p.encode()
+	if err == nil {
+		err = driver.Push(ctx, queue, data, delay)
+	}
+	if err != nil && claim != nil {
+		claim(ctx)
+	}
+
+	return err
+}
+
+func cmpOr(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+
+	return ""
+}

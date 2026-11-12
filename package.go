@@ -9,6 +9,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 )
 
@@ -45,8 +46,10 @@ type Registrar struct {
 	assets     map[string]fs.FS
 	commands   []Command
 
-	listeners []Listener
-	mailers   map[string]mail.Transport
+	listeners        []Listener
+	mailers          map[string]mail.Transport
+	jobs             []any
+	queueConnections map[string]queue.Connection
 
 	// problems are the mistakes found while the current package
 	// registers, such as a namespace another package has.
@@ -121,6 +124,19 @@ func (r *Registrar) Mailer(name string, transport mail.Transport) {
 	r.mailers[name] = transport
 }
 
+// Jobs adds the package's job and callback types, alongside
+// [Options.Jobs].
+func (r *Registrar) Jobs(jobs ...any) {
+	r.jobs = append(r.jobs, jobs...)
+}
+
+// QueueConnection adds a queue connection, such as one with the package's
+// own driver. A connection in [Options.QueueConnections] of the same name
+// replaces it.
+func (r *Registrar) QueueConnection(name string, connection queue.Connection) {
+	r.queueConnections[name] = connection
+}
+
 func (r *Registrar) namespace(kind string, into map[string]fs.FS, namespace string, files fs.FS) {
 	switch {
 	case namespace == "" || strings.ContainsAny(namespace, "/:."):
@@ -139,6 +155,8 @@ func register(packages []Package, env *config.Env, cfg *config.Config) (*Registr
 		env:    env,
 		cfg:    cfg,
 		assets: map[string]fs.FS{},
+
+		queueConnections: map[string]queue.Connection{},
 	}
 
 	var errs []error

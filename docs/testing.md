@@ -501,6 +501,8 @@ When a handler depends on an interface, pass a small type of your own that imple
 
 Laravel's own fakes plug into the options the same way. `eventtest.Fake(t, &options)` records the events the application dispatches instead of running their listeners, as [Testing events](events.md#testing-events) describes.
 
+To check which jobs a request dispatches without running them, [fake the queue](queues.md#testing).
+
 <a name="testing-without-the-application"></a>
 ## Testing without the application
 

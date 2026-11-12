@@ -1,0 +1,567 @@
+package queue
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"time"
+)
+
+// errorsTTL is how long the worker counts a job's errors for MaxErrors.
+const errorsTTL = 24 * time.Hour
+
+// JobInfo describes the job that a [JobProcessed] or [JobFailed] is about.
+type JobInfo struct {
+	ID         JobID
+	Name       string
+	Connection string
+	Queue      string
+	// Attempt is the run's number, starting at 1.
+	Attempt int
+}
+
+// JobProcessed follows each run of a job on a worker.
+type JobProcessed struct {
+	Job      JobInfo
+	Outcome  Outcome
+	Duration time.Duration
+}
+
+// JobFailed follows a job that fails for good on a worker.
+type JobFailed struct {
+	Job JobInfo
+	Err error
+}
+
+// A Worker runs the jobs of one connection. queue:work runs one.
+type Worker struct {
+	q          *Queue
+	connection string
+	driver     Driver
+}
+
+// Worker returns a worker for the connection named connection.
+func (q *Queue) Worker(connection string) (*Worker, error) {
+	conn, ok := q.shared.cfg.Connections[connection]
+	if !ok {
+		return nil, fmt.Errorf("queue: there is no queue connection named %q", connection)
+	}
+
+	return &Worker{q: q, connection: connection, driver: conn.Driver}, nil
+}
+
+// Reserve reserves the next job from the first of queues that has one, or
+// returns nil when none has.
+func (w *Worker) Reserve(ctx context.Context, queues []string) (Reserved, error) {
+	return w.driver.Reserve(ctx, queues)
+}
+
+// Processed is how a worker's run of a job ended.
+type Processed struct {
+	// Name is the job's name.
+	Name     string
+	Outcome  Outcome
+	Duration time.Duration
+	// Err is the run's error, when it failed.
+	Err error
+}
+
+// place is where a run came from.
+type place struct {
+	connection, queue string
+	number            int
+}
+
+// Process runs the reserved job once, then deletes, releases, or fails it
+// as its run asks. The error is a job that couldn't be settled, such as
+// when the database couldn't be reached.
+func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
+	started := time.Now()
+	p, err := decodePayload(job.Payload())
+	if err != nil {
+		return w.unreadable(ctx, job, err, started)
+	}
+	pl := place{connection: w.connection, queue: job.Queue(), number: job.Attempts()}
+	var options Options
+	if d, ok := w.q.shared.byName[p.Job]; ok {
+		options = d.options
+	}
+	var counted *errorCount
+	if options.MaxErrors > 0 {
+		counted = &errorCount{q: w.q, max: options.MaxErrors, id: p.ID}
+	}
+
+	res := w.exhausted(ctx, job, p, options, counted)
+	if res == nil {
+		stop := w.heartbeat(ctx, job)
+		ran := w.q.attempt(ctx, p, pl, options.timeout())
+		stop()
+		if counted != nil {
+			counted.finished(ctx)
+		}
+		res = &ran
+	}
+
+	outcome, err := w.settle(ctx, job, p, pl, options, counted, *res)
+	if err != nil {
+		return Processed{}, err
+	}
+	processed := Processed{Name: p.Job, Outcome: outcome, Duration: time.Since(started)}
+	if res.kind == ranFailed {
+		processed.Err = res.err
+	}
+	w.q.emit(ctx, JobProcessed{Job: info(p, pl), Outcome: outcome, Duration: processed.Duration})
+
+	return processed, nil
+}
+
+// exhausted fails a job that has run past its RetryFor or its Tries, or
+// that stopped its last worker on its last MaxErrors.
+func (w *Worker) exhausted(ctx context.Context, job Reserved, p *payload, options Options, counted *errorCount) *result {
+	if expired(p, options) {
+		r := failure(fmt.Errorf("queue: %s has run past its RetryFor", p.Job), false)
+		return &r
+	}
+	if options.RetryFor == 0 && job.Attempts() > options.tries() {
+		r := failure(fmt.Errorf("queue: %s has been attempted more than its %d Tries allow", p.Job, options.tries()), false)
+		return &r
+	}
+	if counted == nil || counted.started(ctx) {
+		return nil
+	}
+	w.q.shared.logger.WarnContext(ctx, "queue: the worker running this job stopped before it finished, which counts as an error", "job", p.Job)
+	if counted.exceeded(ctx) {
+		r := failure(fmt.Errorf("queue: %s stopped its worker, and that was the last of its %d MaxErrors", p.Job, counted.max), false)
+		return &r
+	}
+
+	return nil
+}
+
+func expired(p *payload, options Options) bool {
+	return options.RetryFor > 0 && p.DispatchedAt+int64(options.RetryFor/time.Second) <= time.Now().Unix()
+}
+
+// heartbeat renews the job's reservation every [Heartbeat] until stop is
+// called.
+func (w *Worker) heartbeat(ctx context.Context, job Reserved) (stop func()) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(Heartbeat)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				held, err := job.Renew(ctx)
+				switch {
+				case err != nil:
+					w.q.shared.logger.WarnContext(ctx, "queue: the job's reservation couldn't be renewed", "error", err)
+				case !held:
+					w.q.shared.logger.WarnContext(ctx, "queue: another worker took over this job after its reservation lapsed, so it may run twice")
+					return
+				}
+			}
+		}
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// settle carries out how the run ended.
+func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place, options Options, counted *errorCount, res result) (Outcome, error) {
+	ctx = context.WithoutCancel(ctx)
+	var outcome Outcome
+	switch res.kind {
+	case ranSucceeded:
+		outcome = Succeeded
+	case ranDeleted, ranSkipped:
+		outcome = Deleted
+	case ranDebounced:
+		outcome = Debounced
+	case ranReleased:
+		_, err := job.Release(ctx, res.delay)
+		return Released, err
+	case ranFailed:
+		if res.retry && !w.outOfRetries(ctx, job, p, options, counted) {
+			w.q.shared.logger.ErrorContext(ctx, res.err.Error(), "job", p.Job, "id", p.ID, "attempt", pl.number)
+			_, err := job.Release(ctx, options.backoff(job.Attempts()))
+			return Retrying, err
+		}
+		held, err := job.Delete(ctx)
+		if err != nil {
+			return Failed, err
+		}
+		if held {
+			w.q.failForGood(ctx, p, pl, res.err, job.Payload())
+		}
+		if counted != nil {
+			counted.forget(ctx)
+		}
+
+		return Failed, nil
+	}
+	_, err := job.Delete(ctx)
+	if counted != nil {
+		counted.forget(ctx)
+	}
+
+	return outcome, err
+}
+
+func (w *Worker) outOfRetries(ctx context.Context, job Reserved, p *payload, options Options, counted *errorCount) bool {
+	if options.RetryFor > 0 {
+		if expired(p, options) {
+			return true
+		}
+	} else if job.Attempts() >= options.tries() {
+		return true
+	}
+
+	return counted != nil && counted.exceeded(ctx)
+}
+
+// unreadable fails a job whose payload can't be read.
+func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, started time.Time) (Processed, error) {
+	var stored struct {
+		ID  JobID  `json:"id"`
+		Job string `json:"job"`
+	}
+	_ = json.Unmarshal(job.Payload(), &stored)
+	name := cmpOr(stored.Job, "an unreadable job")
+	held, deleteErr := job.Delete(ctx)
+	if deleteErr != nil {
+		return Processed{}, deleteErr
+	}
+	if held {
+		w.q.recordFailed(ctx, FailedJob{
+			ID: JobID(cmpOr(string(stored.ID), newID())), Connection: w.connection, Queue: job.Queue(),
+			Payload: job.Payload(), Error: err.Error(), FailedAt: time.Now(),
+		})
+		w.q.shared.logger.ErrorContext(ctx, err.Error(), "job", name)
+	}
+
+	return Processed{Name: name, Outcome: Failed, Duration: time.Since(started), Err: err}, nil
+}
+
+// failForGood keeps the job with the failed jobs, ends its chain and batch,
+// runs its Failed method, and reports the error.
+func (q *Queue) failForGood(ctx context.Context, p *payload, pl place, err error, stored []byte) {
+	q.recordFailed(ctx, FailedJob{ID: p.ID, Connection: pl.connection, Queue: pl.queue, Payload: stored, Error: err.Error(), FailedAt: time.Now()})
+	q.failChainAndBatch(ctx, p, err)
+	q.runFailed(ctx, p, pl, err)
+	q.emit(ctx, JobFailed{Job: info(p, pl), Err: err})
+	q.shared.logger.ErrorContext(ctx, err.Error(), "job", p.Job, "id", p.ID, "attempt", pl.number)
+}
+
+func (q *Queue) recordFailed(ctx context.Context, job FailedJob) {
+	failed := q.shared.cfg.Failed
+	if failed == nil {
+		return
+	}
+	if err := failed.record(ctx, job); err != nil {
+		q.shared.logger.ErrorContext(ctx, "queue: a failed job couldn't be kept: "+err.Error(), "job", job.Name())
+	}
+}
+
+// failChainAndBatch calls the chain's Catch callbacks, and records the job
+// as failed in its batch.
+func (q *Queue) failChainAndBatch(ctx context.Context, p *payload, err error) {
+	q.callBatch(ctx, p.Chain.Catch, "Catch", nil, err)
+	if p.Batch == "" {
+		return
+	}
+	if recordErr := q.recordMember(ctx, p, memberFailed, p.Chain.memberIDs(), nil, err); recordErr != nil {
+		q.shared.logger.ErrorContext(ctx, "queue: the job's failure couldn't be recorded in its batch: "+recordErr.Error(), "job", p.Job, "batch", p.Batch)
+	}
+}
+
+// runFailed runs the job's Failed method, within the job's timeout.
+func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) {
+	d, ok := q.shared.byName[p.Job]
+	if !ok || !d.failed.IsValid() {
+		return
+	}
+	job, decodeErr := d.decode(p.Data)
+	if decodeErr != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeoutCause(ctx, d.options.timeout(), &TimeoutError{Timeout: d.options.timeout()})
+	defer cancel()
+	ctx = context.WithValue(ctx, attemptKey{}, &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q})
+	if hookErr := call(d.failed, job, ctx, q.shared.app, reflect.ValueOf(&err).Elem()); hookErr != nil {
+		q.shared.logger.ErrorContext(ctx, "queue: the job's Failed method failed: "+hookErr.Error(), "job", p.Job, "id", p.ID)
+	}
+}
+
+// attempt runs one attempt of the job: its middleware and Handle, then the
+// rest of its chain and its batch's bookkeeping.
+func (q *Queue) attempt(ctx context.Context, p *payload, pl place, timeout time.Duration) result {
+	if p.Batch != "" && q.shared.cfg.Batches != nil {
+		cancelled, err := q.shared.cfg.Batches.cancelled(ctx, p.Batch)
+		switch {
+		case err != nil:
+			return failure(err, true)
+		case cancelled:
+			res := result{kind: ranSkipped}
+			if err := q.recordMember(ctx, p, memberSkipped, p.Chain.memberIDs(), nil, nil); err != nil {
+				return failure(err, true)
+			}
+
+			return res
+		}
+	}
+
+	res, a := q.run(ctx, p, pl, timeout)
+	if res.kind != ranSucceeded && res.kind != ranDeleted {
+		return res
+	}
+	if err := q.continueChain(ctx, p, a); err != nil {
+		return failure(err, true)
+	}
+
+	return res
+}
+
+// run decodes the job and runs its middleware and Handle.
+func (q *Queue) run(ctx context.Context, p *payload, pl place, timeout time.Duration) (result, *Attempt) {
+	d, ok := q.shared.byName[p.Job]
+	if !ok {
+		return failure(&UnknownJobError{Job: p.Job}, false), nil
+	}
+	if q.superseded(ctx, p) {
+		return result{kind: ranDebounced}, nil
+	}
+	job, err := d.decode(p.Data)
+	if err != nil {
+		return failure(err, false), nil
+	}
+	a := &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}
+
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, &TimeoutError{Timeout: timeout})
+	defer cancel()
+	ctx = context.WithValue(ctx, attemptKey{}, a)
+
+	err = runSafely(ctx, func(ctx context.Context) error {
+		next := func(ctx context.Context) error { return call(d.handle, job, ctx, q.shared.app) }
+		if d.middleware.IsValid() {
+			middleware := d.middleware.Call([]reflect.Value{reflect.ValueOf(job), q.shared.app})[0].Interface().([]Middleware)
+			for _, m := range slices.Backward(middleware) {
+				inner := next
+				next = func(ctx context.Context) error { return m(ctx, inner) }
+			}
+		}
+
+		return next(ctx)
+	})
+	if err != nil && context.Cause(ctx) != nil && errors.Is(err, ctx.Err()) {
+		err = context.Cause(ctx)
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.errs) > 0 && err == nil {
+		err = errors.Join(a.errs...)
+	}
+
+	return ended(err), a
+}
+
+func runSafely(ctx context.Context, fn func(ctx context.Context) error) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = newPanicError(recovered)
+		}
+	}()
+
+	return fn(ctx)
+}
+
+// continueChain dispatches the next step of the job's chain, with the jobs
+// it added, and records its success in its batch.
+func (q *Queue) continueChain(ctx context.Context, p *payload, a *Attempt) error {
+	rest := p.Chain
+	var added []link
+	cancel := false
+	if a != nil {
+		a.mu.Lock()
+		rest.Jobs = slices.Concat(a.prepended, p.Chain.Jobs, a.appended)
+		added, cancel = a.added, a.cancel
+		a.mu.Unlock()
+	}
+
+	if p.Batch != "" {
+		store := q.shared.cfg.Batches
+		if store == nil {
+			return errNoBatches
+		}
+		if cancel {
+			if err := store.cancel(ctx, p.Batch); err != nil {
+				return err
+			}
+		}
+		var addedMembers []chain
+		for _, l := range added {
+			if l.Batch != nil {
+				return errors.New("queue: a batch can't hold another batch")
+			}
+			addedMembers = append(addedMembers, chain{Jobs: []link{l}, Connection: p.Chain.Connection, Queue: p.Chain.Queue})
+		}
+		if len(addedMembers) > 0 {
+			ids := make([]string, len(addedMembers))
+			for i, m := range addedMembers {
+				ids[i] = m.Jobs[0].memberID()
+			}
+			if err := store.add(ctx, p.Batch, ids); err != nil {
+				return err
+			}
+		}
+		var joined []string
+		for _, l := range rest.Jobs {
+			if !slices.Contains(p.Chain.memberIDs(), l.memberID()) {
+				joined = append(joined, l.memberID())
+			}
+		}
+		for _, m := range addedMembers {
+			if err := q.dispatchChain(ctx, m, p.Batch, 0); err != nil {
+				return err
+			}
+		}
+		if err := q.dispatchChain(ctx, rest, p.Batch, 0); err != nil {
+			return err
+		}
+
+		return q.recordMember(ctx, p, memberSucceeded, nil, joined, nil)
+	}
+
+	return q.dispatchChain(ctx, rest, "", 0)
+}
+
+// recordMember records how a member of a batch ended, and calls the
+// callbacks that makes due.
+func (q *Queue) recordMember(ctx context.Context, p *payload, to memberStatus, rest, joined []string, failure error) error {
+	store := q.shared.cfg.Batches
+	if store == nil {
+		return errNoBatches
+	}
+	due, err := store.record(ctx, p.Batch, string(p.ID), to, rest, joined)
+	if err != nil || due == nil {
+		return err
+	}
+	batch, _, err := store.Find(ctx, p.Batch)
+	if err != nil {
+		return err
+	}
+	if due.catch {
+		q.callBatch(ctx, due.options.Catch, "Catch", batch, failure)
+	}
+	if due.then {
+		q.callBatch(ctx, due.options.Then, "Then", batch, nil)
+	}
+	if due.finally {
+		q.callBatch(ctx, due.options.Finally, "Finally", batch, nil)
+		if !due.cancelled {
+			return q.continueAfter(ctx, due.options)
+		}
+	}
+
+	return nil
+}
+
+// runOnce runs a job on the sync connection: one attempt, then its Failed
+// method when it fails. It returns the job's error.
+func (q *Queue) runOnce(ctx context.Context, p *payload, connection, queue string) error {
+	pl := place{connection: connection, queue: queue, number: 1}
+	var timeout time.Duration = defaultTimeout
+	if d, ok := q.shared.byName[p.Job]; ok {
+		timeout = d.options.timeout()
+	}
+	res := q.attempt(ctx, p, pl, timeout)
+	if res.kind != ranFailed {
+		return nil
+	}
+	q.failChainAndBatch(ctx, p, res.err)
+	q.runFailed(ctx, p, pl, res.err)
+
+	return res.err
+}
+
+func info(p *payload, pl place) JobInfo {
+	return JobInfo{ID: p.ID, Name: p.Job, Connection: pl.connection, Queue: pl.queue, Attempt: pl.number}
+}
+
+func (q *Queue) emit(ctx context.Context, event any) {
+	if q.shared.cfg.Events == nil {
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			q.shared.logger.ErrorContext(ctx, newPanicError(recovered).Error())
+		}
+	}()
+	q.shared.cfg.Events(ctx, event)
+}
+
+// errorCount counts a job's errors in the cache, for MaxErrors. A run that
+// starts while the last one's marker is still set means the last worker
+// stopped before it finished, which counts as an error.
+type errorCount struct {
+	q   *Queue
+	max int
+	id  JobID
+}
+
+func (e *errorCount) keys() (count, running string) {
+	return "laravel:job-errors:" + string(e.id), "laravel:job-running:" + string(e.id)
+}
+
+func (e *errorCount) started(ctx context.Context) bool {
+	_, running := e.keys()
+	added, err := e.q.shared.cache.Add(ctx, running, true, errorsTTL)
+	if err != nil {
+		e.warn(ctx, err)
+		return true
+	}
+
+	return added
+}
+
+func (e *errorCount) finished(ctx context.Context) {
+	_, running := e.keys()
+	if err := e.q.shared.cache.Forget(ctx, running); err != nil {
+		e.warn(ctx, err)
+	}
+}
+
+func (e *errorCount) exceeded(ctx context.Context) bool {
+	count, _ := e.keys()
+	n, err := e.q.shared.cache.IncrementOrAdd(ctx, count, 1, errorsTTL)
+	if err != nil {
+		e.warn(ctx, err)
+		return false
+	}
+
+	return n >= int64(e.max)
+}
+
+func (e *errorCount) forget(ctx context.Context) {
+	count, running := e.keys()
+	for _, key := range []string{count, running} {
+		if err := e.q.shared.cache.Forget(ctx, key); err != nil {
+			e.warn(ctx, err)
+		}
+	}
+}
+
+func (e *errorCount) warn(ctx context.Context, err error) {
+	e.q.shared.logger.WarnContext(ctx, "queue: a job's errors couldn't be counted in the cache", "error", err)
+}
