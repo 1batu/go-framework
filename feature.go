@@ -3,7 +3,6 @@ package laravel
 import (
 	"context"
 	"flag"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -50,9 +49,9 @@ func (p *featurePurgeCommand) Run(ctx context.Context, app *App, c *console.Cons
 				continue
 			}
 			if similar := similarFeature(features, name); similar != "" {
-				c.Warn(fmt.Sprintf("Feature `%s` isn't defined or stored. Did you mean `%s`?", name, similar))
+				c.Warnf("Feature `%s` isn't defined or stored. Did you mean `%s`?", name, similar)
 			} else {
-				c.Warn(fmt.Sprintf("Feature `%s` isn't defined or stored.", name))
+				c.Warnf("Feature `%s` isn't defined or stored.", name)
 			}
 		}
 	}
@@ -75,9 +74,9 @@ func (p *featurePurgeCommand) Run(ctx context.Context, app *App, c *console.Cons
 		c.Warn("The `memory` feature store only reaches this process, so other processes keep their values.")
 	}
 	if len(names) == 1 {
-		c.Success(fmt.Sprintf("Feature `%s` purged.", names[0]))
+		c.Successf("Feature `%s` purged.", names[0])
 	} else {
-		c.Success(fmt.Sprintf("%d features purged.", len(names)))
+		c.Successf("%d features purged.", len(names))
 	}
 
 	return nil

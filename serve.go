@@ -3,7 +3,6 @@ package laravel
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -77,7 +76,7 @@ func (a *App) serve(ctx context.Context, addr string, c *console.Console) error 
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 
-	c.Info(fmt.Sprintf("Server running at `http://%s`. Press Ctrl+C to stop.", listener.Addr()))
+	c.Infof("Server running at `http://%s`. Press Ctrl+C to stop.", listener.Addr())
 
 	select {
 	case err := <-served:
@@ -89,7 +88,7 @@ func (a *App) serve(ctx context.Context, addr string, c *console.Console) error 
 	release()
 
 	timeout := a.Config().Server.ShutdownTimeout
-	c.Info(fmt.Sprintf("Stopping. Waiting up to %s for requests in progress.", timeout))
+	c.Infof("Stopping. Waiting up to %s for requests in progress.", timeout)
 	a.stop()
 
 	deadline, cancel := context.WithTimeout(context.Background(), timeout)
@@ -104,7 +103,7 @@ func (a *App) serve(ctx context.Context, addr string, c *console.Console) error 
 		server.Shutdown(moment)
 		server.Close()
 
-		c.Warn(fmt.Sprintf("Stopped with work still in progress after %s.", timeout))
+		c.Warnf("Stopped with work still in progress after %s.", timeout)
 	}
 
 	return nil

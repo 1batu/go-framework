@@ -13,7 +13,7 @@
 //		if err != nil {
 //			return err
 //		}
-//		c.Success(fmt.Sprintf("Deleted %d drafts.", deleted))
+//		c.Successf("Deleted %d drafts.", deleted)
 //
 //		return nil
 //	}
@@ -127,6 +127,10 @@ func (c *Console) Line(text string) {
 	io.WriteString(c.Stdout(), text+"\n")
 }
 
+// Linef writes text formatted as fmt.Sprintf formats it, and a newline, to
+// standard output.
+func (c *Console) Linef(format string, args ...any) { c.Line(fmt.Sprintf(format, args...)) }
+
 // Table writes rows to standard output as aligned columns under the
 // headers. Each row has a cell for each header.
 func (c *Console) Table(headers []string, rows [][]string) {
@@ -163,6 +167,30 @@ func (c *Console) Verbose(message string) {
 		io.WriteString(c.stderr, terminal.Muted.Paint(message, c.colors.stderr)+"\n")
 	}
 }
+
+// Infof writes a neutral message formatted as fmt.Sprintf formats it, as
+// [Console.Info] does:
+//
+//	c.Infof("Importing %d users.", len(users))
+func (c *Console) Infof(format string, args ...any) { c.Info(fmt.Sprintf(format, args...)) }
+
+// Successf writes a formatted message that the work is done, as
+// [Console.Success] does.
+func (c *Console) Successf(format string, args ...any) { c.Success(fmt.Sprintf(format, args...)) }
+
+// Stepf writes a formatted message that a step is under way, as
+// [Console.Step] does.
+func (c *Console) Stepf(format string, args ...any) { c.Step(fmt.Sprintf(format, args...)) }
+
+// Warnf writes a formatted warning, as [Console.Warn] does.
+func (c *Console) Warnf(format string, args ...any) { c.Warn(fmt.Sprintf(format, args...)) }
+
+// Errorf writes a formatted failure, as [Console.Error] does.
+func (c *Console) Errorf(format string, args ...any) { c.Error(fmt.Sprintf(format, args...)) }
+
+// Verbosef writes a formatted detail that only -v shows, as
+// [Console.Verbose] does.
+func (c *Console) Verbosef(format string, args ...any) { c.Verbose(fmt.Sprintf(format, args...)) }
 
 func (c *Console) message(marker string, tone terminal.Tone, message string) {
 	c.write(c.Stderr(), marker, tone, message)

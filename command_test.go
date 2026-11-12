@@ -603,7 +603,7 @@ func (q *quotesCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (q *quotesCommand) Run(_ context.Context, app *App, c *console.Console) error {
-	c.Line(fmt.Sprintf("%s quotes by %q about %v", app.Config().App.Name, q.author, c.Args))
+	c.Linef("%s quotes by %q about %v", app.Config().App.Name, q.author, c.Args)
 
 	return nil
 }

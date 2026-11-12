@@ -100,7 +100,7 @@ func (w *queueWorkCommand) Run(ctx context.Context, app *App, c *console.Console
 	for i, name := range queues {
 		named[i] = fmt.Sprintf("`%s:%s`", connection, name)
 	}
-	c.Info(fmt.Sprintf("Processing jobs from %s. Press Ctrl+C to stop.", strings.Join(named, ", ")))
+	c.Infof("Processing jobs from %s. Press Ctrl+C to stop.", strings.Join(named, ", "))
 
 	var deadline time.Time
 	if w.maxTime > 0 {
@@ -157,7 +157,7 @@ loop:
 			}
 			errorWait = min(max(cmp.Or(errorWait*2, sleep), time.Second), maxErrorWait)
 			printing.Lock()
-			c.Error(fmt.Sprintf("couldn't reserve a job, trying again in %s: %v", terminal.Elapsed(errorWait), err))
+			c.Errorf("couldn't reserve a job, trying again in %s: %v", terminal.Elapsed(errorWait), err)
 			printing.Unlock()
 			wait(errorWait)
 		case job == nil:
@@ -184,7 +184,7 @@ loop:
 		if n == 1 {
 			c.Info("Waiting for 1 running job to finish.")
 		} else {
-			c.Info(fmt.Sprintf("Waiting for %d running jobs to finish.", n))
+			c.Infof("Waiting for %d running jobs to finish.", n)
 		}
 		printing.Unlock()
 	}
@@ -199,7 +199,7 @@ func (w *queueWorkCommand) process(ctx context.Context, worker *queue.Worker, jo
 	printing.Lock()
 	defer printing.Unlock()
 	if err != nil {
-		c.Error(fmt.Sprintf("a job couldn't be settled: %v", err))
+		c.Errorf("a job couldn't be settled: %v", err)
 		return
 	}
 
@@ -262,9 +262,9 @@ func (s *workerSignals) check(ctx context.Context, c *console.Console, printing 
 			s.paused[i] = paused
 			printing.Lock()
 			if paused {
-				c.Info(fmt.Sprintf("Queue `%s` paused.", name))
+				c.Infof("Queue `%s` paused.", name)
 			} else {
-				c.Info(fmt.Sprintf("Queue `%s` resumed.", name))
+				c.Infof("Queue `%s` resumed.", name)
 			}
 			printing.Unlock()
 		}
@@ -304,11 +304,11 @@ func (q *queueClearCommand) Run(ctx context.Context, app *App, c *console.Consol
 	case err != nil:
 		return err
 	case deleted == 0:
-		c.Info(fmt.Sprintf("No jobs found on `%s:%s`.", connection, name))
+		c.Infof("No jobs found on `%s:%s`.", connection, name)
 	case deleted == 1:
-		c.Success(fmt.Sprintf("1 job cleared from `%s:%s`.", connection, name))
+		c.Successf("1 job cleared from `%s:%s`.", connection, name)
 	default:
-		c.Success(fmt.Sprintf("%d jobs cleared from `%s:%s`.", deleted, connection, name))
+		c.Successf("%d jobs cleared from `%s:%s`.", deleted, connection, name)
 	}
 
 	return nil
@@ -321,7 +321,7 @@ func sharedCache(app *App, c *console.Console) (*cache.Cache, error) {
 	case cache.DiscardStore, *cache.DiscardStore:
 		return nil, fmt.Errorf("the cache store `%s` keeps nothing, so no worker would see this; set `CACHE_STORE` to a shared store, such as `database`", app.Config().Cache.Store)
 	case *cache.MemoryStore:
-		c.Warn(fmt.Sprintf("The `%s` cache store only reaches this process. Set `CACHE_STORE` to a shared store, such as `database`.", app.Config().Cache.Store))
+		c.Warnf("The `%s` cache store only reaches this process. Set `CACHE_STORE` to a shared store, such as `database`.", app.Config().Cache.Store)
 	}
 
 	return app.Cache(), nil
@@ -527,16 +527,16 @@ func (*queueRetryCommand) Run(ctx context.Context, app *App, c *console.Console)
 	}
 
 	for _, id := range missing {
-		c.Error(fmt.Sprintf("no failed job has the ID `%s`", id))
+		c.Errorf("no failed job has the ID `%s`", id)
 		failing = true
 	}
 	for _, job := range jobs {
 		if err := app.Queue().Retry(ctx, job); err != nil {
-			c.Error(fmt.Sprintf("failed job `%s` couldn't be retried: %v", job.ID, err))
+			c.Errorf("failed job `%s` couldn't be retried: %v", job.ID, err)
 			failing = true
 			continue
 		}
-		c.Success(fmt.Sprintf("Failed job `%s` retried.", job.ID))
+		c.Successf("Failed job `%s` retried.", job.ID)
 	}
 	if failing {
 		return console.Exit(1)
@@ -550,7 +550,7 @@ func (*queueRetryCommand) Run(ctx context.Context, app *App, c *console.Console)
 func retryFromCloud(ctx context.Context, app *App, c *console.Console, url string) bool {
 	cloud, ok := app.Config().Queue.Connections["cloud"]
 	if !ok || cloud.Driver != "cloud" {
-		c.Error(fmt.Sprintf("no failed job has the ID `%s`", url))
+		c.Errorf("no failed job has the ID `%s`", url)
 		return false
 	}
 	encrypter, err := app.kernel.Encrypter()
@@ -564,19 +564,19 @@ func retryFromCloud(ctx context.Context, app *App, c *console.Console, url strin
 		return false
 	}
 	if len(jobs) == 0 {
-		c.Error(fmt.Sprintf("no failed jobs were found at `%s`", url))
+		c.Errorf("no failed jobs were found at `%s`", url)
 		return false
 	}
 
 	retried := true
 	for _, job := range jobs {
 		if err := app.Queue().Retry(ctx, job); err != nil {
-			c.Error(fmt.Sprintf("failed job `%s` couldn't be retried: %v", job.ID, err))
+			c.Errorf("failed job `%s` couldn't be retried: %v", job.ID, err)
 			retried = false
 			continue
 		}
 		sqsqueue.Retried(ctx, cloud.Cloud, app.kernel.Logger, job)
-		c.Success(fmt.Sprintf("Failed job `%s` retried.", job.ID))
+		c.Successf("Failed job `%s` retried.", job.ID)
 	}
 
 	return retried
@@ -607,7 +607,7 @@ func (*queueForgetCommand) Run(ctx context.Context, app *App, c *console.Console
 	case !forgotten:
 		return fmt.Errorf("no failed job has the ID `%s`", c.Args[0])
 	}
-	c.Success(fmt.Sprintf("Failed job `%s` deleted.", c.Args[0]))
+	c.Successf("Failed job `%s` deleted.", c.Args[0])
 
 	return nil
 }
@@ -640,7 +640,7 @@ func (f *queueFlushCommand) Run(ctx context.Context, app *App, c *console.Consol
 	case deleted == 1:
 		c.Success("1 failed job deleted.")
 	default:
-		c.Success(fmt.Sprintf("%d failed jobs deleted.", deleted))
+		c.Successf("%d failed jobs deleted.", deleted)
 	}
 
 	return nil
@@ -664,11 +664,11 @@ func (*queueRetryBatchCommand) Run(ctx context.Context, app *App, c *console.Con
 	case err != nil:
 		return err
 	case retried == 0:
-		c.Info(fmt.Sprintf("Batch `%s` has no failed jobs.", c.Args[0]))
+		c.Infof("Batch `%s` has no failed jobs.", c.Args[0])
 	case retried == 1:
-		c.Success(fmt.Sprintf("1 failed job of batch `%s` retried.", c.Args[0]))
+		c.Successf("1 failed job of batch `%s` retried.", c.Args[0])
 	default:
-		c.Success(fmt.Sprintf("%d failed jobs of batch `%s` retried.", retried, c.Args[0]))
+		c.Successf("%d failed jobs of batch `%s` retried.", retried, c.Args[0])
 	}
 
 	return nil
@@ -706,7 +706,7 @@ func (p *queuePruneBatchesCommand) Run(ctx context.Context, app *App, c *console
 	case deleted == 1:
 		c.Success("1 batch pruned.")
 	default:
-		c.Success(fmt.Sprintf("%d batches pruned.", deleted))
+		c.Successf("%d batches pruned.", deleted)
 	}
 
 	return nil

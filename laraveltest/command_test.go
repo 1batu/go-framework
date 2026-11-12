@@ -39,7 +39,7 @@ func (u *createUser) Run(ctx context.Context, app *laravel.App, c *console.Conso
 		return console.Exit(3)
 	}
 
-	c.Line(fmt.Sprintf("%s (admin: %t) in %s", name, u.admin, app.Config().App.Env))
+	c.Linef("%s (admin: %t) in %s", name, u.admin, app.Config().App.Env)
 	c.Success("User created.")
 
 	return nil

@@ -179,7 +179,7 @@ func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Conso
 		return err
 	}
 
-	c.Success(fmt.Sprintf("Deleted %d drafts.", deleted))
+	c.Successf("Deleted %d drafts.", deleted)
 
 	return nil
 }
@@ -238,7 +238,7 @@ To exit with another status, such as for a check that found problems, return `co
 
 ```go
 if len(problems) > 0 {
-	c.Error(fmt.Sprintf("%d posts have broken links.", len(problems)))
+	c.Errorf("%d posts have broken links.", len(problems))
 
 	return console.Exit(3)
 }
@@ -297,6 +297,13 @@ c.Table([]string{"Name", "Email"}, [][]string{
 	{"Taylor", "taylor@laravel.com"},
 	{"Abigail", "abigail@laravel.com"},
 })
+```
+
+Each method has a version ending in `f` that formats its message as `fmt.Sprintf` does:
+
+```go
+c.Successf("Imported %d users.", imported)
+c.Linef("%d rows skipped", skipped)
 ```
 
 For a library that writes to an `io.Writer`, such as an `encoding/csv` writer, pass it `c.Stdout()`.
@@ -388,7 +395,7 @@ func (i *ImportUsers) Run(ctx context.Context, app *laravel.App, c *console.Cons
 
 	for n, user := range users {
 		if ctx.Err() != nil {
-			c.Warn(fmt.Sprintf("Stopped after %d users. Run the command again to import the rest.", n))
+			c.Warnf("Stopped after %d users. Run the command again to import the rest.", n)
 
 			return nil
 		}

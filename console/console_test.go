@@ -130,3 +130,25 @@ func TestVerboseShowsDetail(t *testing.T) {
 		t.Errorf("Table printed %q, want %q", stdout.String(), want)
 	}
 }
+
+func TestFormattedMessages(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := console.New(nil, &stdout, &stderr)
+	c.Verbosity = console.Verbose
+
+	c.Linef("%d users", 3)
+	c.Infof("Importing %s.", "users.csv")
+	c.Successf("Imported %d users.", 3)
+	c.Stepf("Step %d", 2)
+	c.Warnf("Skipped %q.", "bad row")
+	c.Errorf("row %d failed", 7)
+	c.Verbosef("read %d bytes", 120)
+
+	if want := "3 users\n"; stdout.String() != want {
+		t.Errorf("Linef printed %q, want %q", stdout.String(), want)
+	}
+	want := "Importing users.csv.\nImported 3 users.\nStep 2\nSkipped \"bad row\".\nrow 7 failed\nread 120 bytes\n"
+	if stderr.String() != want {
+		t.Errorf("the messages were %q, want %q", stderr.String(), want)
+	}
+}
