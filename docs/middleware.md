@@ -14,7 +14,6 @@
     - [Customizing the defaults](#customizing-the-defaults)
     - [Trusting proxies](#trusting-proxies)
     - [Trusting hosts](#trusting-hosts)
-- [Limits and timeouts](#limits-and-timeouts)
 - [Rate limiting](#rate-limiting)
 - [Cache headers](#cache-headers)
 - [Standard middleware](#standard-middleware)
@@ -22,33 +21,44 @@
 <a name="introduction"></a>
 ## Introduction
 
-Some work belongs to many routes at once, such as checking that the visitor has signed in, or adding a header to every response. Middleware runs around a handler, so you write that work once and choose the routes it applies to. A middleware that checks for a signed-in visitor redirects everyone else to the login page, and lets the request through when the visitor has signed in.
+Some work belongs to many routes at once, such as checking that the visitor has signed in, or adding a header to every response. Middleware runs around a handler, so you write that work once and choose the routes it applies to. For example, Laravel's `auth.Authenticate` middleware sends visitors who haven't signed in to the login page, and lets the request through when the visitor has signed in.
 
-Laravel includes the middleware most applications need, such as sessions, encrypted cookies, and CSRF protection. This page shows how to write your own and how to change [the defaults](#laravels-default-middleware).
+Laravel includes the middleware most applications need, such as sessions, encrypted cookies, CSRF protection, and [authentication](authentication.md#protecting-routes). This page shows how to write your own and how to change [the defaults](#laravels-default-middleware). The limits on a request's body and the time a route may take are settings of the route rather than middleware, as [request limits](routing.md#request-limits) and [timeouts](routing.md#timeouts) show.
 
 <a name="defining-middleware"></a>
 ## Defining middleware
 
-A middleware receives the request and a `next` function that calls the rest of the application. Put each one in the package of the feature it belongs to, such as `app/auth`, so a route reads `auth.Required{}`. This one redirects visitors who haven't signed in, and lets everyone else through:
+A middleware receives the request and a `next` function that calls the rest of the application. Put each one in the package of the feature it belongs to, such as `app/billing`, so a route reads `billing.Subscribed{}`. This one sends users without a subscription to the pricing page, and lets everyone else through:
 
 ```go
-package auth
+package billing
 
-import "github.com/laravel/go-framework/web"
+import (
+	"github.com/laravel/go-framework/web"
 
-// Required redirects visitors who haven't signed in to the login page.
-type Required struct{}
+	"app/models"
+	"app/store"
+)
 
-func (Required) Handle(r *web.Request, next web.Next) *web.Response {
-	if !r.Session().Has("user_id") {
-		return web.Redirect("/login")
+// Subscribed sends users without an active subscription to the pricing page.
+type Subscribed struct{}
+
+func (Subscribed) Handle(r *web.Request, next web.Next) *web.Response {
+	user := r.User[models.User]()
+
+	subscribed, err := store.HasSubscription(r.Context(), user.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !subscribed {
+		return web.Redirect("/pricing")
 	}
 
 	return next(r)
 }
 ```
 
-Any type with this `Handle` method is a middleware. It may answer without calling `next`, as `Required` does with its redirect, or fail with `web.Fail(err)`, which Laravel turns into an [error response](errors.md) as it does for a handler. Otherwise it calls `next` to pass the request on. To hand the handler a value, such as the account a subdomain names, put it in the request's context, as [adding values of your own](context.md#adding-values-of-your-own) shows.
+Any type with this `Handle` method is a middleware. It may answer without calling `next`, as `Subscribed` does with its redirect, or fail with `web.Fail(err)`, which Laravel turns into an [error response](errors.md) as it does for a handler. Otherwise it calls `next` to pass the request on. To hand the handler a value, such as the account a subdomain names, put it in the request's context, as [adding values of your own](context.md#adding-values-of-your-own) shows.
 
 When a middleware needs no type of its own, write it as a function and convert it with `web.MiddlewareFunc`:
 
@@ -63,25 +73,33 @@ route.Middleware(web.MiddlewareFunc(noIndex)).Get("/preview", preview.Show)
 <a name="middleware-with-settings"></a>
 ### Middleware with settings
 
-A middleware that takes settings holds them in its fields. This one answers with a `403` unless the signed-in user has a role:
+A middleware that takes settings holds them in its fields. This one answers with a `403` unless the signed-in user's plan is the one it names:
 
 ```go
-package auth
+package billing
 
 import (
 	"net/http"
 
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
+
+	"app/models"
+	"app/store"
 )
 
-// Role forbids visitors whose role isn't Name.
-type Role struct {
+// Plan forbids users whose plan isn't Name.
+type Plan struct {
 	Name string
 }
 
-func (m Role) Handle(r *web.Request, next web.Next) *web.Response {
-	if role, _ := session.Value[string](r.Session(), "role"); role != m.Name {
+func (m Plan) Handle(r *web.Request, next web.Next) *web.Response {
+	user := r.User[models.User]()
+
+	plan, err := store.PlanOf(r.Context(), user.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if plan != m.Name {
 		return web.Abort(http.StatusForbidden)
 	}
 
@@ -89,10 +107,12 @@ func (m Role) Handle(r *web.Request, next web.Next) *web.Response {
 }
 ```
 
-The route sets the fields where it uses the middleware:
+The route sets the fields where it uses the middleware. Both of these middleware read the signed-in user, so they run after `auth.Authenticate`:
 
 ```go
-route.Middleware(auth.Required{}, auth.Role{Name: "editor"}).Put("/posts/{post}", posts.Update)
+import "github.com/laravel/go-framework/auth"
+
+route.Middleware(auth.Authenticate{}, billing.Plan{Name: "team"}).Get("/team/members", members.Index)
 ```
 
 <a name="middleware-and-responses"></a>
@@ -167,22 +187,22 @@ To run middleware on one route, chain `Middleware` onto it:
 
 ```go
 import (
+	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/routing"
 
-	"app/auth"
 	"app/handlers/profile"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
-	route.Get("/profile", profile.Show).Middleware(auth.Required{})
+	route.Get("/profile", profile.Show).Middleware(auth.Authenticate{})
 }
 ```
 
 To run it on several routes, ask the router for a [group](routing.md#route-groups) that has it:
 
 ```go
-account := route.Middleware(auth.Required{})
+account := route.Middleware(auth.Authenticate{})
 
 account.Get("/profile", profile.Show)
 account.Get("/invoices", invoices.Index)
@@ -203,11 +223,11 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 A group of your own needs no registration. Write a function that returns the list, and pass it to `Middleware`:
 
 ```go
-func admin() []web.Middleware {
-	return []web.Middleware{auth.Required{}, auth.Role{Name: "admin"}}
+func subscribers() []web.Middleware {
+	return []web.Middleware{auth.Authenticate{}, auth.EnsureEmailIsVerified{}, billing.Subscribed{}}
 }
 
-route.Prefix("/admin").Middleware(admin()...).Group(func(route *routing.Router) {
+route.Prefix("/reports").Middleware(subscribers()...).Group(func(route *routing.Router) {
 	// ...
 })
 ```
@@ -218,22 +238,22 @@ route.Prefix("/admin").Middleware(admin()...).Group(func(route *routing.Router) 
 When one route in a group must skip a middleware, chain `Without` onto the route:
 
 ```go
-account := route.Middleware(auth.Required{})
+account := route.Middleware(auth.Authenticate{}, billing.Subscribed{})
 
 account.Get("/invoices", invoices.Index)
-account.Get("/pricing", pricing.Show).Without(auth.Required{})
+account.Get("/billing", subscriptions.Edit).Without(billing.Subscribed{})
 ```
 
 `Without` on a router excludes the middleware from every route you register on the result. It removes middleware of the `web` and `api` groups too, so `route.Without(middleware.ValidateCSRFToken{})` gives you routes with no CSRF protection. It can't remove global middleware, which has already run by the time Laravel knows the route.
 
-A middleware's type is what `Without` matches, so `auth.Role{}` excludes an `auth.Role` with any `Name`.
+A middleware's type is what `Without` matches, so `billing.Plan{}` excludes a `billing.Plan` with any `Name`.
 
 <a name="ordering"></a>
 ### Ordering
 
 Middleware runs in the order you'd read it: the global middleware, then the route's group, then the middleware of the routers the route was registered through, and last the middleware on the route itself. Responses travel back in the reverse order.
 
-When your middleware reads the session, it must run after `StartSession`. Middleware you add to a route or append to the `web` group always does.
+When your middleware reads the session or the signed-in user, it must run after `StartSession` and `auth.Session`. Middleware you add to a route, or append to the `web` group below the skeleton's own lines, always does.
 
 To check the order on a route, list the routes with their middleware. Each route's middleware appears under its handler, in the order it runs, without the global middleware:
 
@@ -257,7 +277,7 @@ A new application runs these middleware without any setup. Each is a type in the
 | `StartSession` | `web` | Loads the visitor's [session](session.md) and saves it after the handler. |
 | `ValidateCSRFToken` | `web` | Rejects [cross-site requests](csrf.md) that change state. |
 
-The `api` group is empty. Before any of these run, Laravel removes the `X-Forwarded-*` headers of a request that didn't come through a [trusted proxy](#trusting-proxies).
+The `api` group is empty. The skeleton's `bootstrap/app.go` appends two more to the `web` group: [`auth.Session`](authentication.md#the-session-middleware), which finds the signed-in user, and [`inertia.Middleware`](inertia.md#the-inertia-middleware). Before any of these run, Laravel removes the `X-Forwarded-*` headers of a request that didn't come through a [trusted proxy](#trusting-proxies).
 
 <a name="customizing-the-defaults"></a>
 ### Customizing the defaults
@@ -315,22 +335,6 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 ```
 
 Laravel doesn't check hosts in the `local` and `testing` environments, so you may develop on any address.
-
-<a name="limits-and-timeouts"></a>
-## Limits and timeouts
-
-Every route limits the size of the request body it accepts and how long it may take to answer. These are settings of the route rather than middleware, so you raise them where you register the route, as [request limits](routing.md#request-limits) and [timeouts](routing.md#timeouts) show:
-
-```go
-import (
-	"time"
-
-	"github.com/laravel/go-framework/web"
-)
-
-route.Post("/videos", videos.Store).Limits(web.Limits{Uploads: 512 << 20})
-route.Post("/reports", reports.Store).Timeout(2 * time.Minute)
-```
 
 <a name="rate-limiting"></a>
 ## Rate limiting
@@ -397,8 +401,6 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 	m.Global.Append(web.WrapMiddleware(headers.Handler))
 },
 ```
-
-A wrapped middleware sees only the headers of a [file](responses.md#files) or a [stream](responses.md#streamed-responses), so one that rewrites the body, such as a compressor, doesn't act on them.
 
 The function you wrap is the middleware's identity, as a type is for other middleware. To [exclude](#excluding-middleware) or [remove](#customizing-the-defaults) a wrapped middleware, wrap the same function again, as in `Without(web.WrapMiddleware(headers.Handler))`.
 
