@@ -19,6 +19,7 @@ import (
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
+	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/urls"
 )
@@ -55,6 +56,8 @@ type state struct {
 	captured     *Captured
 	cancel       context.CancelFunc
 	cleanup      *cleanup
+
+	features *feature.Features
 }
 
 // cleanup is what runs once the response has been sent. A handler that
@@ -629,4 +632,12 @@ func (r *Request) OnFinish(clean func()) {
 // listeners wait for the commit.
 func (r *Request) Events() *event.Dispatcher {
 	return r.DB().Events()
+}
+
+// Features returns the application's feature flags, which remember each
+// value they read for the rest of the request:
+//
+//	active, err := r.Features().For(user).Active(r.Context(), features.NewAPI)
+func (r *Request) Features() *feature.Features {
+	return r.state.features
 }

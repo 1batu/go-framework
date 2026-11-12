@@ -47,6 +47,7 @@ func TestDefault(t *testing.T) {
 		Cache:    config.Cache{Store: "memory", Prefix: "laravel_cache_", Table: "cache", LockTable: "cache_locks"},
 		Log:      config.Log{Level: slog.LevelInfo, Format: "text"},
 		Inertia:  config.Inertia{SSRURL: "http://127.0.0.1:13714"},
+		Features: config.Features{Table: "features"},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -91,6 +92,9 @@ func TestFromEnv(t *testing.T) {
 		"LOG_FORMAT":              "JSON",
 		"INERTIA_SSR":             "true",
 		"INERTIA_SSR_URL":         "http://ssr.internal:13714/",
+		"FEATURE_STORE":           "Memory",
+		"DB_FEATURE_CONNECTION":   "flags",
+		"DB_FEATURE_TABLE":        "app_features",
 	})
 
 	want := &config.Config{
@@ -129,6 +133,7 @@ func TestFromEnv(t *testing.T) {
 		Cache:    config.Cache{Store: "database", Connection: "cache", Prefix: "caf_orders_eu_cache_", Table: "app_cache", LockTable: "app_cache_locks"},
 		Log:      config.Log{Level: slog.LevelWarn, Format: "json"},
 		Inertia:  config.Inertia{SSR: true, SSRURL: "http://ssr.internal:13714"},
+		Features: config.Features{Store: "memory", Connection: "flags", Table: "app_features"},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {

@@ -40,6 +40,7 @@ func (a *App) commands(program string) []Command {
 		&dbSeedCommand{},
 		&makeMigrationCommand{},
 		&makeCommandCommand{},
+		&featurePurgeCommand{},
 	}, a.ownCommands...)
 
 	return all.commands

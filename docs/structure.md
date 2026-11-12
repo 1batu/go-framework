@@ -5,6 +5,7 @@
     - [The `bootstrap` directory](#the-bootstrap-directory)
     - [The `commands` directory](#the-commands-directory)
     - [The `database` directory](#the-database-directory)
+    - [The `features` directory](#the-features-directory)
     - [The `handlers` directory](#the-handlers-directory)
     - [The `models` directory](#the-models-directory)
     - [The `public` directory](#the-public-directory)
@@ -29,6 +30,7 @@ The root of a new application holds these files and directories:
 | `bootstrap/` | The application's options: its routes, middleware, database drivers, migrations, and commands. |
 | `commands/` | Your [console commands](console.md#writing-commands). |
 | `database/` | The migrations that create and change your tables. |
+| `features/` | Your [feature flags](feature-flags.md). |
 | `handlers/` | The functions that answer requests, in a package for each part of your application. |
 | `listeners/` | Your [event listeners](events.md#defining-listeners). |
 | `models/` | The structs that stand for your tables. |
@@ -75,6 +77,7 @@ import (
 	"app/commands"
 	"app/database/migrations"
 	"app/listeners"
+	"app/features"
 	"app/routes"
 )
 
@@ -89,6 +92,7 @@ func Options() laravel.Options {
 		Migrations: migrations.All,
 		Commands:   commands.All,
 		Listeners:  listeners.All,
+		Features:   features.All,
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			m.Web.Append(inertia.Middleware{
 				Share:     share,
@@ -114,6 +118,11 @@ This is also where you [change the default middleware](middleware.md#customizing
 ### The `database` directory
 
 `database/migrations` holds your [migrations](migrations.md), one file each, and `migrations.go`, which lists them in `All`. The skeleton starts with a migration that creates the `users` table. `go run . make:migration` writes a new migration and adds it to the list.
+
+<a name="the-features-directory"></a>
+### The `features` directory
+
+`features` holds your [feature flags](feature-flags.md) and `features.go`, which lists them in `All`. The skeleton starts with an empty list.
 
 <a name="the-handlers-directory"></a>
 ### The `handlers` directory

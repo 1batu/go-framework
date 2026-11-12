@@ -31,6 +31,7 @@ import (
 	"github.com/laravel/go-framework/csrf"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
+	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
@@ -101,6 +102,13 @@ type Options struct {
 	// EventFake records the events the application dispatches in place of
 	// running their listeners, in tests. eventtest.Fake sets it.
 	EventFake event.Fake
+	// Features are the application's feature flags, which r.Features()
+	// checks and feature:purge keeps when it's given --except-defined. The
+	// skeleton lists them in features.All.
+	Features []feature.Definition
+	// FeatureStore is the store that feature values are kept in, such as a
+	// Redis store of your own. Nil uses the store that FEATURE_STORE names.
+	FeatureStore feature.Store
 }
 
 // Routes are an application's routes.
@@ -167,6 +175,8 @@ func New(options Options) (*App, error) {
 	appCache, cacheErr := cacheStore(cfg, cacheConn, options.Cache)
 	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
 	m, sessionsErr := newMiddleware(cfg, sessionConn, packages.middleware, options.Middleware)
+	featureConn, featureConnErr := storeConnection(conn, connections, "DB_FEATURE_CONNECTION", cfg.Features.Connection)
+	appFeatures, featuresErr := newFeatures(cfg, featureConn, options)
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
 	}
@@ -218,7 +228,7 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -245,6 +255,8 @@ func New(options Options) (*App, error) {
 			DB:          conn,
 			Connections: connections,
 			Cache:       appCache,
+
+			Features: appFeatures,
 		},
 		router: router,
 		root:   root,
@@ -288,6 +300,14 @@ func (a *App) Connection(name string) *db.DB {
 // request, such as a command. Handlers use [web.Request.Cache].
 func (a *App) Cache() *cache.Cache {
 	return a.kernel.Cache
+}
+
+// Features returns the application's feature flags, for code that runs
+// outside a request, such as a command. Each call returns features that
+// remember the values they read, so take one for a unit of work. Handlers
+// use [web.Request.Features].
+func (a *App) Features() *feature.Features {
+	return a.kernel.Features.Fresh()
 }
 
 // Close closes the application's database connections.
@@ -531,6 +551,26 @@ func cacheStore(cfg *config.Config, conn *db.DB, own cache.Store) (*cache.Cache,
 	}
 
 	return cache.New(store, cfg.Cache.Prefix), nil
+}
+
+// newFeatures returns the application's features, in its own store or else
+// the one FEATURE_STORE names. A nil conn means the application has no
+// database.
+func newFeatures(cfg *config.Config, conn *db.DB, options Options) (*feature.Features, error) {
+	store := options.FeatureStore
+	switch name := cfg.Features.Store; {
+	case store != nil:
+	case name == "memory" || name == "" && conn == nil:
+		store = feature.NewMemoryStore()
+	case name == "database" && conn == nil:
+		return nil, errors.New("laravel: FEATURE_STORE is set to database, but the application has no database: set DATABASE_URL")
+	case name == "database" || name == "":
+		store = feature.NewDatabaseStore(conn, cfg.Features.Table)
+	default:
+		return nil, fmt.Errorf("laravel: FEATURE_STORE is set to %q, which isn't a feature store: use database or memory, or set Options.FeatureStore to a store of your own", name)
+	}
+
+	return feature.New(store, options.Features...)
 }
 
 // sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
