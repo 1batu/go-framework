@@ -84,7 +84,7 @@ Channels decide where the logger writes:
 
 To write to more than one channel, list them with commas, as a new application's `LOG_CHANNEL=stderr,daily` does. Every channel receives every message at or above its level.
 
-The `daily` channel starts a new file at midnight in the server's time zone, and deletes the oldest files once there are more than `LOG_DAILY_DAYS` of them. On a host that collects standard error, such as Laravel Cloud, you may leave `daily` out, since the host already keeps your logs.
+The `daily` channel keeps `LOG_DAILY_DAYS` days of files and deletes older ones. On a host that collects standard error, such as Laravel Cloud, you may leave `daily` out, since the host already keeps your logs.
 
 <a name="channel-levels-and-formats"></a>
 ### Channel levels and formats
@@ -98,17 +98,7 @@ LOG_DAILY_LEVEL=error
 LOG_DAILY_FORMAT=json
 ```
 
-The variables fill the `Log` section of your [configuration](configuration.md), where each channel is a `config.LogChannel`. To set the channels in code instead, change `cfg.Log.Channels` where `main.go` [builds the configuration](configuration.md#your-own-settings):
-
-```go
-cfg := config.FromEnv(env)
-cfg.Log.Channels = []config.LogChannel{
-	{Name: "stderr"},
-	{Name: "daily", Level: slog.LevelError, Format: "json"},
-}
-```
-
-A channel with no `Level` or `Format` uses `cfg.Log.Level` and `cfg.Log.Format`.
+The variables fill `cfg.Log` in your [configuration](configuration.md), where each channel is a `config.LogChannel`, so an application that [builds its configuration in code](configuration.md#your-own-settings) may set the channels there instead.
 
 <a name="writing-log-messages"></a>
 ## Writing log messages
@@ -145,14 +135,14 @@ Code that runs below your handlers logs the same way, with the context it was gi
 <a name="structured-fields"></a>
 ### Structured fields
 
-Put the values that vary in fields, not in the message. A message that stays the same is one you can search for and count, and the fields are what you filter by:
+Put the values that vary in fields, not in the message. A message that stays the same is one you can search for and count, and the fields are what you filter by. These lines would go in the handler above, with `ctx` set to `r.Context()`:
 
 ```go
 // Every order makes a different message, so they can't be grouped.
-slog.InfoContext(ctx, fmt.Sprintf("Order %d placed for %s.", order.ID, user.Email))
+slog.InfoContext(ctx, fmt.Sprintf("Order %d placed for %s.", order.ID, order.Email))
 
 // One message, with the details in fields.
-slog.InfoContext(ctx, "Order placed.", "order", order.ID, "email", user.Email)
+slog.InfoContext(ctx, "Order placed.", "order", order.ID, "email", order.Email)
 ```
 
 Fields are pairs of a key and a value. For several fields that belong together, `slog.Group` nests them under one key:
@@ -160,7 +150,7 @@ Fields are pairs of a key and a value. For several fields that belong together, 
 ```go
 slog.InfoContext(ctx, "Order placed.",
 	"order", order.ID,
-	slog.Group("customer", "id", user.ID, "email", user.Email),
+	slog.Group("customer", "id", order.UserID, "email", order.Email),
 )
 ```
 
@@ -172,7 +162,7 @@ Don't log secrets or personal data that you wouldn't store, such as passwords, t
 To add the same fields to several messages, make a logger that has them with `slog.With`, and log through it:
 
 ```go
-log := slog.With("order", order.ID, "customer", user.ID)
+log := slog.With("order", order.ID, "customer", order.UserID)
 
 log.InfoContext(ctx, "Payment authorized.")
 log.InfoContext(ctx, "Receipt sent.")
@@ -213,7 +203,7 @@ Laravel writes one `info` line when each request finishes, with the method, the 
 level=INFO msg="GET /users/7 200" status=200 duration_ms=1.482 request_id=3f9c2a6e5b1d4c7f8a0e9d2b6c4f1a3e
 ```
 
-While you develop, with `APP_ENV=local` and the `text` format, the request lines on standard error and standard output are shorter, so the server's output is easy to follow. The daily files keep every field:
+While you develop, with `APP_ENV=local` and the `text` format, the request lines on standard error and standard output show only the method, path, status, and duration. The daily files keep every field:
 
 ```text
 GET     /users/7  200  1.5ms
