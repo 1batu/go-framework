@@ -315,3 +315,36 @@ func TestTheLogConnectionLogsWhatItWouldPublish(t *testing.T) {
 		t.Errorf("the log is %s, want %s", got, want)
 	}
 }
+
+func TestAMessageSurvivesJSON(t *testing.T) {
+	message := broadcast.Message{
+		Event:      OrderShipped{OrderID: 42},
+		Name:       "OrderShipped",
+		Channels:   []broadcast.Channel{broadcast.Private("orders.42"), broadcast.Presence("teams.7"), broadcast.Public("shipping")},
+		Data:       []byte(`{"order_id":42}`),
+		Socket:     "111.222",
+		Connection: "reverb",
+	}
+
+	encoded, err := json.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"name":"OrderShipped","channels":["private-orders.42","presence-teams.7","shipping"],"data":{"order_id":42},"socket":"111.222","connection":"reverb"}`
+	if string(encoded) != want {
+		t.Errorf("the message encodes as %s, want %s", encoded, want)
+	}
+
+	var decoded broadcast.Message
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	message.Event = nil
+	if diff := cmp.Diff(message, decoded, cmp.AllowUnexported(broadcast.Channel{})); diff != "" {
+		t.Errorf("the decoded message differs (-want +got):\n%s", diff)
+	}
+
+	if err := json.Unmarshal([]byte(`{"channels":["private-orders 42"]}`), &decoded); err == nil {
+		t.Error("a message with an invalid channel decodes")
+	}
+}

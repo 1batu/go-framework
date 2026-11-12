@@ -29,6 +29,7 @@ package broadcast
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -103,6 +104,27 @@ func (c Channel) String() string {
 	return c.name
 }
 
+// MarshalText returns the channel's name with its prefix, as
+// [Channel.String] does, so a channel encodes as a JSON string.
+func (c Channel) MarshalText() ([]byte, error) {
+	return []byte(c.String()), nil
+}
+
+// UnmarshalText reads a channel from its name with its prefix, such as
+// private-orders.42. It fails for a name that [Channel.Validate] rejects.
+func (c *Channel) UnmarshalText(text []byte) error {
+	name := string(text)
+	if private, ok := strings.CutPrefix(name, "private-"); ok {
+		*c = Private(private)
+	} else if presence, ok := strings.CutPrefix(name, "presence-"); ok {
+		*c = Presence(presence)
+	} else {
+		*c = Public(name)
+	}
+
+	return c.Validate()
+}
+
 // Validate reports whether the channel's name is one that subscribers can
 // use.
 func (c Channel) Validate() error {
@@ -138,21 +160,22 @@ type Event interface {
 }
 
 // A Message is one broadcast on its way to subscribers, which a
-// [Connection] publishes.
+// [Connection] publishes. It encodes as JSON, without its Event, so a
+// connection may store it and publish it later.
 type Message struct {
 	// Event is the event that broadcast, or nil for a message that
-	// [Broadcaster.Send] sent.
-	Event any
+	// [Broadcaster.Send] sent, or one decoded from JSON.
+	Event any `json:"-"`
 	// Name is the event name that subscribers listen for.
-	Name string
+	Name string `json:"name"`
 	// Channels are the channels to publish on.
-	Channels []Channel
+	Channels []Channel `json:"channels"`
 	// Data is the payload, a JSON object.
-	Data []byte
+	Data jsontext.Value `json:"data"`
 	// Socket is the socket to leave out, such as 123.456, or "".
-	Socket string
+	Socket string `json:"socket,omitzero"`
 	// Connection names the connection the message publishes through.
-	Connection string
+	Connection string `json:"connection"`
 }
 
 // Payload returns the message's payload, decoded.
