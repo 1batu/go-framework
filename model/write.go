@@ -33,12 +33,21 @@ func Find[T any](ctx context.Context, conn *db.DB, key any) (T, error) {
 // MariaDB, Create reads it back by its ID in a second query.
 //
 // A model with a Creating method runs it first, in a transaction with the
-// insert, as [CreatingHook] describes.
+// insert, as [CreatingHook] describes. Create then dispatches a [Created]
+// event through conn.
 func Create[T any](ctx context.Context, conn *db.DB, m *T) error {
 	s := schemaOf[T]()
+	create := func(conn *db.DB) error {
+		if err := s.create(ctx, conn, reflect.ValueOf(m).Elem()); err != nil {
+			return err
+		}
+
+		return conn.Events().Dispatch(ctx, Created[T]{Model: *m})
+	}
+
 	hook, ok := any(m).(CreatingHook)
 	if !ok {
-		return s.create(ctx, conn, reflect.ValueOf(m).Elem())
+		return create(conn)
 	}
 
 	return conn.Transaction(ctx, func(tx *db.DB) error {
@@ -46,7 +55,7 @@ func Create[T any](ctx context.Context, conn *db.DB, m *T) error {
 			return err
 		}
 
-		return s.create(ctx, tx, reflect.ValueOf(m).Elem())
+		return create(tx)
 	})
 }
 
@@ -71,7 +80,9 @@ func (s *schema) create(ctx context.Context, conn *db.DB, v reflect.Value) error
 // Save writes every column of a model that exists, sets UpdatedAt, and
 // sets its fields to the row the database stored. A model whose row is gone
 // is a [*db.NotFoundError]. A model with an Updating method runs it first,
-// as [UpdatingHook] describes.
+// as [UpdatingHook] describes. Save then dispatches an [Updated] event
+// through conn. When the event has a listener, Save reads the row first,
+// in a transaction with the update, to know which columns it changes.
 func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
 	s := schemaOf[T]()
 	v := reflect.ValueOf(m).Elem()
@@ -87,7 +98,21 @@ func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
 		}
 	}
 
-	return s.updating(ctx, conn, v, values, false)
+	if !conn.Events().HasListeners(Updated[T]{}) {
+		return updating(ctx, conn, m, values, false, nil)
+	}
+
+	return conn.Transaction(ctx, func(tx *db.DB) error {
+		before, err := Query[T](tx).Where(s.key.Column, "=", s.keyOf(v)).LockForUpdate().First(ctx)
+		if errors.Is(err, sql.ErrNoRows) {
+			return &db.NotFoundError{Table: s.table}
+		}
+		if err != nil {
+			return err
+		}
+
+		return updating(ctx, tx, m, values, false, &before)
+	})
 }
 
 // Update writes the columns that values names, and updated_at unless values
@@ -98,7 +123,8 @@ func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
 //
 // The model's other fields keep the values they have. A model whose row is
 // gone is a [*db.NotFoundError]. A model with an Updating method runs it
-// first, as [UpdatingHook] describes.
+// first, as [UpdatingHook] describes. Update then dispatches an [Updated]
+// event through conn.
 func Update[T any](ctx context.Context, conn *db.DB, m *T, values db.Values) error {
 	s := schemaOf[T]()
 	v := reflect.ValueOf(m).Elem()
@@ -109,15 +135,18 @@ func Update[T any](ctx context.Context, conn *db.DB, m *T, values db.Values) err
 	if len(values) == 0 {
 		return nil
 	}
+	before := *m
 
-	return s.updating(ctx, conn, v, values, true)
+	return updating(ctx, conn, m, values, true, &before)
 }
 
-// updating writes values to the row of the model that v holds, after its
-// Updating hook when it has one, in a transaction with the update. With
-// named, it reads back only the columns it writes, and otherwise every
-// column.
-func (s *schema) updating(ctx context.Context, conn *db.DB, v reflect.Value, values db.Values, named bool) error {
+// updating writes values to the model's row, after its Updating hook when
+// it has one, in a transaction with the update. With named, it reads back
+// only the columns it writes, and otherwise every column. With before, the
+// model as its row was, it then dispatches an [Updated] event.
+func updating[T any](ctx context.Context, conn *db.DB, m *T, values db.Values, named bool, before *T) error {
+	s := schemaOf[T]()
+	v := reflect.ValueOf(m).Elem()
 	write := func(conn *db.DB, values db.Values) error {
 		if len(values) == 0 {
 			return nil
@@ -126,8 +155,11 @@ func (s *schema) updating(ctx context.Context, conn *db.DB, v reflect.Value, val
 		if named {
 			returned = slices.Sorted(maps.Keys(values))
 		}
+		if err := s.update(ctx, conn, v, values, returned); err != nil || before == nil {
+			return err
+		}
 
-		return s.update(ctx, conn, v, values, returned)
+		return conn.Events().Dispatch(ctx, Updated[T]{Model: *m, Changes: s.changes(reflect.ValueOf(before).Elem(), v, values)})
 	}
 
 	hook, ok := v.Addr().Interface().(UpdatingHook)
@@ -150,7 +182,8 @@ func (s *schema) updating(ctx context.Context, conn *db.DB, v reflect.Value, val
 
 // Delete deletes the model's row. A row that's already gone is a
 // [*db.NotFoundError]. A model with a Deleting method runs it first, in a
-// transaction with the delete, as [DeletingHook] describes.
+// transaction with the delete, as [DeletingHook] describes. Delete then
+// dispatches a [Deleted] event through conn.
 func Delete[T any](ctx context.Context, conn *db.DB, m *T) error {
 	s := schemaOf[T]()
 	remove := func(conn *db.DB) error {
@@ -158,8 +191,11 @@ func Delete[T any](ctx context.Context, conn *db.DB, m *T) error {
 		if err == nil && deleted == 0 {
 			return &db.NotFoundError{Table: s.table}
 		}
+		if err != nil {
+			return err
+		}
 
-		return err
+		return conn.Events().Dispatch(ctx, Deleted[T]{Model: *m})
 	}
 
 	hook, ok := any(m).(DeletingHook)
@@ -188,7 +224,8 @@ func Refresh[T any](ctx context.Context, conn *db.DB, m *T) error {
 }
 
 // FirstOrCreate returns the first model whose columns equal attributes, or
-// creates one from attributes and values when none does:
+// creates one from attributes and values when none does, and dispatches a
+// [Created] event for it:
 //
 //	user, err := model.FirstOrCreate[User](ctx, conn, db.Values{"email": email}, db.Values{"name": name})
 //
@@ -253,8 +290,11 @@ func firstOrCreate[T any](ctx context.Context, conn *db.DB, attributes, values d
 		if err != nil {
 			return err
 		}
+		if err := s.insert(ctx, tx, v, row); err != nil {
+			return err
+		}
 
-		return s.insert(ctx, tx, v, row)
+		return tx.Events().Dispatch(ctx, Created[T]{Model: m})
 	}
 	if _, hooked := any(&m).(CreatingHook); hooked || conn.InTransaction() {
 		err = conn.Transaction(ctx, insert)

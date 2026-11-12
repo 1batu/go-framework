@@ -98,7 +98,9 @@ func RefreshDatabase(t testing.TB, options *laravel.Options) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	options.DB = tx
+	// The test never commits, so the application's own transactions,
+	// which are savepoints, count as committed once they're released.
+	options.DB = tx.AsCommitted()
 }
 
 // testDatabaseURL returns the URL of the test database, and whether
@@ -308,6 +310,14 @@ type Client struct {
 	cfg      *config.Config
 	sessions sessionMiddleware
 	app      *laravel.App
+}
+
+// App returns the application under test, for code that takes it, such
+// as an event listener:
+//
+//	err := listeners.SendReceipt(t.Context(), client.App(), events.OrderPlaced{OrderID: 42})
+func (c *Client) App() *laravel.App {
+	return c.app
 }
 
 // AssertDatabaseHas asserts that a row of the table has every one of the

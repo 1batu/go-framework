@@ -39,6 +39,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/laravel/go-framework/event"
 )
 
 // A Dialect is the SQL a database speaks. The query builder writes each
@@ -164,6 +166,11 @@ type DB struct {
 	tx                  *sql.Tx
 	depth               int
 	statementSavepoints bool
+
+	// frame holds the work waiting for the transaction to commit. A
+	// transaction without one runs that work at once.
+	frame  *frame
+	events *event.Dispatcher
 }
 
 // Open returns the database that cfg.URL names, using the driver among

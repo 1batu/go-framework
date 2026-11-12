@@ -30,6 +30,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/csrf"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
@@ -92,6 +93,14 @@ type Options struct {
 	// opens the one DATABASE_URL names. laraveltest.RefreshDatabase sets it
 	// to a test's transaction.
 	DB *db.DB
+
+	// Listeners are the application's event listeners, which run when it
+	// dispatches their events. The skeleton lists them in listeners.All.
+	// Each runs after the listeners that packages register.
+	Listeners []Listener
+	// EventFake records the events the application dispatches in place of
+	// running their listeners, in tests. eventtest.Fake sets it.
+	EventFake event.Fake
 }
 
 // Routes are an application's routes.
@@ -134,6 +143,9 @@ type App struct {
 // configuration is invalid or the routes can't work together, and the
 // error lists every problem.
 func New(options Options) (*App, error) {
+	// Listeners take the application, so they're bound to it before it's
+	// built.
+	app := new(App)
 	root := config.Root()
 	cfg, packages, prepareErr := prepare(options, root)
 
@@ -157,6 +169,11 @@ func New(options Options) (*App, error) {
 	m, sessionsErr := newMiddleware(cfg, sessionConn, packages.middleware, options.Middleware)
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
+	}
+	events := event.New(bind(app, slices.Concat(packages.listeners, options.Listeners)), options.EventFake)
+	conn = conn.WithEvents(events)
+	for name, other := range connections {
+		connections[name] = other.WithEvents(events)
 	}
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 
@@ -211,7 +228,7 @@ func New(options Options) (*App, error) {
 
 	stop := make(chan struct{})
 
-	return &App{
+	*app = App{
 		kernel: &web.Kernel{
 			Config:    cfg,
 			Handler:   handler.Through(m.Global...),
@@ -238,7 +255,9 @@ func New(options Options) (*App, error) {
 		ownCommands: ownCommands,
 
 		stop: sync.OnceFunc(func() { close(stop) }),
-	}, nil
+	}
+
+	return app, nil
 }
 
 // ServeHTTP answers a request.
@@ -293,6 +312,13 @@ func (a *App) URLs() *urls.Generator {
 // registered, followed by its fallbacks.
 func (a *App) Routes() []web.Route {
 	return a.router.Routes()
+}
+
+// Events returns the application's event dispatcher, for code that runs
+// outside a request, such as a command. Handlers use [web.Request.Events],
+// and code in a transaction uses tx.Events().
+func (a *App) Events() *event.Dispatcher {
+	return a.kernel.DB.Events()
 }
 
 // errNoDatabase is the error of every query in an application without
