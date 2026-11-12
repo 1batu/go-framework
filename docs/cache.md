@@ -74,7 +74,13 @@ CACHE_STORE=database
 <a name="the-database-store"></a>
 ### The database store
 
-The `database` store keeps values in a `cache` table and locks in a `cache_locks` table, on the database that `DATABASE_URL` names. Before you switch to the store, create both tables in a migration:
+The `database` store keeps values in a `cache` table and locks in a `cache_locks` table, on the database that `DATABASE_URL` names. Before you switch to the store, create both tables. Generate a [migration](migrations.md), which `make:migration` adds to your migrations' `All` list:
+
+```shell
+go run . make:migration create_cache_table
+```
+
+Then give it both tables, and run `go run . migrate`:
 
 ```go
 // database/migrations/2026_11_10_000001_create_cache_table.go
@@ -127,14 +133,14 @@ CACHE_STORE=failover
 CACHE_FAILOVER_STORES=redis,database
 ```
 
-`CACHE_FAILOVER_STORES` lists the stores in order. It defaults to `database,memory`. When a store fails, the store tries the next, logs a warning, and skips the failed store for 10 seconds before trying it again. The last store is always tried, so a full outage returns its error.
+`CACHE_FAILOVER_STORES` lists the stores in order, and defaults to `database,memory`. When a store fails, the cache logs a warning and moves on to the next. The last store is always tried, so a full outage returns its error.
 
-Locks stay in the first store and don't fail over. A lock taken in the second store during an outage would let another process take the same lock in the first store once it recovers, so taking a lock fails while the first store is down.
+Locks stay in the first store and don't fail over, so taking a lock fails while the first store is down. A lock in the second store couldn't stop another process from taking the same lock in the first store once it recovers.
 
 <a name="using-the-cache"></a>
 ## Using the cache
 
-Handlers reach the cache with `r.Cache()`. Code that runs outside a request, such as a program in your `cmd` directory, uses the `Cache` method of the application that `laravel.New` returns. Both return a `*cache.Cache`, and every method takes a context, which is the request's in a handler.
+Handlers reach the cache with `r.Cache()`, and code that runs outside a request, such as a [command](console.md), uses `app.Cache()`. Both return a `*cache.Cache`, and every method takes a context, which is the request's in a handler.
 
 <a name="retrieving-items"></a>
 ### Retrieving items
@@ -246,10 +252,16 @@ err = r.Cache().Flush(r.Context())
 > [!WARNING]
 > Flushing ignores the cache prefix. Flushing a `database` store empties its whole table, including other applications' values in it.
 
+To flush the cache after a deploy, run [`cache:clear`](console.md#clearing-the-cache):
+
+```shell
+go run . cache:clear
+```
+
 <a name="atomic-locks"></a>
 ## Atomic locks
 
-Sometimes only one process should do a piece of work at a time, such as generating a report that several requests ask for at once. A lock lets the first process claim the work, and tells the others that it's taken. Every server that uses the `database` store shares its locks. The `memory` store's locks cover only one process, and the `discard` store's locks exclude nothing.
+Sometimes only one process should do a piece of work at a time, such as generating a report that several requests ask for at once. A lock lets the first process claim the work, and tells the others that it's taken. Every server that uses the `database` or `redis` store shares its locks. The `memory` store's locks cover only one process, and the `discard` store's locks exclude nothing.
 
 <a name="managing-locks"></a>
 ### Managing locks
@@ -365,7 +377,7 @@ for month := 1; month <= 12; month++ {
 }
 ```
 
-When the lock has expired and nobody else has taken it, `Refresh` takes it again and returns `true`. Another process could have done some of the work while the lock was free, so refresh before each step, not after it, and choose a lifetime longer than one step takes. A restored lock has no lifetime of its own, so `Refresh` returns an error for it.
+When the lock has expired and nobody else has taken it, `Refresh` takes it again and returns `true`. Another process could have done some of the work while the lock was free, so refresh before each step, not after it, and choose a lifetime longer than one step takes.
 
 <a name="cache-stores-of-your-own"></a>
 ## Cache stores of your own
