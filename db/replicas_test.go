@@ -87,6 +87,23 @@ func TestReadsGoToTheReplicaAndWritesToTheWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	locks := map[string]*db.Query{
+		"LockForUpdate": conn.Table("dbtest_servers").LockForUpdate(),
+		"SharedLock":    conn.Table("dbtest_servers").SharedLock(),
+		"SkipLocked":    conn.Table("dbtest_servers").SkipLocked(),
+		"NoWait":        conn.Table("dbtest_servers").SharedLock().NoWait(),
+	}
+	for name, locked := range locks {
+		var names []string
+		if err := locked.Pluck(ctx, "name", &names); err != nil || len(names) != 1 || names[0] != "written" {
+			t.Errorf("%s outside a transaction read %v (%v), want the writer's row", name, names, err)
+		}
+	}
+	var name string
+	if err := conn.SelectOne(ctx, &name, "with servers as (select name from dbtest_servers) select name from servers"); err != nil || name != "written" {
+		t.Errorf("a with query read %q (%v), want the writer's row, since a with clause may write", name, err)
+	}
+
 	if got := server(t, db.ReadFromWriter(t.Context()), conn); got != "written" {
 		t.Errorf("after ReadFromWriter, a select read %q, want the writer's row", got)
 	}

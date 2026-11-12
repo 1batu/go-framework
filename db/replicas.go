@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -137,11 +138,19 @@ func (d *DB) wrote(ctx context.Context) {
 	}
 }
 
-// isSelect reports whether a statement reads, which a replica may run. A
-// statement that may write, such as insert ... returning, or a with clause
-// that may hold one, runs on the writer.
+// isSelect reports whether a statement only reads, so a replica may run
+// it. A statement that may write, such as insert ... returning, or a with
+// clause, which may hold one on PostgreSQL, runs on the writer. So does a
+// locking read, since a replica can't lock the writer's rows.
 func isSelect(query string) bool {
 	query = strings.TrimLeft(query, " \t\r\n(")
+	if len(query) < 6 || !strings.EqualFold(query[:6], "select") {
+		return false
+	}
 
-	return len(query) >= 6 && strings.EqualFold(query[:6], "select")
+	return !locking.MatchString(query)
 }
+
+// locking matches the lock clauses of PostgreSQL, MySQL, and MariaDB. A
+// match inside a string literal sends a read to the writer, which is safe.
+var locking = regexp.MustCompile(`(?i)\bfor\s+(update|share|no\s+key\s+update|key\s+share)\b|\block\s+in\s+share\s+mode\b`)
