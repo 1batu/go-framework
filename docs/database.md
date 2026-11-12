@@ -17,6 +17,7 @@
 - [Transactions](#transactions)
     - [Handling deadlocks](#handling-deadlocks)
     - [Managing a transaction yourself](#managing-a-transaction-yourself)
+    - [Work after the commit](#after-commit-work)
 - [Queries outside a request](#queries-outside-a-request)
 - [Using more than one database](#using-more-than-one-database)
     - [Opening databases at runtime](#opening-databases-at-runtime)
@@ -30,7 +31,7 @@
 
 Almost every web application stores its data in a database. Laravel supports PostgreSQL, MySQL, MariaDB, and SQLite, and gives you three ways to work with them: raw SQL, the [query builder](queries.md), and [models](models.md). All three share the connection and the transactions this guide describes.
 
-Most of your application's queries will go through models and the query builder. This guide covers connecting to your database, and the raw SQL you'll write when a query is easier to say in SQL. Laravel builds on Go's `database/sql` package. To create and change tables, write [migrations](migrations.md).
+Most of your application's queries will go through models and the query builder. This guide covers connecting to your database, transactions, and the raw SQL you'll write when a query is easier to say in SQL. To create and change tables, write [migrations](migrations.md).
 
 <a name="configuration"></a>
 ## Configuration
@@ -41,7 +42,7 @@ Most of your application's queries will go through models and the query builder.
 DATABASE_URL=postgres://postgres@127.0.0.1/laravel
 ```
 
-The URL's scheme picks the driver: `postgres://`, `mysql://`, `mariadb://`, or `sqlite:`. MySQL and MariaDB share a driver, but each accepts statements the other rejects, so use `mariadb://` for a MariaDB server, and the query builder writes MariaDB's SQL.
+The URL's scheme picks the driver: `postgres://`, `mysql://`, `mariadb://`, or `sqlite:`. MySQL and MariaDB share a driver, but each accepts SQL that the other rejects, so use `mariadb://` for a MariaDB server, and the query builder writes MariaDB's SQL.
 
 <a name="drivers"></a>
 ### Drivers
@@ -58,18 +59,15 @@ import (
 	"github.com/laravel/go-framework/db/postgres"
 
 	"app/database/migrations"
-	"app/routes"
+	"app/database/seeders"
 )
 
 func Options() laravel.Options {
 	return laravel.Options{
-		Routes: laravel.Routes{
-			Web:    routes.Web,
-			API:    routes.API,
-			Health: "/up",
-		},
+		// ...
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,
+		Seeders:    seeders.All,
 	}
 }
 ```
@@ -123,7 +121,7 @@ DATABASE_URL=mysql://app:secret@db.internal/app?tls=true
 
 PostgreSQL takes the same parameters as its `psql` tool, such as `sslmode` and `connect_timeout`. MySQL and MariaDB take the [options of Go's MySQL driver](https://github.com/go-sql-driver/mysql#parameters), such as `tls` and `timeout`.
 
-A password with characters such as `@`, `/`, or `:` must be percent-encoded in the URL, so `p@ss` becomes `p%40ss`.
+Percent-encode a password with characters such as `@`, `/`, or `:` in the URL, so `p@ss` becomes `p%40ss`.
 
 <a name="running-queries"></a>
 ## Running queries
@@ -134,13 +132,11 @@ Once `DATABASE_URL` is set, a handler reaches the database with `r.DB()`. It ret
 // handlers/users/users.go
 package users
 
-import "github.com/laravel/go-framework/web"
+import (
+	"github.com/laravel/go-framework/web"
 
-type User struct {
-	ID    int64  `json:"id"`
-	Name  string `json:"name"`
-	Email string `json:"email"`
-}
+	"app/models"
+)
 
 func Show(r *web.Request) *web.Response {
 	id, err := r.PathInt("user")
@@ -148,8 +144,8 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	var user User
-	if err := r.DB().SelectOne(r.Context(), &user, "select id, name, email from users where id = ?", id); err != nil {
+	var user models.User
+	if err := r.DB().SelectOne(r.Context(), &user, "select * from users where id = ?", id); err != nil {
 		return web.Fail(err)
 	}
 
@@ -178,7 +174,7 @@ func Ship(ctx context.Context, conn *db.DB, id int64) error {
 }
 ```
 
-A handler calls `orders.Ship(r.Context(), r.DB(), id)`. A function written this way also runs in a test, in a program of your own, and in a [transaction](#transactions).
+A handler calls `orders.Ship(r.Context(), r.DB(), id)`. A function written this way also runs in a test, in a console command, and in a [transaction](#transactions).
 
 <a name="running-a-select-query"></a>
 ### Running a select query
@@ -190,11 +186,13 @@ import (
 	"context"
 
 	"github.com/laravel/go-framework/db"
+
+	"app/models"
 )
 
-func ActiveUsers(ctx context.Context, conn *db.DB) ([]User, error) {
-	var users []User
-	err := conn.Select(ctx, &users, "select * from users where active = ? order by name", true)
+func Verified(ctx context.Context, conn *db.DB) ([]models.User, error) {
+	var users []models.User
+	err := conn.Select(ctx, &users, "select * from users where email_verified_at is not null order by name")
 
 	return users, err
 }
@@ -202,7 +200,7 @@ func ActiveUsers(ctx context.Context, conn *db.DB) ([]User, error) {
 
 ```go
 var emails []string
-err := conn.Select(ctx, &emails, "select email from users where active = ?", true)
+err := conn.Select(ctx, &emails, "select email from users where name like ?", "T%")
 
 var count int64
 err = conn.SelectOne(ctx, &count, "select count(*) from users")
@@ -218,9 +216,9 @@ When no row matches, `Select` leaves the slice empty, and `SelectOne` returns a 
 `Exec` runs a statement that changes rows, and returns a `sql.Result`. Its `RowsAffected` method returns how many rows the statement changed:
 
 ```go
-_, err := conn.Exec(ctx, "insert into users (name, email) values (?, ?)", "Taylor", "taylor@laravel.com")
+_, err := conn.Exec(ctx, "insert into posts (user_id, title) values (?, ?)", 42, "Hello")
 
-result, err := conn.Exec(ctx, "update users set votes = 100 where name = ?", "Taylor")
+result, err := conn.Exec(ctx, "update posts set votes = votes + 1 where user_id = ?", 42)
 if err != nil {
 	return err
 }
@@ -241,7 +239,7 @@ var nickname *string // nil, so the column becomes NULL
 _, err := conn.Exec(ctx, "update users set nickname = ?, updated_at = ? where id = ?", nickname, time.Now(), 42)
 ```
 
-Laravel writes and reads every time in UTC, whatever its location. A `Timestamp` column keeps whole seconds, and PostgreSQL and MySQL round a time with a fraction to the nearest one, while [models](models.md) truncate the times they write. To keep the times you write in SQL in step with a model's, truncate them too, with `time.Now().Truncate(time.Second)`.
+Laravel writes and reads every time in UTC, whatever its location.
 
 A slice doesn't spread into a list, so `where id in (?)` with a `[]int64` fails. Use the query builder's [`WhereIn`](queries.md#lists-nulls-and-ranges), which binds one value per item.
 
@@ -266,7 +264,7 @@ err := conn.Select(ctx, &subscribers, "select * from subscribers order by id")
 
 Watch for names that Go capitalizes inside a word: `GitHubLogin` reads `git_hub_login` unless a tag says `github_login`. The `db` and `json` tags are separate, so a struct that you return as JSON needs both.
 
-Mapping ignores columns that have no field. A field that no column matches is an error when the query reads every column, as a [model](models.md) query and a [builder](queries.md) query without `Select` do, so a misspelled tag fails with `db: subscribers has no column git_hub_login for Subscriber.GitHubLogin`. Tag a field that isn't a column `db:"-"`. A query that names its columns, or raw SQL such as the `select *` above, leaves such a field at its zero value. A `NULL` in a field that isn't a pointer fails with an error such as `converting NULL to string is unsupported`.
+Mapping ignores columns that have no field. When a [model](models.md) or a [query builder](queries.md) query reads every column, a field that no column matches is an error, so a misspelled tag fails with `db: subscribers has no column git_hub_login for Subscriber.GitHubLogin`. Tag a field that isn't a column `db:"-"`. A `NULL` in a field that isn't a pointer fails with an error such as `converting NULL to string is unsupported`.
 
 An embedded struct adds its fields, so several structs may share a set of columns:
 
@@ -290,13 +288,13 @@ After an insert, you'll often need the new row's ID, such as to redirect to the 
 
 ```go
 var id int64
-err := conn.SelectOne(ctx, &id, "insert into users (name, email) values (?, ?) returning id", "Taylor", "taylor@laravel.com")
+err := conn.SelectOne(ctx, &id, "insert into posts (title) values (?) returning id", "Hello")
 ```
 
 MySQL has no `returning` clause. Run the insert with `Exec`, and read the auto-increment ID with the result's `LastInsertId` method, which works on MySQL, MariaDB, and SQLite:
 
 ```go
-result, err := conn.Exec(ctx, "insert into users (name, email) values (?, ?)", "Taylor", "taylor@laravel.com")
+result, err := conn.Exec(ctx, "insert into posts (title) values (?)", "Hello")
 if err != nil {
 	return err
 }
@@ -454,9 +452,7 @@ err := conn.TransactionWithAttempts(ctx, 3, func(tx *db.DB) error {
 })
 ```
 
-Other errors, such as a unique violation, don't retry. Keep work that can't run twice, such as sending an email, out of the function, and do it after `TransactionWithAttempts` returns `nil`.
-
-Only the outermost transaction can run again, so give it the attempts. Inside another transaction, `TransactionWithAttempts` runs the function once.
+Other errors, such as a unique violation, don't retry. Keep work that can't run twice, such as sending an email, out of the function, or hold it until the commit with [`AfterCommit`](#after-commit-work).
 
 <a name="managing-a-transaction-yourself"></a>
 ### Managing a transaction yourself
@@ -488,20 +484,30 @@ Calling `Begin` on a transaction creates a savepoint, whose `Rollback` undoes on
 Some work should happen only once a transaction's writes are saved, such as emailing a receipt for an order. If the transaction rolled back after the email went out, the customer would have a receipt for an order that doesn't exist. `AfterCommit` holds a function until the transaction commits, and a rollback discards it:
 
 ```go
-err := conn.Transaction(ctx, func(tx *db.DB) error {
-	if _, err := tx.Exec(ctx, "insert into orders (email, total) values (?, ?)", email, total); err != nil {
-		return err
-	}
+import (
+	"context"
 
-	return tx.AfterCommit(ctx, func(ctx context.Context) error {
-		return receipts.Send(ctx, email, total)
+	"github.com/laravel/go-framework/db"
+
+	"app/store"
+)
+
+func PlaceOrder(ctx context.Context, conn *db.DB, email string, total int64) error {
+	return conn.Transaction(ctx, func(tx *db.DB) error {
+		if _, err := tx.Exec(ctx, "insert into orders (email, total) values (?, ?)", email, total); err != nil {
+			return err
+		}
+
+		return tx.AfterCommit(ctx, func(ctx context.Context) error {
+			return store.SendReceipt(ctx, email, total)
+		})
 	})
-})
+}
 ```
 
-Inside a savepoint, the function waits for the outermost transaction to commit, and a rollback of the savepoint discards it. Outside a transaction, `AfterCommit` runs the function at once and returns its error, so code that takes a `*db.DB` works the same both ways.
+Outside a transaction, `AfterCommit` runs the function at once, so code that takes a `*db.DB` works the same both ways. Inside a savepoint, the function waits for the outermost transaction to commit.
 
-Held functions run in the order they were registered, with the context you gave `AfterCommit`. When one fails, the rest don't run, and `Transaction` returns the error in a `*db.AfterCommitError`. The data is committed by then, so don't run the transaction again. Check for it with `errors.AsType[*db.AfterCommitError](err)`. [Events](events.md#database-transactions) dispatched through `tx.Events()`, and [jobs](queues.md#jobs-and-database-transactions) dispatched through `r.Queue().In(tx)`, wait for the commit in the same way.
+When a held function fails, `Transaction` returns its error in a `*db.AfterCommitError`. The data is committed by then, so don't run the transaction again. Check for it with `errors.AsType[*db.AfterCommitError](err)`. [Events](events.md#database-transactions) dispatched through `tx.Events()`, and [jobs](queues.md#jobs-and-database-transactions) dispatched through `r.Queue().In(tx)`, wait for the commit in the same way.
 
 <a name="queries-outside-a-request"></a>
 ## Queries outside a request
@@ -539,7 +545,7 @@ func main() {
 }
 ```
 
-`laravel.New` reads your `.env` file and opens the pool, and `app.Close` closes it.
+`laravel.New` reads your `.env` file and opens the pool, and `app.Close` closes it. A [console command](console.md) receives the application, so it calls `app.DB()` too.
 
 <a name="using-more-than-one-database"></a>
 ## Using more than one database
@@ -630,7 +636,7 @@ func (d *Databases) For(url string) (*db.DB, error) {
 }
 ```
 
-A `*db.DB` is a pool of connections, so open each database once and reuse it, as `For` does. Opening one for each request would leave its connections open. Like a configured connection, `db.Open` doesn't connect until the first query.
+A `*db.DB` is a pool of connections, so open each database once and reuse it, as `For` does. Opening one for each request would leave its connections open.
 
 <a name="read-and-write-connections"></a>
 ## Read and write connections
@@ -645,7 +651,7 @@ DB_STICKY=true
 
 Each replica connects with `DATABASE_URL`'s credentials, database, and options, and changes only the host. Laravel picks a replica at random for each select. A named connection takes the same settings as the `ReadHosts` and `Sticky` fields of its `config.Connection`.
 
-Laravel routes each query by its SQL. A select outside a transaction reads from a replica, unless it locks rows with `LockForUpdate` or `SharedLock`, since a replica can't lock the primary's rows. Every other statement, including a `with` query and an `insert ... returning`, and every query in a transaction, uses the primary. Raw queries, the query builder, and models all follow these rules, so your handlers don't change.
+A select outside a transaction reads from a replica, unless it locks rows with `LockForUpdate` or `SharedLock`. Every other statement, including a `with` query and an `insert ... returning`, and every query in a transaction, uses the primary. Raw queries, the query builder, and models all follow these rules, so your handlers don't change.
 
 Replicas can lag a moment behind the primary, so a page that saves a form and then reads the row back might not find it yet. With `DB_STICKY` on, once a request, console command, or queued job writes to a connection, its later reads use the primary, and it reads its own writes. To read one query from the primary, such as a row another request has just written, call `Writer`:
 
@@ -660,8 +666,6 @@ To send every read to the primary for the rest of the request, call `db.ReadFrom
 db.ReadFromWriter(r.Context())
 ```
 
-`db.TrackWrites` gives a context of your own a fresh record of writes, for a unit of work that runs outside a request, a command, or a job, such as each message a long-running consumer handles.
-
 <a name="logging-queries"></a>
 ## Logging queries
 
@@ -674,7 +678,7 @@ LOG_LEVEL=debug
 Laravel then [logs](logging.md) each query with its SQL and how long it took. The line leaves out the values bound to the query, so passwords and tokens stay out of your log. A query that a handler runs carries the request's ID, so you can find every query that one request made:
 
 ```text
-time=2026-11-10T14:03:27.512Z level=DEBUG msg=query sql="select id, name, email from users where id = $1" duration_ms=0.42 dialect=postgres request_id=6f1c0a9d2b3e4f5a8c7d9e0f1a2b3c4d
+time=2026-11-10T14:03:27.512Z level=DEBUG msg=query sql="select * from users where id = $1" duration_ms=0.42 dialect=postgres request_id=6f1c0a9d2b3e4f5a8c7d9e0f1a2b3c4d
 ```
 
 <a name="using-databasesql-directly"></a>
@@ -683,8 +687,8 @@ time=2026-11-10T14:03:27.512Z level=DEBUG msg=query sql="select id, name, email 
 When you need something Laravel doesn't wrap, use `database/sql`'s own methods. A `*db.DB` has `ExecContext`, `QueryContext`, `QueryRowContext`, and `PrepareContext`, so you may pass it to a library that takes them, such as the code that [sqlc](https://sqlc.dev) generates. Passed a `tx`, the library's queries join the transaction:
 
 ```go
-// sqlc generated the posts package from your SQL.
-post, err := posts.New(r.DB()).FindPost(r.Context(), id)
+// sqlc generated the queries package from your SQL.
+post, err := queries.New(r.DB()).FindPost(r.Context(), id)
 ```
 
 These methods send the SQL to the driver as written, so a query uses the driver's own placeholders: `$1` on PostgreSQL, and `?` on MySQL and SQLite. A missing row is `sql.ErrNoRows`, which isn't a `*db.NotFoundError`, so check for it with `errors.Is` and answer with `web.Abort(http.StatusNotFound)` when that's what you want.
@@ -694,7 +698,7 @@ These methods send the SQL to the driver as written, so a query uses the driver'
 <a name="testing"></a>
 ## Testing
 
-Tests that touch the database need a database of their own, so a test run can't change the rows you develop with. Pass [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) to `laraveltest.New`, and the test gets a database beside yours, such as `laravel_test_1`, that your [migrations](migrations.md) built. The test runs in a transaction that's rolled back when it ends, and `r.DB()` returns that transaction:
+Tests that touch the database need a database of their own, so a test run can't change the rows you develop with. Pass [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) to `laraveltest.New`, and the test gets a database beside yours, such as `laravel_test_1`, that your [migrations](migrations.md) built. The test runs in a transaction that's rolled back when it ends, and `client.DB()` and `r.DB()` return that transaction:
 
 ```go
 // routes/api_test.go
