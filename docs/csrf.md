@@ -31,7 +31,7 @@ Laravel protects your application from these requests by default. The `web` [mid
 <a name="how-laravel-protects-your-application"></a>
 ## How Laravel protects your application
 
-The `csrf.Protect` middleware in the `web` group checks each request in two steps:
+The `middleware.ValidateCSRFToken` middleware in the `web` group checks each request in two steps:
 
 1. If the browser's `Sec-Fetch-Site` header says the request comes from the same origin, the middleware lets the request through. Modern browsers send this header over HTTPS, so it covers nearly every request from your own pages.
 2. Otherwise, the request must carry the CSRF token from the visitor's [session](session.md). The middleware rejects a request without a valid token with a `419` response.
@@ -93,20 +93,20 @@ A webhook rarely needs the session, so the best place for it is usually `routes/
 import (
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/csrf"
+	"github.com/laravel/go-framework/middleware"
 )
 
 Middleware: func(m *laravel.Middleware, cfg *config.Config) {
-	m.Replace(csrf.Protect{Except: []string{"stripe/*", "webhooks/*"}})
+	m.Replace(middleware.ValidateCSRFToken{Except: []string{"stripe/*", "webhooks/*"}})
 },
 ```
 
 Or exclude a single route in your route file with `Without`:
 
 ```go
-import "github.com/laravel/go-framework/csrf"
+import "github.com/laravel/go-framework/middleware"
 
-route.Post("/stripe/webhook", webhooks.Stripe).Without(csrf.Protect{})
+route.Post("/stripe/webhook", webhooks.Stripe).Without(middleware.ValidateCSRFToken{})
 ```
 
 <a name="checking-only-the-origin"></a>
@@ -116,7 +116,7 @@ If you serve your application only over HTTPS and support only modern browsers, 
 
 ```go
 Middleware: func(m *laravel.Middleware, cfg *config.Config) {
-	m.Replace(csrf.Protect{OriginOnly: true})
+	m.Replace(middleware.ValidateCSRFToken{OriginOnly: true})
 },
 ```
 
@@ -126,7 +126,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 If your application spans several subdomains that post to each other, such as `dashboard.example.com` posting to `example.com`, you may also accept requests from the same site with `AllowSameSite`. It works with or without `OriginOnly`:
 
 ```go
-m.Replace(csrf.Protect{AllowSameSite: true})
+m.Replace(middleware.ValidateCSRFToken{AllowSameSite: true})
 ```
 
 <a name="testing"></a>

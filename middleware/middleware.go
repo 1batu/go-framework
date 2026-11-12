@@ -1,6 +1,6 @@
 // Package middleware holds the middleware that Laravel applications run by
-// default: encrypted cookies, sessions, trusted hosts, CORS, method
-// spoofing, input cleanup, signed URLs, and cache headers.
+// default: encrypted cookies, sessions, CSRF protection, trusted hosts,
+// CORS, method spoofing, input cleanup, signed URLs, and cache headers.
 //
 // A middleware with settings is a struct, and its zero value is the default
 // behavior:

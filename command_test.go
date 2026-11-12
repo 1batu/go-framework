@@ -132,14 +132,14 @@ func TestRouteListShowsEachRoutesMiddleware(t *testing.T) {
 		"GET|HEAD  /users/{user}  users.show  go-framework.show\n" +
 		"                                     ⇂ middleware.EncryptCookies\n" +
 		"                                     ⇂ middleware.StartSession\n" +
-		"                                     ⇂ csrf.Protect\n"
+		"                                     ⇂ middleware.ValidateCSRFToken\n"
 	if stdout != want {
 		t.Errorf("route:list --middleware printed:\n%s\nwant:\n%s", stdout, want)
 	}
 
 	stdout, _, err = runCommand(t, app, "route:list", "--json", "--name=users")
 	want = `"middleware":["github.com/laravel/go-framework/middleware.EncryptCookies",` +
-		`"github.com/laravel/go-framework/middleware.StartSession","github.com/laravel/go-framework/csrf.Protect"]`
+		`"github.com/laravel/go-framework/middleware.StartSession","github.com/laravel/go-framework/middleware.ValidateCSRFToken"]`
 	if err != nil || !strings.Contains(stdout, want) {
 		t.Errorf("route:list --json printed %s with error %v, want it to contain %s", stdout, err, want)
 	}

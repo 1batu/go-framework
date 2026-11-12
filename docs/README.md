@@ -23,7 +23,7 @@ import (
 | `web` | Requests, responses, handlers, middleware, and errors. |
 | `routing` | The router. |
 | `middleware` | The middleware that applications run by default. |
-| `session`, `cookie`, `csrf` | Sessions, cookies, and CSRF protection. |
+| `session`, `cookie` | Sessions and cookies. |
 | `urls` | URL generation and signed URLs. |
 | `validation`, `validation/rule` | Validation and its rules. |
 | `cache` | The cache and its locks. |

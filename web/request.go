@@ -112,7 +112,7 @@ type Route struct {
 	// app/handlers/users.Show.
 	Handler string
 	// Middleware names the middleware the route runs, outermost first,
-	// such as github.com/laravel/go-framework/csrf.Protect. Global
+	// such as github.com/laravel/go-framework/middleware.ValidateCSRFToken. Global
 	// middleware runs before routing, so it isn't listed.
 	Middleware []string
 	// Standard reports whether a standard [http.Handler] answers the route,

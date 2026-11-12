@@ -11,7 +11,6 @@ import (
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
-	"github.com/laravel/go-framework/csrf"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
@@ -198,7 +197,7 @@ func TestMiddlewareOptionChangesTheDefaults(t *testing.T) {
 			m.Global.Append(tag("global"))
 			m.Web.Append(tag("web"))
 			m.API.Append(tag("api"))
-			m.Remove(csrf.Protect{})
+			m.Remove(middleware.ValidateCSRFToken{})
 			m.Replace(middleware.TrimStrings{Except: []string{"name"}})
 		},
 	}).WithHeader("Sec-Fetch-Site", "cross-site")

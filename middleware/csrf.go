@@ -1,6 +1,4 @@
-// Package csrf protects an application from cross-site request forgery: a
-// request that another site makes a visitor's browser send.
-package csrf
+package middleware
 
 import (
 	"crypto/subtle"
@@ -12,28 +10,31 @@ import (
 )
 
 const (
-	// Field is the form field that carries the session's token.
-	Field = "_token"
-	// Header is the header that carries the session's token.
-	Header = "X-CSRF-TOKEN"
-	// Cookie is the cookie that gives JavaScript the session's token.
-	// HTTP clients such as Axios send its value back in [CookieHeader].
-	Cookie = "XSRF-TOKEN"
-	// CookieHeader is the header that carries the value of [Cookie].
-	CookieHeader = "X-XSRF-TOKEN"
+	// csrfField is the form field that carries the session's token.
+	csrfField = "_token"
+	// csrfHeader is the header that carries the session's token.
+	csrfHeader = "X-CSRF-TOKEN"
+	// csrfCookie is the cookie that gives JavaScript the session's token.
+	// HTTP clients such as Axios send its value back in csrfCookieHeader.
+	csrfCookie = "XSRF-TOKEN"
+	// csrfCookieHeader is the header that carries the value of csrfCookie.
+	csrfCookieHeader = "X-XSRF-TOKEN"
 )
 
-// Protect rejects a request that changes state unless it comes from the
+// ValidateCSRFToken protects an application from cross-site request
+// forgery, a request that another site makes a visitor's browser send. It
+// rejects a request that changes state unless it comes from the
 // application's own pages. GET, HEAD, and OPTIONS requests always pass.
 // Any other request passes when the browser says it came from the same
-// origin, or when it carries the session's token in the [Field] form field,
-// the [Header] header, or the [CookieHeader] header. Anything else is a 419.
+// origin, or when it carries the session's token in the _token form field,
+// the X-CSRF-TOKEN header, or the X-XSRF-TOKEN header, which carries the
+// XSRF-TOKEN cookie's value. Anything else is a 419.
 //
-// Protect reads the session, so it runs inside the StartSession
+// ValidateCSRFToken reads the session, so it runs inside the StartSession
 // middleware. It doesn't read the body of a route that a standard
 // [http.Handler] answers, so a form posted to one needs the token in a
 // header or the origin check.
-type Protect struct {
+type ValidateCSRFToken struct {
 	// Except lists paths that skip the check, such as "webhooks/*" for
 	// requests that another service signs.
 	Except []string
@@ -46,9 +47,9 @@ type Protect struct {
 	AllowSameSite bool
 }
 
-func (m Protect) Handle(r *web.Request, next web.Next) *web.Response {
+func (m ValidateCSRFToken) Handle(r *web.Request, next web.Next) *web.Response {
 	if !r.HasSession() {
-		return web.Abortf(http.StatusInternalServerError, "csrf: Protect needs a session: it must run inside the StartSession middleware")
+		return web.Abortf(http.StatusInternalServerError, "middleware: ValidateCSRFToken needs a session: it must run inside the StartSession middleware")
 	}
 
 	if err := m.check(r); err != nil {
@@ -63,7 +64,7 @@ func (m Protect) Handle(r *web.Request, next web.Next) *web.Response {
 	// The token read here is the one after the handler ran, which may have
 	// signed the visitor in and replaced it.
 	session := r.Config().Session
-	token := &http.Cookie{Name: Cookie, Value: r.Session().Token()}
+	token := &http.Cookie{Name: csrfCookie, Value: r.Session().Token()}
 	if !session.ExpireOnClose {
 		token.MaxAge = int(session.Lifetime / time.Second)
 	}
@@ -71,7 +72,7 @@ func (m Protect) Handle(r *web.Request, next web.Next) *web.Response {
 	return res.WithCookie(token)
 }
 
-func (m Protect) check(r *web.Request) error {
+func (m ValidateCSRFToken) check(r *web.Request) error {
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return nil
@@ -87,7 +88,7 @@ func (m Protect) check(r *web.Request) error {
 		return &web.Error{Status: http.StatusForbidden, Message: "Origin mismatch."}
 	}
 
-	sent, err := token(r)
+	sent, err := csrfToken(r)
 	if err != nil {
 		return err
 	}
@@ -98,19 +99,19 @@ func (m Protect) check(r *web.Request) error {
 	return nil
 }
 
-// token returns the token the request carries, or "".
-func token(r *web.Request) (string, error) {
+// csrfToken returns the token the request carries, or "".
+func csrfToken(r *web.Request) (string, error) {
 	if err := r.ParseInput(); err != nil {
 		return "", err
 	}
-	if field := r.String(Field); field != "" {
+	if field := r.String(csrfField); field != "" {
 		return field, nil
 	}
-	if header := r.Header.Get(Header); header != "" {
+	if header := r.Header.Get(csrfHeader); header != "" {
 		return header, nil
 	}
 
-	encrypted := r.Header.Get(CookieHeader)
+	encrypted := r.Header.Get(csrfCookieHeader)
 	if encrypted == "" {
 		return "", nil
 	}
@@ -122,7 +123,7 @@ func token(r *web.Request) (string, error) {
 
 	// Decrypting as the cookie's value accepts only what was encrypted for
 	// that cookie, not any value the application has encrypted.
-	value, _ := cookie.Decrypt(encrypter, Cookie, encrypted)
+	value, _ := cookie.Decrypt(encrypter, csrfCookie, encrypted)
 
 	return value, nil
 }

@@ -175,7 +175,7 @@ func (s *Stack) Replace(m Middleware) bool {
 }
 
 // Names returns the full names of the stack's middleware in the order they
-// run, such as github.com/laravel/go-framework/csrf.Protect: each one's
+// run, such as github.com/laravel/go-framework/middleware.ValidateCSRFToken: each one's
 // type, or the function it was made from with [MiddlewareFunc] or
 // [WrapMiddleware].
 func (s Stack) Names() []string {

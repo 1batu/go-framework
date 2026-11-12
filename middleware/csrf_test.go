@@ -1,4 +1,4 @@
-package csrf_test
+package middleware_test
 
 import (
 	"bytes"
@@ -13,7 +13,6 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
-	"github.com/laravel/go-framework/csrf"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
@@ -23,7 +22,7 @@ import (
 // serve returns a client for an application with a form at /profile, behind
 // the session and protect. Its requests come from another site, so only a
 // token lets them through.
-func serve(t *testing.T, protect csrf.Protect) *webtest.Client {
+func serveCSRF(t *testing.T, protect middleware.ValidateCSRFToken) *webtest.Client {
 	t.Helper()
 
 	cfg := config.Default()
@@ -52,13 +51,13 @@ func serve(t *testing.T, protect csrf.Protect) *webtest.Client {
 }
 
 // token returns the token of the session that the client holds.
-func token(client *webtest.Client) string {
+func csrfToken(client *webtest.Client) string {
 	return client.Get("/profile").AssertOK().Request.Session().Token()
 }
 
 func TestRequestsThatChangeStateNeedTheSessionsToken(t *testing.T) {
-	client := serve(t, csrf.Protect{})
-	token := token(client)
+	client := serveCSRF(t, middleware.ValidateCSRFToken{})
+	token := csrfToken(client)
 
 	client.Post("/profile", nil).AssertStatus(419).AssertSee("CSRF token mismatch.")
 	client.Post("/profile", url.Values{"_token": {"wrong"}}).AssertStatus(419)
@@ -70,8 +69,8 @@ func TestRequestsThatChangeStateNeedTheSessionsToken(t *testing.T) {
 }
 
 func TestProtectLeavesAStandardHandlersBodyUnread(t *testing.T) {
-	client := serve(t, csrf.Protect{})
-	token := token(client)
+	client := serveCSRF(t, middleware.ValidateCSRFToken{})
+	token := csrfToken(client)
 	upload := func(fields map[string]string) *http.Request {
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
@@ -92,7 +91,7 @@ func TestProtectLeavesAStandardHandlersBodyUnread(t *testing.T) {
 }
 
 func TestTheTokenCookieIsReadableByJavaScriptAndAcceptedBackEncrypted(t *testing.T) {
-	client := serve(t, csrf.Protect{})
+	client := serveCSRF(t, middleware.ValidateCSRFToken{})
 	res := client.Get("/profile")
 	token := res.Request.Session().Token()
 
@@ -115,16 +114,16 @@ func TestTheTokenCookieIsReadableByJavaScriptAndAcceptedBackEncrypted(t *testing
 func TestRequestsTheBrowserCallsSameOriginPass(t *testing.T) {
 	for _, test := range []struct {
 		site    string
-		protect csrf.Protect
+		protect middleware.ValidateCSRFToken
 		status  int
 	}{
-		{"same-origin", csrf.Protect{}, http.StatusOK},
-		{"same-site", csrf.Protect{}, 419},
-		{"same-site", csrf.Protect{AllowSameSite: true}, http.StatusOK},
-		{"cross-site", csrf.Protect{AllowSameSite: true}, 419},
-		{"none", csrf.Protect{}, 419},
+		{"same-origin", middleware.ValidateCSRFToken{}, http.StatusOK},
+		{"same-site", middleware.ValidateCSRFToken{}, 419},
+		{"same-site", middleware.ValidateCSRFToken{AllowSameSite: true}, http.StatusOK},
+		{"cross-site", middleware.ValidateCSRFToken{AllowSameSite: true}, 419},
+		{"none", middleware.ValidateCSRFToken{}, 419},
 	} {
-		client := serve(t, test.protect).WithHeader("Sec-Fetch-Site", test.site)
+		client := serveCSRF(t, test.protect).WithHeader("Sec-Fetch-Site", test.site)
 
 		if res := client.Post("/profile", nil); res.Status != test.status {
 			t.Errorf("Sec-Fetch-Site: %s with %+v was a %d, want %d", test.site, test.protect, res.Status, test.status)
@@ -133,7 +132,7 @@ func TestRequestsTheBrowserCallsSameOriginPass(t *testing.T) {
 }
 
 func TestOriginOnlyIgnoresTokens(t *testing.T) {
-	client := serve(t, csrf.Protect{OriginOnly: true})
+	client := serveCSRF(t, middleware.ValidateCSRFToken{OriginOnly: true})
 	res := client.Get("/profile").AssertCookieMissing("XSRF-TOKEN")
 
 	client.WithHeader("X-CSRF-TOKEN", res.Request.Session().Token()).Post("/profile", nil).
@@ -143,7 +142,7 @@ func TestOriginOnlyIgnoresTokens(t *testing.T) {
 }
 
 func TestExceptedPathsSkipTheCheck(t *testing.T) {
-	client := serve(t, csrf.Protect{Except: []string{"webhooks/*"}})
+	client := serveCSRF(t, middleware.ValidateCSRFToken{Except: []string{"webhooks/*"}})
 
 	client.Post("/webhooks/stripe", nil).AssertOK()
 	client.Post("/profile", nil).AssertStatus(419)
@@ -151,7 +150,7 @@ func TestExceptedPathsSkipTheCheck(t *testing.T) {
 
 func TestProtectNeedsASession(t *testing.T) {
 	router := routing.New()
-	router.Middleware(csrf.Protect{}).Get("/", func(*web.Request) *web.Response { return web.Text("home") })
+	router.Middleware(middleware.ValidateCSRFToken{}).Get("/", func(*web.Request) *web.Response { return web.Text("home") })
 	handler, err := router.Handler()
 	if err != nil {
 		t.Fatal(err)

@@ -278,7 +278,7 @@ func (rt *Router) Middleware(middleware ...web.Middleware) *Router {
 // Global middleware has already run when the route is known, so it can't be
 // skipped.
 //
-//	route.Without(csrf.Protect{}).Post("/webhooks/stripe", webhooks.Stripe)
+//	route.Without(middleware.ValidateCSRFToken{}).Post("/webhooks/stripe", webhooks.Stripe)
 func (rt *Router) Without(middleware ...web.Middleware) *Router {
 	scoped := rt.derive()
 	scoped.scope.without = slices.Concat(rt.scope.without, middleware)

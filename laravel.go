@@ -29,7 +29,6 @@ import (
 	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/csrf"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
@@ -559,7 +558,7 @@ func prepare(options Options, root string) (*config.Config, *Registrar, error) {
 //
 //	Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 //		m.Web.Append(web.MiddlewareFunc(shareLocale))
-//		m.Replace(csrf.Protect{Except: []string{"webhooks/*"}})
+//		m.Replace(middleware.ValidateCSRFToken{Except: []string{"webhooks/*"}})
 //		m.Proxies = []string{"10.0.0.0/8"}
 //	},
 type Middleware struct {
@@ -606,7 +605,7 @@ func newMiddleware(cfg *config.Config, conn *db.DB, packages []func(m *Middlewar
 		Web: web.Stack{
 			middleware.EncryptCookies{},
 			middleware.StartSession{Store: store},
-			csrf.Protect{},
+			middleware.ValidateCSRFToken{},
 		},
 	}
 	if cfg.App.Cloud {

@@ -390,7 +390,7 @@ account.Get("/invoices", invoices.Index)
 `Without` returns a router whose routes skip a middleware, wherever it was added. You most often need it to leave a route out of [CSRF protection](csrf.md#excluding-uris-from-protection):
 
 ```go
-route.Without(csrf.Protect{}).Post("/webhooks/stripe", webhooks.Stripe)
+route.Without(middleware.ValidateCSRFToken{}).Post("/webhooks/stripe", webhooks.Stripe)
 ```
 
 <a name="route-name-prefixes"></a>

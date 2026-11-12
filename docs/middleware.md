@@ -224,7 +224,7 @@ account.Get("/invoices", invoices.Index)
 account.Get("/pricing", pricing.Show).Without(auth.Required{})
 ```
 
-`Without` on a router excludes the middleware from every route you register on the result. It removes middleware of the `web` and `api` groups too, so `route.Without(csrf.Protect{})` gives you routes with no CSRF protection. It can't remove global middleware, which has already run by the time Laravel knows the route.
+`Without` on a router excludes the middleware from every route you register on the result. It removes middleware of the `web` and `api` groups too, so `route.Without(middleware.ValidateCSRFToken{})` gives you routes with no CSRF protection. It can't remove global middleware, which has already run by the time Laravel knows the route.
 
 A middleware's type is what `Without` matches, so `auth.Role{}` excludes an `auth.Role` with any `Name`.
 
@@ -244,7 +244,7 @@ go run . route:list --middleware
 <a name="laravels-default-middleware"></a>
 ## Laravel's default middleware
 
-A new application runs these middleware without any setup. Each is a type in the `middleware` package, apart from `csrf.Protect`:
+A new application runs these middleware without any setup. Each is a type in the `middleware` package:
 
 | Middleware | Runs | What it does |
 | --- | --- | --- |
@@ -255,7 +255,7 @@ A new application runs these middleware without any setup. Each is a type in the
 | `ConvertEmptyStrings` | Globally | Turns empty strings of input into `nil`, so a blank field reads as missing. |
 | `EncryptCookies` | `web` | [Encrypts the cookies](cookies.md) the application sets, and decrypts the ones it receives. |
 | `StartSession` | `web` | Loads the visitor's [session](session.md) and saves it after the handler. |
-| `csrf.Protect` | `web` | Rejects [cross-site requests](csrf.md) that change state. |
+| `ValidateCSRFToken` | `web` | Rejects [cross-site requests](csrf.md) that change state. |
 
 The `api` group is empty. Before any of these run, Laravel removes the `X-Forwarded-*` headers of a request that didn't come through a [trusted proxy](#trusting-proxies).
 
@@ -268,13 +268,12 @@ The `Middleware` option changes the defaults before your application starts. `m.
 import (
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/csrf"
 	"github.com/laravel/go-framework/middleware"
 )
 
 Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 	m.Replace(middleware.TrimStrings{Except: []string{"profile.bio"}})
-	m.Replace(csrf.Protect{Except: []string{"webhooks/*"}})
+	m.Replace(middleware.ValidateCSRFToken{Except: []string{"webhooks/*"}})
 
 	m.Remove(middleware.ConvertEmptyStrings{})
 },
