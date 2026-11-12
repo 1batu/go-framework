@@ -12,8 +12,8 @@
 //
 //		client.Post("/orders/42/ship", nil).AssertOK()
 //
-//		broadcasts.AssertBroadcastedWhere[events.OrderShipped](func(m broadcast.Message) bool {
-//			return m.Payload()["tracking_number"] == "TRACK-123"
+//		broadcasts.AssertBroadcastedWhere[events.OrderShipped](func(b broadcasttest.Broadcast) bool {
+//			return b.Payload()["tracking_number"] == "TRACK-123"
 //		})
 //	}
 package broadcasttest
@@ -30,13 +30,21 @@ import (
 	"github.com/laravel/go-framework/broadcast"
 )
 
-// A Fake is a broadcast connection that records each message it's given,
-// and publishes nothing. Its assertions fail the test it was made for. It's
-// safe for concurrent use.
+// A Fake is a broadcast connection that records each broadcast in place of
+// queueing or publishing it. Its assertions fail the test it was made for.
+// It's safe for concurrent use.
 type Fake struct {
-	t        testing.TB
-	mu       sync.Mutex
-	messages []broadcast.Message
+	t          testing.TB
+	mu         sync.Mutex
+	broadcasts []Broadcast
+}
+
+// A Broadcast is a message the fake recorded. Queued reports whether a job
+// would have published it, rather than the broadcaster at once, and the
+// message's QueueConnection and Queue say where the job would have gone.
+type Broadcast struct {
+	broadcast.QueuedMessage
+	Queued bool
 }
 
 // New returns a fake that fails t when an assertion fails.
@@ -44,30 +52,42 @@ func New(t testing.TB) *Fake {
 	return &Fake{t: t}
 }
 
-// Publish records the message.
+// Publish records a message that would have been published at once.
 func (f *Fake) Publish(_ context.Context, message broadcast.Message) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.messages = append(f.messages, message)
+	f.record(Broadcast{QueuedMessage: broadcast.QueuedMessage{Message: message}})
 
 	return nil
 }
 
-// Broadcasts returns every recorded message, oldest first.
-func (f *Fake) Broadcasts() []broadcast.Message {
+// RecordQueued records a message that would have been queued. Inside a
+// transaction, that is once it commits.
+func (f *Fake) RecordQueued(_ context.Context, message broadcast.QueuedMessage) error {
+	f.record(Broadcast{QueuedMessage: message, Queued: true})
+
+	return nil
+}
+
+func (f *Fake) record(b Broadcast) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broadcasts = append(f.broadcasts, b)
+}
+
+// Broadcasts returns every recorded broadcast, oldest first.
+func (f *Fake) Broadcasts() []Broadcast {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	return slices.Clone(f.messages)
+	return slices.Clone(f.broadcasts)
 }
 
 // Broadcasted returns the recorded broadcasts of events of type E, oldest
 // first.
-func (f *Fake) Broadcasted[E any]() []broadcast.Message {
-	var of []broadcast.Message
-	for _, message := range f.Broadcasts() {
-		if _, ok := message.Event.(E); ok {
-			of = append(of, message)
+func (f *Fake) Broadcasted[E any]() []Broadcast {
+	var of []Broadcast
+	for _, b := range f.Broadcasts() {
+		if _, ok := b.Event.(E); ok {
+			of = append(of, b)
 		}
 	}
 
@@ -76,11 +96,11 @@ func (f *Fake) Broadcasted[E any]() []broadcast.Message {
 
 // Named returns the recorded messages that subscribers listen for as name,
 // oldest first, from events and from [broadcast.Broadcaster.Send].
-func (f *Fake) Named(name string) []broadcast.Message {
-	var named []broadcast.Message
-	for _, message := range f.Broadcasts() {
-		if message.Name == name {
-			named = append(named, message)
+func (f *Fake) Named(name string) []Broadcast {
+	var named []Broadcast
+	for _, b := range f.Broadcasts() {
+		if b.Name == name {
+			named = append(named, b)
 		}
 	}
 
@@ -99,14 +119,18 @@ func (f *Fake) AssertBroadcasted[E any]() *Fake {
 }
 
 // AssertBroadcastedWhere fails the test unless a broadcast of an event of
-// type E matches.
-func (f *Fake) AssertBroadcastedWhere[E any](match func(m broadcast.Message) bool) *Fake {
+// type E matches, such as one queued on the broadcasts queue:
+//
+//	broadcasts.AssertBroadcastedWhere[events.OrderShipped](func(b broadcasttest.Broadcast) bool {
+//		return b.Queued && b.Queue == "broadcasts"
+//	})
+func (f *Fake) AssertBroadcastedWhere[E any](match func(b Broadcast) bool) *Fake {
 	f.t.Helper()
 	broadcasts := f.Broadcasted[E]()
 	if !slices.ContainsFunc(broadcasts, match) {
 		payloads := make([]string, len(broadcasts))
-		for i, message := range broadcasts {
-			payloads[i] = string(message.Data)
+		for i, b := range broadcasts {
+			payloads[i] = string(b.Data)
 		}
 		f.t.Errorf("no broadcast of %s matches; its payloads were: %s", eventType[E](), listed(payloads))
 	}
@@ -148,12 +172,12 @@ func (f *Fake) AssertNothingBroadcasted() *Fake {
 
 func (f *Fake) recorded() string {
 	var lines []string
-	for _, message := range f.Broadcasts() {
-		channels := make([]string, len(message.Channels))
-		for i, channel := range message.Channels {
+	for _, b := range f.Broadcasts() {
+		channels := make([]string, len(b.Channels))
+		for i, channel := range b.Channels {
 			channels[i] = channel.String()
 		}
-		lines = append(lines, fmt.Sprintf("%s on %s", message.Name, strings.Join(channels, ", ")))
+		lines = append(lines, fmt.Sprintf("%s on %s", b.Name, strings.Join(channels, ", ")))
 	}
 
 	return listed(lines)

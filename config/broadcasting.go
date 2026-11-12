@@ -27,6 +27,13 @@ type Broadcasting struct {
 	//		URL:    "https://api-mt1.pusher.com",
 	//	}
 	Connections map[string]BroadcastConnection
+	// QueueConnection names the queue connection that queued broadcasts
+	// go to, from BROADCAST_QUEUE_CONNECTION. Empty means the default
+	// queue connection.
+	QueueConnection string
+	// Queue names the queue that queued broadcasts join, from
+	// BROADCAST_QUEUE. Empty means the queue connection's default queue.
+	Queue string
 }
 
 // BroadcastConnection holds the settings of one broadcast connection.
@@ -68,6 +75,8 @@ func broadcastingFromEnv(env *Env) Broadcasting {
 			"log":     {Driver: "log"},
 			"discard": {Driver: "discard"},
 		},
+		QueueConnection: env.String("BROADCAST_QUEUE_CONNECTION", ""),
+		Queue:           env.String("BROADCAST_QUEUE", ""),
 	}
 }
 

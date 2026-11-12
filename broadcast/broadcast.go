@@ -21,13 +21,17 @@
 //
 //	err := r.Broadcast().Event(r.Context(), OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
 //
-// Publishing happens before the call returns, and its error is the
-// server's. [ToOthers] leaves out the browser tab that sent the request.
+// A broadcast goes through the application's queue: a job publishes it,
+// and tries again when the server is down. An event with a BroadcastNow
+// method that returns true, and [Broadcaster.SendNow], publish before the
+// call returns instead, and return the server's error. [ToOthers] leaves
+// out the browser tab that sent the request.
 // The routing package's Channels decides who may subscribe to private and
 // presence channels.
 package broadcast
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -152,6 +156,8 @@ func isAlphanumeric(r rune) bool {
 //	BroadcastWith() any    // the payload, instead of the event itself
 //	BroadcastWhen() bool   // false skips this broadcast
 //	BroadcastVia() string  // the connection to publish through, instead of the default
+//	BroadcastNow() bool    // true publishes at once, without the queue
+//	BroadcastQueue() (connection, queue string) // where its job goes, or "" for the default
 //
 // The payload must encode as a JSON object, which every subscriber
 // receives, so it should hold only what each of them may see.
@@ -186,6 +192,26 @@ func (m Message) Payload() map[string]any {
 	return payload
 }
 
+// A QueuedMessage is a message on its way to the queue, and where the job
+// that publishes it goes.
+type QueuedMessage struct {
+	Message
+	// QueueConnection and Queue are where the job goes. Empty means the
+	// queue's default connection, and that connection's default queue.
+	QueueConnection string
+	Queue           string
+}
+
+// QueueFunc pushes a job to the queue that publishes the message with
+// [Broadcaster.Publish], as [Broadcaster.Enqueue] does.
+type QueueFunc func(ctx context.Context, message QueuedMessage) error
+
+// A QueueRecorder is a fake connection that records queued messages in
+// place of queueing them, as package broadcasttest's does.
+type QueueRecorder interface {
+	RecordQueued(ctx context.Context, message QueuedMessage) error
+}
+
 // A Connection publishes messages: [Reverb], [Log], [Discard], or a test's
 // fake, such as the one package broadcasttest provides.
 type Connection interface {
@@ -202,9 +228,18 @@ type Broadcaster struct {
 	// Connections are the connections, by name.
 	Connections map[string]Connection
 	// Fake, when set, publishes every broadcast in place of its connection,
-	// as a test's fake does. Subscriptions are still authorized with the
-	// connection's credentials.
+	// as a test's fake does. A fake that is a [QueueRecorder] records
+	// queued broadcasts in place of queueing them. Subscriptions are still
+	// authorized with the connection's credentials.
 	Fake Connection
+	// Enqueue pushes queued broadcasts to the queue. laravel.New sets it.
+	// Nil publishes every broadcast at once.
+	Enqueue QueueFunc
+	// QueueConnection and Queue are where queued broadcasts go, unless an
+	// event's BroadcastQueue names another: BROADCAST_QUEUE_CONNECTION and
+	// BROADCAST_QUEUE. Empty means the queue's defaults.
+	QueueConnection string
+	Queue           string
 }
 
 // Connection returns a broadcaster that publishes through the connection
@@ -216,10 +251,30 @@ func (b *Broadcaster) Connection(name string) *Broadcaster {
 	return &other
 }
 
-// Event publishes event, unless its BroadcastWhen method returns false or
-// it has no channels. It fails when a channel, the event's name, the
-// payload, or the socket to leave out is invalid, and when the connection
-// fails to publish.
+// OnConnection returns a broadcaster that queues broadcasts on the queue
+// connection named name, unless an event's BroadcastQueue names another.
+func (b *Broadcaster) OnConnection(name string) *Broadcaster {
+	other := *b
+	other.QueueConnection = name
+
+	return &other
+}
+
+// OnQueue returns a broadcaster that queues broadcasts on the queue named
+// name, unless an event's BroadcastQueue names another.
+func (b *Broadcaster) OnQueue(name string) *Broadcaster {
+	other := *b
+	other.Queue = name
+
+	return &other
+}
+
+// Event queues event's broadcast, or publishes it at once when its
+// BroadcastNow method returns true. It broadcasts nothing when its
+// BroadcastWhen method returns false or it has no channels. It fails when a
+// channel, the event's name, the payload, the socket to leave out, or the
+// connection is invalid, and when the job can't be queued or the
+// connection fails to publish.
 func (b *Broadcaster) Event(ctx context.Context, event Event) error {
 	if conditional, ok := event.(interface{ BroadcastWhen() bool }); ok && !conditional.BroadcastWhen() {
 		return nil
@@ -242,41 +297,54 @@ func (b *Broadcaster) Event(ctx context.Context, event Event) error {
 		connection = via.BroadcastVia()
 	}
 
-	return b.publish(ctx, connection, event, name, channels, payload)
+	message, err := b.message(ctx, connection, event, name, channels, payload)
+	if err != nil {
+		return err
+	}
+	if immediate, ok := event.(interface{ BroadcastNow() bool }); ok && immediate.BroadcastNow() {
+		return b.Publish(ctx, message)
+	}
+	queued := QueuedMessage{Message: message, QueueConnection: b.QueueConnection, Queue: b.Queue}
+	if placed, ok := event.(interface{ BroadcastQueue() (string, string) }); ok {
+		connection, queue := placed.BroadcastQueue()
+		queued.QueueConnection = cmp.Or(connection, queued.QueueConnection)
+		queued.Queue = cmp.Or(queue, queued.Queue)
+	}
+
+	return b.enqueue(ctx, queued)
 }
 
-// Send publishes a message that isn't an event, such as an export's
-// progress, on channel. Subscribers listen for name and receive payload,
-// which must encode as a JSON object:
+// Send queues a message that isn't an event, such as an export's progress,
+// on channel. Subscribers listen for name and receive payload, which must
+// encode as a JSON object:
 //
 //	err := r.Broadcast().Send(ctx, broadcast.Private("exports.42"), "export.progress", map[string]any{"percent": 75})
 //
 // It fails as [Broadcaster.Event] does.
 func (b *Broadcaster) Send(ctx context.Context, channel Channel, name string, payload any) error {
-	return b.publish(ctx, b.Default, nil, name, []Channel{channel}, payload)
+	message, err := b.message(ctx, b.Default, nil, name, []Channel{channel}, payload)
+	if err != nil {
+		return err
+	}
+
+	return b.enqueue(ctx, QueuedMessage{Message: message, QueueConnection: b.QueueConnection, Queue: b.Queue})
 }
 
-func (b *Broadcaster) publish(ctx context.Context, connection string, event any, name string, channels []Channel, payload any) error {
-	for _, channel := range channels {
-		if err := channel.Validate(); err != nil {
-			return err
-		}
-	}
-	if err := validateName(name); err != nil {
-		return err
-	}
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("broadcast: the payload of %s doesn't encode as JSON: %w", name, err)
-	}
-	if len(data) == 0 || data[0] != '{' {
-		return fmt.Errorf("broadcast: the payload of %s must be a JSON object, not %s", name, data)
-	}
-	socket, err := exceptedSocket(ctx)
+// SendNow publishes a message as [Broadcaster.Send] does, but at once,
+// without the queue, and returns the connection's error.
+func (b *Broadcaster) SendNow(ctx context.Context, channel Channel, name string, payload any) error {
+	message, err := b.message(ctx, b.Default, nil, name, []Channel{channel}, payload)
 	if err != nil {
 		return err
 	}
-	conn, err := b.connection(connection)
+
+	return b.Publish(ctx, message)
+}
+
+// Publish publishes a message through the connection it names, at once, as
+// the job of a queued broadcast does. Event and Send prepare the messages.
+func (b *Broadcaster) Publish(ctx context.Context, message Message) error {
+	conn, err := b.connection(message.Connection)
 	if err != nil {
 		return err
 	}
@@ -284,14 +352,54 @@ func (b *Broadcaster) publish(ctx context.Context, connection string, event any,
 		conn = b.Fake
 	}
 
-	return conn.Publish(ctx, Message{
+	return conn.Publish(ctx, message)
+}
+
+func (b *Broadcaster) enqueue(ctx context.Context, queued QueuedMessage) error {
+	if b.Enqueue == nil {
+		return b.Publish(ctx, queued.Message)
+	}
+	if recorder, ok := b.Fake.(QueueRecorder); ok {
+		return recorder.RecordQueued(ctx, queued)
+	}
+
+	return b.Enqueue(ctx, queued)
+}
+
+// message checks a broadcast and returns it as a message that leaves out
+// the socket ctx names.
+func (b *Broadcaster) message(ctx context.Context, connection string, event any, name string, channels []Channel, payload any) (Message, error) {
+	for _, channel := range channels {
+		if err := channel.Validate(); err != nil {
+			return Message{}, err
+		}
+	}
+	if err := validateName(name); err != nil {
+		return Message{}, err
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return Message{}, fmt.Errorf("broadcast: the payload of %s doesn't encode as JSON: %w", name, err)
+	}
+	if len(data) == 0 || data[0] != '{' {
+		return Message{}, fmt.Errorf("broadcast: the payload of %s must be a JSON object, not %s", name, data)
+	}
+	socket, err := exceptedSocket(ctx)
+	if err != nil {
+		return Message{}, err
+	}
+	if _, err := b.connection(connection); err != nil {
+		return Message{}, err
+	}
+
+	return Message{
 		Event:      event,
 		Name:       name,
 		Channels:   channels,
 		Data:       data,
 		Socket:     socket,
 		Connection: connection,
-	})
+	}, nil
 }
 
 func (b *Broadcaster) connection(name string) (Connection, error) {

@@ -227,7 +227,7 @@ func New(options Options) (*App, error) {
 	// Broadcasting listens first, so browsers hear of an event before slow
 	// listeners run. A failed broadcast doesn't stop them: a WebSocket push
 	// mustn't cost the email another listener sends.
-	broadcaster, broadcastErr := newBroadcaster(cfg, logger, options.Broadcast)
+	broadcaster, broadcastErr := newBroadcaster(cfg, logger, app, options.Broadcast)
 	listeners := slices.Concat(packages.listeners, options.Listeners)
 	events := event.New(append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(app, listeners)...), options.EventFake)
 	conn = conn.WithEvents(events)
@@ -284,7 +284,7 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat([]any{deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
 	mailer, mailErr := newMailer(cfg, logger, router, disks, app, packages.mailers, options)
 	notifier, notifierErr := notification.New(notification.Options{
@@ -293,7 +293,7 @@ func New(options Options) (*App, error) {
 		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})
-	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr); err != nil {
+	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr, checkBroadcastQueue(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()

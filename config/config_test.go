@@ -167,6 +167,8 @@ func TestFromEnv(t *testing.T) {
 		"DB_QUEUE_FAILED_TABLE":       "app_failed_jobs",
 		"MAIL_QUEUE_CONNECTION":       "sync",
 		"MAIL_QUEUE":                  "mail",
+		"BROADCAST_QUEUE_CONNECTION":  "database",
+		"BROADCAST_QUEUE":             "broadcasts",
 	})
 
 	want := &config.Config{
@@ -213,6 +215,8 @@ func TestFromEnv(t *testing.T) {
 				"log":     {Driver: "log"},
 				"discard": {Driver: "discard"},
 			},
+			QueueConnection: "database",
+			Queue:           "broadcasts",
 		},
 
 		Filesystems: config.Filesystems{Default: "s3", Disks: map[string]config.Disk{
