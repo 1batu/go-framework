@@ -86,15 +86,18 @@ func (a *App) queueEmail(ctx context.Context, email mail.QueuedEmail, encoded []
 	if email.Queue != "" {
 		q = q.OnQueue(email.Queue)
 	}
-	_, err = q.Dispatch(ctx, deliverMail{Mailer: email.Mailer, Email: encrypted})
+	_, err = q.Dispatch(ctx, deliverMail{Mailer: email.Mailer, Mailable: email.MailableName, Email: encrypted})
 
 	return err
 }
 
 // deliverMail is the job that sends a queued email through a mailer.
+// Mailable names the mailable's type in the clear, so a failed job shows
+// which email it was, while the email itself stays encrypted.
 type deliverMail struct {
-	Mailer string `json:"mailer"`
-	Email  string `json:"email"`
+	Mailer   string `json:"mailer"`
+	Mailable string `json:"mailable,omitzero"`
+	Email    string `json:"email"`
 }
 
 func (deliverMail) JobName() string { return "laravel.mail.deliver" }

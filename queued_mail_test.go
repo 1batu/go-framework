@@ -1,7 +1,9 @@
 package laravel_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -40,9 +42,32 @@ func (o *outbox) Send(_ context.Context, email *mail.Email) error {
 	return nil
 }
 
-func queuedMailClient(t *testing.T, cfg *config.Config, transport mail.Transport) *laraveltest.Client {
+// logs is a log writer that requests and the worker may write at once.
+type logs struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logs) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.Write(p)
+}
+
+func (l *logs) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.String()
+}
+
+func queuedMailClient(t *testing.T, cfg *config.Config, transport mail.Transport, written ...*logs) *laraveltest.Client {
 	options := queueOptions(cfg)
 	options.Mailers = map[string]mail.Transport{"log": transport}
+	if len(written) > 0 {
+		options.Logger = slog.New(slog.NewTextHandler(written[0], &slog.HandlerOptions{Level: slog.LevelDebug}))
+	}
 
 	return laraveltest.New(t, options)
 }
@@ -51,7 +76,8 @@ func TestAQueuedEmailIsEncryptedAndTheWorkerSendsIt(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
 		useQueueTables(t, cfg, conn)
 		sent := &outbox{}
-		client := queuedMailClient(t, cfg, sent)
+		written := &logs{}
+		client := queuedMailClient(t, cfg, sent, written)
 
 		customer := mail.Address{Email: "taylor@laravel.com"}
 		if err := client.App().Mailer().To(customer).Queue(t.Context(), orderShipped{Order: 42}); err != nil {
@@ -69,12 +95,18 @@ func TestAQueuedEmailIsEncryptedAndTheWorkerSendsIt(t *testing.T) {
 				t.Errorf("the job's payload holds %q in plain text: %s", plain, payload)
 			}
 		}
+		if !strings.Contains(payload, `"mailable":"laravel_test.orderShipped"`) {
+			t.Errorf("the job's payload doesn't name the mailable: %s", payload)
+		}
 
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
 		if len(sent.emails) != 1 || sent.emails[0].Subject != "Order shipped" || !sent.emails[0].HasTo("taylor@laravel.com") {
 			t.Fatalf("the worker sent %+v, want the order email to taylor@laravel.com", sent.emails)
 		}
 		client.AssertDatabaseCount("apptest_jobs", 0)
+		if !strings.Contains(written.String(), "msg=\"Mail sent\" mailer=log id="+sent.emails[0].ID+" mailable=laravel_test.orderShipped") {
+			t.Errorf("the worker's log doesn't name the mailable:\n%s", written.String())
+		}
 	})
 }
 

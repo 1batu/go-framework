@@ -243,19 +243,20 @@ func (m *Mailer) Send(ctx context.Context, mailable Mailable) error {
 func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) {
 	message := mailable.Build()
 	email := &Email{
-		ID:          uuid.NewV7().String(),
-		Mailable:    mailable,
-		From:        message.From,
-		ReplyTo:     slices.Clone(message.ReplyTo),
-		To:          slices.Concat(message.To, m.to),
-		CC:          slices.Concat(message.CC, m.cc),
-		BCC:         slices.Concat(message.BCC, m.bcc),
-		Subject:     message.Subject,
-		Text:        message.Text,
-		Attachments: slices.Clone(message.Attachments),
-		Headers:     message.Headers,
-		Tags:        message.Tags,
-		Options:     message.Options,
+		ID:           uuid.NewV7().String(),
+		Mailable:     mailable,
+		MailableName: fmt.Sprintf("%T", mailable),
+		From:         message.From,
+		ReplyTo:      slices.Clone(message.ReplyTo),
+		To:           slices.Concat(message.To, m.to),
+		CC:           slices.Concat(message.CC, m.cc),
+		BCC:          slices.Concat(message.BCC, m.bcc),
+		Subject:      message.Subject,
+		Text:         message.Text,
+		Attachments:  slices.Clone(message.Attachments),
+		Headers:      message.Headers,
+		Tags:         message.Tags,
+		Options:      message.Options,
 	}
 	if email.From == (Address{}) {
 		email.From = m.app.from
@@ -332,7 +333,7 @@ func (m *Mailer) SendEmail(ctx context.Context, email *Email) error {
 	if err := m.app.transports[m.name].Send(ctx, email); err != nil {
 		return fmt.Errorf("mail: the %s mailer didn't send the email: %w", m.name, err)
 	}
-	m.app.logger.DebugContext(ctx, "Mail sent", "mailer", m.name, "id", email.ID, "mailable", fmt.Sprintf("%T", email.Mailable))
+	m.app.logger.DebugContext(ctx, "Mail sent", "mailer", m.name, "id", email.ID, "mailable", email.MailableName)
 
 	return nil
 }

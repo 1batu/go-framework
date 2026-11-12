@@ -23,8 +23,13 @@ type Email struct {
 	// ID is a time-ordered UUID, which transports may send as an
 	// idempotency key.
 	ID string
-	// Mailable is the mailable the email was rendered from.
+	// Mailable is the mailable the email was rendered from. It's nil in an
+	// email decoded from JSON, such as a queued one.
 	Mailable Mailable
+	// MailableName names the mailable's type, such as
+	// "mails.OrderShipped", for logs. It survives JSON, so a queued email
+	// keeps it.
+	MailableName string
 
 	From        Address
 	ReplyTo     []Address
@@ -88,6 +93,7 @@ func (o encodedOption) TransportOption() string { return o.name }
 // emailJSON is an email as JSON holds it.
 type emailJSON struct {
 	ID          string            `json:"id"`
+	Mailable    string            `json:"mailable,omitzero"`
 	From        Address           `json:"from"`
 	ReplyTo     []Address         `json:"reply_to,omitzero"`
 	To          []Address         `json:"to,omitzero"`
@@ -109,11 +115,11 @@ type optionJSON struct {
 
 // MarshalJSON encodes the email, such as for a queue to hold, with each
 // attachment's source rather than its contents. Mailable isn't encoded,
-// so it's nil in the decoded email. It fails for an attachment made with
+// so it's nil in the decoded email, which keeps only MailableName. It fails for an attachment made with
 // AttachFS, and for an option that doesn't encode.
 func (e *Email) MarshalJSON() ([]byte, error) {
 	w := emailJSON{
-		ID: e.ID, From: e.From, ReplyTo: e.ReplyTo, To: e.To, CC: e.CC, BCC: e.BCC,
+		ID: e.ID, Mailable: e.MailableName, From: e.From, ReplyTo: e.ReplyTo, To: e.To, CC: e.CC, BCC: e.BCC,
 		Subject: e.Subject, HTML: e.HTML, Text: e.Text, Attachments: e.Attachments,
 		Headers: e.Headers, Tags: e.Tags,
 	}
@@ -139,7 +145,7 @@ func (e *Email) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*e = Email{
-		ID: w.ID, From: w.From, ReplyTo: w.ReplyTo, To: w.To, CC: w.CC, BCC: w.BCC,
+		ID: w.ID, MailableName: w.Mailable, From: w.From, ReplyTo: w.ReplyTo, To: w.To, CC: w.CC, BCC: w.BCC,
 		Subject: w.Subject, HTML: w.HTML, Text: w.Text, Attachments: w.Attachments,
 		Headers: w.Headers, Tags: w.Tags,
 	}
