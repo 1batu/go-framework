@@ -127,13 +127,13 @@ func (s *schema) counted(name string) *relation {
 //	// ...
 //	err = model.Load(ctx, conn, &post, "comments.user")
 func Load[T any](ctx context.Context, conn *db.DB, m *T, relations ...string) error {
-	return Query[T](conn).With(relations...).load(ctx, []reflect.Value{reflect.ValueOf(m).Elem()})
+	return query[T](conn).With(relations...).load(ctx, []reflect.Value{reflect.ValueOf(m).Elem()})
 }
 
 // LoadMany loads relationships into each of the models, as [Load] does,
 // with one query per relationship.
 func LoadMany[T any](ctx context.Context, conn *db.DB, models []T, relations ...string) error {
-	return Query[T](conn).With(relations...).loadAll(ctx, models)
+	return query[T](conn).With(relations...).loadAll(ctx, models)
 }
 
 // LoadMissing loads the relationships that the model doesn't hold yet, as
@@ -149,7 +149,7 @@ func LoadMany[T any](ctx context.Context, conn *db.DB, models []T, relations ...
 // into every related model that doesn't hold it, including the ones the
 // model already held.
 func LoadMissing[T any](ctx context.Context, conn *db.DB, m *T, relations ...string) error {
-	b := Query[T](conn).With(relations...)
+	b := query[T](conn).With(relations...)
 
 	return b.schema.loadMissing(ctx, conn, []reflect.Value{reflect.ValueOf(m).Elem()}, b.loading.loads)
 }
@@ -158,7 +158,7 @@ func LoadMissing[T any](ctx context.Context, conn *db.DB, m *T, relations ...str
 // hold yet, as [LoadMissing] does, with one query per relationship for the
 // models that need it.
 func LoadManyMissing[T any](ctx context.Context, conn *db.DB, models []T, relations ...string) error {
-	b := Query[T](conn).With(relations...)
+	b := query[T](conn).With(relations...)
 	list := reflect.ValueOf(models)
 	values := make([]reflect.Value, len(models))
 	for i := range values {
@@ -276,16 +276,14 @@ func (s *schema) loadRelation(ctx context.Context, conn *db.DB, models []reflect
 	k := r.keys(s, related)
 	local := s.keyField(k.local, r)
 
-	// Each row is a struct of the related model and laravel_parent, the
-	// key that matches it with its parents.
-	rows := reflect.New(reflect.SliceOf(reflect.StructOf([]reflect.StructField{
-		{Name: "Model", Type: r.related, Anonymous: true},
-		{Name: "LaravelParent", Type: reflect.TypeFor[any](), Tag: `db:"laravel_parent"`},
-	}))).Elem()
+	// Each row holds a related model and laravel_parent, the key that
+	// matches it with its parents.
+	parentField := reflect.StructField{Name: "LaravelParent", Type: reflect.TypeFor[any](), Tag: `db:"laravel_parent"`}
+	rows := reflect.New(reflect.SliceOf(related.rowType(r.related, parentField))).Elem()
 	nested := loading{loads: g.nested}
 	if keys := keysOf(models, local); len(keys) > 0 {
 		q := r.base(conn, s, related).
-			Select(related.table+".*", k.remote+" as laravel_parent").
+			Select(append(r.columns(s, related), k.remote+" as laravel_parent")...).
 			WhereIn(k.remote, keys).
 			LimitPer(k.remote)
 		if g.query != nil {
@@ -301,8 +299,8 @@ func (s *schema) loadRelation(ctx context.Context, conn *db.DB, models []reflect
 	found := make([]reflect.Value, rows.Len())
 	matches := map[string][]reflect.Value{}
 	for i := range found {
-		found[i] = rows.Index(i).Field(0)
-		parent := keyString(rows.Index(i).Field(1).Interface())
+		found[i] = related.fromRow(rows.Index(i))
+		parent := keyString(rows.Index(i).FieldByName("LaravelParent").Interface())
 		matches[parent] = append(matches[parent], found[i])
 	}
 	// The related models get their own relationships before they're copied

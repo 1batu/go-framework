@@ -36,7 +36,7 @@ func Find[T any](ctx context.Context, conn *db.DB, key any) (T, error) {
 // insert, as [CreatingHook] describes. Create then dispatches a [Created]
 // event through conn.
 func Create[T any](ctx context.Context, conn *db.DB, m *T) error {
-	s := schemaOf[T]()
+	s := writeSchema[T]("Create")
 	create := func(conn *db.DB) error {
 		if err := s.create(ctx, conn, reflect.ValueOf(m).Elem()); err != nil {
 			return err
@@ -57,6 +57,145 @@ func Create[T any](ctx context.Context, conn *db.DB, m *T) error {
 
 		return create(tx)
 	})
+}
+
+// CreateMany inserts each of the models as [Create] does, in one
+// transaction, and sets each to the row the database stored:
+//
+//	posts := []models.Post{{Title: "One", UserID: user.ID}, {Title: "Two", UserID: user.ID}}
+//	err := model.CreateMany(ctx, conn, posts)
+//
+// Each model runs its Creating hook, and its [Created] event waits for the
+// transaction to commit. An error rolls back every insert, dispatches no
+// events, and leaves the models as they were.
+func CreateMany[T any](ctx context.Context, conn *db.DB, models []T) error {
+	return createAll(ctx, conn, models, Create[T])
+}
+
+// CreateRelated creates a model through one of m's relationships, such as a
+// comment on a post. It sets the comment's foreign key, post_id, to the
+// post's ID, then inserts the comment as [Create] does:
+//
+//	comment := models.Comment{UserID: user.ID, Body: form.Body}
+//	err := model.CreateRelated(ctx, conn, &post, "comments", &comment)
+//
+// Through a belongs_to_many relationship, it inserts the related model and
+// the join row that links it to m, in one transaction:
+//
+//	tag := models.Tag{Name: "Go"}
+//	err := model.CreateRelated(ctx, conn, &post, "tags", &tag)
+//
+// R is the relationship's model. It runs its Creating hook and dispatches a
+// [Created] event, as Create does. A belongs_to relationship panics, since
+// its foreign key is m's: create the related model, then set the key.
+func CreateRelated[T, R any](ctx context.Context, conn *db.DB, m *T, relation string, related *R) error {
+	create, err := creator[T, R](m, relation, "CreateRelated")
+	if err != nil {
+		return err
+	}
+
+	return create(ctx, conn, related)
+}
+
+// CreateManyRelated creates each of the models through one of m's
+// relationships, as [CreateRelated] does, in one transaction, and sets each
+// to the row the database stored. An error rolls back every insert and
+// leaves the models as they were:
+//
+//	tags := []models.Tag{{Name: "Go"}, {Name: "Laravel"}}
+//	err := model.CreateManyRelated(ctx, conn, &post, "tags", tags)
+func CreateManyRelated[T, R any](ctx context.Context, conn *db.DB, m *T, relation string, related []R) error {
+	create, err := creator[T, R](m, relation, "CreateManyRelated")
+	if err != nil {
+		return err
+	}
+
+	return createAll(ctx, conn, related, create)
+}
+
+// createAll creates copies of the models in a transaction, and copies them
+// back once it commits.
+func createAll[T any](ctx context.Context, conn *db.DB, models []T, create func(context.Context, *db.DB, *T) error) error {
+	if len(models) == 0 {
+		return nil
+	}
+	created := slices.Clone(models)
+	err := conn.Transaction(ctx, func(tx *db.DB) error {
+		for i := range created {
+			if err := create(ctx, tx, &created[i]); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+	if err == nil {
+		copy(models, created)
+	}
+
+	return err
+}
+
+// creator returns the function that creates an R through m's relationship.
+// It panics when the relationship doesn't read R models or is belongs_to,
+// and returns an error when m has no ID yet.
+func creator[T, R any](m *T, relation, operation string) (func(context.Context, *db.DB, *R) error, error) {
+	s := writeSchema[T](operation)
+	r := s.relation(relation)
+	related := schemaFor(r.related)
+	if reflect.TypeFor[R]() != related.model {
+		panic(fmt.Sprintf("model: %s's %s are %s models, but %s was given a %s", s.name, relation, related.model, operation, reflect.TypeFor[R]()))
+	}
+	if r.kind == belongsTo {
+		panic(fmt.Sprintf("model: %s creates a model whose row refers to the %s, but %s's %s is the %s's foreign key: create the %s with model.Create, then set the key", operation, s.name, s.name, relation, s.name, related.name))
+	}
+	v := reflect.ValueOf(m).Elem()
+	if err := s.requireID(v, operation); err != nil {
+		return nil, err
+	}
+
+	if r.kind == belongsToMany {
+		j := join{r.joinTable(s, related), r.parentColumnFor(s), r.relatedColumnFor(related), s.keyOf(v)}
+		return func(ctx context.Context, conn *db.DB, m *R) error {
+			return conn.Transaction(ctx, func(tx *db.DB) error {
+				if err := Create(ctx, tx, m); err != nil {
+					return err
+				}
+
+				return j.insert(ctx, tx, []any{related.keyOf(reflect.ValueOf(m).Elem())}, nil)
+			})
+		}, nil
+	}
+
+	k := r.keys(s, related)
+	local := s.keyField(k.local, r).Value(v)
+	if _, ok := keyValue(local); !ok {
+		return nil, fmt.Errorf("model: %s creates %s's %s, which refer to its %s, but this %s's %s is null", operation, s.name, relation, k.local, s.name, k.local)
+	}
+	for local.Kind() == reflect.Pointer {
+		local = local.Elem()
+	}
+	foreign := related.keyField(strings.TrimPrefix(k.remote, related.table+"."), r)
+
+	return func(ctx context.Context, conn *db.DB, m *R) error {
+		if err := assign(foreign.Value(reflect.ValueOf(m).Elem()), local.Interface()); err != nil {
+			return fmt.Errorf("model: %s sets %s.%s to the %s's %s: %w", operation, related.name, foreign.Column, s.name, k.local, err)
+		}
+
+		return Create(ctx, conn, m)
+	}, nil
+}
+
+// writeSchema returns T's schema for a write. It panics when T is an
+// element type such as UserRole: the write takes the model it embeds, so
+// that the model's hooks run and its events dispatch.
+func writeSchema[T any](operation string) *schema {
+	s := schemaOf[T]()
+	if s.join != nil {
+		panic(fmt.Sprintf("model: %s takes a model, but %s holds a %s with its join row: pass the %[3]s it embeds, such as &x.%[3]s", operation, reflect.TypeFor[T](), s.name))
+	}
+
+	return s
 }
 
 // create sets the timestamps of the model that v holds and inserts it.
@@ -84,7 +223,7 @@ func (s *schema) create(ctx context.Context, conn *db.DB, v reflect.Value) error
 // through conn. When the event has a listener, Save reads the row first,
 // in a transaction with the update, to know which columns it changes.
 func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
-	s := schemaOf[T]()
+	s := writeSchema[T]("Save")
 	v := reflect.ValueOf(m).Elem()
 	if err := s.requireID(v, "Save"); err != nil {
 		return err
@@ -126,7 +265,7 @@ func Save[T any](ctx context.Context, conn *db.DB, m *T) error {
 // first, as [UpdatingHook] describes. Update then dispatches an [Updated]
 // event through conn.
 func Update[T any](ctx context.Context, conn *db.DB, m *T, values db.Values) error {
-	s := schemaOf[T]()
+	s := writeSchema[T]("Update")
 	v := reflect.ValueOf(m).Elem()
 	if err := s.requireID(v, "Update"); err != nil {
 		return err
@@ -185,7 +324,7 @@ func updating[T any](ctx context.Context, conn *db.DB, m *T, values db.Values, n
 // transaction with the delete, as [DeletingHook] describes. Delete then
 // dispatches a [Deleted] event through conn.
 func Delete[T any](ctx context.Context, conn *db.DB, m *T) error {
-	s := schemaOf[T]()
+	s := writeSchema[T]("Delete")
 	remove := func(conn *db.DB) error {
 		deleted, err := conn.Table(s.table).Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).Delete(ctx)
 		if err == nil && deleted == 0 {
@@ -214,7 +353,7 @@ func Delete[T any](ctx context.Context, conn *db.DB, m *T) error {
 
 // Refresh reads the model's row again, such as after a query changed it.
 func Refresh[T any](ctx context.Context, conn *db.DB, m *T) error {
-	s := schemaOf[T]()
+	s := writeSchema[T]("Refresh")
 	fresh, err := Query[T](conn).Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).First(ctx)
 	if err == nil {
 		*m = fresh
@@ -323,7 +462,7 @@ func firstOrCreate[T any](ctx context.Context, conn *db.DB, attributes, values d
 // The ID and the db:",default" fields are left out of the insert when
 // they're zero in every model.
 func Upsert[T any](ctx context.Context, conn *db.DB, models []T, unique []string, update ...string) (int64, error) {
-	s := schemaOf[T]()
+	s := writeSchema[T]("Upsert")
 	for _, column := range slices.Concat(unique, update) {
 		s.check(column)
 	}

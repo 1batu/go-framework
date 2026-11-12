@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"maps"
 	"reflect"
@@ -29,6 +30,16 @@ type Builder[T any] struct {
 
 // Query starts a query on T's table.
 func Query[T any](conn *db.DB) *Builder[T] {
+	b := query[T](conn)
+	if b.schema.join != nil {
+		panic(fmt.Sprintf("model: %s holds a %s with its join row, so it's read through the relationship that joins them, with model.Related[%[1]s] or With", reflect.TypeFor[T](), b.schema.name))
+	}
+
+	return b
+}
+
+// query starts a query on T's table, which may be an element type's.
+func query[T any](conn *db.DB) *Builder[T] {
 	s := schemaOf[T]()
 
 	return &Builder[T]{schema: s, conn: conn, query: conn.Table(s.table).Select(s.table + ".*")}
@@ -216,23 +227,37 @@ func (b *Builder[T]) ToSQL() (string, []any, error) {
 // Get returns every matching model, with the relationships that With
 // loads. No match is an empty slice, which encodes to JSON as [].
 func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
-	models := []T{}
-	if err := b.query.Get(ctx, &models); err != nil {
+	models, err := b.get(ctx, b.query)
+	if err != nil {
 		return models, err
 	}
 
 	return models, b.loadAll(ctx, models)
 }
 
+// get reads q's rows as models, without loading relationships. The rows of
+// an element type scan with their join rows.
+func (b *Builder[T]) get(ctx context.Context, q *db.Query) ([]T, error) {
+	models := []T{}
+	if b.schema.join == nil {
+		return models, q.Get(ctx, &models)
+	}
+
+	rows := reflect.New(reflect.SliceOf(b.schema.rowType(reflect.TypeFor[T]()))).Elem()
+	if err := q.Get(ctx, rows.Addr().Interface()); err != nil {
+		return models, err
+	}
+	for i := range rows.Len() {
+		models = append(models, b.schema.fromRow(rows.Index(i)).Interface().(T))
+	}
+
+	return models, nil
+}
+
 // First returns the first matching model. No match is a [*db.NotFoundError],
 // which responds with a 404.
 func (b *Builder[T]) First(ctx context.Context) (T, error) {
-	var m T
-	if err := b.query.First(ctx, &m); err != nil {
-		return m, err
-	}
-
-	return m, b.load(ctx, []reflect.Value{reflect.ValueOf(&m).Elem()})
+	return b.one(ctx, 1)
 }
 
 // Find returns the model whose ID is key. A string key is parsed to the ID
@@ -256,10 +281,24 @@ func (b *Builder[T]) Find(ctx context.Context, key any) (T, error) {
 // Sole returns the only matching model. No match is a [*db.NotFoundError],
 // and more than one is a [*db.MultipleRowsError].
 func (b *Builder[T]) Sole(ctx context.Context) (T, error) {
+	return b.one(ctx, 2)
+}
+
+// one reads up to limit models, and returns the one that matched, with its
+// relationships loaded. No match is a [*db.NotFoundError], and more than
+// one is a [*db.MultipleRowsError].
+func (b *Builder[T]) one(ctx context.Context, limit int) (T, error) {
 	var m T
-	if err := b.query.Sole(ctx, &m); err != nil {
+	models, err := b.get(ctx, b.query.Limit(limit))
+	switch {
+	case err != nil:
 		return m, err
+	case len(models) == 0:
+		return m, &db.NotFoundError{Table: b.schema.table}
+	case len(models) > 1:
+		return m, &db.MultipleRowsError{Table: b.schema.table}
 	}
+	m = models[0]
 
 	return m, b.load(ctx, []reflect.Value{reflect.ValueOf(&m).Elem()})
 }
@@ -289,7 +328,7 @@ func (b *Builder[T]) Pluck[V any](ctx context.Context, column string) ([]V, erro
 // Each page loads the relationships that With names.
 func (b *Builder[T]) ChunkByID(ctx context.Context, size int) iter.Seq2[[]T, error] {
 	return func(yield func([]T, error) bool) {
-		for models, err := range b.query.ChunkByID[T](ctx, size, b.schema.key.Column) {
+		for models, err := range b.query.ChunkByIDFunc(ctx, size, b.schema.key.Column, b.get) {
 			if err == nil {
 				err = b.loadAll(ctx, models)
 			}

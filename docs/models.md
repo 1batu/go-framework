@@ -14,6 +14,7 @@
 - [Finding a model from a route](#finding-a-model-from-a-route)
 - [Creating models](#creating-models)
     - [Taking values from a form](#taking-values-from-a-form)
+    - [Creating many models](#creating-many-models)
     - [Finding or creating models](#finding-or-creating-models)
     - [Upserts](#upserts)
 - [Updating models](#updating-models)
@@ -411,6 +412,25 @@ func Store(r *web.Request) *web.Response {
 
 A request can't set a column that the handler doesn't copy, such as `votes` here, whatever it sends. Don't validate input into the model struct itself, because then every field is one the request may set.
 
+<a name="creating-many-models"></a>
+### Creating many models
+
+Sometimes one action creates several rows, such as an import that adds a few posts at once. `model.CreateMany` creates each model in a slice, as `model.Create` does, in one transaction. If any insert fails, none of the rows stay, and the slice keeps the values it had:
+
+```go
+posts := []models.Post{
+	{Title: "Release notes", UserID: user.ID},
+	{Title: "Upgrade guide", UserID: user.ID},
+}
+if err := model.CreateMany(r.Context(), r.DB(), posts); err != nil {
+	return web.Fail(err)
+}
+
+// posts[0].ID and posts[1].ID hold the new IDs.
+```
+
+Each model runs its [`Creating` hook](#hooks), and its [`model.Created` event](#events) waits for the transaction to commit. To create a model through a relationship, such as a comment on a post, see [creating related models](model-relationships.md#creating-related-models).
+
 <a name="finding-or-creating-models"></a>
 ### Finding or creating models
 
@@ -717,7 +737,7 @@ Hooks run for the writes of one model. Query writes and `model.Upsert` change ro
 
 | Write | Hook |
 | --- | --- |
-| `model.Create` | `Creating` |
+| `model.Create`, `model.CreateMany`, `model.CreateRelated`, and `model.CreateManyRelated` | `Creating` |
 | `model.FirstOrCreate` and `model.UpdateOrCreate` | `Creating` when they insert, and `UpdateOrCreate` runs `Updating` when it finds the row |
 | `model.Update` and `model.Save` | `Updating` |
 | `model.Delete` | `Deleting` |
@@ -786,7 +806,7 @@ Events follow the same rule as hooks: the writes of one model dispatch them, and
 
 | Write | Event |
 | --- | --- |
-| `model.Create` | `Created` |
+| `model.Create`, `model.CreateMany`, `model.CreateRelated`, and `model.CreateManyRelated` | `Created` |
 | `model.FirstOrCreate` and `model.UpdateOrCreate` | `Created` when they insert, and `UpdateOrCreate` dispatches `Updated` when it finds the row |
 | `model.Update` and `model.Save` | `Updated` |
 | `model.Delete` | `Deleted` |
