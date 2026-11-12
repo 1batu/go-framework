@@ -33,24 +33,20 @@ Routes in the `web` [middleware group](middleware.md#middleware-groups) have a s
 | `redis` | In [Redis](#redis-sessions). |
 | `memory` | In the process's memory, where it is lost on restart. Tests use this driver. |
 
-The `cookie` driver suits small sessions, because a browser keeps at most 4096 bytes in a cookie. When a session grows past that, Laravel fails the request in development and reports the error in production, so you find out before visitors lose their data. Use the `database` or `redis` driver for larger sessions, for applications that must be able to end a session from the server, and for applications that run on several servers, which can't share the `file` driver's disk.
+The `cookie` driver is fine for small sessions, but a browser keeps at most 4 KB in a cookie, and a session that grows past that fails the request. Use the `database` or `redis` driver for larger sessions, for applications that must be able to end a session from the server, and for applications that run on several servers, which can't share the `file` driver's disk.
 
-These variables configure the session and its cookie. The framework reads them once at startup into [`cfg.Session`](configuration.md#the-built-in-settings):
+These variables configure the session. The framework reads them once at startup into [`cfg.Session`](configuration.md#the-built-in-settings):
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SESSION_DRIVER` | `cookie` | Where session data is kept. |
-| `SESSION_CONNECTION` | none | The `database` driver's connection, from [`cfg.Database.Connections`](database.md#using-more-than-one-database), or the `redis` driver's, from [`cfg.Redis.Connections`](redis.md#connections). None means the database that `DATABASE_URL` names, or the `default` Redis connection. |
-| `SESSION_TABLE` | `sessions` | The `database` driver's table. |
 | `SESSION_LIFETIME` | `120` | How many minutes an idle session lasts. |
-| `SESSION_EXPIRE_ON_CLOSE` | `false` | End the session when the browser closes. |
 | `SESSION_ENCRYPT` | `false` | Encrypt the data before it is stored. The `cookie` driver always encrypts. |
-| `SESSION_COOKIE` | `laravel_session` | The cookie's name, which comes from `APP_NAME`. |
-| `SESSION_PATH` | `/` | The path the cookie is sent to. |
 | `SESSION_DOMAIN` | none | The domain the cookie is sent to. Set it to `.example.com` to share a session across subdomains. |
-| `SESSION_SECURE_COOKIE` | automatic | Send the cookie only over HTTPS. By default, a request that arrived over HTTPS gets a secure cookie. |
-| `SESSION_HTTP_ONLY` | `true` | Hide the cookie from JavaScript. |
-| `SESSION_SAME_SITE` | `lax` | The cookie's `SameSite` attribute: `lax`, `strict`, or `none`. |
+| `SESSION_CONNECTION` | none | The `database` driver's [connection](database.md#using-more-than-one-database), or the `redis` driver's [connection](redis.md#connections), when it isn't the default one. |
+| `SESSION_TABLE` | `sessions` | The `database` driver's table. |
+
+The other `SESSION_` variables set the cookie's name and attributes, such as `SESSION_SECURE_COOKIE` and `SESSION_SAME_SITE`. Their defaults suit most applications, and `config.Session` describes each one.
 
 <a name="the-database-session-table"></a>
 ### The database session table
@@ -85,7 +81,7 @@ Then select the driver:
 SESSION_DRIVER=database
 ```
 
-Each row records the session's data, and the logged-in user's ID, the time, the IP address, and the user agent of its latest request, so you may use the table to show users the devices they're logged in on. When a user [changes their password](authentication.md#changing-a-password), Laravel deletes their other sessions from the table. You don't need to schedule a cleanup, because Laravel deletes the sessions that have been idle longer than `SESSION_LIFETIME` for you.
+Each row also records the logged-in user's ID, and the time, IP address, and user agent of the session's latest request, so you may use the table to show users the devices they're logged in on. When a user [changes their password](authentication.md#changing-a-password), Laravel deletes their other sessions. Laravel also deletes sessions that have been idle longer than `SESSION_LIFETIME`, so you don't need to schedule a cleanup.
 
 <a name="redis-sessions"></a>
 ### Redis sessions
@@ -96,20 +92,26 @@ The `redis` driver keeps each session in Redis, which every server shares, and R
 SESSION_DRIVER=redis
 ```
 
-Sessions go on the `default` [Redis connection](redis.md#connections), under keys that start with the cache prefix, `CACHE_PREFIX`. The cache's [Redis store](cache.md#the-redis-store) uses another database, so clearing the cache keeps your visitors signed in. A user who [changes their password](authentication.md#changing-a-password) is still logged out on their other devices, and Redis removes those sessions once they expire.
+Sessions go on the `default` [Redis connection](redis.md#connections). The cache's [Redis store](cache.md#the-redis-store) uses another Redis database, so clearing the cache keeps your visitors signed in.
 
 <a name="interacting-with-the-session"></a>
 ## Interacting with the session
 
-A handler reads the session from the request:
+A handler reads the session from the request. This one stores the language a visitor picks, and the next request reads it back:
 
 ```go
-package profile
+package locale
 
 import (
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
 )
+
+func Update(r *web.Request) *web.Response {
+	r.Session().Put("locale", r.String("locale"))
+
+	return web.Back()
+}
 
 func Show(r *web.Request) *web.Response {
 	locale, ok := session.Value[string](r.Session(), "locale")
@@ -117,11 +119,11 @@ func Show(r *web.Request) *web.Response {
 		locale = "en"
 	}
 
-	// ...
+	return web.JSON(map[string]string{"locale": locale})
 }
 ```
 
-`r.Session()` panics on a route that has no session, with a message that names the route, because a handler that expects a session can't do its work without one. Middleware that runs on both kinds of routes may check `r.HasSession()` first.
+`r.Session()` panics on a route outside the `web` group, which has no session. Middleware that runs on both kinds of routes may check `r.HasSession()` first.
 
 <a name="retrieving-data"></a>
 ### Retrieving data
@@ -163,7 +165,7 @@ r.Session().Put("locale", "fr")
 r.Session().Put("cart.items", []string{"keyboard", "mouse"})
 ```
 
-Store values that JSON can encode: strings, numbers, booleans, slices, maps, and structs with exported fields. `Put` stores a copy, and `Get` and `session.Value` return copies, so changing a slice or map you stored or read leaves the session alone until you `Put` it again.
+Store values that JSON can encode: strings, numbers, booleans, slices, maps, and structs with exported fields. `Put` stores a copy, so changing a slice after you store it leaves the session alone until you `Put` it again.
 
 Keep the session small. It is loaded and saved with every request, and it isn't the place for data that belongs in your database.
 
@@ -238,8 +240,6 @@ Both methods also give the session a new CSRF token. With a server-side driver, 
 
 Each request reads the session when it starts and saves the whole session when it finishes. When two requests for the same session overlap, such as a page's parallel API calls, the request that finishes last overwrites the other's changes. Keep data that overlapping requests change, such as a shopping cart, in your database.
 
-Signing out is the exception. When one request [invalidates](#regenerating-the-session-id) the session while another is still running, the other request's save doesn't bring the session back, so the visitor stays signed out.
-
 <a name="session-stores-of-your-own"></a>
 ## Session stores of your own
 
@@ -283,7 +283,7 @@ func (s DynamoStore) Destroy(ctx context.Context, id string) error {
 
 `Read` returns `nil` and no error when it has no session with that ID or the session has expired. The store is responsible for expiry: `Write` is called with every request, so setting the lifetime on each write expires a session once it has been idle that long.
 
-`write.Existing` is `true` when `Read` found the session at the start of the request. Another request may have destroyed it since, such as by signing out, so store the payload only if the session is still there, as `SetIfExists` does above. Otherwise the request would bring a signed-out session back. `write` also carries the client's `IP` and `UserAgent`, and the logged-in user's `UserID`, for a store that keeps them. A store that keeps user IDs may also implement `session.UserSessions`, whose `DestroyOthers` method deletes a user's other sessions when they change their password.
+When `write.Existing` is `true`, store the payload only if the session is still there, as `SetIfExists` does above. Another request may have signed the visitor out since this one started, and an unconditional write would bring the signed-out session back. `session.Write` also carries the client's IP address, user agent, and user ID, for a store that keeps them.
 
 Register the store by replacing the `StartSession` middleware in your application's [`Middleware` option](middleware.md#customizing-the-defaults), in `bootstrap/app.go`. In this example, `dynamo` is the `*store.Dynamo` that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
 
@@ -295,9 +295,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=dynamodb`. When `SESSION_ENCRYPT` is `true`, Laravel encrypts the payload before it reaches your store.
-
-A store that can't expire sessions by itself, such as a directory of files, may implement `session.GarbageCollector`. Laravel then calls its `CollectGarbage` method now and then to delete the expired sessions.
+Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in `SESSION_DRIVER=dynamodb`. When `SESSION_ENCRYPT` is `true`, Laravel encrypts the payload before it reaches your store. A store that can't expire sessions by itself may also implement `session.GarbageCollector`, and one that keeps user IDs may implement `session.UserSessions`, so a password change ends the user's other sessions.
 
 <a name="testing"></a>
 ## Testing
