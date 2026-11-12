@@ -128,7 +128,7 @@ func TestFromEnv(t *testing.T) {
 		"AWS_ENDPOINT":                "https://objects.example.com",
 		"AWS_USE_PATH_STYLE_ENDPOINT": "true",
 		"AWS_URL":                     "https://cdn.example.com",
-		"AWS_ACCESS_KEY_ID":           "key",
+		"AWS_ACCESS_KEY_ID":           "AKID",
 		"AWS_SECRET_ACCESS_KEY":       "secret",
 		"MAIL_MAILER":                 "SMTP",
 		"MAIL_FROM_ADDRESS":           "orders@orders.test",
@@ -198,7 +198,7 @@ func TestFromEnv(t *testing.T) {
 				Endpoint:    "https://objects.example.com",
 				PathStyle:   true,
 				URL:         "https://cdn.example.com",
-				Credentials: config.AWSCredentials{AccessKeyID: "key", SecretAccessKey: "secret"},
+				Credentials: config.AWSCredentials{AccessKeyID: "AKID", SecretAccessKey: "secret"},
 			},
 		}},
 		Mail: config.Mail{

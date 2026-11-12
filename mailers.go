@@ -1,6 +1,8 @@
 package laravel
 
 import (
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 
@@ -10,12 +12,13 @@ import (
 	"github.com/laravel/go-framework/mail/ses"
 	"github.com/laravel/go-framework/mail/smtp"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 )
 
 // newMailer returns the application's mailer, with Laravel's mailers and
 // those of its packages, and its own. Options.Mail replaces every one of them.
-func newMailer(cfg *config.Config, logger *slog.Logger, router *routing.Router, packages map[string]mail.Transport, options Options) (*mail.Mailer, error) {
+func newMailer(cfg *config.Config, logger *slog.Logger, router *routing.Router, disks *storage.Disk, packages map[string]mail.Transport, options Options) (*mail.Mailer, error) {
 	transports := map[string]mail.Transport{
 		"log":    mail.LogTransport{Logger: logger},
 		"resend": &resend.Transport{Key: cfg.Mail.Resend.Key},
@@ -46,6 +49,14 @@ func newMailer(cfg *config.Config, logger *slog.Logger, router *routing.Router, 
 			PreviousKeys: cfg.App.PreviousKeys,
 			Ignore:       cfg.App.SignedURLIgnore,
 			Lookup:       router.Lookup,
+		},
+		// Disk panics for a name that isn't a disk, which an attachment's
+		// disk name may be.
+		Disks: func(name string) (fs.FS, error) {
+			if _, ok := cfg.Filesystems.Disks[name]; !ok || disks == nil {
+				return nil, fmt.Errorf("there's no disk named %s in config.Filesystems.Disks", name)
+			}
+			return disks.Disk(name), nil
 		},
 		Logger: logger,
 	})

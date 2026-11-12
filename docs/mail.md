@@ -497,7 +497,7 @@ These functions cover the places a file comes from:
 | --- | --- | --- |
 | `AttachData(data, name)` | Bytes you already have | Already in memory |
 | `AttachFile(path)` | A file on disk. A relative path is relative to the application's base path | When the email sends |
-| `AttachDisk(disk, name)` | A file on one of your application's storage disks, by the disk's name | When the email sends |
+| `AttachDisk(disk, name)` | A file on one of your application's [storage disks](filesystem.md), by the disk's name | When the email sends |
 | `AttachFS(fsys, name)` | A file in any `fs.FS`, such as files you embed | When the email sends |
 | `AttachURL(url)` | A file at an HTTPS URL. Resend fetches it itself, and other transports download it | When the email sends |
 

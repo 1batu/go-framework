@@ -259,8 +259,7 @@ func New(options Options) (*App, error) {
 	broadcaster, broadcastErr := newBroadcaster(cfg, logger, options.Broadcast)
 
 	handler, routesErr := router.Handler()
-	mailer, mailErr := newMailer(cfg, logger, router, packages.mailers, options)
-	mailer, mailErr := newMailer(cfg, logger, router, options)
+	mailer, mailErr := newMailer(cfg, logger, router, disks, packages.mailers, options)
 	if err := errors.Join(prepareErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {

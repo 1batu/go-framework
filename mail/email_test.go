@@ -281,3 +281,31 @@ func TestADiskAttachmentFailsWithoutItsDisk(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestADiskAttachmentReadsFromTheApplicationsDisk(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "contracts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "contracts", "8f3a.pdf"), []byte("%PDF contract"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := mailtest.New(t)
+	mailer := newMailer(t, func(o *laravel.Options) {
+		o.Config.Filesystems.Disks["contracts"] = config.LocalDisk{Root: dir}
+		o.Mail = fake
+	})
+
+	err := mailer.To(mail.Address{Email: "taylor@laravel.com"}).Send(context.Background(), mail.Message{
+		Text:        "Your contract",
+		Attachments: []mail.Attachment{mail.AttachDisk("contracts", "contracts/8f3a.pdf").As("Contract.pdf")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := fake.Emails()[0].Attachments[0].Read(context.Background())
+	if err != nil || string(data) != "%PDF contract" {
+		t.Errorf("read %q, %v", data, err)
+	}
+}
