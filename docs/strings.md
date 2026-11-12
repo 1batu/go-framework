@@ -115,6 +115,13 @@ number.Currency(1999.5, "CHF") // 1,999.50 CHF
 
 `USD`, `EUR`, `GBP`, `JPY`, `CAD`, and `AUD` show their sign before the amount. Other currencies show their code after it.
 
+Currencies without a minor unit, such as the yen and the won, show no decimals. Their amounts are stored in whole units, so `number.Cents` doesn't divide them:
+
+```go
+number.Currency(1999, "JPY") // ¥1,999
+number.Cents(1999, "JPY")    // ¥1,999
+```
+
 <a name="dates"></a>
 ## Dates
 
