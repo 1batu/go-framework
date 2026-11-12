@@ -381,7 +381,8 @@ func (b *Broadcaster) message(ctx context.Context, connection string, event any,
 	if err := validateName(name); err != nil {
 		return Message{}, err
 	}
-	data, err := json.Marshal(payload)
+	// Sorted keys keep a map payload the same on every run, as Rust sends it.
+	data, err := json.Marshal(payload, json.Deterministic(true))
 	if err != nil {
 		return Message{}, fmt.Errorf("broadcast: the payload of %s doesn't encode as JSON: %w", name, err)
 	}
@@ -439,7 +440,7 @@ const inertiaKey = "__inertia"
 // object, under the key Inertia's client reads. An empty object leaves the
 // payload as it was.
 func withProps(name string, data jsontext.Value, props any) (jsontext.Value, error) {
-	encoded, err := json.Marshal(props)
+	encoded, err := json.Marshal(props, json.Deterministic(true))
 	if err != nil {
 		return nil, fmt.Errorf("broadcast: the Inertia props of %s don't encode as JSON: %w", name, err)
 	}
@@ -537,7 +538,7 @@ func (b *Broadcaster) Authorize(socket string, channel Channel, member *Member) 
 		data, err := json.Marshal(struct {
 			UserID   string `json:"user_id"`
 			UserInfo any    `json:"user_info"`
-		}{member.ID, member.Info})
+		}{member.ID, member.Info}, json.Deterministic(true))
 		if err != nil {
 			return Grant{}, fmt.Errorf("broadcast: the member's information doesn't encode as JSON: %w", err)
 		}
