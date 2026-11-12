@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/laravel/go-framework/config"
@@ -26,14 +27,15 @@ const partSize = 8 << 20
 
 // s3 keeps files in an S3-compatible bucket, through its REST API.
 type s3 struct {
-	bucket string
-	// base is the bucket's URL, without a trailing slash.
-	base     *url.URL
+	bucket   string
 	endpoint string
-	region   string
-	public   string
-	signer   aws.Signer
-	client   *http.Client
+	// base returns the bucket's URL, without a trailing slash, once the
+	// region is known.
+	base        func() *url.URL
+	region      func() string
+	public      string
+	credentials aws.Provider
+	client      *http.Client
 }
 
 // newS3 returns the disk that cfg describes. A disk without a bucket, such
@@ -49,42 +51,48 @@ func newS3(cfg config.S3Disk) (driver, error) {
 	if cfg.Bucket == "" {
 		return unavailable{errors.New("storage: the S3 disk has no bucket: set AWS_BUCKET")}, nil
 	}
-	region, keys := cmp.Or(cfg.Region, "us-east-1"), cfg.Credentials
-
-	base := &url.URL{Scheme: "https", Host: cfg.Bucket + ".s3." + region + ".amazonaws.com"}
-	if cfg.PathStyle {
-		base = &url.URL{Scheme: "https", Host: "s3." + region + ".amazonaws.com", Path: "/" + cfg.Bucket}
+	if cfg.Endpoint != "" && !cfg.PathStyle && strings.ContainsAny(cfg.Bucket, "./_") {
+		return nil, fmt.Errorf("the bucket %s can't be part of a host name: set AWS_USE_PATH_STYLE_ENDPOINT", cfg.Bucket)
 	}
-	if cfg.Endpoint != "" {
-		endpoint, _ := url.Parse(strings.TrimRight(cfg.Endpoint, "/"))
-		base = &url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host, Path: endpoint.Path + "/" + cfg.Bucket}
-		if !cfg.PathStyle {
-			if strings.ContainsAny(cfg.Bucket, "./_") {
-				return nil, fmt.Errorf("the bucket %s can't be part of a host name: set AWS_USE_PATH_STYLE_ENDPOINT", cfg.Bucket)
-			}
-			base = &url.URL{Scheme: endpoint.Scheme, Host: cfg.Bucket + "." + endpoint.Host, Path: endpoint.Path}
-		}
-	}
-	base.RawPath = aws.Escape(base.Path, true)
+	region, keys := aws.Region(cfg.Region, cfg.Endpoint), cfg.Credentials
 
 	return &s3{
 		bucket:   cfg.Bucket,
-		base:     base,
 		endpoint: cfg.Endpoint,
-		region:   region,
-		public:   strings.TrimRight(cmp.Or(cfg.URL, base.String()), "/"),
-		signer:   aws.Signer{Credentials: aws.CredentialsFor(aws.Credentials{AccessKeyID: keys.AccessKeyID, SecretAccessKey: keys.SecretAccessKey, SessionToken: keys.SessionToken}), Region: region, Service: "s3"},
-		client:   &http.Client{},
+		base: sync.OnceValue(func() *url.URL {
+			base := &url.URL{Scheme: "https", Host: cfg.Bucket + ".s3." + region() + ".amazonaws.com"}
+			switch {
+			case cfg.Endpoint != "" && cfg.PathStyle:
+				endpoint, _ := url.Parse(strings.TrimRight(cfg.Endpoint, "/"))
+				base = &url.URL{Scheme: endpoint.Scheme, Host: endpoint.Host, Path: endpoint.Path + "/" + cfg.Bucket}
+			case cfg.Endpoint != "":
+				endpoint, _ := url.Parse(strings.TrimRight(cfg.Endpoint, "/"))
+				base = &url.URL{Scheme: endpoint.Scheme, Host: cfg.Bucket + "." + endpoint.Host, Path: endpoint.Path}
+			case cfg.PathStyle:
+				base = &url.URL{Scheme: "https", Host: "s3." + region() + ".amazonaws.com", Path: "/" + cfg.Bucket}
+			}
+			base.RawPath = aws.Escape(base.Path, true)
+
+			return base
+		}),
+		region:      region,
+		public:      strings.TrimRight(cfg.URL, "/"),
+		credentials: aws.CredentialsFor(aws.Credentials{AccessKeyID: keys.AccessKeyID, SecretAccessKey: keys.SecretAccessKey, SessionToken: keys.SessionToken}),
+		client:      &http.Client{},
 	}, nil
 }
 
 func (s *s3) publicURL() string {
-	return s.public
+	return cmp.Or(s.public, s.base().String())
+}
+
+func (s *s3) signer() aws.Signer {
+	return aws.Signer{Credentials: s.credentials, Region: s.region(), Service: "s3"}
 }
 
 // object returns the URL of key in the bucket.
 func (s *s3) object(key string, query url.Values) *url.URL {
-	link := *s.base
+	link := *s.base()
 	link.Path += "/" + key
 	link.RawPath += "/" + aws.Escape(key, true)
 	link.RawQuery = aws.Query(query)
@@ -105,7 +113,7 @@ func (s *s3) do(ctx context.Context, method, key string, query url.Values, heade
 	for name, values := range header {
 		req.Header[name] = values
 	}
-	if err := s.signer.Sign(ctx, req, aws.UnsignedPayload); err != nil {
+	if err := s.signer().Sign(ctx, req, aws.UnsignedPayload); err != nil {
 		return nil, fmt.Errorf("storage: S3: %w", err)
 	}
 
@@ -384,7 +392,7 @@ func missingIsFine(err error) error {
 // such as across regions or for an object over 5 GiB, so the caller
 // streams the file instead.
 func (s *s3) copyFrom(ctx context.Context, source *s3, key, destination string) (bool, error) {
-	if s.endpoint != source.endpoint || s.region != source.region {
+	if s.endpoint != source.endpoint || s.region() != source.region() {
 		return false, nil
 	}
 	metadata, err := source.stat(ctx, key)
@@ -525,7 +533,7 @@ func (s *s3) presign(ctx context.Context, method, key string, lifetime time.Dura
 	if lifetime < time.Second || lifetime > 7*24*time.Hour {
 		return SignedRequest{}, fmt.Errorf("storage: S3 signs URLs for a second to a week, not %s", lifetime)
 	}
-	link, err := s.signer.Presign(ctx, method, s.object(key, nil), lifetime)
+	link, err := s.signer().Presign(ctx, method, s.object(key, nil), lifetime)
 	if err != nil {
 		return SignedRequest{}, fmt.Errorf("storage: S3: %w", err)
 	}

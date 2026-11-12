@@ -163,7 +163,7 @@ If your application runs on AWS, you may keep jobs in [Amazon SQS](https://aws.a
 
 | Variable | Sets | Default |
 | --- | --- | --- |
-| `AWS_DEFAULT_REGION` | The AWS region | `us-east-1` |
+| `AWS_DEFAULT_REGION` | The AWS region | The [region AWS finds](filesystem.md#aws-credentials), such as `AWS_REGION` |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | An access key | The [default credential chain](filesystem.md#aws-credentials), such as the server's IAM role |
 | `SQS_PREFIX` | The start of every queue's URL, such as `https://sqs.us-east-1.amazonaws.com/123456789012` | Look each queue's URL up by its name |
 | `SQS_SUFFIX` | Appended to every queue's name, such as `-production` | None |

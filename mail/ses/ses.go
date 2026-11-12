@@ -25,7 +25,8 @@ import (
 type Transport struct {
 	configurationSet string
 	endpoint         string
-	signer           aws.Signer
+	region           func() string
+	credentials      aws.Provider
 }
 
 // New returns a transport that sends with cfg. It signs with cfg's keys
@@ -34,12 +35,9 @@ type Transport struct {
 func New(cfg config.SES) *Transport {
 	return &Transport{
 		configurationSet: cfg.ConfigurationSet,
-		endpoint:         strings.TrimRight(cmp.Or(cfg.Endpoint, "https://email."+cfg.Region+".amazonaws.com"), "/"),
-		signer: aws.Signer{
-			Credentials: aws.CredentialsFor(aws.Credentials{AccessKeyID: cfg.AccessKeyID, SecretAccessKey: cfg.SecretAccessKey, SessionToken: cfg.SessionToken}),
-			Region:      cfg.Region,
-			Service:     "ses",
-		},
+		endpoint:         strings.TrimRight(cfg.Endpoint, "/"),
+		region:           aws.Region(cfg.Region, cfg.Endpoint),
+		credentials:      aws.CredentialsFor(aws.Credentials{AccessKeyID: cfg.AccessKeyID, SecretAccessKey: cfg.SecretAccessKey, SessionToken: cfg.SessionToken}),
 	}
 }
 
@@ -96,12 +94,14 @@ func (t *Transport) Send(ctx context.Context, email *mail.Email) error {
 		return err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.endpoint+"/v2/email/outbound-emails", bytes.NewReader(data))
+	region := t.region()
+	endpoint := cmp.Or(t.endpoint, "https://email."+region+".amazonaws.com")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/v2/email/outbound-emails", bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if err := t.signer.Sign(ctx, req, aws.PayloadHash(data)); err != nil {
+	if err := (aws.Signer{Credentials: t.credentials, Region: region, Service: "ses"}).Sign(ctx, req, aws.PayloadHash(data)); err != nil {
 		return fmt.Errorf("ses: couldn't sign the request: %w", err)
 	}
 

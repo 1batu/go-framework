@@ -42,7 +42,9 @@ type Resend struct {
 
 // SES holds the settings of the mailer that sends through Amazon SES.
 type SES struct {
-	// Region is the AWS region, from AWS_DEFAULT_REGION.
+	// Region is the AWS region, from AWS_DEFAULT_REGION. Empty means the region
+	// the AWS SDKs find: AWS_REGION, the AWS profile's region, or the EC2
+	// instance's region, and otherwise us-east-1.
 	Region string
 	// AccessKeyID, SecretAccessKey, and SessionToken are the credentials,
 	// from AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and AWS_SESSION_TOKEN.
@@ -85,7 +87,7 @@ func mailFromEnv(env *Env, appName string) Mail {
 		LogoURL:     env.String("MAIL_LOGO_URL", ""),
 		Resend:      Resend{Key: env.String("RESEND_KEY", "")},
 		SES: SES{
-			Region:           env.String("AWS_DEFAULT_REGION", "us-east-1"),
+			Region:           env.String("AWS_DEFAULT_REGION", ""),
 			AccessKeyID:      env.String("AWS_ACCESS_KEY_ID", ""),
 			SecretAccessKey:  env.String("AWS_SECRET_ACCESS_KEY", ""),
 			SessionToken:     env.String("AWS_SESSION_TOKEN", ""),

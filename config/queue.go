@@ -62,7 +62,9 @@ type QueueConnection struct {
 // Suffix, or, without a Prefix, the URL SQS has for that name. A name that
 // is a URL is used as it is.
 type SQS struct {
-	// Region is the AWS region, from AWS_DEFAULT_REGION.
+	// Region is the AWS region, from AWS_DEFAULT_REGION. Empty means the region
+	// the AWS SDKs find: AWS_REGION, the AWS profile's region, or the EC2
+	// instance's region, and otherwise us-east-1.
 	Region string
 	// Prefix is the start of every queue's URL, up to the queue's name,
 	// such as https://sqs.us-east-1.amazonaws.com/123456789012, from
@@ -170,7 +172,7 @@ func queueFromEnv(env *Env) Queue {
 
 func sqsFromEnv(env *Env) SQS {
 	return SQS{
-		Region:   env.String("AWS_DEFAULT_REGION", "us-east-1"),
+		Region:   env.String("AWS_DEFAULT_REGION", ""),
 		Prefix:   env.String("SQS_PREFIX", ""),
 		Suffix:   env.String("SQS_SUFFIX", ""),
 		Endpoint: env.String("AWS_ENDPOINT_URL_SQS", ""),
