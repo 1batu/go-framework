@@ -30,7 +30,7 @@ APP_URL=http://localhost:8000
 DATABASE_URL=postgres://postgres@127.0.0.1/laravel
 ```
 
-Change the values in `.env` for your machine. A variable that the process already has wins over the same variable in `.env`, so a server may set its settings in its own environment and need no `.env` file at all.
+Change the values in `.env` for your machine. A variable that the process already has wins over the same variable in `.env`, so a server may set its settings in its own environment and need no `.env` file at all. When a command starts, Laravel also copies the `.env` file's variables into the process's environment, so a library that calls `os.Getenv`, such as a payment provider's SDK, sees them too.
 
 Wrap a value that contains spaces in double quotes. A value may use another variable as `${NAME}`, so put a value that contains a `$`, such as a password, in single quotes to keep it as written:
 
@@ -200,7 +200,7 @@ logo := r.Config().App.PublicPath("images", "logo.svg")
 <a name="configuration-in-tests"></a>
 ## Configuration in tests
 
-Tests shouldn't depend on the `.env` file of the machine they run on, so [`laraveltest.New`](testing.md#configuring-your-tests) ignores it and builds your application with a configuration made for tests. To test a behavior that depends on a setting, start from `laraveltest.Config` and change the field:
+Tests shouldn't depend on the `.env` file of the machine they run on, so [`laraveltest.New`](testing.md#configuring-your-tests) ignores it and builds your application with a configuration made for tests: the environment is `testing`, debug mode is on, the encryption key is new for each test, and sessions are kept in memory. To test a behavior that depends on a setting, start from `laraveltest.Config` and change the field:
 
 ```go
 package routes_test
