@@ -16,6 +16,8 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/queuetest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
 )
 
 // notes records what jobs and callbacks did, by test key, since a job is
@@ -360,6 +362,94 @@ func TestQueueConfigurationMistakesStopTheApplication(t *testing.T) {
 			t.Errorf("New returned %v, want an error containing %q", err, want)
 		}
 	}
+}
+
+// appServices are a test application's own services, which record what
+// its handlers and jobs did with them.
+type appServices struct {
+	mu   sync.Mutex
+	done []string
+}
+
+func (s *appServices) record(what string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.done = append(s.done, what)
+}
+
+func (s *appServices) recorded() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return slices.Clone(s.done)
+}
+
+// chargeJob charges its invoice through the application's services.
+type chargeJob struct{ Invoice string }
+
+func (j chargeJob) Handle(ctx context.Context, app *laravel.App) error {
+	app.Services().(*appServices).record("charged " + j.Invoice)
+	return nil
+}
+
+// servicesClient builds an application with services s, whose POST
+// /api/charge records the request through r.Services() and dispatches a
+// chargeJob.
+func servicesClient(t *testing.T, cfg *config.Config, s *appServices) *laraveltest.Client {
+	charge := func(r *web.Request) *web.Response {
+		r.Services().(*appServices).record("requested")
+		if _, err := r.Queue().Dispatch(r.Context(), chargeJob{Invoice: "1"}); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.NoContent()
+	}
+
+	return laraveltest.New(t, laravel.Options{
+		Config:   cfg,
+		Drivers:  databaseDrivers,
+		Jobs:     []any{chargeJob{}},
+		Services: s,
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/charge", charge)
+		}},
+	})
+}
+
+func TestHandlersAndJobsReachTheirOwnApplicationsServices(t *testing.T) {
+	ours, theirs := &appServices{}, &appServices{}
+	client := servicesClient(t, laraveltest.Config(), ours)
+	other := servicesClient(t, laraveltest.Config(), theirs)
+
+	client.PostJSON("/api/charge", nil).AssertNoContent()
+	client.PostJSON("/api/charge", nil).AssertNoContent()
+	other.PostJSON("/api/charge", nil).AssertNoContent()
+
+	if got, want := ours.recorded(), []string{"requested", "charged 1", "requested", "charged 1"}; !slices.Equal(got, want) {
+		t.Errorf("our services recorded %q, want %q", got, want)
+	}
+	if got, want := theirs.recorded(), []string{"requested", "charged 1"}; !slices.Equal(got, want) {
+		t.Errorf("the other application's services recorded %q, want %q", got, want)
+	}
+}
+
+func TestTheWorkersJobsReachTheApplicationsServices(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		useQueueTables(t, cfg, conn)
+		s := &appServices{}
+		client := servicesClient(t, cfg, s)
+
+		client.PostJSON("/api/charge", nil).AssertNoContent()
+		if got := s.recorded(); !slices.Equal(got, []string{"requested"}) {
+			t.Fatalf("the services recorded %q before the worker ran", got)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+		if got, want := s.recorded(), []string{"requested", "charged 1"}; !slices.Equal(got, want) {
+			t.Errorf("the services recorded %q, want %q", got, want)
+		}
+	})
 }
 
 func TestTheWorkerRunsTheJobsOnADatabaseQueue(t *testing.T) {

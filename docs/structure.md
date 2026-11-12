@@ -13,6 +13,7 @@
     - [The `public` directory](#the-public-directory)
     - [The `resources` directory](#the-resources-directory)
     - [The `routes` directory](#the-routes-directory)
+    - [The `services` directory](#the-services-directory)
     - [The `storage` directory](#the-storage-directory)
 - [Adding your own packages](#adding-your-own-packages)
 
@@ -40,24 +41,31 @@ The root of a new application holds these files and directories:
 | `public/` | Files that browsers load directly, such as the favicon and your built assets. |
 | `resources/` | Your frontend: page components, CSS, and images, and the views. |
 | `routes/` | The route files and their tests. |
+| `services/` | Your application's own [services](#the-services-directory), such as API clients, built from your settings. |
 | `storage/` | Files the application writes while it runs. |
 | `.env.example` | The environment variables the application reads, with placeholder values. |
 | `go.mod`, `go.sum` | The module's name and its dependencies. |
 | `package.json`, `vite.config.ts`, `tsconfig.json` | The frontend's npm packages, its Vite build, and its TypeScript settings. |
 
-`main.go` is short, and most applications never change it. It builds the application from the options in `bootstrap` and runs the command you named on the command line, which starts the server unless you name another:
+`main.go` is short, and most applications never change it. It reads the environment, builds your [services](#the-services-directory) from it, builds the application from the options in `bootstrap`, and runs the command you named on the command line, which starts the server unless you name another:
 
 ```go
 package main
 
 import (
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func main() {
-	laravel.Run(bootstrap.Options())
+	env := config.ReadEnv(config.Root())
+	options := bootstrap.Options(services.New(env))
+	options.Env = env
+
+	laravel.Run(options)
 }
 ```
 
@@ -87,10 +95,12 @@ import (
 	"app/models"
 	"app/resources/views"
 	"app/routes"
+	"app/services"
 )
 
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	return laravel.Options{
+		Services: &s,
 		Routes: laravel.Routes{
 			Web:      routes.Web,
 			API:      routes.API,
@@ -124,7 +134,7 @@ func share(r *web.Request) (inertia.Props, error) {
 }
 ```
 
-This is also where you [change the default middleware](middleware.md#customizing-the-defaults) and [customize error handling](errors.md#customizing-the-error-handler). The options are in a package of their own so that `main.go` and your tests build the same application. A test calls `laraveltest.New(t, bootstrap.Options())`, as the [testing guide](testing.md) describes.
+This is also where you [change the default middleware](middleware.md#customizing-the-defaults) and [customize error handling](errors.md#customizing-the-error-handler). The options are in a package of their own so that `main.go` and your tests build the same application. A test calls `laraveltest.New(t, bootstrap.Options(services.Services{}))`, as the [testing guide](testing.md) describes, and puts fakes in the services it passes.
 
 <a name="the-commands-directory"></a>
 ### The `commands` directory
@@ -167,7 +177,7 @@ The skeleton's `welcome` package renders the `Welcome` page component with `iner
 <a name="the-jobs-directory"></a>
 ### The `jobs` directory
 
-`jobs` holds your [queued jobs](queues.md#creating-jobs) and `jobs.go`, which lists a value of each job type in `All`. A worker runs only the job types the list names, so add each new job to it. The skeleton starts with an empty list.
+`jobs` holds your [queued jobs](queues.md#creating-jobs) and `jobs.go`, which lists a value of each job type in `All`. A worker runs only the job types the list names. The skeleton starts with an empty list. `go run . make:job ProcessPodcast` writes a new job and adds it to the list.
 
 <a name="the-listeners-directory"></a>
 ### The `listeners` directory
@@ -198,6 +208,33 @@ Anyone may download the files in this directory, so keep templates, uploads you 
 
 The skeleton keeps a test file beside each route file, `routes/web_test.go` and `routes/api_test.go`, which send requests to those routes.
 
+<a name="the-services-directory"></a>
+### The `services` directory
+
+`services/services.go` holds the `Services` struct, your application's own services, such as the client of a payment provider, and the `New` function that `main.go` calls to build them from your [settings](configuration.md#your-own-settings). The skeleton's struct starts empty. Add a field for each service, and set it in `New`:
+
+```go
+type Services struct {
+	Billing *billing.Client
+}
+
+func New(env *config.Env) Services {
+	return Services{
+		Billing: billing.NewClient(env.String("STRIPE_KEY", ""), env.String("BILLING_CURRENCY", "usd")),
+	}
+}
+```
+
+`bootstrap.Options` takes the services and gives them to `laravel.Options.Services`. `services.From` returns them from the request that a [handler](handlers.md#handlers-with-dependencies) or middleware receives, or from the `*laravel.App` that a [job](queues.md#services-in-jobs), command, listener, or scheduled task receives:
+
+```go
+invoices, err := services.From(r).Billing.Invoices(r.Context())
+```
+
+Each application has its own services, so a test passes services with fakes in their fields to `bootstrap.Options`. `services` is a package of its own because `bootstrap` imports your handlers and jobs, and a job that imported `bootstrap` would make an import cycle.
+
+A [package](packages.md#services) keeps its own services, which you reach through the package, such as `inspire.From(r)`. Install packages in `bootstrap.Options`, not in `Services`, so a test that passes empty services still installs them.
+
 <a name="the-storage-directory"></a>
 ### The `storage` directory
 
@@ -208,7 +245,7 @@ The skeleton keeps a test file beside each route file, `routes/web_test.go` and 
 
 As your application grows, add packages beside the ones you started with. The module is named `app`, so a directory called `billing` is the package `app/billing`.
 
-Name a package for what it provides, not for the kind of code it holds. A package named `billing` with `billing.Charge` tells a reader more than `services.BillingService`. Two conventions keep the layout readable:
+Name a package for what it provides, not for the kind of code it holds. A package named `billing` with `billing.Charge` tells a reader more than `util.BillingService`. Two conventions keep the layout readable:
 
 - Put your application's own code in ordinary packages at the root, like `app/billing`. An application doesn't need an `internal` directory, because no other module imports it.
 - Put middleware you write in the package it belongs to, such as `billing.Subscribed` in `app/billing`. A package of your own named `middleware` would share its name with Laravel's, and every file that used both would need an import alias.

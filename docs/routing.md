@@ -80,9 +80,10 @@ import (
 	laravel "github.com/laravel/go-framework"
 
 	"app/routes"
+	"app/services"
 )
 
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	return laravel.Options{
 		Routes: laravel.Routes{
 			Web:    routes.Web,

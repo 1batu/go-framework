@@ -71,7 +71,7 @@ func SendReceipt(ctx context.Context, app *laravel.App, e events.OrderPlaced) er
 }
 ```
 
-The listener receives the application so that it can reach what the application holds, such as `app.DB()`, `app.Cache()`, and `app.Config()`. A listener that needs a dependency of your own, such as a payment provider's client, can be a method on a struct that holds it, as [handlers with dependencies](handlers.md#handlers-with-dependencies) are.
+The listener receives the application so that it can reach what the application holds, such as `app.DB()`, `app.Cache()`, and `app.Config()`. A listener that needs a service of your own, such as a payment provider's client, reaches it with [`services.From(app)`](structure.md#the-services-directory).
 
 <a name="registering-listeners"></a>
 ### Registering listeners
@@ -434,11 +434,12 @@ import (
 
 	"app/bootstrap"
 	"app/events"
+	"app/services"
 )
 
 func TestPlacingAnOrderDispatchesAnEvent(t *testing.T) {
 	dispatched := eventtest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(dispatched))
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase, laraveltest.Fake(dispatched))
 
 	client.PostJSON("/api/orders", map[string]any{"email": "taylor@example.com", "total": 2500}).AssertStatus(201)
 
@@ -472,7 +473,7 @@ A listener is a function, so a test calls it with an event. `client.App()` retur
 
 ```go
 func TestReservingStock(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
 
 	err := listeners.ReserveStock(t.Context(), client.App(), client.DB(), events.OrderPlaced{OrderID: 42})
 	if err != nil {
@@ -493,7 +494,7 @@ A queued listener pushes a job, so check it with the [queue fake](queues.md#faki
 ```go
 func TestPlacingAnOrderQueuesTheReceipt(t *testing.T) {
 	queued := queuetest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(queued))
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase, laraveltest.Fake(queued))
 
 	client.PostJSON("/api/orders", map[string]any{"email": "taylor@example.com", "total": 2500}).AssertStatus(201)
 

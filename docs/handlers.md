@@ -137,9 +137,7 @@ Your own error types may choose their status too, which saves the same check in 
 <a name="handlers-with-dependencies"></a>
 ## Handlers with dependencies
 
-Many handlers need something that outlives a request, such as a payment provider's client or a search index. Laravel has no registry to fetch these from. Instead, the code that starts your application builds them and hands them to the handlers that use them.
-
-Give the handlers a struct that holds their dependencies, and make each handler a method:
+Many handlers need something that outlives a request, such as a payment provider's client or a search index. These are your application's [services](structure.md#the-services-directory). `main.go` builds them from [your settings](configuration.md#your-own-settings) when the application starts, and a handler reaches them with `services.From(r)`:
 
 ```go
 // handlers/invoices/invoices.go
@@ -148,16 +146,11 @@ package invoices
 import (
 	"github.com/laravel/go-framework/web"
 
-	"app/billing"
+	"app/services"
 )
 
-// Handlers answers the invoice routes.
-type Handlers struct {
-	Billing *billing.Client
-}
-
-func (h Handlers) Index(r *web.Request) *web.Response {
-	invoices, err := h.Billing.Invoices(r.Context())
+func Index(r *web.Request) *web.Response {
+	invoices, err := services.From(r).Billing.Invoices(r.Context())
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -166,47 +159,11 @@ func (h Handlers) Index(r *web.Request) *web.Response {
 }
 ```
 
-A method of a value is a function with the handler's signature, so the route file takes the dependencies and registers `h.Index` as it would any handler. Change `Web` from the function that registers routes into a function that returns one:
+The route file registers `invoices.Index` as it would any handler. Middleware reaches the services the same way, from the request it receives.
 
-```go
-// routes/web.go
-package routes
+The services belong to the application, not to a global, so each application your tests build has its own. A test passes services with a client made for the test, and has nothing to swap back afterwards. The testing guide shows a test that [replaces a dependency](testing.md#replacing-dependencies) this way.
 
-import (
-	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/routing"
-
-	"app/billing"
-	"app/handlers/invoices"
-)
-
-func Web(client *billing.Client) func(route *routing.Router, cfg *config.Config) {
-	return func(route *routing.Router, cfg *config.Config) {
-		h := invoices.Handlers{Billing: client}
-
-		route.Get("/invoices", h.Index).Name("invoices.index")
-	}
-}
-```
-
-`bootstrap.Options` passes the client through, and `main.go` builds it from [your application's settings](configuration.md#your-own-settings):
-
-```go
-// bootstrap/app.go
-func Options(client *billing.Client) laravel.Options {
-	return laravel.Options{
-		Routes: laravel.Routes{
-			Web:    routes.Web(client),
-			API:    routes.API,
-			Health: "/up",
-		},
-	}
-}
-```
-
-Your tests call the same function with a client made for the test, so nothing global has to be swapped and restored. The testing guide shows a test that [replaces a dependency](testing.md#replacing-dependencies) this way.
-
-When an application has many dependencies, collect them in one struct, pass that struct to `Options`, and let each route file pick out what its handlers need.
+A package's services come from the package instead, such as `inspire.From(r)`, as [Package services](packages.md#services) describes.
 
 A value that belongs to one request, such as the signed-in user, isn't a dependency. Middleware works those out and puts them in the [request's context](context.md#adding-values-of-your-own).
 

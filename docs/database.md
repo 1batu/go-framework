@@ -60,9 +60,10 @@ import (
 
 	"app/database/migrations"
 	"app/database/seeders"
+	"app/services"
 )
 
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	return laravel.Options{
 		// ...
 		Drivers:    []db.Driver{postgres.Driver},
@@ -526,10 +527,11 @@ import (
 	laravel "github.com/laravel/go-framework"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func main() {
-	app, err := laravel.New(bootstrap.Options())
+	app, err := laravel.New(bootstrap.Options(services.Services{}))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -554,7 +556,7 @@ Some applications read from a second database, such as a reporting database that
 
 ```go
 // bootstrap/app.go
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	env := config.ReadEnv(config.Root())
 	cfg := config.FromEnv(env)
 	cfg.Database.Connections = map[string]config.Connection{
@@ -711,10 +713,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func TestPostsAreListed(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
 
 	if err := client.DB().Table("posts").Insert(t.Context(), db.Values{"title": "Hello"}); err != nil {
 		t.Fatal(err)

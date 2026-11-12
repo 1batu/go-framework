@@ -127,48 +127,42 @@ The `config` package's documentation lists every field with the variable it read
 
 Your application has settings of its own, such as an API key for a payment provider. Read them from the same environment that Laravel reads, so they come from `.env` on your machine and from the process on your servers.
 
-`config.ReadEnv` returns the environment, and `config.FromEnv` builds Laravel's configuration from it. Pass `ReadEnv` the directory that `config.Root` returns, which is where Laravel reads `.env`. Read your own variables after `FromEnv`, then pass the configuration to your application's options. In the skeleton, this code replaces `main` in `main.go`:
+The skeleton's `main.go` reads the environment with `config.ReadEnv`, passes it to `services.New`, which builds your application's [services](structure.md#the-services-directory), and gives the same environment to Laravel through `Options.Env`:
 
 ```go
-package main
-
-import (
-	"fmt"
-	"os"
-
-	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/config"
-
-	"app/billing"
-	"app/bootstrap"
-)
-
 func main() {
 	env := config.ReadEnv(config.Root())
-	cfg := config.FromEnv(env)
-	stripeKey := env.String("STRIPE_KEY", "")
-	currency := env.String("BILLING_CURRENCY", "usd")
-	if err := env.Err(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-
-	options := bootstrap.Options(billing.NewClient(stripeKey, currency))
-	options.Config = cfg
+	options := bootstrap.Options(services.New(env))
+	options.Env = env
 
 	laravel.Run(options)
 }
 ```
 
-`String`, `Int`, `Bool`, and `List` return a fallback when the variable isn't set. When a variable holds a value they can't read, they return the fallback too, and `Err` reports every invalid variable at once, yours and Laravel's together. For a setting with a type of its own, `config.Value` takes a function that parses it:
+So a setting of your own is read in `services.New`, where you build the service that uses it. Add a field to `Services` for the service, and set it from the environment:
+
+```go
+// services/services.go
+type Services struct {
+	Billing *billing.Client
+}
+
+func New(env *config.Env) Services {
+	return Services{
+		Billing: billing.NewClient(env.String("STRIPE_KEY", ""), env.String("BILLING_CURRENCY", "usd")),
+	}
+}
+```
+
+`String`, `Int`, `Bool`, and `List` return a fallback when the variable isn't set. When a variable holds a value they can't read, they return the fallback too, and the application fails to start with an error that lists every invalid variable at once, yours and Laravel's together. For a setting with a type of its own, `config.Value` takes a function that parses it:
 
 ```go
 timeout := config.Value(env, "BILLING_TIMEOUT", 10*time.Second, time.ParseDuration)
 ```
 
-Give a secret such as `STRIPE_KEY` an empty fallback, and have the code that uses it return an error that names the variable when it's empty. Don't make `main` exit when a secret is missing. `main` runs for every command, so on a fresh clone with no `.env` yet, `key:generate` would fail before it could create one.
+Give a secret such as `STRIPE_KEY` an empty fallback, and have the code that uses it return an error that names the variable when it's empty. Don't make `services.New` fail when a secret is missing. `main` builds the services for every command, so on a fresh clone with no `.env` yet, `key:generate` would fail before it could create one.
 
-Laravel has no global registry to put your settings in. Give them to the code that uses them, as `main.go` does above when it builds a billing client and passes it to `bootstrap.Options`. [Handlers with dependencies](handlers.md#handlers-with-dependencies) shows how the handlers that charge customers receive it.
+Laravel has no global registry to put your settings in. Your services carry them to the code that uses them: a [handler](handlers.md#handlers-with-dependencies) reaches them with `services.From(r)`, and a [job](queues.md#services-in-jobs), command, or listener with `services.From(app)`.
 
 <a name="debug-mode"></a>
 ## Debug mode
@@ -211,10 +205,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func TestTheWelcomePageShowsTheApplicationName(t *testing.T) {
-	options := bootstrap.Options()
+	options := bootstrap.Options(services.Services{})
 	options.Config = laraveltest.Config()
 	options.Config.App.Name = "Bookings"
 

@@ -48,9 +48,10 @@ import (
 
 	"app/models"
 	"app/resources/views"
+	"app/services"
 )
 
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	return laravel.Options{
 		// ...
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
@@ -519,10 +520,11 @@ import (
 	"app/bootstrap"
 	"app/database/factories"
 	"app/models"
+	"app/services"
 )
 
 func TestTheUserPageShowsTheUser(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
 
 	user := client.Create(factories.User, func(u *models.User) { u.Name = "Taylor" })
 

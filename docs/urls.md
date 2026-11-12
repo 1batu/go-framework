@@ -312,10 +312,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func TestUnsubscribeLinksAreSigned(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}))
 
 	var body struct {
 		URL string `json:"url"`

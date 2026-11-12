@@ -163,9 +163,10 @@ import (
 	"github.com/laravel/go-framework/config"
 
 	"app/security"
+	"app/services"
 )
 
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	return laravel.Options{
 		// ...
 

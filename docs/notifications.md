@@ -393,11 +393,12 @@ import (
 	"app/bootstrap"
 	"app/models"
 	"app/notifications"
+	"app/services"
 )
 
 func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
 	sent := notificationtest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(sent))
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase, laraveltest.Fake(sent))
 	customer := &models.User{Name: "Taylor", Email: "taylor@laravel.com"}
 
 	// Create the customer and their invoice...

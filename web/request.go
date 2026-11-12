@@ -747,6 +747,21 @@ func (r *Request) Notifier() *notification.Notifier {
 	return r.state.kernel.Notifier
 }
 
+// Services returns the application's own services, which
+// laravel.Options.Services holds, such as the clients of the APIs it calls.
+// The skeleton's services.From returns them as their own type:
+//
+//	invoices, err := services.From(r).Billing.Invoices(r.Context())
+func (r *Request) Services() any {
+	return r.state.kernel.Services
+}
+
+// PackageServices returns the services that the application's packages
+// registered. A package finds its own with laravel.ServicesOf.
+func (r *Request) PackageServices() []any {
+	return r.state.kernel.PackageServices
+}
+
 // HTTP returns the application's HTTP client, which sends requests to
 // other services' APIs:
 //

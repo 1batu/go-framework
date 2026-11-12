@@ -110,9 +110,11 @@ package bootstrap
 import (
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/head"
+
+	"app/services"
 )
 
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	return laravel.Options{
 		// ...
 		Head: head.Config{
@@ -301,10 +303,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func TestPostPagesHaveSocialTags(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}))
 
 	client.Get("/posts/1").AssertOK().
 		AssertTitle("Hello World · Laravel").

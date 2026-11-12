@@ -545,11 +545,12 @@ import (
 
 	"app/bootstrap"
 	"app/events"
+	"app/services"
 )
 
 func TestShippingAnOrderBroadcastsIt(t *testing.T) {
 	broadcasts := broadcasttest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(broadcasts))
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.Fake(broadcasts))
 
 	client.Post("/orders/42/ship", nil).AssertNoContent()
 
@@ -573,7 +574,7 @@ if len(progress) != 1 || progress[0].Payload()["percent"] != 75.0 {
 Subscriptions are still authorized with your configured connection's credentials, so a test of your channels sets them in its configuration and posts to `/broadcasting/auth`:
 
 ```go
-options := bootstrap.Options()
+options := bootstrap.Options(services.Services{})
 options.Config = laraveltest.Config()
 options.Config.Broadcasting.Connection = "reverb"
 reverb := options.Config.Broadcasting.Connections["reverb"]

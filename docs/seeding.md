@@ -221,10 +221,11 @@ import (
 
 	"app/bootstrap"
 	"app/database/seeders"
+	"app/services"
 )
 
 func TestTheCatalogListsTheProducts(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
 	for _, seeder := range seeders.All {
 		if err := seeder.Run(t.Context(), client.App(), client.DB()); err != nil {
 			t.Fatal(err)

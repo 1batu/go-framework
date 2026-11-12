@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/laravel/go-framework/config"
@@ -60,6 +62,7 @@ type Registrar struct {
 	notificationChannels []notification.Channel
 	ticks                []Tick
 	schedules            []func(s *schedule.Schedule, app *App)
+	services             []any
 
 	// problems are the mistakes found while the current package
 	// registers, such as a namespace another package has.
@@ -162,6 +165,33 @@ func (r *Registrar) Jobs(jobs ...any) {
 	r.jobs = append(r.jobs, jobs...)
 }
 
+// Services registers the package's own services, such as the value its
+// constructor returns, so that its jobs, and the application's code, reach
+// them with [ServicesOf]. A package registers one value, of a type of its
+// own:
+//
+//	func (q *Quotes) Register(app *laravel.Registrar) error {
+//		app.Services(q)
+//		app.Jobs(SendDailyQuote{})
+//
+//		return nil
+//	}
+//
+//	// From returns the Quotes that the application installed.
+//	func From(x interface{ PackageServices() []any }) *Quotes {
+//		return laravel.ServicesOf[*Quotes](x)
+//	}
+//
+// The application fails to start when two packages register services of
+// the same type.
+func (r *Registrar) Services(services any) {
+	if services == nil {
+		r.problems = append(r.problems, errors.New("Services is given nil: give it the package's own value, such as the one its constructor returns"))
+		return
+	}
+	r.services = append(r.services, services)
+}
+
 // QueueConnection adds a queue connection, such as one with the package's
 // own driver. A connection in [Options.QueueConnections] of the same name
 // replaces it.
@@ -217,10 +247,20 @@ func register(packages []Package, env *config.Env, cfg *config.Config) (*Registr
 	}
 
 	var errs []error
-	for _, pkg := range packages {
+	for i, pkg := range packages {
+		if pkg == nil || reflect.ValueOf(pkg).Kind() == reflect.Pointer && reflect.ValueOf(pkg).IsNil() {
+			errs = append(errs, fmt.Errorf("laravel: Options.Packages[%d] is nil: list the value that the package's constructor returns, such as inspire.New()", i))
+			continue
+		}
 		registrar.problems = nil
+		registered := len(registrar.services)
 		if err := pkg.Register(registrar); err != nil {
 			registrar.problems = append(registrar.problems, err)
+		}
+		for _, s := range registrar.services[registered:] {
+			if slices.ContainsFunc(registrar.services[:registered], func(other any) bool { return reflect.TypeOf(other) == reflect.TypeOf(s) }) {
+				registrar.problems = append(registrar.problems, fmt.Errorf("its services are a %T, as another package's are: give them a type of the package's own", s))
+			}
 		}
 		for _, problem := range registrar.problems {
 			errs = append(errs, fmt.Errorf("laravel: the package %T: %w", pkg, problem))

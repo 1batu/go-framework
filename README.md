@@ -45,10 +45,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func TestUsersCanBeCreated(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}))
 
 	client.PostJSON("/users", map[string]string{"name": "Taylor"}).AssertRedirect("/")
 }

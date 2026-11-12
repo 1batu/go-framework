@@ -389,10 +389,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func TestTheGreetingShowsTheName(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}))
 
 	client.Get("/greeting").AssertOK().AssertSee("Hello, James")
 }
@@ -404,7 +405,7 @@ To check that a handler rendered the right view with the right data, pass `Asser
 
 ```go
 func TestTheGreetingGreetsJames(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}))
 
 	client.Get("/greeting").AssertOK().AssertRenders(views.Greeting("James"))
 }
