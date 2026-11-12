@@ -27,7 +27,7 @@ Every Laravel application starts in `main.go`, which passes your options to `lar
 
 1. It finds your application's root directory and reads the [configuration](configuration.md) from the environment and `.env`.
 2. It calls each of your [packages](packages.md), which add their routes, middleware, views, migrations, and commands.
-3. It opens the [database](database.md) that `DATABASE_URL` names, with the driver your options list.
+3. It opens the [database](database.md) that `DATABASE_URL` names, with the driver your options list, and sets up the cache, sessions, queue, mail, and storage your configuration describes. Nothing connects to the database or Redis yet: the first query does, so a command such as `route:list` runs without them.
 4. It builds the [default middleware](middleware.md#laravels-default-middleware), lets your packages change it, and passes it to your `Middleware` option, so you have the last word.
 5. It calls your packages' route functions and your route files, which register your routes, and checks that the routes and the middleware work together.
 
@@ -38,7 +38,7 @@ The application that `laravel.New` returns is an `http.Handler`. Nothing in it i
 <a name="running-a-command"></a>
 ### Running a command
 
-`Run` then reads the command from the command line. With no command it runs `serve`, which listens on `SERVER_HOST` and `SERVER_PORT` and answers requests until the process is told to stop. Other [commands](console.md), such as `migrate` and `route:list`, do their work and return.
+`Run` then reads the command from the command line. With no command it runs `serve`, which listens on `SERVER_HOST` and `SERVER_PORT` and answers requests until the process is told to stop. Most other [commands](console.md), such as `migrate` and `route:list`, do their work and return. A [queue worker](queues.md#running-the-worker), `queue:work`, and the [local scheduler](scheduling.md#running-the-scheduler-locally), `schedule:work`, run until they're told to stop, as `serve` does.
 
 Before it runs the command, `Run` makes the application's logger the default `slog` logger, and sets the variables from `.env` in the process's environment, so libraries that read the environment themselves see them too.
 
