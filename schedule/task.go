@@ -117,6 +117,10 @@ func (t *Task) Sequential() *Task {
 // others skip it, so every server must share a cache store, such as the
 // database store. It doesn't stop a run from overlapping the next minute's:
 // add [Task.WithoutOverlapping] for that.
+//
+// Servers tell tasks apart by their name, schedule, and command line, so a
+// function or job type scheduled more than once with different values
+// needs a name of its own for each task.
 func (t *Task) OnOneRunner() *Task {
 	t.onOneRunner = true
 
