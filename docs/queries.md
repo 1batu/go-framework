@@ -16,6 +16,7 @@
     - [Full-text search](#full-text-search)
     - [Vector similarity](#vector-similarity)
 - [Ordering, grouping, limit, and offset](#ordering-grouping-limit-and-offset)
+    - [Limiting each group](#limiting-each-group)
 - [Conditional clauses](#conditional-clauses)
 - [Joins](#joins)
 - [Unions](#unions)
@@ -363,7 +364,7 @@ var users []struct {
 err := conn.Table("users").Select("name", "options->language as language").Get(ctx, &users)
 ```
 
-`OrderBy` on a path sorts numbers as numbers on PostgreSQL, MySQL, and SQLite. MariaDB keeps JSON as text, so it sorts `12` before `3` there. To [update](#updates) one key of a document and keep the others, name the path in the update's values.
+To [update](#updates) one key of a document and keep the others, name the path in the update's values.
 
 <a name="dates"></a>
 ### Dates
@@ -545,6 +546,33 @@ conn.Table("users").OrderBy("id").Limit(15).Offset(30)
 ```
 
 To show a list a page at a time, with links to the other pages, [paginate](pagination.md) the query instead. `Paginate` reads the page that the request asks for and counts the pages for you.
+
+<a name="limiting-each-group"></a>
+### Limiting each group
+
+A page that lists posts often shows each post's newest comments. `Limit` counts all the rows together, so `Limit(3)` would give you three comments in all. `LimitPer` applies the limit, and any offset, to each group of rows with the same value in a column instead. This query reads the three newest comments of each post in one query:
+
+```go
+type Comment struct {
+	ID     int64  `json:"id"`
+	PostID int64  `json:"post_id"`
+	Body   string `json:"body"`
+}
+
+func NewestComments(ctx context.Context, conn *db.DB, postIDs []int64) ([]Comment, error) {
+	var comments []Comment
+	err := conn.Table("comments").
+		WhereIn("post_id", postIDs).
+		Latest("created_at").
+		Limit(3).
+		LimitPer("post_id").
+		Get(ctx, &comments)
+
+	return comments, err
+}
+```
+
+Each group's rows follow the query's order. When you load comments through a model relationship, a [constrained eager load](model-relationships.md#constraining-eager-loads) with a limit does this for you.
 
 <a name="conditional-clauses"></a>
 ## Conditional clauses
