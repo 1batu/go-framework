@@ -41,7 +41,7 @@ func (a *App) commands(program string) []Command {
 		&makeMigrationCommand{},
 		&makeCommandCommand{},
 		&featurePurgeCommand{},
-	}, slices.Concat(queueCommands(), a.ownCommands)...)
+	}, slices.Concat(queueCommands(), scheduleCommands(), a.ownCommands)...)
 
 	return all.commands
 }
