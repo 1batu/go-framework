@@ -1,6 +1,7 @@
 package laravel_test
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -126,6 +127,44 @@ func TestRoutesMayDependOnTheConfiguration(t *testing.T) {
 	production := laraveltest.New(t, laravel.Options{Config: cfg, Routes: debugOnly})
 	production.Get("/debug").AssertNotFound()
 	production.Get("/api/debug").AssertNotFound()
+}
+
+func TestTheAppsEncrypterUsesTheApplicationKeys(t *testing.T) {
+	cfg := config.Default()
+	previous := crypt.GenerateKey(cfg.App.Cipher)
+	cfg.App.Key = crypt.GenerateKey(cfg.App.Cipher)
+	cfg.App.PreviousKeys = []string{previous}
+
+	app, err := laravel.New(laravel.Options{Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypter, err := app.Encrypter()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	old, err := crypt.New(previous, cfg.App.Cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := old.EncryptString("secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, err := encrypter.DecryptString(payload); err != nil || value != "secret" {
+		t.Errorf("a value encrypted with a previous key decrypts to %q, %v", value, err)
+	}
+
+	cfg.App.Key = ""
+	cfg.App.PreviousKeys = nil
+	keyless, err := laravel.New(laravel.Options{Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keyless.Encrypter(); !errors.Is(err, crypt.ErrMissingKey) {
+		t.Errorf("Encrypter without APP_KEY returned %v, want crypt.ErrMissingKey", err)
+	}
 }
 
 func TestURLsAreRootedAtTheApplicationURL(t *testing.T) {

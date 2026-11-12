@@ -167,13 +167,10 @@ Decrypt each value with the method that matches the one that encrypted it. `Encr
 
 The encrypter is a dependency, like a database connection, so code below the handler, such as a function in your `store` package, takes it as an argument. The handler passes in the encrypter that `r.Encrypter()` returned.
 
-Code that runs without a request, such as a [command](console.md) or a [queued job](queues.md), receives the application instead. Build the same encrypter from the application's [configuration](configuration.md) with `crypt.New`:
+Code that runs without a request, such as a [command](console.md) or a [queued job](queues.md), receives the application instead, and takes the same encrypter from `app.Encrypter()`:
 
 ```go
-import "github.com/laravel/go-framework/crypt"
-
-keys := app.Config().App
-encrypter, err := crypt.New(keys.Key, keys.Cipher, keys.PreviousKeys...)
+encrypter, err := app.Encrypter()
 if err != nil {
 	return err
 }
@@ -184,7 +181,7 @@ if err != nil {
 
 An application built with [`laraveltest.New`](testing.md#configuring-your-tests) has a new random key, so tests encrypt and decrypt without a `.env` file. Test the behavior your visitors see: store a value through one route, then check that another route reads it back.
 
-To check that a stored value is encrypted, or to prepare an encrypted value for a test, build an encrypter with the key of the application under test. This test saves a token through the `StoreGitHubToken` handler from [Encrypting a value](#encrypting-a-value), at a route such as `POST /accounts/{account}/github-token`, then decrypts what it stored:
+To check that a stored value is encrypted, or to prepare an encrypted value for a test, use the encrypter of the application under test, `client.App().Encrypter()`. This test saves a token through the `StoreGitHubToken` handler from [Encrypting a value](#encrypting-a-value), at a route such as `POST /accounts/{account}/github-token`, then decrypts what it stored:
 
 ```go
 package routes_test
@@ -194,7 +191,6 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
@@ -202,13 +198,10 @@ import (
 )
 
 func TestTheGitHubTokenIsStoredEncrypted(t *testing.T) {
-	options := bootstrap.Options()
-	options.Config = laraveltest.Config()
-
-	client := laraveltest.New(t, options)
+	client := laraveltest.New(t, bootstrap.Options())
 	client.Post("/accounts/1/github-token", url.Values{"token": {"ghp_secret"}}).AssertStatus(http.StatusFound)
 
-	encrypter, err := crypt.New(options.Config.App.Key, options.Config.App.Cipher)
+	encrypter, err := client.App().Encrypter()
 	if err != nil {
 		t.Fatal(err)
 	}
