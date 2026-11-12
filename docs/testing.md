@@ -473,6 +473,8 @@ To answer a command's prompts, pass a `laraveltest.Answer` for each one. [Testin
 
 Your handlers get what they depend on, such as a payment provider's client, [from `bootstrap.Options`](handlers.md#handlers-with-dependencies) and not from a global. A test calls the same function with a dependency made for the test, and has nothing to swap back afterwards.
 
+When your own code sends a request with Laravel's [HTTP client](http-client.md), fake it with `httpclienttest`, as [Laravel's fakes](#laravels-fakes) shows. For a client that makes its own requests, such as a provider's SDK, start a server of your own.
+
 Say your `billing.Client` calls a provider over HTTP, at the address in its `BaseURL` field. This test starts a fake provider with the standard library's `httptest` package and points the client at it:
 
 ```go
@@ -532,6 +534,7 @@ func TestPlacingAnOrder(t *testing.T) {
 | `eventtest.New(t)` | Each event, in place of running its listeners | [Events](events.md#testing-events) |
 | `queuetest.New(t)` | Each dispatched job | [Queues](queues.md#faking-the-queue) |
 | `broadcasttest.New(t)` | Each broadcast | [Broadcasting](broadcasting.md#testing) |
+| `httpclienttest.New(t)` | Each outgoing HTTP request, which it answers with a fake response | [HTTP client](http-client.md#testing) |
 
 Two more options fake what a request reads rather than what it sends. `laraveltest.FakeDisk` replaces [storage disks](filesystem.md#testing) with temporary directories, and `laraveltest.FakeFeature` pins a [feature flag](feature-flags.md#testing) to a value.
 

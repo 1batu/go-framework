@@ -8,6 +8,7 @@ import (
 
 	"github.com/gabriel-vasile/mimetype"
 
+	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/storage"
 )
 
@@ -54,6 +55,17 @@ func (u *Upload) detect() *mimetype.MIME {
 	}
 
 	return detected
+}
+
+// Attachment returns the file as an attachment for an outgoing request,
+// sent with its original name and the content type its bytes show:
+//
+//	res, err := r.HTTP().Attach("photo", form.Photo.Attachment()).Post(r.Context(), "https://storage.example.com/photos")
+//
+// Send it while you handle the request it came with, because the file is
+// deleted once that request is done.
+func (u *Upload) Attachment() httpclient.Attachment {
+	return httpclient.AttachFile(u.path).As(u.Name).WithMime(u.ContentType())
 }
 
 // Store saves the file on disk in directory, under a random 40-character
