@@ -100,7 +100,7 @@ Laravel names the table and the columns for you, so most models need no override
 | --- | --- | --- |
 | Table | The type's name in snake case, made plural: `Post` is `posts`, `BlogPost` is `blog_posts`, and `Category` is `categories` | A `TableName` method |
 | Column | The field's name in snake case: `UserID` is `user_id`, and `PublishedAt` is `published_at` | A `db` tag, as in `db:"is_admin"` |
-| Not a column | | `db:"-"`, or a `model` tag for a [relationship](relationships.md) |
+| Not a column | | `db:"-"`, or a `model` tag for a [relationship](model-relationships.md) |
 
 A model whose table doesn't follow the convention, such as one that keeps people in `members`, has a `TableName` method:
 
@@ -331,7 +331,7 @@ A blog may link to its posts by slug, such as `/blog/hello-world`, while its adm
 post, err := model.Query[models.Post](r.DB()).Where("slug", "=", r.PathValue("post")).First(r.Context())
 ```
 
-In a nested route such as `/users/{user}/posts/{post}`, find the post through the user's [relationship](relationships.md#querying-related-models). A request for another user's post then gets a 404, the same as a missing one, so a handler can't show one user's post under another user's URL:
+In a nested route such as `/users/{user}/posts/{post}`, find the post through the user's [relationship](model-relationships.md#querying-related-models). A request for another user's post then gets a 404, the same as a missing one, so a handler can't show one user's post under another user's URL:
 
 ```go
 func Show(r *web.Request) *web.Response {
