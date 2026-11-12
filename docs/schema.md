@@ -17,6 +17,8 @@
     - [Creating indexes](#creating-indexes)
     - [Renaming and dropping indexes](#renaming-and-dropping-indexes)
 - [Foreign keys](#foreign-keys)
+    - [Turning foreign key checks off](#turning-foreign-key-checks-off)
+- [Check constraints](#check-constraints)
 - [Inspecting the schema](#inspecting-the-schema)
 
 <a name="introduction"></a>
@@ -140,6 +142,7 @@ Each column type is a blueprint method that takes the column's name:
 | `Char`, `String` | Text of up to 255 characters. Set another length with `.Length(n)` |
 | `TinyText`, `Text`, `MediumText`, `LongText` | Longer text. Only MySQL and MariaDB distinguish the sizes |
 | `Enum(name, "draft", "published")` | Text that must be one of the values |
+| `Set(name, "parking", "wifi")` | Any number of the values, on MySQL and MariaDB |
 | `JSON`, `JSONB` | A JSON document. Only PostgreSQL distinguishes `JSONB` |
 | `Date`, `Time`, `TimeTZ`, `DateTime`, `DateTimeTZ`, `Timestamp`, `TimestampTZ` | Dates and times. Only PostgreSQL stores the time zone of the `TZ` types |
 | `Timestamps()`, `TimestampsTZ()` | Nullable `created_at` and `updated_at` columns |
@@ -149,6 +152,8 @@ Each column type is a blueprint method that takes the column's name:
 | `UUID`, `ULID` | A UUID or ULID |
 | `ForeignID`, `ForeignUUID`, `ForeignULID` | A key of another table, ready for [a foreign key](#foreign-keys) |
 | `IPAddress`, `MACAddress` | A network address |
+| `Geometry`, `Geography` | A spatial value. PostgreSQL needs the PostGIS extension |
+| `Morphs`, `UUIDMorphs`, `ULIDMorphs`, and their `Nullable` forms | `{name}_type` and `{name}_id` columns, with an index on both, for a row of any of several tables |
 | `RememberToken()` | A nullable `remember_token` of 100 characters |
 
 Each column reads into the same Go type on every database, in a struct field that a query scans into:
@@ -159,7 +164,7 @@ Each column reads into the same Go type on every database, in a struct field tha
 | `Float`, `Double` | `float64` |
 | `Decimal` | `string`, so no digits are lost |
 | `Boolean` | `bool` |
-| `Char`, `String`, the text types, `Enum`, `UUID`, `ULID`, `IPAddress`, and `MACAddress` | `string` |
+| `Char`, `String`, the text types, `Enum`, `Set`, `UUID`, `ULID`, `IPAddress`, and `MACAddress` | `string` |
 | `JSON`, `JSONB` | `string` or `[]byte` |
 | `Date`, `DateTime`, `Timestamp`, and their `TZ` forms, and the columns of `Timestamps()` and `SoftDeletes()` | `time.Time` |
 | `Time`, `TimeTZ` | `string` |
@@ -290,6 +295,7 @@ return tx.Schema().Create(ctx, "users", func(table *db.Blueprint) {
 | `Unique(columns...)` | A unique index |
 | `Index(columns...)` | An index |
 | `FullText(columns...)` | A full-text index for a [full-text search](queries.md#full-text-search), on PostgreSQL, MySQL, and MariaDB |
+| `SpatialIndex(columns...)` | A spatial index on a `Geometry` or `Geography` column, except on SQLite. MySQL and MariaDB index only a column that isn't nullable |
 
 Laravel names an index `{table}_{columns}_{kind}`, such as `users_email_unique` or `users_team_id_created_at_index`. Give it another name with `.Name`:
 
@@ -320,7 +326,7 @@ return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 })
 ```
 
-Use `DropUnique` for a unique index, `DropFullText` for a full-text index, and `DropIndex` for the others, because PostgreSQL keeps a unique index as a constraint. `DropPrimary()` takes no arguments, because a table has only one primary key.
+Use `DropUnique` for a unique index, `DropFullText` and `DropSpatialIndex` for those kinds, and `DropIndex` for the others, because PostgreSQL keeps a unique index as a constraint. `DropPrimary()` takes no arguments, because a table has only one primary key.
 
 <a name="foreign-keys"></a>
 ## Foreign keys
@@ -358,6 +364,43 @@ table.DropForeign("posts_user_id_foreign")
 table.DropConstrainedForeignID("author_id")
 ```
 
+<a name="turning-foreign-key-checks-off"></a>
+### Turning foreign key checks off
+
+When you clear or seed tables, foreign keys can force an awkward order: you must delete the comments before the posts they belong to. `WithoutForeignKeyConstraints` runs your work in a transaction with the checks off, and turns them back on when the transaction ends, even if the work fails. Call it on a connection's schema, such as in a [seeder](seeding.md) or a console command:
+
+```go
+err := conn.Schema().WithoutForeignKeyConstraints(ctx, func(tx *db.DB) error {
+	if _, err := tx.Table("posts").Delete(ctx); err != nil {
+		return err
+	}
+
+	_, err := tx.Table("comments").Delete(ctx)
+	return err
+})
+```
+
+Pass `tx`, not `conn`, to the queries inside, since the checks are off only on the transaction's connection. On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it delays only the checks of foreign keys created with `.Deferrable()` until the commit:
+
+```go
+table.ForeignID("post_id").Constrained().Deferrable()
+```
+
+<a name="check-constraints"></a>
+## Check constraints
+
+A check constraint is a condition every row must meet, such as a price that's never negative. The database refuses an insert or an update that breaks it, whichever code writes the row. Give the check a name, and write its condition in SQL:
+
+```go
+return tx.Schema().Create(ctx, "products", func(table *db.Blueprint) {
+	table.ID()
+	table.Decimal("price", 8, 2)
+	table.Check("products_price_check", "price >= 0")
+})
+```
+
+Write values into the condition, since it can't bind them. Drop a check by its name with `table.DropCheck("products_price_check")`. SQLite adds and drops a check by rebuilding the table, as it does when a column changes.
+
 <a name="inspecting-the-schema"></a>
 ## Inspecting the schema
 
@@ -376,3 +419,20 @@ if !has {
 
 return nil
 ```
+
+These methods read more of the schema:
+
+| Method | Returns |
+| --- | --- |
+| `HasTable(ctx, table)` | Whether the table exists |
+| `HasColumn(ctx, table, column)` | Whether the table has the column |
+| `HasIndex(ctx, table, nameOrColumns...)`, `HasUnique(...)` | Whether the table has an index, or a unique index, with that name or on those columns in order |
+| `Tables(ctx)`, `Views(ctx)` | The database's tables and views |
+| `Columns(ctx, table)`, `Indexes(ctx, table)`, `ForeignKeys(ctx, table)` | The table's columns, indexes, and foreign keys |
+| `Types(ctx)` | A PostgreSQL database's own types, such as its enums |
+
+```go
+indexed, err := tx.Schema().HasIndex(ctx, "orders", "user_id", "created_at")
+```
+
+Column types and defaults come back as each database reports them, so they differ between databases.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -530,4 +531,250 @@ func TestBlueprintMistakesFailBeforeAnySQL(t *testing.T) {
 	if has, _ := conn.Schema().HasTable(t.Context(), "schematest_mistakes"); has {
 		t.Error("the table was created anyway")
 	}
+}
+
+func TestChecksRefuseRowsThatBreakThemUntilDropped(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		create(t, conn, "dbtest_products", func(table *db.Blueprint) {
+			table.ID()
+			table.Integer("price")
+			table.Check("dbtest_products_price_check", "price >= 0")
+		})
+		products := conn.Table("dbtest_products")
+		if err := products.Insert(ctx, db.Values{"price": 5}); err != nil {
+			t.Fatal(err)
+		}
+		if err := products.Insert(ctx, db.Values{"price": -1}); err == nil {
+			t.Error("a negative price was inserted, want the check to refuse it")
+		}
+
+		err := conn.Schema().Alter(ctx, "dbtest_products", func(table *db.Blueprint) {
+			table.DropCheck("dbtest_products_price_check")
+			table.Check("dbtest_products_price_cap", "price < 1000")
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := products.Insert(ctx, db.Values{"price": -1}); err != nil {
+			t.Errorf("a negative price failed after its check was dropped: %v", err)
+		}
+		if err := products.Insert(ctx, db.Values{"price": 2000}); err == nil {
+			t.Error("a price of 2000 was inserted, want the added check to refuse it")
+		}
+		if count, err := products.Count(ctx); err != nil || count != 2 {
+			t.Errorf("the table holds %d rows (%v), want the 2 inserted before and after the change", count, err)
+		}
+	})
+}
+
+func TestWithoutForeignKeyConstraintsDeletesParentsBeforeChildren(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		create(t, conn, "dbtest_owners", func(table *db.Blueprint) {
+			table.ID()
+		})
+		create(t, conn, "dbtest_pets", func(table *db.Blueprint) {
+			table.ID()
+			table.ForeignID("owner_id").References("dbtest_owners").Deferrable()
+		})
+		owner := insert(t, conn, "dbtest_owners", db.Values{"id": 1})
+		insert(t, conn, "dbtest_pets", db.Values{"owner_id": owner})
+
+		err := conn.Schema().WithoutForeignKeyConstraints(ctx, func(tx *db.DB) error {
+			if _, err := tx.Table("dbtest_owners").Delete(ctx); err != nil {
+				return err
+			}
+			_, err := tx.Table("dbtest_pets").Delete(ctx)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("deleting the owners before their pets failed: %v", err)
+		}
+
+		if err := conn.Table("dbtest_pets").Insert(ctx, db.Values{"owner_id": 99}); db.FailureOf(err) != db.ForeignKeyViolation {
+			t.Errorf("an orphan inserted afterward failed with %v, want the checks back on", err)
+		}
+
+		err = conn.Schema().WithoutForeignKeyConstraints(ctx, func(tx *db.DB) error {
+			return tx.Table("dbtest_pets").Insert(ctx, db.Values{"owner_id": 99})
+		})
+		if conn.Dialect() == db.MySQL || conn.Dialect() == db.MariaDB {
+			if err != nil {
+				t.Errorf("MySQL refused an orphan with the checks off: %v", err)
+			}
+		} else if err == nil {
+			t.Error("an orphan left when the work ended committed, want the check at the end to refuse it")
+		}
+	})
+}
+
+func TestSchemaInspectionReadsTablesColumnsIndexesAndForeignKeys(t *testing.T) {
+	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, _ string) {
+		ctx := t.Context()
+		schema := conn.Schema()
+		create(t, conn, "teams", func(table *db.Blueprint) {
+			table.ID()
+		})
+		create(t, conn, "members", func(table *db.Blueprint) {
+			table.ID()
+			table.String("email").Unique().Comment("Where invitations go")
+			table.ForeignID("team_id").Constrained().CascadeOnDelete()
+			table.NullableMorphs("invitable")
+		})
+		if _, err := conn.Exec(ctx, "create view member_emails as select email from members"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = conn.Exec(context.Background(), "drop view if exists member_emails") })
+
+		tables, err := schema.Tables(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, table := range tables {
+			names = append(names, table.Name)
+		}
+		if diff := cmp.Diff([]string{"members", "teams"}, names); diff != "" {
+			t.Errorf("tables differ (-want +got):\n%s", diff)
+		}
+		views, err := schema.Views(ctx)
+		if err != nil || len(views) != 1 || views[0].Name != "member_emails" || !strings.Contains(strings.ToLower(views[0].Definition), "email") {
+			t.Errorf("Views = %+v (%v), want member_emails", views, err)
+		}
+
+		columns, err := schema.Columns(ctx, "members")
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = nil
+		for _, column := range columns {
+			names = append(names, column.Name)
+		}
+		if diff := cmp.Diff([]string{"id", "email", "team_id", "invitable_type", "invitable_id"}, names); diff != "" {
+			t.Errorf("columns differ (-want +got):\n%s", diff)
+		}
+		if !columns[0].AutoIncrement || columns[1].AutoIncrement || columns[1].Nullable || !columns[3].Nullable || !columns[4].Nullable {
+			t.Errorf("columns are %+v, want only id auto-incrementing and the morphs nullable", columns)
+		}
+		if conn.Dialect() != db.SQLite && columns[1].Comment != "Where invitations go" {
+			t.Errorf("email's comment is %q, want the one the blueprint gave it", columns[1].Comment)
+		}
+
+		indexes, err := schema.Indexes(ctx, "members")
+		if err != nil {
+			t.Fatal(err)
+		}
+		primary := slices.IndexFunc(indexes, func(index db.IndexInfo) bool { return index.Primary })
+		if primary < 0 || !slices.Equal(indexes[primary].Columns, []string{"id"}) {
+			t.Errorf("indexes are %+v, want a primary key on id", indexes)
+		}
+		checks := []struct {
+			unique  bool
+			columns []string
+			want    bool
+		}{
+			{true, []string{"email"}, true},
+			{true, []string{"members_email_unique"}, true},
+			{false, []string{"invitable_type", "invitable_id"}, true},
+			{false, []string{"members_invitable_type_invitable_id_index"}, true},
+			{true, []string{"invitable_type", "invitable_id"}, false},
+			{false, []string{"invitable_id", "invitable_type"}, false},
+		}
+		for _, c := range checks {
+			has := schema.HasIndex
+			if c.unique {
+				has = schema.HasUnique
+			}
+			if got, err := has(ctx, "members", c.columns...); err != nil || got != c.want {
+				t.Errorf("has index (unique %t) %v = %t (%v), want %t", c.unique, c.columns, got, err, c.want)
+			}
+		}
+
+		keys, err := schema.ForeignKeys(ctx, "members")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(keys) != 1 || !slices.Equal(keys[0].Columns, []string{"team_id"}) || keys[0].ForeignTable != "teams" ||
+			!slices.Equal(keys[0].ForeignColumns, []string{"id"}) || keys[0].OnDelete != "cascade" {
+			t.Errorf("foreign keys are %+v, want team_id referencing teams.id, cascading on delete", keys)
+		}
+		if conn.Dialect() != db.SQLite && keys[0].Name != "members_team_id_foreign" {
+			t.Errorf("the foreign key is named %q, want members_team_id_foreign", keys[0].Name)
+		}
+
+		err = schema.Alter(ctx, "members", func(table *db.Blueprint) { table.DropMorphs("invitable") })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has, err := schema.HasIndex(ctx, "members", "invitable_type", "invitable_id"); err != nil || has {
+			t.Errorf("after DropMorphs, the morphs' index exists = %t (%v)", has, err)
+		}
+		if has, err := schema.HasColumn(ctx, "members", "invitable_id"); err != nil || has {
+			t.Errorf("after DropMorphs, invitable_id exists = %t (%v)", has, err)
+		}
+
+		if conn.Dialect() != db.Postgres {
+			if _, err := schema.Types(ctx); err == nil {
+				t.Error("Types succeeded outside PostgreSQL, want an error")
+			}
+			return
+		}
+		if _, err := conn.Exec(ctx, "create type mood as enum ('happy', 'sad')"); err != nil {
+			t.Fatal(err)
+		}
+		types, err := schema.Types(ctx)
+		if err != nil || !slices.Contains(types, db.TypeInfo{Name: "mood", Schema: "public", Kind: "enum"}) {
+			t.Errorf("Types = %+v (%v), want the mood enum", types, err)
+		}
+	})
+}
+
+func TestSetAndSpatialColumns(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := t.Context()
+		mysql := conn.Dialect() == db.MySQL || conn.Dialect() == db.MariaDB
+		if !mysql {
+			err := conn.Schema().Create(ctx, "dbtest_places", func(table *db.Blueprint) { table.Set("tags", "a") })
+			if err == nil || !strings.Contains(err.Error(), "MySQL and MariaDB") {
+				t.Errorf("a set column outside MySQL was created with %v, want an error", err)
+			}
+		}
+		if conn.Dialect() == db.SQLite {
+			err := conn.Schema().Create(ctx, "dbtest_places", func(table *db.Blueprint) {
+				table.Geometry("location")
+				table.SpatialIndex("location")
+			})
+			if err == nil || !strings.Contains(err.Error(), "SQLite") {
+				t.Errorf("a spatial index on SQLite was created with %v, want an error", err)
+			}
+		}
+		if !mysql {
+			// PostgreSQL needs PostGIS for spatial columns, which the test
+			// server doesn't have.
+			return
+		}
+
+		create(t, conn, "dbtest_places", func(table *db.Blueprint) {
+			table.ID()
+			table.Set("amenities", "parking", "wifi", "pool")
+			table.Geometry("location")
+			table.Geography("area").Nullable()
+			table.SpatialIndex("location")
+		})
+		err := conn.Table("dbtest_places").Insert(ctx, db.Values{"amenities": "wifi,parking", "location": db.Raw("ST_GeomFromText('POINT(1 2)')")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var amenities string
+		if err := conn.Table("dbtest_places").Value(ctx, "amenities", &amenities); err != nil || amenities != "parking,wifi" {
+			t.Errorf("amenities = %q (%v), want parking,wifi in the set's order", amenities, err)
+		}
+		if err := conn.Table("dbtest_places").Insert(ctx, db.Values{"amenities": "spa", "location": db.Raw("ST_GeomFromText('POINT(1 2)')")}); err == nil {
+			t.Error("a value outside the set was inserted, want it refused")
+		}
+		if has, err := conn.Schema().HasIndex(ctx, "dbtest_places", "dbtest_places_location_spatialindex"); err != nil || !has {
+			t.Errorf("the spatial index exists = %t (%v)", has, err)
+		}
+	})
 }

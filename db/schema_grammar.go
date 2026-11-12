@@ -42,10 +42,15 @@ func (b *Blueprint) createSQL() ([]string, error) {
 	}
 
 	primary := b.primaryKey()
-	switch {
-	case b.mysql() && primary != nil:
+	if b.mysql() && primary != nil {
 		definitions = append(definitions, "primary key "+b.algorithm(primary)+"("+b.columnList(primary.columns)+")")
-	case b.dialect == SQLite:
+	}
+	for _, command := range b.commands {
+		if command.kind == addCheck {
+			definitions = append(definitions, b.checkSQL(command))
+		}
+	}
+	if b.dialect == SQLite {
 		// SQLite can't add a foreign key or a primary key to a table that
 		// exists, so the create table statement holds them.
 		for _, command := range b.commands {
@@ -74,7 +79,7 @@ func (b *Blueprint) createSQL() ([]string, error) {
 			statements = append(statements, b.columnExtras(command.column)...)
 		case command.kind == addIndex && command.index.kind == primaryIndex && b.dialect != Postgres:
 		case command.kind == addForeign && b.dialect == SQLite:
-		case command.kind == tableComment:
+		case command.kind == tableComment, command.kind == addCheck:
 		default:
 			more, err := b.alterSQL(command)
 			if err != nil {
@@ -182,6 +187,14 @@ func (b *Blueprint) alterSQL(command *schemaCommand) ([]string, error) {
 		}
 
 		return []string{"alter index " + b.quote(command.name) + " rename to " + b.quote(command.to)}, nil
+	case addCheck:
+		return []string{"alter table " + table + " add " + b.checkSQL(command)}, nil
+	case dropCheck:
+		if b.dialect == MySQL {
+			return []string{"alter table " + table + " drop check " + b.quote(command.name)}, nil
+		}
+
+		return []string{"alter table " + table + " drop constraint " + b.quote(command.name)}, nil
 	case tableComment:
 		switch b.dialect {
 		case Postgres:
@@ -280,7 +293,7 @@ func (b *Blueprint) indexSQL(index *Index) ([]string, error) {
 	table, name, columns := b.quote(b.table), b.quote(index.name), b.columnList(index.columns)
 
 	if b.mysql() {
-		kind := map[indexKind]string{primaryIndex: "primary key", uniqueIndex: "unique " + name, plainIndex: "index " + name, fullTextIndex: "fulltext " + name}[index.kind]
+		kind := map[indexKind]string{primaryIndex: "primary key", uniqueIndex: "unique " + name, plainIndex: "index " + name, fullTextIndex: "fulltext " + name, spatialIndex: "spatial index " + name}[index.kind]
 
 		return []string{"alter table " + table + " add " + kind + " " + b.algorithm(index) + "(" + columns + ")"}, nil
 	}
@@ -309,6 +322,8 @@ func (b *Blueprint) indexSQL(index *Index) ([]string, error) {
 	switch index.kind {
 	case plainIndex:
 		return []string{"create index " + concurrently + name + " on " + table + using + " (" + columns + ")"}, nil
+	case spatialIndex:
+		return []string{"create index " + concurrently + name + " on " + table + " using gist (" + columns + ")"}, nil
 	case fullTextIndex:
 		language, err := searchLanguage(index.language)
 		if err != nil {
@@ -351,8 +366,15 @@ func (b *Blueprint) foreignKeySQL(fk *ForeignKey) string {
 	if fk.onUpdate != "" {
 		sql += " on update " + fk.onUpdate
 	}
+	if fk.deferrable && !b.mysql() {
+		sql += " deferrable"
+	}
 
 	return sql
+}
+
+func (b *Blueprint) checkSQL(command *schemaCommand) string {
+	return "constraint " + b.quote(command.name) + " check (" + command.condition + ")"
 }
 
 // columnSQL returns a column's definition: its name, type, and modifiers.
@@ -717,6 +739,21 @@ func (b *Blueprint) columnType(c *Column) string {
 		}
 
 		return "varchar"
+	case setColumn:
+		return "set(" + b.enumValues(c) + ")"
+	case geometryColumn:
+		return "geometry"
+	case geographyColumn:
+		switch {
+		case pg:
+			return "geography(geometry, 4326)"
+		case b.dialect == MariaDB:
+			return "geometry ref_system_id=4326"
+		case mysql:
+			return "geometry srid 4326"
+		}
+
+		return "geometry"
 	case macAddressColumn:
 		switch {
 		case pg:
