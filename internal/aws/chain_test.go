@@ -3,6 +3,7 @@ package aws
 import (
 	"crypto/sha1"
 	"encoding/hex"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -312,5 +313,62 @@ func TestChainStopsAtAProfileThatFails(t *testing.T) {
 	env.getenv = func(name string) string { return vars[name] }
 	if _, err := retrieve(t, env); err == nil || !strings.Contains(err.Error(), "cycle, other, cycle name each other") {
 		t.Errorf("with a source_profile cycle, Retrieve = %v", err)
+	}
+}
+
+// An SSO login that has expired is refreshed through SSO OIDC with the
+// cached refresh token, and the cache keeps the new tokens.
+func TestChainRefreshesAnExpiredSSOLogin(t *testing.T) {
+	refreshes := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			var body map[string]string
+			if err := json.UnmarshalRead(r.Body, &body); err != nil || body["grantType"] != "refresh_token" || body["clientId"] != "client" || body["clientSecret"] != "client-secret" {
+				http.Error(w, `{"error":"invalid_request"}`, http.StatusBadRequest)
+				return
+			}
+			if body["refreshToken"] != "refresh-1" {
+				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+				return
+			}
+			refreshes++
+			fmt.Fprint(w, `{"accessToken":"new-access-token","expiresIn":3600,"refreshToken":"refresh-2","tokenType":"Bearer"}`)
+		case "/federation/credentials":
+			if r.Header.Get("X-Amz-Sso_bearer_token") != "new-access-token" {
+				http.Error(w, "", http.StatusUnauthorized)
+				return
+			}
+			fmt.Fprint(w, `{"roleCredentials":{"accessKeyId":"ASIASSO","secretAccessKey":"sso-secret","sessionToken":"sso-token","expiration":1893456000000}}`)
+		}
+	}))
+	defer server.Close()
+	env := testEnvironment(t, map[string]string{"AWS_PROFILE": "dev", "AWS_ENDPOINT_URL_SSO": server.URL, "AWS_ENDPOINT_URL_SSO_OIDC": server.URL})
+	writeFile(t, env.home, ".aws/config", "[profile dev]\nsso_session = acme\nsso_account_id = 123456789012\nsso_role_name = Developer\n\n[sso-session acme]\nsso_region = us-east-1\nsso_start_url = https://acme.awsapps.com/start\n")
+	sum := sha1.Sum([]byte("acme"))
+	cache := writeFile(t, env.home, ".aws/sso/cache/"+hex.EncodeToString(sum[:])+".json", `{"startUrl":"https://acme.awsapps.com/start","accessToken":"old-access-token","expiresAt":"2026-01-01T00:00:00UTC","refreshToken":"refresh-1","clientId":"client","clientSecret":"client-secret","registrationExpiresAt":"2099-01-01T00:00:00Z"}`)
+
+	got, err := retrieve(t, env)
+	if want := (Credentials{AccessKeyID: "ASIASSO", SecretAccessKey: "sso-secret", SessionToken: "sso-token", Expires: time.UnixMilli(1893456000000)}); err != nil || got != want {
+		t.Fatalf("Retrieve = %+v, %v; want %+v", got, err, want)
+	}
+	var saved map[string]string
+	data, _ := os.ReadFile(cache)
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	expires, _ := time.Parse(time.RFC3339, saved["expiresAt"])
+	if saved["accessToken"] != "new-access-token" || saved["refreshToken"] != "refresh-2" || saved["startUrl"] != "https://acme.awsapps.com/start" || time.Until(expires) < 50*time.Minute {
+		t.Errorf("the cache holds %s", data)
+	}
+
+	// The refreshed token is used until its refresh window.
+	if _, err := retrieve(t, env); err != nil || refreshes != 1 {
+		t.Errorf("Retrieve again = %v, after %d refreshes", err, refreshes)
+	}
+
+	writeFile(t, env.home, ".aws/sso/cache/"+hex.EncodeToString(sum[:])+".json", `{"accessToken":"old-access-token","expiresAt":"2026-01-01T00:00:00Z","refreshToken":"revoked","clientId":"client","clientSecret":"client-secret"}`)
+	if _, err := retrieve(t, env); err == nil || !strings.Contains(err.Error(), "has expired, and refreshing it answered 400") || !strings.Contains(err.Error(), "run aws sso login --profile dev") {
+		t.Errorf("with a revoked refresh token, Retrieve = %v", err)
 	}
 }

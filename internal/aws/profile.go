@@ -1,6 +1,7 @@
 package aws
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha1"
@@ -205,7 +206,7 @@ func (e environment) profileCredentials(ctx context.Context, p profiles, name st
 }
 
 // fromSSO trades the token that `aws sso login` cached for the profile's
-// role. It doesn't refresh an expired token.
+// role.
 func (e environment) fromSSO(ctx context.Context, p profiles, name string, profile map[string]string) (Credentials, error) {
 	region, cacheKey := profile["sso_region"], profile["sso_start_url"]
 	if sessionName := profile["sso_session"]; sessionName != "" {
@@ -219,21 +220,9 @@ func (e environment) fromSSO(ctx context.Context, p profiles, name string, profi
 	if region == "" || account == "" || role == "" {
 		return Credentials{}, fmt.Errorf("aws: the %s profile's SSO login needs sso_region, sso_account_id, and sso_role_name", name)
 	}
-
-	sum := sha1.Sum([]byte(cacheKey))
-	cached, err := os.ReadFile(filepath.Join(e.home, ".aws", "sso", "cache", hex.EncodeToString(sum[:])+".json"))
+	accessToken, err := e.ssoToken(ctx, name, region, cacheKey)
 	if err != nil {
-		return Credentials{}, fmt.Errorf("aws: the %s profile has no SSO login: run aws sso login --profile %s", name, name)
-	}
-	var token struct {
-		AccessToken string `json:"accessToken"`
-		ExpiresAt   string `json:"expiresAt"`
-	}
-	if err := json.Unmarshal(cached, &token); err != nil {
-		return Credentials{}, fmt.Errorf("aws: reading the %s profile's SSO login: %w", name, err)
-	}
-	if expires, err := time.Parse(time.RFC3339, token.ExpiresAt); err != nil || !e.now().Before(expires) {
-		return Credentials{}, fmt.Errorf("aws: the %s profile's SSO login has expired: run aws sso login --profile %s", name, name)
+		return Credentials{}, err
 	}
 
 	endpoint := strings.TrimRight(cmp.Or(e.getenv("AWS_ENDPOINT_URL_SSO"), "https://portal.sso."+region+".amazonaws.com"), "/")
@@ -242,7 +231,7 @@ func (e environment) fromSSO(ctx context.Context, p profiles, name string, profi
 	if err != nil {
 		return Credentials{}, err
 	}
-	req.Header.Set("X-Amz-Sso_bearer_token", token.AccessToken)
+	req.Header.Set("X-Amz-Sso_bearer_token", accessToken)
 	var answer struct {
 		RoleCredentials struct {
 			AccessKeyID     string `json:"accessKeyId"`
@@ -257,6 +246,109 @@ func (e environment) fromSSO(ctx context.Context, p profiles, name string, profi
 	given := answer.RoleCredentials
 
 	return Credentials{AccessKeyID: given.AccessKeyID, SecretAccessKey: given.SecretAccessKey, SessionToken: given.SessionToken, Expires: time.UnixMilli(given.Expiration)}, nil
+}
+
+// ssoToken returns the access token that `aws sso login` cached. Within
+// the refresh window of its expiry, it refreshes the token through SSO OIDC
+// with the cached refresh token, as the AWS SDKs do, and updates the cache.
+// A token that can't be refreshed works until it expires.
+func (e environment) ssoToken(ctx context.Context, name, region, cacheKey string) (string, error) {
+	sum := sha1.Sum([]byte(cacheKey))
+	path := filepath.Join(e.home, ".aws", "sso", "cache", hex.EncodeToString(sum[:])+".json")
+	cached, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("aws: the %s profile has no SSO login: run aws sso login --profile %s", name, name)
+	}
+	var token struct {
+		AccessToken           string `json:"accessToken"`
+		ExpiresAt             string `json:"expiresAt"`
+		RefreshToken          string `json:"refreshToken"`
+		ClientID              string `json:"clientId"`
+		ClientSecret          string `json:"clientSecret"`
+		RegistrationExpiresAt string `json:"registrationExpiresAt"`
+	}
+	if err := json.Unmarshal(cached, &token); err != nil {
+		return "", fmt.Errorf("aws: reading the %s profile's SSO login: %w", name, err)
+	}
+	now, expires := e.now(), cacheTime(token.ExpiresAt)
+	if now.Add(refreshWindow).Before(expires) {
+		return token.AccessToken, nil
+	}
+
+	refreshed, err := e.refreshSSOToken(ctx, region, token.ClientID, token.ClientSecret, token.RefreshToken, cacheTime(token.RegistrationExpiresAt))
+	switch {
+	case err == nil:
+	case now.Before(expires):
+		return token.AccessToken, nil
+	default:
+		return "", fmt.Errorf("aws: the %s profile's SSO login has expired, and %w: run aws sso login --profile %s", name, err, name)
+	}
+
+	// The cache keeps fields this doesn't read, such as startUrl, for the
+	// AWS CLI.
+	var fields map[string]any
+	if json.Unmarshal(cached, &fields) == nil {
+		fields["accessToken"] = refreshed.AccessToken
+		fields["expiresAt"] = now.Add(time.Duration(refreshed.ExpiresIn) * time.Second).UTC().Format(time.RFC3339)
+		if refreshed.RefreshToken != "" {
+			fields["refreshToken"] = refreshed.RefreshToken
+		}
+		if updated, err := json.Marshal(fields); err == nil {
+			_ = os.WriteFile(path, updated, 0o600)
+		}
+	}
+
+	return refreshed.AccessToken, nil
+}
+
+type ssoRefresh struct {
+	AccessToken  string `json:"accessToken"`
+	ExpiresIn    int64  `json:"expiresIn"`
+	RefreshToken string `json:"refreshToken"`
+}
+
+// refreshSSOToken trades a refresh token for a new access token, with the
+// client that `aws sso login` registered.
+func (e environment) refreshSSOToken(ctx context.Context, region, clientID, clientSecret, refreshToken string, registrationExpires time.Time) (ssoRefresh, error) {
+	if refreshToken == "" || clientID == "" || clientSecret == "" {
+		return ssoRefresh{}, errors.New("its cache has no refresh token")
+	}
+	if !registrationExpires.IsZero() && !e.now().Before(registrationExpires) {
+		return ssoRefresh{}, errors.New("its client registration has expired")
+	}
+	body, err := json.Marshal(map[string]string{"clientId": clientID, "clientSecret": clientSecret, "grantType": "refresh_token", "refreshToken": refreshToken})
+	if err != nil {
+		return ssoRefresh{}, err
+	}
+	endpoint := strings.TrimRight(cmp.Or(e.getenv("AWS_ENDPOINT_URL_SSO_OIDC"), "https://oidc."+region+".amazonaws.com"), "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/token", bytes.NewReader(body))
+	if err != nil {
+		return ssoRefresh{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	var refreshed ssoRefresh
+	if err := fetchJSON(e.client, req, &refreshed); err != nil {
+		return ssoRefresh{}, fmt.Errorf("refreshing it %w", err)
+	}
+	if refreshed.AccessToken == "" {
+		return ssoRefresh{}, errors.New("refreshing it answered no access token")
+	}
+
+	return refreshed, nil
+}
+
+// cacheTime reads a time from the SSO cache, which older versions of the
+// AWS CLI wrote as 2026-11-12T16:00:00UTC. It returns the zero time for
+// one it can't read, which counts as expired.
+func cacheTime(value string) time.Time {
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05UTC"} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed
+		}
+	}
+
+	return time.Time{}
 }
 
 // fromProcess runs a profile's credential_process with the shell, and reads

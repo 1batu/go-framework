@@ -138,8 +138,12 @@ region = eu-west-1
 
 Laravel keeps the credentials it finds and fetches new ones a few minutes before they expire, so temporary credentials never interrupt requests. When it finds none, the disk's operations fail with an error that lists where it looked. A machine that never uses S3 needn't have credentials: the application still starts, and only the disk's operations fail.
 
+A login from `aws sso login` lasts as long as your SSO administrator allows, eight hours by default. Laravel refreshes the login's short-lived token as the AWS command line tool does, and writes the new token back to `~/.aws/sso/cache`. When the session itself ends, the disk's operations fail with an error that tells you to run `aws sso login` again.
+
 > [!NOTE]
-> A profile that needs an MFA code can't sign a server's requests. A login from `aws sso login` works until it expires, and then you run the command again.
+> A profile that needs an MFA code can't sign a server's requests.
+
+The region works the same way. `AWS_DEFAULT_REGION` sets it when you give it one. Otherwise, Laravel looks where the AWS command line tool does: `AWS_REGION`, then the `region` in the profile, then the EC2 instance metadata service, for the instance's own region. Without any of them, the region is `us-east-1`. Laravel looks the region up the first time the disk needs it, so an application that never touches S3 doesn't wait for the metadata service.
 
 <a name="read-through-disks"></a>
 ### Read-through disks
