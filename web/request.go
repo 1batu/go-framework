@@ -430,7 +430,8 @@ func (r *Request) Accepts(contentTypes ...string) bool {
 // Prefers returns the content type the request likes most among the given,
 // or "" when it accepts none of them. A request that asks for a more
 // specific type of one, such as application/vnd.api+json for
-// application/json, prefers it.
+// application/json, prefers it. A request without an Accept header prefers
+// the first.
 func (r *Request) Prefers(contentTypes ...string) string {
 	accepted := r.accepted()
 	if len(accepted) == 0 {

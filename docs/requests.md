@@ -88,8 +88,6 @@ r.FullURLWithQuery(url.Values{"sort": {"name"}}) // "https://example.com/users?p
 r.FullURLWithoutQuery("page")                    // "https://example.com/users"
 ```
 
-Both treat a list's brackets as part of its name, so removing `tags` also removes `tags[]`.
-
 To read a route parameter, such as the `{user}` in `/users/{user}`, use `r.PathValue` or `r.PathInt`, as [Route parameters](routing.md#route-parameters) shows.
 
 <a name="request-headers"></a>
@@ -118,6 +116,7 @@ import (
 	"github.com/laravel/go-framework/web"
 
 	"app/models"
+	"app/resources/views"
 )
 
 func Show(r *web.Request) *web.Response {
@@ -134,7 +133,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-`Prefers` follows the `Accept` header's order and quality values. A client that asks for a more specific type of one you offer, such as `application/vnd.api+json` for `application/json`, prefers yours. A request without an `Accept` header prefers the first type you list, and one that accepts none of them gets `""`.
+`Prefers` follows the `Accept` header's order and quality values. A request without an `Accept` header prefers the first type you list, and one that accepts none of them gets `""`.
 
 To check whether the client accepts a type at all, such as before you offer a CSV export, use `r.Accepts("text/csv")`.
 
