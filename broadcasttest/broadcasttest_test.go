@@ -46,7 +46,7 @@ func TestAssertionsPassForWhatWasBroadcastAndFailOtherwise(t *testing.T) {
 	broadcasts.AssertBroadcasted[OrderShipped]().
 		AssertBroadcastedTimes[OrderShipped](1).
 		AssertNotBroadcasted[OrderCancelled]().
-		AssertBroadcastedWhere[OrderShipped](func(m broadcast.Message) bool {
+		AssertBroadcastedWhere[OrderShipped](func(m broadcasttest.Broadcast) bool {
 		return m.Channels[0].String() == "private-orders.42" && m.Payload()["order_id"] == 42.0
 	})
 	if len(r.failures) > 0 {
@@ -57,7 +57,7 @@ func TestAssertionsPassForWhatWasBroadcastAndFailOtherwise(t *testing.T) {
 		AssertBroadcastedTimes[OrderShipped](2).
 		AssertNotBroadcasted[OrderShipped]().
 		AssertNothingBroadcasted().
-		AssertBroadcastedWhere[OrderShipped](func(m broadcast.Message) bool { return false })
+		AssertBroadcastedWhere[OrderShipped](func(m broadcasttest.Broadcast) bool { return false })
 	if len(r.failures) != 5 {
 		t.Fatalf("%d of 5 failing assertions failed: %v", len(r.failures), r.failures)
 	}

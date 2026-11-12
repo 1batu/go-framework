@@ -8,8 +8,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/broadcast"
@@ -230,7 +233,7 @@ func TestAFakeRecordsTheBroadcastsOfARequest(t *testing.T) {
 
 	client.WithHeader("X-Socket-ID", "111.222").PostJSON("/api/ship", nil).AssertNoContent()
 
-	broadcasts.AssertBroadcastedTimes[OrderShipped](1).AssertBroadcastedWhere[OrderShipped](func(m broadcast.Message) bool {
+	broadcasts.AssertBroadcastedTimes[OrderShipped](1).AssertBroadcastedWhere[OrderShipped](func(m broadcasttest.Broadcast) bool {
 		return m.Socket == "111.222" && m.Connection == "discard" && string(m.Data) == `{"order_id":42}`
 	})
 	progress := broadcasts.Named("export.progress")
@@ -248,6 +251,7 @@ func TestTheDefaultBroadcastConnectionMustWork(t *testing.T) {
 		"a driver that isn't one": func(cfg *config.Config) {
 			cfg.Broadcasting.Connections["ably"] = config.BroadcastConnection{Driver: "ably"}
 		},
+		"an unknown queue connection": func(cfg *config.Config) { cfg.Broadcasting.QueueConnection = "redis" },
 	} {
 		cfg := laraveltest.Config()
 		change(cfg)
@@ -295,7 +299,7 @@ func TestADispatchedEventBroadcastsBeforeItsListenersRun(t *testing.T) {
 
 	client.WithHeader("X-Socket-ID", "111.222").PostJSON("/api/ship", nil).AssertNoContent()
 
-	broadcasts.AssertBroadcastedWhere[OrderShipped](func(m broadcast.Message) bool { return m.Socket == "111.222" })
+	broadcasts.AssertBroadcastedWhere[OrderShipped](func(m broadcasttest.Broadcast) bool { return m.Socket == "111.222" })
 	if len(seen) != 1 || seen[0] != 1 {
 		t.Errorf("the listener saw %v broadcasts, want it to run once, after the broadcast", seen)
 	}
@@ -375,8 +379,8 @@ func TestAnEventDispatchedInATransactionBroadcastsAtTheCommit(t *testing.T) {
 	client.PostJSON("/api/ship", map[string]any{"id": 42}).AssertNoContent()
 	client.PostJSON("/api/ship", map[string]any{"id": 7, "roll_back": true}).AssertStatus(http.StatusConflict)
 
-	broadcasts.AssertBroadcastedTimes[OrderShipped](1).AssertBroadcastedWhere[OrderShipped](func(m broadcast.Message) bool {
-		return string(m.Data) == `{"order_id":42}`
+	broadcasts.AssertBroadcastedTimes[OrderShipped](1).AssertBroadcastedWhere[OrderShipped](func(m broadcasttest.Broadcast) bool {
+		return m.Queued && string(m.Data) == `{"order_id":42}`
 	})
 	if len(during) != 2 || during[0] != 0 || during[1] != 0 {
 		t.Errorf("inside the transactions, %v broadcasts had been published, want none", during)
@@ -400,4 +404,136 @@ func TestAFakedEventDoesntBroadcast(t *testing.T) {
 
 	eventtest.AssertDispatched[OrderShipped](events)
 	broadcasts.AssertNothingBroadcasted()
+}
+
+type OrderShippedNow struct {
+	OrderID int64 `json:"order_id"`
+}
+
+func (OrderShippedNow) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Private("orders.42")}
+}
+
+func (OrderShippedNow) BroadcastNow() bool { return true }
+
+type InvoicePaid struct{}
+
+func (InvoicePaid) BroadcastOn() []broadcast.Channel {
+	return []broadcast.Channel{broadcast.Public("invoices")}
+}
+
+func (InvoicePaid) BroadcastQueue() (string, string) { return "", "invoices" }
+
+func TestABroadcastQueuesUnlessItPublishesNow(t *testing.T) {
+	broadcasts := broadcasttest.New(t)
+	cfg := laraveltest.Config()
+	cfg.Broadcasting.QueueConnection, cfg.Broadcasting.Queue = "sync", "broadcasts"
+	client := laraveltest.New(t, laravel.Options{
+		Config:    cfg,
+		Broadcast: broadcasts,
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/ship", func(r *web.Request) *web.Response {
+				ctx := r.Context()
+				progress := map[string]int{"percent": 75}
+				err := errors.Join(
+					r.Events().Dispatch(ctx, OrderShipped{OrderID: 42}),
+					r.Events().Dispatch(ctx, OrderShippedNow{OrderID: 42}),
+					r.Events().Dispatch(ctx, InvoicePaid{}),
+					r.Broadcast().OnQueue("exports").Send(ctx, broadcast.Private("exports.1"), "export.progress", progress),
+					r.Broadcast().SendNow(ctx, broadcast.Private("exports.1"), "export.done", progress),
+				)
+				if err != nil {
+					return web.Fail(err)
+				}
+
+				return web.NoContent()
+			})
+		}},
+	})
+
+	client.PostJSON("/api/ship", nil).AssertNoContent()
+
+	queuedOn := func(queue string) func(b broadcasttest.Broadcast) bool {
+		return func(b broadcasttest.Broadcast) bool {
+			return b.Queued && b.QueueConnection == "sync" && b.Queue == queue
+		}
+	}
+	broadcasts.AssertBroadcastedWhere[OrderShipped](queuedOn("broadcasts")).
+		AssertBroadcastedWhere[InvoicePaid](queuedOn("invoices")).
+		AssertBroadcastedWhere[OrderShippedNow](func(b broadcasttest.Broadcast) bool { return !b.Queued })
+	if progress := broadcasts.Named("export.progress"); len(progress) != 1 || !queuedOn("exports")(progress[0]) {
+		t.Errorf("the export's progress was recorded as %+v, want it queued on exports", progress)
+	}
+	if done := broadcasts.Named("export.done"); len(done) != 1 || done[0].Queued {
+		t.Errorf("the export's end was recorded as %+v, want it published at once", done)
+	}
+}
+
+// flaky is a broadcast connection whose server fails its first publishes.
+type flaky struct {
+	mu        sync.Mutex
+	failures  int
+	published []broadcast.Message
+}
+
+func (f *flaky) Publish(_ context.Context, message broadcast.Message) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failures > 0 {
+		f.failures--
+		return errReverbDown
+	}
+	f.published = append(f.published, message)
+
+	return nil
+}
+
+func (f *flaky) messages() []broadcast.Message {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.published)
+}
+
+func TestAWorkerPublishesAQueuedBroadcastAndRetriesIt(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		createQueueTables(t, conn)
+		cfg.Queue.Default = "database"
+		jobs := cfg.Queue.Connections["database"]
+		jobs.Table = "apptest_jobs"
+		cfg.Queue.Connections["database"] = jobs
+		cfg.Queue.Failed.Table = "apptest_failed_jobs"
+		cfg.Queue.Batches = config.JobBatches{Table: "apptest_job_batches", JobsTable: "apptest_job_batch_jobs"}
+		reverb := &flaky{failures: 1}
+		options := queueOptions(cfg)
+		options.Broadcast = reverb
+		client := laraveltest.New(t, options)
+
+		ctx := broadcast.ExceptSocket(t.Context(), "111.222")
+		if err := client.App().Events().Dispatch(ctx, OrderShipped{OrderID: 42, Note: "fragile"}); err != nil {
+			t.Fatal(err)
+		}
+		client.AssertDatabaseCount("apptest_jobs", 1)
+		if got := reverb.messages(); len(got) > 0 {
+			t.Fatalf("the broadcast published before a worker ran: %+v", got)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful().AssertErrorOutputContains("reverb is down")
+		client.AssertDatabaseCount("apptest_jobs", 1)
+		if _, err := conn.Table("apptest_jobs").Update(t.Context(), db.Values{"available_at": time.Now().Unix()}); err != nil {
+			t.Fatal(err)
+		}
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+		client.AssertDatabaseCount("apptest_jobs", 0)
+		got := reverb.messages()
+		if len(got) != 1 {
+			t.Fatalf("the worker published %d messages, want one after the retry", len(got))
+		}
+		m := got[0]
+		if m.Name != "OrderShipped" || len(m.Channels) != 1 || m.Channels[0] != broadcast.Private("orders.42") ||
+			string(m.Data) != `{"order_id":42}` || m.Socket != "111.222" || m.Connection != "discard" {
+			t.Errorf("the worker published %+v, want the message the dispatch prepared", m)
+		}
+	})
 }

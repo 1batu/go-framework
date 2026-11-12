@@ -18,6 +18,7 @@
 - [Only to others](#only-to-others)
 - [One-off broadcasts](#one-off-broadcasts)
 - [When broadcasts publish](#when-broadcasts-publish)
+    - [Publishing at once](#publishing-at-once)
     - [Database transactions](#database-transactions)
 - [Testing](#testing)
 
@@ -56,6 +57,15 @@ REVERB_SCHEME=http
 Keep `REVERB_APP_SECRET` on the server. The browser needs only the application key. With `BROADCAST_CONNECTION=reverb`, the application refuses to start until the ID, key, and secret are set.
 
 Reverb speaks the Pusher protocol, so the `reverb` connection also publishes to [Pusher Channels](https://pusher.com/channels) or any other server that speaks it. To publish to a second server, add a connection to `config.Broadcasting.Connections`, as its documentation shows, and name it with `BROADCAST_CONNECTION` or an [event's `BroadcastVia`](#names-conditions-and-connections).
+
+Laravel delivers broadcasts through your [queue](queues.md), so a Reverb outage doesn't fail the request that broadcasts. With a database, the queue keeps them in its `jobs` table, so run a [queue worker](queues.md#running-the-worker) whenever you expect broadcasts to reach the browser, in development too. Without a database, the `sync` queue connection publishes each one before the call returns. These variables choose where broadcasts wait:
+
+| Variable | Sets | Default |
+| --- | --- | --- |
+| `BROADCAST_QUEUE_CONNECTION` | The [queue connection](queues.md#connections-and-queues) for broadcasts | `QUEUE_CONNECTION` |
+| `BROADCAST_QUEUE` | The queue for broadcasts | The queue connection's default queue |
+
+To publish without the queue, see [Publishing at once](#publishing-at-once).
 
 <a name="broadcasting-events"></a>
 ## Broadcasting events
@@ -109,7 +119,7 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
-This publishes an `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. Code that runs outside a request, such as a [command](console.md), reaches the same broadcaster with `app.Broadcast()`.
+This queues a broadcast of the `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. Code that runs outside a request, such as a [command](console.md), reaches the same broadcaster with `app.Broadcast()`.
 
 <a name="dispatching-broadcast-events"></a>
 ### Dispatching broadcast events
@@ -120,7 +130,7 @@ A broadcast event is also an ordinary [event](events.md), so you may dispatch it
 err := r.Events().Dispatch(r.Context(), events.OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
 ```
 
-Dispatch broadcasts the event first, so browsers hear of it before slower listeners run. A failed broadcast doesn't stop the listeners, so a Reverb outage doesn't cost the email that one of them sends. Dispatch still returns the broadcast's error, joined with any listener's, so `errors.Is` finds each of them.
+Dispatch queues the broadcast first, so browsers hear of the event before slower listeners finish. A broadcast that fails to queue, or to [publish at once](#publishing-at-once), doesn't stop the listeners, so a Reverb outage doesn't cost the email that one of them sends. Dispatch still returns the broadcast's error, joined with any listener's, so `errors.Is` finds each of them.
 
 <a name="channels"></a>
 ### Channels
@@ -163,7 +173,7 @@ An event may have three more methods, and each is optional:
 | `BroadcastWhen() bool` | Returning `false` skips this broadcast, such as for an update that only some changes should announce. |
 | `BroadcastVia() string` | Publishes through another connection in `config.Broadcasting.Connections`. |
 
-To listen for a name that contains dots, such as `order.shipped`, Echo needs a leading dot, as in `'.order.shipped'`. [Listening for events](#listening-for-events) explains why.
+To listen for a name that contains dots, such as `order.shipped`, Echo needs a leading dot, as in `'.order.shipped'`. [Listening for events](#listening-for-events) explains why. Two more methods, `BroadcastQueue` and `BroadcastNow`, choose how the broadcast travels, as [When broadcasts publish](#when-broadcasts-publish) describes.
 
 <a name="authorizing-subscriptions"></a>
 ## Authorizing subscriptions
@@ -454,30 +464,40 @@ Some messages don't need an event type of their own, such as the progress of a l
 err := r.Broadcast().Send(r.Context(), broadcast.Private("exports.42"), "export.progress", map[string]any{"percent": 75})
 ```
 
-The payload must encode as a JSON object. Echo listens for this message as `'.export.progress'`, with a leading dot because the name contains dots. `Send` takes `ToOthers` and `ExceptSocket` through its context too, and `r.Broadcast().Connection("pusher")` publishes through another connection.
+The payload must encode as a JSON object. Echo listens for this message as `'.export.progress'`, with a leading dot because the name contains dots. `Send` goes through the queue, as events do, and `SendNow` publishes at once. Both take `ToOthers` and `ExceptSocket` through their context, and `r.Broadcast().Connection("pusher")` publishes through another connection.
 
 <a name="when-broadcasts-publish"></a>
 ## When broadcasts publish
 
-`Event` and `Send` publish before they return, and their error is Reverb's, such as when the server is down. The browsers may hear about the change before your handler responds.
+`Event`, `Send`, and `Dispatch` prepare the broadcast's channels, name, and payload, then queue a job that publishes them. If Reverb is down, the job tries again: it runs up to three times, one second and then five seconds apart. Every try publishes the message the dispatch prepared, with the worker's Reverb credentials.
 
-The visitor waits while Laravel publishes. When a broadcast shouldn't hold up the response, or a Reverb outage shouldn't fail the request, publish once the response is sent with [`r.OnFinish`](context.md#running-work-after-the-response), and report a failure instead of returning it:
+An event may choose its own queue connection and queue with a `BroadcastQueue` method. An empty string keeps the default, so this event changes only the queue:
 
 ```go
-ctx := context.WithoutCancel(r.Context())
-r.OnFinish(func() {
-	if err := r.Broadcast().Event(ctx, events.OrderShipped{OrderID: 42}); err != nil {
-		r.Report(err)
-	}
-})
+func (OrderShipped) BroadcastQueue() (connection, queue string) {
+	return "", "broadcasts"
+}
 ```
 
-`context.WithoutCancel` keeps the context's values, so `ToOthers` still works, while the request's own context has ended by the time the function runs. A broadcast that fails this way isn't retried.
+To choose them for one call instead, such as for a one-off broadcast, use `r.Broadcast().OnConnection("database")` and `r.Broadcast().OnQueue("exports")`. An event's `BroadcastQueue` wins over both, and both win over `BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE`.
+
+<a name="publishing-at-once"></a>
+### Publishing at once
+
+Some updates must reach the browser without waiting for a worker. To publish an event without the queue, give it a `BroadcastNow` method that returns `true`:
+
+```go
+func (OrderShipped) BroadcastNow() bool {
+	return true
+}
+```
+
+The broadcast then publishes before `Event` or `Dispatch` returns, and their error is Reverb's, such as when the server is down. For a one-off broadcast, call `SendNow` instead of `Send`. The visitor waits while Laravel publishes, and a failed broadcast isn't tried again, so most applications should keep the queue.
 
 <a name="database-transactions"></a>
 ### Database transactions
 
-Browsers shouldn't hear about an order that then rolls back. Inside a [transaction](database.md#transactions), dispatch the event through `tx.Events()`. It broadcasts once the outermost transaction commits, and a rollback discards it:
+Browsers shouldn't hear about an order that then rolls back. Inside a [transaction](database.md#transactions), dispatch the event through `tx.Events()`. Its broadcast joins the queue once the outermost transaction commits, or publishes then with `BroadcastNow`, and a rollback discards it:
 
 ```go
 err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
@@ -489,12 +509,12 @@ err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
 })
 ```
 
-A broadcast that fails after the commit makes `Transaction` return a `*db.AfterCommitError`, and the order stays shipped. The [events guide](events.md#database-transactions) covers the rules. A one-off `Send` doesn't wait for the commit, so to send one after it, call it from `tx.AfterCommit`.
+A broadcast that fails to queue or publish after the commit makes `Transaction` return a `*db.AfterCommitError`, and the order stays shipped. The [events guide](events.md#database-transactions) covers the rules. A one-off `Send` doesn't wait for the commit, so to send one after it, call it from `tx.AfterCommit`.
 
 <a name="testing"></a>
 ## Testing
 
-`broadcasttest.New` returns a fake connection that records broadcasts instead of publishing them. Set it as the application's `Broadcast` option, then assert on what it recorded:
+`broadcasttest.New` returns a fake connection that records broadcasts instead of queueing or publishing them. Set it as the application's `Broadcast` option, then assert on what it recorded:
 
 ```go
 package orders_test
@@ -518,15 +538,15 @@ func TestShippingAnOrderBroadcastsIt(t *testing.T) {
 
 	client.Post("/orders/42/ship", nil).AssertNoContent()
 
-	broadcasts.AssertBroadcastedWhere[events.OrderShipped](func(m broadcast.Message) bool {
-		return m.Channels[0] == broadcast.Private("orders.42") &&
-			m.Payload()["tracking_number"] == "TRACK-123" &&
-			m.Payload()["InternalNote"] == nil
+	broadcasts.AssertBroadcastedWhere[events.OrderShipped](func(b broadcasttest.Broadcast) bool {
+		return b.Channels[0] == broadcast.Private("orders.42") &&
+			b.Payload()["tracking_number"] == "TRACK-123" &&
+			b.Payload()["InternalNote"] == nil
 	})
 }
 ```
 
-`Payload` decodes the payload as JSON, so a number in it is a `float64`. The fake also has `AssertBroadcasted`, `AssertBroadcastedTimes`, `AssertNotBroadcasted`, and `AssertNothingBroadcasted`, and `Broadcasted` returns an event type's broadcasts. To check a one-off broadcast, read it by its event name:
+`Payload` decodes the payload as JSON, so a number in it is a `float64`. Each recorded `Broadcast` also says how it would have traveled: `Queued` is `false` for a broadcast that publishes at once, and `QueueConnection` and `Queue` name where its job would have gone, or are empty for the defaults. Inside a transaction, the fake records the broadcast at the commit. The fake also has `AssertBroadcasted`, `AssertBroadcastedTimes`, `AssertNotBroadcasted`, and `AssertNothingBroadcasted`, and `Broadcasted` returns an event type's broadcasts. To check a one-off broadcast, read it by its event name:
 
 ```go
 progress := broadcasts.Named("export.progress")
@@ -552,4 +572,4 @@ client.Post("/broadcasting/auth", url.Values{
 }).AssertForbidden()
 ```
 
-An [event fake](events.md#testing-events) records an event without running its listeners or broadcasting it, so use the broadcast fake on its own to test broadcasts.
+An [event fake](events.md#testing-events) records an event without running its listeners or broadcasting it, so use the broadcast fake on its own to test broadcasts. A [queue fake](queues.md#testing) without the broadcast fake records each broadcast's job and doesn't run it, so give a test that fakes the queue a broadcast fake too.
