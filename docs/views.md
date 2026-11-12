@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Building a whole HTML page as a string in a handler isn't practical. Views put your HTML in its own files, under `resources/views`, so your handlers only gather the data a page needs. Views are components written with [templ](https://templ.guide), which compiles each view to a Go function. The compiler checks every value a view displays, and templ escapes each one for the place it appears, such as HTML text, an attribute, a URL, or a script. Here's a view that greets a user by name:
+Building a whole HTML page as a string in a handler isn't practical. Views put your HTML in its own files, under `resources/views`, so your handlers only gather the data a page needs. Views are components written with [templ](https://templ.guide), which compiles each view to a Go function. The compiler checks every value a view displays, and templ escapes each value for the place it appears, such as HTML text, an attribute, or a URL. Here's a view that greets a user by name:
 
 ```templ
 // resources/views/greeting.templ
@@ -56,7 +56,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-A view is a function call, so the compiler tells you when a view doesn't exist or you pass it the wrong data. The view renders right after your handler returns. If it fails, such as when a link names a route that doesn't exist, the response is a `500`, and in [debug mode](errors.md#debug-mode) the error page names the `.templ` file and line.
+A view is a function call, so the compiler tells you when a view doesn't exist or you pass it the wrong data. The view renders after your handler returns. If it fails, such as when a link names a route that doesn't exist, the response is a `500`, and in [debug mode](errors.md#debug-mode) the error page names the `.templ` file and line.
 
 For a page with no data of its own, you don't need a handler at all. `route.View` registers a route that renders a view:
 
@@ -73,27 +73,35 @@ templ turns each `resources/views/greeting.templ` into Go code beside it, in `gr
 go generate ./...
 ```
 
-Commit the generated `_templ.go` files with your views, so `go build` and `go test` work in a fresh checkout. `npm run dev` and `go generate` write the same files, so either leaves your views ready to commit.
+Commit the generated `_templ.go` files with your views, so `go build` and `go test` work in a fresh checkout.
 
 templ's [editor support](https://templ.guide/developer-tools/ide-support) adds highlighting, completion, and formatting for `.templ` files to VS Code, GoLand, Neovim, and other editors.
 
 <a name="nested-view-directories"></a>
 ### Organizing views
 
-Every `.templ` file in `resources/views` belongs to the `views` package, so a view in one file may use a view from another. As an application grows, you may give an area of it a package of its own in a subdirectory, such as `resources/views/admin`:
+Every `.templ` file in `resources/views` belongs to the `views` package, so a view in one file may use a view from another. As an application grows, you may give an area of it a package of its own in a subdirectory, such as `resources/views/admin`. A handler imports it like any other package:
 
 ```go
-import adminviews "app/resources/views/admin"
+package admin
 
-return web.View(adminviews.Dashboard(stats))
+import (
+	"github.com/laravel/go-framework/web"
+
+	adminviews "app/resources/views/admin"
+)
+
+func Dashboard(r *web.Request) *web.Response {
+	return web.View(adminviews.Dashboard())
+}
 ```
 
-A subdirectory is a separate Go package, so start each of its files with its own `package` line, and export the views that other packages use, such as the layout, by starting their names with a capital letter.
+A subdirectory is a separate Go package, so start each of its files with its own `package admin` line. A view in `admin` reaches the shared views, such as your layout, by importing `app/resources/views`, so start the names of views that other packages use with a capital letter.
 
 <a name="rendering-a-view-to-a-string"></a>
 ### Rendering a view to a string
 
-Sometimes you need a view's HTML rather than a response, such as to save a monthly report. `r.RenderView` renders a view with the request's helpers and returns its HTML:
+Sometimes you need a view's HTML rather than a response, such as to save a copy of a monthly report. `r.RenderView` renders a view with the request's helpers and returns its HTML as bytes:
 
 ```go
 html, err := r.RenderView(views.Summary("October", 42))
@@ -102,7 +110,7 @@ if err != nil {
 }
 ```
 
-A view that uses none of [Laravel's helpers](templates.md#laravels-helpers) also renders without a request, with templ's own `Render` method, as in `views.Summary("October", 42).Render(ctx, &buffer)`.
+A view that uses none of [Laravel's helpers](templates.md#laravels-helpers) also renders without a request, such as in a job, with templ's own `Render` method: `views.Summary("October", 42).Render(ctx, &buffer)`.
 
 <a name="passing-data-to-views"></a>
 ## Passing data to views
@@ -211,10 +219,10 @@ For your application's name, URL, and other settings, `view.Config(ctx)` returns
 <a name="passing-markup"></a>
 ### Passing markup
 
-templ escapes every string it displays, so HTML your handler builds would show up as text. To display markup as it is, such as a post's body rendered from Markdown, pass it to the view as a `templ.Component` made with `templ.Raw`, and render it with `@`:
+templ escapes every string it displays, so HTML your handler builds would show up as text. To display markup as it is, such as a post's body rendered from Markdown, pass it to the view as a `templ.Component` made with `templ.Raw`, and render it with `@`. Here, `renderMarkdown` is your own function that converts the post's body with the Markdown library you choose:
 
 ```go
-body := templ.Raw(markdown.ToHTML(post.Body))
+body := templ.Raw(renderMarkdown(post))
 
 return web.View(views.PostsShow(post, body))
 ```
@@ -261,9 +269,30 @@ return web.View(views.PostsCreate("")).Fragment("form")
 
 The full page and the fragment come from the same view, so they can't drift apart. To decide per request, such as when htmx sends its `HX-Request` header, call `Fragment` in an `if`.
 
-When a form that htmx swaps in place fails [validation](validation.md), send the form back with its errors instead of redirecting. Catch the validation error with `errors.AsType`, and give it to the view with `WithErrors`. `view.Error` and `view.Errors` then show these errors in place of the ones the session flashed. This handler validates the `StorePost` form from [Defining the input](validation.md#defining-the-input):
+When a form that htmx swaps in place fails [validation](validation.md), send the form back with its errors instead of redirecting. Catch the validation error with `errors.AsType`, and give it to the view with `WithErrors`. `view.Error` and `view.Errors` then show these errors in place of the ones the session flashed:
 
 ```go
+package posts
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+
+	"app/resources/views"
+)
+
+type StorePost struct {
+	Title string `json:"title"`
+}
+
+func (StorePost) Rules() validation.Rules {
+	return validation.Rules{"title": {rule.Required, rule.Max(255)}}
+}
+
 func Store(r *web.Request) *web.Response {
 	var form StorePost
 	if err := r.Validate(&form); err != nil {
@@ -332,14 +361,14 @@ templ serverError(page web.ErrorPage) {
 
 A `switch` on the status gives one page to a single status and another to a whole class of them, as `default` does here for every other client error. Return `nil` to keep Laravel's built-in page for a status.
 
-A request that expects JSON still receives JSON, and in debug mode a server error still shows Laravel's debug page, so you see what went wrong. If your error view fails to render, Laravel logs why and shows its built-in page. On routes that run the [Inertia middleware](inertia.md#error-pages), an Inertia error page takes the place of these views.
+A request that expects JSON still receives JSON, and in debug mode a server error still shows Laravel's debug page, so you see what went wrong. On routes that run the [Inertia middleware](inertia.md#error-pages), an Inertia error page takes the place of these views.
 
 <a name="reloading-and-deploying-views"></a>
 ## Reloading and deploying views
 
-`npm run dev` regenerates a view each time you save it and reloads the page in your browser. An edit to a view's text and markup shows almost at once, because the running application reads the new text without a restart. An edit to a view's Go code, such as its parameters or a `{ }` expression, or to any other `.go` file or `.env`, restarts the application first, and the page reloads once the new code is running.
+While `npm run dev` runs, saving a view regenerates it and reloads the page in your browser. An edit to a view's text and markup shows without a restart. An edit to a view's Go code, such as its parameters or a `{ }` expression, or to any other `.go` file or `.env`, restarts the application first.
 
-Your views are Go code, so `go build` compiles them into your application's binary. A deploy needs no `resources/views` directory, and a view can't go missing on the server.
+Your views are Go code, so `go build` compiles them into your application's binary. A deploy needs no `resources/views` directory, and there's no view cache to warm or clear.
 
 <a name="views-from-packages"></a>
 ## Views from packages
@@ -371,7 +400,7 @@ func TestTheGreetingShowsTheName(t *testing.T) {
 
 `AssertSee` finds text whether you write it as it is or as the view escapes it, so `AssertSee("Tom & Jerry")` matches `Tom &amp; Jerry` in the HTML.
 
-To check that a handler rendered the right view with the right data, pass `AssertRenders` the view you expect, called as the handler should call it. Laravel renders it the way the response's view rendered, with the same request, session, and context, and compares the two:
+To check that a handler rendered the right view with the right data, pass `AssertRenders` the view you expect, called as the handler should call it. Laravel renders it with the response's request and session and compares the HTML, so the test also imports `app/resources/views`:
 
 ```go
 func TestTheGreetingGreetsJames(t *testing.T) {
@@ -381,4 +410,4 @@ func TestTheGreetingGreetsJames(t *testing.T) {
 }
 ```
 
-The test imports `app/resources/views`. When the two differ, the failure shows where, so a wrong name reads as the two names side by side. A response that rendered a [fragment](#rendering-fragments) is compared with the same fragment of the view you pass.
+When the two differ, the failure shows where. A response that rendered a [fragment](#rendering-fragments) is compared with the same fragment of the view you pass.
