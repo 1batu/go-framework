@@ -47,10 +47,16 @@ The `memory` store keeps values in each process's memory and loses them when the
 <a name="the-features-table"></a>
 ### The features table
 
-The `database` store needs a table, and Laravel doesn't create it for you. Create it in a [migration](migrations.md):
+The `database` store keeps values in a `features` table. A new application already has the [migration](migrations.md) that creates it, so run your migrations before you check your first feature:
+
+```shell
+go run . migrate
+```
+
+The migration is `database/migrations/0001_01_01_000001_create_features_table.go`. When your application doesn't have it, such as one that started before feature flags existed, add it yourself and list it in [`migrations.All`](migrations.md#registering-migrations):
 
 ```go
-// database/migrations/2026_11_12_000000_create_features_table.go
+// database/migrations/0001_01_01_000001_create_features_table.go
 package migrations
 
 import (
