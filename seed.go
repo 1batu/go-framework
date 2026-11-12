@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/laravel/go-framework/console"
@@ -54,6 +55,16 @@ func (a *App) seed(ctx context.Context, c *console.Console, database, name strin
 	}
 
 	return a.runSeeders(ctx, c, target.conn, seeders)
+}
+
+// seeders returns the packages' seeders, then the application's, leaving
+// out a package's seeder that one of the application's replaces.
+func seeders(packages, own []db.Seeder) []db.Seeder {
+	kept := slices.DeleteFunc(slices.Clone(packages), func(seeder db.Seeder) bool {
+		return slices.ContainsFunc(own, func(mine db.Seeder) bool { return mine.Name == seeder.Name })
+	})
+
+	return slices.Concat(kept, own)
 }
 
 // seeder returns the seeder called name, alone in a list. A name that isn't

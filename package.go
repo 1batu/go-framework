@@ -8,6 +8,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
@@ -44,8 +45,11 @@ type Registrar struct {
 	web, api   []func(route *routing.Router, cfg *config.Config)
 	middleware []func(m *Middleware)
 	migrations []db.Migration
+	seeders    []db.Seeder
 	assets     map[string]fs.FS
 	commands   []Command
+	channels   []func(channel *routing.Channels)
+	features   []feature.Definition
 
 	listeners        []Listener
 	mailers          map[string]mail.Transport
@@ -95,6 +99,28 @@ func (r *Registrar) Middleware(change func(m *Middleware)) {
 // application's, in name order.
 func (r *Registrar) Migrations(migrations ...db.Migration) {
 	r.migrations = append(r.migrations, migrations...)
+}
+
+// Seeders adds seeders, which db:seed runs in order before the
+// application's own. An application seeder of the same name replaces the
+// package's.
+func (r *Registrar) Seeders(seeders ...db.Seeder) {
+	r.seeders = append(r.seeders, seeders...)
+}
+
+// Channels authorizes subscriptions to the package's private and presence
+// channels, alongside [Routes.Channels]. Its patterns match before the
+// application's, so give them a prefix of the package's own, such as
+// billing.invoices.{invoice}. Leave [routing.Channels.Via] to the
+// application, since it picks the connection for every channel.
+func (r *Registrar) Channels(channels func(channel *routing.Channels)) {
+	r.channels = append(r.channels, channels)
+}
+
+// Features adds the package's feature flags, alongside [Options.Features],
+// so feature:purge --except-defined keeps their values.
+func (r *Registrar) Features(flags ...feature.Definition) {
+	r.features = append(r.features, flags...)
 }
 
 // Assets serves the package's files, such as its stylesheets and scripts,

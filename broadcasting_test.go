@@ -538,3 +538,32 @@ func TestAWorkerPublishesAQueuedBroadcastAndRetriesIt(t *testing.T) {
 		}
 	})
 }
+
+type billingChannels struct{}
+
+func (billingChannels) Register(app *laravel.Registrar) error {
+	app.Channels(func(channel *routing.Channels) {
+		channel.Private("billing.invoices.{invoice}", func(r *web.Request) (bool, error) {
+			return r.PathValue("invoice") == "9", nil
+		})
+	})
+
+	return nil
+}
+
+func TestAPackagesChannelsAuthorizeAlongsideTheApplications(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Config:   reverbConfig(),
+		Packages: []laravel.Package{billingChannels{}},
+		Routes: laravel.Routes{Channels: func(channel *routing.Channels) {
+			channel.Private("orders.{order}", func(*web.Request) (bool, error) { return true, nil })
+		}},
+	})
+
+	subscribe(client.Client, "private-billing.invoices.9").AssertOK()
+	subscribe(client.Client, "private-billing.invoices.10").AssertForbidden()
+	subscribe(client.Client, "private-orders.42").AssertOK()
+
+	alone := laraveltest.New(t, laravel.Options{Config: reverbConfig(), Packages: []laravel.Package{billingChannels{}}})
+	subscribe(alone.Client, "private-billing.invoices.9").AssertOK()
+}

@@ -222,7 +222,7 @@ func New(options Options) (*App, error) {
 	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
 	m, sessionsErr := newMiddleware(cfg, sessionConn, packages.middleware, options.Middleware)
 	featureConn, featureConnErr := storeConnection(conn, connections, "DB_FEATURE_CONNECTION", cfg.Features.Connection)
-	appFeatures, featuresErr := newFeatures(cfg, featureConn, options)
+	appFeatures, featuresErr := newFeatures(cfg, featureConn, slices.Concat(packages.features, options.Features), options.FeatureStore)
 	disks, storageErr := storage.New(cfg.Filesystems, cfg.App.BasePath, logger)
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
@@ -264,9 +264,15 @@ func New(options Options) (*App, error) {
 		api.Fallback(notFound)
 	}
 
+	channelRoutes := slices.Clone(packages.channels)
 	if options.Routes.Channels != nil {
+		channelRoutes = append(channelRoutes, options.Routes.Channels)
+	}
+	if len(channelRoutes) > 0 {
 		channels := &routing.Channels{}
-		options.Routes.Channels(channels)
+		for _, routes := range channelRoutes {
+			routes(channels)
+		}
 		router.Middleware(m.Web...).Post("/broadcasting/auth", channels.Authorize)
 	}
 	mountDisks(router, cfg.Filesystems)
@@ -335,7 +341,7 @@ func New(options Options) (*App, error) {
 		root:   root,
 
 		migrations:  slices.Concat(packages.migrations, options.Migrations),
-		seeders:     options.Seeders,
+		seeders:     seeders(packages.seeders, options.Seeders),
 		drivers:     options.Drivers,
 		ownCommands: ownCommands,
 
@@ -675,8 +681,7 @@ func cacheStore(cfg *config.Config, conn *db.DB, own cache.Store) (*cache.Cache,
 // newFeatures returns the application's features, in its own store or else
 // the one FEATURE_STORE names. A nil conn means the application has no
 // database.
-func newFeatures(cfg *config.Config, conn *db.DB, options Options) (*feature.Features, error) {
-	store := options.FeatureStore
+func newFeatures(cfg *config.Config, conn *db.DB, flags []feature.Definition, store feature.Store) (*feature.Features, error) {
 	switch name := cfg.Features.Store; {
 	case store != nil:
 	case name == "memory" || name == "" && conn == nil:
@@ -689,7 +694,7 @@ func newFeatures(cfg *config.Config, conn *db.DB, options Options) (*feature.Fea
 		return nil, fmt.Errorf("laravel: FEATURE_STORE is set to %q, which isn't a feature store: use database or memory, or set Options.FeatureStore to a store of your own", name)
 	}
 
-	return feature.New(store, options.Features...)
+	return feature.New(store, flags...)
 }
 
 // sessionStore returns the store SESSION_DRIVER names. Nil is the cookie

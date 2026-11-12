@@ -6,12 +6,15 @@
 - [Configuration](#configuration)
     - [Changing a package's settings](#changing-a-packages-settings)
 - [Routes](#routes)
+    - [Broadcast channels](#broadcast-channels)
 - [Middleware](#middleware)
 - [Views](#views)
 - [Assets](#assets)
     - [Building assets with Vite](#building-assets-with-vite)
 - [Migrations](#migrations)
+    - [Seeders](#seeders)
 - [Commands](#commands)
+- [Feature flags](#feature-flags)
 - [Errors](#errors)
 - [Checks at startup](#checks-at-startup)
 - [Testing packages](#testing-packages)
@@ -21,7 +24,7 @@
 
 Packages are the main way to add features to Laravel. A package might be a client for a payment provider, or a complete admin panel with its own routes, views, and tables.
 
-Many Go modules, such as an SDK for a payment provider, work in any Go program, and you add them with `go get` as usual. This page covers the other kind: modules built for Laravel, which add routes, middleware, views, assets, migrations, and commands to an application. Such a package is an ordinary Go module with a type that implements `laravel.Package`, and any application installs it by adding a value of that type to its options.
+Many Go modules, such as an SDK for a payment provider, work in any Go program, and you add them with `go get` as usual. This page covers the other kind: modules built for Laravel, which add routes, middleware, views, assets, migrations, commands, and more to an application. Such a package is an ordinary Go module with a type that implements `laravel.Package`, and any application installs it by adding a value of that type to its options.
 
 The examples on this page build `github.com/example/inspire`, a package that serves inspiring quotes. It adds settings, routes, middleware, a view, and a stylesheet to the applications that install it.
 
@@ -199,6 +202,19 @@ func (q *Quotes) Show(r *web.Request) *web.Response {
 
 Name your routes with your package's name first, such as `inspire.page`, so applications link to them with `r.URLs().Route("inspire.page")` and their names don't collide with the application's. A route at the same path or with the same name as another route stops the application from starting, and the error says where each was registered.
 
+<a name="broadcast-channels"></a>
+### Broadcast channels
+
+A package that [broadcasts](broadcasting.md) to private or presence channels, such as a billing package that pushes each invoice's status to the browser, decides who may subscribe to them. Authorize them with `app.Channels`, which takes the same kind of function as the application's `Routes.Channels`:
+
+```go
+app.Channels(func(channel *routing.Channels) {
+	channel.Private("billing.invoices.{invoice}", b.AuthorizeInvoice)
+})
+```
+
+Your patterns match before the application's, so start them with your package's name, as `billing.invoices.{invoice}` does. Leave `Via` to the application, because it picks the broadcast connection for every channel, not only yours.
+
 <a name="middleware"></a>
 ## Middleware
 
@@ -348,6 +364,17 @@ app.Migrations(migrations.All...)
 
 The application's `migrate` command runs them with the application's own, in name order, and `laraveltest.RefreshDatabase` builds them into the test database. Name each migration with the time you made it, as `make:migration` does, such as `2026_11_11_090000_create_invoices_table`, so it runs after the tables it depends on.
 
+<a name="seeders"></a>
+### Seeders
+
+When your tables need rows before the application works, such as a billing package's plans, ship a [seeder](seeding.md) and add it with `app.Seeders`:
+
+```go
+app.Seeders(db.Seeder{Name: "billing:plans", Run: seedPlans})
+```
+
+`db:seed` runs your seeders before the application's own, so the application's seeders may refer to the rows yours wrote. Name each seeder with your package's name first, as with commands. An application may replace one of your seeders by adding its own seeder with the same name.
+
 <a name="commands"></a>
 ## Commands
 
@@ -378,6 +405,25 @@ app.Commands(&ListQuotes{quotes: q})
 ```
 
 Prefix your commands with your package's name, as `inspire:list` does, so `list` groups them together. An application may replace one of your commands by adding its own command with the same name.
+
+<a name="feature-flags"></a>
+## Feature flags
+
+To roll out a change to your package slowly, such as a new quote picker, define a [feature flag](feature-flags.md) for it and add it with `app.Features`:
+
+```go
+var NewPicker = feature.Define("inspire.new_picker", func(ctx context.Context, _ feature.Global) (bool, error) {
+	return false, nil
+})
+
+func (q *Quotes) Register(app *laravel.Registrar) error {
+	app.Features(NewPicker)
+
+	return nil
+}
+```
+
+Your handlers check the flag with `r.Features()`, as the application's do. Adding it to the application also keeps its stored values when someone runs `feature:purge --except-defined`. Start its name with your package's name, since two flags with the same name stop the application from starting.
 
 <a name="errors"></a>
 ## Errors
