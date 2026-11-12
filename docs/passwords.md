@@ -4,6 +4,7 @@
 - [Preparing your application](#preparing-your-application)
 - [Routing](#routing)
 - [Sending reset links](#sending-reset-links)
+    - [Sending your own email](#sending-your-own-email)
 - [Resetting the password](#resetting-the-password)
     - [Logging the user in after a reset](#logging-the-user-in-after-a-reset)
     - [Checking a link before showing the form](#checking-a-link-before-showing-the-form)
@@ -45,21 +46,18 @@ The rest of this page writes those four handlers, in a `passwords` package of yo
 <a name="sending-reset-links"></a>
 ## Sending reset links
 
-The forgot password page shows a form with an `email` field. When the user submits it, validate the email and pass it to `auth.SendResetLink`, with a function that emails the user their link:
+The forgot password page shows a form with an `email` field. When the user submits it, validate the email and pass it to `auth.SendResetLink`, which emails the user their link:
 
 ```go
 package passwords
 
 import (
-	"context"
-
 	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
 
-	"app/mails"
 	"app/models"
 )
 
@@ -81,11 +79,7 @@ func SendResetLink(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	mailer := r.Mailer()
-	err := auth.SendResetLink(r, form.Email, func(ctx context.Context, user *models.User, link string) error {
-		return mailer.To(user).Send(ctx, mails.ResetPassword{Link: link})
-	})
-	if err != nil {
+	if err := auth.SendResetLink[models.User](r, form.Email); err != nil {
 		return web.Fail(err)
 	}
 
@@ -97,28 +91,27 @@ func SendResetLink(r *web.Request) *web.Response {
 
 Inertia pages receive flashed messages in their `flash` field, as [Flash data](inertia.md#flash-data) describes, so the handler flashes its status with `inertia.Flash` before it redirects.
 
-The function sends the email with your [mailer](mail.md), so your `User` model needs the `MailAddress` method that [Recipients](mail.md#recipients) shows. `mails.ResetPassword` is a [mailable](mail.md#writing-mailables) of your own. A text email with the link is enough to start:
+`SendResetLink` sends Laravel's reset email through your [mailer](mail.md), so set up a mailer before you go to production. The email has your application's name, a **Reset password** button, and the link for mail clients where the button doesn't work. It goes to the address that your `User` model's `MailAddress` method returns, which the skeleton's model has. `SendResetLink` returns once your mail provider accepts the email, and when the provider fails, the request fails and Laravel forgets the token, so the user may ask again at once.
 
-```go
-// mails/reset_password.go
-package mails
+The link opens your `password.reset` route, with the token in its `{token}` parameter and the email in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. It works once, for 60 minutes.
 
-import "github.com/laravel/go-framework/mail"
-
-type ResetPassword struct {
-	Link string
-}
-
-func (m ResetPassword) Build() mail.Message {
-	return mail.Message{Subject: "Reset your password", Text: "Reset your password by opening this link: " + m.Link}
-}
-```
-
-The link opens your `password.reset` route, with the token in its `{token}` parameter and the email in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. It works once, for 60 minutes. An error your function returns, such as a mail provider that's down, fails the request and forgets the token.
-
-When no user has the email, `SendResetLink` doesn't call your function and returns `nil`, so the response doesn't tell anyone who has an account. Word your status message the same way. If the user asks again within a minute of their last link, `SendResetLink` sends nothing. Otherwise, the new link replaces their previous one.
+When no user has the email, `SendResetLink` sends nothing and returns `nil`, so the response doesn't tell anyone who has an account. Word your status message the same way. If the user asks again within a minute of their last link, `SendResetLink` sends nothing. Otherwise, the new link replaces their previous one.
 
 The link resets the user's password, so keep it out of your logs.
+
+<a name="sending-your-own-email"></a>
+### Sending your own email
+
+To send an email of your own, such as one in your application's style, call `auth.SendResetLinkWith`. It takes a function that receives the user and their link, and sends nothing in the same cases as `SendResetLink`:
+
+```go
+mailer := r.Mailer()
+err := auth.SendResetLinkWith(r, form.Email, func(ctx context.Context, user *models.User, link string) error {
+	return mailer.To(user).Send(ctx, mails.ResetPassword{Link: link})
+})
+```
+
+`mails.ResetPassword` is a [mailable](mail.md#writing-mailables) of your own, with the link in a field. An error your function returns fails the request and forgets the token, as a failed send does with `SendResetLink`.
 
 <a name="resetting-the-password"></a>
 ## Resetting the password
@@ -209,4 +202,51 @@ func ShowResetPassword(r *web.Request) *web.Response {
 <a name="testing"></a>
 ## Testing
 
-To test the whole flow, give your application's handler a way to record the link instead of sending it, such as a fake of your mail code, then post the email, read the token from the link, and post the reset form. The test client's database and cache start empty for each test, so tokens from one test never reach another.
+To test the whole flow, give your application a [mail fake](mail.md#testing), post the email, read the link from the `auth.ResetPasswordEmail` it recorded, and post the reset form with the link's token. The test client's database and cache start empty for each test, so tokens from one test never reach another:
+
+```go
+package passwords_test
+
+import (
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/mailtest"
+	"github.com/laravel/go-framework/model"
+
+	"app/bootstrap"
+	"app/models"
+)
+
+func TestUsersResetTheirPasswordFromTheEmail(t *testing.T) {
+	fake := mailtest.New(t)
+	options := bootstrap.Options()
+	options.Mail = fake
+	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+
+	hashed, _ := client.App().Hasher().Make("old-password")
+	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
+	if err := model.Create(t.Context(), client.DB(), &user); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}}).AssertRedirect("/")
+
+	sent := mailtest.Sent[auth.ResetPasswordEmail](fake)
+	if len(sent) != 1 || !sent[0].HasTo("taylor@laravel.com") {
+		t.Fatalf("sent %d reset emails, want one to taylor@laravel.com", len(sent))
+	}
+	link, _ := url.Parse(sent[0].Mailable.URL)
+	token := strings.TrimPrefix(link.Path, "/reset-password/")
+
+	client.Post("/reset-password", url.Values{
+		"token":                 {token},
+		"email":                 {"taylor@laravel.com"},
+		"password":              {"new-password"},
+		"password_confirmation": {"new-password"},
+	}).AssertRedirect("/login")
+}
+```

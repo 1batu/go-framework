@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
@@ -27,13 +28,34 @@ func VerificationLink[U any](r *web.Request, user *U) (string, error) {
 	return r.URLs().TemporarySignedRoute("verification.verify", verificationLifetime, "id", f.id(), "hash", emailHash(f.email()))
 }
 
-// SendVerificationLink calls send with the user and their
-// [VerificationLink], unless they have verified their email already:
+// SendVerificationLink emails a [VerificationEmail] with the user's
+// [VerificationLink] to their MailAddress, unless they have verified their
+// email already:
 //
-//	err := auth.SendVerificationLink(r, &user, func(ctx context.Context, user *models.User, link string) error {
-//		return store.SendVerificationEmail(ctx, user, link)
+//	err := auth.SendVerificationLink(r, user)
+//
+// It returns once the mail provider has accepted the email. To send an
+// email of your own, use [SendVerificationLinkWith].
+func SendVerificationLink[U any, P interface {
+	*U
+	mail.Recipient
+}](r *web.Request, user P) error {
+	mailer := r.Mailer()
+
+	return SendVerificationLinkWith(r, (*U)(user), func(ctx context.Context, user *U, link string) error {
+		return mailer.To(P(user)).Send(ctx, VerificationEmail{URL: link})
+	})
+}
+
+// SendVerificationLinkWith is [SendVerificationLink] with an email of your
+// own: it calls send with the user and their [VerificationLink], unless they
+// have verified their email already:
+//
+//	mailer := r.Mailer()
+//	err := auth.SendVerificationLinkWith(r, user, func(ctx context.Context, user *models.User, link string) error {
+//		return mailer.To(user).Send(ctx, mails.VerifyEmail{Link: link})
 //	})
-func SendVerificationLink[U any](r *web.Request, user *U, send func(ctx context.Context, user *U, link string) error) error {
+func SendVerificationLinkWith[U any](r *web.Request, user *U, send func(ctx context.Context, user *U, link string) error) error {
 	if fieldsOf(user).emailVerified() {
 		return nil
 	}
@@ -43,6 +65,18 @@ func SendVerificationLink[U any](r *web.Request, user *U, send func(ctx context.
 	}
 
 	return send(r.Context(), user, link)
+}
+
+// A VerificationEmail is the email that [SendVerificationLink] sends: a
+// button that opens URL, the link that verifies the address, and how long
+// the link works.
+type VerificationEmail struct {
+	URL string
+}
+
+// Build returns the email, with the subject "Verify your email address".
+func (m VerificationEmail) Build() mail.Message {
+	return mail.Message{Subject: "Verify your email address", View: verifyEmailView(m.URL)}
 }
 
 // VerifyEmail verifies the logged-in user's email from the link that

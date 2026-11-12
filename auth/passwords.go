@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"time"
 
+	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/web"
 )
@@ -25,24 +26,48 @@ type resetEntry struct {
 	Created   int64  `json:"created"`
 }
 
-// SendResetLink makes a password reset token for the user who logs in with
-// email, and calls send with the user and a link to the route named
-// password.reset, which works for 60 minutes:
+// SendResetLink emails a [ResetPasswordEmail] to the user who logs in with
+// email, with a link to the route named password.reset that works for 60
+// minutes:
 //
-//	err := auth.SendResetLink(r, form.Email, func(ctx context.Context, user *models.User, link string) error {
-//		return store.SendResetEmail(ctx, user, link)
-//	})
+//	err := auth.SendResetLink[models.User](r, form.Email)
 //
 // The route takes a {token} parameter, and the link puts the email in the
-// query string. When no user has the email, SendResetLink calls nothing
-// and returns nil, so the response doesn't tell anyone who has an account.
-// A user who asks again within a minute of their last link gets nothing, and
-// otherwise a new link replaces the old one. When send fails, the token is
-// forgotten.
+// query string. The email goes to the user's MailAddress through the
+// request's mailer, and SendResetLink returns once the mail provider has
+// accepted it.
+//
+// When no user has the email, SendResetLink sends nothing and returns nil,
+// so the response doesn't tell anyone who has an account. A user who asks
+// again within a minute of their last link gets nothing, and otherwise a new
+// link replaces the old one. When the email fails, the token is forgotten,
+// so the user may ask again at once.
 //
 // The token lives in the application's cache, so servers that share a
-// cache share tokens.
-func SendResetLink[U any](r *web.Request, email string, send func(ctx context.Context, user *U, link string) error) error {
+// cache share tokens. To send an email of your own, use [SendResetLinkWith].
+func SendResetLink[U any, P interface {
+	*U
+	mail.Recipient
+}](r *web.Request, email string) error {
+	mailer := r.Mailer()
+
+	return SendResetLinkWith(r, email, func(ctx context.Context, user *U, link string) error {
+		return mailer.To(P(user)).Send(ctx, ResetPasswordEmail{URL: link})
+	})
+}
+
+// SendResetLinkWith is [SendResetLink] with an email of your own: it calls
+// send with the user and the link, in place of sending a
+// [ResetPasswordEmail]:
+//
+//	mailer := r.Mailer()
+//	err := auth.SendResetLinkWith(r, form.Email, func(ctx context.Context, user *models.User, link string) error {
+//		return mailer.To(user).Send(ctx, mails.ResetPassword{Link: link})
+//	})
+//
+// It sends nothing in the cases SendResetLink describes, and when send
+// fails, the token is forgotten.
+func SendResetLinkWith[U any](r *web.Request, email string, send func(ctx context.Context, user *U, link string) error) error {
 	ctx := r.Context()
 	g := guardOf[U](ctx)
 	user, err := g.users.FindForLogin(ctx, g.conn, email)
@@ -77,6 +102,19 @@ func SendResetLink[U any](r *web.Request, email string, send func(ctx context.Co
 	}
 
 	return nil
+}
+
+// A ResetPasswordEmail is the email that [SendResetLink] sends: a button
+// that opens URL, the link to the reset page, and how long the link works.
+// To send it with a link of your own, pass it to the mailer in
+// [SendResetLinkWith]'s send function.
+type ResetPasswordEmail struct {
+	URL string
+}
+
+// Build returns the email, with the subject "Reset your password".
+func (m ResetPasswordEmail) Build() mail.Message {
+	return mail.Message{Subject: "Reset your password", View: resetPasswordView(m.URL)}
 }
 
 // ValidateResetToken returns the user that a password reset link's email

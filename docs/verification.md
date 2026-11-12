@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [Setting up verification](#setting-up-verification)
 - [Sending verification links](#sending-verification-links)
+    - [Sending your own email](#sending-your-own-email)
 - [Verifying the email](#verifying-the-email)
 - [Requiring a verified email](#requiring-a-verified-email)
 - [Testing](#testing)
@@ -35,19 +36,16 @@ The link's route needs the `{id}` and `{hash}` parameters. The throttle keeps on
 <a name="sending-verification-links"></a>
 ## Sending verification links
 
-Send the first link right after a user signs up, and let them ask for another from the notice page. `auth.SendVerificationLink` calls your function with the user and a signed link, unless they have verified already:
+Send the first link right after a user signs up, and let them ask for another from the notice page. `auth.SendVerificationLink` emails the user a signed link, unless they have verified already:
 
 ```go
 package verification
 
 import (
-	"context"
-
 	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/web"
 
-	"app/mails"
 	"app/models"
 )
 
@@ -61,11 +59,7 @@ func Send(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	mailer := r.Mailer()
-	err = auth.SendVerificationLink(r, user, func(ctx context.Context, user *models.User, link string) error {
-		return mailer.To(user).Send(ctx, mails.VerifyEmail{Link: link})
-	})
-	if err != nil {
+	if err := auth.SendVerificationLink(r, user); err != nil {
 		return web.Fail(err)
 	}
 
@@ -77,24 +71,23 @@ func Send(r *web.Request) *web.Response {
 
 Inertia pages receive flashed messages in their `flash` field, as [Flash data](inertia.md#flash-data) describes, so the handler flashes its status with `inertia.Flash` before it redirects.
 
-The function sends the email with your [mailer](mail.md), so your `User` model needs the `MailAddress` method that [Recipients](mail.md#recipients) shows. `mails.VerifyEmail` is a [mailable](mail.md#writing-mailables) of your own, which may be as short as this:
+`SendVerificationLink` sends Laravel's verification email through your [mailer](mail.md), with your application's name, a **Verify email address** button, and the link for mail clients where the button doesn't work. It goes to the address that your `User` model's `MailAddress` method returns, which the skeleton's model has, and returns once your mail provider accepts the email.
+
+The link works for 60 minutes, and stops working if the user changes their email address.
+
+<a name="sending-your-own-email"></a>
+### Sending your own email
+
+To send an email of your own, call `auth.SendVerificationLinkWith`. It takes a function that receives the user and their link, and skips a user who has verified already, as `SendVerificationLink` does:
 
 ```go
-// mails/verify_email.go
-package mails
-
-import "github.com/laravel/go-framework/mail"
-
-type VerifyEmail struct {
-	Link string
-}
-
-func (m VerifyEmail) Build() mail.Message {
-	return mail.Message{Subject: "Verify your email address", Text: "Verify your email address by opening this link: " + m.Link}
-}
+mailer := r.Mailer()
+err = auth.SendVerificationLinkWith(r, user, func(ctx context.Context, user *models.User, link string) error {
+	return mailer.To(user).Send(ctx, mails.VerifyEmail{Link: link})
+})
 ```
 
-The link works for 60 minutes, and stops working if the user changes their email address. To put a link in an email of your own without the check, call `auth.VerificationLink(r, user)`.
+`mails.VerifyEmail` is a [mailable](mail.md#writing-mailables) of your own, with the link in a field. To put the link in another email without the check, such as a welcome email, call `auth.VerificationLink(r, user)`.
 
 <a name="verifying-the-email"></a>
 ## Verifying the email
@@ -141,4 +134,16 @@ if err := model.Create(t.Context(), client.DB(), &user); err != nil {
 client.ActingAs(&user).Get("/billing").AssertOK()
 ```
 
-To test the link itself, record the link your function receives instead of sending it, then request it as the same user.
+To test the link itself, give your application a [mail fake](mail.md#testing), send the link, and request the URL of the `auth.VerificationEmail` the fake recorded as the same user:
+
+```go
+client.ActingAs(&user).Post("/email/verification-notification", nil)
+
+sent := mailtest.Sent[auth.VerificationEmail](fake)
+if len(sent) != 1 {
+	t.Fatalf("sent %d verification emails, want one", len(sent))
+}
+link, _ := url.Parse(sent[0].Mailable.URL)
+
+client.ActingAs(&user).Get(link.RequestURI()).AssertRedirect("/dashboard")
+```
