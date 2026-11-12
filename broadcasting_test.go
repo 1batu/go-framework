@@ -1,6 +1,7 @@
 package laravel_test
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,8 @@ import (
 	"github.com/laravel/go-framework/broadcasttest"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/eventtest"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
@@ -260,4 +263,141 @@ func TestBroadcastingRefusesAnUnknownScheme(t *testing.T) {
 	if env.Err() == nil {
 		t.Error("REVERB_SCHEME=ws is valid")
 	}
+}
+
+// failing is a broadcast connection whose server is down.
+type failing struct{}
+
+var errReverbDown = errors.New("reverb is down")
+
+func (failing) Publish(context.Context, broadcast.Message) error { return errReverbDown }
+
+func TestADispatchedEventBroadcastsBeforeItsListenersRun(t *testing.T) {
+	broadcasts := broadcasttest.New(t)
+	var seen []int
+	client := laraveltest.New(t, laravel.Options{
+		Broadcast: broadcasts,
+		Listeners: []laravel.Listener{
+			laravel.Listen(func(_ context.Context, _ *laravel.App, e OrderShipped) error {
+				seen = append(seen, len(broadcasts.Broadcasts()))
+				return nil
+			}),
+		},
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/ship", func(r *web.Request) *web.Response {
+				if err := r.Events().Dispatch(broadcast.ToOthers(r.Context()), OrderShipped{OrderID: 42}); err != nil {
+					return web.Fail(err)
+				}
+				return web.NoContent()
+			})
+		}},
+	})
+
+	client.WithHeader("X-Socket-ID", "111.222").PostJSON("/api/ship", nil).AssertNoContent()
+
+	broadcasts.AssertBroadcastedWhere[OrderShipped](func(m broadcast.Message) bool { return m.Socket == "111.222" })
+	if len(seen) != 1 || seen[0] != 1 {
+		t.Errorf("the listener saw %v broadcasts, want it to run once, after the broadcast", seen)
+	}
+}
+
+func TestAFailedBroadcastDoesntStopTheListeners(t *testing.T) {
+	errWarehouse := errors.New("the warehouse is closed")
+	ran := 0
+	options := laravel.Options{
+		Broadcast: failing{},
+		Drivers:   []db.Driver{sqlite.Driver},
+		Config:    laraveltest.Config(),
+		Listeners: []laravel.Listener{
+			laravel.Listen(func(_ context.Context, _ *laravel.App, e OrderShipped) error {
+				ran++
+				if e.Note == "fail" {
+					return errWarehouse
+				}
+				return nil
+			}),
+		},
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/ship", func(r *web.Request) *web.Response {
+				err := r.Events().Dispatch(r.Context(), OrderShipped{OrderID: 42, Note: "fail"})
+				txErr := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
+					return tx.Events().Dispatch(r.Context(), OrderShipped{OrderID: 42})
+				})
+				_, afterCommit := errors.AsType[*db.AfterCommitError](txErr)
+
+				return web.JSON(map[string]bool{
+					"broadcast":        errors.Is(err, errReverbDown),
+					"listener":         errors.Is(err, errWarehouse),
+					"after the commit": afterCommit && errors.Is(txErr, errReverbDown),
+				})
+			})
+		}},
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	client := laraveltest.New(t, options)
+
+	client.PostJSON("/api/ship", nil).AssertOK().AssertJSON(map[string]bool{"broadcast": true, "listener": true, "after the commit": true})
+	if ran != 2 {
+		t.Errorf("the listener ran %d times, want once for each dispatch, despite the failed broadcasts", ran)
+	}
+}
+
+func TestAnEventDispatchedInATransactionBroadcastsAtTheCommit(t *testing.T) {
+	broadcasts := broadcasttest.New(t)
+	var during []int
+	options := laravel.Options{
+		Broadcast: broadcasts,
+		Drivers:   []db.Driver{sqlite.Driver},
+		Config:    laraveltest.Config(),
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/ship", func(r *web.Request) *web.Response {
+				before := len(broadcasts.Broadcasts())
+				err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
+					if err := tx.Events().Dispatch(r.Context(), OrderShipped{OrderID: int64(r.Int("id"))}); err != nil {
+						return err
+					}
+					during = append(during, len(broadcasts.Broadcasts())-before)
+					if r.Bool("roll_back") {
+						return errors.New("the warehouse is closed")
+					}
+					return nil
+				})
+				if err != nil {
+					return web.Abort(http.StatusConflict)
+				}
+				return web.NoContent()
+			})
+		}},
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	client := laraveltest.New(t, options)
+
+	client.PostJSON("/api/ship", map[string]any{"id": 42}).AssertNoContent()
+	client.PostJSON("/api/ship", map[string]any{"id": 7, "roll_back": true}).AssertStatus(http.StatusConflict)
+
+	broadcasts.AssertBroadcastedTimes[OrderShipped](1).AssertBroadcastedWhere[OrderShipped](func(m broadcast.Message) bool {
+		return string(m.Data) == `{"order_id":42}`
+	})
+	if len(during) != 2 || during[0] != 0 || during[1] != 0 {
+		t.Errorf("inside the transactions, %v broadcasts had been published, want none", during)
+	}
+}
+
+func TestAFakedEventDoesntBroadcast(t *testing.T) {
+	broadcasts := broadcasttest.New(t)
+	options := laravel.Options{
+		Broadcast: broadcasts,
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/ship", func(r *web.Request) *web.Response {
+				return web.Fail(r.Events().Dispatch(r.Context(), OrderShipped{OrderID: 42}))
+			})
+		}},
+	}
+	events := eventtest.Fake(t, &options)
+	client := laraveltest.New(t, options)
+
+	client.PostJSON("/api/ship", nil)
+
+	eventtest.AssertDispatched[OrderShipped](events)
+	broadcasts.AssertNothingBroadcasted()
 }

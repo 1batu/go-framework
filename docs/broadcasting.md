@@ -6,6 +6,7 @@
     - [Channels](#channels)
     - [The payload](#the-payload)
     - [Names, conditions, and connections](#names-conditions-and-connections)
+    - [Dispatching broadcast events](#dispatching-broadcast-events)
 - [Authorizing subscriptions](#authorizing-subscriptions)
     - [Presence channels](#presence-channels)
 - [Receiving broadcasts](#receiving-broadcasts)
@@ -17,6 +18,7 @@
 - [Only to others](#only-to-others)
 - [One-off broadcasts](#one-off-broadcasts)
 - [When broadcasts publish](#when-broadcasts-publish)
+    - [Database transactions](#database-transactions)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -108,6 +110,17 @@ func Ship(r *web.Request) *web.Response {
 ```
 
 This publishes an `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. Code that runs outside a request, such as a [command](console.md), reaches the same broadcaster with `app.Broadcast()`.
+
+<a name="dispatching-broadcast-events"></a>
+### Dispatching broadcast events
+
+A broadcast event is also an ordinary [event](events.md), so you may dispatch it instead, and its listeners run as well. When the order ships, the same `OrderShipped` may email the tracking number and reach the browser:
+
+```go
+err := r.Events().Dispatch(r.Context(), events.OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
+```
+
+Dispatch broadcasts the event first, so browsers hear of it before slower listeners run. A failed broadcast doesn't stop the listeners, so a Reverb outage doesn't cost the email that one of them sends. Dispatch still returns the broadcast's error, joined with any listener's, so `errors.Is` finds each of them.
 
 <a name="channels"></a>
 ### Channels
@@ -461,6 +474,23 @@ r.OnFinish(func() {
 
 `context.WithoutCancel` keeps the context's values, so `ToOthers` still works, while the request's own context has ended by the time the function runs. A broadcast that fails this way isn't retried.
 
+<a name="database-transactions"></a>
+### Database transactions
+
+Browsers shouldn't hear about an order that then rolls back. Inside a [transaction](database.md#transactions), dispatch the event through `tx.Events()`. It broadcasts once the outermost transaction commits, and a rollback discards it:
+
+```go
+err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
+	if _, err := tx.Table("orders").Where("id", "=", 42).Update(r.Context(), db.Values{"status": "shipped"}); err != nil {
+		return err
+	}
+
+	return tx.Events().Dispatch(broadcast.ToOthers(r.Context()), events.OrderShipped{OrderID: 42})
+})
+```
+
+A broadcast that fails after the commit makes `Transaction` return a `*db.AfterCommitError`, and the order stays shipped. The [events guide](events.md#database-transactions) covers the rules. A one-off `Send` doesn't wait for the commit, so to send one after it, call it from `tx.AfterCommit`.
+
 <a name="testing"></a>
 ## Testing
 
@@ -521,3 +551,5 @@ client.Post("/broadcasting/auth", url.Values{
 	"channel_name": {"private-orders.42"},
 }).AssertForbidden()
 ```
+
+An [event fake](events.md#testing-events) records an event without running its listeners or broadcasting it, so use the broadcast fake on its own to test broadcasts.

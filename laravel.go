@@ -224,7 +224,12 @@ func New(options Options) (*App, error) {
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
 	}
-	events := event.New(bind(app, slices.Concat(packages.listeners, options.Listeners)), options.EventFake)
+	// Broadcasting listens first, so browsers hear of an event before slow
+	// listeners run. A failed broadcast doesn't stop them: a WebSocket push
+	// mustn't cost the email another listener sends.
+	broadcaster, broadcastErr := newBroadcaster(cfg, logger, options.Broadcast)
+	listeners := append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(app, slices.Concat(packages.listeners, options.Listeners))...)
+	events := event.New(listeners, options.EventFake)
 	conn = conn.WithEvents(events)
 	for name, other := range connections {
 		connections[name] = other.WithEvents(events)
@@ -277,8 +282,6 @@ func New(options Options) (*App, error) {
 	if health != "" {
 		health = "/" + strings.Trim(health, "/")
 	}
-
-	broadcaster, broadcastErr := newBroadcaster(cfg, logger, options.Broadcast)
 
 	handler, routesErr := router.Handler()
 	jobQueue, queueErr := newQueue(cfg, conn, connections, appCache, logger, app, slices.Concat(packages.jobs, options.Jobs), packages.queueConnections, options)
