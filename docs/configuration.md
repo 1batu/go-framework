@@ -127,7 +127,7 @@ The `config` package's documentation lists every field with the variable it read
 <a name="changing-laravels-configuration"></a>
 ## Changing Laravel's configuration
 
-Most settings fit in an environment variable, but a few take values that a variable can't hold well, such as a second database or a storage disk of your own. For those, build Laravel's configuration yourself in `bootstrap/app.go`, change its fields, and pass it to `laravel.Options`. Put the changes in a function of their own, so your tests can make them too:
+Most settings fit in an environment variable, but a few take values that a variable can't hold well, such as a second database or a storage disk of your own. For those, give your options a `Configure` function in `bootstrap/app.go`. It receives the configuration Laravel built from your environment, and changes its fields:
 
 ```go
 package bootstrap
@@ -138,18 +138,13 @@ import (
 )
 
 func Options() laravel.Options {
-	env := config.ReadEnv(config.Root())
-	cfg := config.FromEnv(env)
-	Configure(cfg, env)
-
 	return laravel.Options{
-		Config: cfg,
+		Configure: configure,
 		// ...
 	}
 }
 
-// Configure changes Laravel's configuration, for the application and its tests.
-func Configure(cfg *config.Config, env *config.Env) {
+func configure(cfg *config.Config, env *config.Env) {
 	cfg.Database.Connections = map[string]config.Connection{
 		"reporting": {URL: env.String("REPORTING_DATABASE_URL", "")},
 	}
@@ -157,30 +152,9 @@ func Configure(cfg *config.Config, env *config.Env) {
 }
 ```
 
-`config.ReadEnv` reads the process's environment and the `.env` file in your application's root directory, which `config.Root` finds. `config.FromEnv` builds the configuration from it, as Laravel does when you leave `Config` unset. The guides show the fields each feature adds, such as [named database connections](database.md#using-more-than-one-database) and [storage disks](filesystem.md#configuration).
+Read your own variables from `env`, as [your own settings](#your-own-settings) do. A variable that `configure` reads and can't parse stops the application before it starts, with Laravel's own errors. The guides show the fields each feature adds, such as [named database connections](database.md#using-more-than-one-database) and [storage disks](filesystem.md#configuration).
 
-A configuration that the options set replaces the one that tests otherwise use, so a test would read your `.env` file and run against the database that `DATABASE_URL` names, not a test copy. In `tests/tests.go`, start from [the test configuration](#configuration-in-tests) and make the same changes:
-
-```go
-package tests
-
-import (
-	"testing"
-
-	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/laraveltest"
-
-	"app/bootstrap"
-)
-
-func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
-	options := bootstrap.Options()
-	options.Config = laraveltest.Config()
-	bootstrap.Configure(options.Config, config.NewEnv(nil))
-
-	return laraveltest.New(t, options, with...)
-}
-```
+Laravel runs `configure` in your tests too, on the [test configuration](#configuration-in-tests), so a test keeps its own database and environment and still has your connections and disks.
 
 <a name="your-own-settings"></a>
 ## Your own settings

@@ -57,11 +57,11 @@ REVERB_SCHEME=http
 
 Keep `REVERB_APP_SECRET` on the server. The browser needs only the application key.
 
-Reverb speaks the Pusher protocol, so the `reverb` driver also publishes to [Pusher Channels](https://pusher.com/channels) or any other server that speaks it. To publish to Pusher, add a connection to `cfg.Broadcasting.Connections` in [`bootstrap.Configure`](configuration.md#changing-laravels-configuration), with the credentials from your Pusher dashboard and your cluster's API host:
+Reverb speaks the Pusher protocol, so the `reverb` driver also publishes to [Pusher Channels](https://pusher.com/channels) or any other server that speaks it. To publish to Pusher, add a connection to `cfg.Broadcasting.Connections` in your options' [`configure` function](configuration.md#changing-laravels-configuration), with the credentials from your Pusher dashboard and your cluster's API host:
 
 ```go
 // bootstrap/app.go
-func Configure(cfg *config.Config, env *config.Env) {
+func configure(cfg *config.Config, env *config.Env) {
 	cfg.Broadcasting.Connections["pusher"] = config.BroadcastConnection{
 		Driver: "reverb",
 		AppID:  env.String("PUSHER_APP_ID", ""),
