@@ -8,6 +8,10 @@
 //
 //	_, err := r.Queue().Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
 //
+// A field tagged queue:"model" holds a model, a pointer to one, or a slice
+// of them. The queue stores each model's ID, and the worker reads the rows
+// again before Handle runs. See [MissingModelsError].
+//
 // A job's Handle returns nil when it succeeds, an error to fail (and retry,
 // if its options allow), or one of [Release], [Delete], and [Fail] to
 // choose what happens next.
@@ -15,7 +19,6 @@ package queue
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -56,6 +59,10 @@ type Config struct {
 	// Batches keeps the progress of job batches. Nil makes every batch
 	// fail to dispatch.
 	Batches *BatchStore
+	// Databases are the database connections that jobs' fields tagged
+	// queue:"model" read their rows from, by name, with "" for the default
+	// database.
+	Databases map[string]*db.DB
 	// Fake records dispatched jobs in place of pushing them, for tests.
 	Fake Recorder
 	// Logger receives the errors of failed jobs and of the worker. Nil
@@ -141,6 +148,11 @@ func New(cfg Config) (*Queue, error) {
 			errs = append(errs, fmt.Errorf("queue: %s and %s are both named %s: give one a JobName method", s.byName[d.name].typ, d.typ, d.name))
 		default:
 			s.byName[d.name], s.byType[d.typ] = d, d
+		}
+		if d != nil && d.models != nil {
+			if err := d.models.check(d.name, cfg.Databases); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	}
 	if _, ok := cfg.Connections[cfg.Default]; !ok {
@@ -419,7 +431,7 @@ func (q *Queue) encode(job any) (encoded, *definition, error) {
 	if !d.handle.IsValid() {
 		return encoded{}, nil, fmt.Errorf("queue: %s is a callback, not a job: give it to a batch's Then, Catch, or Finally, or a chain's Catch", d.typ)
 	}
-	data, err := json.Marshal(job)
+	data, err := d.marshal(job)
 	if err != nil {
 		return encoded{}, nil, fmt.Errorf("queue: the job %s couldn't be encoded: %w", d.name, err)
 	}
@@ -440,7 +452,7 @@ func (q *Queue) encodeCallback(callback any) (encoded, error) {
 	if err != nil {
 		return encoded{}, err
 	}
-	data, err := json.Marshal(callback)
+	data, err := d.marshal(callback)
 	if err != nil {
 		return encoded{}, fmt.Errorf("queue: the callback %s couldn't be encoded: %w", d.name, err)
 	}

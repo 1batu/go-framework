@@ -261,7 +261,7 @@ func (q *Queue) callback(ctx context.Context, callback encoded, method string, b
 	if !ok {
 		return &UnknownJobError{Job: callback.Job}
 	}
-	value, err := d.decode(callback.Data)
+	value, err := q.decode(ctx, d, callback.Data)
 	if err != nil {
 		return err
 	}

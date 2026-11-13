@@ -68,6 +68,11 @@ type Options struct {
 	// MaxWait runs a debounced dispatch without waiting once the oldest
 	// waiting dispatch is this old.
 	MaxWait time.Duration
+	// DeleteWhenMissingModels deletes the job without running it when the
+	// row of a field tagged queue:"model" is gone, in place of failing it
+	// for good with a [*MissingModelsError]. Its chain ends there, and its
+	// batch counts it as skipped.
+	DeleteWhenMissingModels bool
 }
 
 const (
@@ -134,6 +139,8 @@ type definition struct {
 	finally    reflect.Value // func(ctx, app, *Batch) error
 	middleware reflect.Value // func(app) []Middleware
 	debounceID func(job any) string
+	// models are the job's fields tagged queue:"model", or nil.
+	models *jobModels
 }
 
 var (
@@ -194,6 +201,15 @@ func define(job any, appType reflect.Type) (*definition, error) {
 	d.then = method("Then", batchType)
 	d.catch = method("Catch", batchType, errorType)
 	d.finally = method("Finally", batchType)
+	elem := typ
+	if typ.Kind() == reflect.Pointer {
+		elem = typ.Elem()
+	}
+	models, err := modelsOf(elem)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	d.models = models
 
 	switch {
 	case len(errs) > 0:
@@ -234,22 +250,51 @@ func defaultName(typ reflect.Type) string {
 	return typ.PkgPath() + "." + typ.Name()
 }
 
-// decode reads a job of the definition's type from its stored data.
-func (d *definition) decode(data []byte) (any, error) {
-	ptr := d.typ.Kind() == reflect.Pointer
-	elem := d.typ
-	if ptr {
-		elem = d.typ.Elem()
+// marshal encodes the job as the queue stores it, with each model field
+// holding its model's key.
+func (d *definition) marshal(job any) ([]byte, error) {
+	v := reflect.Indirect(reflect.ValueOf(job))
+	if d.models == nil || !v.IsValid() {
+		return json.Marshal(job)
 	}
-	value := reflect.New(elem)
-	if err := json.Unmarshal(data, value.Interface()); err != nil {
-		return nil, &UndecodableError{Job: d.name, Err: err}
-	}
-	if ptr {
-		return value.Interface(), nil
+	stored, err := d.models.store(d.name, v)
+	if err != nil {
+		return nil, err
 	}
 
-	return value.Elem().Interface(), nil
+	return json.Marshal(stored.Interface())
+}
+
+// read decodes a job of the definition's type, as the value its type
+// points to, from its stored data. A job with model fields returns the
+// stored value that holds their keys too, and its model fields are empty.
+func (d *definition) read(data []byte) (job, stored reflect.Value, err error) {
+	elem := d.typ
+	if d.typ.Kind() == reflect.Pointer {
+		elem = d.typ.Elem()
+	}
+	if d.models != nil {
+		job, stored, err = d.models.read(data, elem)
+	} else {
+		ptr := reflect.New(elem)
+		err = json.Unmarshal(data, ptr.Interface())
+		job = ptr.Elem()
+	}
+	if err != nil {
+		return job, stored, &UndecodableError{Job: d.name, Err: err}
+	}
+
+	return job, stored, nil
+}
+
+// value returns job, which read decoded, as a value of the definition's
+// type.
+func (d *definition) value(job reflect.Value) any {
+	if d.typ.Kind() == reflect.Pointer {
+		return job.Addr().Interface()
+	}
+
+	return job.Interface()
 }
 
 // call calls one of the definition's methods with the job, ctx, the app,
