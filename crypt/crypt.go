@@ -8,6 +8,8 @@
 //	encrypter, err := crypt.New(key, crypt.AES256CBC)
 //	payload, err := encrypter.EncryptString("secret")
 //	secret, err := encrypter.DecryptString(payload)
+//
+// A model field of type [Encrypted] stores its column encrypted.
 package crypt
 
 import (
@@ -190,7 +192,7 @@ func (e *Encrypter) EncryptString(value string) (string, error) {
 // current key, then each previous key. The error is [ErrInvalidPayload],
 // [ErrInvalidMAC], or [ErrDecrypt].
 func (e *Encrypter) DecryptString(payload string) (string, error) {
-	plaintext, err := e.decrypt(payload)
+	plaintext, _, err := e.decrypt(payload)
 
 	return string(plaintext), err
 }
@@ -209,7 +211,7 @@ func (e *Encrypter) Encrypt(value any) (string, error) {
 // Decrypt decrypts a payload from [Encrypter.Encrypt] into the value dst
 // points to.
 func (e *Encrypter) Decrypt(payload string, dst any) error {
-	plaintext, err := e.decrypt(payload)
+	plaintext, _, err := e.decrypt(payload)
 	if err != nil {
 		return err
 	}
@@ -265,22 +267,23 @@ func (e *Encrypter) encrypt(plaintext []byte) (string, error) {
 	return base64.StdEncoding.EncodeToString(encoded), nil
 }
 
-func (e *Encrypter) decrypt(encoded string) ([]byte, error) {
+// decrypt returns the plaintext, and whether a previous key decrypted it.
+func (e *Encrypter) decrypt(encoded string) ([]byte, bool, error) {
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
 	if err != nil {
-		return nil, ErrInvalidPayload
+		return nil, false, ErrInvalidPayload
 	}
 
 	var p payload
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return nil, ErrInvalidPayload
+		return nil, false, ErrInvalidPayload
 	}
 
 	iv, errIV := base64.StdEncoding.DecodeString(p.IV)
 	ciphertext, errValue := base64.StdEncoding.DecodeString(p.Value)
 	tag, errTag := base64.StdEncoding.DecodeString(p.Tag)
 	if errIV != nil || errValue != nil || errTag != nil || len(iv) != e.cipher.ivSize() {
-		return nil, ErrInvalidPayload
+		return nil, false, ErrInvalidPayload
 	}
 
 	if e.cipher.aead() {
@@ -290,44 +293,45 @@ func (e *Encrypter) decrypt(encoded string) ([]byte, error) {
 	return e.decryptCBC(p, iv, ciphertext, tag)
 }
 
-func (e *Encrypter) decryptCBC(p payload, iv, ciphertext, tag []byte) ([]byte, error) {
+func (e *Encrypter) decryptCBC(p payload, iv, ciphertext, tag []byte) ([]byte, bool, error) {
 	if len(tag) != 0 {
-		return nil, ErrDecrypt
+		return nil, false, ErrDecrypt
 	}
 
 	want, err := hex.DecodeString(p.MAC)
 	if err != nil {
-		return nil, ErrInvalidMAC
+		return nil, false, ErrInvalidMAC
 	}
 
-	for _, key := range e.keys {
+	for i, key := range e.keys {
 		if !hmac.Equal(mac(key, p.IV, p.Value), want) {
 			continue
 		}
 		if len(ciphertext) == 0 || len(ciphertext)%aes.BlockSize != 0 {
-			return nil, ErrDecrypt
+			return nil, false, ErrDecrypt
 		}
 
 		block, err := aes.NewCipher(key)
 		if err != nil {
-			return nil, ErrDecrypt
+			return nil, false, ErrDecrypt
 		}
 		plaintext := make([]byte, len(ciphertext))
 		cipher.NewCBCDecrypter(block, iv).CryptBlocks(plaintext, ciphertext)
+		plaintext, err = unpad(plaintext)
 
-		return unpad(plaintext)
+		return plaintext, i > 0, err
 	}
 
-	return nil, ErrInvalidMAC
+	return nil, false, ErrInvalidMAC
 }
 
-func (e *Encrypter) decryptGCM(iv, ciphertext, tag []byte) ([]byte, error) {
+func (e *Encrypter) decryptGCM(iv, ciphertext, tag []byte) ([]byte, bool, error) {
 	if len(tag) != gcmTagSize {
-		return nil, ErrDecrypt
+		return nil, false, ErrDecrypt
 	}
 
 	sealed := append(bytes.Clone(ciphertext), tag...)
-	for _, key := range e.keys {
+	for i, key := range e.keys {
 		block, err := aes.NewCipher(key)
 		if err != nil {
 			continue
@@ -337,11 +341,11 @@ func (e *Encrypter) decryptGCM(iv, ciphertext, tag []byte) ([]byte, error) {
 			continue
 		}
 		if plaintext, err := gcm.Open(nil, iv, sealed, nil); err == nil {
-			return plaintext, nil
+			return plaintext, i > 0, nil
 		}
 	}
 
-	return nil, ErrDecrypt
+	return nil, false, ErrDecrypt
 }
 
 // mac returns the MAC of a CBC payload's base64 IV and ciphertext.

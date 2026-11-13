@@ -30,6 +30,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -40,6 +41,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/event"
 )
 
@@ -180,8 +182,9 @@ type DB struct {
 
 	// frame holds the work waiting for the transaction to commit. A
 	// transaction without one runs that work at once.
-	frame  *frame
-	events *event.Dispatcher
+	frame     *frame
+	events    *event.Dispatcher
+	encrypter *crypt.Encrypter
 }
 
 // Open returns the database that cfg.URL names, using the driver among
@@ -319,10 +322,13 @@ func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 	if d.err != nil {
 		return nil, d.err
 	}
+	args, err := d.encrypt(args)
+	if err != nil {
+		return nil, err
+	}
 	start := time.Now()
 
 	var result sql.Result
-	var err error
 	if d.tx != nil {
 		d.guard(ctx)
 		result, err = d.tx.ExecContext(ctx, query, args...)
@@ -339,10 +345,13 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 	if d.err != nil {
 		return nil, d.err
 	}
+	args, err := d.encrypt(args)
+	if err != nil {
+		return nil, err
+	}
 	start := time.Now()
 
 	var rows *sql.Rows
-	var err error
 	if d.tx != nil {
 		d.guard(ctx)
 		rows, err = d.tx.QueryContext(ctx, query, args...)
@@ -378,8 +387,9 @@ func (r *rows) Err() error {
 // QueryRowContext runs a query that returns at most one row, as written.
 // The row's Scan returns any error.
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	if d.err != nil {
-		pool := sql.OpenDB(failing{d.err})
+	args, err := d.encrypt(args)
+	if d.err != nil || err != nil {
+		pool := sql.OpenDB(failing{cmp.Or(d.err, err)})
 		defer pool.Close()
 		return pool.QueryRowContext(ctx, query)
 	}

@@ -124,6 +124,9 @@ func assign(field reflect.Value, value any) error {
 	case (isNumber(v.Kind()) && isNumber(t.Kind())) || (v.Kind() == reflect.String && t.Kind() == reflect.String):
 		field.Set(v.Convert(t))
 	default:
+		if encrypted, err := fillEncrypted(field, value); encrypted {
+			return err
+		}
 		return fmt.Errorf("a %s isn't a %s", v.Type(), t)
 	}
 
