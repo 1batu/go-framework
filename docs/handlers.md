@@ -34,7 +34,7 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	posts, err := model.Query[models.Post]().Latest("created_at").Get(r.Context())
+	posts, err := model.Query[models.Post]().Latest("created_at").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -74,7 +74,7 @@ func Update(r *web.Request) *web.Response {
 
 `Show` reads the post's ID from the [route's parameter](routing.md#route-parameters), and `model.FromRoute` answers with a `404` when no post has it. `Update` [binds the request's input](requests.md#binding-input-to-a-struct) to a struct, saves the new title, and redirects to the post's page.
 
-Every handler has the same signature, `func(r *web.Request) *web.Response`. The request embeds Go's `*http.Request`, so `r.Context()`, `r.Header`, `r.URL`, and `r.PathValue` are the standard ones. Pass `r.Context()` to anything that waits, such as a query, so the work stops [when the request ends](context.md#when-a-request-ends).
+Every handler has the same signature, `func(r *web.Request) *web.Response`. The request embeds Go's `*http.Request`, so `r.Context()`, `r.Header`, `r.URL`, and `r.PathValue` are the standard ones. The request is also a [context](context.md), so pass `r` to anything that waits, such as a query, and the work stops [when the request ends](context.md#when-a-request-ends).
 
 <a name="handlers-and-routes"></a>
 ### Handlers and routes
@@ -137,7 +137,7 @@ Your own error types may choose their status too, which saves the same check in 
 <a name="handlers-with-dependencies"></a>
 ## Handlers with dependencies
 
-Many handlers need something that outlives a request, such as a payment provider's client or a search index. These are your application's [services](structure.md#the-services-directory). `main.go` builds them from [your settings](configuration.md#your-own-settings) when the application starts, and a handler reaches them with `services.From(r)`:
+Many handlers need something that outlives a request, such as a payment provider's client or a search index. These are your application's [services](structure.md#the-services-directory). Laravel builds them from [your settings](configuration.md#your-own-settings) when the application starts, and a handler reaches them with `services.From(r)`:
 
 ```go
 // handlers/invoices/invoices.go

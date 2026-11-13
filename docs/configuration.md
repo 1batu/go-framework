@@ -85,7 +85,7 @@ name := config.From(r).App.Name
 lifetime := config.From(r).Session.Lifetime
 ```
 
-Code that registers your routes, middleware, and schedule runs before any request, so it has no context. The functions that [register routes](routing.md) and [customize your middleware](middleware.md#customizing-the-defaults) receive the configuration as their second argument instead.
+Code that registers your routes and middleware runs before any request, so it has no context. The functions that [register routes](routing.md) and [customize your middleware](middleware.md#customizing-the-defaults) receive the configuration as their second argument instead. Your [schedule](scheduling.md#defining-schedules) function receives a context that carries the application, so it reads the configuration with `config.From(ctx)`.
 
 Treat the configuration as read-only once the application is built. Every request shares it, so a handler that changes a field changes it for all of them.
 

@@ -70,7 +70,7 @@ func TrackWrites(ctx context.Context) context.Context {
 // ReadFromWriter makes every later read in the context's request or
 // command use the writer, on every connection, as though each had written:
 //
-//	db.ReadFromWriter(r.Context())
+//	db.ReadFromWriter(r)
 //
 // Outside a request or command, use the context it returns.
 func ReadFromWriter(ctx context.Context) context.Context {

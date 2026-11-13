@@ -129,7 +129,7 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	users, err := model.Query[models.User]().OrderBy("name").Get(r.Context())
+	users, err := model.Query[models.User]().OrderBy("name").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}

@@ -46,7 +46,7 @@ type Subscribed struct{}
 func (Subscribed) Handle(r *web.Request, next web.Next) *web.Response {
 	user := r.User[models.User]()
 
-	subscribed, err := store.HasSubscription(r.Context(), user.ID)
+	subscribed, err := store.HasSubscription(r, user.ID)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -95,7 +95,7 @@ type Plan struct {
 func (m Plan) Handle(r *web.Request, next web.Next) *web.Response {
 	user := r.User[models.User]()
 
-	plan, err := store.PlanOf(r.Context(), user.ID)
+	plan, err := store.PlanOf(r, user.ID)
 	if err != nil {
 		return web.Fail(err)
 	}

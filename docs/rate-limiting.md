@@ -137,7 +137,7 @@ import (
 )
 
 func Throttle(r *web.Request, next web.Next) *web.Response {
-	key, err := store.FindAPIKey(r.Context(), r.BearerToken())
+	key, err := store.FindAPIKey(r, r.BearerToken())
 	if err != nil {
 		return middleware.Throttle{Limit: rate.PerMinute(10)}.Handle(r, next)
 	}

@@ -94,7 +94,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	post, err := store.CreatePost(r.Context(), form.Title, form.Body, form.Status)
+	post, err := store.CreatePost(r, form.Title, form.Body, form.Status)
 	if err != nil {
 		return web.Fail(err)
 	}

@@ -167,7 +167,7 @@ Once you've declared a model and created its table, you may retrieve its rows. S
 A `*db.NotFoundError` responds with a 404, so a handler passes it to `web.Fail` like any other error and needs no check of its own:
 
 ```go
-post, err := model.Query[models.Post]().Where("title", "=", "Hello").First(r.Context())
+post, err := model.Query[models.Post]().Where("title", "=", "Hello").First(r)
 if err != nil {
 	return web.Fail(err) // a 404 when no post has the title
 }
@@ -178,7 +178,7 @@ To handle a missing row yourself, such as in code that skips a post someone dele
 `Pluck` takes the type of the column's values, because Go can't infer it from the column's name:
 
 ```go
-titles, err := model.Query[models.Post]().OrderBy("title").Pluck[string](r.Context(), "title")
+titles, err := model.Query[models.Post]().OrderBy("title").Pluck[string](r, "title")
 ```
 
 A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to group rows, or to map them into another type, start with [`db.Table`](queries.md) instead.
@@ -202,7 +202,7 @@ To filter by another table, join it and name its columns with the table. A colum
 posts, err := model.Query[models.Post]().
 	Join("users", "users.id", "=", "user_id").
 	Where("users.active", "=", true).
-	Get(r.Context())
+	Get(r)
 ```
 
 The check skips raw SQL, such as `WhereRaw("extract(dow from created_at) = 1")`.
@@ -216,13 +216,13 @@ A list page usually shows its rows in a set order, such as the most popular post
 posts, err := model.Query[models.Post]().
 	OrderByDesc("votes").
 	OrderBy("title").
-	Get(r.Context())
+	Get(r)
 ```
 
 To show the newest rows first, pass a timestamp column to `Latest`. `Oldest` sorts the other way:
 
 ```go
-posts, err := model.Query[models.Post]().Latest("created_at").Limit(10).Get(r.Context())
+posts, err := model.Query[models.Post]().Latest("created_at").Limit(10).Get(r)
 ```
 
 To show a list a page at a time, with links to the other pages, [paginate](pagination.md) the query with `Paginate` in place of `Get`.
@@ -248,7 +248,7 @@ posts, err := model.Query[models.Post]().
 	Scope(models.Popular).
 	Scope(models.Published).
 	Latest("published_at").
-	Get(r.Context())
+	Get(r)
 ```
 
 A scope that takes arguments, such as the user whose posts you want, is a function that returns a scope:
@@ -270,7 +270,7 @@ posts, err := model.Query[models.Post]().
 	When(search != "", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.Where("title", "like", "%"+search+"%")
 	}).
-	Get(r.Context())
+	Get(r)
 ```
 
 <a name="chunking-and-streaming"></a>
@@ -320,14 +320,14 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-`FromRoute` parses the parameter to the type of the model's `ID` field. An ID with no row responds with a 404, and so does a parameter that doesn't parse, such as `/posts/hello`. To add conditions, pass the parameter to a query's `Find` method, which works the same way, so `model.Query[models.Post]().Scope(models.Published).Find(r.Context(), r.PathValue("post"))` finds only a published post.
+`FromRoute` parses the parameter to the type of the model's `ID` field. An ID with no row responds with a 404, and so does a parameter that doesn't parse, such as `/posts/hello`. To add conditions, pass the parameter to a query's `Find` method, which works the same way, so `model.Query[models.Post]().Scope(models.Published).Find(r, r.PathValue("post"))` finds only a published post.
 
 When you already have the ID, such as a post's `UserID`, pass it to `model.Find`: `model.Find[models.User](r, post.UserID)`.
 
 A blog may link to its posts by slug, such as `/blog/hello-world`, while its admin pages keep using the ID. When `Post` has a `Slug` field, query its column and call `First`, which responds with a 404 when no post has the slug:
 
 ```go
-post, err := model.Query[models.Post]().Where("slug", "=", r.PathValue("post")).First(r.Context())
+post, err := model.Query[models.Post]().Where("slug", "=", r.PathValue("post")).First(r)
 ```
 
 In a nested route such as `/users/{user}/posts/{post}`, find the post through the user's [relationship](model-relationships.md#querying-related-models). A request for another user's post then gets a 404, the same as a missing one, so a handler can't show one user's post under another user's URL:
@@ -339,7 +339,7 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	post, err := model.Related[models.Post](&user, "posts").Find(r.Context(), r.PathValue("post"))
+	post, err := model.Related[models.Post](&user, "posts").Find(r, r.PathValue("post"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -567,7 +567,7 @@ To update many rows without loading them, run `Update` on a query. It sets `upda
 ```go
 published, err := model.Query[models.Post]().
 	WhereNull("published_at").
-	Update(r.Context(), db.Values{"published_at": time.Now()})
+	Update(r, db.Values{"published_at": time.Now()})
 ```
 
 <a name="saving-every-column"></a>
@@ -625,7 +625,7 @@ func Destroy(r *web.Request) *web.Response {
 }
 ```
 
-To delete many rows without loading them, run `Delete` on a query, as in `model.Query[models.Post]().WhereNull("published_at").Delete(r.Context())`. It returns how many rows it deleted.
+To delete many rows without loading them, run `Delete` on a query, as in `model.Query[models.Post]().WhereNull("published_at").Delete(r)`. It returns how many rows it deleted.
 
 <a name="models-in-transactions"></a>
 ## Models in transactions

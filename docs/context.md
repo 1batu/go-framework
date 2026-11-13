@@ -54,7 +54,7 @@ Laravel cancels a request's context when the work it was doing no longer matters
 - The server is [shutting down](lifecycle.md#shutting-down) and the request is still running at the deadline. The visitor gets a `503` here too.
 - The response has been sent.
 
-Go can't stop a running function from outside, so cancellation doesn't end your handler. It ends the work that watches the context. A query that received `r.Context()` returns an error within moments, your handler fails with that error, and Laravel answers without reporting it, because the handler did nothing wrong. A query that received `context.Background()` runs to the end instead, and holds its database connection for a response that nobody reads. So a handler that passes the context everywhere needs no other code to handle timeouts and shutdown.
+Go can't stop a running function from outside, so cancellation doesn't end your handler. It ends the work that watches the context. A query that received `r` returns an error within moments, your handler fails with that error, and Laravel answers without reporting it, because the handler did nothing wrong. A query that received `context.Background()` runs to the end instead, and holds its database connection for a response that nobody reads. So a handler that passes the context everywhere needs no other code to handle timeouts and shutdown.
 
 A loop that computes without waiting on anything may check the context itself:
 
@@ -170,7 +170,7 @@ type contextKey struct{}
 func Resolve(r *web.Request, next web.Next) *web.Response {
 	team, err := model.Query[models.Team]().
 		Where("slug", "=", r.PathValue("team")).
-		First(r.Context())
+		First(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -188,7 +188,7 @@ func FromContext(ctx context.Context) (models.Team, bool) {
 }
 ```
 
-A handler behind this middleware calls `teams.FromContext(r.Context())`, and so does any function the handler passes its context to.
+A handler behind this middleware calls `teams.FromContext(r)`, and so does any function the handler passes its context to.
 
 Use the context for values that describe the request as a whole, such as the team or a trace. A value that one function needs is an argument. A function's signature can't show what it reads from the context, so each value you add there is one more thing a caller has to know about.
 
@@ -207,7 +207,7 @@ import (
 )
 
 func Download(r *web.Request) *web.Response {
-	path, err := build(r.Context(), r.PathValue("report"))
+	path, err := build(r, r.PathValue("report"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -239,7 +239,7 @@ import (
 )
 
 func Ship(r *web.Request) *web.Response {
-	order, err := store.ShipOrder(r.Context(), r.PathValue("order"))
+	order, err := store.ShipOrder(r, r.PathValue("order"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -252,7 +252,7 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
-Here `app/webhooks` stands for code of your own that calls another service. The work starts right away, in a goroutine of its own, and receives a context that keeps the request's values, so its log lines carry the request's ID, but not the request's cancellation, so it carries on once the response is sent. Pass that context to the work, not `r.Context()`. Read what the work needs from the request before you start it, as `order` is here, because Laravel closes the request's body and removes its uploaded files once the handler returns.
+Here `app/webhooks` stands for code of your own that calls another service. The work starts right away, in a goroutine of its own, and receives a context that keeps the request's values, so its log lines carry the request's ID, but not the request's cancellation, so it carries on once the response is sent. Pass that context to the work, not `r`. Read what the work needs from the request before you start it, as `order` is here, because Laravel closes the request's body and removes its uploaded files once the handler returns.
 
 Laravel [reports](errors.md#reporting-errors) the error the work returns, as it reports a handler's, and recovers and reports a panic, which would otherwise end the whole process. When the server [shuts down](lifecycle.md#shutting-down), it waits for background work, up to `SERVER_SHUTDOWN_TIMEOUT`. Work still running at that deadline has its context canceled.
 

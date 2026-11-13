@@ -11,7 +11,7 @@ import (
 // log lines. A record logged with a span's context, when the application
 // exports traces, also becomes one of the span's events:
 //
-//	slog.InfoContext(r.Context(), "Order placed.", "order", order.ID)
+//	slog.InfoContext(r, "Order placed.", "order", order.ID)
 //
 // The ID stays at the top of the record when the logger has a group.
 func LogHandler(inner slog.Handler) slog.Handler {

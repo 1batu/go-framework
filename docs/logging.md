@@ -117,12 +117,12 @@ import (
 )
 
 func Store(r *web.Request) *web.Response {
-	order, err := store.PlaceOrder(r.Context(), r.Int("product"))
+	order, err := store.PlaceOrder(r, r.Int("product"))
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	slog.InfoContext(r.Context(), "Order placed.", "order", order.ID, "total", order.Total)
+	slog.InfoContext(r, "Order placed.", "order", order.ID, "total", order.Total)
 
 	return web.Created(order)
 }
@@ -135,7 +135,7 @@ Code that runs below your handlers logs the same way, with the context it was gi
 <a name="structured-fields"></a>
 ### Structured fields
 
-Put the values that vary in fields, not in the message. A message that stays the same is one you can search for and count, and the fields are what you filter by. These lines would go in the handler above, with `ctx` set to `r.Context()`:
+Put the values that vary in fields, not in the message. A message that stays the same is one you can search for and count, and the fields are what you filter by. These lines would go in the handler above, with `ctx` set to `r`:
 
 ```go
 // Every order makes a different message, so they can't be grouped.

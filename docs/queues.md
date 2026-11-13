@@ -448,7 +448,7 @@ To dispatch many jobs at once, pass them to `Bulk`, which pushes them in as few 
 
 ```go
 var subscriberIDs []int64
-err := db.Table("subscribers").Where("podcast_id", "=", podcast.ID).Pluck(r.Context(), "id", &subscriberIDs)
+err := db.Table("subscribers").Where("podcast_id", "=", podcast.ID).Pluck(r, "id", &subscriberIDs)
 if err != nil {
 	return web.Fail(err)
 }
