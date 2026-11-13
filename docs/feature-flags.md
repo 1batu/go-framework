@@ -367,7 +367,7 @@ func share(r *web.Request) (inertia.Props, error) {
 		return nil, err
 	}
 
-	return inertia.Props{"name": r.Config().App.Name, "features": flags}, nil
+	return inertia.Props{"name": config.From(r).App.Name, "features": flags}, nil
 }
 ```
 

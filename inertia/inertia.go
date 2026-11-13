@@ -25,6 +25,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
@@ -171,7 +172,7 @@ func (m Middleware) errorPage(r *web.Request, res *web.Response) *web.Response {
 	switch {
 	case m.ErrorPage == "", cause == nil, res.Status < 400, r.ExpectsJSON():
 		return res
-	case res.Status >= 500 && r.Config().App.Debug:
+	case res.Status >= 500 && config.From(r).App.Debug:
 		return res
 	}
 

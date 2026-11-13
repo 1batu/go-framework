@@ -33,8 +33,8 @@ func (reportsPackage) Register(app *Registrar) error {
 
 type digestJob struct{ Week int }
 
-func (j digestJob) Handle(_ context.Context, app *App) error {
-	return os.WriteFile(filepath.Join(app.Config().App.BasePath, "digest"), []byte(strconv.Itoa(j.Week)), 0o644)
+func (j digestJob) Handle(ctx context.Context, app *App) error {
+	return os.WriteFile(filepath.Join(config.From(ctx).App.BasePath, "digest"), []byte(strconv.Itoa(j.Week)), 0o644)
 }
 
 // callCommand runs a command as runCommand does, but without listening for

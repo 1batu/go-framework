@@ -304,10 +304,19 @@ func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) 
 	if decodeErr != nil {
 		return
 	}
-	ctx = context.WithValue(ctx, attemptKey{}, &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q})
+	ctx = q.runContext(context.WithValue(ctx, attemptKey{}, &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}))
 	if hookErr := call(d.failed, job, ctx, q.shared.app, reflect.ValueOf(&err).Elem()); hookErr != nil {
 		q.shared.logger.ErrorContext(ctx, "queue: the job's Failed method failed: "+hookErr.Error(), "job", p.Job, "id", p.ID)
 	}
+}
+
+// runContext returns the context of a job's run, as Config.Context makes it.
+func (q *Queue) runContext(ctx context.Context) context.Context {
+	if scoped := q.shared.cfg.Context; scoped != nil {
+		return scoped(ctx)
+	}
+
+	return ctx
 }
 
 // attempt runs one attempt of the job: its middleware and Handle, then the
@@ -363,7 +372,7 @@ func (q *Queue) run(ctx context.Context, p *payload, pl place, timeout time.Dura
 		return unrestorable(d, err), nil
 	}
 	a := &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}
-	ctx = context.WithValue(ctx, attemptKey{}, a)
+	ctx = q.runContext(context.WithValue(ctx, attemptKey{}, a))
 
 	err = runSafely(ctx, func(ctx context.Context) error {
 		next := func(ctx context.Context) error { return call(d.handle, job, ctx, q.shared.app) }

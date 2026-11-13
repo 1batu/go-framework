@@ -15,6 +15,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
@@ -238,7 +239,7 @@ func ClearHistory(r *web.Request) {
 // serverRender renders the page with the SSR server, when INERTIA_SSR is
 // on. A server that is down, slow, or fails leaves the page to the client.
 func serverRender(r *web.Request, encoded []byte) (head []string, body string, ok bool) {
-	cfg := r.Config().Inertia
+	cfg := config.From(r).Inertia
 	if !cfg.SSR {
 		return nil, "", false
 	}

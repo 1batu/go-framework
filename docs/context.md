@@ -5,6 +5,7 @@
 - [When a request ends](#when-a-request-ends)
     - [Finding out why](#finding-out-why)
 - [What the context carries](#what-the-context-carries)
+    - [The application](#the-application)
     - [Adding values of your own](#adding-values-of-your-own)
 - [Running work after the response](#running-work-after-the-response)
 - [Background work](#background-work)
@@ -12,14 +13,14 @@
 <a name="introduction"></a>
 ## Introduction
 
-A handler rarely does all of its work itself. It queries the database, calls another service, and writes a log line, and each of those needs to know which request it works for and whether anyone is still waiting for the answer. In Go, both travel in a `context.Context`.
+A handler rarely does all of its work itself. It queries the database, calls another service, and writes a log line, and each of those needs to know which request it works for, whether anyone is still waiting for the answer, and which application it belongs to. In Go, all three travel in a `context.Context`.
 
-Every request has a context, which you read with `r.Context()`. It's the standard request's context, so every Go library that takes a context accepts it. Laravel keeps nothing in global state, and no function finds "the current request" for you. The code that needs the context receives it as an argument.
+The request is itself a context, so a handler passes `r` wherever a function asks for one. It's the standard request's context, which `r.Context()` also returns, so every Go library that takes a context accepts it. Laravel keeps nothing in global state, and no function finds "the current request" for you. The code that needs the context receives it as an argument.
 
 <a name="passing-the-context-on"></a>
 ## Passing the context on
 
-Pass `r.Context()` as the first argument to anything that waits: a database query, an HTTP call, or a function of your own that makes one. For example, this handler passes it to the query that loads a user:
+Pass the context as the first argument to anything that waits or uses your application: a database query, an HTTP call, or a function of your own that makes one. For example, this handler passes the request to the query that loads a user:
 
 ```go
 package users
@@ -41,7 +42,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-Write your own functions the same way. A function that waits on something takes a `ctx context.Context` first, and passes it to whatever it calls. Pass the context, not the request. A function deep in your application that takes a `*web.Request` can only run during a request, while one that takes a context also runs from a test or a command.
+Write your own functions the same way. A function that waits on something, or reads your application, takes a `ctx context.Context` first, and passes it to whatever it calls. Declare the parameter as a context, not a `*web.Request`. A function deep in your application that takes a `*web.Request` can only run during a request, while one that takes a context also runs from a job, a command, or a test.
 
 <a name="when-a-request-ends"></a>
 ## When a request ends
@@ -59,7 +60,7 @@ A loop that computes without waiting on anything may check the context itself:
 
 ```go
 for _, row := range rows {
-	if err := r.Context().Err(); err != nil {
+	if err := r.Err(); err != nil {
 		return web.Fail(err)
 	}
 
@@ -81,8 +82,8 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-if errors.Is(context.Cause(r.Context()), web.ErrShutdown) {
-	slog.WarnContext(r.Context(), "The export stopped because the server shut down.")
+if errors.Is(context.Cause(r), web.ErrShutdown) {
+	slog.WarnContext(r, "The export stopped because the server shut down.")
 }
 ```
 
@@ -95,7 +96,54 @@ Along with cancellation, the context holds the [request's ID](logging.md#request
 slog.InfoContext(ctx, "Order placed.", "order", order.ID)
 ```
 
-Everything else about a request stays on the request: its input, its session, its cookies, and its route. When a function away from the handler needs one of these, read the value in the handler and pass it as an argument. The application's dependencies, such as its [encrypter](encryption.md#outside-a-handler), aren't in the context either. Code that needs one receives it as an argument or a field.
+Everything else about a request stays on the request: its input, its session, its cookies, and its route. When a function away from the handler needs one of these, read the value in the handler and pass it as an argument.
+
+<a name="the-application"></a>
+### The application
+
+The context also carries your application, so a function that receives it can reach the application without taking it as an argument. `config.From` returns the application's [configuration](configuration.md):
+
+```go
+package invoices
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/config"
+)
+
+func Path(ctx context.Context, number string) string {
+	return config.From(ctx).App.StoragePath("app", "invoices", number+".pdf")
+}
+```
+
+A handler calls `invoices.Path(r, "1234")`, and a job or a command calls it with the context it received. Every place Laravel runs your code gives it a context that carries the application:
+
+| Your code | Its context |
+| --- | --- |
+| A handler or a middleware | The request, `r` |
+| [Background work](#background-work) and `OnFinish` | The request's, without its cancellation |
+| A [listener](events.md) | The context the event was dispatched with |
+| A [queued job](queues.md), its middleware, and its `Failed` method | The worker's, for that run of the job |
+| A [command](console.md) | The command's, which ends when the process is told to stop |
+| A [scheduled task](scheduling.md) and a [tick](scheduling.md#ticks) | The scheduler's or the server's |
+| A [seeder](seeding.md) | The `db:seed` run's |
+
+A test that calls your code itself, rather than through a request, passes `client.Context()`, which carries the application under test and ends when the test does:
+
+```go
+func TestInvoicesAreStoredUnderStorage(t *testing.T) {
+	client := tests.New(t)
+
+	if got := invoices.Path(client.Context(), "1234"); !strings.HasSuffix(got, "storage/app/invoices/1234.pdf") {
+		t.Errorf("the invoice is stored at %s", got)
+	}
+}
+```
+
+Each test's client has its own application, so tests that run in parallel can't reach each other's.
+
+A context that doesn't carry the application, such as `context.Background()` or `t.Context()`, makes `config.From` panic with a message that says which context to pass. In code that holds the application but runs outside all of these, such as a `main` of your own, `app.Context(ctx)` returns a context that carries it.
 
 <a name="adding-values-of-your-own"></a>
 ### Adding values of your own
@@ -142,7 +190,7 @@ func FromContext(ctx context.Context) (models.Team, bool) {
 
 A handler behind this middleware calls `teams.FromContext(r.Context())`, and so does any function the handler passes its context to.
 
-Use the context for values that describe the request as a whole, such as the team, the signed-in user, or a trace. A value that one function needs is an argument. A function's signature can't show what it reads from the context, so each value you add there is one more thing a caller has to know about.
+Use the context for values that describe the request as a whole, such as the team or a trace. A value that one function needs is an argument. A function's signature can't show what it reads from the context, so each value you add there is one more thing a caller has to know about.
 
 <a name="running-work-after-the-response"></a>
 ## Running work after the response

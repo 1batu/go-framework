@@ -257,7 +257,7 @@ func TestKeyGenerateWritesTheDotEnvTheApplicationReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if app.Config().App.Key == "" {
+	if config.From(app.Context(t.Context())).App.Key == "" {
 		t.Error("the application has no key after key:generate")
 	}
 }
@@ -602,8 +602,8 @@ func (q *quotesCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&q.author, "author", "", "Only list quotes by this `name`")
 }
 
-func (q *quotesCommand) Run(_ context.Context, app *App, c *console.Console) error {
-	c.Linef("%s quotes by %q about %v", app.Config().App.Name, q.author, c.Args)
+func (q *quotesCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+	c.Linef("%s quotes by %q about %v", config.From(ctx).App.Name, q.author, c.Args)
 
 	return nil
 }

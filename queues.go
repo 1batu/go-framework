@@ -90,6 +90,7 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, re
 		Databases:   databases(conn, connections),
 		Fake:        options.QueueFake,
 		Logger:      logger,
+		Context:     app.Context,
 		// The worker's JobProcessed and JobFailed reach the application's
 		// listeners. Nothing waits for them, so their error is logged.
 		Events: func(ctx context.Context, e any) {

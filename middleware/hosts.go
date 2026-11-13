@@ -24,7 +24,7 @@ type TrustHosts struct {
 }
 
 func (m TrustHosts) Handle(r *web.Request, next web.Next) *web.Response {
-	cfg := r.Config()
+	cfg := config.From(r)
 	if cfg.App.Env == config.Local || cfg.App.Env == config.Testing {
 		return next(r)
 	}

@@ -120,7 +120,7 @@ func (a *App) startTicks(stop <-chan struct{}) <-chan struct{} {
 // it and its deadline cuts it off. The channel is closed when it's done.
 func (a *App) startTick(tick Tick) <-chan struct{} {
 	finished := make(chan struct{})
-	a.background.start(context.Background(), func(ctx context.Context) {
+	a.background.start(a.Context(context.Background()), func(ctx context.Context) {
 		defer close(finished)
 		if err := runRecovered(ctx, func(ctx context.Context) error { return tick.Run(ctx, a) }); err != nil && !endedByShutdown(ctx, err) {
 			a.kernel.Logger.ErrorContext(ctx, err.Error(), "tick", tick.Name)

@@ -456,9 +456,23 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.kernel.ServeHTTP(w, r)
 }
 
-// Config returns the application's configuration.
+// Config returns the application's configuration. Code that has a context,
+// such as a handler, a job, or a command, uses config.From(ctx).
 func (a *App) Config() *config.Config {
 	return a.kernel.Config
+}
+
+// Context returns a copy of ctx that carries the application, for code
+// that holds the application but runs outside a request, a job, or a
+// command, such as a main of your own:
+//
+//	ctx := app.Context(context.Background())
+//	name := config.From(ctx).App.Name
+//
+// Requests, jobs, listeners, commands, scheduled tasks, ticks, and seeders
+// receive a context that carries it already.
+func (a *App) Context(ctx context.Context) context.Context {
+	return a.kernel.Context(ctx)
 }
 
 // DB returns the application's database, for code that runs outside a

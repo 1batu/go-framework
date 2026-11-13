@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/web"
 )
@@ -63,7 +64,7 @@ func (m ValidateCSRFToken) Handle(r *web.Request, next web.Next) *web.Response {
 
 	// The token read here is the one after the handler ran, which may have
 	// signed the visitor in and replaced it.
-	session := r.Config().Session
+	session := config.From(r).Session
 	token := &http.Cookie{Name: csrfCookie, Value: r.Session().Token()}
 	if !session.ExpireOnClose {
 		token.MaxAge = int(session.Lifetime / time.Second)

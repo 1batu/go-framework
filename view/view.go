@@ -54,7 +54,6 @@ func request(ctx context.Context, helper string) *web.Request {
 // application is what a view reads from the request it renders for, or
 // from the application in a mail view.
 type application interface {
-	Config() *config.Config
 	URLs() *urls.Generator
 }
 
@@ -65,12 +64,6 @@ func app(ctx context.Context, helper string) application {
 	}
 
 	return a
-}
-
-// Config returns the application's configuration, as in
-// { view.Config(ctx).App.Name }.
-func Config(ctx context.Context) *config.Config {
-	return app(ctx, "Config").Config()
 }
 
 // URL returns the full URL of a path in the application.
@@ -334,8 +327,8 @@ func Vite(entries ...string) templ.Component {
 			return err
 		}
 
-		if _, hot := r.Vite().HotURL(); hot && r.Config().App.Debug {
-			html += reload.Script(r.Config().App.BasePath)
+		if _, hot := r.Vite().HotURL(); hot && config.From(r).App.Debug {
+			html += reload.Script(config.From(r).App.BasePath)
 		}
 		_, err = io.WriteString(w, html)
 

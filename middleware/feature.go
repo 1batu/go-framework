@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"reflect"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/web"
 )
@@ -71,7 +72,7 @@ func (m EnsureFeature[S, V]) Handle(r *web.Request, next web.Next) *web.Response
 		return next(r)
 	case m.otherwise != nil:
 		return m.otherwise.Respond(r)
-	case r.Config().App.Debug:
+	case config.From(r).App.Debug:
 		return web.Abortf(http.StatusBadRequest, "The %s feature isn't active.", m.flag.Name())
 	}
 
