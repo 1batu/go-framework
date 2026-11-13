@@ -13,9 +13,12 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
+	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/internal/authguard"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/web"
@@ -54,11 +57,17 @@ type Session[U any] struct {
 	Username string
 }
 
+// encrypting is what Session reads from the application that a request
+// carries.
+type encrypting interface {
+	Encrypter() (*crypt.Encrypter, error)
+}
+
 func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 	if !r.HasSession() {
 		return web.Fail(fmt.Errorf("auth: Session[%s] needs a session: append it to the web middleware group, after StartSession", typeName[U]()))
 	}
-	encrypter, err := r.Encrypter()
+	encrypter, err := scope.Get[encrypting](r, "auth.Session").Encrypter()
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -71,7 +80,7 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 	g := &guard[U]{
 		users:    users,
 		username: username,
-		hasher:   r.Hasher(),
+		hasher:   hash.Hasher{Rounds: config.From(r).Hashing.Rounds},
 		session:  r.Session(),
 		keys:     append([][]byte{encrypter.Key()}, encrypter.PreviousKeys()...),
 	}

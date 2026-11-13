@@ -131,7 +131,7 @@ func Repositories(r *web.Request) *web.Response {
 		return web.Redirect("/settings")
 	}
 
-	res, err := r.HTTP().Token(user.GitHubToken.Value).Get(r.Context(), "https://api.github.com/user/repos")
+	res, err := httpclient.Token(user.GitHubToken.Value).Get(r, "https://api.github.com/user/repos")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -233,29 +233,25 @@ func (*ReencryptTokens) Run(ctx context.Context, app *laravel.App, c *console.Co
 <a name="using-the-encrypter"></a>
 ## Using the encrypter
 
-A model column is best stored as an [`Encrypted` field](#encrypting-model-columns). For anything else, such as a value in a link or a column your own SQL reads, use the encrypter.
+A model column is best stored as an [`Encrypted` field](#encrypting-model-columns). For anything else, such as a value in a link or a column your own SQL reads, use the `crypt` package's functions.
 
 <a name="encrypting-a-value"></a>
 ### Encrypting a value
 
-A handler gets the application's encrypter from `r.Encrypter()`, and encrypts a string with `EncryptString`. Say your `accounts` table has a nullable `github_token` column, and a settings page lets an account's owner paste in a GitHub token. This handler encrypts the token before storing it:
+`crypt.EncryptString` encrypts a string with the application's key, which the context carries, so a handler passes `r`. Say your `accounts` table has a nullable `github_token` column, and a settings page lets an account's owner paste in a GitHub token. This handler encrypts the token before storing it:
 
 ```go
 package settings
 
 import (
+	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/web"
 
 	"app/store"
 )
 
 func StoreGitHubToken(r *web.Request) *web.Response {
-	encrypter, err := r.Encrypter()
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	token, err := encrypter.EncryptString(r.String("token"))
+	token, err := crypt.EncryptString(r, r.String("token"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -268,12 +264,12 @@ func StoreGitHubToken(r *web.Request) *web.Response {
 }
 ```
 
-The encrypted value is text several times longer than the secret, so store it in a `text` column. `r.Encrypter()` fails only when the application has no valid `APP_KEY`, and its error tells whoever reads the log to run `key:generate`.
+The encrypted value is text several times longer than the secret, so store it in a `text` column. `EncryptString` fails only when the application has no valid `APP_KEY`, and its error tells whoever reads the log to run `key:generate`.
 
 <a name="decrypting-a-value"></a>
 ### Decrypting a value
 
-`DecryptString` returns the original string. It fails when the value isn't one the encrypter made, when someone has changed it, or when it was encrypted with a key that is no longer in `APP_KEY` or `APP_PREVIOUS_KEYS`:
+`crypt.DecryptString` returns the original string. It fails when the value isn't one the application encrypted, when someone has changed it, or when it was encrypted with a key that is no longer in `APP_KEY` or `APP_PREVIOUS_KEYS`:
 
 ```go
 import "fmt"
@@ -284,12 +280,7 @@ func ShowRepositories(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	encrypter, err := r.Encrypter()
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	token, err := encrypter.DecryptString(account.GitHubToken)
+	token, err := crypt.DecryptString(r, account.GitHubToken)
 	if err != nil {
 		return web.Fail(fmt.Errorf("decrypting the GitHub token of account %d: %w", account.ID, err))
 	}
@@ -310,7 +301,7 @@ A value that a visitor sent is different, because anyone may send anything. When
 ```go
 import "net/http"
 
-email, err := encrypter.DecryptString(r.Query("invitation"))
+email, err := crypt.DecryptString(r, r.Query("invitation"))
 if err != nil {
 	return web.Abortf(http.StatusForbidden, "This invitation is not valid.")
 }
@@ -321,7 +312,7 @@ For a link that a visitor follows, a [signed URL](urls.md#signed-urls) is usuall
 <a name="encrypting-other-types"></a>
 ### Encrypting other types
 
-`Encrypt` takes any value that encodes to JSON, such as a struct, a map, or a slice, and `Decrypt` decodes the result into the value you point it at:
+`crypt.Encrypt` takes any value that encodes to JSON, such as a struct, a map, or a slice, and `crypt.Decrypt` decodes the result into the value you point it at:
 
 ```go
 type Credentials struct {
@@ -329,13 +320,13 @@ type Credentials struct {
 	Password string `json:"password"`
 }
 
-payload, err := encrypter.Encrypt(Credentials{Username: "taylor", Password: "secret"})
+payload, err := crypt.Encrypt(r, Credentials{Username: "taylor", Password: "secret"})
 if err != nil {
 	return web.Fail(err)
 }
 
 var credentials Credentials
-if err := encrypter.Decrypt(payload, &credentials); err != nil {
+if err := crypt.Decrypt(r, payload, &credentials); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -345,23 +336,23 @@ Decrypt each value with the method that matches the one that encrypted it. `Encr
 <a name="outside-a-handler"></a>
 ### Outside a handler
 
-The encrypter is a dependency, like a database connection, so code below the handler, such as a function in your `store` package, takes it as an argument. The handler passes in the encrypter that `r.Encrypter()` returned.
-
-Code that runs without a request, such as a [command](console.md) or a [queued job](queues.md), receives the application instead, and takes the same encrypter from `app.Encrypter()`:
+The `crypt` functions find the key in the context, so code below the handler, such as a function in your `store` package, needs only the `ctx` it already takes for its queries. Code that runs without a request, such as a [command](console.md) or a [queued job](queues.md), passes the `ctx` it received:
 
 ```go
-encrypter, err := app.Encrypter()
+token, err := crypt.DecryptString(ctx, account.GitHubToken)
 if err != nil {
 	return err
 }
 ```
+
+To use keys of your own, such as one that another service shares with you, make an encrypter with `crypt.New`. Its methods have the same names, without the context.
 
 <a name="testing"></a>
 ## Testing
 
 An application built with [`laraveltest.New`](testing.md#configuring-your-tests) has a new random key, so tests encrypt and decrypt without a `.env` file. Test the behavior your visitors see: store a value through one route, then check that another route reads it back.
 
-To check that a stored value is encrypted, or to prepare an encrypted value for a test, use the encrypter of the application under test, `client.App().Encrypter()`. This test saves a token through the `StoreGitHubToken` handler from [Encrypting a value](#encrypting-a-value), at a route such as `POST /accounts/{account}/github-token`, then decrypts what it stored:
+To check that a stored value is encrypted, or to prepare an encrypted value for a test, use the key of the application under test, which `client.Context()` carries. This test saves a token through the `StoreGitHubToken` handler from [Encrypting a value](#encrypting-a-value), at a route such as `POST /accounts/{account}/github-token`, then decrypts what it stored:
 
 ```go
 package routes_test
@@ -370,6 +361,7 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/laravel/go-framework/crypt"
 
 	"app/store"
 	"app/tests"
@@ -377,19 +369,16 @@ import (
 
 func TestTheGitHubTokenIsStoredEncrypted(t *testing.T) {
 	client := tests.New(t)
+	ctx := client.Context()
+
 	client.Post("/accounts/1/github-token", url.Values{"token": {"ghp_secret"}}).AssertSessionHas("status", "Token saved.")
 
-	encrypter, err := client.App().Encrypter()
+	account, err := store.FindAccount(ctx, "1")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	account, err := store.FindAccount(t.Context(), "1")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	token, err := encrypter.DecryptString(account.GitHubToken)
+	token, err := crypt.DecryptString(ctx, account.GitHubToken)
 	if err != nil || token != "ghp_secret" {
 		t.Errorf("the stored token decrypts to %q, %v", token, err)
 	}
@@ -404,5 +393,5 @@ if err := db.SelectOne(client.Context(), &stored, "select github_token from user
 	t.Fatal(err)
 }
 
-token, err := encrypter.DecryptString(stored)
+token, err := crypt.DecryptString(client.Context(), stored)
 ```

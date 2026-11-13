@@ -412,7 +412,7 @@ func TestUpdatingThePasswordLogsOutOtherDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = app.Close() })
-	hashed, _ := app.Hasher().Make("secret")
+	hashed, _ := hash.Make(app.Context(t.Context()), "secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
 	if err := model.Create(app.Context(t.Context()), &user); err != nil {
 		t.Fatal(err)
@@ -564,7 +564,7 @@ func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = app.Close() })
-	hashed, _ := app.Hasher().Make("secret")
+	hashed, _ := hash.Make(app.Context(t.Context()), "secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
 	if err := model.Create(app.Context(t.Context()), &user); err != nil {
 		t.Fatal(err)
@@ -697,7 +697,7 @@ func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = app.Close() })
-	hashed, _ := app.Hasher().Make("secret")
+	hashed, _ := hash.Make(app.Context(t.Context()), "secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
 	if err := model.Create(app.Context(t.Context()), &user); err != nil {
 		t.Fatal(err)

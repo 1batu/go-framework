@@ -385,7 +385,7 @@ The client's faker is seeded from the test's name, so a test gets the same fake 
 To make the same values outside a test, such as in a seeder that builds a demo database, give the factories a faker with a `Seed` of your own through `factory.WithFaker`:
 
 ```go
-ctx = factory.WithFaker(ctx, &factory.Faker{Hasher: app.Hasher(), Seed: 42})
+ctx = factory.WithFaker(ctx, &factory.Faker{Hasher: hash.Hasher{Rounds: config.From(ctx).Hashing.Rounds}, Seed: 42})
 ```
 
 <a name="testing-with-factories"></a>

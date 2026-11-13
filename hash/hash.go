@@ -1,10 +1,10 @@
 // Package hash hashes passwords with bcrypt.
 //
-// Store a hash of each user's password, never the password itself. A
-// [Hasher] makes hashes with the rounds that BCRYPT_ROUNDS sets, and a
-// handler gets the application's with r.Hasher():
+// Store a hash of each user's password, never the password itself. [Make]
+// hashes with the rounds that the application's BCRYPT_ROUNDS sets, from
+// the request in a handler, or the ctx of a job, listener, or command:
 //
-//	hashed, err := r.Hasher().Make(form.Password)
+//	hashed, err := hash.Make(r, form.Password)
 //
 //	if hash.Check(form.Password, user.Password) {
 //		// The passwords match...
@@ -15,11 +15,14 @@
 package hash
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // MaxBytes is the longest password bcrypt hashes. It ignores the bytes
@@ -41,6 +44,26 @@ type tooLong struct{}
 
 func (tooLong) Error() string   { return "The password may not be longer than 72 bytes." }
 func (tooLong) StatusCode() int { return http.StatusUnprocessableEntity }
+
+// Make returns the bcrypt hash of password, made with the rounds of the
+// application that ctx carries, as [Hasher.Make] makes it. It panics when
+// ctx doesn't carry the application.
+func Make(ctx context.Context, password string) (string, error) {
+	return hasher(ctx, "hash.Make").Make(password)
+}
+
+// NeedsRehash reports whether hashed was made with other rounds than the
+// application that ctx carries uses, as [Hasher.NeedsRehash] does. It
+// panics when ctx doesn't carry the application.
+func NeedsRehash(ctx context.Context, hashed string) bool {
+	return hasher(ctx, "hash.NeedsRehash").NeedsRehash(hashed)
+}
+
+// hasher returns the hasher of the application that ctx carries. function
+// names the exported function that needed it, for the panic.
+func hasher(ctx context.Context, function string) Hasher {
+	return scope.Get[interface{ Hasher() Hasher }](ctx, function).Hasher()
+}
 
 // A Hasher hashes passwords with bcrypt. Its zero value uses the default of
 // 12 rounds.

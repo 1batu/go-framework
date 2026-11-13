@@ -1,11 +1,12 @@
 // Package process runs other programs, such as git, ffmpeg, or a build
 // script, and lets tests fake them.
 //
-// Handlers reach the application's runner with r.Process(), and commands
-// and jobs with app.Process(). Chain options, then run a program with its
-// arguments:
+// Run a program with its arguments, or chain options first. The process
+// runs with the runner of the application that ctx carries, so a handler
+// passes r, and a job, listener, or command passes its ctx:
 //
-//	res, err := r.Process().Dir("scripts").Timeout(2*time.Minute).Run(r.Context(), "bash", "import.sh")
+//	res, err := process.Run(r, "git", "log", "-1", "--format=%h")
+//	res, err := process.Dir("scripts").Timeout(2*time.Minute).Run(ctx, "bash", "import.sh")
 //
 // Arguments reach the program without a shell, so input can't change what
 // runs. [Runner.Shell] opts in to a shell for pipes and globs. Processes
@@ -14,7 +15,8 @@
 //
 // A [Runner] never changes: each option returns a new runner, so a runner
 // configured for one script is a template that every run starts from.
-// processtest fakes the application's processes in tests.
+// processtest fakes the application's processes in tests, wherever a
+// runner was started.
 //
 // On Unix, each process leads its own process group. Signals,
 // [Running.Stop], timeouts, and the end of the context reach the whole
@@ -33,18 +35,27 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
-// A Runner runs processes. The application has one, which r.Process() and
-// app.Process() return. Its options return a new runner and leave this one
-// as it is, so a runner may be shared between goroutines and kept as a
-// template:
+// A Runner runs processes. The package's functions, such as [Dir] and
+// [Run], start one that runs with the runner of the application that each
+// run's ctx carries, after its own options. Its options return a new runner
+// and leave this one as it is, so a runner may be shared between goroutines
+// and kept as a template:
 //
-//	importer := app.Process().Dir("scripts").Env("IMPORT_PATH", "storage/imports")
+//	importer := process.Dir("scripts").Env("IMPORT_PATH", "storage/imports")
 //
 //	users, err := importer.Run(ctx, "bash", "import.sh", "users")
 //	posts, err := importer.Run(ctx, "bash", "import.sh", "posts")
 type Runner struct {
+	// app reports whether a package function started the runner. Such a
+	// runner holds only changes, its options, which each run applies to
+	// the runner of the application that its ctx carries.
+	app     bool
+	changes []func(r *Runner)
+
 	logger   *slog.Logger
 	basePath string
 	fake     Fake
@@ -88,7 +99,9 @@ type Fake interface {
 // that answers it has run out.
 var ErrNotFaked = errors.New("process: no fake answers the process")
 
-// New returns a runner with the default settings.
+// New returns a runner with the default settings, of its own rather than
+// the application's, such as the one laravel.New makes for the
+// application.
 func New(options Options) *Runner {
 	return &Runner{
 		logger:   cmp.Or(options.Logger, slog.Default()),
@@ -101,6 +114,10 @@ func New(options Options) *Runner {
 // with returns a copy of r changed by change. Maps and slices are copied
 // before change sees them, so the copy never changes r.
 func (r *Runner) with(change func(r *Runner)) *Runner {
+	if r.app {
+		return &Runner{app: true, changes: append(slices.Clip(r.changes), change)}
+	}
+
 	next := *r
 	next.env = maps.Clone(r.env)
 	next.unset = slices.Clip(r.unset)
@@ -203,6 +220,8 @@ func (r *Runner) EnsureSuccessful() *Runner {
 // when the context ends first. The process is killed in the last two
 // cases.
 func (r *Runner) Run(ctx context.Context, program string, args ...string) (*Result, error) {
+	r = r.resolve(ctx, "process.Run")
+
 	return r.run(ctx, r.command(program, args, ""))
 }
 
@@ -211,6 +230,8 @@ func (r *Runner) Run(ctx context.Context, program string, args ...string) (*Resu
 // it for pipes, redirects, and globs. Never build the script from user
 // input: pass that to [Runner.Run] as an argument instead.
 func (r *Runner) Shell(ctx context.Context, script string) (*Result, error) {
+	r = r.resolve(ctx, "process.Shell")
+
 	return r.run(ctx, r.command("", nil, script))
 }
 
@@ -218,6 +239,8 @@ func (r *Runner) Shell(ctx context.Context, script string) (*Result, error) {
 // The process is killed when ctx ends. It fails with a [*StartError] when
 // the program can't start.
 func (r *Runner) Start(ctx context.Context, program string, args ...string) (*Running, error) {
+	r = r.resolve(ctx, "process.Start")
+
 	return r.start(ctx, r.command(program, args, ""), true)
 }
 
@@ -225,7 +248,26 @@ func (r *Runner) Start(ctx context.Context, program string, args ...string) (*Ru
 // [Runner.Shell] runs it, and returns while it runs, as [Runner.Start]
 // does.
 func (r *Runner) StartShell(ctx context.Context, script string) (*Running, error) {
+	r = r.resolve(ctx, "process.StartShell")
+
 	return r.start(ctx, r.command("", nil, script), true)
+}
+
+// resolve returns the runner that runs r's processes: r, or the runner of
+// ctx's application with r's options when a package function started r.
+// function names the exported function that runs, for the panic when ctx
+// carries no application.
+func (r *Runner) resolve(ctx context.Context, function string) *Runner {
+	if !r.app {
+		return r
+	}
+
+	runner := scope.Get[interface{ Process() *Runner }](ctx, function).Process()
+	for _, change := range r.changes {
+		runner = runner.with(change)
+	}
+
+	return runner
 }
 
 func (r *Runner) run(ctx context.Context, cmd *Command) (*Result, error) {

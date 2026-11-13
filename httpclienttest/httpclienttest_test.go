@@ -1,6 +1,7 @@
 package httpclienttest_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -34,7 +35,7 @@ func (r *recorder) Errorf(format string, args ...any) {
 
 // profile is a handler that shows a GitHub user's name.
 func profile(r *web.Request) *web.Response {
-	res, err := r.HTTP().Token("secret").EnsureSuccessful().Get(r.Context(), "https://api.github.com/users/"+r.Query("login"))
+	res, err := httpclient.Token("secret").EnsureSuccessful().Get(r, "https://api.github.com/users/"+r.Query("login"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -48,8 +49,20 @@ func profile(r *web.Request) *web.Response {
 	return web.Text(user.Name)
 }
 
+// syncProfile is a job that fetches a GitHub user with the application's
+// client.
+type syncProfile struct {
+	Login string
+}
+
+func (j syncProfile) Handle(ctx context.Context, app *laravel.App) error {
+	_, err := httpclient.BaseURL("https://api.github.com").AcceptJSON().EnsureSuccessful().Get(ctx, "/users/"+j.Login)
+
+	return err
+}
+
 func app(t *testing.T, fakes ...laraveltest.Option) *laraveltest.Client {
-	return laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+	return laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Jobs: []any{syncProfile{}}, Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Get("/profile", profile)
 	}}}, fakes...)
 }
@@ -272,9 +285,35 @@ func TestTheApplicationsClientMayBeConfigured(t *testing.T) {
 	if !cmp.Equal(statuses, []int{200}) {
 		t.Errorf("the hook saw %v", statuses)
 	}
-	if client.App().HTTP() == nil {
-		t.Error("the application has no client")
+}
+
+func TestJobsAndTestsSendWithTheApplicationsFake(t *testing.T) {
+	github := httpclienttest.New(t).
+		Respond("api.github.com/users/taylorotwell", httpclienttest.JSON(map[string]any{"login": "taylorotwell"})).
+		Respond("api.github.com/users/missing", httpclienttest.Status(404))
+	client := app(t, github)
+
+	client.Attempt(syncProfile{Login: "taylorotwell"}).AssertSucceeded()
+	client.Attempt(syncProfile{Login: "missing"}).AssertFailed()
+	res, err := httpclient.Get(client.Context(), "https://api.github.com/users/taylorotwell")
+	if err != nil || res.Status != 200 {
+		t.Fatalf("got %v, %v", res, err)
 	}
+
+	github.AssertSentCount(3)
+	github.AssertSent(func(req *httpclienttest.Request) bool {
+		return req.URL == "https://api.github.com/users/missing" && req.HasHeader("Accept", "application/json")
+	})
+}
+
+func TestSendingWithoutTheApplicationsContextPanics(t *testing.T) {
+	defer func() {
+		if p := fmt.Sprint(recover()); !strings.HasPrefix(p, "httpclient.Post needs the application's context") {
+			t.Errorf("got the panic %q", p)
+		}
+	}()
+
+	_, _ = httpclient.JSON(map[string]string{"text": "down"}).Post(t.Context(), "https://alerts.example.com")
 }
 
 func TestStreamedFakesCarryEvents(t *testing.T) {

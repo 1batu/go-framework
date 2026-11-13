@@ -2,9 +2,11 @@ package processtest_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/process"
 	"github.com/laravel/go-framework/processtest"
@@ -33,7 +36,7 @@ func (r *recorder) Errorf(format string, args ...any) {
 
 // current is a handler that shows the deployed commit.
 func current(r *web.Request) *web.Response {
-	res, err := r.Process().EnsureSuccessful().Run(r.Context(), "git", "log", "-1", "--format=%h %s")
+	res, err := process.EnsureSuccessful().Run(r, "git", "log", "-1", "--format=%h %s")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -41,8 +44,20 @@ func current(r *web.Request) *web.Response {
 	return web.Text(res.Output)
 }
 
+// pull is a command that pulls the release with the application's runner.
+type pull struct{}
+
+func (pull) Name() string        { return "deploy:pull" }
+func (pull) Description() string { return "Pull the release" }
+
+func (pull) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+	_, err := process.Dir("releases").EnsureSuccessful().Run(ctx, "git", "pull")
+
+	return err
+}
+
 func app(t *testing.T, fakes ...laraveltest.Option) *laraveltest.Client {
-	return laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+	return laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Commands: []laravel.Command{pull{}}, Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Get("/deploys/current", current)
 	}}}, fakes...)
 }
@@ -71,7 +86,7 @@ func TestCommandsAndTestsReachTheSameFake(t *testing.T) {
 	processes := processtest.New(t).Respond("git pull", processtest.Result{ErrorOutput: "fatal: not a git repository\n", ExitCode: 128})
 	client := app(t, processes)
 
-	_, err := client.App().Process().EnsureSuccessful().Run(t.Context(), "git", "pull")
+	_, err := process.EnsureSuccessful().Run(client.Context(), "git", "pull")
 
 	var failed *process.ExitError
 	if !errors.As(err, &failed) || failed.Result.ExitCode != 128 {
@@ -81,7 +96,21 @@ func TestCommandsAndTestsReachTheSameFake(t *testing.T) {
 		t.Errorf("got %q", err.Error())
 	}
 	client.Get("/deploys/current").AssertOK()
-	processes.AssertRanInOrder("git pull", "git log -1 '--format=%h %s'")
+	client.Command("deploy:pull").AssertFailed()
+	processes.AssertRanInOrder("git pull", "git log -1 '--format=%h %s'", "git pull")
+	processes.AssertRanWhere(func(cmd *process.Command) bool {
+		return cmd.String() == "git pull" && filepath.Base(cmd.Dir) == "releases"
+	})
+}
+
+func TestRunningWithoutTheApplicationsContextPanics(t *testing.T) {
+	defer func() {
+		if p := fmt.Sprint(recover()); !strings.HasPrefix(p, "process.Run needs the application's context") {
+			t.Errorf("got the panic %q", p)
+		}
+	}()
+
+	_, _ = process.Dir("releases").Run(t.Context(), "git", "pull")
 }
 
 func TestTheFirstMatchingPatternAnswers(t *testing.T) {

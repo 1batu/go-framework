@@ -21,7 +21,7 @@ import (
 //	}
 //
 //	func users(ctx context.Context, app *laravel.App) error {
-//		password, err := app.Hasher().Make("password")
+//		password, err := hash.Make(ctx, "password")
 //		if err != nil {
 //			return err
 //		}

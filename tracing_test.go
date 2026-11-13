@@ -24,6 +24,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/httpclienttest"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
@@ -100,7 +101,7 @@ func TestARequestIsASpanWithTheWorkItDoesInside(t *testing.T) {
 				if _, _, err := r.Cache().Get[string](r.Context(), "post:7"); err != nil {
 					return web.Fail(err)
 				}
-				if _, err := r.HTTP().Get(r.Context(), "https://api.example.com/posts/7?key=secret"); err != nil {
+				if _, err := httpclient.Get(r, "https://api.example.com/posts/7?key=secret"); err != nil {
 					return web.Fail(err)
 				}
 

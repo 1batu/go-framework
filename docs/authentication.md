@@ -186,6 +186,7 @@ package registrations
 
 import (
 	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
@@ -214,7 +215,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	hashed, err := r.Hasher().Make(form.Password)
+	hashed, err := hash.Make(r, form.Password)
 	if err != nil {
 		return web.Fail(err)
 	}

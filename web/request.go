@@ -18,15 +18,11 @@ import (
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
-	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
-	"github.com/laravel/go-framework/hash"
-	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
-	"github.com/laravel/go-framework/process"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/session"
@@ -205,12 +201,6 @@ func (r *Request) Cache() *cache.Cache {
 	r.state.kernel.init()
 
 	return r.state.kernel.Cache
-}
-
-// Encrypter returns the application's encrypter. It fails when the
-// application has no valid key.
-func (r *Request) Encrypter() (*crypt.Encrypter, error) {
-	return r.state.kernel.Encrypter()
 }
 
 // URLs returns a generator for URLs on the host this request arrived at.
@@ -713,14 +703,6 @@ func (r *Request) Mailer() *mail.Mailer {
 	return r.state.kernel.Mailer
 }
 
-// Hasher returns the application's password hasher, which hashes with the
-// rounds that BCRYPT_ROUNDS sets:
-//
-//	hashed, err := r.Hasher().Make(form.Password)
-func (r *Request) Hasher() hash.Hasher {
-	return hash.Hasher{Rounds: config.From(r).Hashing.Rounds}
-}
-
 // Queue returns the application's queue, which dispatches jobs to a
 // worker:
 //
@@ -738,20 +720,4 @@ func (r *Request) Notifier() *notification.Notifier {
 	r.state.kernel.init()
 
 	return r.state.kernel.Notifier
-}
-
-// HTTP returns the application's HTTP client, which sends requests to
-// other services' APIs:
-//
-//	res, err := r.HTTP().Token(token).AcceptJSON().Get(r.Context(), "https://api.github.com/user")
-func (r *Request) HTTP() *httpclient.Client {
-	return r.state.kernel.HTTPClient()
-}
-
-// Process returns the application's process runner, which runs other
-// programs:
-//
-//	res, err := r.Process().EnsureSuccessful().Run(r.Context(), "git", "log", "-1", "--format=%h")
-func (r *Request) Process() *process.Runner {
-	return r.state.kernel.ProcessRunner()
 }

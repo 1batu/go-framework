@@ -27,7 +27,7 @@ func (e Event) JSON(dst any) error {
 // Events returns the server-sent events in body, each once it's complete,
 // such as from a streamed response:
 //
-//	res, err := r.HTTP().Token(key).JSON(payload).EnsureSuccessful().Stream(ctx, http.MethodPost, "https://api.openai.com/v1/chat/completions")
+//	res, err := httpclient.Token(key).JSON(payload).EnsureSuccessful().Stream(ctx, http.MethodPost, "https://api.openai.com/v1/chat/completions")
 //	if err != nil {
 //		return web.Fail(err)
 //	}

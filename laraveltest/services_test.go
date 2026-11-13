@@ -14,7 +14,8 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-// alerts posts alerts to a webhook with the application's HTTP client.
+// alerts posts alerts to a webhook with a client that sends with the
+// application's.
 type alerts struct {
 	URL   string
 	Tries int
@@ -22,7 +23,7 @@ type alerts struct {
 }
 
 func (a alerts) post(ctx context.Context, text string) error {
-	_, err := a.HTTP.EnsureSuccessful().JSON(map[string]any{"text": text, "tries": a.Tries}).Post(ctx, a.URL)
+	_, err := a.HTTP.JSON(map[string]any{"text": text, "tries": a.Tries}).Post(ctx, a.URL)
 
 	return err
 }
@@ -40,7 +41,7 @@ func newServices(env *config.Env, app *laravel.App) appServices {
 	return appServices{Alerts: alerts{
 		URL:   env.String("ALERTS_URL", "https://alerts.example.com/default"),
 		Tries: env.Int("ALERTS_TRIES", 1),
-		HTTP:  app.HTTP(),
+		HTTP:  httpclient.EnsureSuccessful(),
 	}}
 }
 

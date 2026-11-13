@@ -31,12 +31,13 @@ Tests that use [`laraveltest.Config`](testing.md), as the skeleton's do, hash wi
 <a name="hashing-passwords"></a>
 ### Hashing passwords
 
-A handler hashes a password with the application's hasher, which `r.Hasher()` returns. Its `Make` method returns the hash to store in your users table. This sign-up handler hashes the password from its form and creates the user:
+`hash.Make` hashes a password with the rounds that `BCRYPT_ROUNDS` sets. It finds your application's settings in the context, so a handler passes `r`. It returns the hash to store in your users table. This sign-up handler hashes the password from its form and creates the user:
 
 ```go
 package registrations
 
 import (
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
@@ -65,7 +66,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	hashed, err := r.Hasher().Make(form.Password)
+	hashed, err := hash.Make(r, form.Password)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -79,7 +80,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Code that runs outside a request, such as a [command](console.md) or a [seeder](seeding.md), uses the application's hasher too: `app.Hasher().Make(password)`.
+Code that runs outside a request, such as a [command](console.md) or a [seeder](seeding.md), passes the `ctx` it received: `hash.Make(ctx, password)`.
 
 <a name="password-length"></a>
 #### Password length
@@ -106,7 +107,7 @@ To log a user in, use [`auth.Attempt`](authentication.md#attempting-a-login) ins
 <a name="determining-if-a-password-needs-to-be-rehashed"></a>
 ### Determining if a password needs to be rehashed
 
-`NeedsRehash` tells you when a hash was made with different rounds from your configuration. Hash the password again right after `Check` accepts it, while you still have the plain text:
+`hash.NeedsRehash` tells you when a hash was made with different rounds from your configuration. Hash the password again right after `Check` accepts it, while you still have the plain text:
 
 ```go
 import (
@@ -116,8 +117,8 @@ import (
 )
 
 if hash.Check(form.Password, user.Password) {
-	if r.Hasher().NeedsRehash(user.Password) {
-		hashed, err := r.Hasher().Make(form.Password)
+	if hash.NeedsRehash(r, user.Password) {
+		hashed, err := hash.Make(r, form.Password)
 		if err != nil {
 			return web.Fail(err)
 		}

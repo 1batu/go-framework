@@ -139,11 +139,6 @@ func TestTheAppsEncrypterUsesTheApplicationKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encrypter, err := app.Encrypter()
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	old, err := crypt.New(previous, cfg.App.Cipher)
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +147,7 @@ func TestTheAppsEncrypterUsesTheApplicationKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if value, err := encrypter.DecryptString(payload); err != nil || value != "secret" {
+	if value, err := crypt.DecryptString(app.Context(t.Context()), payload); err != nil || value != "secret" {
 		t.Errorf("a value encrypted with a previous key decrypts to %q, %v", value, err)
 	}
 
@@ -162,8 +157,8 @@ func TestTheAppsEncrypterUsesTheApplicationKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := keyless.Encrypter(); !errors.Is(err, crypt.ErrMissingKey) {
-		t.Errorf("Encrypter without APP_KEY returned %v, want crypt.ErrMissingKey", err)
+	if _, err := crypt.EncryptString(keyless.Context(t.Context()), "secret"); !errors.Is(err, crypt.ErrMissingKey) {
+		t.Errorf("EncryptString without APP_KEY returned %v, want crypt.ErrMissingKey", err)
 	}
 }
 

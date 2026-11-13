@@ -37,7 +37,6 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
-	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/internal/scope"
@@ -147,8 +146,10 @@ type Options struct {
 	Jobs []any
 	// Services builds the application's own services, such as the clients
 	// of the APIs it calls. [New] calls it once, after the application's
-	// own services exist, with the application's environment, so a service
-	// may hold the application's HTTP client. The skeleton builds them in
+	// own services exist, with the application's environment. A service
+	// may hold a client that a function of package httpclient started,
+	// which sends each request with the client of the application in the
+	// request's ctx, so fakes answer it in tests. The skeleton builds them in
 	// package services and passes the constructor through [BuildServices],
 	// and its services.From returns them from a context with [ServicesOf],
 	// so a handler reaches them as services.From(r), and a job, command, or
@@ -171,11 +172,11 @@ type Options struct {
 	// as notificationtest.Fake does in tests. Nil sends them.
 	Notifications notification.Recorder
 
-	// HTTP configures the application's HTTP client, which r.HTTP() and
-	// app.HTTP() return. It receives Laravel's client, and returns the one
-	// the application uses, such as one with a shorter timeout or hooks.
-	// Start from the client it receives, so fakes still answer its
-	// requests in tests.
+	// HTTP configures the application's HTTP client, which package
+	// httpclient's functions send with. It receives Laravel's client, and
+	// returns the one the application uses, such as one with a shorter
+	// timeout or hooks. Start from the client it receives, so fakes still
+	// answer its requests in tests.
 	HTTP func(client *httpclient.Client) *httpclient.Client
 	// HTTPFake answers the application's outgoing HTTP requests in place
 	// of the network, as httpclienttest.Fake does in tests.
@@ -554,21 +555,6 @@ func (a *App) Mailer() *mail.Mailer {
 	return a.kernel.Mailer
 }
 
-// Hasher returns the application's password hasher, for code that runs
-// outside a request, such as a command or a seeder. Handlers use
-// [web.Request.Hasher].
-func (a *App) Hasher() hash.Hasher {
-	return hash.Hasher{Rounds: a.kernel.Config.Hashing.Rounds}
-}
-
-// Encrypter returns the application's encrypter, for code that runs
-// outside a request, such as a command or a job. Handlers use
-// [web.Request.Encrypter]. It fails when the application has no APP_KEY,
-// or one that isn't valid for its cipher.
-func (a *App) Encrypter() (*crypt.Encrypter, error) {
-	return a.kernel.Encrypter()
-}
-
 // Queue returns the application's queue, for code that runs outside a
 // request, such as a command or a job. Handlers use [web.Request.Queue].
 func (a *App) Queue() *queue.Queue {
@@ -612,19 +598,6 @@ func ServicesOf[T any](ctx context.Context) T {
 		}
 	}
 	panic(fmt.Sprintf("laravel: the application has no services of type %s: build them in laravel.Options.Services, or install the package that registers them in laravel.Options.Packages", reflect.TypeFor[T]()))
-}
-
-// HTTP returns the application's HTTP client, for code that runs outside a
-// request, such as a command or a job. Handlers use [web.Request.HTTP].
-func (a *App) HTTP() *httpclient.Client {
-	return a.kernel.HTTPClient()
-}
-
-// Process returns the application's process runner, for code that runs
-// outside a request, such as a command or a job. Handlers use
-// [web.Request.Process].
-func (a *App) Process() *process.Runner {
-	return a.kernel.ProcessRunner()
 }
 
 // errNoDatabase is the error of every query in an application without

@@ -30,6 +30,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/internal/scope"
@@ -199,6 +200,22 @@ func (a application) Connection(name string) *db.DB {
 
 func (a application) Events() *event.Dispatcher {
 	return a.k.Events
+}
+
+func (a application) HTTP() *httpclient.Client {
+	return a.k.HTTPClient()
+}
+
+func (a application) Process() *process.Runner {
+	return a.k.ProcessRunner()
+}
+
+func (a application) Hasher() hash.Hasher {
+	return hash.Hasher{Rounds: a.k.config().Hashing.Rounds}
+}
+
+func (a application) Encrypter() (*crypt.Encrypter, error) {
+	return a.k.Encrypter()
 }
 
 func (k *Kernel) logger() *slog.Logger {

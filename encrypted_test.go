@@ -67,15 +67,11 @@ func TestHandlersEncryptColumnsWithTheApplicationsKey(t *testing.T) {
 
 	client.PutJSON(fmt.Sprintf("/api/vaults/%d", vault.ID), map[string]string{"token": "ghp_new"}).AssertOK().AssertJSON(map[string]string{"token": "ghp_new"})
 
-	encrypter, err := client.App().Encrypter()
-	if err != nil {
-		t.Fatal(err)
-	}
 	var stored string
 	if err := db.From(client.Context()).SelectOne(t.Context(), &stored, "select token from vaults where id = ?", vault.ID); err != nil {
 		t.Fatal(err)
 	}
-	if token, err := encrypter.DecryptString(stored); err != nil || token != "ghp_new" {
+	if token, err := crypt.DecryptString(client.Context(), stored); err != nil || token != "ghp_new" {
 		t.Errorf("the application's key decrypts the column to %q, %v", token, err)
 	}
 

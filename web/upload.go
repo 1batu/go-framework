@@ -60,7 +60,7 @@ func (u *Upload) detect() *mimetype.MIME {
 // Attachment returns the file as an attachment for an outgoing request,
 // sent with its original name and the content type its bytes show:
 //
-//	res, err := r.HTTP().Attach("photo", form.Photo.Attachment()).Post(r.Context(), "https://storage.example.com/photos")
+//	res, err := httpclient.Attach("photo", form.Photo.Attachment()).Post(r, "https://storage.example.com/photos")
 //
 // Send it while you handle the request it came with, because the file is
 // deleted once that request is done.
