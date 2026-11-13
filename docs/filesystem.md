@@ -87,20 +87,7 @@ AWS_URL=https://cdn.example.com
 
 `AWS_URL` is the start of the disk's [public URLs](#file-urls), such as your CDN's URL. Your bucket's policy decides who may download its files. Laravel never changes a file's permissions, so a public URL to a file in a private bucket doesn't make the file downloadable.
 
-For Cloudflare R2, create an API token with access to the bucket, and use your account's endpoint. R2 takes the region `auto`:
-
-```ini
-FILESYSTEM_DISK=s3
-
-AWS_ACCESS_KEY_ID=your-r2-access-key-id
-AWS_SECRET_ACCESS_KEY=your-r2-secret-access-key
-AWS_DEFAULT_REGION=auto
-AWS_BUCKET=your-bucket
-AWS_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
-AWS_URL=https://pub-<HASH>.r2.dev
-```
-
-Set `AWS_URL` to the bucket's public URL, its `r2.dev` address or a custom domain you've connected, so `URL` returns links that browsers can open. [Temporary URLs](#temporary-urls) are signed for R2's API, so they point at the `AWS_ENDPOINT` host rather than `AWS_URL`, and they work on a private bucket. To let browsers upload to a `TemporaryUploadURL`, add a CORS rule to the bucket in Cloudflare's dashboard that allows `PUT` from your application's origin, with the `Content-Type` header.
+For Cloudflare R2, set `AWS_ENDPOINT` to your account's endpoint, `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, and `AWS_DEFAULT_REGION` to `auto`.
 
 To add another S3 disk, such as a second bucket, add a `config.S3Disk` in your options' [`configure` function](configuration.md#changing-laravels-configuration), and read its keys from its `env`:
 
