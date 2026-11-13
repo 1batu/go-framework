@@ -1031,7 +1031,7 @@ func checkRow(ctx context.Context, row []string) (validation.Errors, error) {
 <a name="testing"></a>
 ## Testing
 
-`AssertInvalid` checks that validation failed for each of the fields, whether the response is a `422` or a redirect back to a form, and `AssertInvalidMessage` checks that one of a field's messages contains the text. `AssertValid` checks that validation passed. For a form that puts its errors in a [named bag](#pages-with-several-forms), check them with `AssertInvalidIn("login", "email")`:
+`AssertInvalid` checks that validation failed for each of the fields, whether the response is a `422` or a redirect back to a form, and `AssertInvalidMessage` checks that one of a field's messages contains the text. `AssertValid` checks that validation passed. For a form that puts its errors in a [named bag](#pages-with-several-forms), check them with `AssertInvalidIn("login", "email")`, `AssertInvalidMessageIn`, and `AssertValidIn("login")`, because `AssertInvalid`, `AssertInvalidMessage`, and `AssertValid` read only the default bag:
 
 ```go
 package posts_test

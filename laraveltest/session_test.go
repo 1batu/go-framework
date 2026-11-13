@@ -2,6 +2,7 @@ package laraveltest_test
 
 import (
 	"fmt"
+	"net/url"
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
@@ -9,6 +10,8 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -59,4 +62,43 @@ func TestWithSessionKeepsUpWhenTheSessionIsRegenerated(t *testing.T) {
 	client.Post("/login", nil).AssertNoContent()
 
 	client.Get("/cart").AssertSee("coupon=WELCOME10")
+}
+
+type noteForm struct {
+	Body string `json:"body"`
+}
+
+func (noteForm) Rules() validation.Rules {
+	return validation.Rules{"body": {rule.Required}}
+}
+
+func TestTheInAssertionsCheckTheNamedBag(t *testing.T) {
+	options := laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+		route.Post("/notes", func(r *web.Request) *web.Response {
+			var form noteForm
+			if err := r.ValidateIn("note", &form); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Redirect("/")
+		})
+		route.Get("/", func(*web.Request) *web.Response { return web.Text("home") })
+	}}}
+
+	client := laraveltest.New(t, options)
+	client.Post("/notes", url.Values{"body": {"Hello"}}).AssertValidIn("note").AssertValid()
+	client.Post("/notes", url.Values{}).
+		AssertInvalidIn("note", "body").
+		AssertInvalidMessageIn("note", "body", "is required").
+		AssertValid("body")
+
+	failing := &recorder{TB: t}
+	laraveltest.New(failing, options).Post("/notes", url.Values{}).
+		AssertValidIn("note").
+		AssertValidIn("note", "body").
+		AssertInvalidMessage("body", "is required").
+		AssertInvalidMessageIn("note", "body", "too long")
+	if len(failing.failures) != 4 {
+		t.Errorf("the assertions reported %d failures, want 4: %q", len(failing.failures), failing.failures)
+	}
 }

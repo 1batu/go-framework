@@ -15,6 +15,7 @@
 package queuetest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -278,16 +279,18 @@ type Result struct {
 	queue.Attempted
 }
 
-// Attempt runs one attempt of job through its middleware, as a worker
-// would, and returns how it ended. It doesn't retry the job, run its Failed
-// method, or dispatch the jobs it chains:
+// Attempt runs one attempt of job on the application that ctx carries,
+// through its middleware, as a worker would, and returns how it ended. It
+// doesn't retry the job, run its Failed method, or dispatch the jobs it
+// chains. The job runs as a worker runs it, without ctx's user or
+// transaction, and ends with the test:
 //
-//	queuetest.Attempt(t, queue.From(ctx), jobs.ProcessPodcast{PodcastID: podcast.ID}).
+//	queuetest.Attempt(t, ctx, jobs.ProcessPodcast{PodcastID: podcast.ID}).
 //		AssertReleasedAfter(30 * time.Second)
 //
 // In a test of an application, laraveltest's client.Attempt runs a job on
 // the application under test.
-func Attempt(t testing.TB, q *queue.Queue, job any, options ...AttemptOption) *Result {
+func Attempt(t testing.TB, ctx context.Context, job any, options ...AttemptOption) *Result {
 	t.Helper()
 
 	o := attemptOptions{number: 1}
@@ -295,7 +298,7 @@ func Attempt(t testing.TB, q *queue.Queue, job any, options ...AttemptOption) *R
 		option(&o)
 	}
 
-	return &Result{t: t, Attempted: q.Attempt(t.Context(), job, o.number, o.batch)}
+	return &Result{t: t, Attempted: queue.From(ctx).Attempt(t.Context(), job, o.number, o.batch)}
 }
 
 func (r *Result) expect(outcome queue.Outcome) bool {

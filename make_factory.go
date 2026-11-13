@@ -96,7 +96,7 @@ func (a *App) makeFactory(c *console.Console, name string) error {
 	if err != nil {
 		return err
 	}
-	_, err = out.Write(factoryStub(module, name, factoryFields(model), parents))
+	_, err = out.Write(factoryStub(module, name, factoryFields(model, firstConstants(files)), parents))
 	if err := errors.Join(err, out.Close()); err != nil {
 		return err
 	}
@@ -189,9 +189,10 @@ func findType(files []*ast.File, name string) ast.Expr {
 // factoryFields returns the columns of model that a factory fills: each
 // exported column but the key, the timestamps, foreign keys, a morph_to
 // relationship's type column, and columns that may be NULL or have a
-// default, with a fake value for its name and type. Other fields are left
-// for the developer.
-func factoryFields(model *ast.StructType) []factoryField {
+// default, with a fake value for its name and type. A field of a type that
+// the models package declares constants of, such as a status, gets the first
+// constant. Other fields are left for the developer.
+func factoryFields(model *ast.StructType, constants map[string]string) []factoryField {
 	morphTypes := map[string]bool{}
 	for _, field := range model.Fields.List {
 		if field.Tag == nil {
@@ -218,13 +219,48 @@ func factoryFields(model *ast.StructType) []factoryField {
 			if !name.IsExported() || foreignKey || morphTypes[name.Name] || name.Name == "CreatedAt" || name.Name == "UpdatedAt" {
 				continue
 			}
-			if value := fakeValue(name.Name, types.ExprString(field.Type)); value != "" {
+			typ := types.ExprString(field.Type)
+			value := fakeValue(name.Name, typ)
+			if constant, ok := constants[typ]; ok {
+				value = "models." + constant
+			}
+			if value != "" {
 				fields = append(fields, factoryField{name.Name, value})
 			}
 		}
 	}
 
 	return fields
+}
+
+// firstConstants returns, for each type that files declare constants of, the
+// name of its first exported constant in source order, such as Draft for a
+// PostStatus.
+func firstConstants(files []*ast.File) map[string]string {
+	first := map[string]string{}
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				value := spec.(*ast.ValueSpec)
+				typ, ok := value.Type.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if _, seen := first[typ.Name]; seen {
+					continue
+				}
+				if i := slices.IndexFunc(value.Names, (*ast.Ident).IsExported); i >= 0 {
+					first[typ.Name] = value.Names[i].Name
+				}
+			}
+		}
+	}
+
+	return first
 }
 
 // fakeValue returns the Go expression of a fake value for a field, or ""
