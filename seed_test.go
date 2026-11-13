@@ -19,8 +19,8 @@ func insertUser(name string) func(ctx context.Context) error {
 	}
 }
 
-var userTable = db.Migration{Name: "2026_11_10_120000_create_users_table", Run: func(ctx context.Context, tx *db.DB) error {
-	return tx.Schema().Create(ctx, "users", func(table *db.Blueprint) {
+var userTable = db.Migration{Name: "2026_11_10_120000_create_users_table", Run: func(ctx context.Context) error {
+	return db.Schema(ctx).Create(ctx, "users", func(table *db.Blueprint) {
 		table.ID()
 		table.String("name").Unique()
 	})

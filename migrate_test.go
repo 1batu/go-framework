@@ -24,9 +24,9 @@ import (
 	"github.com/laravel/go-framework/db/sqlite"
 )
 
-func createTable(name string) func(ctx context.Context, tx *db.DB) error {
-	return func(ctx context.Context, tx *db.DB) error {
-		return tx.Schema().Create(ctx, name, func(table *db.Blueprint) { table.ID() })
+func createTable(name string) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		return db.Schema(ctx).Create(ctx, name, func(table *db.Blueprint) { table.ID() })
 	}
 }
 
@@ -269,9 +269,9 @@ func TestMakeMigrationWritesTheFileAndListsIt(t *testing.T) {
 		return string(source)
 	}
 	for glob, want := range map[string]string{
-		"*_create_flights_table.go":        "func createFlightsTable(ctx context.Context, tx *db.DB) error {\n\treturn tx.Schema().Create(ctx, \"flights\", func(table *db.Blueprint) {\n\t\ttable.ID()\n\t\ttable.Timestamps()\n\t})\n}\n",
-		"*_add_status_to_flights_table.go": "func addStatusToFlightsTable(ctx context.Context, tx *db.DB) error {\n\treturn tx.Schema().Alter(ctx, \"flights\", func(table *db.Blueprint) {\n\t})\n}\n",
-		"*_backfill_statuses.go":           "func backfillStatuses(ctx context.Context, tx *db.DB) error {\n\treturn nil\n}\n",
+		"*_create_flights_table.go":        "func createFlightsTable(ctx context.Context) error {\n\treturn db.Schema(ctx).Create(ctx, \"flights\", func(table *db.Blueprint) {\n\t\ttable.ID()\n\t\ttable.Timestamps()\n\t})\n}\n",
+		"*_add_status_to_flights_table.go": "func addStatusToFlightsTable(ctx context.Context) error {\n\treturn db.Schema(ctx).Alter(ctx, \"flights\", func(table *db.Blueprint) {\n\t})\n}\n",
+		"*_backfill_statuses.go":           "func backfillStatuses(ctx context.Context) error {\n\treturn nil\n}\n",
 	} {
 		if source := contents(glob); !strings.HasPrefix(source, "package migrations\n") || !strings.HasSuffix(source, want) {
 			t.Errorf("%s is:\n%s\nwant it to end with:\n%s", glob, source, want)

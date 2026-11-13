@@ -88,8 +88,8 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func addSocialLoginToUsersTable(ctx context.Context, tx *db.DB) error {
-	return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
+func addSocialLoginToUsersTable(ctx context.Context) error {
+	return db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
 		table.String("password").Nullable().Change()
 		table.String("provider").Nullable()
 		table.String("provider_id").Nullable()

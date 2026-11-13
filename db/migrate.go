@@ -19,8 +19,8 @@ import (
 //		{Name: "2026_11_10_120000_create_posts_table", Run: createPostsTable},
 //	}
 //
-//	func createPostsTable(ctx context.Context, tx *db.DB) error {
-//		return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+//	func createPostsTable(ctx context.Context) error {
+//		return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
 //			table.ID()
 //			table.String("title")
 //			table.Timestamps()
@@ -30,13 +30,13 @@ type Migration struct {
 	// Name identifies the migration in the migrations table. Names start
 	// with the time the migration was made, so they sort in that order.
 	Name string
-	// Run makes the migration's changes. Its tx is a transaction that also
-	// records the migration, so a migration that fails leaves neither its
-	// changes nor its record behind. Its ctx is in tx, so queries and model
-	// writes that run with ctx join it. MySQL and MariaDB commit a transaction
-	// when a statement changes a table, though, so on those a failed
-	// migration can leave its earlier changes.
-	Run func(ctx context.Context, tx *DB) error
+	// Run makes the migration's changes. Its ctx carries a transaction that
+	// also records the migration, so [Schema], queries, and model writes
+	// that run with ctx join it, and a migration that fails leaves neither
+	// its changes nor its record behind. MySQL and MariaDB commit a
+	// transaction when a statement changes a table, though, so on those a
+	// failed migration can leave its earlier changes.
+	Run func(ctx context.Context) error
 	// NoTransaction runs the migration on the connection pool instead, for
 	// statements that can't run in a transaction, such as a PostgreSQL index
 	// built concurrently. Each statement commits on its own, and the
@@ -82,7 +82,7 @@ func (m Migrator) Migrate(ctx context.Context) (int, error) {
 }
 
 // Fresh drops every table and view in the database, as
-// [Schema.DropAllTables] does, then runs every migration.
+// [SchemaBuilder.DropAllTables] does, then runs every migration.
 func (m Migrator) Fresh(ctx context.Context) (int, error) {
 	unlock, err := m.lock(ctx)
 	if err != nil {
@@ -143,7 +143,7 @@ func (m Migrator) run(ctx context.Context, migration Migration, batch int) error
 	}
 
 	if migration.NoTransaction {
-		if err := migration.Run(m.DB.Context(ctx), m.DB); err != nil {
+		if err := migration.Run(m.DB.Context(ctx)); err != nil {
 			return err
 		}
 
@@ -167,7 +167,7 @@ func (m Migrator) run(ctx context.Context, migration Migration, batch int) error
 		if done, err := Table(migrationsTable).On(tx).Where("migration", "=", migration.Name).Exists(ctx); err != nil || done {
 			return cmp.Or(err, errRanElsewhere)
 		}
-		if err := migration.Run(tx.Context(ctx), tx); err != nil {
+		if err := migration.Run(tx.Context(ctx)); err != nil {
 			return err
 		}
 

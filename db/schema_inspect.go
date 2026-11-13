@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// A TableInfo is a table that [Schema.Tables] found.
+// A TableInfo is a table that [SchemaBuilder.Tables] found.
 type TableInfo struct {
 	Name string
 	// Schema is the PostgreSQL schema or the MySQL database the table is
@@ -15,7 +15,7 @@ type TableInfo struct {
 	Schema string
 }
 
-// A ViewInfo is a view that [Schema.Views] found.
+// A ViewInfo is a view that [SchemaBuilder.Views] found.
 type ViewInfo struct {
 	Name   string
 	Schema string
@@ -24,7 +24,7 @@ type ViewInfo struct {
 	Definition string
 }
 
-// A ColumnInfo is a column that [Schema.Columns] found.
+// A ColumnInfo is a column that [SchemaBuilder.Columns] found.
 type ColumnInfo struct {
 	Name string
 	// Type is the column's type as the database names it, such as
@@ -40,7 +40,7 @@ type ColumnInfo struct {
 	Comment string
 }
 
-// An IndexInfo is an index or a primary key that [Schema.Indexes] found.
+// An IndexInfo is an index or a primary key that [SchemaBuilder.Indexes] found.
 type IndexInfo struct {
 	// Name is the index's name. A SQLite table whose primary key is its
 	// integer primary key column has a primary key named primary.
@@ -52,7 +52,7 @@ type IndexInfo struct {
 	Primary bool
 }
 
-// A ForeignKeyInfo is a foreign key that [Schema.ForeignKeys] found.
+// A ForeignKeyInfo is a foreign key that [SchemaBuilder.ForeignKeys] found.
 type ForeignKeyInfo struct {
 	// Name is the constraint's name, or "" on SQLite, which doesn't keep
 	// one.
@@ -70,7 +70,7 @@ type ForeignKeyInfo struct {
 	OnDelete string
 }
 
-// A TypeInfo is a type that [Schema.Types] found.
+// A TypeInfo is a type that [SchemaBuilder.Types] found.
 type TypeInfo struct {
 	Name   string
 	Schema string
@@ -80,7 +80,7 @@ type TypeInfo struct {
 
 // Tables returns the database's tables, by name. On PostgreSQL they're the
 // tables in the schemas of the search path.
-func (s *Schema) Tables(ctx context.Context) ([]TableInfo, error) {
+func (s *SchemaBuilder) Tables(ctx context.Context) ([]TableInfo, error) {
 	query := map[Dialect]string{
 		Postgres: `select c.relname as name, n.nspname as schema from pg_class c join pg_namespace n on n.oid = c.relnamespace
 			where c.relkind in ('r', 'p') and n.nspname = any(current_schemas(false)) order by n.nspname, c.relname`,
@@ -97,7 +97,7 @@ func (s *Schema) Tables(ctx context.Context) ([]TableInfo, error) {
 }
 
 // Views returns the database's views, by name.
-func (s *Schema) Views(ctx context.Context) ([]ViewInfo, error) {
+func (s *SchemaBuilder) Views(ctx context.Context) ([]ViewInfo, error) {
 	query := map[Dialect]string{
 		Postgres: `select viewname as name, schemaname as schema, definition from pg_views
 			where schemaname = any(current_schemas(false)) order by schemaname, viewname`,
@@ -115,7 +115,7 @@ func (s *Schema) Views(ctx context.Context) ([]ViewInfo, error) {
 // Types returns the user-defined types of a PostgreSQL database, such as
 // its enums and domains, by name. Other databases have none, and return an
 // error.
-func (s *Schema) Types(ctx context.Context) ([]TypeInfo, error) {
+func (s *SchemaBuilder) Types(ctx context.Context) ([]TypeInfo, error) {
 	if s.db.dialect != Postgres {
 		return nil, errors.New("db: only PostgreSQL has user-defined types")
 	}
@@ -133,7 +133,7 @@ func (s *Schema) Types(ctx context.Context) ([]TypeInfo, error) {
 }
 
 // Columns returns the table's columns, in the table's order.
-func (s *Schema) Columns(ctx context.Context, table string) ([]ColumnInfo, error) {
+func (s *SchemaBuilder) Columns(ctx context.Context, table string) ([]ColumnInfo, error) {
 	var columns []ColumnInfo
 	var err error
 	switch s.dialect() {
@@ -158,7 +158,7 @@ func (s *Schema) Columns(ctx context.Context, table string) ([]ColumnInfo, error
 }
 
 // Indexes returns the table's indexes and its primary key, by name.
-func (s *Schema) Indexes(ctx context.Context, table string) ([]IndexInfo, error) {
+func (s *SchemaBuilder) Indexes(ctx context.Context, table string) ([]IndexInfo, error) {
 	var rows []struct {
 		Name    string
 		Columns string
@@ -216,19 +216,19 @@ func splitList(list string) []string {
 // HasIndex reports whether the table has an index with the name, or on the
 // columns in order:
 //
-//	tx.Schema().HasIndex(ctx, "users", "users_email_unique")
-//	tx.Schema().HasIndex(ctx, "users", "team_id", "created_at")
-func (s *Schema) HasIndex(ctx context.Context, table string, nameOrColumns ...string) (bool, error) {
+//	db.Schema(ctx).HasIndex(ctx, "users", "users_email_unique")
+//	db.Schema(ctx).HasIndex(ctx, "users", "team_id", "created_at")
+func (s *SchemaBuilder) HasIndex(ctx context.Context, table string, nameOrColumns ...string) (bool, error) {
 	return s.hasIndex(ctx, table, nameOrColumns, false)
 }
 
 // HasUnique reports whether the table has a unique index with the name, or
-// on the columns in order, as [Schema.HasIndex] does.
-func (s *Schema) HasUnique(ctx context.Context, table string, nameOrColumns ...string) (bool, error) {
+// on the columns in order, as [SchemaBuilder.HasIndex] does.
+func (s *SchemaBuilder) HasUnique(ctx context.Context, table string, nameOrColumns ...string) (bool, error) {
 	return s.hasIndex(ctx, table, nameOrColumns, true)
 }
 
-func (s *Schema) hasIndex(ctx context.Context, table string, nameOrColumns []string, unique bool) (bool, error) {
+func (s *SchemaBuilder) hasIndex(ctx context.Context, table string, nameOrColumns []string, unique bool) (bool, error) {
 	indexes, err := s.Indexes(ctx, table)
 	if err != nil {
 		return false, err
@@ -241,7 +241,7 @@ func (s *Schema) hasIndex(ctx context.Context, table string, nameOrColumns []str
 }
 
 // ForeignKeys returns the table's foreign keys.
-func (s *Schema) ForeignKeys(ctx context.Context, table string) ([]ForeignKeyInfo, error) {
+func (s *SchemaBuilder) ForeignKeys(ctx context.Context, table string) ([]ForeignKeyInfo, error) {
 	var rows []struct {
 		Name           string
 		Columns        string

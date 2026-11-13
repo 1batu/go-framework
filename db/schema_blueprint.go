@@ -7,12 +7,12 @@ import (
 	"github.com/laravel/go-framework/str"
 )
 
-// A Blueprint describes a table that [Schema.Create] creates or the changes
-// that [Schema.Alter] makes to one. Its methods add columns, indexes, and
+// A Blueprint describes a table that [SchemaBuilder.Create] creates or the changes
+// that [SchemaBuilder.Alter] makes to one. Its methods add columns, indexes, and
 // foreign keys, and Alter's drop and rename methods change what the table
 // already has:
 //
-//	err := tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+//	err := db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
 //		table.ID()
 //		table.ForeignID("user_id").Constrained().CascadeOnDelete()
 //		table.String("title")
@@ -300,7 +300,7 @@ func (b *Blueprint) Set(name string, values ...string) *Column {
 // Vector adds a column for an embedding with the number of dimensions,
 // which [Query.WhereVectorSimilarTo] searches. Vector columns run on
 // PostgreSQL with the pgvector extension, which
-// [Schema.EnsureVectorExtension] installs, and on MariaDB 11.7 or later.
+// [SchemaBuilder.EnsureVectorExtension] installs, and on MariaDB 11.7 or later.
 // [Column.Index] on a vector column adds a [Blueprint.VectorIndex].
 func (b *Blueprint) Vector(name string, dimensions int) *Column {
 	if b.dialect != Postgres && b.dialect != MariaDB {
@@ -839,7 +839,7 @@ func (c *Column) Index() *Column {
 }
 
 // Change makes the column replace the existing column of its name, in
-// [Schema.Alter]. List every modifier the column should keep: a nullable
+// [SchemaBuilder.Alter]. List every modifier the column should keep: a nullable
 // column that isn't marked Nullable again becomes not null.
 func (c *Column) Change() *Column {
 	if c.blueprint.creating {
@@ -993,7 +993,7 @@ func (f *ForeignKey) NullOnUpdate() *ForeignKey { return f.setOnUpdate("set null
 func (f *ForeignKey) NoActionOnUpdate() *ForeignKey { return f.setOnUpdate("no action") }
 
 // Deferrable lets a transaction delay the foreign key's check until it
-// commits, as [Schema.WithoutForeignKeyConstraints] does on PostgreSQL.
+// commits, as [SchemaBuilder.WithoutForeignKeyConstraints] does on PostgreSQL.
 // MySQL and MariaDB ignore it.
 func (f *ForeignKey) Deferrable() *ForeignKey {
 	f.deferrable = true

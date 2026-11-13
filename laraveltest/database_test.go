@@ -27,8 +27,8 @@ import (
 )
 
 var migrations = []db.Migration{
-	{Name: "2026_11_10_120000_create_laraveltest_flights_table", Run: func(ctx context.Context, tx *db.DB) error {
-		return tx.Schema().Create(ctx, "laraveltest_flights", func(table *db.Blueprint) {
+	{Name: "2026_11_10_120000_create_laraveltest_flights_table", Run: func(ctx context.Context) error {
+		return db.Schema(ctx).Create(ctx, "laraveltest_flights", func(table *db.Blueprint) {
 			table.ID()
 			table.String("name").Unique()
 			table.String("status").Nullable()
@@ -219,8 +219,8 @@ func TestRefreshDatabaseRebuildsACopyOfTheTestDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = db.Migrator{DB: stale, Migrations: []db.Migration{{Name: migrations[0].Name, Run: func(ctx context.Context, tx *db.DB) error {
-			return tx.Schema().Create(ctx, "laraveltest_flights", func(table *db.Blueprint) {
+		_, err = db.Migrator{DB: stale, Migrations: []db.Migration{{Name: migrations[0].Name, Run: func(ctx context.Context) error {
+			return db.Schema(ctx).Create(ctx, "laraveltest_flights", func(table *db.Blueprint) {
 				table.ID()
 				table.String("name")
 			})

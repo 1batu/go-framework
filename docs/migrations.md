@@ -50,8 +50,8 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createPostsTable(ctx context.Context, tx *db.DB) error {
-	return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+func createPostsTable(ctx context.Context) error {
+	return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
 		table.ID()
 		table.ForeignID("user_id").Constrained().CascadeOnDelete()
 		table.String("title")
@@ -63,7 +63,7 @@ func createPostsTable(ctx context.Context, tx *db.DB) error {
 }
 ```
 
-The schema builder guide covers every column type, index, and foreign key you can add. A migration may also run SQL with `tx.Exec`, or read and write rows with [`db.Table`](queries.md) or [models](models.md), such as to fill in a new column for existing rows. The migration's `ctx` carries `tx`, so queries and model writes that run with `ctx` join the migration's transaction.
+The schema builder guide covers every column type, index, and foreign key you can add. A migration may also run SQL with `db.Exec`, or read and write rows with [`db.Table`](queries.md) or [models](models.md), such as to fill in a new column for existing rows. The migration's `ctx` carries its transaction, so the schema builder, queries, and model writes that run with `ctx` all join it.
 
 Laravel records the migration in that same transaction. On PostgreSQL and SQLite, a failed migration leaves neither its changes nor its record behind, so you can fix the migration and run it again.
 
@@ -76,8 +76,8 @@ Migrations only run forward. There's no `down` function and no command that roll
 
 ```go
 // database/migrations/2026_11_12_090000_drop_posts_published_at.go
-func dropPostsPublishedAt(ctx context.Context, tx *db.DB) error {
-	return tx.Schema().Alter(ctx, "posts", func(table *db.Blueprint) {
+func dropPostsPublishedAt(ctx context.Context) error {
+	return db.Schema(ctx).Alter(ctx, "posts", func(table *db.Blueprint) {
 		table.DropColumn("published_at")
 	})
 }
@@ -98,17 +98,17 @@ var All = []db.Migration{
 }
 ```
 
-Its `tx` is then the connection pool, not a transaction:
+Its `ctx` then carries the connection pool, not a transaction:
 
 ```go
 // database/migrations/2026_11_10_160000_index_posts_slug.go
-func indexPostsSlug(ctx context.Context, tx *db.DB) error {
+func indexPostsSlug(ctx context.Context) error {
 	// A failed concurrent build leaves an invalid index behind, so drop it before trying again.
-	if _, err := tx.Exec(ctx, "drop index concurrently if exists posts_slug_index"); err != nil {
+	if _, err := db.Exec(ctx, "drop index concurrently if exists posts_slug_index"); err != nil {
 		return err
 	}
 
-	return tx.Schema().Alter(ctx, "posts", func(table *db.Blueprint) {
+	return db.Schema(ctx).Alter(ctx, "posts", func(table *db.Blueprint) {
 		table.Index("slug").Online()
 	})
 }
@@ -123,14 +123,14 @@ Most applications run on one database and can skip this section. A package's mig
 
 ```go
 // database/migrations/2026_11_11_090000_index_published_posts.go
-func indexPublishedPosts(ctx context.Context, tx *db.DB) error {
+func indexPublishedPosts(ctx context.Context) error {
 	sql := "create index posts_published_at_index on posts (published_at) where published_at is not null"
-	if dialect := tx.Dialect(); dialect == db.MySQL || dialect == db.MariaDB {
+	if dialect := db.From(ctx).Dialect(); dialect == db.MySQL || dialect == db.MariaDB {
 		// MySQL and MariaDB have no partial indexes, so they index every row.
 		sql = "create index posts_published_at_index on posts (published_at)"
 	}
 
-	_, err := tx.Exec(ctx, sql)
+	_, err := db.Exec(ctx, sql)
 
 	return err
 }
@@ -194,7 +194,7 @@ Migrations run on the default database, the one that `DATABASE_URL` names. When 
 go run . migrate --database reporting
 ```
 
-The command runs every migration in `All` on that connection, and keeps its own `migrations` table there, so each database records which migrations it has run. A migration runs on the `tx` it receives, so it changes whichever database the command chose.
+The command runs every migration in `All` on that connection, and keeps its own `migrations` table there, so each database records which migrations it has run. A migration runs on the connection its `ctx` carries, so it changes whichever database the command chose.
 
 <a name="running-migrations-in-production"></a>
 ### Running migrations in production

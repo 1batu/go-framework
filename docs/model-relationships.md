@@ -222,8 +222,8 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createPostTagTable(ctx context.Context, tx *db.DB) error {
-	return tx.Schema().Create(ctx, "post_tag", func(table *db.Blueprint) {
+func createPostTagTable(ctx context.Context) error {
+	return db.Schema(ctx).Create(ctx, "post_tag", func(table *db.Blueprint) {
 		table.ForeignID("post_id").Constrained().CascadeOnDelete()
 		table.ForeignID("tag_id").Constrained().CascadeOnDelete()
 
@@ -751,8 +751,8 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createCommentsTable(ctx context.Context, tx *db.DB) error {
-	return tx.Schema().Create(ctx, "comments", func(table *db.Blueprint) {
+func createCommentsTable(ctx context.Context) error {
+	return db.Schema(ctx).Create(ctx, "comments", func(table *db.Blueprint) {
 		table.ID()
 		table.Text("body")
 		table.Morphs("commentable")
@@ -980,8 +980,8 @@ func UpdateOwner(r *web.Request) *web.Response {
 Tags are a common use of a polymorphic many-to-many relationship. A post has many tags and a video has many tags, and each tag belongs to many posts and many videos. One `taggables` join table holds every link, with the tag's key and the type and key of the model it tags:
 
 ```go
-func createTaggablesTable(ctx context.Context, tx *db.DB) error {
-	return tx.Schema().Create(ctx, "taggables", func(table *db.Blueprint) {
+func createTaggablesTable(ctx context.Context) error {
+	return db.Schema(ctx).Create(ctx, "taggables", func(table *db.Blueprint) {
 		table.ForeignID("tag_id").Constrained().CascadeOnDelete()
 		table.Morphs("taggable")
 

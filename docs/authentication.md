@@ -70,8 +70,8 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createUsersTable(ctx context.Context, tx *db.DB) error {
-	return tx.Schema().Create(ctx, "users", func(table *db.Blueprint) {
+func createUsersTable(ctx context.Context) error {
+	return db.Schema(ctx).Create(ctx, "users", func(table *db.Blueprint) {
 		table.ID()
 		table.String("name")
 		table.String("email").Unique()

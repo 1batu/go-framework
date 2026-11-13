@@ -13,9 +13,9 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createTable(name string) func(ctx context.Context, tx *db.DB) error {
-	return func(ctx context.Context, tx *db.DB) error {
-		return tx.Schema().Create(ctx, name, func(table *db.Blueprint) {
+func createTable(name string) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
+		return db.Schema(ctx).Create(ctx, name, func(table *db.Blueprint) {
 			table.ID()
 			table.String("name").Nullable()
 		})
@@ -31,8 +31,8 @@ func TestMigrateRunsPendingMigrationsInNameOrderAndRecordsTheirBatch(t *testing.
 			// The posts migration refers to users, so it fails unless it
 			// runs second.
 			Migrations: []db.Migration{
-				{Name: "2026_11_10_120100_create_posts_table", Run: func(ctx context.Context, tx *db.DB) error {
-					return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+				{Name: "2026_11_10_120100_create_posts_table", Run: func(ctx context.Context) error {
+					return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
 						table.ID()
 						table.ForeignID("user_id").Constrained()
 					})
@@ -88,8 +88,8 @@ func TestAFailedMigrationLeavesNoRecord(t *testing.T) {
 		broken := errors.New("the backfill broke")
 		migrator := db.Migrator{DB: conn, Migrations: []db.Migration{
 			{Name: "2026_11_10_120000_create_users_table", Run: createTable("users")},
-			{Name: "2026_11_10_130000_create_flights_table", Run: func(ctx context.Context, tx *db.DB) error {
-				if err := createTable("flights")(ctx, tx); err != nil {
+			{Name: "2026_11_10_130000_create_flights_table", Run: func(ctx context.Context) error {
+				if err := createTable("flights")(ctx); err != nil {
 					return err
 				}
 
@@ -131,13 +131,13 @@ func TestMigrationsRunOnceWhenTwoProcessesMigrateAtOnce(t *testing.T) {
 		// A second run of a migration either adds a row to runs or fails to
 		// create a table that exists.
 		migration := func(name string) db.Migration {
-			return db.Migration{Name: name, Run: func(ctx context.Context, tx *db.DB) error {
+			return db.Migration{Name: name, Run: func(ctx context.Context) error {
 				if err := db.Table("runs").Insert(ctx, db.Values{"migration": name}); err != nil {
 					return err
 				}
 				time.Sleep(50 * time.Millisecond)
 
-				return createTable("table_"+name[len(name)-1:])(ctx, tx)
+				return createTable("table_" + name[len(name)-1:])(ctx)
 			}}
 		}
 		migrations := []db.Migration{migration("2026_11_10_120000_a"), migration("2026_11_10_120000_b")}
@@ -253,8 +253,8 @@ func TestFreshDropsEveryTableThenMigrates(t *testing.T) {
 func TestNoTransactionMigrationsRunOnThePool(t *testing.T) {
 	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, _ string) {
 		var inTransaction []bool
-		run := func(ctx context.Context, tx *db.DB) error {
-			inTransaction = append(inTransaction, tx.InTransaction())
+		run := func(ctx context.Context) error {
+			inTransaction = append(inTransaction, db.InTransaction(ctx))
 			return nil
 		}
 		migrator := db.Migrator{DB: conn, Migrations: []db.Migration{
@@ -275,12 +275,12 @@ func TestSQLiteMigrationsChangeTablesThatOthersReferTo(t *testing.T) {
 	conn := open(t, "sqlite:"+t.TempDir()+"/migrate.sqlite")
 	ctx := conn.Context(t.Context())
 	migrations := []db.Migration{
-		{Name: "2026_11_10_120000_create_tables", Run: func(ctx context.Context, tx *db.DB) error {
-			if err := createTable("users")(ctx, tx); err != nil {
+		{Name: "2026_11_10_120000_create_tables", Run: func(ctx context.Context) error {
+			if err := createTable("users")(ctx); err != nil {
 				return err
 			}
 
-			return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+			return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
 				table.ID()
 				table.ForeignID("user_id").Constrained().CascadeOnDelete()
 			})
@@ -297,8 +297,8 @@ func TestSQLiteMigrationsChangeTablesThatOthersReferTo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	migrations = append(migrations, db.Migration{Name: "2026_11_10_130000_require_names", Run: func(ctx context.Context, tx *db.DB) error {
-		return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
+	migrations = append(migrations, db.Migration{Name: "2026_11_10_130000_require_names", Run: func(ctx context.Context) error {
+		return db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
 			table.String("name").Length(100).Change()
 		})
 	}})

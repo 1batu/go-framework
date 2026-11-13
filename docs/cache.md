@@ -94,8 +94,8 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createCacheTable(ctx context.Context, tx *db.DB) error {
-	err := tx.Schema().Create(ctx, "cache", func(table *db.Blueprint) {
+func createCacheTable(ctx context.Context) error {
+	err := db.Schema(ctx).Create(ctx, "cache", func(table *db.Blueprint) {
 		table.String("key").Primary()
 		table.MediumText("value")
 		table.BigInteger("expiration").Index()
@@ -104,7 +104,7 @@ func createCacheTable(ctx context.Context, tx *db.DB) error {
 		return err
 	}
 
-	return tx.Schema().Create(ctx, "cache_locks", func(table *db.Blueprint) {
+	return db.Schema(ctx).Create(ctx, "cache_locks", func(table *db.Blueprint) {
 		table.String("key").Primary()
 		table.String("owner")
 		table.BigInteger("expiration").Index()
