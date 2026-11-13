@@ -1,6 +1,6 @@
 // Package view holds Laravel's helpers for views, which are templ
-// components. Each helper takes the context that templ gives every
-// component as ctx, and reads the request the view renders for:
+// components. Each helper reads the request the view renders for from the
+// context that templ gives every component as ctx:
 //
 //	templ Create(post models.Post) {
 //		<form method="POST" action={ urls.Route(ctx, "posts.update", "post", post.ID) }>
@@ -14,8 +14,9 @@
 //	}
 //
 // The helpers work in components that web.View and Request.RenderView
-// render. A mail view renders without a request, so the helpers panic in
-// it. Any view may build URLs with package urls, as in the example above.
+// render. A mail view, or a view that a job renders, has no request, so the
+// helpers panic in it. Any view may build URLs with package urls, as in the
+// example above, and read the configuration with config.From(ctx).
 package view
 
 import (
