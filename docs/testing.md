@@ -14,6 +14,7 @@
 - [Testing errors](#testing-errors)
 - [Testing the database](#testing-the-database)
     - [Refreshing the database](#refreshing-the-database)
+    - [Seeding the database](#seeding-the-database)
     - [Database assertions](#database-assertions)
 - [Testing commands](#testing-commands)
 - [Replacing dependencies](#replacing-dependencies)
@@ -421,7 +422,7 @@ options.Config.Database.URL = "postgres://postgres@127.0.0.1/blog_ci"
 client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 ```
 
-`go test ./...` runs a binary for each package at once, and each binary claims a copy of its own: `laravel_test_1`, `laravel_test_2`, and so on. Before its first test, a binary rebuilds its copy from all of your [migrations](migrations.md), so a migration you edit applies on the next run. Each client then runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests read and write through the transaction, so [`r.DB()`](database.md#running-queries) in your handlers sees what the test wrote. Keep two differences in mind:
+`go test ./...` runs a binary for each package at once, and each binary claims a copy of its own: `laravel_test_1`, `laravel_test_2`, and so on. The copies stay between runs, so your tests don't wait for the migrations every time. A package's tests use the copy they used last, and rebuild it from all of your [migrations](migrations.md) when the package's test binary has changed, which it does whenever you change your application's code or the package's tests. So a migration you edit applies on the next run. Each client then runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests read and write through the transaction, so [`r.DB()`](database.md#running-queries) in your handlers sees what the test wrote. Keep two differences in mind:
 
 - Auto-increment IDs keep counting from one test to the next, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
 - Create tables in migrations, not in tests. On MySQL, a statement such as `CREATE TABLE` commits the transaction.
@@ -455,6 +456,56 @@ func TestThePostPageShowsThePost(t *testing.T) {
 ```
 
 The skeleton has a factory for `User`. [Model factories](factories.md) shows how to write one for `Post`. To check that a model's row exists or is gone, use `AssertModelExists` and `AssertModelMissing`, which the [assertions below](#database-assertions) list. To write rows another way, such as with the [query builder](queries.md), use the client's `DB`, which returns the client's transaction.
+
+<a name="seeding-the-database"></a>
+### Seeding the database
+
+To give a test the rows that one of your [seeders](seeding.md) writes, call the client's `Seed` with the seeder's name. It runs in the client's transaction, so its rows disappear when the test ends, and with no names, it runs every seeder, as `db:seed` does:
+
+```go
+package routes_test
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/tests"
+)
+
+func TestTheArchiveListsEveryPost(t *testing.T) {
+	client := tests.New(t, laraveltest.RefreshDatabase)
+
+	client.Seed("posts").Get("/archive").AssertOK().AssertSee("Archive")
+}
+```
+
+When most of your tests need the same rows, such as your roles, seed each copy of the test database once instead. Add `laraveltest.SeedOnce` beside `RefreshDatabase` in `tests/tests.go`:
+
+```go
+// tests/tests.go
+package tests
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
+func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	with = append([]laraveltest.Option{laraveltest.RefreshDatabase, laraveltest.SeedOnce("roles")}, with...)
+
+	return laraveltest.New(t, bootstrap.Options(), with...)
+}
+```
+
+The seeders run right after the migrations rebuild a copy, and their rows are committed. Each test rolls back only its own changes, so every test starts with the seeded rows, including tests that count or list rows. Like the migrations, the seeders run again when the test binary changes. They run on your application as `bootstrap.Options` describes it, without the test's fakes.
+
+A package's tests share one copy, so every test of a package needs the same `SeedOnce`, which is why `tests.New` is the place for it. A test that passes other seeders fails and says which seeders the copy has. With a database URL that the test's configuration sets, and on SQLite, there are no copies, and the seeders run in each test's transaction.
+
+`Seed` and `SeedOnce` need `RefreshDatabase`, so a test can't write seed data to your development database.
 
 <a name="database-assertions"></a>
 ### Database assertions

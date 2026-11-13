@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -329,6 +330,12 @@ func (r *recorder) Errorf(format string, args ...any) {
 	r.failures = append(r.failures, strings.TrimSpace(fmt.Sprintf(format, args...)))
 }
 
+// Fatal records the failure and stops the goroutine, as t.Fatal does.
+func (r *recorder) Fatal(args ...any) {
+	r.Errorf("%s", fmt.Sprint(args...))
+	runtime.Goexit()
+}
+
 // Fatalf records the failure and stops the goroutine, as t.Fatalf does.
 func (r *recorder) Fatalf(format string, args ...any) {
 	r.Errorf(format, args...)
@@ -387,4 +394,144 @@ func TestRefreshDatabaseClaimsACopyInABubble(t *testing.T) {
 			t.Fatalf("the test in a bubble failed: %v\n%s", err, output)
 		}
 	})
+}
+
+// TestHelperCountsTheFlights is a test binary that prints how many flights
+// its copy of the test database has, for
+// TestRefreshDatabaseKeepsTheCopyItsBinaryBuilt.
+func TestHelperCountsTheFlights(t *testing.T) {
+	if os.Getenv("LARAVELTEST_COUNT") == "" {
+		t.Skip("run by TestRefreshDatabaseKeepsTheCopyItsBinaryBuilt")
+	}
+
+	client := laraveltest.New(t, flights(""), laraveltest.RefreshDatabase)
+	n, err := client.DB().Table("laraveltest_flights").Count(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("flights", n)
+}
+
+func TestRefreshDatabaseKeepsTheCopyItsBinaryBuilt(t *testing.T) {
+	servers(t, "laraveltest_kept", func(t *testing.T, serverURL, databaseURL string) {
+		name := strings.TrimPrefix(must(url.Parse(databaseURL)).Path, "/")
+		dropCopies(t, serverURL, name)
+		count := func() string {
+			helper := exec.Command(os.Args[0], "-test.run=^TestHelperCountsTheFlights$", "-test.count=1")
+			helper.Env = append(os.Environ(), "LARAVELTEST_COUNT=1", "DATABASE_URL="+databaseURL)
+			output, err := helper.CombinedOutput()
+			if err != nil {
+				t.Fatalf("the helper failed: %v\n%s", err, output)
+			}
+			for line := range strings.Lines(string(output)) {
+				if after, ok := strings.CutPrefix(line, "flights "); ok {
+					return strings.TrimSpace(after)
+				}
+			}
+			t.Fatalf("the helper printed no count:\n%s", output)
+			return ""
+		}
+		if got := count(); got != "0" {
+			t.Fatalf("a new copy has %s flights, want 0", got)
+		}
+
+		// A row committed outside a test's transaction, which a rebuild
+		// would drop.
+		copyURL := strings.Replace(databaseURL, name, name+"_test_1", 1)
+		conn, err := db.Open(db.Config{URL: copyURL}, postgres.Driver, mysql.Driver)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.Table("laraveltest_flights").Insert(t.Context(), db.Values{"name": "LAX"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := count(); got != "1" {
+			t.Errorf("the same binary found %s flights, want 1: it rebuilt the copy it built itself", got)
+		}
+
+		if _, err := conn.Exec(t.Context(), "update laraveltest_build set binary_sha256 = 'an earlier binary'"); err != nil {
+			t.Fatal(err)
+		}
+		if got := count(); got != "0" {
+			t.Errorf("after the binary changed, the copy has %s flights, want 0: it wasn't rebuilt", got)
+		}
+	})
+}
+
+// seeded is the flights application with an airports seeder, which counts
+// its runs.
+func seeded(databaseURL string, runs *atomic.Int32) laravel.Options {
+	options := flights(databaseURL)
+	options.Seeders = []laravel.Seeder{{Name: "airports", Run: func(ctx context.Context, app *laravel.App, tx *db.DB) error {
+		runs.Add(1)
+
+		return tx.Table("laraveltest_flights").Insert(ctx, db.Values{"name": "SEEDED", "status": "seeded"})
+	}}}
+
+	return options
+}
+
+func TestSeedOnceSeedsEachCopyOnce(t *testing.T) {
+	servers(t, "laraveltest_seeded", func(t *testing.T, serverURL, databaseURL string) {
+		name := strings.TrimPrefix(must(url.Parse(databaseURL)).Path, "/")
+		dropCopies(t, serverURL, name)
+		t.Setenv("DATABASE_URL", databaseURL)
+		var runs atomic.Int32
+
+		first := laraveltest.New(t, seeded("", &runs), laraveltest.RefreshDatabase, laraveltest.SeedOnce("airports"))
+		first.PostJSON("/api/flights", map[string]any{"name": "LAX"}).AssertNoContent()
+		first.AssertDatabaseCount("laraveltest_flights", 2)
+
+		// The seeded row is committed, so another test's transaction
+		// starts with it, without the first one's.
+		second := laraveltest.New(t, seeded("", &runs), laraveltest.RefreshDatabase, laraveltest.SeedOnce("airports"))
+		second.AssertDatabaseHas("laraveltest_flights", db.Values{"name": "SEEDED", "status": "seeded"}).
+			AssertDatabaseCount("laraveltest_flights", 1)
+		if n := runs.Load(); n != 1 {
+			t.Errorf("the seeder ran %d times, want once", n)
+		}
+
+		failing := &recorder{TB: t}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			laraveltest.New(failing, seeded("", &runs), laraveltest.RefreshDatabase)
+		}()
+		<-done
+		want := "laraveltest: preparing the test database: this test seeds the database once with no seeders, but an earlier test of the package seeded it with `airports`; give every test of a package the same SeedOnce, such as in tests.New"
+		if len(failing.failures) != 1 || failing.failures[0] != want {
+			t.Errorf("the failures are %q, want %q", failing.failures, want)
+		}
+	})
+}
+
+func TestSeedOnceSeedsEachClientOnSQLite(t *testing.T) {
+	var runs atomic.Int32
+	for range 2 {
+		client := laraveltest.New(t, seeded("sqlite::memory:", &runs), laraveltest.RefreshDatabase, laraveltest.SeedOnce())
+		client.AssertDatabaseCount("laraveltest_flights", 1)
+	}
+	if n := runs.Load(); n != 2 {
+		t.Errorf("the seeder ran %d times, want once for each client", n)
+	}
+}
+
+func TestSeedRunsSeedersInTheClientsTransaction(t *testing.T) {
+	var runs atomic.Int32
+	client := laraveltest.New(t, seeded("sqlite::memory:", &runs), laraveltest.RefreshDatabase)
+
+	client.Seed("airports").AssertDatabaseHas("laraveltest_flights", db.Values{"name": "SEEDED"})
+
+	failing := &recorder{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		laraveltest.New(failing, seeded("sqlite::memory:", &runs)).Seed("airports")
+	}()
+	<-done
+	want := "laraveltest: Seed needs RefreshDatabase, so a test can't write seed data to your development database"
+	if len(failing.failures) != 1 || failing.failures[0] != want {
+		t.Errorf("the failures are %q, want %q", failing.failures, want)
+	}
 }

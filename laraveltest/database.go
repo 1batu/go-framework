@@ -2,9 +2,14 @@ package laraveltest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
+	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -53,8 +58,9 @@ type afterBuild interface {
 // claims a copy that no other running binary holds, so packages that run
 // their tests at once each have their own, and RefreshDatabase creates the
 // copies it needs, so the URL's user needs permission to create databases.
-// The first test of a binary rebuilds its copy with every migration, so an
-// edited migration applies on the next run.
+// The copies stay between runs. A binary claims the copy its package used
+// last when it's free, and rebuilds it with every migration only when the
+// binary has changed since, so an edited migration applies on the next run.
 //
 // A URL that options.Config sets is used as it is, without copies: its
 // migrations run once per test binary, and only the pending ones. On SQLite,
@@ -71,9 +77,96 @@ type afterBuild interface {
 // another client's in the same test. Tests that run in parallel each have a
 // transaction of their own, so a test that inserts a unique value that a
 // running test has already inserted waits for that test to end.
-var RefreshDatabase OptionFunc = refreshDatabase
+var RefreshDatabase Option = refreshDatabase{}
 
-func refreshDatabase(t testing.TB, options *laravel.Options) {
+type refreshDatabase struct{}
+
+// Install refreshes the database without seeding it. New refreshes it with
+// the test's SeedOnce seeders instead.
+func (refreshDatabase) Install(t testing.TB, options *laravel.Options) {
+	t.Helper()
+
+	refresh(t, options, &seeding{})
+}
+
+// SeedOnce seeds each copy of the test database that [RefreshDatabase]
+// rebuilds, right after its migrations, with the application's seeders
+// called names, or every seeder when names is empty, as db:seed does:
+//
+//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.SeedOnce("roles"))
+//
+// The seeded rows are committed, so every test starts with them, and like
+// the migrations, the seeders run again when the test binary changes. They
+// run on the application that the options New was given describe, without
+// the test's other options, such as its fakes.
+//
+// A test binary seeds its copy once, so give every test of a package the
+// same SeedOnce, such as in tests.New. A test whose seeders differ from an
+// earlier test's fails.
+//
+// With a URL that options.Config sets, and on SQLite, the seeders run in
+// each test's transaction instead.
+func SeedOnce(names ...string) Option {
+	return &seedOnce{names}
+}
+
+type seedOnce struct {
+	names []string
+}
+
+// Install does nothing: New hands the seeders to RefreshDatabase.
+func (*seedOnce) Install(testing.TB, *laravel.Options) {}
+
+// String describes the seeders for a failure message, and for the build
+// that records them in a copy.
+func (s *seedOnce) String() string {
+	switch {
+	case s == nil:
+		return "no seeders"
+	case len(s.names) == 0:
+		return "every seeder"
+	}
+
+	return "`" + strings.Join(s.names, "`, `") + "`"
+}
+
+// seeding is how New refreshes a test's database: with the test's SeedOnce
+// seeders, on the application that options describe.
+type seeding struct {
+	once    *seedOnce
+	options laravel.Options
+}
+
+// seedingOf returns how the options of a test refresh its database, or nil
+// when none of them is RefreshDatabase.
+func seedingOf(t testing.TB, options laravel.Options, with []Option) *seeding {
+	t.Helper()
+
+	var s *seeding
+	var once *seedOnce
+	for _, option := range with {
+		switch option := option.(type) {
+		case refreshDatabase:
+			s = &seeding{options: options}
+		case *seedOnce:
+			once = option
+		}
+	}
+	if s == nil {
+		if once != nil {
+			t.Fatal("laraveltest: SeedOnce seeds the test database, so pass RefreshDatabase too")
+		}
+
+		return nil
+	}
+	s.once = once
+
+	return s
+}
+
+// refresh gives the options a test database in a transaction, and reports
+// whether the seeders seeded the database once, rather than for this test.
+func refresh(t testing.TB, options *laravel.Options, seeds *seeding) (seededOnce bool) {
 	t.Helper()
 
 	databaseURL, given := testDatabaseURL(t, options)
@@ -94,10 +187,11 @@ func refreshDatabase(t testing.TB, options *laravel.Options) {
 	case given:
 		err = migrateOnce(databaseURL, &withPackages)
 	default:
-		databaseURL, err = claimCopy(databaseURL, &withPackages)
+		databaseURL, err = claimCopy(databaseURL, &withPackages, seeds)
+		seededOnce = true
 	}
 	if err != nil {
-		t.Fatalf("laraveltest: migrating the test database: %v", err)
+		t.Fatalf("laraveltest: preparing the test database: %v", err)
 	}
 
 	cfg := *options.Config
@@ -125,6 +219,8 @@ func refreshDatabase(t testing.TB, options *laravel.Options) {
 	// The test never commits, so the application's own transactions,
 	// which are savepoints, count as committed once they're released.
 	options.DB = tx.AsCommitted()
+
+	return seededOnce
 }
 
 // testDatabaseURL returns the URL of the test database, and whether
@@ -172,6 +268,8 @@ type setup struct {
 	url string
 	// holder keeps the claimed copy's lock until the binary exits.
 	holder *db.DB
+	// seeded describes the seeders that seeded the copy.
+	seeded string
 	err    error
 }
 
@@ -240,35 +338,80 @@ func migrate(ctx context.Context, migrator db.Migrator, databaseURL string, driv
 const maxCopies = 64
 
 // claimCopy returns the URL of the copy of the test database at base that
-// this binary holds, claiming and rebuilding one the first time.
-func claimCopy(base string, options *laravel.Options) (string, error) {
+// this binary holds, claiming it the first time, and rebuilding it unless
+// this binary built it.
+func claimCopy(base string, options *laravel.Options, seeds *seeding) (string, error) {
+	seeded := seeds.once.String()
 	s := once(base, func(s *setup) {
 		ctx := context.Background()
-		for n := 1; n <= maxCopies; n++ {
-			copyURL := numbered(base, n)
-			holder, err := hold(ctx, copyURL, options.Drivers)
-			if db.FailureOf(err) == db.MissingDatabase {
-				if err := db.CreateDatabase(ctx, db.Config{URL: copyURL}, options.Drivers...); err != nil {
-					s.err = err
-					return
-				}
-				holder, err = hold(ctx, copyURL, options.Drivers)
-			}
-			if err != nil {
-				s.err = err
-				return
-			}
-			if holder == nil {
-				continue
-			}
-
-			s.url, s.holder, s.err = copyURL, holder, rebuild(ctx, copyURL, options)
+		s.seeded = seeded
+		want, err := thisBuild()
+		if err != nil {
+			s.err = err
 			return
 		}
-		s.err = fmt.Errorf("other test binaries hold every copy of the test database, up to %s", numbered(base, maxCopies))
+		want.Seeders = seeded
+
+		var current bool
+		s.url, s.holder, current, s.err = claim(ctx, base, want, options.Drivers)
+		if s.err == nil && !current {
+			s.err = rebuild(ctx, s.url, options, seeds, want)
+		}
 	})
+	if s.err == nil && s.seeded != seeded {
+		return "", fmt.Errorf("this test seeds the database once with %s, but an earlier test of the package seeded it with %s; give every test of a package the same SeedOnce, such as in tests.New", seeded, s.seeded)
+	}
 
 	return s.url, s.err
+}
+
+// claim holds a copy of the test database at base: the copy that this
+// binary's package built last, when no other binary holds it, or else the
+// first free copy, which it creates when every copy is held. It reports
+// whether the copy is current, which it is when the same binary built it
+// with the same seeders.
+func claim(ctx context.Context, base string, want build, drivers []db.Driver) (copyURL string, holder *db.DB, current bool, err error) {
+	for n := 1; n <= maxCopies; n++ {
+		copyURL := numbered(base, n)
+		holder, err := hold(ctx, copyURL, drivers)
+		if db.FailureOf(err) == db.MissingDatabase {
+			break
+		}
+		if err != nil {
+			return "", nil, false, err
+		}
+		if holder == nil {
+			continue
+		}
+		last, err := lastBuild(ctx, holder)
+		if err != nil {
+			_ = holder.Close()
+			return "", nil, false, err
+		}
+		if last.Package == want.Package {
+			return copyURL, holder, last == want, nil
+		}
+		_ = holder.Close()
+	}
+
+	for n := 1; n <= maxCopies; n++ {
+		copyURL := numbered(base, n)
+		holder, err := hold(ctx, copyURL, drivers)
+		if db.FailureOf(err) == db.MissingDatabase {
+			if err := db.CreateDatabase(ctx, db.Config{URL: copyURL}, drivers...); err != nil {
+				return "", nil, false, err
+			}
+			holder, err = hold(ctx, copyURL, drivers)
+		}
+		if err != nil {
+			return "", nil, false, err
+		}
+		if holder != nil {
+			return copyURL, holder, false, nil
+		}
+	}
+
+	return "", nil, false, fmt.Errorf("other test binaries hold every copy of the test database, up to %s", numbered(base, maxCopies))
 }
 
 // numbered returns the URL of the nth copy of the database at base, such as
@@ -310,17 +453,104 @@ func hold(ctx context.Context, copyURL string, drivers []db.Driver) (*db.DB, err
 // ASCII.
 const copyLock = 0x6c61726174657374
 
-// rebuild drops every table of the copy and runs every migration.
-func rebuild(ctx context.Context, copyURL string, options *laravel.Options) error {
+// A build records what built a copy of the test database, in the copy's
+// laraveltest_build table: the test binary's package, a hash of the binary,
+// and the seeders that seeded it.
+type build struct {
+	Package string `db:"package"`
+	Binary  string `db:"binary_sha256"`
+	Seeders string `db:"seeders"`
+}
+
+const buildTable = "laraveltest_build"
+
+// thisBuild returns the build of the running test binary, without its
+// seeders.
+var thisBuild = sync.OnceValues(func() (build, error) {
+	var b build
+	if info, ok := debug.ReadBuildInfo(); ok {
+		b.Package = info.Path
+	}
+	path, err := os.Executable()
+	if err != nil {
+		return b, err
+	}
+	binary, err := os.Open(path)
+	if err != nil {
+		return b, err
+	}
+	defer binary.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, binary); err != nil {
+		return b, err
+	}
+	b.Binary = hex.EncodeToString(hash.Sum(nil))
+
+	return b, nil
+})
+
+// lastBuild returns the build that last built the copy conn is connected
+// to, which is empty when the copy is new or a rebuild didn't finish.
+func lastBuild(ctx context.Context, conn *db.DB) (build, error) {
+	has, err := conn.Schema().HasTable(ctx, buildTable)
+	if err != nil || !has {
+		return build{}, err
+	}
+	var builds []build
+	if err := conn.Select(ctx, &builds, "select package, binary_sha256, seeders from "+buildTable); err != nil || len(builds) != 1 {
+		return build{}, err
+	}
+
+	return builds[0], nil
+}
+
+// rebuild drops every table of the copy, runs every migration and the
+// SeedOnce seeders, and then records the build, so a rebuild that fails
+// partway runs again.
+func rebuild(ctx context.Context, copyURL string, options *laravel.Options, seeds *seeding, built build) error {
 	conn, err := db.Open(db.Config{URL: copyURL}, options.Drivers...)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 
-	_, err = db.Migrator{DB: conn, Migrations: options.Migrations}.Fresh(ctx)
+	if _, err := (db.Migrator{DB: conn, Migrations: options.Migrations}).Fresh(ctx); err != nil {
+		return err
+	}
+	if seeds.once != nil {
+		if err := seedCopy(ctx, copyURL, seeds); err != nil {
+			return err
+		}
+	}
+	err = conn.Schema().Create(ctx, buildTable, func(table *db.Blueprint) {
+		table.String("package")
+		table.String("binary_sha256")
+		table.Text("seeders")
+	})
+	if err != nil {
+		return err
+	}
 
-	return err
+	return conn.Table(buildTable).Insert(ctx, db.Values{"package": built.Package, "binary_sha256": built.Binary, "seeders": built.Seeders})
+}
+
+// seedCopy runs the SeedOnce seeders on the copy, with an application that
+// the test's options describe, and commits their rows.
+func seedCopy(ctx context.Context, copyURL string, seeds *seeding) error {
+	options := seeds.options
+	cfg := *options.Config
+	cfg.Database.URL = copyURL
+	options.Config = &cfg
+
+	app, err := laravel.New(options)
+	if err != nil {
+		return err
+	}
+	defer app.Close()
+
+	return app.DB().Transaction(ctx, func(tx *db.DB) error {
+		return app.Seed(ctx, tx, seeds.once.names...)
+	})
 }
 
 // A Client sends requests to an application under test, as a
@@ -375,6 +605,27 @@ func (c *Client) AssertDatabaseCount(table string, count int) *Client {
 
 	if n := c.count(table, nil); n != count {
 		c.t.Errorf("%s has %d rows, want %d", table, n, count)
+	}
+
+	return c
+}
+
+// Seed runs the application's seeders called names, or every seeder when
+// names is empty, as db:seed does, in the client's transaction, so their
+// rows disappear when the test ends:
+//
+//	client.Seed("posts").Get("/archive").AssertSee("Archive")
+//
+// Seed needs [RefreshDatabase], so a test can't write seed data to your
+// development database. A seeder that fails fails the test.
+func (c *Client) Seed(names ...string) *Client {
+	c.t.Helper()
+
+	if !c.db.InTransaction() {
+		c.t.Fatal("laraveltest: Seed needs RefreshDatabase, so a test can't write seed data to your development database")
+	}
+	if err := c.app.Seed(c.t.Context(), c.db, names...); err != nil {
+		c.t.Fatalf("laraveltest: %v", err)
 	}
 
 	return c

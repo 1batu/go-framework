@@ -208,7 +208,7 @@ Seeding can change or replace data, so in production `db:seed` asks before it ru
 <a name="seeding-in-tests"></a>
 ## Seeding in tests
 
-A seeder is a function, so a test runs it on the test's database, with the test's application. With [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database), `client.DB()` is the test's transaction, and the seeded rows disappear when the test ends. This test seeds every seeder, then checks a page that lists the products:
+A test that checks a page of products needs the products. The client's `Seed` runs your seeders by name in the test's transaction, with the test's application, so with [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database), the seeded rows disappear when the test ends. With no names, it runs every seeder, as `db:seed` does:
 
 ```go
 // routes/web_test.go
@@ -219,21 +219,15 @@ import (
 
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/database/seeders"
 	"app/tests"
 )
 
 func TestTheCatalogListsTheProducts(t *testing.T) {
 	client := tests.New(t, laraveltest.RefreshDatabase)
-	for _, seeder := range seeders.All {
-		if err := seeder.Run(t.Context(), client.App(), client.DB()); err != nil {
-			t.Fatal(err)
-		}
-	}
 
-	client.Get("/products").AssertOK()
+	client.Seed("products").Get("/products").AssertOK()
 	client.AssertDatabaseCount("products", 50)
 }
 ```
 
-To seed one seeder in a test, export its function, such as `seeders.Roles`, and call it the same way.
+When most of your tests need the same rows, such as your roles, pass `laraveltest.SeedOnce("roles")` in `tests.New`, and each copy of the test database is seeded once, right after its migrations. [Seeding the database](testing.md#seeding-the-database) shows how.

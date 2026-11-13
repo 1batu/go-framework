@@ -48,7 +48,13 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	if options.Env == nil {
 		options.Env = config.NewEnv(nil)
 	}
+	seeds := seedingOf(t, options, with)
+	seededOnce := false
 	for _, option := range with {
+		if _, ok := option.(refreshDatabase); ok {
+			seededOnce = refresh(t, &options, seeds)
+			continue
+		}
 		option.Install(t, &options)
 	}
 	var sessions sessionMiddleware
@@ -65,6 +71,9 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 		if option, ok := option.(afterBuild); ok {
 			option.built(client)
 		}
+	}
+	if seeds != nil && seeds.once != nil && !seededOnce {
+		client.Seed(seeds.once.names...)
 	}
 
 	return client

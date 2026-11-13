@@ -241,4 +241,4 @@ An installed [package](packages.md#migrations) may add migrations of its own, su
 <a name="testing"></a>
 ## Testing
 
-Tests that use [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) build their database from your migrations. Each test binary rebuilds its copy of the test database from every migration before its first test, so you don't need to migrate the test database after you add or edit a migration.
+Tests that use [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) build their database from your migrations. A test binary rebuilds its copy of the test database from every migration whenever your code has changed, so you don't need to migrate the test database after you add or edit a migration.

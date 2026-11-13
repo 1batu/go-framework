@@ -84,6 +84,32 @@ func (a *App) seed(ctx context.Context, c *console.Console, database, name strin
 	return a.runSeeders(ctx, c, target.conn, seeders)
 }
 
+// Seed runs the seeders called names, in order, or every seeder when names
+// is empty, as db:seed does, and writes their rows through tx. Tests seed
+// their transaction with it:
+//
+//	err := app.Seed(ctx, tx, "roles", "products")
+func (a *App) Seed(ctx context.Context, tx *db.DB, names ...string) error {
+	seeders := a.seeders
+	if len(names) > 0 {
+		seeders = nil
+		for _, name := range names {
+			named, err := a.seeder(name)
+			if err != nil {
+				return err
+			}
+			seeders = append(seeders, named...)
+		}
+	}
+	for _, seeder := range seeders {
+		if err := seeder.Run(ctx, a, tx); err != nil {
+			return fmt.Errorf("seeding `%s`: %w", seeder.Name, err)
+		}
+	}
+
+	return nil
+}
+
 // seeders returns the packages' seeders, then the application's, leaving
 // out a package's seeder that one of the application's replaces.
 func seeders(packages, own []Seeder) []Seeder {
