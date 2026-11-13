@@ -271,6 +271,7 @@ client.WithoutRedirects().Post("/posts", form).
 | `AssertNotFound()` | A `404`. |
 | `AssertInvalid(fields...)` | Validation failed with an error for each field: a `422`, or a redirect that flashed the errors. |
 | `AssertInvalidMessage(field, text)` | A validation error for the field whose message contains the text. |
+| `AssertInvalidIn`, `AssertInvalidMessageIn`, `AssertValidIn` | The same checks, for a form that puts its errors in a [named bag](validation.md#pages-with-several-forms). |
 | `AssertValid(fields...)` | Validation passed, or none of the fields has an error. |
 | `AssertRedirect(location)` | That the request you sent redirected to the path or URL. |
 | `AssertHeader(key, value)` | A header's value. |

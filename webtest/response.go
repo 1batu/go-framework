@@ -275,8 +275,21 @@ func (res *Response) assertInvalid(errors map[string][]string, fields []string) 
 func (res *Response) AssertInvalidMessage(field, text string) *Response {
 	res.t.Helper()
 
-	messages := res.validationErrors("")[field]
-	if !slices.ContainsFunc(messages, func(message string) bool { return strings.Contains(message, text) }) {
+	return res.assertInvalidMessage(res.validationErrors(""), field, text)
+}
+
+// AssertInvalidMessageIn is [Response.AssertInvalidMessage] for a form that
+// puts its errors in a named bag with r.ValidateIn.
+func (res *Response) AssertInvalidMessageIn(bag, field, text string) *Response {
+	res.t.Helper()
+
+	return res.assertInvalidMessage(res.validationErrors(bag), field, text)
+}
+
+func (res *Response) assertInvalidMessage(errors map[string][]string, field, text string) *Response {
+	res.t.Helper()
+
+	if !slices.ContainsFunc(errors[field], func(message string) bool { return strings.Contains(message, text) }) {
 		res.fail("no error for %q contains %q", field, text)
 	}
 
