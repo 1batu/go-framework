@@ -1,21 +1,21 @@
 // Package db runs an application's queries on PostgreSQL, MySQL, MariaDB,
 // and SQLite, through [database/sql].
 //
-// A [DB] is either a connection pool or a transaction on one. A function that
-// takes a *DB works the same in and out of a transaction, and joins the
-// caller's transaction when it is given one:
+// Queries run on the connection of the context they're given: the
+// application's database, or the transaction the context is in. A function
+// that takes a ctx joins its caller's transaction:
 //
-//	err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
-//		return orders.Place(r.Context(), tx, cart)
+//	err := db.Transaction(r, func(ctx context.Context) error {
+//		return orders.Place(ctx, cart)
 //	})
 //
-// Queries are written with ? placeholders on every database, or built with
-// [DB.Table]:
+// Queries are built with [Table], or written with ? placeholders on every
+// database:
 //
 //	var users []User
-//	err := conn.Select(ctx, &users, "select * from users where active = ?", true)
+//	err := db.Table("users").Where("votes", ">", 100).OrderBy("name").Get(ctx, &users)
 //
-//	err = conn.Table("users").Where("votes", ">", 100).OrderBy("name").Get(ctx, &users)
+//	err = db.From(ctx).Select(ctx, &users, "select * from users where active = ?", true)
 //
 // A ? inside quotes is part of the string, so 'why?' stays as it is. Write ??
 // for a question mark outside quotes, such as PostgreSQL's ? operator for
@@ -39,10 +39,10 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/laravel/go-framework/crypt"
-	"github.com/laravel/go-framework/event"
 )
 
 // A Dialect is the SQL a database speaks. The query builder writes each
@@ -164,7 +164,7 @@ func cmpOr[T comparable](value, fallback T) T {
 }
 
 // DB runs queries on a connection pool, or on a transaction when it came
-// from [DB.Transaction] or [DB.Begin]. A *DB is safe for concurrent use,
+// from [Transaction] or [DB.Begin]. A *DB is safe for concurrent use,
 // except that a transaction runs one query at a time.
 type DB struct {
 	pool *sql.DB
@@ -182,8 +182,14 @@ type DB struct {
 
 	// frame holds the work waiting for the transaction to commit. A
 	// transaction without one runs that work at once.
-	frame     *frame
-	events    *event.Dispatcher
+	frame *frame
+	// ended is set once the transaction or savepoint commits or rolls
+	// back.
+	ended *atomic.Bool
+	// outside is the connection the outermost transaction began on, which
+	// Outside returns to. Nil for a pool, and for a transaction from
+	// AsCommitted, which code under test stays in.
+	outside   *DB
 	encrypter *crypt.Encrypter
 	morphs    []any
 }
@@ -290,7 +296,7 @@ func (d *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, e
 }
 
 // Select runs a query and scans its rows into dst, which points to a slice
-// of structs, as described on [DB.Table], or of single values:
+// of structs or of single values:
 //
 //	var titles []string
 //	err := conn.Select(ctx, &titles, "select title from posts where user_id = ?", id)
@@ -320,8 +326,8 @@ func (d *DB) SelectOne(ctx context.Context, dst any, query string, args ...any) 
 
 // ExecContext runs a statement as written.
 func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	if d.err != nil {
-		return nil, d.err
+	if err := d.usable(); err != nil {
+		return nil, err
 	}
 	args, err := d.encrypt(args)
 	if err != nil {
@@ -343,8 +349,8 @@ func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 
 // QueryContext runs a query as written.
 func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if d.err != nil {
-		return nil, d.err
+	if err := d.usable(); err != nil {
+		return nil, err
 	}
 	args, err := d.encrypt(args)
 	if err != nil {
@@ -389,8 +395,8 @@ func (r *rows) Err() error {
 // The row's Scan returns any error.
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	args, err := d.encrypt(args)
-	if d.err != nil || err != nil {
-		pool := sql.OpenDB(failing{cmp.Or(d.err, err)})
+	if unusable := d.usable(); unusable != nil || err != nil {
+		pool := sql.OpenDB(failing{cmp.Or(unusable, err)})
 		defer pool.Close()
 		return pool.QueryRowContext(ctx, query)
 	}
@@ -407,8 +413,8 @@ func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sq
 
 // PrepareContext prepares a statement as written.
 func (d *DB) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
-	if d.err != nil {
-		return nil, d.err
+	if err := d.usable(); err != nil {
+		return nil, err
 	}
 	if d.tx != nil {
 		d.guard(ctx)

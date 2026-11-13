@@ -106,7 +106,7 @@ func createDatabase(t *testing.T, serverURL string) string {
 func create(t *testing.T, conn *db.DB, table string, define func(table *db.Blueprint)) {
 	t.Helper()
 
-	ctx := t.Context()
+	ctx := conn.Context(t.Context())
 	if err := conn.Schema().DropIfExists(ctx, table); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestCreatedTablesKeepEveryColumnTypesValues(t *testing.T) {
 			"avatar": []byte{0, 1, 2}, "uuid": "8a1d4e1c-7a8f-4d5b-9f3e-2c6b1a0e9d47", "ulid": "01JCDX0000000000000000ABCD",
 			"ip": "192.168.0.1", "mac": "08:00:2b:01:02:03",
 		}
-		id, err := conn.Table("schematest_columns").InsertGetID(t.Context(), values)
+		id, err := db.Table("schematest_columns").On(conn).InsertGetID(t.Context(), values)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +175,7 @@ func TestCreatedTablesKeepEveryColumnTypesValues(t *testing.T) {
 			Ulid      string
 			CreatedAt *time.Time
 		}
-		if err := conn.Table("schematest_columns").Find(t.Context(), &row, id); err != nil {
+		if err := db.Table("schematest_columns").On(conn).Find(t.Context(), &row, id); err != nil {
 			t.Fatal(err)
 		}
 		if row.Title != "Hello" || row.Code != "abc" || row.Body != nil || row.Votes != -3 || row.Views != 9_000_000_000 ||
@@ -191,11 +191,11 @@ func TestCreatedTablesKeepEveryColumnTypesValues(t *testing.T) {
 			missing[column] = value
 		}
 		delete(missing, "title")
-		if _, err := conn.Table("schematest_columns").InsertGetID(t.Context(), missing); err == nil {
+		if _, err := db.Table("schematest_columns").On(conn).InsertGetID(t.Context(), missing); err == nil {
 			t.Error("a row without its title was inserted")
 		}
 		values["status"] = "archived"
-		if _, err := conn.Table("schematest_columns").InsertGetID(t.Context(), values); err == nil {
+		if _, err := db.Table("schematest_columns").On(conn).InsertGetID(t.Context(), values); err == nil {
 			t.Error("an enum took a value it doesn't list")
 		}
 	})
@@ -215,7 +215,7 @@ func TestDefaultsFillColumnsThatAnInsertLeavesOut(t *testing.T) {
 			table.Date("flown_on").Default(db.Raw("(current_date)"))
 		})
 
-		id, err := conn.Table("schematest_defaults").InsertGetID(t.Context(), db.Values{"name": "LAX"})
+		id, err := db.Table("schematest_defaults").On(conn).InsertGetID(t.Context(), db.Values{"name": "LAX"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,7 +229,7 @@ func TestDefaultsFillColumnsThatAnInsertLeavesOut(t *testing.T) {
 			BookedAt      time.Time
 			FlownOn       time.Time
 		}
-		if err := conn.Table("schematest_defaults").Find(t.Context(), &row, id); err != nil {
+		if err := db.Table("schematest_defaults").On(conn).Find(t.Context(), &row, id); err != nil {
 			t.Fatal(err)
 		}
 		if row.Status != "it's scheduled" || row.Seats != 180 || row.International || !row.Charter || row.Movies != "[]" {
@@ -243,7 +243,7 @@ func TestDefaultsFillColumnsThatAnInsertLeavesOut(t *testing.T) {
 
 func TestUniqueIndexesAndForeignKeys(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		_ = conn.Schema().DropIfExists(ctx, "schematest_comments")
 		create(t, conn, "schematest_categories", func(table *db.Blueprint) {
 			table.ID()
@@ -256,25 +256,25 @@ func TestUniqueIndexesAndForeignKeys(t *testing.T) {
 			table.Index("schematest_category_id", "body")
 		})
 
-		category, err := conn.Table("schematest_categories").InsertGetID(ctx, db.Values{"slug": "go"})
+		category, err := db.Table("schematest_categories").On(conn).InsertGetID(ctx, db.Values{"slug": "go"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := conn.Table("schematest_categories").InsertGetID(ctx, db.Values{"slug": "go"}); !db.IsUniqueViolation(err) {
+		if _, err := db.Table("schematest_categories").On(conn).InsertGetID(ctx, db.Values{"slug": "go"}); !db.IsUniqueViolation(err) {
 			t.Errorf("a second slug failed with %v, want a unique violation", err)
 		}
-		if err := conn.Table("schematest_comments").Insert(ctx, db.Values{"schematest_category_id": category, "body": "Nice"}); err != nil {
+		if err := db.Table("schematest_comments").On(conn).Insert(ctx, db.Values{"schematest_category_id": category, "body": "Nice"}); err != nil {
 			t.Fatal(err)
 		}
-		err = conn.Table("schematest_comments").Insert(ctx, db.Values{"schematest_category_id": category + 100, "body": "Orphan"})
+		err = db.Table("schematest_comments").On(conn).Insert(ctx, db.Values{"schematest_category_id": category + 100, "body": "Orphan"})
 		if db.FailureOf(err) != db.ForeignKeyViolation {
 			t.Errorf("an orphan failed with %v, want a foreign key violation", err)
 		}
 
-		if _, err := conn.Table("schematest_categories").Where("id", "=", category).Delete(ctx); err != nil {
+		if _, err := db.Table("schematest_categories").On(conn).Where("id", "=", category).Delete(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if count, err := conn.Table("schematest_comments").Count(ctx); err != nil || count != 0 {
+		if count, err := db.Table("schematest_comments").On(conn).Count(ctx); err != nil || count != 0 {
 			t.Errorf("%d comments (%v) outlived their category, want them deleted with it", count, err)
 		}
 
@@ -285,7 +285,7 @@ func TestUniqueIndexesAndForeignKeys(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := conn.Table("schematest_categories").Insert(ctx, db.Values{"slug": "go"}, db.Values{"slug": "go"}); err != nil {
+		if err := db.Table("schematest_categories").On(conn).Insert(ctx, db.Values{"slug": "go"}, db.Values{"slug": "go"}); err != nil {
 			t.Errorf("two slugs failed after dropping the unique index: %v", err)
 		}
 
@@ -304,7 +304,7 @@ func TestUniqueIndexesAndForeignKeys(t *testing.T) {
 
 func TestAlterChangesTablesWithRows(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		create(t, conn, "schematest_users", func(table *db.Blueprint) {
 			table.ID()
 			table.String("name").Length(20)
@@ -312,7 +312,7 @@ func TestAlterChangesTablesWithRows(t *testing.T) {
 			table.String("legacy").Index()
 			table.Enum("plan", "free", "pro").Default("free")
 		})
-		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "Taylor", "bio": "Laravel", "legacy": "x"}); err != nil {
+		if err := db.Table("schematest_users").On(conn).Insert(ctx, db.Values{"name": "Taylor", "bio": "Laravel", "legacy": "x"}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -334,7 +334,7 @@ func TestAlterChangesTablesWithRows(t *testing.T) {
 			Votes int64
 			Email *string
 		}
-		if err := conn.Table("schematest_users").Get(ctx, &users); err != nil {
+		if err := db.Table("schematest_users").On(conn).Get(ctx, &users); err != nil {
 			t.Fatal(err)
 		}
 		want := "Taylor"
@@ -352,17 +352,17 @@ func TestAlterChangesTablesWithRows(t *testing.T) {
 
 		// The changed column takes NULL and longer names now.
 		long := strings.Repeat("a", 60)
-		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": long, "about": "-"}, db.Values{"name": nil, "about": "-"}); err != nil {
+		if err := db.Table("schematest_users").On(conn).Insert(ctx, db.Values{"name": long, "about": "-"}, db.Values{"name": nil, "about": "-"}); err != nil {
 			t.Errorf("the changed column refused a value it should take: %v", err)
 		}
-		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "a", "about": "-", "email": "a@b.c"}, db.Values{"name": "b", "about": "-", "email": "a@b.c"}); !db.IsUniqueViolation(err) {
+		if err := db.Table("schematest_users").On(conn).Insert(ctx, db.Values{"name": "a", "about": "-", "email": "a@b.c"}, db.Values{"name": "b", "about": "-", "email": "a@b.c"}); !db.IsUniqueViolation(err) {
 			t.Errorf("a second email failed with %v, want a unique violation", err)
 		}
 
-		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "c", "about": "-", "plan": "team"}); err != nil {
+		if err := db.Table("schematest_users").On(conn).Insert(ctx, db.Values{"name": "c", "about": "-", "plan": "team"}); err != nil {
 			t.Errorf("the changed enum refused its new value: %v", err)
 		}
-		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "d", "about": "-", "plan": "gold"}); err == nil {
+		if err := db.Table("schematest_users").On(conn).Insert(ctx, db.Values{"name": "d", "about": "-", "plan": "gold"}); err == nil {
 			t.Error("the changed enum took a value it doesn't list")
 		}
 		err = conn.Schema().Alter(ctx, "schematest_users", func(table *db.Blueprint) {
@@ -371,7 +371,7 @@ func TestAlterChangesTablesWithRows(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := conn.Table("schematest_users").Insert(ctx, db.Values{"name": "e", "about": "-", "plan": "gold"}); err != nil {
+		if err := db.Table("schematest_users").On(conn).Insert(ctx, db.Values{"name": "e", "about": "-", "plan": "gold"}); err != nil {
 			t.Errorf("the enum changed to a string refused a value: %v", err)
 		}
 	})
@@ -379,7 +379,7 @@ func TestAlterChangesTablesWithRows(t *testing.T) {
 
 func TestRenameAndDropTables(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		_ = conn.Schema().DropIfExists(ctx, "schematest_articles")
 		create(t, conn, "schematest_drafts", func(table *db.Blueprint) {
 			table.ID()
@@ -410,7 +410,7 @@ func TestRenameAndDropTables(t *testing.T) {
 
 func TestSQLiteRebuildsKeepTheRowsThatReferToTheTable(t *testing.T) {
 	conn := open(t, "sqlite:"+t.TempDir()+"/rebuild.sqlite")
-	ctx := t.Context()
+	ctx := conn.Context(t.Context())
 	create(t, conn, "posts", func(table *db.Blueprint) {
 		table.ID()
 		table.ForeignID("parent_id").Nullable().References("posts").NullOnDelete()
@@ -423,17 +423,17 @@ func TestSQLiteRebuildsKeepTheRowsThatReferToTheTable(t *testing.T) {
 	if _, err := conn.Exec(ctx, "create view titles as select title from posts"); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.Table("posts").Insert(ctx, db.Values{"id": 1, "parent_id": nil, "title": "First"}, db.Values{"id": 2, "parent_id": 1, "title": "Second"}); err != nil {
+	if err := db.Table("posts").On(conn).Insert(ctx, db.Values{"id": 1, "parent_id": nil, "title": "First"}, db.Values{"id": 2, "parent_id": 1, "title": "Second"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.Table("comments").Insert(ctx, db.Values{"post_id": 1}, db.Values{"post_id": 2}); err != nil {
+	if err := db.Table("comments").On(conn).Insert(ctx, db.Values{"post_id": 1}, db.Values{"post_id": 2}); err != nil {
 		t.Fatal(err)
 	}
 
 	// In a transaction with the checks on, dropping posts would delete the
 	// comments, so the rebuild refuses.
-	err := conn.Transaction(ctx, func(tx *db.DB) error {
-		return tx.Schema().Alter(ctx, "posts", func(table *db.Blueprint) {
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		return db.From(ctx).Schema().Alter(ctx, "posts", func(table *db.Blueprint) {
 			table.String("title").Length(50).Change()
 		})
 	})
@@ -465,27 +465,27 @@ func TestSQLiteRebuildsKeepTheRowsThatReferToTheTable(t *testing.T) {
 	}
 
 	// The foreign keys still hold, both ways.
-	if err := conn.Table("comments").Insert(ctx, db.Values{"post_id": 99}); db.FailureOf(err) != db.ForeignKeyViolation {
+	if err := db.Table("comments").On(conn).Insert(ctx, db.Values{"post_id": 99}); db.FailureOf(err) != db.ForeignKeyViolation {
 		t.Errorf("an orphan comment failed with %v, want a foreign key violation", err)
 	}
-	if _, err := conn.Table("posts").Where("id", "=", 1).Delete(ctx); err != nil {
+	if _, err := db.Table("posts").On(conn).Where("id", "=", 1).Delete(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var parent *int64
-	if err := conn.Table("posts").Where("id", "=", 2).Value(ctx, "parent_id", &parent); err != nil || parent != nil {
+	if err := db.Table("posts").On(conn).Where("id", "=", 2).Value(ctx, "parent_id", &parent); err != nil || parent != nil {
 		t.Errorf("the second post's parent is %v (%v), want it set to NULL", parent, err)
 	}
 }
 
 func TestSQLiteRebuildsFailWhenTheyLeaveOrphans(t *testing.T) {
 	conn := open(t, "sqlite:"+t.TempDir()+"/orphans.sqlite")
-	ctx := t.Context()
+	ctx := conn.Context(t.Context())
 	create(t, conn, "users", func(table *db.Blueprint) { table.ID() })
 	create(t, conn, "posts", func(table *db.Blueprint) {
 		table.ID()
 		table.ForeignID("user_id")
 	})
-	if err := conn.Table("posts").Insert(ctx, db.Values{"user_id": 7}); err != nil {
+	if err := db.Table("posts").On(conn).Insert(ctx, db.Values{"user_id": 7}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -502,17 +502,17 @@ func TestSQLiteRebuildsFailWhenTheyLeaveOrphans(t *testing.T) {
 
 func TestConstrainedFindsTheTableFromTheColumnsName(t *testing.T) {
 	conn := open(t, "sqlite::memory:")
-	ctx := t.Context()
+	ctx := conn.Context(t.Context())
 	for table, column := range map[string]string{"analyses": "analysis_id", "staff": "staff_id", "salespeople": "salesperson_id"} {
 		create(t, conn, table, func(table *db.Blueprint) { table.ID() })
 		create(t, conn, "schematest_"+table+"_notes", func(table *db.Blueprint) {
 			table.ForeignID(column).Constrained()
 		})
 
-		if err := conn.Table(table).Insert(ctx, db.Values{"id": 1}); err != nil {
+		if err := db.Table(table).On(conn).Insert(ctx, db.Values{"id": 1}); err != nil {
 			t.Fatal(err)
 		}
-		if err := conn.Table("schematest_"+table+"_notes").Insert(ctx, db.Values{column: 1}); err != nil {
+		if err := db.Table("schematest_"+table+"_notes").On(conn).Insert(ctx, db.Values{column: 1}); err != nil {
 			t.Errorf("a row of %s's notes failed: %v", table, err)
 		}
 	}
@@ -535,13 +535,13 @@ func TestBlueprintMistakesFailBeforeAnySQL(t *testing.T) {
 
 func TestChecksRefuseRowsThatBreakThemUntilDropped(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		create(t, conn, "dbtest_products", func(table *db.Blueprint) {
 			table.ID()
 			table.Integer("price")
 			table.Check("dbtest_products_price_check", "price >= 0")
 		})
-		products := conn.Table("dbtest_products")
+		products := db.Table("dbtest_products").On(conn)
 		if err := products.Insert(ctx, db.Values{"price": 5}); err != nil {
 			t.Fatal(err)
 		}
@@ -570,7 +570,7 @@ func TestChecksRefuseRowsThatBreakThemUntilDropped(t *testing.T) {
 
 func TestWithoutForeignKeyConstraintsDeletesParentsBeforeChildren(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		create(t, conn, "dbtest_owners", func(table *db.Blueprint) {
 			table.ID()
 		})
@@ -581,23 +581,23 @@ func TestWithoutForeignKeyConstraintsDeletesParentsBeforeChildren(t *testing.T) 
 		owner := insert(t, conn, "dbtest_owners", db.Values{"id": 1})
 		insert(t, conn, "dbtest_pets", db.Values{"owner_id": owner})
 
-		err := conn.Schema().WithoutForeignKeyConstraints(ctx, func(tx *db.DB) error {
-			if _, err := tx.Table("dbtest_owners").Delete(ctx); err != nil {
+		err := conn.Schema().WithoutForeignKeyConstraints(ctx, func(ctx context.Context) error {
+			if _, err := db.Table("dbtest_owners").Delete(ctx); err != nil {
 				return err
 			}
-			_, err := tx.Table("dbtest_pets").Delete(ctx)
+			_, err := db.Table("dbtest_pets").Delete(ctx)
 			return err
 		})
 		if err != nil {
 			t.Fatalf("deleting the owners before their pets failed: %v", err)
 		}
 
-		if err := conn.Table("dbtest_pets").Insert(ctx, db.Values{"owner_id": 99}); db.FailureOf(err) != db.ForeignKeyViolation {
+		if err := db.Table("dbtest_pets").On(conn).Insert(ctx, db.Values{"owner_id": 99}); db.FailureOf(err) != db.ForeignKeyViolation {
 			t.Errorf("an orphan inserted afterward failed with %v, want the checks back on", err)
 		}
 
-		err = conn.Schema().WithoutForeignKeyConstraints(ctx, func(tx *db.DB) error {
-			return tx.Table("dbtest_pets").Insert(ctx, db.Values{"owner_id": 99})
+		err = conn.Schema().WithoutForeignKeyConstraints(ctx, func(ctx context.Context) error {
+			return db.Table("dbtest_pets").Insert(ctx, db.Values{"owner_id": 99})
 		})
 		if conn.Dialect() == db.MySQL || conn.Dialect() == db.MariaDB {
 			if err != nil {
@@ -611,7 +611,7 @@ func TestWithoutForeignKeyConstraintsDeletesParentsBeforeChildren(t *testing.T) 
 
 func TestSchemaInspectionReadsTablesColumnsIndexesAndForeignKeys(t *testing.T) {
 	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, _ string) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		schema := conn.Schema()
 		create(t, conn, "teams", func(table *db.Blueprint) {
 			table.ID()
@@ -732,7 +732,7 @@ func TestSchemaInspectionReadsTablesColumnsIndexesAndForeignKeys(t *testing.T) {
 
 func TestSetAndSpatialColumns(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		mysql := conn.Dialect() == db.MySQL || conn.Dialect() == db.MariaDB
 		if !mysql {
 			err := conn.Schema().Create(ctx, "dbtest_places", func(table *db.Blueprint) { table.Set("tags", "a") })
@@ -762,15 +762,15 @@ func TestSetAndSpatialColumns(t *testing.T) {
 			table.Geography("area").Nullable()
 			table.SpatialIndex("location")
 		})
-		err := conn.Table("dbtest_places").Insert(ctx, db.Values{"amenities": "wifi,parking", "location": db.Raw("ST_GeomFromText('POINT(1 2)')")})
+		err := db.Table("dbtest_places").On(conn).Insert(ctx, db.Values{"amenities": "wifi,parking", "location": db.Raw("ST_GeomFromText('POINT(1 2)')")})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var amenities string
-		if err := conn.Table("dbtest_places").Value(ctx, "amenities", &amenities); err != nil || amenities != "parking,wifi" {
+		if err := db.Table("dbtest_places").On(conn).Value(ctx, "amenities", &amenities); err != nil || amenities != "parking,wifi" {
 			t.Errorf("amenities = %q (%v), want parking,wifi in the set's order", amenities, err)
 		}
-		if err := conn.Table("dbtest_places").Insert(ctx, db.Values{"amenities": "spa", "location": db.Raw("ST_GeomFromText('POINT(1 2)')")}); err == nil {
+		if err := db.Table("dbtest_places").On(conn).Insert(ctx, db.Values{"amenities": "spa", "location": db.Raw("ST_GeomFromText('POINT(1 2)')")}); err == nil {
 			t.Error("a value outside the set was inserted, want it refused")
 		}
 		if has, err := conn.Schema().HasIndex(ctx, "dbtest_places", "dbtest_places_location_spatialindex"); err != nil || !has {

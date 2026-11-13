@@ -96,7 +96,7 @@ func TestAQueuedNotificationQueuesAJobForEachNotifiableAndChannel(t *testing.T) 
 			Queue   string
 			Payload string
 		}
-		if err := conn.Table("apptest_jobs").OrderBy("id").Get(t.Context(), &rows); err != nil {
+		if err := db.Table("apptest_jobs").On(conn).OrderBy("id").Get(t.Context(), &rows); err != nil {
 			t.Fatal(err)
 		}
 		if len(rows) != 4 {

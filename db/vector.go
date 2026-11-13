@@ -16,7 +16,7 @@ import (
 // Vector to store an embedding, and scan the column into a Vector to read
 // it back:
 //
-//	err := conn.Table("documents").Insert(ctx, db.Values{"title": title, "embedding": db.Vector(embedding)})
+//	err := db.Table("documents").Insert(ctx, db.Values{"title": title, "embedding": db.Vector(embedding)})
 //
 // Vectors run on PostgreSQL with the pgvector extension and on MariaDB 11.7
 // or later. In raw SQL, a Vector binds as text such as [0.1,0.2], which
@@ -76,20 +76,19 @@ func (v *Vector) Scan(src any) error {
 // rows most similar first. Similarity is 1 minus the cosine distance, so 1
 // means the same direction:
 //
-//	err := conn.Table("documents").WhereVectorSimilarTo("embedding", embedding, 0.4).Limit(10).Get(ctx, &documents)
+//	err := db.Table("documents").WhereVectorSimilarTo("embedding", embedding, 0.4).Limit(10).Get(ctx, &documents)
 //
 // It runs on PostgreSQL with pgvector and on MariaDB 11.7 or later. The
 // embedding needs as many dimensions as the column: PostgreSQL fails when
 // it doesn't, and MariaDB finds no rows.
 func (q *Query) WhereVectorSimilarTo(column string, embedding Vector, minSimilarity float64) *Query {
-	distance, err := q.vectorDistance(column, embedding)
-	if err != nil {
-		return q.fail(err)
-	}
+	distance := vectorDistance(column, embedding)
+	similar := q.add("and", func(conn *DB) (Expr, error) {
+		distance, err := distance(conn)
+		return Expr{SQL: distance.SQL + " <= ?", Args: append(slices.Clone(distance.Args), 1-minSimilarity)}, err
+	})
 
-	similar := q.add("and", distance.SQL+" <= ?", append(slices.Clone(distance.Args), 1-minSimilarity)...)
-
-	return similar.order(order{Expr: distance})
+	return similar.order(order{sql: distance})
 }
 
 // OrderByVectorDistance orders the rows by the cosine distance between
@@ -97,27 +96,25 @@ func (q *Query) WhereVectorSimilarTo(column string, embedding Vector, minSimilar
 // finds the nearest rows, which a [Blueprint.VectorIndex] speeds up. On
 // MariaDB, rows whose column is NULL come first.
 func (q *Query) OrderByVectorDistance(column string, embedding Vector) *Query {
-	distance, err := q.vectorDistance(column, embedding)
-	if err != nil {
-		return q.fail(err)
-	}
-
-	return q.order(order{Expr: distance})
+	return q.order(order{sql: vectorDistance(column, embedding)})
 }
 
 // vectorDistance returns the cosine distance between a column and an
 // embedding. MariaDB's vector index only serves an order by the bare
 // distance, so the order doesn't sort NULL last there.
-func (q *Query) vectorDistance(column string, embedding Vector) (Expr, error) {
-	value, err := q.operand(embedding)
-	if err != nil {
-		return Expr{}, err
-	}
-	if q.db.dialect == Postgres {
-		return Expr{SQL: "(" + q.db.quote(column) + " <=> " + value.SQL + ")", Args: value.Args}, nil
-	}
+func vectorDistance(column string, embedding Vector) fragment {
+	return func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		value, err := vectorValue(d, embedding)
+		if err != nil {
+			return Expr{}, err
+		}
+		if d == Postgres {
+			return Expr{SQL: "(" + d.Quote(column) + " <=> " + value.SQL + ")", Args: value.Args}, nil
+		}
 
-	return Expr{SQL: "vec_distance_cosine(" + q.db.quote(column) + ", " + value.SQL + ")", Args: value.Args}, nil
+		return Expr{SQL: "vec_distance_cosine(" + d.Quote(column) + ", " + value.SQL + ")", Args: value.Args}, nil
+	}
 }
 
 // vectorValue binds a vector as the dialect reads it from text.

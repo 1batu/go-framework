@@ -48,7 +48,7 @@ func Stream(produce func(w io.Writer) error) *Response {
 // StreamJSON returns a JSON array that is sent item by item, so a long list
 // needn't fit in memory, such as a model query's LazyByID:
 //
-//	return web.StreamJSON(model.Query[models.User](r.DB()).LazyByID(r.Context(), 500))
+//	return web.StreamJSON(model.Query[models.User]().LazyByID(r, 500))
 //
 // An error from items is reported, as [Stream] reports one, and the
 // response ends abruptly, so the client can tell the list was cut short.

@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"strconv"
@@ -8,20 +9,43 @@ import (
 	"sync"
 	"time"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/hash"
+	appscope "github.com/laravel/go-framework/internal/scope"
 )
+
+type fakerKey struct{}
+
+// WithFaker returns a copy of ctx whose factories make their values with
+// fake.
+func WithFaker(ctx context.Context, fake *Faker) context.Context {
+	return context.WithValue(ctx, fakerKey{}, fake)
+}
+
+// FakerOf returns the faker that ctx carries, which factories make their
+// values with, or a new one that hashes passwords with the rounds of ctx's
+// application, when it has one.
+func FakerOf(ctx context.Context) *Faker {
+	if fake, ok := ctx.Value(fakerKey{}).(*Faker); ok {
+		return fake
+	}
+	fake := &Faker{}
+	if app, ok := appscope.Find[interface{ Config() *config.Config }](ctx); ok {
+		fake.Hasher = hash.Hasher{Rounds: app.Config().Hashing.Rounds}
+	}
+
+	return fake
+}
 
 // A Faker makes random values that look like real data, such as names,
 // email addresses, and text, for a factory's definition and states. Its
 // methods are safe to call from several goroutines.
 //
-// Its zero value works. A seeder sets Hasher to the application's, so
-// [Faker.Password] uses the rounds that BCRYPT_ROUNDS sets:
-//
-//	fake := &factory.Faker{Hasher: app.Hasher()}
-//
-// In a test, laraveltest's client.Faker returns the client's faker, which
-// the client's Create and Make use.
+// Its zero value works. Factories take theirs from the context, which
+// [WithFaker] gives one: db:seed gives each run one, and laraveltest gives
+// each test's contexts the test's faker. Without one, a factory makes a
+// faker for the call. The faker's Hasher is the application's, so
+// [Faker.Password] uses the rounds that BCRYPT_ROUNDS sets.
 type Faker struct {
 	// Hasher hashes [Faker.Password]'s password. Its zero value uses 12
 	// rounds.

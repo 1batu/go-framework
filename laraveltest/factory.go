@@ -11,7 +11,7 @@ import (
 )
 
 // Create inserts a model that the factory builds, with each of states
-// applied after the factory's own, through the client's database, and
+// applied after the factory's own, with [Client.Context], and
 // returns it with its ID. An error fails the test:
 //
 //	user := client.Create(factories.User)
@@ -20,7 +20,7 @@ import (
 func (c *Client) Create[M any](f *factory.Factory[M], states ...func(m *M)) M {
 	c.t.Helper()
 
-	m, err := f.Create(c.t.Context(), c.db, c.Faker(), states...)
+	m, err := f.Create(c.Context(), states...)
 	if err != nil {
 		c.t.Fatalf("creating a %T with a factory: %v", m, err)
 	}
@@ -33,7 +33,7 @@ func (c *Client) Create[M any](f *factory.Factory[M], states ...func(m *M)) M {
 func (c *Client) CreateMany[M any](count int, f *factory.Factory[M], states ...func(m *M)) []M {
 	c.t.Helper()
 
-	models, err := f.CreateMany(c.t.Context(), c.db, c.Faker(), count, states...)
+	models, err := f.CreateMany(c.Context(), count, states...)
 	if err != nil {
 		var m M
 		c.t.Fatalf("creating %d of %T with a factory: %v", count, m, err)
@@ -48,7 +48,7 @@ func (c *Client) CreateMany[M any](count int, f *factory.Factory[M], states ...f
 func (c *Client) InsertMany[M any](count int, f *factory.Factory[M], states ...func(m *M)) {
 	c.t.Helper()
 
-	if err := f.InsertMany(c.t.Context(), c.db, c.Faker(), count, states...); err != nil {
+	if err := f.InsertMany(c.Context(), count, states...); err != nil {
 		var m M
 		c.t.Fatalf("inserting %d of %T with a factory: %v", count, m, err)
 	}
@@ -58,7 +58,7 @@ func (c *Client) InsertMany[M any](count int, f *factory.Factory[M], states ...f
 // applied, without inserting it, for code that takes a model, such as a
 // policy.
 func (c *Client) Make[M any](f *factory.Factory[M], states ...func(m *M)) M {
-	return f.Make(c.Faker(), states...)
+	return f.Make(c.Context(), states...)
 }
 
 // AssertModelExists asserts that the model's row exists, finding it by its
@@ -89,7 +89,7 @@ func (c *Client) modelExists[M any](m *M) bool {
 	c.t.Helper()
 
 	found := *m
-	err := model.Refresh(c.t.Context(), c.db, &found)
+	err := model.Refresh(c.Context(), &found)
 	if notFound := (*db.NotFoundError)(nil); errors.As(err, &notFound) {
 		return false
 	}
@@ -104,8 +104,8 @@ func (c *Client) modelExists[M any](m *M) bool {
 // test shares.
 var fakers sync.Map
 
-// Faker returns the test's faker, which [Client.Create] and the other
-// factory methods pass to factories. It hashes passwords with the
+// Faker returns the test's faker, which [Client.Context] carries, so
+// factories that run with it, such as through [Client.Create], use it. It hashes passwords with the
 // application's hasher, and its values are seeded from the test's name, so
 // a test that fails gets the same values when it runs again.
 //

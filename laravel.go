@@ -296,9 +296,9 @@ func New(options Options) (*App, error) {
 	listeners := slices.Concat(packages.listeners, options.Listeners)
 	events := event.New(append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(app, listeners)...), options.EventFake)
 	encrypter, _ := crypt.New(cfg.App.Key, cfg.App.Cipher, cfg.App.PreviousKeys...)
-	conn = conn.WithEvents(events).WithEncrypter(encrypter).WithMorphs(options.Morphs...)
+	conn = conn.WithEncrypter(encrypter).WithMorphs(options.Morphs...)
 	for name, other := range connections {
-		connections[name] = other.WithEvents(events).WithEncrypter(encrypter).WithMorphs(options.Morphs...)
+		connections[name] = other.WithEncrypter(encrypter).WithMorphs(options.Morphs...)
 	}
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 
@@ -398,6 +398,7 @@ func New(options Options) (*App, error) {
 
 			DB:          conn,
 			Connections: connections,
+			Events:      events,
 			Redis:       redisConnections,
 			Cache:       appCache,
 
@@ -475,20 +476,6 @@ func (a *App) Context(ctx context.Context) context.Context {
 	return a.kernel.Context(ctx)
 }
 
-// DB returns the application's database, for code that runs outside a
-// request, such as a command. Handlers use [web.Request.DB].
-func (a *App) DB() *db.DB {
-	return a.kernel.DB
-}
-
-// Connection returns the database connection named name, for code that
-// runs outside a request, such as a command. Handlers use
-// [web.Request.Connection]. It panics when config.Database.Connections has
-// no connection named name.
-func (a *App) Connection(name string) *db.DB {
-	return a.kernel.Connection(name)
-}
-
 // Redis returns the client of the application's Redis connection named
 // name, for code that runs outside a request, such as a command or a job.
 // Handlers use [web.Request.Redis]. It panics when config.Redis.Connections
@@ -541,10 +528,9 @@ func (a *App) Routes() []web.Route {
 }
 
 // Events returns the application's event dispatcher, for code that runs
-// outside a request, such as a command. Handlers use [web.Request.Events],
-// and code in a transaction uses tx.Events().
+// outside a request, such as a command. Handlers use [web.Request.Events].
 func (a *App) Events() *event.Dispatcher {
-	return a.kernel.DB.Events()
+	return a.kernel.Events
 }
 
 // Broadcast returns the application's broadcaster, for code that runs

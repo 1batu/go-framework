@@ -105,9 +105,6 @@ type Queue struct {
 	delay           time.Duration
 	group           string
 	deduplicationID string
-	// tx is the transaction whose commit the dispatches wait for, from
-	// [Queue.In].
-	tx *db.DB
 }
 
 type shared struct {
@@ -285,7 +282,7 @@ func (q *Queue) Dispatch(ctx context.Context, job any) (JobID, error) {
 	p := q.payload(e)
 	connection, queue := q.route(d)
 
-	return p.ID, q.afterCommit(ctx, func(ctx context.Context) error {
+	return p.ID, db.AfterCommit(ctx, func(ctx context.Context) error {
 		return q.send(ctx, p, e.value, connection, queue, q.delay)
 	})
 }
@@ -324,7 +321,7 @@ func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
 		ids[i] = e.ID
 	}
 
-	return ids, q.afterCommit(ctx, func(ctx context.Context) error {
+	return ids, db.AfterCommit(ctx, func(ctx context.Context) error {
 		return q.pushAll(ctx, all)
 	})
 }

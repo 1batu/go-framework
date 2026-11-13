@@ -92,7 +92,7 @@ func TestARequestIsASpanWithTheWorkItDoesInside(t *testing.T) {
 			route.Get("/posts/{post}", func(r *web.Request) *web.Response {
 				ctx, span := tracing.Start(r.Context(), "LoadPost", attribute.String("post.id", r.PathValue("post")))
 				var title string
-				err := r.DB().SelectOne(ctx, &title, "select ? as title", "a secret title")
+				err := db.From(r).SelectOne(ctx, &title, "select ? as title", "a secret title")
 				span.End()
 				if err != nil {
 					return web.Fail(err)

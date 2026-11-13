@@ -39,7 +39,7 @@ func (d *DatabaseDriver) row(queue string, payload []byte, available, created in
 func (d *DatabaseDriver) Push(ctx context.Context, queue string, payload []byte, delay time.Duration) error {
 	now := time.Now().Unix()
 
-	return d.conn.Table(d.table).Insert(ctx, d.row(queue, payload, now+seconds(delay), now))
+	return db.Table(d.table).On(d.conn).Insert(ctx, d.row(queue, payload, now+seconds(delay), now))
 }
 
 func (d *DatabaseDriver) PushBulk(ctx context.Context, queue string, payloads [][]byte) error {
@@ -50,7 +50,7 @@ func (d *DatabaseDriver) PushBulk(ctx context.Context, queue string, payloads []
 		for i, payload := range chunk {
 			rows[i] = d.row(queue, payload, now, now)
 		}
-		if err := d.conn.Table(d.table).Insert(ctx, rows...); err != nil {
+		if err := db.Table(d.table).On(d.conn).Insert(ctx, rows...); err != nil {
 			return err
 		}
 	}
@@ -78,7 +78,7 @@ func (d *DatabaseDriver) Reserve(ctx context.Context, queues []string) (Reserved
 				ID       int64
 				Attempts int
 			}
-			err := d.conn.Table(d.table).Select("id", "attempts").Where("queue", "=", queue).WhereGroup(available(now)).
+			err := db.Table(d.table).On(d.conn).Select("id", "attempts").Where("queue", "=", queue).WhereGroup(available(now)).
 				OrderBy("id").Limit(candidates).Get(ctx, &found)
 			if err != nil {
 				return nil, err
@@ -119,16 +119,16 @@ func (d *DatabaseDriver) claim(ctx context.Context, id int64, attempts int, now 
 // attempt selects the job's row as long as its attempts are attempts, so a
 // worker whose reservation lapsed and was taken leaves the row alone.
 func (d *DatabaseDriver) attempt(id int64, attempts int) *db.Query {
-	return d.conn.Table(d.table).Where("id", "=", id).Where("attempts", "=", attempts)
+	return db.Table(d.table).On(d.conn).Where("id", "=", id).Where("attempts", "=", attempts)
 }
 
 func (d *DatabaseDriver) Clear(ctx context.Context, queue string) (int64, error) {
-	return d.conn.Table(d.table).Where("queue", "=", queue).Delete(ctx)
+	return db.Table(d.table).On(d.conn).Where("queue", "=", queue).Delete(ctx)
 }
 
 func (d *DatabaseDriver) Sizes(ctx context.Context, queue string) (Sizes, error) {
 	now := time.Now().Unix()
-	jobs := d.conn.Table(d.table).Where("queue", "=", queue)
+	jobs := db.Table(d.table).On(d.conn).Where("queue", "=", queue)
 	pending := jobs.WhereGroup(available(now))
 
 	var sizes Sizes

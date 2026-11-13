@@ -282,7 +282,7 @@ import (
 )
 
 func Export(r *web.Request) *web.Response {
-	posts := model.Query[models.Post](r.DB()).LazyByID(r.Context(), 1000)
+	posts := model.Query[models.Post]().LazyByID(r.Context(), 1000)
 
 	return web.Stream(func(w io.Writer) error {
 		rows := csv.NewWriter(w)
@@ -359,7 +359,7 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	return web.StreamJSON(model.Query[models.User](r.DB()).LazyByID(r.Context(), 500))
+	return web.StreamJSON(model.Query[models.User]().LazyByID(r.Context(), 500))
 }
 ```
 
@@ -369,7 +369,7 @@ To wrap the list in an object, build a `web.JSONStream` with a `Key`:
 
 ```go
 return web.JSONStream[models.User]{
-	Items: model.Query[models.User](r.DB()).LazyByID(r.Context(), 500),
+	Items: model.Query[models.User]().LazyByID(r.Context(), 500),
 	Key:   "users",
 }.Response() // {"users":[{"id":1,...},...]}
 ```
@@ -399,7 +399,7 @@ func Count(r *web.Request) *web.Response {
 		defer ticker.Stop()
 
 		for {
-			count, err := model.Query[models.Post](r.DB()).Count(r.Context())
+			count, err := model.Query[models.Post]().Count(r.Context())
 			if err != nil || !yield(web.Event{Name: "count", Data: count}) {
 				return
 			}

@@ -13,8 +13,8 @@ import (
 //
 //	"email": {rule.Required, rule.Email, rule.Unique("users", "email")},
 //
-// The rule queries the validator's database, which r.Validate sets to the
-// request's. The comparison follows the column's collation, so a MySQL
+// The rule queries the connection of the context it validates with, which
+// r.Validate sets to the request. The comparison follows the column's collation, so a MySQL
 // column that ignores case finds Taylor@example.com in a row that holds
 // taylor@example.com, while PostgreSQL compares text exactly.
 //
@@ -23,7 +23,7 @@ import (
 // unique index on the column refuses the second write, and
 // [db.IsUniqueViolation] answers it as a validation error:
 //
-//	_, err := r.DB().Table("users").InsertGetID(ctx, db.Values{"email": form.Email})
+//	_, err := db.Table("users").InsertGetID(r, db.Values{"email": form.Email})
 //	if db.IsUniqueViolation(err) {
 //		return web.Invalid("email", "The email has already been taken.")
 //	}
@@ -138,7 +138,7 @@ func (l lookup) query(f validation.Field) (*db.Query, bool) {
 		return nil, false
 	}
 
-	q := f.DB().Table(l.table).Where(l.column, "=", f.Value)
+	q := db.Table(l.table).Where(l.column, "=", f.Value)
 	for _, filter := range l.filters {
 		q = q.WhereGroup(filter)
 	}

@@ -25,3 +25,11 @@ func Get[T any](ctx context.Context, function string) T {
 
 	return app
 }
+
+// Find returns the application that ctx carries, as T, and whether it
+// carries one, for framework code that works without an application too.
+func Find[T any](ctx context.Context) (T, bool) {
+	app, ok := ctx.Value(key{}).(T)
+
+	return app, ok
+}

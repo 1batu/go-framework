@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/laravel/go-framework/db"
 )
 
 // A Chain is a list of jobs that run one after another. Each job is
@@ -69,7 +71,7 @@ func (c *Chain) Dispatch(ctx context.Context) (JobID, error) {
 		id = first.Job.ID
 	}
 
-	return id, c.q.afterCommit(ctx, func(ctx context.Context) error {
+	return id, db.AfterCommit(ctx, func(ctx context.Context) error {
 		return c.q.dispatchChain(ctx, built, "", c.q.delay)
 	})
 }

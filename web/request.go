@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"mime"
@@ -20,7 +19,6 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/hash"
@@ -185,33 +183,6 @@ func (r *Request) Value(key any) any {
 	return r.Context().Value(key)
 }
 
-// DB returns the application's database. Pass it, with the request's
-// context, to the code that queries it:
-//
-//	var users []User
-//	err := r.DB().Table("users").OrderBy("name").Get(r.Context(), &users)
-//
-// Without DATABASE_URL, every query fails with an error that says to set
-// it.
-func (r *Request) DB() *db.DB {
-	if conn := r.state.kernel.DB; conn != nil {
-		return conn
-	}
-
-	return db.Unavailable(errors.New("web: the application has no database: set DATABASE_URL"))
-}
-
-// Connection returns the application's database connection named name, one
-// of the connections in config.Database.Connections:
-//
-//	err := r.Connection("reporting").Select(r.Context(), &totals, "select region, sum(total) from sales group by region")
-//
-// It panics when the configuration has no connection named name, since
-// connection names are part of the program.
-func (r *Request) Connection(name string) *db.DB {
-	return r.state.kernel.Connection(name)
-}
-
 // Redis returns the client of the application's Redis connection named
 // name, one of the connections in config.Redis.Connections, such as
 // default:
@@ -228,7 +199,7 @@ func (r *Request) Redis(name string) *redis.Client {
 // Cache returns the application's cache, which CACHE_STORE picks:
 //
 //	count, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
-//		return r.DB().Table("users").Count(ctx)
+//		return db.Table("users").Count(ctx)
 //	})
 func (r *Request) Cache() *cache.Cache {
 	r.state.kernel.init()
@@ -694,12 +665,13 @@ func (r *Request) OnFinish(clean func()) {
 
 // Events returns the application's event dispatcher:
 //
-//	err := r.Events().Dispatch(r.Context(), events.OrderPlaced{OrderID: order.ID})
+//	err := r.Events().Dispatch(r, events.OrderPlaced{OrderID: order.ID})
 //
-// Inside a transaction, dispatch from tx.Events() instead, so the
-// listeners wait for the commit.
+// An event dispatched with a context in a transaction, such as the one
+// db.Transaction gives its function, waits for the commit to reach its
+// listeners.
 func (r *Request) Events() *event.Dispatcher {
-	return r.DB().Events()
+	return r.state.kernel.Events
 }
 
 // Features returns the application's feature flags, which remember each

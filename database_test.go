@@ -24,7 +24,7 @@ import (
 
 func sum(r *web.Request) *web.Response {
 	var total int64
-	if err := r.DB().SelectOne(r.Context(), &total, "select ? + ?", 2, 3); err != nil {
+	if err := db.From(r).SelectOne(r.Context(), &total, "select ? + ?", 2, 3); err != nil {
 		return web.Fail(err)
 	}
 
@@ -53,7 +53,7 @@ func TestARowThatIsntFoundIsAPlain404OutsideDebugMode(t *testing.T) {
 		t.Run(fmt.Sprintf("debug=%v", debug), func(t *testing.T) {
 			show := func(r *web.Request) *web.Response {
 				var post struct{ ID int64 }
-				if err := r.DB().Table("posts").Where("id", "=", r.PathValue("post")).First(r.Context(), &post); err != nil {
+				if err := db.Table("posts").Where("id", "=", r.PathValue("post")).First(r.Context(), &post); err != nil {
 					return web.Fail(err)
 				}
 
@@ -117,7 +117,7 @@ func TestAModelIsFoundFromItsRouteParameter(t *testing.T) {
 	options.Config.Database.URL = "sqlite::memory:"
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 	post := Post{Title: "Hello"}
-	if err := model.Create(t.Context(), client.DB(), &post); err != nil {
+	if err := model.Create(client.Context(), &post); err != nil {
 		t.Fatal(err)
 	}
 
@@ -161,7 +161,7 @@ func TestHandlersQueryNamedConnections(t *testing.T) {
 			}
 
 			report := func(r *web.Request) *web.Response {
-				reporting := r.Connection("reporting")
+				reporting := db.From(db.Connection(r, "reporting"))
 				var total int64
 				if err := reporting.SelectOne(r.Context(), &total, "select 2 + 3"); err != nil {
 					return web.Fail(err)
@@ -191,7 +191,8 @@ func TestNamedConnectionsExplainWhatsMissing(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	_, err = app.Connection("reporting").Exec(t.Context(), "select 1")
+	ctx := app.Context(t.Context())
+	_, err = db.From(db.Connection(ctx, "reporting")).Exec(ctx, "select 1")
 	if want := "laravel: the database connection reporting has no URL: set it in config.Database.Connections"; err == nil || err.Error() != want {
 		t.Errorf("a connection without a URL returned %v, want %q", err, want)
 	}
@@ -202,7 +203,7 @@ func TestNamedConnectionsExplainWhatsMissing(t *testing.T) {
 			t.Errorf("an unknown name panicked with %q, want %q", got, want)
 		}
 	}()
-	app.Connection("reportng")
+	db.Connection(ctx, "reportng")
 }
 
 func TestANamedConnectionWithoutItsDriverDoesntStart(t *testing.T) {
@@ -253,7 +254,7 @@ func TestSessionsAndTheCacheMayUseANamedConnection(t *testing.T) {
 	laraveltest.New(t, options).Post("/name", url.Values{"name": {"Taylor"}}).AssertNoContent()
 
 	for _, table := range []string{"sessions", "cache"} {
-		count, err := state.Table(table).Count(t.Context())
+		count, err := db.Table(table).On(state).Count(t.Context())
 		if err != nil || count != 1 {
 			t.Errorf("the state connection's %s table has %d rows (%v), want 1", table, count, err)
 		}
@@ -290,14 +291,14 @@ func TestStickyConnectionsReadTheirOwnWritesForTheRestOfTheRequest(t *testing.T)
 	// The replica is the MariaDB server, whose version says so.
 	onReplica := func(r *web.Request) bool {
 		var mariadb bool
-		if err := r.Connection("primary").SelectOne(r.Context(), &mariadb, "select @@version like '%MariaDB%'"); err != nil {
+		if err := db.From(db.Connection(r, "primary")).SelectOne(r.Context(), &mariadb, "select @@version like '%MariaDB%'"); err != nil {
 			t.Fatal(err)
 		}
 		return mariadb
 	}
 	reads := func(r *web.Request) *web.Response {
 		before := onReplica(r)
-		if _, err := r.Connection("primary").Exec(r.Context(), "do 1"); err != nil {
+		if _, err := db.From(db.Connection(r, "primary")).Exec(r.Context(), "do 1"); err != nil {
 			return web.Fail(err)
 		}
 
@@ -340,7 +341,7 @@ func TestHandlersLoadTheModelsThatMorphsLists(t *testing.T) {
 	options := laravel.Options{
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Get("/likes", func(r *web.Request) *web.Response {
-				likes, err := model.Query[Like](r.DB()).With("likeable").Get(r.Context())
+				likes, err := model.Query[Like]().With("likeable").Get(r.Context())
 				if err != nil {
 					return web.Fail(err)
 				}
@@ -362,12 +363,12 @@ func TestHandlersLoadTheModelsThatMorphsLists(t *testing.T) {
 	options.Config.Database.URL = "sqlite::memory:"
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 	photo := Photo{Caption: "Sunset"}
-	if err := model.Create(t.Context(), client.DB(), &photo); err != nil {
+	if err := model.Create(client.Context(), &photo); err != nil {
 		t.Fatal(err)
 	}
 	like := Like{}
 	model.Associate(&like, "likeable", photo)
-	if err := model.Create(t.Context(), client.DB(), &like); err != nil {
+	if err := model.Create(client.Context(), &like); err != nil {
 		t.Fatal(err)
 	}
 

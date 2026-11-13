@@ -62,7 +62,7 @@ func TestModelAssertionsFindTheRowByItsID(t *testing.T) {
 		failing := &recorder{TB: t}
 		client := laraveltest.New(failing, flights(databaseURL), laraveltest.RefreshDatabase)
 		kept, deleted := client.Create(flightFactory), client.Create(flightFactory)
-		if err := model.Delete(t.Context(), client.DB(), &deleted); err != nil {
+		if err := model.Delete(client.Context(), &deleted); err != nil {
 			t.Fatal(err)
 		}
 
@@ -83,7 +83,7 @@ func TestCreateManyKeepsNoneWhenOneFails(t *testing.T) {
 
 		// Every flight has the same name, so the second insert breaks the
 		// unique index...
-		_, err := flightFactory.CreateMany(t.Context(), client.DB(), client.Faker(), 3, func(f *flight) { f.Name = "LAX" })
+		_, err := flightFactory.CreateMany(client.Context(), 3, func(f *flight) { f.Name = "LAX" })
 		if !db.IsUniqueViolation(err) {
 			t.Fatalf("CreateMany returned %v, want a unique violation", err)
 		}

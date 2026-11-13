@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
@@ -8,11 +9,11 @@ import (
 	"time"
 )
 
-// A Query is a query on one table, which [DB.Table] starts. Its clause
+// A Query is a query on one table, which [Table] starts. Its clause
 // methods return a new query, so a query can be kept, extended, and run more
-// than once:
+// than once, on the connection of each ctx that runs it:
 //
-//	active := conn.Table("users").Where("active", "=", true)
+//	active := db.Table("users").Where("active", "=", true)
 //	total, err := active.Count(ctx)
 //	err = active.OrderBy("name").Limit(20).Get(ctx, &users)
 //
@@ -29,13 +30,15 @@ import (
 // with an unknown operator, makes the method that runs the query return an
 // error.
 type Query struct {
+	// db is the connection from On, or nil for the connection of the ctx
+	// that runs the query.
 	db       *DB
 	table    string
 	distinct bool
-	columns  []Expr
-	joins    []Expr
+	columns  []fragment
+	joins    []fragment
 	wheres   []condition
-	groups   []Expr
+	groups   []fragment
 	havings  []condition
 	orders   []order
 	// limit is the most rows to read, or nil for every row.
@@ -58,9 +61,24 @@ type union struct {
 	all   bool
 }
 
+// A fragment is a clause's SQL, which it writes for the dialect of the
+// connection that runs the query.
+type fragment func(conn *DB) (Expr, error)
+
+// fixed returns a fragment that's the same SQL on every dialect.
+func fixed(sql string, args ...any) fragment {
+	return func(*DB) (Expr, error) { return Expr{SQL: sql, Args: args}, nil }
+}
+
+// quoted returns a fragment that's an identifier, quoted for the dialect,
+// with suffix after it.
+func quoted(identifier, suffix string) fragment {
+	return func(conn *DB) (Expr, error) { return Expr{SQL: conn.quote(identifier) + suffix}, nil }
+}
+
 type condition struct {
 	boolean string
-	Expr
+	sql     fragment
 }
 
 // An order sorts the rows by its SQL. For cursor pagination, column and
@@ -68,7 +86,7 @@ type condition struct {
 type order struct {
 	column string
 	desc   bool
-	Expr
+	sql    fragment
 }
 
 // An Expr is a piece of raw SQL and the values bound to its ? placeholders.
@@ -80,7 +98,7 @@ type Expr struct {
 
 // Raw returns raw SQL to use as a column, a condition, or a value:
 //
-//	conn.Table("posts").Update(ctx, db.Values{"views": db.Raw("views + ?", 1)})
+//	db.Table("posts").Update(ctx, db.Values{"views": db.Raw("views + ?", 1)})
 func Raw(sql string, args ...any) Expr {
 	return Expr{SQL: sql, Args: args}
 }
@@ -89,10 +107,25 @@ func Raw(sql string, args ...any) Expr {
 // value may be an [Expr].
 type Values map[string]any
 
-// Table starts a query on the named table, which may have an alias, as in
-// "users as u".
-func (d *DB) Table(name string) *Query {
-	return &Query{db: d, table: name}
+// On returns a copy of the query that runs on conn, rather than on the
+// connection of the ctx that runs it, for code that holds a *DB, such as
+// one from [Open]:
+//
+//	err := db.Table("users").On(conn).Get(ctx, &users)
+func (q *Query) On(conn *DB) *Query {
+	c := q.clone()
+	c.db = conn
+
+	return c
+}
+
+// conn returns the connection the query runs on with ctx.
+func (q *Query) conn(ctx context.Context) *DB {
+	if q.db != nil {
+		return q.db
+	}
+
+	return connection(ctx, "a db.Table query")
 }
 
 func (q *Query) clone() *Query {
@@ -123,11 +156,11 @@ func (q *Query) fail(err error) *Query {
 func (q *Query) Select(columns ...string) *Query {
 	c := q.clone()
 	for _, column := range columns {
-		sql, err := q.db.dialect.column(column)
-		if err != nil {
-			return q.fail(err)
-		}
-		c.columns = append(c.columns, Expr{SQL: sql})
+		c.columns = append(c.columns, func(conn *DB) (Expr, error) {
+			d := conn.dialect
+			sql, err := d.column(column)
+			return Expr{SQL: sql}, err
+		})
 	}
 
 	return c
@@ -136,7 +169,7 @@ func (q *Query) Select(columns ...string) *Query {
 // SelectRaw adds a raw column, such as "count(*) as total".
 func (q *Query) SelectRaw(sql string, args ...any) *Query {
 	c := q.clone()
-	c.columns = append(c.columns, Raw(sql, args...))
+	c.columns = append(c.columns, fixed(sql, args...))
 
 	return c
 }
@@ -166,7 +199,10 @@ func (q *Query) join(kind, table, first, operator, second string) *Query {
 		return q.fail(err)
 	}
 	c := q.clone()
-	c.joins = append(c.joins, Expr{SQL: kind + " " + q.db.quote(table) + " on " + q.db.quote(first) + " " + op + " " + q.db.quote(second)})
+	c.joins = append(c.joins, func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		return Expr{SQL: kind + " " + d.Quote(table) + " on " + d.Quote(first) + " " + op + " " + d.Quote(second)}, nil
+	})
 
 	return c
 }
@@ -204,46 +240,47 @@ func (q *Query) where(boolean, column, operator string, value any) *Query {
 	if err != nil {
 		return q.fail(err)
 	}
-	left, bind, err := q.db.dialect.compared(column, value)
-	if err != nil {
-		return q.fail(err)
-	}
-	if value == nil {
-		switch op {
-		case "=":
-			return q.add(boolean, left+" is null")
-		case "<>", "!=":
-			return q.add(boolean, left+" is not null")
+
+	return q.add(boolean, func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		left, bind, err := d.compared(column, value)
+		if err != nil {
+			return Expr{}, err
 		}
-	}
+		if value == nil {
+			switch op {
+			case "=":
+				return Expr{SQL: left + " is null"}, nil
+			case "<>", "!=":
+				return Expr{SQL: left + " is not null"}, nil
+			}
+		}
 
-	operand, err := q.operand(bind(value))
-	if err != nil {
-		return q.fail(err)
-	}
+		operand, err := conn.operand(bind(value))
 
-	return q.add(boolean, left+" "+op+" "+operand.SQL, operand.Args...)
+		return Expr{SQL: left + " " + op + " " + operand.SQL, Args: operand.Args}, err
+	})
 }
 
 // operand returns the SQL for a value: a placeholder, a raw expression, a
 // subquery, or a vector.
-func (q *Query) operand(value any) (Expr, error) {
+func (d *DB) operand(value any) (Expr, error) {
 	switch v := value.(type) {
 	case Expr:
 		return v, nil
 	case *Query:
-		sql, args, err := v.compileSelect()
+		sql, args, err := v.compileSelect(d)
 		return Expr{SQL: "(" + sql + ")", Args: args}, err
 	case Vector:
-		return vectorValue(q.db.dialect, v)
+		return vectorValue(d.dialect, v)
 	}
 
 	return Expr{SQL: "?", Args: []any{value}}, nil
 }
 
-func (q *Query) add(boolean, sql string, args ...any) *Query {
+func (q *Query) add(boolean string, sql fragment) *Query {
 	c := q.clone()
-	c.wheres = append(c.wheres, condition{boolean, Expr{sql, args}})
+	c.wheres = append(c.wheres, condition{boolean, sql})
 
 	return c
 }
@@ -265,16 +302,41 @@ func (q *Query) OrWhereGroup(group func(q *Query) *Query) *Query {
 }
 
 func (q *Query) group(boolean string, group func(q *Query) *Query) *Query {
-	inner := group(&Query{db: q.db, table: q.table})
+	inner := group(&Query{table: q.table})
 	if inner.err != nil {
 		return q.fail(inner.err)
 	}
 	if len(inner.wheres) == 0 {
 		return q
 	}
-	sql, args := inner.conditionSQL(inner.wheres)
 
-	return q.add(boolean, "("+sql+")", args...)
+	return q.add(boolean, parenthesized(inner.wheres))
+}
+
+// WhereGroupOn adds conditions in parentheses, joined to the ones before
+// with and, that group adds once the query runs, from the connection it
+// runs on. It's for clauses that depend on the connection's settings, as
+// package model's Has on a morph_to relationship depends on its morphs.
+func (q *Query) WhereGroupOn(group func(conn *DB, q *Query) *Query) *Query {
+	return q.add("and", func(conn *DB) (Expr, error) {
+		inner := group(conn, &Query{table: q.table})
+		if inner.err != nil {
+			return Expr{}, inner.err
+		}
+		if len(inner.wheres) == 0 {
+			return Expr{SQL: "1 = 1"}, nil
+		}
+
+		return parenthesized(inner.wheres)(conn)
+	})
+}
+
+// parenthesized returns the conditions as one, in parentheses.
+func parenthesized(conditions []condition) fragment {
+	return func(conn *DB) (Expr, error) {
+		sql, args, err := conditionSQL(conn, conditions)
+		return Expr{SQL: "(" + sql + ")", Args: args}, err
+	}
 }
 
 // WhereIn adds a condition that the column's value is in values, which is a
@@ -291,15 +353,16 @@ func (q *Query) WhereNotIn(column string, values any) *Query {
 
 func (q *Query) whereIn(column, operator string, values any) *Query {
 	if sub, ok := values.(*Query); ok {
-		left, err := q.db.dialect.column(column)
-		if err != nil {
-			return q.fail(err)
-		}
-		operand, err := q.operand(sub)
-		if err != nil {
-			return q.fail(err)
-		}
-		return q.add("and", left+" "+operator+" "+operand.SQL, operand.Args...)
+		return q.add("and", func(conn *DB) (Expr, error) {
+			d := conn.dialect
+			left, err := d.column(column)
+			if err != nil {
+				return Expr{}, err
+			}
+			operand, err := conn.operand(sub)
+
+			return Expr{SQL: left + " " + operator + " " + operand.SQL, Args: operand.Args}, err
+		})
 	}
 
 	list := reflect.ValueOf(values)
@@ -308,24 +371,29 @@ func (q *Query) whereIn(column, operator string, values any) *Query {
 	}
 	if list.Len() == 0 {
 		if operator == "in" {
-			return q.add("and", "0 = 1")
+			return q.add("and", fixed("0 = 1"))
 		}
-		return q.add("and", "1 = 1")
+		return q.add("and", fixed("1 = 1"))
 	}
 
-	args := make([]any, list.Len())
-	for i := range args {
-		args[i] = list.Index(i).Interface()
-	}
-	left, bind, err := q.db.dialect.compared(column, args...)
-	if err != nil {
-		return q.fail(err)
-	}
-	for i, arg := range args {
-		args[i] = bind(arg)
+	values = make([]any, list.Len())
+	for i := range values.([]any) {
+		values.([]any)[i] = list.Index(i).Interface()
 	}
 
-	return q.add("and", left+" "+operator+" ("+placeholders(len(args))+")", args...)
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		args := slices.Clone(values.([]any))
+		left, bind, err := d.compared(column, args...)
+		if err != nil {
+			return Expr{}, err
+		}
+		for i, arg := range args {
+			args[i] = bind(arg)
+		}
+
+		return Expr{SQL: left + " " + operator + " (" + placeholders(len(args)) + ")", Args: args}, nil
+	})
 }
 
 func placeholders(n int) string {
@@ -343,24 +411,22 @@ func (q *Query) WhereNotNull(column string) *Query {
 }
 
 // addColumn adds a condition on a column, which format places.
-func (q *Query) addColumn(column, format string, args ...any) *Query {
-	sql, err := q.db.dialect.column(column)
-	if err != nil {
-		return q.fail(err)
-	}
-
-	return q.add("and", fmt.Sprintf(format, sql), args...)
+func (q *Query) addColumn(column, format string) *Query {
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		sql, err := d.column(column)
+		return Expr{SQL: fmt.Sprintf(format, sql)}, err
+	})
 }
 
 // WhereBetween adds a condition that the column is from low to high,
 // inclusive.
 func (q *Query) WhereBetween(column string, low, high any) *Query {
-	left, bind, err := q.db.dialect.compared(column, low, high)
-	if err != nil {
-		return q.fail(err)
-	}
-
-	return q.add("and", left+" between ? and ?", bind(low), bind(high))
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		left, bind, err := d.compared(column, low, high)
+		return Expr{SQL: left + " between ? and ?", Args: []any{bind(low), bind(high)}}, err
+	})
 }
 
 // WhereColumn compares two columns, such as WhereColumn("updated_at", ">",
@@ -370,16 +436,17 @@ func (q *Query) WhereColumn(first, operator, second string) *Query {
 	if err != nil {
 		return q.fail(err)
 	}
-	left, err := q.db.dialect.column(first)
-	if err != nil {
-		return q.fail(err)
-	}
-	right, err := q.db.dialect.column(second)
-	if err != nil {
-		return q.fail(err)
-	}
 
-	return q.add("and", left+" "+op+" "+right)
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		left, err := d.column(first)
+		if err != nil {
+			return Expr{}, err
+		}
+		right, err := d.column(second)
+
+		return Expr{SQL: left + " " + op + " " + right}, err
+	})
 }
 
 // WhereDate adds a condition on the date part of a date and time column,
@@ -436,16 +503,17 @@ func (q *Query) wherePart(p part, column, operator string, value any) *Query {
 	if err != nil {
 		return q.fail(err)
 	}
-	sql, err := q.db.dialect.column(column)
-	if err != nil {
-		return q.fail(err)
-	}
-	operand, err := q.operand(value)
-	if err != nil {
-		return q.fail(err)
-	}
 
-	return q.add("and", q.db.dialect.part(p, sql)+" "+op+" "+operand.SQL, operand.Args...)
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		sql, err := d.column(column)
+		if err != nil {
+			return Expr{}, err
+		}
+		operand, err := conn.operand(value)
+
+		return Expr{SQL: d.part(p, sql) + " " + op + " " + operand.SQL, Args: operand.Args}, err
+	})
 }
 
 // part returns the SQL that takes part of a date and time.
@@ -474,23 +542,23 @@ func (d Dialect) part(p part, sql string) string {
 
 // WhereRaw adds a raw condition, joined with and.
 func (q *Query) WhereRaw(sql string, args ...any) *Query {
-	return q.add("and", "("+sql+")", args...)
+	return q.add("and", fixed("("+sql+")", args...))
 }
 
 // OrWhereRaw adds a raw condition, joined with or.
 func (q *Query) OrWhereRaw(sql string, args ...any) *Query {
-	return q.add("or", "("+sql+")", args...)
+	return q.add("or", fixed("("+sql+")", args...))
 }
 
 // GroupBy groups the rows by the columns.
 func (q *Query) GroupBy(columns ...string) *Query {
 	c := q.clone()
 	for _, column := range columns {
-		sql, err := q.db.dialect.column(column)
-		if err != nil {
-			return q.fail(err)
-		}
-		c.groups = append(c.groups, Expr{SQL: sql})
+		c.groups = append(c.groups, func(conn *DB) (Expr, error) {
+			d := conn.dialect
+			sql, err := d.column(column)
+			return Expr{SQL: sql}, err
+		})
 	}
 
 	return c
@@ -499,7 +567,7 @@ func (q *Query) GroupBy(columns ...string) *Query {
 // HavingRaw adds a raw condition on the groups.
 func (q *Query) HavingRaw(sql string, args ...any) *Query {
 	c := q.clone()
-	c.havings = append(c.havings, condition{"and", Raw("("+sql+")", args...)})
+	c.havings = append(c.havings, condition{"and", fixed("("+sql+")", args...)})
 
 	return c
 }
@@ -517,21 +585,21 @@ func (q *Query) OrderByDesc(column string) *Query {
 }
 
 func (q *Query) orderBy(column string, desc bool) *Query {
-	sql, err := q.db.dialect.ordered(column)
-	if err != nil {
-		return q.fail(err)
-	}
 	direction := " asc"
 	if desc {
 		direction = " desc"
 	}
 
-	return q.order(order{column, desc, Expr{SQL: sql + direction}})
+	return q.order(order{column, desc, func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		sql, err := d.ordered(column)
+		return Expr{SQL: sql + direction}, err
+	}})
 }
 
 // OrderByRaw sorts the rows by raw SQL.
 func (q *Query) OrderByRaw(sql string, args ...any) *Query {
-	return q.order(order{Expr: Raw(sql, args...)})
+	return q.order(order{sql: fixed(sql, args...)})
 }
 
 // Latest sorts the rows by the column, newest first.
@@ -572,7 +640,7 @@ func (q *Query) Offset(n int) *Query {
 // value in column, rather than to all the rows together, so this reads the
 // three newest comments of each post:
 //
-//	conn.Table("comments").WhereIn("post_id", ids).Latest("id").Limit(3).LimitPer("post_id")
+//	db.Table("comments").WhereIn("post_id", ids).Latest("id").Limit(3).LimitPer("post_id")
 //
 // Each group's rows follow the query's order.
 func (q *Query) LimitPer(column string) *Query {
@@ -605,7 +673,7 @@ func (q *Query) SharedLock() *Query {
 // instead of waiting for them, so several workers can each claim different
 // rows, as a job queue does:
 //
-//	err := tx.Table("exports").WhereNull("started_at").OrderBy("id").SkipLocked().First(ctx, &export)
+//	err := db.Table("exports").WhereNull("started_at").OrderBy("id").SkipLocked().First(ctx, &export)
 //
 // It applies to the query's lock, and locks for update when the query has
 // none. It does nothing on SQLite.
@@ -635,8 +703,8 @@ func (q *Query) waiting(wait string) *Query {
 // have, so each row appears once. The queries must read the same number of
 // columns. The query's order, limit, and offset apply to all the rows:
 //
-//	unnamed := conn.Table("users").WhereNull("first_name")
-//	err := conn.Table("users").WhereNull("last_name").Union(unnamed).OrderBy("id").Get(ctx, &users)
+//	unnamed := db.Table("users").WhereNull("first_name")
+//	err := db.Table("users").WhereNull("last_name").Union(unnamed).OrderBy("id").Get(ctx, &users)
 func (q *Query) Union(other *Query) *Query {
 	return q.union(other, false)
 }

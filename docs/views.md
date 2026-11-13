@@ -129,7 +129,7 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	users, err := model.Query[models.User](r.DB()).OrderBy("name").Get(r.Context())
+	users, err := model.Query[models.User]().OrderBy("name").Get(r.Context())
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -195,7 +195,7 @@ func ShareTeam(r *web.Request, next web.Next) *web.Response {
 		return next(r)
 	}
 
-	team, err := model.Find[models.Team](r.Context(), r.DB(), id)
+	team, err := model.Find[models.Team](r, id)
 	if err != nil {
 		return web.Fail(err)
 	}

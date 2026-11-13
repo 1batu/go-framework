@@ -13,7 +13,7 @@ import (
 // stores for the model T: its MorphName method's, or its type's name in
 // snake case, so BlogPost is blog_post:
 //
-//	onVideos, err := model.Query[Comment](conn).Where("commentable_type", "=", model.MorphName[Video]()).Get(ctx)
+//	onVideos, err := model.Query[Comment]().Where("commentable_type", "=", model.MorphName[Video]()).Get(ctx)
 func MorphName[T any]() string {
 	return morphNameOf(reflect.TypeFor[T]())
 }
@@ -30,19 +30,19 @@ func morphNameOf(t reflect.Type) string {
 // a form's imageable_type and imageable_id, as a value of the morph_to
 // relationship's interface I:
 //
-//	owner, err := model.FindMorph[models.Imageable](ctx, conn, form.ImageableType, form.ImageableID)
+//	owner, err := model.FindMorph[models.Imageable](ctx, form.ImageableType, form.ImageableID)
 //
-// It finds the models in conn's morphs, which laravel.Options.Morphs lists,
+// It finds the models in the morphs of ctx's connection, which laravel.Options.Morphs lists,
 // whose pointers implement I. A name that none of them has, or a key that
 // no row of that model has, is a [*db.NotFoundError]. A string key is
 // parsed to the ID field's type, as [Builder.Find] does.
-func FindMorph[I any](ctx context.Context, conn *db.DB, name string, key any) (I, error) {
+func FindMorph[I any](ctx context.Context, name string, key any) (I, error) {
 	var zero I
 	iface := reflect.TypeFor[I]()
 	if iface.Kind() != reflect.Interface {
 		panic(fmt.Sprintf("model: FindMorph's type argument is a morph_to relationship's interface, such as Commentable, but %s is a %s", iface, iface.Kind()))
 	}
-	models := morphModels(conn, iface, "FindMorph")
+	models := morphModels(db.From(ctx), iface, "FindMorph")
 	i := slices.IndexFunc(models, func(m morphModel) bool { return m.name == name })
 	if i < 0 {
 		return zero, &db.NotFoundError{}
@@ -58,7 +58,7 @@ func FindMorph[I any](ctx context.Context, conn *db.DB, name string, key any) (I
 	}
 
 	found := reflect.New(t)
-	err := conn.Table(s.table).Select(s.table+".*").Where(s.table+"."+s.key.Column, "=", key).First(ctx, found.Interface())
+	err := db.Table(s.table).Select(s.table+".*").Where(s.table+"."+s.key.Column, "=", key).First(ctx, found.Interface())
 	if err != nil {
 		return zero, err
 	}
@@ -144,7 +144,16 @@ func (s *schema) morphColumns(r *relation) (typ, key field) {
 // relationship r refers to a row that exists, or with exists false, the
 // rows that refer to none. With of, it keeps only the rows that refer to an
 // of model, and query adds clauses to that model's rows.
-func (s *schema) hasMorph(conn *db.DB, q *db.Query, r *relation, exists bool, query constraint, of reflect.Type) *db.Query {
+//
+// The models are those of the connection's morphs, so the condition is
+// built once the query runs.
+func (s *schema) hasMorph(q *db.Query, r *relation, exists bool, query constraint, of reflect.Type) *db.Query {
+	return q.WhereGroupOn(func(conn *db.DB, g *db.Query) *db.Query {
+		return s.hasMorphOn(conn, g, r, exists, query, of)
+	})
+}
+
+func (s *schema) hasMorphOn(conn *db.DB, q *db.Query, r *relation, exists bool, query constraint, of reflect.Type) *db.Query {
 	typ, key := s.morphColumns(r)
 	typeColumn, keyColumn := s.table+"."+typ.Column, s.table+"."+key.Column
 	models := morphModels(conn, r.related, "Has")
@@ -156,9 +165,9 @@ func (s *schema) hasMorph(conn *db.DB, q *db.Query, r *relation, exists bool, qu
 	}
 	keys := func(m morphModel) *db.Query {
 		related := schemaFor(m.typ)
-		sub := conn.Table(related.table).Select(related.table + "." + related.key.Column)
+		sub := db.Table(related.table).Select(related.table + "." + related.key.Column)
 		if query != nil {
-			sub, _ = query(conn, sub)
+			sub, _ = query(sub)
 		}
 
 		return sub
@@ -197,9 +206,9 @@ func (s *schema) hasMorph(conn *db.DB, q *db.Query, r *relation, exists bool, qu
 // loadMorph loads r, a morph_to relationship, into models with one query
 // for each model type that their type columns name. A model whose row is
 // gone, or whose columns are null, holds nil.
-func (s *schema) loadMorph(ctx context.Context, conn *db.DB, models []reflect.Value, r *relation, g *group) error {
+func (s *schema) loadMorph(ctx context.Context, models []reflect.Value, r *relation, g *group) error {
 	typ, key := s.morphColumns(r)
-	known := morphModels(conn, r.related, "loading "+s.name+"'s "+r.name)
+	known := morphModels(db.From(ctx), r.related, "loading "+s.name+"'s "+r.name)
 	refs := make([]string, len(models))
 	keys := map[string][]any{}
 	for i, m := range models {
@@ -225,10 +234,10 @@ func (s *schema) loadMorph(ctx context.Context, conn *db.DB, models []reflect.Va
 			continue
 		}
 		related := schemaFor(m.typ)
-		q := conn.Table(related.table).Select(related.table+".*").WhereIn(related.table+"."+related.key.Column, keys[m.name])
+		q := db.Table(related.table).Select(related.table+".*").WhereIn(related.table+"."+related.key.Column, keys[m.name])
 		var nested loading
 		if query := g.queryFor(m.typ); query != nil {
-			q, nested = query(conn, q)
+			q, nested = query(q)
 		}
 		rows := reflect.New(reflect.SliceOf(m.typ)).Elem()
 		if err := q.Get(ctx, rows.Addr().Interface()); err != nil {
@@ -238,7 +247,7 @@ func (s *schema) loadMorph(ctx context.Context, conn *db.DB, models []reflect.Va
 		for i := range values {
 			values[i] = rows.Index(i)
 		}
-		if err := related.load(ctx, conn, values, nested); err != nil {
+		if err := related.load(ctx, values, nested); err != nil {
 			return err
 		}
 		for _, v := range values {

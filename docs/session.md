@@ -63,7 +63,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createSessionsTable(ctx context.Context, tx *db.DB) error {
+func createSessionsTable(ctx context.Context) error {
 	return tx.Schema().Create(ctx, "sessions", func(table *db.Blueprint) {
 		table.String("id").Primary()
 		table.BigInteger("user_id").Nullable().Index()

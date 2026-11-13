@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -75,7 +76,7 @@ type group struct {
 }
 
 // start runs work in a goroutine with a context that keeps parent's values,
-// but ends only when the group is cut off.
+// except its transaction, but ends only when the group is cut off.
 func (g *group) start(parent context.Context, work func(ctx context.Context)) {
 	g.mu.Lock()
 	if g.running == 0 {
@@ -85,7 +86,9 @@ func (g *group) start(parent context.Context, work func(ctx context.Context)) {
 	ended := g.endedLocked()
 	g.mu.Unlock()
 
-	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
+	// The work outlives the caller, so it runs outside the caller's
+	// transaction.
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(db.Outside(parent)))
 	stop := context.AfterFunc(ended, func() { cancel(context.Cause(ended)) })
 
 	go func() {

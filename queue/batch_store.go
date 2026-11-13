@@ -57,23 +57,23 @@ func (s *BatchStore) create(ctx context.Context, spec *batchSpec) error {
 		row["finished_at"] = now
 	}
 
-	return s.conn.Transaction(ctx, func(tx *db.DB) error {
-		if err := tx.Table(s.table).Insert(ctx, row); err != nil {
+	return db.Transaction(s.conn.Context(ctx), func(ctx context.Context) error {
+		if err := db.Table(s.table).Insert(ctx, row); err != nil {
 			return err
 		}
 
-		return s.insertMembers(ctx, tx, spec.ID, members)
+		return s.insertMembers(ctx, spec.ID, members)
 	})
 }
 
-func (s *BatchStore) insertMembers(ctx context.Context, tx *db.DB, batch BatchID, members []string) error {
+func (s *BatchStore) insertMembers(ctx context.Context, batch BatchID, members []string) error {
 	for start := 0; start < len(members); start += batchChunk {
 		chunk := members[start:min(start+batchChunk, len(members))]
 		rows := make([]db.Values, len(chunk))
 		for i, member := range chunk {
 			rows[i] = db.Values{"batch_id": string(batch), "job_id": member, "status": string(memberPending)}
 		}
-		if err := tx.Table(s.jobsTable).Insert(ctx, rows...); err != nil {
+		if err := db.Table(s.jobsTable).Insert(ctx, rows...); err != nil {
 			return err
 		}
 	}
@@ -83,8 +83,8 @@ func (s *BatchStore) insertMembers(ctx context.Context, tx *db.DB, batch BatchID
 
 // add adds members to a batch that a running job of it extends.
 func (s *BatchStore) add(ctx context.Context, id BatchID, members []string) error {
-	return s.conn.Transaction(ctx, func(tx *db.DB) error {
-		updated, err := tx.Table(s.table).Where("id", "=", string(id)).Update(ctx, db.Values{
+	return db.Transaction(s.conn.Context(ctx), func(ctx context.Context) error {
+		updated, err := db.Table(s.table).Where("id", "=", string(id)).Update(ctx, db.Values{
 			"total_jobs":   db.Raw("total_jobs + ?", len(members)),
 			"pending_jobs": db.Raw("pending_jobs + ?", len(members)),
 			"finished_at":  nil,
@@ -96,7 +96,7 @@ func (s *BatchStore) add(ctx context.Context, id BatchID, members []string) erro
 			return fmt.Errorf("queue: the batch %s doesn't exist", id)
 		}
 
-		return s.insertMembers(ctx, tx, id, members)
+		return s.insertMembers(ctx, id, members)
 	})
 }
 
@@ -106,14 +106,14 @@ func (s *BatchStore) add(ctx context.Context, id BatchID, members []string) erro
 // member had already been recorded or the batch is gone.
 func (s *BatchStore) record(ctx context.Context, id BatchID, member string, to memberStatus, rest, joined []string) (*reached, error) {
 	var due *reached
-	err := s.conn.Transaction(ctx, func(tx *db.DB) error {
-		changed, err := s.setStatus(ctx, tx, id, []string{member}, memberPending, to)
+	err := db.Transaction(s.conn.Context(ctx), func(ctx context.Context) error {
+		changed, err := s.setStatus(ctx, id, []string{member}, memberPending, to)
 		if err != nil {
 			return err
 		}
 		retried := false
 		if to == memberSucceeded && changed == 0 {
-			if changed, err = s.setStatus(ctx, tx, id, []string{member}, memberFailed, to); err != nil {
+			if changed, err = s.setStatus(ctx, id, []string{member}, memberFailed, to); err != nil {
 				return err
 			}
 			retried = changed > 0
@@ -121,9 +121,9 @@ func (s *BatchStore) record(ctx context.Context, id BatchID, member string, to m
 		var skipped, revived int64
 		switch {
 		case to == memberFailed || to == memberSkipped:
-			skipped, err = s.setStatus(ctx, tx, id, rest, memberPending, memberSkipped)
+			skipped, err = s.setStatus(ctx, id, rest, memberPending, memberSkipped)
 		case retried:
-			revived, err = s.setStatus(ctx, tx, id, rest, memberSkipped, memberPending)
+			revived, err = s.setStatus(ctx, id, rest, memberSkipped, memberPending)
 		}
 		if err != nil {
 			return err
@@ -134,7 +134,7 @@ func (s *BatchStore) record(ctx context.Context, id BatchID, member string, to m
 		if to != memberSucceeded {
 			joined = nil
 		}
-		if err := s.insertMembers(ctx, tx, id, joined); err != nil {
+		if err := s.insertMembers(ctx, id, joined); err != nil {
 			return err
 		}
 
@@ -149,7 +149,7 @@ func (s *BatchStore) record(ctx context.Context, id BatchID, member string, to m
 		if to != memberFailed {
 			pendingBy += changed
 		}
-		_, err = tx.Table(s.table).Where("id", "=", string(id)).Update(ctx, db.Values{
+		_, err = db.Table(s.table).Where("id", "=", string(id)).Update(ctx, db.Values{
 			"total_jobs":   db.Raw("total_jobs + ?", len(joined)),
 			"pending_jobs": db.Raw("pending_jobs - ?", pendingBy),
 			"failed_jobs":  db.Raw("failed_jobs + ?", failedBy),
@@ -165,7 +165,7 @@ func (s *BatchStore) record(ctx context.Context, id BatchID, member string, to m
 			FinishedAt  *int64
 			Options     string
 		}
-		err = tx.Table(s.table).Select("pending_jobs", "failed_jobs", "cancelled_at", "finished_at", "options").
+		err = db.Table(s.table).Select("pending_jobs", "failed_jobs", "cancelled_at", "finished_at", "options").
 			Where("id", "=", string(id)).Get(ctx, &rows)
 		if err != nil || len(rows) == 0 {
 			return err
@@ -181,7 +181,7 @@ func (s *BatchStore) record(ctx context.Context, id BatchID, member string, to m
 		now := time.Now().Unix()
 		failedNow := to == memberFailed && changed > 0
 		if failedNow && !options.AllowFailures && !cancelled {
-			if _, err := tx.Table(s.table).Where("id", "=", string(id)).Update(ctx, db.Values{"cancelled_at": now}); err != nil {
+			if _, err := db.Table(s.table).Where("id", "=", string(id)).Update(ctx, db.Values{"cancelled_at": now}); err != nil {
 				return err
 			}
 			cancelled = true
@@ -192,7 +192,7 @@ func (s *BatchStore) record(ctx context.Context, id BatchID, member string, to m
 			if finishedNow {
 				finishedAt = now
 			}
-			if _, err := tx.Table(s.table).Where("id", "=", string(id)).Update(ctx, db.Values{"finished_at": finishedAt}); err != nil {
+			if _, err := db.Table(s.table).Where("id", "=", string(id)).Update(ctx, db.Values{"finished_at": finishedAt}); err != nil {
 				return err
 			}
 		}
@@ -210,11 +210,11 @@ func (s *BatchStore) record(ctx context.Context, id BatchID, member string, to m
 	return due, err
 }
 
-func (s *BatchStore) setStatus(ctx context.Context, tx *db.DB, id BatchID, members []string, from, to memberStatus) (int64, error) {
+func (s *BatchStore) setStatus(ctx context.Context, id BatchID, members []string, from, to memberStatus) (int64, error) {
 	var moved int64
 	for start := 0; start < len(members); start += batchChunk {
 		chunk := members[start:min(start+batchChunk, len(members))]
-		n, err := tx.Table(s.jobsTable).Where("batch_id", "=", string(id)).Where("status", "=", string(from)).
+		n, err := db.Table(s.jobsTable).Where("batch_id", "=", string(id)).Where("status", "=", string(from)).
 			WhereIn("job_id", chunk).Update(ctx, db.Values{"status": string(to)})
 		if err != nil {
 			return moved, err
@@ -226,19 +226,19 @@ func (s *BatchStore) setStatus(ctx context.Context, tx *db.DB, id BatchID, membe
 }
 
 func (s *BatchStore) cancel(ctx context.Context, id BatchID) error {
-	_, err := s.conn.Table(s.table).Where("id", "=", string(id)).WhereNull("cancelled_at").
+	_, err := db.Table(s.table).On(s.conn).Where("id", "=", string(id)).WhereNull("cancelled_at").
 		Update(ctx, db.Values{"cancelled_at": time.Now().Unix()})
 
 	return err
 }
 
 func (s *BatchStore) cancelled(ctx context.Context, id BatchID) (bool, error) {
-	return s.conn.Table(s.table).Where("id", "=", string(id)).WhereNotNull("cancelled_at").Exists(ctx)
+	return db.Table(s.table).On(s.conn).Where("id", "=", string(id)).WhereNotNull("cancelled_at").Exists(ctx)
 }
 
 func (s *BatchStore) failedJobs(ctx context.Context, id BatchID) ([]JobID, error) {
 	var ids []JobID
-	err := s.conn.Table(s.jobsTable).Where("batch_id", "=", string(id)).Where("status", "=", string(memberFailed)).
+	err := db.Table(s.jobsTable).On(s.conn).Where("batch_id", "=", string(id)).Where("status", "=", string(memberFailed)).
 		OrderBy("job_id").Pluck(ctx, "job_id", &ids)
 
 	return ids, err
@@ -258,17 +258,17 @@ func (s *BatchStore) prune(ctx context.Context, which Prune, before time.Time) (
 	var deleted int64
 	for {
 		var ids []string
-		if err := selected(s.conn.Table(s.table)).OrderBy("id").Limit(batchChunk).Pluck(ctx, "id", &ids); err != nil {
+		if err := selected(db.Table(s.table).On(s.conn)).OrderBy("id").Limit(batchChunk).Pluck(ctx, "id", &ids); err != nil {
 			return deleted, err
 		}
 		if len(ids) == 0 {
 			return deleted, nil
 		}
-		err := s.conn.Transaction(ctx, func(tx *db.DB) error {
-			if _, err := tx.Table(s.jobsTable).WhereIn("batch_id", ids).Delete(ctx); err != nil {
+		err := db.Transaction(s.conn.Context(ctx), func(ctx context.Context) error {
+			if _, err := db.Table(s.jobsTable).WhereIn("batch_id", ids).Delete(ctx); err != nil {
 				return err
 			}
-			n, err := tx.Table(s.table).WhereIn("id", ids).Delete(ctx)
+			n, err := db.Table(s.table).WhereIn("id", ids).Delete(ctx)
 			deleted += n
 
 			return err
@@ -290,7 +290,7 @@ func (s *BatchStore) Find(ctx context.Context, id BatchID) (*Batch, bool, error)
 		CancelledAt *int64
 		FinishedAt  *int64
 	}
-	err := s.conn.Table(s.table).Select("name", "total_jobs", "pending_jobs", "failed_jobs", "created_at", "cancelled_at", "finished_at").
+	err := db.Table(s.table).On(s.conn).Select("name", "total_jobs", "pending_jobs", "failed_jobs", "created_at", "cancelled_at", "finished_at").
 		Where("id", "=", string(id)).Get(ctx, &rows)
 	if err != nil || len(rows) == 0 {
 		return nil, false, err

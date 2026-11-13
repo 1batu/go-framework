@@ -116,7 +116,7 @@ func TestTheDatabaseStoreKeepsADestroyedSessionDestroyed(t *testing.T) {
 			IPAddress string
 			UserAgent string
 		}
-		if err := conn.Table("sessiontest_sessions").Select("ip_address", "user_agent").Get(ctx, &rows); err != nil {
+		if err := db.Table("sessiontest_sessions").On(conn).Select("ip_address", "user_agent").Get(ctx, &rows); err != nil {
 			t.Fatal(err)
 		}
 		if len(rows) != 1 || rows[0].IPAddress != "198.51.100.2" || rows[0].UserAgent != "curl/8.0" {
@@ -143,7 +143,7 @@ func TestTheDatabaseStoreEndsAUsersOtherSessions(t *testing.T) {
 			ID     string
 			UserID *int64
 		}
-		if err := conn.Table("sessiontest_sessions").Select("id", "user_id").Get(ctx, &rows); err != nil {
+		if err := db.Table("sessiontest_sessions").On(conn).Select("id", "user_id").Get(ctx, &rows); err != nil {
 			t.Fatal(err)
 		}
 		left := map[string]any{}

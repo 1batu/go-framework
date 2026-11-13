@@ -203,7 +203,6 @@ func (r *Request) check(bag string, dst any, validator func() (validation.Valida
 		Files:   files,
 		Type:    target.Elem().Type(),
 		Invalid: b.failed,
-		DB:      r.DB(),
 	})
 	if err != nil {
 		return err

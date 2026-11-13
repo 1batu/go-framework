@@ -55,7 +55,7 @@ type Post struct {
 
 A model needs nothing besides its fields: no base type to embed and no methods to write. `Body` and `PublishedAt` are pointers because their columns may be NULL, which reads as `nil`. `db:",default"` marks a column that has a default in the database, as [Database defaults](#database-defaults) explains.
 
-A handler queries the model and uses the rows it gets back. Each function in the `model` package takes the connection to run on, which a handler gets from `r.DB()`:
+A handler queries the model and uses the rows it gets back. Each function in the `model` package takes a context and runs on the database it carries, so a handler passes the request:
 
 ```go
 package posts
@@ -68,11 +68,11 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	posts, err := model.Query[models.Post](r.DB()).
+	posts, err := model.Query[models.Post]().
 		Where("votes", ">", 100).
 		WhereNotNull("published_at").
 		Latest("published_at").
-		Get(r.Context())
+		Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -83,7 +83,7 @@ func Index(r *web.Request) *web.Response {
 
 `Get` returns a `[]models.Post`. When no post matches, it's an empty slice, so the JSON is `[]` rather than `null`.
 
-The shorter examples on the rest of this page run in a handler like this one, with the same imports. Examples that name `db.Values` or `*db.DB` also import `github.com/laravel/go-framework/db`.
+The shorter examples on the rest of this page run in a handler like this one, with the same imports. Examples that name `db.Values` also import `github.com/laravel/go-framework/db`.
 
 <a name="declaring-models"></a>
 ## Declaring models
@@ -167,7 +167,7 @@ Once you've declared a model and created its table, you may retrieve its rows. S
 A `*db.NotFoundError` responds with a 404, so a handler passes it to `web.Fail` like any other error and needs no check of its own:
 
 ```go
-post, err := model.Query[models.Post](r.DB()).Where("title", "=", "Hello").First(r.Context())
+post, err := model.Query[models.Post]().Where("title", "=", "Hello").First(r.Context())
 if err != nil {
 	return web.Fail(err) // a 404 when no post has the title
 }
@@ -178,10 +178,10 @@ To handle a missing row yourself, such as in code that skips a post someone dele
 `Pluck` takes the type of the column's values, because Go can't infer it from the column's name:
 
 ```go
-titles, err := model.Query[models.Post](r.DB()).OrderBy("title").Pluck[string](r.Context(), "title")
+titles, err := model.Query[models.Post]().OrderBy("title").Pluck[string](r.Context(), "title")
 ```
 
-A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to group rows, or to map them into another type, start with [`conn.Table`](queries.md) instead.
+A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to group rows, or to map them into another type, start with [`db.Table`](queries.md) instead.
 
 Like the query builder's queries, a model query is a value. Each clause returns a new query, so you may keep one and build several queries from it.
 
@@ -199,7 +199,7 @@ A typo is a mistake in your code, so the first test that runs the query finds it
 To filter by another table, join it and name its columns with the table. A column without a table is the model's:
 
 ```go
-posts, err := model.Query[models.Post](r.DB()).
+posts, err := model.Query[models.Post]().
 	Join("users", "users.id", "=", "user_id").
 	Where("users.active", "=", true).
 	Get(r.Context())
@@ -213,7 +213,7 @@ The check skips raw SQL, such as `WhereRaw("extract(dow from created_at) = 1")`.
 A list page usually shows its rows in a set order, such as the most popular posts first. `OrderBy` sorts by a column, smallest first, and `OrderByDesc` sorts largest first. Each later order sorts the rows that the earlier ones leave tied:
 
 ```go
-posts, err := model.Query[models.Post](r.DB()).
+posts, err := model.Query[models.Post]().
 	OrderByDesc("votes").
 	OrderBy("title").
 	Get(r.Context())
@@ -222,7 +222,7 @@ posts, err := model.Query[models.Post](r.DB()).
 To show the newest rows first, pass a timestamp column to `Latest`. `Oldest` sorts the other way:
 
 ```go
-posts, err := model.Query[models.Post](r.DB()).Latest("created_at").Limit(10).Get(r.Context())
+posts, err := model.Query[models.Post]().Latest("created_at").Limit(10).Get(r.Context())
 ```
 
 To show a list a page at a time, with links to the other pages, [paginate](pagination.md) the query with `Paginate` in place of `Get`.
@@ -244,7 +244,7 @@ func Published(q *model.Builder[Post]) *model.Builder[Post] {
 ```
 
 ```go
-posts, err := model.Query[models.Post](r.DB()).
+posts, err := model.Query[models.Post]().
 	Scope(models.Popular).
 	Scope(models.Published).
 	Latest("published_at").
@@ -266,7 +266,7 @@ For a clause that depends on input, such as a search box, use `When`. It applies
 ```go
 search := r.Query("search")
 
-posts, err := model.Query[models.Post](r.DB()).
+posts, err := model.Query[models.Post]().
 	When(search != "", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.Where("title", "like", "%"+search+"%")
 	}).
@@ -279,15 +279,15 @@ posts, err := model.Query[models.Post](r.DB()).
 Code that cleans up old posts or backfills a column may need to work through tens of thousands of rows, more than you want to hold in memory at once. Read them in pages instead. `ChunkByID` reads the models in pages ordered by their ID, and each page starts after the last ID of the page before, so the loop may change or delete the rows it reads. Code below a handler takes the context and the connection as arguments:
 
 ```go
-func DeleteUnvotedPosts(ctx context.Context, conn *db.DB) error {
-	unvoted := model.Query[models.Post](conn).Where("votes", "=", 0)
+func DeleteUnvotedPosts(ctx context.Context) error {
+	unvoted := model.Query[models.Post]().Where("votes", "=", 0)
 
 	for posts, err := range unvoted.ChunkByID(ctx, 100) {
 		if err != nil {
 			return err
 		}
 		for _, post := range posts {
-			if err := model.Delete(ctx, conn, &post); err != nil {
+			if err := model.Delete(ctx, &post); err != nil {
 				return err
 			}
 		}
@@ -320,14 +320,14 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-`FromRoute` parses the parameter to the type of the model's `ID` field. An ID with no row responds with a 404, and so does a parameter that doesn't parse, such as `/posts/hello`. To add conditions, pass the parameter to a query's `Find` method, which works the same way, so `model.Query[models.Post](r.DB()).Scope(models.Published).Find(r.Context(), r.PathValue("post"))` finds only a published post.
+`FromRoute` parses the parameter to the type of the model's `ID` field. An ID with no row responds with a 404, and so does a parameter that doesn't parse, such as `/posts/hello`. To add conditions, pass the parameter to a query's `Find` method, which works the same way, so `model.Query[models.Post]().Scope(models.Published).Find(r.Context(), r.PathValue("post"))` finds only a published post.
 
-When you already have the ID, such as a post's `UserID`, pass it to `model.Find`: `model.Find[models.User](r.Context(), r.DB(), post.UserID)`.
+When you already have the ID, such as a post's `UserID`, pass it to `model.Find`: `model.Find[models.User](r, post.UserID)`.
 
 A blog may link to its posts by slug, such as `/blog/hello-world`, while its admin pages keep using the ID. When `Post` has a `Slug` field, query its column and call `First`, which responds with a 404 when no post has the slug:
 
 ```go
-post, err := model.Query[models.Post](r.DB()).Where("slug", "=", r.PathValue("post")).First(r.Context())
+post, err := model.Query[models.Post]().Where("slug", "=", r.PathValue("post")).First(r.Context())
 ```
 
 In a nested route such as `/users/{user}/posts/{post}`, find the post through the user's [relationship](model-relationships.md#querying-related-models). A request for another user's post then gets a 404, the same as a missing one, so a handler can't show one user's post under another user's URL:
@@ -339,7 +339,7 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	post, err := model.Related[models.Post](r.DB(), &user, "posts").Find(r.Context(), r.PathValue("post"))
+	post, err := model.Related[models.Post](&user, "posts").Find(r.Context(), r.PathValue("post"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -355,7 +355,7 @@ Applications don't only read rows. They add new ones too, such as the post a use
 
 ```go
 post := models.Post{Title: "My first post"}
-if err := model.Create(r.Context(), r.DB(), &post); err != nil {
+if err := model.Create(r, &post); err != nil {
 	return web.Fail(err)
 }
 
@@ -400,7 +400,7 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	post := models.Post{Title: form.Title, Body: &form.Body}
-	if err := model.Create(r.Context(), r.DB(), &post); err != nil {
+	if err := model.Create(r, &post); err != nil {
 		return web.Fail(err)
 	}
 
@@ -420,7 +420,7 @@ posts := []models.Post{
 	{Title: "Release notes", UserID: user.ID},
 	{Title: "Upgrade guide", UserID: user.ID},
 }
-if err := model.CreateMany(r.Context(), r.DB(), posts); err != nil {
+if err := model.CreateMany(r, posts); err != nil {
 	return web.Fail(err)
 }
 
@@ -464,7 +464,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	tag, err := model.FirstOrCreate[models.Tag](r.Context(), r.DB(),
+	tag, err := model.FirstOrCreate[models.Tag](r,
 		db.Values{"slug": form.Slug},
 		db.Values{"name": form.Name},
 	)
@@ -481,7 +481,7 @@ The first values find the row, and a new row gets both. The second values may be
 `model.UpdateOrCreate` takes the same arguments. When it finds the row, it updates the row with the second values, as [`model.Update`](#updating-models) does, instead of returning it unchanged:
 
 ```go
-tag, err := model.UpdateOrCreate[models.Tag](r.Context(), r.DB(),
+tag, err := model.UpdateOrCreate[models.Tag](r,
 	db.Values{"slug": form.Slug},
 	db.Values{"name": form.Name},
 )
@@ -509,13 +509,13 @@ type Product struct {
 Pass the models, the columns that identify an existing row, and the columns to update:
 
 ```go
-func ImportProducts(ctx context.Context, conn *db.DB) error {
+func ImportProducts(ctx context.Context) error {
 	products := []models.Product{
 		{SKU: "TSHIRT-M", Name: "T-shirt, medium", Price: 2500},
 		{SKU: "TSHIRT-L", Name: "T-shirt, large", Price: 2500},
 	}
 
-	_, err := model.Upsert(ctx, conn, products, []string{"sku"}, "name", "price")
+	_, err := model.Upsert(ctx, products, []string{"sku"}, "name", "price")
 
 	return err
 }
@@ -552,7 +552,7 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := model.Update(r.Context(), r.DB(), &post, db.Values{"title": form.Title}); err != nil {
+	if err := model.Update(r, &post, db.Values{"title": form.Title}); err != nil {
 		return web.Fail(err)
 	}
 
@@ -565,7 +565,7 @@ The model's other fields keep the values they have, including changes you made t
 To update many rows without loading them, run `Update` on a query. It sets `updated_at` too, and returns how many rows it changed. This publishes every draft:
 
 ```go
-published, err := model.Query[models.Post](r.DB()).
+published, err := model.Query[models.Post]().
 	WhereNull("published_at").
 	Update(r.Context(), db.Values{"published_at": time.Now()})
 ```
@@ -580,7 +580,7 @@ published := time.Now()
 post.Title = "Laravel for Go"
 post.PublishedAt = &published
 
-err := model.Save(r.Context(), r.DB(), &post)
+err := model.Save(r, &post)
 ```
 
 `Save` only updates. A model with a zero ID returns an error, so use `model.Create` for a new one.
@@ -591,7 +591,7 @@ err := model.Save(r.Context(), r.DB(), &post)
 A counter such as a post's votes goes up with every reader's vote, and two votes can arrive at the same time. Set the column with `db.Raw`, which runs in the database as `votes = votes + 1`, so two requests that increment at once don't overwrite each other. The model then holds the count the database stored:
 
 ```go
-err := model.Update(r.Context(), r.DB(), &post, db.Values{"votes": db.Raw("votes + ?", 1)})
+err := model.Update(r, &post, db.Values{"votes": db.Raw("votes + ?", 1)})
 ```
 
 <a name="reloading-from-the-database"></a>
@@ -600,7 +600,7 @@ err := model.Update(r.Context(), r.DB(), &post, db.Values{"votes": db.Raw("votes
 After a query update, or another request, changes a row, the model you hold still has the old values. `model.Refresh` reads the model's row again and replaces the struct with it:
 
 ```go
-if err := model.Refresh(r.Context(), r.DB(), &post); err != nil {
+if err := model.Refresh(r, &post); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -617,7 +617,7 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := model.Delete(r.Context(), r.DB(), &post); err != nil {
+	if err := model.Delete(r, &post); err != nil {
 		return web.Fail(err)
 	}
 
@@ -625,12 +625,12 @@ func Destroy(r *web.Request) *web.Response {
 }
 ```
 
-To delete many rows without loading them, run `Delete` on a query, as in `model.Query[models.Post](r.DB()).WhereNull("published_at").Delete(r.Context())`. It returns how many rows it deleted.
+To delete many rows without loading them, run `Delete` on a query, as in `model.Query[models.Post]().WhereNull("published_at").Delete(r.Context())`. It returns how many rows it deleted.
 
 <a name="models-in-transactions"></a>
 ## Models in transactions
 
-Every function in the `model` package takes the connection to run on, and a transaction is a connection too. Pass the transaction to the writes that belong to it. This handler records a reader's vote, with a `Vote` model that has `ID`, `PostID`, and `CreatedAt` fields, and counts it on the post. If either write fails, neither stays:
+Every function in the `model` package runs on the database its context carries, and inside [`db.Transaction`](database.md#transactions) that's the transaction. Pass the function's context to the writes that belong to it. This handler records a reader's vote, with a `Vote` model that has `ID`, `PostID`, and `CreatedAt` fields, and counts it on the post. If either write fails, neither stays:
 
 ```go
 func Vote(r *web.Request) *web.Response {
@@ -639,13 +639,13 @@ func Vote(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = r.DB().Transaction(r.Context(), func(tx *db.DB) error {
+	err = db.Transaction(r, func(ctx context.Context) error {
 		vote := models.Vote{PostID: post.ID}
-		if err := model.Create(r.Context(), tx, &vote); err != nil {
+		if err := model.Create(ctx, &vote); err != nil {
 			return err
 		}
 
-		return model.Update(r.Context(), tx, &post, db.Values{"votes": db.Raw("votes + ?", 1)})
+		return model.Update(ctx, &post, db.Values{"votes": db.Raw("votes + ?", 1)})
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -655,7 +655,7 @@ func Vote(r *web.Request) *web.Response {
 }
 ```
 
-A write that receives `r.DB()` instead of `tx` runs outside the transaction, and doesn't roll back with it.
+A write that receives `r` instead of `ctx` runs outside the transaction, and doesn't roll back with it. A function of your own that you call with `ctx` joins the transaction the same way.
 
 <a name="hooks"></a>
 ## Hooks
@@ -686,13 +686,13 @@ type Article struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-func (a *Article) Creating(ctx context.Context, tx *db.DB) error {
+func (a *Article) Creating(ctx context.Context) error {
 	a.Slug = slug(a.Title)
 
 	return nil
 }
 
-func (a *Article) Updating(ctx context.Context, tx *db.DB, values db.Values) error {
+func (a *Article) Updating(ctx context.Context, values db.Values) error {
 	if a.Locked {
 		return ErrLocked
 	}
@@ -703,7 +703,7 @@ func (a *Article) Updating(ctx context.Context, tx *db.DB, values db.Values) err
 	return nil
 }
 
-func (a *Article) Deleting(ctx context.Context, tx *db.DB) error {
+func (a *Article) Deleting(ctx context.Context) error {
 	if a.Locked {
 		return ErrLocked
 	}
@@ -718,22 +718,22 @@ func slug(title string) string {
 
 | Hook | Receives | Runs |
 | --- | --- | --- |
-| `Creating(ctx, tx)` | The model about to be inserted | Before an insert. The insert writes the changes the hook makes to the model |
-| `Updating(ctx, tx, values)` | The model as it was, and the columns about to be written | Before an update. The update writes the entries the hook adds to `values` or changes |
-| `Deleting(ctx, tx)` | The model | Before the delete |
+| `Creating(ctx)` | The model about to be inserted | Before an insert. The insert writes the changes the hook makes to the model |
+| `Updating(ctx, values)` | The model as it was, and the columns about to be written | Before an update. The update writes the entries the hook adds to `values` or changes |
+| `Deleting(ctx)` | The model | Before the delete |
 
 The slug needs both hooks. `Creating` sets it on the new model, and `Updating` sets it again when the title changes. `Updating` receives the values because the model still holds its old fields: `model.Update` writes only the columns it names, so the hook reads the new title from `values`, not from `a.Title`. For `model.Save`, `values` holds every column.
 
 A handler passes a hook's error to `web.Fail` like any other, which answers with a `500`. To answer a locked article with a `409` instead, check `errors.Is(err, models.ErrLocked)` and return `web.Abort(http.StatusConflict)`, or give the error a [status of its own](errors.md#errors-with-their-own-status) with a `StatusCode` method.
 
-The hook and the write run in one transaction, and `tx` is that transaction. Run the hook's own queries on `tx`, such as a row in an audit table, so they roll back when the write fails.
+The hook and the write run in one transaction, and the hook's `ctx` is in it. Run the hook's own queries with `ctx`, such as a row in an audit table, so they roll back when the write fails.
 
 Query writes and `model.Upsert` change rows without reading them as models, so they skip hooks, as the [table below](#which-writes-run-hooks) shows.
 
 <a name="events"></a>
 ## Events
 
-Hooks run inside a write. Sometimes you want to react to a write without changing the code that makes it, such as to send a welcome email when a user signs up. After each write of one model, Laravel dispatches an [event](events.md) through the database the write was given: `model.Created`, `model.Updated`, or `model.Deleted`, each with the model's type. Register a listener for one in `listeners.All`, as for any other event:
+Hooks run inside a write. Sometimes you want to react to a write without changing the code that makes it, such as to send a welcome email when a user signs up. After each write of one model, Laravel dispatches an [event](events.md) with the write's context: `model.Created`, `model.Updated`, or `model.Deleted`, each with the model's type. Register a listener for one in `listeners.All`, as for any other event:
 
 ```go
 // listeners/send_welcome_email.go
@@ -773,13 +773,13 @@ func NotifyPreviousEmail(ctx context.Context, app *laravel.App, e model.Updated[
 <a name="muting-events"></a>
 ### Muting events
 
-To write without dispatching events, such as in a seeder that shouldn't send email, pass the writes a database from `WithoutEvents`. Hooks still run, so a slug that `Creating` sets is still written:
+To write without dispatching events, such as in a seeder that shouldn't send email, pass the writes a context from `event.Muted`, in `github.com/laravel/go-framework/event`. Hooks still run, so a slug that `Creating` sets is still written:
 
 ```go
-quiet := tx.WithoutEvents()
+quiet := event.Muted(ctx)
 
 for _, user := range users {
-	if err := model.Create(ctx, quiet, &user); err != nil {
+	if err := model.Create(quiet, &user); err != nil {
 		return err
 	}
 }

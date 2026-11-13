@@ -357,7 +357,7 @@ func (d *DB) sqliteWithoutForeignKeys(ctx context.Context, check bool, fn func(t
 		return d.err
 	}
 	if d.tx != nil {
-		return d.Transaction(ctx, fn)
+		return d.transaction(ctx, fn)
 	}
 
 	conn, err := d.pool.Conn(ctx)
@@ -380,7 +380,8 @@ func (d *DB) sqliteWithoutForeignKeys(ctx context.Context, check bool, fn func(t
 	if err != nil {
 		return d.wrap("begin", err)
 	}
-	tx := &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: sqlTx, depth: 1, frame: &frame{}, events: d.events, encrypter: d.encrypter, morphs: d.morphs}
+	tx := d.child(sqlTx, 1, &frame{})
+	tx.statementSavepoints = false
 
 	defer func() {
 		if recovered := recover(); recovered != nil {

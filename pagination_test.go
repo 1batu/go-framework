@@ -25,21 +25,21 @@ func (pagedPost) TableName() string { return "apptest_posts" }
 
 func pagedPostRoutes(route *routing.Router, _ *config.Config) {
 	route.Get("/posts", func(r *web.Request) *web.Response {
-		posts, err := model.Query[pagedPost](r.DB()).OrderBy("id").Paginate(r.Context(), r.Page(2))
+		posts, err := model.Query[pagedPost]().OrderBy("id").Paginate(r.Context(), r.Page(2))
 		if err != nil {
 			return web.Fail(err)
 		}
 		return web.JSON(posts.WithQueryString())
 	})
 	route.Get("/archive", func(r *web.Request) *web.Response {
-		posts, err := r.DB().Table("apptest_posts").OrderByDesc("id").SimplePaginate[pagedPost](r.Context(), r.PageNamed("archive", 2))
+		posts, err := db.Table("apptest_posts").OrderByDesc("id").SimplePaginate[pagedPost](r.Context(), r.PageNamed("archive", 2))
 		if err != nil {
 			return web.Fail(err)
 		}
 		return web.JSON(posts)
 	})
 	route.Get("/feed", func(r *web.Request) *web.Response {
-		posts, err := model.Query[pagedPost](r.DB()).Latest("id").CursorPaginate(r.Context(), r.Page(2))
+		posts, err := model.Query[pagedPost]().Latest("id").CursorPaginate(r.Context(), r.Page(2))
 		if err != nil {
 			return web.Fail(err)
 		}

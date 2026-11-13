@@ -28,11 +28,11 @@ type load struct {
 
 // A constraint adds a constrained load's clauses to the query of the
 // related models, and returns what to load into them.
-type constraint func(conn *db.DB, q *db.Query) (*db.Query, loading)
+type constraint func(q *db.Query) (*db.Query, loading)
 
 func constrain[R any](query func(*Builder[R]) *Builder[R]) constraint {
-	return func(conn *db.DB, q *db.Query) (*db.Query, loading) {
-		b := query(&Builder[R]{schema: schemaOf[R](), conn: conn, query: q})
+	return func(q *db.Query) (*db.Query, loading) {
+		b := query(&Builder[R]{schema: schemaOf[R](), query: q})
 		return b.query, b.loading
 	}
 }
@@ -40,7 +40,7 @@ func constrain[R any](query func(*Builder[R]) *Builder[R]) constraint {
 // With loads relationships into every model the query returns, such as a
 // post's author and its comments:
 //
-//	posts, err := model.Query[Post](conn).With("user", "comments").Get(ctx)
+//	posts, err := model.Query[Post]().With("user", "comments").Get(ctx)
 //
 // Each relationship takes one more query, whatever the number of models. A
 // dotted name loads the relationships of the related models, so
@@ -59,7 +59,7 @@ func (b *Builder[T]) With(relations ...string) *Builder[T] {
 // WithQuery loads a relationship with query's clauses, such as each user's
 // three newest posts:
 //
-//	users, err := model.Query[User](conn).
+//	users, err := model.Query[User]().
 //		WithQuery("posts", func(q *model.Builder[Post]) *model.Builder[Post] {
 //			return q.With("comments").Latest("id").Limit(3)
 //		}).
@@ -88,7 +88,7 @@ func (b *Builder[T]) WithQuery[R any](relation string, query func(*Builder[R]) *
 //		CommentsCount int       `json:"comments_count" model:"count"`
 //	}
 //
-//	posts, err := model.Query[Post](conn).WithCount("comments").Get(ctx)
+//	posts, err := model.Query[Post]().WithCount("comments").Get(ctx)
 func (b *Builder[T]) WithCount(relations ...string) *Builder[T] {
 	counts := make([]load, len(relations))
 	for i, relation := range relations {
@@ -132,17 +132,17 @@ func (s *schema) counted(name string) *relation {
 // Load loads relationships into a model you already have, as [Builder.With]
 // does, replacing what its relationship fields hold:
 //
-//	post, err := model.Find[Post](ctx, conn, r.PathValue("post"))
+//	post, err := model.Find[Post](ctx, r.PathValue("post"))
 //	// ...
-//	err = model.Load(ctx, conn, &post, "comments.user")
-func Load[T any](ctx context.Context, conn *db.DB, m *T, relations ...string) error {
-	return query[T](conn).With(relations...).load(ctx, []reflect.Value{reflect.ValueOf(m).Elem()})
+//	err = model.Load(ctx, &post, "comments.user")
+func Load[T any](ctx context.Context, m *T, relations ...string) error {
+	return query[T]().With(relations...).load(ctx, []reflect.Value{reflect.ValueOf(m).Elem()})
 }
 
 // LoadMany loads relationships into each of the models, as [Load] does,
 // with one query per relationship.
-func LoadMany[T any](ctx context.Context, conn *db.DB, models []T, relations ...string) error {
-	return query[T](conn).With(relations...).loadAll(ctx, models)
+func LoadMany[T any](ctx context.Context, models []T, relations ...string) error {
+	return query[T]().With(relations...).loadAll(ctx, models)
 }
 
 // LoadMissing loads the relationships that the model doesn't hold yet, as
@@ -150,41 +150,41 @@ func LoadMany[T any](ctx context.Context, conn *db.DB, models []T, relations ...
 // with its author can call it whether or not its caller loaded the author,
 // and it runs no query when the post holds one:
 //
-//	err := model.LoadMissing(ctx, conn, &post, "user")
+//	err := model.LoadMissing(ctx, &post, "user")
 //
 // A relationship field that isn't nil holds its relationship. A loaded
 // belongs_to or has_one relationship without a model is nil, so
 // LoadMissing reads it again. A dotted name loads the nested relationship
 // into every related model that doesn't hold it, including the ones the
 // model already held.
-func LoadMissing[T any](ctx context.Context, conn *db.DB, m *T, relations ...string) error {
-	b := query[T](conn).With(relations...)
+func LoadMissing[T any](ctx context.Context, m *T, relations ...string) error {
+	b := query[T]().With(relations...)
 
-	return b.schema.loadMissing(ctx, conn, []reflect.Value{reflect.ValueOf(m).Elem()}, b.loading.loads)
+	return b.schema.loadMissing(ctx, []reflect.Value{reflect.ValueOf(m).Elem()}, b.loading.loads)
 }
 
 // LoadManyMissing loads the relationships that each of the models doesn't
 // hold yet, as [LoadMissing] does, with one query per relationship for the
 // models that need it.
-func LoadManyMissing[T any](ctx context.Context, conn *db.DB, models []T, relations ...string) error {
-	b := query[T](conn).With(relations...)
+func LoadManyMissing[T any](ctx context.Context, models []T, relations ...string) error {
+	b := query[T]().With(relations...)
 	list := reflect.ValueOf(models)
 	values := make([]reflect.Value, len(models))
 	for i := range values {
 		values[i] = list.Index(i)
 	}
 
-	return b.schema.loadMissing(ctx, conn, values, b.loading.loads)
+	return b.schema.loadMissing(ctx, values, b.loading.loads)
 }
 
 // loadMissing loads each relationship into the models whose field for it
 // is nil, then its nested relationships into every related model.
-func (s *schema) loadMissing(ctx context.Context, conn *db.DB, models []reflect.Value, loads []load) error {
+func (s *schema) loadMissing(ctx context.Context, models []reflect.Value, loads []load) error {
 	for _, g := range groups(loads) {
 		r := s.relation(g.name)
 		missing := slices.DeleteFunc(slices.Clone(models), func(m reflect.Value) bool { return !m.FieldByIndex(r.index).IsNil() })
 		if len(missing) > 0 {
-			if err := s.loadRelation(ctx, conn, missing, &group{name: g.name}); err != nil {
+			if err := s.loadRelation(ctx, missing, &group{name: g.name}); err != nil {
 				return err
 			}
 		}
@@ -205,7 +205,7 @@ func (s *schema) loadMissing(ctx context.Context, conn *db.DB, models []reflect.
 				}
 			}
 		}
-		if err := schemaFor(r.related).loadMissing(ctx, conn, held, g.nested); err != nil {
+		if err := schemaFor(r.related).loadMissing(ctx, held, g.nested); err != nil {
 			return err
 		}
 	}
@@ -225,21 +225,21 @@ func (b *Builder[T]) loadAll(ctx context.Context, models []T) error {
 }
 
 func (b *Builder[T]) load(ctx context.Context, models []reflect.Value) error {
-	return b.schema.load(ctx, b.conn, models, b.loading)
+	return b.schema.load(ctx, models, b.loading)
 }
 
 // load loads l into models, which are addressable values of s's type.
-func (s *schema) load(ctx context.Context, conn *db.DB, models []reflect.Value, l loading) error {
+func (s *schema) load(ctx context.Context, models []reflect.Value, l loading) error {
 	if len(models) == 0 {
 		return nil
 	}
 	for _, g := range groups(l.loads) {
-		if err := s.loadRelation(ctx, conn, models, g); err != nil {
+		if err := s.loadRelation(ctx, models, g); err != nil {
 			return err
 		}
 	}
 	for _, c := range l.counts {
-		if err := s.loadCount(ctx, conn, models, c); err != nil {
+		if err := s.loadCount(ctx, models, c); err != nil {
 			return err
 		}
 	}
@@ -283,10 +283,10 @@ func groups(loads []load) []*group {
 
 // loadRelation reads the related models of every model in one query, loads
 // their own relationships, and sets each model's field to its matches.
-func (s *schema) loadRelation(ctx context.Context, conn *db.DB, models []reflect.Value, g *group) error {
+func (s *schema) loadRelation(ctx context.Context, models []reflect.Value, g *group) error {
 	r := s.relation(g.name)
 	if r.kind == morphTo {
-		return s.loadMorph(ctx, conn, models, r, g)
+		return s.loadMorph(ctx, models, r, g)
 	}
 	related := schemaFor(r.related)
 	k := r.keys(s, related)
@@ -298,13 +298,13 @@ func (s *schema) loadRelation(ctx context.Context, conn *db.DB, models []reflect
 	rows := reflect.New(reflect.SliceOf(related.rowType(r.related, parentField))).Elem()
 	nested := loading{loads: g.nested}
 	if keys := keysOf(models, local); len(keys) > 0 {
-		q := r.base(conn, s, related).
+		q := r.base(s, related).
 			Select(append(r.columns(s, related), k.remote+" as laravel_parent")...).
 			WhereIn(k.remote, keys).
 			LimitPer(k.remote)
 		if g.query != nil {
 			var more loading
-			q, more = g.query(conn, q)
+			q, more = g.query(q)
 			nested = loading{slices.Concat(nested.loads, more.loads), more.counts}
 		}
 		if err := q.Get(ctx, rows.Addr().Interface()); err != nil {
@@ -321,7 +321,7 @@ func (s *schema) loadRelation(ctx context.Context, conn *db.DB, models []reflect
 	}
 	// The related models get their own relationships before they're copied
 	// into their parents, so each relationship is one query.
-	if err := related.load(ctx, conn, found, nested); err != nil {
+	if err := related.load(ctx, found, nested); err != nil {
 		return err
 	}
 
@@ -351,7 +351,7 @@ func (s *schema) loadRelation(ctx context.Context, conn *db.DB, models []reflect
 
 // loadCount counts every model's related models in one query, and sets
 // each model's count field.
-func (s *schema) loadCount(ctx context.Context, conn *db.DB, models []reflect.Value, c load) error {
+func (s *schema) loadCount(ctx context.Context, models []reflect.Value, c load) error {
 	r := s.counted(c.path)
 	related := schemaFor(r.related)
 	k := r.keys(s, related)
@@ -359,9 +359,9 @@ func (s *schema) loadCount(ctx context.Context, conn *db.DB, models []reflect.Va
 
 	counts := map[string]int{}
 	if keys := keysOf(models, local); len(keys) > 0 {
-		q := r.base(conn, s, related).WhereIn(k.remote, keys)
+		q := r.base(s, related).WhereIn(k.remote, keys)
 		if c.query != nil {
-			q, _ = c.query(conn, q)
+			q, _ = c.query(q)
 		}
 		var rows []struct {
 			LaravelParent any

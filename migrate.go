@@ -121,7 +121,7 @@ type migrationTarget struct {
 // since it comes from the command line.
 func (a *App) migrationTarget(name string) (migrationTarget, error) {
 	if name == "" {
-		return migrationTarget{a.DB(), a.Config().Database.URL}, nil
+		return migrationTarget{a.kernel.DB, a.Config().Database.URL}, nil
 	}
 	connection, ok := a.Config().Database.Connections[name]
 	if !ok {
@@ -133,7 +133,7 @@ func (a *App) migrationTarget(name string) (migrationTarget, error) {
 		return migrationTarget{}, fmt.Errorf("the application has no database connection named `%s`; its connections are `%s`", name, strings.Join(names, "`, `"))
 	}
 
-	return migrationTarget{a.Connection(name), connection.URL}, nil
+	return migrationTarget{a.kernel.Connection(name), connection.URL}, nil
 }
 
 // migrate runs the pending migrations, or with fresh, drops every table and

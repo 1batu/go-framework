@@ -300,11 +300,11 @@ func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) 
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, d.options.timeout(), &TimeoutError{Timeout: d.options.timeout()})
 	defer cancel()
+	ctx = q.runContext(context.WithValue(ctx, attemptKey{}, &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}))
 	job, decodeErr := q.decode(ctx, d, p.Data)
 	if decodeErr != nil {
 		return
 	}
-	ctx = q.runContext(context.WithValue(ctx, attemptKey{}, &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}))
 	if hookErr := call(d.failed, job, ctx, q.shared.app, reflect.ValueOf(&err).Elem()); hookErr != nil {
 		q.shared.logger.ErrorContext(ctx, "queue: the job's Failed method failed: "+hookErr.Error(), "job", p.Job, "id", p.ID)
 	}
@@ -367,12 +367,12 @@ func (q *Queue) run(ctx context.Context, p *payload, pl place, timeout time.Dura
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, &TimeoutError{Timeout: timeout})
 	defer cancel()
+	a := &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}
+	ctx = q.runContext(context.WithValue(ctx, attemptKey{}, a))
 	job, err := q.decode(ctx, d, p.Data)
 	if err != nil {
 		return unrestorable(d, err), nil
 	}
-	a := &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}
-	ctx = q.runContext(context.WithValue(ctx, attemptKey{}, a))
 
 	err = runSafely(ctx, func(ctx context.Context) error {
 		next := func(ctx context.Context) error { return call(d.handle, job, ctx, q.shared.app) }

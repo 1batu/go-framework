@@ -45,7 +45,7 @@ func flights(databaseURL string) laravel.Options {
 		Config:     laraveltest.Config(),
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/flights", func(r *web.Request) *web.Response {
-				err := r.DB().Table("laraveltest_flights").Insert(r.Context(), db.Values{"name": r.Input("name"), "status": nil})
+				err := db.Table("laraveltest_flights").Insert(r.Context(), db.Values{"name": r.Input("name"), "status": nil})
 				if err != nil {
 					return web.Fail(err)
 				}
@@ -53,9 +53,9 @@ func flights(databaseURL string) laravel.Options {
 				return web.NoContent()
 			})
 			route.Post("/pairs", func(r *web.Request) *web.Response {
-				err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
+				err := db.Transaction(r, func(ctx context.Context) error {
 					for _, name := range []any{r.Input("first"), r.Input("second")} {
-						if err := tx.Table("laraveltest_flights").Insert(r.Context(), db.Values{"name": name, "status": "paired"}); err != nil {
+						if err := db.Table("laraveltest_flights").Insert(ctx, db.Values{"name": name, "status": "paired"}); err != nil {
 							return err
 						}
 					}
@@ -133,7 +133,7 @@ func TestATestCarriesOnAfterAStatementFails(t *testing.T) {
 		client.PostJSON("/api/flights", map[string]any{"name": "LAX"}).AssertStatus(500)
 		client.AssertDatabaseCount("laraveltest_flights", 1)
 
-		_, err := client.DB().Table("laraveltest_flights").InsertGetID(t.Context(), db.Values{"name": "LAX"})
+		_, err := db.Table("laraveltest_flights").InsertGetID(client.Context(), db.Values{"name": "LAX"})
 		if !db.IsUniqueViolation(err) {
 			t.Fatalf("inserting a taken name returned %v, want a unique violation", err)
 		}
@@ -190,12 +190,13 @@ func dropCopies(t *testing.T, serverURL, name string) {
 }
 
 func currentDatabase(t *testing.T, client *laraveltest.Client) string {
+	ctx := client.Context()
 	query := "select current_database()"
-	if client.DB().Dialect() != db.Postgres {
+	if db.From(ctx).Dialect() != db.Postgres {
 		query = "select database()"
 	}
 	var name string
-	if err := client.DB().SelectOne(t.Context(), &name, query); err != nil {
+	if err := db.From(ctx).SelectOne(ctx, &name, query); err != nil {
 		t.Fatal(err)
 	}
 
@@ -405,7 +406,7 @@ func TestHelperCountsTheFlights(t *testing.T) {
 	}
 
 	client := laraveltest.New(t, flights(""), laraveltest.RefreshDatabase)
-	n, err := client.DB().Table("laraveltest_flights").Count(t.Context())
+	n, err := db.Table("laraveltest_flights").Count(client.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +444,7 @@ func TestRefreshDatabaseKeepsTheCopyItsBinaryBuilt(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer conn.Close()
-		if err := conn.Table("laraveltest_flights").Insert(t.Context(), db.Values{"name": "LAX"}); err != nil {
+		if err := db.Table("laraveltest_flights").On(conn).Insert(t.Context(), db.Values{"name": "LAX"}); err != nil {
 			t.Fatal(err)
 		}
 		if got := count(); got != "1" {
@@ -463,10 +464,10 @@ func TestRefreshDatabaseKeepsTheCopyItsBinaryBuilt(t *testing.T) {
 // its runs.
 func seeded(databaseURL string, runs *atomic.Int32) laravel.Options {
 	options := flights(databaseURL)
-	options.Seeders = []laravel.Seeder{{Name: "airports", Run: func(ctx context.Context, app *laravel.App, tx *db.DB) error {
+	options.Seeders = []laravel.Seeder{{Name: "airports", Run: func(ctx context.Context, app *laravel.App) error {
 		runs.Add(1)
 
-		return tx.Table("laraveltest_flights").Insert(ctx, db.Values{"name": "SEEDED", "status": "seeded"})
+		return db.Table("laraveltest_flights").Insert(ctx, db.Values{"name": "SEEDED", "status": "seeded"})
 	}}}
 
 	return options

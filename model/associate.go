@@ -12,7 +12,7 @@ import (
 // query:
 //
 //	model.Associate(&post, "user", &user)
-//	err := model.Create(ctx, conn, &post)
+//	err := model.Create(ctx, &post)
 //
 // Through a morph_to relationship, parent is any model that implements the
 // relationship's interface, and Associate sets the type column to its

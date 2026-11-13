@@ -137,21 +137,21 @@ func TestJobsDispatchedThroughATransactionWaitForItsCommit(t *testing.T) {
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/orders", func(r *web.Request) *web.Response {
 				name := r.String("name")
-				err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
-					if err := tx.Events().Dispatch(r.Context(), orderPlaced{OrderID: 1, Name: name}); err != nil {
+				err := db.Transaction(r, func(ctx context.Context) error {
+					if err := r.Events().Dispatch(ctx, orderPlaced{OrderID: 1, Name: name}); err != nil {
 						return err
 					}
-					q := r.Queue().In(tx)
-					if _, err := q.Dispatch(r.Context(), noteJob{Note: name}); err != nil {
+					q := r.Queue()
+					if _, err := q.Dispatch(ctx, noteJob{Note: name}); err != nil {
 						return err
 					}
-					if _, err := q.Bulk(r.Context(), noteJob{Note: name + " in bulk"}); err != nil {
+					if _, err := q.Bulk(ctx, noteJob{Note: name + " in bulk"}); err != nil {
 						return err
 					}
-					if _, err := q.Chain(noteJob{Note: name + " chained"}).Dispatch(r.Context()); err != nil {
+					if _, err := q.Chain(noteJob{Note: name + " chained"}).Dispatch(ctx); err != nil {
 						return err
 					}
-					if _, err := q.Batch(noteJob{Note: name + " batched"}).Name(name).Dispatch(r.Context()); err != nil {
+					if _, err := q.Batch(noteJob{Note: name + " batched"}).Name(name).Dispatch(ctx); err != nil {
 						return err
 					}
 					if len(recorder.Pushed[noteJob]()) > 0 || len(recorder.Pushed[receiptJob]()) > 0 || len(recorder.Batches()) > 0 {
@@ -248,8 +248,8 @@ func TestDispatchSyncInATransactionRunsTheJobAtOnce(t *testing.T) {
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 	app := client.App()
 
-	err := app.DB().Transaction(t.Context(), func(tx *db.DB) error {
-		err := app.Queue().In(tx).DispatchSync(t.Context(), noteJob{Key: key, Note: "now", Fail: 1})
+	err := db.Transaction(client.Context(), func(ctx context.Context) error {
+		err := app.Queue().DispatchSync(ctx, noteJob{Key: key, Note: "now", Fail: 1})
 		if err == nil || err.Error() != "now failed" {
 			t.Errorf("DispatchSync returned %v, want the job's own error", err)
 		}

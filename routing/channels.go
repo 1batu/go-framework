@@ -50,7 +50,7 @@ type channelRoute struct {
 //		if user == nil {
 //			return false, nil
 //		}
-//		order, err := model.Find[models.Order](r.Context(), r.DB(), r.PathValue("order"))
+//		order, err := model.Find[models.Order](r, r.PathValue("order"))
 //		if err != nil {
 //			return false, err
 //		}

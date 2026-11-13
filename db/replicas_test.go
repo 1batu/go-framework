@@ -31,7 +31,7 @@ func replicated(t *testing.T, sticky bool) *db.DB {
 				t.Fatal(err)
 			}
 		}
-		if err := server.Table("dbtest_servers").Insert(ctx, db.Values{"name": name}); err != nil {
+		if err := db.Table("dbtest_servers").On(server).Insert(ctx, db.Values{"name": name}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _, _ = server.Exec(context.Background(), "drop table if exists dbtest_servers") })
@@ -50,7 +50,7 @@ func server(t *testing.T, ctx context.Context, conn *db.DB) string {
 	t.Helper()
 
 	var names []string
-	if err := conn.Table("dbtest_servers").Pluck(ctx, "name", &names); err != nil {
+	if err := db.Table("dbtest_servers").On(conn).Pluck(ctx, "name", &names); err != nil {
 		t.Fatal(err)
 	}
 	if len(names) == 0 {
@@ -67,7 +67,7 @@ func TestReadsGoToTheReplicaAndWritesToTheWriter(t *testing.T) {
 	if got := server(t, ctx, conn); got != "replica" {
 		t.Errorf("a select ran on the %s, want the replica", got)
 	}
-	if _, err := conn.Table("dbtest_servers").Update(ctx, db.Values{"name": "written"}); err != nil {
+	if _, err := db.Table("dbtest_servers").On(conn).Update(ctx, db.Values{"name": "written"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := server(t, ctx, conn); got != "replica" {
@@ -77,8 +77,8 @@ func TestReadsGoToTheReplicaAndWritesToTheWriter(t *testing.T) {
 		t.Errorf("Writer() read %q, want the writer's updated row", got)
 	}
 
-	err := conn.Transaction(ctx, func(tx *db.DB) error {
-		if got := server(t, ctx, tx); got != "written" {
+	err := db.Transaction(conn.Context(ctx), func(ctx context.Context) error {
+		if got := server(t, ctx, db.From(ctx)); got != "written" {
 			t.Errorf("a select in a transaction read %q, want the writer's row", got)
 		}
 		return nil
@@ -88,10 +88,10 @@ func TestReadsGoToTheReplicaAndWritesToTheWriter(t *testing.T) {
 	}
 
 	locks := map[string]*db.Query{
-		"LockForUpdate": conn.Table("dbtest_servers").LockForUpdate(),
-		"SharedLock":    conn.Table("dbtest_servers").SharedLock(),
-		"SkipLocked":    conn.Table("dbtest_servers").SkipLocked(),
-		"NoWait":        conn.Table("dbtest_servers").SharedLock().NoWait(),
+		"LockForUpdate": db.Table("dbtest_servers").On(conn).LockForUpdate(),
+		"SharedLock":    db.Table("dbtest_servers").On(conn).SharedLock(),
+		"SkipLocked":    db.Table("dbtest_servers").On(conn).SkipLocked(),
+		"NoWait":        db.Table("dbtest_servers").On(conn).SharedLock().NoWait(),
 	}
 	for name, locked := range locks {
 		var names []string
@@ -116,7 +116,7 @@ func TestStickyReadsUseTheWriterAfterAWriteInTheSameContext(t *testing.T) {
 	if got := server(t, request, conn); got != "replica" {
 		t.Errorf("before a write, a select ran on the %s, want the replica", got)
 	}
-	if _, err := conn.Table("dbtest_servers").Update(request, db.Values{"name": "written"}); err != nil {
+	if _, err := db.Table("dbtest_servers").On(conn).Update(request, db.Values{"name": "written"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := server(t, request, conn); got != "written" {
@@ -130,7 +130,7 @@ func TestStickyReadsUseTheWriterAfterAWriteInTheSameContext(t *testing.T) {
 	}
 
 	transaction := db.TrackWrites(t.Context())
-	err := conn.Transaction(transaction, func(tx *db.DB) error { return nil })
+	err := db.Transaction(conn.Context(transaction), func(context.Context) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

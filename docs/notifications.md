@@ -152,7 +152,7 @@ func Pay(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	customer, err := model.Find[models.User](r.Context(), r.DB(), invoice.UserID)
+	customer, err := model.Find[models.User](r, invoice.UserID)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -196,15 +196,15 @@ err := r.Notifier().
 <a name="sending-after-the-commit"></a>
 ### Sending after the commit
 
-When you mark the invoice paid inside a [transaction](database.md#transactions), the email shouldn't go out until the transaction commits, or a rollback leaves the customer with an email about a payment that didn't happen. Send from `tx.AfterCommit`, which holds the function until the commit and drops it on a rollback:
+When you mark the invoice paid inside a [transaction](database.md#transactions), the email shouldn't go out until the transaction commits, or a rollback leaves the customer with an email about a payment that didn't happen. Send from `db.AfterCommit`, which holds the function until the commit and drops it on a rollback:
 
 ```go
-err = r.DB().Transaction(r.Context(), func(tx *db.DB) error {
-	if _, err := tx.Table("invoices").Where("id", "=", invoice.ID).Update(r.Context(), db.Values{"paid": true}); err != nil {
+err = db.Transaction(r, func(ctx context.Context) error {
+	if _, err := db.Table("invoices").Where("id", "=", invoice.ID).Update(ctx, db.Values{"paid": true}); err != nil {
 		return err
 	}
 
-	return tx.AfterCommit(r.Context(), func(ctx context.Context) error {
+	return db.AfterCommit(ctx, func(ctx context.Context) error {
 		return r.Notifier().Send(ctx, notifications.InvoicePaid{Invoice: invoice}, &customer)
 	})
 })

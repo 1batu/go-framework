@@ -44,7 +44,7 @@ func openReaders(cfg Config, driver Driver) ([]*sql.DB, error) {
 // Writer returns a copy of d whose reads use the writer, not a read
 // replica, such as for a row that another request has just written:
 //
-//	err := r.DB().Writer().Table("orders").Find(r.Context(), &order, id)
+//	err := db.Table("orders").On(db.From(r).Writer()).Find(r, &order, id)
 //
 // On a connection without read hosts, Writer returns d.
 func (d *DB) Writer() *DB {

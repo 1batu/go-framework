@@ -35,12 +35,13 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/web"
 )
 
 func Show(r *web.Request) *web.Response {
 	users, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
-		return r.DB().Table("users").Count(ctx)
+		return db.Table("users").Count(ctx)
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -92,7 +93,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createCacheTable(ctx context.Context, tx *db.DB) error {
+func createCacheTable(ctx context.Context) error {
 	err := tx.Schema().Create(ctx, "cache", func(table *db.Blueprint) {
 		table.String("key").Primary()
 		table.MediumText("value")
@@ -169,7 +170,7 @@ Most often, you'll want to read a value and compute it when it's missing. `Remem
 ```go
 titles, err := r.Cache().Remember(r.Context(), "posts:titles", time.Hour, func(ctx context.Context) ([]string, error) {
 	var titles []string
-	err := r.DB().Table("posts").WhereNotNull("published_at").Pluck(ctx, "title", &titles)
+	err := db.Table("posts").WhereNotNull("published_at").Pluck(ctx, "title", &titles)
 
 	return titles, err
 })
@@ -184,7 +185,7 @@ With `Remember`, the request that finds the value expired waits while the functi
 
 ```go
 posts, err := r.Cache().Flexible(r.Context(), "posts:count", 5*time.Minute, 10*time.Minute, func(ctx context.Context) (int, error) {
-	return r.DB().Table("posts").Count(ctx)
+	return db.Table("posts").Count(ctx)
 })
 ```
 
@@ -423,7 +424,6 @@ package dashboard_test
 
 import (
 	"testing"
-
 
 	"app/tests"
 )

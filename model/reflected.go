@@ -26,13 +26,13 @@ func KeyField(t reflect.Type) (reflect.StructField, error) {
 }
 
 // FindAll reads the models of the model type t whose IDs are in keys, from
-// conn, without their relationships, for code that knows a model only by
-// its reflect.Type, such as the queue. It returns them as a []t in no
+// ctx's connection, without their relationships, for code that knows a
+// model only by its reflect.Type, such as the queue. It returns them as a []t in no
 // particular order, without the keys that no row has.
-func FindAll(ctx context.Context, conn *db.DB, t reflect.Type, keys []any) (reflect.Value, error) {
+func FindAll(ctx context.Context, t reflect.Type, keys []any) (reflect.Value, error) {
 	s := schemaFor(t)
 	models := reflect.New(reflect.SliceOf(t))
-	err := conn.Table(s.table).Select(s.table+".*").WhereIn(s.table+"."+s.key.Column, keys).Get(ctx, models.Interface())
+	err := db.Table(s.table).Select(s.table+".*").WhereIn(s.table+"."+s.key.Column, keys).Get(ctx, models.Interface())
 
 	return models.Elem(), err
 }

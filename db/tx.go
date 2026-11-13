@@ -6,16 +6,40 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// Transaction runs fn in a transaction. It commits when fn returns nil and
-// rolls back when fn returns an error or panics. Pass tx, not d, to the
-// queries that belong to the transaction.
+// Transaction runs fn in a transaction on ctx's connection, and gives fn
+// a context that's in the transaction. Everything that runs with that
+// context joins the transaction: queries, model writes and their hooks,
+// factories, ListenAtDispatch listeners, and the functions it calls:
 //
-// Inside another transaction, Transaction is a savepoint: when fn fails,
-// only its writes roll back, and the outer transaction carries on.
-func (d *DB) Transaction(ctx context.Context, fn func(tx *DB) error) (err error) {
+//	err := db.Transaction(r, func(ctx context.Context) error {
+//		if err := model.Create(ctx, &order); err != nil {
+//			return err
+//		}
+//
+//		return orders.ReserveStock(ctx, order)
+//	})
+//
+// It commits when fn returns nil, and rolls back when fn returns an error
+// or panics. Inside another transaction, Transaction is a savepoint: when
+// fn fails, only its writes roll back, and the outer transaction carries
+// on.
+//
+// Work that outlives fn, such as a goroutine it starts, mustn't use its
+// context once Transaction returns: its queries fail with
+// [ErrTransactionEnded]. Give such work [Outside], or hold it with
+// [AfterCommit].
+func Transaction(ctx context.Context, fn func(ctx context.Context) error) error {
+	return connection(ctx, "db.Transaction").transaction(ctx, func(tx *DB) error {
+		return fn(tx.Context(ctx))
+	})
+}
+
+// transaction runs fn in a transaction on d, as [Transaction] does.
+func (d *DB) transaction(ctx context.Context, fn func(tx *DB) error) (err error) {
 	tx, err := d.Begin(ctx)
 	if err != nil {
 		return err
@@ -35,23 +59,24 @@ func (d *DB) Transaction(ctx context.Context, fn func(tx *DB) error) (err error)
 	return tx.Commit(ctx)
 }
 
-// TransactionWithAttempts runs fn as [DB.Transaction] does, and runs it
-// again when the database cancels it to break a deadlock or a lock wait, up
-// to attempts times in all. Other errors don't retry. Keep work that can't
-// run twice, such as sending an email, out of fn, or hold it with
-// [DB.AfterCommit]: a failed attempt discards it, and once the transaction
+// TransactionWithAttempts runs fn as [Transaction] does, and runs it again
+// when the database cancels it to break a deadlock or a lock wait, up to
+// attempts times in all. Other errors don't retry. Keep work that can't run
+// twice, such as sending an email, out of fn, or hold it with
+// [AfterCommit]: a failed attempt discards it, and once the transaction
 // commits, an error from the held work doesn't retry.
 //
 // Inside another transaction, fn runs once, as a savepoint, and a deadlock
 // returns to the outer transaction: MySQL rolls back the whole transaction
 // on a deadlock, so only the outermost one can run again.
-func (d *DB) TransactionWithAttempts(ctx context.Context, attempts int, fn func(tx *DB) error) error {
-	if d.tx != nil {
+func TransactionWithAttempts(ctx context.Context, attempts int, fn func(ctx context.Context) error) error {
+	conn := connection(ctx, "db.TransactionWithAttempts")
+	if conn.tx != nil {
 		attempts = 1
 	}
 	var err error
 	for range max(attempts, 1) {
-		err = d.Transaction(ctx, fn)
+		err = conn.transaction(ctx, func(tx *DB) error { return fn(tx.Context(ctx)) })
 		// Work after the commit can fail with a deadlock of its own, but
 		// the transaction has committed, so it mustn't run again.
 		if _, committed := errors.AsType[*AfterCommitError](err); committed {
@@ -68,16 +93,16 @@ func (d *DB) TransactionWithAttempts(ctx context.Context, attempts int, fn func(
 	return err
 }
 
-// Begin starts a transaction for code that commits or rolls back itself.
-// Most code should use [DB.Transaction], which does both. On a transaction,
-// Begin starts a savepoint.
+// Begin starts a transaction for code that holds a *DB and commits or
+// rolls back itself. Most code should use [Transaction], which does both.
+// On a transaction, Begin starts a savepoint.
 func (d *DB) Begin(ctx context.Context) (*DB, error) {
-	if d.err != nil {
-		return nil, d.err
+	if err := d.usable(); err != nil {
+		return nil, err
 	}
 
 	if d.tx != nil {
-		tx := &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: d.tx, depth: d.depth + 1, statementSavepoints: d.statementSavepoints, frame: &frame{parent: d.frame}, events: d.events, encrypter: d.encrypter, morphs: d.morphs}
+		tx := d.child(d.tx, d.depth+1, &frame{parent: d.frame})
 		if _, err := d.ExecContext(ctx, "savepoint "+tx.savepoint()); err != nil {
 			return nil, err
 		}
@@ -92,24 +117,60 @@ func (d *DB) Begin(ctx context.Context) (*DB, error) {
 		return nil, d.finish(ctx, "begin", time.Now(), err)
 	}
 
-	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: sqlTx, depth: 1, statementSavepoints: d.statementSavepoints, frame: &frame{}, events: d.events, encrypter: d.encrypter, morphs: d.morphs}, nil
+	return d.child(sqlTx, 1, &frame{}), nil
+}
+
+// child returns a transaction on sqlTx, begun from d, at depth: 1 for a
+// transaction and more for a savepoint.
+func (d *DB) child(sqlTx *sql.Tx, depth int, f *frame) *DB {
+	outside := d.outside
+	if outside == nil {
+		outside = d
+	}
+
+	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: sqlTx, depth: depth, statementSavepoints: d.statementSavepoints, frame: f, ended: new(atomic.Bool), outside: outside, encrypter: d.encrypter, morphs: d.morphs}
+}
+
+// ErrTransactionEnded is the error of a query on a transaction that has
+// committed or rolled back. The work that ran the query outlived the
+// transaction, such as a goroutine started inside [Transaction] that kept
+// its context.
+var ErrTransactionEnded = errors.New("db: the query ran on a transaction that has ended, so the work that ran it outlived the transaction: give work that outlives a transaction db.Outside(ctx), or run it after the commit with db.AfterCommit")
+
+// usable returns the error that every query on d fails with, if any.
+func (d *DB) usable() error {
+	if d.err != nil {
+		return d.err
+	}
+	if d.ended != nil && d.ended.Load() {
+		return ErrTransactionEnded
+	}
+
+	return nil
 }
 
 // Commit commits a transaction from [DB.Begin], or releases a savepoint.
 // Once the outermost transaction commits, Commit runs the work that
-// [DB.AfterCommit] holds, and returns its error as an [*AfterCommitError].
+// [AfterCommit] holds, and returns its error as an [*AfterCommitError].
+// The transaction ends either way, so its later queries fail with
+// [ErrTransactionEnded].
 func (d *DB) Commit(ctx context.Context) error {
-	switch {
-	case d.tx == nil:
+	if d.tx == nil {
 		return errors.New("db: Commit needs a transaction, but this DB is a connection pool")
-	case d.depth > 1:
-		if _, err := d.ExecContext(ctx, "release savepoint "+d.savepoint()); err != nil {
-			return err
-		}
-	default:
-		if err := d.finish(ctx, "commit", time.Now(), d.tx.Commit()); err != nil {
-			return err
-		}
+	}
+	if err := d.usable(); err != nil {
+		return err
+	}
+
+	var err error
+	if d.depth > 1 {
+		_, err = d.ExecContext(ctx, "release savepoint "+d.savepoint())
+	} else {
+		err = d.finish(ctx, "commit", time.Now(), d.tx.Commit())
+	}
+	d.ended.Store(true)
+	if err != nil {
+		return err
 	}
 
 	return d.frame.commit()
@@ -118,16 +179,21 @@ func (d *DB) Commit(ctx context.Context) error {
 // Rollback rolls back a transaction from [DB.Begin], or the writes since a
 // savepoint began. Rolling back a transaction that has ended does nothing.
 func (d *DB) Rollback(ctx context.Context) error {
-	switch {
-	case d.tx == nil:
+	if d.tx == nil {
 		return errors.New("db: Rollback needs a transaction, but this DB is a connection pool")
-	case d.depth > 1:
-		d.frame.rollBack()
-		_, err := d.ExecContext(ctx, "rollback to savepoint "+d.savepoint())
-		return err
+	}
+	if d.ended.Load() {
+		return nil
 	}
 
 	d.frame.rollBack()
+	if d.depth > 1 {
+		_, err := d.ExecContext(ctx, "rollback to savepoint "+d.savepoint())
+		d.ended.Store(true)
+		return err
+	}
+
+	d.ended.Store(true)
 	if err := d.tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 		return d.finish(ctx, "rollback", time.Now(), err)
 	}
@@ -154,15 +220,15 @@ func (d *DB) guard(ctx context.Context) {
 	}
 }
 
-// AfterCommit runs fn once d's transaction commits, such as to send an
-// email only for an order that was saved:
+// AfterCommit runs fn once the transaction that ctx is in commits, such as
+// to send an email only for an order that was saved:
 //
-//	err := conn.Transaction(ctx, func(tx *db.DB) error {
-//		if err := model.Create(ctx, tx, &order); err != nil {
+//	err := db.Transaction(r, func(ctx context.Context) error {
+//		if err := model.Create(ctx, &order); err != nil {
 //			return err
 //		}
 //
-//		return tx.AfterCommit(ctx, func(ctx context.Context) error {
+//		return db.AfterCommit(ctx, func(ctx context.Context) error {
 //			return receipts.Send(ctx, order)
 //		})
 //	})
@@ -170,14 +236,18 @@ func (d *DB) guard(ctx context.Context) {
 // Inside a savepoint, fn waits for the outermost transaction, and a
 // rollback of the savepoint or the transaction discards it. Outside a
 // transaction, AfterCommit runs fn at once and returns its error. Held
-// functions run with the ctx given to AfterCommit, in the order they were
-// registered, once the commit has succeeded. The first one to fail stops
-// the rest, and [DB.Commit] and [DB.Transaction] return its error in an
-// [*AfterCommitError], with the data committed.
+// functions run in the order they were registered, once the commit has
+// succeeded, with ctx outside the transaction, as [Outside] returns it. The
+// first one to fail stops the rest, and [Transaction] returns its error in
+// an [*AfterCommitError], with the data committed.
 //
-// AfterCommit fails on a transaction that has rolled back.
-func (d *DB) AfterCommit(ctx context.Context, fn func(ctx context.Context) error) error {
-	now, err := d.frame.hold(work{ctx: ctx, fn: fn})
+// AfterCommit fails in a transaction that has rolled back.
+func AfterCommit(ctx context.Context, fn func(ctx context.Context) error) error {
+	ctx, conn := Outside(ctx), inside(ctx)
+	if conn == nil {
+		return fn(ctx)
+	}
+	now, err := conn.frame.hold(work{ctx: ctx, fn: fn})
 	if err != nil || !now {
 		return err
 	}
@@ -185,21 +255,22 @@ func (d *DB) AfterCommit(ctx context.Context, fn func(ctx context.Context) error
 	return fn(ctx)
 }
 
-// AsCommitted returns a copy of the transaction for which [DB.AfterCommit]
+// AsCommitted returns a copy of the transaction for which [AfterCommit]
 // doesn't wait: it runs functions at once, and those registered in a
 // savepoint that the copy begins run when the savepoint is released. The
 // copy is for a transaction that a test rolls back, so that the code under
 // test, which runs in savepoints of it, sees its own commits.
 // laraveltest.RefreshDatabase gives the application its test transaction
-// this way.
+// this way, and [Outside] leaves code in it.
 func (d *DB) AsCommitted() *DB {
 	committed := *d
 	committed.frame = nil
+	committed.outside = nil
 
 	return &committed
 }
 
-// An AfterCommitError is the error of a function that [DB.AfterCommit]
+// An AfterCommitError is the error of a function that [AfterCommit]
 // held until a commit. The transaction's data is committed, so running the
 // transaction again would write it twice.
 type AfterCommitError struct {

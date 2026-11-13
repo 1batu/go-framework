@@ -169,7 +169,7 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 //	}
 //
 //	func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-//		deleted, err := app.DB().Table("posts").WhereNull("published_at").
+//		deleted, err := db.Table("posts").WhereNull("published_at").
 //			Where("updated_at", "<", time.Now().AddDate(0, 0, -p.days)).Delete(ctx)
 //		c.Successf("Deleted %d drafts.", deleted)
 //

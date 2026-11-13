@@ -9,6 +9,7 @@ import (
 
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/factory"
 )
 
 // A Seeder fills a database with rows to work with, such as a user to log
@@ -19,23 +20,23 @@ import (
 //		{Name: "users", Run: users},
 //	}
 //
-//	func users(ctx context.Context, app *laravel.App, tx *db.DB) error {
+//	func users(ctx context.Context, app *laravel.App) error {
 //		password, err := app.Hasher().Make("password")
 //		if err != nil {
 //			return err
 //		}
 //
-//		return tx.Table("users").Insert(ctx, db.Values{"email": "taylor@laravel.com", "password": password})
+//		return db.Table("users").Insert(ctx, db.Values{"email": "taylor@laravel.com", "password": password})
 //	}
 type Seeder struct {
 	// Name is the name that db:seed takes to run only this seeder.
 	Name string
-	// Run writes the seeder's rows through tx, a transaction that every
-	// seeder of the run shares, so when one fails, nothing the run wrote
-	// is kept. The app reaches the application's other services, such as
-	// its hasher and storage. Its DB is outside the transaction, so write
-	// rows through tx.
-	Run func(ctx context.Context, app *App, tx *db.DB) error
+	// Run writes the seeder's rows through ctx, which is in a transaction
+	// that every seeder of the run shares, so when one fails, nothing the
+	// run wrote is kept. Queries, models, and factories that run with ctx
+	// join it, and its factories share one faker. The app reaches the
+	// application's other services, such as its hasher and storage.
+	Run func(ctx context.Context, app *App) error
 }
 
 type dbSeedCommand struct {
@@ -85,11 +86,12 @@ func (a *App) seed(ctx context.Context, c *console.Console, database, name strin
 }
 
 // Seed runs the seeders called names, in order, or every seeder when names
-// is empty, as db:seed does, and writes their rows through tx. Tests seed
-// their transaction with it:
+// is empty, as db:seed does, with ctx, so they write their rows in the
+// transaction that ctx is in, if any. laraveltest's client.Seed seeds a
+// test's transaction with it:
 //
-//	err := app.Seed(ctx, tx, "roles", "products")
-func (a *App) Seed(ctx context.Context, tx *db.DB, names ...string) error {
+//	err := app.Seed(ctx, "roles", "products")
+func (a *App) Seed(ctx context.Context, names ...string) error {
 	seeders := a.seeders
 	if len(names) > 0 {
 		seeders = nil
@@ -101,8 +103,9 @@ func (a *App) Seed(ctx context.Context, tx *db.DB, names ...string) error {
 			seeders = append(seeders, named...)
 		}
 	}
+	ctx = seeding(ctx)
 	for _, seeder := range seeders {
-		if err := seeder.Run(ctx, a, tx); err != nil {
+		if err := seeder.Run(ctx, a); err != nil {
 			return fmt.Errorf("seeding `%s`: %w", seeder.Name, err)
 		}
 	}
@@ -146,10 +149,10 @@ func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, s
 		return nil
 	}
 
-	err := conn.Transaction(ctx, func(tx *db.DB) error {
+	err := db.Transaction(conn.Context(seeding(ctx)), func(ctx context.Context) error {
 		for _, seeder := range seeders {
 			c.Step("Seeding `" + seeder.Name + "`...")
-			if err := seeder.Run(ctx, a, tx); err != nil {
+			if err := seeder.Run(ctx, a); err != nil {
 				return err
 			}
 		}
@@ -162,4 +165,10 @@ func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, s
 	c.Success("Database seeded.")
 
 	return nil
+}
+
+// seeding returns ctx with a faker that the run's factories share, unless
+// ctx has one, such as a test's.
+func seeding(ctx context.Context) context.Context {
+	return factory.WithFaker(ctx, factory.FakerOf(ctx))
 }

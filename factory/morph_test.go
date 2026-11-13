@@ -50,7 +50,7 @@ var (
 // the tags of videos, and with Post and Video as the connection's morphs.
 func eachMorph(t *testing.T, test func(t *testing.T, conn *db.DB, fake *factory.Faker)) {
 	each(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
-		ctx := t.Context()
+		ctx := factory.WithFaker(conn.Context(t.Context()), fake)
 		schema := conn.Schema()
 		for _, table := range []string{"factorytest_taggables", "factorytest_notes", "factorytest_videos"} {
 			if err := schema.DropIfExists(ctx, table); err != nil {
@@ -85,9 +85,9 @@ func owner(n Notable) string {
 
 func TestForGivesAMorphToRelationshipItsParent(t *testing.T) {
 	eachMorph(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
-		ctx := t.Context()
+		ctx := factory.WithFaker(conn.Context(t.Context()), fake)
 
-		made, err := notes.For("notable", videos).CreateMany(ctx, conn, fake, 2)
+		made, err := notes.For("notable", videos).CreateMany(ctx, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,11 +98,11 @@ func TestForGivesAMorphToRelationshipItsParent(t *testing.T) {
 			t.Errorf("the definition's For created %d posts, want none once For gives the notes videos", n)
 		}
 
-		video, err := videos.Create(ctx, conn, fake)
+		video, err := videos.Create(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		onVideo, err := notes.For("notable", &video).CreateMany(ctx, conn, fake, 2)
+		onVideo, err := notes.For("notable", &video).CreateMany(ctx, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func TestForGivesAMorphToRelationshipItsParent(t *testing.T) {
 			t.Errorf("the notes hold %s and %s, want %s", owner(onVideo[0].Notable), owner(onVideo[1].Notable), want)
 		}
 
-		onPost, err := notes.Create(ctx, conn, fake)
+		onPost, err := notes.Create(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,15 +119,15 @@ func TestForGivesAMorphToRelationshipItsParent(t *testing.T) {
 			t.Errorf("the definition's note holds %s with type %s, want its own post", owner(onPost.Notable), onPost.NotableType)
 		}
 
-		loose := notes.Make(fake)
+		loose := notes.Make(factory.WithFaker(t.Context(), fake))
 		if loose.Notable != nil || loose.NotableID != 0 {
 			t.Errorf("Make gave the note %v, want no parent", loose.Notable)
 		}
 
-		if err := notes.For("notable", video).InsertMany(ctx, conn, fake, 3); err != nil {
+		if err := notes.For("notable", video).InsertMany(ctx, 3); err != nil {
 			t.Fatal(err)
 		}
-		onVideoCount, err := model.Related[Note](conn, &video, "notes").Count(ctx)
+		onVideoCount, err := model.Related[Note](&video, "notes").Count(ctx)
 		if err != nil || onVideoCount != 5 {
 			t.Errorf("the video has %d notes (%v), want 5", onVideoCount, err)
 		}
@@ -136,9 +136,9 @@ func TestForGivesAMorphToRelationshipItsParent(t *testing.T) {
 
 func TestHasCreatesChildrenThroughPolymorphicRelationships(t *testing.T) {
 	eachMorph(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
-		ctx := t.Context()
+		ctx := factory.WithFaker(conn.Context(t.Context()), fake)
 
-		made, err := videos.Has("notes", 2, notes).Has("tags", 2, tags).CreateMany(ctx, conn, fake, 2)
+		made, err := videos.Has("notes", 2, notes).Has("tags", 2, tags).CreateMany(ctx, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,14 +157,14 @@ func TestHasCreatesChildrenThroughPolymorphicRelationships(t *testing.T) {
 		}
 
 		var types []string
-		if err := conn.Table("factorytest_taggables").Pluck(ctx, "taggable_type", &types); err != nil {
+		if err := db.Table("factorytest_taggables").On(conn).Pluck(ctx, "taggable_type", &types); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(types, []string{"video", "video", "video", "video"}) {
 			t.Errorf("the join rows' types are %v, want video for each of the 4", types)
 		}
 
-		post, err := posts.Has("notes", 1, notes).Create(ctx, conn, fake)
+		post, err := posts.Has("notes", 1, notes).Create(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

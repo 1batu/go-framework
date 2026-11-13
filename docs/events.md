@@ -71,7 +71,7 @@ func SendReceipt(ctx context.Context, app *laravel.App, e events.OrderPlaced) er
 }
 ```
 
-The listener receives the application so that it can reach what the application holds, such as `app.DB()`, `app.Cache()`, and `app.Config()`. A listener that needs a service of your own, such as a payment provider's client, reaches it with [`services.From(ctx)`](structure.md#the-services-directory). The listener receives the context the event was dispatched with, so during a request, [`auth.User`](authentication.md#retrieving-the-logged-in-user) returns the user who dispatched it.
+The listener receives the application so that it can reach what the application holds, such as `app.Cache()` and `app.Config()`. Its `ctx` carries the application's database, so it runs queries and model writes with `ctx`. A listener that needs a service of your own, such as a payment provider's client, reaches it with [`services.From(ctx)`](structure.md#the-services-directory). The listener receives the context the event was dispatched with, so during a request, [`auth.User`](authentication.md#retrieving-the-logged-in-user) returns the user who dispatched it.
 
 <a name="registering-listeners"></a>
 ### Registering listeners
@@ -113,7 +113,7 @@ type Auditable interface {
 }
 
 func RecordAuditEntry(ctx context.Context, app *laravel.App, e Auditable) error {
-	return app.DB().Table("audit_entries").Insert(ctx, db.Values{"entry": e.AuditEntry()})
+	return db.Table("audit_entries").Insert(ctx, db.Values{"entry": e.AuditEntry()})
 }
 ```
 
@@ -163,7 +163,7 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	order := models.Order{Email: form.Email, Total: form.Total}
-	if err := model.Create(r.Context(), r.DB(), &order); err != nil {
+	if err := model.Create(r, &order); err != nil {
 		return web.Fail(err)
 	}
 
@@ -208,7 +208,7 @@ func (ImportOrders) Run(ctx context.Context, app *laravel.App, c *console.Consol
 }
 ```
 
-Code deeper in your application, which takes a `ctx` and a `*db.DB` rather than a request, dispatches through the database it's given, as `conn.Events()`, which runs the same listeners. Inside a transaction, dispatching through `tx` makes the listeners wait for the commit, as the next section describes.
+Code deeper in your application, which takes a `ctx` rather than a request, dispatches with `event.Dispatch(ctx, e)`, from `github.com/laravel/go-framework/event`, which runs the same listeners. Inside a transaction, the listeners wait for the commit, as the next section describes.
 
 <a name="dispatching-in-the-background"></a>
 <a name="running-listeners-after-the-response"></a>
@@ -229,7 +229,7 @@ Because nobody waits for the listeners, Laravel reports their errors. The server
 <a name="database-transactions"></a>
 ## Database transactions
 
-An event about a write should only go out once the write is saved. A listener that emails a receipt for an order that then rolls back sends a receipt for an order that doesn't exist. Inside a [transaction](database.md#transactions), dispatch through `tx.Events()`. Its listeners wait until the outermost transaction commits, and a rollback discards them, so they see the committed rows.
+An event about a write should only go out once the write is saved. A listener that emails a receipt for an order that then rolls back sends a receipt for an order that doesn't exist. Dispatch with the context of a [transaction](database.md#transactions), the one `db.Transaction` gives its function, and the listeners wait until the outermost transaction commits. A rollback discards them, so they see only committed rows.
 
 Say your application also has a `Payment` model. This function creates an order and its payment together, and announces the order only once both are saved:
 
@@ -241,23 +241,24 @@ import (
 	"context"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/model"
 
 	"app/events"
 	"app/models"
 )
 
-func Place(ctx context.Context, conn *db.DB, email string, total int64) (models.Order, error) {
+func Place(ctx context.Context, email string, total int64) (models.Order, error) {
 	order := models.Order{Email: email, Total: total}
-	err := conn.Transaction(ctx, func(tx *db.DB) error {
-		if err := model.Create(ctx, tx, &order); err != nil {
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		if err := model.Create(ctx, &order); err != nil {
 			return err
 		}
-		if err := model.Create(ctx, tx, &models.Payment{OrderID: order.ID, Amount: total}); err != nil {
+		if err := model.Create(ctx, &models.Payment{OrderID: order.ID, Amount: total}); err != nil {
 			return err
 		}
 
-		return tx.Events().Dispatch(ctx, events.OrderPlaced{OrderID: order.ID, Email: email, Total: total})
+		return event.Dispatch(ctx, events.OrderPlaced{OrderID: order.ID, Email: email, Total: total})
 	})
 
 	return order, err
@@ -267,7 +268,7 @@ func Place(ctx context.Context, conn *db.DB, email string, total int64) (models.
 Inside the transaction, `Dispatch` returns `nil` right away and holds the event until the commit. When a held listener fails, `Transaction` returns its error in a `*db.AfterCommitError`, and the data stays committed. Don't run the transaction again, because the order already exists. A handler that calls `orders.Place` may report the error and answer as if the order succeeded:
 
 ```go
-order, err := orders.Place(r.Context(), r.DB(), form.Email, form.Total)
+order, err := orders.Place(r, form.Email, form.Total)
 if _, ok := errors.AsType[*db.AfterCommitError](err); ok {
 	r.Report(err)
 } else if err != nil {
@@ -277,12 +278,12 @@ if _, ok := errors.AsType[*db.AfterCommitError](err); ok {
 return web.Created(order)
 ```
 
-`Dispatch` through `r.Events()` inside the transaction runs the listeners at once, before the commit, because `r.Events()` dispatches through the application's database, not the transaction. To wait for the commit with work that isn't an event, use [`tx.AfterCommit`](database.md#after-commit-work).
+A dispatch with `r` inside the function, rather than its `ctx`, runs the listeners at once, before the commit, because `r` isn't in the transaction. To wait for the commit with work that isn't an event, use [`db.AfterCommit`](database.md#after-commit-work).
 
 <a name="running-listeners-in-the-transaction"></a>
 ### Running listeners in the transaction
 
-Some listeners belong inside the transaction. A listener that reserves stock for the order should succeed or fail with the order. Register such a listener with `laravel.ListenAtDispatch`. It runs when you dispatch the event, instead of after the commit, and receives the transaction:
+Some listeners belong inside the transaction. A listener that reserves stock for the order should succeed or fail with the order. Register such a listener with `laravel.ListenAtDispatch`. It runs when you dispatch the event, instead of after the commit, with the dispatch's context, which is in the transaction:
 
 ```go
 // listeners/reserve_stock.go
@@ -292,15 +293,14 @@ import (
 	"context"
 
 	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
 
 	"app/events"
 	"app/models"
 )
 
-func ReserveStock(ctx context.Context, app *laravel.App, tx *db.DB, e events.OrderPlaced) error {
-	return model.Create(ctx, tx, &models.Reservation{OrderID: e.OrderID})
+func ReserveStock(ctx context.Context, app *laravel.App, e events.OrderPlaced) error {
+	return model.Create(ctx, &models.Reservation{OrderID: e.OrderID})
 }
 ```
 
@@ -311,7 +311,7 @@ var All = []laravel.Listener{
 }
 ```
 
-Run the listener's queries on `tx`, so that its writes commit or roll back with the order. Its error fails `Dispatch`, and returning that error from the transaction rolls the transaction back. The event's other listeners still wait for the commit. Keep these listeners fast, because the transaction holds its row locks while they run. Outside a transaction, `tx` is the database the event was dispatched through, and the listener runs like any other.
+Run the listener's queries with its `ctx`, so that its writes commit or roll back with the order. Its error fails `Dispatch`, and returning that error from the transaction rolls the transaction back. The event's other listeners still wait for the commit. Keep these listeners fast, because the transaction holds its row locks while they run. Outside a transaction, the listener runs like any other.
 
 <a name="queued-listeners"></a>
 ## Queued listeners
@@ -359,7 +359,7 @@ Dispatching `OrderPlaced` now pushes a `SendReceipt` job, and a [queue worker](q
 
 The job is an ordinary job, so it may have everything a job has: [retries and timeouts](queues.md#job-options), a [`Failed` method](queues.md#handling-failures), [middleware](queues.md#job-middleware), and [debouncing](queues.md#debounced-jobs). The queue stores the job's fields as JSON, so copy the values the work needs out of the event, as `QueueReceipt` does. When the event holds a model, put it in a [model field](queues.md#models-in-jobs), and the worker reads the row again before `Handle` runs.
 
-An event dispatched through [`tx.Events()`](#database-transactions) pushes the job once the transaction commits, and a rollback drops it, so a worker never emails a receipt for an order that doesn't exist. If the queue can't take the job, the push's error is the listener's error, as any listener's is.
+An event dispatched through [`r.Events()`](#database-transactions) pushes the job once the transaction commits, and a rollback drops it, so a worker never emails a receipt for an order that doesn't exist. If the queue can't take the job, the push's error is the listener's error, as any listener's is.
 
 <a name="queue-options"></a>
 ### Queue options
@@ -398,7 +398,7 @@ func (j RewardGiftCard) ShouldQueue() bool {
 }
 
 func (j RewardGiftCard) Handle(ctx context.Context, app *laravel.App) error {
-	return model.Create(ctx, app.DB(), &models.GiftCard{OrderID: j.OrderID, Amount: 500})
+	return model.Create(ctx, &models.GiftCard{OrderID: j.OrderID, Amount: 500})
 }
 ```
 
@@ -468,13 +468,13 @@ To fake every event except some, use `eventtest.Except`, as in `eventtest.New(t,
 <a name="testing-a-listener"></a>
 ### Testing a listener
 
-A listener is a function, so a test calls it with an event. `client.App()` returns the application under test, which the listener receives:
+A listener is a function, so a test calls it with an event. `client.Context()` carries the application under test and, with `RefreshDatabase`, the test's transaction. `client.App()` returns the application, which the listener receives:
 
 ```go
 func TestReservingStock(t *testing.T) {
 	client := tests.New(t, laraveltest.RefreshDatabase)
 
-	err := listeners.ReserveStock(t.Context(), client.App(), client.DB(), events.OrderPlaced{OrderID: 42})
+	err := listeners.ReserveStock(client.Context(), client.App(), events.OrderPlaced{OrderID: 42})
 	if err != nil {
 		t.Fatal(err)
 	}

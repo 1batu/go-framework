@@ -123,7 +123,7 @@ To test a page for verified users, give the test's user an `EmailVerifiedAt` and
 ```go
 now := time.Now()
 user := models.User{Name: "Taylor", Email: "taylor@laravel.com", EmailVerifiedAt: &now}
-if err := model.Create(t.Context(), client.DB(), &user); err != nil {
+if err := model.Create(client.Context(), &user); err != nil {
 	t.Fatal(err)
 }
 

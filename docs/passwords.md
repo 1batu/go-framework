@@ -227,7 +227,7 @@ func TestUsersResetTheirPasswordFromTheEmail(t *testing.T) {
 
 	hashed, _ := client.App().Hasher().Make("old-password")
 	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(t.Context(), client.DB(), &user); err != nil {
+	if err := model.Create(client.Context(), &user); err != nil {
 		t.Fatal(err)
 	}
 

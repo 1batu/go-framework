@@ -39,7 +39,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createPostsTable(ctx context.Context, tx *db.DB) error {
+func createPostsTable(ctx context.Context) error {
 	return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
 		table.ID()
 		table.ForeignID("user_id").Constrained().CascadeOnDelete()
@@ -371,20 +371,20 @@ table.DropConstrainedForeignID("author_id")
 <a name="turning-foreign-key-checks-off"></a>
 ### Turning foreign key checks off
 
-When you clear or seed tables, foreign keys can force an awkward order: you must delete the comments before the posts they belong to. `WithoutForeignKeyConstraints` runs your work in a transaction with the checks off, and turns them back on when the transaction ends, even if the work fails. Call it on a connection's schema, such as in a [seeder](seeding.md) or a console command:
+When you clear or seed tables, foreign keys can force an awkward order: you must delete the comments before the posts they belong to. `WithoutForeignKeyConstraints` runs your work in a transaction with the checks off, and turns them back on when the transaction ends, even if the work fails. Call it on the schema of the context's database, such as in a [seeder](seeding.md) or a console command:
 
 ```go
-err := conn.Schema().WithoutForeignKeyConstraints(ctx, func(tx *db.DB) error {
-	if _, err := tx.Table("posts").Delete(ctx); err != nil {
+err := db.From(ctx).Schema().WithoutForeignKeyConstraints(ctx, func(ctx context.Context) error {
+	if _, err := db.Table("posts").Delete(ctx); err != nil {
 		return err
 	}
 
-	_, err := tx.Table("comments").Delete(ctx)
+	_, err := db.Table("comments").Delete(ctx)
 	return err
 })
 ```
 
-Pass `tx`, not `conn`, to the queries inside, since the checks are off only on the transaction's connection. On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it delays only the checks of foreign keys created with `.Deferrable()` until the commit:
+Run the queries inside with the function's `ctx`, since the checks are off only on the transaction's connection. On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it delays only the checks of foreign keys created with `.Deferrable()` until the commit:
 
 ```go
 table.ForeignID("post_id").Constrained().Deferrable()
@@ -411,7 +411,7 @@ Write values into the condition, since it can't bind them. Drop a check by its n
 A vector column stores an embedding for [vector similarity](queries.md#vector-similarity) search, with the number of dimensions your AI model's embeddings have. Vector columns work on PostgreSQL with the pgvector extension, and on MariaDB 11.7 or later. On PostgreSQL, `EnsureVectorExtension` installs pgvector if the database doesn't have it yet. MariaDB has vectors built in, so there it does nothing:
 
 ```go
-func createDocumentsTable(ctx context.Context, tx *db.DB) error {
+func createDocumentsTable(ctx context.Context) error {
 	if err := tx.Schema().EnsureVectorExtension(ctx); err != nil {
 		return err
 	}

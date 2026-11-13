@@ -10,7 +10,7 @@ import (
 // Page returns the page of a list that the request asks for, with size
 // items a page, for a query's Paginate:
 //
-//	posts, err := model.Query[models.Post](r.DB()).Latest("id").Paginate(r.Context(), r.Page(15))
+//	posts, err := model.Query[models.Post]().Latest("id").Paginate(r, r.Page(15))
 //
 // It reads the page number from the page query parameter, and a cursor
 // for CursorPaginate from the cursor parameter. A missing page, or one that

@@ -70,7 +70,7 @@ func SendResetLink[U any, P interface {
 func SendResetLinkWith[U any](r *web.Request, email string, send func(ctx context.Context, user *U, link string) error) error {
 	ctx := r.Context()
 	g := guardOf[U](ctx)
-	user, err := g.users.FindForLogin(ctx, g.conn, email)
+	user, err := g.users.FindForLogin(ctx, email)
 	if err != nil || user == nil {
 		return err
 	}
@@ -157,10 +157,10 @@ func ResetPassword[U any](r *web.Request, email, token, password string) (*U, er
 		return nil, invalidResetError()
 	}
 
-	if err := g.users.UpdatePassword(ctx, g.conn, user, hashed); err != nil {
+	if err := g.users.UpdatePassword(ctx, user, hashed); err != nil {
 		return nil, err
 	}
-	fresh, err := g.users.Find(ctx, g.conn, fieldsOf(user).id())
+	fresh, err := g.users.Find(ctx, fieldsOf(user).id())
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func ResetPassword[U any](r *web.Request, email, token, password string) (*U, er
 func validReset[U any](r *web.Request, email, token string) (*U, resetEntry, error) {
 	ctx := r.Context()
 	g := guardOf[U](ctx)
-	user, err := g.users.FindForLogin(ctx, g.conn, email)
+	user, err := g.users.FindForLogin(ctx, email)
 	if err != nil || user == nil {
 		return nil, resetEntry{}, err
 	}

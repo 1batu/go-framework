@@ -6,7 +6,7 @@
 // [CursorPaginator]. In a handler, r.Page(15) reads the page from the
 // request's query string:
 //
-//	posts, err := model.Query[models.Post](r.DB()).Latest("id").Paginate(r.Context(), r.Page(15))
+//	posts, err := model.Query[models.Post]().Latest("id").Paginate(r, r.Page(15))
 //	if err != nil {
 //		return web.Fail(err)
 //	}

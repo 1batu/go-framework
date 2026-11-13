@@ -16,7 +16,7 @@ import (
 // Paginate reads the page of rows that page asks for, as T, and counts
 // every matching row, so the paginator links to every page:
 //
-//	subscribers, err := conn.Table("subscribers").OrderBy("email").Paginate[Subscriber](ctx, r.Page(15))
+//	subscribers, err := db.Table("subscribers").OrderBy("email").Paginate[Subscriber](ctx, r.Page(15))
 //
 // Order the query, so each row appears on one page. The page sets the
 // query's limit and offset, and the count leaves them out.
@@ -68,7 +68,7 @@ func (q *Query) SimplePaginateFunc[T any](ctx context.Context, page pagination.P
 // previous pages with the cursor of its last or first row: the values
 // that row holds in the columns the query is ordered by.
 //
-//	posts, err := conn.Table("posts").Latest("created_at").Latest("id").CursorPaginate[Post](ctx, r.Page(15))
+//	posts, err := db.Table("posts").Latest("created_at").Latest("id").CursorPaginate[Post](ctx, r.Page(15))
 //
 // Unlike Paginate, a page doesn't skip rows with an offset, so a page deep
 // in a large table is as fast as the first, and rows added while someone
@@ -92,7 +92,8 @@ func (q *Query) CursorPaginateFunc[T any](ctx context.Context, page pagination.P
 	}
 	for _, o := range orders {
 		if o.column == "" {
-			return nil, fmt.Errorf("db: CursorPaginate orders by columns only, but the query orders by %s", o.SQL)
+			raw, _ := o.sql(q.conn(ctx))
+			return nil, fmt.Errorf("db: CursorPaginate orders by columns only, but the query orders by %s", raw.SQL)
 		}
 	}
 
@@ -221,15 +222,15 @@ func fits(value any, t reflect.Type) bool {
 // on when it fails.
 func cursorRows[T any](ctx context.Context, q *Query, orders []order, cursor pagination.Cursor, size int, get func(context.Context, *Query) ([]T, error)) ([]T, error) {
 	page := q.cursorPage(orders, cursor, !cursor.IsZero() && cursor.Before, size)
-	if cursor.IsZero() || q.db.tx == nil || q.db.dialect != Postgres || q.db.statementSavepoints {
+	conn := q.conn(ctx)
+	if cursor.IsZero() || conn.tx == nil || conn.dialect != Postgres || conn.statementSavepoints {
 		return get(ctx, page)
 	}
 
 	var rows []T
-	err := q.db.Transaction(ctx, func(savepoint *DB) error {
-		page.db = savepoint
+	err := conn.transaction(ctx, func(savepoint *DB) error {
 		var err error
-		rows, err = get(ctx, page)
+		rows, err = get(savepoint.Context(ctx), page.On(savepoint))
 		return err
 	})
 
@@ -249,9 +250,9 @@ func (q *Query) cursorPage(orders []order, cursor pagination.Cursor, backwards b
 	page.orders = make([]order, len(orders))
 	for i, o := range orders {
 		if o.desc != backwards {
-			page.orders[i] = order{o.column, true, Expr{SQL: q.db.quote(o.column) + " desc"}}
+			page.orders[i] = order{o.column, true, quoted(o.column, " desc")}
 		} else {
-			page.orders[i] = order{o.column, false, Expr{SQL: q.db.quote(o.column) + " asc"}}
+			page.orders[i] = order{o.column, false, quoted(o.column, " asc")}
 		}
 	}
 	page.offset = 0

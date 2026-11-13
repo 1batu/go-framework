@@ -128,7 +128,7 @@ func modelsClient(t *testing.T, cfg *config.Config, conn *db.DB, jobs ...any) *l
 
 func create[T any](t *testing.T, conn *db.DB, m T) T {
 	t.Helper()
-	if err := model.Create(t.Context(), conn, &m); err != nil {
+	if err := model.Create(conn.Context(t.Context()), &m); err != nil {
 		t.Fatal(err)
 	}
 
@@ -137,7 +137,8 @@ func create[T any](t *testing.T, conn *db.DB, m T) T {
 
 func TestModelFieldsAreStoredAsKeysAndReadAgainBeforeTheJobRuns(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
-		client, key, ctx := modelsClient(t, cfg, conn), t.Name(), t.Context()
+		client, key := modelsClient(t, cfg, conn), t.Name()
+		ctx := client.Context()
 		ada, grace := create(t, conn, jobUser{Name: "Ada"}), create(t, conn, jobUser{Name: "Grace"})
 		first := create(t, conn, jobPost{UserID: ada.ID, Title: "First"})
 		second := create(t, conn, jobPost{UserID: ada.ID, Title: "Second"})
@@ -152,7 +153,7 @@ func TestModelFieldsAreStoredAsKeysAndReadAgainBeforeTheJobRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		var payloads []string
-		if err := conn.Table("apptest_jobs").OrderBy("id").Pluck(ctx, "payload", &payloads); err != nil {
+		if err := db.Table("apptest_jobs").On(conn).OrderBy("id").Pluck(ctx, "payload", &payloads); err != nil {
 			t.Fatal(err)
 		}
 		want := fmt.Sprintf(`"data":{"Key":%q,"User":%d,"Editor":%d,"Posts":[%d,%d,%d]}`, key, ada.ID, grace.ID, third.ID, first.ID, second.ID)
@@ -163,10 +164,10 @@ func TestModelFieldsAreStoredAsKeysAndReadAgainBeforeTheJobRuns(t *testing.T) {
 			t.Errorf("the queue stored %s, want %s", payloads[1], want)
 		}
 
-		if _, err := conn.Table("apptest_job_users").Where("id", "=", ada.ID).Update(ctx, db.Values{"name": "Ada Lovelace"}); err != nil {
+		if _, err := db.Table("apptest_job_users").On(conn).Where("id", "=", ada.ID).Update(ctx, db.Values{"name": "Ada Lovelace"}); err != nil {
 			t.Fatal(err)
 		}
-		if err := model.Delete(ctx, conn, &second); err != nil {
+		if err := model.Delete(ctx, &second); err != nil {
 			t.Fatal(err)
 		}
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
@@ -183,13 +184,14 @@ func TestModelFieldsAreStoredAsKeysAndReadAgainBeforeTheJobRuns(t *testing.T) {
 
 func TestAJobWhoseModelIsGoneFailsForGoodWithoutItsFailedMethod(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
-		client, key, ctx := modelsClient(t, cfg, conn), t.Name(), t.Context()
+		client, key := modelsClient(t, cfg, conn), t.Name()
+		ctx := client.Context()
 		ada, grace := create(t, conn, jobUser{Name: "Ada"}), create(t, conn, jobUser{Name: "Grace"})
 		id, err := client.App().Queue().Dispatch(ctx, greetJob{Key: key, User: ada, Editor: &grace})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := model.Delete(ctx, conn, &grace); err != nil {
+		if err := model.Delete(ctx, &grace); err != nil {
 			t.Fatal(err)
 		}
 
@@ -210,12 +212,13 @@ func TestAJobWhoseModelIsGoneFailsForGoodWithoutItsFailedMethod(t *testing.T) {
 
 func TestDeleteWhenMissingModelsDeletesTheJobAndEndsItsChain(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
-		client, key, ctx := modelsClient(t, cfg, conn), t.Name(), t.Context()
+		client, key := modelsClient(t, cfg, conn), t.Name()
+		ctx := client.Context()
 		ada := create(t, conn, jobUser{Name: "Ada"})
 		if _, err := client.App().Queue().Chain(forgetJob{Key: key, User: ada}, noteJob{Key: key, Note: "next"}).Dispatch(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := model.Delete(ctx, conn, &ada); err != nil {
+		if err := model.Delete(ctx, &ada); err != nil {
 			t.Fatal(err)
 		}
 
@@ -232,7 +235,7 @@ func TestDeleteWhenMissingModelsDeletesTheJobAndEndsItsChain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := model.Delete(ctx, conn, &grace); err != nil {
+		if err := model.Delete(ctx, &grace); err != nil {
 			t.Fatal(err)
 		}
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
@@ -263,7 +266,7 @@ func TestAModelFieldReadsFromTheConnectionItsTagNames(t *testing.T) {
 		if _, err := client.App().Queue().Dispatch(t.Context(), summarizeJob{Key: key, Region: north}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := reporting.Table("apptest_job_regions").Where("id", "=", north.ID).Update(t.Context(), db.Values{"name": "North East"}); err != nil {
+		if _, err := db.Table("apptest_job_regions").On(reporting).Where("id", "=", north.ID).Update(t.Context(), db.Values{"name": "North East"}); err != nil {
 			t.Fatal(err)
 		}
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
@@ -277,15 +280,15 @@ func TestAModelFieldReadsFromTheConnectionItsTagNames(t *testing.T) {
 func TestDispatchSyncInATransactionReadsItsModelsThroughIt(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
 		createJobModelTables(t, conn)
-		client, key, ctx := laraveltest.New(t, laravel.Options{Config: cfg, Jobs: modelJobs, Drivers: databaseDrivers}), t.Name(), t.Context()
+		client, key := laraveltest.New(t, laravel.Options{Config: cfg, Jobs: modelJobs, Drivers: databaseDrivers}), t.Name()
 
-		err := client.App().DB().Transaction(ctx, func(tx *db.DB) error {
+		err := db.Transaction(client.Context(), func(ctx context.Context) error {
 			ada := jobUser{Name: "Ada"}
-			if err := model.Create(ctx, tx, &ada); err != nil {
+			if err := model.Create(ctx, &ada); err != nil {
 				return err
 			}
 
-			return client.App().Queue().In(tx).DispatchSync(ctx, greetJob{Key: key, User: ada})
+			return client.App().Queue().DispatchSync(ctx, greetJob{Key: key, User: ada})
 		})
 		if err != nil {
 			t.Fatal(err)

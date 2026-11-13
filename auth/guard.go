@@ -14,7 +14,6 @@ import (
 	"sync"
 
 	"github.com/laravel/go-framework/cookie"
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/session"
@@ -72,7 +71,6 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 	g := &guard[U]{
 		users:    users,
 		username: username,
-		conn:     r.DB(),
 		hasher:   r.Hasher(),
 		session:  r.Session(),
 		keys:     append([][]byte{encrypter.Key()}, encrypter.PreviousKeys()...),
@@ -112,7 +110,6 @@ type remembered struct {
 type guard[U any] struct {
 	users    Users[U]
 	username string
-	conn     *db.DB
 	hasher   hash.Hasher
 	// session is nil when a request guard authenticated the user on a
 	// route without a session.
@@ -162,7 +159,7 @@ func (g *guard[U]) load(ctx context.Context) (*U, error) {
 
 	if id, ok := session.Value[string](g.session, session.UserIDKey); ok {
 		fingerprint, _ := session.Value[string](g.session, fingerprintKey)
-		user, err := g.users.Find(ctx, g.conn, id)
+		user, err := g.users.Find(ctx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -181,7 +178,7 @@ func (g *guard[U]) load(ctx context.Context) (*U, error) {
 	if g.sent == nil {
 		return nil, nil
 	}
-	user, err := g.users.Find(ctx, g.conn, g.sent.ID)
+	user, err := g.users.Find(ctx, g.sent.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +241,7 @@ func (g *guard[U]) userID() string {
 // validate returns the user whose login and password match, or nil. A user
 // whose hash has other rounds than BCRYPT_ROUNDS gets a new one.
 func (g *guard[U]) validate(ctx context.Context, login, password string) (*U, error) {
-	user, err := g.users.FindForLogin(ctx, g.conn, login)
+	user, err := g.users.FindForLogin(ctx, login)
 	if err != nil {
 		return nil, err
 	}
@@ -261,11 +258,11 @@ func (g *guard[U]) validate(ctx context.Context, login, password string) (*U, er
 		if err != nil {
 			return nil, err
 		}
-		if err := g.users.UpdatePassword(ctx, g.conn, user, rehashed); err != nil {
+		if err := g.users.UpdatePassword(ctx, user, rehashed); err != nil {
 			return nil, err
 		}
 
-		return g.users.Find(ctx, g.conn, fieldsOf(user).id())
+		return g.users.Find(ctx, fieldsOf(user).id())
 	}
 
 	return user, nil
@@ -296,7 +293,7 @@ func (g *guard[U]) login(ctx context.Context, user *U, remember bool) error {
 		token := fieldsOf(user).rememberToken()
 		if token == "" {
 			token = newToken()
-			if err := g.users.UpdateRememberToken(ctx, g.conn, user, token); err != nil {
+			if err := g.users.UpdateRememberToken(ctx, user, token); err != nil {
 				return err
 			}
 		}
@@ -321,7 +318,7 @@ func (g *guard[U]) logout(ctx context.Context) error {
 	// A new remember token logs out the user's remember cookies on every
 	// device.
 	if user != nil {
-		if err := g.users.UpdateRememberToken(ctx, g.conn, user, newToken()); err != nil {
+		if err := g.users.UpdateRememberToken(ctx, user, newToken()); err != nil {
 			return err
 		}
 	}
@@ -359,11 +356,11 @@ func (g *guard[U]) updatePassword(ctx context.Context, password string) error {
 	if err != nil {
 		return err
 	}
-	if err := g.users.UpdatePassword(ctx, g.conn, user, hashed); err != nil {
+	if err := g.users.UpdatePassword(ctx, user, hashed); err != nil {
 		return err
 	}
 
-	fresh, err := g.users.Find(ctx, g.conn, fieldsOf(user).id())
+	fresh, err := g.users.Find(ctx, fieldsOf(user).id())
 	if err != nil {
 		return err
 	}

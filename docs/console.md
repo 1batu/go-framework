@@ -160,6 +160,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/db"
 )
 
 // PrunePosts deletes stale drafts.
@@ -177,7 +178,7 @@ func (p *PrunePosts) Flags(flags *flag.FlagSet) {
 func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
 	cutoff := time.Now().AddDate(0, 0, -p.days)
 
-	deleted, err := app.DB().Table("posts").WhereNull("published_at").Where("updated_at", "<", cutoff).Delete(ctx)
+	deleted, err := db.Table("posts").WhereNull("published_at").Where("updated_at", "<", cutoff).Delete(ctx)
 	if err != nil {
 		return err
 	}
@@ -195,7 +196,7 @@ go run . posts:prune --days=90
 go run . posts:prune --help
 ```
 
-`Run` receives the application, so `app.DB()`, `app.Cache()`, `app.Config()`, and `app.URLs()` give the command what `r.DB()` and the request's other methods give a handler. `services.From(ctx)` returns your application's own [services](structure.md#the-services-directory), such as a payment provider's client. A command has no HTTP request, so it has no session or cookies. The `*console.Console` writes the command's [output](#writing-output) and asks its [questions](#prompting-for-input).
+`Run` receives the application, so `app.Cache()`, `app.Config()`, and `app.URLs()` give the command what the request's methods give a handler. Its `ctx` carries the application's database, so queries and models run with it, as they do with `r` in a handler. `services.From(ctx)` returns your application's own [services](structure.md#the-services-directory), such as a payment provider's client. A command has no HTTP request, so it has no session or cookies. The `*console.Console` writes the command's [output](#writing-output) and asks its [questions](#prompting-for-input).
 
 <a name="arguments-and-options"></a>
 ### Arguments and options
@@ -216,7 +217,7 @@ func (*PublishPosts) Arguments() []laravel.Argument {
 }
 
 func (*PublishPosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-	_, err := app.DB().Table("posts").WhereIn("id", c.Args).Update(ctx, db.Values{"published_at": time.Now()})
+	_, err := db.Table("posts").WhereIn("id", c.Args).Update(ctx, db.Values{"published_at": time.Now()})
 
 	return err
 }
@@ -413,14 +414,14 @@ When a command works through thousands of rows, a progress bar tells the person 
 
 ```go
 func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-	drafts, err := model.Query[models.Post](app.DB()).WhereNull("published_at").Get(ctx)
+	drafts, err := model.Query[models.Post]().WhereNull("published_at").Get(ctx)
 	if err != nil {
 		return err
 	}
 
 	bar := c.Progress(len(drafts), "Deleting drafts...")
 	for _, draft := range drafts {
-		if err := model.Delete(ctx, app.DB(), &draft); err != nil {
+		if err := model.Delete(ctx, &draft); err != nil {
 			bar.Fail("Couldn't delete the drafts.")
 			return err
 		}
@@ -438,7 +439,7 @@ End every bar with `Finish`, `Cancel`, or `Fail`, which replace it with a messag
 
 ```go
 users, err := console.Spin(c, "Loading users...", func() ([]models.User, error) {
-	return model.Query[models.User](app.DB()).Get(ctx)
+	return model.Query[models.User]().Get(ctx)
 })
 ```
 
@@ -469,7 +470,7 @@ func (i *ImportUsers) Run(ctx context.Context, app *laravel.App, c *console.Cons
 			return nil
 		}
 
-		if err := app.DB().Table("users").Insert(ctx, user); err != nil {
+		if err := db.Table("users").Insert(ctx, user); err != nil {
 			return err
 		}
 	}
@@ -491,7 +492,7 @@ func (*WatchFeeds) Run(ctx context.Context, app *laravel.App, c *console.Console
 	defer ticker.Stop()
 
 	for {
-		if err := refreshFeeds(ctx, app.DB()); err != nil {
+		if err := refreshFeeds(ctx); err != nil {
 			return err
 		}
 
@@ -552,7 +553,7 @@ import (
 func TestPruningDeletesOnlyStaleDrafts(t *testing.T) {
 	client := tests.New(t, laraveltest.RefreshDatabase)
 
-	err := client.DB().Table("posts").Insert(t.Context(),
+	err := db.Table("posts").Insert(client.Context(),
 		db.Values{"title": "Old draft", "updated_at": time.Now().AddDate(0, -2, 0)},
 		db.Values{"title": "Older draft", "updated_at": time.Now().AddDate(0, -3, 0)},
 		db.Values{"title": "New draft", "updated_at": time.Now()},

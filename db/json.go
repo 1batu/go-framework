@@ -208,8 +208,8 @@ func jsonScalar(value any) bool {
 // WhereJSONContains adds a condition that the JSON document in column, or
 // at its path, contains value. A slice contains each of its elements:
 //
-//	conn.Table("users").WhereJSONContains("options->languages", "en")
-//	conn.Table("users").WhereJSONContains("options->languages", []string{"en", "de"})
+//	db.Table("users").WhereJSONContains("options->languages", "en")
+//	db.Table("users").WhereJSONContains("options->languages", []string{"en", "de"})
 func (q *Query) WhereJSONContains(column string, value any) *Query {
 	return q.jsonContains(column, value, false)
 }
@@ -230,44 +230,47 @@ func (q *Query) jsonContains(column string, value any, negated bool) *Query {
 	if err != nil {
 		return q.fail(fmt.Errorf("db: the value a JSON document should contain can't be JSON: %w", err))
 	}
+	var decoded any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		return q.fail(err)
+	}
 
 	not := ""
 	if negated {
 		not = "not "
 	}
-	d := q.db.dialect
-	switch d {
-	case Postgres:
-		// A missing path makes the containment null, which not keeps null.
-		return q.add("and", not+"coalesce("+d.jsonb(path)+" @> ?, false)", string(encoded))
-	case MySQL, MariaDB:
-		document := d.Quote(path.column)
-		if len(path.steps) > 0 {
-			document = "json_extract(" + d.document(path) + ")"
+
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		switch d {
+		case Postgres:
+			// A missing path makes the containment null, which not keeps null.
+			return Expr{SQL: not + "coalesce(" + d.jsonb(path) + " @> ?, false)", Args: []any{string(encoded)}}, nil
+		case MySQL, MariaDB:
+			document := d.Quote(path.column)
+			if len(path.steps) > 0 {
+				document = "json_extract(" + d.document(path) + ")"
+			}
+			return Expr{SQL: not + "coalesce(json_contains(" + document + ", ?), 0)", Args: []any{string(encoded)}}, nil
 		}
-		return q.add("and", not+"coalesce(json_contains("+document+", ?), 0)", string(encoded))
-	}
 
-	// SQLite has no containment, so an array needs each of its elements.
-	var decoded any
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		return q.fail(err)
-	}
-	elements, ok := decoded.([]any)
-	if !ok {
-		elements = []any{decoded}
-	}
-	var conditions []string
-	var args []any
-	for _, element := range elements {
-		conditions = append(conditions, "exists (select 1 from json_each("+d.document(path)+") where \"json_each\".\"value\" is ?)")
-		args = append(args, eachValue(element))
-	}
-	if len(conditions) == 0 {
-		conditions = []string{"1 = 1"}
-	}
+		// SQLite has no containment, so an array needs each of its elements.
+		elements, ok := decoded.([]any)
+		if !ok {
+			elements = []any{decoded}
+		}
+		var conditions []string
+		var args []any
+		for _, element := range elements {
+			conditions = append(conditions, "exists (select 1 from json_each("+d.document(path)+") where \"json_each\".\"value\" is ?)")
+			args = append(args, eachValue(element))
+		}
+		if len(conditions) == 0 {
+			conditions = []string{"1 = 1"}
+		}
 
-	return q.add("and", not+"("+strings.Join(conditions, " and ")+")", args...)
+		return Expr{SQL: not + "(" + strings.Join(conditions, " and ") + ")", Args: args}, nil
+	})
 }
 
 // eachValue returns an element as SQLite's json_each reports it: a scalar
@@ -285,7 +288,7 @@ func eachValue(element any) any {
 // WhereJSONLength adds a condition on the length of the JSON array in
 // column, or at its path:
 //
-//	conn.Table("users").WhereJSONLength("options->languages", ">", 1)
+//	db.Table("users").WhereJSONLength("options->languages", ">", 1)
 func (q *Query) WhereJSONLength(column, operator string, length int) *Query {
 	op, err := checkOperator(operator)
 	if err != nil {
@@ -296,9 +299,11 @@ func (q *Query) WhereJSONLength(column, operator string, length int) *Query {
 		return q.fail(err)
 	}
 
-	function := map[Dialect]string{Postgres: "jsonb_array_length", SQLite: "json_array_length"}[q.db.dialect]
-
-	return q.add("and", cmpOr(function, "json_length")+"("+q.db.dialect.document(path)+") "+op+" ?", length)
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		function := map[Dialect]string{Postgres: "jsonb_array_length", SQLite: "json_array_length"}[d]
+		return Expr{SQL: cmpOr(function, "json_length") + "(" + d.document(path) + ") " + op + " ?", Args: []any{length}}, nil
+	})
 }
 
 // jsonAssignment returns the SQL that sets the keys of one JSON column, as

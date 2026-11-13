@@ -9,7 +9,7 @@
 //	func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
 //		c.Info("Deleting stale drafts...")
 //
-//		deleted, err := pruneDrafts(ctx, app.DB(), p.days)
+//		deleted, err := pruneDrafts(ctx, p.days)
 //		if err != nil {
 //			return err
 //		}

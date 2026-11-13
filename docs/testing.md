@@ -422,12 +422,12 @@ options.Config.Database.URL = "postgres://postgres@127.0.0.1/blog_ci"
 client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 ```
 
-`go test ./...` runs a binary for each package at once, and each binary claims a copy of its own: `laravel_test_1`, `laravel_test_2`, and so on. The copies stay between runs, so your tests don't wait for the migrations every time. A package's tests use the copy they used last, and rebuild it from all of your [migrations](migrations.md) when the package's test binary has changed, which it does whenever you change your application's code or the package's tests. So a migration you edit applies on the next run. Each client then runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests read and write through the transaction, so [`r.DB()`](database.md#running-queries) in your handlers sees what the test wrote. Keep two differences in mind:
+`go test ./...` runs a binary for each package at once, and each binary claims a copy of its own: `laravel_test_1`, `laravel_test_2`, and so on. The copies stay between runs, so your tests don't wait for the migrations every time. A package's tests use the copy they used last, and rebuild it from all of your [migrations](migrations.md) when the package's test binary has changed, which it does whenever you change your application's code or the package's tests. So a migration you edit applies on the next run. Each client then runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests, `client.Context()`, `client.Seed`, and the client's factories read and write through the transaction, so [the queries](database.md#running-queries) in your handlers see what the test wrote. Keep two differences in mind:
 
 - Auto-increment IDs keep counting from one test to the next, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
 - Create tables in migrations, not in tests. On MySQL, a statement such as `CREATE TABLE` commits the transaction.
 
-Your application's own transactions run as savepoints of the test's transaction. Work that waits for a commit, such as [`tx.AfterCommit`](database.md#after-commit-work) and the listeners of events dispatched through `tx.Events()`, runs once your transaction's savepoint is released, as it would after a real commit.
+Your application's own transactions run as savepoints of the test's transaction. Work that waits for a commit, such as [`db.AfterCommit`](database.md#after-commit-work) and the listeners of events dispatched in a transaction, runs once your transaction's savepoint is released, as it would after a real commit.
 
 To give a test the rows it needs, create them with a [model factory](factories.md). The client's `Create` inserts the model through the client's transaction and fails the test when the insert fails:
 

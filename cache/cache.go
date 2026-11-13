@@ -6,7 +6,7 @@
 // reach the application's cache with r.Cache():
 //
 //	users, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
-//		return r.DB().Table("users").Count(ctx)
+//		return db.Table("users").Count(ctx)
 //	})
 //
 // Values are stored as JSON, so a value read back has the type you ask for
@@ -222,7 +222,7 @@ func (c *Cache) IncrementOrAdd(ctx context.Context, key string, by int64, ttl ti
 //
 //	titles, err := r.Cache().Remember(ctx, "posts:titles", time.Hour, func(ctx context.Context) ([]string, error) {
 //		var titles []string
-//		err := r.DB().Table("posts").WhereNotNull("published_at").Pluck(ctx, "title", &titles)
+//		err := db.Table("posts").WhereNotNull("published_at").Pluck(ctx, "title", &titles)
 //		return titles, err
 //	})
 //
@@ -257,7 +257,7 @@ func (c *Cache) Remember[T any](ctx context.Context, key string, ttl time.Durati
 // Flexible calls fn and waits for it:
 //
 //	posts, err := r.Cache().Flexible(ctx, "posts:count", 5*time.Minute, 10*time.Minute, func(ctx context.Context) (int, error) {
-//		return r.DB().Table("posts").Count(ctx)
+//		return db.Table("posts").Count(ctx)
 //	})
 //
 // The goroutine's context has ctx's values but not its cancellation, so

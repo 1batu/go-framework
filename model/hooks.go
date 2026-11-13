@@ -12,17 +12,17 @@ import (
 // [FirstOrCreate], and [UpdateOrCreate] call before they insert the model's
 // row, such as to set a slug from a title:
 //
-//	func (a *Article) Creating(ctx context.Context, tx *db.DB) error {
+//	func (a *Article) Creating(ctx context.Context) error {
 //		a.Slug = slug(a.Title)
 //		return nil
 //	}
 //
-// The method runs in the insert's transaction, and tx is that transaction,
-// so the hook's own writes roll back with it. Changes the hook makes to the
-// model's fields are inserted. An error stops the insert, and the write
-// returns it.
+// The method runs in the insert's transaction, and ctx is in it, so the
+// hook's queries and writes through ctx join it and roll back with it.
+// Changes the hook makes to the model's fields are inserted. An error
+// stops the insert, and the write returns it.
 type CreatingHook interface {
-	Creating(ctx context.Context, tx *db.DB) error
+	Creating(ctx context.Context) error
 }
 
 // UpdatingHook is a model with an Updating method, which [Update], [Save],
@@ -30,7 +30,7 @@ type CreatingHook interface {
 // the columns the update writes and their new values, and the hook may add,
 // change, or delete entries, such as to set a slug when the title changes:
 //
-//	func (a *Article) Updating(ctx context.Context, tx *db.DB, values db.Values) error {
+//	func (a *Article) Updating(ctx context.Context, values db.Values) error {
 //		if a.Locked {
 //			return ErrLocked
 //		}
@@ -44,20 +44,20 @@ type CreatingHook interface {
 // values before the update, and for Save, the fields your code changed. The
 // method runs in the update's transaction, as [CreatingHook] does.
 type UpdatingHook interface {
-	Updating(ctx context.Context, tx *db.DB, values db.Values) error
+	Updating(ctx context.Context, values db.Values) error
 }
 
 // DeletingHook is a model with a Deleting method, which [Delete] calls
 // before it deletes the model's row, in the delete's transaction. An error
 // stops the delete, and Delete returns it.
 type DeletingHook interface {
-	Deleting(ctx context.Context, tx *db.DB) error
+	Deleting(ctx context.Context) error
 }
 
 // creating runs the Creating hook of the model that v holds, when it has
 // one, on a model filled from row, and returns row with the columns whose
 // fields the hook changed. Without a hook, it returns row as it is.
-func (s *schema) creating(ctx context.Context, tx *db.DB, v reflect.Value, row db.Values) (db.Values, error) {
+func (s *schema) creating(ctx context.Context, v reflect.Value, row db.Values) (db.Values, error) {
 	hook, ok := v.Addr().Interface().(CreatingHook)
 	if !ok {
 		return row, nil
@@ -74,7 +74,7 @@ func (s *schema) creating(ctx context.Context, tx *db.DB, v reflect.Value, row d
 		before[i] = f.Value(v).Interface()
 	}
 
-	if err := hook.Creating(ctx, tx); err != nil {
+	if err := hook.Creating(ctx); err != nil {
 		return nil, err
 	}
 

@@ -623,7 +623,7 @@ func TestOnlyTheLatestDebouncedDispatchRuns(t *testing.T) {
 		client.AssertDatabaseCount("apptest_jobs", 4)
 
 		// The jobs wait out their debounce first.
-		if _, err := conn.Table("apptest_jobs").Update(t.Context(), db.Values{"available_at": time.Now().Unix()}); err != nil {
+		if _, err := db.Table("apptest_jobs").On(conn).Update(t.Context(), db.Values{"available_at": time.Now().Unix()}); err != nil {
 			t.Fatal(err)
 		}
 		client.Command("queue:work --stop-when-empty").AssertSuccessful().AssertErrorOutputContains("debouncedJob debounced")

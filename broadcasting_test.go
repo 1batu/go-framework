@@ -324,8 +324,8 @@ func TestAFailedBroadcastDoesntStopTheListeners(t *testing.T) {
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
 				err := r.Events().Dispatch(r.Context(), OrderShipped{OrderID: 42, Note: "fail"})
-				txErr := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
-					return tx.Events().Dispatch(r.Context(), OrderShipped{OrderID: 42})
+				txErr := db.Transaction(r, func(ctx context.Context) error {
+					return r.Events().Dispatch(ctx, OrderShipped{OrderID: 42})
 				})
 				_, afterCommit := errors.AsType[*db.AfterCommitError](txErr)
 
@@ -356,8 +356,8 @@ func TestAnEventDispatchedInATransactionBroadcastsAtTheCommit(t *testing.T) {
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
 				before := len(broadcasts.Broadcasts())
-				err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
-					if err := tx.Events().Dispatch(r.Context(), OrderShipped{OrderID: int64(r.Int("id"))}); err != nil {
+				err := db.Transaction(r, func(ctx context.Context) error {
+					if err := r.Events().Dispatch(ctx, OrderShipped{OrderID: int64(r.Int("id"))}); err != nil {
 						return err
 					}
 					during = append(during, len(broadcasts.Broadcasts())-before)
@@ -521,7 +521,7 @@ func TestAWorkerPublishesAQueuedBroadcastAndRetriesIt(t *testing.T) {
 
 		client.Command("queue:work --stop-when-empty").AssertSuccessful().AssertErrorOutputContains("reverb is down")
 		client.AssertDatabaseCount("apptest_jobs", 1)
-		if _, err := conn.Table("apptest_jobs").Update(t.Context(), db.Values{"available_at": time.Now().Unix()}); err != nil {
+		if _, err := db.Table("apptest_jobs").On(conn).Update(t.Context(), db.Values{"available_at": time.Now().Unix()}); err != nil {
 			t.Fatal(err)
 		}
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()

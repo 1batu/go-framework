@@ -130,11 +130,11 @@ func TestMakeAppliesStatesInOrder(t *testing.T) {
 	fake := &factory.Faker{}
 	doubled := drafts.State(func(d *draft) { d.Title = "Draft"; d.Votes = 10 })
 
-	got := doubled.Make(fake, func(d *draft) { d.Votes *= 2 })
+	got := doubled.Make(factory.WithFaker(t.Context(), fake), func(d *draft) { d.Votes *= 2 })
 	if got != (draft{Title: "Draft", Votes: 20}) {
 		t.Errorf("Make returned %+v, want the factory's state, then the call's", got)
 	}
-	if again := drafts.Make(fake); again.Votes != 1 {
+	if again := drafts.Make(factory.WithFaker(t.Context(), fake)); again.Votes != 1 {
 		t.Errorf("State changed the factory it was called on: Make returned %+v", again)
 	}
 }
@@ -143,7 +143,7 @@ func TestAfterMakingRunsAfterTheStates(t *testing.T) {
 	fake := &factory.Faker{}
 	counted := drafts.AfterMaking(func(d *draft) { d.Title = fmt.Sprintf("%d votes", d.Votes) })
 
-	if got := counted.Make(fake, func(d *draft) { d.Votes = 7 }); got.Title != "7 votes" {
+	if got := counted.Make(factory.WithFaker(t.Context(), fake), func(d *draft) { d.Votes = 7 }); got.Title != "7 votes" {
 		t.Errorf("Make returned %+v, want the callback to see the state's votes", got)
 	}
 }

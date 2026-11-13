@@ -9,7 +9,7 @@
 // metadata that depends on the request:
 //
 //	func Show(r *web.Request) *web.Response {
-//		post, err := model.Find[models.Post](r.Context(), r.DB(), r.PathValue("post"))
+//		post, err := model.Find[models.Post](r, r.PathValue("post"))
 //		if err != nil {
 //			return web.Fail(err)
 //		}

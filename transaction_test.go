@@ -1,0 +1,175 @@
+package laravel_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/event"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+)
+
+type txOrder struct {
+	ID   int64
+	Name string
+}
+
+func (txOrder) TableName() string { return "apptest_tx_orders" }
+
+// Creating writes an audit row with the write's ctx.
+func (o *txOrder) Creating(ctx context.Context) error {
+	return audit(ctx, "created "+o.Name)
+}
+
+type txOrderPlaced struct{ Name string }
+
+// txJob notes whether its ctx is in a transaction.
+type txJob struct{ Key string }
+
+func (j txJob) Handle(ctx context.Context, _ *laravel.App) error {
+	note(j.Key, "job in a transaction: "+yesNo(db.InTransaction(ctx)))
+
+	return nil
+}
+
+func audit(ctx context.Context, what string) error {
+	return db.Table("apptest_tx_audits").Insert(ctx, db.Values{"note": what})
+}
+
+func yesNo(b bool) string {
+	return map[bool]string{true: "yes", false: "no"}[b]
+}
+
+// placeOrder is a helper of the application's own, which knows nothing of
+// its caller's transaction.
+func placeOrder(ctx context.Context, name string) error {
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		return model.Create(ctx, &txOrder{Name: name})
+	})
+}
+
+func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		for _, statement := range []string{"drop table if exists apptest_tx_orders", "drop table if exists apptest_tx_audits"} {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, table := range []string{"apptest_tx_orders", "apptest_tx_audits"} {
+			column := map[string]string{"apptest_tx_orders": "name", "apptest_tx_audits": "note"}[table]
+			if err := conn.Schema().Create(ctx, table, func(table *db.Blueprint) {
+				table.ID()
+				table.String(column)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		key := t.Name()
+		var app *laravel.App
+		var background sync.WaitGroup
+		cfg.Queue.Default = "sync"
+		options := laravel.Options{
+			Config:  cfg,
+			Drivers: databaseDrivers,
+			Jobs:    []any{txJob{}},
+			Listeners: []laravel.Listener{laravel.ListenAtDispatch(func(ctx context.Context, _ *laravel.App, e txOrderPlaced) error {
+				return audit(ctx, "reserved "+e.Name)
+			})},
+			Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+				route.Post("/orders", func(r *web.Request) *web.Response {
+					name := r.String("name")
+					err := db.Transaction(r, func(ctx context.Context) error {
+						// SQLite has one writer at a time, so a write
+						// outside its transaction would wait for it.
+						if db.From(r).Dialect() != db.SQLite {
+							if err := audit(db.Outside(ctx), "attempted "+name); err != nil {
+								return err
+							}
+						}
+						if err := placeOrder(ctx, name); err != nil {
+							return err
+						}
+						if err := event.Dispatch(ctx, txOrderPlaced{Name: name}); err != nil {
+							return err
+						}
+
+						background.Add(1)
+						app.Background(ctx, func(ctx context.Context) error {
+							defer background.Done()
+							note(key, "background in a transaction: "+yesNo(db.InTransaction(ctx)))
+							return nil
+						})
+						background.Wait()
+						if err := db.AfterCommit(ctx, func(ctx context.Context) error {
+							note(key, "after the commit in a transaction: "+yesNo(db.InTransaction(ctx)))
+							return audit(ctx, "committed "+name)
+						}); err != nil {
+							return err
+						}
+						if _, err := r.Queue().Dispatch(ctx, txJob{Key: key}); err != nil {
+							return err
+						}
+
+						if name == "Declined" {
+							return errors.New("the card was declined")
+						}
+						return nil
+					})
+					if err != nil {
+						return web.Abort(402)
+					}
+					return web.NoContent()
+				})
+			}},
+		}
+		client := laraveltest.New(t, options)
+		app = client.App()
+		audits := func() []string {
+			var notes []string
+			if err := db.Table("apptest_tx_audits").OrderBy("id").Pluck(client.Context(), "note", &notes); err != nil {
+				t.Fatal(err)
+			}
+			return notes
+		}
+
+		var declined, paid []string
+		if conn.Dialect() != db.SQLite {
+			declined, paid = []string{"attempted Declined"}, []string{"attempted Declined", "attempted Paid"}
+		}
+
+		client.PostJSON("/api/orders", map[string]any{"name": "Declined"}).AssertStatus(402)
+		client.AssertDatabaseCount("apptest_tx_orders", 0)
+		if diff := cmp.Diff(declined, audits(), cmpopts.EquateEmpty()); diff != "" {
+			t.Errorf("after a rollback, the audits are (-want +got):\n%s", diff)
+		}
+
+		client.PostJSON("/api/orders", map[string]any{"name": "Paid"}).AssertNoContent()
+		client.AssertDatabaseCount("apptest_tx_orders", 1)
+		paid = append(paid, "created Paid", "reserved Paid", "committed Paid")
+		if diff := cmp.Diff(paid, audits()); diff != "" {
+			t.Errorf("after a commit, the audits are (-want +got):\n%s", diff)
+		}
+
+		wantNotes := []string{
+			"background in a transaction: no",
+			"background in a transaction: no",
+			"after the commit in a transaction: no",
+			"job in a transaction: no",
+		}
+		if diff := cmp.Diff(wantNotes, noted(key)); diff != "" {
+			t.Errorf("the detached work noted (-want +got):\n%s", diff)
+		}
+	})
+}

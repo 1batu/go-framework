@@ -12,10 +12,10 @@
 //		UpdatedAt   time.Time  `json:"updated_at"`
 //	}
 //
-//	posts, err := model.Query[Post](conn).Where("votes", ">", 100).Latest("published_at").Get(ctx)
-//	post, err := model.Find[Post](ctx, conn, r.PathValue("post"))
-//	err = model.Create(ctx, conn, &post)
-//	err = model.Update(ctx, conn, &post, db.Values{"title": form.Title})
+//	posts, err := model.Query[Post]().Where("votes", ">", 100).Latest("published_at").Get(ctx)
+//	post, err := model.Find[Post](ctx, r.PathValue("post"))
+//	err = model.Create(ctx, &post)
+//	err = model.Update(ctx, &post, db.Values{"title": form.Title})
 //
 // A missing row is a [*db.NotFoundError], which responds with a 404.
 //
@@ -29,7 +29,7 @@
 //		Comments []Comment `json:"comments,omitzero" model:"has_many"`
 //	}
 //
-//	posts, err := model.Query[Post](conn).With("user", "comments.user").Get(ctx)
+//	posts, err := model.Query[Post]().With("user", "comments.user").Get(ctx)
 //
 // A belongs_to_many relationship may hold each related model with its row
 // of the join table, in an element type that embeds the model and has a
@@ -42,7 +42,7 @@
 //		} `json:"join" model:"join"`
 //	}
 //
-//	tags, err := model.Related[PostTag](conn, &post, "tags").Where("post_tag.pinned", "=", true).Get(ctx)
+//	tags, err := model.Related[PostTag](&post, "tags").Where("post_tag.pinned", "=", true).Get(ctx)
 //
 // A polymorphic relationship refers to models of several types. A field
 // tagged model:"morph_to" holds an interface that those models implement,
@@ -131,6 +131,7 @@ func schemaFor(t reflect.Type) *schema {
 			s.join.fields = append(s.join.fields, field{Field: f, typ: join.Type.FieldByIndex(f.Index).Type})
 		}
 	}
+	checkHooks(t)
 	if named, ok := reflect.New(t).Interface().(interface{ TableName() string }); ok {
 		s.table = named.TableName()
 	}
@@ -322,5 +323,21 @@ func stamp(v reflect.Value, f *field, at time.Time, onlyZero bool) {
 		target.Set(reflect.ValueOf(at))
 	} else {
 		target.Set(reflect.ValueOf(&at))
+	}
+}
+
+// checkHooks panics when a pointer to t has a method named as a hook whose
+// signature isn't the hook's, which would otherwise never run.
+func checkHooks(t reflect.Type) {
+	ptr := reflect.PointerTo(t)
+	for name, hook := range map[string]reflect.Type{
+		"Creating": reflect.TypeFor[CreatingHook](),
+		"Updating": reflect.TypeFor[UpdatingHook](),
+		"Deleting": reflect.TypeFor[DeletingHook](),
+	} {
+		if m, ok := ptr.MethodByName(name); ok && !ptr.Implements(hook) {
+			want, _ := hook.MethodByName(name)
+			panic(fmt.Sprintf("model: %s's %s method is %s, but a hook is %s, so it would never run", t, name, m.Type, want.Type))
+		}
 	}
 }
