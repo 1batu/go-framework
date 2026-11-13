@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
     - [Configuration](#configuration)
     - [The database session table](#the-database-session-table)
+    - [Redis sessions](#redis-sessions)
 - [Interacting with the session](#interacting-with-the-session)
     - [Retrieving data](#retrieving-data)
     - [Storing data](#storing-data)
@@ -51,7 +52,13 @@ The other `SESSION_` variables set the cookie's name and attributes, such as `SE
 <a name="the-database-session-table"></a>
 ### The database session table
 
-The `database` driver needs a table to hold the sessions. Create it in a migration:
+The `database` driver needs a table to hold the sessions. Generate a migration for it:
+
+```shell
+go run . make:migration create_sessions_table
+```
+
+Then replace the columns the migration starts with by the ones the driver reads and writes:
 
 ```go
 // database/migrations/2026_11_10_000000_create_sessions_table.go
@@ -63,7 +70,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createSessionsTable(ctx context.Context) error {
+func createSessionsTable(ctx context.Context, tx *db.DB) error {
 	return tx.Schema().Create(ctx, "sessions", func(table *db.Blueprint) {
 		table.String("id").Primary()
 		table.BigInteger("user_id").Nullable().Index()
@@ -75,7 +82,7 @@ func createSessionsTable(ctx context.Context) error {
 }
 ```
 
-Then select the driver:
+Run `go run . migrate` to create the table, then select the driver:
 
 ```ini
 SESSION_DRIVER=database
@@ -259,38 +266,39 @@ import (
 
 // A DynamoStore keeps sessions in a DynamoDB table.
 type DynamoStore struct {
-	Client   *store.Dynamo
 	Lifetime time.Duration
 }
 
 func (s DynamoStore) Read(ctx context.Context, id string) ([]byte, error) {
-	return s.Client.Get(ctx, "session:"+id)
+	return store.DynamoGet(ctx, "session:"+id)
 }
 
 func (s DynamoStore) Write(ctx context.Context, id string, payload []byte, write session.Write) error {
 	if write.Existing {
 		// A conditional write that fails when the item is gone...
-		return s.Client.SetIfExists(ctx, "session:"+id, payload, s.Lifetime)
+		return store.DynamoPutIfExists(ctx, "session:"+id, payload, s.Lifetime)
 	}
 
-	return s.Client.Set(ctx, "session:"+id, payload, s.Lifetime)
+	return store.DynamoPut(ctx, "session:"+id, payload, s.Lifetime)
 }
 
 func (s DynamoStore) Destroy(ctx context.Context, id string) error {
-	return s.Client.Delete(ctx, "session:"+id)
+	return store.DynamoDelete(ctx, "session:"+id)
 }
 ```
+
+Here, the `store` functions stand for your own DynamoDB code. Each method receives the request's context, so that code may reach a DynamoDB client in your [services](handlers.md#handlers-with-dependencies) with `services.From(ctx)`.
 
 `Read` returns `nil` and no error when it has no session with that ID or the session has expired. The store is responsible for expiry: `Write` is called with every request, so setting the lifetime on each write expires a session once it has been idle that long.
 
 When `write.Existing` is `true`, store the payload only if the session is still there, as `SetIfExists` does above. Another request may have signed the visitor out since this one started, and an unconditional write would bring the signed-out session back. `session.Write` also carries the client's IP address, user agent, and user ID, for a store that keeps them.
 
-Register the store by replacing the `StartSession` middleware in your application's [`Middleware` option](middleware.md#customizing-the-defaults), in `bootstrap/app.go`. In this example, `dynamo` is the `*store.Dynamo` that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
+Register the store by replacing the `StartSession` middleware in your application's [`Middleware` option](middleware.md#customizing-the-defaults), in `bootstrap/app.go`:
 
 ```go
 Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 	m.Replace(middleware.StartSession{
-		Store: sessions.DynamoStore{Client: dynamo, Lifetime: cfg.Session.Lifetime},
+		Store: sessions.DynamoStore{Lifetime: cfg.Session.Lifetime},
 	})
 },
 ```
@@ -308,7 +316,6 @@ package routes_test
 import (
 	"net/url"
 	"testing"
-
 
 	"app/tests"
 )
@@ -338,4 +345,4 @@ func TestPlacingAnOrderUsesTheCoupon(t *testing.T) {
 }
 ```
 
-Tests keep sessions in memory, and each call to `laraveltest.New` builds a new application, so tests share no sessions. `WithSession` needs a session store, so it fails a test whose configuration sets `SESSION_DRIVER` to `cookie`.
+Tests keep sessions in memory, and each call to `tests.New` builds a new application, so tests share no sessions. `WithSession` needs a session store, so it fails a test whose configuration sets `SESSION_DRIVER` to `cookie`.

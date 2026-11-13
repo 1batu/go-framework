@@ -98,7 +98,7 @@ LOG_DAILY_LEVEL=error
 LOG_DAILY_FORMAT=json
 ```
 
-The variables fill `cfg.Log` in your [configuration](configuration.md), where each channel is a `config.LogChannel`, so an application that [builds its configuration in code](configuration.md#your-own-settings) may set the channels there instead.
+The variables fill [`cfg.Log`](configuration.md#the-built-in-settings), where each channel is a `config.LogChannel`.
 
 <a name="writing-log-messages"></a>
 ## Writing log messages
