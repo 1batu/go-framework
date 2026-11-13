@@ -60,7 +60,8 @@ func (f *Fake) Send(_ context.Context, email *mail.Email) error {
 }
 
 // RecordQueued records an email that [mail.Mailer.Queue] would have
-// queued, in place of queueing it.
+// queued, in place of queueing it. Inside a transaction, that is once it
+// commits.
 func (f *Fake) RecordQueued(_ context.Context, email mail.QueuedEmail) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -2,6 +2,7 @@ package laravel_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,10 +11,14 @@ import (
 	"time"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/broadcast"
+	"github.com/laravel/go-framework/broadcasttest"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/mailtest"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/notificationtest"
 )
@@ -174,4 +179,59 @@ func TestTheNotificationFakeRecordsQueuedNotifications(t *testing.T) {
 		t.Errorf("the fake let the chat channel post %q", chat.posts)
 	}
 
+}
+
+func TestTheFakesRecordWhatATransactionQueuesOnlyOnceItCommits(t *testing.T) {
+	emails := mailtest.New(t)
+	broadcasts := broadcasttest.New(t)
+	notifications := notificationtest.New(t)
+	chat := &chatService{}
+	options := laravel.Options{
+		Config:               laraveltest.Config(),
+		Drivers:              []db.Driver{sqlite.Driver},
+		Mail:                 emails,
+		Broadcast:            broadcasts,
+		Notifications:        notifications,
+		NotificationChannels: []notification.Channel{chat.channel()},
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	client := laraveltest.New(t, options)
+	queueAll := func(ctx context.Context, version string) error {
+		if err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Queue(ctx, orderShipped{Order: 42}); err != nil {
+			return err
+		}
+		if err := broadcast.Send(ctx, broadcast.Private("deploys"), "deploy.finished", map[string]string{"version": version}); err != nil {
+			return err
+		}
+
+		return notification.Queue(ctx, deployFinished{Version: version}, team[0])
+	}
+
+	err := db.Transaction(client.Context(), func(ctx context.Context) error {
+		if err := queueAll(ctx, "v1"); err != nil {
+			return err
+		}
+
+		return errors.New("the deploy failed")
+	})
+	if err == nil {
+		t.Fatal("the transaction committed, want it rolled back")
+	}
+	emails.AssertQueuedTimes[orderShipped](0)
+	broadcasts.AssertNothingBroadcasted()
+	notifications.AssertNothingSent()
+
+	err = db.Transaction(client.Context(), func(ctx context.Context) error {
+		return queueAll(ctx, "v2")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	emails.AssertQueuedTimes[orderShipped](1)
+	if got := len(broadcasts.Named("deploy.finished")); got != 1 {
+		t.Errorf("the fake recorded %d broadcasts after the commit, want 1", got)
+	}
+	notifications.AssertSentToWhere(team[0], func(sent notificationtest.Sent[deployFinished]) bool {
+		return sent.Queued && sent.Notification.Version == "v2"
+	})
 }

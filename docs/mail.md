@@ -688,7 +688,7 @@ The fake's assertions take the mailable's type, and an optional function that re
 
 The email has the fields a transport reads, such as `Subject`, `HTML`, `Text`, and `Attachments`, and `HasTo`, `HasCC`, and `HasBCC` to check recipients. When an assertion fails, the test shows each email that was sent.
 
-The fake records queued email in place of queueing it, so the test needs no worker. The match function of `AssertQueued` receives a `mail.QueuedEmail`, which is the rendered email with the `Mailer`, `Connection`, `Queue`, and `Delay` it was queued with. An empty `Connection` or `Queue` means the default:
+The fake records queued email in place of queueing it, so the test needs no worker. Email queued inside a transaction is recorded at the commit, and a rollback drops it, as the queue would. The match function of `AssertQueued` receives a `mail.QueuedEmail`, which is the rendered email with the `Mailer`, `Connection`, `Queue`, and `Delay` it was queued with. An empty `Connection` or `Queue` means the default:
 
 ```go
 emails.AssertQueued(func(m mails.OrderShipped, email mail.QueuedEmail) bool {

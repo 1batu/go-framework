@@ -10,7 +10,8 @@ import (
 // A Recorder receives notifications in place of their channels, such as
 // notificationtest.Fake. A notifier with one still builds, renders, and
 // validates every message, so a template error fails as it would in a real
-// send.
+// send. A notification queued inside a transaction reaches the recorder
+// once the transaction commits, as it would reach the queue.
 type Recorder interface {
 	// Record receives one notifiable's messages. Requests may record at
 	// the same time.

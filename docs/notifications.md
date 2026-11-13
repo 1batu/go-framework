@@ -425,7 +425,7 @@ The fake records one `notificationtest.Sent` for each notifiable. Its `Notificat
 
 The fake's `Sent[T]()` returns each recorded notification of type `T`, in order, for checks of your own. A failing assertion lists every notification the fake recorded.
 
-The fake records a [queued notification](#queueing-notifications) in place of queueing it, so the test needs no worker. The assertions cover queued notifications too, and `sent.Queued` tells the two apart:
+The fake records a [queued notification](#queueing-notifications) in place of queueing it, so the test needs no worker. A notification queued inside a transaction is recorded at the commit, and a rollback drops it, as the queue would. The assertions cover queued notifications too, and `sent.Queued` tells the two apart:
 
 ```go
 sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {

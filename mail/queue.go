@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/laravel/go-framework/db"
 )
 
 // A QueuedEmail is a rendered email on its way to the queue, and where it
@@ -28,7 +30,8 @@ type QueuedEmail struct {
 type QueueFunc func(ctx context.Context, email QueuedEmail, encoded []byte) error
 
 // A QueueRecorder is a transport that records queued email in place of
-// queueing it, as mailtest's fake does.
+// queueing it, as mailtest's fake does. Inside a transaction, the mailer
+// records the email once the transaction commits, as it would queue it.
 type QueueRecorder interface {
 	RecordQueued(ctx context.Context, email QueuedEmail) error
 }
@@ -104,7 +107,7 @@ func (m *Mailer) QueueEmail(ctx context.Context, email *Email) error {
 	}
 
 	if recorder, ok := recorderOf(m.app.transports[m.name]); ok {
-		return recorder.RecordQueued(ctx, queued)
+		return db.AfterCommit(ctx, func(ctx context.Context) error { return recorder.RecordQueued(ctx, queued) })
 	}
 	if m.app.queue == nil {
 		return errors.New("mail: Queue needs Options.Queue, which laravel.New sets")

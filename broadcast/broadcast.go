@@ -41,6 +41,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/laravel/go-framework/db"
 )
 
 // A Channel is a channel to broadcast on. [Public], [Private], and
@@ -212,7 +214,9 @@ type QueuedMessage struct {
 type QueueFunc func(ctx context.Context, message QueuedMessage) error
 
 // A QueueRecorder is a fake connection that records queued messages in
-// place of queueing them, as package broadcasttest's does.
+// place of queueing them, as package broadcasttest's does. Inside a
+// transaction, the broadcaster records a message once the transaction
+// commits, as it would queue it.
 type QueueRecorder interface {
 	RecordQueued(ctx context.Context, message QueuedMessage) error
 }
@@ -366,7 +370,7 @@ func (b *Broadcaster) enqueue(ctx context.Context, queued QueuedMessage) error {
 		return b.Publish(ctx, queued.Message)
 	}
 	if recorder, ok := b.Fake.(QueueRecorder); ok {
-		return recorder.RecordQueued(ctx, queued)
+		return db.AfterCommit(ctx, func(ctx context.Context) error { return recorder.RecordQueued(ctx, queued) })
 	}
 
 	return b.Enqueue(ctx, queued)
