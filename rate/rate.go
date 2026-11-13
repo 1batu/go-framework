@@ -5,9 +5,10 @@
 // [Attempt] counts an attempt for a key and reports whether it was within a
 // [Limit]. [Check], [Hit], and [Clear] split that into steps, for counting
 // only some attempts. Counts live in a cache, so every server that shares
-// the cache's store shares them:
+// the cache's store shares them. Each function counts in the cache of the
+// application that its context carries:
 //
-//	if _, err := rate.Attempt(r.Context(), r.Cache(), "messages:"+userID, rate.PerMinute(5)); err != nil {
+//	if _, err := rate.Attempt(r, "messages:"+userID, rate.PerMinute(5)); err != nil {
 //		return web.Fail(err)
 //	}
 //
@@ -33,6 +34,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/web"
 )
@@ -108,7 +110,7 @@ func (e *TooManyAttempts) StatusCode() int { return http.StatusTooManyRequests }
 // to a 429 page. :seconds in message becomes the wait in whole seconds,
 // rounded up:
 //
-//	_, err := rate.Attempt(r.Context(), r.Cache(), key, rate.PerMinute(3))
+//	_, err := rate.Attempt(r, key, rate.PerMinute(3))
 //	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
 //		return web.Fail(tooMany.On("body", "You're commenting too often. Try again in :seconds seconds."))
 //	}
@@ -146,7 +148,8 @@ func (e *TooManyAttempts) Header() http.Header {
 // PerMinute(10) and PerDay(100), and it counts against all of them or none.
 // The quota is the one with the fewest attempts left. The same key with
 // different limits has separate counts.
-func Attempt(ctx context.Context, c *cache.Cache, key string, limit Limit, more ...Limit) (Quota, error) {
+func Attempt(ctx context.Context, key string, limit Limit, more ...Limit) (Quota, error) {
+	c := cacheOf(ctx, "rate.Attempt")
 	var counted []bucket
 	var fewest Quota
 	for i, l := range append([]Limit{limit}, more...) {
@@ -172,13 +175,13 @@ func Attempt(ctx context.Context, c *cache.Cache, key string, limit Limit, more 
 
 // Check reports whether an attempt for key would be within limit, without
 // counting one. Count it afterward with [Hit].
-func Check(ctx context.Context, c *cache.Cache, key string, limit Limit) (Quota, error) {
-	return newBucket(key, limit).take(ctx, c, never)
+func Check(ctx context.Context, key string, limit Limit) (Quota, error) {
+	return newBucket(key, limit).take(ctx, cacheOf(ctx, "rate.Check"), never)
 }
 
 // Hit counts an attempt for key, even when it's over limit.
-func Hit(ctx context.Context, c *cache.Cache, key string, limit Limit) error {
-	_, err := newBucket(key, limit).take(ctx, c, always)
+func Hit(ctx context.Context, key string, limit Limit) error {
+	_, err := newBucket(key, limit).take(ctx, cacheOf(ctx, "rate.Hit"), always)
 	if _, over := err.(*TooManyAttempts); over {
 		return nil
 	}
@@ -187,8 +190,20 @@ func Hit(ctx context.Context, c *cache.Cache, key string, limit Limit) error {
 }
 
 // Clear forgets key's attempts within limit.
-func Clear(ctx context.Context, c *cache.Cache, key string, limit Limit) error {
-	return c.Forget(ctx, newBucket(key, limit).key)
+func Clear(ctx context.Context, key string, limit Limit) error {
+	return cacheOf(ctx, "rate.Clear").Forget(ctx, newBucket(key, limit).key)
+}
+
+// application is what package rate reads from the application that a
+// context carries.
+type application interface {
+	Cache() *cache.Cache
+}
+
+// cacheOf returns the cache of the application that ctx carries. function
+// names the exported function that needed it, for the panic.
+func cacheOf(ctx context.Context, function string) *cache.Cache {
+	return scope.Get[application](ctx, function).Cache()
 }
 
 // tries is how many times a count is tried when other attempts keep

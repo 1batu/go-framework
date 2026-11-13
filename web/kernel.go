@@ -167,15 +167,19 @@ func (k *Kernel) URLs() *urls.Generator {
 
 // Context returns a copy of ctx that carries the kernel's application, so
 // the framework's packages find it, as in config.From(ctx). Each request's
-// context carries it already.
+// context carries it already. The copy starts a unit of work, with fresh
+// features that remember the values they read.
 func (k *Kernel) Context(ctx context.Context) context.Context {
-	return scope.With(ctx, application{k})
+	k.init()
+
+	return scope.With(ctx, application{k: k, features: k.Features.Fresh()})
 }
 
 // application is what a context carries for the framework's packages to
 // read, each through an interface of its own.
 type application struct {
-	k *Kernel
+	k        *Kernel
+	features *feature.Features
 }
 
 func (a application) Config() *config.Config {
@@ -184,6 +188,18 @@ func (a application) Config() *config.Config {
 
 func (a application) Services() []any {
 	return a.k.Services
+}
+
+func (a application) Cache() *cache.Cache {
+	return a.k.Cache
+}
+
+func (a application) Redis() *redis.Connections {
+	return a.k.Redis
+}
+
+func (a application) Features() *feature.Features {
+	return a.features
 }
 
 func (a application) DB() *db.DB {
@@ -448,7 +464,6 @@ func (k *Kernel) request(hr *http.Request) *Request {
 		cancel:  cancel,
 		cleanup: &cleanup{},
 
-		features: k.Features.Fresh(),
 		limits: &Limits{
 			Body:    2 << 20,
 			Uploads: 16 << 20,
@@ -583,20 +598,6 @@ func (c *Captured) record(change func()) {
 // they aren't encrypted. The webtest package uses it.
 func Capture(hr *http.Request, into *Captured, plainCookies ...string) *http.Request {
 	return hr.WithContext(context.WithValue(hr.Context(), captureKey{}, capture{into, plainCookies}))
-}
-
-// RedisClient returns the client of the Redis connection named name, one of
-// the connections in config.Redis.Connections. A handler should use
-// [Request.Redis]. It panics when there's no connection named name, or when
-// the connection's URL is invalid.
-func (k *Kernel) RedisClient(name string) *redis.Client {
-	k.init()
-	client, err := k.Redis.Client(name)
-	if err != nil {
-		panic(err)
-	}
-
-	return client
 }
 
 // Connection returns the kernel's database connection named name. It panics

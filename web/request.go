@@ -15,16 +15,13 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/broadcast"
-	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/event"
-	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
-	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
@@ -66,8 +63,6 @@ type state struct {
 	captured     *Captured
 	cancel       context.CancelFunc
 	cleanup      *cleanup
-
-	features *feature.Features
 }
 
 // cleanup is what runs once the response has been sent. A handler that
@@ -177,30 +172,6 @@ func (r *Request) Err() error {
 // Value returns the request context's value for key.
 func (r *Request) Value(key any) any {
 	return r.Context().Value(key)
-}
-
-// Redis returns the client of the application's Redis connection named
-// name, one of the connections in config.Redis.Connections, such as
-// default:
-//
-//	views, err := r.Redis("default").Incr(r.Context(), "post:42:views").Result()
-//
-// Every call for a name returns the same client, which connects on its
-// first command. It panics when there's no connection named name, or when
-// the connection's URL is invalid.
-func (r *Request) Redis(name string) *redis.Client {
-	return r.state.kernel.RedisClient(name)
-}
-
-// Cache returns the application's cache, which CACHE_STORE picks:
-//
-//	count, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
-//		return db.Table("users").Count(ctx)
-//	})
-func (r *Request) Cache() *cache.Cache {
-	r.state.kernel.init()
-
-	return r.state.kernel.Cache
 }
 
 // URLs returns a generator for URLs on the host this request arrived at.
@@ -662,14 +633,6 @@ func (r *Request) OnFinish(clean func()) {
 // listeners.
 func (r *Request) Events() *event.Dispatcher {
 	return r.state.kernel.Events
-}
-
-// Features returns the application's feature flags, which remember each
-// value they read for the rest of the request:
-//
-//	active, err := r.Features().For(user).Active(r.Context(), features.NewAPI)
-func (r *Request) Features() *feature.Features {
-	return r.state.features
 }
 
 // Broadcast returns the application's broadcaster, which publishes events

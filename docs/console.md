@@ -196,7 +196,7 @@ go run . posts:prune --days=90
 go run . posts:prune --help
 ```
 
-`Run` receives the application, so `app.Cache()`, `app.Config()`, and `app.URLs()` give the command what the request's methods give a handler. Its `ctx` carries the application's database, so queries and models run with it, as they do with `r` in a handler. `services.From(ctx)` returns your application's own [services](structure.md#the-services-directory), such as a payment provider's client. A command has no HTTP request, so it has no session or cookies. The `*console.Console` writes the command's [output](#writing-output) and asks its [questions](#prompting-for-input).
+`Run` receives the application, so `app.Config()` and `app.URLs()` give the command what the request's methods give a handler. Its `ctx` carries the application's database, so queries and models run with it, as they do with `r` in a handler. `services.From(ctx)` returns your application's own [services](structure.md#the-services-directory), such as a payment provider's client. A command has no HTTP request, so it has no session or cookies. The `*console.Console` writes the command's [output](#writing-output) and asks its [questions](#prompting-for-input).
 
 <a name="arguments-and-options"></a>
 ### Arguments and options

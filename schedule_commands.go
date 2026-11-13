@@ -32,7 +32,7 @@ func (a *App) buildSchedule(define ...func(s *schedule.Schedule, app *App)) erro
 	}
 
 	a.schedule = schedule.New(schedule.Config{
-		Cache:       a.Cache(),
+		Cache:       a.kernel.Cache,
 		Events:      a.Events(),
 		Logger:      a.kernel.Logger,
 		Environment: string(a.Config().App.Env),
@@ -109,7 +109,8 @@ func (*scheduleRunCommand) Run(ctx context.Context, app *App, c *console.Console
 func (a *App) runSchedule(ctx context.Context, c *console.Console, quietWhenIdle bool) error {
 	colors := terminal.Detect(c.Stderr())
 	printing := make(chan struct{}, 1)
-	due, err := a.schedule.Run(ctx, func(result schedule.Result) {
+	// Each run is a unit of work of its own, with fresh features.
+	due, err := a.schedule.Run(a.Context(ctx), func(result schedule.Result) {
 		printing <- struct{}{}
 		defer func() { <-printing }()
 
@@ -174,7 +175,7 @@ func (l *scheduleListCommand) Run(ctx context.Context, app *App, c *console.Cons
 		return err
 	}
 	locks := slices.ContainsFunc(tasks, func(task schedule.Listed) bool { return task.OnOneRunner || task.WithoutOverlapping })
-	if _, ok := app.Cache().Store().(*cache.MemoryStore); ok && locks {
+	if _, ok := app.kernel.Cache.Store().(*cache.MemoryStore); ok && locks {
 		c.Warn("The `memory` cache store keeps its locks in one process, so `WithoutOverlapping` and `OnOneRunner` can't see the other runs of the scheduler. Set `CACHE_STORE=database`.")
 	}
 

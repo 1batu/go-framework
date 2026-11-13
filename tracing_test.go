@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
@@ -98,7 +99,7 @@ func TestARequestIsASpanWithTheWorkItDoesInside(t *testing.T) {
 				if err != nil {
 					return web.Fail(err)
 				}
-				if _, _, err := r.Cache().Get[string](r.Context(), "post:7"); err != nil {
+				if _, _, err := cache.Get[string](r, "post:7"); err != nil {
 					return web.Fail(err)
 				}
 				if _, err := httpclient.Get(r, "https://api.example.com/posts/7?key=secret"); err != nil {

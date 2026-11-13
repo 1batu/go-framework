@@ -108,7 +108,7 @@ func (w *queueWorkCommand) Run(ctx context.Context, app *App, c *console.Console
 	if w.maxTime > 0 {
 		deadline = time.Now().Add(time.Duration(w.maxTime) * time.Second)
 	}
-	signals := newWorkerSignals(ctx, app.Cache(), connection, queues)
+	signals := newWorkerSignals(ctx, app.kernel.Cache, connection, queues)
 	sleep := time.Duration(w.sleep) * time.Second
 	slots := make(chan struct{}, w.concurrency)
 	var running sync.WaitGroup
@@ -319,14 +319,14 @@ func (q *queueClearCommand) Run(ctx context.Context, app *App, c *console.Consol
 // sharedCache returns the cache that reaches every worker, failing for one
 // that keeps nothing and warning for one that reaches only this process.
 func sharedCache(app *App, c *console.Console) (*cache.Cache, error) {
-	switch app.Cache().Store().(type) {
+	switch app.kernel.Cache.Store().(type) {
 	case cache.DiscardStore, *cache.DiscardStore:
 		return nil, fmt.Errorf("the cache store `%s` keeps nothing, so no worker would see this; set `CACHE_STORE` to a shared store, such as `database`", app.Config().Cache.Store)
 	case *cache.MemoryStore:
 		c.Warnf("The `%s` cache store only reaches this process. Set `CACHE_STORE` to a shared store, such as `database`.", app.Config().Cache.Store)
 	}
 
-	return app.Cache(), nil
+	return app.kernel.Cache, nil
 }
 
 type queueRestartCommand struct{}

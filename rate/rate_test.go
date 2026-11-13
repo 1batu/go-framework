@@ -1,6 +1,7 @@
 package rate_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strconv"
@@ -19,23 +20,29 @@ import (
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/web"
 )
 
-// inBubble runs test with a memory cache on a fake clock, which time.Sleep
-// moves forward at once.
-func inBubble(t *testing.T, test func(t *testing.T, c *cache.Cache)) {
+// inBubble runs test with a context whose application has a memory cache,
+// on a fake clock, which time.Sleep moves forward at once.
+func inBubble(t *testing.T, test func(t *testing.T, ctx context.Context)) {
 	synctest.Test(t, func(t *testing.T) {
-		test(t, cache.New(cache.NewMemoryStore(), ""))
+		test(t, withCache(t, cache.NewMemoryStore()))
 	})
+}
+
+// withCache returns a context whose application keeps its cache in store.
+func withCache(t *testing.T, store cache.Store) context.Context {
+	return (&web.Kernel{Cache: cache.New(store, "")}).Context(t.Context())
 }
 
 // burst attempts until the limit refuses, and returns how many attempts it
 // allowed and how long the refused one must wait.
-func burst(t *testing.T, c *cache.Cache, key string, limit rate.Limit) (int, time.Duration) {
+func burst(t *testing.T, ctx context.Context, key string, limit rate.Limit) (int, time.Duration) {
 	t.Helper()
 
 	for allowed := 0; ; allowed++ {
-		_, err := rate.Attempt(t.Context(), c, key, limit)
+		_, err := rate.Attempt(ctx, key, limit)
 		var tooMany *rate.TooManyAttempts
 		if errors.As(err, &tooMany) {
 			return allowed, tooMany.RetryAfter
@@ -47,53 +54,53 @@ func burst(t *testing.T, c *cache.Cache, key string, limit rate.Limit) (int, tim
 }
 
 func TestALimitAllowsABurstThenOneAttemptEachInterval(t *testing.T) {
-	inBubble(t, func(t *testing.T, c *cache.Cache) {
+	inBubble(t, func(t *testing.T, ctx context.Context) {
 		limit := rate.PerMinute(60)
 
-		quota, err := rate.Attempt(t.Context(), c, "api", limit)
+		quota, err := rate.Attempt(ctx, "api", limit)
 		if err != nil || quota != (rate.Quota{Limit: 60, Remaining: 59}) {
 			t.Errorf("the first attempt left %+v (%v), want 59 of 60", quota, err)
 		}
-		if allowed, wait := burst(t, c, "api", limit); allowed != 59 || wait != time.Second {
+		if allowed, wait := burst(t, ctx, "api", limit); allowed != 59 || wait != time.Second {
 			t.Errorf("the burst allowed %d more and waits %s, want 59 and 1s", allowed, wait)
 		}
 
 		time.Sleep(time.Second)
-		if allowed, wait := burst(t, c, "api", limit); allowed != 1 || wait != time.Second {
+		if allowed, wait := burst(t, ctx, "api", limit); allowed != 1 || wait != time.Second {
 			t.Errorf("a second later, %d were allowed and the next waits %s, want 1 and 1s", allowed, wait)
 		}
 
 		// A quiet minute fills the bucket again.
 		time.Sleep(62 * time.Second)
-		if quota, err := rate.Check(t.Context(), c, "api", limit); quota.Remaining != 60 || err != nil {
+		if quota, err := rate.Check(ctx, "api", limit); quota.Remaining != 60 || err != nil {
 			t.Errorf("after a quiet minute %d remain (%v), want 60", quota.Remaining, err)
 		}
 	})
 }
 
 func TestALimitOfOneWaitsExactlyItsSpan(t *testing.T) {
-	inBubble(t, func(t *testing.T, c *cache.Cache) {
+	inBubble(t, func(t *testing.T, ctx context.Context) {
 		limit := rate.PerHour(1)
-		if allowed, wait := burst(t, c, "report", limit); allowed != 1 || wait != time.Hour {
+		if allowed, wait := burst(t, ctx, "report", limit); allowed != 1 || wait != time.Hour {
 			t.Fatalf("allowed %d and waits %s, want 1 and 1h", allowed, wait)
 		}
 
 		// The refused attempts didn't count, so the wait didn't grow.
 		time.Sleep(time.Hour - time.Nanosecond)
-		if _, err := rate.Attempt(t.Context(), c, "report", limit); err == nil {
+		if _, err := rate.Attempt(ctx, "report", limit); err == nil {
 			t.Error("an attempt a nanosecond early was allowed")
 		}
 		time.Sleep(time.Nanosecond)
-		if _, err := rate.Attempt(t.Context(), c, "report", limit); err != nil {
+		if _, err := rate.Attempt(ctx, "report", limit); err != nil {
 			t.Errorf("an attempt after exactly an hour was refused: %v", err)
 		}
 	})
 }
 
 func TestLimitsThatDontDivideTheirSpanAllowExactlyTheirMax(t *testing.T) {
-	inBubble(t, func(t *testing.T, c *cache.Cache) {
+	inBubble(t, func(t *testing.T, ctx context.Context) {
 		for _, max := range []int{3, 7, 1000} {
-			if allowed, _ := burst(t, c, "key", rate.PerSecond(max)); allowed != max {
+			if allowed, _ := burst(t, ctx, "key", rate.PerSecond(max)); allowed != max {
 				t.Errorf("PerSecond(%d) allowed %d", max, allowed)
 			}
 		}
@@ -101,64 +108,61 @@ func TestLimitsThatDontDivideTheirSpanAllowExactlyTheirMax(t *testing.T) {
 }
 
 func TestKeysAndLimitsCountSeparately(t *testing.T) {
-	inBubble(t, func(t *testing.T, c *cache.Cache) {
-		ctx := t.Context()
-		burst(t, c, "taylor", rate.PerMinute(2))
+	inBubble(t, func(t *testing.T, ctx context.Context) {
+		burst(t, ctx, "taylor", rate.PerMinute(2))
 
-		if _, err := rate.Attempt(ctx, c, "abigail", rate.PerMinute(2)); err != nil {
+		if _, err := rate.Attempt(ctx, "abigail", rate.PerMinute(2)); err != nil {
 			t.Errorf("another key was refused: %v", err)
 		}
-		if _, err := rate.Attempt(ctx, c, "taylor", rate.PerMinute(3)); err != nil {
+		if _, err := rate.Attempt(ctx, "taylor", rate.PerMinute(3)); err != nil {
 			t.Errorf("the same key with another limit was refused: %v", err)
 		}
 	})
 }
 
 func TestCheckHitAndClearCountOnlySomeAttempts(t *testing.T) {
-	inBubble(t, func(t *testing.T, c *cache.Cache) {
-		ctx := t.Context()
+	inBubble(t, func(t *testing.T, ctx context.Context) {
 		limit := rate.PerMinute(2)
 
 		for range 3 {
-			if quota, err := rate.Check(ctx, c, "login", limit); quota.Remaining != 2 || err != nil {
+			if quota, err := rate.Check(ctx, "login", limit); quota.Remaining != 2 || err != nil {
 				t.Fatalf("Check left %d (%v), want 2: it mustn't count", quota.Remaining, err)
 			}
 		}
 
 		// Hit counts even past the limit.
 		for range 3 {
-			if err := rate.Hit(ctx, c, "login", limit); err != nil {
+			if err := rate.Hit(ctx, "login", limit); err != nil {
 				t.Fatal(err)
 			}
 		}
-		_, err := rate.Check(ctx, c, "login", limit)
+		_, err := rate.Check(ctx, "login", limit)
 		var tooMany *rate.TooManyAttempts
 		if !errors.As(err, &tooMany) || tooMany.RetryAfter != time.Minute {
 			t.Errorf("after three hits Check returned %v, want a wait of 1m: the third hit is one interval past the two the limit allows", err)
 		}
 
-		if err := rate.Clear(ctx, c, "login", limit); err != nil {
+		if err := rate.Clear(ctx, "login", limit); err != nil {
 			t.Fatal(err)
 		}
-		if quota, err := rate.Check(ctx, c, "login", limit); quota.Remaining != 2 || err != nil {
+		if quota, err := rate.Check(ctx, "login", limit); quota.Remaining != 2 || err != nil {
 			t.Errorf("after Clear %d remain (%v), want 2", quota.Remaining, err)
 		}
 	})
 }
 
 func TestAnAttemptOverOneOfSeveralLimitsCountsAgainstNone(t *testing.T) {
-	inBubble(t, func(t *testing.T, c *cache.Cache) {
-		ctx := t.Context()
+	inBubble(t, func(t *testing.T, ctx context.Context) {
 		perSecond, perMinute := rate.PerSecond(5), rate.PerMinute(2)
 
-		quota, err := rate.Attempt(ctx, c, "export", perSecond, perMinute)
+		quota, err := rate.Attempt(ctx, "export", perSecond, perMinute)
 		if err != nil || quota != (rate.Quota{Limit: 2, Remaining: 1}) {
 			t.Errorf("the first attempt left %+v (%v), want the minute's 1 of 2", quota, err)
 		}
-		if _, err := rate.Attempt(ctx, c, "export", perSecond, perMinute); err != nil {
+		if _, err := rate.Attempt(ctx, "export", perSecond, perMinute); err != nil {
 			t.Fatal(err)
 		}
-		_, err = rate.Attempt(ctx, c, "export", perSecond, perMinute)
+		_, err = rate.Attempt(ctx, "export", perSecond, perMinute)
 		var tooMany *rate.TooManyAttempts
 		if !errors.As(err, &tooMany) || tooMany.Limit != 2 {
 			t.Fatalf("the third attempt returned %v, want the minute's limit to refuse it", err)
@@ -166,7 +170,7 @@ func TestAnAttemptOverOneOfSeveralLimitsCountsAgainstNone(t *testing.T) {
 
 		// The per-second limit counted the third attempt before the
 		// per-minute limit refused it, and gave it back.
-		if quota, _ := rate.Check(ctx, c, "export", perSecond); quota.Remaining != 3 {
+		if quota, _ := rate.Check(ctx, "export", perSecond); quota.Remaining != 3 {
 			t.Errorf("the per-second limit has %d left, want 3", quota.Remaining)
 		}
 	})
@@ -205,13 +209,13 @@ func TestAttemptsThatRaceAllowExactlyTheLimit(t *testing.T) {
 	}
 	for _, name := range []string{"memory", "sqlite", "postgres", "mysql"} {
 		t.Run(name, func(t *testing.T) {
-			c := cache.New(stores[name](t), "")
+			ctx := withCache(t, stores[name](t))
 
 			var allowed atomic.Int64
 			var wg sync.WaitGroup
 			for range 40 {
 				wg.Go(func() {
-					_, err := rate.Attempt(t.Context(), c, "signups", rate.PerMinute(15))
+					_, err := rate.Attempt(ctx, "signups", rate.PerMinute(15))
 					var tooMany *rate.TooManyAttempts
 					switch {
 					case err == nil:

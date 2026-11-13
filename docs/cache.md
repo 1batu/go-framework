@@ -35,12 +35,13 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/web"
 )
 
 func Show(r *web.Request) *web.Response {
-	users, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
+	users, err := cache.Remember(r, "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
 		return db.Table("users").Count(ctx)
 	})
 	if err != nil {
@@ -141,7 +142,7 @@ Locks stay in the first store and don't fail over, so taking a lock fails while 
 <a name="using-the-cache"></a>
 ## Using the cache
 
-Handlers reach the cache with `r.Cache()`, and code that runs outside a request, such as a [command](console.md), uses `app.Cache()`. Both return a `*cache.Cache`, and every method takes a context, which is the request's in a handler.
+The `cache` package's functions use the cache of the application that their context carries. In a handler, pass the request. A [job](queues.md), a [listener](events.md), or a [command](console.md) passes the `ctx` it receives, so the same code works in each of them.
 
 <a name="retrieving-items"></a>
 ### Retrieving items
@@ -149,15 +150,15 @@ Handlers reach the cache with `r.Cache()`, and code that runs outside a request,
 `Get` returns a value as the type you ask for, and reports `false` when the key is missing or expired. Write the type in brackets, because Go can't tell it from a key. `Has` tells you whether a key has a value:
 
 ```go
-name, ok, err := r.Cache().Get[string](r.Context(), "user:42:name")
+name, ok, err := cache.Get[string](r, "user:42:name")
 
-has, err := r.Cache().Has(r.Context(), "user:42:name")
+has, err := cache.Has(r, "user:42:name")
 ```
 
 `Pull` retrieves a value and removes it, which suits a value you use once:
 
 ```go
-code, ok, err := r.Cache().Pull[string](r.Context(), "invitation:42:code")
+code, ok, err := cache.Pull[string](r, "invitation:42:code")
 ```
 
 The cache stores values as JSON, so you may cache anything that `encoding/json` can encode, and read it back as any type it decodes into. A value that doesn't decode as the type you ask for is an error.
@@ -168,7 +169,7 @@ The cache stores values as JSON, so you may cache anything that `encoding/json` 
 Most often, you'll want to read a value and compute it when it's missing. `Remember` does both. It returns the cached value, or calls your function and caches what the function returns. This caches the titles of your published posts for an hour:
 
 ```go
-titles, err := r.Cache().Remember(r.Context(), "posts:titles", time.Hour, func(ctx context.Context) ([]string, error) {
+titles, err := cache.Remember(r, "posts:titles", time.Hour, func(ctx context.Context) ([]string, error) {
 	var titles []string
 	err := db.Table("posts").WhereNotNull("published_at").Pluck(ctx, "title", &titles)
 
@@ -184,7 +185,7 @@ When the function fails, `Remember` returns its error and caches nothing. When s
 With `Remember`, the request that finds the value expired waits while the function runs. When the function takes seconds, that request is slow. `Flexible` instead serves the old value while it computes a new one in the background. It takes how long the value stays fresh, and how long after that it may still serve the value:
 
 ```go
-posts, err := r.Cache().Flexible(r.Context(), "posts:count", 5*time.Minute, 10*time.Minute, func(ctx context.Context) (int, error) {
+posts, err := cache.Flexible(r, "posts:count", 5*time.Minute, 10*time.Minute, func(ctx context.Context) (int, error) {
 	return db.Table("posts").Count(ctx)
 })
 ```
@@ -199,15 +200,15 @@ The background call may finish after the response is sent, so it receives a cont
 `Put` stores a value for a length of time. Every value has a lifetime, so give a value that rarely changes a long one:
 
 ```go
-err := r.Cache().Put(r.Context(), "user:42:name", "Taylor", 10*time.Minute)
+err := cache.Put(r, "user:42:name", "Taylor", 10*time.Minute)
 
-err = r.Cache().Put(r.Context(), "settings", map[string]string{"theme": "dark"}, 24*time.Hour)
+err = cache.Put(r, "settings", map[string]string{"theme": "dark"}, 24*time.Hour)
 ```
 
 `Add` stores a value only if the key doesn't have one, and tells you whether it stored the value. The check and the write happen in one step, so when several requests race, exactly one of them wins:
 
 ```go
-started, err := r.Cache().Add(r.Context(), "report:monthly:started", true, 10*time.Minute)
+started, err := cache.Add(r, "report:monthly:started", true, 10*time.Minute)
 if err != nil {
 	return web.Fail(err)
 }
@@ -219,7 +220,7 @@ if started {
 `Touch` gives a value that's already cached a new lifetime without changing it, and reports whether the key had one:
 
 ```go
-touched, err := r.Cache().Touch(r.Context(), "report:monthly", 30*time.Minute)
+touched, err := cache.Touch(r, "report:monthly", 30*time.Minute)
 ```
 
 <a name="counters"></a>
@@ -228,13 +229,13 @@ touched, err := r.Cache().Touch(r.Context(), "report:monthly", 30*time.Minute)
 `IncrementOrAdd` adds to a counter, or creates it with that amount and lifetime when it's missing, and returns the new value. This counts a client's requests in the minute since its first one:
 
 ```go
-hits, err := r.Cache().IncrementOrAdd(r.Context(), "hits:"+r.IP(), 1, time.Minute)
+hits, err := cache.IncrementOrAdd(r, "hits:"+r.IP(), 1, time.Minute)
 ```
 
 `Increment` changes only a counter that already exists, and keeps its lifetime. Pass a negative amount to subtract. It reports `false` when the key is missing:
 
 ```go
-visits, ok, err := r.Cache().Increment(r.Context(), "visits", 1)
+visits, ok, err := cache.Increment(r, "visits", 1)
 ```
 
 Counters add up when requests race, on every store.
@@ -245,9 +246,9 @@ Counters add up when requests race, on every store.
 `Forget` removes a key. `Flush` removes every value in the store:
 
 ```go
-err := r.Cache().Forget(r.Context(), "user:42:name")
+err := cache.Forget(r, "user:42:name")
 
-err = r.Cache().Flush(r.Context())
+err = cache.Flush(r)
 ```
 
 > [!WARNING]
@@ -275,20 +276,21 @@ package reports
 import (
 	"time"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/web"
 )
 
 func Generate(r *web.Request) *web.Response {
-	lock := r.Cache().Lock("reports", 10*time.Second)
+	lock := cache.Lock(r, "reports", 10*time.Second)
 
-	acquired, err := lock.Acquire(r.Context())
+	acquired, err := lock.Acquire(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	if !acquired {
 		return web.Text("The report is already being generated.")
 	}
-	defer lock.Release(r.Context())
+	defer lock.Release(r)
 
 	// Generate the report...
 
@@ -304,11 +306,11 @@ Release a lock you take. A lock you don't release stays held until its time runs
 To wait for a lock that someone else holds, call `Block` with how long to wait. When the lock isn't free in time, `Block` returns a `*cache.LockTimeoutError`, which responds with `423 Locked` when you pass it to `web.Fail`:
 
 ```go
-lock := r.Cache().Lock("reports", 10*time.Second)
-if err := lock.Block(r.Context(), 5*time.Second); err != nil {
+lock := cache.Lock(r, "reports", 10*time.Second)
+if err := lock.Block(r, 5*time.Second); err != nil {
 	return web.Fail(err)
 }
-defer lock.Release(r.Context())
+defer lock.Release(r)
 ```
 
 To handle the timeout yourself, check the error with `errors.AsType`:
@@ -327,9 +329,9 @@ To protect a database transaction with a lock, take the lock first and run the t
 Sometimes you take a lock in one request and release it in another, such as a handler that starts a video encoding and the webhook handler that the encoding service calls when it's done. `Owner` returns the token that identifies the lock's holder. Pass it along, and the other side restores the lock with `RestoreLock`:
 
 ```go
-lock := r.Cache().Lock("processing", 2*time.Minute)
+lock := cache.Lock(r, "processing", 2*time.Minute)
 
-acquired, err := lock.Acquire(r.Context())
+acquired, err := lock.Acquire(r)
 if err != nil {
 	return web.Fail(err)
 }
@@ -343,7 +345,7 @@ if acquired {
 The webhook handler reads the owner from the request and releases the lock:
 
 ```go
-released, err := r.Cache().RestoreLock("processing", r.String("lock_owner")).Release(r.Context())
+released, err := cache.RestoreLock(r, "processing", r.String("lock_owner")).Release(r)
 ```
 
 To release a lock whoever holds it, call `ForceRelease`.
@@ -354,19 +356,19 @@ To release a lock whoever holds it, call `ForceRelease`.
 For long work, take a short lock and extend it as the work makes progress, rather than guessing a long time up front. `Refresh` extends the lock by its lifetime from now, and returns `false` when someone else holds the lock:
 
 ```go
-lock := r.Cache().Lock("yearly-reports", time.Minute)
+lock := cache.Lock(r, "yearly-reports", time.Minute)
 
-acquired, err := lock.Acquire(r.Context())
+acquired, err := lock.Acquire(r)
 if err != nil {
 	return web.Fail(err)
 }
 if !acquired {
 	return web.Text("The reports are already being generated.")
 }
-defer lock.Release(r.Context())
+defer lock.Release(r)
 
 for month := 1; month <= 12; month++ {
-	refreshed, err := lock.Refresh(r.Context())
+	refreshed, err := lock.Refresh(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -400,7 +402,7 @@ type Store interface {
 
 Each method's Go doc comment says what it must do. `CompareAndSwap` must check and write in one step, because `Add` and [rate limiting](rate-limiting.md) depend on it.
 
-Give the store to your application in the `Cache` option of `bootstrap/app.go`. Laravel adds the prefix, and handlers reach the store through `r.Cache()` as before. In this example, `memcached` is the client that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
+Give the store to your application in the `Cache` option of `bootstrap/app.go`. Laravel adds the prefix, and the `cache` package's functions reach the store as before. In this example, `memcached` is the client that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
 
 ```go
 return laravel.Options{
@@ -417,7 +419,7 @@ With the `Cache` option set, `CACHE_STORE` is ignored. To use your store as one 
 
 Tests that use [`laraveltest.Config`](testing.md#configuring-your-tests), as the skeleton's do, use the `memory` store. Each call to `laraveltest.New` builds a new application with an empty cache, so tests share no values.
 
-A response's `Request` is the request as your application saw it, so a test may read the cache through it:
+`client.Context()` carries the test's application, so a test reads the cache the way a handler does:
 
 ```go
 package dashboard_test
@@ -425,15 +427,17 @@ package dashboard_test
 import (
 	"testing"
 
+	"github.com/laravel/go-framework/cache"
+
 	"app/tests"
 )
 
 func TestTheUserCountIsCached(t *testing.T) {
 	client := tests.New(t)
 
-	res := client.Get("/dashboard").AssertOK()
+	client.Get("/dashboard").AssertOK()
 
-	cached, err := res.Request.Cache().Has(t.Context(), "users:count")
+	cached, err := cache.Has(client.Context(), "users:count")
 	if err != nil || !cached {
 		t.Errorf("the user count isn't cached (%v)", err)
 	}

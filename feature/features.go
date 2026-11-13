@@ -8,16 +8,20 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
-// Features checks and changes an application's features. Handlers get one
-// from r.Features(), and other code from the application's Features
-// method.
+// Features is an application's features: the store that keeps their
+// values, the flags it defines, and its fakes. laravel.New builds it from
+// the application's options.
 //
-// A Features remembers every value it reads or decides, so each check of a
-// feature for one scope sees the same value and reads the store once. The
-// one a request gets lasts for the request. Its methods are safe for
-// concurrent use.
+// The context of each request, job attempt, command run, and test carries
+// a [Features.Fresh] copy, which remembers every value it reads or
+// decides, so each check of a feature for one scope sees the same value and
+// reads the store once. The package's functions, such as [Active] and
+// [For], check the features of the context they're given. Its methods are
+// safe for concurrent use.
 type Features struct {
 	shared *shared
 	memo   *memo
@@ -58,8 +62,8 @@ func New(store Store, flags ...Definition) (*Features, error) {
 }
 
 // Fresh returns features that share f's store, flags, and fakes, and
-// remember values of their own. Each request gets fresh features, and so
-// does each call to the application's Features method.
+// remember values of their own. The framework gives each request, job
+// attempt, command, and test context fresh features.
 func (f *Features) Fresh() *Features {
 	return &Features{shared: f.shared, memo: &memo{}}
 }
@@ -69,16 +73,28 @@ func (f *Features) Store() Store {
 	return f.shared.store
 }
 
+// application is what package feature reads from the application that a
+// context carries.
+type application interface {
+	Features() *Features
+}
+
+// from returns the features of ctx's unit of work. function names the
+// exported function that needed them, for the panic.
+func from(ctx context.Context, function string) *Features {
+	return scope.Get[application](ctx, function).Features()
+}
+
 // Defined returns every feature the application defines, in name order.
-func (f *Features) Defined() []Definition {
-	return slices.Clone(f.shared.defined)
+func Defined(ctx context.Context) []Definition {
+	return slices.Clone(from(ctx, "feature.Defined").shared.defined)
 }
 
 // Find returns the feature named name, and reports false when the
 // application defines none, for code that receives a feature's name as
 // text, such as an admin page.
-func (f *Features) Find(name string) (Definition, bool) {
-	flag, ok := f.shared.flags[name]
+func Find(ctx context.Context, name string) (Definition, bool) {
+	flag, ok := from(ctx, "feature.Find").shared.flags[name]
 
 	return flag, ok
 }
@@ -94,60 +110,63 @@ func own[S Scope, V any](f *Features, flag *Flag[S, V]) {
 // For returns the features of one scope, such as a user. A nil pointer is a
 // guest:
 //
-//	if active, err := r.Features().For(user).Active(r.Context(), features.NewAPI); err != nil {
+//	if active, err := feature.For(user).Active(r, features.NewAPI); err != nil {
 //		return web.Fail(err)
 //	} else if active {
 //		// ...
 //	}
-func (f *Features) For[S Scope](scope S) Scoped[S] {
-	return Scoped[S]{features: f, scope: scope}
+func For[S Scope](scope S) Scoped[S] {
+	return Scoped[S]{scope: scope}
 }
 
 // Active reports whether the application-wide feature is active.
-func (f *Features) Active[V any](ctx context.Context, flag *Flag[Global, V]) (bool, error) {
-	return f.For(Global{}).Active(ctx, flag)
+func Active[V any](ctx context.Context, flag *Flag[Global, V]) (bool, error) {
+	return active(flag.value(ctx, owned(ctx, "feature.Active", flag), Global{}))
 }
 
 // Value returns the application-wide feature's value.
-func (f *Features) Value[V any](ctx context.Context, flag *Flag[Global, V]) (V, error) {
-	return f.For(Global{}).Value(ctx, flag)
+func Value[V any](ctx context.Context, flag *Flag[Global, V]) (V, error) {
+	return flag.value(ctx, owned(ctx, "feature.Value", flag), Global{})
 }
 
 // Activate stores true for the application-wide feature.
-func (f *Features) Activate(ctx context.Context, flag *Flag[Global, bool]) error {
-	return f.For(Global{}).Activate(ctx, flag)
+func Activate(ctx context.Context, flag *Flag[Global, bool]) error {
+	return flag.write(ctx, owned(ctx, "feature.Activate", flag), Global{}, true)
 }
 
 // ActivateWith stores the value for the application-wide feature.
-func (f *Features) ActivateWith[V any](ctx context.Context, flag *Flag[Global, V], value V) error {
-	return f.For(Global{}).ActivateWith(ctx, flag, value)
+func ActivateWith[V any](ctx context.Context, flag *Flag[Global, V], value V) error {
+	return activateWith(ctx, owned(ctx, "feature.ActivateWith", flag), Global{}, flag, value)
 }
 
 // Deactivate stores the inactive value for the application-wide feature.
-func (f *Features) Deactivate[V any](ctx context.Context, flag *Flag[Global, V]) error {
-	return f.For(Global{}).Deactivate(ctx, flag)
+func Deactivate[V any](ctx context.Context, flag *Flag[Global, V]) error {
+	var zero V
+
+	return flag.write(ctx, owned(ctx, "feature.Deactivate", flag), Global{}, zero)
 }
 
 // Forget deletes the application-wide feature's stored value, so the next
 // check decides it again.
-func (f *Features) Forget[V any](ctx context.Context, flag *Flag[Global, V]) error {
-	return f.For(Global{}).Forget(ctx, flag)
+func Forget[V any](ctx context.Context, flag *Flag[Global, V]) error {
+	return flag.forget(ctx, owned(ctx, "feature.Forget", flag), Global{})
 }
 
 // All returns the value of every application-wide feature, by name.
-func (f *Features) All(ctx context.Context) (map[string]any, error) {
-	return f.For(Global{}).All(ctx)
+func All(ctx context.Context) (map[string]any, error) {
+	return all(ctx, from(ctx, "feature.All"), Global{})
 }
 
 // Load reads the feature's values for many scopes with one store read, and
 // decides the missing ones, so later checks for those scopes don't read the
-// store. Scopes f has already checked keep their values:
+// store. Scopes that ctx's features have already checked keep their
+// values:
 //
-//	if err := r.Features().Load(r.Context(), features.BillingV2, teams...); err != nil {
+//	if err := feature.Load(r, features.BillingV2, teams...); err != nil {
 //		return web.Fail(err)
 //	}
-func (f *Features) Load[S Scope, V any](ctx context.Context, flag *Flag[S, V], scopes ...S) error {
-	own(f, flag)
+func Load[S Scope, V any](ctx context.Context, flag *Flag[S, V], scopes ...S) error {
+	f := owned(ctx, "feature.Load", flag)
 	keys := map[string]S{}
 	for _, scope := range scopes {
 		if isGuest(scope) {
@@ -181,10 +200,10 @@ func (f *Features) Load[S Scope, V any](ctx context.Context, flag *Flag[S, V], s
 	return nil
 }
 
-// Everyone returns changes to a feature's stored values for every scope at
-// once.
-func (f *Features) Everyone() Everyone {
-	return Everyone{features: f}
+// ForEveryone returns changes to a feature's stored values for every scope
+// at once.
+func ForEveryone() Everyone {
+	return Everyone{}
 }
 
 // Fake makes every check of the feature return value, for every scope, for
@@ -192,10 +211,12 @@ func (f *Features) Everyone() Everyone {
 // store. It's meant for tests, where each test builds an application of its
 // own:
 //
-//	client.Features().Fake(features.NewAPI, true)
-func (f *Features) Fake[S Scope, V any](flag *Flag[S, V], value V) {
-	own(f, flag)
-	f.shared.setFake(flag.name, &fake[S, V]{value: value})
+//	feature.Fake(client.Context(), features.NewAPI, true)
+//
+// laraveltest.FakeFeature fakes a feature from the moment the test's
+// application is built.
+func Fake[S Scope, V any](ctx context.Context, flag *Flag[S, V], value V) {
+	owned(ctx, "feature.Fake", flag).shared.setFake(flag.name, &fake[S, V]{value: value})
 }
 
 // FakeUsing makes every check of the feature return what using returns
@@ -203,12 +224,21 @@ func (f *Features) Fake[S Scope, V any](flag *Flag[S, V], value V) {
 // check, and nothing is stored. Like the feature's function, it doesn't run
 // for a guest unless the feature is for guests:
 //
-//	client.Features().FakeUsing(features.NewAPI, func(user *models.User) bool {
+//	feature.FakeUsing(client.Context(), features.NewAPI, func(user *models.User) bool {
 //		return user.ID == 1
 //	})
-func (f *Features) FakeUsing[S Scope, V any](flag *Flag[S, V], using func(scope S) V) {
+func FakeUsing[S Scope, V any](ctx context.Context, flag *Flag[S, V], using func(scope S) V) {
+	owned(ctx, "feature.FakeUsing", flag).shared.setFake(flag.name, &fake[S, V]{using: using})
+}
+
+// owned returns the features of ctx's unit of work, after checking that
+// the application lists the flag. function names the exported function
+// that needed them, for the panic.
+func owned[S Scope, V any](ctx context.Context, function string, flag *Flag[S, V]) *Features {
+	f := from(ctx, function)
 	own(f, flag)
-	f.shared.setFake(flag.name, &fake[S, V]{using: using})
+
+	return f
 }
 
 type fake[S Scope, V any] struct {
@@ -229,64 +259,62 @@ func (s *shared) fake(name string) any {
 	return s.fakes[name]
 }
 
-// Scoped is the features of one scope, from [Features.For]. Each method
-// takes a feature of the scope's type, which the compiler checks, or a
+// Scoped is the features of one scope, from [For]. Each method takes a
+// feature of the scope's type, which the compiler checks, or a
 // [Definition], whose scope type the method checks when it runs.
 type Scoped[S Scope] struct {
-	features *Features
-	scope    S
+	scope S
 }
 
 // Active reports whether the feature is active for the scope: true, or a
 // rich value other than the zero value.
 func (s Scoped[S]) Active[V any](ctx context.Context, flag *Flag[S, V]) (bool, error) {
-	value, err := s.Value(ctx, flag)
+	return active(flag.value(ctx, owned(ctx, "feature.Scoped.Active", flag), s.scope))
+}
 
+// active reports whether a feature's value is active.
+func active[V any](value V, err error) (bool, error) {
 	return err == nil && !isZero(value), err
 }
 
 // Value returns the feature's value for the scope:
 //
-//	color, err := r.Features().For(user).Value(r.Context(), features.PurchaseButton)
+//	color, err := feature.For(user).Value(r, features.PurchaseButton)
 func (s Scoped[S]) Value[V any](ctx context.Context, flag *Flag[S, V]) (V, error) {
-	own(s.features, flag)
-
-	return flag.value(ctx, s.features, s.scope)
+	return flag.value(ctx, owned(ctx, "feature.Scoped.Value", flag), s.scope)
 }
 
 // Activate stores true for the scope.
 func (s Scoped[S]) Activate(ctx context.Context, flag *Flag[S, bool]) error {
-	own(s.features, flag)
-
-	return flag.write(ctx, s.features, s.scope, true)
+	return flag.write(ctx, owned(ctx, "feature.Scoped.Activate", flag), s.scope, true)
 }
 
 // ActivateWith stores the rich value for the scope. The zero value is
 // inactive, so store it with [Scoped.Deactivate] instead.
 func (s Scoped[S]) ActivateWith[V any](ctx context.Context, flag *Flag[S, V], value V) error {
-	own(s.features, flag)
+	return activateWith(ctx, owned(ctx, "feature.Scoped.ActivateWith", flag), s.scope, flag, value)
+}
+
+func activateWith[S Scope, V any](ctx context.Context, f *Features, scope S, flag *Flag[S, V], value V) error {
 	if isZero(value) {
 		return fmt.Errorf("feature: %s can't activate with the zero value, which is inactive: call Deactivate", flag.name)
 	}
 
-	return flag.write(ctx, s.features, s.scope, value)
+	return flag.write(ctx, f, scope, value)
 }
 
 // Deactivate stores the inactive value for the scope: false, or the zero
 // value.
 func (s Scoped[S]) Deactivate[V any](ctx context.Context, flag *Flag[S, V]) error {
-	own(s.features, flag)
 	var zero V
 
-	return flag.write(ctx, s.features, s.scope, zero)
+	return flag.write(ctx, owned(ctx, "feature.Scoped.Deactivate", flag), s.scope, zero)
 }
 
 // Forget deletes the scope's stored value, so the next check decides it
 // again.
 func (s Scoped[S]) Forget[V any](ctx context.Context, flag *Flag[S, V]) error {
-	own(s.features, flag)
-
-	return flag.forget(ctx, s.features, s.scope)
+	return flag.forget(ctx, owned(ctx, "feature.Scoped.Forget", flag), s.scope)
 }
 
 // All returns the value of every feature of the scope's type, by name,
@@ -294,7 +322,10 @@ func (s Scoped[S]) Forget[V any](ctx context.Context, flag *Flag[S, V]) error {
 // false, so the map encodes as JSON that pages may read, as in
 // {"new_api": true, "purchase-button": "seafoam-green"}.
 func (s Scoped[S]) All(ctx context.Context) (map[string]any, error) {
-	f := s.features
+	return all(ctx, from(ctx, "feature.Scoped.All"), s.scope)
+}
+
+func all[S Scope](ctx context.Context, f *Features, scope S) (map[string]any, error) {
 	values := map[string]any{}
 	type missing struct {
 		flag Definition
@@ -306,7 +337,7 @@ func (s Scoped[S]) All(ctx context.Context) (map[string]any, error) {
 		if flag.scope() != reflect.TypeFor[S]() {
 			continue
 		}
-		value, key, decided := flag.lookupAny(ctx, f, s.scope)
+		value, key, decided := flag.lookupAny(ctx, f, scope)
 		if decided {
 			values[flag.Name()] = shown(value)
 			continue
@@ -327,7 +358,7 @@ func (s Scoped[S]) All(ctx context.Context) (map[string]any, error) {
 	}
 	for _, m := range wanted {
 		raw, found := stored[Pair{Feature: m.flag.Name(), Scope: m.key}]
-		value, err := m.flag.settleAny(ctx, f, s.scope, m.key, raw, found)
+		value, err := m.flag.settleAny(ctx, f, scope, m.key, raw, found)
 		if err != nil {
 			return nil, err
 		}
@@ -349,10 +380,11 @@ func shown(value any) any {
 // ValueOf returns the value of a feature found by name, as [Scoped.Value]
 // does. It fails when the feature is for another scope type.
 func (s Scoped[S]) ValueOf(ctx context.Context, flag Definition) (any, error) {
-	if err := s.fits(flag); err != nil {
+	f := from(ctx, "feature.Scoped.ValueOf")
+	if err := fits[S](f, flag); err != nil {
 		return nil, err
 	}
-	value, err := flag.valueAny(ctx, s.features, s.scope)
+	value, err := flag.valueAny(ctx, f, s.scope)
 
 	return shown(value), err
 }
@@ -363,18 +395,19 @@ func (s Scoped[S]) ValueOf(ctx context.Context, flag Definition) (any, error) {
 // feature. A value that doesn't fit is a [*ValueError], and nothing is
 // stored. It fails when the feature is for another scope type.
 func (s Scoped[S]) Set(ctx context.Context, flag Definition, value any) error {
-	if err := s.fits(flag); err != nil {
+	f := from(ctx, "feature.Scoped.Set")
+	if err := fits[S](f, flag); err != nil {
 		return err
 	}
 	if value == false {
 		value = nil
 	}
 
-	return flag.setAny(ctx, s.features, s.scope, value)
+	return flag.setAny(ctx, f, s.scope, value)
 }
 
-func (s Scoped[S]) fits(flag Definition) error {
-	if s.features.shared.flags[flag.Name()] != flag {
+func fits[S Scope](f *Features, flag Definition) error {
+	if f.shared.flags[flag.Name()] != flag {
 		panic(fmt.Sprintf("feature: %s isn't one of the application's features: add it to laravel.Options.Features, or to Registrar.Features in the package that defines it", flag.Name()))
 	}
 	if want := flag.scope(); want != reflect.TypeFor[S]() {
@@ -385,48 +418,43 @@ func (s Scoped[S]) fits(flag Definition) error {
 }
 
 // Everyone changes a feature's stored values for every scope at once, from
-// [Features.Everyone]. Scopes without a stored value still decide the
-// feature on their next check, so change the feature's function too when a
-// rollout is final.
-type Everyone struct {
-	features *Features
-}
+// [ForEveryone]. Scopes without a stored value still decide the feature on
+// their next check, so change the feature's function too when a rollout is
+// final.
+type Everyone struct{}
 
 // Activate stores true over every stored value of the feature.
-func (e Everyone) Activate[S Scope](ctx context.Context, flag *Flag[S, bool]) error {
-	own(e.features, flag)
-
-	return updateAll(ctx, e.features, flag.name, true)
+func (Everyone) Activate[S Scope](ctx context.Context, flag *Flag[S, bool]) error {
+	return updateAll(ctx, owned(ctx, "feature.Everyone.Activate", flag), flag.name, true)
 }
 
 // ActivateWith stores the rich value over every stored value of the
 // feature.
-func (e Everyone) ActivateWith[S Scope, V any](ctx context.Context, flag *Flag[S, V], value V) error {
-	own(e.features, flag)
+func (Everyone) ActivateWith[S Scope, V any](ctx context.Context, flag *Flag[S, V], value V) error {
+	f := owned(ctx, "feature.Everyone.ActivateWith", flag)
 	if isZero(value) {
 		return fmt.Errorf("feature: %s can't activate with the zero value, which is inactive: call Deactivate", flag.name)
 	}
 
-	return updateAll(ctx, e.features, flag.name, value)
+	return updateAll(ctx, f, flag.name, value)
 }
 
 // Deactivate stores the inactive value over every stored value of the
 // feature.
-func (e Everyone) Deactivate[S Scope, V any](ctx context.Context, flag *Flag[S, V]) error {
-	own(e.features, flag)
+func (Everyone) Deactivate[S Scope, V any](ctx context.Context, flag *Flag[S, V]) error {
 	var zero V
 
-	return updateAll(ctx, e.features, flag.name, zero)
+	return updateAll(ctx, owned(ctx, "feature.Everyone.Deactivate", flag), flag.name, zero)
 }
 
 // Forget deletes every stored value of the feature, so every scope decides
 // it again on its next check.
-func (e Everyone) Forget[S Scope, V any](ctx context.Context, flag *Flag[S, V]) error {
-	own(e.features, flag)
-	if err := e.features.shared.store.Purge(ctx, flag.name); err != nil {
+func (Everyone) Forget[S Scope, V any](ctx context.Context, flag *Flag[S, V]) error {
+	f := owned(ctx, "feature.Everyone.Forget", flag)
+	if err := f.shared.store.Purge(ctx, flag.name); err != nil {
 		return err
 	}
-	e.features.memo.forgetFeature(flag.name)
+	f.memo.forgetFeature(flag.name)
 
 	return nil
 }

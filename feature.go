@@ -32,8 +32,8 @@ func (p *featurePurgeCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (p *featurePurgeCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	features := app.Features()
-	stored, err := features.Store().Names(ctx)
+	store := app.kernel.Features.Store()
+	stored, err := store.Names(ctx)
 	if err != nil {
 		return err
 	}
@@ -44,11 +44,11 @@ func (p *featurePurgeCommand) Run(ctx context.Context, app *App, c *console.Cons
 	if len(c.Args) > 0 {
 		names = nil
 		for _, name := range slices.Compact(slices.Sorted(slices.Values(c.Args))) {
-			if _, defined := features.Find(name); defined || slices.Contains(stored, name) {
+			if _, defined := feature.Find(ctx, name); defined || slices.Contains(stored, name) {
 				names = append(names, name)
 				continue
 			}
-			if similar := similarFeature(features, name); similar != "" {
+			if similar := similarFeature(ctx, name); similar != "" {
 				c.Warnf("Feature `%s` isn't defined or stored. Did you mean `%s`?", name, similar)
 			} else {
 				c.Warnf("Feature `%s` isn't defined or stored.", name)
@@ -56,7 +56,7 @@ func (p *featurePurgeCommand) Run(ctx context.Context, app *App, c *console.Cons
 		}
 	}
 	names = slices.DeleteFunc(names, func(name string) bool {
-		_, defined := features.Find(name)
+		_, defined := feature.Find(ctx, name)
 
 		return slices.Contains(p.except, name) || p.exceptDefined && defined
 	})
@@ -66,11 +66,11 @@ func (p *featurePurgeCommand) Run(ctx context.Context, app *App, c *console.Cons
 
 		return nil
 	}
-	if err := features.Store().Purge(ctx, names...); err != nil {
+	if err := store.Purge(ctx, names...); err != nil {
 		return err
 	}
 
-	if _, ok := features.Store().(*feature.MemoryStore); ok {
+	if _, ok := store.(*feature.MemoryStore); ok {
 		c.Warn("The `memory` feature store only reaches this process, so other processes keep their values.")
 	}
 	if len(names) == 1 {
@@ -84,9 +84,9 @@ func (p *featurePurgeCommand) Run(ctx context.Context, app *App, c *console.Cons
 
 // similarFeature returns the defined feature whose name differs from name
 // only in its hyphens and underscores, such as new-api for new_api.
-func similarFeature(features *feature.Features, name string) string {
+func similarFeature(ctx context.Context, name string) string {
 	unify := func(name string) string { return strings.ReplaceAll(name, "-", "_") }
-	for _, flag := range features.Defined() {
+	for _, flag := range feature.Defined(ctx) {
 		if flag.Name() != name && unify(flag.Name()) == unify(name) {
 			return flag.Name()
 		}

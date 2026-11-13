@@ -236,7 +236,7 @@ func TestTheDatabaseCacheStoreIsSharedByApplications(t *testing.T) {
 		cfg.Cache.Store = "database"
 		visits := func(route *routing.Router, _ *config.Config) {
 			route.Get("/visits", func(r *web.Request) *web.Response {
-				total, err := r.Cache().IncrementOrAdd(r.Context(), "visits", 1, time.Hour)
+				total, err := cache.IncrementOrAdd(r, "visits", 1, time.Hour)
 				if err != nil {
 					return web.Fail(err)
 				}
@@ -268,7 +268,7 @@ func throttledRoutes(route *routing.Router, _ *config.Config) {
 	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(10), Bucket: "signups", Global: true}).Get("/signups", ok)
 	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(10), And: []rate.Limit{rate.PerHour(2)}}).Get("/exports", ok)
 	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(10)}).Get("/invites", func(r *web.Request) *web.Response {
-		if _, err := rate.Attempt(r.Context(), r.Cache(), "invites", rate.PerHour(1)); err != nil {
+		if _, err := rate.Attempt(r, "invites", rate.PerHour(1)); err != nil {
 			return web.Fail(err)
 		}
 		return web.Text("sent")
@@ -355,7 +355,7 @@ func TestAStoreOfTheApplicationsOwnReplacesCacheStore(t *testing.T) {
 
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Cache: own, Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 		route.Get("/remember", func(r *web.Request) *web.Response {
-			if err := r.Cache().Put(r.Context(), "theme", "dark", time.Minute); err != nil {
+			if err := cache.Put(r, "theme", "dark", time.Minute); err != nil {
 				return web.Fail(err)
 			}
 			return web.NoContent()
@@ -390,18 +390,22 @@ func TestAnUnknownCacheStoreStopsTheApplication(t *testing.T) {
 }
 
 func TestTheFailoverStoreKeepsValuesInItsFirstStoreThatWorks(t *testing.T) {
-	cfg := laraveltest.Config()
-	cfg.Cache.Store, cfg.Cache.FailoverStores = "failover", []string{"discard", "memory"}
-	ctx := t.Context()
-	c := laraveltest.New(t, laravel.Options{Config: cfg}).App().Cache()
+	for _, test := range []struct {
+		stores []string
+		kept   bool
+	}{
+		{[]string{"discard", "memory"}, false},
+		{[]string{"memory", "discard"}, true},
+	} {
+		cfg := laraveltest.Config()
+		cfg.Cache.Store, cfg.Cache.FailoverStores = "failover", test.stores
+		ctx := laraveltest.New(t, laravel.Options{Config: cfg}).Context()
 
-	if _, ok := c.Store().(*cache.FailoverStore); !ok {
-		t.Fatalf("the cache keeps values in a %T, want a failover store", c.Store())
-	}
-	if err := c.Put(ctx, "theme", "dark", time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	if has, err := c.Has(ctx, "theme"); has || err != nil {
-		t.Errorf("the value reached the second store while the first worked (%v)", err)
+		if err := cache.Put(ctx, "theme", "dark", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if has, err := cache.Has(ctx, "theme"); has != test.kept || err != nil {
+			t.Errorf("over %v, the value was kept: %t (%v), want %t: it must reach only the first store", test.stores, has, err, test.kept)
+		}
 	}
 }

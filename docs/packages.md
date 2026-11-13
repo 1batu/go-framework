@@ -486,7 +486,7 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 }
 ```
 
-Your handlers check the flag with `r.Features()`, as the application's do. Adding it to the application also keeps its stored values when someone runs `feature:purge --except-defined`. Start its name with your package's name, since two flags with the same name stop the application from starting.
+Your handlers check the flag with `feature.For(scope).Active(r, flag)`, as the application's do. Adding it to the application also keeps its stored values when someone runs `feature:purge --except-defined`. Start its name with your package's name, since two flags with the same name stop the application from starting.
 
 <a name="errors"></a>
 ## Errors

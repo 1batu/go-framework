@@ -29,7 +29,7 @@
 
 Feature flags let you ship code before everyone sees it. You may turn a new API on for your staff first, then for one customer in a hundred, then for everyone, without a deploy at each step. You may also show each user one of three colors for your "Buy now" button and keep the one that sells best.
 
-In Laravel, a feature is a function that decides the feature's first value for a user, a team, or the whole application. Laravel stores that value, so the user gets the same answer on every later request until you change it. The `feature` package defines and checks features, and handlers reach the application's features with `r.Features()`.
+In Laravel, a feature is a function that decides the feature's first value for a user, a team, or the whole application. Laravel stores that value, so the user gets the same answer on every later request until you change it. The `feature` package defines features, and checks them with the context you pass it, such as the request in a handler.
 
 <a name="configuration"></a>
 ## Configuration
@@ -188,7 +188,7 @@ var PurchaseButton = feature.Define("purchase-button", func(ctx context.Context,
 <a name="checking-features"></a>
 ## Checking features
 
-Every check names a feature and a scope, which is the user, team, or other value that the feature decides for. Call `r.Features().For(scope)`, then `Active` or `Value`.
+Every check names a feature and a scope, which is the user, team, or other value that the feature decides for. Call `feature.For(scope)`, then `Active` or `Value` with the request or another context.
 
 <a name="users"></a>
 ### Users
@@ -208,6 +208,7 @@ Then check the feature in a handler, for the logged-in user that `r.User` return
 package servers
 
 import (
+	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/web"
 
 	"app/features"
@@ -218,7 +219,7 @@ import (
 
 func Index(r *web.Request) *web.Response {
 	user := r.User[models.User]()
-	active, err := r.Features().For(user).Active(r.Context(), features.NewAPI)
+	active, err := feature.For(user).Active(r, features.NewAPI)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -233,7 +234,7 @@ func Index(r *web.Request) *web.Response {
 `Value` returns the value the function returned, which is a `bool` or a [rich value](#rich-values):
 
 ```go
-color, err := r.Features().For(user).Value(r.Context(), features.PurchaseButton)
+color, err := feature.For(user).Value(r, features.PurchaseButton)
 if err != nil {
 	return web.Fail(err)
 }
@@ -243,7 +244,7 @@ if color == "" {
 }
 ```
 
-Laravel remembers each value for the rest of the request, so checking a feature twice for one user reads the store once and gives the same answer both times. Code outside a request, such as a [command](console.md) or a [queued job](queues.md), checks features with `app.Features()` instead.
+Laravel remembers each value for the rest of the request, so checking a feature twice for one user reads the store once and gives the same answer both times. A [command](console.md) or a [queued job](queues.md) checks features the same way, with the `ctx` it receives, and each run of a command and each attempt of a job remembers values of its own.
 
 <a name="teams-and-other-scopes"></a>
 ### Teams and other scopes
@@ -270,7 +271,7 @@ var BillingV2 = feature.Define("billing_v2", func(ctx context.Context, team *mod
 Then check the feature for a team, such as one your handler loaded:
 
 ```go
-active, err := r.Features().For(team).Active(r.Context(), features.BillingV2)
+active, err := feature.For(team).Active(r, features.BillingV2)
 if err != nil {
 	return web.Fail(err)
 }
@@ -303,10 +304,10 @@ var MaintenanceBanner = feature.Define("maintenance_banner", func(ctx context.Co
 })
 ```
 
-Check and change application-wide features with the methods of `r.Features()` itself:
+Check and change application-wide features with the `feature` package's functions, which take no scope:
 
 ```go
-active, err := r.Features().Active(r.Context(), features.MaintenanceBanner)
+active, err := feature.Active(r, features.MaintenanceBanner)
 ```
 
 <a name="middleware"></a>
@@ -362,7 +363,7 @@ With [Inertia](inertia.md), return the map from the `share` function in `bootstr
 ```go
 func share(r *web.Request) (inertia.Props, error) {
 	user := r.User[models.User]()
-	flags, err := r.Features().For(user).All(r.Context())
+	flags, err := feature.For(user).All(r)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +372,7 @@ func share(r *web.Request) (inertia.Props, error) {
 }
 ```
 
-`r.Features().All` lists the application-wide features, so add them to the same map when your pages need them. For a [templ view](views.md), pass the values the view needs as its arguments, as you pass any other data.
+`feature.All` lists the application-wide features, so add them to the same map when your pages need them. For a [templ view](views.md), pass the values the view needs as its arguments, as you pass any other data.
 
 > [!WARNING]
 > Hiding a link doesn't protect the page behind it. Check the feature in that page's handler too, or give its route [`EnsureFeatureIsActive`](#middleware).
@@ -382,12 +383,12 @@ func share(r *web.Request) (inertia.Props, error) {
 A page that lists many teams and checks a feature for each would query the store once per team. To read every team's value in one query, call `Load` before the loop:
 
 ```go
-if err := r.Features().Load(r.Context(), features.BillingV2, teams...); err != nil {
+if err := feature.Load(r, features.BillingV2, teams...); err != nil {
 	return web.Fail(err)
 }
 
 for _, team := range teams {
-	billing, err := r.Features().For(team).Active(r.Context(), features.BillingV2)
+	billing, err := feature.For(team).Active(r, features.BillingV2)
 
 	// ...
 }
@@ -421,25 +422,25 @@ The hook takes the feature's scope and returns a value and whether the value dec
 Sometimes you'll change a stored value yourself, such as to give a customer the new API early when they ask for it. These methods change a scope's stored value, in a handler, a command, or anywhere else your application runs:
 
 ```go
-flags := r.Features().For(user)
+flags := feature.For(user)
 
-err := flags.Activate(r.Context(), features.NewAPI)
-err = flags.ActivateWith(r.Context(), features.PurchaseButton, features.TartOrange)
-err = flags.Deactivate(r.Context(), features.NewAPI)
-err = flags.Forget(r.Context(), features.PurchaseButton)
+err := flags.Activate(r, features.NewAPI)
+err = flags.ActivateWith(r, features.PurchaseButton, features.TartOrange)
+err = flags.Deactivate(r, features.NewAPI)
+err = flags.Forget(r, features.PurchaseButton)
 ```
 
-`Activate` works for features that return `bool`, and `ActivateWith` for features with a rich value. `Forget` deletes the stored value, so the next check runs the function again. For application-wide features, call the methods of the same names on `r.Features()`, such as `r.Features().Deactivate(r.Context(), features.MaintenanceBanner)`.
+`Activate` works for features that return `bool`, and `ActivateWith` for features with a rich value. `Forget` deletes the stored value, so the next check runs the function again. For application-wide features, call the `feature` package's functions of the same names, such as `feature.Deactivate(r, features.MaintenanceBanner)`.
 
 <a name="every-scope-at-once"></a>
 ### Every scope at once
 
-Once you trust the new API, or you've picked the button color that sells best, you may update every user at once. `Everyone` changes every stored value of a feature:
+Once you trust the new API, or you've picked the button color that sells best, you may update every user at once. `ForEveryone` changes every stored value of a feature:
 
 ```go
-err := r.Features().Everyone().Activate(r.Context(), features.NewAPI)
+err := feature.ForEveryone().Activate(r, features.NewAPI)
 
-err = r.Features().Everyone().ActivateWith(r.Context(), features.PurchaseButton, features.SeafoamGreen)
+err = feature.ForEveryone().ActivateWith(r, features.PurchaseButton, features.SeafoamGreen)
 ```
 
 `Activate`, `ActivateWith`, and `Deactivate` change only the values already stored. A user who hasn't been checked yet still gets the function's value on their first check, so when a rollout is final, change the function too. `Forget` deletes every stored value, so every user gets the function's value on their next check.
@@ -472,6 +473,7 @@ package admin
 import (
 	"net/http"
 
+	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
 
@@ -487,7 +489,7 @@ func UpdateFeature(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	flag, ok := r.Features().Find(input.Name)
+	flag, ok := feature.Find(r, input.Name)
 	if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
@@ -497,7 +499,7 @@ func UpdateFeature(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := r.Features().For(&user).Set(r.Context(), flag, input.Value); err != nil {
+	if err := feature.For(&user).Set(r, flag, input.Value); err != nil {
 		return web.Fail(err)
 	}
 
@@ -505,7 +507,7 @@ func UpdateFeature(r *web.Request) *web.Response {
 }
 ```
 
-The value must be what the feature's type encodes to, such as `"seafoam-green"` for `features.SeafoamGreen`, and `false` or `null` deactivates the feature. A value that doesn't fit responds with a `422` that names the feature, and nothing is stored. To list every feature your application defines, such as on a page that shows them all, call `r.Features().Defined()`.
+The value must be what the feature's type encodes to, such as `"seafoam-green"` for `features.SeafoamGreen`, and `false` or `null` deactivates the feature. A value that doesn't fit responds with a `422` that names the feature, and nothing is stored. To list every feature your application defines, such as on a page that shows them all, call `feature.Defined(r)`.
 
 <a name="feature-stores-of-your-own"></a>
 ## Feature stores of your own
@@ -568,10 +570,10 @@ func TestTheNewAPIListsServers(t *testing.T) {
 }
 ```
 
-To change a value partway through a test, call `Fake` on the application's features, as in `client.App().Features().Fake(features.NewAPI, false)`. To give each user a different value, call `FakeUsing` with a function. It takes the feature's scope and returns its value:
+To change a value partway through a test, call `feature.Fake` with the client's context, as in `feature.Fake(client.Context(), features.NewAPI, false)`. To give each user a different value, call `feature.FakeUsing` with a function. It takes the feature's scope and returns its value:
 
 ```go
-client.App().Features().FakeUsing(features.NewAPI, func(user *models.User) bool {
+feature.FakeUsing(client.Context(), features.NewAPI, func(user *models.User) bool {
 	return user.ID == 1
 })
 ```

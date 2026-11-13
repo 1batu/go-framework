@@ -25,7 +25,7 @@ type Store interface {
 	// Get returns the stored values of these features for these scopes,
 	// in one read, leaving out the pairs without a value. A single check
 	// reads one feature for one scope. [Scoped.All] reads every feature of
-	// a scope type, and [Features.Load] one feature for many scopes.
+	// a scope type, and [Load] one feature for many scopes.
 	Get(ctx context.Context, features, scopes []string) (map[Pair][]byte, error)
 	// Add stores the value unless the scope has one, and returns the value
 	// it had, or nil when it stored this one. When two requests check a

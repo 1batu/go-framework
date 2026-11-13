@@ -285,6 +285,7 @@ Here, a monitor checks a URL or a host name depending on its kind, and only user
 package monitors
 
 import (
+	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
@@ -300,7 +301,7 @@ type StoreMonitor struct {
 
 func (form StoreMonitor) Rules(r *web.Request) (validation.Rules, error) {
 	user := r.User[models.User]()
-	pings, err := r.Features().For(user).Active(r.Context(), features.PingMonitors)
+	pings, err := feature.For(user).Active(r, features.PingMonitors)
 	if err != nil {
 		return nil, err
 	}

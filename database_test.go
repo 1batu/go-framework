@@ -11,6 +11,7 @@ import (
 	"time"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/mysql"
@@ -243,7 +244,7 @@ func TestSessionsAndTheCacheMayUseANamedConnection(t *testing.T) {
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Post("/name", func(r *web.Request) *web.Response {
 				r.Session().Put("name", r.String("name"))
-				if err := r.Cache().Put(r.Context(), "name", r.String("name"), time.Minute); err != nil {
+				if err := cache.Put(r, "name", r.String("name"), time.Minute); err != nil {
 					return web.Fail(err)
 				}
 				return web.NoContent()

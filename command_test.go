@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/crypt"
@@ -736,7 +737,8 @@ func TestMigrateRunsThePackagesMigrationsInNameOrder(t *testing.T) {
 
 func TestCacheClearEmptiesTheCache(t *testing.T) {
 	app := application(t, t.TempDir(), nil)
-	if err := app.Cache().Put(t.Context(), "greeting", "hello", time.Hour); err != nil {
+	ctx := app.Context(t.Context())
+	if err := cache.Put(ctx, "greeting", "hello", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -744,7 +746,7 @@ func TestCacheClearEmptiesTheCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if has, _ := app.Cache().Has(t.Context(), "greeting"); has {
+	if has, _ := cache.Has(ctx, "greeting"); has {
 		t.Error("cache:clear kept the cached value")
 	}
 	want := "The `memory` cache store only reaches this process, so other processes keep their entries.\nCache cleared.\n"

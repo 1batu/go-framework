@@ -15,11 +15,14 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
+	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/mysql"
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/redis"
 )
 
@@ -609,4 +612,42 @@ func TestBlockWaitsForALockAndThenGivesUp(t *testing.T) {
 			t.Errorf("Block didn't take the lock once it was released: %v", err)
 		}
 	})
+}
+
+type warmCache struct{}
+
+func (warmCache) Name() string        { return "cache:warm" }
+func (warmCache) Description() string { return "Cache a greeting" }
+
+func (warmCache) Run(ctx context.Context, _ *laravel.App, _ *console.Console) error {
+	return cache.Put(ctx, "greeting", "hello", time.Hour)
+}
+
+func TestTheApplicationsCacheIsReachedFromACommandAndATestsContext(t *testing.T) {
+	cfg := laraveltest.Config()
+	own := cache.NewMemoryStore()
+	client := laraveltest.New(t, laravel.Options{Config: cfg, Cache: own, Commands: []laravel.Command{warmCache{}}})
+
+	client.Command("cache:warm").AssertSuccessful()
+
+	ctx := client.Context()
+	if greeting, ok, err := cache.Get[string](ctx, "greeting"); greeting != "hello" || !ok || err != nil {
+		t.Errorf("the test read %q, %t (%v), want the command's hello", greeting, ok, err)
+	}
+	if raw, _ := own.Get(t.Context(), cfg.Cache.Prefix+"greeting"); string(raw) != `"hello"` {
+		t.Errorf("the application's store holds %s, want the command's \"hello\"", raw)
+	}
+	if ok, err := cache.Lock(ctx, "reports", time.Minute).Acquire(ctx); !ok || err != nil {
+		t.Fatalf("acquiring the lock returned %t, %v", ok, err)
+	}
+	if ok, _ := own.AcquireLock(t.Context(), cfg.Cache.Prefix+"reports", "another owner", time.Minute); ok {
+		t.Error("the lock wasn't held in the application's store")
+	}
+
+	defer func() {
+		if message, _ := recover().(string); !strings.HasPrefix(message, "cache.Get needs the application's context") {
+			t.Errorf("reading with t.Context() panicked with %q, want a panic that names cache.Get", message)
+		}
+	}()
+	_, _, _ = cache.Get[string](t.Context(), "greeting")
 }

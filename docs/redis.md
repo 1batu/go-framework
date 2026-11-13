@@ -54,7 +54,7 @@ cfg.Redis.Connections["reports"] = config.RedisConnection{
 <a name="running-commands"></a>
 ## Running commands
 
-`r.Redis` returns the client of a connection by name. Every Redis command is a method on the client, which takes the request's context and returns a command whose `Result` method waits for the reply. This handler counts a post's views and returns the new count:
+`redis.Connection` returns the client of one of your application's connections, by name, from the context you pass it. In a handler, pass the request. Every Redis command is a method on the client, which takes the context too, and returns a command whose `Result` method waits for the reply. This handler counts a post's views and returns the new count:
 
 ```go
 package posts
@@ -62,6 +62,7 @@ package posts
 import (
 	"fmt"
 
+	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -71,7 +72,7 @@ func View(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	views, err := r.Redis("default").Incr(r.Context(), fmt.Sprintf("post:%d:views", id)).Result()
+	views, err := redis.Connection(r, "default").Incr(r, fmt.Sprintf("post:%d:views", id)).Result()
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -80,12 +81,12 @@ func View(r *web.Request) *web.Response {
 }
 ```
 
-Every call for a name returns the same client, with a pool of connections that every request shares, so there's no client for you to keep or close. `r.Redis` panics for a name that `cfg.Redis.Connections` doesn't have.
+Every call for a name returns the same client, with a pool of connections that every request shares, so there's no client for you to keep or close. `redis.Connection` panics for a name that `cfg.Redis.Connections` doesn't have.
 
 Each command's reply has a Go type, such as `string` for `Get`, `int64` for `Incr`, and `[]string` for `LRange`. Methods such as `Int`, `Bytes`, and `Bool` read a reply as another type. A command whose key has no value fails with `redis.Nil`, so check for it when a missing key is expected:
 
 ```go
-name, err := r.Redis("default").Get(r.Context(), "user:42:name").Result()
+name, err := redis.Connection(r, "default").Get(r, "user:42:name").Result()
 if errors.Is(err, redis.Nil) {
 	name = "Guest"
 } else if err != nil {
@@ -98,13 +99,13 @@ To give a key a lifetime, pass it to `Set`, as in `Set(ctx, "report:42", data, 1
 For a command that has no method, `Do` sends any command and its arguments:
 
 ```go
-info, err := r.Redis("default").Do(r.Context(), "CLIENT", "INFO").Text()
+info, err := redis.Connection(r, "default").Do(r, "CLIENT", "INFO").Text()
 ```
 
 <a name="commands-and-jobs"></a>
 ### Commands and jobs
 
-Code that runs outside a request, such as a [console command](console.md) or a [job](queues.md), receives the application, and `app.Redis` returns the same clients:
+Code that runs outside a request, such as a [console command](console.md) or a [job](queues.md), passes the `ctx` it receives, and gets the same clients:
 
 ```go
 // commands/trending.go
@@ -115,6 +116,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/redis"
 )
 
 // ResetTrending clears the trending posts.
@@ -124,15 +126,15 @@ func (*ResetTrending) Name() string        { return "posts:reset-trending" }
 func (*ResetTrending) Description() string { return "Clear the trending posts" }
 
 func (*ResetTrending) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-	return app.Redis("default").Del(ctx, "posts:trending").Err()
+	return redis.Connection(ctx, "default").Del(ctx, "posts:trending").Err()
 }
 ```
 
-A job's `Handle` method takes the application too:
+A job's `Handle` method passes its `ctx` the same way:
 
 ```go
 func (j RecordView) Handle(ctx context.Context, app *laravel.App) error {
-	return app.Redis("default").ZIncrBy(ctx, "posts:trending", 1, strconv.FormatInt(j.PostID, 10)).Err()
+	return redis.Connection(ctx, "default").ZIncrBy(ctx, "posts:trending", 1, strconv.FormatInt(j.PostID, 10)).Err()
 }
 ```
 
@@ -147,7 +149,7 @@ A pipeline's function takes go-redis's `Pipeliner`, so import `github.com/redis/
 import goredis "github.com/redis/go-redis/v9"
 
 func (*ResetViews) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-	_, err := app.Redis("default").Pipelined(ctx, func(pipe goredis.Pipeliner) error {
+	_, err := redis.Connection(ctx, "default").Pipelined(ctx, func(pipe goredis.Pipeliner) error {
 		for id := 1; id <= 1000; id++ {
 			pipe.Set(ctx, fmt.Sprintf("post:%d:views", id), 0, 0)
 		}
@@ -166,7 +168,7 @@ func Visit(r *web.Request) *web.Response {
 	ctx := r.Context()
 
 	var userVisits, totalVisits *goredis.IntCmd
-	_, err := r.Redis("default").TxPipelined(ctx, func(tx goredis.Pipeliner) error {
+	_, err := redis.Connection(ctx, "default").TxPipelined(ctx, func(tx goredis.Pipeliner) error {
 		userVisits = tx.Incr(ctx, fmt.Sprintf("user:%d:visits", r.User[models.User]().ID))
 		totalVisits = tx.Incr(ctx, "visits")
 
@@ -198,7 +200,7 @@ end
 return counter
 `)
 
-counter, err := countVisit.Run(r.Context(), r.Redis("default"), []string{"first-counter", "second-counter"}).Int64()
+counter, err := countVisit.Run(r, redis.Connection(r, "default"), []string{"first-counter", "second-counter"}).Int64()
 ```
 
 See the [Redis documentation](https://redis.io/docs/latest/develop/programmability/eval-intro/) for more on scripting.
@@ -214,7 +216,7 @@ if err != nil {
 	return web.Fail(err)
 }
 
-if err := r.Redis("default").Publish(r.Context(), "orders", message).Err(); err != nil {
+if err := redis.Connection(r, "default").Publish(r, "orders", message).Err(); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -223,7 +225,7 @@ if err := r.Redis("default").Publish(r.Context(), "orders", message).Err(); err 
 
 ```go
 func (*WatchOrders) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-	subscription := app.Redis("default").Subscribe(ctx, "orders")
+	subscription := redis.Connection(ctx, "default").Subscribe(ctx, "orders")
 	defer subscription.Close()
 
 	messages := subscription.Channel()
@@ -251,7 +253,7 @@ To subscribe to several channels, pass each name, as in `Subscribe(ctx, "orders"
 A blocking command such as `BLPOP` waits for a value. It holds one of the client's pooled connections while it waits, so other requests' commands carry on. This command waits up to 5 seconds for an item on the `uploads` list, and returns the list's name and the item, or `redis.Nil` when time runs out:
 
 ```go
-upload, err := app.Redis("default").BLPop(ctx, 5*time.Second, "uploads").Result()
+upload, err := redis.Connection(ctx, "default").BLPop(ctx, 5*time.Second, "uploads").Result()
 ```
 
 The command waits past the client's read timeout for as long as you ask, and it stops when its context ends.
@@ -274,7 +276,7 @@ func TestAViewIsCounted(t *testing.T) {
 	options.Config = cfg
 
 	client := laraveltest.New(t, options)
-	client.App().Redis("default").FlushDB(t.Context())
+	redis.Connection(client.Context(), "default").FlushDB(t.Context())
 
 	client.Post("/posts/42/views", nil).AssertOK().AssertSee("1")
 }

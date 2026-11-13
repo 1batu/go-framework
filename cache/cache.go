@@ -2,15 +2,17 @@
 // result instead of doing slow work again.
 //
 // A [Cache] stores values in a [Store]: in memory, in a database table, in
-// Redis, in the first of several stores that works, or nowhere. Handlers
-// reach the application's cache with r.Cache():
+// Redis, in the first of several stores that works, or nowhere. The
+// package's functions, such as [Remember], use the cache of the
+// application that their context carries, so a handler, a job, a command,
+// and a test reach it the same way:
 //
-//	users, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
+//	users, err := cache.Remember(r, "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
 //		return db.Table("users").Count(ctx)
 //	})
 //
 // Values are stored as JSON, so a value read back has the type you ask for
-// with [Cache.Get].
+// with [Get].
 package cache
 
 import (
@@ -78,9 +80,7 @@ func (c *Cache) Store() Store {
 }
 
 // Get returns the key's value as a T. It reports false when the key has no
-// value. A value that doesn't decode as a T is an error:
-//
-//	name, ok, err := r.Cache().Get[string](ctx, "user:42:name")
+// value. A value that doesn't decode as a T is an error.
 func (c *Cache) Get[T any](ctx context.Context, key string) (T, bool, error) {
 	var value T
 	raw, err := c.ops().Get(ctx, c.prefix+key)
@@ -193,10 +193,7 @@ func (c *Cache) Increment(ctx context.Context, key string, by int64) (int64, boo
 
 // IncrementOrAdd adds by to the key's integer value, or stores by for ttl
 // when the key has no value, and returns the new value. A ttl of zero or
-// less stores nothing, as with [Cache.Put]. This counts a client's
-// requests in the minute since its first one:
-//
-//	hits, err := r.Cache().IncrementOrAdd(ctx, "hits:"+r.IP(), 1, time.Minute)
+// less stores nothing, as with [Cache.Put].
 func (c *Cache) IncrementOrAdd(ctx context.Context, key string, by int64, ttl time.Duration) (int64, error) {
 	for {
 		total, ok, err := c.Increment(ctx, key, by)
@@ -218,16 +215,10 @@ func (c *Cache) IncrementOrAdd(ctx context.Context, key string, by int64, ttl ti
 // Remember returns the key's value, or calls fn, stores what it returns for
 // ttl, and returns that. When fn fails, Remember returns its error and
 // stores nothing. A stored value that doesn't decode as a T counts as
-// missing, so a deploy that changes a cached type keeps working:
-//
-//	titles, err := r.Cache().Remember(ctx, "posts:titles", time.Hour, func(ctx context.Context) ([]string, error) {
-//		var titles []string
-//		err := db.Table("posts").WhereNotNull("published_at").Pluck(ctx, "title", &titles)
-//		return titles, err
-//	})
+// missing, so a deploy that changes a cached type keeps working.
 //
 // When several requests miss at once, each of them calls fn. When the work
-// must happen once, take a [Lock].
+// must happen once, take a [Cache.Lock].
 func (c *Cache) Remember[T any](ctx context.Context, key string, ttl time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
 	raw, err := c.ops().Get(ctx, c.prefix+key)
 	if err != nil {
@@ -254,11 +245,7 @@ func (c *Cache) Remember[T any](ctx context.Context, key string, ttl time.Durati
 // fn computes the value, Flexible returns it as it is. After that, until
 // stale has passed, Flexible returns it at once and calls fn in a new
 // goroutine to replace it. Once stale has passed, the value is gone, and
-// Flexible calls fn and waits for it:
-//
-//	posts, err := r.Cache().Flexible(ctx, "posts:count", 5*time.Minute, 10*time.Minute, func(ctx context.Context) (int, error) {
-//		return db.Table("posts").Count(ctx)
-//	})
+// Flexible calls fn and waits for it.
 //
 // The goroutine's context has ctx's values but not its cancellation, so
 // the refresh finishes after the response is sent. Of several callers
@@ -362,38 +349,26 @@ func encode(key string, value any) ([]byte, error) {
 
 // Lock returns the named lock, which is held for ttl once it's taken. A
 // lock lets one process claim work that others must not do at the same
-// time:
-//
-//	lock := r.Cache().Lock("reports", 10*time.Second)
-//	ok, err := lock.Acquire(ctx)
-//	if err != nil {
-//		return web.Fail(err)
-//	}
-//	if ok {
-//		defer lock.Release(ctx)
-//		// ...
-//	}
-//
-// Lock panics when ttl isn't positive.
-func (c *Cache) Lock(name string, ttl time.Duration) *Lock {
+// time. Lock panics when ttl isn't positive.
+func (c *Cache) Lock(name string, ttl time.Duration) *AtomicLock {
 	if ttl <= 0 {
 		panic(fmt.Sprintf("cache: the lock %s needs a positive lifetime, but it was given %s", name, ttl))
 	}
 
-	return &Lock{cache: c, name: name, owner: rand.Text(), ttl: ttl}
+	return &AtomicLock{cache: c, name: name, owner: rand.Text(), ttl: ttl}
 }
 
 // RestoreLock returns the named lock as owner holds it, so a process other
 // than the one that took the lock can release it. Owner comes from
-// [Lock.Owner].
-func (c *Cache) RestoreLock(name, owner string) *Lock {
-	return &Lock{cache: c, name: name, owner: owner}
+// [AtomicLock.Owner].
+func (c *Cache) RestoreLock(name, owner string) *AtomicLock {
+	return &AtomicLock{cache: c, name: name, owner: owner}
 }
 
-// A Lock is a lock in a cache's store. Every process that uses a database
+// An AtomicLock is a lock in a cache's store, from [Lock]. Every process that uses a database
 // or Redis store shares its locks. A memory store's locks cover one
 // process, and a discard store's locks exclude nothing.
-type Lock struct {
+type AtomicLock struct {
 	cache *Cache
 	name  string
 	owner string
@@ -401,14 +376,14 @@ type Lock struct {
 }
 
 // Owner returns the token that identifies this holder of the lock.
-func (l *Lock) Owner() string {
+func (l *AtomicLock) Owner() string {
 	return l.owner
 }
 
 // Acquire takes the lock, unless someone else holds it, and reports
 // whether it took it. Release a lock you take: it otherwise stays held
 // until its lifetime runs out.
-func (l *Lock) Acquire(ctx context.Context) (bool, error) {
+func (l *AtomicLock) Acquire(ctx context.Context) (bool, error) {
 	if l.ttl <= 0 {
 		return false, fmt.Errorf("cache: the lock %s was restored, so it has no lifetime to be acquired for", l.name)
 	}
@@ -419,7 +394,7 @@ func (l *Lock) Acquire(ctx context.Context) (bool, error) {
 // Block waits up to wait for the lock, and takes it. When the lock isn't
 // free in time, Block returns a [*LockTimeoutError], which responds with a
 // 423.
-func (l *Lock) Block(ctx context.Context, wait time.Duration) error {
+func (l *AtomicLock) Block(ctx context.Context, wait time.Duration) error {
 	deadline := time.Now().Add(wait)
 	for {
 		ok, err := l.Acquire(ctx)
@@ -454,27 +429,27 @@ func (l *Lock) Block(ctx context.Context, wait time.Duration) error {
 //	}
 //
 // A restored lock has no lifetime, so Refresh fails for it, as
-// [Lock.Acquire] does.
-func (l *Lock) Refresh(ctx context.Context) (bool, error) {
+// [AtomicLock.Acquire] does.
+func (l *AtomicLock) Refresh(ctx context.Context) (bool, error) {
 	return l.Acquire(ctx)
 }
 
 // Release releases the lock when this owner holds it, and reports whether
 // it did. It ignores ctx's cancellation, so a deferred Release still
 // releases the lock after the client disconnects.
-func (l *Lock) Release(ctx context.Context) (bool, error) {
+func (l *AtomicLock) Release(ctx context.Context) (bool, error) {
 	return l.cache.store.ReleaseLock(context.WithoutCancel(ctx), l.cache.prefix+l.name, l.owner)
 }
 
-// ForceRelease releases the lock, whoever holds it. Like [Lock.Release],
+// ForceRelease releases the lock, whoever holds it. Like [AtomicLock.Release],
 // it ignores ctx's cancellation.
-func (l *Lock) ForceRelease(ctx context.Context) error {
+func (l *AtomicLock) ForceRelease(ctx context.Context) error {
 	_, err := l.cache.store.ReleaseLock(context.WithoutCancel(ctx), l.cache.prefix+l.name, "")
 
 	return err
 }
 
-// LockTimeoutError is the error of a [Lock.Block] that gave up waiting. It
+// LockTimeoutError is the error of a [AtomicLock.Block] that gave up waiting. It
 // responds with a 423.
 type LockTimeoutError struct {
 	Name string

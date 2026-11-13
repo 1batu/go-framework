@@ -617,23 +617,20 @@ import (
 	"context"
 	"errors"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/rate"
 )
 
-func MailRateLimit(app *laravel.App) queue.Middleware {
-	return func(ctx context.Context, next func(ctx context.Context) error) error {
-		_, err := rate.Attempt(ctx, app.Cache(), "mail", rate.PerSecond(14))
-		if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
-			return queue.Release(tooMany.RetryAfter)
-		}
-		if err != nil {
-			return err
-		}
-
-		return next(ctx)
+func MailRateLimit(ctx context.Context, next func(ctx context.Context) error) error {
+	_, err := rate.Attempt(ctx, "mail", rate.PerSecond(14))
+	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
+		return queue.Release(tooMany.RetryAfter)
 	}
+	if err != nil {
+		return err
+	}
+
+	return next(ctx)
 }
 ```
 
@@ -645,11 +642,11 @@ type SendNewsletter struct {
 }
 
 func (SendNewsletter) Middleware(app *laravel.App) []queue.Middleware {
-	return []queue.Middleware{SkipUnverifiedUsers, MailRateLimit(app)}
+	return []queue.Middleware{SkipUnverifiedUsers, MailRateLimit}
 }
 ```
 
-`Middleware` receives the application, as `Handle` does, so pass it to the middleware that need it. A middleware may also return `queue.Delete()` or `queue.Fail(err)` instead of calling `next`, and it may handle the error that `next` returns, such as by releasing the job instead of failing it.
+`Middleware` receives the application, as `Handle` does. A middleware may also return `queue.Delete()` or `queue.Fail(err)` instead of calling `next`, and it may handle the error that `next` returns, such as by releasing the job instead of failing it.
 
 <a name="job-chains"></a>
 ## Job chains

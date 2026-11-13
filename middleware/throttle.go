@@ -48,7 +48,7 @@ func (m Throttle) Handle(r *web.Request, next web.Next) *web.Response {
 		limit = rate.PerMinute(60)
 	}
 
-	quota, err := rate.Attempt(r.Context(), r.Cache(), m.key(r, limit), limit, m.And...)
+	quota, err := rate.Attempt(r, m.key(r, limit), limit, m.And...)
 	if err != nil {
 		return web.Fail(err)
 	}

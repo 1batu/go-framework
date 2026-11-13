@@ -120,7 +120,7 @@ type Options struct {
 	// EventFake records the events the application dispatches in place of
 	// running their listeners, in tests. eventtest.Fake sets it.
 	EventFake event.Fake
-	// Features are the application's feature flags, which r.Features()
+	// Features are the application's feature flags, which feature.Active
 	// checks and feature:purge keeps when it's given --except-defined. The
 	// skeleton lists them in features.All.
 	Features []feature.Definition
@@ -475,28 +475,6 @@ func (a *App) Config() *config.Config {
 // receive a context that carries it already.
 func (a *App) Context(ctx context.Context) context.Context {
 	return a.kernel.Context(ctx)
-}
-
-// Redis returns the client of the application's Redis connection named
-// name, for code that runs outside a request, such as a command or a job.
-// Handlers use [web.Request.Redis]. It panics when config.Redis.Connections
-// has no connection named name, or when the connection's URL is invalid.
-func (a *App) Redis(name string) *redis.Client {
-	return a.kernel.RedisClient(name)
-}
-
-// Cache returns the application's cache, for code that runs outside a
-// request, such as a command. Handlers use [web.Request.Cache].
-func (a *App) Cache() *cache.Cache {
-	return a.kernel.Cache
-}
-
-// Features returns the application's feature flags, for code that runs
-// outside a request, such as a command. Each call returns features that
-// remember the values they read, so take one for a unit of work. Handlers
-// use [web.Request.Features].
-func (a *App) Features() *feature.Features {
-	return a.kernel.Features.Fresh()
 }
 
 // Close exports the spans still waiting, within five seconds, and closes

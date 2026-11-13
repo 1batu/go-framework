@@ -186,7 +186,7 @@ Errors: web.Errors{
 <a name="limiting-your-own-code"></a>
 ## Limiting your own code
 
-The functions in the `rate` package take the cache, a key, and a `rate.Limit`. The key may be any string you choose that names what you're limiting, such as `comments:` and the user's ID.
+The functions in the `rate` package take a context, a key, and a `rate.Limit`, and count in the cache of the application that the context carries. In a handler, pass the request. The key may be any string you choose that names what you're limiting, such as `comments:` and the user's ID.
 
 `rate.Attempt` counts an attempt. It returns the quota that's left when the attempt is within the limit, or a `*rate.TooManyAttempts` when it isn't. Pass that error to `web.Fail`, and the client gets the same `429` that `Throttle` responds with.
 
@@ -207,7 +207,7 @@ import (
 func Store(r *web.Request) *web.Response {
 	userID, _ := session.Value[int64](r.Session(), "user_id")
 
-	_, err := rate.Attempt(r.Context(), r.Cache(), fmt.Sprintf("comments:%d", userID), rate.PerMinute(5))
+	_, err := rate.Attempt(r, fmt.Sprintf("comments:%d", userID), rate.PerMinute(5))
 	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
 		return web.Fail(tooMany.On("body", "You're commenting too often. Try again in :seconds seconds."))
 	}
@@ -265,20 +265,20 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	key := "login:" + strings.ToLower(form.Email) + "|" + r.IP()
-	if _, err := rate.Check(r.Context(), r.Cache(), key, failedLogins); err != nil {
+	if _, err := rate.Check(r, key, failedLogins); err != nil {
 		return web.Fail(err)
 	}
 
 	if err := auth.Attempt(r, form.Email, form.Password, false); err != nil {
 		if _, failed := errors.AsType[*web.InputError](err); failed {
-			if hitErr := rate.Hit(r.Context(), r.Cache(), key, failedLogins); hitErr != nil {
+			if hitErr := rate.Hit(r, key, failedLogins); hitErr != nil {
 				return web.Fail(hitErr)
 			}
 		}
 		return web.Fail(err)
 	}
 
-	if err := rate.Clear(r.Context(), r.Cache(), key, failedLogins); err != nil {
+	if err := rate.Clear(r, key, failedLogins); err != nil {
 		return web.Fail(err)
 	}
 
@@ -314,7 +314,7 @@ func (SendNewsletter) JobOptions() queue.Options {
 }
 
 func (j SendNewsletter) Handle(ctx context.Context, app *laravel.App) error {
-	_, err := rate.Attempt(ctx, app.Cache(), "newsletter", rate.PerSecond(14))
+	_, err := rate.Attempt(ctx, "newsletter", rate.PerSecond(14))
 	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
 		return queue.Release(tooMany.RetryAfter)
 	}
