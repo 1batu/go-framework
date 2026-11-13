@@ -963,6 +963,8 @@ type Post struct {
 	PublishedAt *time.Time
 	ArchivedAt  time.Time
 	User        *User ` + "`model:\"belongs_to\"`" + `
+	EditorID    *int64
+	Editor      *User ` + "`model:\"belongs_to\"`" + `
 	OwnerType   string
 	OwnerID     int64
 	Owner       Owner ` + "`model:\"morph_to\"`" + `
@@ -970,6 +972,16 @@ type Post struct {
 	UpdatedAt   time.Time
 }
 `,
+		"models/image.go": `package models
+
+type Image struct {
+	ID       int64
+	Path     string
+	VideoID  int64
+	Video    Video ` + "`model:\"belongs_to\"`" + `
+}
+`,
+		"database/factories/user.go": "package factories\n\nvar User = 1\n",
 	}
 	for name, contents := range files {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
@@ -1007,10 +1019,19 @@ var Post = factory.New(func(fake *factory.Faker) models.Post {
 		Featured:    fake.Boolean(50),
 		ArchivedAt:  fake.Past(365 * 24 * time.Hour),
 	}
-})
+}).For("user", User)
 `
 	if string(source) != want {
 		t.Errorf("make:factory wrote:\n%s\nwant:\n%s", source, want)
+	}
+
+	_, stderr, err := runCommand(t, app, "make:factory", "Image")
+	if err != nil || !strings.Contains(stderr, "There's no `Video` factory yet, so the factory doesn't create a `video` for each image. Run `make:factory Video`, then add `.For(\"video\", Video)` to the factory.") {
+		t.Errorf("make:factory for a model without its parent's factory printed %q with error %v", stderr, err)
+	}
+	image, err := os.ReadFile(filepath.Join(dir, "database", "factories", "image.go"))
+	if err != nil || !strings.Contains(string(image), "// Image makes an image with fake values.") || strings.Contains(string(image), ".For(") {
+		t.Errorf("make:factory wrote the image factory:\n%s", image)
 	}
 
 	if _, _, err := runCommand(t, app, "make:factory", "Post"); err == nil || err.Error() != "a factory already exists in `database/factories/post.go`" {

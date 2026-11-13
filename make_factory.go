@@ -60,12 +60,25 @@ func (a *App) makeFactory(c *console.Console, name string) error {
 	if err != nil {
 		return err
 	}
-	fields, err := modelFields(filepath.Join(base, modelsDir), name)
+	model, err := findModel(filepath.Join(base, modelsDir), name)
 	if err != nil {
 		return err
 	}
 
 	dir := filepath.Join(base, factoriesDir)
+	existing, err := factoryNames(dir)
+	if err != nil {
+		return err
+	}
+	var parents, missing []factoryParent
+	for _, parent := range requiredParents(model) {
+		if existing[parent.model] {
+			parents = append(parents, parent)
+		} else {
+			missing = append(missing, parent)
+		}
+	}
+
 	display := filepath.ToSlash(filepath.Join(factoriesDir, file+".go"))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -77,12 +90,16 @@ func (a *App) makeFactory(c *console.Console, name string) error {
 	if err != nil {
 		return err
 	}
-	_, err = out.Write(factoryStub(module, name, fields))
+	_, err = out.Write(factoryStub(module, name, factoryFields(model), parents))
 	if err := errors.Join(err, out.Close()); err != nil {
 		return err
 	}
 
 	c.Success("Factory created at `" + display + "`.")
+	for _, parent := range missing {
+		c.Warnf("There's no `%[2]s` factory yet, so the factory doesn't create a `%[1]s` for each %[3]s. Run `make:factory %[2]s`, then add `.For(%[1]q, %[2]s)` to the factory.",
+			parent.relation, parent.model, strings.ReplaceAll(str.Snake(name), "_", " "))
+	}
 
 	return nil
 }
@@ -112,9 +129,8 @@ type factoryField struct {
 	name, value string
 }
 
-// modelFields returns the fields of the struct called name in the package
-// in dir that a new factory fills.
-func modelFields(dir, name string) ([]factoryField, error) {
+// findModel returns the struct called name in the package in dir.
+func findModel(dir, name string) (*ast.StructType, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
@@ -128,7 +144,7 @@ func modelFields(dir, name string) ([]factoryField, error) {
 			return nil, fmt.Errorf("`%s` can't be read: %w", filepath.ToSlash(filepath.Join(modelsDir, filepath.Base(path))), err)
 		}
 		if model := findStruct(parsed, name); model != nil {
-			return factoryFields(model), nil
+			return model, nil
 		}
 	}
 
@@ -250,13 +266,101 @@ func fakeText(column string) string {
 	return "fake.Word()"
 }
 
+// A factoryParent is a belongs_to relationship whose foreign key can't be
+// NULL, so each model a factory creates needs a parent from the related
+// model's factory.
+type factoryParent struct {
+	relation, model string
+}
+
+// requiredParents returns the belongs_to relationships of model whose
+// foreign key field isn't a pointer.
+func requiredParents(model *ast.StructType) []factoryParent {
+	columns := map[string]ast.Expr{}
+	for _, field := range model.Fields.List {
+		column := ""
+		if field.Tag != nil {
+			column, _, _ = strings.Cut(reflect.StructTag(strings.Trim(field.Tag.Value, "`")).Get("db"), ",")
+		}
+		for _, name := range field.Names {
+			if column == "" || len(field.Names) > 1 {
+				columns[db.ColumnName(name.Name)] = field.Type
+			} else {
+				columns[column] = field.Type
+			}
+		}
+	}
+
+	var parents []factoryParent
+	for _, field := range model.Fields.List {
+		if field.Tag == nil {
+			continue
+		}
+		kind, options, _ := strings.Cut(reflect.StructTag(strings.Trim(field.Tag.Value, "`")).Get("model"), ",")
+		if kind != "belongs_to" {
+			continue
+		}
+		related := strings.TrimPrefix(types.ExprString(field.Type), "*")
+		for _, name := range field.Names {
+			relation := str.Snake(name.Name)
+			foreignKey := relation + "_id"
+			for option := range strings.SplitSeq(options, ",") {
+				if key, ok := strings.CutPrefix(option, "foreign_key="); ok {
+					foreignKey = key
+				}
+			}
+			if typ, ok := columns[foreignKey]; ok {
+				if _, nullable := typ.(*ast.StarExpr); !nullable {
+					parents = append(parents, factoryParent{relation, related})
+				}
+			}
+		}
+	}
+
+	return parents
+}
+
+// factoryNames returns the names of the package-level variables in the
+// factories in dir, such as User.
+func factoryNames(dir string) (map[string]bool, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]bool{}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, fmt.Errorf("`%s` can't be read: %w", filepath.ToSlash(filepath.Join(factoriesDir, filepath.Base(path))), err)
+		}
+		for _, decl := range parsed.Decls {
+			if decl, ok := decl.(*ast.GenDecl); ok && decl.Tok == token.VAR {
+				for _, spec := range decl.Specs {
+					for _, name := range spec.(*ast.ValueSpec).Names {
+						names[name.Name] = true
+					}
+				}
+			}
+		}
+	}
+
+	return names, nil
+}
+
 // factoryStub returns a new factory's source.
-func factoryStub(module, name string, fields []factoryField) []byte {
+func factoryStub(module, name string, fields []factoryField, parents []factoryParent) []byte {
 	var values strings.Builder
 	usesTime := false
 	for _, field := range fields {
 		fmt.Fprintf(&values, "\t\t%s: %s,\n", field.name, field.value)
 		usesTime = usesTime || strings.Contains(field.value, "time.")
+	}
+	var chain strings.Builder
+	for _, parent := range parents {
+		fmt.Fprintf(&chain, ".For(%q, %s)", parent.relation, parent.model)
 	}
 	imports := `"github.com/laravel/go-framework/factory"`
 	if usesTime {
@@ -271,12 +375,12 @@ import (
 	%q
 )
 
-// %[3]s makes a %[4]s with fake values.
+// %[3]s makes %[4]s with fake values.
 var %[3]s = factory.New(func(fake *factory.Faker) models.%[3]s {
 	return models.%[3]s{
 %[5]s	}
-})
-`, imports, module+"/"+modelsDir, name, strings.ReplaceAll(str.Snake(name), "_", " "), values.String())
+})%[6]s
+`, imports, module+"/"+modelsDir, name, article(strings.ReplaceAll(str.Snake(name), "_", " ")), values.String(), chain.String())
 
 	formatted, err := format.Source([]byte(source))
 	if err != nil {
@@ -284,4 +388,13 @@ var %[3]s = factory.New(func(fake *factory.Faker) models.%[3]s {
 	}
 
 	return formatted
+}
+
+// article puts "a" or "an" before a noun, as in "an incident".
+func article(noun string) string {
+	if strings.ContainsRune("aeio", rune(noun[0])) {
+		return "an " + noun
+	}
+
+	return "a " + noun
 }
