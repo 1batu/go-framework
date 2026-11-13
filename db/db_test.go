@@ -54,7 +54,7 @@ func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 			}
 			t.Cleanup(func() { _ = conn.Close() })
 
-			ctx := t.Context()
+			ctx := conn.Context(t.Context())
 			for _, statement := range schema(conn.Dialect()) {
 				if _, err := conn.Exec(ctx, statement); err != nil {
 					t.Fatalf("%s: %v", statement, err)
@@ -76,7 +76,7 @@ var published = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 func insert(t *testing.T, conn *db.DB, table string, values db.Values) int64 {
 	t.Helper()
 
-	id, err := conn.Table(table).InsertGetID(t.Context(), values)
+	id, err := db.Table(table).On(conn).InsertGetID(t.Context(), values)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,8 +112,9 @@ type Post struct {
 
 func TestRawQueriesBindQuestionMarksOnEveryDatabase(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
 		var titles []string
-		err := conn.Select(t.Context(), &titles, "select title from dbtest_posts where votes > ? and title <> ? order by votes", 10, "Draft")
+		err := db.Select(ctx, &titles, "select title from dbtest_posts where votes > ? and title <> ? order by votes", 10, "Draft")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,14 +124,14 @@ func TestRawQueriesBindQuestionMarksOnEveryDatabase(t *testing.T) {
 
 		// A ? inside quotes isn't a placeholder.
 		var count int64
-		if err := conn.SelectOne(t.Context(), &count, "select count(*) from dbtest_posts where title <> 'why?' and votes > ?", 10); err != nil || count != 3 {
+		if err := db.SelectOne(ctx, &count, "select count(*) from dbtest_posts where title <> 'why?' and votes > ?", 10); err != nil || count != 3 {
 			t.Errorf("counted %d (%v), want 3", count, err)
 		}
 
 		// ?? is a literal question mark, such as PostgreSQL's jsonb ? operator.
 		if conn.Dialect() == db.Postgres {
 			var has bool
-			if err := conn.SelectOne(t.Context(), &has, `select '{"a": 1}'::jsonb ?? ?`, "a"); err != nil || !has {
+			if err := db.SelectOne(ctx, &has, `select '{"a": 1}'::jsonb ?? ?`, "a"); err != nil || !has {
 				t.Errorf("jsonb ?? returned %v (%v), want true", has, err)
 			}
 		}
@@ -140,7 +141,7 @@ func TestRawQueriesBindQuestionMarksOnEveryDatabase(t *testing.T) {
 func TestRowsScanIntoStructsBySnakeCaseColumns(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		var posts []Post
-		if err := conn.Table("dbtest_posts").OrderBy("id").Get(t.Context(), &posts); err != nil {
+		if err := db.Table("dbtest_posts").On(conn).OrderBy("id").Get(t.Context(), &posts); err != nil {
 			t.Fatal(err)
 		}
 		if len(posts) != 3 {
@@ -163,7 +164,7 @@ func TestRowsScanIntoStructsBySnakeCaseColumns(t *testing.T) {
 			Skipped string `db:"-"`
 		}
 		var renamed Renamed
-		if err := conn.Table("dbtest_posts").Where("title", "=", "Popular").First(t.Context(), &renamed); err != nil {
+		if err := db.Table("dbtest_posts").On(conn).Where("title", "=", "Popular").First(t.Context(), &renamed); err != nil {
 			t.Fatal(err)
 		}
 		if renamed.Heading != "Popular" || renamed.Skipped != "" {
@@ -175,7 +176,7 @@ func TestRowsScanIntoStructsBySnakeCaseColumns(t *testing.T) {
 			*Counts
 		}
 		var embedded []Embedded
-		if err := conn.Table("dbtest_posts").OrderBy("id").Get(t.Context(), &embedded); err != nil {
+		if err := db.Table("dbtest_posts").On(conn).OrderBy("id").Get(t.Context(), &embedded); err != nil {
 			t.Fatal(err)
 		}
 		if len(embedded) != 3 || embedded[1].ID != posts[1].ID || embedded[1].Title != "Popular" || embedded[1].Counts == nil || embedded[1].Votes != 99 {
@@ -193,17 +194,17 @@ func TestAFieldWithoutAColumnFailsAQueryThatReadsEveryColumn(t *testing.T) {
 		}
 
 		var rows []Misspelled
-		err := conn.Table("dbtest_posts").OrderBy("id").Get(t.Context(), &rows)
+		err := db.Table("dbtest_posts").On(conn).OrderBy("id").Get(t.Context(), &rows)
 		if err == nil || !strings.Contains(err.Error(), "dbtest_posts has no column heading for Misspelled.Heading") {
 			t.Errorf("select * into a struct with an extra field returned %v, want an error naming the field", err)
 		}
 		var row Misspelled
-		err = conn.Table("dbtest_posts").Select("dbtest_posts.*").Where("title", "=", "Hello").First(t.Context(), &row)
+		err = db.Table("dbtest_posts").On(conn).Select("dbtest_posts.*").Where("title", "=", "Hello").First(t.Context(), &row)
 		if err == nil || !strings.Contains(err.Error(), "Misspelled.Heading") {
 			t.Errorf("select posts.* into a struct with an extra field returned %v, want an error naming the field", err)
 		}
 
-		if err := conn.Table("dbtest_posts").Select("id", "title").OrderBy("id").Get(t.Context(), &rows); err != nil || len(rows) != 3 || rows[0].Title != "Hello" {
+		if err := db.Table("dbtest_posts").On(conn).Select("id", "title").OrderBy("id").Get(t.Context(), &rows); err != nil || len(rows) != 3 || rows[0].Title != "Hello" {
 			t.Errorf("a select that names its columns returned %+v (%v), want the rows with Heading left empty", rows, err)
 		}
 		if err := conn.SelectOne(t.Context(), &row, "select * from dbtest_posts where title = ?", "Hello"); err != nil || row.Title != "Hello" {
@@ -214,9 +215,9 @@ func TestAFieldWithoutAColumnFailsAQueryThatReadsEveryColumn(t *testing.T) {
 
 func TestLimitPerLimitsEachGroupOfRows(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		// Hello and Popular share a published_at, and Draft has none.
-		top := conn.Table("dbtest_posts").OrderByDesc("votes").Limit(1).LimitPer("published_at")
+		top := db.Table("dbtest_posts").On(conn).OrderByDesc("votes").Limit(1).LimitPer("published_at")
 
 		var titles []string
 		if err := top.Pluck(ctx, "title", &titles); err != nil {
@@ -231,7 +232,7 @@ func TestLimitPerLimitsEachGroupOfRows(t *testing.T) {
 		}
 
 		var second []post
-		if err := conn.Table("dbtest_posts").OrderByDesc("votes").Offset(1).LimitPer("published_at").Get(ctx, &second); err != nil {
+		if err := db.Table("dbtest_posts").On(conn).OrderByDesc("votes").Offset(1).LimitPer("published_at").Get(ctx, &second); err != nil {
 			t.Fatal(err)
 		}
 		if len(second) != 1 || second[0].Title != "Hello" {
@@ -252,7 +253,7 @@ type Counts struct {
 func TestMissingRowsAreNotFoundErrors(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		var post Post
-		err := conn.Table("dbtest_posts").Find(t.Context(), &post, 999_999)
+		err := db.Table("dbtest_posts").On(conn).Find(t.Context(), &post, 999_999)
 
 		notFound, ok := errors.AsType[*db.NotFoundError](err)
 		if !ok || notFound.StatusCode() != 404 || notFound.Table != "dbtest_posts" {
@@ -262,7 +263,7 @@ func TestMissingRowsAreNotFoundErrors(t *testing.T) {
 			t.Error("errors.Is doesn't match the NotFoundError with sql.ErrNoRows")
 		}
 
-		err = conn.Table("dbtest_posts").Where("votes", ">", 0).Sole(t.Context(), &post)
+		err = db.Table("dbtest_posts").On(conn).Where("votes", ">", 0).Sole(t.Context(), &post)
 		if _, ok := errors.AsType[*db.MultipleRowsError](err); !ok {
 			t.Errorf("Sole over three rows returned %v, want a MultipleRowsError", err)
 		}
@@ -271,8 +272,8 @@ func TestMissingRowsAreNotFoundErrors(t *testing.T) {
 
 func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
-		posts := conn.Table("dbtest_posts")
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn)
 
 		var titles []string
 		err := posts.
@@ -296,7 +297,7 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			"empty in":       posts.WhereIn("title", []string{}),
 			"empty not in":   posts.WhereNotIn("title", []string{}),
 			"between":        posts.WhereBetween("votes", 12, 99),
-			"subquery":       posts.WhereIn("user_id", conn.Table("dbtest_users").Select("id").Where("name", "=", "Taylor")),
+			"subquery":       posts.WhereIn("user_id", db.Table("dbtest_users").On(conn).Select("id").Where("name", "=", "Taylor")),
 			"offset only":    posts.OrderBy("id").Offset(1),
 			"limit, offset":  posts.OrderBy("id").Limit(2).Offset(2),
 			"limit zero":     posts.Limit(0),
@@ -336,7 +337,7 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			Name  string
 			Title string
 		}
-		err = conn.Table("dbtest_posts as p").
+		err = db.Table("dbtest_posts as p").On(conn).
 			Join("dbtest_users as u", "u.id", "=", "p.user_id").
 			Select("u.name", "p.title").
 			Where("p.votes", "=", 99).
@@ -364,8 +365,8 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 
 func TestFindAndChunkingKeepTheQuerysOrWhere(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
-		unpopular := conn.Table("dbtest_posts").Where("votes", "<", 50).OrWhere("votes", ">", 400)
+		ctx := conn.Context(t.Context())
+		unpopular := db.Table("dbtest_posts").On(conn).Where("votes", "<", 50).OrWhere("votes", ">", 400)
 
 		var titles []string
 		for page, err := range unpopular.ChunkByID[Post](ctx, 1, "id") {
@@ -382,7 +383,7 @@ func TestFindAndChunkingKeepTheQuerysOrWhere(t *testing.T) {
 		}
 
 		var popular Post
-		if err := conn.Table("dbtest_posts").Where("title", "=", "Popular").First(ctx, &popular); err != nil {
+		if err := db.Table("dbtest_posts").On(conn).Where("title", "=", "Popular").First(ctx, &popular); err != nil {
 			t.Fatal(err)
 		}
 		var found Post
@@ -395,8 +396,8 @@ func TestFindAndChunkingKeepTheQuerysOrWhere(t *testing.T) {
 
 func TestTheBuilderWrites(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
-		users := conn.Table("dbtest_users")
+		ctx := conn.Context(t.Context())
+		users := db.Table("dbtest_users").On(conn)
 
 		if err := users.Insert(ctx, db.Values{"name": "Abigail", "email": "abigail@laravel.com"}, db.Values{"name": "Jess", "email": "jess@laravel.com"}); err != nil {
 			t.Fatal(err)
@@ -441,7 +442,7 @@ func TestTheBuilderWrites(t *testing.T) {
 			t.Errorf("an update that writes the row's own values counted %d (%v), want 1", changed, err)
 		}
 
-		posts := conn.Table("dbtest_posts")
+		posts := db.Table("dbtest_posts").On(conn)
 		changed, err = posts.Where("title", "=", "Hello").Update(ctx, db.Values{"votes": db.Raw("votes * ?", 2), "body": "Hi"})
 		if err != nil || changed != 1 {
 			t.Fatalf("Update changed %d (%v), want 1", changed, err)
@@ -469,8 +470,8 @@ func TestTheBuilderWrites(t *testing.T) {
 
 func TestChunkingByIDSurvivesDeletingTheRowsItReads(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
-		users := conn.Table("dbtest_users")
+		ctx := conn.Context(t.Context())
+		users := db.Table("dbtest_users").On(conn)
 		for _, name := range []string{"a", "b", "c", "d", "e"} {
 			if err := users.Insert(ctx, db.Values{"name": name, "email": name + "@example.com"}); err != nil {
 				t.Fatal(err)
@@ -502,26 +503,26 @@ func TestChunkingByIDSurvivesDeletingTheRowsItReads(t *testing.T) {
 
 func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		titles := func(conn *db.DB) []string {
 			var titles []string
-			if err := conn.Table("dbtest_posts").OrderBy("id").Pluck(ctx, "title", &titles); err != nil {
+			if err := db.Table("dbtest_posts").On(conn).OrderBy("id").Pluck(ctx, "title", &titles); err != nil {
 				t.Fatal(err)
 			}
 			return titles
 		}
 		rename := func(conn *db.DB, from, to string) error {
-			_, err := conn.Table("dbtest_posts").Where("title", "=", from).Update(ctx, db.Values{"title": to})
+			_, err := db.Table("dbtest_posts").On(conn).Where("title", "=", from).Update(ctx, db.Values{"title": to})
 			return err
 		}
 
 		failed := errors.New("failed")
-		err := conn.Transaction(ctx, func(tx *db.DB) error {
-			if err := rename(tx, "Hello", "Hi"); err != nil {
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			if err := rename(db.From(ctx), "Hello", "Hi"); err != nil {
 				return err
 			}
-			inner := tx.Transaction(ctx, func(tx *db.DB) error {
-				if err := rename(tx, "Draft", "Gone"); err != nil {
+			inner := db.Transaction(ctx, func(ctx context.Context) error {
+				if err := rename(db.From(ctx), "Draft", "Gone"); err != nil {
 					return err
 				}
 				return failed
@@ -538,8 +539,8 @@ func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 			t.Errorf("after a committed transaction with a failed savepoint (-want +got):\n%s", diff)
 		}
 
-		err = conn.Transaction(ctx, func(tx *db.DB) error {
-			if err := rename(tx, "Hi", "Rolled back"); err != nil {
+		err = db.Transaction(ctx, func(ctx context.Context) error {
+			if err := rename(db.From(ctx), "Hi", "Rolled back"); err != nil {
 				return err
 			}
 			return failed
@@ -550,8 +551,8 @@ func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 
 		func() {
 			defer func() { _ = recover() }()
-			_ = conn.Transaction(ctx, func(tx *db.DB) error {
-				_ = rename(tx, "Hi", "Panicked")
+			_ = db.Transaction(ctx, func(ctx context.Context) error {
+				_ = rename(db.From(ctx), "Hi", "Panicked")
 				panic("boom")
 			})
 		}()
@@ -575,24 +576,65 @@ func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 	})
 }
 
+func TestAQueryOnAnEndedTransactionSaysTheWorkOutlivedIt(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		count := func(ctx context.Context) error {
+			_, err := db.Table("dbtest_posts").Count(ctx)
+			return err
+		}
+
+		var committed, released, rolledBack context.Context
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			committed = ctx
+			if err := db.Transaction(ctx, func(ctx context.Context) error {
+				released = ctx
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := count(released); !errors.Is(err, db.ErrTransactionEnded) {
+				t.Errorf("a query on a released savepoint returned %v, want ErrTransactionEnded", err)
+			}
+			return count(ctx)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Transaction(ctx, func(ctx context.Context) error {
+			rolledBack = ctx
+			return errors.New("declined")
+		})
+
+		for name, leaked := range map[string]context.Context{"committed": committed, "rolled back": rolledBack} {
+			if err := count(leaked); !errors.Is(err, db.ErrTransactionEnded) {
+				t.Errorf("a query on a %s transaction returned %v, want ErrTransactionEnded", name, err)
+			}
+			if err := count(db.Outside(leaked)); err != nil {
+				t.Errorf("a query outside a %s transaction returned %v, want it to run on the connection", name, err)
+			}
+		}
+	})
+}
+
 func TestOnlyTheOutermostTransactionRetriesADeadlock(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		attempts := 0
-		deadlock := func(*db.DB) error {
+		deadlock := func(context.Context) error {
 			attempts++
 			return &db.QueryError{SQL: "update dbtest_posts set votes = 1", Err: errors.New("deadlock"), Failure: db.Deadlock}
 		}
 
-		if err := conn.TransactionWithAttempts(ctx, 3, deadlock); db.FailureOf(err) != db.Deadlock || attempts != 3 {
+		if err := db.TransactionWithAttempts(ctx, 3, deadlock); db.FailureOf(err) != db.Deadlock || attempts != 3 {
 			t.Errorf("the transaction ran %d times and returned %v, want 3 runs and the deadlock", attempts, err)
 		}
 
 		// MySQL rolls back the whole transaction on a deadlock, so a
 		// savepoint that ran again would write outside any transaction.
 		attempts = 0
-		err := conn.Transaction(ctx, func(tx *db.DB) error {
-			return tx.TransactionWithAttempts(ctx, 3, deadlock)
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			return db.TransactionWithAttempts(ctx, 3, deadlock)
 		})
 		if db.FailureOf(err) != db.Deadlock || attempts != 1 {
 			t.Errorf("the savepoint ran %d times and returned %v, want 1 run and the deadlock", attempts, err)
@@ -605,9 +647,9 @@ func TestSkipLockedClaimsRowsThatNoOtherTransactionLocked(t *testing.T) {
 		if conn.Dialect() == db.SQLite {
 			t.Skip("SQLite has no row locks")
 		}
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		posts := func(tx *db.DB) *db.Query {
-			return tx.Table("dbtest_posts").OrderBy("id")
+			return db.Table("dbtest_posts").On(tx).OrderBy("id")
 		}
 
 		worker, err := conn.Begin(ctx)
@@ -651,7 +693,7 @@ func TestToSQLWritesEachDialect(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sql, args, err := conn.Table("users as u").
+		sql, args, err := db.Table("users as u").On(conn).
 			Select("u.name").
 			Where("u.votes", ">", 100).
 			Where("u.email", "LIKE", "%@laravel.com").
@@ -659,7 +701,7 @@ func TestToSQLWritesEachDialect(t *testing.T) {
 			Limit(10).
 			Offset(5).
 			LockForUpdate().
-			ToSQL()
+			ToSQL(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -733,7 +775,7 @@ func TestQueriesWithoutADatabaseExplainWhy(t *testing.T) {
 		conn := db.Unavailable(errors.New("set DATABASE_URL"))
 
 		var titles []string
-		err := conn.Table("posts").Pluck(context.Background(), "title", &titles)
+		err := db.Table("posts").On(conn).Pluck(context.Background(), "title", &titles)
 		if err == nil || err.Error() != "set DATABASE_URL" {
 			t.Errorf("got %v, want the unavailable database's error", err)
 		}
@@ -771,7 +813,7 @@ func TestTimesInAnyLocationRoundTrip(t *testing.T) {
 		}
 		local := time.Date(2026, 11, 10, 9, 0, 0, 0, chicago)
 
-		draft := conn.Table("dbtest_posts").Where("title", "=", "Draft")
+		draft := db.Table("dbtest_posts").On(conn).Where("title", "=", "Draft")
 		for _, value := range []any{local, &local, sql.NullTime{Time: local, Valid: true}} {
 			if _, err := draft.Update(t.Context(), db.Values{"published_at": value}); err != nil {
 				t.Fatal(err)
@@ -798,7 +840,7 @@ func TestTimesInAnyLocationRoundTrip(t *testing.T) {
 func TestChunkingByIDReplacesTheQuerysOrder(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		var titles []string
-		for page, err := range conn.Table("dbtest_posts").OrderByDesc("id").ChunkByID[Post](t.Context(), 2, "id") {
+		for page, err := range db.Table("dbtest_posts").On(conn).OrderByDesc("id").ChunkByID[Post](t.Context(), 2, "id") {
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -814,7 +856,7 @@ func TestChunkingByIDReplacesTheQuerysOrder(t *testing.T) {
 
 func TestAfterCommitWaitsForTheOutermostCommit(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		var ran []string
 		record := func(name string) func(context.Context) error {
 			return func(context.Context) error {
@@ -824,22 +866,22 @@ func TestAfterCommitWaitsForTheOutermostCommit(t *testing.T) {
 		}
 		failed := errors.New("failed")
 
-		if err := conn.AfterCommit(ctx, record("outside")); err != nil {
+		if err := db.AfterCommit(ctx, record("outside")); err != nil {
 			t.Fatal(err)
 		}
-		if err := conn.AfterCommit(ctx, func(context.Context) error { return failed }); !errors.Is(err, failed) {
+		if err := db.AfterCommit(ctx, func(context.Context) error { return failed }); !errors.Is(err, failed) {
 			t.Errorf("outside a transaction, AfterCommit returned %v, want fn's error", err)
 		}
 
-		err := conn.Transaction(ctx, func(tx *db.DB) error {
-			if err := tx.AfterCommit(ctx, record("outer")); err != nil {
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			if err := db.AfterCommit(ctx, record("outer")); err != nil {
 				return err
 			}
-			if err := tx.Transaction(ctx, func(tx *db.DB) error { return tx.AfterCommit(ctx, record("released savepoint")) }); err != nil {
+			if err := db.Transaction(ctx, func(ctx context.Context) error { return db.AfterCommit(ctx, record("released savepoint")) }); err != nil {
 				return err
 			}
-			_ = tx.Transaction(ctx, func(tx *db.DB) error {
-				if err := tx.AfterCommit(ctx, record("rolled-back savepoint")); err != nil {
+			_ = db.Transaction(ctx, func(ctx context.Context) error {
+				if err := db.AfterCommit(ctx, record("rolled-back savepoint")); err != nil {
 					return err
 				}
 				return failed
@@ -847,13 +889,13 @@ func TestAfterCommitWaitsForTheOutermostCommit(t *testing.T) {
 			if len(ran) != 1 {
 				t.Errorf("before the commit, ran %v", ran)
 			}
-			return tx.AfterCommit(ctx, record("after the savepoints"))
+			return db.AfterCommit(ctx, record("after the savepoints"))
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		_ = conn.Transaction(ctx, func(tx *db.DB) error {
-			if err := tx.AfterCommit(ctx, record("rolled-back transaction")); err != nil {
+		_ = db.Transaction(ctx, func(ctx context.Context) error {
+			if err := db.AfterCommit(ctx, record("rolled-back transaction")); err != nil {
 				return err
 			}
 			return failed
@@ -869,7 +911,7 @@ func TestAfterCommitWaitsForTheOutermostCommit(t *testing.T) {
 		if err := tx.Rollback(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := tx.AfterCommit(ctx, record("too late")); err == nil {
+		if err := db.AfterCommit(tx.Context(ctx), record("too late")); err == nil {
 			t.Error("AfterCommit on a rolled-back transaction succeeded, want an error")
 		}
 	})
@@ -877,18 +919,18 @@ func TestAfterCommitWaitsForTheOutermostCommit(t *testing.T) {
 
 func TestAfterCommitFailuresReturnFromTheCommittedTransaction(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		failed := errors.New("the email failed")
 		skipped := true
 
-		err := conn.Transaction(ctx, func(tx *db.DB) error {
-			if _, err := tx.Table("dbtest_posts").Where("title", "=", "Hello").Update(ctx, db.Values{"title": "Committed"}); err != nil {
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			if _, err := db.Table("dbtest_posts").Where("title", "=", "Hello").Update(ctx, db.Values{"title": "Committed"}); err != nil {
 				return err
 			}
-			if err := tx.AfterCommit(ctx, func(context.Context) error { return failed }); err != nil {
+			if err := db.AfterCommit(ctx, func(context.Context) error { return failed }); err != nil {
 				return err
 			}
-			return tx.AfterCommit(ctx, func(context.Context) error {
+			return db.AfterCommit(ctx, func(context.Context) error {
 				skipped = false
 				return nil
 			})
@@ -901,7 +943,7 @@ func TestAfterCommitFailuresReturnFromTheCommittedTransaction(t *testing.T) {
 		if !skipped {
 			t.Error("the work after the failure ran, want it skipped")
 		}
-		count, err := conn.Table("dbtest_posts").Where("title", "=", "Committed").Count(ctx)
+		count, err := db.Table("dbtest_posts").On(conn).Where("title", "=", "Committed").Count(ctx)
 		if err != nil || count != 1 {
 			t.Errorf("found %d committed posts (%v), want the transaction's write kept", count, err)
 		}
@@ -910,7 +952,7 @@ func TestAfterCommitFailuresReturnFromTheCommittedTransaction(t *testing.T) {
 
 func TestAfterCommitOnACommittedCopyRunsWhenItsSavepointsAreReleased(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		tx, err := conn.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -923,11 +965,11 @@ func TestAfterCommitOnACommittedCopyRunsWhenItsSavepointsAreReleased(t *testing.
 			ran++
 			return nil
 		}
-		if err := committed.AfterCommit(ctx, count); err != nil || ran != 1 {
+		if err := db.AfterCommit(committed.Context(ctx), count); err != nil || ran != 1 {
 			t.Errorf("AfterCommit on the copy ran %d times (%v), want once at once", ran, err)
 		}
-		err = committed.Transaction(ctx, func(tx *db.DB) error {
-			if err := tx.AfterCommit(ctx, count); err != nil {
+		err = db.Transaction(committed.Context(ctx), func(ctx context.Context) error {
+			if err := db.AfterCommit(ctx, count); err != nil {
 				return err
 			}
 			if ran != 1 {
@@ -943,11 +985,11 @@ func TestAfterCommitOnACommittedCopyRunsWhenItsSavepointsAreReleased(t *testing.
 
 func TestACommittedTransactionDoesntRetryWhenItsAfterCommitWorkDeadlocks(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		attempts := 0
-		err := conn.TransactionWithAttempts(ctx, 3, func(tx *db.DB) error {
+		err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {
 			attempts++
-			return tx.AfterCommit(ctx, func(context.Context) error {
+			return db.AfterCommit(ctx, func(context.Context) error {
 				return &db.QueryError{SQL: "update dbtest_posts set votes = 1", Err: errors.New("deadlock"), Failure: db.Deadlock}
 			})
 		})

@@ -34,7 +34,7 @@ func TestHandlersEncryptColumnsWithTheApplicationsKey(t *testing.T) {
 				if err := r.Bind(&body); err != nil {
 					return web.Fail(err)
 				}
-				if err := model.Update(r.Context(), r.DB(), &vault, db.Values{"token": body.Token}); err != nil {
+				if err := model.Update(r, &vault, db.Values{"token": body.Token}); err != nil {
 					return web.Fail(err)
 				}
 
@@ -61,7 +61,7 @@ func TestHandlersEncryptColumnsWithTheApplicationsKey(t *testing.T) {
 	options.Config.Database.URL = "sqlite::memory:"
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 	vault := Vault{Token: crypt.Encrypted[string]{Value: "ghp_old"}}
-	if err := model.Create(t.Context(), client.DB(), &vault); err != nil {
+	if err := model.Create(client.Context(), &vault); err != nil {
 		t.Fatal(err)
 	}
 
@@ -72,7 +72,7 @@ func TestHandlersEncryptColumnsWithTheApplicationsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored string
-	if err := client.DB().SelectOne(t.Context(), &stored, "select token from vaults where id = ?", vault.ID); err != nil {
+	if err := db.From(client.Context()).SelectOne(t.Context(), &stored, "select token from vaults where id = ?", vault.ID); err != nil {
 		t.Fatal(err)
 	}
 	if token, err := encrypter.DecryptString(stored); err != nil || token != "ghp_new" {

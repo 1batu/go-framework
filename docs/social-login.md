@@ -88,7 +88,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func addSocialLoginToUsersTable(ctx context.Context, tx *db.DB) error {
+func addSocialLoginToUsersTable(ctx context.Context) error {
 	return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 		table.String("password").Nullable().Change()
 		table.String("provider").Nullable()
@@ -215,10 +215,10 @@ func Callback(r *web.Request) *web.Response {
 }
 
 func findOrCreateUser(r *web.Request, profile *social.Profile) (*models.User, error) {
-	ctx, conn := r.Context(), r.DB()
+	ctx := r.Context()
 	provider := string(profile.Provider)
 
-	linked, err := model.Query[models.User](conn).Where("provider", "=", provider).Where("provider_id", "=", profile.ID).First(ctx)
+	linked, err := model.Query[models.User]().Where("provider", "=", provider).Where("provider_id", "=", profile.ID).First(ctx)
 	if err == nil {
 		return &linked, nil
 	}
@@ -231,24 +231,24 @@ func findOrCreateUser(r *web.Request, profile *social.Profile) (*models.User, er
 		return nil, nil
 	}
 
-	user, err := model.Query[models.User](conn).Where("email", "=", email).First(ctx)
+	user, err := model.Query[models.User]().Where("email", "=", email).First(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		now := time.Now()
 		user = models.User{Name: cmp.Or(profile.Name, email), Email: email, EmailVerifiedAt: &now, Provider: &provider, ProviderID: &profile.ID}
 
-		return &user, model.Create(ctx, conn, &user)
+		return &user, model.Create(ctx, &user)
 	}
 	if err != nil {
 		return nil, err
 	}
 
 	if user.EmailVerifiedAt == nil {
-		if err := model.Update(ctx, conn, &user, db.Values{"password": nil, "email_verified_at": time.Now()}); err != nil {
+		if err := model.Update(ctx, &user, db.Values{"password": nil, "email_verified_at": time.Now()}); err != nil {
 			return nil, err
 		}
 	}
 	if user.Provider == nil {
-		if err := model.Update(ctx, conn, &user, db.Values{"provider": provider, "provider_id": profile.ID}); err != nil {
+		if err := model.Update(ctx, &user, db.Values{"provider": provider, "provider_id": profile.ID}); err != nil {
 			return nil, err
 		}
 	}

@@ -159,7 +159,7 @@ func (d *DatabaseStore) Get(ctx context.Context, features, scopes []string) (map
 		Scope string
 		Value string
 	}
-	err := d.conn.Table(d.table).Select("name", "scope", "value").WhereIn("name", features).WhereIn("scope", scopes).Get(ctx, &rows)
+	err := db.Table(d.table).On(d.conn).Select("name", "scope", "value").WhereIn("name", features).WhereIn("scope", scopes).Get(ctx, &rows)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func (d *DatabaseStore) Add(ctx context.Context, feature, scope string, value []
 	for range 3 {
 		now := time.Now()
 		row := db.Values{"name": feature, "scope": scope, "value": string(value), "created_at": now, "updated_at": now}
-		inserted, err := d.conn.Table(d.table).InsertOrIgnore(ctx, row)
+		inserted, err := db.Table(d.table).On(d.conn).InsertOrIgnore(ctx, row)
 		if err != nil || inserted > 0 {
 			return nil, err
 		}
@@ -199,13 +199,13 @@ func (d *DatabaseStore) Add(ctx context.Context, feature, scope string, value []
 func (d *DatabaseStore) Set(ctx context.Context, feature, scope string, value []byte) error {
 	now := time.Now()
 	row := db.Values{"name": feature, "scope": scope, "value": string(value), "created_at": now, "updated_at": now}
-	_, err := d.conn.Table(d.table).Upsert(ctx, []db.Values{row}, []string{"name", "scope"}, []string{"value", "updated_at"})
+	_, err := db.Table(d.table).On(d.conn).Upsert(ctx, []db.Values{row}, []string{"name", "scope"}, []string{"value", "updated_at"})
 
 	return err
 }
 
 func (d *DatabaseStore) UpdateAll(ctx context.Context, feature string, value []byte) error {
-	_, err := d.conn.Table(d.table).Where("name", "=", feature).Update(ctx, db.Values{"value": string(value), "updated_at": time.Now()})
+	_, err := db.Table(d.table).On(d.conn).Where("name", "=", feature).Update(ctx, db.Values{"value": string(value), "updated_at": time.Now()})
 
 	return err
 }
@@ -220,18 +220,18 @@ func (d *DatabaseStore) Purge(ctx context.Context, features ...string) error {
 	if len(features) == 0 {
 		return nil
 	}
-	_, err := d.conn.Table(d.table).WhereIn("name", features).Delete(ctx)
+	_, err := db.Table(d.table).On(d.conn).WhereIn("name", features).Delete(ctx)
 
 	return err
 }
 
 func (d *DatabaseStore) Names(ctx context.Context) ([]string, error) {
 	var names []string
-	err := d.conn.Table(d.table).Distinct().Pluck(ctx, "name", &names)
+	err := db.Table(d.table).On(d.conn).Distinct().Pluck(ctx, "name", &names)
 
 	return names, err
 }
 
 func (d *DatabaseStore) pair(feature, scope string) *db.Query {
-	return d.conn.Table(d.table).Where("name", "=", feature).Where("scope", "=", scope)
+	return db.Table(d.table).On(d.conn).Where("name", "=", feature).Where("scope", "=", scope)
 }

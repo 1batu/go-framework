@@ -92,7 +92,7 @@ func TestEveryEntryPointCarriesTheApplication(t *testing.T) {
 			return nil
 		})},
 		Commands: []laravel.Command{scopedCommand{s}},
-		Seeders: []laravel.Seeder{{Name: "scoped", Run: func(ctx context.Context, _ *laravel.App, _ *db.DB) error {
+		Seeders: []laravel.Seeder{{Name: "scoped", Run: func(ctx context.Context, _ *laravel.App) error {
 			s.record(ctx, "seeder")
 
 			return nil

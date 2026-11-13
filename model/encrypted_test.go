@@ -39,10 +39,10 @@ type Ciphertext struct {
 func encrypting(t *testing.T, conn *db.DB, key string, previous ...string) (*db.DB, *crypt.Encrypter) {
 	t.Helper()
 
-	if err := conn.Schema().DropIfExists(t.Context(), "modeltest_vaults"); err != nil {
+	if err := conn.Schema().DropIfExists(conn.Context(t.Context()), "modeltest_vaults"); err != nil {
 		t.Fatal(err)
 	}
-	err := conn.Schema().Create(t.Context(), "modeltest_vaults", func(table *db.Blueprint) {
+	err := conn.Schema().Create(conn.Context(t.Context()), "modeltest_vaults", func(table *db.Blueprint) {
 		table.ID()
 		table.Text("token")
 		table.Text("codes").Nullable()
@@ -76,7 +76,7 @@ func stored(t *testing.T, conn *db.DB, e *crypt.Encrypter, id int64) (token stri
 	t.Helper()
 
 	var row Ciphertext
-	if err := conn.SelectOne(t.Context(), &row, "select token, codes, hook from modeltest_vaults where id = ?", id); err != nil {
+	if err := conn.SelectOne(conn.Context(t.Context()), &row, "select token, codes, hook from modeltest_vaults where id = ?", id); err != nil {
 		t.Fatal(err)
 	}
 	decrypt := func(payload string) string {
@@ -100,10 +100,10 @@ func stored(t *testing.T, conn *db.DB, e *crypt.Encrypter, id int64) (token stri
 func TestEncryptedColumnsStoreCiphertextAndLoadThePlainValue(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		conn, current := encrypting(t, conn, currentKey)
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 
 		vault := Vault{Token: crypt.Encrypted[string]{Value: "ghp_secret"}, Codes: &crypt.Encrypted[[]string]{Value: []string{"7f3a", "91c2"}}}
-		if err := model.Create(ctx, conn, &vault); err != nil {
+		if err := model.Create(ctx, &vault); err != nil {
 			t.Fatal(err)
 		}
 		if vault.Token.Value != "ghp_secret" || vault.Hook != nil {
@@ -115,7 +115,7 @@ func TestEncryptedColumnsStoreCiphertextAndLoadThePlainValue(t *testing.T) {
 			t.Errorf("the row decrypts to %q, %v, and %v", token, codes, hook)
 		}
 
-		found, err := model.Find[Vault](ctx, conn, vault.ID)
+		found, err := model.Find[Vault](ctx, vault.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestEncryptedColumnsStoreCiphertextAndLoadThePlainValue(t *testing.T) {
 		}
 
 		many := []Vault{{Token: crypt.Encrypted[string]{Value: "ghp_one"}}, {Token: crypt.Encrypted[string]{Value: "ghp_two"}}}
-		if err := model.CreateMany(ctx, conn, many); err != nil {
+		if err := model.CreateMany(ctx, many); err != nil {
 			t.Fatal(err)
 		}
 		if token, _, _ := stored(t, conn, current, many[1].ID); token != "ghp_two" || many[1].Token.Value != "ghp_two" {
@@ -136,15 +136,15 @@ func TestEncryptedColumnsStoreCiphertextAndLoadThePlainValue(t *testing.T) {
 func TestWritesTakeThePlainValueOfAnEncryptedColumn(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		conn, current := encrypting(t, conn, currentKey)
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 
 		vault := Vault{Token: crypt.Encrypted[string]{Value: "ghp_old"}, Codes: &crypt.Encrypted[[]string]{Value: []string{"7f3a"}}}
-		if err := model.Create(ctx, conn, &vault); err != nil {
+		if err := model.Create(ctx, &vault); err != nil {
 			t.Fatal(err)
 		}
 
 		hook := DeployHook{URL: "https://example.com/deploy", Secret: "s3"}
-		if err := model.Update(ctx, conn, &vault, db.Values{"token": "ghp_new", "codes": nil, "hook": hook}); err != nil {
+		if err := model.Update(ctx, &vault, db.Values{"token": "ghp_new", "codes": nil, "hook": hook}); err != nil {
 			t.Fatal(err)
 		}
 		if vault.Token.Value != "ghp_new" || vault.Codes != nil || vault.Hook == nil || vault.Hook.Value != hook {
@@ -155,7 +155,7 @@ func TestWritesTakeThePlainValueOfAnEncryptedColumn(t *testing.T) {
 			t.Errorf("after Update, the row decrypts to %q, %v, and %v", token, codes, storedHook)
 		}
 
-		if _, err := model.Query[Vault](conn).Where("id", "=", vault.ID).Update(ctx, db.Values{"token": "ghp_query"}); err != nil {
+		if _, err := model.Query[Vault]().Where("id", "=", vault.ID).Update(ctx, db.Values{"token": "ghp_query"}); err != nil {
 			t.Fatal(err)
 		}
 		if token, _, _ := stored(t, conn, current, vault.ID); token != "ghp_query" {
@@ -163,14 +163,14 @@ func TestWritesTakeThePlainValueOfAnEncryptedColumn(t *testing.T) {
 		}
 
 		vault.Token.Value = "ghp_saved"
-		if err := model.Save(ctx, conn, &vault); err != nil {
+		if err := model.Save(ctx, &vault); err != nil {
 			t.Fatal(err)
 		}
 		if token, _, _ := stored(t, conn, current, vault.ID); token != "ghp_saved" || vault.Token.Value != "ghp_saved" {
 			t.Errorf("after Save, the token decrypts to %q and the model holds %q", token, vault.Token.Value)
 		}
 
-		created, err := model.FirstOrCreate[Vault](ctx, conn, db.Values{"id": vault.ID + 100}, db.Values{"token": "ghp_created"})
+		created, err := model.FirstOrCreate[Vault](ctx, db.Values{"id": vault.ID + 100}, db.Values{"token": "ghp_created"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +178,7 @@ func TestWritesTakeThePlainValueOfAnEncryptedColumn(t *testing.T) {
 			t.Errorf("FirstOrCreate stored %q and loaded %q", token, created.Token.Value)
 		}
 
-		err = model.Update(ctx, conn, &vault, db.Values{"token": 42})
+		err = model.Update(ctx, &vault, db.Values{"token": 42})
 		if err == nil || !strings.Contains(err.Error(), "token") {
 			t.Errorf("Update with an int for the token = %v, want an error naming the column", err)
 		}
@@ -191,14 +191,14 @@ func TestWritesTakeThePlainValueOfAnEncryptedColumn(t *testing.T) {
 func TestEncryptedColumnsMoveToTheCurrentKeyWhenWrittenAgain(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		old, _ := encrypting(t, conn, previousKey)
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		vault := Vault{Token: crypt.Encrypted[string]{Value: "ghp_secret"}}
-		if err := model.Create(ctx, old, &vault); err != nil {
+		if err := model.Create(old.Context(ctx), &vault); err != nil {
 			t.Fatal(err)
 		}
 
 		rotated := conn.WithEncrypter(newEncrypter(t, currentKey, previousKey))
-		loaded, err := model.Find[Vault](ctx, rotated, vault.ID)
+		loaded, err := model.Find[Vault](rotated.Context(ctx), vault.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +206,7 @@ func TestEncryptedColumnsMoveToTheCurrentKeyWhenWrittenAgain(t *testing.T) {
 			t.Errorf("the rotated key loads %q, previous key %v", loaded.Token.Value, loaded.Token.UsesPreviousKey())
 		}
 
-		if err := model.Update(ctx, rotated, &loaded, db.Values{"token": loaded.Token}); err != nil {
+		if err := model.Update(rotated.Context(ctx), &loaded, db.Values{"token": loaded.Token}); err != nil {
 			t.Fatal(err)
 		}
 		if loaded.Token.UsesPreviousKey() {
@@ -222,11 +222,11 @@ func TestAnEncryptedColumnThatNoKeyDecryptsFailsTheQuery(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		stranger, _ := encrypting(t, conn, crypt.GenerateKey(crypt.AES256CBC))
 		vault := Vault{Token: crypt.Encrypted[string]{Value: "ghp_lost"}}
-		if err := model.Create(t.Context(), stranger, &vault); err != nil {
+		if err := model.Create(stranger.Context(t.Context()), &vault); err != nil {
 			t.Fatal(err)
 		}
 
-		_, err := model.Find[Vault](t.Context(), conn.WithEncrypter(newEncrypter(t, currentKey)), vault.ID)
+		_, err := model.Find[Vault](conn.WithEncrypter(newEncrypter(t, currentKey)).Context(t.Context()), vault.ID)
 		if !errors.Is(err, crypt.ErrInvalidMAC) || !strings.Contains(err.Error(), `"token"`) {
 			t.Errorf("Find = %v, want crypt.ErrInvalidMAC naming the token column", err)
 		}

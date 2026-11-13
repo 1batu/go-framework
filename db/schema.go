@@ -189,11 +189,11 @@ func (s *Schema) exists(ctx context.Context, query string, args ...any) (bool, e
 // order. The checks come back on when the transaction ends, even when fn
 // fails:
 //
-//	err := conn.Schema().WithoutForeignKeyConstraints(ctx, func(tx *db.DB) error {
-//		if _, err := tx.Table("posts").Delete(ctx); err != nil {
+//	err := db.From(ctx).Schema().WithoutForeignKeyConstraints(ctx, func(ctx context.Context) error {
+//		if _, err := db.Table("posts").Delete(ctx); err != nil {
 //			return err
 //		}
-//		_, err := tx.Table("users").Delete(ctx)
+//		_, err := db.Table("users").Delete(ctx)
 //		return err
 //	})
 //
@@ -203,12 +203,20 @@ func (s *Schema) exists(ctx context.Context, query string, args ...any) (bool, e
 // [ForeignKey.Deferrable] until fn returns, and checks the others at once.
 // On SQLite, the checks stay on inside a transaction already under way,
 // since a transaction can't change them.
-func (s *Schema) WithoutForeignKeyConstraints(ctx context.Context, fn func(tx *DB) error) error {
+//
+// fn's ctx is in the transaction, as [Transaction] gives it.
+func (s *Schema) WithoutForeignKeyConstraints(ctx context.Context, fn func(ctx context.Context) error) error {
+	return s.withoutForeignKeys(ctx, func(tx *DB) error { return fn(tx.Context(ctx)) })
+}
+
+// withoutForeignKeys runs fn as [Schema.WithoutForeignKeyConstraints]
+// does, with the transaction.
+func (s *Schema) withoutForeignKeys(ctx context.Context, fn func(tx *DB) error) error {
 	switch s.dialect() {
 	case SQLite:
 		return s.db.sqliteWithoutForeignKeys(ctx, true, fn)
 	case Postgres:
-		return s.db.Transaction(ctx, func(tx *DB) error {
+		return s.db.transaction(ctx, func(tx *DB) error {
 			if _, err := tx.ExecContext(ctx, "set constraints all deferred"); err != nil {
 				return err
 			}
@@ -221,7 +229,7 @@ func (s *Schema) WithoutForeignKeyConstraints(ctx context.Context, fn func(tx *D
 	}
 
 	// The setting is per connection, so it changes on the transaction's.
-	return s.db.Transaction(ctx, func(tx *DB) error {
+	return s.db.transaction(ctx, func(tx *DB) error {
 		if _, err := tx.ExecContext(ctx, "set foreign_key_checks = 0"); err != nil {
 			return err
 		}
@@ -273,7 +281,7 @@ func (s *Schema) DropAllTables(ctx context.Context) error {
 			}
 		}
 
-		return s.WithoutForeignKeyConstraints(ctx, func(tx *DB) error {
+		return s.withoutForeignKeys(ctx, func(tx *DB) error {
 			var statements []string
 			if len(views) > 0 {
 				statements = append(statements, "drop view if exists "+tx.quoteAll(views))

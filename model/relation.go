@@ -303,8 +303,8 @@ func (r *relation) relatedColumnFor(related *schema) string {
 // joins it, so its remote column is there to filter by. A polymorphic
 // relationship's query keeps only the rows whose type column holds the
 // morph name it reads.
-func (r *relation) base(conn *db.DB, parent, related *schema) *db.Query {
-	q := conn.Table(related.table)
+func (r *relation) base(parent, related *schema) *db.Query {
+	q := db.Table(related.table)
 	switch r.kind {
 	case morphOne, morphMany:
 		return q.Where(related.table+"."+r.morph+"_type", "=", morphNameOf(parent.model))
@@ -381,20 +381,20 @@ func keyString(value any) string {
 // rows that have none. query adds WhereHas's clauses to the last
 // relationship's rows, which are of the model of, through a morph_to
 // relationship.
-func (s *schema) has(conn *db.DB, q *db.Query, path []string, exists bool, query constraint, of reflect.Type) *db.Query {
+func (s *schema) has(q *db.Query, path []string, exists bool, query constraint, of reflect.Type) *db.Query {
 	r := s.relation(path[0])
 	if r.kind == morphTo {
-		return s.hasMorph(conn, q, r, exists, query, of)
+		return s.hasMorph(q, r, exists, query, of)
 	}
 	related := schemaFor(r.related)
 	k := r.keys(s, related)
 
-	sub := r.base(conn, s, related)
+	sub := r.base(s, related)
 	switch {
 	case len(path) > 1:
-		sub = related.has(conn, sub, path[1:], true, query, of)
+		sub = related.has(sub, path[1:], true, query, of)
 	case query != nil:
-		sub, _ = query(conn, sub)
+		sub, _ = query(sub)
 	}
 	sub = sub.Select(k.remote).WhereNotNull(k.remote)
 
@@ -412,14 +412,14 @@ func (s *schema) has(conn *db.DB, q *db.Query, path []string, exists bool, query
 // Has keeps the models that have at least one related model on the
 // relationship, such as the users who have written a post:
 //
-//	authors, err := model.Query[User](conn).Has("posts").Get(ctx)
+//	authors, err := model.Query[User]().Has("posts").Get(ctx)
 //
 // A dotted name, such as posts.comments, keeps the users with a post that
 // has a comment.
 func (b *Builder[T]) Has(relation string) *Builder[T] {
 	path, _ := b.schema.path(relation)
 
-	return b.with(b.schema.has(b.conn, b.query, path, true, nil, nil))
+	return b.with(b.schema.has(b.query, path, true, nil, nil))
 }
 
 // DoesntHave keeps the models that have no related model on the
@@ -427,13 +427,13 @@ func (b *Builder[T]) Has(relation string) *Builder[T] {
 func (b *Builder[T]) DoesntHave(relation string) *Builder[T] {
 	path, _ := b.schema.path(relation)
 
-	return b.with(b.schema.has(b.conn, b.query, path, false, nil, nil))
+	return b.with(b.schema.has(b.query, path, false, nil, nil))
 }
 
 // WhereHas keeps the models that have a related model that query's clauses
 // match, such as the users with a popular post:
 //
-//	popular, err := model.Query[User](conn).
+//	popular, err := model.Query[User]().
 //		WhereHas("posts", func(q *model.Builder[Post]) *model.Builder[Post] {
 //			return q.Where("votes", ">", 100)
 //		}).
@@ -448,26 +448,26 @@ func (b *Builder[T]) WhereHas[R any](relation string, query func(*Builder[R]) *B
 	path, _ := b.schema.path(relation)
 	checkRelated[R](b.schema, relation, "WhereHas")
 
-	return b.with(b.schema.has(b.conn, b.query, path, true, constrain(query), reflect.TypeFor[R]()))
+	return b.with(b.schema.has(b.query, path, true, constrain(query), reflect.TypeFor[R]()))
 }
 
 // Related starts a query of one model's related models, such as a post's
 // comments:
 //
-//	comments, err := model.Related[Comment](conn, &post, "comments").Latest("id").Get(ctx)
+//	comments, err := model.Related[Comment](&post, "comments").Latest("id").Get(ctx)
 //
 // R is the relationship's model. The query has every clause and read of a
 // [Builder], and keeps only this model's related models. Its conditions
 // come after that one, joined with and, so put conditions joined with or
 // in a WhereGroup:
 //
-//	model.Related[Comment](conn, &post, "comments").WhereGroup(func(q *model.Builder[Comment]) *model.Builder[Comment] {
+//	model.Related[Comment](&post, "comments").WhereGroup(func(q *model.Builder[Comment]) *model.Builder[Comment] {
 //		return q.Where("approved", "=", true).OrWhere("user_id", "=", user.ID)
 //	})
 //
 // A morph_to relationship reads a model of a different type for each row,
 // so it panics: load it with [Load], or read it with [FindMorph].
-func Related[R, T any](conn *db.DB, m *T, relation string) *Builder[R] {
+func Related[R, T any](m *T, relation string) *Builder[R] {
 	s := schemaOf[T]()
 	r := s.relation(relation)
 	if r.kind == morphTo {
@@ -478,7 +478,7 @@ func Related[R, T any](conn *db.DB, m *T, relation string) *Builder[R] {
 	k := r.keys(s, related)
 
 	value, _ := keyValue(s.keyField(k.local, r).Value(reflect.ValueOf(m).Elem()))
-	q := r.base(conn, s, related).Select(r.columns(s, related)...).Where(k.remote, "=", value)
+	q := r.base(s, related).Select(r.columns(s, related)...).Where(k.remote, "=", value)
 
-	return &Builder[R]{schema: related, conn: conn, query: q}
+	return &Builder[R]{schema: related, query: q}
 }

@@ -24,7 +24,7 @@ func createTable(name string) func(ctx context.Context, tx *db.DB) error {
 
 func TestMigrateRunsPendingMigrationsInNameOrderAndRecordsTheirBatch(t *testing.T) {
 	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, _ string) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		var started []string
 		migrator := db.Migrator{
 			DB: conn,
@@ -76,7 +76,7 @@ func TestMigrateRunsPendingMigrationsInNameOrderAndRecordsTheirBatch(t *testing.
 			Migration string
 			Batch     int
 		}
-		if err := conn.Table("migrations").OrderBy("id").Get(ctx, &records); err != nil || len(records) != 3 || records[2].Migration != "2026_11_11_090000_create_tags_table" {
+		if err := db.Table("migrations").On(conn).OrderBy("id").Get(ctx, &records); err != nil || len(records) != 3 || records[2].Migration != "2026_11_11_090000_create_tags_table" {
 			t.Errorf("the migrations table holds %+v (%v)", records, err)
 		}
 	})
@@ -84,7 +84,7 @@ func TestMigrateRunsPendingMigrationsInNameOrderAndRecordsTheirBatch(t *testing.
 
 func TestAFailedMigrationLeavesNoRecord(t *testing.T) {
 	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, _ string) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		broken := errors.New("the backfill broke")
 		migrator := db.Migrator{DB: conn, Migrations: []db.Migration{
 			{Name: "2026_11_10_120000_create_users_table", Run: createTable("users")},
@@ -123,7 +123,7 @@ func TestAFailedMigrationLeavesNoRecord(t *testing.T) {
 
 func TestMigrationsRunOnceWhenTwoProcessesMigrateAtOnce(t *testing.T) {
 	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, url string) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		if err := conn.Schema().Create(ctx, "runs", func(table *db.Blueprint) { table.String("migration") }); err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +132,7 @@ func TestMigrationsRunOnceWhenTwoProcessesMigrateAtOnce(t *testing.T) {
 		// create a table that exists.
 		migration := func(name string) db.Migration {
 			return db.Migration{Name: name, Run: func(ctx context.Context, tx *db.DB) error {
-				if err := tx.Table("runs").Insert(ctx, db.Values{"migration": name}); err != nil {
+				if err := db.Table("runs").Insert(ctx, db.Values{"migration": name}); err != nil {
 					return err
 				}
 				time.Sleep(50 * time.Millisecond)
@@ -156,7 +156,7 @@ func TestMigrationsRunOnceWhenTwoProcessesMigrateAtOnce(t *testing.T) {
 		}
 
 		var runs []string
-		if err := conn.Table("runs").OrderBy("migration").Pluck(ctx, "migration", &runs); err != nil {
+		if err := db.Table("runs").On(conn).OrderBy("migration").Pluck(ctx, "migration", &runs); err != nil {
 			t.Fatal(err)
 		}
 		if diff := cmp.Diff([]string{"2026_11_10_120000_a", "2026_11_10_120000_b"}, runs); diff != "" {
@@ -217,17 +217,17 @@ func TestSQLiteSkipsAMigrationThatRanWhileItWaitedForTheWriteLock(t *testing.T) 
 
 func TestFreshDropsEveryTableThenMigrates(t *testing.T) {
 	eachIsolatedDatabase(t, func(t *testing.T, conn *db.DB, _ string) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		create(t, conn, "parents", func(table *db.Blueprint) { table.ID() })
 		create(t, conn, "children", func(table *db.Blueprint) {
 			table.ID()
 			table.ForeignID("parent_id").Constrained()
 		})
-		parent, err := conn.Table("parents").InsertGetID(ctx, db.Values{"id": 1})
+		parent, err := db.Table("parents").On(conn).InsertGetID(ctx, db.Values{"id": 1})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := conn.Table("children").Insert(ctx, db.Values{"parent_id": parent}); err != nil {
+		if err := db.Table("children").On(conn).Insert(ctx, db.Values{"parent_id": parent}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := conn.Exec(ctx, "create view parent_ids as select id from parents"); err != nil {
@@ -273,7 +273,7 @@ func TestNoTransactionMigrationsRunOnThePool(t *testing.T) {
 
 func TestSQLiteMigrationsChangeTablesThatOthersReferTo(t *testing.T) {
 	conn := open(t, "sqlite:"+t.TempDir()+"/migrate.sqlite")
-	ctx := t.Context()
+	ctx := conn.Context(t.Context())
 	migrations := []db.Migration{
 		{Name: "2026_11_10_120000_create_tables", Run: func(ctx context.Context, tx *db.DB) error {
 			if err := createTable("users")(ctx, tx); err != nil {
@@ -289,11 +289,11 @@ func TestSQLiteMigrationsChangeTablesThatOthersReferTo(t *testing.T) {
 	if _, err := (db.Migrator{DB: conn, Migrations: migrations}).Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	user, err := conn.Table("users").InsertGetID(ctx, db.Values{"name": "Taylor"})
+	user, err := db.Table("users").On(conn).InsertGetID(ctx, db.Values{"name": "Taylor"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.Table("posts").Insert(ctx, db.Values{"user_id": user}); err != nil {
+	if err := db.Table("posts").On(conn).Insert(ctx, db.Values{"user_id": user}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -306,7 +306,7 @@ func TestSQLiteMigrationsChangeTablesThatOthersReferTo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if count, err := conn.Table("posts").Count(ctx); err != nil || count != 1 {
+	if count, err := db.Table("posts").On(conn).Count(ctx); err != nil || count != 1 {
 		t.Errorf("%d posts (%v) after rebuilding users, want 1", count, err)
 	}
 }

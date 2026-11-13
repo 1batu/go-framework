@@ -78,7 +78,7 @@ import (
 )
 
 func Show(r *web.Request) *web.Response {
-	post, err := model.Query[models.Post](r.DB()).
+	post, err := model.Query[models.Post]().
 		With("user", "comments").
 		Find(r.Context(), r.PathValue("post"))
 	if err != nil {
@@ -220,7 +220,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createPostTagTable(ctx context.Context, tx *db.DB) error {
+func createPostTagTable(ctx context.Context) error {
 	return tx.Schema().Create(ctx, "post_tag", func(table *db.Blueprint) {
 		table.ForeignID("post_id").Constrained().CascadeOnDelete()
 		table.ForeignID("tag_id").Constrained().CascadeOnDelete()
@@ -242,7 +242,7 @@ Roles []Role `json:"roles,omitzero" model:"belongs_to_many,table=role_user,paren
 Say you list 25 posts with each author's name. If you found each post's author in a loop, you'd run 26 queries: one for the posts and one for each author. Eager loading needs two. `With` loads a relationship into every model a query returns:
 
 ```go
-posts, err := model.Query[models.Post](r.DB()).With("user").Latest("created_at").Get(r.Context())
+posts, err := model.Query[models.Post]().With("user").Latest("created_at").Get(r.Context())
 if err != nil {
 	return web.Fail(err)
 }
@@ -262,7 +262,7 @@ The query of posts runs first. Then one query loads the users of all those posts
 To load the relationships of the related models, join the names with a dot. This loads each post's comments, and each comment's author:
 
 ```go
-posts, err := model.Query[models.Post](r.DB()).With("user", "comments.user").Get(r.Context())
+posts, err := model.Query[models.Post]().With("user", "comments.user").Get(r.Context())
 ```
 
 Each level runs one query, so this is four queries: the posts, their authors, their comments, and the comments' authors.
@@ -273,7 +273,7 @@ Each level runs one query, so this is four queries: the posts, their authors, th
 To load only some related models, use `WithQuery`, which takes the relationship's name and a function that adds clauses to the query that loads them. The function receives a builder of the related model. This loads each user's three newest posts, with their comments:
 
 ```go
-users, err := model.Query[models.User](r.DB()).
+users, err := model.Query[models.User]().
 	WithQuery("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.With("comments").Latest("created_at").Limit(3)
 	}).
@@ -299,7 +299,7 @@ type Post struct {
 ```
 
 ```go
-posts, err := model.Query[models.Post](r.DB()).WithCount("comments").Get(r.Context())
+posts, err := model.Query[models.Post]().WithCount("comments").Get(r.Context())
 if err != nil {
 	return web.Fail(err)
 }
@@ -312,7 +312,7 @@ for _, post := range posts {
 To count only some comments, use `WithCountQuery`, which takes a function as `WithQuery` does. This counts each post's approved comments:
 
 ```go
-posts, err := model.Query[models.Post](r.DB()).
+posts, err := model.Query[models.Post]().
 	WithCountQuery("comments", func(q *model.Builder[models.Comment]) *model.Builder[models.Comment] {
 		return q.Where("approved", "=", true)
 	}).
@@ -333,7 +333,7 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := model.Load(r.Context(), r.DB(), &user, "posts.comments", "profile"); err != nil {
+	if err := model.Load(r, &user, "posts.comments", "profile"); err != nil {
 		return web.Fail(err)
 	}
 
@@ -344,14 +344,14 @@ func Show(r *web.Request) *web.Response {
 `model.LoadMany` loads relationships into a slice of models, with one query per relationship, as `With` does:
 
 ```go
-err := model.LoadMany(r.Context(), r.DB(), users, "posts")
+err := model.LoadMany(r, users, "posts")
 ```
 
 Both replace what the relationship fields already hold, and run their queries every time. When some of your models may already hold a relationship, use `model.LoadMissing` or `model.LoadManyMissing` instead. Say a helper renders posts with their authors, and some of its callers loaded the authors with `With`. `LoadManyMissing` loads the authors only into the posts that don't hold one yet, and runs no query when every post holds its author:
 
 ```go
 func renderFeed(r *web.Request, posts []models.Post) *web.Response {
-	if err := model.LoadManyMissing(r.Context(), r.DB(), posts, "user"); err != nil {
+	if err := model.LoadManyMissing(r, posts, "user"); err != nil {
 		return web.Fail(err)
 	}
 
@@ -372,7 +372,7 @@ if err != nil {
 	return web.Fail(err)
 }
 
-comments, err := model.Related[models.Comment](r.DB(), &post, "comments").
+comments, err := model.Related[models.Comment](&post, "comments").
 	Where("approved", "=", true).
 	Latest("id").
 	Limit(10).
@@ -382,10 +382,10 @@ comments, err := model.Related[models.Comment](r.DB(), &post, "comments").
 The query is a [model query](models.md#retrieving-models) that already keeps only this post's comments, so every clause and read works on it, including `Count`, `Pluck`, and `With`:
 
 ```go
-approved, err := model.Related[models.Comment](r.DB(), &post, "comments").Where("approved", "=", true).Count(r.Context())
+approved, err := model.Related[models.Comment](&post, "comments").Where("approved", "=", true).Count(r.Context())
 ```
 
-`Related` works on each kind of relationship, so `model.Related[models.Tag](r.DB(), &post, "tags")` queries the post's tags through the join table, and `model.Related[models.User](r.DB(), &post, "user").First(r.Context())` reads its author.
+`Related` works on each kind of relationship, so `model.Related[models.Tag](&post, "tags")` queries the post's tags through the join table, and `model.Related[models.User](&post, "user").First(r.Context())` reads its author.
 
 The query's own conditions are joined to the post's with `and`. A condition you add with `OrWhere` is joined to the post's with `or`, though, and would match other posts' comments, so group conditions that use `or` with `WhereGroup`.
 
@@ -395,14 +395,14 @@ The query's own conditions are joined to the post's with `and`. A condition you 
 You may want only the models that have related models, such as the users who have written a post. Pass the relationship to `Has`:
 
 ```go
-authors, err := model.Query[models.User](r.DB()).Has("posts").Get(r.Context())
-lurkers, err := model.Query[models.User](r.DB()).DoesntHave("posts").Get(r.Context())
+authors, err := model.Query[models.User]().Has("posts").Get(r.Context())
+lurkers, err := model.Query[models.User]().DoesntHave("posts").Get(r.Context())
 ```
 
 To keep the models whose related models match conditions, use `WhereHas`, which takes a function as `WithQuery` does. This finds the users who have written a popular post:
 
 ```go
-popular, err := model.Query[models.User](r.DB()).
+popular, err := model.Query[models.User]().
 	WhereHas("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.Where("votes", ">", 100)
 	}).
@@ -445,7 +445,7 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	comment := models.Comment{UserID: r.User[models.User]().ID, Body: form.Body}
-	if err := model.CreateRelated(r.Context(), r.DB(), &post, "comments", &comment); err != nil {
+	if err := model.CreateRelated(r, &post, "comments", &comment); err != nil {
 		return web.Fail(err)
 	}
 
@@ -459,7 +459,7 @@ Through a `belongs_to_many` relationship, `model.CreateRelated` inserts the rela
 
 ```go
 tag := models.Tag{Name: "Go"}
-if err := model.CreateRelated(r.Context(), r.DB(), &post, "tags", &tag); err != nil {
+if err := model.CreateRelated(r, &post, "tags", &tag); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -468,7 +468,7 @@ To create several related models at once, pass a slice to `model.CreateManyRelat
 
 ```go
 tags := []models.Tag{{Name: "Go"}, {Name: "Laravel"}}
-if err := model.CreateManyRelated(r.Context(), r.DB(), &post, "tags", tags); err != nil {
+if err := model.CreateManyRelated(r, &post, "tags", tags); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -503,7 +503,7 @@ func UpdateTags(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if _, err := model.Sync(r.Context(), r.DB(), &post, "tags", form.TagIDs); err != nil {
+	if _, err := model.Sync(r, &post, "tags", form.TagIDs); err != nil {
 		return web.Fail(err)
 	}
 
@@ -513,10 +513,10 @@ func UpdateTags(r *web.Request) *web.Response {
 
 | Function | What it does |
 | --- | --- |
-| `model.Attach(ctx, conn, &post, "tags", ids...)` | Inserts a join row for each ID |
-| `model.Detach(ctx, conn, &post, "tags", ids...)` | Deletes the join rows of the IDs, and returns how many it deleted |
-| `model.Sync(ctx, conn, &post, "tags", ids)` | Links exactly `ids`. It attaches the IDs that aren't linked, and detaches the linked IDs that aren't in `ids`, in a transaction |
-| `model.Toggle(ctx, conn, &post, "tags", ids)` | Detaches the IDs in `ids` that are linked, and attaches the others, in a transaction |
+| `model.Attach(ctx, &post, "tags", ids...)` | Inserts a join row for each ID |
+| `model.Detach(ctx, &post, "tags", ids...)` | Deletes the join rows of the IDs, and returns how many it deleted |
+| `model.Sync(ctx, &post, "tags", ids)` | Links exactly `ids`. It attaches the IDs that aren't linked, and detaches the linked IDs that aren't in `ids`, in a transaction |
+| `model.Toggle(ctx, &post, "tags", ids)` | Detaches the IDs in `ids` that are linked, and attaches the others, in a transaction |
 
 Each takes the related models' IDs, of the type of the join table's column. This handler adds one tag to a post, from a route such as `/posts/{post}/tags/{tag}`:
 
@@ -532,7 +532,7 @@ func AddTag(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := model.Attach(r.Context(), r.DB(), &post, "tags", tag.ID); err != nil {
+	if err := model.Attach(r, &post, "tags", tag.ID); err != nil {
 		return web.Fail(err)
 	}
 
@@ -540,14 +540,14 @@ func AddTag(r *web.Request) *web.Response {
 }
 ```
 
-Removing it is the same, with `model.Detach(r.Context(), r.DB(), &post, "tags", tag.ID)`.
+Removing it is the same, with `model.Detach(r, &post, "tags", tag.ID)`.
 
 `Attach` inserts a row even when the tag is already linked, which fails on the join table's unique index, so use `Sync` when some of the tags may be linked already. To detach every tag, sync an empty list.
 
 `Sync` and `Toggle` return a `model.Changes`, with the IDs they `Attached` and `Detached`:
 
 ```go
-changes, err := model.Sync(r.Context(), r.DB(), &post, "tags", form.TagIDs)
+changes, err := model.Sync(r, &post, "tags", form.TagIDs)
 if err != nil {
 	return web.Fail(err)
 }
@@ -586,7 +586,7 @@ func Grant(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = model.AttachWith(r.Context(), r.DB(), &user, "roles", map[int64]db.Values{
+	err = model.AttachWith(r, &user, "roles", map[int64]db.Values{
 		form.RoleID: {"level": form.Level},
 	})
 	if err != nil {
@@ -600,7 +600,7 @@ func Grant(r *web.Request) *web.Response {
 `SyncWith` sets each ID's values on the join rows it inserts, and on the rows it keeps, so a form that sends every role with its level both links the roles and updates their levels. It returns a `model.Changes`, as `Sync` does. Here `owner` and `editor` are `models.Role` values:
 
 ```go
-changes, err := model.SyncWith(r.Context(), r.DB(), &user, "roles", map[int64]db.Values{
+changes, err := model.SyncWith(r, &user, "roles", map[int64]db.Values{
 	owner.ID:  {"level": "owner"},
 	editor.ID: {"level": "member"},
 })
@@ -609,7 +609,7 @@ changes, err := model.SyncWith(r.Context(), r.DB(), &user, "roles", map[int64]db
 To change the columns of one join row, pass the related model's ID and the values to `model.UpdateJoinRow`. A user who isn't linked to the role is left as they are:
 
 ```go
-err := model.UpdateJoinRow(r.Context(), r.DB(), &user, "roles", owner.ID, db.Values{"level": "member"})
+err := model.UpdateJoinRow(r, &user, "roles", owner.ID, db.Values{"level": "member"})
 ```
 
 The values may name any column of the join table. To have Laravel set a join row's `created_at` and `updated_at`, declare them on the relationship's join row, as [reading join-row columns](#reading-join-row-columns) shows.
@@ -663,7 +663,7 @@ Loading the relationship reads each role's join row with it. A `UserRole` reads 
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.Query[models.User](r.DB()).With("roles").Find(r.Context(), r.PathValue("user"))
+	user, err := model.Query[models.User]().With("roles").Find(r.Context(), r.PathValue("user"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -682,7 +682,7 @@ To pass a role to a function that takes a `models.Role`, or to a write such as `
 To read one user's roles with their join rows without loading them into the user, such as a page of them, pass the element type to `model.Related`. This works on every `belongs_to_many` relationship, including one whose field holds plain `[]Role`, so a relationship that only some pages need join rows for can stay plain:
 
 ```go
-roles, err := model.Related[models.UserRole](r.DB(), &user, "roles").
+roles, err := model.Related[models.UserRole](&user, "roles").
 	OrderBy("name").
 	Paginate(r.Context(), r.Page(15))
 ```
@@ -695,7 +695,7 @@ The query is a model query of roles, so `Get`, `First`, `Find`, the paginators, 
 A query of a `belongs_to_many` relationship joins the join table, so its columns work in clauses when you name them with the table, as in `role_user.level`. That's true of `model.Related`, of the function you pass to `WithQuery` and `WithCountQuery`, and of the one you pass to `WhereHas`. This loads each user's owner roles, newest first:
 
 ```go
-users, err := model.Query[models.User](r.DB()).
+users, err := model.Query[models.User]().
 	WithQuery("roles", func(q *model.Builder[models.UserRole]) *model.Builder[models.UserRole] {
 		return q.Where("role_user.level", "=", "owner").Latest("role_user.created_at")
 	}).
@@ -705,7 +705,7 @@ users, err := model.Query[models.User](r.DB()).
 To check one user's level without loading their roles, such as in a policy, filter the relationship's query:
 
 ```go
-isOwner, err := model.Related[models.Role](r.DB(), &user, "roles").
+isOwner, err := model.Related[models.Role](&user, "roles").
 	Where("name", "=", "billing").
 	Where("role_user.level", "=", "owner").
 	Exists(r.Context())
@@ -714,7 +714,7 @@ isOwner, err := model.Related[models.Role](r.DB(), &user, "roles").
 And to find the users who own any role, filter `WhereHas` by the join table's column:
 
 ```go
-owners, err := model.Query[models.User](r.DB()).
+owners, err := model.Query[models.User]().
 	WhereHas("roles", func(q *model.Builder[models.Role]) *model.Builder[models.Role] {
 		return q.Where("role_user.level", "=", "owner")
 	}).
@@ -740,7 +740,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createCommentsTable(ctx context.Context, tx *db.DB) error {
+func createCommentsTable(ctx context.Context) error {
 	return tx.Schema().Create(ctx, "comments", func(table *db.Blueprint) {
 		table.ID()
 		table.Text("body")
@@ -834,7 +834,7 @@ Load a `morph_to` relationship with `With`, like any other. The field holds a po
 
 ```go
 func Index(r *web.Request) *web.Response {
-	comments, err := model.Query[models.Comment](r.DB()).
+	comments, err := model.Query[models.Comment]().
 		With("commentable").
 		Latest("created_at").
 		Limit(50).
@@ -861,7 +861,7 @@ The load runs one query for each type the comments refer to, so 50 comments on p
 Each parent has relationships of its own. To load them, pass `WithQuery` a function for each model whose relationships you need. Each function runs on that model's query only:
 
 ```go
-comments, err := model.Query[models.Comment](r.DB()).
+comments, err := model.Query[models.Comment]().
 	WithQuery("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.With("user")
 	}).
@@ -879,17 +879,17 @@ A dotted name can't go past a `morph_to` relationship, because each parent's typ
 `Has("commentable")` keeps the comments whose parent exists, and `DoesntHave("commentable")` keeps the rest. To filter by the parent's columns, pass `WhereHas` a function of one model's builder. It keeps only the comments on that kind of model, so this skips every comment on a video:
 
 ```go
-aboutGo, err := model.Query[models.Comment](r.DB()).
+aboutGo, err := model.Query[models.Comment]().
 	WhereHas("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.Where("title", "like", "%Go%")
 	}).
 	Get(r.Context())
 ```
 
-To find the comments of one model you already have, query from its side, with `model.Related[models.Comment](r.DB(), &post, "comments")`. To filter by type without a model, compare the type column with `model.MorphName`, which returns a model's morph name:
+To find the comments of one model you already have, query from its side, with `model.Related[models.Comment](&post, "comments")`. To filter by type without a model, compare the type column with `model.MorphName`, which returns a model's morph name:
 
 ```go
-onVideos, err := model.Query[models.Comment](r.DB()).
+onVideos, err := model.Query[models.Comment]().
 	Where("commentable_type", "=", model.MorphName[models.Video]()).
 	Get(r.Context())
 ```
@@ -901,7 +901,7 @@ Creating a comment through its parent's relationship sets both columns:
 
 ```go
 comment := models.Comment{Body: form.Body}
-if err := model.CreateRelated(r.Context(), r.DB(), &post, "comments", &comment); err != nil {
+if err := model.CreateRelated(r, &post, "comments", &comment); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -912,12 +912,12 @@ To set the parent directly, pass any model that implements the interface to `mod
 comment := models.Comment{Body: "Great video!"}
 model.Associate(&comment, "commentable", &video)
 
-if err := model.Create(r.Context(), r.DB(), &comment); err != nil {
+if err := model.Create(r, &comment); err != nil {
 	return web.Fail(err)
 }
 ```
 
-To move a comment to another parent, associate the new one and save the comment, with `model.Save(r.Context(), r.DB(), &comment)`.
+To move a comment to another parent, associate the new one and save the comment, with `model.Save(r, &comment)`.
 
 When a form names the parent, such as an image's owner picked from a list, take the type and key as fields and find the model with `model.FindMorph`. Its type argument is the `morph_to` relationship's interface, and it finds only the models in `Morphs` that implement it:
 
@@ -945,13 +945,13 @@ func UpdateOwner(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	owner, err := model.FindMorph[models.Imageable](r.Context(), r.DB(), form.ImageableType, form.ImageableID)
+	owner, err := model.FindMorph[models.Imageable](r, form.ImageableType, form.ImageableID)
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	model.Associate(&image, "imageable", owner)
-	if err := model.Save(r.Context(), r.DB(), &image); err != nil {
+	if err := model.Save(r, &image); err != nil {
 		return web.Fail(err)
 	}
 
@@ -967,7 +967,7 @@ func UpdateOwner(r *web.Request) *web.Response {
 Tags are a common use of a polymorphic many-to-many relationship. A post has many tags and a video has many tags, and each tag belongs to many posts and many videos. One `taggables` join table holds every link, with the tag's key and the type and key of the model it tags:
 
 ```go
-func createTaggablesTable(ctx context.Context, tx *db.DB) error {
+func createTaggablesTable(ctx context.Context) error {
 	return tx.Schema().Create(ctx, "taggables", func(table *db.Blueprint) {
 		table.ForeignID("tag_id").Constrained().CascadeOnDelete()
 		table.Morphs("taggable")
@@ -1000,7 +1000,7 @@ The join table is `name` made plural, `taggables`, and the tag's column is the t
 These relationships work as [`belongs_to_many`](#belongs-to-many) does, including an element type that [holds the join row](#reading-join-row-columns), and read only the join rows that hold the model's morph name. `model.Attach`, `Detach`, `Sync`, `Toggle`, `UpdateJoinRow`, and `CreateRelated` write the `taggable_type` column for you, so syncing a video's tags never touches a post's:
 
 ```go
-if _, err := model.Sync(r.Context(), r.DB(), &post, "tags", form.TagIDs); err != nil {
+if _, err := model.Sync(r, &post, "tags", form.TagIDs); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -1012,7 +1012,7 @@ A loaded relationship encodes under its field's `json` name, so a page gets the 
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.Query[models.User](r.DB()).With("posts").Find(r.Context(), r.PathValue("user"))
+	user, err := model.Query[models.User]().With("posts").Find(r.Context(), r.PathValue("user"))
 	if err != nil {
 		return web.Fail(err)
 	}

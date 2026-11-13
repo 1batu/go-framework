@@ -34,7 +34,7 @@
 
 Most of an application's database work is reading and writing rows: listing the newest posts, counting a user's orders, marking a batch of records as archived. The query builder lets you write those queries as Go method calls and scan the rows into your own structs. Laravel writes the SQL for your database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, on the same connection and in the same transactions as [raw queries](database.md#running-queries). [Models](models.md) build on it.
 
-Start a query with `Table`, add clauses, and finish with a method that runs it. This handler lists the ten most popular published posts:
+Start a query with `db.Table`, add clauses, and finish with a method that runs it. This handler lists the ten most popular published posts:
 
 ```go
 // handlers/posts/posts.go
@@ -43,6 +43,7 @@ package posts
 import (
 	"time"
 
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -56,12 +57,12 @@ type Post struct {
 
 func Index(r *web.Request) *web.Response {
 	var posts []Post
-	err := r.DB().Table("posts").
+	err := db.Table("posts").
 		Where("votes", ">", 100).
 		WhereNotNull("published_at").
 		OrderByDesc("votes").
 		Limit(10).
-		Get(r.Context(), &posts)
+		Get(r, &posts)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -72,10 +73,10 @@ func Index(r *web.Request) *web.Response {
 
 `Get` scans the rows into the slice you pass, by column name, as [Mapping rows to structs](database.md#mapping-rows-to-structs) describes.
 
-A query is an ordinary Go value. Each clause method returns a new query and leaves the one you called it on as it was, so you may keep a query, pass it to a function, and run it more than once. Nothing reaches the database until you call a method that takes a context, such as `Get`, `Count`, or `Update`:
+A query is an ordinary Go value. Each clause method returns a new query and leaves the one you called it on as it was, so you may keep a query, pass it to a function, and run it more than once. Nothing reaches the database until you call a method that takes a context, such as `Get`, `Count`, or `Update`. The query runs on the database that context carries, such as the request in a handler, or the transaction it's in:
 
 ```go
-published := conn.Table("posts").WhereNotNull("published_at")
+published := db.Table("posts").WhereNotNull("published_at")
 
 total, err := published.Count(ctx)
 if err != nil {
@@ -86,7 +87,9 @@ var posts []Post
 err = published.OrderByDesc("votes").Limit(20).Get(ctx, &posts)
 ```
 
-The examples on the rest of this page use `conn` for a `*db.DB`, such as `r.DB()` in a handler, `ctx` for the request's context, and the `Post` struct above. Examples that name `db.Values` or `*db.Query` import `github.com/laravel/go-framework/db`.
+To run a query on a `*db.DB` of your own, such as one that `db.Open` returned, call `On(conn)` before you run it.
+
+The examples on the rest of this page use `ctx` for a context that carries the application, such as `r` in a handler, and the `Post` struct above. Examples that name `db.Values` or `*db.Query` import `github.com/laravel/go-framework/db`.
 
 <a name="running-queries"></a>
 ## Running queries
@@ -115,7 +118,7 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	var post Post
-	if err := r.DB().Table("posts").Find(r.Context(), &post, id); err != nil {
+	if err := db.Table("posts").Find(r.Context(), &post, id); err != nil {
 		return web.Fail(err)
 	}
 
@@ -129,10 +132,10 @@ Pass `Find` an integer from `r.PathInt`, not the string from `r.PathValue`. Post
 
 ```go
 var email string
-err := conn.Table("users").Where("name", "=", "Taylor").Value(ctx, "email", &email)
+err := db.Table("users").Where("name", "=", "Taylor").Value(ctx, "email", &email)
 
 var titles []string
-err = conn.Table("posts").Where("featured", "=", true).OrderBy("title").Pluck(ctx, "title", &titles)
+err = db.Table("posts").Where("featured", "=", true).OrderBy("title").Pluck(ctx, "title", &titles)
 ```
 
 To read a column that may be `NULL` with `Value`, pass a pointer to a pointer, such as a `**string`, which is `nil` for `NULL`.
@@ -140,7 +143,7 @@ To read a column that may be `NULL` with `Value`, pass a pointer to a pointer, s
 `Exists` reports whether any row matches:
 
 ```go
-exists, err := conn.Table("users").Where("email", "=", "taylor@laravel.com").Exists(ctx)
+exists, err := db.Table("users").Where("email", "=", "taylor@laravel.com").Exists(ctx)
 ```
 
 <a name="aggregates"></a>
@@ -149,26 +152,26 @@ exists, err := conn.Table("users").Where("email", "=", "taylor@laravel.com").Exi
 `Count` returns how many rows match. `Sum`, `Min`, `Max`, and `Avg` scan a column's aggregate into the value you pass:
 
 ```go
-users, err := conn.Table("users").Count(ctx)
+users, err := db.Table("users").Count(ctx)
 
 var votes int64
-err = conn.Table("posts").Where("user_id", "=", 42).Sum(ctx, "votes", &votes)
+err = db.Table("posts").Where("user_id", "=", 42).Sum(ctx, "votes", &votes)
 
 var average float64
-err = conn.Table("posts").Avg(ctx, "votes", &average)
+err = db.Table("posts").Avg(ctx, "votes", &average)
 ```
 
 `Sum` is `0` when no row matches. `Min`, `Max`, and `Avg` are `NULL` then, so when no row may match, pass a pointer to a pointer:
 
 ```go
 var highest *int64
-err := conn.Table("posts").Where("user_id", "=", 42).Max(ctx, "votes", &highest)
+err := db.Table("posts").Where("user_id", "=", 42).Max(ctx, "votes", &highest)
 ```
 
 `CountDistinct` counts the different values a column holds, such as how many customers placed this month's orders. It leaves out `NULL`:
 
 ```go
-buyers, err := conn.Table("orders").WhereMonth("created_at", "=", 11).CountDistinct(ctx, "user_id")
+buyers, err := db.Table("orders").WhereMonth("created_at", "=", 11).CountDistinct(ctx, "user_id")
 ```
 
 <a name="chunking-and-streaming"></a>
@@ -182,7 +185,7 @@ type User struct {
 	Email string
 }
 
-inactive := conn.Table("users").Where("active", "=", false)
+inactive := db.Table("users").Where("active", "=", false)
 
 for users, err := range inactive.ChunkByID[User](ctx, 100, "id") {
 	if err != nil {
@@ -194,7 +197,7 @@ for users, err := range inactive.ChunkByID[User](ctx, 100, "id") {
 		ids[i] = user.ID
 	}
 
-	if _, err := conn.Table("users").WhereIn("id", ids).Update(ctx, db.Values{"archived": true}); err != nil {
+	if _, err := db.Table("users").WhereIn("id", ids).Update(ctx, db.Values{"archived": true}); err != nil {
 		return err
 	}
 }
@@ -205,7 +208,7 @@ The query must read the key column, and the row type needs a field for it. `Chun
 `LazyByID` takes the same arguments and hands you one row at a time, while it still reads a page per query:
 
 ```go
-for user, err := range conn.Table("users").LazyByID[User](ctx, 500, "id") {
+for user, err := range db.Table("users").LazyByID[User](ctx, 500, "id") {
 	if err != nil {
 		return err
 	}
@@ -224,10 +227,10 @@ var authors []struct {
 	ID     int64
 	Author string
 }
-err := conn.Table("users").Select("id", "users.name as author").Get(ctx, &authors)
+err := db.Table("users").Select("id", "users.name as author").Get(ctx, &authors)
 
 var roles []string
-err = conn.Table("users").Distinct().Pluck(ctx, "role", &roles)
+err = db.Table("users").Distinct().Pluck(ctx, "role", &roles)
 ```
 
 Laravel quotes every table and column name, so `Select("count(*)")` reads a column named `count(*)`. Write an expression with `SelectRaw` instead:
@@ -237,7 +240,7 @@ var totals []struct {
 	UserID        int64
 	LifetimeTotal int64
 }
-err := conn.Table("orders").Select("user_id").SelectRaw("sum(total) as lifetime_total").GroupBy("user_id").Get(ctx, &totals)
+err := db.Table("orders").Select("user_id").SelectRaw("sum(total) as lifetime_total").GroupBy("user_id").Get(ctx, &totals)
 ```
 
 > [!WARNING]
@@ -252,9 +255,9 @@ err := conn.Table("orders").Select("user_id").SelectRaw("sum(total) as lifetime_
 `Where` keeps the rows where a column compares with a value. It takes the column, an operator, and the value:
 
 ```go
-conn.Table("users").Where("votes", ">=", 100)
-conn.Table("users").Where("role", "<>", "admin")
-conn.Table("users").Where("name", "like", "T%")
+db.Table("users").Where("votes", ">=", 100)
+db.Table("users").Where("role", "<>", "admin")
+db.Table("users").Where("name", "like", "T%")
 ```
 
 The operators are `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `like`, and `not like`. A query with any other operator fails with an error when it runs, so an operator from a variable can't inject SQL. `like` ignores case on MySQL and SQLite, but not on PostgreSQL, where `T%` doesn't match `taylor`.
@@ -264,7 +267,7 @@ Comparing with `nil` checks for `NULL`: `Where("deleted_at", "=", nil)` is `is n
 The value is always a bound parameter, so a string there is never a column. To compare two columns, use `WhereColumn`:
 
 ```go
-conn.Table("posts").WhereColumn("updated_at", ">", "created_at")
+db.Table("posts").WhereColumn("updated_at", ">", "created_at")
 ```
 
 <a name="combining-conditions"></a>
@@ -273,7 +276,7 @@ conn.Table("posts").WhereColumn("updated_at", ">", "created_at")
 Each `Where` adds a condition joined with `and`, and `OrWhere` joins one with `or`. They group the way SQL does, where `and` comes before `or`, so `Where(a).OrWhere(b).Where(c)` means `a or (b and c)`. To group conditions yourself, pass a function to `WhereGroup`. It adds the conditions that the function adds, in parentheses:
 
 ```go
-posts := conn.Table("posts").
+posts := db.Table("posts").
 	WhereNotNull("published_at").
 	WhereGroup(func(q *db.Query) *db.Query {
 		return q.Where("featured", "=", true).OrWhere("votes", ">=", 50)
@@ -292,20 +295,20 @@ select * from "posts" where "published_at" is not null and ("featured" = $1 or "
 `WhereIn` takes a slice, and binds one value per item. An empty slice matches no rows. `WhereNotIn` keeps the rows whose value isn't in the slice, and an empty slice matches every row:
 
 ```go
-conn.Table("users").WhereIn("id", []int64{3, 7, 42})
-conn.Table("posts").WhereNotIn("status", []string{"draft", "archived"})
+db.Table("users").WhereIn("id", []int64{3, 7, 42})
+db.Table("posts").WhereNotIn("status", []string{"draft", "archived"})
 ```
 
 `WhereNull` and `WhereNotNull` check for `NULL`:
 
 ```go
-conn.Table("users").WhereNotNull("email_verified_at")
+db.Table("users").WhereNotNull("email_verified_at")
 ```
 
 `WhereBetween` keeps the rows whose value is in a range, including both ends:
 
 ```go
-conn.Table("users").WhereBetween("votes", 1, 100)
+db.Table("users").WhereBetween("votes", 1, 100)
 ```
 
 <a name="subqueries-and-exists"></a>
@@ -314,22 +317,22 @@ conn.Table("users").WhereBetween("votes", 1, 100)
 A query works as the list in `WhereIn` and `WhereNotIn`, and as the value in `Where`. Build it with `Table` and leave off the method that runs it:
 
 ```go
-following := conn.Table("follows").Select("followed_id").Where("follower_id", "=", 42)
+following := db.Table("follows").Select("followed_id").Where("follower_id", "=", 42)
 
 var feed []Post
-err := conn.Table("posts").WhereIn("user_id", following).Latest("created_at").Get(ctx, &feed)
+err := db.Table("posts").WhereIn("user_id", following).Latest("created_at").Get(ctx, &feed)
 ```
 
 ```go
-largest := conn.Table("orders").SelectRaw("max(total)")
+largest := db.Table("orders").SelectRaw("max(total)")
 
-conn.Table("orders").Where("total", "=", largest)
+db.Table("orders").Where("total", "=", largest)
 ```
 
 To keep the rows for which another table has a matching row, write `exists` with `WhereRaw`:
 
 ```go
-conn.Table("users").WhereRaw("exists (select 1 from orders where orders.user_id = users.id)")
+db.Table("users").WhereRaw("exists (select 1 from orders where orders.user_id = users.id)")
 ```
 
 <a name="json-columns"></a>
@@ -338,9 +341,9 @@ conn.Table("users").WhereRaw("exists (select 1 from orders where orders.user_id 
 A JSON column holds a document, such as a user's preferences. To read inside it, write `->` between the column and each key, and `[n]` for an array's element. A column with a path works in `Where`, `WhereIn`, `WhereNull`, `Select`, `OrderBy`, `GroupBy`, and the aggregates:
 
 ```go
-conn.Table("users").Where("options->language", "=", "en")
-conn.Table("users").Where("options->languages[0]", "=", "en")
-conn.Table("users").Where("options->notifications->mentions", "=", true)
+db.Table("users").Where("options->language", "=", "en")
+db.Table("users").Where("options->languages[0]", "=", "en")
+db.Table("users").Where("options->notifications->mentions", "=", true)
 ```
 
 Compare with the type the document holds: a number for a JSON number, and a string for a JSON string. On SQLite, `Where("options->size", "=", "3")` doesn't match `{"size": 3}`. A key may hold letters, digits, `_`, and `-`.
@@ -348,10 +351,10 @@ Compare with the type the document holds: a number for a JSON number, and a stri
 `WhereJSONContains` keeps the rows whose array holds a value, or every value of a slice. `WhereJSONDoesntContain` keeps the others, including rows without the path. `WhereJSONLength` compares an array's length:
 
 ```go
-conn.Table("users").WhereJSONContains("options->languages", "en")
-conn.Table("users").WhereJSONContains("options->languages", []string{"en", "de"})
-conn.Table("users").WhereJSONDoesntContain("roles", "admin")
-conn.Table("users").WhereJSONLength("options->languages", ">", 1)
+db.Table("users").WhereJSONContains("options->languages", "en")
+db.Table("users").WhereJSONContains("options->languages", []string{"en", "de"})
+db.Table("users").WhereJSONDoesntContain("roles", "admin")
+db.Table("users").WhereJSONLength("options->languages", ">", 1)
 ```
 
 A selected path scans into a `string` when it holds text. Give it an alias to scan it into a struct field:
@@ -361,7 +364,7 @@ var users []struct {
 	Name     string
 	Language string
 }
-err := conn.Table("users").Select("name", "options->language as language").Get(ctx, &users)
+err := db.Table("users").Select("name", "options->language as language").Get(ctx, &users)
 ```
 
 To [update](#updates) one key of a document and keep the others, name the path in the update's values.
@@ -372,12 +375,12 @@ To [update](#updates) one key of a document and keep the others, name the path i
 Reports often filter by part of a timestamp, such as the orders placed on one day or in one month. `WhereDate`, `WhereTime`, `WhereYear`, `WhereMonth`, and `WhereDay` compare that part of a date and time column:
 
 ```go
-conn.Table("orders").WhereDate("created_at", "=", "2026-10-31")
-conn.Table("orders").WhereDate("created_at", "=", time.Now())
-conn.Table("orders").WhereTime("created_at", ">=", "17:00:00")
-conn.Table("orders").WhereYear("created_at", "=", 2026)
-conn.Table("orders").WhereMonth("created_at", "=", 10)
-conn.Table("orders").WhereDay("created_at", "<=", 15)
+db.Table("orders").WhereDate("created_at", "=", "2026-10-31")
+db.Table("orders").WhereDate("created_at", "=", time.Now())
+db.Table("orders").WhereTime("created_at", ">=", "17:00:00")
+db.Table("orders").WhereYear("created_at", "=", 2026)
+db.Table("orders").WhereMonth("created_at", "=", 10)
+db.Table("orders").WhereDay("created_at", "<=", 15)
 ```
 
 `WhereDate` and `WhereTime` take text, or a `time.Time`, which compares by its date or time of day in its own location. Laravel stores times in UTC, so a time in another location compares by a date the column may not hold. Convert it with `.UTC()` first when you mean the stored date.
@@ -394,7 +397,7 @@ func Search(r *web.Request) *web.Response {
 	search := db.FullText{Columns: []string{"title", "body"}, Terms: r.Query("q")}
 
 	var articles []Article
-	err := r.DB().Table("articles").
+	err := db.Table("articles").
 		WhereFullText(search).
 		OrderByRelevance(search).
 		Limit(10).
@@ -437,7 +440,7 @@ Store an embedding as a `db.Vector`, which is a `[]float32`:
 // The embedding your AI provider returns for the document's text...
 embedding := []float32{0.12, -0.53, 0.88}
 
-err := r.DB().Table("documents").Insert(r.Context(), db.Values{
+err := db.Table("documents").Insert(r.Context(), db.Values{
 	"title":     "Napa Valley wineries",
 	"embedding": db.Vector(embedding),
 })
@@ -457,7 +460,7 @@ func Search(r *web.Request) *web.Response {
 	embedding := []float32{0.12, -0.53, 0.88}
 
 	var documents []Document
-	err := r.DB().Table("documents").
+	err := db.Table("documents").
 		WhereVectorSimilarTo("embedding", embedding, 0.4).
 		Limit(10).
 		Get(r.Context(), &documents)
@@ -479,12 +482,12 @@ func Related(r *web.Request) *web.Response {
 	}
 
 	var document Document
-	if err := r.DB().Table("documents").Find(r.Context(), &document, id); err != nil {
+	if err := db.Table("documents").Find(r.Context(), &document, id); err != nil {
 		return web.Fail(err)
 	}
 
 	var related []Document
-	err = r.DB().Table("documents").
+	err = db.Table("documents").
 		Where("id", "<>", document.ID).
 		OrderByVectorDistance("embedding", document.Embedding).
 		Limit(5).
@@ -505,13 +508,13 @@ The embedding you search with must have as many dimensions as the column. Vector
 `OrderBy` sorts by a column, smallest first, and `OrderByDesc` sorts largest first. Each call sorts the rows that the calls before it leave tied:
 
 ```go
-conn.Table("users").OrderByDesc("created_at").OrderBy("name")
+db.Table("users").OrderByDesc("created_at").OrderBy("name")
 ```
 
 `Latest` and `Oldest` sort by a date column, newest or oldest first, which covers most feeds and activity logs:
 
 ```go
-conn.Table("logins").Latest("created_at").Limit(10)
+db.Table("logins").Latest("created_at").Limit(10)
 ```
 
 Sort by columns that can't be `NULL`, such as `created_at`, because databases don't agree on where `NULL` goes. To sort posts by a nullable `published_at`, add `WhereNotNull("published_at")` to leave out the drafts.
@@ -519,7 +522,7 @@ Sort by columns that can't be `NULL`, such as `created_at`, because databases do
 To sort by an expression, such as ticket statuses in the order your support team works through them, use `OrderByRaw`:
 
 ```go
-conn.Table("tickets").
+db.Table("tickets").
 	OrderByRaw("case status when 'escalated' then 0 when 'open' then 1 else 2 end").
 	OrderBy("id")
 ```
@@ -531,7 +534,7 @@ var authors []struct {
 	UserID int64
 	Posts  int64
 }
-err := conn.Table("posts").
+err := db.Table("posts").
 	Select("user_id").
 	SelectRaw("count(*) as posts").
 	GroupBy("user_id").
@@ -542,7 +545,7 @@ err := conn.Table("posts").
 `Limit` and `Offset` limit and skip rows. To show the third page of fifteen users:
 
 ```go
-conn.Table("users").OrderBy("id").Limit(15).Offset(30)
+db.Table("users").OrderBy("id").Limit(15).Offset(30)
 ```
 
 To show a list a page at a time, with links to the other pages, [paginate](pagination.md) the query instead. `Paginate` reads the page that the request asks for and counts the pages for you.
@@ -559,9 +562,9 @@ type Comment struct {
 	Body   string `json:"body"`
 }
 
-func NewestComments(ctx context.Context, conn *db.DB, postIDs []int64) ([]Comment, error) {
+func NewestComments(ctx context.Context, postIDs []int64) ([]Comment, error) {
 	var comments []Comment
-	err := conn.Table("comments").
+	err := db.Table("comments").
 		WhereIn("post_id", postIDs).
 		Latest("created_at").
 		Limit(3).
@@ -585,7 +588,7 @@ func Search(r *web.Request) *web.Response {
 	author := r.Int("author")
 
 	var posts []Post
-	err := r.DB().Table("posts").
+	err := db.Table("posts").
 		When(title != "", func(q *db.Query) *db.Query {
 			return q.Where("title", "like", "%"+title+"%")
 		}).
@@ -612,9 +615,9 @@ func published(q *db.Query) *db.Query {
 }
 
 var posts []Post
-err := published(conn.Table("posts")).Latest("published_at").Limit(10).Get(ctx, &posts)
+err := published(db.Table("posts")).Latest("published_at").Limit(10).Get(ctx, &posts)
 
-count, err := published(conn.Table("posts")).Where("user_id", "=", 42).Count(ctx)
+count, err := published(db.Table("posts")).Where("user_id", "=", 42).Count(ctx)
 ```
 
 <a name="joins"></a>
@@ -628,7 +631,7 @@ var lines []struct {
 	Email    string
 	Refunded *int64
 }
-err := conn.Table("orders as o").
+err := db.Table("orders as o").
 	Join("users as u", "u.id", "=", "o.user_id").
 	LeftJoin("refunds as r", "r.order_id", "=", "o.id").
 	Select("o.id", "u.email", "r.amount as refunded").
@@ -643,10 +646,10 @@ A left join's columns are `NULL` when no row matches, so scan them into pointer 
 `Union` adds another query's rows, each row once, and `UnionAll` keeps the rows both queries read. The queries must read the same number of columns. The first query's order, limit, and offset apply to all the rows:
 
 ```go
-unnamed := conn.Table("users").Select("id", "email").WhereNull("first_name")
+unnamed := db.Table("users").Select("id", "email").WhereNull("first_name")
 
 var users []User
-err := conn.Table("users").
+err := db.Table("users").
 	Select("id", "email").
 	WhereNull("last_name").
 	Union(unnamed).
@@ -673,7 +676,7 @@ var ranked []struct {
 	Name     string
 	Position int64
 }
-err := conn.Table("players").
+err := db.Table("players").
 	Select("name").
 	SelectRaw("rank() over (order by score desc) as position").
 	WhereRaw("score * ? > ?", 2, 1000).
@@ -684,7 +687,7 @@ err := conn.Table("players").
 `db.Raw` makes a raw expression to use as a value, in `Where`, an insert, or an update:
 
 ```go
-conn.Table("posts").Where("votes", ">", db.Raw("downvotes * ?", 2))
+db.Table("posts").Where("votes", ">", db.Raw("downvotes * ?", 2))
 ```
 
 > [!WARNING]
@@ -696,9 +699,9 @@ conn.Table("posts").Where("votes", ">", db.Raw("downvotes * ?", 2))
 `db.Values` describes a row, with each column and its value. `Insert` inserts one or more rows, and every row must have the same columns:
 
 ```go
-err := conn.Table("users").Insert(ctx, db.Values{"name": "Taylor", "email": "taylor@laravel.com", "votes": 0})
+err := db.Table("users").Insert(ctx, db.Values{"name": "Taylor", "email": "taylor@laravel.com", "votes": 0})
 
-err = conn.Table("users").Insert(ctx,
+err = db.Table("users").Insert(ctx,
 	db.Values{"name": "Taylor", "email": "taylor@laravel.com"},
 	db.Values{"name": "Abigail", "email": "abigail@laravel.com"},
 )
@@ -714,7 +717,7 @@ The query builder doesn't set timestamp columns such as `created_at` for you, so
 func Store(r *web.Request) *web.Response {
 	now := time.Now()
 
-	id, err := r.DB().Table("posts").InsertGetID(r.Context(), db.Values{
+	id, err := db.Table("posts").InsertGetID(r.Context(), db.Values{
 		"title":      r.String("title"),
 		"created_at": now,
 		"updated_at": now,
@@ -730,7 +733,7 @@ func Store(r *web.Request) *web.Response {
 `InsertOrIgnore` skips the rows that would break a unique index, and returns how many it inserted:
 
 ```go
-inserted, err := conn.Table("subscribers").InsertOrIgnore(ctx,
+inserted, err := db.Table("subscribers").InsertOrIgnore(ctx,
 	db.Values{"email_address": "taylor@laravel.com"},
 	db.Values{"email_address": "abigail@laravel.com"},
 )
@@ -739,9 +742,9 @@ inserted, err := conn.Table("subscribers").InsertOrIgnore(ctx,
 `InsertUsing` inserts the rows another query reads, without loading them into Go. It fills the columns you name, in the order the query selects them, and returns how many rows it inserted:
 
 ```go
-inactive := conn.Table("users").Select("id", "email").Where("active", "=", false)
+inactive := db.Table("users").Select("id", "email").Where("active", "=", false)
 
-archived, err := conn.Table("archived_users").InsertUsing(ctx, []string{"user_id", "email"}, inactive)
+archived, err := db.Table("archived_users").InsertUsing(ctx, []string{"user_id", "email"}, inactive)
 ```
 
 <a name="upserts"></a>
@@ -750,7 +753,7 @@ archived, err := conn.Table("archived_users").InsertUsing(ctx, []string{"user_id
 `Upsert` inserts rows, and updates the rows that already exist instead. After the rows, it takes the columns that identify a row, and the columns to update from the incoming row:
 
 ```go
-_, err := conn.Table("flights").Upsert(ctx,
+_, err := db.Table("flights").Upsert(ctx,
 	[]db.Values{
 		{"departure": "Oakland", "destination": "San Diego", "price": 99},
 		{"departure": "Chicago", "destination": "New York", "price": 150},
@@ -768,7 +771,7 @@ The identifying columns need a unique index. Pass `nil` as the last argument to 
 `Update` sets columns on the matching rows, and returns how many rows matched, including rows that already held the new values. A value may be a `db.Raw` expression, so it may refer to the row's own columns:
 
 ```go
-changed, err := conn.Table("users").
+changed, err := db.Table("users").
 	Where("id", "=", 1).
 	Update(ctx, db.Values{"name": "Taylor", "votes": db.Raw("votes * ?", 2)})
 ```
@@ -776,7 +779,7 @@ changed, err := conn.Table("users").
 A column with a [JSON path](#json-columns) sets one key of the document and keeps the rest. The value is written as JSON, so a number stays a number:
 
 ```go
-_, err := conn.Table("users").
+_, err := db.Table("users").
 	Where("id", "=", 1).
 	Update(ctx, db.Values{"options->language": "es", "options->notifications->mentions": false})
 ```
@@ -784,10 +787,10 @@ _, err := conn.Table("users").
 `Increment` and `Decrement` add to or subtract from one column, in the database, so two requests that change the same row at once don't overwrite each other:
 
 ```go
-_, err := conn.Table("posts").Where("id", "=", 1).Increment(ctx, "votes", 1)
+_, err := db.Table("posts").Where("id", "=", 1).Increment(ctx, "votes", 1)
 ```
 
-An update or delete can't have joins, groups, an ordering, or a limit, and returns an error if it does. Filter with a subquery instead, such as `WhereIn("id", conn.Table(...))`.
+An update or delete can't have joins, groups, an ordering, or a limit, and returns an error if it does. Filter with a subquery instead, such as `WhereIn("id", db.Table(...))`.
 
 <a name="deletes"></a>
 ## Deletes
@@ -795,9 +798,9 @@ An update or delete can't have joins, groups, an ordering, or a limit, and retur
 `Delete` deletes the matching rows, and returns how many it deleted. `Truncate` deletes every row of the table and resets its auto-increment counter:
 
 ```go
-deleted, err := conn.Table("users").Where("votes", "<", 10).Delete(ctx)
+deleted, err := db.Table("users").Where("votes", "<", 10).Delete(ctx)
 
-err = conn.Table("sessions").Truncate(ctx)
+err = db.Table("sessions").Truncate(ctx)
 ```
 
 On PostgreSQL and MySQL, `Truncate` fails on a table that another table's foreign key refers to, so empty such a table with `Delete` instead.
@@ -805,12 +808,12 @@ On PostgreSQL and MySQL, `Truncate` fails on a table that another table's foreig
 <a name="transactions"></a>
 ## Transactions
 
-A query runs on the `*db.DB` that started it, so to run queries in a [transaction](database.md#transactions), start them from `tx`. The queries commit or roll back together:
+A query runs on the database of the context that runs it, so inside a [transaction](database.md#transactions), the queries you run with the function's context join it, and commit or roll back together:
 
 ```go
-func Transfer(ctx context.Context, conn *db.DB, from, to, amount int64) error {
-	return conn.Transaction(ctx, func(tx *db.DB) error {
-		accounts := tx.Table("accounts")
+func Transfer(ctx context.Context, from, to, amount int64) error {
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		accounts := db.Table("accounts")
 
 		if _, err := accounts.Where("id", "=", from).Decrement(ctx, "balance", amount); err != nil {
 			return err
@@ -819,12 +822,10 @@ func Transfer(ctx context.Context, conn *db.DB, from, to, amount int64) error {
 			return err
 		}
 
-		return tx.Table("transfers").Insert(ctx, db.Values{"from_id": from, "to_id": to, "amount": amount})
+		return db.Table("transfers").Insert(ctx, db.Values{"from_id": from, "to_id": to, "amount": amount})
 	})
 }
 ```
-
-A query started from `conn` inside the function runs outside the transaction.
 
 <a name="pessimistic-locking"></a>
 ### Pessimistic locking
@@ -834,10 +835,10 @@ When two requests read and then change the same row, such as an account balance,
 ```go
 var ErrInsufficientFunds = errors.New("the account's balance is too low")
 
-func Withdraw(ctx context.Context, conn *db.DB, id, amount int64) error {
-	return conn.Transaction(ctx, func(tx *db.DB) error {
+func Withdraw(ctx context.Context, id, amount int64) error {
+	return db.Transaction(ctx, func(ctx context.Context) error {
 		var balance int64
-		err := tx.Table("accounts").Where("id", "=", id).LockForUpdate().Value(ctx, "balance", &balance)
+		err := db.Table("accounts").Where("id", "=", id).LockForUpdate().Value(ctx, "balance", &balance)
 		if err != nil {
 			return err
 		}
@@ -845,7 +846,7 @@ func Withdraw(ctx context.Context, conn *db.DB, id, amount int64) error {
 			return ErrInsufficientFunds
 		}
 
-		_, err = tx.Table("accounts").Where("id", "=", id).Decrement(ctx, "balance", amount)
+		_, err = db.Table("accounts").Where("id", "=", id).Decrement(ctx, "balance", amount)
 
 		return err
 	})
@@ -857,15 +858,15 @@ SQLite lets one transaction write at a time, so both methods do nothing there. R
 Normally a query waits for rows that another transaction has locked. `SkipLocked` leaves those rows out instead, which lets several workers each claim a different row from one table, as a job queue does. `NoWait` fails the query right away, with an error for which `db.FailureOf` returns `db.LockTimeout`. Both lock the rows for update when the query has no lock of its own, and need MySQL 8.0 or MariaDB 10.6:
 
 ```go
-func ClaimExport(ctx context.Context, conn *db.DB, worker string) error {
-	return conn.Transaction(ctx, func(tx *db.DB) error {
+func ClaimExport(ctx context.Context, worker string) error {
+	return db.Transaction(ctx, func(ctx context.Context) error {
 		var id int64
-		err := tx.Table("exports").WhereNull("started_at").OrderBy("id").SkipLocked().Value(ctx, "id", &id)
+		err := db.Table("exports").WhereNull("started_at").OrderBy("id").SkipLocked().Value(ctx, "id", &id)
 		if err != nil {
 			return err // a *db.NotFoundError when every export is taken
 		}
 
-		_, err = tx.Table("exports").Where("id", "=", id).Update(ctx, db.Values{"started_at": time.Now(), "worker": worker})
+		_, err = db.Table("exports").Where("id", "=", id).Update(ctx, db.Values{"started_at": time.Now(), "worker": worker})
 
 		return err
 	})
@@ -878,7 +879,7 @@ func ClaimExport(ctx context.Context, conn *db.DB, worker string) error {
 `ToSQL` returns the SQL and the values that a query would send to your database, without running it:
 
 ```go
-sql, args, err := conn.Table("users").Where("votes", ">", 100).ToSQL()
+sql, args, err := db.Table("users").Where("votes", ">", 100).ToSQL(ctx)
 
 // On PostgreSQL, sql is: select * from "users" where "votes" > $1
 // and args is []any{100}.

@@ -34,7 +34,7 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	posts, err := model.Query[models.Post](r.DB()).Latest("created_at").Get(r.Context())
+	posts, err := model.Query[models.Post]().Latest("created_at").Get(r.Context())
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -64,7 +64,7 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := model.Update(r.Context(), r.DB(), &post, db.Values{"title": input.Title}); err != nil {
+	if err := model.Update(r, &post, db.Values{"title": input.Title}); err != nil {
 		return web.Fail(err)
 	}
 

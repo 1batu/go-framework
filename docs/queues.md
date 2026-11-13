@@ -243,7 +243,7 @@ type ProcessPodcast struct {
 }
 
 func (j ProcessPodcast) Handle(ctx context.Context, app *laravel.App) error {
-	podcast, err := model.Find[models.Podcast](ctx, app.DB(), j.PodcastID)
+	podcast, err := model.Find[models.Podcast](ctx, j.PodcastID)
 	if err != nil {
 		return err
 	}
@@ -298,7 +298,7 @@ func (j SendWelcomeEmail) Handle(ctx context.Context, app *laravel.App) error {
 }
 ```
 
-Dispatch the job with a model you've saved, as in `jobs.SendWelcomeEmail{User: user}`. A model without an ID fails the dispatch. A `*models.User` field works the same way and may be nil, and a `[]models.User` field stores each user's ID. The worker reads the models without their relationships, so load the ones `Handle` needs, as in `model.Load(ctx, app.DB(), &j.User, "posts")`.
+Dispatch the job with a model you've saved, as in `jobs.SendWelcomeEmail{User: user}`. A model without an ID fails the dispatch. A `*models.User` field works the same way and may be nil, and a `[]models.User` field stores each user's ID. The worker reads the models without their relationships, so load the ones `Handle` needs, as in `model.Load(ctx, &j.User, "posts")`.
 
 The worker reads the rows from the writer of your default database, so it finds a row you've just created even when you use [read replicas](database.md#read-and-write-connections). For a model that lives in [another database](database.md#using-more-than-one-database), name the connection in the tag. A connection that isn't in `config.Database.Connections` stops the application from starting:
 
@@ -406,7 +406,7 @@ import (
 
 func Store(r *web.Request) *web.Response {
 	podcast := models.Podcast{Title: r.String("title")}
-	if err := model.Create(r.Context(), r.DB(), &podcast); err != nil {
+	if err := model.Create(r, &podcast); err != nil {
 		return web.Fail(err)
 	}
 
@@ -453,7 +453,7 @@ To dispatch many jobs at once, pass them to `Bulk`, which pushes them in as few 
 
 ```go
 var subscriberIDs []int64
-err := r.DB().Table("subscribers").Where("podcast_id", "=", podcast.ID).Pluck(r.Context(), "id", &subscriberIDs)
+err := db.Table("subscribers").Where("podcast_id", "=", podcast.ID).Pluck(r.Context(), "id", &subscriberIDs)
 if err != nil {
 	return web.Fail(err)
 }
@@ -473,22 +473,22 @@ if _, err := r.Queue().OnQueue("notifications").Bulk(r.Context(), notify...); er
 <a name="jobs-and-database-transactions"></a>
 ### Jobs and database transactions
 
-A worker may run a job before the transaction that dispatched it commits, or after it rolls back. Then the job finds no podcast, or processes one that doesn't exist. Inside a [transaction](database.md#transactions), dispatch through `r.Queue().In(tx)`, and the queue pushes the job once the outermost transaction commits, and drops it on a rollback:
+A worker may run a job before the transaction that dispatched it commits, or after it rolls back. Then the job finds no podcast, or processes one that doesn't exist. Dispatch with the context of a [transaction](database.md#transactions), and the queue pushes the job once the outermost transaction commits, and drops it on a rollback:
 
 ```go
-err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
+err := db.Transaction(r, func(ctx context.Context) error {
 	podcast := models.Podcast{Title: r.String("title")}
-	if err := model.Create(r.Context(), tx, &podcast); err != nil {
+	if err := model.Create(ctx, &podcast); err != nil {
 		return err
 	}
 
-	_, err := r.Queue().In(tx).Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
+	_, err := r.Queue().Dispatch(ctx, jobs.ProcessPodcast{PodcastID: podcast.ID})
 
 	return err
 })
 ```
 
-`Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too, but `DispatchSync` runs the job straight away, inside the transaction, and reads its [models](#models-in-jobs) through the transaction. When the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and the data stays committed, as for [work after the commit](database.md#after-commit-work). Outside a transaction, `In` dispatches straight away, so code that takes a `*db.DB` may always dispatch through it.
+`Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too, but `DispatchSync` runs the job straight away, inside the transaction, and reads its [models](#models-in-jobs) through the transaction. A queued job never runs in its caller's transaction. When the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and the data stays committed, as for [work after the commit](database.md#after-commit-work). Outside a transaction, `Dispatch` pushes the job straight away.
 
 <a name="job-options"></a>
 ## Retries and timeouts
@@ -564,7 +564,7 @@ func (ProcessPodcast) JobOptions() queue.Options {
 }
 
 func (j ProcessPodcast) Handle(ctx context.Context, app *laravel.App) error {
-	podcast, err := model.Find[models.Podcast](ctx, app.DB(), j.PodcastID)
+	podcast, err := model.Find[models.Podcast](ctx, j.PodcastID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return queue.Delete()
@@ -593,7 +593,7 @@ When a job fails for good, you may want to tell the user or undo work the job ha
 
 ```go
 func (j ProcessPodcast) Failed(ctx context.Context, app *laravel.App, err error) error {
-	_, updateErr := app.DB().Table("podcasts").Where("id", "=", j.PodcastID).
+	_, updateErr := db.Table("podcasts").Where("id", "=", j.PodcastID).
 		Update(ctx, db.Values{"failure": err.Error()})
 
 	return updateErr
@@ -712,7 +712,7 @@ type PodcastFailed struct {
 }
 
 func (c PodcastFailed) Catch(ctx context.Context, app *laravel.App, batch *queue.Batch, err error) error {
-	_, updateErr := app.DB().Table("podcasts").Where("id", "=", c.PodcastID).
+	_, updateErr := db.Table("podcasts").Where("id", "=", c.PodcastID).
 		Update(ctx, db.Values{"failure": err.Error()})
 
 	return updateErr
@@ -778,7 +778,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createJobBatchesTables(ctx context.Context, tx *db.DB) error {
+func createJobBatchesTables(ctx context.Context) error {
 	err := tx.Schema().Create(ctx, "job_batches", func(table *db.Blueprint) {
 		table.String("id").Length(36).Primary()
 		table.String("name").Nullable()
@@ -822,13 +822,13 @@ type ImportFinished struct {
 }
 
 func (c ImportFinished) Then(ctx context.Context, app *laravel.App, batch *queue.Batch) error {
-	_, err := app.DB().Table("imports").Where("id", "=", c.ImportID).Update(ctx, db.Values{"completed": true})
+	_, err := db.Table("imports").Where("id", "=", c.ImportID).Update(ctx, db.Values{"completed": true})
 
 	return err
 }
 
 func (c ImportFinished) Catch(ctx context.Context, app *laravel.App, batch *queue.Batch, err error) error {
-	_, updateErr := app.DB().Table("imports").Where("id", "=", c.ImportID).Update(ctx, db.Values{"failure": err.Error()})
+	_, updateErr := db.Table("imports").Where("id", "=", c.ImportID).Update(ctx, db.Values{"failure": err.Error()})
 
 	return updateErr
 }
@@ -867,7 +867,7 @@ A job of a batch may add jobs to its batch through its attempt. For a large impo
 ```go
 func (j SplitImport) Handle(ctx context.Context, app *laravel.App) error {
 	var total int64
-	if err := app.DB().Table("imports").Where("id", "=", j.ImportID).Value(ctx, "total_rows", &total); err != nil {
+	if err := db.Table("imports").Where("id", "=", j.ImportID).Value(ctx, "total_rows", &total); err != nil {
 		return err
 	}
 
@@ -1163,7 +1163,7 @@ To test a job's `Handle`, run one attempt on the application under test with `cl
 func TestUploadingPodcastsAreReleased(t *testing.T) {
 	client := tests.New(t, laraveltest.RefreshDatabase)
 	podcast := models.Podcast{Title: "Episode 1"}
-	if err := model.Create(t.Context(), client.App().DB(), &podcast); err != nil {
+	if err := model.Create(client.Context(), &podcast); err != nil {
 		t.Fatal(err)
 	}
 

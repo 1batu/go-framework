@@ -85,9 +85,13 @@ func (d *DB) quote(identifier string) string {
 }
 
 func (d *DB) quoteAll(identifiers []string) string {
+	return quoteAll(d.dialect, identifiers)
+}
+
+func quoteAll(d Dialect, identifiers []string) string {
 	quoted := make([]string, len(identifiers))
 	for i, identifier := range identifiers {
-		quoted[i] = d.quote(identifier)
+		quoted[i] = d.Quote(identifier)
 	}
 
 	return strings.Join(quoted, ", ")

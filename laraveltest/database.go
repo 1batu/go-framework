@@ -18,6 +18,7 @@ import (
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/factory"
 	"github.com/laravel/go-framework/webtest"
 )
 
@@ -67,9 +68,10 @@ type afterBuild interface {
 // each client gets a new database in memory, and the migrations run for
 // each client.
 //
-// The application's requests, r.DB(), and the client's database assertions
-// all use the client's transaction, and a handler's Transaction is a
-// savepoint in it. A statement that fails, such as an insert that breaks a
+// The application's requests, client.Context(), client.Seed,
+// client.Attempt, and the client's database assertions all use the
+// client's transaction, and a db.Transaction is a savepoint in it. So does
+// db.Outside, which can't leave the test's transaction. A statement that fails, such as an insert that breaks a
 // unique index, fails alone, and the test's later statements run as they
 // would outside a test.
 //
@@ -531,7 +533,7 @@ func rebuild(ctx context.Context, copyURL string, options *laravel.Options, seed
 		return err
 	}
 
-	return conn.Table(buildTable).Insert(ctx, db.Values{"package": built.Package, "binary_sha256": built.Binary, "seeders": built.Seeders})
+	return db.Table(buildTable).On(conn).Insert(ctx, db.Values{"package": built.Package, "binary_sha256": built.Binary, "seeders": built.Seeders})
 }
 
 // seedCopy runs the SeedOnce seeders on the copy, with an application that
@@ -548,8 +550,8 @@ func seedCopy(ctx context.Context, copyURL string, seeds *seeding) error {
 	}
 	defer app.Close()
 
-	return app.DB().Transaction(ctx, func(tx *db.DB) error {
-		return app.Seed(ctx, tx, seeds.once.names...)
+	return db.Transaction(app.Context(ctx), func(ctx context.Context) error {
+		return app.Seed(ctx, seeds.once.names...)
 	})
 }
 
@@ -560,7 +562,6 @@ type Client struct {
 	*webtest.Client
 
 	t        testing.TB
-	db       *db.DB
 	cfg      *config.Config
 	sessions sessionMiddleware
 	app      *laravel.App
@@ -583,10 +584,12 @@ func (c *Client) App() *laravel.App {
 //
 //	posts, err := digest.PopularPosts(client.Context(), user)
 //
-// A client from ActingAs gives a context in which its user is logged in,
-// for code that reads the user with auth.User. It ends when the test does.
+// Its queries run in the client's transaction under [RefreshDatabase], and
+// its factories use the test's [Client.Faker]. A client from ActingAs gives
+// a context in which its user is logged in, for code that reads the user
+// with auth.User. It ends when the test does.
 func (c *Client) Context() context.Context {
-	ctx := c.app.Context(c.t.Context())
+	ctx := factory.WithFaker(c.app.Context(c.t.Context()), c.Faker())
 	for _, change := range c.contexts {
 		ctx = change(ctx)
 	}
@@ -641,30 +644,24 @@ func (c *Client) AssertDatabaseCount(table string, count int) *Client {
 func (c *Client) Seed(names ...string) *Client {
 	c.t.Helper()
 
-	if !c.db.InTransaction() {
+	if !db.From(c.Context()).InTransaction() {
 		c.t.Fatal("laraveltest: Seed needs RefreshDatabase, so a test can't write seed data to your development database")
 	}
-	if err := c.app.Seed(c.Context(), c.db, names...); err != nil {
+	if err := c.app.Seed(c.Context(), names...); err != nil {
 		c.t.Fatalf("laraveltest: %v", err)
 	}
 
 	return c
 }
 
-// DB returns the database that the client's requests use: with
-// [RefreshDatabase], the client's transaction.
-func (c *Client) DB() *db.DB {
-	return c.db
-}
-
 func (c *Client) count(table string, values db.Values) int {
 	c.t.Helper()
 
-	query := c.db.Table(table)
+	query := db.Table(table)
 	for column, value := range values {
 		query = query.Where(column, "=", value)
 	}
-	n, err := query.Count(c.t.Context())
+	n, err := query.Count(c.Context())
 	if err != nil {
 		c.t.Fatalf("counting the rows of %s: %v", table, err)
 	}
@@ -674,11 +671,12 @@ func (c *Client) count(table string, values db.Values) int {
 
 // rows describes up to five of the table's rows, for a failure message.
 func (c *Client) rows(table string) string {
-	sql, args, err := c.db.Table(table).Limit(5).ToSQL()
+	ctx := c.Context()
+	sql, args, err := db.Table(table).Limit(5).ToSQL(ctx)
 	if err != nil {
 		return ""
 	}
-	rows, err := c.db.QueryContext(c.t.Context(), sql, args...)
+	rows, err := db.From(ctx).QueryContext(ctx, sql, args...)
 	if err != nil {
 		return "the table couldn't be read: " + err.Error()
 	}

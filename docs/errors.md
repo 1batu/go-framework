@@ -55,7 +55,7 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	users, err := model.Query[models.User](r.DB()).OrderBy("name").Get(r.Context())
+	users, err := model.Query[models.User]().OrderBy("name").Get(r.Context())
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -72,7 +72,7 @@ Failing with the error is better than building an error response yourself. The r
 A bare error such as `connection refused` doesn't say what your application was doing. Wrap it with `fmt.Errorf` and `%w` as it travels up, so the log line tells the story:
 
 ```go
-users, err := model.Query[models.User](r.DB()).OrderBy("name").Get(r.Context())
+users, err := model.Query[models.User]().OrderBy("name").Get(r.Context())
 if err != nil {
 	return web.Fail(fmt.Errorf("listing users for the directory: %w", err))
 }

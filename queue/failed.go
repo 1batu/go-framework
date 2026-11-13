@@ -67,7 +67,7 @@ func (f *FailedJobs) record(ctx context.Context, job FailedJob) error {
 		return err
 	}
 
-	return f.conn.Table(f.table).Insert(ctx, db.Values{
+	return db.Table(f.table).On(f.conn).Insert(ctx, db.Values{
 		"job_id":     string(job.ID),
 		"connection": job.Connection,
 		"queue":      job.Queue,
@@ -80,7 +80,7 @@ func (f *FailedJobs) record(ctx context.Context, job FailedJob) error {
 // All returns the failed jobs, the most recent first.
 func (f *FailedJobs) All(ctx context.Context) ([]FailedJob, error) {
 	var rows []failedRow
-	if err := f.conn.Table(f.table).Select(failedColumns...).OrderByDesc("id").Get(ctx, &rows); err != nil {
+	if err := db.Table(f.table).On(f.conn).Select(failedColumns...).OrderByDesc("id").Get(ctx, &rows); err != nil {
 		return nil, err
 	}
 	jobs := make([]FailedJob, len(rows))
@@ -95,7 +95,7 @@ func (f *FailedJobs) All(ctx context.Context) ([]FailedJob, error) {
 // none.
 func (f *FailedJobs) Find(ctx context.Context, id JobID) (FailedJob, bool, error) {
 	var rows []failedRow
-	if err := f.conn.Table(f.table).Select(failedColumns...).Where("job_id", "=", string(id)).Get(ctx, &rows); err != nil || len(rows) == 0 {
+	if err := db.Table(f.table).On(f.conn).Select(failedColumns...).Where("job_id", "=", string(id)).Get(ctx, &rows); err != nil || len(rows) == 0 {
 		return FailedJob{}, false, err
 	}
 
@@ -105,7 +105,7 @@ func (f *FailedJobs) Find(ctx context.Context, id JobID) (FailedJob, bool, error
 // Forget deletes the failed job with the ID, and reports whether there was
 // one.
 func (f *FailedJobs) Forget(ctx context.Context, id JobID) (bool, error) {
-	deleted, err := f.conn.Table(f.table).Where("job_id", "=", string(id)).Delete(ctx)
+	deleted, err := db.Table(f.table).On(f.conn).Where("job_id", "=", string(id)).Delete(ctx)
 
 	return deleted > 0, err
 }
@@ -113,7 +113,7 @@ func (f *FailedJobs) Forget(ctx context.Context, id JobID) (bool, error) {
 // Flush deletes the jobs that failed before the time, or every failed job
 // when before is the zero time, and returns how many it deleted.
 func (f *FailedJobs) Flush(ctx context.Context, before time.Time) (int64, error) {
-	q := f.conn.Table(f.table)
+	q := db.Table(f.table).On(f.conn)
 	if !before.IsZero() {
 		q = q.Where("failed_at", "<", before.Unix())
 	}

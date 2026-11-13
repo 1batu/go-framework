@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"reflect"
 	"time"
+
+	"github.com/laravel/go-framework/db"
 )
 
 // A Batch is a group of jobs that run in parallel and that you track as
@@ -124,7 +126,7 @@ func (b *PendingBatch) Dispatch(ctx context.Context) (BatchID, error) {
 		return "", err
 	}
 
-	return spec.ID, b.q.afterCommit(ctx, func(ctx context.Context) error {
+	return spec.ID, db.AfterCommit(ctx, func(ctx context.Context) error {
 		return b.q.dispatchBatch(ctx, spec)
 	})
 }

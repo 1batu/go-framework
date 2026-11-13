@@ -23,22 +23,22 @@ type Users[U any] interface {
 	// Find returns the user whose ID is id, as text. It loads the logged-in
 	// user on each request, from the ID in the session or the remember
 	// cookie, so a user it leaves out is logged out.
-	Find(ctx context.Context, conn *db.DB, id string) (*U, error)
+	Find(ctx context.Context, id string) (*U, error)
 	// FindForLogin returns the user who logs in with login, such as an
 	// email address. A user it leaves out can't log in.
-	FindForLogin(ctx context.Context, conn *db.DB, login string) (*U, error)
+	FindForLogin(ctx context.Context, login string) (*U, error)
 	// UpdatePassword stores hash as the user's password and sets it on
 	// user.
-	UpdatePassword(ctx context.Context, conn *db.DB, user *U, hash string) error
+	UpdatePassword(ctx context.Context, user *U, hash string) error
 	// UpdateRememberToken stores the user's remember token and sets it on
 	// user.
-	UpdateRememberToken(ctx context.Context, conn *db.DB, user *U, token string) error
+	UpdateRememberToken(ctx context.Context, user *U, token string) error
 }
 
 // EmailVerifier is a [Users] that stores email verifications, for
 // [VerifyEmail]. ModelUsers is one.
 type EmailVerifier[U any] interface {
-	MarkEmailAsVerified(ctx context.Context, conn *db.DB, user *U) error
+	MarkEmailAsVerified(ctx context.Context, user *U) error
 }
 
 // ModelUsers finds users with the model package, in U's table. Users log in
@@ -51,8 +51,8 @@ type EmailVerifier[U any] interface {
 //		auth.ModelUsers[models.User]
 //	}
 //
-//	func (Users) Find(ctx context.Context, conn *db.DB, id string) (*models.User, error) {
-//		user, err := model.Query[models.User](conn).WhereNull("suspended_at").Find(ctx, id)
+//	func (Users) Find(ctx context.Context, id string) (*models.User, error) {
+//		user, err := model.Query[models.User]().WhereNull("suspended_at").Find(ctx, id)
 //		return auth.Found(&user, err)
 //	}
 type ModelUsers[U any] struct {
@@ -60,30 +60,30 @@ type ModelUsers[U any] struct {
 	Username string
 }
 
-func (m ModelUsers[U]) Find(ctx context.Context, conn *db.DB, id string) (*U, error) {
-	user, err := model.Find[U](ctx, conn, id)
+func (m ModelUsers[U]) Find(ctx context.Context, id string) (*U, error) {
+	user, err := model.Find[U](ctx, id)
 
 	return Found(&user, err)
 }
 
-func (m ModelUsers[U]) FindForLogin(ctx context.Context, conn *db.DB, login string) (*U, error) {
-	user, err := model.Query[U](conn).Where(cmp.Or(m.Username, "email"), "=", login).First(ctx)
+func (m ModelUsers[U]) FindForLogin(ctx context.Context, login string) (*U, error) {
+	user, err := model.Query[U]().Where(cmp.Or(m.Username, "email"), "=", login).First(ctx)
 
 	return Found(&user, err)
 }
 
-func (m ModelUsers[U]) UpdatePassword(ctx context.Context, conn *db.DB, user *U, hash string) error {
-	return model.Update(ctx, conn, user, db.Values{"password": hash})
+func (m ModelUsers[U]) UpdatePassword(ctx context.Context, user *U, hash string) error {
+	return model.Update(ctx, user, db.Values{"password": hash})
 }
 
 // UpdateRememberToken leaves updated_at alone, so logging in and out
 // doesn't count as changing the user.
-func (m ModelUsers[U]) UpdateRememberToken(ctx context.Context, conn *db.DB, user *U, token string) error {
+func (m ModelUsers[U]) UpdateRememberToken(ctx context.Context, user *U, token string) error {
 	values := db.Values{"remember_token": token}
 	if _, ok := reflect.TypeFor[U]().FieldByName("UpdatedAt"); ok {
 		values["updated_at"] = db.Raw("updated_at")
 	}
-	if _, err := model.Query[U](conn).Where("id", "=", fieldsOf(user).id()).Update(ctx, values); err != nil {
+	if _, err := model.Query[U]().Where("id", "=", fieldsOf(user).id()).Update(ctx, values); err != nil {
 		return err
 	}
 	fieldsOf(user).setRememberToken(token)
@@ -91,8 +91,8 @@ func (m ModelUsers[U]) UpdateRememberToken(ctx context.Context, conn *db.DB, use
 	return nil
 }
 
-func (m ModelUsers[U]) MarkEmailAsVerified(ctx context.Context, conn *db.DB, user *U) error {
-	return model.Update(ctx, conn, user, db.Values{"email_verified_at": time.Now()})
+func (m ModelUsers[U]) MarkEmailAsVerified(ctx context.Context, user *U) error {
+	return model.Update(ctx, user, db.Values{"email_verified_at": time.Now()})
 }
 
 // Found returns a [Users] query's result: the user, or nil, nil when the

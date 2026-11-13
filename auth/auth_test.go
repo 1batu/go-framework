@@ -276,7 +276,7 @@ func apiRoutes(route *routing.Router, cfg *config.Config) {
 		if token == "" {
 			return nil, nil
 		}
-		user, err := model.Query[User](r.DB()).Where("api_token", "=", token).First(r.Context())
+		user, err := model.Query[User]().Where("api_token", "=", token).First(r.Context())
 
 		return auth.Found(&user, err)
 	})
@@ -319,7 +319,7 @@ func createUser(t *testing.T, client *laraveltest.Client, name, email, password 
 		t.Fatal(err)
 	}
 	user := User{Name: name, Email: email, Password: hashed}
-	if err := model.Create(t.Context(), client.DB(), &user); err != nil {
+	if err := model.Create(client.Context(), &user); err != nil {
 		t.Fatal(err)
 	}
 
@@ -353,7 +353,7 @@ func TestAUserWhoFailsToLoadFailsTheRequestRatherThanBecomingAGuest(t *testing.T
 	createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
 	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/dashboard")
 
-	if err := client.DB().Schema().Drop(t.Context(), "users"); err != nil {
+	if err := db.From(client.Context()).Schema().Drop(t.Context(), "users"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -414,7 +414,7 @@ func TestUpdatingThePasswordLogsOutOtherDevices(t *testing.T) {
 	t.Cleanup(func() { _ = app.Close() })
 	hashed, _ := app.Hasher().Make("secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(t.Context(), app.DB(), &user); err != nil {
+	if err := model.Create(app.Context(t.Context()), &user); err != nil {
 		t.Fatal(err)
 	}
 	laptop, phone := webtest.New(t, app), webtest.New(t, app)
@@ -469,7 +469,7 @@ func TestAbilitiesDecideForUsersAndGuests(t *testing.T) {
 func TestRequestGuardsAuthenticateAPIRequests(t *testing.T) {
 	client, _ := newClient(t)
 	user := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
-	if _, err := client.DB().Table("users").Where("id", "=", user.ID).Update(t.Context(), db.Values{"api_token": "token-1"}); err != nil {
+	if _, err := db.Table("users").Where("id", "=", user.ID).Update(client.Context(), db.Values{"api_token": "token-1"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -490,7 +490,7 @@ func TestThrottlesCountEachUserRatherThanTheirAddress(t *testing.T) {
 	client.Get("/limited").AssertOK()
 
 	// The request guard runs first, so the API throttle counts the user.
-	if _, err := client.DB().Table("users").Where("id", "=", taylor.ID).Update(t.Context(), db.Values{"api_token": "token-1"}); err != nil {
+	if _, err := db.Table("users").Where("id", "=", taylor.ID).Update(client.Context(), db.Values{"api_token": "token-1"}); err != nil {
 		t.Fatal(err)
 	}
 	api := client.WithHeader("Authorization", "Bearer token-1")
@@ -506,13 +506,13 @@ func TestLoggingInRehashesPasswordsWithOtherRounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: old}
-	if err := model.Create(t.Context(), client.DB(), &user); err != nil {
+	if err := model.Create(client.Context(), &user); err != nil {
 		t.Fatal(err)
 	}
 
 	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/dashboard")
 
-	stored, err := model.Find[User](t.Context(), client.DB(), user.ID)
+	stored, err := model.Find[User](client.Context(), user.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,7 +566,7 @@ func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
 	t.Cleanup(func() { _ = app.Close() })
 	hashed, _ := app.Hasher().Make("secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(t.Context(), app.DB(), &user); err != nil {
+	if err := model.Create(app.Context(t.Context()), &user); err != nil {
 		t.Fatal(err)
 	}
 	webtest.New(t, app).Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}})
@@ -600,7 +600,7 @@ func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
 	if len(winners) != 1 {
 		t.Fatalf("%d resets succeeded with statuses %v, want exactly one", len(winners), statuses)
 	}
-	stored, err := model.Find[User](t.Context(), app.DB(), user.ID)
+	stored, err := model.Find[User](app.Context(t.Context()), user.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +616,7 @@ func TestAResetLinkThatFailsToSendIsForgotten(t *testing.T) {
 	createUser(t, client, "Broken", "broken@laravel.com", "secret")
 
 	client.Post("/forgot-password/flaky", url.Values{"email": {"broken@laravel.com"}}).AssertStatus(http.StatusInternalServerError)
-	if _, err := client.DB().Table("users").Where("email", "=", "broken@laravel.com").Update(t.Context(), db.Values{"name": "Fixed"}); err != nil {
+	if _, err := db.Table("users").Where("email", "=", "broken@laravel.com").Update(client.Context(), db.Values{"name": "Fixed"}); err != nil {
 		t.Fatal(err)
 	}
 	client.Post("/forgot-password/flaky", url.Values{"email": {"broken@laravel.com"}})
@@ -699,7 +699,7 @@ func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
 	t.Cleanup(func() { _ = app.Close() })
 	hashed, _ := app.Hasher().Make("secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(t.Context(), app.DB(), &user); err != nil {
+	if err := model.Create(app.Context(t.Context()), &user); err != nil {
 		t.Fatal(err)
 	}
 	laptop, phone, guest := webtest.New(t, app), webtest.New(t, app), webtest.New(t, app)
@@ -709,7 +709,7 @@ func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
 	guest.Get("/whoami").AssertSee("guest")
 
 	count := func(query func(q *db.Query) *db.Query) int {
-		n, err := query(app.DB().Table("sessions")).Count(t.Context())
+		n, err := query(db.Table("sessions")).Count(app.Context(t.Context()))
 		if err != nil {
 			t.Fatal(err)
 		}

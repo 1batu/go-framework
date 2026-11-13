@@ -118,7 +118,7 @@ func TestMigrateFreshDropsTheTablesAndMigratesAgain(t *testing.T) {
 	if _, _, err := runCommand(t, app, "migrate"); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.DB().Table("users").Insert(t.Context(), db.Values{"id": 1}); err != nil {
+	if err := db.Table("users").Insert(app.Context(t.Context()), db.Values{"id": 1}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -127,7 +127,7 @@ func TestMigrateFreshDropsTheTablesAndMigratesAgain(t *testing.T) {
 	if err != nil || stderr != want {
 		t.Errorf("migrate:fresh printed %q with error %v", stderr, err)
 	}
-	if count, err := app.DB().Table("users").Count(t.Context()); err != nil || count != 0 {
+	if count, err := db.Table("users").Count(app.Context(t.Context())); err != nil || count != 0 {
 		t.Errorf("%d users (%v) after migrate:fresh, want 0", count, err)
 	}
 }
@@ -149,10 +149,10 @@ func TestMigrateRunsOnTheConnectionThatDatabaseNames(t *testing.T) {
 	if _, stderr, err := runCommand(t, app, "migrate", "--database", "reporting"); err != nil || !strings.HasSuffix(stderr, "2 migrations ran.\n") {
 		t.Errorf("migrate --database reporting printed %q with error %v", stderr, err)
 	}
-	if has, err := app.Connection("reporting").Schema().HasTable(t.Context(), "users"); err != nil || !has {
+	if has, err := db.From(db.Connection(app.Context(t.Context()), "reporting")).Schema().HasTable(t.Context(), "users"); err != nil || !has {
 		t.Errorf("the reporting database has a users table: %t (%v), want true", has, err)
 	}
-	if has, err := app.DB().Schema().HasTable(t.Context(), "users"); err != nil || has {
+	if has, err := db.From(app.Context(t.Context())).Schema().HasTable(t.Context(), "users"); err != nil || has {
 		t.Errorf("the default database has a users table: %t (%v), want false", has, err)
 	}
 
@@ -180,7 +180,7 @@ func TestMigrateAsksBeforeChangingAProductionDatabase(t *testing.T) {
 			t.Errorf("with input %q, migrate printed %q and returned %v", input, stderr, err)
 		}
 	}
-	if has, err := app.DB().Schema().HasTable(t.Context(), "users"); err != nil || has {
+	if has, err := db.From(app.Context(t.Context())).Schema().HasTable(t.Context(), "users"); err != nil || has {
 		t.Fatalf("HasTable(users) = %t (%v) after cancelling", has, err)
 	}
 
@@ -339,7 +339,7 @@ func TestCtrlCStopsAPromptThatNobodyAnswers(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the prompt kept waiting after SIGINT")
 	}
-	if has, err := app.DB().Schema().HasTable(t.Context(), "users"); err != nil || has {
+	if has, err := db.From(app.Context(t.Context())).Schema().HasTable(t.Context(), "users"); err != nil || has {
 		t.Errorf("HasTable(users) = %t (%v) after Ctrl+C", has, err)
 	}
 }

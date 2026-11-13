@@ -101,7 +101,6 @@ package digest
 import (
 	"context"
 
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/tracing"
 	"go.opentelemetry.io/otel/attribute"
@@ -109,11 +108,11 @@ import (
 	"app/models"
 )
 
-func PopularPosts(ctx context.Context, conn *db.DB, user models.User) ([]models.Post, error) {
+func PopularPosts(ctx context.Context, user models.User) ([]models.Post, error) {
 	ctx, span := tracing.Start(ctx, "PopularPosts", attribute.Int64("user.id", user.ID))
 	defer span.End()
 
-	return model.Query[models.Post](conn).
+	return model.Query[models.Post]().
 		Where("user_id", "=", user.ID).
 		Where("votes", ">", 100).
 		OrderByDesc("votes").
@@ -153,7 +152,7 @@ func refresh(ctx context.Context, app *laravel.App) error {
 	ctx, span := tracing.Start(ctx, "feeds:refresh")
 	defer span.End()
 
-	return refreshFeeds(ctx, app.DB())
+	return refreshFeeds(ctx)
 }
 ```
 

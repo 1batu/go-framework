@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -22,9 +23,9 @@ func postTitles(posts []Post) []string {
 
 func TestPaginateCountsEveryRowAndReadsOnePage(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		// The page replaces the query's limit, and the count leaves it out.
-		posts := conn.Table("dbtest_posts").OrderBy("votes").Limit(1)
+		posts := db.Table("dbtest_posts").On(conn).OrderBy("votes").Limit(1)
 
 		second, err := posts.Paginate[Post](ctx, pagination.Page{Number: 2, Size: 2})
 		if err != nil {
@@ -39,7 +40,7 @@ func TestPaginateCountsEveryRowAndReadsOnePage(t *testing.T) {
 			t.Errorf("page 9 holds %v of %d (%v), want nothing of 3", past.Items(), past.Total(), err)
 		}
 
-		groups, err := conn.Table("dbtest_posts").Select("user_id").GroupBy("user_id").OrderBy("user_id").Paginate[int64](ctx, pagination.Page{Size: 10})
+		groups, err := db.Table("dbtest_posts").On(conn).Select("user_id").GroupBy("user_id").OrderBy("user_id").Paginate[int64](ctx, pagination.Page{Size: 10})
 		if err != nil || groups.Total() != 1 || len(groups.Items()) != 1 {
 			t.Errorf("grouped rows paginate as %v of %d (%v), want one group", groups.Items(), groups.Total(), err)
 		}
@@ -57,9 +58,9 @@ func TestPaginateCountsEveryRowAndReadsOnePage(t *testing.T) {
 
 func TestCursorPaginateWalksTiedRowsForwardAndBack(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		var user int64
-		if err := conn.Table("dbtest_users").Value(ctx, "id", &user); err != nil {
+		if err := db.Table("dbtest_users").On(conn).Value(ctx, "id", &user); err != nil {
 			t.Fatal(err)
 		}
 		for _, post := range []struct {
@@ -70,7 +71,7 @@ func TestCursorPaginateWalksTiedRowsForwardAndBack(t *testing.T) {
 		}
 		ids := map[string]int64{}
 		var all []Post
-		if err := conn.Table("dbtest_posts").Get(ctx, &all); err != nil {
+		if err := db.Table("dbtest_posts").On(conn).Get(ctx, &all); err != nil {
 			t.Fatal(err)
 		}
 		for _, post := range all {
@@ -80,7 +81,7 @@ func TestCursorPaginateWalksTiedRowsForwardAndBack(t *testing.T) {
 		// Hello, Popular, and A share a time, and B and C share another, so
 		// the id decides their order. A and C have larger ids than the posts
 		// they tie with.
-		posts := conn.Table("dbtest_posts").WhereNotNull("published_at").OrWhere("title", "=", "nothing").Latest("published_at").OrderByDesc("id")
+		posts := db.Table("dbtest_posts").On(conn).WhereNotNull("published_at").OrWhere("title", "=", "nothing").Latest("published_at").OrderByDesc("id")
 		read := func(cursor pagination.Cursor) *pagination.CursorPaginator[Post] {
 			t.Helper()
 			// A cursor reaches the next request as text in a URL.
@@ -134,7 +135,7 @@ func TestCursorPaginateWalksTiedRowsForwardAndBack(t *testing.T) {
 
 func TestCursorPaginateReadsTheFirstPageForAValueTheColumnRefuses(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		uuid, date := "char(36)", "date"
 		if conn.Dialect() == db.Postgres {
 			uuid = "uuid"
@@ -148,7 +149,7 @@ func TestCursorPaginateReadsTheFirstPageForAValueTheColumnRefuses(t *testing.T) 
 			}
 		}
 		for i, id := range []string{"0b5e9c1a-6d0f-4a5b-9a3e-1f2d3c4b5a61", "0b5e9c1a-6d0f-4a5b-9a3e-1f2d3c4b5a62", "0b5e9c1a-6d0f-4a5b-9a3e-1f2d3c4b5a63"} {
-			if err := conn.Table("dbtest_tokens").Insert(ctx, db.Values{"id": id, "issued_on": time.Date(2026, 11, 1+i, 0, 0, 0, 0, time.UTC)}); err != nil {
+			if err := db.Table("dbtest_tokens").On(conn).Insert(ctx, db.Values{"id": id, "issued_on": time.Date(2026, 11, 1+i, 0, 0, 0, 0, time.UTC)}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -162,10 +163,10 @@ func TestCursorPaginateReadsTheFirstPageForAValueTheColumnRefuses(t *testing.T) 
 		for _, cursor := range []map[string]any{{"id": "abc"}, {"issued_on": "abc", "id": "abc"}} {
 			// In a transaction, the refused query mustn't abort the
 			// transaction's later queries.
-			err := conn.Transaction(ctx, func(tx *db.DB) error {
-				query := tx.Table("dbtest_tokens").OrderBy("id")
+			err := db.Transaction(ctx, func(ctx context.Context) error {
+				query := db.Table("dbtest_tokens").OrderBy("id")
 				if len(cursor) == 2 {
-					query = tx.Table("dbtest_tokens").OrderBy("issued_on").OrderBy("id")
+					query = db.Table("dbtest_tokens").OrderBy("issued_on").OrderBy("id")
 				}
 				page, err := query.CursorPaginate[token](ctx, pagination.Page{Size: 2, Cursor: pagination.Cursor{Values: cursor}})
 				if err != nil {
@@ -175,7 +176,7 @@ func TestCursorPaginateReadsTheFirstPageForAValueTheColumnRefuses(t *testing.T) 
 					t.Errorf("the cursor %v read %v, want the first page", cursor, page.Items())
 				}
 
-				_, err = tx.Table("dbtest_tokens").Count(ctx)
+				_, err = db.Table("dbtest_tokens").Count(ctx)
 				return err
 			})
 			if err != nil {
@@ -187,8 +188,8 @@ func TestCursorPaginateReadsTheFirstPageForAValueTheColumnRefuses(t *testing.T) 
 
 func TestCursorPaginateNeedsColumnsWithoutNull(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
-		posts := conn.Table("dbtest_posts")
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn)
 		page := pagination.Page{Size: 10}
 
 		if _, err := posts.Latest("published_at").CursorPaginate[Post](ctx, page); err == nil || !strings.Contains(err.Error(), "NULL") {

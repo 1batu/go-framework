@@ -13,7 +13,7 @@ import (
 //
 //	search := db.FullText{Columns: []string{"title", "body"}, Terms: "query builder"}
 //
-//	err := conn.Table("articles").WhereFullText(search).OrderByRelevance(search).Limit(10).Get(ctx, &articles)
+//	err := db.Table("articles").WhereFullText(search).OrderByRelevance(search).Limit(10).Get(ctx, &articles)
 //
 // Searches run on PostgreSQL, MySQL, and MariaDB, on columns with a full-text
 // index on exactly the searched columns, which [Blueprint.FullText] creates.
@@ -55,32 +55,29 @@ const (
 
 // WhereFullText adds a condition that the search's columns match its terms.
 func (q *Query) WhereFullText(search FullText) *Query {
-	sql, err := q.search(search, false)
-	if err != nil {
-		return q.fail(err)
-	}
-
-	return q.add("and", sql, search.Terms)
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		sql, err := d.search(search, false)
+		return Expr{SQL: sql, Args: []any{search.Terms}}, err
+	})
 }
 
 // OrderByRelevance sorts the rows by how well they match the search, best
 // first.
 func (q *Query) OrderByRelevance(search FullText) *Query {
-	sql, err := q.search(search, true)
-	if err != nil {
-		return q.fail(err)
-	}
-
-	return q.order(order{Expr: Expr{SQL: sql + " desc", Args: []any{search.Terms}}})
+	return q.order(order{sql: func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		sql, err := d.search(search, true)
+		return Expr{SQL: sql + " desc", Args: []any{search.Terms}}, err
+	}})
 }
 
 // search returns the search as a condition, or as its relevance score. On
 // MySQL, match is both: a score, which is true when it isn't zero.
-func (q *Query) search(search FullText, relevance bool) (string, error) {
+func (d Dialect) search(search FullText, relevance bool) (string, error) {
 	if len(search.Columns) == 0 {
 		return "", errors.New("db: a full-text search needs at least one column")
 	}
-	d := q.db.dialect
 
 	switch d {
 	case Postgres:

@@ -279,17 +279,17 @@ Some rows need work that isn't a column or a related model, such as linking a ro
 
 ```go
 // database/factories/user.go
-var Admin = User.AfterCreating(func(ctx context.Context, tx *db.DB, user *models.User) error {
-	role, err := model.FirstOrCreate[models.Role](ctx, tx, db.Values{"name": "admin"}, nil)
+var Admin = User.AfterCreating(func(ctx context.Context, user *models.User) error {
+	role, err := model.FirstOrCreate[models.Role](ctx, db.Values{"name": "admin"}, nil)
 	if err != nil {
 		return err
 	}
 
-	return model.Attach(ctx, tx, user, "roles", role.ID)
+	return model.Attach(ctx, user, "roles", role.ID)
 })
 ```
 
-The model already holds the relationships the factory wrote with `Has`. An error from the function rolls the create back, and the caller gets the error. Write through `tx`, so the work belongs to the create's transaction.
+The model already holds the relationships the factory wrote with `Has`. An error from the function rolls the create back, and the caller gets the error. The function's `ctx` is in the create's transaction, so write with it, and the work belongs to that transaction.
 
 `AfterMaking` runs a function with each model once its states and parents are set, before it's inserted, and for `Make` too. Use it for a column that depends on others, such as a slug from the title.
 
@@ -299,16 +299,16 @@ The model already holds the relationships the factory wrote with `Has`. An error
 A seeder that needs thousands of rows doesn't need each one back as a model. `InsertMany` writes the rows with multi-row inserts and returns only an error:
 
 ```go
-users, err := factories.User.CreateMany(ctx, tx, fake, 10)
+users, err := factories.User.CreateMany(ctx, 10)
 if err != nil {
 	return err
 }
-posts, err := factories.Post.Recycle(users).CreateMany(ctx, tx, fake, 50)
+posts, err := factories.Post.Recycle(users).CreateMany(ctx, 50)
 if err != nil {
 	return err
 }
 
-return factories.Comment.Recycle(users, posts).InsertMany(ctx, tx, fake, 10_000)
+return factories.Comment.Recycle(users, posts).InsertMany(ctx, 10_000)
 ```
 
 `InsertMany` sets timestamps, and runs no hooks, no events, and no `AfterCreating` callbacks. It can't create related models, so give it parents that exist: recycle them, pass a model to `For`, or set the foreign key in a state. Otherwise it returns an error before it writes. In a test, `client.InsertMany` does the same and fails the test on an error.
@@ -316,7 +316,7 @@ return factories.Comment.Recycle(users, posts).InsertMany(ctx, tx, fake, 10_000)
 <a name="using-factories-in-seeders"></a>
 ## Using factories in seeders
 
-[Seeders](seeding.md) call the factory's own `Create`, `CreateMany`, and `InsertMany`, which take a context, the connection to write to, and a faker, and return an error. Give the faker the application's [hasher](hashing.md), so passwords use the rounds that your `BCRYPT_ROUNDS` sets. This seeder creates ten users with three posts each:
+[Seeders](seeding.md) call the factory's own `Create`, `CreateMany`, and `InsertMany`, which take a context and return an error. They write with the context, so a seeder's rows belong to the run's transaction. This seeder creates ten users with three posts each:
 
 ```go
 // database/seeders/users.go
@@ -326,22 +326,18 @@ import (
 	"context"
 
 	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/factory"
 
 	"app/database/factories"
 )
 
-func users(ctx context.Context, app *laravel.App, tx *db.DB) error {
-	fake := &factory.Faker{Hasher: app.Hasher()}
-
-	_, err := factories.User.Has("posts", 3, factories.Post).CreateMany(ctx, tx, fake, 10)
+func users(ctx context.Context, app *laravel.App) error {
+	_, err := factories.User.Has("posts", 3, factories.Post).CreateMany(ctx, 10)
 
 	return err
 }
 ```
 
-Share one faker across a seeder's calls, so its [unique values](#unique-values) don't repeat and it hashes the password once. Writes through a factory dispatch [model events](models.md#events), so to seed without them, pass `tx.WithoutEvents()` in place of `tx`.
+Every factory in one `db:seed` run shares the run's faker, so its [unique values](#unique-values) don't repeat, and it hashes the password once with your application's [hasher](hashing.md). Writes through a factory dispatch [model events](models.md#events), so to seed without them, pass `event.Muted(ctx)` in place of `ctx`.
 
 <a name="fake-data"></a>
 ## Fake data
@@ -379,17 +375,17 @@ When ten values in a row repeat, `Unique()` adds a number to the next one, as in
 
 `Password()` returns a bcrypt hash of `"password"`, so a test can log in as a factory's user with that password. The faker hashes it once, with its hasher, and returns the same hash after that, so creating a thousand users costs one hash instead of a thousand.
 
-In a test, the client's faker hashes with the application's hasher, which [`laraveltest.Config`](testing.md#configuring-your-tests) gives bcrypt's fewest rounds, so tests stay fast. In a seeder, set the faker's `Hasher` to `app.Hasher()`, as [the seeder above](#using-factories-in-seeders) does. A faker without a hasher uses bcrypt's default of 12 rounds.
+The faker hashes with the application's hasher, so passwords use the rounds that your `BCRYPT_ROUNDS` sets. In a test, [`laraveltest.Config`](testing.md#configuring-your-tests) gives the hasher bcrypt's fewest rounds, so tests stay fast.
 
 <a name="repeatable-values"></a>
 ### Repeatable values
 
 The client's faker is seeded from the test's name, so a test gets the same fake values each time it runs, and a test that fails on a value fails again on the next run. Every client in one test shares that faker, through `client.Faker()`, so their unique values don't repeat either.
 
-To make the same values outside a test, such as in a seeder that builds a demo database, set the faker's `Seed`:
+To make the same values outside a test, such as in a seeder that builds a demo database, give the factories a faker with a `Seed` of your own through `factory.WithFaker`:
 
 ```go
-fake := &factory.Faker{Hasher: app.Hasher(), Seed: 42}
+ctx = factory.WithFaker(ctx, &factory.Faker{Hasher: app.Hasher(), Seed: 42})
 ```
 
 <a name="testing-with-factories"></a>

@@ -71,7 +71,7 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	user := models.User{Name: form.Name, Email: form.Email, Password: hashed}
-	if err := model.Create(r.Context(), r.DB(), &user); err != nil {
+	if err := model.Create(r, &user); err != nil {
 		return web.Fail(err)
 	}
 
@@ -121,7 +121,7 @@ if hash.Check(form.Password, user.Password) {
 		if err != nil {
 			return web.Fail(err)
 		}
-		if err := model.Update(r.Context(), r.DB(), &user, db.Values{"password": hashed}); err != nil {
+		if err := model.Update(r, &user, db.Values{"password": hashed}); err != nil {
 			return web.Fail(err)
 		}
 	}

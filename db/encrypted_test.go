@@ -32,9 +32,9 @@ func TestQueriesBindAndScanEncryptedValues(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
 		vaults(t, conn)
 		conn = conn.WithEncrypter(encrypter)
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 
-		err := conn.Table("encryptedtest_vaults").Insert(ctx, db.Values{"token": crypt.Encrypted[string]{Value: "ghp_secret"}, "codes": (*crypt.Encrypted[[]string])(nil)})
+		err := db.Table("encryptedtest_vaults").On(conn).Insert(ctx, db.Values{"token": crypt.Encrypted[string]{Value: "ghp_secret"}, "codes": (*crypt.Encrypted[[]string])(nil)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func TestQueriesBindAndScanEncryptedValues(t *testing.T) {
 		}
 
 		var vault Vault
-		if err := conn.Table("encryptedtest_vaults").First(ctx, &vault); err != nil {
+		if err := db.Table("encryptedtest_vaults").On(conn).First(ctx, &vault); err != nil {
 			t.Fatal(err)
 		}
 		if vault.Token.Value != "ghp_secret" || vault.Codes != nil {
@@ -71,7 +71,7 @@ func TestQueriesBindAndScanEncryptedValues(t *testing.T) {
 		}
 
 		var tokens []crypt.Encrypted[string]
-		if err := conn.Table("encryptedtest_vaults").Pluck(ctx, "token", &tokens); err != nil || len(tokens) != 1 || tokens[0].Value != "ghp_secret" {
+		if err := db.Table("encryptedtest_vaults").On(conn).Pluck(ctx, "token", &tokens); err != nil || len(tokens) != 1 || tokens[0].Value != "ghp_secret" {
 			t.Errorf("Pluck = %v, %v", tokens, err)
 		}
 	})
@@ -80,13 +80,13 @@ func TestQueriesBindAndScanEncryptedValues(t *testing.T) {
 func TestEncryptedValuesNeedAnEncrypterAndAPointerForNull(t *testing.T) {
 	conn := open(t, "sqlite::memory:")
 	vaults(t, conn)
-	ctx := t.Context()
+	ctx := conn.Context(t.Context())
 
-	err := conn.Table("encryptedtest_vaults").Insert(ctx, db.Values{"token": crypt.Encrypted[string]{Value: "ghp_secret"}})
+	err := db.Table("encryptedtest_vaults").On(conn).Insert(ctx, db.Values{"token": crypt.Encrypted[string]{Value: "ghp_secret"}})
 	if err == nil || !strings.Contains(err.Error(), "WithEncrypter") {
 		t.Errorf("an insert without an encrypter = %v, want an error that names WithEncrypter", err)
 	}
-	if n, _ := conn.Table("encryptedtest_vaults").Count(ctx); n != 0 {
+	if n, _ := db.Table("encryptedtest_vaults").On(conn).Count(ctx); n != 0 {
 		t.Errorf("the insert wrote %d rows", n)
 	}
 
@@ -97,12 +97,12 @@ func TestEncryptedValuesNeedAnEncrypterAndAPointerForNull(t *testing.T) {
 	if _, err := conn.Exec(ctx, "insert into encryptedtest_vaults (token, codes) values ('ciphertext', null)"); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.Table("encryptedtest_vaults").First(ctx, &Vault{}); err == nil || !strings.Contains(err.Error(), "WithEncrypter") {
+	if err := db.Table("encryptedtest_vaults").On(conn).First(ctx, &Vault{}); err == nil || !strings.Contains(err.Error(), "WithEncrypter") {
 		t.Errorf("a read without an encrypter = %v, want an error that names WithEncrypter", err)
 	}
 
 	var codes []crypt.Encrypted[[]string]
-	err = conn.WithEncrypter(encrypter).Table("encryptedtest_vaults").Pluck(ctx, "codes", &codes)
+	err = db.Table("encryptedtest_vaults").On(conn.WithEncrypter(encrypter)).Pluck(ctx, "codes", &codes)
 	if err == nil || !strings.Contains(err.Error(), `"codes"`) || !strings.Contains(err.Error(), "*crypt.Encrypted[[]string]") {
 		t.Errorf("scanning NULL into a crypt.Encrypted = %v, want an error naming the column and the pointer type", err)
 	}

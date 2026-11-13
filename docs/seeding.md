@@ -48,7 +48,7 @@ go run . db:seed
 <a name="writing-seeders"></a>
 ## Writing seeders
 
-A seeder's `Run` function takes a context, the application, and `tx`, the transaction to write in, and returns an error. Inside it, write rows however you like: with [models](models.md), the [query builder](queries.md), or raw SQL. Give each seeder a file of its own in `database/seeders`. This seeder creates the roles an application expects:
+A seeder's `Run` function takes a context and the application, and returns an error. The context is in the run's transaction, so every row you write with it commits or rolls back with the run. Inside it, write rows however you like: with [models](models.md), the [query builder](queries.md), or raw SQL. Give each seeder a file of its own in `database/seeders`. This seeder creates the roles an application expects:
 
 ```go
 // database/seeders/roles.go
@@ -61,8 +61,8 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func roles(ctx context.Context, app *laravel.App, tx *db.DB) error {
-	_, err := tx.Table("roles").InsertOrIgnore(ctx,
+func roles(ctx context.Context, app *laravel.App) error {
+	_, err := db.Table("roles").InsertOrIgnore(ctx,
 		db.Values{"name": "admin"},
 		db.Values{"name": "editor"},
 		db.Values{"name": "viewer"},
@@ -72,11 +72,11 @@ func roles(ctx context.Context, app *laravel.App, tx *db.DB) error {
 }
 ```
 
-Then add it to `All`, as `{Name: "roles", Run: roles}`. Write every row on `tx`, so it belongs to the run's transaction.
+Then add it to `All`, as `{Name: "roles", Run: roles}`. A function of your own that you call with `ctx` writes in the run's transaction too.
 
-The application reaches the rest of Laravel, as it does in a [command](console.md): `app.Hasher()`, `app.Storage()`, `app.Config()`, and so on. `app.DB()` is outside the run's transaction, so don't write rows with it.
+The application reaches the rest of Laravel, as it does in a [command](console.md): `app.Hasher()`, `app.Storage()`, `app.Config()`, and so on.
 
-A seeder's writes through the `model` package run the models' [hooks](models.md#hooks), so a slug that a `Creating` hook sets is set for seeded rows too. They also dispatch model events, whose listeners might send a welcome email to every seeded user. To write without events, pass the writes `tx.WithoutEvents()`. This seeder also hashes its user's password with the application's [hasher](hashing.md), so it uses the rounds your `BCRYPT_ROUNDS` sets:
+A seeder's writes through the `model` package run the models' [hooks](models.md#hooks), so a slug that a `Creating` hook sets is set for seeded rows too. They also dispatch model events, whose listeners might send a welcome email to every seeded user. To write without events, pass the writes `event.Muted(ctx)`. This seeder also hashes its user's password with the application's [hasher](hashing.md), so it uses the rounds your `BCRYPT_ROUNDS` sets:
 
 ```go
 // database/seeders/users.go
@@ -86,13 +86,13 @@ import (
 	"context"
 
 	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/model"
 
 	"app/models"
 )
 
-func users(ctx context.Context, app *laravel.App, tx *db.DB) error {
+func users(ctx context.Context, app *laravel.App) error {
 	password, err := app.Hasher().Make("password")
 	if err != nil {
 		return err
@@ -100,7 +100,7 @@ func users(ctx context.Context, app *laravel.App, tx *db.DB) error {
 
 	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: password}
 
-	return model.Create(ctx, tx.WithoutEvents(), &user)
+	return model.Create(event.Muted(ctx), &user)
 }
 ```
 
@@ -119,20 +119,19 @@ import (
 	"math/rand/v2"
 
 	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
 
 	"app/models"
 )
 
-func products(ctx context.Context, app *laravel.App, tx *db.DB) error {
+func products(ctx context.Context, app *laravel.App) error {
 	for i := range 50 {
 		product := models.Product{
 			SKU:   fmt.Sprintf("SKU-%03d", i+1),
 			Name:  fmt.Sprintf("Product %d", i+1),
 			Price: rand.Int64N(10_000) + 100,
 		}
-		if err := model.Create(ctx, tx, &product); err != nil {
+		if err := model.Create(ctx, &product); err != nil {
 			return err
 		}
 	}
@@ -190,7 +189,7 @@ go run . migrate:fresh --seed
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 
-Seeders write to the default database. To seed another [connection](database.md#using-more-than-one-database), pass its name to `--database`, and `tx` is a transaction on that connection:
+Seeders write to the default database. To seed another [connection](database.md#using-more-than-one-database), pass its name to `--database`, and the seeders' context is in a transaction on that connection:
 
 ```shell
 go run . db:seed --database reporting

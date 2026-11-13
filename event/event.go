@@ -15,8 +15,8 @@
 //
 // An application's listeners take the application too, and are listed
 // with laravel.Listen in Options.Listeners. Handlers dispatch with
-// r.Events(), and code inside a transaction with tx.Events(), whose
-// listeners wait for the commit.
+// r.Events(). An event dispatched with a context that's in a transaction
+// waits for the commit to reach its listeners.
 package event
 
 import (
@@ -24,6 +24,9 @@ import (
 	"errors"
 	"reflect"
 	"sync"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // A Listener reacts to the events of one type. [Listen] and
@@ -33,33 +36,33 @@ import (
 // implements it, so a listener of any receives every event.
 type Listener struct {
 	event           reflect.Type
-	handle          func(ctx context.Context, conn Conn, event any) error
+	handle          func(ctx context.Context, event any) error
 	atDispatch      bool
 	continueOnError bool
 }
 
 // Listen returns a listener that calls handle with each event of type E.
-// Inside a transaction, it runs once the transaction commits.
+// Dispatched in a transaction, it runs once the transaction commits, with a
+// context outside the transaction.
 func Listen[E any](handle func(ctx context.Context, event E) error) Listener {
 	return Listener{
 		event: reflect.TypeFor[E](),
-		handle: func(ctx context.Context, _ Conn, event any) error {
+		handle: func(ctx context.Context, event any) error {
 			return handle(ctx, event.(E))
 		},
 	}
 }
 
 // ListenAtDispatch returns a listener that calls handle with each event of
-// type E as soon as it's dispatched, inside the transaction it's dispatched
-// in, rather than after the commit. conn is that transaction, or the
-// connection a [Dispatcher] from [Dispatcher.In] dispatches through, or nil
-// for one that dispatches through none. Its error fails the dispatch, so
-// returning it from the transaction rolls the transaction back.
-func ListenAtDispatch[E any](handle func(ctx context.Context, conn Conn, event E) error) Listener {
+// type E as soon as it's dispatched, with the dispatch's ctx, rather than
+// after the commit. Dispatched in a transaction, its writes through ctx join
+// the transaction, and its error fails the dispatch, so returning it from
+// the transaction rolls the transaction back.
+func ListenAtDispatch[E any](handle func(ctx context.Context, event E) error) Listener {
 	return Listener{
 		event: reflect.TypeFor[E](),
-		handle: func(ctx context.Context, conn Conn, event any) error {
-			return handle(ctx, conn, event.(E))
+		handle: func(ctx context.Context, event any) error {
+			return handle(ctx, event.(E))
 		},
 		atDispatch: true,
 	}
@@ -84,16 +87,6 @@ func (l Listener) receives(t reflect.Type) bool {
 	return t == l.event
 }
 
-// A Conn is the database connection or transaction that a [Dispatcher]
-// dispatches through. *db.DB is one.
-type Conn interface {
-	// InTransaction reports whether the connection is a transaction.
-	InTransaction() bool
-	// AfterCommit runs fn once the transaction commits, or at once outside
-	// a transaction.
-	AfterCommit(ctx context.Context, fn func(ctx context.Context) error) error
-}
-
 // A Fake takes the place of the listeners of the events it records, in
 // tests. eventtest.Fake returns one.
 type Fake interface {
@@ -108,7 +101,6 @@ type Fake interface {
 // *Dispatcher dispatches every event to no listener.
 type Dispatcher struct {
 	*listeners
-	conn Conn
 }
 
 type listeners struct {
@@ -125,15 +117,39 @@ func New(all []Listener, fake Fake) *Dispatcher {
 	return &Dispatcher{listeners: &listeners{all: all, fake: fake}}
 }
 
-// In returns a dispatcher with d's listeners that dispatches through conn,
-// such as a transaction, so that its listeners wait for the commit. tx.Events()
-// returns d.In(tx) for the application's dispatcher.
-func (d *Dispatcher) In(conn Conn) *Dispatcher {
-	if d == nil {
-		return nil
-	}
+// Dispatch dispatches event to the listeners of the application that ctx
+// carries, as [Dispatcher.Dispatch] does, for code below a handler that has
+// only a context:
+//
+//	func Place(ctx context.Context, order models.Order) error {
+//		return db.Transaction(ctx, func(ctx context.Context) error {
+//			if err := model.Create(ctx, &order); err != nil {
+//				return err
+//			}
+//
+//			return event.Dispatch(ctx, events.OrderPlaced{OrderID: order.ID})
+//		})
+//	}
+//
+// It panics when ctx doesn't carry the application, such as
+// context.Background().
+func Dispatch(ctx context.Context, event any) error {
+	return scope.Get[interface{ Events() *Dispatcher }](ctx, "event.Dispatch").Events().Dispatch(ctx, event)
+}
 
-	return &Dispatcher{listeners: d.listeners, conn: conn}
+// mutedKey is the context key of [Muted].
+type mutedKey struct{}
+
+// Muted returns a copy of ctx whose dispatches reach no listener, and no
+// fake, such as for a seeder whose model writes shouldn't send email:
+//
+//	err := model.Create(event.Muted(ctx), &user)
+func Muted(ctx context.Context) context.Context {
+	return context.WithValue(ctx, mutedKey{}, true)
+}
+
+func muted(ctx context.Context) bool {
+	return ctx.Value(mutedKey{}) != nil
 }
 
 // Dispatch runs the listeners of event, one after another in the order
@@ -142,34 +158,28 @@ func (d *Dispatcher) In(conn Conn) *Dispatcher {
 // [Listener.ContinueOnError]. Listeners run in the caller's goroutine with
 // ctx.
 //
-// Inside a transaction, which a dispatcher from tx.Events() is, Dispatch
-// runs the listeners from [ListenAtDispatch] and holds the others until
-// the outermost transaction commits. A rollback discards them. The held
-// listeners' error returns from the transaction as a *db.AfterCommitError,
-// and the data stays committed.
+// When ctx is in a transaction, as inside db.Transaction, Dispatch runs
+// the listeners from [ListenAtDispatch] in it, and holds the others until
+// the outermost transaction commits, as db.AfterCommit does. A rollback
+// discards them. The held listeners' error returns from the transaction as
+// a *db.AfterCommitError, and the data stays committed.
 func (d *Dispatcher) Dispatch(ctx context.Context, event any) error {
-	if d == nil {
+	if d == nil || muted(ctx) {
 		return nil
 	}
 	if event == nil {
 		panic("event: Dispatch needs an event, such as OrderPlaced{OrderID: 42}, but got nil")
 	}
 
-	inTransaction := d.conn != nil && d.conn.InTransaction()
 	if d.fake != nil && d.fake.Records(event) {
-		if inTransaction {
-			return d.conn.AfterCommit(ctx, func(context.Context) error {
-				d.fake.Record(event)
-				return nil
-			})
-		}
-		d.fake.Record(event)
-
-		return nil
+		return db.AfterCommit(ctx, func(context.Context) error {
+			d.fake.Record(event)
+			return nil
+		})
 	}
 
 	listeners := d.of(reflect.TypeOf(event))
-	if !inTransaction {
+	if !db.InTransaction(ctx) {
 		return d.run(ctx, listeners, event)
 	}
 
@@ -188,15 +198,15 @@ func (d *Dispatcher) Dispatch(ctx context.Context, event any) error {
 		return nil
 	}
 
-	return d.conn.AfterCommit(ctx, func(ctx context.Context) error {
+	return db.AfterCommit(ctx, func(ctx context.Context) error {
 		return d.run(ctx, afterCommit, event)
 	})
 }
 
-// HasListeners reports whether dispatching event would reach a listener,
-// or a fake that records it.
-func (d *Dispatcher) HasListeners(event any) bool {
-	if d == nil {
+// HasListeners reports whether dispatching event with ctx would reach a
+// listener, or a fake that records it.
+func (d *Dispatcher) HasListeners(ctx context.Context, event any) bool {
+	if d == nil || muted(ctx) {
 		return false
 	}
 
@@ -206,7 +216,7 @@ func (d *Dispatcher) HasListeners(event any) bool {
 func (d *Dispatcher) run(ctx context.Context, listeners []Listener, event any) error {
 	var errs []error
 	for _, l := range listeners {
-		if err := l.handle(ctx, d.conn, event); err != nil {
+		if err := l.handle(ctx, event); err != nil {
 			errs = append(errs, err)
 			if !l.continueOnError {
 				break

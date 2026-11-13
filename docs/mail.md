@@ -388,7 +388,7 @@ func Ship(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	customer, err := model.Find[models.User](r.Context(), r.DB(), order.UserID)
+	customer, err := model.Find[models.User](r, order.UserID)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -477,15 +477,15 @@ Laravel reports a failed send, and the server waits for the email when it shuts 
 <a name="sending-after-a-commit"></a>
 ### Sending after a commit
 
-An email about data that you write in a [transaction](database.md#transactions) should only send once the transaction commits, so a rollback doesn't tell the customer about an order that doesn't exist. Send it from `tx.AfterCommit`, which waits for the commit and drops the email on a rollback:
+An email about data that you write in a [transaction](database.md#transactions) should only send once the transaction commits, so a rollback doesn't tell the customer about an order that doesn't exist. Send it from `db.AfterCommit`, which waits for the commit and drops the email on a rollback:
 
 ```go
-err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
-	if err := model.Create(r.Context(), tx, &order); err != nil {
+err := db.Transaction(r, func(ctx context.Context) error {
+	if err := model.Create(ctx, &order); err != nil {
 		return err
 	}
 
-	return tx.AfterCommit(r.Context(), func(ctx context.Context) error {
+	return db.AfterCommit(ctx, func(ctx context.Context) error {
 		return r.Mailer().To(customer).Send(ctx, mails.OrderPlaced{Order: order})
 	})
 })

@@ -66,7 +66,7 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	client := &Client{Client: webtest.New(t, waitingHandler{t, app}), t: t, db: app.DB(), cfg: app.Config(), sessions: sessions, app: app}
+	client := &Client{Client: webtest.New(t, waitingHandler{t, app}), t: t, cfg: app.Config(), sessions: sessions, app: app}
 	for _, option := range with {
 		if option, ok := option.(afterBuild); ok {
 			option.built(client)

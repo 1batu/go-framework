@@ -50,7 +50,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createPostsTable(ctx context.Context, tx *db.DB) error {
+func createPostsTable(ctx context.Context) error {
 	return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
 		table.ID()
 		table.ForeignID("user_id").Constrained().CascadeOnDelete()
@@ -63,7 +63,7 @@ func createPostsTable(ctx context.Context, tx *db.DB) error {
 }
 ```
 
-The schema builder guide covers every column type, index, and foreign key you can add. A migration may also run SQL with `tx.Exec`, or read and write rows with `tx.Table`, such as to fill in a new column for existing rows.
+The schema builder guide covers every column type, index, and foreign key you can add. A migration may also run SQL with `tx.Exec`, or read and write rows with [`db.Table`](queries.md) or [models](models.md), such as to fill in a new column for existing rows. Its `ctx` is in `tx`, so they run in the migration's transaction.
 
 `tx` is a transaction, and Laravel records the migration in that same transaction. On PostgreSQL and SQLite, a failed migration leaves neither its changes nor its record behind, so you can fix the migration and run it again.
 
@@ -76,7 +76,7 @@ Migrations only run forward. There's no `down` function and no command that roll
 
 ```go
 // database/migrations/2026_11_12_090000_drop_posts_published_at.go
-func dropPostsPublishedAt(ctx context.Context, tx *db.DB) error {
+func dropPostsPublishedAt(ctx context.Context) error {
 	return tx.Schema().Alter(ctx, "posts", func(table *db.Blueprint) {
 		table.DropColumn("published_at")
 	})
@@ -102,7 +102,7 @@ Its function then gets the connection pool instead of a transaction:
 
 ```go
 // database/migrations/2026_11_10_160000_index_posts_slug.go
-func indexPostsSlug(ctx context.Context, tx *db.DB) error {
+func indexPostsSlug(ctx context.Context) error {
 	// A failed concurrent build leaves an invalid index behind, so drop it before trying again.
 	if _, err := tx.Exec(ctx, "drop index concurrently if exists posts_slug_index"); err != nil {
 		return err
@@ -123,7 +123,7 @@ Most applications run on one database and can skip this section. A package's mig
 
 ```go
 // database/migrations/2026_11_11_090000_index_published_posts.go
-func indexPublishedPosts(ctx context.Context, tx *db.DB) error {
+func indexPublishedPosts(ctx context.Context) error {
 	sql := "create index posts_published_at_index on posts (published_at) where published_at is not null"
 	if dialect := tx.Dialect(); dialect == db.MySQL || dialect == db.MariaDB {
 		// MySQL and MariaDB have no partial indexes, so they index every row.

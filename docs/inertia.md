@@ -210,7 +210,7 @@ func Show(r *web.Request) *web.Response {
 
 	return inertia.Render("Users/Show", inertia.Props{
 		"user": user,
-		"posts": inertia.Defer(model.Query[models.Post](r.DB()).Where("user_id", "=", user.ID).Latest("created_at").Get),
+		"posts": inertia.Defer(model.Query[models.Post]().Where("user_id", "=", user.ID).Latest("created_at").Get),
 	})
 }
 ```
@@ -231,7 +231,7 @@ A prop's function takes a context and returns a value and an error, so a query's
 The methods combine, so `inertia.Defer(fn).Merge()` is a deferred prop that merges. When a function prop returns an error, the page fails as if your handler had passed the error to `web.Fail`. To keep a deferred prop that fails from failing the whole page, mark it `.Rescue()`. Laravel reports the error, the page receives the other props, and Inertia's client learns that this one failed:
 
 ```go
-"posts": inertia.Defer(model.Query[models.Post](r.DB()).Latest("created_at").Get).Rescue(),
+"posts": inertia.Defer(model.Query[models.Post]().Latest("created_at").Get).Rescue(),
 ```
 
 <a name="shared-data"></a>
@@ -404,7 +404,7 @@ func Show(r *web.Request) *web.Response {
 
 	return inertia.Render("Orders/Show", inertia.Props{
 		"order": inertia.Lazy(func(ctx context.Context) (models.Order, error) {
-			return model.Find[models.Order](ctx, r.DB(), id)
+			return model.Find[models.Order](ctx, id)
 		}).Live(OrderUpdated{OrderID: int64(id)}),
 	})
 }
@@ -447,7 +447,7 @@ The client subscribes and unsubscribes as the user navigates. Private and presen
 A prop listens on every channel its event broadcasts on. If `OrderUpdated` broadcasts on `orders.42` and `orders`, the prop reloads when any order changes. To listen on one channel, name it with `LiveOn`. An event's zero value names the event:
 
 ```go
-"orders": inertia.Defer(model.Query[models.Order](r.DB()).Latest("id").Get).
+"orders": inertia.Defer(model.Query[models.Order]().Latest("id").Get).
 	LiveOn(broadcast.Private("orders"), events.OrderUpdated{}),
 ```
 
@@ -457,7 +457,7 @@ A prop listens on every channel its event broadcasts on. If `OrderUpdated` broad
 By default, the client reloads each live prop at most once a second. To change the interval for one prop, pass a length of time to `Throttle`. The client reloads once for all the events it receives in that time:
 
 ```go
-"orders": inertia.Defer(model.Query[models.Order](r.DB()).Latest("id").Get).
+"orders": inertia.Defer(model.Query[models.Order]().Latest("id").Get).
 	LiveOn(broadcast.Private("orders"), events.OrderUpdated{}).
 	Throttle(5 * time.Second),
 ```

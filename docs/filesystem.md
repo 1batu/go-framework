@@ -427,7 +427,7 @@ func Update(r *web.Request) *web.Response {
 	}
 
 	user := r.User[models.User]()
-	if err := model.Update(r.Context(), r.DB(), user, db.Values{"avatar_path": path}); err != nil {
+	if err := model.Update(r, user, db.Values{"avatar_path": path}); err != nil {
 		return web.Fail(err)
 	}
 

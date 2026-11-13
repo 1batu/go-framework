@@ -122,10 +122,10 @@ func VerifyEmail[U any](r *web.Request) (*U, error) {
 	if !ok {
 		return nil, fmt.Errorf("auth: VerifyEmail stores the verification with the Session's Users, but %T has no MarkEmailAsVerified method: add one, or embed auth.ModelUsers", g.users)
 	}
-	if err := verifier.MarkEmailAsVerified(ctx, g.conn, user); err != nil {
+	if err := verifier.MarkEmailAsVerified(ctx, user); err != nil {
 		return nil, err
 	}
-	fresh, err := g.users.Find(ctx, g.conn, f.id())
+	fresh, err := g.users.Find(ctx, f.id())
 	if err != nil {
 		return nil, err
 	}

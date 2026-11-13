@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -27,6 +28,7 @@ import (
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/httpclient"
@@ -91,6 +93,9 @@ type Kernel struct {
 	DB *db.DB
 	// Connections are the application's other databases, by name.
 	Connections map[string]*db.DB
+	// Events is the application's event dispatcher. Nil dispatches to no
+	// listener.
+	Events *event.Dispatcher
 	// Cache is the application's cache. Nil means a memory cache of the
 	// kernel's own.
 	Cache *cache.Cache
@@ -178,6 +183,22 @@ func (a application) Config() *config.Config {
 
 func (a application) Services() []any {
 	return a.k.Services
+}
+
+func (a application) DB() *db.DB {
+	if a.k.DB == nil {
+		return db.Unavailable(errors.New("web: the application has no database: set DATABASE_URL"))
+	}
+
+	return a.k.DB
+}
+
+func (a application) Connection(name string) *db.DB {
+	return a.k.Connection(name)
+}
+
+func (a application) Events() *event.Dispatcher {
+	return a.k.Events
 }
 
 func (k *Kernel) logger() *slog.Logger {

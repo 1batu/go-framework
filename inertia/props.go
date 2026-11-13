@@ -79,7 +79,7 @@ func Always(value any) *Prop {
 // asks for it. fn may return any type, so a query's Get method works as it
 // is:
 //
-//	"posts": inertia.Optional(model.Query[models.Post](r.DB()).Latest("id").Get),
+//	"posts": inertia.Optional(model.Query[models.Post]().Latest("id").Get),
 func Optional[T any](fn func(ctx context.Context) (T, error)) *Prop {
 	return &Prop{value: lazy(fn), optional: true}
 }
@@ -88,7 +88,7 @@ func Optional[T any](fn func(ctx context.Context) (T, error)) *Prop {
 // after it renders, so a slow query doesn't hold up the page. Props in the
 // same group load together, and no group is the group "default".
 //
-//	"posts": inertia.Defer(model.Query[models.Post](r.DB()).Latest("id").Get),
+//	"posts": inertia.Defer(model.Query[models.Post]().Latest("id").Get),
 func Defer[T any](fn func(ctx context.Context) (T, error), group ...string) *Prop {
 	p := &Prop{value: lazy(fn), deferred: true, group: "default"}
 	if len(group) > 0 {
@@ -115,7 +115,7 @@ func DeepMerge(value any) *Prop {
 // pagination.CursorPaginator, or a [Func] that reads one:
 //
 //	"posts": inertia.Scroll(func(ctx context.Context) (any, error) {
-//		return model.Query[models.Post](r.DB()).Latest("id").CursorPaginate(ctx, r.Page(15))
+//		return model.Query[models.Post]().Latest("id").CursorPaginate(ctx, r.Page(15))
 //	}),
 //
 // To load another page, the component asks for the prop alone, and the

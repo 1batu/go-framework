@@ -989,7 +989,7 @@ return &validation.Failure{
 <a name="validating-data-without-a-request"></a>
 ### Validating data without a request
 
-To check input that didn't come from a request, such as a row of an imported CSV file, build a `validation.Validator` and pass it the data. `Type` names the struct the data binds to, so the rules' keys are checked against its fields, and `DB` is the database that `Unique` and `Exists` query:
+To check input that didn't come from a request, such as a row of an imported CSV file, build a `validation.Validator` and pass it the data. `Type` names the struct the data binds to, so the rules' keys are checked against its fields. `Unique` and `Exists` query the database that `ctx` carries:
 
 ```go
 package imports
@@ -998,7 +998,6 @@ import (
 	"context"
 	"reflect"
 
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 )
@@ -1015,13 +1014,12 @@ func (ImportedUser) Rules() validation.Rules {
 	}
 }
 
-func checkRow(ctx context.Context, database *db.DB, row []string) (validation.Errors, error) {
+func checkRow(ctx context.Context, row []string) (validation.Errors, error) {
 	validator := validation.Validator{Rules: ImportedUser{}.Rules()}
 
 	return validator.Validate(ctx, validation.Input{
 		Data: map[string]any{"name": row[0], "email": row[1]},
 		Type: reflect.TypeFor[ImportedUser](),
-		DB:   database,
 	})
 }
 ```
@@ -1039,7 +1037,6 @@ package posts_test
 import (
 	"net/url"
 	"testing"
-
 
 	"app/tests"
 )

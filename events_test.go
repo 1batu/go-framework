@@ -71,7 +71,7 @@ func TestListenersRunWhenAnApplicationWithoutADatabaseDispatches(t *testing.T) {
 				h.add("announced " + e.Announcement())
 				return nil
 			}),
-			laravel.ListenAtDispatch(func(ctx context.Context, _ *laravel.App, tx *db.DB, e orderPlaced) error {
+			laravel.ListenAtDispatch(func(ctx context.Context, _ *laravel.App, e orderPlaced) error {
 				h.add("at dispatch " + e.Name)
 				if e.Name == "Closed" {
 					return errListener
@@ -125,13 +125,13 @@ func TestListenersOfEventsDispatchedInATransactionWaitForTheCommit(t *testing.T)
 			})
 		}}},
 		Listeners: []laravel.Listener{
-			laravel.ListenAtDispatch(func(ctx context.Context, _ *laravel.App, tx *db.DB, e orderPlaced) error {
-				count, err := tx.Table("eventtest_orders").Where("name", "=", e.Name).Count(ctx)
+			laravel.ListenAtDispatch(func(ctx context.Context, _ *laravel.App, e orderPlaced) error {
+				count, err := db.Table("eventtest_orders").Where("name", "=", e.Name).Count(ctx)
 				h.add("reserved " + e.Name + " in the transaction: " + map[bool]string{true: "sees the order", false: "doesn't"}[count == 1])
 				return err
 			}),
 			laravel.Listen(func(ctx context.Context, app *laravel.App, e orderPlaced) error {
-				count, err := app.DB().Table("eventtest_orders").Where("name", "=", e.Name).Count(ctx)
+				count, err := db.Table("eventtest_orders").Where("name", "=", e.Name).Count(ctx)
 				h.add("emailed " + e.Name + map[bool]string{true: " after the commit", false: " too early"}[count == 1])
 				if err == nil && e.Name == "Unlucky" {
 					err = errListener
@@ -142,11 +142,11 @@ func TestListenersOfEventsDispatchedInATransactionWaitForTheCommit(t *testing.T)
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/orders", func(r *web.Request) *web.Response {
 				name := r.String("name")
-				err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
-					if err := tx.Table("eventtest_orders").Insert(r.Context(), db.Values{"name": name}); err != nil {
+				err := db.Transaction(r, func(ctx context.Context) error {
+					if err := db.Table("eventtest_orders").Insert(ctx, db.Values{"name": name}); err != nil {
 						return err
 					}
-					if err := tx.Events().Dispatch(r.Context(), orderPlaced{Name: name}); err != nil {
+					if err := r.Events().Dispatch(ctx, orderPlaced{Name: name}); err != nil {
 						return err
 					}
 					h.add("dispatched " + name)

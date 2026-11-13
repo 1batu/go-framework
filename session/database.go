@@ -29,7 +29,7 @@ func (d *DatabaseStore) Read(ctx context.Context, id string) ([]byte, error) {
 		Payload      string
 		LastActivity int64
 	}
-	err := d.conn.Table(d.table).Select("payload", "last_activity").Where("id", "=", id).Get(ctx, &rows)
+	err := db.Table(d.table).On(d.conn).Select("payload", "last_activity").Where("id", "=", id).Get(ctx, &rows)
 	if err != nil || len(rows) == 0 || rows[0].LastActivity < d.idleSince() {
 		return nil, err
 	}
@@ -48,12 +48,12 @@ func (d *DatabaseStore) Write(ctx context.Context, id string, payload []byte, wr
 		"user_id":       nullable(write.UserID),
 	}
 	if write.Existing {
-		_, err := d.conn.Table(d.table).Where("id", "=", id).Update(ctx, row)
+		_, err := db.Table(d.table).On(d.conn).Where("id", "=", id).Update(ctx, row)
 		return err
 	}
 
 	row["id"] = id
-	_, err := d.conn.Table(d.table).Upsert(ctx, []db.Values{row}, []string{"id"}, nil)
+	_, err := db.Table(d.table).On(d.conn).Upsert(ctx, []db.Values{row}, []string{"id"}, nil)
 
 	return err
 }
@@ -68,7 +68,7 @@ func nullable(value string) any {
 }
 
 func (d *DatabaseStore) Destroy(ctx context.Context, id string) error {
-	_, err := d.conn.Table(d.table).Where("id", "=", id).Delete(ctx)
+	_, err := db.Table(d.table).On(d.conn).Where("id", "=", id).Delete(ctx)
 
 	return err
 }
@@ -76,7 +76,7 @@ func (d *DatabaseStore) Destroy(ctx context.Context, id string) error {
 // DestroyOthers deletes the sessions of the user whose ID is userID, except
 // the one whose ID is except.
 func (d *DatabaseStore) DestroyOthers(ctx context.Context, userID, except string) error {
-	_, err := d.conn.Table(d.table).Where("user_id", "=", userID).Where("id", "<>", except).Delete(ctx)
+	_, err := db.Table(d.table).On(d.conn).Where("user_id", "=", userID).Where("id", "<>", except).Delete(ctx)
 
 	return err
 }
@@ -84,7 +84,7 @@ func (d *DatabaseStore) DestroyOthers(ctx context.Context, userID, except string
 // CollectGarbage deletes the sessions that have been idle for longer than
 // the lifetime.
 func (d *DatabaseStore) CollectGarbage(ctx context.Context) error {
-	_, err := d.conn.Table(d.table).Where("last_activity", "<", d.idleSince()).Delete(ctx)
+	_, err := db.Table(d.table).On(d.conn).Where("last_activity", "<", d.idleSince()).Delete(ctx)
 
 	return err
 }

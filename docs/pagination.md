@@ -40,7 +40,7 @@ type Subscriber struct {
 }
 
 func Index(r *web.Request) *web.Response {
-	subscribers, err := r.DB().Table("subscribers").OrderBy("email").Paginate[Subscriber](r.Context(), r.Page(15))
+	subscribers, err := db.Table("subscribers").OrderBy("email").Paginate[Subscriber](r.Context(), r.Page(15))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -54,7 +54,7 @@ func Index(r *web.Request) *web.Response {
 `Paginate` runs a second query to count the matching rows, so it knows how many pages there are. If you only show "Previous" and "Next" links, you don't need that count. `SimplePaginate` skips it, which saves counting every matching row of a large table, and returns a `SimplePaginator`:
 
 ```go
-subscribers, err := r.DB().Table("subscribers").OrderBy("id").SimplePaginate[Subscriber](r.Context(), r.Page(15))
+subscribers, err := db.Table("subscribers").OrderBy("id").SimplePaginate[Subscriber](r.Context(), r.Page(15))
 ```
 
 <a name="paginating-models"></a>
@@ -73,7 +73,7 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	posts, err := model.Query[models.Post](r.DB()).
+	posts, err := model.Query[models.Post]().
 		WhereNotNull("published_at").
 		Latest("published_at").
 		Paginate(r.Context(), r.Page(15))
@@ -106,7 +106,7 @@ summaries := posts.Map(func(post models.Post) PostSummary {
 `CursorPaginate` avoids both problems. Each page carries a cursor that holds the ordered values of its last row, and the next page starts after that row. It returns a `CursorPaginator`:
 
 ```go
-posts, err := model.Query[models.Post](r.DB()).
+posts, err := model.Query[models.Post]().
 	Latest("created_at").
 	Latest("id").
 	CursorPaginate(r.Context(), r.Page(15))
@@ -137,7 +137,7 @@ Order by columns that together hold a different value for each row, such as a ti
 Page URLs use the request's URL and add the page, as in `https://example.com/users?page=2`. They leave out the request's other query parameters, so a link to page 2 of a search drops the search. To keep the whole query string, such as a search and a sort order, call `WithQueryString`:
 
 ```go
-users, err := model.Query[models.User](r.DB()).OrderBy("name").Paginate(r.Context(), r.Page(15))
+users, err := model.Query[models.User]().OrderBy("name").Paginate(r.Context(), r.Page(15))
 if err != nil {
 	return web.Fail(err)
 }
@@ -149,7 +149,7 @@ To keep only the parameters you read, pass them to `Appends` as `url.Values`, fr
 
 ```go
 search := r.Query("search")
-users, err := model.Query[models.User](r.DB()).
+users, err := model.Query[models.User]().
 	When(search != "", func(q *model.Builder[models.User]) *model.Builder[models.User] {
 		return q.Where("name", "like", "%"+search+"%")
 	}).
@@ -174,12 +174,12 @@ Each of these methods returns a new paginator and leaves the one you called it o
 To show two paginated lists on one page, give each its own query parameter with `r.PageNamed`. It reads the page number, or a cursor for `CursorPaginate`, from the parameter you name, and puts the page there in page URLs. Keep the request's query string, so a link for one list doesn't reset the other:
 
 ```go
-users, err := model.Query[models.User](r.DB()).OrderBy("name").Paginate(r.Context(), r.PageNamed("users", 15))
+users, err := model.Query[models.User]().OrderBy("name").Paginate(r.Context(), r.PageNamed("users", 15))
 if err != nil {
 	return web.Fail(err)
 }
 
-posts, err := model.Query[models.Post](r.DB()).Latest("id").Paginate(r.Context(), r.PageNamed("posts", 15))
+posts, err := model.Query[models.Post]().Latest("id").Paginate(r.Context(), r.PageNamed("posts", 15))
 if err != nil {
 	return web.Fail(err)
 }
@@ -208,7 +208,7 @@ func Search(r *web.Request) *web.Response {
 
 	page := r.Page(15)
 	page.Number = search.Page
-	users, err := model.Query[models.User](r.DB()).OrderBy("id").Paginate(r.Context(), page)
+	users, err := model.Query[models.User]().OrderBy("id").Paginate(r.Context(), page)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -222,7 +222,7 @@ For a cursor from a body, parse the text with `pagination.ParseCursor` and set `
 A command or a test has no request, so it builds the page itself. Without a `URL`, page URLs start from `/`:
 
 ```go
-posts, err := model.Query[models.Post](conn).OrderBy("id").Paginate(ctx, pagination.Page{Number: 2, Size: 15})
+posts, err := model.Query[models.Post]().OrderBy("id").Paginate(ctx, pagination.Page{Number: 2, Size: 15})
 ```
 
 <a name="manually-creating-a-paginator"></a>
@@ -234,6 +234,7 @@ Sometimes your rows come from somewhere the query builder can't reach, such as a
 package subscribers
 
 import (
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/pagination"
 	"github.com/laravel/go-framework/web"
 )
@@ -247,13 +248,13 @@ func Index(r *web.Request) *web.Response {
 	page := r.Page(15)
 
 	var subscribers []Subscriber
-	err := r.DB().Select(r.Context(), &subscribers, "select id, email from subscribers order by id limit ? offset ?", page.Size, page.Offset())
+	err := db.Select(r, &subscribers, "select id, email from subscribers order by id limit ? offset ?", page.Size, page.Offset())
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	var total int
-	if err := r.DB().SelectOne(r.Context(), &total, "select count(*) from subscribers"); err != nil {
+	if err := db.SelectOne(r, &total, "select count(*) from subscribers"); err != nil {
 		return web.Fail(err)
 	}
 
@@ -343,9 +344,9 @@ import (
 func Index(r *web.Request) *web.Response {
 	return inertia.Render("Posts/Index", inertia.Props{
 		"posts": inertia.Scroll(func(ctx context.Context) (any, error) {
-			return model.Query[models.Post](r.DB()).Latest("id").CursorPaginate(ctx, r.Page(15))
+			return model.Query[models.Post]().Latest("id").CursorPaginate(ctx, r.Page(15))
 		}),
-		"authors": inertia.Lazy(model.Query[models.User](r.DB()).OrderBy("name").Get),
+		"authors": inertia.Lazy(model.Query[models.User]().OrderBy("name").Get),
 	})
 }
 ```

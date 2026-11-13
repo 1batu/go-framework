@@ -32,7 +32,8 @@ type Migration struct {
 	Name string
 	// Run makes the migration's changes. Its tx is a transaction that also
 	// records the migration, so a migration that fails leaves neither its
-	// changes nor its record behind. MySQL and MariaDB commit a transaction
+	// changes nor its record behind. Its ctx is in tx, so queries and model
+	// writes that run with ctx join it. MySQL and MariaDB commit a transaction
 	// when a statement changes a table, though, so on those a failed
 	// migration can leave its earlier changes.
 	Run func(ctx context.Context, tx *DB) error
@@ -138,18 +139,18 @@ var errRanElsewhere = errors.New("db: the migration ran in another process")
 // run runs one migration and records it with the batch number.
 func (m Migrator) run(ctx context.Context, migration Migration, batch int) error {
 	record := func(conn *DB) error {
-		return conn.Table(migrationsTable).Insert(ctx, Values{"migration": migration.Name, "batch": batch})
+		return Table(migrationsTable).On(conn).Insert(ctx, Values{"migration": migration.Name, "batch": batch})
 	}
 
 	if migration.NoTransaction {
-		if err := migration.Run(ctx, m.DB); err != nil {
+		if err := migration.Run(m.DB.Context(ctx), m.DB); err != nil {
 			return err
 		}
 
 		return record(m.DB)
 	}
 
-	transaction := m.DB.Transaction
+	transaction := m.DB.transaction
 	if m.DB.dialect == SQLite {
 		// SQLite's guide to schema changes turns foreign key checks off, so
 		// rebuilding a table doesn't delete the rows that refer to it. The
@@ -163,10 +164,10 @@ func (m Migrator) run(ctx context.Context, migration Migration, batch int) error
 		// On SQLite, the transaction's write lock is what keeps two
 		// processes from running one migration, so the record is read again
 		// under it.
-		if done, err := tx.Table(migrationsTable).Where("migration", "=", migration.Name).Exists(ctx); err != nil || done {
+		if done, err := Table(migrationsTable).On(tx).Where("migration", "=", migration.Name).Exists(ctx); err != nil || done {
 			return cmp.Or(err, errRanElsewhere)
 		}
-		if err := migration.Run(ctx, tx); err != nil {
+		if err := migration.Run(tx.Context(ctx), tx); err != nil {
 			return err
 		}
 
@@ -177,7 +178,7 @@ func (m Migrator) run(ctx context.Context, migration Migration, batch int) error
 // createTable creates the migrations table, with Laravel's columns, when
 // it doesn't exist.
 func (m Migrator) createTable(ctx context.Context) error {
-	return m.DB.Transaction(ctx, func(tx *DB) error {
+	return m.DB.transaction(ctx, func(tx *DB) error {
 		exists, err := tx.Schema().HasTable(ctx, migrationsTable)
 		if err != nil || exists {
 			return err
@@ -199,7 +200,7 @@ type migrationRecord struct {
 // ran returns the migrations the database has run, by name.
 func (m Migrator) ran(ctx context.Context) (map[string]migrationRecord, error) {
 	var records []migrationRecord
-	if err := m.DB.Table(migrationsTable).OrderBy("id").Get(ctx, &records); err != nil {
+	if err := Table(migrationsTable).On(m.DB).OrderBy("id").Get(ctx, &records); err != nil {
 		return nil, err
 	}
 

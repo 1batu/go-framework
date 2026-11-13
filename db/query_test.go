@@ -23,8 +23,8 @@ func titles(t *testing.T, q *db.Query) []string {
 
 func TestUnionsCombineRowsUnderTheFirstQuerysOrderAndLimit(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
-		posts := conn.Table("dbtest_posts").Select("title", "votes")
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn).Select("title", "votes")
 		few := posts.Where("votes", "<", 20)
 		many := posts.Where("votes", ">", 400)
 
@@ -43,7 +43,7 @@ func TestUnionsCombineRowsUnderTheFirstQuerysOrderAndLimit(t *testing.T) {
 			t.Errorf("Limit on a union read %+v (%v), want Hello alone", got, err)
 		}
 
-		all := conn.Table("dbtest_posts").Select("title")
+		all := db.Table("dbtest_posts").On(conn).Select("title")
 		if count, err := all.Union(all).Count(ctx); err != nil || count != 3 {
 			t.Errorf("Union with itself counts %d (%v), want 3 distinct rows", count, err)
 		}
@@ -54,7 +54,7 @@ func TestUnionsCombineRowsUnderTheFirstQuerysOrderAndLimit(t *testing.T) {
 			t.Errorf("Exists on a union = %t (%v), want true", exists, err)
 		}
 
-		if _, _, err := few.Union(many).LockForUpdate().ToSQL(); err == nil {
+		if _, _, err := few.Union(many).LockForUpdate().ToSQL(ctx); err == nil {
 			t.Error("a locked union compiled, want an error")
 		}
 	})
@@ -62,7 +62,7 @@ func TestUnionsCombineRowsUnderTheFirstQuerysOrderAndLimit(t *testing.T) {
 
 func TestDateClausesCompareParts(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		posts := conn.Table("dbtest_posts").OrderBy("id")
+		posts := db.Table("dbtest_posts").On(conn).OrderBy("id")
 		cases := []struct {
 			name  string
 			query *db.Query
@@ -88,11 +88,11 @@ func TestDateClausesCompareParts(t *testing.T) {
 
 func TestCountDistinctAndInsertUsing(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		other := insert(t, conn, "dbtest_users", db.Values{"name": "Abigail", "email": "abigail@laravel.com"})
 		insert(t, conn, "dbtest_posts", db.Values{"user_id": other, "title": "Second", "votes": 12})
 
-		posts := conn.Table("dbtest_posts")
+		posts := db.Table("dbtest_posts").On(conn)
 		if count, err := posts.CountDistinct(ctx, "user_id"); err != nil || count != 2 {
 			t.Errorf("CountDistinct(user_id) = %d (%v), want 2", count, err)
 		}
@@ -122,13 +122,13 @@ type Setting struct {
 
 func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		create(t, conn, "dbtest_settings", func(table *db.Blueprint) {
 			table.ID()
 			table.String("name")
 			table.JSON("options")
 		})
-		settings := conn.Table("dbtest_settings")
+		settings := db.Table("dbtest_settings").On(conn)
 		err := settings.Insert(ctx,
 			db.Values{"name": "taylor", "options": `{"language": "en", "languages": ["en", "de"], "size": 3, "notifications": {"mentions": true}, "theme": "dark"}`},
 			db.Values{"name": "abigail", "options": `{"language": "fr", "languages": ["fr"], "size": 12, "notifications": {"mentions": false}}`},
@@ -207,10 +207,10 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 
 func TestFullTextSearchesFindAndRankWords(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		search := db.FullText{Columns: []string{"title", "body"}, Terms: "database"}
 		if conn.Dialect() == db.SQLite {
-			if _, err := conn.Table("articles").WhereFullText(search).Count(ctx); err == nil || !strings.Contains(err.Error(), "not SQLite") {
+			if _, err := db.Table("articles").On(conn).WhereFullText(search).Count(ctx); err == nil || !strings.Contains(err.Error(), "not SQLite") {
 				t.Errorf("a search on SQLite ran with %v, want an error", err)
 			}
 			err := conn.Schema().Create(ctx, "dbtest_articles", func(table *db.Blueprint) { table.FullText("title") })
@@ -226,7 +226,7 @@ func TestFullTextSearchesFindAndRankWords(t *testing.T) {
 			table.Text("body").Nullable()
 			table.FullText("title", "body")
 		})
-		articles := conn.Table("dbtest_articles")
+		articles := db.Table("dbtest_articles").On(conn)
 		err := articles.Insert(ctx,
 			db.Values{"title": "Gardening", "body": "Tomatoes need sun and water"},
 			db.Values{"title": "Database tips", "body": "Index the database columns that your database queries filter"},

@@ -8,7 +8,7 @@
 //
 //	func Schedule(s *schedule.Schedule, app *laravel.App) {
 //		s.Call("prune-recent-users", func(ctx context.Context) error {
-//			_, err := app.DB().Table("recent_users").Delete(ctx)
+//			_, err := db.Table("recent_users").Delete(ctx)
 //
 //			return err
 //		}).Daily()
@@ -86,7 +86,7 @@ func New(config Config) *Schedule {
 // log:
 //
 //	s.Call("prune-recent-users", func(ctx context.Context) error {
-//		_, err := app.DB().Table("recent_users").Delete(ctx)
+//		_, err := db.Table("recent_users").Delete(ctx)
 //
 //		return err
 //	}).Daily()

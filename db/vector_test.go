@@ -10,7 +10,7 @@ import (
 
 func TestVectorSearchesFindTheNearestRowsByDirection(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		if d := conn.Dialect(); d == db.SQLite || d == db.MySQL {
 			if err := conn.Schema().EnsureVectorExtension(ctx); err == nil || !strings.Contains(err.Error(), "not "+d.String()) {
 				t.Errorf("EnsureVectorExtension returned %v, want an error naming %s", err, d)
@@ -19,7 +19,7 @@ func TestVectorSearchesFindTheNearestRowsByDirection(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "not "+d.String()) {
 				t.Errorf("a vector column was created with %v, want an error naming %s", err, d)
 			}
-			_, err = conn.Table("users").WhereVectorSimilarTo("embedding", db.Vector{1, 0, 0}, 0.5).Count(ctx)
+			_, err = db.Table("users").On(conn).WhereVectorSimilarTo("embedding", db.Vector{1, 0, 0}, 0.5).Count(ctx)
 			if err == nil || !strings.Contains(err.Error(), "not "+d.String()) {
 				t.Errorf("a vector search ran with %v, want an error naming %s", err, d)
 			}
@@ -35,7 +35,7 @@ func TestVectorSearchesFindTheNearestRowsByDirection(t *testing.T) {
 			table.Vector("embedding", 3).Index()
 			table.Vector("draft", 3).Nullable()
 		})
-		documents := conn.Table("dbtest_documents")
+		documents := db.Table("dbtest_documents").On(conn)
 		err := documents.Insert(ctx,
 			db.Values{"title": "north", "embedding": db.Vector{1, 0, 0}, "draft": db.Vector(nil)},
 			db.Values{"title": "northeast", "embedding": db.Vector{0.75, 0.25, 0}, "draft": db.Vector(nil)},

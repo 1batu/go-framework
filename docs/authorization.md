@@ -154,13 +154,13 @@ The wrapper runs before the ability it wraps. It may return `nil` to allow the a
 Some decisions need a query. Take the context and the database as arguments, as other code below your handlers does. This ability lets authors delete a post only until someone comments on it:
 
 ```go
-func DeletePost(ctx context.Context, conn *db.DB, post *models.Post) auth.Ability[models.User] {
+func DeletePost(ctx context.Context, post *models.Post) auth.Ability[models.User] {
 	return func(user *models.User) error {
 		if user.ID != post.UserID {
 			return auth.Deny("You do not own this post.")
 		}
 
-		commented, err := model.Query[models.Comment](conn).Where("post_id", "=", post.ID).Exists(ctx)
+		commented, err := model.Query[models.Comment]().Where("post_id", "=", post.ID).Exists(ctx)
 		if err != nil {
 			return err
 		}
@@ -173,7 +173,7 @@ func DeletePost(ctx context.Context, conn *db.DB, post *models.Post) auth.Abilit
 }
 ```
 
-An error that isn't a denial, such as a database outage, fails the request with a server error rather than denying it. A handler passes `r.Context()` and `r.DB()`.
+An error that isn't a denial, such as a database outage, fails the request with a server error rather than denying it. A handler passes `r`.
 
 <a name="checking-abilities"></a>
 ## Checking abilities
@@ -317,7 +317,7 @@ func TestOnlyTheAuthorMayUpdateAPost(t *testing.T) {
 	author := client.Create(factories.User)
 	other := client.Create(factories.User)
 	post := models.Post{UserID: author.ID, Title: "Hello"}
-	if err := model.Create(t.Context(), client.DB(), &post); err != nil {
+	if err := model.Create(client.Context(), &post); err != nil {
 		t.Fatal(err)
 	}
 	path := "/posts/" + strconv.FormatInt(post.ID, 10)

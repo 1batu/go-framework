@@ -20,17 +20,24 @@ import (
 // one is T's.
 //
 // A model query reads every column of T's table. To read some columns, or
-// to group rows, start a query with [db.DB.Table] instead.
+// to group rows, start a query with [db.Table] instead.
+//
+// The query runs on the connection of the ctx that runs it, as db.From
+// finds it, so it joins the transaction that ctx is in.
 type Builder[T any] struct {
-	schema  *schema
+	schema *schema
+	// conn is the connection from On, or nil for the connection of the
+	// ctx that runs the query.
 	conn    *db.DB
 	query   *db.Query
 	loading loading
 }
 
-// Query starts a query on T's table.
-func Query[T any](conn *db.DB) *Builder[T] {
-	b := query[T](conn)
+// Query starts a query on T's table:
+//
+//	posts, err := model.Query[Post]().Where("votes", ">", 100).Get(ctx)
+func Query[T any]() *Builder[T] {
+	b := query[T]()
 	if b.schema.join != nil {
 		panic(fmt.Sprintf("model: %s holds a %s with its join row, so it's read through the relationship that joins them, with model.Related[%[1]s] or With", reflect.TypeFor[T](), b.schema.name))
 	}
@@ -39,10 +46,30 @@ func Query[T any](conn *db.DB) *Builder[T] {
 }
 
 // query starts a query on T's table, which may be an element type's.
-func query[T any](conn *db.DB) *Builder[T] {
+func query[T any]() *Builder[T] {
 	s := schemaOf[T]()
 
-	return &Builder[T]{schema: s, conn: conn, query: conn.Table(s.table).Select(s.table + ".*")}
+	return &Builder[T]{schema: s, query: db.Table(s.table).Select(s.table + ".*")}
+}
+
+// On returns a copy of the builder that runs on conn, and loads
+// relationships from it, rather than from the connection of the ctx that
+// runs it, for code that holds a *db.DB, such as one from db.Open.
+func (b *Builder[T]) On(conn *db.DB) *Builder[T] {
+	c := *b
+	c.conn = conn
+
+	return &c
+}
+
+// context returns the context the builder's queries run with: ctx, on the
+// connection from On when it has one.
+func (b *Builder[T]) context(ctx context.Context) context.Context {
+	if b.conn == nil {
+		return ctx
+	}
+
+	return b.conn.Context(ctx)
 }
 
 func (b *Builder[T]) with(q *db.Query) *Builder[T] {
@@ -214,19 +241,21 @@ func (b *Builder[T]) When(condition bool, fn func(*Builder[T]) *Builder[T]) *Bui
 //		return q.Where("votes", ">", 100).WhereNotNull("published_at")
 //	}
 //
-//	posts, err := model.Query[Post](conn).Scope(Popular).Get(ctx)
+//	posts, err := model.Query[Post]().Scope(Popular).Get(ctx)
 func (b *Builder[T]) Scope(scope func(*Builder[T]) *Builder[T]) *Builder[T] {
 	return scope(b)
 }
 
-// ToSQL returns the select statement the query runs, and its values.
-func (b *Builder[T]) ToSQL() (string, []any, error) {
-	return b.query.ToSQL()
+// ToSQL returns the select statement the query runs with ctx, and its
+// values.
+func (b *Builder[T]) ToSQL(ctx context.Context) (string, []any, error) {
+	return b.query.ToSQL(b.context(ctx))
 }
 
 // Get returns every matching model, with the relationships that With
 // loads. No match is an empty slice, which encodes to JSON as [].
 func (b *Builder[T]) Get(ctx context.Context) ([]T, error) {
+	ctx = b.context(ctx)
 	models, err := b.get(ctx, b.query)
 	if err != nil {
 		return models, err
@@ -288,6 +317,7 @@ func (b *Builder[T]) Sole(ctx context.Context) (T, error) {
 // relationships loaded. No match is a [*db.NotFoundError], and more than
 // one is a [*db.MultipleRowsError].
 func (b *Builder[T]) one(ctx context.Context, limit int) (T, error) {
+	ctx = b.context(ctx)
 	var m T
 	models, err := b.get(ctx, b.query.Limit(limit))
 	switch {
@@ -305,20 +335,20 @@ func (b *Builder[T]) one(ctx context.Context, limit int) (T, error) {
 
 // Count returns how many models match.
 func (b *Builder[T]) Count(ctx context.Context) (int, error) {
-	return b.query.Count(ctx)
+	return b.query.Count(b.context(ctx))
 }
 
 // Exists reports whether any model matches.
 func (b *Builder[T]) Exists(ctx context.Context) (bool, error) {
-	return b.query.Exists(ctx)
+	return b.query.Exists(b.context(ctx))
 }
 
 // Pluck returns one column of every matching model, as V:
 //
-//	titles, err := model.Query[Post](conn).OrderBy("title").Pluck[string](ctx, "title")
+//	titles, err := model.Query[Post]().OrderBy("title").Pluck[string](ctx, "title")
 func (b *Builder[T]) Pluck[V any](ctx context.Context, column string) ([]V, error) {
 	values := []V{}
-	err := b.query.Pluck(ctx, b.schema.column(column), &values)
+	err := b.query.Pluck(b.context(ctx), b.schema.column(column), &values)
 
 	return values, err
 }
@@ -327,6 +357,7 @@ func (b *Builder[T]) Pluck[V any](ctx context.Context, column string) ([]V, erro
 // [db.Query.ChunkByID] does, so the loop may change or delete them.
 // Each page loads the relationships that With names.
 func (b *Builder[T]) ChunkByID(ctx context.Context, size int) iter.Seq2[[]T, error] {
+	ctx = b.context(ctx)
 	return func(yield func([]T, error) bool) {
 		for models, err := range b.query.ChunkByIDFunc(ctx, size, b.schema.key.Column, b.get) {
 			if err == nil {
@@ -367,13 +398,13 @@ func (b *Builder[T]) Update(ctx context.Context, values db.Values) (int64, error
 		return 0, err
 	}
 
-	return b.query.Update(ctx, values)
+	return b.query.Update(b.context(ctx), values)
 }
 
 // Delete deletes every matching row, without reading them as models, and
 // returns how many it deleted.
 func (b *Builder[T]) Delete(ctx context.Context) (int64, error) {
-	return b.query.Delete(ctx)
+	return b.query.Delete(b.context(ctx))
 }
 
 // touched checks the columns of values and returns them with updated_at

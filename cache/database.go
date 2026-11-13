@@ -43,7 +43,7 @@ func (d *DatabaseStore) Get(ctx context.Context, key string) ([]byte, error) {
 		Value      string
 		Expiration int64
 	}
-	err := d.conn.Table(d.table).Select("value", "expiration").Where("key", "=", key).Get(ctx, &rows)
+	err := db.Table(d.table).On(d.conn).Select("value", "expiration").Where("key", "=", key).Get(ctx, &rows)
 	if err != nil || len(rows) == 0 || rows[0].Expiration <= time.Now().Unix() {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (d *DatabaseStore) Get(ctx context.Context, key string) ([]byte, error) {
 func (d *DatabaseStore) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	now := time.Now()
 	row := db.Values{"key": key, "value": string(value), "expiration": expiration(now, ttl)}
-	if _, err := d.conn.Table(d.table).Upsert(ctx, []db.Values{row}, []string{"key"}, nil); err != nil {
+	if _, err := db.Table(d.table).On(d.conn).Upsert(ctx, []db.Values{row}, []string{"key"}, nil); err != nil {
 		return err
 	}
 	d.prune(ctx, now)
@@ -68,13 +68,13 @@ func (d *DatabaseStore) CompareAndSwap(ctx context.Context, key string, old, val
 	values := db.Values{"value": string(value), "expiration": expires}
 
 	if old == nil {
-		inserted, err := d.conn.Table(d.table).InsertOrIgnore(ctx, db.Values{"key": key, "value": string(value), "expiration": expires})
+		inserted, err := db.Table(d.table).On(d.conn).InsertOrIgnore(ctx, db.Values{"key": key, "value": string(value), "expiration": expires})
 		if err != nil || inserted > 0 {
 			return inserted > 0, err
 		}
 
 		// The key has a row, which may have expired and may be replaced.
-		replaced, err := d.conn.Table(d.table).Where("key", "=", key).Where("expiration", "<=", now.Unix()).Update(ctx, values)
+		replaced, err := db.Table(d.table).On(d.conn).Where("key", "=", key).Where("expiration", "<=", now.Unix()).Update(ctx, values)
 		if err != nil || replaced == 0 {
 			return false, err
 		}
@@ -89,7 +89,7 @@ func (d *DatabaseStore) CompareAndSwap(ctx context.Context, key string, old, val
 	if dialect := d.conn.Dialect(); dialect == db.MySQL || dialect == db.MariaDB {
 		current = db.Raw("cast(? as binary)", string(old))
 	}
-	live := d.conn.Table(d.table).Where("key", "=", key).Where("value", "=", current).Where("expiration", ">", now.Unix())
+	live := db.Table(d.table).On(d.conn).Where("key", "=", key).Where("value", "=", current).Where("expiration", ">", now.Unix())
 	swapped, err := live.Update(ctx, values)
 
 	return swapped > 0, err
@@ -100,9 +100,9 @@ func (d *DatabaseStore) CompareAndSwap(ctx context.Context, key string, old, val
 func (d *DatabaseStore) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
 	var total int64
 	var found bool
-	err := d.conn.Transaction(ctx, func(tx *db.DB) error {
+	err := db.Transaction(d.conn.Context(ctx), func(ctx context.Context) error {
 		var rows []string
-		err := tx.Table(d.table).Where("key", "=", key).Where("expiration", ">", time.Now().Unix()).LockForUpdate().Pluck(ctx, "value", &rows)
+		err := db.Table(d.table).Where("key", "=", key).Where("expiration", ">", time.Now().Unix()).LockForUpdate().Pluck(ctx, "value", &rows)
 		if err != nil || len(rows) == 0 {
 			return err
 		}
@@ -112,7 +112,7 @@ func (d *DatabaseStore) Increment(ctx context.Context, key string, by int64) (in
 			return err
 		}
 		total, found = n, true
-		_, err = tx.Table(d.table).Where("key", "=", key).Update(ctx, db.Values{"value": string(value)})
+		_, err = db.Table(d.table).Where("key", "=", key).Update(ctx, db.Values{"value": string(value)})
 
 		return err
 	})
@@ -121,13 +121,13 @@ func (d *DatabaseStore) Increment(ctx context.Context, key string, by int64) (in
 }
 
 func (d *DatabaseStore) Forget(ctx context.Context, key string) error {
-	_, err := d.conn.Table(d.table).Where("key", "=", key).Delete(ctx)
+	_, err := db.Table(d.table).On(d.conn).Where("key", "=", key).Delete(ctx)
 
 	return err
 }
 
 func (d *DatabaseStore) Flush(ctx context.Context) error {
-	_, err := d.conn.Table(d.table).Delete(ctx)
+	_, err := db.Table(d.table).On(d.conn).Delete(ctx)
 
 	return err
 }
@@ -138,12 +138,12 @@ func (d *DatabaseStore) AcquireLock(ctx context.Context, name, owner string, ttl
 	now := time.Now()
 	expires := expiration(now, ttl)
 
-	inserted, err := d.conn.Table(d.lockTable).InsertOrIgnore(ctx, db.Values{"key": name, "owner": owner, "expiration": expires})
+	inserted, err := db.Table(d.lockTable).On(d.conn).InsertOrIgnore(ctx, db.Values{"key": name, "owner": owner, "expiration": expires})
 	if err != nil || inserted > 0 {
 		return inserted > 0, err
 	}
 
-	taken, err := d.conn.Table(d.lockTable).
+	taken, err := db.Table(d.lockTable).On(d.conn).
 		Where("key", "=", name).
 		WhereGroup(func(q *db.Query) *db.Query {
 			return q.Where("owner", "=", owner).OrWhere("expiration", "<=", now.Unix())
@@ -158,7 +158,7 @@ func (d *DatabaseStore) AcquireLock(ctx context.Context, name, owner string, ttl
 }
 
 func (d *DatabaseStore) ReleaseLock(ctx context.Context, name, owner string) (bool, error) {
-	q := d.conn.Table(d.lockTable).Where("key", "=", name).Where("expiration", ">", time.Now().Unix())
+	q := db.Table(d.lockTable).On(d.conn).Where("key", "=", name).Where("expiration", ">", time.Now().Unix())
 	if owner != "" {
 		q = q.Where("owner", "=", owner)
 	}
@@ -177,6 +177,6 @@ func (d *DatabaseStore) prune(ctx context.Context, now time.Time) {
 		return
 	}
 
-	_, _ = d.conn.Table(d.table).Where("expiration", "<=", now.Unix()).Delete(ctx)
-	_, _ = d.conn.Table(d.lockTable).Where("expiration", "<=", now.Unix()).Delete(ctx)
+	_, _ = db.Table(d.table).On(d.conn).Where("expiration", "<=", now.Unix()).Delete(ctx)
+	_, _ = db.Table(d.lockTable).On(d.conn).Where("expiration", "<=", now.Unix()).Delete(ctx)
 }

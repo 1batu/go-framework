@@ -114,7 +114,7 @@ func StoreGitHubToken(r *web.Request) *web.Response {
 	}
 
 	user := r.User[models.User]()
-	if err := model.Update(r.Context(), r.DB(), user, db.Values{"github_token": form.Token}); err != nil {
+	if err := model.Update(r, user, db.Values{"github_token": form.Token}); err != nil {
 		return web.Fail(err)
 	}
 
@@ -140,7 +140,7 @@ func Repositories(r *web.Request) *web.Response {
 }
 ```
 
-To set the field yourself, such as before `model.Create` or `model.Save`, assign an `Encrypted` that holds the plain value, as in `user.GitHubToken = &crypt.Encrypted[string]{Value: token}`. Queries that you write with `r.DB().Table` or raw SQL encrypt and decrypt an `Encrypted` the same way.
+To set the field yourself, such as before `model.Create` or `model.Save`, assign an `Encrypted` that holds the plain value, as in `user.GitHubToken = &crypt.Encrypted[string]{Value: token}`. Queries that you write with `db.Table` or raw SQL encrypt and decrypt an `Encrypted` the same way.
 
 Loading decrypts with your current key, then with each key in `APP_PREVIOUS_KEYS`. When no key decrypts a value, such as one you encrypted with a key you no longer have, the query fails with an error that names the column. To handle that case yourself, store the column as a `string` and use [the encrypter](#using-the-encrypter) instead.
 
@@ -175,7 +175,7 @@ A handler that has found the project and validated its form stores the hook as i
 ```go
 hook := models.DeployHook{URL: form.URL, Secret: form.Secret}
 
-err := model.Update(r.Context(), r.DB(), &project, db.Values{"deploy_hook": hook})
+err := model.Update(r, &project, db.Values{"deploy_hook": hook})
 ```
 
 <a name="querying-encrypted-columns"></a>
@@ -209,7 +209,7 @@ func (*ReencryptTokens) Name() string        { return "users:reencrypt-tokens" }
 func (*ReencryptTokens) Description() string { return "Encrypt every GitHub token with the current key" }
 
 func (*ReencryptTokens) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-	users := model.Query[models.User](app.DB()).WhereNotNull("github_token")
+	users := model.Query[models.User]().WhereNotNull("github_token")
 
 	for user, err := range users.LazyByID(ctx, 100) {
 		if err != nil {
@@ -219,7 +219,7 @@ func (*ReencryptTokens) Run(ctx context.Context, app *laravel.App, c *console.Co
 			continue
 		}
 
-		if err := model.Update(ctx, app.DB(), &user, db.Values{"github_token": user.GitHubToken}); err != nil {
+		if err := model.Update(ctx, &user, db.Values{"github_token": user.GitHubToken}); err != nil {
 			return err
 		}
 	}
@@ -400,7 +400,7 @@ For an [`Encrypted` column](#encrypting-model-columns), such as the `github_toke
 
 ```go
 var stored string
-if err := client.DB().SelectOne(t.Context(), &stored, "select github_token from users where id = ?", user.ID); err != nil {
+if err := db.SelectOne(client.Context(), &stored, "select github_token from users where id = ?", user.ID); err != nil {
 	t.Fatal(err)
 }
 

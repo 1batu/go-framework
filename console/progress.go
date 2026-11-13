@@ -46,7 +46,7 @@ var progressFrames = []string{"◒", "◐", "◓", "◑"}
 //
 //	bar := c.Progress(len(drafts), "Deleting drafts...")
 //	for _, draft := range drafts {
-//		if err := model.Delete(ctx, app.DB(), &draft); err != nil {
+//		if err := model.Delete(ctx, &draft); err != nil {
 //			bar.Fail("Couldn't delete the drafts.")
 //			return err
 //		}
@@ -71,7 +71,7 @@ func (c *Console) Spinner(message string) *Progress {
 // work returns an error:
 //
 //	users, err := console.Spin(c, "Loading users...", func() ([]models.User, error) {
-//		return model.Query[models.User](app.DB()).Get(ctx)
+//		return model.Query[models.User]().Get(ctx)
 //	})
 func Spin[T any](c *Console, message string, work func() (T, error)) (T, error) {
 	spinner := c.Spinner(message)

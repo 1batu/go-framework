@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -266,7 +265,7 @@ type modelGroup struct {
 }
 
 // restore reads the rows of the job's models from the writers of
-// databases, and sets its model fields to them. It fails with a
+// databases, or of ctx's connection for the default database, and sets its model fields to them. It fails with a
 // [*MissingModelsError] when the row of a model or pointer field is gone,
 // naming the first model in field order whose rows are gone.
 func (m *jobModels) restore(ctx context.Context, name string, databases map[string]*db.DB, job, stored reflect.Value) error {
@@ -287,7 +286,11 @@ func (m *jobModels) restore(ctx context.Context, name string, databases map[stri
 		if len(keys[g]) == 0 {
 			continue
 		}
-		rows, err := model.FindAll(ctx, databases[g.connection].Writer(), g.model, keys[g])
+		conn := databases[g.connection]
+		if g.connection == "" {
+			conn = db.From(ctx)
+		}
+		rows, err := model.FindAll(conn.Writer().Context(ctx), g.model, keys[g])
 		if err != nil {
 			return err
 		}
@@ -349,9 +352,9 @@ func keysOf(shape modelShape, stored reflect.Value) []any {
 }
 
 // decode reads a job of d's type from its stored data, and reads the rows
-// of its model fields again. On a queue from [Queue.In], the default
-// database's rows are read through the transaction, so a job that
-// [Queue.DispatchSync] runs inside it sees the rows the transaction wrote.
+// of its model fields again, those of the default database through ctx's
+// connection, so a job that [Queue.DispatchSync] runs in a transaction sees
+// the rows the transaction wrote.
 func (q *Queue) decode(ctx context.Context, d *definition, data []byte) (any, error) {
 	job, stored, err := d.read(data)
 	if err != nil {
@@ -360,12 +363,7 @@ func (q *Queue) decode(ctx context.Context, d *definition, data []byte) (any, er
 	if d.models == nil {
 		return d.value(job), nil
 	}
-	databases := q.shared.cfg.Databases
-	if q.tx != nil {
-		databases = maps.Clone(databases)
-		databases[""] = q.tx
-	}
-	if err := d.models.restore(ctx, d.name, databases, job, stored); err != nil {
+	if err := d.models.restore(ctx, d.name, q.shared.cfg.Databases, job, stored); err != nil {
 		return nil, err
 	}
 

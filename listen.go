@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/queue"
 )
@@ -39,8 +38,8 @@ type Listener struct {
 //	}
 //
 // When E is an interface, handle receives every event that implements it.
-// An event dispatched inside a transaction waits for the commit, as
-// [db.DB.Events] describes.
+// An event dispatched with a context in a transaction waits for the
+// commit, as event.Dispatcher.Dispatch describes.
 func Listen[E any](handle func(ctx context.Context, app *App, event E) error) Listener {
 	return Listener{bind: func(app *App, _ Listener) event.Listener {
 		return event.Listen(func(ctx context.Context, e E) error {
@@ -50,23 +49,17 @@ func Listen[E any](handle func(ctx context.Context, app *App, event E) error) Li
 }
 
 // ListenAtDispatch returns a listener that runs as soon as its event is
-// dispatched, inside the transaction it was dispatched in, rather than
-// after the commit. tx is that transaction, so the listener's writes
-// commit or roll back with it, and its error fails the dispatch. Outside a
-// transaction, tx is the database the event was dispatched through:
+// dispatched, with the dispatch's ctx, rather than after the commit. In a
+// transaction, the listener's writes through ctx join it, so they commit
+// or roll back with it, and its error fails the dispatch:
 //
-//	func ReserveStock(ctx context.Context, app *laravel.App, tx *db.DB, e events.OrderPlaced) error {
-//		return model.Create(ctx, tx, &models.Reservation{OrderID: e.OrderID})
+//	func ReserveStock(ctx context.Context, app *laravel.App, e events.OrderPlaced) error {
+//		return model.Create(ctx, &models.Reservation{OrderID: e.OrderID})
 //	}
-func ListenAtDispatch[E any](handle func(ctx context.Context, app *App, tx *db.DB, event E) error) Listener {
+func ListenAtDispatch[E any](handle func(ctx context.Context, app *App, event E) error) Listener {
 	return Listener{bind: func(app *App, _ Listener) event.Listener {
-		return event.ListenAtDispatch(func(ctx context.Context, conn event.Conn, e E) error {
-			tx, ok := conn.(*db.DB)
-			if !ok {
-				tx = app.DB()
-			}
-
-			return handle(ctx, app, tx, e)
+		return event.ListenAtDispatch(func(ctx context.Context, e E) error {
+			return handle(ctx, app, e)
 		})
 	}}
 }
@@ -96,8 +89,8 @@ func ListenAtDispatch[E any](handle func(ctx context.Context, app *App, tx *db.D
 //
 // The application adds the job's type to its queue's jobs. A job with a
 // method ShouldQueue() bool that returns false isn't pushed. Pushing runs
-// like any other listener: an event dispatched through tx.Events() pushes
-// its job once the transaction commits, and a rollback drops it. The
+// like any other listener: an event dispatched in a transaction pushes its
+// job once the transaction commits, and a rollback drops it. The
 // push's error, and on the sync connection the job's, is the listener's
 // error.
 func ListenQueued[E, J any](job func(event E) J) Listener {

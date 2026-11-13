@@ -96,7 +96,7 @@ func each(t *testing.T, test func(t *testing.T, conn *db.DB, fake *factory.Faker
 			}
 			t.Cleanup(func() { _ = conn.Close() })
 
-			ctx := t.Context()
+			ctx := conn.Context(t.Context())
 			schema := conn.Schema()
 			for _, table := range []string{"factorytest_post_tag", "factorytest_tags", "factorytest_comments", "factorytest_posts", "factorytest_users"} {
 				if err := schema.DropIfExists(ctx, table); err != nil {
@@ -145,7 +145,7 @@ func each(t *testing.T, test func(t *testing.T, conn *db.DB, fake *factory.Faker
 func count(t *testing.T, conn *db.DB, table string) int {
 	t.Helper()
 
-	n, err := conn.Table(table).Count(t.Context())
+	n, err := db.Table(table).On(conn).Count(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,9 +155,9 @@ func count(t *testing.T, conn *db.DB, table string) int {
 
 func TestForGivesEachModelAParent(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
-		ctx := t.Context()
+		ctx := factory.WithFaker(conn.Context(t.Context()), fake)
 
-		created, err := posts.CreateMany(ctx, conn, fake, 3)
+		created, err := posts.CreateMany(ctx, 3)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,11 +176,11 @@ func TestForGivesEachModelAParent(t *testing.T) {
 		// A model that exists creates no user, and a state that sets the
 		// foreign key skips the For...
 		owner := *created[0].User
-		mine, err := posts.For("user", &owner).CreateMany(ctx, conn, fake, 2)
+		mine, err := posts.For("user", &owner).CreateMany(ctx, 2)
 		if err != nil || mine[1].UserID != owner.ID || mine[1].User.Name != owner.Name {
 			t.Fatalf("For with a user returned %+v (%v), want the posts on user %d", mine, err, owner.ID)
 		}
-		if _, err := posts.Create(ctx, conn, fake, func(p *Post) { p.UserID = owner.ID }); err != nil {
+		if _, err := posts.Create(ctx, func(p *Post) { p.UserID = owner.ID }); err != nil {
 			t.Fatal(err)
 		}
 		if n := count(t, conn, "factorytest_users"); n != 3 {
@@ -193,7 +193,7 @@ func TestHasCreatesNestedChildren(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
 		writers := users.Has("posts", 2, posts.Has("comments", 3, comments))
 
-		created, err := writers.CreateMany(t.Context(), conn, fake, 2)
+		created, err := writers.CreateMany(factory.WithFaker(conn.Context(t.Context()), fake), 2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -222,14 +222,14 @@ func TestHasCreatesNestedChildren(t *testing.T) {
 
 func TestHasLinksBelongsToManyChildrenWithTheirJoinRows(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
-		ctx := t.Context()
-		owner, err := users.Create(ctx, conn, fake)
+		ctx := factory.WithFaker(conn.Context(t.Context()), fake)
+		owner, err := users.Create(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		pinned := func(i int) db.Values { return db.Values{"pinned": i == 0} }
-		post, err := posts.For("user", owner).HasWith("tags", 2, tags, pinned).Create(ctx, conn, fake)
+		post, err := posts.For("user", owner).HasWith("tags", 2, tags, pinned).Create(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,15 +237,15 @@ func TestHasLinksBelongsToManyChildrenWithTheirJoinRows(t *testing.T) {
 			t.Fatalf("the post holds tags %+v, want 2", post.Tags)
 		}
 		var flags []bool
-		if err := conn.Table("factorytest_post_tag").Where("post_id", "=", post.ID).OrderBy("tag_id").Pluck(ctx, "pinned", &flags); err != nil || len(flags) != 2 || !flags[0] || flags[1] {
+		if err := db.Table("factorytest_post_tag").On(conn).Where("post_id", "=", post.ID).OrderBy("tag_id").Pluck(ctx, "pinned", &flags); err != nil || len(flags) != 2 || !flags[0] || flags[1] {
 			t.Errorf("the post's join rows are pinned %v (%v), want [true false]", flags, err)
 		}
 
-		shared, err := tags.CreateMany(ctx, conn, fake, 2)
+		shared, err := tags.CreateMany(ctx, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
-		tagged, err := posts.For("user", owner).Attach("tags", shared[0].ID, shared[1].ID).CreateMany(ctx, conn, fake, 3)
+		tagged, err := posts.For("user", owner).Attach("tags", shared[0].ID, shared[1].ID).CreateMany(ctx, 3)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -257,13 +257,13 @@ func TestHasLinksBelongsToManyChildrenWithTheirJoinRows(t *testing.T) {
 
 func TestRecycleReachesTheParentsOfParents(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
-		ctx := t.Context()
-		user, err := users.Create(ctx, conn, fake)
+		ctx := factory.WithFaker(conn.Context(t.Context()), fake)
+		user, err := users.Create(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		created, err := comments.Recycle(user).CreateMany(ctx, conn, fake, 3)
+		created, err := comments.Recycle(user).CreateMany(ctx, 3)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -277,11 +277,11 @@ func TestRecycleReachesTheParentsOfParents(t *testing.T) {
 		}
 
 		// Recycle takes a slice, and picks a model of the parent's type...
-		more, err := users.CreateMany(ctx, conn, fake, 2)
+		more, err := users.CreateMany(ctx, 2)
 		if err != nil {
 			t.Fatal(err)
 		}
-		recycled, err := posts.Recycle(more).CreateMany(ctx, conn, fake, 4)
+		recycled, err := posts.Recycle(more).CreateMany(ctx, 4)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,14 +298,14 @@ func TestRecycleReachesTheParentsOfParents(t *testing.T) {
 
 func TestAfterCreatingSeesTheChildrenAndRollsBackOnError(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
-		ctx := t.Context()
+		ctx := factory.WithFaker(conn.Context(t.Context()), fake)
 		var seen []int
-		counting := users.Has("posts", 2, posts).AfterCreating(func(ctx context.Context, tx *db.DB, user *User) error {
+		counting := users.Has("posts", 2, posts).AfterCreating(func(ctx context.Context, user *User) error {
 			seen = append(seen, len(user.Posts))
-			return model.Update(ctx, tx, user, db.Values{"name": "Has posts"})
+			return model.Update(ctx, user, db.Values{"name": "Has posts"})
 		})
 
-		user, err := counting.Create(ctx, conn, fake)
+		user, err := counting.Create(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -314,8 +314,8 @@ func TestAfterCreatingSeesTheChildrenAndRollsBackOnError(t *testing.T) {
 		}
 
 		failure := errors.New("no room")
-		failing := counting.AfterCreating(func(context.Context, *db.DB, *User) error { return failure })
-		if _, err := failing.CreateMany(ctx, conn, fake, 2); !errors.Is(err, failure) {
+		failing := counting.AfterCreating(func(context.Context, *User) error { return failure })
+		if _, err := failing.CreateMany(ctx, 2); !errors.Is(err, failure) {
 			t.Fatalf("CreateMany with a failing callback returned %v, want its error", err)
 		}
 		if users, posts := count(t, conn, "factorytest_users"), count(t, conn, "factorytest_posts"); users != 1 || posts != 2 {
@@ -328,7 +328,7 @@ func TestAFailedChildRollsBackTheWholeCreate(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
 		sameName := tags.State(func(tag *Tag) { tag.Name = "go" })
 
-		_, err := posts.Has("tags", 2, sameName).Create(t.Context(), conn, fake)
+		_, err := posts.Has("tags", 2, sameName).Create(factory.WithFaker(conn.Context(t.Context()), fake))
 		if !db.IsUniqueViolation(err) {
 			t.Fatalf("two tags with one name returned %v, want a unique violation", err)
 		}
@@ -342,24 +342,24 @@ func TestAFailedChildRollsBackTheWholeCreate(t *testing.T) {
 
 func TestInsertManyWritesRowsWithParentsThatExist(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
-		ctx := t.Context()
-		post, err := posts.Create(ctx, conn, fake)
+		ctx := factory.WithFaker(conn.Context(t.Context()), fake)
+		post, err := posts.Create(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		author := *post.User
 
-		if err := comments.Recycle(author, post).InsertMany(ctx, conn, fake, 12_000); err != nil {
+		if err := comments.Recycle(author, post).InsertMany(ctx, 12_000); err != nil {
 			t.Fatal(err)
 		}
-		if n, err := conn.Table("factorytest_comments").Where("post_id", "=", post.ID).Where("user_id", "=", author.ID).Count(ctx); err != nil || n != 12_000 {
+		if n, err := db.Table("factorytest_comments").On(conn).Where("post_id", "=", post.ID).Where("user_id", "=", author.ID).Count(ctx); err != nil || n != 12_000 {
 			t.Errorf("%d comments (%v) are on the recycled post by its author, want 12,000 in more than one statement", n, err)
 		}
 
-		if err := comments.InsertMany(ctx, conn, fake, 2); err == nil || !strings.Contains(err.Error(), "Recycle") {
+		if err := comments.InsertMany(ctx, 2); err == nil || !strings.Contains(err.Error(), "Recycle") {
 			t.Errorf("InsertMany with a For it can't fill returned %v, want an error that says to recycle", err)
 		}
-		if err := users.Has("posts", 1, posts).InsertMany(ctx, conn, fake, 1); err == nil {
+		if err := users.Has("posts", 1, posts).InsertMany(ctx, 1); err == nil {
 			t.Error("InsertMany with a Has returned no error")
 		}
 		if n := count(t, conn, "factorytest_comments"); n != 12_000 {
@@ -373,7 +373,7 @@ func TestSequenceCountsFromZeroInEachCall(t *testing.T) {
 		numbered := users.Sequence(func(user *User, i int) { user.Name = []string{"Taylor", "Abigail", "Nuno"}[i%3] })
 
 		for range 2 {
-			created, err := numbered.CreateMany(t.Context(), conn, fake, 2)
+			created, err := numbered.CreateMany(factory.WithFaker(conn.Context(t.Context()), fake), 2)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -387,11 +387,11 @@ func TestSequenceCountsFromZeroInEachCall(t *testing.T) {
 func TestMakeCreatesNoParents(t *testing.T) {
 	fake := &factory.Faker{}
 
-	if post := posts.Make(fake); post.UserID != 0 || post.User != nil {
+	if post := posts.Make(factory.WithFaker(t.Context(), fake)); post.UserID != 0 || post.User != nil {
 		t.Errorf("Make returned %+v, want no user, since it writes nothing", post)
 	}
 	owner := User{ID: 42, Name: "Taylor"}
-	if post := posts.For("user", owner).Make(fake); post.UserID != 42 || post.User.Name != "Taylor" {
+	if post := posts.For("user", owner).Make(factory.WithFaker(t.Context(), fake)); post.UserID != 42 || post.User.Name != "Taylor" {
 		t.Errorf("Make with a user returned %+v, want user 42", post)
 	}
 }

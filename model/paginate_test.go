@@ -12,8 +12,8 @@ import (
 
 func TestModelQueriesPaginate(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
-		popular := model.Query[Post](conn).Scope(Published).OrderByDesc("votes")
+		ctx := conn.Context(t.Context())
+		popular := model.Query[Post]().Scope(Published).OrderByDesc("votes")
 
 		second, err := popular.Paginate(ctx, pagination.Page{Number: 2, Size: 1})
 		if err != nil {
@@ -32,9 +32,9 @@ func TestModelQueriesPaginate(t *testing.T) {
 
 func TestModelQueriesCursorPaginateByQualifiedColumns(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
+		ctx := conn.Context(t.Context())
 		// Create stamps every post in the same second, so the ID decides.
-		newest := model.Query[Post](conn).Latest("created_at").Latest("id")
+		newest := model.Query[Post]().Latest("created_at").Latest("id")
 
 		first, err := newest.CursorPaginate(ctx, pagination.Page{Size: 2})
 		if err != nil {
@@ -62,7 +62,7 @@ func TestModelQueriesCursorPaginateByQualifiedColumns(t *testing.T) {
 		}
 
 		// A model query without an order pages by ID.
-		byID, err := model.Query[Post](conn).CursorPaginate(ctx, pagination.Page{Size: 2})
+		byID, err := model.Query[Post]().CursorPaginate(ctx, pagination.Page{Size: 2})
 		if err != nil || !cmp.Equal(titles(byID.Items()), []string{"Hello", "Popular"}) {
 			t.Errorf("an unordered query's first page holds %v (%v)", titles(byID.Items()), err)
 		}

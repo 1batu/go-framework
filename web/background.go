@@ -3,6 +3,8 @@ package web
 import (
 	"context"
 	"errors"
+
+	"github.com/laravel/go-framework/db"
 )
 
 // Background runs work in a goroutine of its own, so the response doesn't
@@ -13,8 +15,8 @@ import (
 //	})
 //
 // The work starts at once. Its context keeps the request's values, such as
-// its ID for the log, but not its cancellation, so the work carries on once
-// the response has been sent. Read what the work needs from the request
+// its ID for the log, but not its cancellation or its transaction, so the
+// work carries on once the response has been sent. Read what the work needs from the request
 // before you start it, since the request's body and uploads are gone once
 // the handler returns.
 //
@@ -39,7 +41,7 @@ func (r *Request) Background(work func(ctx context.Context) error) {
 		}
 	}
 
-	ctx := context.WithoutCancel(r.Context())
+	ctx := context.WithoutCancel(db.Outside(r.Context()))
 	if start := r.state.kernel.Background; start != nil {
 		start(ctx, run)
 	} else {

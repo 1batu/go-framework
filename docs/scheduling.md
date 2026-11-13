@@ -40,12 +40,13 @@ import (
 	"context"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/schedule"
 )
 
 func Schedule(s *schedule.Schedule, app *laravel.App) {
 	s.Call("prune-recent-users", func(ctx context.Context) error {
-		_, err := app.DB().Table("recent_users").Delete(ctx)
+		_, err := db.Table("recent_users").Delete(ctx)
 
 		return err
 	}).Daily()

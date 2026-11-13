@@ -24,14 +24,16 @@
 //		return models.Post{Title: fake.Sentence()}
 //	}).For("user", User)
 //
-// [Factory.Create] inserts each model with model.Create, so hooks, events,
-// and timestamps work as they do in a handler. A test creates models with
-// laraveltest's client.Create instead, which fails the test on an error,
-// and a seeder passes its transaction and a [Faker] that hashes passwords
-// with the application's hasher:
+// [Factory.Create] inserts each model with model.Create, through ctx, so
+// hooks, events, and timestamps work as they do in a handler, and the
+// models join the transaction that ctx is in, such as a seeder's:
 //
-//	fake := &factory.Faker{Hasher: app.Hasher()}
-//	users, err := factories.User.CreateMany(ctx, tx, fake, 50, factories.Unverified)
+//	users, err := factories.User.CreateMany(ctx, 50, factories.Unverified)
+//
+// The definition's values come from the [Faker] that ctx carries: the
+// test's, in a test, and one per run in db:seed. A test creates models
+// with laraveltest's client.Create instead, which fails the test on an
+// error.
 package factory
 
 import (
@@ -55,7 +57,7 @@ type Factory[M any] struct {
 	parents    []parent
 	children   []child[M]
 	making     []func(m *M)
-	after      []func(ctx context.Context, tx *db.DB, m *M) error
+	after      []func(ctx context.Context, m *M) error
 	recycled   []reflect.Value
 }
 
@@ -73,14 +75,14 @@ type child[M any] struct {
 	// loads are the relationship paths that the work writes, which the
 	// created model is loaded with.
 	loads  []string
-	create func(ctx context.Context, tx *db.DB, fake *Faker, s scope, m *M) error
+	create func(ctx context.Context, fake *Faker, s scope, m *M) error
 }
 
 // A creator is a factory of another model type, which For creates a parent
 // with.
 type creator interface {
 	modelType() reflect.Type
-	createAny(ctx context.Context, tx *db.DB, fake *Faker, s scope) (any, error)
+	createAny(ctx context.Context, fake *Faker, s scope) (any, error)
 }
 
 // New returns a factory of the models that definition builds.
@@ -105,7 +107,7 @@ func (f *Factory[M]) State(states ...func(m *M)) *Factory[M] {
 //
 //	users, err := factories.User.Sequence(func(user *models.User, i int) {
 //		user.IsAdmin = i%2 == 0
-//	}).CreateMany(ctx, tx, fake, 10)
+//	}).CreateMany(ctx, 10)
 func (f *Factory[M]) Sequence(state func(m *M, i int)) *Factory[M] {
 	g := f.clone()
 	g.sequences = append(g.sequences, state)
@@ -152,7 +154,7 @@ func (f *Factory[M]) For(relation string, of any) *Factory[M] {
 // belongs_to_many relationship, or their polymorphic forms, such as a
 // user's posts:
 //
-//	user, err := factories.User.Has("posts", 3, factories.Post).Create(ctx, tx, fake)
+//	user, err := factories.User.Has("posts", 3, factories.Post).Create(ctx)
 //
 // A has_one or has_many child's foreign key holds the model's key, so a
 // For of the child's factory on that relationship creates no other parent.
@@ -178,7 +180,7 @@ func (f *Factory[M]) Has[R any](relation string, count int, children *Factory[R]
 // It panics when the relationship isn't belongs_to_many.
 func (f *Factory[M]) HasWith[R any](relation string, count int, children *Factory[R], values func(i int) db.Values) *Factory[M] {
 	_ = model.Relate(new(M), relation, new(R))
-	_ = model.AttachWith(context.Background(), nil, new(M), relation, map[any]db.Values{})
+	_ = model.AttachWith(context.Background(), new(M), relation, map[any]db.Values{})
 
 	return f.has(relation, count, children, values)
 }
@@ -187,23 +189,23 @@ func (f *Factory[M]) has[R any](relation string, count int, children *Factory[R]
 	g := f.clone()
 	g.children = append(g.children, child[M]{
 		loads: append([]string{relation}, prefixed(relation, children.loads())...),
-		create: func(ctx context.Context, tx *db.DB, fake *Faker, s scope, m *M) error {
+		create: func(ctx context.Context, fake *Faker, s scope, m *M) error {
 			s = s.with(children.recycled)
 			relate := func(r *R) error { return model.Relate(m, relation, r) }
 			for i := range count {
-				r, err := children.build(ctx, tx, fake, s, i, nil, relate, creating)
+				r, err := children.build(ctx, fake, s, i, nil, relate, creating)
 				if err != nil {
 					return err
 				}
 				if values == nil {
-					err = model.CreateRelated(ctx, tx, m, relation, &r)
+					err = model.CreateRelated(ctx, m, relation, &r)
 				} else {
-					err = createAttached(ctx, tx, m, relation, &r, values(i))
+					err = createAttached(ctx, m, relation, &r, values(i))
 				}
 				if err != nil {
 					return err
 				}
-				if err := children.finish(ctx, tx, fake, s, &r); err != nil {
+				if err := children.finish(ctx, fake, s, &r); err != nil {
 					return err
 				}
 			}
@@ -217,23 +219,23 @@ func (f *Factory[M]) has[R any](relation string, count int, children *Factory[R]
 
 // createAttached creates r and links it to m through m's belongs_to_many
 // relationship, with values in its join row.
-func createAttached[M, R any](ctx context.Context, tx *db.DB, m *M, relation string, r *R, values db.Values) error {
-	if err := model.Create(ctx, tx, r); err != nil {
+func createAttached[M, R any](ctx context.Context, m *M, relation string, r *R, values db.Values) error {
+	if err := model.Create(ctx, r); err != nil {
 		return err
 	}
 	key := reflect.ValueOf(r).Elem().FieldByName("ID").Interface()
 
-	return model.AttachWith(ctx, tx, m, relation, map[any]db.Values{key: values})
+	return model.AttachWith(ctx, m, relation, map[any]db.Values{key: values})
 }
 
 // Attach returns a factory that links each model to the models that exist
 // with these keys, through its belongs_to_many relationship, as
 // model.Attach does:
 //
-//	posts, err := factories.Post.Attach("tags", go.ID, laravel.ID).CreateMany(ctx, tx, fake, 5)
+//	posts, err := factories.Post.Attach("tags", go.ID, laravel.ID).CreateMany(ctx, 5)
 func (f *Factory[M]) Attach[K any](relation string, keys ...K) *Factory[M] {
-	return f.child(relation, func(ctx context.Context, tx *db.DB, m *M) error {
-		return model.Attach(ctx, tx, m, relation, keys...)
+	return f.child(relation, func(ctx context.Context, m *M) error {
+		return model.Attach(ctx, m, relation, keys...)
 	})
 }
 
@@ -241,17 +243,17 @@ func (f *Factory[M]) Attach[K any](relation string, keys ...K) *Factory[M] {
 // exist with these keys, as [Factory.Attach] does, and sets the other
 // columns of each join row from its values, as model.AttachWith does.
 func (f *Factory[M]) AttachWith[K comparable](relation string, links map[K]db.Values) *Factory[M] {
-	return f.child(relation, func(ctx context.Context, tx *db.DB, m *M) error {
-		return model.AttachWith(ctx, tx, m, relation, links)
+	return f.child(relation, func(ctx context.Context, m *M) error {
+		return model.AttachWith(ctx, m, relation, links)
 	})
 }
 
-func (f *Factory[M]) child(relation string, create func(ctx context.Context, tx *db.DB, m *M) error) *Factory[M] {
+func (f *Factory[M]) child(relation string, create func(ctx context.Context, m *M) error) *Factory[M] {
 	g := f.clone()
 	g.children = append(g.children, child[M]{
 		loads: []string{relation},
-		create: func(ctx context.Context, tx *db.DB, _ *Faker, _ scope, m *M) error {
-			return create(ctx, tx, m)
+		create: func(ctx context.Context, _ *Faker, _ scope, m *M) error {
+			return create(ctx, m)
 		},
 	})
 
@@ -263,7 +265,7 @@ func (f *Factory[M]) child(relation string, create func(ctx context.Context, tx 
 // one of these models of the parent's type, picked at random. Each is a
 // model that exists, a pointer to one, or a slice of them:
 //
-//	comments, err := factories.Comment.Recycle(user).CreateMany(ctx, tx, fake, 3)
+//	comments, err := factories.Comment.Recycle(user).CreateMany(ctx, 3)
 //
 // Each comment, and the post each comment belongs to, then belongs to
 // user, instead of a new user each.
@@ -298,7 +300,7 @@ func (f *Factory[M]) AfterMaking(callback func(m *M)) *Factory[M] {
 // created, such as to link a role that other users share. The model holds
 // the relationships the factory wrote. An error from callback rolls the
 // create back.
-func (f *Factory[M]) AfterCreating(callback func(ctx context.Context, tx *db.DB, m *M) error) *Factory[M] {
+func (f *Factory[M]) AfterCreating(callback func(ctx context.Context, m *M) error) *Factory[M] {
 	g := f.clone()
 	g.after = append(g.after, callback)
 
@@ -308,9 +310,9 @@ func (f *Factory[M]) AfterCreating(callback func(ctx context.Context, tx *db.DB,
 // Make returns a model that the factory builds, with each of states
 // applied after the factory's own, without inserting it. It creates no
 // parents or children, but a For with a model that exists sets its foreign
-// key.
-func (f *Factory[M]) Make(fake *Faker, states ...func(m *M)) M {
-	m, _ := f.build(context.Background(), nil, fake, scope{f.recycled}, 0, states, nil, making)
+// key. Its values come from ctx's [Faker].
+func (f *Factory[M]) Make(ctx context.Context, states ...func(m *M)) M {
+	m, _ := f.build(ctx, FakerOf(ctx), scope{f.recycled}, 0, states, nil, making)
 
 	return m
 }
@@ -319,8 +321,8 @@ func (f *Factory[M]) Make(fake *Faker, states ...func(m *M)) M {
 // applied after the factory's own, and the parents and children it names,
 // in one transaction. It returns the model with its ID, timestamps,
 // database defaults, and the relationships it wrote.
-func (f *Factory[M]) Create(ctx context.Context, conn *db.DB, fake *Faker, states ...func(m *M)) (M, error) {
-	models, err := f.CreateMany(ctx, conn, fake, 1, states...)
+func (f *Factory[M]) Create(ctx context.Context, states ...func(m *M)) (M, error) {
+	models, err := f.CreateMany(ctx, 1, states...)
 	if err != nil {
 		var zero M
 
@@ -332,25 +334,26 @@ func (f *Factory[M]) Create(ctx context.Context, conn *db.DB, fake *Faker, state
 
 // CreateMany inserts count models, each built as [Factory.Create] builds
 // one, in one transaction. When an insert fails, none of them stay.
-func (f *Factory[M]) CreateMany(ctx context.Context, conn *db.DB, fake *Faker, count int, states ...func(m *M)) ([]M, error) {
+func (f *Factory[M]) CreateMany(ctx context.Context, count int, states ...func(m *M)) ([]M, error) {
+	fake := FakerOf(ctx)
 	models := make([]M, count)
-	err := conn.Transaction(ctx, func(tx *db.DB) error {
+	err := db.Transaction(ctx, func(ctx context.Context) error {
 		s := scope{f.recycled}
 		for i := range models {
-			m, err := f.build(ctx, tx, fake, s, i, states, nil, creating)
+			m, err := f.build(ctx, fake, s, i, states, nil, creating)
 			if err != nil {
 				return err
 			}
-			if err := model.Create(ctx, tx, &m); err != nil {
+			if err := model.Create(ctx, &m); err != nil {
 				return err
 			}
-			if err := f.finish(ctx, tx, fake, s, &m); err != nil {
+			if err := f.finish(ctx, fake, s, &m); err != nil {
 				return err
 			}
 			models[i] = m
 		}
 		if len(f.children) > 0 {
-			return model.LoadMany(ctx, tx, models, f.loads()...)
+			return model.LoadMany(ctx, models, f.loads()...)
 		}
 
 		return nil
@@ -371,20 +374,21 @@ func (f *Factory[M]) CreateMany(ctx context.Context, conn *db.DB, fake *Faker, c
 // model, from [Factory.Recycle], or from a state that sets the foreign key.
 // A For that would create a parent, or a Has or Attach, is an error, and
 // nothing is written.
-func (f *Factory[M]) InsertMany(ctx context.Context, conn *db.DB, fake *Faker, count int, states ...func(m *M)) error {
+func (f *Factory[M]) InsertMany(ctx context.Context, count int, states ...func(m *M)) error {
+	fake := FakerOf(ctx)
 	if len(f.children) > 0 {
 		return fmt.Errorf("factory: InsertMany doesn't create related models, but the %s factory has a Has or Attach: use CreateMany", reflect.TypeFor[M]())
 	}
 	models := make([]M, count)
 	for i := range models {
-		m, err := f.build(ctx, nil, fake, scope{f.recycled}, i, states, nil, inserting)
+		m, err := f.build(ctx, fake, scope{f.recycled}, i, states, nil, inserting)
 		if err != nil {
 			return err
 		}
 		models[i] = m
 	}
 
-	return model.InsertMany(ctx, conn, models)
+	return model.InsertMany(ctx, models)
 }
 
 // A mode is what a build is for.
@@ -403,7 +407,7 @@ const (
 // definition's, with the factory's states, its sequences, then states,
 // then before, such as setting the foreign key of a Has, then the parents
 // whose foreign keys aren't set yet, then the AfterMaking callbacks.
-func (f *Factory[M]) build(ctx context.Context, tx *db.DB, fake *Faker, s scope, i int, states []func(m *M), before func(m *M) error, how mode) (M, error) {
+func (f *Factory[M]) build(ctx context.Context, fake *Faker, s scope, i int, states []func(m *M), before func(m *M) error, how mode) (M, error) {
 	m := f.definition(fake)
 	for _, state := range f.states {
 		state(&m)
@@ -424,7 +428,7 @@ func (f *Factory[M]) build(ctx context.Context, tx *db.DB, fake *Faker, s scope,
 		if model.Associated(&m, p.relation) {
 			continue
 		}
-		parent, err := p.resolve(ctx, tx, fake, s, how)
+		parent, err := p.resolve(ctx, fake, s, how)
 		if err != nil {
 			return m, err
 		}
@@ -442,7 +446,7 @@ func (f *Factory[M]) build(ctx context.Context, tx *db.DB, fake *Faker, s scope,
 // resolve returns the parent to associate: the model, a recycled one, or
 // one that the parent's factory creates. It returns nil when making skips
 // the parent.
-func (p parent) resolve(ctx context.Context, tx *db.DB, fake *Faker, s scope, how mode) (any, error) {
+func (p parent) resolve(ctx context.Context, fake *Faker, s scope, how mode) (any, error) {
 	if p.factory == nil {
 		return p.model.Interface(), nil
 	}
@@ -457,14 +461,14 @@ func (p parent) resolve(ctx context.Context, tx *db.DB, fake *Faker, s scope, ho
 		return nil, fmt.Errorf("factory: InsertMany can't create a %s for the %s relationship: pass For a model that exists, or Recycle one", p.factory.modelType(), p.relation)
 	}
 
-	return p.factory.createAny(ctx, tx, fake, s)
+	return p.factory.createAny(ctx, fake, s)
 }
 
 // finish creates the model's children and calls its AfterCreating
 // callbacks, which see the relationships the children wrote.
-func (f *Factory[M]) finish(ctx context.Context, tx *db.DB, fake *Faker, s scope, m *M) error {
+func (f *Factory[M]) finish(ctx context.Context, fake *Faker, s scope, m *M) error {
 	for _, child := range f.children {
-		if err := child.create(ctx, tx, fake, s, m); err != nil {
+		if err := child.create(ctx, fake, s, m); err != nil {
 			return err
 		}
 	}
@@ -472,12 +476,12 @@ func (f *Factory[M]) finish(ctx context.Context, tx *db.DB, fake *Faker, s scope
 		return nil
 	}
 	if len(f.children) > 0 {
-		if err := model.Load(ctx, tx, m, f.loads()...); err != nil {
+		if err := model.Load(ctx, m, f.loads()...); err != nil {
 			return err
 		}
 	}
 	for _, callback := range f.after {
-		if err := callback(ctx, tx, m); err != nil {
+		if err := callback(ctx, m); err != nil {
 			return err
 		}
 	}
@@ -491,16 +495,16 @@ func (f *Factory[M]) modelType() reflect.Type {
 
 // createAny creates a model as the parent of another factory's model, with
 // that factory's recycled models.
-func (f *Factory[M]) createAny(ctx context.Context, tx *db.DB, fake *Faker, s scope) (any, error) {
+func (f *Factory[M]) createAny(ctx context.Context, fake *Faker, s scope) (any, error) {
 	s = s.with(f.recycled)
-	m, err := f.build(ctx, tx, fake, s, 0, nil, nil, creating)
+	m, err := f.build(ctx, fake, s, 0, nil, nil, creating)
 	if err != nil {
 		return nil, err
 	}
-	if err := model.Create(ctx, tx, &m); err != nil {
+	if err := model.Create(ctx, &m); err != nil {
 		return nil, err
 	}
-	if err := f.finish(ctx, tx, fake, s, &m); err != nil {
+	if err := f.finish(ctx, fake, s, &m); err != nil {
 		return nil, err
 	}
 

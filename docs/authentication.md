@@ -62,7 +62,7 @@ The `json:"-"` tags keep the hash and the token out of every page and JSON respo
 The `users` table needs a `password` column and a nullable `remember_token` column. The skeleton's migration creates them:
 
 ```go
-func createUsersTable(ctx context.Context, tx *db.DB) error {
+func createUsersTable(ctx context.Context) error {
 	return tx.Schema().Create(ctx, "users", func(table *db.Blueprint) {
 		table.ID()
 		table.String("name")
@@ -219,7 +219,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	user := models.User{Name: form.Name, Email: form.Email, Password: hashed}
-	if err := model.Create(r.Context(), r.DB(), &user); err != nil {
+	if err := model.Create(r, &user); err != nil {
 		return web.Fail(err)
 	}
 
@@ -482,7 +482,6 @@ import (
 	"context"
 
 	"github.com/laravel/go-framework/auth"
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
 )
 
@@ -490,14 +489,14 @@ type Users struct {
 	auth.ModelUsers[User]
 }
 
-func (Users) Find(ctx context.Context, conn *db.DB, id string) (*User, error) {
-	user, err := model.Query[User](conn).WhereNull("suspended_at").Find(ctx, id)
+func (Users) Find(ctx context.Context, id string) (*User, error) {
+	user, err := model.Query[User]().WhereNull("suspended_at").Find(ctx, id)
 
 	return auth.Found(&user, err)
 }
 
-func (Users) FindForLogin(ctx context.Context, conn *db.DB, email string) (*User, error) {
-	user, err := model.Query[User](conn).WhereNull("suspended_at").Where("email", "=", email).First(ctx)
+func (Users) FindForLogin(ctx context.Context, email string) (*User, error) {
+	user, err := model.Query[User]().WhereNull("suspended_at").Where("email", "=", email).First(ctx)
 
 	return auth.Found(&user, err)
 }
@@ -537,7 +536,7 @@ func User(r *web.Request) (*models.User, error) {
 	}
 	sum := sha256.Sum256([]byte(token))
 
-	user, err := model.Query[models.User](r.DB()).Where("api_token", "=", hex.EncodeToString(sum[:])).First(r.Context())
+	user, err := model.Query[models.User]().Where("api_token", "=", hex.EncodeToString(sum[:])).First(r.Context())
 
 	return auth.Found(&user, err)
 }

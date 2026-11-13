@@ -168,7 +168,7 @@ type contextKey struct{}
 
 // Resolve loads the team that the request's subdomain names.
 func Resolve(r *web.Request, next web.Next) *web.Response {
-	team, err := model.Query[models.Team](r.DB()).
+	team, err := model.Query[models.Team]().
 		Where("slug", "=", r.PathValue("team")).
 		First(r.Context())
 	if err != nil {

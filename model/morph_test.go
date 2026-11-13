@@ -1,6 +1,7 @@
 package model_test
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -98,7 +99,7 @@ type morphBlog struct {
 //   - Intro is tagged go and rust, and the clip rust.
 func morphed(t *testing.T, conn *db.DB) (*db.DB, morphBlog) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := conn.Context(t.Context())
 	conn = conn.WithMorphs(Episode{}, Video{})
 
 	schema := conn.Schema()
@@ -126,18 +127,18 @@ func morphed(t *testing.T, conn *db.DB) (*db.DB, morphBlog) {
 	b.intro, b.outro, b.clip = Episode{Title: "Intro"}, Episode{Title: "Outro"}, Video{Name: "Intro clip"}
 	b.golang, b.rust = Topic{Name: "go"}, Topic{Name: "rust"}
 	for _, err := range []error{
-		model.Create(ctx, conn, &b.intro),
-		model.Create(ctx, conn, &b.outro),
-		model.Create(ctx, conn, &b.clip),
-		model.Create(ctx, conn, &b.golang),
-		model.Create(ctx, conn, &b.rust),
+		model.Create(ctx, &b.intro),
+		model.Create(ctx, &b.outro),
+		model.Create(ctx, &b.clip),
+		model.Create(ctx, &b.golang),
+		model.Create(ctx, &b.rust),
 	} {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	err := conn.Table("morphtest_remarks").Insert(ctx,
+	err := db.Table("morphtest_remarks").On(conn).Insert(ctx,
 		db.Values{"body": "First", "commentable_type": "episode", "commentable_id": b.intro.ID},
 		db.Values{"body": "Second", "commentable_type": "episode", "commentable_id": b.intro.ID},
 		db.Values{"body": "Nice", "commentable_type": "clip", "commentable_id": b.clip.ID},
@@ -146,14 +147,14 @@ func morphed(t *testing.T, conn *db.DB) (*db.DB, morphBlog) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = conn.Table("morphtest_covers").Insert(ctx,
+	err = db.Table("morphtest_covers").On(conn).Insert(ctx,
 		db.Values{"url": "intro.png", "imageable_type": "episode", "imageable_id": b.intro.ID},
 		db.Values{"url": "loose.png", "imageable_type": nil, "imageable_id": nil},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = conn.Table("topicables").Insert(ctx,
+	err = db.Table("topicables").On(conn).Insert(ctx,
 		db.Values{"topic_id": b.golang.ID, "topicable_type": "episode", "topicable_id": b.intro.ID},
 		db.Values{"topic_id": b.rust.ID, "topicable_type": "episode", "topicable_id": b.intro.ID},
 		db.Values{"topic_id": b.rust.ID, "topicable_type": "clip", "topicable_id": b.clip.ID},
@@ -188,10 +189,10 @@ func parentOf(c Commentable) string {
 
 func TestMorphToLoadsTheModelEachTypeColumnNames(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
 		conn, _ = morphed(t, conn)
+		ctx := conn.Context(t.Context())
 
-		remarks, err := model.Query[Remark](conn).
+		remarks, err := model.Query[Remark]().
 			With("commentable").
 			WithQuery("commentable", func(q *model.Builder[Episode]) *model.Builder[Episode] { return q.With("topics") }).
 			OrderBy("id").
@@ -213,7 +214,7 @@ func TestMorphToLoadsTheModelEachTypeColumnNames(t *testing.T) {
 			t.Errorf("the video holds %+v, want no topics, since only the episode's WithQuery loads them", remarks[2].Commentable)
 		}
 
-		covers, err := model.Query[Cover](conn).With("imageable").OrderBy("id").Get(ctx)
+		covers, err := model.Query[Cover]().With("imageable").OrderBy("id").Get(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -223,10 +224,10 @@ func TestMorphToLoadsTheModelEachTypeColumnNames(t *testing.T) {
 
 		orphan := remarks[3]
 		orphan.Commentable = &Episode{Title: "Held"}
-		if err := model.LoadMissing(ctx, conn, &remarks[0], "commentable"); err != nil {
+		if err := model.LoadMissing(ctx, &remarks[0], "commentable"); err != nil {
 			t.Fatal(err)
 		}
-		if err := model.Load(ctx, conn, &orphan, "commentable"); err != nil || orphan.Commentable != nil {
+		if err := model.Load(ctx, &orphan, "commentable"); err != nil || orphan.Commentable != nil {
 			t.Errorf("Load set the orphan's parent to %v (%v), want nil, since episode 99 is gone", orphan.Commentable, err)
 		}
 	})
@@ -242,7 +243,7 @@ func TestMorphToLoadsEachTypeWithOneQuery(t *testing.T) {
 	conn, _ = morphed(t, conn)
 
 	queries.Store(0)
-	if _, err := model.Query[Remark](conn).With("commentable").Get(t.Context()); err != nil {
+	if _, err := model.Query[Remark]().With("commentable").Get(conn.Context(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	if n := queries.Load(); n != 3 {
@@ -252,13 +253,13 @@ func TestMorphToLoadsEachTypeWithOneQuery(t *testing.T) {
 
 func TestMorphToAnUnknownTypeIsAnError(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
 		conn, _ = morphed(t, conn)
-		if err := conn.Table("morphtest_remarks").Insert(ctx, db.Values{"body": "Lost", "commentable_type": "podcast", "commentable_id": 1}); err != nil {
+		ctx := conn.Context(t.Context())
+		if err := db.Table("morphtest_remarks").On(conn).Insert(ctx, db.Values{"body": "Lost", "commentable_type": "podcast", "commentable_id": 1}); err != nil {
 			t.Fatal(err)
 		}
 
-		_, err := model.Query[Remark](conn).With("commentable").Get(ctx)
+		_, err := model.Query[Remark]().With("commentable").Get(ctx)
 		want := `model: a Remark's commentable_type is "podcast", but no model in laravel.Options.Morphs that implements model_test.Commentable has that morph name`
 		if err == nil || err.Error() != want {
 			t.Errorf("loading a remark on a podcast returned %v, want %q", err, want)
@@ -268,10 +269,10 @@ func TestMorphToAnUnknownTypeIsAnError(t *testing.T) {
 
 func TestMorphManyReadsOnlyItsOwnTypesRows(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
 		conn, b := morphed(t, conn)
+		ctx := conn.Context(t.Context())
 
-		episodes, err := model.Query[Episode](conn).With("remarks", "cover", "topics").WithCount("remarks").OrderBy("id").Get(ctx)
+		episodes, err := model.Query[Episode]().With("remarks", "cover", "topics").WithCount("remarks").OrderBy("id").Get(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -289,7 +290,7 @@ func TestMorphManyReadsOnlyItsOwnTypesRows(t *testing.T) {
 			t.Errorf("Intro's topics are %v, want go and rust", got)
 		}
 
-		clip, err := model.Query[Video](conn).With("remarks", "topics").Find(ctx, b.clip.ID)
+		clip, err := model.Query[Video]().With("remarks", "topics").Find(ctx, b.clip.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -297,7 +298,7 @@ func TestMorphManyReadsOnlyItsOwnTypesRows(t *testing.T) {
 			t.Errorf("the clip's remarks are %v and topics %v, want Nice and rust", got, topics)
 		}
 
-		rust, err := model.Query[Topic](conn).With("episodes", "videos").Find(ctx, b.rust.ID)
+		rust, err := model.Query[Topic]().With("episodes", "videos").Find(ctx, b.rust.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -305,7 +306,7 @@ func TestMorphManyReadsOnlyItsOwnTypesRows(t *testing.T) {
 			t.Errorf("rust tags the episodes %v and videos %v, want Intro and Intro clip", rust.Episodes, rust.Videos)
 		}
 
-		related, err := model.Related[Remark](conn, &b.clip, "remarks").Pluck[string](ctx, "body")
+		related, err := model.Related[Remark](&b.clip, "remarks").Pluck[string](ctx, "body")
 		if err != nil || !slices.Equal(related, []string{"Nice"}) {
 			t.Errorf("Related read the clip's remarks %v (%v), want Nice", related, err)
 		}
@@ -314,8 +315,8 @@ func TestMorphManyReadsOnlyItsOwnTypesRows(t *testing.T) {
 
 func TestHasFiltersThroughPolymorphicRelationships(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
 		conn, _ = morphed(t, conn)
+		ctx := conn.Context(t.Context())
 		bodies := func(q *model.Builder[Remark]) []string {
 			t.Helper()
 			remarks, err := q.Get(ctx)
@@ -324,7 +325,7 @@ func TestHasFiltersThroughPolymorphicRelationships(t *testing.T) {
 			}
 			return names(remarks, remarkBody)
 		}
-		remarks := model.Query[Remark](conn)
+		remarks := model.Query[Remark]()
 
 		if got := bodies(remarks.Has("commentable")); !slices.Equal(got, []string{"First", "Nice", "Second"}) {
 			t.Errorf("Has kept %v, want First, Nice, and Second", got)
@@ -343,16 +344,16 @@ func TestHasFiltersThroughPolymorphicRelationships(t *testing.T) {
 			t.Errorf("WhereHas of videos kept %v, want Nice", got)
 		}
 
-		loose, err := model.Query[Cover](conn).DoesntHave("imageable").Pluck[string](ctx, "url")
+		loose, err := model.Query[Cover]().DoesntHave("imageable").Pluck[string](ctx, "url")
 		if err != nil || !slices.Equal(loose, []string{"loose.png"}) {
 			t.Errorf("DoesntHave on null columns kept %v (%v), want loose.png", loose, err)
 		}
 
-		episodes, err := model.Query[Episode](conn).Has("remarks").Get(ctx)
+		episodes, err := model.Query[Episode]().Has("remarks").Get(ctx)
 		if err != nil || !slices.Equal(names(episodes, episodeTitle), []string{"Intro"}) {
 			t.Errorf("Has(remarks) kept %v (%v), want Intro only", names(episodes, episodeTitle), err)
 		}
-		untagged, err := model.Query[Episode](conn).DoesntHave("topics").Get(ctx)
+		untagged, err := model.Query[Episode]().DoesntHave("topics").Get(ctx)
 		if err != nil || !slices.Equal(names(untagged, episodeTitle), []string{"Outro"}) {
 			t.Errorf("DoesntHave(topics) kept %v (%v), want Outro", names(untagged, episodeTitle), err)
 		}
@@ -361,11 +362,11 @@ func TestHasFiltersThroughPolymorphicRelationships(t *testing.T) {
 
 func TestPolymorphicWritesSetTheTypeColumn(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
 		conn, b := morphed(t, conn)
+		ctx := conn.Context(t.Context())
 
 		remark := Remark{Body: "Last"}
-		if err := model.CreateRelated(ctx, conn, &b.outro, "remarks", &remark); err != nil {
+		if err := model.CreateRelated(ctx, &b.outro, "remarks", &remark); err != nil {
 			t.Fatal(err)
 		}
 		if remark.CommentableType != "episode" || remark.CommentableID != b.outro.ID {
@@ -379,23 +380,23 @@ func TestPolymorphicWritesSetTheTypeColumn(t *testing.T) {
 		if !model.Associated(&remark, "commentable") {
 			t.Error("Associated reported no parent for an associated remark")
 		}
-		if err := model.Save(ctx, conn, &remark); err != nil {
+		if err := model.Save(ctx, &remark); err != nil {
 			t.Fatal(err)
 		}
-		if err := model.Load(ctx, conn, &remark, "commentable"); err != nil || parentOf(remark.Commentable) != "video Intro clip" {
+		if err := model.Load(ctx, &remark, "commentable"); err != nil || parentOf(remark.Commentable) != "video Intro clip" {
 			t.Errorf("the saved remark loads %s (%v), want the clip", parentOf(remark.Commentable), err)
 		}
 
 		cover := Cover{URL: "outro.png"}
 		model.Associate(&cover, "imageable", b.outro)
-		if err := model.Create(ctx, conn, &cover); err != nil {
+		if err := model.Create(ctx, &cover); err != nil {
 			t.Fatal(err)
 		}
 		if *cover.ImageableType != "episode" || *cover.ImageableID != b.outro.ID {
 			t.Errorf("Associate set the nullable columns to %s %d, want episode %d", *cover.ImageableType, *cover.ImageableID, b.outro.ID)
 		}
 
-		changes, err := model.Sync(ctx, conn, &b.clip, "topics", []int64{b.golang.ID})
+		changes, err := model.Sync(ctx, &b.clip, "topics", []int64{b.golang.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -403,13 +404,13 @@ func TestPolymorphicWritesSetTheTypeColumn(t *testing.T) {
 			t.Errorf("Sync changed %+v, want go attached and rust detached", changes)
 		}
 		php := Topic{Name: "php"}
-		if err := model.CreateRelated(ctx, conn, &b.clip, "topics", &php); err != nil {
+		if err := model.CreateRelated(ctx, &b.clip, "topics", &php); err != nil {
 			t.Fatal(err)
 		}
-		if err := model.Attach(ctx, conn, &b.outro, "topics", b.rust.ID); err != nil {
+		if err := model.Attach(ctx, &b.outro, "topics", b.rust.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := model.Detach(ctx, conn, &b.clip, "topics", b.golang.ID); err != nil {
+		if _, err := model.Detach(ctx, &b.clip, "topics", b.golang.ID); err != nil {
 			t.Fatal(err)
 		}
 
@@ -418,7 +419,7 @@ func TestPolymorphicWritesSetTheTypeColumn(t *testing.T) {
 			TopicableType string
 			TopicableID   int64
 		}
-		if err := conn.Table("topicables").OrderBy("topicable_type").OrderBy("topicable_id").OrderBy("topic_id").Get(ctx, &rows); err != nil {
+		if err := db.Table("topicables").On(conn).OrderBy("topicable_type").OrderBy("topicable_id").OrderBy("topic_id").Get(ctx, &rows); err != nil {
 			t.Fatal(err)
 		}
 		var got []string
@@ -439,14 +440,14 @@ func TestPolymorphicWritesSetTheTypeColumn(t *testing.T) {
 
 func TestFindMorphFindsTheModelATypeAndKeyName(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := t.Context()
 		conn, b := morphed(t, conn)
+		ctx := conn.Context(t.Context())
 
-		clip, err := model.FindMorph[Commentable](ctx, conn, "clip", fmt.Sprint(b.clip.ID))
+		clip, err := model.FindMorph[Commentable](ctx, "clip", fmt.Sprint(b.clip.ID))
 		if err != nil || parentOf(clip) != "video Intro clip" {
 			t.Errorf("FindMorph(clip) found %s (%v), want the clip", parentOf(clip), err)
 		}
-		outro, err := model.FindMorph[Commentable](ctx, conn, "episode", b.outro.ID)
+		outro, err := model.FindMorph[Commentable](ctx, "episode", b.outro.ID)
 		if err != nil || parentOf(outro) != "episode Outro" {
 			t.Errorf("FindMorph(episode) found %s (%v), want Outro", parentOf(outro), err)
 		}
@@ -456,7 +457,7 @@ func TestFindMorphFindsTheModelATypeAndKeyName(t *testing.T) {
 			name string
 			key  any
 		}{{"video", b.clip.ID}, {"episode", 99}, {"episode", "hello"}} {
-			if _, err := model.FindMorph[Commentable](ctx, conn, ref.name, ref.key); !errors.As(err, &notFound) {
+			if _, err := model.FindMorph[Commentable](ctx, ref.name, ref.key); !errors.As(err, &notFound) {
 				t.Errorf("FindMorph(%s, %v) returned %v, want a *db.NotFoundError", ref.name, ref.key, err)
 			}
 		}
@@ -512,43 +513,41 @@ type Uncommentable struct {
 }
 
 func TestPolymorphicMistakesPanicWithTheFix(t *testing.T) {
-	conn := db.Unavailable(nil).WithMorphs(Episode{}, Video{})
-
 	for name, c := range map[string]struct {
 		use  func()
 		want string
 	}{
 		"nested past morph to": {
-			func() { model.Query[Remark](conn).With("commentable.topics") },
+			func() { model.Query[Remark]().With("commentable.topics") },
 			`model: Remark's commentable is a morph_to relationship, so "commentable.topics" can't load past it: load each model's relationships with WithQuery("commentable", func(q *model.Builder[M]) *model.Builder[M] { return q.With(...) })`,
 		},
 		"count a morph to": {
-			func() { model.Query[Remark](conn).WithCount("commentable") },
+			func() { model.Query[Remark]().WithCount("commentable") },
 			"model: Remark's commentable is a morph_to relationship, which refers to one model, so it has no count: filter with Has instead",
 		},
 		"count field on a morph to": {
-			func() { model.Query[Untagged](conn) },
+			func() { model.Query[Untagged]() },
 			"model: Untagged.CommentableCount counts a morph_to relationship, which refers to one model, so it has no count: filter with Has instead",
 		},
 		"morph to a model": {
-			func() { model.Query[Concrete](conn) },
+			func() { model.Query[Concrete]() },
 			"model: Concrete.Commentable is a morph_to relationship, so it's an interface that its models implement, such as Commentable, but it's a *model_test.Episode",
 		},
 		"no name": {
-			func() { model.Query[Unnamed](conn) },
+			func() { model.Query[Unnamed]() },
 			`model: Unnamed.Remarks is a morph_many relationship, so its tag names the morph_to relationship or the join table's columns it reads, as in model:"morph_many,name=commentable"`,
 		},
 		"name of a column": {
-			func() { model.Query[Misnamed](conn).Has("remarks") },
+			func() { model.Query[Misnamed]().Has("remarks") },
 			`model: Remark has no relationship "body": its relationships are commentable`,
 		},
 		"parent outside the interface": {
-			func() { model.Query[Uncommentable](conn).Has("remarks") },
+			func() { model.Query[Uncommentable]().Has("remarks") },
 			"model: Uncommentable's remarks reads Remark's commentable, which holds a model_test.Commentable, but *model_test.Uncommentable doesn't implement model_test.Commentable",
 		},
 		"builder of another model": {
 			func() {
-				model.Query[Remark](conn).WhereHas("commentable", func(q *model.Builder[Topic]) *model.Builder[Topic] { return q })
+				model.Query[Remark]().WhereHas("commentable", func(q *model.Builder[Topic]) *model.Builder[Topic] { return q })
 			},
 			"model: the commentable relationship holds a model_test.Commentable, but WhereHas was given a function of a *model.Builder[model_test.Topic], and *model_test.Topic doesn't implement model_test.Commentable",
 		},
@@ -557,16 +556,19 @@ func TestPolymorphicMistakesPanicWithTheFix(t *testing.T) {
 			"model: Remark's commentable holds a model_test.Commentable, but Associate was given a *model_test.Topic, which doesn't implement it",
 		},
 		"related through morph to": {
-			func() { model.Related[Episode](conn, &Remark{ID: 1}, "commentable") },
+			func() { model.Related[Episode](&Remark{ID: 1}, "commentable") },
 			"model: Remark's commentable is a morph_to relationship, which Related can't query: load it with model.Load, or read it with model.FindMorph",
 		},
 		"no morphs": {
-			func() { model.Query[Remark](db.Unavailable(nil)).Has("commentable") },
+			func() {
+				_, _, _ = model.Query[Remark]().Has("commentable").ToSQL(db.Unavailable(nil).Context(context.Background()))
+			},
 			"model: Has reads the models that implement model_test.Commentable, but laravel.Options.Morphs lists none: add them, such as models.Post{}",
 		},
 		"where has a model outside morphs": {
 			func() {
-				model.Query[Remark](db.Unavailable(nil).WithMorphs(Episode{})).WhereHas("commentable", func(q *model.Builder[Video]) *model.Builder[Video] { return q })
+				query := model.Query[Remark]().WhereHas("commentable", func(q *model.Builder[Video]) *model.Builder[Video] { return q })
+				_, _, _ = query.ToSQL(db.Unavailable(nil).WithMorphs(Episode{}).Context(context.Background()))
 			},
 			"model: WhereHas reads Remark's commentable as a model_test.Video, but laravel.Options.Morphs doesn't list it: add model_test.Video{}",
 		},

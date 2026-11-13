@@ -514,19 +514,19 @@ The broadcast then publishes before `Event` or `Dispatch` returns, and their err
 <a name="database-transactions"></a>
 ### Database transactions
 
-Browsers shouldn't hear about an order that then rolls back. Inside a [transaction](database.md#transactions), dispatch the event through `tx.Events()`. Its broadcast joins the queue once the outermost transaction commits, or publishes then with `BroadcastNow`, and a rollback discards it:
+Browsers shouldn't hear about an order that then rolls back. Inside a [transaction](database.md#transactions), dispatch the event through `r.Events()`. Its broadcast joins the queue once the outermost transaction commits, or publishes then with `BroadcastNow`, and a rollback discards it:
 
 ```go
-err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
-	if _, err := tx.Table("orders").Where("id", "=", 42).Update(r.Context(), db.Values{"status": "shipped"}); err != nil {
+err := db.Transaction(r, func(ctx context.Context) error {
+	if _, err := db.Table("orders").Where("id", "=", 42).Update(ctx, db.Values{"status": "shipped"}); err != nil {
 		return err
 	}
 
-	return tx.Events().Dispatch(broadcast.ToOthers(r.Context()), events.OrderShipped{OrderID: 42})
+	return r.Events().Dispatch(broadcast.ToOthers(ctx), events.OrderShipped{OrderID: 42})
 })
 ```
 
-A broadcast that fails to queue or publish after the commit makes `Transaction` return a `*db.AfterCommitError`, and the order stays shipped. The [events guide](events.md#database-transactions) covers the rules. A one-off `Send` doesn't wait for the commit, so to send one after it, call it from `tx.AfterCommit`.
+A broadcast that fails to queue or publish after the commit makes `Transaction` return a `*db.AfterCommitError`, and the order stays shipped. The [events guide](events.md#database-transactions) covers the rules. A one-off `Send` doesn't wait for the commit, so to send one after it, call it from `db.AfterCommit`.
 
 <a name="testing"></a>
 ## Testing
