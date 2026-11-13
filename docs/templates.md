@@ -14,6 +14,7 @@
     - [Including views](#including-views)
 - [Components](#components)
     - [Component attributes](#component-attributes)
+    - [Rendering markup once](#rendering-markup-once)
 - [Laravel's helpers](#laravels-helpers)
     - [Assets with Vite](#assets-with-vite)
     - [URLs](#urls)
@@ -109,7 +110,7 @@ templ PostsShow(post models.Post) {
 <a name="control-structures"></a>
 ## Control structures
 
-Views use Go's own control structures, so there's nothing new to learn.
+Views use Go's own `if`, `switch`, and `for`, with HTML in their bodies.
 
 <a name="if-statements"></a>
 ### If statements
@@ -127,6 +128,14 @@ if len(orders) == 1 {
 ```
 
 `switch` works too, as in `switch order.Status { case "shipped": ... }`.
+
+To render something only in one environment, such as an analytics script in production, compare the application's [environment](configuration.md) from `config.From(ctx)`:
+
+```templ
+if config.From(ctx).App.Env == config.Production {
+	<script defer src="/js/analytics.js"></script>
+}
+```
 
 <a name="loops"></a>
 ### Loops
@@ -313,6 +322,22 @@ templ Button(attrs templ.Attributes) {
 
 `true` displays the bare name, as in `disabled`, and `false` leaves the attribute out. The attributes are escaped like any other value.
 
+<a name="rendering-markup-once"></a>
+### Rendering markup once
+
+Some components need a script or a stylesheet on the page, such as a chart that loads a charting library. When a page shows ten charts, it should load the library once. Wrap that markup in a handle from `templ.NewOnceHandle`, and it renders the first time the page uses the component:
+
+```templ
+var chartScript = templ.NewOnceHandle()
+
+templ Chart(points []int) {
+	@chartScript.Once() {
+		<script src="/js/chart.js"></script>
+	}
+	<canvas data-points={ templ.JSONString(points) }></canvas>
+}
+```
+
 <a name="laravels-helpers"></a>
 ## Laravel's helpers
 
@@ -340,7 +365,7 @@ Laravel has functions for the work most pages share, such as loading assets, lin
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
 | `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |
 
-The helpers work in views that `web.View` and `r.RenderView` render. A [mail view](mail.md#mail-views) renders without a request, so the `view` helpers panic in it, but `urls.Route` and `urls.To` work, with URLs rooted at `APP_URL`. Any view may read the application's [configuration](configuration.md) with `config.From(ctx)`.
+The helpers work in views that `web.View` and `r.RenderView` render. A [mail view](mail.md#mail-views), or a view that a job renders, has no request, so the `view` helpers panic in it. `urls.Route` and `urls.To` still work there, with URLs rooted at `APP_URL`. Any view may read the application's [configuration](configuration.md) with `config.From(ctx)`.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite
@@ -384,7 +409,7 @@ Each form that posts to your application includes the [CSRF](csrf.md) token, whi
 <a name="validation-errors-and-old-input"></a>
 ### Validation errors and old input
 
-After a form fails [validation](validation.md), the user is sent back to it, and the page shows what went wrong and what they typed:
+After a form fails [validation](validation.md), Laravel sends the user back to it, and the page shows what went wrong and what they typed:
 
 ```templ
 <label for="title">Title</label>
@@ -405,7 +430,7 @@ An edit form starts with the record's current values. Give `view.Old` the value 
 <textarea name="notes">{ view.Old(ctx, "notes", book.Notes) }</textarea>
 ```
 
-For a select, `view.Selected` reports whether an option is the field's choice: what the user submitted, or else the current value. For checkboxes and radio buttons, `view.Checked` does the same. Values match when they display the same, so the number `3` matches the submitted text `"3"`, and a list, such as a post's tags, matches any of its items:
+For a select, `view.Selected` reports whether an option is the field's choice: what the user submitted, or else the current value. For checkboxes and radio buttons, `view.Checked` does the same. An attribute written with `?=`, as in `selected?={ ... }`, renders only when its value is true. Values match when they display the same, so the number `3` matches the submitted text `"3"`, and a list, such as a post's tags, matches any of its items:
 
 ```templ
 <select name="rating">
@@ -553,7 +578,7 @@ func statusLabel(status string) string {
 <p>{ statusLabel(order.Status) }</p>
 ```
 
-A helper that needs the request takes `ctx` from the view, as Laravel's helpers do. Data a [middleware put on the context](views.md#sharing-data-with-all-views) is there too.
+A helper that needs the request or the application takes `ctx` from the view, as Laravel's helpers do, so it may call `config.From(ctx)` or `auth.User`. Data a [middleware put on the context](views.md#sharing-data-with-all-views) is there too.
 
 <a name="what-isnt-supported"></a>
 ## What isn't supported
@@ -562,4 +587,4 @@ Some things that other template languages offer aren't available:
 
 - **Views by name.** Views are Go functions, so a handler names a view by calling it, as in `views.Greeting("James")`, not with a string.
 - **Stacks.** A view can't push content into a stack that a layout displays elsewhere. Give the layout a [named slot](#named-slots) instead.
-- **Translations.** Views have no translation helper yet.
+- **Translations.** Laravel has no translation helper for views.

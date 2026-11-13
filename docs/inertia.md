@@ -317,11 +317,7 @@ func Billing(r *web.Request) *web.Response {
 <a name="error-pages"></a>
 ## Error pages
 
-When a page fails, or a visitor follows a link to a page that doesn't exist, you want the error page to keep your application's layout. Name a page component in the middleware's `ErrorPage` field, as the skeleton does, and errors render as that Inertia page:
-
-```go
-m.Web.Append(inertia.Middleware{ErrorPage: "Error"})
-```
+When a page fails, or a visitor follows a link to a page that doesn't exist, you want the error page to keep your application's layout. Name a page component in the middleware's `ErrorPage` field, as the skeleton's [`bootstrap/app.go`](#the-inertia-middleware) does with `ErrorPage: "Error"`, and errors render as that Inertia page, from `resources/js/pages/Error.tsx`.
 
 The `Error` component receives `status` and `message` props, along with your shared props. Requests that expect JSON still get JSON, and server errors in [debug mode](errors.md#debug-mode) still show the debug page.
 
@@ -356,10 +352,15 @@ func (e *CardDeclined) Respond(r *web.Request) *web.Response {
 <a name="history-encryption"></a>
 ## History encryption
 
-Inertia keeps each page's props in the browser's history, so the back button can show a page without a request. After a visitor logs out, the back button could still show the private pages they visited. To prevent that, turn on history encryption in the middleware:
+Inertia keeps each page's props in the browser's history, so the back button can show a page without a request. After a visitor logs out, the back button could still show the private pages they visited. To prevent that, turn on history encryption in the middleware in `bootstrap/app.go`:
 
 ```go
-m.Web.Append(inertia.Middleware{EncryptHistory: true})
+m.Web.Append(inertia.Middleware{
+	RootView:       views.App,
+	Share:          share,
+	ErrorPage:      "Error",
+	EncryptHistory: true,
+})
 ```
 
 Then call `inertia.ClearHistory(r)` in the handler that logs the visitor out. The next page tells the client to discard its key, so the back button can't restore the encrypted pages. To encrypt only some pages, leave the middleware's field alone and call `inertia.EncryptHistory(r)` in their handlers instead.

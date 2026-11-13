@@ -11,8 +11,7 @@
 // load the entry points from the server.
 //
 // The package doesn't build assets or start the development server.
-// Applications reach it through the views' vite helper and
-// [web.Request.Vite], so few import it.
+// Applications reach it through view.Vite in their views, so few import it.
 package vite
 
 import (
