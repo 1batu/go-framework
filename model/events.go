@@ -6,9 +6,10 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-// Created is the event that [Create], [FirstOrCreate], and
-// [UpdateOrCreate] dispatch once they insert a model, through the DB they
-// were given. Model is the row as the database stored it.
+// Created is the event that [Create], and the writes that insert as it
+// does, such as [FirstOrCreate] and [CreateRelated], dispatch once they
+// insert a model, with the write's context. Model is the row as the
+// database stored it.
 type Created[T any] struct {
 	Model T
 }
