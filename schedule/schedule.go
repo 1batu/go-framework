@@ -109,7 +109,7 @@ func (s *Schedule) Call(name string, run func(ctx context.Context) error) *Task 
 // application computes:
 //
 //	s.Command("emails:send Taylor --force").DailyAt("08:00")
-//	s.Command("backup:run --disk", app.Config().Filesystems.Default).Daily()
+//	s.Command("backup:run --disk", config.From(ctx).Filesystems.Default).Daily()
 //
 // schedule:run runs the command in a new process of the application, with
 // --no-interaction, in the application's base path. Tests run it in their

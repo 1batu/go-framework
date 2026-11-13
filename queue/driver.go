@@ -17,11 +17,13 @@ const Heartbeat = 15 * time.Second
 // A Driver stores a connection's jobs and hands each one to one worker at a
 // time. The framework's drivers keep jobs in a database table
 // ([NewDatabaseDriver]), run them as they're dispatched (sync), or discard
-// them. A driver of your own implements these methods, and goes in
-// laravel.Options.QueueConnections:
+// them. A driver of your own implements these methods, and its connection
+// goes in laravel.Options.QueueConnections:
 //
 //	laravel.Options{
-//		QueueConnections: map[string]queue.Driver{"beanstalkd": beanstalkd.New("127.0.0.1:11300")},
+//		QueueConnections: map[string]queue.Connection{
+//			"beanstalkd": {Driver: beanstalkd.New("127.0.0.1:11300"), Queue: "default"},
+//		},
 //	}
 //
 // A driver stores payloads as they are. The worker decides what happens to

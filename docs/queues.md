@@ -78,21 +78,33 @@ go run . queue:work --queue=high,default
 | Variable | Sets | Default |
 | --- | --- | --- |
 | `QUEUE_CONNECTION` | The default connection | `database`, or `sync` without a database |
-| `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE`, `DB_QUEUE` | The `database` connection's [database connection](database.md), table, and default queue | The default database, `jobs`, and `default` |
+| `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE`, `DB_QUEUE` | The `database` connection's [database connection](database.md#using-more-than-one-database), table, and default queue | The default database, `jobs`, and `default` |
 | `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | Where [failed jobs](#failed-jobs) are kept | The default database and `failed_jobs` |
 | `REDIS_QUEUE_CONNECTION`, `REDIS_QUEUE` | The `redis` connection's [Redis connection](#redis) and default queue | `default` and `default` |
 | `SQS_QUEUE` and the [SQS variables](#amazon-sqs) | The `sqs` connection's default queue and its SQS queues | `default` |
 
-The connections live in `cfg.Queue.Connections`, in the configuration that `main` builds as [Your own settings](configuration.md#your-own-settings) shows. You may add your own, and several connections may use the same driver with different settings. This `reports` connection keeps its jobs in a `report_jobs` table on the `reporting` database connection:
+The connections live in `cfg.Queue.Connections`. You may add your own, and several connections may use the same driver with different settings. Build the configuration in `bootstrap/app.go`. This `reports` connection keeps its jobs in a `report_jobs` table on the `reporting` [database connection](database.md#using-more-than-one-database):
 
 ```go
-cfg.Queue.Connections["reports"] = config.QueueConnection{
-	Driver:     "database",
-	Connection: "reporting",
-	Table:      "report_jobs",
-	Queue:      "reports",
+// bootstrap/app.go
+func Options() laravel.Options {
+	env := config.ReadEnv(config.Root())
+	cfg := config.FromEnv(env)
+	cfg.Queue.Connections["reports"] = config.QueueConnection{
+		Driver:     "database",
+		Connection: "reporting",
+		Table:      "report_jobs",
+		Queue:      "reports",
+	}
+
+	return laravel.Options{
+		Config: cfg,
+		// ...
+	}
 }
 ```
+
+The other examples in this section change `cfg` and read `env` the same way.
 
 <a name="drivers"></a>
 ### Drivers
@@ -233,6 +245,7 @@ import (
 	"github.com/laravel/go-framework/model"
 
 	"app/models"
+	"app/store"
 )
 
 type ProcessPodcast struct {
@@ -245,14 +258,11 @@ func (j ProcessPodcast) Handle(ctx context.Context) error {
 		return err
 	}
 
-	// Process the uploaded podcast...
-	_ = podcast
-
-	return nil
+	return store.ProcessPodcast(ctx, podcast)
 }
 ```
 
-Then list it:
+When you write a job by hand, add it to `jobs.All` yourself:
 
 ```go
 // jobs/jobs.go
@@ -279,7 +289,6 @@ package jobs
 import (
 	"context"
 
-
 	"app/models"
 )
 
@@ -296,7 +305,7 @@ func (j SendWelcomeEmail) Handle(ctx context.Context) error {
 
 Dispatch the job with a model you've saved, as in `jobs.SendWelcomeEmail{User: user}`. A model without an ID fails the dispatch. A `*models.User` field works the same way and may be nil, and a `[]models.User` field stores each user's ID. The worker reads the models without their relationships, so load the ones `Handle` needs, as in `model.Load(ctx, &j.User, "posts")`.
 
-The worker reads the rows from the writer of your default database, so it finds a row you've just created even when you use [read replicas](database.md#read-and-write-connections). For a model that lives in [another database](database.md#using-more-than-one-database), name the connection in the tag. A connection that isn't in `config.Database.Connections` stops the application from starting:
+For a model that lives in [another database](database.md#using-more-than-one-database), name the connection in the tag:
 
 ```go
 type SummarizeRegion struct {
@@ -326,7 +335,6 @@ package jobs
 import (
 	"context"
 
-
 	"app/services"
 )
 
@@ -339,7 +347,9 @@ func (j ChargeInvoice) Handle(ctx context.Context) error {
 }
 ```
 
-The worker and the `sync` connection run the job with the application that dispatched it, so a test that [replaces a service](#testing-a-job) gives its jobs the replacement. A job's `Failed` method, the middleware it returns, and a batch's callbacks reach the services from their `ctx` too. A job runs without the user who dispatched it, so pass the user's ID in a field when the job needs it.
+A job's `Failed` method, its middleware, and a batch's callbacks reach the services from their `ctx` too. In tests, jobs run with the test's application, so a test that [replaces a service](#testing-a-job) gives its jobs the replacement.
+
+A job runs without the user who dispatched it, so pass the user's ID in a field when the job needs it.
 
 <a name="job-names"></a>
 ### Job names
@@ -428,7 +438,7 @@ _, err := queue.OnConnection("reports").
 	Dispatch(r, jobs.ProcessPodcast{PodcastID: podcast.ID})
 ```
 
-The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead, which `OnQueue` overrides. The dispatch panics when `OnConnection` names a connection that isn't in `cfg.Queue.Connections`.
+The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead, which `OnQueue` overrides.
 
 <a name="running-a-job-straight-away"></a>
 ### Running a job straight away
@@ -468,7 +478,7 @@ if _, err := queue.OnQueue("notifications").Bulk(r, notify...); err != nil {
 <a name="jobs-and-database-transactions"></a>
 ### Jobs and database transactions
 
-A worker may run a job before the transaction that dispatched it commits, or after it rolls back. Then the job finds no podcast, or processes one that doesn't exist. Dispatch with the context of a [transaction](database.md#transactions), and the queue pushes the job once the outermost transaction commits, and drops it on a rollback:
+When you dispatch a job inside a database [transaction](database.md#transactions), a worker may pick the job up before the transaction commits, or after it rolls back. The job then finds no podcast, or processes one that never existed. To prevent this, dispatch the job with the transaction's `ctx`. The queue then pushes the job once the outermost transaction commits, and drops it on a rollback:
 
 ```go
 err := db.Transaction(r, func(ctx context.Context) error {
@@ -483,7 +493,7 @@ err := db.Transaction(r, func(ctx context.Context) error {
 })
 ```
 
-`Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too, but `DispatchSync` runs the job straight away, inside the transaction, and reads its [models](#models-in-jobs) through the transaction. A queued job never runs in its caller's transaction. When the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and the data stays committed, as for [work after the commit](database.md#after-commit-work). Outside a transaction, `Dispatch` pushes the job straight away.
+`Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too. `DispatchSync` doesn't wait, and runs the job straight away, inside the transaction. If the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and your data stays committed, as with other [work after the commit](database.md#after-commit-work).
 
 <a name="job-options"></a>
 ## Retries and timeouts
@@ -629,7 +639,7 @@ func MailRateLimit(ctx context.Context, next func(ctx context.Context) error) er
 }
 ```
 
-To give a job middleware, add a `Middleware` method that lists it. The middleware run in the order you list them, the first outermost, and the job's `Timeout` covers them with `Handle`:
+To give a job middleware, add a `Middleware` method that lists it. Here, `SkipUnverifiedUsers` is another middleware of your own. The middleware run in the order you list them, the first outermost, and the job's `Timeout` covers them with `Handle`:
 
 ```go
 type SendNewsletter struct {
@@ -646,7 +656,7 @@ Each middleware runs with the job's `ctx`, so it reaches the application as `Han
 <a name="job-chains"></a>
 ## Job chains
 
-A chain is a list of jobs that run one after another. Each job is dispatched only after the one before it succeeds, so if one fails, the rest don't run. Pass the jobs to `Chain`, in order, and dispatch it:
+Some work has to happen in steps. Before a podcast goes live, its audio must be processed, then optimized, then released, and each step needs the one before it to have finished. A chain is a list of jobs that run one after another. Each job is dispatched only after the one before it succeeds, so if one fails, the rest don't run. Pass the jobs to `queue.NewChain`, in order, and dispatch it:
 
 ```go
 func Publish(r *web.Request) *web.Response {
@@ -753,7 +763,7 @@ func Start(r *web.Request) *web.Response {
 }
 ```
 
-`Dispatch` stores the batch, dispatches every job, and returns the batch's `queue.BatchID`, which you may use to [check its progress](#inspecting-batches). The jobs may finish in any order. The queue's `Connection` and `OnQueue` apply to every job.
+`Dispatch` stores the batch, dispatches every job, and returns the batch's `queue.BatchID`, which you may use to [check its progress](#inspecting-batches). The jobs may finish in any order. To choose where the jobs go, start the batch with `queue.OnConnection` or `queue.OnQueue`, as in `queue.OnQueue("imports").Batch(...)`.
 
 <a name="the-batches-tables"></a>
 ### The batches tables
@@ -770,7 +780,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createJobBatchesTables(ctx context.Context) error {
+func createJobBatchesTables(ctx context.Context, tx *db.DB) error {
 	err := tx.Schema().Create(ctx, "job_batches", func(table *db.Blueprint) {
 		table.String("id").Length(36).Primary()
 		table.String("name").Nullable()
@@ -802,9 +812,9 @@ A batch takes [callbacks](#chain-failures) for three points. The worker calls ea
 
 | Method | The worker calls it |
 | --- | --- |
-| `Then(ctx, app, batch *queue.Batch) error` | When every job has succeeded |
-| `Catch(ctx, app, batch *queue.Batch, err error) error` | When the first job fails for good |
-| `Finally(ctx, app, batch *queue.Batch) error` | When every job has run, whether it succeeded, failed, or was skipped |
+| `Then(ctx, batch *queue.Batch) error` | When every job has succeeded |
+| `Catch(ctx, batch *queue.Batch, err error) error` | When the first job fails for good |
+| `Finally(ctx, batch *queue.Batch) error` | When every job has run, whether it succeeded, failed, or was skipped |
 
 This callback marks the app's import as complete, or records why it failed:
 
@@ -871,7 +881,7 @@ func (j SplitImport) Handle(ctx context.Context) error {
 }
 ```
 
-The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.CancelBatch()`: the worker skips the batch's jobs that haven't run yet, and its `Then` callbacks never run. Outside a job, call `queue.From(ctx).CancelBatch(ctx, batchID)`.
+The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.CancelBatch()`. The worker then skips the batch's jobs that haven't run yet, and the batch's `Then` callbacks never run. Outside a job, call `queue.From(ctx).CancelBatch(ctx, batchID)`.
 
 <a name="inspecting-batches"></a>
 ### Inspecting batches
@@ -1122,9 +1132,11 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/queuetest"
 
 	"app/jobs"
+	"app/models"
 	"app/tests"
 )
 
@@ -1134,10 +1146,15 @@ func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
 
 	client.Post("/podcasts", url.Values{"title": {"Episode 1"}}).AssertRedirect("/podcasts")
 
-	queued.AssertPushed(func(job queuetest.Job[jobs.ProcessPodcast]) bool {
-		return job.Job.PodcastID == 1 && job.Queue == "default"
-	})
+	podcast, err := model.Query[models.Podcast]().Where("title", "=", "Episode 1").First(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	queued.AssertPushedTimes[jobs.ProcessPodcast](1)
+	queued.AssertPushed(func(job queuetest.Job[jobs.ProcessPodcast]) bool {
+		return job.Job.PodcastID == podcast.ID
+	})
 }
 ```
 
@@ -1183,7 +1200,7 @@ Pass `queuetest.Number(3)` to set the run's number. The result has `AssertSuccee
 The fake records the first job of a chain, together with the rest of the chain. `AssertChained` takes the first job's type and a value of each chained job's type, in order:
 
 ```go
-queued.AssertChained[jobs.ShipOrder](jobs.RecordShipment{}, jobs.UpdateInventory{})
+queued.AssertChained[jobs.ProcessPodcast](jobs.OptimizePodcast{}, jobs.ReleasePodcast{})
 ```
 
 A recorded job's `Chain` holds the chained jobs themselves, for checking their data. The fake records each batch without storing it or running its jobs. Assert on it with `AssertBatched`:
@@ -1215,5 +1232,6 @@ func TestImportedPodcastsAreProcessed(t *testing.T) {
 	}
 
 	client.Command("queue:work --stop-when-empty").AssertSuccessful()
+	client.AssertDatabaseCount("jobs", 0)
 }
 ```

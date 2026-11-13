@@ -31,7 +31,7 @@ Laravel's scheduler lets you define your schedule in your application's code, ne
 <a name="defining-schedules"></a>
 ## Defining schedules
 
-The skeleton defines its schedule in the `Schedule` function in `commands/schedule.go`, which `bootstrap/app.go` passes to the application as `Options.Schedule`. The function receives a context that carries the application, for values such as your configuration, and the schedule. Each task's function receives a `ctx` of its own when it runs, through which it reaches the database, the queue, and the rest of the application. This schedule clears a table every day at midnight:
+The skeleton defines its schedule in the `Schedule` function in `commands/schedule.go`, which `bootstrap/app.go` passes to the application as `Options.Schedule`. The function receives the schedule, and a context that carries the application, so it may read your configuration with `config.From(ctx)`. Each task's function receives a `ctx` of its own when it runs, and reaches the database, the queue, and the rest of the application through it. This schedule clears a table every day at midnight:
 
 ```go
 package commands
@@ -357,6 +357,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/tests"
@@ -365,6 +366,10 @@ import (
 func TestRecentUsersArePrunedAtMidnight(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := tests.New(t, laraveltest.RefreshDatabase)
+
+		if err := db.Table("recent_users").Insert(client.Context(), db.Values{"name": "Taylor"}); err != nil {
+			t.Fatal(err)
+		}
 
 		time.Sleep(time.Until(time.Date(2000, 1, 2, 0, 0, 0, 0, time.UTC)))
 		client.Command("schedule:run").AssertSuccessful()
