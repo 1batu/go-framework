@@ -39,12 +39,22 @@ REDIS_URL=rediss://app:p%40ss@redis.internal:6380
 
 The URL's query may set the client's other options, such as `?read_timeout=10s&pool_size=20`. A command waits up to 5 seconds for its reply by default, which suits most applications.
 
-To add a connection, set it on the configuration that `main.go` builds, as [your own settings](configuration.md#your-own-settings) shows. This one adds a `reports` connection on database 2 of another server:
+To add a connection, build the configuration in `bootstrap/app.go`, as a [second database](database.md#using-more-than-one-database) does, and add it to `cfg.Redis.Connections`. This one adds a `reports` connection on database 2 of another server:
 
 ```go
-cfg.Redis.Connections["reports"] = config.RedisConnection{
-	URL: env.String("REDIS_REPORTS_URL", "redis://reports.internal:6379"),
-	DB:  2,
+// bootstrap/app.go
+func Options() laravel.Options {
+	env := config.ReadEnv(config.Root())
+	cfg := config.FromEnv(env)
+	cfg.Redis.Connections["reports"] = config.RedisConnection{
+		URL: env.String("REDIS_REPORTS_URL", "redis://reports.internal:6379"),
+		DB:  2,
+	}
+
+	return laravel.Options{
+		Config: cfg,
+		// ...
+	}
 }
 ```
 
@@ -164,12 +174,10 @@ When no other client's command may run between yours, use `TxPipelined` instead.
 
 ```go
 func Visit(r *web.Request) *web.Response {
-	ctx := r.Context()
-
 	var userVisits, totalVisits *goredis.IntCmd
-	_, err := redis.Connection(ctx, "default").TxPipelined(ctx, func(tx goredis.Pipeliner) error {
-		userVisits = tx.Incr(ctx, fmt.Sprintf("user:%d:visits", r.User[models.User]().ID))
-		totalVisits = tx.Incr(ctx, "visits")
+	_, err := redis.Connection(r, "default").TxPipelined(r, func(tx goredis.Pipeliner) error {
+		userVisits = tx.Incr(r, fmt.Sprintf("user:%d:visits", r.User[models.User]().ID))
+		totalVisits = tx.Incr(r, "visits")
 
 		return nil
 	})
@@ -265,9 +273,22 @@ When Redis restarts or fails over, the client opens new connections for the comm
 <a name="testing"></a>
 ## Testing
 
-Tests that run Redis commands need a Redis server. Point the connection at a database that your application doesn't use, so a test may clear it:
+Tests that run Redis commands need a Redis server. Point the connection at a database that your application doesn't use, so a test may clear it, and pass the configuration in the test's options:
 
 ```go
+// routes/web_test.go
+package routes_test
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/redis"
+
+	"app/bootstrap"
+)
+
 func TestAViewIsCounted(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Redis.Connections["default"] = config.RedisConnection{URL: "redis://127.0.0.1:6379", DB: 15}
@@ -275,7 +296,11 @@ func TestAViewIsCounted(t *testing.T) {
 	options.Config = cfg
 
 	client := laraveltest.New(t, options)
-	redis.Connection(client.Context(), "default").FlushDB(t.Context())
+	ctx := client.Context()
+
+	if err := redis.Connection(ctx, "default").FlushDB(ctx).Err(); err != nil {
+		t.Fatal(err)
+	}
 
 	client.Post("/posts/42/views", nil).AssertOK().AssertSee("1")
 }
