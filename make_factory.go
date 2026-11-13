@@ -154,10 +154,22 @@ func findStruct(file *ast.File, name string) *ast.StructType {
 }
 
 // factoryFields returns the columns of model that a factory fills: each
-// exported column but the key, the timestamps, foreign keys, and columns
-// that may be NULL or have a default, with a fake value for its name and
-// type. Other fields are left for the developer.
+// exported column but the key, the timestamps, foreign keys, a morph_to
+// relationship's type column, and columns that may be NULL or have a
+// default, with a fake value for its name and type. Other fields are left
+// for the developer.
 func factoryFields(model *ast.StructType) []factoryField {
+	morphTypes := map[string]bool{}
+	for _, field := range model.Fields.List {
+		if field.Tag == nil {
+			continue
+		}
+		kind, _, _ := strings.Cut(reflect.StructTag(strings.Trim(field.Tag.Value, "`")).Get("model"), ",")
+		for _, name := range field.Names {
+			morphTypes[name.Name+"Type"] = kind == "morph_to"
+		}
+	}
+
 	var fields []factoryField
 	for _, field := range model.Fields.List {
 		var tag reflect.StructTag
@@ -170,7 +182,7 @@ func factoryFields(model *ast.StructType) []factoryField {
 		}
 		for _, name := range field.Names {
 			foreignKey := strings.HasSuffix(name.Name, "ID") && name.Name != "UUID"
-			if !name.IsExported() || foreignKey || name.Name == "CreatedAt" || name.Name == "UpdatedAt" {
+			if !name.IsExported() || foreignKey || morphTypes[name.Name] || name.Name == "CreatedAt" || name.Name == "UpdatedAt" {
 				continue
 			}
 			if value := fakeValue(name.Name, types.ExprString(field.Type)); value != "" {

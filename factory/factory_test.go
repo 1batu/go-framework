@@ -38,6 +38,7 @@ type Post struct {
 	User     *User     `model:"belongs_to"`
 	Comments []Comment `model:"has_many"`
 	Tags     []Tag     `model:"belongs_to_many,table=factorytest_post_tag,parent_column=post_id,related_column=tag_id"`
+	Notes    []Note    `model:"morph_many,name=notable"`
 }
 
 func (Post) TableName() string { return "factorytest_posts" }

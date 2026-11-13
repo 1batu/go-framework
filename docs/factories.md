@@ -119,6 +119,8 @@ func Published(post *models.Post) {
 
 `For("user", User)` creates a user with the `User` factory before it inserts each post, sets the post's `user_id`, and puts the user in the post's `User` field, so each post gets a user of its own. When a test gives the post its user, with [`For`](#belongs-to) or a state that sets `UserID`, the `User` factory doesn't run.
 
+A [`morph_to`](model-relationships.md#polymorphic-relationships) relationship takes a factory the same way. A comment's factory may end with `For("commentable", Post)`, so each comment gets a post of its own, and a test that passes `For("commentable", video)` puts the comment on a video instead.
+
 <a name="factory-states"></a>
 ### Factory states
 
@@ -207,6 +209,15 @@ posts = client.CreateMany(3, factories.Post.For("user", factories.User.State(fac
 
 The first call gives all three posts to `user`. The second creates an unverified user for each post. In both, the `For("user", User)` in the `Post` factory doesn't run, because a later `For` on the same relationship replaces it. To give several models one new parent, create it first and pass the model, as the first call does.
 
+`For` also takes a [`morph_to`](model-relationships.md#polymorphic-relationships) relationship, with a model or a factory of any model that implements its interface. It sets the type column along with the key, so every comment below goes on one video:
+
+```go
+video := client.Create(factories.Video)
+
+comments := client.CreateMany(3, factories.Comment.For("commentable", video))
+comments = client.CreateMany(3, factories.Comment.For("commentable", factories.Post))
+```
+
 <a name="has-one-and-has-many"></a>
 ### Has one and has many
 
@@ -218,7 +229,9 @@ user := client.Create(factories.User.Has("posts", 3, factories.Post.State(factor
 fmt.Println(len(user.Posts)) // 3
 ```
 
-Each post's `user_id` is the new user's ID, so the post factory's own `For("user", User)` doesn't create another user. The models a factory creates come back holding the relationships it wrote, so `user.Posts` holds the three posts without a query, and each post's `User` holds the user. `Has` nests:
+Each post's `user_id` is the new user's ID, so the post factory's own `For("user", User)` doesn't create another user. The models a factory creates come back holding the relationships it wrote, so `user.Posts` holds the three posts without a query, and each post's `User` holds the user.
+
+`Has` works the same way through a `morph_one` or `morph_many` relationship, and sets each child's type column too. `factories.Post.Has("comments", 2, factories.Comment)` puts both comments on the new post, so the comment factory's `For("commentable", Post)` creates no other post, and each comment's `Commentable` holds the new post. `Has` nests:
 
 ```go
 users := client.CreateMany(5, factories.User.Has("posts", 3, factories.Post.Has("comments", 2, factories.Comment)))
@@ -238,7 +251,7 @@ tags := client.CreateMany(3, factories.Tag)
 posts := client.CreateMany(5, factories.Post.Attach("tags", tags[0].ID, tags[1].ID, tags[2].ID))
 ```
 
-The second call links the same three tags to each of the five posts, and each post holds its tags. To set columns on the join rows, use `HasWith`, whose function returns the values for each related model by its index, or `AttachWith`, which takes a map of keys to values, as [`model.AttachWith`](model-relationships.md#attaching-and-syncing-join-rows) does:
+The second call links the same three tags to each of the five posts, and each post holds its tags. `Has` and `Attach` work the same way through [`morph_to_many` and `morphed_by_many`](model-relationships.md#many-to-many-polymorphic-relationships) relationships, and write the type column of each join row. To set columns on the join rows, use `HasWith`, whose function returns the values for each related model by its index, or `AttachWith`, which takes a map of keys to values, as [`model.AttachWith`](model-relationships.md#attaching-and-syncing-join-rows) does:
 
 ```go
 post := client.Create(factories.Post.HasWith("tags", 2, factories.Tag, func(i int) db.Values {
