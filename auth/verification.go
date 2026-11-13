@@ -25,7 +25,7 @@ const verificationLifetime = time.Hour
 func VerificationLink[U any](r *web.Request, user *U) (string, error) {
 	f := fieldsOf(user)
 
-	return r.URLs().TemporarySignedRoute("verification.verify", verificationLifetime, "id", f.id(), "hash", emailHash(f.email()))
+	return urls.TemporarySignedRoute(r, "verification.verify", verificationLifetime, "id", f.id(), "hash", emailHash(f.email()))
 }
 
 // SendVerificationLink queues a [VerificationEmail] with the user's
@@ -40,10 +40,8 @@ func SendVerificationLink[U any, P interface {
 	*U
 	mail.Recipient
 }](r *web.Request, user P) error {
-	mailer := r.Mailer()
-
 	return SendVerificationLinkWith(r, (*U)(user), func(ctx context.Context, user *U, link string) error {
-		return mailer.To(P(user)).Queue(ctx, VerificationEmail{URL: link})
+		return mail.To(P(user)).Queue(ctx, VerificationEmail{URL: link})
 	})
 }
 
@@ -51,9 +49,8 @@ func SendVerificationLink[U any, P interface {
 // own: it calls send with the user and their [VerificationLink], unless they
 // have verified their email already:
 //
-//	mailer := r.Mailer()
 //	err := auth.SendVerificationLinkWith(r, user, func(ctx context.Context, user *models.User, link string) error {
-//		return mailer.To(user).Send(ctx, mails.VerifyEmail{Link: link})
+//		return mail.To(user).Send(ctx, mails.VerifyEmail{Link: link})
 //	})
 func SendVerificationLinkWith[U any](r *web.Request, user *U, send func(ctx context.Context, user *U, link string) error) error {
 	if fieldsOf(user).emailVerified() {
@@ -98,7 +95,7 @@ func VerifyEmail[U any](r *web.Request) (*U, error) {
 		return nil, ErrUnauthenticated
 	}
 
-	switch err := r.URLs().Verify(r.URL); {
+	switch err := urls.Verify(r, r.URL); {
 	case errors.Is(err, urls.ErrExpired):
 		return nil, &web.Error{Status: http.StatusForbidden, Message: "This link has expired.", Err: err}
 	case errors.Is(err, urls.ErrInvalidSignature):

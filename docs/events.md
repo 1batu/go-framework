@@ -26,7 +26,7 @@
 
 One action in your application often sets off several others. When a customer places an order, they should get a receipt, the audit log should record the order, and the warehouse should hear about it. If the order code did each of those itself, it would grow with every step you add. Instead, it can dispatch one `OrderPlaced` event, and a listener for each step reacts to it. The order code doesn't know the listeners exist, so adding a step means adding a listener.
 
-An event is a plain Go struct, and a listener is a function that takes one. Your application lists its listeners in `bootstrap.Options`, and handlers dispatch events with `r.Events()`. Your [models](models.md#events) dispatch events of their own when you create, update, or delete them.
+An event is a plain Go struct, and a listener is a function that takes one. Your application lists its listeners in `bootstrap.Options`, and your code dispatches events with `event.Dispatch`. Your [models](models.md#events) dispatch events of their own when you create, update, or delete them.
 
 <a name="defining-events"></a>
 ## Defining events
@@ -71,7 +71,7 @@ func SendReceipt(ctx context.Context, app *laravel.App, e events.OrderPlaced) er
 }
 ```
 
-The listener receives the application so that it can reach what the application holds, such as `app.Cache()` and `app.Config()`. Its `ctx` carries the application's database, so it runs queries and model writes with `ctx`. A listener that needs a service of your own, such as a payment provider's client, reaches it with [`services.From(ctx)`](structure.md#the-services-directory). The listener receives the context the event was dispatched with, so during a request, [`auth.User`](authentication.md#retrieving-the-logged-in-user) returns the user who dispatched it.
+The listener receives the application so that it can reach what the application holds, such as `app.Config()`. Its `ctx` carries the application's database, so it runs queries and model writes with `ctx`. A listener that needs a service of your own, such as a payment provider's client, reaches it with [`services.From(ctx)`](structure.md#the-services-directory). The listener receives the context the event was dispatched with, so during a request, [`auth.User`](authentication.md#retrieving-the-logged-in-user) returns the user who dispatched it.
 
 <a name="registering-listeners"></a>
 ### Registering listeners
@@ -137,13 +137,14 @@ A package's listeners run before the application's own listeners of the same eve
 <a name="dispatching-events"></a>
 ## Dispatching events
 
-To dispatch an event, pass it to `Dispatch` with the request's context. Say your application has an `Order` model with `ID`, `Email`, and `Total` fields. This handler places an order and tells the rest of your application about it:
+To dispatch an event, pass it to `event.Dispatch` with the request. Say your application has an `Order` model with `ID`, `Email`, and `Total` fields. This handler places an order and tells the rest of your application about it:
 
 ```go
 // handlers/orders/orders.go
 package orders
 
 import (
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
 
@@ -167,7 +168,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err := r.Events().Dispatch(r.Context(), events.OrderPlaced{OrderID: order.ID, Email: order.Email, Total: order.Total})
+	err := event.Dispatch(r, events.OrderPlaced{OrderID: order.ID, Email: order.Email, Total: order.Total})
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -186,7 +187,7 @@ When a listener returns an error, the event's remaining listeners don't run, and
 ```go
 placed := events.OrderPlaced{OrderID: order.ID, Email: order.Email, Total: order.Total}
 
-if err := r.Events().Dispatch(r.Context(), placed); err != nil {
+if err := event.Dispatch(r, placed); err != nil {
 	r.Report(err)
 }
 
@@ -196,7 +197,7 @@ return web.Created(order)
 <a name="dispatching-outside-a-request"></a>
 ### Dispatching outside a request
 
-A [command](console.md) dispatches through `app.Events()`, which runs the same listeners:
+A [command](console.md), a job, or code deeper in your application dispatches the same way, with the `ctx` it received in place of the request, and the same listeners run:
 
 ```go
 func (ImportOrders) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
@@ -204,11 +205,11 @@ func (ImportOrders) Run(ctx context.Context, app *laravel.App, c *console.Consol
 
 	// Import the orders, counting them...
 
-	return app.Events().Dispatch(ctx, events.OrdersImported{Count: count})
+	return event.Dispatch(ctx, events.OrdersImported{Count: count})
 }
 ```
 
-Code deeper in your application, which takes a `ctx` rather than a request, dispatches with `event.Dispatch(ctx, e)`, from `github.com/laravel/go-framework/event`, which runs the same listeners. Inside a transaction, the listeners wait for the commit, as the next section describes.
+Inside a transaction, the listeners wait for the commit, as the next section describes.
 
 <a name="dispatching-in-the-background"></a>
 <a name="running-listeners-after-the-response"></a>
@@ -220,7 +221,7 @@ Every listener runs while something waits for it, unless it's a [queued listener
 placed := events.OrderPlaced{OrderID: order.ID, Email: order.Email, Total: order.Total}
 
 r.Background(func(ctx context.Context) error {
-	return r.Events().Dispatch(ctx, placed)
+	return event.Dispatch(ctx, placed)
 })
 ```
 
@@ -359,7 +360,7 @@ Dispatching `OrderPlaced` now pushes a `SendReceipt` job, and a [queue worker](q
 
 The job is an ordinary job, so it may have everything a job has: [retries and timeouts](queues.md#job-options), a [`Failed` method](queues.md#handling-failures), [middleware](queues.md#job-middleware), and [debouncing](queues.md#debounced-jobs). The queue stores the job's fields as JSON, so copy the values the work needs out of the event, as `QueueReceipt` does. When the event holds a model, put it in a [model field](queues.md#models-in-jobs), and the worker reads the row again before `Handle` runs.
 
-An event dispatched through [`r.Events()`](#database-transactions) pushes the job once the transaction commits, and a rollback drops it, so a worker never emails a receipt for an order that doesn't exist. If the queue can't take the job, the push's error is the listener's error, as any listener's is.
+An event dispatched [in a transaction](#database-transactions) pushes the job once the transaction commits, and a rollback drops it, so a worker never emails a receipt for an order that doesn't exist. If the queue can't take the job, the push's error is the listener's error, as any listener's is.
 
 <a name="queue-options"></a>
 ### Queue options

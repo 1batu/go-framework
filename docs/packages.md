@@ -232,7 +232,7 @@ func (q *Quotes) Show(r *web.Request) *web.Response {
 }
 ```
 
-Name your routes with your package's name first, such as `inspire.page`, so applications link to them with `r.URLs().Route("inspire.page")` and their names don't collide with the application's. A route at the same path or with the same name as another route stops the application from starting, and the error says where each was registered.
+Name your routes with your package's name first, such as `inspire.page`, so applications link to them with `urls.Route(r, "inspire.page")` and their names don't collide with the application's. A route at the same path or with the same name as another route stops the application from starting, and the error says where each was registered.
 
 <a name="broadcast-channels"></a>
 ### Broadcast channels
@@ -278,16 +278,19 @@ Generate the views' Go code with `go tool templ generate`, and commit the `_temp
 
 package views
 
-import "github.com/laravel/go-framework/view"
+import (
+	"github.com/laravel/go-framework/urls"
+	"github.com/laravel/go-framework/view"
+)
 
 templ Quote(quote string) {
 	<link rel="stylesheet" href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
 	<blockquote>{ quote }</blockquote>
-	<a href={ view.Route(ctx, "inspire.page") }>Another</a>
+	<a href={ urls.Route(ctx, "inspire.page") }>Another</a>
 }
 ```
 
-Your handlers render them with `web.View`, as an application's handlers do, so they may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `view.Route`, `view.CSRFField`, and `view.Old`.
+Your handlers render them with `web.View`, as an application's handlers do, so they may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `view.CSRFField` and `view.Old`, and link to their routes with `urls.Route`.
 
 An application that wants your page in its own design replaces the view through your settings. Make the view a field of your `Config`, with yours as the default:
 
@@ -486,7 +489,7 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 }
 ```
 
-Your handlers check the flag with `r.Features()`, as the application's do. Adding it to the application also keeps its stored values when someone runs `feature:purge --except-defined`. Start its name with your package's name, since two flags with the same name stop the application from starting.
+Your handlers check the flag with `feature.For(scope).Active(r, flag)`, as the application's do. Adding it to the application also keeps its stored values when someone runs `feature:purge --except-defined`. Start its name with your package's name, since two flags with the same name stop the application from starting.
 
 <a name="errors"></a>
 ## Errors

@@ -1,9 +1,16 @@
 // Package crypt encrypts and decrypts values with the application's keys.
 //
+// [EncryptString] and [DecryptString] use the keys of the application that
+// ctx carries, from the request in a handler, or the ctx of a job,
+// listener, or command:
+//
+//	payload, err := crypt.EncryptString(r, token)
+//	token, err := crypt.DecryptString(ctx, payload)
+//
 // An [Encrypter] encrypts with AES, either in CBC mode with an HMAC-SHA256 MAC
 // or in GCM mode, into a base64-encoded JSON payload. Decrypting tries the
 // current key, then each previous key, so an application can rotate its key
-// without losing data.
+// without losing data. [New] makes one with keys of your own:
 //
 //	encrypter, err := crypt.New(key, crypt.AES256CBC)
 //	payload, err := encrypter.EncryptString("secret")
@@ -14,6 +21,7 @@ package crypt
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
@@ -25,6 +33,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // A Cipher is the algorithm an [Encrypter] uses. The zero value is [AES256CBC].
@@ -220,6 +230,59 @@ func (e *Encrypter) Decrypt(payload string, dst any) error {
 	}
 
 	return nil
+}
+
+// EncryptString encrypts a string with the keys of the application that ctx
+// carries, as [Encrypter.EncryptString] does. It fails with
+// [ErrMissingKey] when the application has no APP_KEY, and panics when ctx
+// doesn't carry the application.
+func EncryptString(ctx context.Context, value string) (string, error) {
+	e, err := encrypter(ctx, "crypt.EncryptString")
+	if err != nil {
+		return "", err
+	}
+
+	return e.EncryptString(value)
+}
+
+// DecryptString decrypts a payload from [EncryptString] with the keys of the
+// application that ctx carries, as [Encrypter.DecryptString] does.
+func DecryptString(ctx context.Context, payload string) (string, error) {
+	e, err := encrypter(ctx, "crypt.DecryptString")
+	if err != nil {
+		return "", err
+	}
+
+	return e.DecryptString(payload)
+}
+
+// Encrypt encrypts any value, as JSON, with the keys of the application that
+// ctx carries, as [Encrypter.Encrypt] does.
+func Encrypt(ctx context.Context, value any) (string, error) {
+	e, err := encrypter(ctx, "crypt.Encrypt")
+	if err != nil {
+		return "", err
+	}
+
+	return e.Encrypt(value)
+}
+
+// Decrypt decrypts a payload from [Encrypt] into the value dst points to,
+// with the keys of the application that ctx carries, as [Encrypter.Decrypt]
+// does.
+func Decrypt(ctx context.Context, payload string, dst any) error {
+	e, err := encrypter(ctx, "crypt.Decrypt")
+	if err != nil {
+		return err
+	}
+
+	return e.Decrypt(payload, dst)
+}
+
+// encrypter returns the encrypter of the application that ctx carries.
+// function names the exported function that needed it, for the panic.
+func encrypter(ctx context.Context, function string) (*Encrypter, error) {
+	return scope.Get[interface{ Encrypter() (*Encrypter, error) }](ctx, function).Encrypter()
 }
 
 // payload is the wire format shared with Laravel's other implementations, so

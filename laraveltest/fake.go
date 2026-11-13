@@ -12,7 +12,8 @@ import (
 //
 //	client := laraveltest.New(t, bootstrap.Options(), laraveltest.FakeFeature(features.NewAPI, true))
 //
-// To change a flag partway through a test, use client.App().Features().Fake.
+// To change a flag partway through a test, use feature.Fake with
+// client.Context().
 func FakeFeature[S feature.Scope, V any](flag *feature.Flag[S, V], value V) Option {
 	return fakeFeature[S, V]{flag, value}
 }
@@ -25,5 +26,5 @@ type fakeFeature[S feature.Scope, V any] struct {
 func (fakeFeature[S, V]) Install(testing.TB, *laravel.Options) {}
 
 func (f fakeFeature[S, V]) built(client *Client) {
-	client.App().Features().Fake(f.flag, f.value)
+	feature.Fake(client.Context(), f.flag, f.value)
 }

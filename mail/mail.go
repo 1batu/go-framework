@@ -13,9 +13,10 @@
 //		}
 //	}
 //
-// A handler sends it through the application's [Mailer]:
+// A handler, job, or command sends it to its recipients through the
+// application that its ctx carries:
 //
-//	err := r.Mailer().To(customer).Send(r.Context(), OrderShipped{Order: order})
+//	err := mail.To(customer).Send(r, OrderShipped{Order: order})
 //
 // The mailer renders the view, generates a plain text version of it, and
 // hands the [Email] to a [Transport], such as Resend's, Amazon SES's, an
@@ -35,8 +36,8 @@ import (
 	"uuid"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/viewrequest"
-	"github.com/laravel/go-framework/urls"
 )
 
 // A Mailable is a kind of email, such as an order confirmation. Build
@@ -61,8 +62,11 @@ type Options struct {
 	Config *config.Config
 	// Transports are the mailers by name, such as "resend" and "log".
 	Transports map[string]Transport
-	// URLs generates the URLs that mail views link to, rooted at APP_URL.
-	URLs *urls.Generator
+	// ViewContext returns the context that mail views render with: ctx,
+	// carrying the application with URLs rooted at APP_URL, even when the
+	// email is sent from a request. laravel.New sets it. Nil means views
+	// render with ctx as it is.
+	ViewContext func(ctx context.Context) context.Context
 	// Disks opens the storage disk with a name, for attachments made with
 	// AttachDisk. Nil means such attachments fail.
 	Disks func(name string) (fs.FS, error)
@@ -76,12 +80,16 @@ type Options struct {
 }
 
 // A Mailer sends email through one of the application's mailers, to the
-// recipients that [Mailer.To], [Mailer.CC], and [Mailer.BCC] add. Handlers
-// get the application's mailer from r.Mailer(), and code outside a request
-// from app.Mailer(). Each method returns a new mailer and leaves the one
-// it's called on as it was, so one mailer can be shared freely.
+// recipients that [Mailer.To], [Mailer.CC], and [Mailer.BCC] add. [To] and
+// [Use] start one, which sends through the application that the ctx of
+// its Send, Queue, or Render carries. Each method returns a new mailer and
+// leaves the one it's called on as it was, so one mailer can be shared
+// freely.
 type Mailer struct {
-	app  *app
+	// app is nil in a mailer that [To] or [Use] started, until a ctx gives
+	// it the application's.
+	app *app
+	// name is the mailer to send through, or "" for the default.
 	name string
 
 	to, cc, bcc []Address
@@ -93,7 +101,7 @@ type app struct {
 	transports map[string]Transport
 	from       Address
 	config     *config.Config
-	urls       *urls.Generator
+	viewCtx    func(ctx context.Context) context.Context
 	disks      func(name string) (fs.FS, error)
 	queue      QueueFunc
 	logger     *slog.Logger
@@ -110,10 +118,6 @@ func New(options Options) (*Mailer, error) {
 	logger := options.Logger
 	if logger == nil {
 		logger = slog.Default()
-	}
-	generator := options.URLs
-	if generator == nil {
-		generator = &urls.Generator{Root: cfg.App.URL, Key: cfg.App.Key, PreviousKeys: cfg.App.PreviousKeys, Ignore: cfg.App.SignedURLIgnore}
 	}
 	transports := maps.Clone(options.Transports)
 	if transports == nil {
@@ -145,7 +149,7 @@ func New(options Options) (*Mailer, error) {
 			transports: transports,
 			from:       Address{Name: cfg.Mail.FromName, Email: cfg.Mail.FromAddress},
 			config:     cfg,
-			urls:       generator,
+			viewCtx:    options.ViewContext,
 			disks:      options.Disks,
 			queue:      options.Queue,
 			logger:     logger,
@@ -158,26 +162,64 @@ func names(transports map[string]Transport) string {
 	return strings.Join(slices.Sorted(maps.Keys(transports)), ", ")
 }
 
-// Name returns the name of the mailer that m sends through.
-func (m *Mailer) Name() string {
-	return m.name
+// To returns a mailer that sends to recipients, such as a user whose type
+// has a MailAddress method, through the application's default mailer:
+//
+//	err := mail.To(customer).Send(ctx, mails.OrderShipped{Order: order})
+func To(recipients ...Recipient) *Mailer {
+	return new(Mailer).To(recipients...)
 }
 
-// Use returns a mailer that sends through the mailer named name, such as
-// "ses", in place of the default:
+// Use returns a mailer that sends through the application's mailer named
+// name, such as "ses", in place of the default:
 //
-//	err := r.Mailer().Use("ses").To(customer).Send(ctx, mails.OrderShipped{Order: order})
-//
-// It panics when the application has no mailer named name, since a
-// misspelled name is a mistake in the program.
+//	err := mail.Use("ses").To(customer).Send(ctx, mails.OrderShipped{Order: order})
+func Use(name string) *Mailer {
+	return new(Mailer).Use(name)
+}
+
+// Render returns the email that sending the mailable would hand the
+// transport, as [Mailer.Render] does, through the application that ctx
+// carries, such as to preview a mail view in the browser.
+func Render(ctx context.Context, mailable Mailable) (*Email, error) {
+	return new(Mailer).bind(ctx, "mail.Render").Render(ctx, mailable)
+}
+
+// Use returns a mailer that sends through the mailer named name, in place
+// of the default. Sending panics when the application has no mailer named
+// name, since a misspelled name is a mistake in the program.
 func (m *Mailer) Use(name string) *Mailer {
-	if _, ok := m.app.transports[name]; !ok {
-		panic(fmt.Sprintf("mail: there's no mailer named %q: use one of %s", name, names(m.app.transports)))
-	}
 	c := m.clone()
 	c.name = name
+	if c.app != nil {
+		c.checkName()
+	}
 
 	return c
+}
+
+// bind returns m with the mailers of the application that ctx carries,
+// when m has none yet. function names the exported function that needed
+// them, for the panic when ctx carries no application.
+func (m *Mailer) bind(ctx context.Context, function string) *Mailer {
+	if m.app != nil {
+		return m
+	}
+	application := scope.Get[interface{ Mailer() *Mailer }](ctx, function).Mailer()
+	c := m.clone()
+	c.app = application.app
+	if c.name == "" {
+		c.name = application.name
+	}
+	c.checkName()
+
+	return c
+}
+
+func (m *Mailer) checkName() {
+	if _, ok := m.app.transports[m.name]; !ok {
+		panic(fmt.Sprintf("mail: there's no mailer named %q: use one of %s", m.name, names(m.app.transports)))
+	}
 }
 
 // To returns a mailer that also sends to recipients, such as a user whose
@@ -228,6 +270,7 @@ func appendAddresses(addresses []Address, recipients []Recipient) []Address {
 // The caller waits for the provider. To answer the visitor first, use
 // [Mailer.Queue], which a worker sends.
 func (m *Mailer) Send(ctx context.Context, mailable Mailable) error {
+	m = m.bind(ctx, "mail.Mailer.Send")
 	email, err := m.Render(ctx, mailable)
 	if err != nil {
 		return err
@@ -241,6 +284,7 @@ func (m *Mailer) Send(ctx context.Context, mailable Mailable) error {
 // mailable in a test. The email's recipients are the mailer's and the
 // message's own.
 func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) {
+	m = m.bind(ctx, "mail.Mailer.Render")
 	message := mailable.Build()
 	email := &Email{
 		ID:           uuid.NewV7().String(),
@@ -266,7 +310,7 @@ func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) 
 		image.contentID = id
 		email.Attachments = append(email.Attachments, image)
 	}
-	if err := m.bind(email); err != nil {
+	if err := m.open(email); err != nil {
 		return nil, err
 	}
 	if err := email.check(); err != nil {
@@ -300,7 +344,10 @@ func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) 
 // render renders the message's view, as the HTML body or as the markup of
 // its text version.
 func (m *Mailer) render(ctx context.Context, message Message, text bool) (string, error) {
-	ctx = viewrequest.With(ctx, viewApp{config: m.app.config, urls: m.app.urls})
+	if m.app.viewCtx != nil {
+		ctx = m.app.viewCtx(ctx)
+	}
+	ctx = viewrequest.With(ctx, viewApp{config: m.app.config})
 	if text {
 		ctx = context.WithValue(ctx, textKey{}, true)
 	}
@@ -318,6 +365,7 @@ func (m *Mailer) render(ctx context.Context, message Message, text bool) (string
 // then sends each, so that one view that fails sends nothing. It fails
 // when the email has no recipients.
 func (m *Mailer) SendEmail(ctx context.Context, email *Email) error {
+	m = m.bind(ctx, "mail.Mailer.SendEmail")
 	if len(email.To)+len(email.CC)+len(email.BCC) == 0 {
 		return errors.New("mail: the email has no recipients: add them with To, or in the message")
 	}
@@ -325,7 +373,7 @@ func (m *Mailer) SendEmail(ctx context.Context, email *Email) error {
 	// open disks and base path.
 	bound := *email
 	bound.Attachments = slices.Clone(email.Attachments)
-	if err := m.bind(&bound); err != nil {
+	if err := m.open(&bound); err != nil {
 		return err
 	}
 	email = &bound
@@ -338,8 +386,8 @@ func (m *Mailer) SendEmail(ctx context.Context, email *Email) error {
 	return nil
 }
 
-// bind readies the email's attachments to read.
-func (m *Mailer) bind(email *Email) error {
+// open readies the email's attachments to read.
+func (m *Mailer) open(email *Email) error {
 	for i, attachment := range email.Attachments {
 		bound, err := attachment.bind(m.app.config.App.BasePath, m.app.disks)
 		if err != nil {
@@ -351,16 +399,13 @@ func (m *Mailer) bind(email *Email) error {
 	return nil
 }
 
-// viewApp is what the view package's helpers read in a mail view, where
-// there's no request: the configuration, and URLs rooted at APP_URL.
+// viewApp is what the mail layout reads in a mail view, where there's no
+// request: the configuration.
 type viewApp struct {
 	config *config.Config
-	urls   *urls.Generator
 }
 
 func (a viewApp) Config() *config.Config { return a.config }
-
-func (a viewApp) URLs() *urls.Generator { return a.urls }
 
 type textKey struct{}
 

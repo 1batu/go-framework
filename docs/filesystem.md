@@ -29,7 +29,7 @@ Applications store all kinds of files: avatars that users upload, invoices you g
 <a name="configuration"></a>
 ## Configuration
 
-Files live on named disks. Each disk is a directory on your server or a bucket in S3-compatible storage. `FILESYSTEM_DISK` names the default disk, which `r.Storage()` returns. Laravel defines these disks for you:
+Files live on named disks. Each disk is a directory on your server or a bucket in S3-compatible storage. `FILESYSTEM_DISK` names the default disk, which `storage.From(ctx)` returns. Laravel defines these disks for you:
 
 | Disk | Keeps files | Who may download them |
 | --- | --- | --- |
@@ -161,17 +161,18 @@ Deleting a file deletes it from both disks, so an old copy can't come back from 
 <a name="obtaining-disk-instances"></a>
 ## Obtaining disk instances
 
-`r.Storage()` returns the default disk. This handler writes a report to it:
+`storage.From(r)` returns the default disk. This handler writes a report to it:
 
 ```go
 package reports
 
 import (
+	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
 )
 
 func Store(r *web.Request) *web.Response {
-	err := r.Storage().Put(r.Context(), "reports/monthly.csv", []byte("name,total\nTaylor,42\n"))
+	err := storage.From(r).Put(r, "reports/monthly.csv", []byte("name,total\nTaylor,42\n"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -183,10 +184,10 @@ func Store(r *web.Request) *web.Response {
 To use another disk, pass its name to `Disk`. The disk it returns has the same methods:
 
 ```go
-err := r.Storage().Disk("s3").Put(r.Context(), "reports/monthly.csv", report)
+err := storage.From(r).Disk("s3").Put(r, "reports/monthly.csv", report)
 ```
 
-`Disk` panics when no disk has the name, since disk names are part of your program. Outside a request, such as in a [command](console.md) or a [queued job](queues.md), `app.Storage()` returns the same disks.
+`Disk` panics when no disk has the name, since disk names are part of your program. Outside a request, such as in a [command](console.md) or a [queued job](queues.md), `storage.From(ctx)` returns the same disks.
 
 Paths are relative to the disk's root and use slashes, so on the `local` disk, `reports/monthly.csv` is `storage/app/private/reports/monthly.csv`.
 
@@ -196,7 +197,7 @@ Paths are relative to the disk's root and use slashes, so on the `local` disk, `
 Sometimes you need a disk that your configuration doesn't define, such as a directory that a console command receives as an argument. Pass its configuration to `Build`:
 
 ```go
-imports, err := app.Storage().Build(config.LocalDisk{Root: "/var/imports"})
+imports, err := storage.From(ctx).Build(config.LocalDisk{Root: "/var/imports"})
 if err != nil {
 	return err
 }
@@ -212,10 +213,10 @@ A built disk isn't served, so it has no mount and no URLs. It can still send [do
 `Get` reads a file's contents, and `JSON` decodes a JSON file into a value:
 
 ```go
-contents, err := r.Storage().Get(r.Context(), "reports/monthly.csv")
+contents, err := storage.From(r).Get(r, "reports/monthly.csv")
 
 var settings Settings
-err = r.Storage().JSON(r.Context(), "settings.json", &settings)
+err = storage.From(r).JSON(r, "settings.json", &settings)
 ```
 
 `Get` and `JSON` read the whole file into memory, so they refuse a file over 8 MiB with an error that matches `storage.ErrTooLarge`. To read a larger file, raise the limit with `GetWithLimit`, or [stream](#streaming-large-files) the file.
@@ -223,7 +224,7 @@ err = r.Storage().JSON(r.Context(), "settings.json", &settings)
 `Exists` and `Missing` tell you whether a file is there:
 
 ```go
-exists, err := r.Storage().Exists(r.Context(), "reports/monthly.csv")
+exists, err := storage.From(r).Exists(r, "reports/monthly.csv")
 ```
 
 Reading a missing file fails with an error that matches `fs.ErrNotExist`. When a handler returns that error, the visitor sees a server error, because a file your application expects is usually one it stored itself. When the request names the file, answer with a `404` instead:
@@ -236,11 +237,12 @@ import (
 	"io/fs"
 	"net/http"
 
+	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
 )
 
 func Show(r *web.Request) *web.Response {
-	contents, err := r.Storage().Get(r.Context(), "reports/"+r.PathValue("name"))
+	contents, err := storage.From(r).Get(r, "reports/"+r.PathValue("name"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return web.Abort(http.StatusNotFound)
 	}
@@ -265,13 +267,14 @@ package invoices
 import (
 	"fmt"
 
+	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
 )
 
 func Download(r *web.Request) *web.Response {
 	// Check that the user may see the invoice...
 
-	return web.DiskDownload(r.Storage(), fmt.Sprintf("invoices/%s.pdf", r.PathValue("invoice")), "Invoice.pdf")
+	return web.DiskDownload(storage.From(r), fmt.Sprintf("invoices/%s.pdf", r.PathValue("invoice")), "Invoice.pdf")
 }
 ```
 
@@ -283,7 +286,7 @@ Because every download goes through your handler, you may check the user's permi
 `URL` returns a file's public URL. It works for the `public` disk, other local disks with `Public`, and S3 disks:
 
 ```go
-link, err := r.Storage().Disk("public").URL(r.Context(), "avatars/1.png")
+link, err := storage.From(r).Disk("public").URL(r, "avatars/1.png")
 ```
 
 On the `public` disk, this URL is `https://example.com/storage/avatars/1.png`, on the host the request arrived at. On an S3 disk, the URL starts with `AWS_URL` when you set it, and with the bucket's own URL otherwise. A disk without public URLs fails with an error that matches `errors.ErrUnsupported`.
@@ -294,7 +297,7 @@ On the `public` disk, this URL is `https://example.com/storage/avatars/1.png`, o
 To share a private file for a short time, create a temporary URL. Anyone with the URL may download the file until it expires, so check the user's permission before you give one out:
 
 ```go
-link, err := r.Storage().TemporaryURL(r.Context(), "invoices/1.pdf", 5*time.Minute)
+link, err := storage.From(r).TemporaryURL(r, "invoices/1.pdf", 5*time.Minute)
 ```
 
 On a local disk, Laravel signs the URL with your application key and serves the file from the disk's mount, so a local disk needs a [mount](#the-public-disk) for temporary URLs. On S3, the URL takes the browser straight to your bucket, for up to a week.
@@ -302,7 +305,7 @@ On a local disk, Laravel signs the URL with your application key and serves the 
 A browser may also upload a file straight to a disk. On S3, this keeps large files, such as videos, from passing through your application. `TemporaryUploadURL` returns the URL, along with the method and headers that the browser must send unchanged:
 
 ```go
-upload, err := r.Storage().TemporaryUploadURL(r.Context(), "incoming/video.mp4", 5*time.Minute)
+upload, err := storage.From(r).TemporaryUploadURL(r, "incoming/video.mp4", 5*time.Minute)
 if err != nil {
 	return web.Fail(err)
 }
@@ -318,9 +321,9 @@ On a local disk, the upload counts against the [uploads limit](routing.md#reques
 `Size`, `LastModified`, and `MimeType` return a file's details, and `Metadata` returns all three at once:
 
 ```go
-size, err := r.Storage().Size(r.Context(), "reports/monthly.csv")
+size, err := storage.From(r).Size(r, "reports/monthly.csv")
 
-modified, err := r.Storage().LastModified(r.Context(), "reports/monthly.csv")
+modified, err := storage.From(r).LastModified(r, "reports/monthly.csv")
 ```
 
 The MIME type comes from the file's name or from the storage service, not from the file's contents, so don't trust it to tell you what the file holds.
@@ -331,7 +334,7 @@ The MIME type comes from the file's name or from the storage service, not from t
 `Put` writes a file, and replaces any file already at the path:
 
 ```go
-err := r.Storage().Put(r.Context(), "reports/monthly.csv", []byte("name,total\nTaylor,42\n"))
+err := storage.From(r).Put(r, "reports/monthly.csv", []byte("name,total\nTaylor,42\n"))
 ```
 
 <a name="streaming-large-files"></a>
@@ -347,10 +350,10 @@ import (
 	"fmt"
 	"net/http"
 
-	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/storage"
 )
 
-func importOrders(ctx context.Context, app *laravel.App) error {
+func importOrders(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://partner.example.com/exports/orders.csv", nil)
 	if err != nil {
 		return err
@@ -364,7 +367,7 @@ func importOrders(ctx context.Context, app *laravel.App) error {
 		return fmt.Errorf("the partner answered %s", res.Status)
 	}
 
-	return app.Storage().Disk("s3").WriteStream(ctx, "exports/orders.csv", res.Body)
+	return storage.From(ctx).Disk("s3").WriteStream(ctx, "exports/orders.csv", res.Body)
 }
 ```
 
@@ -376,13 +379,13 @@ func importOrders(ctx context.Context, app *laravel.App) error {
 `Copy` and `Move` copy or move a file within a disk. `CopyToDisk` and `MoveToDisk` copy or move a file to another disk, at the path you give, or at the same path when you give `""`:
 
 ```go
-err := r.Storage().Copy(r.Context(), "reports/annual.pdf", "archive/annual.pdf")
+err := storage.From(r).Copy(r, "reports/annual.pdf", "archive/annual.pdf")
 
-local := r.Storage().Disk("local")
-s3 := r.Storage().Disk("s3")
+local := storage.From(r).Disk("local")
+s3 := storage.From(r).Disk("s3")
 
-err = local.CopyToDisk(r.Context(), "reports/annual.pdf", s3, "")
-err = local.MoveToDisk(r.Context(), "reports/annual.pdf", s3, "archive/annual.pdf")
+err = local.CopyToDisk(r, "reports/annual.pdf", s3, "")
+err = local.MoveToDisk(r, "reports/annual.pdf", s3, "archive/annual.pdf")
 ```
 
 Moving a file to another disk copies it, then deletes the original. If the copy fails, the original stays where it was.
@@ -398,6 +401,7 @@ package avatars
 import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
@@ -421,7 +425,7 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	path, err := form.Avatar.Store(r.Context(), r.Storage().Disk("public"), "avatars")
+	path, err := form.Avatar.Store(r, storage.From(r).Disk("public"), "avatars")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -435,12 +439,14 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-Pass `r.Storage()` to store the file on the default disk. To choose the file's name, use `StoreAs`. This handler, for a route such as `POST /users/{user}/avatar`, names each user's avatar after their ID:
+Pass `storage.From(r)` to store the file on the default disk. To choose the file's name, use `StoreAs`. This handler, for a route such as `POST /users/{user}/avatar`, names each user's avatar after their ID:
 
 ```go
 import (
 	"fmt"
 	"net/http"
+
+	"github.com/laravel/go-framework/storage"
 )
 
 func UpdateFor(r *web.Request) *web.Response {
@@ -456,7 +462,7 @@ func UpdateFor(r *web.Request) *web.Response {
 	}
 
 	name := fmt.Sprintf("%d.%s", id, form.Avatar.Extension())
-	if _, err := form.Avatar.StoreAs(r.Context(), r.Storage().Disk("public"), "avatars", name); err != nil {
+	if _, err := form.Avatar.StoreAs(r, storage.From(r).Disk("public"), "avatars", name); err != nil {
 		return web.Fail(err)
 	}
 
@@ -474,7 +480,7 @@ Never pass the upload's `Name` to `StoreAs`. The user chooses that name, so one 
 `Delete` removes a file. Deleting a file that isn't there succeeds:
 
 ```go
-err := r.Storage().Delete(r.Context(), "avatars/1.png")
+err := storage.From(r).Delete(r, "avatars/1.png")
 ```
 
 <a name="directories"></a>
@@ -483,7 +489,7 @@ err := r.Storage().Delete(r.Context(), "avatars/1.png")
 `Files` lists the files in a directory, and `AllFiles` also lists the files in its subdirectories. `Directories` and `AllDirectories` list directories the same way. Each returns an iterator of paths and errors, which you range over:
 
 ```go
-for path, err := range r.Storage().Files(r.Context(), "reports") {
+for path, err := range storage.From(r).Files(r, "reports") {
 	if err != nil {
 		return web.Fail(err)
 	}

@@ -15,7 +15,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/cookie"
+	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/internal/dot"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -99,6 +101,12 @@ func (res *Response) Cookie(name string) *http.Cookie {
 	return nil
 }
 
+// encrypting is what a response's cookies read from the application that
+// its request carries.
+type encrypting interface {
+	Encrypter() (*crypt.Encrypter, error)
+}
+
 func (res *Response) cookie(name string) *http.Cookie {
 	for _, set := range res.cookies {
 		if set.Name != name {
@@ -108,7 +116,7 @@ func (res *Response) cookie(name string) *http.Cookie {
 		plain := *set
 		plain.Value = cookie.Unescape(set.Value)
 		if res.Request != nil {
-			if encrypter, err := res.Request.Encrypter(); err == nil {
+			if encrypter, err := scope.Get[encrypting](res.Request, "webtest.Response.Cookie").Encrypter(); err == nil {
 				if value, ok := cookie.Decrypt(encrypter, name, plain.Value); ok {
 					plain.Value = value
 				}

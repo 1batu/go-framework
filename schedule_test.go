@@ -170,7 +170,7 @@ func TestScheduleClearCacheReleasesOverlapLocks(t *testing.T) {
 	})
 	running := make(chan struct{})
 	release := make(chan struct{})
-	app.schedule = schedule.New(schedule.Config{Cache: app.Cache()})
+	app.schedule = schedule.New(schedule.Config{Cache: app.kernel.Cache})
 	app.schedule.Call("import", func(context.Context) error {
 		close(running)
 		<-release

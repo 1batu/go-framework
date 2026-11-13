@@ -316,12 +316,12 @@ templ Button(attrs templ.Attributes) {
 <a name="laravels-helpers"></a>
 ## Laravel's helpers
 
-The `view` package has functions for the work most pages share, such as loading assets, linking to routes, and protecting forms. The helpers that read the current request take `ctx`, the context that templ gives every view. Those that render markup are components, which you render with `@`:
+Laravel has functions for the work most pages share, such as loading assets, linking to routes, and protecting forms. Most are in the `view` package, and a few belong to the package they come from, such as `urls` and `auth`. The helpers that read the current request take `ctx`, the context that templ gives every view. Those that render markup are components, which you render with `@`:
 
 | Helper | What it returns |
 | --- | --- |
-| `view.Route(ctx, "posts.show", "post", 7)` | The URL to a named route, with its parameters as names and values |
-| `view.URL(ctx, "/about")` | The URL to a path |
+| `urls.Route(ctx, "posts.show", "post", 7)` | The URL to a named route, with its parameters as names and values |
+| `urls.To(ctx, "/about")` | The URL to a path |
 | `view.VendorAsset(ctx, "inspire", "inspire.css")` | The URL of a [package's asset](packages.md#assets) |
 | `@view.CSRFField()` | The hidden `_token` field for a form |
 | `view.CSRFToken(ctx)` | The CSRF token itself |
@@ -340,7 +340,7 @@ The `view` package has functions for the work most pages share, such as loading 
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
 | `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |
 
-The helpers work in views that `web.View` and `r.RenderView` render. A [mail view](mail.md#mail-views) renders without a request, so it may call only `view.URL` and `view.Route`. Any view may read the application's [configuration](configuration.md) with `config.From(ctx)`.
+The helpers work in views that `web.View` and `r.RenderView` render. A [mail view](mail.md#mail-views) renders without a request, so the `view` helpers panic in it, but `urls.Route` and `urls.To` work, with URLs rooted at `APP_URL`. Any view may read the application's [configuration](configuration.md) with `config.From(ctx)`.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite
@@ -359,11 +359,11 @@ List each entry point in `input` in `vite.config.ts`. `view.ViteReactRefresh` is
 <a name="urls"></a>
 ### URLs
 
-`view.Route` builds a URL to a [named route](routing.md#named-routes). Give the parameters as names and values in pairs. A parameter that isn't in the route's path goes in the query string:
+`urls.Route` builds a URL to a [named route](routing.md#named-routes), on the host the request arrived at. Give the parameters as names and values in pairs. A parameter that isn't in the route's path goes in the query string:
 
 ```templ
-<a href={ view.Route(ctx, "posts.show", "post", post.ID) }>{ post.Title }</a>
-<a href={ view.Route(ctx, "posts.index", "page", 2) }>Next page</a>
+<a href={ urls.Route(ctx, "posts.show", "post", post.ID) }>{ post.Title }</a>
+<a href={ urls.Route(ctx, "posts.index", "page", 2) }>Next page</a>
 ```
 
 A route that doesn't exist, or a parameter that's missing, fails the render, so a broken link shows up as an error rather than a dead link.
@@ -374,7 +374,7 @@ A route that doesn't exist, or a parameter that's missing, fails the render, so 
 Each form that posts to your application includes the [CSRF](csrf.md) token, which `view.CSRFField` writes for you. HTML forms can only send `GET` and `POST`, so a form that updates or deletes adds `view.MethodField`:
 
 ```templ
-<form method="POST" action={ view.Route(ctx, "posts.update", "post", post.ID) }>
+<form method="POST" action={ urls.Route(ctx, "posts.update", "post", post.ID) }>
 	@view.CSRFField()
 	@view.MethodField("PUT")
 	...
@@ -453,7 +453,7 @@ Most layouts show something different to a logged-in user, such as their name an
 		<span>{ user(ctx).Name }</span>
 	}
 	@view.Guest() {
-		<a href={ view.Route(ctx, "login") }>Log in</a>
+		<a href={ urls.Route(ctx, "login") }>Log in</a>
 	}
 </nav>
 ```
@@ -480,7 +480,7 @@ for _, post := range posts {
 	<article>
 		<h2>{ post.Title }</h2>
 		@view.Can(policies.UpdatePost(&post)) {
-			<a href={ view.Route(ctx, "posts.edit", "post", post.ID) }>Edit</a>
+			<a href={ urls.Route(ctx, "posts.edit", "post", post.ID) }>Edit</a>
 		}
 	</article>
 }

@@ -274,7 +274,7 @@ s.Command("emails:send").Daily().
 		return nil
 	}).
 	OnFailure(func(ctx context.Context, result schedule.Result) error {
-		return app.Notifier().Send(ctx, notifications.TaskFailed{Task: result.Task.Name}, admin)
+		return notification.Send(ctx, notifications.TaskFailed{Task: result.Task.Name}, admin)
 	})
 ```
 

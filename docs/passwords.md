@@ -105,9 +105,8 @@ The link resets the user's password, so keep it out of your logs.
 To send an email of your own, such as one in your application's style, call `auth.SendResetLinkWith`. It takes a function that receives the user and their link, and sends nothing in the same cases as `SendResetLink`:
 
 ```go
-mailer := r.Mailer()
 err := auth.SendResetLinkWith(r, form.Email, func(ctx context.Context, user *models.User, link string) error {
-	return mailer.To(user).Send(ctx, mails.ResetPassword{Link: link})
+	return mail.To(user).Send(ctx, mails.ResetPassword{Link: link})
 })
 ```
 
@@ -213,6 +212,7 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/mailtest"
 	"github.com/laravel/go-framework/model"
@@ -225,7 +225,7 @@ func TestUsersResetTheirPasswordFromTheEmail(t *testing.T) {
 	emails := mailtest.New(t)
 	client := tests.New(t, laraveltest.RefreshDatabase, emails)
 
-	hashed, _ := client.App().Hasher().Make("old-password")
+	hashed, _ := hash.Make(client.Context(), "old-password")
 	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
 	if err := model.Create(client.Context(), &user); err != nil {
 		t.Fatal(err)

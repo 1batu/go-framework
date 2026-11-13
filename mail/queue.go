@@ -63,7 +63,7 @@ func (m *Mailer) Delay(d time.Duration) *Mailer {
 // Queue renders the mailable now and queues the email, so a worker sends
 // it through m's mailer:
 //
-//	err := r.Mailer().To(customer).Queue(r.Context(), mails.OrderShipped{Order: order})
+//	err := mail.To(customer).Queue(r, mails.OrderShipped{Order: order})
 //
 // The job holds the rendered email encrypted with the application key. It
 // tries three times, ten seconds and then a minute apart, and fails
@@ -75,6 +75,7 @@ func (m *Mailer) Delay(d time.Duration) *Mailer {
 // an attachment can't be stored, such as one from AttachFS, or the job
 // can't be pushed.
 func (m *Mailer) Queue(ctx context.Context, mailable Mailable) error {
+	m = m.bind(ctx, "mail.Mailer.Queue")
 	email, err := m.Render(ctx, mailable)
 	if err != nil {
 		return err
@@ -86,6 +87,7 @@ func (m *Mailer) Queue(ctx context.Context, mailable Mailable) error {
 // QueueEmail queues an email that [Mailer.Render] returned, as
 // [Mailer.Queue] does, such as a notification's email.
 func (m *Mailer) QueueEmail(ctx context.Context, email *Email) error {
+	m = m.bind(ctx, "mail.Mailer.QueueEmail")
 	if len(email.To)+len(email.CC)+len(email.BCC) == 0 {
 		return errors.New("mail: the email has no recipients: add them with To, or in the message")
 	}

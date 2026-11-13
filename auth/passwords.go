@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"time"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/web"
 )
@@ -49,10 +51,8 @@ func SendResetLink[U any, P interface {
 	*U
 	mail.Recipient
 }](r *web.Request, email string) error {
-	mailer := r.Mailer()
-
 	return SendResetLinkWith(r, email, func(ctx context.Context, user *U, link string) error {
-		return mailer.To(P(user)).Queue(ctx, ResetPasswordEmail{URL: link})
+		return mail.To(P(user)).Queue(ctx, ResetPasswordEmail{URL: link})
 	})
 }
 
@@ -60,9 +60,8 @@ func SendResetLink[U any, P interface {
 // send with the user and the link, in place of sending a
 // [ResetPasswordEmail]:
 //
-//	mailer := r.Mailer()
 //	err := auth.SendResetLinkWith(r, form.Email, func(ctx context.Context, user *models.User, link string) error {
-//		return mailer.To(user).Send(ctx, mails.ResetPassword{Link: link})
+//		return mail.To(user).Send(ctx, mails.ResetPassword{Link: link})
 //	})
 //
 // It sends nothing in the cases SendResetLink describes, and when send
@@ -76,7 +75,7 @@ func SendResetLinkWith[U any](r *web.Request, email string, send func(ctx contex
 	}
 
 	key := resetKey(user)
-	entry, ok, err := r.Cache().Get[resetEntry](ctx, key)
+	entry, ok, err := cache.Get[resetEntry](ctx, key)
 	if err != nil {
 		return err
 	}
@@ -85,16 +84,16 @@ func SendResetLinkWith[U any](r *web.Request, email string, send func(ctx contex
 	}
 
 	token := resetToken()
-	link, err := r.URLs().Route("password.reset", "token", token, "email", email)
+	link, err := urls.Route(r, "password.reset", "token", token, "email", email)
 	if err != nil {
 		return err
 	}
-	if err := r.Cache().Put(ctx, key, resetEntry{Signature: sign(g.keys[0], token+"\n"+email), Created: time.Now().UnixMilli()}, resetLifetime); err != nil {
+	if err := cache.Put(ctx, key, resetEntry{Signature: sign(g.keys[0], token+"\n"+email), Created: time.Now().UnixMilli()}, resetLifetime); err != nil {
 		return err
 	}
 
 	if err := send(ctx, user, link); err != nil {
-		if forget := r.Cache().Forget(ctx, key); forget != nil {
+		if forget := cache.Forget(ctx, key); forget != nil {
 			r.Report(forget)
 		}
 
@@ -149,7 +148,7 @@ func ResetPassword[U any](r *web.Request, email, token, password string) (*U, er
 
 	// Of the requests that checked the token, only the one that spends it
 	// goes on.
-	spent, err := r.Cache().CompareAndSwap(ctx, resetKey(user), entry, resetEntry{}, resendWindow)
+	spent, err := cache.CompareAndSwap(ctx, resetKey(user), entry, resetEntry{}, resendWindow)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +182,7 @@ func validReset[U any](r *web.Request, email, token string) (*U, resetEntry, err
 	if err != nil || user == nil {
 		return nil, resetEntry{}, err
 	}
-	entry, ok, err := r.Cache().Get[resetEntry](ctx, resetKey(user))
+	entry, ok, err := cache.Get[resetEntry](ctx, resetKey(user))
 	if err != nil || !ok || entry.Signature == "" {
 		return nil, resetEntry{}, err
 	}

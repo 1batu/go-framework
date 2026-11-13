@@ -1,14 +1,17 @@
 // Package httpclient sends requests to other services' APIs, such as
 // GitHub's or a payment provider's, and lets tests fake them.
 //
-// Handlers reach the application's client with r.HTTP(), and commands and
-// jobs with app.HTTP(). Chain options, then send the request with a verb:
+// Send a request with a verb, or chain options first. The request is sent
+// with the client of the application that ctx carries, so a handler passes
+// r, and a job, listener, or command passes its ctx:
 //
-//	res, err := r.HTTP().Token(token).AcceptJSON().EnsureSuccessful().Get(ctx, "https://api.github.com/user")
+//	res, err := httpclient.Get(r, "https://api.github.com/users/taylorotwell")
+//	res, err := httpclient.Token(token).AcceptJSON().EnsureSuccessful().Get(ctx, "https://api.github.com/user")
 //
 // A [Client] never changes: each option returns a new client, so a client
 // configured for one API is a template that every request to it starts
-// from. httpclienttest fakes the application's requests in tests.
+// from. httpclienttest fakes the application's requests in tests, wherever
+// a client was started.
 package httpclient
 
 import (
@@ -26,14 +29,17 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
-// A Client sends HTTP requests. The application has one, which r.HTTP()
-// and app.HTTP() return. Its options return a new client and leave this
-// one as it is, so a client may be shared between goroutines and kept as a
-// template:
+// A Client sends HTTP requests. The package's functions, such as [BaseURL]
+// and [Get], start one that sends with the client of the application that
+// each request's ctx carries, after its own options. Its options return a
+// new client and leave this one as it is, so a client may be shared between
+// goroutines and kept as a template, such as in a service:
 //
-//	github := app.HTTP().BaseURL("https://api.github.com").Token(token).AcceptJSON()
+//	github := httpclient.BaseURL("https://api.github.com").Token(token).AcceptJSON()
 //
 //	user, err := github.Get(ctx, "/user")
 //	repos, err := github.Get(ctx, "/user/repos")
@@ -41,6 +47,12 @@ import (
 // A request waits up to 30 seconds for its whole response and up to 10
 // seconds to connect, and follows up to 10 redirects.
 type Client struct {
+	// app reports whether a package function started the client. Such a
+	// client holds only changes, its options, which each request applies
+	// to the client of the application that its ctx carries.
+	app     bool
+	changes []func(c *Client)
+
 	logger   *slog.Logger
 	basePath string
 	fake     Fake
@@ -94,7 +106,9 @@ type Fake interface {
 // that answers it has run out. The client doesn't retry it.
 var ErrNotFaked = errors.New("httpclient: no fake answers the request")
 
-// New returns a client with the default settings.
+// New returns a client with the default settings, of its own rather than
+// the application's, such as the one laravel.New makes for the
+// application.
 func New(options Options) *Client {
 	return &Client{
 		logger:    cmp.Or(options.Logger, slog.Default()),
@@ -118,6 +132,10 @@ func newTransport(connectTimeout time.Duration) *http.Transport {
 // with returns a copy of c changed by change. Slices and maps are copied
 // before change sees them, so the copy never changes c.
 func (c *Client) with(change func(c *Client)) *Client {
+	if c.app {
+		return &Client{app: true, changes: append(slices.Clip(c.changes), change)}
+	}
+
 	next := *c
 	next.header = c.header.Clone()
 	next.query = maps.Clone(c.query)
@@ -211,7 +229,7 @@ func (c *Client) Query(values url.Values) *Client {
 // URLParameters returns a client that fills the URL's {name} placeholders,
 // with names and values in pairs:
 //
-//	res, err := r.HTTP().URLParameters("owner", owner, "repo", repo).Get(ctx, "https://api.github.com/repos/{owner}/{repo}")
+//	res, err := httpclient.URLParameters("owner", owner, "repo", repo).Get(ctx, "https://api.github.com/repos/{owner}/{repo}")
 //
 // Each value fills one path segment, so a value such as ../admin can't
 // change the path. {+name} inserts a value as it is, such as a whole base
@@ -287,7 +305,9 @@ func (c *Client) Timeout(timeout time.Duration) *Client {
 // server, in place of 10 seconds, with connections of its own. Zero means
 // no limit. It replaces a [Client.Transport].
 func (c *Client) ConnectTimeout(timeout time.Duration) *Client {
-	return c.with(func(c *Client) { c.transport = newTransport(timeout) })
+	transport := newTransport(timeout)
+
+	return c.with(func(c *Client) { c.transport = transport })
 }
 
 // Transport returns a client that sends requests with transport, such as
@@ -310,8 +330,8 @@ func (c *Client) CheckRedirect(policy func(req *http.Request, via []*http.Reques
 // one wait, it waits the same each time. With several, it waits each in
 // turn, and repeats the last:
 //
-//	r.HTTP().Retry(3, 100*time.Millisecond)
-//	r.HTTP().Retry(5, 100*time.Millisecond, 200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond)
+//	httpclient.Retry(3, 100*time.Millisecond)
+//	httpclient.Retry(5, 100*time.Millisecond, 200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond)
 //
 // When every attempt fails, the request returns the last attempt's error,
 // as [Client.EnsureSuccessful] does. A request whose context ends, that
@@ -326,7 +346,7 @@ func (c *Client) Retry(times int, waits ...time.Duration) *Client {
 // RetryWhen returns a client that retries only when retry returns true,
 // given the failed attempt's error and its number, from 1:
 //
-//	r.HTTP().Retry(3, 100*time.Millisecond).RetryWhen(func(err error, attempt int) bool {
+//	httpclient.Retry(3, 100*time.Millisecond).RetryWhen(func(err error, attempt int) bool {
 //		var failed *httpclient.ConnectionError
 //		return errors.As(err, &failed)
 //	})
@@ -369,33 +389,33 @@ func (c *Client) AfterResponse(hook func(res *Response)) *Client {
 
 // Get sends a GET request.
 func (c *Client) Get(ctx context.Context, url string) (*Response, error) {
-	return c.Send(ctx, http.MethodGet, url)
+	return c.sender(ctx, "httpclient.Get").Send(ctx, http.MethodGet, url)
 }
 
 // Head sends a HEAD request.
 func (c *Client) Head(ctx context.Context, url string) (*Response, error) {
-	return c.Send(ctx, http.MethodHead, url)
+	return c.sender(ctx, "httpclient.Head").Send(ctx, http.MethodHead, url)
 }
 
 // Post sends a POST request. Give it a body with [Client.JSON],
 // [Client.Form], or [Client.Body] first.
 func (c *Client) Post(ctx context.Context, url string) (*Response, error) {
-	return c.Send(ctx, http.MethodPost, url)
+	return c.sender(ctx, "httpclient.Post").Send(ctx, http.MethodPost, url)
 }
 
 // Put sends a PUT request.
 func (c *Client) Put(ctx context.Context, url string) (*Response, error) {
-	return c.Send(ctx, http.MethodPut, url)
+	return c.sender(ctx, "httpclient.Put").Send(ctx, http.MethodPut, url)
 }
 
 // Patch sends a PATCH request.
 func (c *Client) Patch(ctx context.Context, url string) (*Response, error) {
-	return c.Send(ctx, http.MethodPatch, url)
+	return c.sender(ctx, "httpclient.Patch").Send(ctx, http.MethodPatch, url)
 }
 
 // Delete sends a DELETE request.
 func (c *Client) Delete(ctx context.Context, url string) (*Response, error) {
-	return c.Send(ctx, http.MethodDelete, url)
+	return c.sender(ctx, "httpclient.Delete").Send(ctx, http.MethodDelete, url)
 }
 
 // Send sends a request with any method, and reads its whole response. It
@@ -403,7 +423,7 @@ func (c *Client) Delete(ctx context.Context, url string) (*Response, error) {
 // [Client.EnsureSuccessful] or [Client.Retry]. It fails with a
 // [*ConnectionError] when no response arrived, after any retries.
 func (c *Client) Send(ctx context.Context, method, url string) (*Response, error) {
-	res, err := c.send(ctx, method, url, false)
+	res, err := c.sender(ctx, "httpclient.Send").send(ctx, method, url, false)
 	if err != nil {
 		return nil, err
 	}
@@ -418,12 +438,29 @@ func (c *Client) Send(ctx context.Context, method, url string) (*Response, error
 // do for [Client.Send]. A failed status's error holds up to 8 KiB of the
 // body.
 func (c *Client) Stream(ctx context.Context, method, url string) (*http.Response, error) {
-	res, err := c.send(ctx, method, url, true)
+	res, err := c.sender(ctx, "httpclient.Stream").send(ctx, method, url, true)
 	if err != nil {
 		return nil, err
 	}
 
 	return res.stream, nil
+}
+
+// sender returns the client that sends c's requests: c, or the client of
+// ctx's application with c's options when a package function started c.
+// function names the exported function that sends, for the panic when ctx
+// carries no application.
+func (c *Client) sender(ctx context.Context, function string) *Client {
+	if !c.app {
+		return c
+	}
+
+	client := scope.Get[interface{ HTTP() *Client }](ctx, function).HTTP()
+	for _, change := range c.changes {
+		client = client.with(change)
+	}
+
+	return client
 }
 
 // validHeaderName reports whether name is an HTTP token.

@@ -11,6 +11,7 @@ import (
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/pagination"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/web"
 )
@@ -51,7 +52,7 @@ templ CreatePost(post int) {
 			<p>5 posts</p>
 		}
 		@templ.Fragment("form") {
-			<form method="POST" action={ view.Route(ctx, "posts.show", "post", post) }>
+			<form method="POST" action={ urls.Route(ctx, "posts.show", "post", post) }>
 				@view.CSRFField()
 				@view.MethodField("PUT")
 				<input name="title" value={ view.Old(ctx, "title", "Untitled") }/>
@@ -72,7 +73,7 @@ templ filters() {
 
 templ About() {
 	@Layout(config.From(ctx).App.Name, nil) {
-		<p>About us, at { view.URL(ctx, "/about") }</p>
+		<p>About us, at { urls.To(ctx, "/about") }</p>
 		if status, ok := view.Session[string](ctx, "status"); ok {
 			<div class="alert">{ status }</div>
 		}
@@ -167,7 +168,7 @@ templ ErrorList() {
 }
 
 templ Broken() {
-	<a href={ view.Route(ctx, "nope") }>broken</a>
+	<a href={ urls.Route(ctx, "nope") }>broken</a>
 }
 
 templ Assets() {
@@ -210,7 +211,7 @@ templ Root(page inertia.Root) {
 
 templ Quote(quote string) {
 	<link href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
-	<q>{ quote }</q> <a href={ view.Route(ctx, "inspire.page") }>again</a>
+	<q>{ quote }</q> <a href={ urls.Route(ctx, "inspire.page") }>again</a>
 }
 
 templ Blockquote(quote string) {

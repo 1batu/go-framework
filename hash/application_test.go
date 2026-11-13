@@ -1,0 +1,60 @@
+package hash_test
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/hash"
+	"github.com/laravel/go-framework/laraveltest"
+)
+
+// hashPassword is a command that hashes a password with the application's
+// rounds.
+type hashPassword struct {
+	hashed *string
+}
+
+func (hashPassword) Name() string        { return "password:hash" }
+func (hashPassword) Description() string { return "Hash a password" }
+
+func (c hashPassword) Run(ctx context.Context, app *laravel.App, _ *console.Console) error {
+	hashed, err := hash.Make(ctx, "secret")
+	*c.hashed = hashed
+
+	return err
+}
+
+func TestCommandsAndTestsHashWithTheApplicationsRounds(t *testing.T) {
+	var hashed string
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Commands: []laravel.Command{hashPassword{&hashed}}})
+
+	client.Command("password:hash").AssertSuccessful()
+	again, err := hash.Make(client.Context(), "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, h := range []string{hashed, again} {
+		if !strings.HasPrefix(h, "$2y$04$") || !hash.Check("secret", h) {
+			t.Errorf("the hash %q isn't of secret with the 4 rounds that BCRYPT_ROUNDS sets", h)
+		}
+	}
+	other, _ := hash.Hasher{Rounds: 5}.Make("secret")
+	if hash.NeedsRehash(client.Context(), hashed) || !hash.NeedsRehash(client.Context(), other) {
+		t.Error("NeedsRehash doesn't compare the hash's rounds with the application's")
+	}
+}
+
+func TestHashingWithoutTheApplicationsContextPanics(t *testing.T) {
+	defer func() {
+		if p := fmt.Sprint(recover()); !strings.HasPrefix(p, "hash.Make needs the application's context") {
+			t.Errorf("got the panic %q", p)
+		}
+	}()
+
+	_, _ = hash.Make(t.Context(), "secret")
+}

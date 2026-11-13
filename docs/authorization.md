@@ -281,7 +281,7 @@ In a [templ view](templates.md), check the ability where the button is, with `vi
 
 ```templ
 @view.Can(policies.UpdatePost(&post)) {
-	<a href={ view.Route(ctx, "posts.edit", "post", post.ID) }>Edit</a>
+	<a href={ urls.Route(ctx, "posts.edit", "post", post.ID) }>Edit</a>
 }
 ```
 

@@ -1,16 +1,17 @@
 // Package redis holds an application's Redis connections, and the Redis
 // stores of the cache and sessions, through [github.com/redis/go-redis/v9].
 //
-// Handlers reach a connection's client with r.Redis, and commands and jobs
-// with app.Redis:
+// [Connection] returns the client of one of the application's connections,
+// from the context of a request, job, command, or test:
 //
-//	views, err := r.Redis("default").Incr(r.Context(), "post:42:views").Result()
+//	views, err := redis.Connection(r, "default").Incr(r, "post:42:views").Result()
 //
 // The client runs every Redis command, pipeline, Lua script, and
 // subscription.
 package redis
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -22,6 +23,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // Client is a go-redis client, which runs every Redis command, so code that
@@ -71,6 +73,30 @@ func (c *Connections) Client(name string) (*Client, error) {
 	c.clients[name] = client
 
 	return client, nil
+}
+
+// application is what package redis reads from the application that a
+// context carries.
+type application interface {
+	Redis() *Connections
+}
+
+// Connection returns the client of the application's Redis connection
+// named name, one of the connections in config.Redis.Connections, such as
+// default:
+//
+//	views, err := redis.Connection(r, "default").Incr(r, "post:42:views").Result()
+//
+// Every call for a name returns the same client, which connects on its
+// first command. It panics when there's no connection named name, or when
+// the connection's URL is invalid.
+func Connection(ctx context.Context, name string) *Client {
+	client, err := scope.Get[application](ctx, "redis.Connection").Redis().Client(name)
+	if err != nil {
+		panic(err)
+	}
+
+	return client
 }
 
 // Close closes the clients, and their connections. A later Client makes a

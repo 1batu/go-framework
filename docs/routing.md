@@ -333,9 +333,12 @@ route.Get("/users/{user}", users.Show).Name("users.show")
 A handler then generates the route's URL, or redirects to it, by name:
 
 ```go
-import "github.com/laravel/go-framework/web"
+import (
+	"github.com/laravel/go-framework/urls"
+	"github.com/laravel/go-framework/web"
+)
 
-link, err := r.URLs().Route("users.show", "user", 7)
+link, err := urls.Route(r, "users.show", "user", 7)
 
 return web.RedirectRoute("users.show", "user", 7)
 ```

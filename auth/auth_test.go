@@ -244,13 +244,12 @@ func routes() func(route *routing.Router, cfg *config.Config) {
 			return web.Back()
 		})
 		route.Post("/forgot-password/flaky", func(r *web.Request) *web.Response {
-			mailer := r.Mailer()
 			err := auth.SendResetLinkWith(r, r.String("email"), func(ctx context.Context, user *User, link string) error {
 				if user.Name == "Broken" {
 					return errors.New("the mail provider is down")
 				}
 
-				return mailer.To(user).Queue(ctx, auth.ResetPasswordEmail{URL: link})
+				return mail.To(user).Queue(ctx, auth.ResetPasswordEmail{URL: link})
 			})
 			if err != nil {
 				return web.Fail(err)
@@ -412,7 +411,7 @@ func TestUpdatingThePasswordLogsOutOtherDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = app.Close() })
-	hashed, _ := app.Hasher().Make("secret")
+	hashed, _ := hash.Make(app.Context(t.Context()), "secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
 	if err := model.Create(app.Context(t.Context()), &user); err != nil {
 		t.Fatal(err)
@@ -564,7 +563,7 @@ func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = app.Close() })
-	hashed, _ := app.Hasher().Make("secret")
+	hashed, _ := hash.Make(app.Context(t.Context()), "secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
 	if err := model.Create(app.Context(t.Context()), &user); err != nil {
 		t.Fatal(err)
@@ -697,7 +696,7 @@ func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = app.Close() })
-	hashed, _ := app.Hasher().Make("secret")
+	hashed, _ := hash.Make(app.Context(t.Context()), "secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
 	if err := model.Create(app.Context(t.Context()), &user); err != nil {
 		t.Fatal(err)

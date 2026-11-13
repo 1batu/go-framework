@@ -55,7 +55,7 @@
 
 While building your web application, you may have work that takes too long to do while a user waits, such as transcoding an uploaded podcast or sending a batch of emails. Queues let you hand that work to a worker as a job, so your application responds right away and the worker does the work a moment later, in another process.
 
-A job is a struct whose fields are the job's data, with a `Handle` method that does the work. Your handler dispatches the job with `r.Queue()`, and a worker that you start with `go run . queue:work` runs it. Laravel can keep queued jobs in your database, Redis, Amazon SQS, or Laravel Cloud's managed queues, and your jobs are the same code on each.
+A job is a struct whose fields are the job's data, with a `Handle` method that does the work. Your handler dispatches the job with `queue.Dispatch`, and a worker that you start with `go run . queue:work` runs it. Laravel can keep queued jobs in your database, Redis, Amazon SQS, or Laravel Cloud's managed queues, and your jobs are the same code on each.
 
 For quick work that you can afford to lose in a crash, [`r.Background`](context.md#background-work) runs it in the same process without a queue. Some features queue their work for you: [mail](mail.md#queueing-mail) and [notifications](notifications.md#queueing-notifications) send from a worker when you call `Queue` in place of `Send`, and a [queued listener](events.md#queued-listeners) runs an event's listener on the queue.
 
@@ -179,10 +179,9 @@ func Ship(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	_, err = r.Queue().
-		OnQueue("orders.fifo").
+	_, err = queue.OnQueue("orders.fifo").
 		OnGroup(fmt.Sprintf("customer-%d", order.CustomerID)).
-		Dispatch(r.Context(), jobs.ShipOrder{OrderID: order.ID})
+		Dispatch(r, jobs.ShipOrder{OrderID: order.ID})
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -194,10 +193,9 @@ func Ship(r *web.Request) *web.Response {
 A FIFO queue drops a job whose deduplication ID matches another job's from the last five minutes. Each job gets a unique ID by default, so to keep a job from running twice, give it one with `DeduplicationID`:
 
 ```go
-_, err := r.Queue().
-	OnQueue("orders.fifo").
+_, err := queue.OnQueue("orders.fifo").
 	DeduplicationID(fmt.Sprintf("ship-order-%d", order.ID)).
-	Dispatch(r.Context(), jobs.ShipOrder{OrderID: order.ID})
+	Dispatch(r, jobs.ShipOrder{OrderID: order.ID})
 ```
 
 A FIFO queue can't delay a job, so dispatch delayed jobs to a standard queue. Other drivers ignore the group and the deduplication ID.
@@ -391,13 +389,14 @@ The queue records each debounce ID's latest dispatch in your [cache](cache.md), 
 <a name="dispatching-jobs"></a>
 ## Dispatching jobs
 
-Once you've written a job, dispatch it from the code that has the work to hand off. `r.Queue().Dispatch` pushes the job to the default connection. This handler creates a podcast, then queues it for processing:
+Once you've written a job, dispatch it from the code that has the work to hand off. `queue.Dispatch` pushes the job to the default connection. This handler creates a podcast, then queues it for processing:
 
 ```go
 package podcasts
 
 import (
 	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/web"
 
 	"app/jobs"
@@ -410,7 +409,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if _, err := r.Queue().Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID}); err != nil {
+	if _, err := queue.Dispatch(r, jobs.ProcessPodcast{PodcastID: podcast.ID}); err != nil {
 		return web.Fail(err)
 	}
 
@@ -418,22 +417,21 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-`Dispatch` returns the job's `queue.JobID`, the same ID that the [failed jobs](#failed-jobs) commands show. You may dispatch jobs from handlers, commands, and other jobs. Outside a request, use `app.Queue()`.
+`Dispatch` returns the job's `queue.JobID`, the same ID that the [failed jobs](#failed-jobs) commands show. You may dispatch jobs the same way from handlers, commands, and other jobs: a handler passes `r`, and a command or job passes the `ctx` it received.
 
 <a name="connections-queues-and-delays"></a>
 ### Connections, queues, and delays
 
-You may choose a job's connection and queue, and delay it. Each method returns a copy of the queue, so chain them before `Dispatch`:
+You may choose a job's connection and queue, and delay it. Start with `queue.OnConnection`, `queue.OnQueue`, or `queue.Delay`, and chain the others before `Dispatch`:
 
 ```go
-_, err := r.Queue().
-	Connection("reports").
+_, err := queue.OnConnection("reports").
 	OnQueue("podcasts").
 	Delay(10*time.Minute).
-	Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
+	Dispatch(r, jobs.ProcessPodcast{PodcastID: podcast.ID})
 ```
 
-The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead, which `OnQueue` overrides. `Connection` panics on a name that isn't in `cfg.Queue.Connections`.
+The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead, which `OnQueue` overrides. The dispatch panics when `OnConnection` names a connection that isn't in `cfg.Queue.Connections`.
 
 <a name="running-a-job-straight-away"></a>
 ### Running a job straight away
@@ -441,7 +439,7 @@ The `sync` connection runs jobs straight away, whatever their delay. To send eve
 To run a job now, in the current process, call `DispatchSync`:
 
 ```go
-err := r.Queue().DispatchSync(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
+err := queue.DispatchSync(r, jobs.ProcessPodcast{PodcastID: podcast.ID})
 ```
 
 The job runs as a worker would run it, through its middleware, and `DispatchSync` returns its error.
@@ -463,7 +461,7 @@ for i, id := range subscriberIDs {
 	notify[i] = jobs.NotifySubscriber{PodcastID: podcast.ID, SubscriberID: id}
 }
 
-if _, err := r.Queue().OnQueue("notifications").Bulk(r.Context(), notify...); err != nil {
+if _, err := queue.OnQueue("notifications").Bulk(r, notify...); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -482,7 +480,7 @@ err := db.Transaction(r, func(ctx context.Context) error {
 		return err
 	}
 
-	_, err := r.Queue().Dispatch(ctx, jobs.ProcessPodcast{PodcastID: podcast.ID})
+	_, err := queue.Dispatch(ctx, jobs.ProcessPodcast{PodcastID: podcast.ID})
 
 	return err
 })
@@ -617,23 +615,20 @@ import (
 	"context"
 	"errors"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/rate"
 )
 
-func MailRateLimit(app *laravel.App) queue.Middleware {
-	return func(ctx context.Context, next func(ctx context.Context) error) error {
-		_, err := rate.Attempt(ctx, app.Cache(), "mail", rate.PerSecond(14))
-		if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
-			return queue.Release(tooMany.RetryAfter)
-		}
-		if err != nil {
-			return err
-		}
-
-		return next(ctx)
+func MailRateLimit(ctx context.Context, next func(ctx context.Context) error) error {
+	_, err := rate.Attempt(ctx, "mail", rate.PerSecond(14))
+	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
+		return queue.Release(tooMany.RetryAfter)
 	}
+	if err != nil {
+		return err
+	}
+
+	return next(ctx)
 }
 ```
 
@@ -645,11 +640,11 @@ type SendNewsletter struct {
 }
 
 func (SendNewsletter) Middleware(app *laravel.App) []queue.Middleware {
-	return []queue.Middleware{SkipUnverifiedUsers, MailRateLimit(app)}
+	return []queue.Middleware{SkipUnverifiedUsers, MailRateLimit}
 }
 ```
 
-`Middleware` receives the application, as `Handle` does, so pass it to the middleware that need it. A middleware may also return `queue.Delete()` or `queue.Fail(err)` instead of calling `next`, and it may handle the error that `next` returns, such as by releasing the job instead of failing it.
+`Middleware` receives the application, as `Handle` does. A middleware may also return `queue.Delete()` or `queue.Fail(err)` instead of calling `next`, and it may handle the error that `next` returns, such as by releasing the job instead of failing it.
 
 <a name="job-chains"></a>
 ## Job chains
@@ -664,11 +659,11 @@ func Publish(r *web.Request) *web.Response {
 	}
 	id := int64(podcast)
 
-	_, err = r.Queue().Chain(
+	_, err = queue.NewChain(
 		jobs.ProcessPodcast{PodcastID: id},
 		jobs.OptimizePodcast{PodcastID: id},
 		jobs.ReleasePodcast{PodcastID: id},
-	).Dispatch(r.Context())
+	).Dispatch(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -677,7 +672,7 @@ func Publish(r *web.Request) *web.Response {
 }
 ```
 
-`Then` adds jobs to the end, so you may build a chain in steps when you only know its jobs at runtime. Each job keeps its own [options](#job-options), so it's retried on its own before the chain continues. The queue's `Connection` and `OnQueue` apply to every job in the chain, and its `Delay` to the first.
+`Then` adds jobs to the end, so you may build a chain in steps when you only know its jobs at runtime. Each job keeps its own [options](#job-options), so it's retried on its own before the chain continues. To choose where the chain goes, start it with `queue.OnConnection` or `queue.OnQueue`, as in `queue.OnQueue("podcasts").Chain(...)`. They apply to every job in the chain, and a `Delay` applies to the first.
 
 Make each job in a chain safe to run twice. If a job succeeds but the worker can't dispatch the next one, the worker retries the job.
 
@@ -720,9 +715,9 @@ func (c PodcastFailed) Catch(ctx context.Context, app *laravel.App, batch *queue
 ```
 
 ```go
-_, err := r.Queue().Chain(jobs.ProcessPodcast{PodcastID: id}, jobs.OptimizePodcast{PodcastID: id}).
+_, err := queue.NewChain(jobs.ProcessPodcast{PodcastID: id}, jobs.OptimizePodcast{PodcastID: id}).
 	Catch(jobs.PodcastFailed{PodcastID: id}).
-	Dispatch(r.Context())
+	Dispatch(r)
 ```
 
 A chain's callback receives a nil batch. The worker calls it once and logs its error without retrying it, so for work that must happen, or that takes a while, dispatch a job from the callback.
@@ -734,7 +729,7 @@ If you [retry the failed job](#failed-jobs) and the retry succeeds, the chain co
 
 Say a user uploads a CSV file of 300 contacts. You may split the import into jobs of 100 rows each, run them in parallel, and mark the import as complete once they've all run. A batch is a group of jobs like these, which run in parallel on your workers and which you track as one. When the batch's jobs have run, the worker calls the callbacks you gave the batch.
 
-Pass the jobs to `Batch` and dispatch it. This handler starts the import, where `ImportCsv` is a job that imports a range of rows:
+Pass the jobs to `queue.NewBatch` and dispatch it. This handler starts the import, where `ImportCsv` is a job that imports a range of rows:
 
 ```go
 func Start(r *web.Request) *web.Response {
@@ -744,7 +739,7 @@ func Start(r *web.Request) *web.Response {
 	}
 	importID := int64(id)
 
-	batchID, err := r.Queue().Batch(
+	batchID, err := queue.NewBatch(
 		jobs.ImportCsv{ImportID: importID, From: 1, To: 100},
 		jobs.ImportCsv{ImportID: importID, From: 101, To: 200},
 		jobs.ImportCsv{ImportID: importID, From: 201, To: 300},
@@ -752,7 +747,7 @@ func Start(r *web.Request) *web.Response {
 		Name("Import CSV").
 		Then(jobs.ImportFinished{ImportID: importID}).
 		Catch(jobs.ImportFinished{ImportID: importID}).
-		Dispatch(r.Context())
+		Dispatch(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -842,21 +837,20 @@ The batch shows its counts as they are when the worker calls the callback. You m
 A batch may hold [chains](#job-chains). Each chain's jobs run one after another, in parallel with the batch's other jobs:
 
 ```go
-q := r.Queue()
-_, err := q.Batch(
-	q.Chain(jobs.ReleasePodcast{PodcastID: 1}, jobs.SendReleaseNotification{PodcastID: 1}),
-	q.Chain(jobs.ReleasePodcast{PodcastID: 2}, jobs.SendReleaseNotification{PodcastID: 2}),
-).Then(jobs.ReleaseFinished{}).Dispatch(r.Context())
+_, err := queue.NewBatch(
+	queue.NewChain(jobs.ReleasePodcast{PodcastID: 1}, jobs.SendReleaseNotification{PodcastID: 1}),
+	queue.NewChain(jobs.ReleasePodcast{PodcastID: 2}, jobs.SendReleaseNotification{PodcastID: 2}),
+).Then(jobs.ReleaseFinished{}).Dispatch(r)
 ```
 
 A batch may also be a step of a chain. The chain continues when every job of the batch has run, unless the batch is cancelled:
 
 ```go
-_, err := q.Chain(
+_, err := queue.NewChain(
 	jobs.FlushPodcastCache{},
-	q.Batch(jobs.ReleasePodcast{PodcastID: 1}, jobs.ReleasePodcast{PodcastID: 2}),
-	q.Batch(jobs.SendReleaseNotification{PodcastID: 1}, jobs.SendReleaseNotification{PodcastID: 2}),
-).Dispatch(r.Context())
+	queue.NewBatch(jobs.ReleasePodcast{PodcastID: 1}, jobs.ReleasePodcast{PodcastID: 2}),
+	queue.NewBatch(jobs.SendReleaseNotification{PodcastID: 1}, jobs.SendReleaseNotification{PodcastID: 2}),
+).Dispatch(r)
 ```
 
 <a name="adding-jobs-and-cancelling-batches"></a>
@@ -880,16 +874,16 @@ func (j SplitImport) Handle(ctx context.Context, app *laravel.App) error {
 }
 ```
 
-The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.CancelBatch()`: the worker skips the batch's jobs that haven't run yet, and its `Then` callbacks never run. Outside a job, call `app.Queue().CancelBatch(ctx, batchID)`.
+The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.CancelBatch()`: the worker skips the batch's jobs that haven't run yet, and its `Then` callbacks never run. Outside a job, call `queue.From(ctx).CancelBatch(ctx, batchID)`.
 
 <a name="inspecting-batches"></a>
 ### Inspecting batches
 
-`FindBatch` reads a batch by its ID, so you may show its progress. It reports false when the batch doesn't exist:
+`FindBatch` reads a batch by its ID, so you may show its progress. It's a method of the application's queue, which `queue.From` returns. It reports false when the batch doesn't exist:
 
 ```go
 func Show(r *web.Request) *web.Response {
-	batch, ok, err := r.Queue().FindBatch(r.Context(), queue.BatchID(r.PathValue("batch")))
+	batch, ok, err := queue.From(r).FindBatch(r, queue.BatchID(r.PathValue("batch")))
 	switch {
 	case err != nil:
 		return web.Fail(err)
@@ -909,7 +903,7 @@ A `*queue.Batch` encodes as JSON. Its fields include `TotalJobs`, `PendingJobs`,
 When a job of a batch fails for good, the worker cancels the batch, calls its `Catch` callbacks, and skips the jobs that haven't run yet. To keep a batch running after a failure, call `AllowFailures`:
 
 ```go
-_, err := r.Queue().Batch(importJobs...).AllowFailures().Catch(jobs.ImportFinished{ImportID: importID}).Dispatch(r.Context())
+_, err := queue.NewBatch(importJobs...).AllowFailures().Catch(jobs.ImportFinished{ImportID: importID}).Dispatch(r)
 ```
 
 A batch that allows failures calls its `Catch` callbacks after its first failure, and calls its `Then` callbacks only once a retry of each failed job succeeds. To retry every failed job of a batch, pass the batch's ID to `queue:retry-batch`. A batch that doesn't allow failures was cancelled at its first failure, so it can't be retried this way:
@@ -1033,7 +1027,7 @@ go run . queue:continue database:emails
 To see how far behind your workers are, count a queue's jobs with `Sizes`, such as in a command that alerts you when a queue backs up:
 
 ```go
-sizes, ok, err := app.Queue().Sizes(ctx, "database", "emails")
+sizes, ok, err := queue.From(ctx).Sizes(ctx, "database", "emails")
 if err != nil {
 	return err
 }
@@ -1219,7 +1213,7 @@ func TestImportedPodcastsAreProcessed(t *testing.T) {
 	options.Config.Queue.Default = "database"
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 
-	if _, err := client.App().Queue().Dispatch(t.Context(), jobs.ProcessPodcast{PodcastID: 42}); err != nil {
+	if _, err := queue.Dispatch(client.Context(), jobs.ProcessPodcast{PodcastID: 42}); err != nil {
 		t.Fatal(err)
 	}
 

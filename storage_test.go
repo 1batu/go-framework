@@ -12,6 +12,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
@@ -29,7 +30,7 @@ func storageApp(t *testing.T, change ...func(cfg *config.Config)) *laraveltest.C
 		Routes: laravel.Routes{
 			API: func(route *routing.Router, _ *config.Config) {
 				route.Post("/avatar", func(r *web.Request) *web.Response {
-					path, err := r.File("avatar").Store(r.Context(), r.Storage().Disk("public"), "avatars")
+					path, err := r.File("avatar").Store(r, storage.From(r).Disk("public"), "avatars")
 					if err != nil {
 						return web.Fail(err)
 					}
@@ -38,7 +39,7 @@ func storageApp(t *testing.T, change ...func(cfg *config.Config)) *laraveltest.C
 				})
 				route.Post("/avatar/{user}", func(r *web.Request) *web.Response {
 					avatar := r.File("avatar")
-					path, err := avatar.StoreAs(r.Context(), r.Storage().Disk("public"), "avatars/", r.PathValue("user")+"."+avatar.Extension())
+					path, err := avatar.StoreAs(r, storage.From(r).Disk("public"), "avatars/", r.PathValue("user")+"."+avatar.Extension())
 					if err != nil {
 						return web.Fail(err)
 					}
@@ -46,10 +47,10 @@ func storageApp(t *testing.T, change ...func(cfg *config.Config)) *laraveltest.C
 					return web.Text(path)
 				})
 				route.Get("/invoice", func(r *web.Request) *web.Response {
-					return web.DiskDownload(r.Storage(), "invoices/1.pdf", "Invoice.pdf")
+					return web.DiskDownload(storage.From(r), "invoices/1.pdf", "Invoice.pdf")
 				})
 				route.Get("/invoice/temporary", func(r *web.Request) *web.Response {
-					link, err := r.Storage().TemporaryURL(r.Context(), "invoices/1.pdf", time.Minute)
+					link, err := storage.From(r).TemporaryURL(r, "invoices/1.pdf", time.Minute)
 					if err != nil {
 						return web.Fail(err)
 					}
@@ -57,7 +58,7 @@ func storageApp(t *testing.T, change ...func(cfg *config.Config)) *laraveltest.C
 					return web.Text(link)
 				})
 				route.Get("/upload-url", func(r *web.Request) *web.Response {
-					upload, err := r.Storage().TemporaryUploadURL(r.Context(), "incoming/video.mp4", time.Minute)
+					upload, err := storage.From(r).TemporaryUploadURL(r, "incoming/video.mp4", time.Minute)
 					if err != nil {
 						return web.Fail(err)
 					}
@@ -207,4 +208,28 @@ func TestFakeS3Disks(t *testing.T) {
 	}
 	client.Get("/s3/exports/orders.csv").AssertOK().AssertSee("id\n1\n")
 	disk.AssertContents("exports/orders.csv", "id\n1\n")
+}
+
+type archiveReport struct{}
+
+func (archiveReport) Handle(ctx context.Context, _ *laravel.App) error {
+	return storage.From(ctx).Put(ctx, "reports/job.csv", []byte("from the job"))
+}
+
+func TestDisksAreReachedFromAJobAndATestsContext(t *testing.T) {
+	options := laravel.Options{Config: laraveltest.Config(), Jobs: []any{archiveReport{}}}
+	client := laraveltest.New(t, options, laraveltest.FakeDisk("local", "public"))
+	ctx := client.Context()
+
+	client.Attempt(archiveReport{}).AssertSucceeded()
+	if err := storage.From(ctx).Disk("public").Put(ctx, "avatars/1.png", png); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Disk("local").AssertContents("reports/job.csv", "from the job")
+	client.Disk("public").AssertContents("avatars/1.png", string(png))
+	link, err := storage.From(ctx).Disk("public").URL(ctx, "avatars/1.png")
+	if err != nil || link != "http://localhost/storage/avatars/1.png" {
+		t.Errorf("URL outside a request = %q, %v, want the file at APP_URL", link, err)
+	}
 }

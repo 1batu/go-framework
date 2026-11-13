@@ -10,9 +10,10 @@
 //		return user.IsStaff || rand.N(100) == 0, nil
 //	})
 //
-// Handlers check features through r.Features(), naming the scope:
+// [For] checks a feature for a scope, with the context of a request, job,
+// command, or test, which carries the application's features:
 //
-//	active, err := r.Features().For(user).Active(r.Context(), features.NewAPI)
+//	active, err := feature.For(user).Active(r, features.NewAPI)
 //
 // A feature's value is a bool, or a rich value of any type that
 // encoding/json encodes, such as a button's color. The zero value is
@@ -52,7 +53,7 @@ func KeyOf(kind string, id any) string {
 //		return false, nil
 //	})
 //
-// [Features.Active] and the other methods of [Features] check them.
+// [Active] and the package's other functions without a scope check them.
 type Global struct{}
 
 func (Global) FeatureScope() string {
@@ -126,7 +127,7 @@ func (f *Flag[S, V]) ForGuests() *Flag[S, V] {
 
 // A Definition is a [Flag] whose types are erased, so an application can
 // list all of its features in laravel.Options.Features, and find one by
-// name with [Features.Find]. Only Flag implements it.
+// name with [Find]. Only Flag implements it.
 type Definition interface {
 	// Name returns the name the store keeps the feature's values under.
 	Name() string

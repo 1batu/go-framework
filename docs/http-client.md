@@ -32,22 +32,23 @@
 
 Most applications call other services' APIs, to fetch a user's GitHub profile, charge a card through a payment provider, or post to a customer's webhook. Laravel's HTTP client gives every request a timeout, retries a request when you ask it to, and turns failures into errors you can return with `web.Fail`. In your tests, you may fake every response, so your test suite never touches the network.
 
-The client is in the `httpclient` package and is built on `net/http`. A handler reaches the application's client with `r.HTTP()`, and a command or a job with `app.HTTP()`.
+The client is in the `httpclient` package and is built on `net/http`. Each request goes through the application's client, which the context you send it with carries: a handler passes `r`, and a job, listener, or command passes the `ctx` it received. That's how your [settings](#configuring-the-client) and your tests' [fakes](#testing) reach every request.
 
 <a name="making-requests"></a>
 ## Making requests
 
-To make a request, chain any options on the client, then send it with `Get`, `Post`, `Put`, `Patch`, `Delete`, or `Head`. Each takes the context and the URL:
+To make a request, send it with `Get`, `Post`, `Put`, `Patch`, `Delete`, or `Head`, or chain options first. Each takes the context and the URL:
 
 ```go
 package profiles
 
 import (
+	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/web"
 )
 
 func Show(r *web.Request) *web.Response {
-	res, err := r.HTTP().Get(r.Context(), "https://api.github.com/users/taylorotwell")
+	res, err := httpclient.Get(r, "https://api.github.com/users/taylorotwell")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -93,27 +94,25 @@ if err := res.JSON(&user); err != nil {
 To send a JSON body, use `JSON`, which takes any value that `encoding/json/v2` can encode:
 
 ```go
-res, err := r.HTTP().
-	JSON(map[string]string{"name": "Steve", "role": "Network Administrator"}).
-	Post(r.Context(), "https://example.com/users")
+res, err := httpclient.JSON(map[string]string{"name": "Steve", "role": "Network Administrator"}).
+	Post(r, "https://example.com/users")
 ```
 
 To add query parameters, pass `Query` a `url.Values`. Each call adds to the parameters, after any already in the URL:
 
 ```go
-res, err := r.HTTP().
-	Query(url.Values{"name": {"Taylor"}, "page": {"2"}}).
-	Get(r.Context(), "https://example.com/users")
+res, err := httpclient.Query(url.Values{"name": {"Taylor"}, "page": {"2"}}).
+	Get(r, "https://example.com/users")
 ```
 
 To send a form instead of JSON, use `Form`. For a raw body of any content type, use `Body`. To send a file from disk without reading it into memory, use `BodyFile`, whose relative paths are relative to your application's base path:
 
 ```go
-res, err := r.HTTP().Form(url.Values{"name": {"Sara"}, "role": {"Privacy Consultant"}}).Post(ctx, "https://example.com/users")
+res, err := httpclient.Form(url.Values{"name": {"Sara"}, "role": {"Privacy Consultant"}}).Post(r, "https://example.com/users")
 
-res, err = r.HTTP().Body([]byte("Remember the milk."), "text/plain").Put(ctx, "https://example.com/notes/1")
+res, err = httpclient.Body([]byte("Remember the milk."), "text/plain").Put(r, "https://example.com/notes/1")
 
-res, err = r.HTTP().BodyFile("storage/app/backup.zip", "application/zip").Put(ctx, "https://example.com/backups/latest")
+res, err = httpclient.BodyFile("storage/app/backup.zip", "application/zip").Put(r, "https://example.com/backups/latest")
 ```
 
 <a name="attaching-files"></a>
@@ -122,10 +121,9 @@ res, err = r.HTTP().BodyFile("storage/app/backup.zip", "application/zip").Put(ct
 To upload files as a multipart form, give `Attach` the form field's name and an `httpclient.Attachment`. The client sends any `Form` fields alongside the files:
 
 ```go
-res, err := r.HTTP().
-	Attach("report", httpclient.AttachFile("storage/app/reports/q3.pdf")).
+res, err := httpclient.Attach("report", httpclient.AttachFile("storage/app/reports/q3.pdf")).
 	Form(url.Values{"quarter": {"Q3"}}).
-	Post(r.Context(), "https://example.com/reports")
+	Post(r, "https://example.com/reports")
 ```
 
 `httpclient.AttachFile` streams a file from disk, and resolves a relative path against your application's base path. `httpclient.AttachData(data, "avatar.png")` sends contents you already have in memory, with the file name to send. The client guesses each file's content type from its name. To send another name or content type, use `As` and `WithMime`:
@@ -147,7 +145,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	_, err := r.HTTP().EnsureSuccessful().Attach("photo", form.Photo.Attachment()).Post(r.Context(), "https://storage.example.com/photos")
+	_, err := httpclient.EnsureSuccessful().Attach("photo", form.Photo.Attachment()).Post(r, "https://storage.example.com/photos")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -164,11 +162,10 @@ Send the file while you handle the request it came with, not from a job or `r.Ba
 To add a header, use `Header`. To add several at once, use `Headers`. Each header replaces any earlier header with the same name:
 
 ```go
-res, err := r.HTTP().
-	Headers(map[string]string{"X-Tenant": "acme", "X-Locale": "en"}).
+res, err := httpclient.Headers(map[string]string{"X-Tenant": "acme", "X-Locale": "en"}).
 	Header("Idempotency-Key", "user-1234").
 	JSON(map[string]string{"name": "Taylor"}).
-	Post(r.Context(), "https://example.com/users")
+	Post(r, "https://example.com/users")
 ```
 
 To say what content type you expect back, use `Accept`, or `AcceptJSON` for JSON.
@@ -184,7 +181,7 @@ type Handlers struct {
 }
 
 func (h Handlers) Show(r *web.Request) *web.Response {
-	res, err := r.HTTP().Token(h.GitHubToken).Get(r.Context(), "https://api.github.com/user")
+	res, err := httpclient.Token(h.GitHubToken).Get(r, "https://api.github.com/user")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -196,7 +193,7 @@ func (h Handlers) Show(r *web.Request) *web.Response {
 For HTTP basic authentication, use `BasicAuth`:
 
 ```go
-res, err := r.HTTP().BasicAuth("taylor@laravel.com", "secret").Get(r.Context(), "https://example.com/user")
+res, err := httpclient.BasicAuth("taylor@laravel.com", "secret").Get(r, "https://example.com/user")
 ```
 
 <a name="base-urls-and-reusable-clients"></a>
@@ -205,18 +202,18 @@ res, err := r.HTTP().BasicAuth("taylor@laravel.com", "secret").Get(r.Context(), 
 When you call the same API from several places, configure it once. Each option returns a new client and leaves the one you called it on as it was, so a configured client is a template that every request to the API starts from. Set its base URL, token, and other options, then send requests from it. The client resolves relative URLs against the base URL:
 
 ```go
-func github(r *web.Request, token string) *httpclient.Client {
-	return r.HTTP().BaseURL("https://api.github.com").Token(token).AcceptJSON().EnsureSuccessful()
+func github(token string) *httpclient.Client {
+	return httpclient.BaseURL("https://api.github.com").Token(token).AcceptJSON().EnsureSuccessful()
 }
 
 func (h Handlers) Dashboard(r *web.Request) *web.Response {
-	api := github(r, h.GitHubToken)
+	api := github(h.GitHubToken)
 
-	user, err := api.Get(r.Context(), "/user")
+	user, err := api.Get(r, "/user")
 	if err != nil {
 		return web.Fail(err)
 	}
-	repos, err := api.Query(url.Values{"per_page": {"100"}}).Get(r.Context(), "/user/repos")
+	repos, err := api.Query(url.Values{"per_page": {"100"}}).Get(r, "/user/repos")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -225,7 +222,7 @@ func (h Handlers) Dashboard(r *web.Request) *web.Response {
 }
 ```
 
-A client is safe to share between goroutines, so you may also build one when your application starts, from `app.HTTP()`, and keep it in a struct of your own. Start it from the application's client, rather than from `httpclient.New`, so fakes still answer its requests in your [tests](#testing).
+A client is safe to share between goroutines, so you may also build one when your application starts, such as in your [services](structure.md#the-services-directory), and keep it in a struct of your own. Start it from a function of the `httpclient` package, as `github` does, rather than from `httpclient.New`. Its requests then go through the application's client in the context you send them with, so fakes still answer them in your [tests](#testing).
 
 <a name="url-parameters"></a>
 ### URL parameters
@@ -233,9 +230,8 @@ A client is safe to share between goroutines, so you may also build one when you
 Don't build a URL from user input with `fmt.Sprintf`, because a value such as `../admin` changes the path you request. Write `{name}` placeholders in the URL instead, and give their values to `URLParameters` as names and values in pairs. The client encodes each value as a single path segment:
 
 ```go
-res, err := r.HTTP().
-	URLParameters("owner", "laravel", "repo", "framework").
-	Get(r.Context(), "https://api.github.com/repos/{owner}/{repo}")
+res, err := httpclient.URLParameters("owner", "laravel", "repo", "framework").
+	Get(r, "https://api.github.com/repos/{owner}/{repo}")
 ```
 
 To insert a value without encoding it, such as a whole base URL, write `{+name}`.
@@ -246,7 +242,7 @@ To insert a value without encoding it, such as a whole base URL, write `{+name}`
 By default, a request waits up to 30 seconds for its whole response, and up to 10 seconds to connect. To change the limit, use `Timeout`:
 
 ```go
-res, err := r.HTTP().Timeout(3*time.Second).Get(r.Context(), "https://example.com")
+res, err := httpclient.Timeout(3*time.Second).Get(r, "https://example.com")
 ```
 
 A request that times out returns a `*httpclient.ConnectionError`, whose `Timeout()` method returns `true`. To wait longer to connect, use `ConnectTimeout`. The request also stops when its context ends, such as when the visitor leaves.
@@ -257,14 +253,12 @@ A request that times out returns a `*httpclient.ConnectionError`, whose `Timeout
 Services sometimes fail for a moment, such as during a deploy or under heavy load, and the same request succeeds a second later. To try a request again when it can't connect, or when it gets a status outside 2xx, use `Retry`. Give it the number of attempts to make, and how long to wait between them. With several waits, it waits each in turn and then repeats the last:
 
 ```go
-res, err := r.HTTP().
-	JSON(map[string]string{"event": "order.shipped"}).
+res, err := httpclient.JSON(map[string]string{"event": "order.shipped"}).
 	Retry(3, 100*time.Millisecond).
-	Post(r.Context(), "https://example.com/webhooks")
+	Post(r, "https://example.com/webhooks")
 
-res, err = r.HTTP().
-	Retry(5, 100*time.Millisecond, 200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond).
-	Get(r.Context(), "https://example.com")
+res, err = httpclient.Retry(5, 100*time.Millisecond, 200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond).
+	Get(r, "https://example.com")
 ```
 
 When every attempt fails, the request returns the last attempt's error.
@@ -275,13 +269,12 @@ When every attempt fails, the request returns the last attempt's error.
 To choose which failures to retry, use `RetryWhen`. Its function receives the failed attempt's error and the attempt's number, counting from 1. This request retries only when it can't connect:
 
 ```go
-res, err := r.HTTP().
-	Retry(3, 100*time.Millisecond).
+res, err := httpclient.Retry(3, 100*time.Millisecond).
 	RetryWhen(func(err error, attempt int) bool {
 		var failed *httpclient.ConnectionError
 		return errors.As(err, &failed)
 	}).
-	Get(r.Context(), "https://example.com")
+	Get(r, "https://example.com")
 ```
 
 <a name="error-handling"></a>
@@ -290,7 +283,7 @@ res, err := r.HTTP().
 A 4xx or 5xx response isn't an error by itself. To treat one as an error, call `EnsureSuccessful` on the client. Sending then returns a `*httpclient.StatusError` for any status outside 2xx:
 
 ```go
-res, err := r.HTTP().EnsureSuccessful().Get(r.Context(), "https://api.github.com/users/taylorotwell")
+res, err := httpclient.EnsureSuccessful().Get(r, "https://api.github.com/users/taylorotwell")
 ```
 
 You may also call `res.EnsureSuccessful()` on a response you already have. These are the errors the client returns:
@@ -305,7 +298,7 @@ You may also call `res.EnsureSuccessful()` on a response you already have. These
 To handle particular failures, match the error with `errors.As`:
 
 ```go
-res, err := r.HTTP().EnsureSuccessful().Get(r.Context(), "https://api.github.com/users/taylorotwell")
+res, err := httpclient.EnsureSuccessful().Get(r, "https://api.github.com/users/taylorotwell")
 
 var failed *httpclient.ConnectionError
 var status *httpclient.StatusError
@@ -335,10 +328,10 @@ var repo, release *httpclient.Response
 var repoErr, releaseErr error
 var requests sync.WaitGroup
 requests.Go(func() {
-	repo, repoErr = r.HTTP().Get(r.Context(), "https://api.github.com/repos/laravel/framework")
+	repo, repoErr = httpclient.Get(r, "https://api.github.com/repos/laravel/framework")
 })
 requests.Go(func() {
-	release, releaseErr = r.HTTP().Get(r.Context(), "https://api.github.com/repos/laravel/framework/releases/latest")
+	release, releaseErr = httpclient.Get(r, "https://api.github.com/repos/laravel/framework/releases/latest")
 })
 requests.Wait()
 
@@ -360,7 +353,7 @@ for i, org := range orgs {
 	requests.Go(func() {
 		slots <- struct{}{}
 		defer func() { <-slots }()
-		responses[i], errs[i] = r.HTTP().URLParameters("org", org).Get(r.Context(), "https://api.github.com/orgs/{org}")
+		responses[i], errs[i] = httpclient.URLParameters("org", org).Get(r, "https://api.github.com/orgs/{org}")
 	})
 }
 requests.Wait()
@@ -372,13 +365,13 @@ requests.Wait()
 Sending a request reads the whole body into memory. For a large download, or an API that answers in pieces, such as an AI model that streams its reply, use `Stream` instead. It takes the method too, and returns the standard `*http.Response` as soon as the headers arrive, so you read its body as it comes in. Close the body once you're done. This writes a large export to your [`local` disk](filesystem.md) without holding all of it in memory:
 
 ```go
-res, err := r.HTTP().EnsureSuccessful().Stream(r.Context(), http.MethodGet, "https://example.com/exports/orders.csv")
+res, err := httpclient.EnsureSuccessful().Stream(r, http.MethodGet, "https://example.com/exports/orders.csv")
 if err != nil {
 	return web.Fail(err)
 }
 defer res.Body.Close()
 
-if err := r.Storage().Disk("local").WriteStream(r.Context(), "exports/orders.csv", res.Body); err != nil {
+if err := storage.From(r).Disk("local").WriteStream(r, "exports/orders.csv", res.Body); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -392,15 +385,14 @@ Many AI APIs stream their replies as [server-sent events](https://developer.mozi
 
 ```go
 func (h Handlers) Chat(r *web.Request) *web.Response {
-	res, err := r.HTTP().
-		Token(h.OpenAIKey).
+	res, err := httpclient.Token(h.OpenAIKey).
 		JSON(map[string]any{
 			"model":    "gpt-4o-mini",
 			"stream":   true,
 			"messages": []map[string]string{{"role": "user", "content": "Write a haiku about Go."}},
 		}).
 		EnsureSuccessful().
-		Stream(r.Context(), http.MethodPost, "https://api.openai.com/v1/chat/completions")
+		Stream(r, http.MethodPost, "https://api.openai.com/v1/chat/completions")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -483,7 +475,7 @@ For options such as a proxy, a private certificate authority, or a client certif
 transport := http.DefaultTransport.(*http.Transport).Clone()
 transport.TLSClientConfig = &tls.Config{RootCAs: pool}
 
-api := app.HTTP().Transport(transport).CheckRedirect(func(*http.Request, []*http.Request) error {
+api := httpclient.Transport(transport).CheckRedirect(func(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 })
 ```
@@ -526,7 +518,7 @@ func TestShowsAGitHubProfile(t *testing.T) {
 }
 ```
 
-Each application has its own fake, so tests that run in parallel never share one.
+Each application has its own fake, so tests that run in parallel never share one. The fake also answers requests that your test sends itself with `client.Context()`, such as by calling a job's `Handle` or a function of your own.
 
 To fake specific URLs, pass URL patterns to `Respond`. A pattern may match anywhere in the URL, and `*` matches anything. Each request gets the answer of the first pattern that matches it. `httpclienttest.Status`, `Text`, and `JSON` make a response, and `WithStatus`, `WithHeader`, and `WithBody` change it:
 

@@ -68,7 +68,7 @@ type Recipient interface {
 // attachments. A mailable's Build method returns one, and a Message is a
 // [Mailable] too, for an email that needs no type of its own:
 //
-//	err := app.Mailer().To(mail.Address{Email: "ops@example.com"}).Send(ctx, mail.Message{
+//	err := mail.To(mail.Address{Email: "ops@example.com"}).Send(ctx, mail.Message{
 //		Subject: "Import finished",
 //		Text:    "The nightly import finished.",
 //	})

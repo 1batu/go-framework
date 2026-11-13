@@ -14,7 +14,7 @@ import (
 // Auth renders what it wraps only for a logged-in user:
 //
 //	@view.Auth() {
-//		<a href={ view.Route(ctx, "dashboard") }>Dashboard</a>
+//		<a href={ urls.Route(ctx, "dashboard") }>Dashboard</a>
 //	}
 func Auth() templ.Component {
 	return when("Auth", func(ctx context.Context) (bool, error) { return loggedIn(ctx), nil })
@@ -23,7 +23,7 @@ func Auth() templ.Component {
 // Guest renders what it wraps only for a guest:
 //
 //	@view.Guest() {
-//		<a href={ view.Route(ctx, "login") }>Log in</a>
+//		<a href={ urls.Route(ctx, "login") }>Log in</a>
 //	}
 func Guest() templ.Component {
 	return when("Guest", func(ctx context.Context) (bool, error) { return !loggedIn(ctx), nil })
@@ -33,7 +33,7 @@ func Guest() templ.Component {
 // ability decides, as auth.Can reports:
 //
 //	@view.Can(policies.UpdatePost(&post)) {
-//		<a href={ view.Route(ctx, "posts.edit", "post", post.ID) }>Edit</a>
+//		<a href={ urls.Route(ctx, "posts.edit", "post", post.ID) }>Edit</a>
 //	}
 //
 // An ability that fails, such as with a failed query, fails the render.

@@ -8,7 +8,7 @@ import (
 )
 
 func generator() *Generator {
-	routes := map[string]Route{
+	routes := map[string]NamedRoute{
 		"home":        {URI: "/"},
 		"users.show":  {URI: "/users/{user}"},
 		"archive":     {URI: "/archive/{year?}/{month?}"},
@@ -20,7 +20,7 @@ func generator() *Generator {
 	return &Generator{
 		Root: "http://localhost",
 		Key:  "base64:2fl+Ktvkfl+Fuz4Qp/A75G2RTiWVA/ZoKZvp6fiiM10=",
-		Lookup: func(name string) (Route, bool) {
+		Lookup: func(name string) (NamedRoute, bool) {
 			route, ok := routes[name]
 			return route, ok
 		},

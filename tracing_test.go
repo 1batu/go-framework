@@ -21,11 +21,14 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/httpclienttest"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/tracing"
 	"github.com/laravel/go-framework/web"
@@ -97,10 +100,10 @@ func TestARequestIsASpanWithTheWorkItDoesInside(t *testing.T) {
 				if err != nil {
 					return web.Fail(err)
 				}
-				if _, _, err := r.Cache().Get[string](r.Context(), "post:7"); err != nil {
+				if _, _, err := cache.Get[string](r, "post:7"); err != nil {
 					return web.Fail(err)
 				}
-				if _, err := r.HTTP().Get(r.Context(), "https://api.example.com/posts/7?key=secret"); err != nil {
+				if _, err := httpclient.Get(r, "https://api.example.com/posts/7?key=secret"); err != nil {
 					return web.Fail(err)
 				}
 
@@ -276,7 +279,7 @@ func TestAJobContinuesTheTraceThatDispatchedIt(t *testing.T) {
 		options.Jobs = []any{tracedJob{}}
 		options.Routes.Web = func(route *routing.Router, _ *config.Config) {
 			route.Post("/reports", func(r *web.Request) *web.Response {
-				if _, err := r.Queue().Chain(tracedJob{}, tracedJob{Fail: true}).Dispatch(r.Context()); err != nil {
+				if _, err := queue.NewChain(tracedJob{}, tracedJob{Fail: true}).Dispatch(r); err != nil {
 					return web.Fail(err)
 				}
 

@@ -30,10 +30,10 @@
 
 Most applications email their users, such as an order confirmation when an order ships or a link that resets a forgotten password. With package `mail`, you describe each kind of email as a mailable, a type whose `Build` method returns the message to send, with a [templ](views.md) view as its body. Then you send it through Resend, Amazon SES, an SMTP server, or a transport of your own.
 
-Laravel renders the view, generates a plain text version of it, and hands the email to the mailer's transport. A handler sends with `r.Mailer()`:
+Laravel renders the view, generates a plain text version of it, and hands the email to the mailer's transport. Name the recipients with `mail.To`, and send with the `ctx` you have: `r` in a handler, or the `ctx` that a job or command received:
 
 ```go
-err := r.Mailer().To(customer).Send(r.Context(), mails.OrderShipped{Order: order})
+err := mail.To(customer).Send(r, mails.OrderShipped{Order: order})
 ```
 
 <a name="configuration"></a>
@@ -69,7 +69,7 @@ The `log` mailer is the default, so a new application sends nothing until you ch
 To send one email through a mailer other than the default, such as `ses`, call `Use` first:
 
 ```go
-err := r.Mailer().Use("ses").To(customer).Send(r.Context(), mails.OrderShipped{Order: order})
+err := mail.Use("ses").To(customer).Send(r, mails.OrderShipped{Order: order})
 ```
 
 <a name="resend"></a>
@@ -216,7 +216,7 @@ The mailable's fields are what the email needs to know, so the code that sends i
 A message is a mailable too, so an email that needs no type of its own may be a `mail.Message`. A command that imports data could report that it finished:
 
 ```go
-err := app.Mailer().To(mail.Address{Email: "ops@example.com"}).Send(ctx, mail.Message{
+err := mail.To(mail.Address{Email: "ops@example.com"}).Send(ctx, mail.Message{
 	Subject: "Import finished",
 	Text:    "The nightly import finished.",
 })
@@ -235,7 +235,7 @@ import (
 	"strconv"
 
 	"github.com/laravel/go-framework/mail"
-	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/urls"
 
 	"app/models"
 )
@@ -247,14 +247,14 @@ templ orderShipped(order models.Order) {
 		@mail.Panel() {
 			Arriving { order.ETA }
 		}
-		if link, err := view.Route(ctx, "orders.show", "order", order.ID); err == nil {
+		if link, err := urls.Route(ctx, "orders.show", "order", order.ID); err == nil {
 			@mail.Button("Track your order", link)
 		}
 	}
 }
 ```
 
-Mail views render without a request, since email often sends from a command. `view.URL` and `view.Route` work in them, with URLs rooted at `APP_URL`, and so does `config.From(ctx)`. The helpers that read the request, such as `view.Old`, `view.CSRFField`, and `view.Vite`, panic in a mail view.
+Mail views render without a request, since email often sends from a job or a command. `urls.Route` and `urls.To` work in them, with URLs rooted at `APP_URL` even when a handler sends the email, and so does `config.From(ctx)`. The helpers that read the request, such as `view.Old`, `view.CSRFField`, and `view.Vite`, panic in a mail view.
 
 To show your logo in the header, set `MAIL_LOGO_URL` to a public URL. Use a PNG 64 pixels tall and at most 400 pixels wide, because Gmail and Outlook don't show SVG images.
 
@@ -313,7 +313,7 @@ package mails
 
 import (
 	"github.com/laravel/go-framework/mail"
-	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/urls"
 )
 
 templ layout() {
@@ -324,7 +324,7 @@ templ layout() {
 
 templ footer() {
 	@mail.Footer() {
-		Acme Inc. · <a href={ templ.SafeURL(view.URL(ctx, "/settings/email")) }>Email preferences</a>
+		Acme Inc. · <a href={ templ.SafeURL(urls.To(ctx, "/settings/email")) }>Email preferences</a>
 	}
 }
 
@@ -345,6 +345,7 @@ While you design an email, you'll want to see it in your browser without sending
 package mailpreview
 
 import (
+	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
 
@@ -358,7 +359,7 @@ func OrderShipped(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	email, err := r.Mailer().Render(r.Context(), mails.OrderShipped{Order: order})
+	email, err := mail.Render(r, mails.OrderShipped{Order: order})
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -376,6 +377,7 @@ To send a mailable, name its recipients with `To` and call `Send`. In this handl
 package orders
 
 import (
+	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/web"
 
@@ -395,7 +397,7 @@ func Ship(r *web.Request) *web.Response {
 
 	// Ship the order...
 
-	if err := r.Mailer().To(customer).Send(r.Context(), mails.OrderShipped{Order: order}); err != nil {
+	if err := mail.To(customer).Send(r, mails.OrderShipped{Order: order}); err != nil {
 		return web.Fail(err)
 	}
 
@@ -405,7 +407,7 @@ func Ship(r *web.Request) *web.Response {
 
 `Send` renders the email before anything reaches the provider, so a view that fails to render, an invalid address, or an email without recipients fails in the code that sends. It returns once the provider has accepted the email, and returns the provider's error when it doesn't. A failed send isn't retried, so a handler that must not lose the email may try again, or keep a record of it to send later.
 
-Code outside a request, such as a [command](console.md), sends with `app.Mailer()` in the same way. Code deeper in your application receives the `*mail.Mailer` as an argument or a field, as it receives the database.
+A [queued job](queues.md), a [command](console.md), or a function deeper in your application sends the same way, with the `ctx` it received. Code that runs outside a request links to `APP_URL`.
 
 <a name="recipients"></a>
 ### Recipients
@@ -424,7 +426,7 @@ Give any other model that receives email a `MailAddress` method of its own, such
 Each call adds to the recipients and returns a new mailer, so you may chain them, and keep a mailer with recipients to send several emails:
 
 ```go
-mailer := r.Mailer().To(user).CC(mail.Address{Email: "sales@example.com"}).BCC(mail.Address{Email: "audit@example.com"})
+mailer := mail.To(user).CC(mail.Address{Email: "sales@example.com"}).BCC(mail.Address{Email: "audit@example.com"})
 ```
 
 A mailable may name recipients of its own, in its message's `To`, `CC`, and `BCC`, and Laravel adds them to those of the mailer.
@@ -435,7 +437,7 @@ A mailable may name recipients of its own, in its message's `To`, `CC`, and `BCC
 `Send` makes the handler wait for the provider, which usually takes a few hundred milliseconds, and a failed send isn't retried. To answer the visitor straight away and let a [queue worker](queues.md#running-the-worker) send the email, call `Queue` in place of `Send`:
 
 ```go
-if err := r.Mailer().To(customer).Queue(r.Context(), mails.OrderShipped{Order: order}); err != nil {
+if err := mail.To(customer).Queue(r, mails.OrderShipped{Order: order}); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -447,11 +449,10 @@ The job holds where each attachment's file is, not the file, so the file must st
 Queued email goes to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. `OnConnection`, `OnQueue`, and `Delay` change them for one email, and `Delay` holds the email before a worker may send it:
 
 ```go
-err := r.Mailer().
-	To(customer).
+err := mail.To(customer).
 	OnQueue("mail").
 	Delay(10*time.Minute).
-	Queue(r.Context(), mails.OrderShipped{Order: order})
+	Queue(r, mails.OrderShipped{Order: order})
 ```
 
 `Send` ignores all three, and sends straight away.
@@ -463,10 +464,8 @@ err := r.Mailer().
 Without a queue worker, you may still let the visitor go first, and send the email as [background work](context.md#background-work). In the `Ship` handler above, the handler returns without waiting for the provider:
 
 ```go
-mailer := r.Mailer().To(customer)
-
 r.Background(func(ctx context.Context) error {
-	return mailer.Send(ctx, mails.OrderShipped{Order: order})
+	return mail.To(customer).Send(ctx, mails.OrderShipped{Order: order})
 })
 
 return web.Back()
@@ -486,7 +485,7 @@ err := db.Transaction(r, func(ctx context.Context) error {
 	}
 
 	return db.AfterCommit(ctx, func(ctx context.Context) error {
-		return r.Mailer().To(customer).Send(ctx, mails.OrderPlaced{Order: order})
+		return mail.To(customer).Send(ctx, mails.OrderPlaced{Order: order})
 	})
 })
 ```

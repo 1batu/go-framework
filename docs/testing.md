@@ -554,7 +554,7 @@ To give a service other settings, pass them with `laraveltest.Env`, and `service
 client := tests.New(t, laraveltest.Env(map[string]string{"BILLING_CURRENCY": "eur"}))
 ```
 
-When a service sends its requests with Laravel's [HTTP client](http-client.md), which `services.New` gives it as `app.HTTP()`, fake them with `httpclienttest`, as [Laravel's fakes](#laravels-fakes) shows. To replace a service outright, pass `laraveltest.Services` a function that changes the services `services.New` built. For a client that makes its own requests, such as a provider's SDK, replace it with one that talks to a server of your own.
+When a service sends its requests with a client that a function of Laravel's [HTTP client](http-client.md#base-urls-and-reusable-clients) package started, fake them with `httpclienttest`, as [Laravel's fakes](#laravels-fakes) shows. To replace a service outright, pass `laraveltest.Services` a function that changes the services `services.New` built. For a client that makes its own requests, such as a provider's SDK, replace it with one that talks to a server of your own.
 
 Say your `billing.Client` calls a provider over HTTP, at the address in its `BaseURL` field. This test starts a fake provider with the standard library's `httptest` package and points the client at it:
 

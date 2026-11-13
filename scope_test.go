@@ -13,7 +13,9 @@ import (
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/web"
@@ -76,10 +78,10 @@ func TestEveryEntryPointCarriesTheApplication(t *testing.T) {
 
 					return nil
 				})
-				if err := r.Events().Dispatch(r, scopedEvent{}); err != nil {
+				if err := event.Dispatch(r, scopedEvent{}); err != nil {
 					return web.Fail(err)
 				}
-				if _, err := r.Queue().Dispatch(r, scopedJob{Key: t.Name()}); err != nil {
+				if _, err := queue.Dispatch(r, scopedJob{Key: t.Name()}); err != nil {
 					return web.Fail(err)
 				}
 

@@ -60,7 +60,7 @@ func (u *Upload) detect() *mimetype.MIME {
 // Attachment returns the file as an attachment for an outgoing request,
 // sent with its original name and the content type its bytes show:
 //
-//	res, err := r.HTTP().Attach("photo", form.Photo.Attachment()).Post(r.Context(), "https://storage.example.com/photos")
+//	res, err := httpclient.Attach("photo", form.Photo.Attachment()).Post(r, "https://storage.example.com/photos")
 //
 // Send it while you handle the request it came with, because the file is
 // deleted once that request is done.
@@ -72,7 +72,7 @@ func (u *Upload) Attachment() httpclient.Attachment {
 // name that ends with the file's [Upload.Extension], and returns its path
 // on the disk, for you to keep in your database:
 //
-//	path, err := form.Avatar.Store(r.Context(), r.Storage().Disk("public"), "avatars")
+//	path, err := form.Avatar.Store(r, storage.From(r).Disk("public"), "avatars")
 //
 // An empty directory is the disk's root.
 func (u *Upload) Store(ctx context.Context, disk *storage.Disk, directory string) (string, error) {

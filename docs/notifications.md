@@ -132,7 +132,7 @@ Give any other notifiable a `MailAddress` method of its own, such as a team that
 <a name="sending-notifications"></a>
 ## Sending notifications
 
-To send a notification, call `Send` on the application's notifier, `r.Notifier()`, with the request's context, the notification, and its notifiables. This handler charges an invoice and tells the customer:
+To send a notification, pass the request, the notification, and its notifiables to `notification.Send`. This handler charges an invoice and tells the customer:
 
 ```go
 // handlers/invoices/pay.go
@@ -159,7 +159,7 @@ func Pay(r *web.Request) *web.Response {
 
 	// Charge the invoice...
 
-	if err := r.Notifier().Send(r.Context(), notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
+	if err := notification.Send(r, notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
 		return web.Fail(err)
 	}
 
@@ -167,30 +167,29 @@ func Pay(r *web.Request) *web.Response {
 }
 ```
 
-`Send` takes any number of notifiables, so to tell a list of users, spread the slice, as in `r.Notifier().Send(ctx, n, users...)`. Code outside a request, such as a [command](console.md), uses `app.Notifier()` in place of `r.Notifier()`.
+`Send` takes any number of notifiables, so to tell a list of users, spread the slice, as in `notification.Send(r, n, users...)`. A [command](console.md) or a job passes the `ctx` it received in place of `r`.
 
 `Send` builds every message for every notifiable before it sends any, so a template error sends nothing. Then it waits for each provider to accept each message. If a provider fails, `Send` returns its error, and the messages before it stay sent.
 
 <a name="queueing-notifications"></a>
 ### Queueing notifications
 
-To answer the visitor straight away and let a [queue worker](queues.md#running-the-worker) deliver the notification, call `Queue` in place of `Send`:
+To answer the visitor straight away and let a [queue worker](queues.md#running-the-worker) deliver the notification, call `notification.Queue` in place of `notification.Send`:
 
 ```go
-if err := r.Notifier().Queue(r.Context(), notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
+if err := notification.Queue(r, notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
 	return web.Fail(err)
 }
 ```
 
 `Queue` builds and renders every message now, as `Send` does, so a template error queues nothing. Then it queues one job for each notifiable and channel, and the worker delivers each one on its own. If Discord is down, the email still goes out, and only the Discord message retries. Each job tries three times, ten seconds and then a minute apart.
 
-A notification's email goes through [queued mail](mail.md#queueing-mail), to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. A message on a [channel of your own](#channels-of-your-own) goes to the queue's default connection and queue. `OnConnection`, `OnQueue`, and `Delay` change them for every message of one notification:
+A notification's email goes through [queued mail](mail.md#queueing-mail), to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. A message on a [channel of your own](#channels-of-your-own) goes to the queue's default connection and queue. `notification.OnConnection`, `notification.OnQueue`, and `notification.Delay` change them for every message of one notification. Start with one, and chain the others before `Queue`:
 
 ```go
-err := r.Notifier().
-	OnQueue("notifications").
+err := notification.OnQueue("notifications").
 	Delay(5*time.Minute).
-	Queue(r.Context(), notifications.InvoicePaid{Invoice: invoice}, &customer)
+	Queue(r, notifications.InvoicePaid{Invoice: invoice}, &customer)
 ```
 
 <a name="sending-after-the-commit"></a>
@@ -205,7 +204,7 @@ err = db.Transaction(r, func(ctx context.Context) error {
 	}
 
 	return db.AfterCommit(ctx, func(ctx context.Context) error {
-		return r.Notifier().Send(ctx, notifications.InvoicePaid{Invoice: invoice}, &customer)
+		return notification.Send(ctx, notifications.InvoicePaid{Invoice: invoice}, &customer)
 	})
 })
 ```
@@ -219,10 +218,8 @@ If the send fails, `Transaction` returns its error in a `*db.AfterCommitError`, 
 Without a queue worker, you may still let the visitor go first, and send the notification as [background work](context.md#background-work):
 
 ```go
-notifier := r.Notifier()
-
 r.Background(func(ctx context.Context) error {
-	return notifier.Send(ctx, notifications.InvoicePaid{Invoice: invoice}, &customer)
+	return notification.Send(ctx, notifications.InvoicePaid{Invoice: invoice}, &customer)
 })
 ```
 
@@ -236,7 +233,7 @@ Sometimes a notification goes to someone who isn't one of your models, such as y
 ```go
 ops := notification.Routes{"mail": mail.Address{Name: "Operations", Email: "ops@example.com"}}
 
-err := app.Notifier().Send(ctx, notifications.ImportFinished{Rows: count}, ops)
+err := notification.Send(ctx, notifications.ImportFinished{Rows: count}, ops)
 ```
 
 A notification sent on demand takes `notification.Routes` as its `Messages` argument:

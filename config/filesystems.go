@@ -3,7 +3,7 @@ package config
 // Filesystems holds file storage's settings: the disks that files are kept
 // on, by name.
 type Filesystems struct {
-	// Default names the disk that r.Storage() returns, from FILESYSTEM_DISK.
+	// Default names the disk that storage.From returns, from FILESYSTEM_DISK.
 	Default string
 	// Disks are the application's disks, by name. FromEnv defines local and
 	// public, and s3 when AWS_BUCKET is set. Add disks of your own:

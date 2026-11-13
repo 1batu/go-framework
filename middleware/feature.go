@@ -64,7 +64,7 @@ func (m EnsureFeature[S, V]) Handle(r *web.Request, next web.Next) *web.Response
 		}
 	}
 
-	active, err := r.Features().For(scope).Active(r.Context(), m.flag)
+	active, err := feature.For(scope).Active(r, m.flag)
 	switch {
 	case err != nil:
 		return web.Fail(err)

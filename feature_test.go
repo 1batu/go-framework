@@ -15,6 +15,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/middleware"
@@ -54,25 +55,29 @@ func requestUser(r *web.Request) (*flagUser, error) {
 type buttonColor string
 
 // flagApp returns a client for an application with these features, and
-// routes that report their values for the user that X-User names.
-func flagApp(t *testing.T, flags ...feature.Definition) *laraveltest.Client {
+// routes that report their values for the user that X-User names, with the
+// store that keeps the features' values.
+func flagApp(t *testing.T, flags ...feature.Definition) (*laraveltest.Client, feature.Store) {
 	t.Helper()
 
 	return flagAppWith(t, flags)
 }
 
-func flagAppWith(t *testing.T, flags []feature.Definition, with ...laraveltest.Option) *laraveltest.Client {
+func flagAppWith(t *testing.T, flags []feature.Definition, with ...laraveltest.Option) (*laraveltest.Client, feature.Store) {
 	t.Helper()
 
+	store := feature.NewMemoryStore()
+
 	return laraveltest.New(t, laravel.Options{
-		Features: flags,
+		Features:     flags,
+		FeatureStore: store,
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Get("/features", func(r *web.Request) *web.Response {
 				user, err := requestUser(r)
 				if err != nil {
 					return web.Fail(err)
 				}
-				all, err := r.Features().For(user).All(r.Context())
+				all, err := feature.For(user).All(r)
 				if err != nil {
 					return web.Fail(err)
 				}
@@ -80,13 +85,13 @@ func flagAppWith(t *testing.T, flags []feature.Definition, with ...laraveltest.O
 				return web.JSON(all)
 			})
 		}},
-	}, with...)
+	}, with...), store
 }
 
-func stored(t *testing.T, client *laraveltest.Client, name string, scopes ...string) map[string]string {
+func stored(t *testing.T, store feature.Store, name string, scopes ...string) map[string]string {
 	t.Helper()
 
-	values, err := client.App().Features().Store().Get(t.Context(), []string{name}, scopes)
+	values, err := store.Get(t.Context(), []string{name}, scopes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +109,7 @@ func TestAFeatureIsDecidedOnceForEachScopeAndThenReadFromTheStore(t *testing.T) 
 		// Only the first decision is true, so a value decided again shows.
 		return decided.Add(1) == 1, nil
 	})
-	client := flagApp(t, newAPI)
+	client, store := flagApp(t, newAPI)
 
 	client.WithHeader("X-User", "7").Get("/features").AssertJSON(map[string]any{"new_api": true})
 	client.WithHeader("X-User", "7").Get("/features").AssertJSON(map[string]any{"new_api": true})
@@ -113,7 +118,7 @@ func TestAFeatureIsDecidedOnceForEachScopeAndThenReadFromTheStore(t *testing.T) 
 	if n := decided.Load(); n != 2 {
 		t.Errorf("the function ran %d times, want once for each of the 2 users", n)
 	}
-	if diff := cmp.Diff(map[string]string{"User|7": "true", "User|8": "false"}, stored(t, client, "new_api", "User|7", "User|8")); diff != "" {
+	if diff := cmp.Diff(map[string]string{"User|7": "true", "User|8": "false"}, stored(t, store, "new_api", "User|7", "User|8")); diff != "" {
 		t.Errorf("stored values (-want +got):\n%s", diff)
 	}
 }
@@ -126,20 +131,20 @@ func TestRichValuesAreStoredAsJSONAndTheZeroValueIsInactive(t *testing.T) {
 
 		return "tart-orange", nil
 	})
-	client := flagApp(t, button)
-	ctx := t.Context()
+	client, store := flagApp(t, button)
+	ctx := client.Context()
 
-	color, err := client.App().Features().For(&flagUser{ID: 1}).Value(ctx, button)
+	color, err := feature.For(&flagUser{ID: 1}).Value(ctx, button)
 	if err != nil || color != "tart-orange" {
 		t.Errorf("Value = %q, %v; want tart-orange", color, err)
 	}
-	active, err := client.App().Features().For(&flagUser{ID: 2}).Active(ctx, button)
+	active, err := feature.For(&flagUser{ID: 2}).Active(ctx, button)
 	if err != nil || active {
 		t.Errorf("Active = %v, %v for the zero value; want false", active, err)
 	}
 	client.WithHeader("X-User", "2").Get("/features").AssertJSON(map[string]any{"purchase-button": false})
 
-	if diff := cmp.Diff(map[string]string{"User|1": `"tart-orange"`, "User|2": "false"}, stored(t, client, "purchase-button", "User|1", "User|2")); diff != "" {
+	if diff := cmp.Diff(map[string]string{"User|1": `"tart-orange"`, "User|2": "false"}, stored(t, store, "purchase-button", "User|1", "User|2")); diff != "" {
 		t.Errorf("stored values (-want +got):\n%s", diff)
 	}
 }
@@ -151,17 +156,16 @@ func TestAStoredValueThatNoLongerFitsTheTypeIsDecidedAgain(t *testing.T) {
 	trial := feature.Define("trial", func(ctx context.Context, team *flagTeam) (plan, error) {
 		return plan{Seats: team.Seats}, nil
 	})
-	client := flagApp(t, trial)
-	ctx := t.Context()
-	if err := client.App().Features().Store().Set(ctx, "trial", "Team|1", []byte(`"seafoam-green"`)); err != nil {
+	client, store := flagApp(t, trial)
+	if err := store.Set(t.Context(), "trial", "Team|1", []byte(`"seafoam-green"`)); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := client.App().Features().For(&flagTeam{ID: 1, Seats: 5}).Value(ctx, trial)
+	got, err := feature.For(&flagTeam{ID: 1, Seats: 5}).Value(client.Context(), trial)
 	if err != nil || got != (plan{Seats: 5}) {
 		t.Errorf("Value = %+v, %v; want the value decided again", got, err)
 	}
-	if diff := cmp.Diff(map[string]string{"Team|1": `{"seats":5}`}, stored(t, client, "trial", "Team|1")); diff != "" {
+	if diff := cmp.Diff(map[string]string{"Team|1": `{"seats":5}`}, stored(t, store, "trial", "Team|1")); diff != "" {
 		t.Errorf("stored values (-want +got):\n%s", diff)
 	}
 }
@@ -171,7 +175,7 @@ func TestChecksThatRaceForOneScopeAgreeOnTheFirstStoredValue(t *testing.T) {
 	button := feature.Define("purchase-button", func(ctx context.Context, user *flagUser) (string, error) {
 		return "color-" + strconv.FormatInt(decided.Add(1), 10), nil
 	})
-	client := flagApp(t, button)
+	client, store := flagApp(t, button)
 
 	var wg sync.WaitGroup
 	colors := make([]string, 16)
@@ -179,7 +183,7 @@ func TestChecksThatRaceForOneScopeAgreeOnTheFirstStoredValue(t *testing.T) {
 		wg.Go(func() {
 			// Each check has features of its own, as each request does.
 			var err error
-			colors[i], err = client.App().Features().For(&flagUser{ID: 1}).Value(t.Context(), button)
+			colors[i], err = feature.For(&flagUser{ID: 1}).Value(client.Context(), button)
 			if err != nil {
 				t.Error(err)
 			}
@@ -187,7 +191,7 @@ func TestChecksThatRaceForOneScopeAgreeOnTheFirstStoredValue(t *testing.T) {
 	}
 	wg.Wait()
 
-	want := strings.Trim(stored(t, client, "purchase-button", "User|1")["User|1"], `"`)
+	want := strings.Trim(stored(t, store, "purchase-button", "User|1")["User|1"], `"`)
 	for _, color := range colors {
 		if color != want {
 			t.Errorf("a check got %s, but the store kept %s", color, want)
@@ -195,31 +199,30 @@ func TestChecksThatRaceForOneScopeAgreeOnTheFirstStoredValue(t *testing.T) {
 	}
 }
 
-func TestOneFeaturesRemembersWhatItReadUntilItsValuesChange(t *testing.T) {
+func TestAContextsFeaturesRememberWhatTheyReadUntilTheirValuesChange(t *testing.T) {
 	newAPI := feature.Define("new_api", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
-	client := flagApp(t, newAPI)
-	ctx := t.Context()
+	client, _ := flagApp(t, newAPI)
+	ctx := client.Context()
 	user := &flagUser{ID: 1}
-	features := client.App().Features()
 
-	if active, _ := features.For(user).Active(ctx, newAPI); !active {
+	if active, _ := feature.For(user).Active(ctx, newAPI); !active {
 		t.Fatal("new_api isn't active")
 	}
-	if err := client.App().Features().For(user).Deactivate(ctx, newAPI); err != nil {
+	if err := feature.For(user).Deactivate(client.Context(), newAPI); err != nil {
 		t.Fatal(err)
 	}
-	if active, _ := features.For(user).Active(ctx, newAPI); !active {
-		t.Error("a change made elsewhere reached features that had already read the value")
+	if active, _ := feature.For(user).Active(ctx, newAPI); !active {
+		t.Error("a change made in another context reached a context that had already read the value")
 	}
-	if active, _ := client.App().Features().For(user).Active(ctx, newAPI); active {
-		t.Error("new features read the old value, not the deactivated one")
+	if active, _ := feature.For(user).Active(client.Context(), newAPI); active {
+		t.Error("a new context read the old value, not the deactivated one")
 	}
 
-	if err := features.For(user).Deactivate(ctx, newAPI); err != nil {
+	if err := feature.For(user).Deactivate(ctx, newAPI); err != nil {
 		t.Fatal(err)
 	}
-	if active, _ := features.For(user).Active(ctx, newAPI); active {
-		t.Error("features didn't see their own change")
+	if active, _ := feature.For(user).Active(ctx, newAPI); active {
+		t.Error("a context didn't see its own change")
 	}
 }
 
@@ -235,7 +238,7 @@ func TestGuestsHaveAFeatureOnlyWhenItRunsForGuests(t *testing.T) {
 	}
 	members := feature.Define("members_only", decide)
 	banner := feature.Define("holiday_banner", decide).ForGuests()
-	client := flagApp(t, members, banner)
+	client, store := flagApp(t, members, banner)
 
 	client.Get("/features").AssertJSON(map[string]any{"members_only": false, "holiday_banner": true})
 	client.Get("/features").AssertJSON(map[string]any{"members_only": false, "holiday_banner": true})
@@ -243,10 +246,10 @@ func TestGuestsHaveAFeatureOnlyWhenItRunsForGuests(t *testing.T) {
 	if len(ranFor) != 1 || ranFor[0] != nil {
 		t.Errorf("the functions ran for %v, want once, for a guest of holiday_banner", ranFor)
 	}
-	if diff := cmp.Diff(map[string]string{"__laravel_null": "true"}, stored(t, client, "holiday_banner", "__laravel_null")); diff != "" {
+	if diff := cmp.Diff(map[string]string{"__laravel_null": "true"}, stored(t, store, "holiday_banner", "__laravel_null")); diff != "" {
 		t.Errorf("guests' stored value (-want +got):\n%s", diff)
 	}
-	if err := client.App().Features().For((*flagUser)(nil)).Activate(t.Context(), members); err == nil {
+	if err := feature.For((*flagUser)(nil)).Activate(client.Context(), members); err == nil {
 		t.Error("activating a feature that doesn't run for guests worked for a guest")
 	}
 }
@@ -258,7 +261,7 @@ func TestABeforeHookWinsWithoutChangingTheStoredValue(t *testing.T) {
 	}).Before(func(ctx context.Context, user *flagUser) (bool, bool) {
 		return user.Staff, paused.Load()
 	})
-	client := flagApp(t, checkout)
+	client, store := flagApp(t, checkout)
 
 	client.WithHeader("X-User", "2").Get("/features").AssertJSON(map[string]any{"new_checkout": true})
 	paused.Store(true)
@@ -267,7 +270,7 @@ func TestABeforeHookWinsWithoutChangingTheStoredValue(t *testing.T) {
 	paused.Store(false)
 	client.WithHeader("X-User", "2").Get("/features").AssertJSON(map[string]any{"new_checkout": true})
 
-	if diff := cmp.Diff(map[string]string{"User|2": "true"}, stored(t, client, "new_checkout", "User|1", "User|2")); diff != "" {
+	if diff := cmp.Diff(map[string]string{"User|2": "true"}, stored(t, store, "new_checkout", "User|1", "User|2")); diff != "" {
 		t.Errorf("stored values (-want +got):\n%s", diff)
 	}
 }
@@ -279,15 +282,14 @@ func TestUpdatingValuesForOneScopeAndForEveryone(t *testing.T) {
 		return "blue-sapphire", nil
 	})
 	newAPI := feature.Define("new_api", func(ctx context.Context, user *flagUser) (bool, error) { return false, nil })
-	client := flagApp(t, button, newAPI)
-	ctx := t.Context()
+	client, store := flagApp(t, button, newAPI)
+	ctx := client.Context()
 	one, two := &flagUser{ID: 1}, &flagUser{ID: 2}
-	features := client.App().Features()
 
-	must(t, features.For(one).ActivateWith(ctx, button, "tart-orange"))
-	must(t, features.For(one).Activate(ctx, newAPI))
-	must(t, features.For(two).Deactivate(ctx, button))
-	if err := features.For(one).ActivateWith(ctx, button, ""); err == nil {
+	must(t, feature.For(one).ActivateWith(ctx, button, "tart-orange"))
+	must(t, feature.For(one).Activate(ctx, newAPI))
+	must(t, feature.For(two).Deactivate(ctx, button))
+	if err := feature.For(one).ActivateWith(ctx, button, ""); err == nil {
 		t.Error("ActivateWith stored the zero value, which is inactive")
 	}
 	client.WithHeader("X-User", "1").Get("/features").AssertJSON(map[string]any{"purchase-button": "tart-orange", "new_api": true})
@@ -296,18 +298,18 @@ func TestUpdatingValuesForOneScopeAndForEveryone(t *testing.T) {
 		t.Errorf("purchase-button was decided %d times, though both users had a stored value", n)
 	}
 
-	must(t, features.For(one).Forget(ctx, button))
+	must(t, feature.For(one).Forget(ctx, button))
 	client.WithHeader("X-User", "1").Get("/features").AssertJSONPath("purchase-button", "blue-sapphire")
 
-	must(t, features.Everyone().ActivateWith(ctx, button, "seafoam-green"))
-	must(t, features.Everyone().Deactivate(ctx, newAPI))
+	must(t, feature.ForEveryone().ActivateWith(ctx, button, "seafoam-green"))
+	must(t, feature.ForEveryone().Deactivate(ctx, newAPI))
 	client.WithHeader("X-User", "1").Get("/features").AssertJSON(map[string]any{"purchase-button": "seafoam-green", "new_api": false})
 	client.WithHeader("X-User", "2").Get("/features").AssertJSONPath("purchase-button", "seafoam-green")
 	client.WithHeader("X-User", "3").Get("/features").AssertJSONPath("purchase-button", "blue-sapphire")
 
-	must(t, features.Everyone().Forget(ctx, button))
-	if got := stored(t, client, "purchase-button", "User|1", "User|2", "User|3"); len(got) != 0 {
-		t.Errorf("Everyone().Forget left %v", got)
+	must(t, feature.ForEveryone().Forget(ctx, button))
+	if got := stored(t, store, "purchase-button", "User|1", "User|2", "User|3"); len(got) != 0 {
+		t.Errorf("ForEveryone().Forget left %v", got)
 	}
 }
 
@@ -316,19 +318,19 @@ func TestApplicationWideFeaturesHaveOneValue(t *testing.T) {
 		return false, nil
 	})
 	newAPI := feature.Define("new_api", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
-	client := flagApp(t, maintenance, newAPI)
-	ctx := t.Context()
+	client, store := flagApp(t, maintenance, newAPI)
+	ctx := client.Context()
 
-	must(t, client.App().Features().Activate(ctx, maintenance))
-	if active, err := client.App().Features().Active(ctx, maintenance); err != nil || !active {
+	must(t, feature.Activate(ctx, maintenance))
+	if active, err := feature.Active(ctx, maintenance); err != nil || !active {
 		t.Errorf("Active = %v, %v after Activate", active, err)
 	}
-	all, err := client.App().Features().All(ctx)
+	all, err := feature.All(ctx)
 	must(t, err)
 	if diff := cmp.Diff(map[string]any{"maintenance_banner": true}, all); diff != "" {
 		t.Errorf("All lists only application-wide features (-want +got):\n%s", diff)
 	}
-	if diff := cmp.Diff(map[string]string{"__laravel_global": "true"}, stored(t, client, "maintenance_banner", "__laravel_global")); diff != "" {
+	if diff := cmp.Diff(map[string]string{"__laravel_global": "true"}, stored(t, store, "maintenance_banner", "__laravel_global")); diff != "" {
 		t.Errorf("stored values (-want +got):\n%s", diff)
 	}
 }
@@ -352,14 +354,13 @@ func TestLoadReadsManyScopesAtOnceAndAllReadsEveryFeatureAtOnce(t *testing.T) {
 	reports := feature.Define("reports", func(ctx context.Context, team *flagTeam) (bool, error) { return true, nil })
 	store := &countingStore{Store: feature.NewMemoryStore()}
 	client := laraveltest.New(t, laravel.Options{Features: []feature.Definition{billing, reports}, FeatureStore: store})
-	ctx := t.Context()
+	ctx := client.Context()
 	teams := []*flagTeam{{ID: 1, Seats: 80}, {ID: 2, Seats: 3}, {ID: 3, Seats: 50}}
 
-	features := client.App().Features()
-	must(t, features.Load(ctx, billing, teams...))
+	must(t, feature.Load(ctx, billing, teams...))
 	var got []bool
 	for _, team := range teams {
-		active, err := features.For(team).Active(ctx, billing)
+		active, err := feature.For(team).Active(ctx, billing)
 		must(t, err)
 		got = append(got, active)
 	}
@@ -371,7 +372,7 @@ func TestLoadReadsManyScopesAtOnceAndAllReadsEveryFeatureAtOnce(t *testing.T) {
 	}
 
 	store.reads.Store(0)
-	all, err := client.App().Features().For(teams[1]).All(ctx)
+	all, err := feature.For(teams[1]).All(client.Context())
 	must(t, err)
 	if diff := cmp.Diff(map[string]any{"billing_v2": false, "reports": true}, all); diff != "" {
 		t.Errorf("All (-want +got):\n%s", diff)
@@ -404,7 +405,7 @@ func TestEnsureFeatureIsActiveKeepsRequestsWithoutTheFeatureOut(t *testing.T) {
 	client.WithHeader("X-User", "2").Get("/billing").AssertRedirect("/upgrade")
 	client.Get("/maintenance").AssertStatus(http.StatusBadRequest)
 
-	must(t, client.App().Features().Activate(t.Context(), maintenance))
+	must(t, feature.Activate(client.Context(), maintenance))
 	client.Get("/maintenance").AssertOK()
 }
 
@@ -429,9 +430,9 @@ func TestFakesPinValuesWithoutTheStore(t *testing.T) {
 		decided.Add(1)
 		return "", nil
 	})
-	client := flagAppWith(t, []feature.Definition{newAPI, button}, laraveltest.FakeFeature(button, "tart-orange"))
+	client, store := flagAppWith(t, []feature.Definition{newAPI, button}, laraveltest.FakeFeature(button, "tart-orange"))
 
-	client.App().Features().FakeUsing(newAPI, func(user *flagUser) bool { return user.ID == 1 })
+	feature.FakeUsing(client.Context(), newAPI, func(user *flagUser) bool { return user.ID == 1 })
 
 	client.WithHeader("X-User", "1").Get("/features").AssertJSON(map[string]any{"new_api": true, "purchase-button": "tart-orange"})
 	client.WithHeader("X-User", "2").Get("/features").AssertJSON(map[string]any{"new_api": false, "purchase-button": "tart-orange"})
@@ -440,7 +441,7 @@ func TestFakesPinValuesWithoutTheStore(t *testing.T) {
 	if n := decided.Load(); n != 0 {
 		t.Errorf("faked features were decided %d times", n)
 	}
-	if got := stored(t, client, "new_api", "User|1", "User|2"); len(got) != 0 {
+	if got := stored(t, store, "new_api", "User|1", "User|2"); len(got) != 0 {
 		t.Errorf("faked features stored %v", got)
 	}
 }
@@ -448,11 +449,11 @@ func TestFakesPinValuesWithoutTheStore(t *testing.T) {
 func TestFeaturesFoundByNameTakeValuesThatFitTheirType(t *testing.T) {
 	button := feature.Define("purchase-button", func(ctx context.Context, user *flagUser) (buttonColor, error) { return "", nil })
 	billing := feature.Define("billing_v2", func(ctx context.Context, team *flagTeam) (bool, error) { return false, nil })
-	client := flagApp(t, button, billing)
-	ctx := t.Context()
-	features := client.App().Features().For(&flagUser{ID: 1})
+	client, _ := flagApp(t, button, billing)
+	ctx := client.Context()
+	features := feature.For(&flagUser{ID: 1})
 
-	flag, ok := client.App().Features().Find("purchase-button")
+	flag, ok := feature.Find(ctx, "purchase-button")
 	if !ok {
 		t.Fatal("Find didn't find purchase-button")
 	}
@@ -470,11 +471,11 @@ func TestFeaturesFoundByNameTakeValuesThatFitTheirType(t *testing.T) {
 		t.Errorf("ValueOf = %v after Set(false), want false", value)
 	}
 
-	team, _ := client.App().Features().Find("billing_v2")
+	team, _ := feature.Find(ctx, "billing_v2")
 	if err := features.Set(ctx, team, true); err == nil {
 		t.Error("Set changed a team feature for a user")
 	}
-	if _, ok := client.App().Features().Find("purchase_button"); ok {
+	if _, ok := feature.Find(ctx, "purchase_button"); ok {
 		t.Error("Find found a feature by a name it doesn't have")
 	}
 }
@@ -482,8 +483,7 @@ func TestFeaturesFoundByNameTakeValuesThatFitTheirType(t *testing.T) {
 func TestFeaturePurgeDeletesStoredValuesByName(t *testing.T) {
 	newAPI := feature.Define("new_api", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
 	button := feature.Define("purchase-button", func(ctx context.Context, user *flagUser) (buttonColor, error) { return "tart-orange", nil })
-	client := flagApp(t, newAPI, button)
-	store := client.App().Features().Store()
+	client, store := flagApp(t, newAPI, button)
 	ctx := t.Context()
 	fill := func() {
 		for _, name := range []string{"new_api", "purchase-button", "removed_flag"} {
@@ -532,10 +532,9 @@ func (p flagPackage) Register(app *laravel.Registrar) error {
 func TestFeaturePurgeKeepsAPackagesFeatures(t *testing.T) {
 	newAPI := feature.Define("new_api", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
 	billingV2 := feature.Define("billing_v2", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
-	client := flagAppWith(t, []feature.Definition{newAPI}, laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+	client, store := flagAppWith(t, []feature.Definition{newAPI}, laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
 		options.Packages = []laravel.Package{flagPackage{billingV2}}
 	}))
-	store := client.App().Features().Store()
 	for _, name := range []string{"new_api", "billing_v2", "removed_flag"} {
 		must(t, store.Set(t.Context(), name, "User|1", []byte("true")))
 	}
@@ -569,14 +568,62 @@ func TestAnApplicationsFeaturesNeedUniqueNamesAndAKnownStore(t *testing.T) {
 
 func TestCheckingAFeatureTheApplicationDoesntListPanics(t *testing.T) {
 	unlisted := feature.Define("unlisted", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
-	client := flagApp(t)
+	client, _ := flagApp(t)
 
 	defer func() {
 		if message, _ := recover().(string); !strings.Contains(message, "add it to laravel.Options.Features, or to Registrar.Features in the package that defines it") {
 			t.Errorf("checking an unlisted feature panicked with %q", message)
 		}
 	}()
-	_, _ = client.App().Features().For(&flagUser{ID: 1}).Active(t.Context(), unlisted)
+	_, _ = feature.For(&flagUser{ID: 1}).Active(client.Context(), unlisted)
+}
+
+type launchCommand struct {
+	maintenance *feature.Flag[feature.Global, bool]
+	newAPI      *feature.Flag[*flagUser, bool]
+}
+
+func (launchCommand) Name() string        { return "features:launch" }
+func (launchCommand) Description() string { return "End maintenance and report the new API" }
+
+func (l launchCommand) Run(ctx context.Context, _ *laravel.App, c *console.Console) error {
+	if err := feature.Deactivate(ctx, l.maintenance); err != nil {
+		return err
+	}
+	active, err := feature.For(&flagUser{ID: 7}).Active(ctx, l.newAPI)
+	if err != nil {
+		return err
+	}
+	c.Linef("new_api: %t", active)
+
+	return nil
+}
+
+func TestFeaturesAreReachedFromACommandAndATestsContext(t *testing.T) {
+	maintenance := feature.Define("maintenance_banner", func(ctx context.Context, _ feature.Global) (bool, error) { return true, nil })
+	newAPI := feature.Define("new_api", func(ctx context.Context, user *flagUser) (bool, error) { return false, nil })
+	client, store := flagAppWith(t, []feature.Definition{maintenance, newAPI}, laraveltest.FakeFeature(newAPI, true), laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+		options.Commands = []laravel.Command{launchCommand{maintenance, newAPI}}
+	}))
+
+	client.Command("features:launch").AssertSuccessful().AssertOutputContains("new_api: true")
+
+	if active, err := feature.Active(client.Context(), maintenance); active || err != nil {
+		t.Errorf("the test read maintenance_banner as %t (%v), want the command's deactivation", active, err)
+	}
+	if diff := cmp.Diff(map[string]string{"__laravel_global": "false"}, stored(t, store, "maintenance_banner", "__laravel_global")); diff != "" {
+		t.Errorf("stored values (-want +got):\n%s", diff)
+	}
+	if got := stored(t, store, "new_api", "User|7"); len(got) != 0 {
+		t.Errorf("the faked feature stored %v", got)
+	}
+
+	defer func() {
+		if message, _ := recover().(string); !strings.HasPrefix(message, "feature.Scoped.Active needs the application's context") {
+			t.Errorf("checking with t.Context() panicked with %q, want a panic that names feature.Scoped.Active", message)
+		}
+	}()
+	_, _ = feature.For(&flagUser{ID: 7}).Active(t.Context(), newAPI)
 }
 
 func must(t *testing.T, err error) {

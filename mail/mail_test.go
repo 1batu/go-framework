@@ -50,7 +50,7 @@ func options(t *testing.T, fake *mailtest.Fake) laravel.Options {
 		Routes: laravel.Routes{Web: func(route *routing.Router, cfg *config.Config) {
 			route.Post("/orders/{order}/ship", func(r *web.Request) *web.Response {
 				customer := user{"Taylor Otwell", "taylor@laravel.com"}
-				if err := r.Mailer().To(customer).Send(r.Context(), orderShipped{order: 42}); err != nil {
+				if err := mail.To(customer).Send(r, orderShipped{order: 42}); err != nil {
 					return web.Fail(err)
 				}
 
@@ -66,9 +66,9 @@ func options(t *testing.T, fake *mailtest.Fake) laravel.Options {
 	return options
 }
 
-// newMailer returns the mailer of an application that sends through
-// transports, and through the first one by default.
-func newMailer(t *testing.T, change func(*laravel.Options)) *mail.Mailer {
+// appContext returns a context that carries an application, whose mailers
+// change may replace.
+func appContext(t *testing.T, change func(*laravel.Options)) context.Context {
 	t.Helper()
 	o := options(t, nil)
 	o.Env = config.NewEnv(nil)
@@ -82,7 +82,7 @@ func newMailer(t *testing.T, change func(*laravel.Options)) *mail.Mailer {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	return app.Mailer()
+	return app.Context(t.Context())
 }
 
 func TestAMailableRendersItsViewAndATextVersion(t *testing.T) {
@@ -126,7 +126,7 @@ Track your order: https://acme.test/orders/42/track
 }
 
 func TestAFrameReplacesTheLayoutsParts(t *testing.T) {
-	email, err := newMailer(t, nil).Render(context.Background(), mail.Message{View: testviews.Receipt("https://acme.test/receipts/9")})
+	email, err := mail.Render(appContext(t, nil), mail.Message{View: testviews.Receipt("https://acme.test/receipts/9")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,14 +146,14 @@ func TestAFrameReplacesTheLayoutsParts(t *testing.T) {
 }
 
 func TestMailViewsReadTheApplicationWithoutARequest(t *testing.T) {
-	mailer := newMailer(t, nil)
+	ctx := appContext(t, nil)
 
-	email, err := mailer.Render(context.Background(), mail.Message{View: testviews.RoutedMail()})
+	email, err := mail.Render(ctx, mail.Message{View: testviews.RoutedMail()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(email.HTML, `href="https://acme.test/orders/7"`) {
-		t.Errorf("view.Route in a mail view gave %s", email.HTML)
+		t.Errorf("urls.Route in a mail view gave %s", email.HTML)
 	}
 
 	defer func() {
@@ -161,11 +161,11 @@ func TestMailViewsReadTheApplicationWithoutARequest(t *testing.T) {
 			t.Errorf("CSRFField in a mail view recovered %v", r)
 		}
 	}()
-	_, _ = mailer.Render(context.Background(), mail.Message{View: testviews.CSRFMail()})
+	_, _ = mail.Render(ctx, mail.Message{View: testviews.CSRFMail()})
 }
 
 func TestInternationalDomainsSendInTheirASCIIForm(t *testing.T) {
-	email, err := newMailer(t, nil).To(mail.Address{Email: "jürgen@bücher.de"}).Render(context.Background(), mail.Message{Text: "Hallo"})
+	email, err := mail.To(mail.Address{Email: "jürgen@bücher.de"}).Render(appContext(t, nil), mail.Message{Text: "Hallo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestInternationalDomainsSendInTheirASCIIForm(t *testing.T) {
 
 func TestAnInvalidEmailFailsBeforeReachingTheTransport(t *testing.T) {
 	fake := mailtest.New(t)
-	mailer := newMailer(t, func(o *laravel.Options) { o.Mail = fake })
+	ctx := appContext(t, func(o *laravel.Options) { o.Mail = fake })
 	to := mail.Address{Email: "taylor@laravel.com"}
 
 	cases := map[string]struct {
@@ -185,22 +185,22 @@ func TestAnInvalidEmailFailsBeforeReachingTheTransport(t *testing.T) {
 		message mail.Message
 		want    string
 	}{
-		"no recipients":          {mailer, mail.Message{Text: "Hi"}, "has no recipients"},
-		"an invalid recipient":   {mailer.To(mail.Address{Email: "taylor"}), mail.Message{Text: "Hi"}, `recipient address "taylor"`},
-		"a subject on two lines": {mailer.To(to), mail.Message{Subject: "Hi\r\nBcc: victim@example.com"}, "the subject"},
-		"a reserved header":      {mailer.To(to), mail.Message{Headers: map[string]string{"Bcc": "victim@example.com"}}, "the Bcc header comes from"},
-		"a header on two lines":  {mailer.To(to), mail.Message{Headers: map[string]string{"X-Campaign": "a\nb"}}, "X-Campaign header"},
-		"a tag with spaces":      {mailer.To(to), mail.Message{Tags: map[string]string{"category": "order shipped"}}, "category tag's value"},
-		"an HTTP attachment":     {mailer.To(to), mail.Message{Attachments: []mail.Attachment{mail.AttachURL("http://acme.test/a.pdf")}}, "must use HTTPS"},
-		"a bad content type":     {mailer.To(to), mail.Message{Attachments: []mail.Attachment{mail.AttachData(nil, "a.pdf").WithMime("application/pdf\r\nBcc: x")}}, "isn't valid"},
-		"too much attached": {mailer.To(to), mail.Message{Attachments: []mail.Attachment{
+		"no recipients":          {mail.To(), mail.Message{Text: "Hi"}, "has no recipients"},
+		"an invalid recipient":   {mail.To(mail.Address{Email: "taylor"}), mail.Message{Text: "Hi"}, `recipient address "taylor"`},
+		"a subject on two lines": {mail.To(to), mail.Message{Subject: "Hi\r\nBcc: victim@example.com"}, "the subject"},
+		"a reserved header":      {mail.To(to), mail.Message{Headers: map[string]string{"Bcc": "victim@example.com"}}, "the Bcc header comes from"},
+		"a header on two lines":  {mail.To(to), mail.Message{Headers: map[string]string{"X-Campaign": "a\nb"}}, "X-Campaign header"},
+		"a tag with spaces":      {mail.To(to), mail.Message{Tags: map[string]string{"category": "order shipped"}}, "category tag's value"},
+		"an HTTP attachment":     {mail.To(to), mail.Message{Attachments: []mail.Attachment{mail.AttachURL("http://acme.test/a.pdf")}}, "must use HTTPS"},
+		"a bad content type":     {mail.To(to), mail.Message{Attachments: []mail.Attachment{mail.AttachData(nil, "a.pdf").WithMime("application/pdf\r\nBcc: x")}}, "isn't valid"},
+		"too much attached": {mail.To(to), mail.Message{Attachments: []mail.Attachment{
 			mail.AttachData(make([]byte, mail.AttachmentLimit), "a.bin"),
 			mail.AttachData([]byte("x"), "b.bin"),
 		}}, "b.bin takes the email's attachments over 25 MiB"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := tc.mailer.Send(context.Background(), tc.message)
+			err := tc.mailer.Send(ctx, tc.message)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("got %v, want an error containing %q", err, tc.want)
 			}
@@ -211,12 +211,12 @@ func TestAnInvalidEmailFailsBeforeReachingTheTransport(t *testing.T) {
 
 func TestUseSendsThroughAnotherMailer(t *testing.T) {
 	postmark, ses := mailtest.New(t), mailtest.New(t)
-	mailer := newMailer(t, func(o *laravel.Options) {
+	ctx := appContext(t, func(o *laravel.Options) {
 		o.Config.Mail.Mailer = "postmark"
 		o.Mailers = map[string]mail.Transport{"postmark": postmark, "ses": ses}
 	})
 
-	if err := mailer.Use("ses").To(mail.Address{Email: "taylor@laravel.com"}).Send(context.Background(), mail.Message{Text: "Hi"}); err != nil {
+	if err := mail.Use("ses").To(mail.Address{Email: "taylor@laravel.com"}).Send(ctx, mail.Message{Text: "Hi"}); err != nil {
 		t.Fatal(err)
 	}
 	ses.AssertSentTimes[mail.Message](1)
@@ -224,10 +224,10 @@ func TestUseSendsThroughAnotherMailer(t *testing.T) {
 
 	defer func() {
 		if r := recover(); r == nil || !strings.Contains(r.(string), `no mailer named "sse"`) {
-			t.Errorf("Use with an unknown name recovered %v", r)
+			t.Errorf("sending with an unknown mailer recovered %v", r)
 		}
 	}()
-	mailer.Use("sse")
+	_ = mail.Use("sse").To(mail.Address{Email: "taylor@laravel.com"}).Send(ctx, mail.Message{Text: "Hi"})
 }
 
 type postmarkPackage struct{ transport mail.Transport }
@@ -240,21 +240,21 @@ func (p postmarkPackage) Register(app *laravel.Registrar) error {
 func TestAPackageAddsAMailer(t *testing.T) {
 	fromPackage, own := mailtest.New(t), mailtest.New(t)
 	to := mail.Address{Email: "taylor@laravel.com"}
-	mailer := newMailer(t, func(o *laravel.Options) {
+	ctx := appContext(t, func(o *laravel.Options) {
 		o.Config.Mail.Mailer = "postmark"
 		o.Packages = []laravel.Package{postmarkPackage{fromPackage}}
 	})
-	if err := mailer.To(to).Send(context.Background(), mail.Message{Text: "Hi"}); err != nil {
+	if err := mail.To(to).Send(ctx, mail.Message{Text: "Hi"}); err != nil {
 		t.Fatal(err)
 	}
 	fromPackage.AssertSentTimes[mail.Message](1)
 
-	mailer = newMailer(t, func(o *laravel.Options) {
+	ctx = appContext(t, func(o *laravel.Options) {
 		o.Config.Mail.Mailer = "postmark"
 		o.Packages = []laravel.Package{postmarkPackage{fromPackage}}
 		o.Mailers = map[string]mail.Transport{"postmark": own}
 	})
-	if err := mailer.To(to).Send(context.Background(), mail.Message{Text: "Hi"}); err != nil {
+	if err := mail.To(to).Send(ctx, mail.Message{Text: "Hi"}); err != nil {
 		t.Fatal(err)
 	}
 	own.AssertSentTimes[mail.Message](1)
@@ -268,14 +268,14 @@ func (failing) Send(context.Context, *mail.Email) error { return errors.New("Res
 func TestTheFailoverMailerTriesEachMailerInTurn(t *testing.T) {
 	backup := mailtest.New(t)
 	var logs strings.Builder
-	mailer := newMailer(t, func(o *laravel.Options) {
+	ctx := appContext(t, func(o *laravel.Options) {
 		o.Config.Mail.Mailer = "failover"
 		o.Config.Mail.Failover = []string{"resend", "ses"}
 		o.Mailers = map[string]mail.Transport{"resend": failing{}, "ses": backup}
 		o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	})
 
-	err := mailer.To(mail.Address{Email: "taylor@laravel.com"}).Send(context.Background(), mail.Message{Text: "Hi"})
+	err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Send(ctx, mail.Message{Text: "Hi"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,10 +331,10 @@ func TestTheTextVersionFollowsTheHTMLStructure(t *testing.T) {
 			"Open bold\n\nNext 3 < 4 <",
 		},
 	}
-	mailer := newMailer(t, nil)
+	ctx := appContext(t, nil)
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			email, err := mailer.Render(context.Background(), mail.Message{View: templ.Raw(tc.html)})
+			email, err := mail.Render(ctx, mail.Message{View: templ.Raw(tc.html)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -346,7 +346,7 @@ func TestTheTextVersionFollowsTheHTMLStructure(t *testing.T) {
 }
 
 func TestTextReplacesTheGeneratedVersion(t *testing.T) {
-	email, err := newMailer(t, nil).Render(context.Background(), mail.Message{View: templ.Raw("<p>Hi</p>"), Text: "Written by hand"})
+	email, err := mail.Render(appContext(t, nil), mail.Message{View: templ.Raw("<p>Hi</p>"), Text: "Written by hand"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
@@ -77,7 +78,6 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 		}
 
 		key := t.Name()
-		var app *laravel.App
 		var background sync.WaitGroup
 		cfg.Queue.Default = "sync"
 		options := laravel.Options{
@@ -106,7 +106,7 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 						}
 
 						background.Add(1)
-						app.Background(ctx, func(ctx context.Context) error {
+						laravel.Background(ctx, func(ctx context.Context) error {
 							defer background.Done()
 							note(key, "background in a transaction: "+yesNo(db.InTransaction(ctx)))
 							return nil
@@ -118,7 +118,7 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 						}); err != nil {
 							return err
 						}
-						if _, err := r.Queue().Dispatch(ctx, txJob{Key: key}); err != nil {
+						if _, err := queue.Dispatch(ctx, txJob{Key: key}); err != nil {
 							return err
 						}
 
@@ -135,7 +135,6 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 			}},
 		}
 		client := laraveltest.New(t, options)
-		app = client.App()
 		audits := func() []string {
 			var notes []string
 			if err := db.Table("apptest_tx_audits").OrderBy("id").Pluck(client.Context(), "note", &notes); err != nil {

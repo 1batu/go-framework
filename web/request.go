@@ -14,23 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/laravel/go-framework/broadcast"
-	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
-	"github.com/laravel/go-framework/crypt"
-	"github.com/laravel/go-framework/event"
-	"github.com/laravel/go-framework/feature"
-	"github.com/laravel/go-framework/hash"
-	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/internal/authguard"
-	"github.com/laravel/go-framework/mail"
-	"github.com/laravel/go-framework/notification"
-	"github.com/laravel/go-framework/process"
-	"github.com/laravel/go-framework/queue"
-	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/session"
-	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 )
 
@@ -70,8 +57,6 @@ type state struct {
 	captured     *Captured
 	cancel       context.CancelFunc
 	cleanup      *cleanup
-
-	features *feature.Features
 }
 
 // cleanup is what runs once the response has been sent. A handler that
@@ -181,41 +166,6 @@ func (r *Request) Err() error {
 // Value returns the request context's value for key.
 func (r *Request) Value(key any) any {
 	return r.Context().Value(key)
-}
-
-// Redis returns the client of the application's Redis connection named
-// name, one of the connections in config.Redis.Connections, such as
-// default:
-//
-//	views, err := r.Redis("default").Incr(r.Context(), "post:42:views").Result()
-//
-// Every call for a name returns the same client, which connects on its
-// first command. It panics when there's no connection named name, or when
-// the connection's URL is invalid.
-func (r *Request) Redis(name string) *redis.Client {
-	return r.state.kernel.RedisClient(name)
-}
-
-// Cache returns the application's cache, which CACHE_STORE picks:
-//
-//	count, err := r.Cache().Remember(r.Context(), "users:count", 10*time.Minute, func(ctx context.Context) (int, error) {
-//		return db.Table("users").Count(ctx)
-//	})
-func (r *Request) Cache() *cache.Cache {
-	r.state.kernel.init()
-
-	return r.state.kernel.Cache
-}
-
-// Encrypter returns the application's encrypter. It fails when the
-// application has no valid key.
-func (r *Request) Encrypter() (*crypt.Encrypter, error) {
-	return r.state.kernel.Encrypter()
-}
-
-// URLs returns a generator for URLs on the host this request arrived at.
-func (r *Request) URLs() *urls.Generator {
-	return r.state.kernel.URLs().WithRoot(r.Root())
 }
 
 // Route returns the route that matched, or a zero Route in global middleware
@@ -629,7 +579,7 @@ func (r *Request) ensureBrowsersKeep(cookies []*http.Cookie) error {
 // HasValidSignature reports whether the request's URL carries a signature
 // that matches it and hasn't expired.
 func (r *Request) HasValidSignature() bool {
-	return r.URLs().Verify(r.URL) == nil
+	return urls.Verify(r, r.URL) == nil
 }
 
 // Limits returns the limits on what the request may send.
@@ -661,97 +611,4 @@ func (r *Request) OnFinish(clean func()) {
 	if finished {
 		clean()
 	}
-}
-
-// Events returns the application's event dispatcher:
-//
-//	err := r.Events().Dispatch(r, events.OrderPlaced{OrderID: order.ID})
-//
-// An event dispatched with a context in a transaction, such as the one
-// db.Transaction gives its function, waits for the commit to reach its
-// listeners.
-func (r *Request) Events() *event.Dispatcher {
-	return r.state.kernel.Events
-}
-
-// Features returns the application's feature flags, which remember each
-// value they read for the rest of the request:
-//
-//	active, err := r.Features().For(user).Active(r.Context(), features.NewAPI)
-func (r *Request) Features() *feature.Features {
-	return r.state.features
-}
-
-// Broadcast returns the application's broadcaster, which publishes events
-// and messages to browsers:
-//
-//	err := r.Broadcast().Event(r.Context(), events.OrderShipped{OrderID: 42})
-func (r *Request) Broadcast() *broadcast.Broadcaster {
-	r.state.kernel.init()
-
-	return r.state.kernel.Broadcast
-}
-
-// Storage returns the application's default disk, which FILESYSTEM_DISK
-// names. Its Disk method returns the others:
-//
-//	err := r.Storage().Put(r.Context(), "reports/monthly.csv", report)
-//
-//	link, err := r.Storage().Disk("public").URL(r.Context(), "avatars/1.png")
-//
-// Local disks' URLs start at the host the request arrived at.
-func (r *Request) Storage() *storage.Disk {
-	return r.state.kernel.storage().WithURLs(r.URLs())
-}
-
-// Mailer returns the application's mailer:
-//
-//	err := r.Mailer().To(user).Send(r.Context(), mails.Welcome{User: user})
-func (r *Request) Mailer() *mail.Mailer {
-	r.state.kernel.init()
-
-	return r.state.kernel.Mailer
-}
-
-// Hasher returns the application's password hasher, which hashes with the
-// rounds that BCRYPT_ROUNDS sets:
-//
-//	hashed, err := r.Hasher().Make(form.Password)
-func (r *Request) Hasher() hash.Hasher {
-	return hash.Hasher{Rounds: config.From(r).Hashing.Rounds}
-}
-
-// Queue returns the application's queue, which dispatches jobs to a
-// worker:
-//
-//	_, err := r.Queue().Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
-func (r *Request) Queue() *queue.Queue {
-	r.state.kernel.init()
-
-	return r.state.kernel.Queue
-}
-
-// Notifier returns the application's notifier, which sends notifications:
-//
-//	err := r.Notifier().Send(r.Context(), notifications.InvoicePaid{Invoice: invoice}, customer)
-func (r *Request) Notifier() *notification.Notifier {
-	r.state.kernel.init()
-
-	return r.state.kernel.Notifier
-}
-
-// HTTP returns the application's HTTP client, which sends requests to
-// other services' APIs:
-//
-//	res, err := r.HTTP().Token(token).AcceptJSON().Get(r.Context(), "https://api.github.com/user")
-func (r *Request) HTTP() *httpclient.Client {
-	return r.state.kernel.HTTPClient()
-}
-
-// Process returns the application's process runner, which runs other
-// programs:
-//
-//	res, err := r.Process().EnsureSuccessful().Run(r.Context(), "git", "log", "-1", "--format=%h")
-func (r *Request) Process() *process.Runner {
-	return r.state.kernel.ProcessRunner()
 }

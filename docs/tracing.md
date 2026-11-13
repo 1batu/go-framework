@@ -123,7 +123,7 @@ func PopularPosts(ctx context.Context, user models.User) ([]models.Post, error) 
 
 A span records only the attributes you give it. This span records the user's ID, so their email address stays out of your traces. The span is OpenTelemetry's own `trace.Span`, so you may add attributes as you go with `span.SetAttributes`, or mark the span as failed with `span.SetStatus(codes.Error, err.Error())`.
 
-Messages you [log](logging.md) with a span's context, at or above your log level, become the span's events. [Background work](context.md#background-work) that you start with `r.Background` or `app.Background` stays in the span that started it.
+Messages you [log](logging.md) with a span's context, at or above your log level, become the span's events. [Background work](context.md#background-work) that you start with `r.Background` or `laravel.Background` stays in the span that started it.
 
 <a name="spans-in-long-running-commands"></a>
 ### Spans in long-running commands

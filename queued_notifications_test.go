@@ -85,7 +85,7 @@ func TestAQueuedNotificationQueuesAJobForEachNotifiableAndChannel(t *testing.T) 
 		emails, chat := &outbox{}, &chatService{}
 		client := queuedNotificationClient(t, cfg, emails, chat)
 
-		err := client.App().Notifier().OnQueue("notifications").Queue(t.Context(), deployFinished{Version: "v2"}, team...)
+		err := notification.OnQueue("notifications").Queue(client.Context(), deployFinished{Version: "v2"}, team...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +135,7 @@ func TestAQueuedNotificationFailsForGoodOnlyWhenTheChannelSaysSo(t *testing.T) {
 			chat := &chatService{err: chatRejected{permanent: permanent}}
 			client := queuedNotificationClient(t, cfg, &outbox{}, chat)
 
-			if err := client.App().Notifier().Queue(t.Context(), deployFinished{Version: "v2"}, team[0]); err != nil {
+			if err := notification.Queue(client.Context(), deployFinished{Version: "v2"}, team[0]); err != nil {
 				t.Fatal(err)
 			}
 			client.Command("queue:work --stop-when-empty").AssertSuccessful()
@@ -150,28 +150,19 @@ func TestAQueuedNotificationFailsForGoodOnlyWhenTheChannelSaysSo(t *testing.T) {
 	})
 }
 
-func TestAQueuedMessageForAChannelThatIsGoneFails(t *testing.T) {
-	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()})
-
-	err := client.App().Notifier().Deliver(t.Context(), "chat", []byte(`{}`))
-	if err == nil || !strings.Contains(err.Error(), `there's no channel named "chat"`) {
-		t.Errorf("Deliver returned %v, want an error that names the channel", err)
-	}
-}
-
 func TestTheNotificationFakeRecordsQueuedNotifications(t *testing.T) {
 	fake := notificationtest.New(t)
 	chat := &chatService{}
 	options := laravel.Options{Config: laraveltest.Config(), Notifications: fake, NotificationChannels: []notification.Channel{chat.channel()}}
+	options.Commands = []laravel.Command{dispatchCommand(func(ctx context.Context) error {
+		return notification.Send(ctx, deployFinished{Version: "v3"}, team[1])
+	})}
 	client := laraveltest.New(t, options)
-	notifier := client.App().Notifier()
 
-	if err := notifier.Delay(time.Minute).Queue(t.Context(), deployFinished{Version: "v2"}, team[0]); err != nil {
+	if err := notification.Delay(time.Minute).Queue(client.Context(), deployFinished{Version: "v2"}, team[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err := notifier.Send(t.Context(), deployFinished{Version: "v3"}, team[1]); err != nil {
-		t.Fatal(err)
-	}
+	client.Command("dispatch:check").AssertSuccessful()
 
 	fake.AssertSentToWhere(team[0], func(sent notificationtest.Sent[deployFinished]) bool {
 		return sent.Queued && sent.Notification.Version == "v2" && sent.Mail.Subject == "Deployed v2"

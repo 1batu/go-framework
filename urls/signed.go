@@ -27,7 +27,7 @@ var (
 // SignedRoute returns the URL to a named route with a signature, with the
 // route's parameters given as [Generator.Route] takes them:
 //
-//	link, err := r.URLs().SignedRoute("unsubscribe", "user", user.ID)
+//	link, err := g.SignedRoute("unsubscribe", "user", user.ID)
 //
 // The ValidateSignature middleware rejects the URL once anything in it
 // changes. It fails as Route does, when a parameter is named signature or
@@ -40,7 +40,7 @@ func (g *Generator) SignedRoute(name string, params ...any) (string, error) {
 // TemporarySignedRoute returns a signed URL that stops working after
 // lifetime:
 //
-//	link, err := r.URLs().TemporarySignedRoute("invitations.accept", 7*24*time.Hour, "event", event.ID)
+//	link, err := g.TemporarySignedRoute("invitations.accept", 7*24*time.Hour, "event", event.ID)
 func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, params ...any) (string, error) {
 	return g.signedRoute(name, params, Params{"expires": g.time().Add(lifetime).Unix()})
 }
@@ -48,7 +48,7 @@ func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, pa
 // TemporarySignedURL returns the URL to path, with query, signed so that it
 // stops working after lifetime. Give path escaped, as a request sends it:
 //
-//	link, err := r.URLs().TemporarySignedURL("/downloads/report%201.pdf", time.Hour, nil)
+//	link, err := g.TemporarySignedURL("/downloads/report%201.pdf", time.Hour, nil)
 //
 // It fails when query has a signature or expires parameter, which a signed
 // URL keeps for itself, and with [crypt.ErrMissingKey] when there is no Key.

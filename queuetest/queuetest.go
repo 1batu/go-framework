@@ -282,7 +282,7 @@ type Result struct {
 // would, and returns how it ended. It doesn't retry the job, run its Failed
 // method, or dispatch the jobs it chains:
 //
-//	queuetest.Attempt(t, app.Queue(), jobs.ProcessPodcast{PodcastID: podcast.ID}).
+//	queuetest.Attempt(t, queue.From(ctx), jobs.ProcessPodcast{PodcastID: podcast.ID}).
 //		AssertReleasedAfter(30 * time.Second)
 //
 // In a test of an application, laraveltest's client.Attempt runs a job on

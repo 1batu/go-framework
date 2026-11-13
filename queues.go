@@ -98,7 +98,7 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, re
 		// The worker's JobProcessed and JobFailed reach the application's
 		// listeners. Nothing waits for them, so their error is logged.
 		Events: func(ctx context.Context, e any) {
-			if err := app.Events().Dispatch(ctx, e); err != nil {
+			if err := app.kernel.Events.Dispatch(ctx, e); err != nil {
 				logger.ErrorContext(ctx, err.Error(), "event", fmt.Sprintf("%T", e))
 			}
 		},

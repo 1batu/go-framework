@@ -5,8 +5,10 @@ import (
 	"hash/fnv"
 	"sync"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/factory"
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/model"
 )
 
@@ -118,7 +120,8 @@ func (c *Client) Faker() *factory.Faker {
 
 	name := fnv.New64a()
 	name.Write([]byte(c.t.Name()))
-	fake, loaded := fakers.LoadOrStore(c.t, &factory.Faker{Hasher: c.app.Hasher(), Seed: name.Sum64()})
+	rounds := config.From(c.app.Context(c.t.Context())).Hashing.Rounds
+	fake, loaded := fakers.LoadOrStore(c.t, &factory.Faker{Hasher: hash.Hasher{Rounds: rounds}, Seed: name.Sum64()})
 	if !loaded {
 		c.t.Cleanup(func() { fakers.Delete(c.t) })
 	}

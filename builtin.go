@@ -362,11 +362,11 @@ func (a *App) generateKey(c *console.Console, show, force bool) error {
 }
 
 func (a *App) clearCache(ctx context.Context, c *console.Console) error {
-	if err := a.Cache().Flush(ctx); err != nil {
+	if err := a.kernel.Cache.Flush(ctx); err != nil {
 		return err
 	}
 
-	if _, ok := a.Cache().Store().(*cache.MemoryStore); ok {
+	if _, ok := a.kernel.Cache.Store().(*cache.MemoryStore); ok {
 		c.Warn("The `memory` cache store only reaches this process, so other processes keep their entries.")
 	}
 	c.Success("Cache cleared.")

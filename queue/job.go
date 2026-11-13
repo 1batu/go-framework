@@ -106,18 +106,16 @@ func (o Options) backoff(attempt int) time.Duration {
 // calls next to run the rest of the job, and may return [Release],
 // [Delete], or [Fail] in place of running it:
 //
-//	func MailRateLimit(app *laravel.App) queue.Middleware {
-//		return func(ctx context.Context, next func(ctx context.Context) error) error {
-//			_, err := rate.Attempt(ctx, app.Cache(), "mail", rate.PerSecond(14))
-//			if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
-//				return queue.Release(tooMany.RetryAfter)
-//			}
-//			if err != nil {
-//				return err
-//			}
-//
-//			return next(ctx)
+//	func MailRateLimit(ctx context.Context, next func(ctx context.Context) error) error {
+//		_, err := rate.Attempt(ctx, "mail", rate.PerSecond(14))
+//		if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
+//			return queue.Release(tooMany.RetryAfter)
 //		}
+//		if err != nil {
+//			return err
+//		}
+//
+//		return next(ctx)
 //	}
 //
 // A job lists its middleware in a method Middleware(app *laravel.App)

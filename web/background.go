@@ -26,6 +26,13 @@ import (
 // context canceled with [ErrShutdown]. Nothing retries the work, and a
 // crash loses it, so use a queued job for work that must happen.
 func (r *Request) Background(work func(ctx context.Context) error) {
+	r.state.kernel.background(r.Context(), work, r.Report)
+}
+
+// background runs work in a goroutine, with ctx's values but not its
+// cancellation or its transaction, and passes the work's error, or its
+// panic, to report, unless the shutdown deadline ended the work.
+func (k *Kernel) background(ctx context.Context, work func(ctx context.Context) error, report func(err error)) {
 	run := func(ctx context.Context) {
 		err := func() (err error) {
 			defer func() {
@@ -37,12 +44,12 @@ func (r *Request) Background(work func(ctx context.Context) error) {
 			return work(ctx)
 		}()
 		if err != nil && !(ctx.Err() != nil && errors.Is(context.Cause(ctx), ErrShutdown)) {
-			r.Report(err)
+			report(err)
 		}
 	}
 
-	ctx := context.WithoutCancel(db.Outside(r.Context()))
-	if start := r.state.kernel.Background; start != nil {
+	ctx = context.WithoutCancel(db.Outside(ctx))
+	if start := k.Background; start != nil {
 		start(ctx, run)
 	} else {
 		go run(ctx)

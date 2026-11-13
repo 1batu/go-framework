@@ -14,8 +14,11 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -60,14 +63,24 @@ func testConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-func TestHandlersAndCommandsShareAConnectionsClient(t *testing.T) {
+type countView struct{ key string }
+
+func (countView) Name() string        { return "views:count" }
+func (countView) Description() string { return "Count a view" }
+
+func (c countView) Run(ctx context.Context, _ *laravel.App, _ *console.Console) error {
+	return redis.Connection(ctx, "default").Incr(ctx, c.key).Err()
+}
+
+func TestHandlersCommandsAndTestsShareAConnectionsClient(t *testing.T) {
 	cfg := testConfig(t)
 	key := cfg.Cache.Prefix + "views"
 	client := laraveltest.New(t, laravel.Options{
-		Config: cfg,
+		Config:   cfg,
+		Commands: []laravel.Command{countView{key}},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/views", func(r *web.Request) *web.Response {
-				views, err := r.Redis("default").Incr(r.Context(), key).Result()
+				views, err := redis.Connection(r, "default").Incr(r, key).Result()
 				if err != nil {
 					return web.Fail(err)
 				}
@@ -76,25 +89,35 @@ func TestHandlersAndCommandsShareAConnectionsClient(t *testing.T) {
 		}},
 	})
 	client.Post("/api/views", nil).AssertOK().AssertSee("1")
+	client.Command("views:count").AssertSuccessful()
 
-	app := client.App()
-	first, second := app.Redis("default"), app.Redis("default")
+	ctx := client.Context()
+	first, second := redis.Connection(ctx, "default"), redis.Connection(ctx, "default")
 	if first != second {
 		t.Error("two calls for one name returned different clients")
 	}
-	if views, err := first.Get(t.Context(), key).Int(); views != 1 || err != nil {
-		t.Errorf("the command's client read %d views (%v), want the handler's 1", views, err)
+	if views, err := first.Get(ctx, key).Int(); views != 2 || err != nil {
+		t.Errorf("the test's client read %d views (%v), want the handler's and the command's 2", views, err)
 	}
-	if db := app.Redis("cache").Options().DB; db != cacheDB {
+	if db := redis.Connection(ctx, "cache").Options().DB; db != cacheDB {
 		t.Errorf("the cache connection selects database %d, want %d", db, cacheDB)
 	}
 
 	defer func() {
 		if recovered := recover(); recovered == nil || !strings.Contains(fmt.Sprint(recovered), `no connection named "reports"`) {
-			t.Errorf("Redis(reports) panicked with %v, want an error naming the connection", recovered)
+			t.Errorf("Connection(reports) panicked with %v, want an error naming the connection", recovered)
 		}
 	}()
-	app.Redis("reports")
+	redis.Connection(ctx, "reports")
+}
+
+func TestAContextWithoutTheApplicationHasNoConnection(t *testing.T) {
+	defer func() {
+		if message, _ := recover().(string); !strings.HasPrefix(message, "redis.Connection needs the application's context") {
+			t.Errorf("Connection(t.Context()) panicked with %q, want a panic that names redis.Connection", message)
+		}
+	}()
+	redis.Connection(t.Context(), "default")
 }
 
 func TestAnApplicationThatDoesntUseRedisMakesNoClient(t *testing.T) {
@@ -102,15 +125,15 @@ func TestAnApplicationThatDoesntUseRedisMakesNoClient(t *testing.T) {
 	cfg.Redis.Connections["default"] = config.RedisConnection{URL: "bogus://nowhere"}
 	app := laraveltest.New(t, laravel.Options{Config: cfg}).App()
 
-	if err := app.Queue().CheckConnection("redis"); err != nil {
+	if err := queue.From(app.Context(t.Context())).CheckConnection("redis"); err != nil {
 		t.Errorf("the redis queue connection can't take jobs: %v", err)
 	}
 	defer func() {
 		if recovered := recover(); recovered == nil || !strings.Contains(fmt.Sprint(recovered), "the connection default") {
-			t.Errorf("Redis(default) panicked with %v, want the URL's error", recovered)
+			t.Errorf("Connection(default) panicked with %v, want the URL's error", recovered)
 		}
 	}()
-	app.Redis("default")
+	redis.Connection(app.Context(t.Context()), "default")
 }
 
 func TestClosingTheApplicationClosesTheClients(t *testing.T) {
@@ -118,7 +141,7 @@ func TestClosingTheApplicationClosesTheClients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := app.Redis("default")
+	client := redis.Connection(app.Context(t.Context()), "default")
 	if err := client.Ping(t.Context()).Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -134,20 +157,18 @@ func TestClosingTheApplicationClosesTheClients(t *testing.T) {
 func TestTheRedisCacheStoreKeepsValuesAndLocksApart(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.Cache.Store = "redis"
-	app := laraveltest.New(t, laravel.Options{Config: cfg}).App()
-	ctx := t.Context()
-	c := app.Cache()
+	ctx := laraveltest.New(t, laravel.Options{Config: cfg}).Context()
 
-	if err := c.Put(ctx, "theme", "dark", time.Minute); err != nil {
+	if err := cache.Put(ctx, "theme", "dark", time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	lock := c.Lock("reports", time.Minute)
+	lock := cache.Lock(ctx, "reports", time.Minute)
 	if ok, err := lock.Acquire(ctx); !ok || err != nil {
 		t.Fatalf("acquiring returned %v, %v", ok, err)
 	}
 	defer lock.Release(ctx)
 
-	values, locks := app.Redis("cache"), app.Redis("default")
+	values, locks := redis.Connection(ctx, "cache"), redis.Connection(ctx, "default")
 	if value, err := values.Get(ctx, cfg.Cache.Prefix+"theme").Result(); value != `"dark"` || err != nil {
 		t.Errorf("the cache connection holds %q (%v) under the prefixed key, want \"dark\"", value, err)
 	}
@@ -158,13 +179,13 @@ func TestTheRedisCacheStoreKeepsValuesAndLocksApart(t *testing.T) {
 		t.Errorf("the default connection holds the lock for %q (%v), want its owner %q", owner, err, lock.Owner())
 	}
 
-	if err := c.Flush(ctx); err != nil {
+	if err := cache.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if has, _ := c.Has(ctx, "theme"); has {
+	if has, _ := cache.Has(ctx, "theme"); has {
 		t.Error("the value survived a flush")
 	}
-	if ok, _ := c.Lock("reports", time.Minute).Acquire(ctx); ok {
+	if ok, _ := cache.Lock(ctx, "reports", time.Minute).Acquire(ctx); ok {
 		t.Error("a flush released the lock, want it kept on the default connection")
 	}
 }
@@ -189,7 +210,7 @@ func TestTheRedisSessionDriverKeepsSessionsInRedis(t *testing.T) {
 	client.Post("/name", url.Values{"name": {"Taylor"}}).AssertNoContent()
 	client.Get("/name").AssertSee("name: Taylor")
 
-	sessions := client.App().Redis("default")
+	sessions := redis.Connection(client.Context(), "default")
 	keys, err := sessions.Keys(t.Context(), cfg.Cache.Prefix+"*").Result()
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("the default connection holds the sessions %v (%v), want one", keys, err)
@@ -202,7 +223,7 @@ func TestTheRedisSessionDriverKeepsSessionsInRedis(t *testing.T) {
 func TestAnExistingSessionThatWasDestroyedStaysDestroyed(t *testing.T) {
 	cfg := testConfig(t)
 	app := laraveltest.New(t, laravel.Options{Config: cfg}).App()
-	store := redis.NewSessionStore(app.Redis("default"), cfg.Cache.Prefix, time.Hour)
+	store := redis.NewSessionStore(redis.Connection(app.Context(t.Context()), "default"), cfg.Cache.Prefix, time.Hour)
 	ctx := t.Context()
 	id := session.NewID()
 
@@ -300,7 +321,7 @@ func TestTheWorkerRunsTheJobsOnARedisQueue(t *testing.T) {
 	redisQueue.Queue = "app:" + time.Now().Format(time.RFC3339Nano)
 	cfg.Queue.Connections["redis"] = redisQueue
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Jobs: []any{noteJob{}}})
-	q := client.App().Queue()
+	q := queue.From(client.Context())
 
 	key := t.Name()
 	if _, err := q.Bulk(t.Context(), noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}); err != nil {

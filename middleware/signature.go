@@ -10,7 +10,7 @@ import (
 
 // ValidateSignature answers with a 403 unless the request's URL carries a
 // signature that matches it and hasn't expired. Generate such a URL with
-// the SignedRoute and TemporarySignedRoute methods of r.URLs(). Without an
+// urls.SignedRoute and urls.TemporarySignedRoute. Without an
 // application key, it fails with a server error.
 type ValidateSignature struct {
 	// Ignore names query parameters that may change without breaking the
@@ -19,7 +19,7 @@ type ValidateSignature struct {
 }
 
 func (m ValidateSignature) Handle(r *web.Request, next web.Next) *web.Response {
-	switch err := r.URLs().Verify(r.URL, m.Ignore...); {
+	switch err := urls.Verify(r, r.URL, m.Ignore...); {
 	case errors.Is(err, urls.ErrExpired):
 		return web.Fail(&web.Error{Status: http.StatusForbidden, Message: "This link has expired.", Err: err})
 	case errors.Is(err, urls.ErrInvalidSignature):

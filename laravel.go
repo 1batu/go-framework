@@ -37,7 +37,6 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/feature"
-	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/internal/scope"
@@ -51,7 +50,6 @@ import (
 	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/storage"
-	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -121,7 +119,7 @@ type Options struct {
 	// EventFake records the events the application dispatches in place of
 	// running their listeners, in tests. eventtest.Fake sets it.
 	EventFake event.Fake
-	// Features are the application's feature flags, which r.Features()
+	// Features are the application's feature flags, which feature.Active
 	// checks and feature:purge keeps when it's given --except-defined. The
 	// skeleton lists them in features.All.
 	Features []feature.Definition
@@ -147,8 +145,10 @@ type Options struct {
 	Jobs []any
 	// Services builds the application's own services, such as the clients
 	// of the APIs it calls. [New] calls it once, after the application's
-	// own services exist, with the application's environment, so a service
-	// may hold the application's HTTP client. The skeleton builds them in
+	// own services exist, with the application's environment. A service
+	// may hold a client that a function of package httpclient started,
+	// which sends each request with the client of the application in the
+	// request's ctx, so fakes answer it in tests. The skeleton builds them in
 	// package services and passes the constructor through [BuildServices],
 	// and its services.From returns them from a context with [ServicesOf],
 	// so a handler reaches them as services.From(r), and a job, command, or
@@ -171,11 +171,11 @@ type Options struct {
 	// as notificationtest.Fake does in tests. Nil sends them.
 	Notifications notification.Recorder
 
-	// HTTP configures the application's HTTP client, which r.HTTP() and
-	// app.HTTP() return. It receives Laravel's client, and returns the one
-	// the application uses, such as one with a shorter timeout or hooks.
-	// Start from the client it receives, so fakes still answer its
-	// requests in tests.
+	// HTTP configures the application's HTTP client, which package
+	// httpclient's functions send with. It receives Laravel's client, and
+	// returns the one the application uses, such as one with a shorter
+	// timeout or hooks. Start from the client it receives, so fakes still
+	// answer its requests in tests.
 	HTTP func(client *httpclient.Client) *httpclient.Client
 	// HTTPFake answers the application's outgoing HTTP requests in place
 	// of the network, as httpclienttest.Fake does in tests.
@@ -358,7 +358,7 @@ func New(options Options) (*App, error) {
 	handler, routesErr := router.Handler()
 	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
-	mailer, mailErr := newMailer(cfg, logger, router, disks, app, packages.mailers, options)
+	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, options)
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
 		Channels: slices.Concat(packages.notificationChannels, options.NotificationChannels),
@@ -476,28 +476,6 @@ func (a *App) Context(ctx context.Context) context.Context {
 	return a.kernel.Context(ctx)
 }
 
-// Redis returns the client of the application's Redis connection named
-// name, for code that runs outside a request, such as a command or a job.
-// Handlers use [web.Request.Redis]. It panics when config.Redis.Connections
-// has no connection named name, or when the connection's URL is invalid.
-func (a *App) Redis(name string) *redis.Client {
-	return a.kernel.RedisClient(name)
-}
-
-// Cache returns the application's cache, for code that runs outside a
-// request, such as a command. Handlers use [web.Request.Cache].
-func (a *App) Cache() *cache.Cache {
-	return a.kernel.Cache
-}
-
-// Features returns the application's feature flags, for code that runs
-// outside a request, such as a command. Each call returns features that
-// remember the values they read, so take one for a unit of work. Handlers
-// use [web.Request.Features].
-func (a *App) Features() *feature.Features {
-	return a.kernel.Features.Fresh()
-}
-
 // Close exports the spans still waiting, within five seconds, and closes
 // the application's database and Redis connections, the queue drivers that
 // hold connections of their own, and the daily log file.
@@ -513,72 +491,10 @@ func (a *App) Close() error {
 	return errors.Join(errs...)
 }
 
-// URLs returns a generator for URLs rooted at the application's URL,
-// APP_URL, for code that runs outside a request, such as a command:
-//
-//	link, err := app.URLs().SignedRoute("unsubscribe", "user", 7)
-func (a *App) URLs() *urls.Generator {
-	return a.kernel.URLs()
-}
-
 // Routes returns the application's routes in the order they were
 // registered, followed by its fallbacks.
 func (a *App) Routes() []web.Route {
 	return a.router.Routes()
-}
-
-// Events returns the application's event dispatcher, for code that runs
-// outside a request, such as a command. Handlers use [web.Request.Events].
-func (a *App) Events() *event.Dispatcher {
-	return a.kernel.Events
-}
-
-// Broadcast returns the application's broadcaster, for code that runs
-// outside a request, such as a command. Handlers use
-// [web.Request.Broadcast].
-func (a *App) Broadcast() *broadcast.Broadcaster {
-	return a.kernel.Broadcast
-}
-
-// Storage returns the application's default disk, from which the others
-// are reached, for code that runs outside a request, such as a command.
-// Handlers use [web.Request.Storage]. Local disks' URLs start at the
-// application's URL, APP_URL.
-func (a *App) Storage() *storage.Disk {
-	return a.kernel.Storage.WithURLs(a.kernel.URLs())
-}
-
-// Mailer returns the application's mailer, for code that runs outside a
-// request, such as a command. Handlers use [web.Request.Mailer].
-func (a *App) Mailer() *mail.Mailer {
-	return a.kernel.Mailer
-}
-
-// Hasher returns the application's password hasher, for code that runs
-// outside a request, such as a command or a seeder. Handlers use
-// [web.Request.Hasher].
-func (a *App) Hasher() hash.Hasher {
-	return hash.Hasher{Rounds: a.kernel.Config.Hashing.Rounds}
-}
-
-// Encrypter returns the application's encrypter, for code that runs
-// outside a request, such as a command or a job. Handlers use
-// [web.Request.Encrypter]. It fails when the application has no APP_KEY,
-// or one that isn't valid for its cipher.
-func (a *App) Encrypter() (*crypt.Encrypter, error) {
-	return a.kernel.Encrypter()
-}
-
-// Queue returns the application's queue, for code that runs outside a
-// request, such as a command or a job. Handlers use [web.Request.Queue].
-func (a *App) Queue() *queue.Queue {
-	return a.kernel.Queue
-}
-
-// Notifier returns the application's notifier, for code that runs outside
-// a request, such as a command. Handlers use [web.Request.Notifier].
-func (a *App) Notifier() *notification.Notifier {
-	return a.kernel.Notifier
 }
 
 // BuildServices adapts the constructor of the application's own services
@@ -612,19 +528,6 @@ func ServicesOf[T any](ctx context.Context) T {
 		}
 	}
 	panic(fmt.Sprintf("laravel: the application has no services of type %s: build them in laravel.Options.Services, or install the package that registers them in laravel.Options.Packages", reflect.TypeFor[T]()))
-}
-
-// HTTP returns the application's HTTP client, for code that runs outside a
-// request, such as a command or a job. Handlers use [web.Request.HTTP].
-func (a *App) HTTP() *httpclient.Client {
-	return a.kernel.HTTPClient()
-}
-
-// Process returns the application's process runner, for code that runs
-// outside a request, such as a command or a job. Handlers use
-// [web.Request.Process].
-func (a *App) Process() *process.Runner {
-	return a.kernel.ProcessRunner()
 }
 
 // errNoDatabase is the error of every query in an application without

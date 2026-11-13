@@ -26,22 +26,23 @@
 
 Sometimes your application needs another program to do part of its work, such as `ffmpeg` to make a thumbnail of an uploaded video, or `git` to pull the latest code during a deploy. Laravel's `process` package runs the program and gives you its output and exit code. It stops a program that runs too long, and it stops the program when the request that started it goes away. In your tests, you may fake processes instead of running them.
 
-The package is built on `os/exec`. A handler reaches the application's runner with `r.Process()`, and a command or a job with `app.Process()`.
+The package is built on `os/exec`. Each process runs with the application's runner, which the context you run it with carries: a handler passes `r`, and a job, listener, or command passes the `ctx` it received. That's how your tests' [fakes](#testing) answer every process.
 
 <a name="running-processes"></a>
 ## Running processes
 
-To run a program and wait for it to finish, call `Run` with the context, the program, and its arguments. The program receives each argument exactly as you wrote it, with no shell in between. This handler shows the commit that the server is running:
+To run a program and wait for it to finish, call `process.Run` with the context, the program, and its arguments. The program receives each argument exactly as you wrote it, with no shell in between. This handler shows the commit that the server is running:
 
 ```go
 package deploys
 
 import (
+	"github.com/laravel/go-framework/process"
 	"github.com/laravel/go-framework/web"
 )
 
 func Show(r *web.Request) *web.Response {
-	res, err := r.Process().Run(r.Context(), "git", "log", "-1", "--format=%h %s")
+	res, err := process.Run(r, "git", "log", "-1", "--format=%h %s")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -67,7 +68,7 @@ A `*process.Result` describes what happened:
 <a name="failed-processes"></a>
 ### Failed processes
 
-A non-zero exit code is a result, not an error. `grep` exits with `1` when nothing matches, for example, and your code may treat that as an answer. When a failure should stop your code, call `EnsureSuccessful` on the runner. `Run` then returns a `*process.ExitError` when the process doesn't exit with `0`. This command pulls the latest code:
+A non-zero exit code is a result, not an error. `grep` exits with `1` when nothing matches, for example, and your code may treat that as an answer. When a failure should stop your code, start with `EnsureSuccessful`. `Run` then returns a `*process.ExitError` when the process doesn't exit with `0`. This command pulls the latest code:
 
 ```go
 package commands
@@ -77,6 +78,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/process"
 )
 
 // Deploy pulls the latest code.
@@ -86,7 +88,7 @@ func (*Deploy) Name() string        { return "deploy" }
 func (*Deploy) Description() string { return "Pull the latest code" }
 
 func (*Deploy) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-	_, err := app.Process().EnsureSuccessful().Run(ctx, "git", "pull")
+	_, err := process.EnsureSuccessful().Run(ctx, "git", "pull")
 
 	return err
 }
@@ -113,7 +115,7 @@ These are the errors `Run` returns:
 To handle particular failures, match the error with `errors.As`:
 
 ```go
-res, err := r.Process().EnsureSuccessful().Run(r.Context(), "convert", path, "thumbnail.png")
+res, err := process.EnsureSuccessful().Run(r, "convert", path, "thumbnail.png")
 
 var failed *process.ExitError
 switch {
@@ -132,7 +134,7 @@ case err != nil:
 When you need pipes, redirects, or globs, `Shell` runs a command line with the system's shell, `sh -c` on Unix and `cmd /C` on Windows:
 
 ```go
-res, err := r.Process().Shell(r.Context(), "cat storage/logs/*.log | grep -c ERROR")
+res, err := process.Shell(r, "cat storage/logs/*.log | grep -c ERROR")
 ```
 
 > [!WARNING]
@@ -141,11 +143,10 @@ res, err := r.Process().Shell(r.Context(), "cat storage/logs/*.log | grep -c ERR
 <a name="process-options"></a>
 ## Process options
 
-To change how a process runs, chain options on the runner before you call `Run`. Each option returns a new runner and leaves the one you called it on as it is, so a runner with options for one script is a template you may keep and run again:
+To change how a process runs, chain options before you call `Run`. Each option returns a new runner and leaves the one you called it on as it is, so a runner with options for one script is a template you may keep and run again:
 
 ```go
-importer := app.Process().
-	Dir("scripts").
+importer := process.Dir("scripts").
 	Timeout(2*time.Minute).
 	Env("IMPORT_PATH", "storage/imports")
 
@@ -164,8 +165,7 @@ Processes start in your application's [base path](configuration.md). `Dir` sets 
 Laravel kills a process that runs longer than 60 seconds, and `Run` returns a `*process.TimeoutError`. You may change the limit with `Timeout`, or remove it with `Timeout(0)`. `IdleTimeout` kills a process that goes too long without writing any output, which catches a script stuck waiting on a network call even when you allow it to run for a long time:
 
 ```go
-res, err := app.Process().
-	Timeout(10*time.Minute).
+res, err := process.Timeout(10*time.Minute).
 	IdleTimeout(30*time.Second).
 	Run(ctx, "bash", "import.sh")
 ```
@@ -178,8 +178,7 @@ The error's `Result` holds what the process wrote before it was killed, and its 
 Processes inherit your application's environment, including the values from your `.env` file. `Env` sets a variable, and `UnsetEnv` removes an inherited one:
 
 ```go
-res, err := app.Process().
-	Env("IMPORT_PATH", "storage/imports").
+res, err := process.Env("IMPORT_PATH", "storage/imports").
 	Env("BATCH_SIZE", "500").
 	UnsetEnv("AWS_SECRET_ACCESS_KEY").
 	Run(ctx, "bash", "import.sh")
@@ -188,8 +187,7 @@ res, err := app.Process().
 When you run a program you don't fully trust, keep secrets such as `APP_KEY` away from it. `WithoutInheritingEnv` gives the process only the variables you set. Most programs need a `PATH` to find the programs they call, so set that too:
 
 ```go
-res, err := app.Process().
-	WithoutInheritingEnv().
+res, err := process.WithoutInheritingEnv().
 	Env("NODE_ENV", "production").
 	Env("PATH", "/usr/local/bin:/usr/bin:/bin").
 	Run(ctx, "node", "render.js")
@@ -201,7 +199,7 @@ res, err := app.Process().
 `Input` writes to the process's standard input, then closes it. Without `Input`, standard input is empty, so a program that reads it gets no input rather than waiting for some:
 
 ```go
-res, err := r.Process().Input("Taylor\nAbigail\n").Run(r.Context(), "wc", "-l")
+res, err := process.Input("Taylor\nAbigail\n").Run(r, "wc", "-l")
 ```
 
 <a name="process-output"></a>
@@ -211,8 +209,7 @@ A long build or import may take minutes, and you may want to show its progress a
 
 ```go
 func (*Build) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-	_, err := app.Process().
-		Stdout(c.Stdout()).
+	_, err := process.Stdout(c.Stdout()).
 		Stderr(c.Stderr()).
 		Timeout(10*time.Minute).
 		EnsureSuccessful().
@@ -233,7 +230,7 @@ if err != nil {
 }
 defer dump.Close()
 
-_, err = app.Process().Stdout(dump).Quietly().Timeout(0).EnsureSuccessful().Run(ctx, "pg_dump", "forge")
+_, err = process.Stdout(dump).Quietly().Timeout(0).EnsureSuccessful().Run(ctx, "pg_dump", "forge")
 ```
 
 <a name="starting-processes"></a>
@@ -242,7 +239,7 @@ _, err = app.Process().Stdout(dump).Quietly().Timeout(0).EnsureSuccessful().Run(
 `Run` waits for the process to finish. When your code has other work to do in the meantime, `Start` starts the process and returns a `*process.Running` right away. Call `Wait` when you need the result:
 
 ```go
-importing, err := app.Process().Timeout(0).Start(ctx, "bash", "import.sh")
+importing, err := process.Timeout(0).Start(ctx, "bash", "import.sh")
 if err != nil {
 	return err
 }
@@ -260,7 +257,7 @@ The process stops when the context you give `Start` ends, so a process that a ha
 Some programs keep running once they're ready, such as a server. `WaitUntil` passes each chunk of output to your function until it returns `true`, such as for the chunk where the server says it's listening. It returns `true` when a chunk matches, or `false` when the output ends first, which means the program exited before it was ready, or when the context ends:
 
 ```go
-server, err := app.Process().Timeout(0).Start(ctx, "node", "bootstrap/ssr/app.js")
+server, err := process.Timeout(0).Start(ctx, "node", "bootstrap/ssr/app.js")
 if err != nil {
 	return err
 }
@@ -303,10 +300,10 @@ var users, posts *process.Result
 var usersErr, postsErr error
 var imports sync.WaitGroup
 imports.Go(func() {
-	users, usersErr = app.Process().EnsureSuccessful().Run(ctx, "bash", "import-users.sh")
+	users, usersErr = process.EnsureSuccessful().Run(ctx, "bash", "import-users.sh")
 })
 imports.Go(func() {
-	posts, postsErr = app.Process().EnsureSuccessful().Run(ctx, "bash", "import-posts.sh")
+	posts, postsErr = process.EnsureSuccessful().Run(ctx, "bash", "import-posts.sh")
 })
 imports.Wait()
 
@@ -348,7 +345,7 @@ func TestImportingRunsTheScript(t *testing.T) {
 }
 ```
 
-Each application has its own fake, so tests that run in parallel never share one.
+Each application has its own fake, so tests that run in parallel never share one. The fake also answers processes that your test runs itself with `client.Context()`, such as by calling a job's `Handle` or a function of your own.
 
 > [!NOTE]
 > The [scheduler](scheduling.md) runs its `Exec` and `Shell` tasks without the `process` package, so a process fake doesn't cover them.

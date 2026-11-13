@@ -16,6 +16,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
+	"github.com/laravel/go-framework/urls"
 )
 
 // A Response is what a handler returns. It is a plain value until the kernel
@@ -93,7 +94,7 @@ func Redirect(location string) *Response {
 }
 
 // RedirectRoute returns a redirect to the route with the given name, with
-// its parameters as names and values in pairs, as [urls.Generator.Route]
+// its parameters as names and values in pairs, as [urls.Route]
 // takes them:
 //
 //	return web.RedirectRoute("posts.show", "post", post.ID)
@@ -102,7 +103,7 @@ func Redirect(location string) *Response {
 func RedirectRoute(name string, params ...any) *Response {
 	res := Redirect("")
 	res.pending = append(res.pending, func(r *Request, res *Response) error {
-		location, err := r.URLs().Route(name, params...)
+		location, err := urls.Route(r, name, params...)
 		res.Header.Set("Location", location)
 
 		return err

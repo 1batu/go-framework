@@ -1,6 +1,7 @@
 package laravel_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -11,11 +12,13 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -139,11 +142,6 @@ func TestTheAppsEncrypterUsesTheApplicationKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encrypter, err := app.Encrypter()
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	old, err := crypt.New(previous, cfg.App.Cipher)
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +150,7 @@ func TestTheAppsEncrypterUsesTheApplicationKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if value, err := encrypter.DecryptString(payload); err != nil || value != "secret" {
+	if value, err := crypt.DecryptString(app.Context(t.Context()), payload); err != nil || value != "secret" {
 		t.Errorf("a value encrypted with a previous key decrypts to %q, %v", value, err)
 	}
 
@@ -162,32 +160,51 @@ func TestTheAppsEncrypterUsesTheApplicationKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := keyless.Encrypter(); !errors.Is(err, crypt.ErrMissingKey) {
-		t.Errorf("Encrypter without APP_KEY returned %v, want crypt.ErrMissingKey", err)
+	if _, err := crypt.EncryptString(keyless.Context(t.Context()), "secret"); !errors.Is(err, crypt.ErrMissingKey) {
+		t.Errorf("EncryptString without APP_KEY returned %v, want crypt.ErrMissingKey", err)
 	}
 }
 
-func TestURLsAreRootedAtTheApplicationURL(t *testing.T) {
-	cfg := config.Default()
-	cfg.App.URL = "https://example.com"
-	cfg.App.Key = crypt.GenerateKey(cfg.App.Cipher)
+// userLink prints the URL to user 7.
+type userLink struct{}
 
-	app, err := laravel.New(laravel.Options{
-		Config: cfg,
+func (userLink) Name() string        { return "users:link" }
+func (userLink) Description() string { return "Print the URL to user 7" }
+
+func (userLink) Run(ctx context.Context, _ *laravel.App, c *console.Console) error {
+	link, err := urls.Route(ctx, "users.show", "user", 7)
+	c.Line(link)
+
+	return err
+}
+
+func TestURLsStartAtTheRequestsHostOrElseTheApplicationURL(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.App.URL = "https://acme.test"
+	client := laraveltest.New(t, laravel.Options{
+		Config:   cfg,
+		Commands: []laravel.Command{userLink{}},
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Get("/users/{user}", text("user")).Name("users.show")
+			route.Get("/link", func(r *web.Request) *web.Response {
+				link, err := urls.Route(r, "users.show", "user", 7)
+				if err != nil {
+					return web.Fail(err)
+				}
+
+				return web.Text(link)
+			})
 		}},
 	})
-	if err != nil {
-		t.Fatal(err)
+	ctx := client.Context()
+
+	client.Get("http://example.com:8080/link").AssertOK().AssertSee("http://example.com:8080/users/7")
+	client.Command("users:link").AssertSuccessful().AssertOutputContains("https://acme.test/users/7")
+	if link, err := urls.Route(ctx, "users.show", "user", 7); err != nil || link != "https://acme.test/users/7" {
+		t.Errorf("Route in a test returned %q and %v, want https://acme.test/users/7", link, err)
 	}
 
-	link, err := app.URLs().Route("users.show", "user", 7)
-	if err != nil || link != "https://example.com/users/7" {
-		t.Errorf("Route returned %q and %v, want https://example.com/users/7", link, err)
-	}
-
-	signed, err := app.URLs().SignedRoute("users.show", "user", 7)
+	signed, err := urls.SignedRoute(ctx, "users.show", "user", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,8 +212,11 @@ func TestURLsAreRootedAtTheApplicationURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.URLs().Verify(request); err != nil {
+	if err := urls.Verify(ctx, request); err != nil {
 		t.Errorf("the signed URL %s doesn't verify: %v", signed, err)
+	}
+	if !urls.Has(ctx, "users.show") || urls.Has(ctx, "users.edit") {
+		t.Error("Has doesn't report the routes the application has")
 	}
 }
 

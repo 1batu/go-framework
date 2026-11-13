@@ -58,13 +58,13 @@ func (rt *Router) Handler() (web.Handler, error) {
 
 // Lookup finds a route by name, for URL generation. It finds nothing until
 // [Router.Handler] has been called.
-func (rt *Router) Lookup(name string) (urls.Route, bool) {
+func (rt *Router) Lookup(name string) (urls.NamedRoute, bool) {
 	route, ok := rt.table.names[name]
 	if !ok {
-		return urls.Route{}, false
+		return urls.NamedRoute{}, false
 	}
 
-	return urls.Route{URI: route.uri, Domain: route.domain}, true
+	return urls.NamedRoute{URI: route.uri, Domain: route.domain}, true
 }
 
 // Routes returns the registered routes in the order they were registered,

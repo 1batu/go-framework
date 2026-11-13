@@ -117,7 +117,7 @@ func csrfToken(r *web.Request) (string, error) {
 		return "", nil
 	}
 
-	encrypter, err := r.Encrypter()
+	encrypter, err := encrypterOf(r, "middleware.ValidateCSRFToken")
 	if err != nil {
 		return "", err
 	}

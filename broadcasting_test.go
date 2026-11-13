@@ -20,6 +20,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/eventtest"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
@@ -219,10 +220,10 @@ func TestAFakeRecordsTheBroadcastsOfARequest(t *testing.T) {
 		Routes: laravel.Routes{API: func(route *routing.Router, cfg *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
 				ctx := broadcast.ToOthers(r.Context())
-				if err := r.Broadcast().Event(ctx, OrderShipped{OrderID: 42, Note: "fragile"}); err != nil {
+				if err := broadcast.From(r).Event(ctx, OrderShipped{OrderID: 42, Note: "fragile"}); err != nil {
 					return web.Fail(err)
 				}
-				if err := r.Broadcast().Send(ctx, broadcast.Private("exports.1"), "export.progress", map[string]int{"percent": 75}); err != nil {
+				if err := broadcast.Send(ctx, broadcast.Private("exports.1"), "export.progress", map[string]int{"percent": 75}); err != nil {
 					return web.Fail(err)
 				}
 
@@ -289,7 +290,7 @@ func TestADispatchedEventBroadcastsBeforeItsListenersRun(t *testing.T) {
 		},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
-				if err := r.Events().Dispatch(broadcast.ToOthers(r.Context()), OrderShipped{OrderID: 42}); err != nil {
+				if err := event.Dispatch(broadcast.ToOthers(r), OrderShipped{OrderID: 42}); err != nil {
 					return web.Fail(err)
 				}
 				return web.NoContent()
@@ -323,9 +324,9 @@ func TestAFailedBroadcastDoesntStopTheListeners(t *testing.T) {
 		},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
-				err := r.Events().Dispatch(r.Context(), OrderShipped{OrderID: 42, Note: "fail"})
+				err := event.Dispatch(r, OrderShipped{OrderID: 42, Note: "fail"})
 				txErr := db.Transaction(r, func(ctx context.Context) error {
-					return r.Events().Dispatch(ctx, OrderShipped{OrderID: 42})
+					return event.Dispatch(ctx, OrderShipped{OrderID: 42})
 				})
 				_, afterCommit := errors.AsType[*db.AfterCommitError](txErr)
 
@@ -357,7 +358,7 @@ func TestAnEventDispatchedInATransactionBroadcastsAtTheCommit(t *testing.T) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
 				before := len(broadcasts.Broadcasts())
 				err := db.Transaction(r, func(ctx context.Context) error {
-					if err := r.Events().Dispatch(ctx, OrderShipped{OrderID: int64(r.Int("id"))}); err != nil {
+					if err := event.Dispatch(ctx, OrderShipped{OrderID: int64(r.Int("id"))}); err != nil {
 						return err
 					}
 					during = append(during, len(broadcasts.Broadcasts())-before)
@@ -393,7 +394,7 @@ func TestAFakedEventDoesntBroadcast(t *testing.T) {
 		Broadcast: broadcasts,
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
-				return web.Fail(r.Events().Dispatch(r.Context(), OrderShipped{OrderID: 42}))
+				return web.Fail(event.Dispatch(r, OrderShipped{OrderID: 42}))
 			})
 		}},
 	}
@@ -405,6 +406,33 @@ func TestAFakedEventDoesntBroadcast(t *testing.T) {
 
 	events.AssertDispatched[OrderShipped]()
 	broadcasts.AssertNothingBroadcasted()
+}
+
+func TestBroadcastFunctionsReachTheApplicationOfTheirContext(t *testing.T) {
+	broadcasts := broadcasttest.New(t)
+	client := laraveltest.New(t, laravel.Options{
+		Broadcast: broadcasts,
+		Commands: []laravel.Command{dispatchCommand(func(ctx context.Context) error {
+			return broadcast.SendNow(ctx, broadcast.Private("exports.1"), "export.done", map[string]int{"percent": 100})
+		})},
+	})
+	ctx := client.Context()
+
+	client.Command("dispatch:check").AssertSuccessful()
+	if err := broadcast.OnQueue("exports").Send(ctx, broadcast.Private("exports.1"), "export.progress", map[string]int{"percent": 75}); err != nil {
+		t.Fatal(err)
+	}
+	if err := broadcast.From(ctx).Event(ctx, OrderShipped{OrderID: 42}); err != nil {
+		t.Fatal(err)
+	}
+
+	if done := broadcasts.Named("export.done"); len(done) != 1 || done[0].Queued {
+		t.Errorf("the command's broadcast was recorded as %+v, want it published at once", done)
+	}
+	if progress := broadcasts.Named("export.progress"); len(progress) != 1 || !progress[0].Queued || progress[0].Queue != "exports" {
+		t.Errorf("the test's broadcast was recorded as %+v, want it queued on exports", progress)
+	}
+	broadcasts.AssertBroadcastedTimes[OrderShipped](1)
 }
 
 type OrderShippedNow struct {
@@ -437,11 +465,11 @@ func TestABroadcastQueuesUnlessItPublishesNow(t *testing.T) {
 				ctx := r.Context()
 				progress := map[string]int{"percent": 75}
 				err := errors.Join(
-					r.Events().Dispatch(ctx, OrderShipped{OrderID: 42}),
-					r.Events().Dispatch(ctx, OrderShippedNow{OrderID: 42}),
-					r.Events().Dispatch(ctx, InvoicePaid{}),
-					r.Broadcast().OnQueue("exports").Send(ctx, broadcast.Private("exports.1"), "export.progress", progress),
-					r.Broadcast().SendNow(ctx, broadcast.Private("exports.1"), "export.done", progress),
+					event.Dispatch(ctx, OrderShipped{OrderID: 42}),
+					event.Dispatch(ctx, OrderShippedNow{OrderID: 42}),
+					event.Dispatch(ctx, InvoicePaid{}),
+					broadcast.OnQueue("exports").Send(ctx, broadcast.Private("exports.1"), "export.progress", progress),
+					broadcast.SendNow(ctx, broadcast.Private("exports.1"), "export.done", progress),
 				)
 				if err != nil {
 					return web.Fail(err)
@@ -510,8 +538,8 @@ func TestAWorkerPublishesAQueuedBroadcastAndRetriesIt(t *testing.T) {
 		options.Broadcast = reverb
 		client := laraveltest.New(t, options)
 
-		ctx := broadcast.ExceptSocket(t.Context(), "111.222")
-		if err := client.App().Events().Dispatch(ctx, OrderShipped{OrderID: 42, Note: "fragile"}); err != nil {
+		ctx := broadcast.ExceptSocket(client.Context(), "111.222")
+		if err := event.Dispatch(ctx, OrderShipped{OrderID: 42, Note: "fragile"}); err != nil {
 			t.Fatal(err)
 		}
 		client.AssertDatabaseCount("apptest_jobs", 1)

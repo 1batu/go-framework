@@ -18,7 +18,7 @@ func (a *App) queueNotification(ctx context.Context, message notification.Queued
 	if err != nil {
 		return err
 	}
-	q := a.Queue().Delay(message.Delay)
+	q := a.kernel.Queue.Delay(message.Delay)
 	if message.Connection != "" {
 		q = q.Connection(message.Connection)
 	}
@@ -52,5 +52,5 @@ func (j deliverNotification) Handle(ctx context.Context, app *App) error {
 		return queue.Fail(err)
 	}
 
-	return settle(app.Notifier().Deliver(ctx, j.Channel, []byte(data)))
+	return settle(app.kernel.Notifier.Deliver(ctx, j.Channel, []byte(data)))
 }

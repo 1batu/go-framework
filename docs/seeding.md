@@ -74,7 +74,7 @@ func roles(ctx context.Context, app *laravel.App) error {
 
 Then add it to `All`, as `{Name: "roles", Run: roles}`. A function of your own that you call with `ctx` writes in the run's transaction too.
 
-The application reaches the rest of Laravel, as it does in a [command](console.md): `app.Hasher()`, `app.Storage()`, `app.Config()`, and so on.
+The application reaches the rest of Laravel, as it does in a [command](console.md): `storage.From(ctx)`, `app.Config()`, and so on.
 
 A seeder's writes through the `model` package run the models' [hooks](models.md#hooks), so a slug that a `Creating` hook sets is set for seeded rows too. They also dispatch model events, whose listeners might send a welcome email to every seeded user. To write without events, pass the writes `event.Muted(ctx)`. This seeder also hashes its user's password with the application's [hasher](hashing.md), so it uses the rounds your `BCRYPT_ROUNDS` sets:
 
@@ -87,13 +87,14 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/event"
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/model"
 
 	"app/models"
 )
 
 func users(ctx context.Context, app *laravel.App) error {
-	password, err := app.Hasher().Make("password")
+	password, err := hash.Make(ctx, "password")
 	if err != nil {
 		return err
 	}

@@ -8,33 +8,35 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/web"
 )
 
 // Background runs work in a goroutine of its own and returns at once, for
 // work that nobody needs to wait for, such as telling a webhook that a
-// command finished. Handlers use [web.Request.Background]:
+// command finished. ctx is the context of the code that starts the work,
+// such as the one a command or a job received. Handlers use
+// [web.Request.Background]:
 //
-//	app.Background(ctx, func(ctx context.Context) error {
+//	laravel.Background(ctx, func(ctx context.Context) error {
 //		return webhooks.PostPublished(ctx, post.ID)
 //	})
 //
-// The work's context keeps ctx's values, but not its cancellation, so the
-// work carries on after the code that started it returns. The application
-// logs the work's error, and recovers and logs a panic.
+// The work's context keeps ctx's values, but not its cancellation or its
+// transaction, so the work carries on after the code that started it
+// returns. The application logs the work's error, and recovers and logs a
+// panic.
 //
 // The serve command waits for background work when it stops, and every
 // command waits for it once it returns, both up to SERVER_SHUTDOWN_TIMEOUT.
 // Work still running at that deadline has its context canceled with
 // [web.ErrShutdown]. Background work isn't a queue: nothing retries it, and
-// a crash loses it.
-func (a *App) Background(ctx context.Context, work func(ctx context.Context) error) {
-	logger := a.kernel.Logger
-	a.background.start(ctx, func(ctx context.Context) {
-		if err := runRecovered(ctx, work); err != nil && !endedByShutdown(ctx, err) {
-			logger.ErrorContext(ctx, err.Error(), "background", true)
-		}
-	})
+// a crash loses it. Background panics when ctx doesn't carry the
+// application, such as context.Background().
+func Background(ctx context.Context, work func(ctx context.Context) error) {
+	scope.Get[interface {
+		Background(ctx context.Context, work func(ctx context.Context) error)
+	}](ctx, "laravel.Background").Background(ctx, work)
 }
 
 // WaitBackground waits until no background work is running, or until ctx

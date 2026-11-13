@@ -186,6 +186,7 @@ package registrations
 
 import (
 	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
@@ -214,7 +215,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	hashed, err := r.Hasher().Make(form.Password)
+	hashed, err := hash.Make(r, form.Password)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -323,7 +324,7 @@ In a [templ view](templates.md), `auth.User` reads the user from the `ctx` that 
 	<span>Signed in as { auth.User[models.User](ctx).Name }</span>
 }
 @view.Guest() {
-	<a href={ view.Route(ctx, "login") }>Log in</a>
+	<a href={ urls.Route(ctx, "login") }>Log in</a>
 }
 ```
 

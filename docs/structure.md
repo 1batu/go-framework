@@ -220,7 +220,7 @@ func New(env *config.Env, app *laravel.App) Services {
 }
 ```
 
-`bootstrap.Options` names `New` in `laravel.Options.Services`, through `laravel.BuildServices`. Laravel calls it once, while it builds the application, with the environment it reads your settings from and with the application itself. A service that calls an API may hold `app.HTTP()`, the application's [HTTP client](http-client.md), so a test can fake its requests. `services.From` returns the services from a [context that carries the application](context.md#the-application): the request that a [handler](handlers.md#handlers-with-dependencies) or middleware receives, or the `ctx` that a [job](queues.md#services-in-jobs), command, listener, or scheduled task receives:
+`bootstrap.Options` names `New` in `laravel.Options.Services`, through `laravel.BuildServices`. Laravel calls it once, while it builds the application, with the environment it reads your settings from and with the application itself. A service that calls an API may hold a client that a function of the [`httpclient`](http-client.md#base-urls-and-reusable-clients) package started, such as `httpclient.BaseURL("https://api.stripe.com")`. Its requests go through the application's client in the context you send them with, so a test can fake them. `services.From` returns the services from a [context that carries the application](context.md#the-application): the request that a [handler](handlers.md#handlers-with-dependencies) or middleware receives, or the `ctx` that a [job](queues.md#services-in-jobs), command, listener, or scheduled task receives:
 
 ```go
 invoices, err := services.From(r).Billing.Invoices(r)
