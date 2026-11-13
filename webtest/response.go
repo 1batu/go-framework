@@ -283,12 +283,28 @@ func (res *Response) AssertInvalidMessage(field, text string) *Response {
 	return res
 }
 
-// AssertValid checks that validation passed: with no fields, that there are
-// no errors at all, and with fields, that none of them has an error.
+// AssertValid checks that validation passed for a form that uses the
+// session's default bag: with no fields, that it has no errors at all, and
+// with fields, that none of them has an error. A form that validates with
+// r.ValidateIn puts its errors in a bag of its own, which
+// [Response.AssertValidIn] checks.
 func (res *Response) AssertValid(fields ...string) *Response {
 	res.t.Helper()
 
-	errors := res.validationErrors("")
+	return res.assertValid(res.validationErrors(""), fields)
+}
+
+// AssertValidIn is [Response.AssertValid] for a form that puts its errors in
+// a named bag with r.ValidateIn.
+func (res *Response) AssertValidIn(bag string, fields ...string) *Response {
+	res.t.Helper()
+
+	return res.assertValid(res.validationErrors(bag), fields)
+}
+
+func (res *Response) assertValid(errors map[string][]string, fields []string) *Response {
+	res.t.Helper()
+
 	var invalid []string
 	for _, field := range fields {
 		if len(errors[field]) > 0 {
