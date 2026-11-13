@@ -586,6 +586,11 @@ func (s *schema) requireID(v reflect.Value, operation string) error {
 // and SQLite return it from the insert. MySQL and MariaDB read it back by
 // its ID.
 func (s *schema) insert(ctx context.Context, conn *db.DB, v reflect.Value, values db.Values) error {
+	values, err := s.encrypting(values)
+	if err != nil {
+		return err
+	}
+
 	columns := slices.Sorted(maps.Keys(values))
 	marks := make([]string, len(columns))
 	var args []any
@@ -618,6 +623,11 @@ func (s *schema) insert(ctx context.Context, conn *db.DB, v reflect.Value, value
 // update sets values on the model's row and scans the returned columns of
 // the stored row into v. Nil returned means every column.
 func (s *schema) update(ctx context.Context, conn *db.DB, v reflect.Value, values db.Values, returned []string) error {
+	values, err := s.encrypting(values)
+	if err != nil {
+		return err
+	}
+
 	columns := slices.Sorted(maps.Keys(values))
 	sets := make([]string, len(columns))
 	var args []any

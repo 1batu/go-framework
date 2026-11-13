@@ -362,7 +362,12 @@ func (b *Builder[T]) LazyByID(ctx context.Context, size int) iter.Seq2[T, error]
 // models, and returns how many rows it changed. It sets updated_at too,
 // when T has an UpdatedAt field and values doesn't.
 func (b *Builder[T]) Update(ctx context.Context, values db.Values) (int64, error) {
-	return b.query.Update(ctx, b.schema.touched(values))
+	values, err := b.schema.encrypting(b.schema.touched(values))
+	if err != nil {
+		return 0, err
+	}
+
+	return b.query.Update(ctx, values)
 }
 
 // Delete deletes every matching row, without reading them as models, and

@@ -269,9 +269,10 @@ func New(options Options) (*App, error) {
 	broadcaster, broadcastErr := newBroadcaster(cfg, logger, app, options.Broadcast)
 	listeners := slices.Concat(packages.listeners, options.Listeners)
 	events := event.New(append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(app, listeners)...), options.EventFake)
-	conn = conn.WithEvents(events)
+	encrypter, _ := crypt.New(cfg.App.Key, cfg.App.Cipher, cfg.App.PreviousKeys...)
+	conn = conn.WithEvents(events).WithEncrypter(encrypter)
 	for name, other := range connections {
-		connections[name] = other.WithEvents(events)
+		connections[name] = other.WithEvents(events).WithEncrypter(encrypter)
 	}
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 

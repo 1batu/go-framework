@@ -3,6 +3,10 @@
 - [Introduction](#introduction)
 - [Configuration](#configuration)
     - [Rotating your encryption key](#rotating-your-encryption-key)
+- [Encrypting model columns](#encrypting-model-columns)
+    - [Lists and structs](#encrypted-lists-and-structs)
+    - [Querying encrypted columns](#querying-encrypted-columns)
+    - [Re-encrypting columns with a new key](#re-encrypting-columns)
 - [Using the encrypter](#using-the-encrypter)
     - [Encrypting a value](#encrypting-a-value)
     - [Decrypting a value](#decrypting-a-value)
@@ -50,10 +54,186 @@ To rotate the key, copy the current `APP_KEY` into `APP_PREVIOUS_KEYS`, then gen
 go run . key:generate --force
 ```
 
-Values you stored in your database stay encrypted with the old key until you encrypt them again, so keep a previous key for as long as you have data encrypted with it.
+Values you stored in your database stay encrypted with the old key until you encrypt them again, so keep a previous key for as long as you have data encrypted with it. A command can [re-encrypt your model columns](#re-encrypting-columns) with the new key.
+
+<a name="encrypting-model-columns"></a>
+## Encrypting model columns
+
+Most secrets an application stores live in a [model](models.md), such as the API token a user pastes into a settings page. Declare the field as a `crypt.Encrypted[string]`, and Laravel encrypts the value whenever a create or an update writes it, and decrypts it whenever a query reads the model. Your code works with the plain value, and the database holds only ciphertext.
+
+Ciphertext is longer than the value it encrypts, and its length varies, so give the column a `text` type in its migration, such as `table.Text("github_token").Nullable()`. Then declare the field on the model. A pointer holds a nullable column, so a user without a token has a `nil` field:
+
+```go
+package models
+
+import (
+	"time"
+
+	"github.com/laravel/go-framework/crypt"
+)
+
+type User struct {
+	ID          int64                    `json:"id"`
+	Name        string                   `json:"name"`
+	Email       string                   `json:"email"`
+	GitHubToken *crypt.Encrypted[string] `json:"-"`
+	CreatedAt   time.Time                `json:"created_at"`
+	UpdatedAt   time.Time                `json:"updated_at"`
+}
+```
+
+Like a [password hash](hashing.md), an encrypted value stays on the server, so tag the field `json:"-"`. An `Encrypted` value refuses to encode as JSON, so a page or a JSON response that includes the model fails with an error until you add the tag, and the token never reaches the browser. It also prints as `Encrypted([redacted])`, so a log line doesn't show it.
+
+A create or an update takes the plain value. This handler stores the token from a settings form for the logged-in user:
+
+```go
+package settings
+
+import (
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+type GitHubToken struct {
+	Token string `json:"token"`
+}
+
+func (GitHubToken) Rules() validation.Rules {
+	return validation.Rules{"token": {rule.Required}}
+}
+
+func StoreGitHubToken(r *web.Request) *web.Response {
+	var form GitHubToken
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	user := r.User[models.User]()
+	if err := model.Update(r.Context(), r.DB(), user, db.Values{"github_token": form.Token}); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Redirect("/settings")
+}
+```
+
+A loaded model holds the decrypted value in the field's `Value`. This handler calls GitHub's API with the token through the [HTTP client](http-client.md):
+
+```go
+func Repositories(r *web.Request) *web.Response {
+	user := r.User[models.User]()
+	if user.GitHubToken == nil {
+		return web.Redirect("/settings")
+	}
+
+	res, err := r.HTTP().Token(user.GitHubToken.Value).Get(r.Context(), "https://api.github.com/user/repos")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Text(res.Text())
+}
+```
+
+To set the field yourself, such as before `model.Create` or `model.Save`, assign an `Encrypted` that holds the plain value, as in `user.GitHubToken = &crypt.Encrypted[string]{Value: token}`. Queries that you write with `r.DB().Table` or raw SQL encrypt and decrypt an `Encrypted` the same way.
+
+Loading decrypts with your current key, then with each key in `APP_PREVIOUS_KEYS`. When no key decrypts a value, such as one you encrypted with a key you no longer have, the query fails with an error that names the column. To handle that case yourself, store the column as a `string` and use [the encrypter](#using-the-encrypter) instead.
+
+<a name="encrypted-lists-and-structs"></a>
+### Lists and structs
+
+An `Encrypted` of any other type, such as a slice, a map, or a struct, encrypts its JSON. This field holds a user's two-factor recovery codes:
+
+```go
+RecoveryCodes *crypt.Encrypted[[]string] `json:"-"`
+```
+
+A create or an update takes the plain slice, as in `db.Values{"recovery_codes": codes}`, and `len(user.RecoveryCodes.Value)` counts the codes the user has left.
+
+A struct of your own encrypts the same way, through the `json` tags of its fields. Here, a project in your `models` package stores the URL and the signing secret of a webhook that it calls after each deployment:
+
+```go
+type DeployHook struct {
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
+}
+
+type Project struct {
+	ID         int64                        `json:"id"`
+	Name       string                       `json:"name"`
+	DeployHook *crypt.Encrypted[DeployHook] `json:"-"`
+}
+```
+
+A handler that has found the project and validated its form stores the hook as it would store any other value:
+
+```go
+hook := models.DeployHook{URL: form.URL, Secret: form.Secret}
+
+err := model.Update(r.Context(), r.DB(), &project, db.Values{"deploy_hook": hook})
+```
+
+<a name="querying-encrypted-columns"></a>
+### Querying encrypted columns
+
+The database can't find a row by an encrypted value, because each encryption of the same value gives a different ciphertext. A condition such as `Where("github_token", "=", token)` compares the plain token with ciphertext and matches no row. `WhereNull` and `WhereNotNull` still work. When you need to look a row up by a secret, such as an API key a client sends, store a [hash](hashing.md) of it in another column and query that.
+
+<a name="re-encrypting-columns"></a>
+### Re-encrypting columns with a new key
+
+After you [rotate your key](#rotating-your-encryption-key), the values in your database stay encrypted with the old key until something writes them again. Every write encrypts with the current key, and `UsesPreviousKey` tells you which values need it, so a [command](console.md) can move every token to the new key before you remove the old one from `APP_PREVIOUS_KEYS`:
+
+```go
+package commands
+
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
+
+	"app/models"
+)
+
+// ReencryptTokens encrypts every GitHub token with the current key.
+type ReencryptTokens struct{}
+
+func (*ReencryptTokens) Name() string        { return "users:reencrypt-tokens" }
+func (*ReencryptTokens) Description() string { return "Encrypt every GitHub token with the current key" }
+
+func (*ReencryptTokens) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+	users := model.Query[models.User](app.DB()).WhereNotNull("github_token")
+
+	for user, err := range users.LazyByID(ctx, 100) {
+		if err != nil {
+			return err
+		}
+		if !user.GitHubToken.UsesPreviousKey() {
+			continue
+		}
+
+		if err := model.Update(ctx, app.DB(), &user, db.Values{"github_token": user.GitHubToken}); err != nil {
+			return err
+		}
+	}
+
+	c.Success("Tokens re-encrypted.")
+
+	return nil
+}
+```
 
 <a name="using-the-encrypter"></a>
 ## Using the encrypter
+
+A model column is best stored as an [`Encrypted` field](#encrypting-model-columns). For anything else, such as a value in a link or a column your own SQL reads, use the encrypter.
 
 <a name="encrypting-a-value"></a>
 ### Encrypting a value
@@ -217,4 +397,15 @@ func TestTheGitHubTokenIsStoredEncrypted(t *testing.T) {
 		t.Errorf("the stored token decrypts to %q, %v", token, err)
 	}
 }
+```
+
+For an [`Encrypted` column](#encrypting-model-columns), such as the `github_token` of a `user` that your test created, read the column with SQL of your own, which scans the ciphertext into a `string`, then decrypt it the same way:
+
+```go
+var stored string
+if err := client.DB().SelectOne(t.Context(), &stored, "select github_token from users where id = ?", user.ID); err != nil {
+	t.Fatal(err)
+}
+
+token, err := encrypter.DecryptString(stored)
 ```

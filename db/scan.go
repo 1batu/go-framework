@@ -96,7 +96,7 @@ func scanAll(rows *rows, dst any, from source) error {
 	}
 	for rows.Next() {
 		item := reflect.New(slice.Type().Elem())
-		if err := scanRow(rows.Rows, fields, item); err != nil {
+		if err := scanRow(rows, fields, item); err != nil {
 			return err
 		}
 		slice.Set(reflect.Append(slice, item.Elem()))
@@ -125,16 +125,16 @@ func scanOne(rows *rows, dst any, from source) error {
 		return &NotFoundError{Table: from.table}
 	}
 
-	return scanRow(rows.Rows, fields, ptr)
+	return scanRow(rows, fields, ptr)
 }
 
 // columnFields returns the index of the field that each column scans into,
 // or nil for a column without one. It returns nil for a type that scans
-// whole: a single value, a time, or a type with a Scan method. When the
-// query read every column, a field without one is an error, since the
-// struct and the table disagree.
+// whole: a single value, a time, a [crypt.Encrypted], or a type with a Scan
+// method. When the query read every column, a field without one is an
+// error, since the struct and the table disagree.
 func columnFields(t reflect.Type, columns []string, from source) ([][]int, error) {
-	if t.Kind() != reflect.Struct || t == timeType || reflect.PointerTo(t).Implements(scannerType) {
+	if t.Kind() != reflect.Struct || t == timeType || reflect.PointerTo(t).Implements(scannerType) || reflect.PointerTo(t).Implements(encryptedColumnType) {
 		return nil, nil
 	}
 
@@ -166,9 +166,9 @@ var scannerType = reflect.TypeFor[sql.Scanner]()
 
 // scanRow scans the current row into ptr, by the fields that columnFields
 // returned for its type.
-func scanRow(rows *sql.Rows, fields [][]int, ptr reflect.Value) error {
+func scanRow(rows *rows, fields [][]int, ptr reflect.Value) error {
 	if fields == nil {
-		return rows.Scan(ptr.Interface())
+		return rows.Scan(rows.db.target(ptr.Elem()))
 	}
 
 	dests := make([]any, len(fields))
@@ -177,7 +177,7 @@ func scanRow(rows *sql.Rows, fields [][]int, ptr reflect.Value) error {
 			dests[i] = new(any)
 			continue
 		}
-		dests[i] = field(ptr.Elem(), index).Addr().Interface()
+		dests[i] = rows.db.target(field(ptr.Elem(), index))
 	}
 
 	return rows.Scan(dests...)

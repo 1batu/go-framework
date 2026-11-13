@@ -88,9 +88,9 @@ The shorter examples on the rest of this page run in a handler like this one, wi
 <a name="declaring-models"></a>
 ## Declaring models
 
-A model's fields may be any type that `database/sql` reads and writes: integers, floats, `bool`, `string`, `[]byte`, `time.Time`, a pointer to one of them for a nullable column, and a type of your own that implements `sql.Scanner` and `driver.Valuer`. An embedded struct adds its fields as columns, so several models can share a set of columns.
+A model's fields may be any type that `database/sql` reads and writes: integers, floats, `bool`, `string`, `[]byte`, `time.Time`, a pointer to one of them for a nullable column, and a type of your own that implements `sql.Scanner` and `driver.Valuer`. A field may also be a [`crypt.Encrypted`](encryption.md#encrypting-model-columns), such as `crypt.Encrypted[string]`, for a column that the database stores encrypted. An embedded struct adds its fields as columns, so several models can share a set of columns.
 
-A model encodes every field when you return it as JSON. Tag a field that must stay on the server `json:"-"`, such as a password hash.
+A model encodes every field when you return it as JSON. Tag a field that must stay on the server `json:"-"`, such as a password hash or an encrypted token. An `Encrypted` field without the tag makes the model fail to encode, so the secret doesn't reach the browser.
 
 <a name="table-and-column-names"></a>
 ### Table and column names

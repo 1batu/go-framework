@@ -77,7 +77,7 @@ func (d *DB) Begin(ctx context.Context) (*DB, error) {
 	}
 
 	if d.tx != nil {
-		tx := &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: d.tx, depth: d.depth + 1, statementSavepoints: d.statementSavepoints, frame: &frame{parent: d.frame}, events: d.events}
+		tx := &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: d.tx, depth: d.depth + 1, statementSavepoints: d.statementSavepoints, frame: &frame{parent: d.frame}, events: d.events, encrypter: d.encrypter}
 		if _, err := d.ExecContext(ctx, "savepoint "+tx.savepoint()); err != nil {
 			return nil, err
 		}
@@ -92,7 +92,7 @@ func (d *DB) Begin(ctx context.Context) (*DB, error) {
 		return nil, d.finish(ctx, "begin", time.Now(), err)
 	}
 
-	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: sqlTx, depth: 1, statementSavepoints: d.statementSavepoints, frame: &frame{}, events: d.events}, nil
+	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: sqlTx, depth: 1, statementSavepoints: d.statementSavepoints, frame: &frame{}, events: d.events, encrypter: d.encrypter}, nil
 }
 
 // Commit commits a transaction from [DB.Begin], or releases a savepoint.
