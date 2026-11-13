@@ -5,9 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/a-h/templ"
@@ -16,8 +14,6 @@ import (
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/session"
-	"github.com/laravel/go-framework/urls"
-	"github.com/laravel/go-framework/vite"
 )
 
 // View returns a response that renders a view, a templ component:
@@ -145,9 +141,9 @@ func (r *Request) Rerender(c templ.Component) ([]byte, error) {
 	return view.render(c)
 }
 
-// RenderView renders a view with the request's helpers and returns its
-// HTML, for a response type of your own that wraps a page in a view.
-func (r *Request) RenderView(c templ.Component) ([]byte, error) {
+// renderView renders a view with the request's helpers and returns its
+// HTML.
+func (r *Request) renderView(c templ.Component) ([]byte, error) {
 	var html bytes.Buffer
 	if err := c.Render(r.viewContext(), &html); err != nil {
 		return nil, err
@@ -190,40 +186,6 @@ func (k *Kernel) errorView(r *Request, status int, message string) *Response {
 	}
 
 	return res.WithStatus(status)
-}
-
-// VendorAsset returns the URL of a package's file, such as its
-// stylesheet, which the application serves at /vendor/<namespace>/<name>.
-// The URL ends with a hash of the file, so browsers fetch it again only
-// when it changes:
-//
-//	r.VendorAsset("inspire", "inspire.css") // https://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe
-//
-// Views call view.VendorAsset. A file that doesn't exist gets a URL
-// without a hash.
-func (r *Request) VendorAsset(namespace, name string) string {
-	name = strings.TrimPrefix(name, "/")
-	link := urls.To(r, "vendor/"+namespace+"/"+name)
-	if hash := r.state.kernel.AssetHash; hash != nil {
-		if id, ok := hash(namespace, name); ok {
-			link += "?id=" + id
-		}
-	}
-
-	return link
-}
-
-// Vite returns the application's Vite assets: the build in the public
-// directory, or the development server while it runs.
-func (r *Request) Vite() *vite.Vite {
-	r.state.kernel.init()
-
-	return r.state.kernel.assets
-}
-
-// Logger returns the application's logger.
-func (r *Request) Logger() *slog.Logger {
-	return r.state.kernel.logger()
 }
 
 // isReloadStream reports whether r asks for the stream that reloads pages

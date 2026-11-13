@@ -356,7 +356,7 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 }
 ```
 
-Link to an asset with `view.VendorAsset` in a view, or with `r.VendorAsset` in a handler:
+Link to an asset with `view.VendorAsset`. It works in any view, including a mail view, and in a handler with `r` as its context:
 
 ```templ
 <link rel="stylesheet" href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>

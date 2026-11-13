@@ -28,6 +28,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -148,7 +149,7 @@ func (m Middleware) version(r *web.Request) string {
 		return m.Version(r)
 	}
 
-	hash, _ := r.Vite().ManifestHash()
+	hash, _ := vite.From(r).ManifestHash()
 
 	return hash
 }

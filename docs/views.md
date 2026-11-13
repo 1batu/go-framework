@@ -101,16 +101,16 @@ A subdirectory is a separate Go package, so start each of its files with its own
 <a name="rendering-a-view-to-a-string"></a>
 ### Rendering a view to a string
 
-Sometimes you need a view's HTML rather than a response, such as to save a copy of a monthly report. In a handler, `r.RenderView` renders a view with the request's helpers and returns its HTML as bytes:
+Sometimes you need a view's HTML rather than a response, such as to save a copy of a monthly report. `view.Render` renders a view and returns its HTML as bytes. In a handler, pass `r`, and the view's helpers read the request:
 
 ```go
-html, err := r.RenderView(views.Summary("October", 42))
+html, err := view.Render(r, views.Summary("October", 42))
 if err != nil {
 	return web.Fail(err)
 }
 ```
 
-A job or a command has no request, so render the view with templ's own `Render` method and the `ctx` it received, as in `views.Summary("October", 42).Render(ctx, &buffer)`. The view may still build links with `urls.Route`, which roots them at `APP_URL`, and read `config.From(ctx)`. The `view` package's helpers, such as `view.CSRFField`, need a request and panic there.
+A job or a command passes the `ctx` it received. The view may still build links with `urls.Route`, which roots them at `APP_URL`, read `config.From(ctx)`, and call `view.Vite` and `view.VendorAsset`. The helpers that read the request, such as `view.CSRFField`, panic there.
 
 <a name="passing-data-to-views"></a>
 ## Passing data to views

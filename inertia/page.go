@@ -18,6 +18,8 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -157,7 +159,7 @@ func (st *state) rootView(r *web.Request, component string, encoded []byte) ([]b
 	}
 	tags = append(tags, foreign(tags, rendered)...)
 
-	return r.RenderView(st.view(Root{Component: component, Head: templ.Raw(strings.Join(tags, "\n")), Body: templ.Raw(body)}))
+	return view.Render(r, st.view(Root{Component: component, Head: templ.Raw(strings.Join(tags, "\n")), Body: templ.Raw(body)}))
 }
 
 // inertiaKey matches the data-inertia attribute in an element's opening tag.
@@ -245,7 +247,7 @@ func serverRender(r *web.Request, encoded []byte) (head []string, body string, o
 	}
 
 	url := cfg.SSRURL + "/render"
-	if hot, ok := r.Vite().HotURL(); ok {
+	if hot, ok := vite.From(r).HotURL(); ok {
 		url = hot + "/__inertia_ssr"
 	}
 

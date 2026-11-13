@@ -131,13 +131,13 @@ marketing.To("/pricing") // "https://laravel.com/pricing"
 <a name="package-assets"></a>
 ### Package assets
 
-A [package](packages.md#assets) may serve its own CSS, JavaScript, and images. `VendorAsset` generates the URL of one of those files, with a hash of the file in the query string. The URL changes whenever the file does, so browsers never use a stale copy:
+A [package](packages.md#assets) may serve its own CSS, JavaScript, and images. `view.VendorAsset` generates the URL of one of those files, with a hash of the file in the query string. The URL changes whenever the file does, so browsers never use a stale copy:
 
 ```go
-r.VendorAsset("inspire", "inspire.css") // "http://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe"
+view.VendorAsset(r, "inspire", "inspire.css") // "http://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe"
 ```
 
-Views call it as `view.VendorAsset(ctx, "inspire", "inspire.css")`.
+In a view, pass its `ctx`. Outside a request, such as in a mail view, the URL starts at `APP_URL`.
 
 <a name="urls-outside-a-request"></a>
 ## URLs outside a request

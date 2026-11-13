@@ -248,7 +248,7 @@ templ orderShipped(order models.Order) {
 }
 ```
 
-Mail views render without a request, since email often sends from a job or a command. `urls.Route` and `urls.To` work in them, with URLs rooted at `APP_URL` even when a handler sends the email, and so does `config.From(ctx)`. The helpers that read the request, such as `view.Old`, `view.CSRFField`, and `view.Vite`, panic in a mail view.
+Mail views render without a request, since email often sends from a job or a command. `urls.Route` and `urls.To` work in them, with URLs rooted at `APP_URL` even when a handler sends the email, and so does `config.From(ctx)`. `view.VendorAsset` works too, so a package's mail may link its own images. The helpers that read the request, such as `view.Old` and `view.CSRFField`, panic in a mail view.
 
 To show your logo in the header, set `MAIL_LOGO_URL` to a public URL. Use a PNG 64 pixels tall and at most 400 pixels wide, because Gmail and Outlook don't show SVG images.
 

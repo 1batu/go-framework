@@ -20,6 +20,7 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -299,4 +300,20 @@ func TestServicesOfAPackageThatIsntInstalledPanics(t *testing.T) {
 		}
 	}()
 	ledgerOf(client.Context())
+}
+
+func TestAPackagesViewLinksItsAssetOutsideARequest(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.App.URL = "https://quotes.example.com"
+	client := laraveltest.New(t, laravel.Options{Config: cfg, Packages: []laravel.Package{&quotes{}}})
+
+	html, err := view.Render(client.Context(), testviews.Quote("Ship it."))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := `<link href="https://quotes.example.com/vendor/inspire/inspire.css?id=`
+	if !strings.Contains(string(html), want) {
+		t.Errorf("the view rendered %s, want a link that starts %s", html, want)
+	}
 }

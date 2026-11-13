@@ -12,9 +12,11 @@
 //
 // The package doesn't build assets or start the development server.
 // Applications reach it through view.Vite in their views, so few import it.
+// Code that holds a context reaches the application's with [From].
 package vite
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -27,6 +29,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // ErrNoManifest means the build's manifest can't be read.
@@ -51,6 +55,13 @@ type Vite struct {
 	mu     sync.Mutex
 	hot    *hot
 	loaded *manifest
+}
+
+// From returns the Vite of the application that ctx carries, which reads
+// the application's public directory. It panics when ctx doesn't carry the
+// application.
+func From(ctx context.Context) *Vite {
+	return scope.Get[interface{ Vite() *Vite }](ctx, "vite.From").Vite()
 }
 
 // New returns a Vite for the public directory, with the build in its build

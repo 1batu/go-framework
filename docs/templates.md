@@ -365,7 +365,7 @@ Laravel has functions for the work most pages share, such as loading assets, lin
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
 | `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |
 
-The helpers work in views that `web.View` and `r.RenderView` render. A [mail view](mail.md#mail-views), or a view that a job renders, has no request, so the `view` helpers panic in it. `urls.Route` and `urls.To` still work there, with URLs rooted at `APP_URL`. Any view may read the application's [configuration](configuration.md) with `config.From(ctx)`.
+The helpers work in views that `web.View` renders, and that [`view.Render`](views.md#rendering-a-view-to-a-string) renders with a request. A [mail view](mail.md#mail-views), or a view that a job renders, has no request, so the helpers that read it, such as `view.CSRFField` and `view.Old`, panic in it. `view.Vite` and `view.VendorAsset` need only the application, so they work there. `urls.Route` and `urls.To` still work there, with URLs rooted at `APP_URL`. Any view may read the application's [configuration](configuration.md) with `config.From(ctx)`.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite
