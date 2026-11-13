@@ -18,7 +18,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Your application links to itself all the time, such as a "View post" link in a page, a `Location` header in an API response, or an unsubscribe link in an email. Package `urls` builds these links as absolute URLs. Its functions take a `ctx`, so a handler passes `r`, and a job or a command passes the `ctx` it received.
+Your application links to itself all the time, such as a "View post" link in a page, a `Location` header in an API response, or an unsubscribe link in an email. The `urls` package builds these links as absolute URLs. Its functions take a `ctx`, so a handler passes `r`, and a job or a command passes the `ctx` it received.
 
 <a name="configuration"></a>
 ## Configuration

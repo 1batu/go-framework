@@ -13,10 +13,12 @@
 //		return web.JSON(user)
 //	}
 //
-// A [Request] embeds the standard *http.Request, so its context, headers, and
-// URL are the ones every Go library expects. A [Response] is a value until the
-// kernel writes it, so middleware can change its status, headers, and cookies
-// after the handler returns.
+// A [Request] embeds the standard *http.Request, so its headers and URL are
+// the ones every Go library expects. A Request is also the request's
+// context.Context, so a handler passes r to the code it calls, as Show passes
+// it to find. A [Response] is a value until the kernel writes it, so
+// middleware can change its status, headers, and cookies after the handler
+// returns.
 package web
 
 import (

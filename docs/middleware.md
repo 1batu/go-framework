@@ -28,7 +28,7 @@ Laravel includes the middleware most applications need, such as sessions, encryp
 <a name="defining-middleware"></a>
 ## Defining middleware
 
-A middleware receives the request and a `next` function that calls the rest of the application. Put each one in the package of the feature it belongs to, such as `app/billing`, so a route reads `billing.Subscribed{}`. This one sends users without a subscription to the pricing page, and lets everyone else through:
+A middleware receives the request and a `next` function that calls the rest of the application. Put each one in the package of the feature it belongs to, such as `app/billing`, so a route reads `billing.Subscribed{}`. This one sends users without a subscription to the pricing page, and lets everyone else through. It reads the signed-in user, so it runs on routes behind `auth.Authenticate`:
 
 ```go
 package billing
@@ -145,7 +145,7 @@ func (Timing) Handle(r *web.Request, next web.Next) *web.Response {
 
 `next` always returns a response. When the handler fails, Laravel has already turned the error into its error page, so your middleware sees a `404` or a `500` in `res.Status`, and the headers it adds reach error pages too.
 
-To do something after the response has been sent, such as recording a metric, register a function with [`r.OnFinish`](context.md#when-a-request-ends).
+To do something after the response has been sent, such as removing a temporary file, register a function with [`r.OnFinish`](context.md#running-work-after-the-response).
 
 <a name="registering-middleware"></a>
 ## Registering middleware
