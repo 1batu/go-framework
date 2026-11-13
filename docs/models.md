@@ -88,7 +88,7 @@ The shorter examples on the rest of this page run in a handler like this one, wi
 <a name="declaring-models"></a>
 ## Declaring models
 
-Each column of a model's table becomes a field, with a Go type you already use. A field may be any type that `database/sql` reads and writes: integers, floats, `bool`, `string`, `[]byte`, `time.Time`, a pointer to one of them for a nullable column, and a type of your own that implements `sql.Scanner` and `driver.Valuer`. A field may also be a [`crypt.Encrypted`](encryption.md#encrypting-model-columns), such as `crypt.Encrypted[string]`, for a column that the database stores encrypted. An embedded struct adds its fields as columns, so several models can share a set of columns.
+Each column of a model's table becomes a field, with a Go type you already use. A field may be any type that `database/sql` reads and writes: integers, floats, `bool`, `string`, `[]byte`, `time.Time`, a pointer to one of them for a nullable column, and [a type of your own](database.md#json-columns-and-types-of-your-own) that implements `sql.Scanner` and `driver.Valuer`. A field may also be a [`crypt.Encrypted`](encryption.md#encrypting-model-columns), such as `crypt.Encrypted[string]`, for a column that the database stores encrypted. An embedded struct adds its fields as columns, so several models can share a set of columns.
 
 A model encodes every field when you return it as JSON. Tag a field that must stay on the server `json:"-"`, such as a password hash or an encrypted token. An `Encrypted` field without the tag makes the model fail to encode, so the secret doesn't reach the browser.
 
@@ -100,7 +100,7 @@ Laravel names the table and the columns for you, so most models need no override
 | Convention | Rule | Override |
 | --- | --- | --- |
 | Table | The type's name in snake case, made plural: `Post` is `posts`, `BlogPost` is `blog_posts`, and `Category` is `categories` | A `TableName` method |
-| Column | The field's name in snake case: `UserID` is `user_id`, and `PublishedAt` is `published_at` | A `db` tag, as in `db:"is_admin"` |
+| Column | The field's name in snake case: `UserID` is `user_id`, `PublishedAt` is `published_at`, and `GitHubToken` is `git_hub_token` | A `db` tag, as in `db:"is_admin"` |
 | Not a column | | `db:"-"`, or a `model` tag for a [relationship](model-relationships.md) |
 
 A model whose table doesn't follow the convention, such as one that keeps people in `members`, has a `TableName` method:

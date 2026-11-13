@@ -140,7 +140,7 @@ func products(ctx context.Context) error {
 
 To fill each column with realistic values instead, such as names and email addresses, use [model factories](factories.md#using-factories-in-seeders), which also hash a user's password once for every user they create.
 
-`model.Create` runs one insert for each product. When you seed thousands of rows and don't need them back as models, build a slice and pass it to `model.InsertMany`, which writes many rows in each statement. It sets the timestamps, but runs no hooks and dispatches no events.
+`model.Create` runs one insert for each product. When you seed thousands of rows and don't need them back as models, build a slice and pass it to [`model.InsertMany`](models.md#creating-many-models), which writes many rows in each statement. It sets the timestamps, but runs no hooks and dispatches no events.
 
 When two seeders need the same rows with different values, such as two teams of different sizes, write a plain function that takes them, and call it from both.
 

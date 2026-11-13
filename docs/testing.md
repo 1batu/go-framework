@@ -686,6 +686,7 @@ func TestPlacingAnOrder(t *testing.T) {
 | `queuetest.New(t)` | Each dispatched job | [Queues](queues.md#faking-the-queue) |
 | `broadcasttest.New(t)` | Each broadcast | [Broadcasting](broadcasting.md#testing) |
 | `httpclienttest.New(t)` | Each outgoing HTTP request, which it answers with a fake response | [HTTP client](http-client.md#testing) |
+| `processtest.New(t)` | Each process the application runs, which it answers with a fake result | [Processes](processes.md#testing) |
 
 Two more options fake what a request reads rather than what it sends. `laraveltest.FakeDisk` replaces [storage disks](filesystem.md#testing) with temporary directories, and `laraveltest.FakeFeature` pins a [feature flag](feature-flags.md#testing) to a value.
 
