@@ -26,7 +26,7 @@
 
 One action in your application often sets off several others. When a customer places an order, they should get a receipt, the audit log should record the order, and the warehouse should hear about it. If the order code did each of those itself, it would grow with every step you add. Instead, it can dispatch one `OrderPlaced` event, and a listener for each step reacts to it. The order code doesn't know the listeners exist, so adding a step means adding a listener.
 
-An event is a plain Go struct, and a listener is a function that takes one. Your application lists its listeners in `bootstrap.Options`, and your code dispatches events with `event.Dispatch`. Your [models](models.md#events) dispatch events of their own when you create, update, or delete them.
+An event is a plain Go struct, and a listener is a function that takes one. Your application lists its listeners in `listeners.All`, and your code dispatches events with `event.Dispatch`. Your [models](models.md#events) dispatch events of their own when you create, update, or delete them.
 
 <a name="defining-events"></a>
 ## Defining events
@@ -44,14 +44,14 @@ type OrderPlaced struct {
 }
 ```
 
-An event needs no methods and no tags. Copy the values listeners need into it rather than a `*web.Request`, so that the listeners also work when a command or a test dispatches the event.
+An event needs no methods and no tags. Copy the values listeners need into it, rather than a `*web.Request`, so that the listeners also work when a command or a test dispatches the event.
 
 An event with a `BroadcastOn` method also reaches the browser when you dispatch it, before its listeners run. [Broadcasting](broadcasting.md#dispatching-broadcast-events) describes it.
 
 <a name="defining-listeners"></a>
 ## Defining listeners
 
-A listener is a function that takes a context, the application, and an event, and returns an error. The skeleton keeps its listeners in the `listeners` package. This one emails a receipt, where `receipts.Send` stands for your own mail code:
+A listener is a function that takes a context and an event, and returns an error. The skeleton keeps its listeners in the `listeners` package. This one emails a receipt, where `receipts.Send` stands for your own mail code:
 
 ```go
 // listeners/send_receipt.go
@@ -59,7 +59,6 @@ package listeners
 
 import (
 	"context"
-
 
 	"app/events"
 	"app/receipts"
@@ -70,7 +69,7 @@ func SendReceipt(ctx context.Context, e events.OrderPlaced) error {
 }
 ```
 
-The listener's `ctx` carries the application, as `r` does in a handler, so `config.From(ctx)` returns your configuration, and queries and model writes with `ctx` run on the application's database. A listener that needs a service of your own, such as a payment provider's client, reaches it with [`services.From(ctx)`](structure.md#the-services-directory). The listener receives the context the event was dispatched with, so during a request, [`auth.User`](authentication.md#retrieving-the-logged-in-user) returns the user who dispatched it.
+A listener reaches the rest of your application through its `ctx`, as a handler does through `r`. Queries and model writes with `ctx` run on your database, `config.From(ctx)` returns your configuration, and [`services.From(ctx)`](structure.md#the-services-directory) returns your own services, such as a payment provider's client. The listener receives the context that the event was dispatched with, so during a request, [`auth.User`](authentication.md#retrieving-the-logged-in-user) returns the user who dispatched it.
 
 <a name="registering-listeners"></a>
 ### Registering listeners
@@ -89,7 +88,7 @@ var All = []laravel.Listener{
 }
 ```
 
-An event may have any number of listeners. They run one after another, in the order you list them. Listing a function twice runs it twice.
+An event may have any number of listeners. They run one after another, in the order you list them.
 
 <a name="listening-for-several-events"></a>
 ### Listening for several events
@@ -175,7 +174,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-`Dispatch` runs the event's listeners in the handler's goroutine, one after another, and returns once they've all finished. Each listener receives the context you pass, so a listener's queries stop when the visitor leaves, as the handler's do.
+`Dispatch` runs the event's listeners one after another, and returns once they've all finished, so the visitor waits for them. Each listener receives the context you pass, so its queries stop when the visitor leaves, as the handler's do. For slow work, use a [queued listener](#queued-listeners).
 
 <a name="failures"></a>
 ### Failures
@@ -325,7 +324,6 @@ package listeners
 import (
 	"context"
 
-
 	"app/events"
 	"app/receipts"
 )
@@ -348,7 +346,7 @@ Register it with `laravel.ListenQueued`, which takes the function and finds the 
 
 ```go
 var All = []laravel.Listener{
-	laravel.ListenQueued(listeners.QueueReceipt),
+	laravel.ListenQueued(QueueReceipt),
 }
 ```
 
@@ -370,7 +368,7 @@ func (SendReceipt) JobOptions() queue.Options {
 ```
 
 ```go
-laravel.ListenQueued(listeners.QueueReceipt).Connection("reports").Delay(10 * time.Minute)
+laravel.ListenQueued(QueueReceipt).Connection("reports").Delay(10 * time.Minute)
 ```
 
 The queue stores the job under its type's name, such as `app/listeners.SendReceipt`. Before you move or rename a queued listener whose jobs may be waiting, give it a [`JobName`](queues.md#job-names) method that returns the old name.
@@ -404,7 +402,7 @@ func (j RewardGiftCard) Handle(ctx context.Context) error {
 <a name="model-events"></a>
 ## Model events
 
-After each write of one model, Laravel dispatches `model.Created`, `model.Updated`, or `model.Deleted` through the database the write was given, so a write inside a transaction holds its event for the commit. Listen for them to react to a write without changing the code that makes it:
+After each write of one model, Laravel dispatches `model.Created`, `model.Updated`, or `model.Deleted` with the write's context, so a write inside a transaction holds its event for the commit. Listen for them to react to a write without changing the code that makes it. This listener welcomes each new user:
 
 ```go
 func SendWelcomeEmail(ctx context.Context, e model.Created[models.User]) error {
