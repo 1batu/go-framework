@@ -2,7 +2,10 @@ package laravel
 
 import (
 	"context"
+	"errors"
 
+	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
 )
@@ -42,15 +45,24 @@ func (deliverNotification) JobName() string { return "laravel.notification.deliv
 
 func (deliverNotification) JobOptions() queue.Options { return deliveryOptions }
 
-func (j deliverNotification) Handle(ctx context.Context, app *App) error {
-	encrypter, err := app.kernel.Encrypter()
+func (j deliverNotification) Handle(ctx context.Context) error {
+	data, err := decryptDelivery(ctx, j.Message)
 	if err != nil {
 		return err
 	}
-	data, err := encrypter.DecryptString(j.Message)
-	if err != nil {
-		return queue.Fail(err)
+	notifier := scope.Get[interface{ Notifier() *notification.Notifier }](ctx, "laravel.deliverNotification").Notifier()
+
+	return settle(notifier.Deliver(ctx, j.Channel, []byte(data)))
+}
+
+// decryptDelivery decrypts a delivery job's payload with the application
+// key. A payload that doesn't decrypt fails the job for good, since trying
+// again can't help, and a missing key retries it.
+func decryptDelivery(ctx context.Context, payload string) (string, error) {
+	decrypted, err := crypt.DecryptString(ctx, payload)
+	if errors.Is(err, crypt.ErrInvalidPayload) || errors.Is(err, crypt.ErrInvalidMAC) || errors.Is(err, crypt.ErrDecrypt) {
+		return "", queue.Fail(err)
 	}
 
-	return settle(app.kernel.Notifier.Deliver(ctx, j.Channel, []byte(data)))
+	return decrypted, err
 }

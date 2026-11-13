@@ -84,6 +84,6 @@ func (deliverBroadcast) JobOptions() queue.Options {
 	return queue.Options{Tries: 3, Backoff: []time.Duration{time.Second, 5 * time.Second}}
 }
 
-func (j deliverBroadcast) Handle(ctx context.Context, app *App) error {
+func (j deliverBroadcast) Handle(ctx context.Context) error {
 	return broadcast.From(ctx).Publish(ctx, j.Message)
 }

@@ -586,7 +586,7 @@ type launchCommand struct {
 func (launchCommand) Name() string        { return "features:launch" }
 func (launchCommand) Description() string { return "End maintenance and report the new API" }
 
-func (l launchCommand) Run(ctx context.Context, _ *laravel.App, c *console.Console) error {
+func (l launchCommand) Run(ctx context.Context, c *console.Console) error {
 	if err := feature.Deactivate(ctx, l.maintenance); err != nil {
 		return err
 	}

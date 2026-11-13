@@ -60,7 +60,7 @@ func as(ctx context.Context) string {
 
 type tallyJob struct{}
 
-func (tallyJob) Handle(ctx context.Context, _ *laravel.App) error {
+func (tallyJob) Handle(ctx context.Context) error {
 	tallyFrom(ctx).record("job as " + as(ctx))
 
 	return nil
@@ -73,7 +73,7 @@ type tallyCommand struct{}
 func (tallyCommand) Name() string        { return "tally:record" }
 func (tallyCommand) Description() string { return "Record the command in the tally" }
 
-func (tallyCommand) Run(ctx context.Context, _ *laravel.App, _ *console.Console) error {
+func (tallyCommand) Run(ctx context.Context, _ *console.Console) error {
 	tallyFrom(ctx).record("command as " + as(ctx))
 
 	return nil
@@ -87,7 +87,7 @@ func tallyOptions(s *tally) laravel.Options {
 		Config:   laraveltest.Config(),
 		Jobs:     []any{tallyJob{}},
 		Services: func(*config.Env, *laravel.App) any { return s },
-		Listeners: []laravel.Listener{laravel.Listen(func(ctx context.Context, _ *laravel.App, _ tallied) error {
+		Listeners: []laravel.Listener{laravel.Listen(func(ctx context.Context, _ tallied) error {
 			tallyFrom(ctx).record("listener as " + as(ctx))
 
 			return nil
@@ -117,7 +117,7 @@ func TestJobsListenersAndCommandsReachTheServicesAndUserThroughTheirContext(t *t
 	client.ActingAs(taylor).PostJSON("/api/tally", nil).AssertNoContent()
 	client.Command("tally:record").AssertSuccessful()
 	client.Attempt(tallyJob{}).AssertSucceeded()
-	if err := (tallyJob{}).Handle(client.ActingAs(taylor).Context(), client.App()); err != nil {
+	if err := (tallyJob{}).Handle(client.ActingAs(taylor).Context()); err != nil {
 		t.Fatal(err)
 	}
 

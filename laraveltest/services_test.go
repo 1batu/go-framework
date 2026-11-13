@@ -112,7 +112,7 @@ type alertJob struct {
 	Text string
 }
 
-func (j alertJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j alertJob) Handle(ctx context.Context) error {
 	return servicesFrom(ctx).Alerts.post(ctx, j.Text)
 }
 

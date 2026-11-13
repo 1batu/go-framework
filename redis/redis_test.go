@@ -68,7 +68,7 @@ type countView struct{ key string }
 func (countView) Name() string        { return "views:count" }
 func (countView) Description() string { return "Count a view" }
 
-func (c countView) Run(ctx context.Context, _ *laravel.App, _ *console.Console) error {
+func (c countView) Run(ctx context.Context, _ *console.Console) error {
 	return redis.Connection(ctx, "default").Incr(ctx, c.key).Err()
 }
 
@@ -296,7 +296,7 @@ var ran struct {
 
 type noteJob struct{ Key, Note string }
 
-func (j noteJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j noteJob) Handle(ctx context.Context) error {
 	ran.Lock()
 	defer ran.Unlock()
 	if ran.notes == nil {

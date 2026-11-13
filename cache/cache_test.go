@@ -619,7 +619,7 @@ type warmCache struct{}
 func (warmCache) Name() string        { return "cache:warm" }
 func (warmCache) Description() string { return "Cache a greeting" }
 
-func (warmCache) Run(ctx context.Context, _ *laravel.App, _ *console.Console) error {
+func (warmCache) Run(ctx context.Context, _ *console.Console) error {
 	return cache.Put(ctx, "greeting", "hello", time.Hour)
 }
 

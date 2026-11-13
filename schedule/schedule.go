@@ -3,10 +3,10 @@
 // per task.
 //
 // An application defines its tasks in a function that [laravel.Options]
-// names in its Schedule field. The function receives the [Schedule] and the
-// application:
+// names in its Schedule field. The function receives the [Schedule], and a
+// context that carries the application, for its configuration:
 //
-//	func Schedule(s *schedule.Schedule, app *laravel.App) {
+//	func Schedule(ctx context.Context, s *schedule.Schedule) {
 //		s.Call("prune-recent-users", func(ctx context.Context) error {
 //			_, err := db.Table("recent_users").Delete(ctx)
 //

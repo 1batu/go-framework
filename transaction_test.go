@@ -37,7 +37,7 @@ type txOrderPlaced struct{ Name string }
 // txJob notes whether its ctx is in a transaction.
 type txJob struct{ Key string }
 
-func (j txJob) Handle(ctx context.Context, _ *laravel.App) error {
+func (j txJob) Handle(ctx context.Context) error {
 	note(j.Key, "job in a transaction: "+yesNo(db.InTransaction(ctx)))
 
 	return nil
@@ -84,7 +84,7 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 			Config:  cfg,
 			Drivers: databaseDrivers,
 			Jobs:    []any{txJob{}},
-			Listeners: []laravel.Listener{laravel.ListenAtDispatch(func(ctx context.Context, _ *laravel.App, e txOrderPlaced) error {
+			Listeners: []laravel.Listener{laravel.ListenAtDispatch(func(ctx context.Context, e txOrderPlaced) error {
 				return audit(ctx, "reserved "+e.Name)
 			})},
 			Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {

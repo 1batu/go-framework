@@ -21,7 +21,7 @@ import (
 // application's base path.
 const commandsDir = "commands"
 
-type makeCommandCommand struct{}
+type makeCommandCommand struct{ app *App }
 
 func (*makeCommandCommand) Name() string        { return "make:command" }
 func (*makeCommandCommand) Description() string { return "Create a command" }
@@ -34,8 +34,8 @@ func (*makeCommandCommand) Arguments() []Argument {
 	}}
 }
 
-func (*makeCommandCommand) Run(_ context.Context, app *App, c *console.Console) error {
-	return app.makeCommand(c, c.Args[0])
+func (m *makeCommandCommand) Run(_ context.Context, c *console.Console) error {
+	return m.app.makeCommand(c, c.Args[0])
 }
 
 // makeCommand writes a command to the commands directory and adds it to the
@@ -136,7 +136,6 @@ import (
 	"context"
 	"flag"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
 )
 
@@ -151,7 +150,7 @@ func (cmd *%[2]s) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&cmd.force, "force", false, "Describe the option")
 }
 
-func (cmd *%[2]s) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (cmd *%[2]s) Run(ctx context.Context, c *console.Console) error {
 	c.Success("Done.")
 
 	return nil

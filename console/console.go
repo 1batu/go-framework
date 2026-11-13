@@ -6,7 +6,7 @@
 // another program. Messages such as [Console.Info] and [Console.Warn] go to
 // standard error, each with a colored marker:
 //
-//	func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+//	func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
 //		c.Info("Deleting stale drafts...")
 //
 //		deleted, err := pruneDrafts(ctx, p.days)

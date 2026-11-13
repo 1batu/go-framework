@@ -464,7 +464,7 @@ func TestRefreshDatabaseKeepsTheCopyItsBinaryBuilt(t *testing.T) {
 // its runs.
 func seeded(databaseURL string, runs *atomic.Int32) laravel.Options {
 	options := flights(databaseURL)
-	options.Seeders = []laravel.Seeder{{Name: "airports", Run: func(ctx context.Context, app *laravel.App) error {
+	options.Seeders = []laravel.Seeder{{Name: "airports", Run: func(ctx context.Context) error {
 		runs.Add(1)
 
 		return db.Table("laraveltest_flights").Insert(ctx, db.Values{"name": "SEEDED", "status": "seeded"})

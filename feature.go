@@ -11,6 +11,8 @@ import (
 )
 
 type featurePurgeCommand struct {
+	app *App
+
 	except        []string
 	exceptDefined bool
 }
@@ -31,8 +33,8 @@ func (p *featurePurgeCommand) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&p.exceptDefined, "except-defined", false, "Keep every feature the application still defines")
 }
 
-func (p *featurePurgeCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	store := app.kernel.Features.Store()
+func (p *featurePurgeCommand) Run(ctx context.Context, c *console.Console) error {
+	store := p.app.kernel.Features.Store()
 	stored, err := store.Names(ctx)
 	if err != nil {
 		return err

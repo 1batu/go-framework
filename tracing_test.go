@@ -186,7 +186,7 @@ type reportCommand struct {
 
 func (c *reportCommand) Name() string        { return c.name }
 func (c *reportCommand) Description() string { return "" }
-func (c *reportCommand) Run(ctx context.Context, app *laravel.App, _ *console.Console) error {
+func (c *reportCommand) Run(ctx context.Context, _ *console.Console) error {
 	_, span := tracing.Start(ctx, "Summarize")
 	span.End()
 
@@ -198,7 +198,7 @@ type watchCommand struct{}
 func (*watchCommand) Name() string        { return "feeds:watch" }
 func (*watchCommand) Description() string { return "" }
 func (*watchCommand) LongRunning() bool   { return true }
-func (*watchCommand) Run(ctx context.Context, app *laravel.App, _ *console.Console) error {
+func (*watchCommand) Run(ctx context.Context, _ *console.Console) error {
 	for range 2 {
 		_, span := tracing.Start(ctx, "feeds:refresh")
 		span.End()
@@ -263,7 +263,7 @@ type tracedJob struct{ Fail bool }
 
 func (j tracedJob) JobName() string { return "reports.build" }
 
-func (j tracedJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j tracedJob) Handle(ctx context.Context) error {
 	if j.Fail {
 		return errors.New("the report couldn't be built")
 	}

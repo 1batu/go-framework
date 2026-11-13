@@ -567,14 +567,14 @@ func writeFile(t *testing.T, path, contents string) {
 // testCommand is a command whose Run is a function, for tests.
 type testCommand struct {
 	name, description string
-	run               func(ctx context.Context, app *App, c *console.Console) error
+	run               func(ctx context.Context, c *console.Console) error
 }
 
 func (t *testCommand) Name() string        { return t.name }
 func (t *testCommand) Description() string { return t.description }
 
-func (t *testCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	return t.run(ctx, app, c)
+func (t *testCommand) Run(ctx context.Context, c *console.Console) error {
+	return t.run(ctx, c)
 }
 
 // commandPackage adds a command and a migration, as a package would.
@@ -603,7 +603,7 @@ func (q *quotesCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&q.author, "author", "", "Only list quotes by this `name`")
 }
 
-func (q *quotesCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (q *quotesCommand) Run(ctx context.Context, c *console.Console) error {
 	c.Linef("%s quotes by %q about %v", config.From(ctx).App.Name, q.author, c.Args)
 
 	return nil
@@ -669,7 +669,7 @@ func TestTheApplicationReplacesAPackagesCommand(t *testing.T) {
 	app, err := packagedApp(t, &testCommand{
 		name:        "inspire:list",
 		description: "List the quotes the application allows",
-		run: func(ctx context.Context, app *App, c *console.Console) error {
+		run: func(ctx context.Context, c *console.Console) error {
 			c.Line("the application's own")
 
 			return nil
@@ -711,9 +711,9 @@ func TestCommandsThatCantBeAddedStopTheApplication(t *testing.T) {
 // quietCommand declares -q, which every command has.
 type quietCommand struct{ quiet bool }
 
-func (*quietCommand) Name() string                                      { return "posts:hush" }
-func (*quietCommand) Description() string                               { return "" }
-func (*quietCommand) Run(context.Context, *App, *console.Console) error { return nil }
+func (*quietCommand) Name() string                                { return "posts:hush" }
+func (*quietCommand) Description() string                         { return "" }
+func (*quietCommand) Run(context.Context, *console.Console) error { return nil }
 
 func (q *quietCommand) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&q.quiet, "q", false, "")
@@ -769,7 +769,7 @@ func TestACommandsContextEndsWhenTheProcessIsToldToStop(t *testing.T) {
 			started := make(chan struct{})
 			app, err := packagedApp(t, &testCommand{
 				name: "posts:prune",
-				run: func(ctx context.Context, app *App, c *console.Console) error {
+				run: func(ctx context.Context, c *console.Console) error {
 					close(started)
 					<-ctx.Done()
 
@@ -818,7 +818,7 @@ func (g *greetCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&g.greeting, "greeting", "Hello", "Greet with this `word`")
 }
 
-func (g *greetCommand) Run(ctx context.Context, _ *App, c *console.Console) error {
+func (g *greetCommand) Run(ctx context.Context, c *console.Console) error {
 	c.Info("Greeting...")
 	c.Verbose("Using " + g.greeting)
 	if g.greeting == "Goodbye" {
@@ -1120,7 +1120,7 @@ func TestMakeJobWritesTheJobAndListsIt(t *testing.T) {
 	source := read("charge_invoice.go")
 	for _, want := range []string{
 		"package jobs\n",
-		"func (j ChargeInvoice) Handle(ctx context.Context, app *laravel.App) error {",
+		"func (j ChargeInvoice) Handle(ctx context.Context) error {",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("charge_invoice.go is:\n%s\nwant it to contain %s", source, want)

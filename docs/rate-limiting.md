@@ -300,7 +300,6 @@ import (
 	"errors"
 	"time"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/rate"
 )
@@ -313,7 +312,7 @@ func (SendNewsletter) JobOptions() queue.Options {
 	return queue.Options{RetryFor: time.Hour}
 }
 
-func (j SendNewsletter) Handle(ctx context.Context, app *laravel.App) error {
+func (j SendNewsletter) Handle(ctx context.Context) error {
 	_, err := rate.Attempt(ctx, "newsletter", rate.PerSecond(14))
 	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
 		return queue.Release(tooMany.RetryAfter)

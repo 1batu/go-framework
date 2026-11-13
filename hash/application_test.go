@@ -21,7 +21,7 @@ type hashPassword struct {
 func (hashPassword) Name() string        { return "password:hash" }
 func (hashPassword) Description() string { return "Hash a password" }
 
-func (c hashPassword) Run(ctx context.Context, app *laravel.App, _ *console.Console) error {
+func (c hashPassword) Run(ctx context.Context, _ *console.Console) error {
 	hashed, err := hash.Make(ctx, "secret")
 	*c.hashed = hashed
 

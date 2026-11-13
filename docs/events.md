@@ -60,18 +60,17 @@ package listeners
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 
 	"app/events"
 	"app/receipts"
 )
 
-func SendReceipt(ctx context.Context, app *laravel.App, e events.OrderPlaced) error {
+func SendReceipt(ctx context.Context, e events.OrderPlaced) error {
 	return receipts.Send(ctx, e.Email, e.OrderID)
 }
 ```
 
-The listener receives the application so that it can reach what the application holds, such as `app.Config()`. Its `ctx` carries the application's database, so it runs queries and model writes with `ctx`. A listener that needs a service of your own, such as a payment provider's client, reaches it with [`services.From(ctx)`](structure.md#the-services-directory). The listener receives the context the event was dispatched with, so during a request, [`auth.User`](authentication.md#retrieving-the-logged-in-user) returns the user who dispatched it.
+The listener's `ctx` carries the application, as `r` does in a handler, so `config.From(ctx)` returns your configuration, and queries and model writes with `ctx` run on the application's database. A listener that needs a service of your own, such as a payment provider's client, reaches it with [`services.From(ctx)`](structure.md#the-services-directory). The listener receives the context the event was dispatched with, so during a request, [`auth.User`](authentication.md#retrieving-the-logged-in-user) returns the user who dispatched it.
 
 <a name="registering-listeners"></a>
 ### Registering listeners
@@ -104,7 +103,6 @@ package listeners
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/db"
 )
 
@@ -112,7 +110,7 @@ type Auditable interface {
 	AuditEntry() string
 }
 
-func RecordAuditEntry(ctx context.Context, app *laravel.App, e Auditable) error {
+func RecordAuditEntry(ctx context.Context, e Auditable) error {
 	return db.Table("audit_entries").Insert(ctx, db.Values{"entry": e.AuditEntry()})
 }
 ```
@@ -200,7 +198,7 @@ return web.Created(order)
 A [command](console.md), a job, or code deeper in your application dispatches the same way, with the `ctx` it received in place of the request, and the same listeners run:
 
 ```go
-func (ImportOrders) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (ImportOrders) Run(ctx context.Context, c *console.Console) error {
 	count := 0
 
 	// Import the orders, counting them...
@@ -293,14 +291,13 @@ package listeners
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/model"
 
 	"app/events"
 	"app/models"
 )
 
-func ReserveStock(ctx context.Context, app *laravel.App, e events.OrderPlaced) error {
+func ReserveStock(ctx context.Context, e events.OrderPlaced) error {
 	return model.Create(ctx, &models.Reservation{OrderID: e.OrderID})
 }
 ```
@@ -328,7 +325,6 @@ package listeners
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 
 	"app/events"
 	"app/receipts"
@@ -343,7 +339,7 @@ func QueueReceipt(e events.OrderPlaced) SendReceipt {
 	return SendReceipt{OrderID: e.OrderID, Email: e.Email}
 }
 
-func (j SendReceipt) Handle(ctx context.Context, app *laravel.App) error {
+func (j SendReceipt) Handle(ctx context.Context) error {
 	return receipts.Send(ctx, j.Email, j.OrderID)
 }
 ```
@@ -398,7 +394,7 @@ func (j RewardGiftCard) ShouldQueue() bool {
 	return j.Total >= 5000
 }
 
-func (j RewardGiftCard) Handle(ctx context.Context, app *laravel.App) error {
+func (j RewardGiftCard) Handle(ctx context.Context) error {
 	return model.Create(ctx, &models.GiftCard{OrderID: j.OrderID, Amount: 500})
 }
 ```
@@ -411,7 +407,7 @@ func (j RewardGiftCard) Handle(ctx context.Context, app *laravel.App) error {
 After each write of one model, Laravel dispatches `model.Created`, `model.Updated`, or `model.Deleted` through the database the write was given, so a write inside a transaction holds its event for the commit. Listen for them to react to a write without changing the code that makes it:
 
 ```go
-func SendWelcomeEmail(ctx context.Context, app *laravel.App, e model.Created[models.User]) error {
+func SendWelcomeEmail(ctx context.Context, e model.Created[models.User]) error {
 	// Send the welcome email to e.Model.Email...
 	return nil
 }
@@ -469,14 +465,13 @@ To fake every event except some, use `eventtest.Except`, as in `eventtest.New(t,
 <a name="testing-a-listener"></a>
 ### Testing a listener
 
-A listener is a function, so a test calls it with an event. `client.Context()` carries the application under test and, with `RefreshDatabase`, the test's transaction. `client.App()` returns the application, which the listener receives:
+A listener is a function, so a test calls it with an event. Pass it `client.Context()`, which carries the application under test and, with `RefreshDatabase`, the test's transaction:
 
 ```go
 func TestReservingStock(t *testing.T) {
 	client := tests.New(t, laraveltest.RefreshDatabase)
 
-	err := listeners.ReserveStock(client.Context(), client.App(), events.OrderPlaced{OrderID: 42})
-	if err != nil {
+	if err := listeners.ReserveStock(client.Context(), events.OrderPlaced{OrderID: 42}); err != nil {
 		t.Fatal(err)
 	}
 

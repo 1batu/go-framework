@@ -60,7 +60,7 @@ type noteJob struct {
 	Fail int
 }
 
-func (j noteJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j noteJob) Handle(ctx context.Context) error {
 	if note(j.Key, j.Note) <= j.Fail {
 		return fmt.Errorf("%s failed", j.Note)
 	}
@@ -68,7 +68,7 @@ func (j noteJob) Handle(ctx context.Context, app *laravel.App) error {
 	return nil
 }
 
-func (j noteJob) Failed(ctx context.Context, app *laravel.App, err error) error {
+func (j noteJob) Failed(ctx context.Context, err error) error {
 	note(j.Key, "failed: "+err.Error())
 	return nil
 }
@@ -81,7 +81,7 @@ type retriedJob struct {
 
 func (retriedJob) JobOptions() queue.Options { return queue.Options{Tries: 3} }
 
-func (j retriedJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j retriedJob) Handle(ctx context.Context) error {
 	if note(j.Key, "ran") <= j.Fail {
 		return errors.New("the service timed out")
 	}
@@ -89,7 +89,7 @@ func (j retriedJob) Handle(ctx context.Context, app *laravel.App) error {
 	return nil
 }
 
-func (j retriedJob) Failed(ctx context.Context, app *laravel.App, err error) error {
+func (j retriedJob) Failed(ctx context.Context, err error) error {
 	note(j.Key, "failed")
 	return nil
 }
@@ -101,7 +101,7 @@ func (waitingJob) JobOptions() queue.Options {
 	return queue.Options{Tries: 2, Backoff: []time.Duration{time.Hour}}
 }
 
-func (j waitingJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j waitingJob) Handle(ctx context.Context) error {
 	note(j.Key, "ran")
 	return errors.New("not yet")
 }
@@ -111,7 +111,7 @@ type uploadJob struct {
 	Uploaded, Gone bool
 }
 
-func (j uploadJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j uploadJob) Handle(ctx context.Context) error {
 	switch {
 	case j.Gone:
 		return queue.Delete()
@@ -127,7 +127,7 @@ type slowJob struct{}
 
 func (slowJob) JobOptions() queue.Options { return queue.Options{Timeout: 20 * time.Millisecond} }
 
-func (slowJob) Handle(ctx context.Context, app *laravel.App) error {
+func (slowJob) Handle(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -142,7 +142,7 @@ type numberJob struct {
 	Chain bool
 }
 
-func (j numberJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j numberJob) Handle(ctx context.Context) error {
 	attempt := queue.AttemptOf(ctx)
 	note(j.Key, fmt.Sprintf("run %d", attempt.Number()))
 	if j.Chain {
@@ -164,7 +164,7 @@ func (debouncedJob) JobOptions() queue.Options { return queue.Options{DebounceFo
 
 func (j debouncedJob) DebounceID() string { return fmt.Sprint(j.Post) }
 
-func (j debouncedJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j debouncedJob) Handle(ctx context.Context) error {
 	note(j.Key, fmt.Sprintf("post %d dispatch %d", j.Post, j.N))
 	return nil
 }
@@ -176,7 +176,7 @@ type guardedJob struct {
 	Skip bool
 }
 
-func (j guardedJob) Middleware(app *laravel.App) []queue.Middleware {
+func (j guardedJob) Middleware() []queue.Middleware {
 	around := func(name string) queue.Middleware {
 		return func(ctx context.Context, next func(ctx context.Context) error) error {
 			if name == "outer" {
@@ -198,7 +198,7 @@ func (j guardedJob) Middleware(app *laravel.App) []queue.Middleware {
 	return []queue.Middleware{around("outer"), skip, around("inner")}
 }
 
-func (j guardedJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j guardedJob) Handle(ctx context.Context) error {
 	note(j.Key, "handle")
 	return nil
 }
@@ -207,12 +207,12 @@ func (j guardedJob) Handle(ctx context.Context, app *laravel.App) error {
 // the batch's counts.
 type batchNotes struct{ Key string }
 
-func (c batchNotes) Then(ctx context.Context, app *laravel.App, batch *queue.Batch) error {
+func (c batchNotes) Then(ctx context.Context, batch *queue.Batch) error {
 	note(c.Key, fmt.Sprintf("then %d/%d", batch.ProcessedJobs(), batch.TotalJobs))
 	return nil
 }
 
-func (c batchNotes) Catch(ctx context.Context, app *laravel.App, batch *queue.Batch, err error) error {
+func (c batchNotes) Catch(ctx context.Context, batch *queue.Batch, err error) error {
 	if batch == nil {
 		note(c.Key, "chain catch: "+err.Error())
 		return nil
@@ -221,7 +221,7 @@ func (c batchNotes) Catch(ctx context.Context, app *laravel.App, batch *queue.Ba
 	return nil
 }
 
-func (c batchNotes) Finally(ctx context.Context, app *laravel.App, batch *queue.Batch) error {
+func (c batchNotes) Finally(ctx context.Context, batch *queue.Batch) error {
 	note(c.Key, fmt.Sprintf("finally cancelled=%t", batch.Cancelled()))
 	return nil
 }
@@ -342,24 +342,25 @@ func TestAJobTypeThatIsntListedDoesntDispatch(t *testing.T) {
 	}
 }
 
-// appFreeMiddlewareJob lists its middleware without taking the application.
-type appFreeMiddlewareJob struct{}
+// contextMiddlewareJob lists its middleware with a context, which Middleware
+// doesn't take.
+type contextMiddlewareJob struct{}
 
-func (appFreeMiddlewareJob) Middleware() []queue.Middleware { return nil }
+func (contextMiddlewareJob) Middleware(context.Context) []queue.Middleware { return nil }
 
-func (appFreeMiddlewareJob) Handle(ctx context.Context, app *laravel.App) error { return nil }
+func (contextMiddlewareJob) Handle(context.Context) error { return nil }
 
 func TestQueueConfigurationMistakesStopTheApplication(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Queue.Default = "database"
 	cfg.Queue.Connections["beanstalkd"] = config.QueueConnection{Driver: "beanstalkd"}
 
-	_, err := laravel.New(laravel.Options{Config: cfg, Jobs: []any{noteJob{}, struct{ Name string }{}, appFreeMiddlewareJob{}}})
+	_, err := laravel.New(laravel.Options{Config: cfg, Jobs: []any{noteJob{}, struct{ Name string }{}, contextMiddlewareJob{}}})
 	for _, want := range []string{
 		"QUEUE_CONNECTION is set to database, but the application has no database",
 		`the queue connection beanstalkd has the driver "beanstalkd"`,
 		"isn't a job or a callback",
-		"the method laravel_test.appFreeMiddlewareJob.Middleware has the wrong signature: it takes (app *laravel.App)",
+		"the method laravel_test.contextMiddlewareJob.Middleware has the wrong signature: it takes no arguments",
 	} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("New returned %v, want an error containing %q", err, want)
@@ -395,7 +396,7 @@ func (s *appServices) recorded() []string {
 // chargeJob charges its invoice through the application's services.
 type chargeJob struct{ Invoice string }
 
-func (j chargeJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j chargeJob) Handle(ctx context.Context) error {
 	appServicesFrom(ctx).record("charged " + j.Invoice)
 	return nil
 }
@@ -785,7 +786,7 @@ type dispatchCommand func(ctx context.Context) error
 func (dispatchCommand) Name() string        { return "dispatch:check" }
 func (dispatchCommand) Description() string { return "Run a test's function with a command's context" }
 
-func (run dispatchCommand) Run(ctx context.Context, _ *laravel.App, _ *console.Console) error {
+func (run dispatchCommand) Run(ctx context.Context, _ *console.Console) error {
 	return run(ctx)
 }
 

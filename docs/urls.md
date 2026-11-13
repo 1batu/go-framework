@@ -151,7 +151,6 @@ import (
 	"context"
 	"time"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/urls"
 )
@@ -162,7 +161,7 @@ type ReportLink struct{}
 func (ReportLink) Name() string        { return "reports:link" }
 func (ReportLink) Description() string { return "Print a link to this month's report" }
 
-func (ReportLink) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (ReportLink) Run(ctx context.Context, c *console.Console) error {
 	link, err := urls.SignedRoute(ctx, "reports.show", "month", time.Now().Format("2006-01"))
 	if err != nil {
 		return err

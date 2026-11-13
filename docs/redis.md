@@ -114,7 +114,6 @@ package commands
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/redis"
 )
@@ -125,7 +124,7 @@ type ResetTrending struct{}
 func (*ResetTrending) Name() string        { return "posts:reset-trending" }
 func (*ResetTrending) Description() string { return "Clear the trending posts" }
 
-func (*ResetTrending) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (*ResetTrending) Run(ctx context.Context, c *console.Console) error {
 	return redis.Connection(ctx, "default").Del(ctx, "posts:trending").Err()
 }
 ```
@@ -133,7 +132,7 @@ func (*ResetTrending) Run(ctx context.Context, app *laravel.App, c *console.Cons
 A job's `Handle` method passes its `ctx` the same way:
 
 ```go
-func (j RecordView) Handle(ctx context.Context, app *laravel.App) error {
+func (j RecordView) Handle(ctx context.Context) error {
 	return redis.Connection(ctx, "default").ZIncrBy(ctx, "posts:trending", 1, strconv.FormatInt(j.PostID, 10)).Err()
 }
 ```
@@ -148,7 +147,7 @@ A pipeline's function takes go-redis's `Pipeliner`, so import `github.com/redis/
 ```go
 import goredis "github.com/redis/go-redis/v9"
 
-func (*ResetViews) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (*ResetViews) Run(ctx context.Context, c *console.Console) error {
 	_, err := redis.Connection(ctx, "default").Pipelined(ctx, func(pipe goredis.Pipeliner) error {
 		for id := 1; id <= 1000; id++ {
 			pipe.Set(ctx, fmt.Sprintf("post:%d:views", id), 0, 0)
@@ -224,7 +223,7 @@ if err := redis.Connection(r, "default").Publish(r, "orders", message).Err(); er
 `Subscribe` opens a connection of its own and delivers its messages on a channel. A subscriber runs until you stop it, so subscribe from a console command, whose context ends when you press Ctrl+C:
 
 ```go
-func (*WatchOrders) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (*WatchOrders) Run(ctx context.Context, c *console.Console) error {
 	subscription := redis.Connection(ctx, "default").Subscribe(ctx, "orders")
 	defer subscription.Close()
 

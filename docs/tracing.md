@@ -131,12 +131,12 @@ Messages you [log](logging.md) with a span's context, at or above your log level
 A [long-running command](console.md#long-running-commands) has no span, so its queries aren't traced. In one, `tracing.Start` begins a new trace instead. Start a span for each pass through the work, so each pass is a trace of its own:
 
 ```go
-func (*WatchFeeds) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (*WatchFeeds) Run(ctx context.Context, c *console.Console) error {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 
 	for {
-		if err := refresh(ctx, app); err != nil {
+		if err := refresh(ctx); err != nil {
 			return err
 		}
 
@@ -148,7 +148,7 @@ func (*WatchFeeds) Run(ctx context.Context, app *laravel.App, c *console.Console
 	}
 }
 
-func refresh(ctx context.Context, app *laravel.App) error {
+func refresh(ctx context.Context) error {
 	ctx, span := tracing.Start(ctx, "feeds:refresh")
 	defer span.End()
 

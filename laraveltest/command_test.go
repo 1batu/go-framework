@@ -25,7 +25,7 @@ func (u *createUser) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&u.admin, "admin", false, "Make the user an administrator")
 }
 
-func (u *createUser) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (u *createUser) Run(ctx context.Context, c *console.Console) error {
 	name, err := c.Ask(ctx, "What is the user's name?", console.Required())
 	if err != nil {
 		return err

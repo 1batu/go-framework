@@ -43,7 +43,7 @@ type Tick struct {
 	// Run is the tick's work. Its error is logged, and the next tick runs
 	// as usual. Its context ends when the server's shutdown deadline
 	// passes.
-	Run func(ctx context.Context, app *App) error
+	Run func(ctx context.Context) error
 }
 
 // checkTicks reports the ticks that can't run.
@@ -122,7 +122,7 @@ func (a *App) startTick(tick Tick) <-chan struct{} {
 	finished := make(chan struct{})
 	a.background.start(a.Context(context.Background()), func(ctx context.Context) {
 		defer close(finished)
-		if err := runRecovered(ctx, func(ctx context.Context) error { return tick.Run(ctx, a) }); err != nil && !endedByShutdown(ctx, err) {
+		if err := runRecovered(ctx, tick.Run); err != nil && !endedByShutdown(ctx, err) {
 			a.kernel.Logger.ErrorContext(ctx, err.Error(), "tick", tick.Name)
 		}
 	})

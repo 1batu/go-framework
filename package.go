@@ -1,6 +1,7 @@
 package laravel
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -61,7 +62,7 @@ type Registrar struct {
 
 	notificationChannels []notification.Channel
 	ticks                []Tick
-	schedules            []func(s *schedule.Schedule, app *App)
+	schedules            []func(ctx context.Context, s *schedule.Schedule)
 	services             []any
 
 	// problems are the mistakes found while the current package
@@ -217,10 +218,10 @@ func (r *Registrar) Ticks(ticks ...Tick) {
 // Schedule defines tasks that the scheduler runs, before the application's
 // own [Options.Schedule]:
 //
-//	app.Schedule(func(s *schedule.Schedule, app *laravel.App) {
+//	app.Schedule(func(ctx context.Context, s *schedule.Schedule) {
 //		s.Command("reports:generate").DailyAt("06:00")
 //	})
-func (r *Registrar) Schedule(define func(s *schedule.Schedule, app *App)) {
+func (r *Registrar) Schedule(define func(ctx context.Context, s *schedule.Schedule)) {
 	r.schedules = append(r.schedules, define)
 }
 

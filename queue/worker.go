@@ -305,7 +305,7 @@ func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) 
 	if decodeErr != nil {
 		return
 	}
-	if hookErr := call(d.failed, job, ctx, q.shared.app, reflect.ValueOf(&err).Elem()); hookErr != nil {
+	if hookErr := call(d.failed, job, ctx, reflect.ValueOf(&err).Elem()); hookErr != nil {
 		q.shared.logger.ErrorContext(ctx, "queue: the job's Failed method failed: "+hookErr.Error(), "job", p.Job, "id", p.ID)
 	}
 }
@@ -375,9 +375,9 @@ func (q *Queue) run(ctx context.Context, p *payload, pl place, timeout time.Dura
 	}
 
 	err = runSafely(ctx, func(ctx context.Context) error {
-		next := func(ctx context.Context) error { return call(d.handle, job, ctx, q.shared.app) }
+		next := func(ctx context.Context) error { return call(d.handle, job, ctx) }
 		if d.middleware.IsValid() {
-			middleware := d.middleware.Call([]reflect.Value{reflect.ValueOf(job), q.shared.app})[0].Interface().([]Middleware)
+			middleware := d.middleware.Call([]reflect.Value{reflect.ValueOf(job)})[0].Interface().([]Middleware)
 			for _, m := range slices.Backward(middleware) {
 				inner := next
 				next = func(ctx context.Context) error { return m(ctx, inner) }

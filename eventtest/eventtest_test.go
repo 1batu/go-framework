@@ -78,8 +78,8 @@ func TestOnlyAndExceptLetOtherEventsRunTheirListeners(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			ran := 0
 			options := laravel.Options{Env: config.NewEnv(nil), Listeners: []laravel.Listener{
-				laravel.Listen(func(context.Context, *laravel.App, orderPlaced) error { ran++; return nil }),
-				laravel.Listen(func(context.Context, *laravel.App, orderShipped) error { ran += 10; return nil }),
+				laravel.Listen(func(context.Context, orderPlaced) error { ran++; return nil }),
+				laravel.Listen(func(context.Context, orderShipped) error { ran += 10; return nil }),
 			}}
 			fake := eventtest.New(t, test.option)
 			fake.Install(t, &options)

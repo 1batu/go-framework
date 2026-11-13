@@ -57,11 +57,10 @@ package seeders
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/db"
 )
 
-func roles(ctx context.Context, app *laravel.App) error {
+func roles(ctx context.Context) error {
 	_, err := db.Table("roles").InsertOrIgnore(ctx,
 		db.Values{"name": "admin"},
 		db.Values{"name": "editor"},
@@ -74,7 +73,7 @@ func roles(ctx context.Context, app *laravel.App) error {
 
 Then add it to `All`, as `{Name: "roles", Run: roles}`. A function of your own that you call with `ctx` writes in the run's transaction too.
 
-The application reaches the rest of Laravel, as it does in a [command](console.md): `storage.From(ctx)`, `app.Config()`, and so on.
+The seeder's `ctx` reaches the rest of Laravel, as a [command](console.md)'s does: `storage.From(ctx)`, `config.From(ctx)`, and so on.
 
 A seeder's writes through the `model` package run the models' [hooks](models.md#hooks), so a slug that a `Creating` hook sets is set for seeded rows too. They also dispatch model events, whose listeners might send a welcome email to every seeded user. To write without events, pass the writes `event.Muted(ctx)`. This seeder also hashes its user's password with the application's [hasher](hashing.md), so it uses the rounds your `BCRYPT_ROUNDS` sets:
 
@@ -93,7 +92,7 @@ import (
 	"app/models"
 )
 
-func users(ctx context.Context, app *laravel.App) error {
+func users(ctx context.Context) error {
 	password, err := hash.Make(ctx, "password")
 	if err != nil {
 		return err
@@ -119,13 +118,12 @@ import (
 	"fmt"
 	"math/rand/v2"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/model"
 
 	"app/models"
 )
 
-func products(ctx context.Context, app *laravel.App) error {
+func products(ctx context.Context) error {
 	for i := range 50 {
 		product := models.Product{
 			SKU:   fmt.Sprintf("SKU-%03d", i+1),

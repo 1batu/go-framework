@@ -38,6 +38,8 @@ var errCancelled = console.Exit(1)
 var migrationsDir = filepath.Join("database", "migrations")
 
 type migrateCommand struct {
+	app *App
+
 	// fresh drops every table first, as migrate:fresh.
 	fresh       bool
 	force, seed bool
@@ -66,11 +68,13 @@ func (m *migrateCommand) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&m.seed, "seed", false, "Run the seeders after migrating")
 }
 
-func (m *migrateCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	return app.migrate(ctx, c, m.database, m.force, m.fresh, m.seed)
+func (m *migrateCommand) Run(ctx context.Context, c *console.Console) error {
+	return m.app.migrate(ctx, c, m.database, m.force, m.fresh, m.seed)
 }
 
 type migrateStatusCommand struct {
+	app *App
+
 	database string
 }
 
@@ -81,11 +85,13 @@ func (m *migrateStatusCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&m.database, "database", "", "Read the connection with this `name`, instead of the default database")
 }
 
-func (m *migrateStatusCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	return app.migrationStatus(ctx, c, m.database)
+func (m *migrateStatusCommand) Run(ctx context.Context, c *console.Console) error {
+	return m.app.migrationStatus(ctx, c, m.database)
 }
 
 type makeMigrationCommand struct {
+	app *App
+
 	create, table string
 }
 
@@ -105,8 +111,8 @@ func (m *makeMigrationCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&m.table, "table", "", "The `table` the migration changes")
 }
 
-func (m *makeMigrationCommand) Run(_ context.Context, app *App, c *console.Console) error {
-	return app.makeMigration(c, c.Args[0], m.create, m.table)
+func (m *makeMigrationCommand) Run(_ context.Context, c *console.Console) error {
+	return m.app.makeMigration(c, c.Args[0], m.create, m.table)
 }
 
 // A migrationTarget is the database that a migrate command runs on: the

@@ -50,7 +50,7 @@ type pull struct{}
 func (pull) Name() string        { return "deploy:pull" }
 func (pull) Description() string { return "Pull the release" }
 
-func (pull) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (pull) Run(ctx context.Context, c *console.Console) error {
 	_, err := process.Dir("releases").EnsureSuccessful().Run(ctx, "git", "pull")
 
 	return err

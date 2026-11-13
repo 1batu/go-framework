@@ -194,7 +194,6 @@ package commands
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
@@ -208,7 +207,7 @@ type ReencryptTokens struct{}
 func (*ReencryptTokens) Name() string        { return "users:reencrypt-tokens" }
 func (*ReencryptTokens) Description() string { return "Encrypt every GitHub token with the current key" }
 
-func (*ReencryptTokens) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (*ReencryptTokens) Run(ctx context.Context, c *console.Console) error {
 	users := model.Query[models.User]().WhereNotNull("github_token")
 
 	for user, err := range users.LazyByID(ctx, 100) {

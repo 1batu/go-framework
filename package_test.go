@@ -237,7 +237,7 @@ func ledgerOf(ctx context.Context) *ledger {
 // ledgerJob is the package's own job.
 type ledgerJob struct{ Entry string }
 
-func (j ledgerJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j ledgerJob) Handle(ctx context.Context) error {
 	ledgerOf(ctx).add(j.Entry)
 	return nil
 }

@@ -20,7 +20,7 @@ import (
 // path.
 const jobsDir = "jobs"
 
-type makeJobCommand struct{}
+type makeJobCommand struct{ app *App }
 
 func (*makeJobCommand) Name() string        { return "make:job" }
 func (*makeJobCommand) Description() string { return "Create a queued job" }
@@ -33,8 +33,8 @@ func (*makeJobCommand) Arguments() []Argument {
 	}}
 }
 
-func (*makeJobCommand) Run(_ context.Context, app *App, c *console.Console) error {
-	return app.makeJob(c, c.Args[0])
+func (m *makeJobCommand) Run(_ context.Context, c *console.Console) error {
+	return m.app.makeJob(c, c.Args[0])
 }
 
 // makeJob writes a job to the jobs directory and adds it to the All list in
@@ -104,16 +104,12 @@ var All = []any{
 func jobStub(pkg, typeName string) []byte {
 	source := fmt.Sprintf(`package %s
 
-import (
-	"context"
-
-	laravel "github.com/laravel/go-framework"
-)
+import "context"
 
 type %[2]s struct {
 }
 
-func (j %[2]s) Handle(ctx context.Context, app *laravel.App) error {
+func (j %[2]s) Handle(ctx context.Context) error {
 	return nil
 }
 `, pkg, typeName)

@@ -31,7 +31,7 @@ Laravel's scheduler lets you define your schedule in your application's code, ne
 <a name="defining-schedules"></a>
 ## Defining schedules
 
-The skeleton defines its schedule in the `Schedule` function in `commands/schedule.go`, which `bootstrap/app.go` passes to the application as `Options.Schedule`. The function receives the schedule and the application, so a task can reach the database, the queue, and the rest of the application through `app`. This schedule clears a table every day at midnight:
+The skeleton defines its schedule in the `Schedule` function in `commands/schedule.go`, which `bootstrap/app.go` passes to the application as `Options.Schedule`. The function receives a context that carries the application, for values such as your configuration, and the schedule. Each task's function receives a `ctx` of its own when it runs, through which it reaches the database, the queue, and the rest of the application. This schedule clears a table every day at midnight:
 
 ```go
 package commands
@@ -39,12 +39,11 @@ package commands
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/schedule"
 )
 
-func Schedule(s *schedule.Schedule, app *laravel.App) {
+func Schedule(ctx context.Context, s *schedule.Schedule) {
 	s.Call("prune-recent-users", func(ctx context.Context) error {
 		_, err := db.Table("recent_users").Delete(ctx)
 
@@ -67,7 +66,7 @@ s.Command("emails:send Taylor --force").DailyAt("08:00")
 When your code computes an argument, such as a value from configuration, pass it after the command line instead. Those arguments follow the command line's own exactly as given, so spaces, quotes, and `$` need no escaping. `Exec` runs another program and takes its arguments the same way:
 
 ```go
-s.Command("backup:run --disk", app.Config().Filesystems.Default).Daily()
+s.Command("backup:run --disk", config.From(ctx).Filesystems.Default).Daily()
 s.Exec("node", "scripts/report.js").Hourly()
 ```
 
@@ -293,7 +292,7 @@ The scheduler dispatches these [events](events.md) from the `schedule` package a
 | `TaskFailed` | A task, check, lock, or hook fails. |
 
 ```go
-func ReportFailedTask(ctx context.Context, app *laravel.App, e schedule.TaskFailed) error {
+func ReportFailedTask(ctx context.Context, e schedule.TaskFailed) error {
 	slog.ErrorContext(ctx, "A scheduled task failed.", "task", e.Result.Task.Name, "error", e.Result.Err)
 
 	return nil
@@ -310,7 +309,7 @@ A package may ship tasks of its own, such as a report it generates every morning
 ```go
 func (Package) Register(app *laravel.Registrar) error {
 	app.Commands(&GenerateReport{})
-	app.Schedule(func(s *schedule.Schedule, app *laravel.App) {
+	app.Schedule(func(ctx context.Context, s *schedule.Schedule) {
 		s.Command("reports:generate").DailyAt("06:00")
 	})
 
@@ -329,7 +328,7 @@ Ticks: []laravel.Tick{
 },
 ```
 
-`counts.Flush` stands for a function of your own, `func(ctx context.Context, app *laravel.App) error`. Laravel logs a tick's errors and panics, and the next tick runs as usual. A package adds ticks with `app.Ticks` in its `Register` method.
+`counts.Flush` stands for a function of your own, `func(ctx context.Context) error`. Laravel logs a tick's errors and panics, and the next tick runs as usual. A package adds ticks with `app.Ticks` in its `Register` method.
 
 The interval counts from when the previous tick finishes, so ticks never overlap. These fields adjust a tick:
 

@@ -742,13 +742,12 @@ package listeners
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/model"
 
 	"app/models"
 )
 
-func SendWelcomeEmail(ctx context.Context, app *laravel.App, e model.Created[models.User]) error {
+func SendWelcomeEmail(ctx context.Context, e model.Created[models.User]) error {
 	// Send the welcome email to e.Model.Email...
 
 	return nil
@@ -760,7 +759,7 @@ Each event has a `Model` field. `Created` and `Updated` hold the row as the data
 `Updated` also has `Changes`, the columns whose values the write changed, each with its `Column` name and its `Old` and `New` values. `Changed` finds one column's change:
 
 ```go
-func NotifyPreviousEmail(ctx context.Context, app *laravel.App, e model.Updated[models.User]) error {
+func NotifyPreviousEmail(ctx context.Context, e model.Updated[models.User]) error {
 	change, ok := e.Changed("email")
 	if !ok {
 		return nil
