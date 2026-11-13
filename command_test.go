@@ -953,6 +953,16 @@ func TestMakeFactoryWritesAFactoryThatFillsTheModelsColumns(t *testing.T) {
 
 import "time"
 
+type Status string
+
+const (
+	draft     Status = "pending"
+	Draft     Status = "draft"
+	Published Status = "published"
+)
+
+type Kind int
+
 type Post struct {
 	ID          int64
 	UUID        string
@@ -962,6 +972,8 @@ type Post struct {
 	AuthorEmail string
 	Votes       int64      ` + "`db:\",default\"`" + `
 	Featured    bool
+	Status      Status
+	Kind        Kind
 	PublishedAt *time.Time
 	ArchivedAt  time.Time
 	User        *User ` + "`model:\"belongs_to\"`" + `
@@ -1053,6 +1065,7 @@ var Post = factory.New(func(fake *factory.Faker) models.Post {
 		Body:        fake.Paragraph(),
 		AuthorEmail: fake.Unique().Email(),
 		Featured:    fake.Boolean(50),
+		Status:      models.Draft,
 		ArchivedAt:  fake.Past(365 * 24 * time.Hour),
 	}
 }).For("user", User).For("owner", User)
