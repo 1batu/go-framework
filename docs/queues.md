@@ -28,7 +28,6 @@
     - [Adding jobs to the chain](#adding-jobs-to-the-chain)
     - [Chain failures](#chain-failures)
 - [Job batches](#job-batches)
-    - [The batches tables](#the-batches-tables)
     - [Batch callbacks](#batch-callbacks)
     - [Chains and batches](#chains-and-batches)
     - [Adding jobs and cancelling batches](#adding-jobs-and-cancelling-batches)
@@ -119,7 +118,7 @@ The `sync` connection is handy in local development when you don't want to run a
 <a name="the-failed-jobs-table"></a>
 ### The jobs table
 
-The `database` driver keeps jobs in a `jobs` table, and moves the jobs that [fail for good](#failed-jobs) to a `failed_jobs` table, so you can retry them later. The skeleton's `create_jobs_table` migration creates both tables, so run your migrations before you dispatch jobs:
+The `database` driver keeps jobs in a `jobs` table, and moves the jobs that [fail for good](#failed-jobs) to a `failed_jobs` table, so you can retry them later. The skeleton's `create_jobs_table` migration creates both tables, along with the `job_batches` and `job_batch_jobs` tables that [batches](#job-batches) keep their progress in, so run your migrations before you dispatch jobs:
 
 ```shell
 go run . migrate
@@ -757,46 +756,6 @@ func Start(r *web.Request) *web.Response {
 ```
 
 `Dispatch` stores the batch, dispatches every job, and returns the batch's `queue.BatchID`, which you may use to [check its progress](#inspecting-batches). The jobs may finish in any order. To choose where the jobs go, start the batch with `queue.OnConnection` or `queue.OnQueue`, as in `queue.OnQueue("imports").Batch(...)`.
-
-<a name="the-batches-tables"></a>
-### The batches tables
-
-Batches keep their progress in two tables on your default database, which the skeleton doesn't create. Before you dispatch a batch, run `go run . make:migration create_job_batches_tables`, which writes the [migration](migrations.md) and lists it in `migrations.All`, then fill it in to create both tables:
-
-```go
-// database/migrations/2026_11_12_000000_create_job_batches_tables.go
-package migrations
-
-import (
-	"context"
-
-	"github.com/laravel/go-framework/db"
-)
-
-func createJobBatchesTables(ctx context.Context, tx *db.DB) error {
-	err := tx.Schema().Create(ctx, "job_batches", func(table *db.Blueprint) {
-		table.String("id").Length(36).Primary()
-		table.String("name").Nullable()
-		table.Integer("total_jobs")
-		table.Integer("pending_jobs")
-		table.Integer("failed_jobs")
-		table.LongText("options")
-		table.BigInteger("created_at")
-		table.BigInteger("cancelled_at").Nullable()
-		table.BigInteger("finished_at").Nullable()
-	})
-	if err != nil {
-		return err
-	}
-
-	return tx.Schema().Create(ctx, "job_batch_jobs", func(table *db.Blueprint) {
-		table.String("batch_id").Length(36)
-		table.String("job_id").Length(36)
-		table.String("status").Length(16)
-		table.Primary("batch_id", "job_id")
-	})
-}
-```
 
 <a name="batch-callbacks"></a>
 ### Batch callbacks
