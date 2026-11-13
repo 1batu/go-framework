@@ -14,6 +14,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/internal/dot"
 	"github.com/laravel/go-framework/validation"
 )
@@ -412,7 +413,7 @@ func (r *Request) flashInput(input map[string]any) {
 // error that nothing gave a status shows its whole text.
 func PublicMessage(r *Request, err error) string {
 	status, source := statusSource(err)
-	debug := r.Config().App.Debug
+	debug := config.From(r).App.Debug
 	switch {
 	case status >= 500 && !debug:
 		return "Server Error"

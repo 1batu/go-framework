@@ -66,7 +66,7 @@ func Options() laravel.Options {
 
 func share(r *web.Request) (inertia.Props, error) {
 	return inertia.Props{
-		"name":      r.Config().App.Name,
+		"name":      config.From(r).App.Name,
 		"auth.user": r.User[models.User](),
 	}, nil
 }
@@ -247,6 +247,7 @@ package bootstrap
 import (
 	"context"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
@@ -256,7 +257,7 @@ import (
 
 func share(r *web.Request) (inertia.Props, error) {
 	return inertia.Props{
-		"name":      r.Config().App.Name,
+		"name":      config.From(r).App.Name,
 		"auth.user": r.User[models.User](),
 		"cartCount": inertia.Lazy(func(context.Context) (int, error) {
 			cart, _ := session.Value[[]string](r.Session(), "cart")

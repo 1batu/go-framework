@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/internal/dot"
 )
 
@@ -77,7 +78,7 @@ func (res *Response) AssertInertia(component string) *Response {
 	if res.Request == nil {
 		return res
 	}
-	pages := filepath.Join(res.Request.Config().App.BasePath, "resources", "js", "pages")
+	pages := filepath.Join(config.From(res.Request).App.BasePath, "resources", "js", "pages")
 	if info, err := os.Stat(pages); err != nil || !info.IsDir() {
 		return res
 	}

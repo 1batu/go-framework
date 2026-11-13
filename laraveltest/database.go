@@ -574,6 +574,17 @@ func (c *Client) App() *laravel.App {
 	return c.app
 }
 
+// Context returns the test's context, carrying the application under test,
+// for code that the test calls itself, such as a job's Handle or a
+// function of your own:
+//
+//	posts, err := digest.PopularPosts(client.Context(), user)
+//
+// It ends when the test does.
+func (c *Client) Context() context.Context {
+	return c.app.Context(c.t.Context())
+}
+
 // AssertDatabaseHas asserts that a row of the table has every one of the
 // values. A nil value matches NULL. A failure shows the table's first five
 // rows.
@@ -624,7 +635,7 @@ func (c *Client) Seed(names ...string) *Client {
 	if !c.db.InTransaction() {
 		c.t.Fatal("laraveltest: Seed needs RefreshDatabase, so a test can't write seed data to your development database")
 	}
-	if err := c.app.Seed(c.t.Context(), c.db, names...); err != nil {
+	if err := c.app.Seed(c.Context(), c.db, names...); err != nil {
 		c.t.Fatalf("laraveltest: %v", err)
 	}
 

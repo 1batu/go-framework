@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
@@ -26,7 +27,7 @@ type StartSession struct {
 }
 
 func (m StartSession) Handle(r *web.Request, next web.Next) *web.Response {
-	cfg := r.Config().Session
+	cfg := config.From(r).Session
 
 	driver, err := m.driver(r)
 	if err != nil {
@@ -77,7 +78,7 @@ type driver interface {
 }
 
 func (m StartSession) driver(r *web.Request) (driver, error) {
-	cfg := r.Config().Session
+	cfg := config.From(r).Session
 
 	if m.Store == nil {
 		switch encrypts, runs := encryptsCookie(r, cfg.Cookie); {
@@ -128,7 +129,7 @@ func (cookieDriver) save(r *web.Request, s *session.Session) (string, error) {
 	payload, err := json.Marshal(cookiePayload{
 		ID:      s.ID(),
 		Session: s.Encode(),
-		Expires: time.Now().Add(r.Config().Session.Lifetime).Unix(),
+		Expires: time.Now().Add(config.From(r).Session.Lifetime).Unix(),
 	})
 
 	return string(payload), err

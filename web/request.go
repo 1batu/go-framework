@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/cache"
@@ -39,6 +40,10 @@ import (
 // r.Context(), r.Method, r.URL, r.Header, and r.PathValue are the standard
 // ones. The methods here add what the standard request lacks: input from the
 // query and body, content negotiation, the session, and URL generation.
+//
+// A Request is also the request's [context.Context], whose Deadline, Done,
+// Err, and Value are those of r.Context(), so a handler passes r to the code
+// it calls, as in config.From(r) and slog.InfoContext(r, ...).
 type Request struct {
 	*http.Request
 
@@ -160,9 +165,24 @@ func (r *Request) ID() string {
 	return r.state.id
 }
 
-// Config returns the application's configuration.
-func (r *Request) Config() *config.Config {
-	return r.state.kernel.config()
+// Deadline returns the request context's deadline.
+func (r *Request) Deadline() (time.Time, bool) {
+	return r.Context().Deadline()
+}
+
+// Done returns a channel that's closed when the request's context ends.
+func (r *Request) Done() <-chan struct{} {
+	return r.Context().Done()
+}
+
+// Err returns why the request's context ended, or nil.
+func (r *Request) Err() error {
+	return r.Context().Err()
+}
+
+// Value returns the request context's value for key.
+func (r *Request) Value(key any) any {
+	return r.Context().Value(key)
 }
 
 // DB returns the application's database. Pass it, with the request's
@@ -587,7 +607,7 @@ func (r *Request) SentPlainCookie(name string) bool {
 // finishCookie returns the cookie as it is sent: with the session cookie's
 // attributes where it has none of its own, and its value percent-encoded.
 func (r *Request) finishCookie(c *http.Cookie) *http.Cookie {
-	session := r.Config().Session
+	session := config.From(r).Session
 	sent := *c
 	sent.Value = cookie.Escape(c.Value)
 	if sent.Path == "" {
@@ -626,7 +646,7 @@ func (r *Request) ensureBrowsersKeep(cookies []*http.Cookie) error {
 		err := fmt.Errorf(
 			"web: the %s cookie is %d bytes, and browsers ignore cookies over %d bytes, so they won't keep it: store less in it, or, for the session cookie, choose another session driver",
 			c.Name, size, browserCookieLimit)
-		if cfg := r.Config(); cfg.App.Debug || cfg.App.Env == config.Testing {
+		if cfg := config.From(r); cfg.App.Debug || cfg.App.Env == config.Testing {
 			return err
 		}
 		r.Report(err)
@@ -726,7 +746,7 @@ func (r *Request) Mailer() *mail.Mailer {
 //
 //	hashed, err := r.Hasher().Make(form.Password)
 func (r *Request) Hasher() hash.Hasher {
-	return hash.Hasher{Rounds: r.Config().Hashing.Rounds}
+	return hash.Hasher{Rounds: config.From(r).Hashing.Rounds}
 }
 
 // Queue returns the application's queue, which dispatches jobs to a

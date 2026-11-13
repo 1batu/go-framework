@@ -227,7 +227,7 @@ The writer may be any `io.Writer`, such as a file. When you give the same writer
 When a process writes more output than you want to keep in memory, such as a database dump that you write to a file, `Quietly` leaves it out of the result. The writers still receive all of it:
 
 ```go
-dump, err := os.Create(app.Config().App.StoragePath("backups", "database.sql"))
+dump, err := os.Create(config.From(ctx).App.StoragePath("backups", "database.sql"))
 if err != nil {
 	return err
 }

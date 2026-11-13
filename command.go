@@ -105,6 +105,7 @@ func (a *App) run(ctx context.Context, program string, args []string, c *console
 var errInterrupted = console.Exit(130)
 
 func (a *App) call(ctx context.Context, program string, args []string, c *console.Console) error {
+	ctx = a.Context(ctx)
 	name := "serve"
 	switch {
 	case len(args) == 0:

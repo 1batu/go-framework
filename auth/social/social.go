@@ -225,7 +225,7 @@ func RedirectWith(r *web.Request, provider Provider, options Options) *web.Respo
 
 	r.Session().Put(sessionKey(provider), login)
 
-	return inertia.Location(endpoints[provider].authorizeURL(r.Config().Social) + "?" + query.Encode())
+	return inertia.Location(endpoints[provider].authorizeURL(config.From(r).Social) + "?" + query.Encode())
 }
 
 // User returns the profile of the user the provider sent back to the
@@ -252,12 +252,12 @@ func User(r *web.Request, provider Provider) (*Profile, error) {
 		return nil, err
 	}
 
-	tokens, err := exchange(r.Context(), provider, r.Config().Social, client, login, code)
+	tokens, err := exchange(r.Context(), provider, config.From(r).Social, client, login, code)
 	if err != nil {
 		return nil, err
 	}
 
-	return profileOf(r.Context(), provider, client, tokens, r.Config().App.Name)
+	return profileOf(r.Context(), provider, client, tokens, config.From(r).App.Name)
 }
 
 // A pendingLogin is a login waiting for its callback, kept in the session.
@@ -298,7 +298,7 @@ func callback(r *web.Request, provider Provider) (pendingLogin, string, error) {
 // clientOf returns the provider's OAuth client, or ErrNotConfigured with a
 // warning that names the variables to set.
 func clientOf(r *web.Request, provider Provider) (*config.OAuthClient, error) {
-	social := r.Config().Social
+	social := config.From(r).Social
 	client := map[Provider]*config.OAuthClient{Google: social.Google, GitHub: social.GitHub, Microsoft: social.Microsoft}[provider]
 	if client == nil {
 		prefix := strings.ToUpper(string(provider))

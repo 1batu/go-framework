@@ -254,7 +254,7 @@ func TestTicksRunAtTheirInterval(t *testing.T) {
 				{Name: "refresh-flags", Every: time.Minute, Immediately: true, Run: func(ctx context.Context, app *App) error {
 					mu.Lock()
 					defer mu.Unlock()
-					at = append(at, "refresh@"+time.Since(start).String())
+					at = append(at, "refresh@"+time.Since(start).String()+" for "+config.From(ctx).App.Name)
 
 					return nil
 				}},
@@ -268,7 +268,7 @@ func TestTicksRunAtTheirInterval(t *testing.T) {
 		<-ticking
 
 		// flush-view-counts waits 10s after each run, which takes 1s.
-		want := "refresh@0s flush@10s flush@21s"
+		want := "refresh@0s for Laravel flush@10s flush@21s"
 		mu.Lock()
 		defer mu.Unlock()
 		if strings.Join(at, " ") != want {

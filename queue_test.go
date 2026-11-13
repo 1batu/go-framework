@@ -176,9 +176,11 @@ type guardedJob struct {
 }
 
 func (j guardedJob) Middleware(app *laravel.App) []queue.Middleware {
-	note(j.Key, "middleware for "+app.Config().App.Name)
 	around := func(name string) queue.Middleware {
 		return func(ctx context.Context, next func(ctx context.Context) error) error {
+			if name == "outer" {
+				note(j.Key, "middleware for "+config.From(ctx).App.Name)
+			}
 			note(j.Key, "before "+name)
 			err := next(ctx)
 			note(j.Key, "after "+name)

@@ -14,6 +14,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"unicode"
 
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // Config is an application's configuration.
@@ -210,6 +212,17 @@ type Inertia struct {
 	// SSRURL is where the server-side rendering server listens, from
 	// INERTIA_SSR_URL.
 	SSRURL string
+}
+
+// From returns the configuration of the application that ctx belongs to,
+// such as a request, a job, or a command:
+//
+//	name := config.From(ctx).App.Name
+//
+// It panics when ctx doesn't carry the application, such as
+// context.Background().
+func From(ctx context.Context) *Config {
+	return scope.Get[interface{ Config() *Config }](ctx, "config.From").Config()
 }
 
 // Default returns the configuration of an application with no environment

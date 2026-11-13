@@ -57,7 +57,7 @@ type Transport interface {
 type Options struct {
 	// Config is the application's configuration. Its Mail section names
 	// the default mailer, the sender, and the failover mailer's mailers,
-	// and mail views read it with view.Config.
+	// and the mail layout shows its application's name.
 	Config *config.Config
 	// Transports are the mailers by name, such as "resend" and "log".
 	Transports map[string]Transport

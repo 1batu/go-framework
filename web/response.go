@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
 )
 
@@ -349,7 +350,7 @@ func fileResponse(path, kind, name string) *Response {
 
 	res.pending = append(res.pending, func(r *Request, res *Response) error {
 		if !filepath.IsAbs(path) {
-			path = filepath.Join(r.Config().App.BasePath, path)
+			path = filepath.Join(config.From(r).App.BasePath, path)
 		}
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() {

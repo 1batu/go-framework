@@ -63,8 +63,8 @@ func TestListenersRunWhenAnApplicationWithoutADatabaseDispatches(t *testing.T) {
 	options := laravel.Options{
 		Packages: []laravel.Package{listeningPackage{heard: h}},
 		Listeners: []laravel.Listener{
-			laravel.Listen(func(_ context.Context, app *laravel.App, e orderPlaced) error {
-				h.add("app " + e.Name + " for " + app.Config().App.Name)
+			laravel.Listen(func(ctx context.Context, app *laravel.App, e orderPlaced) error {
+				h.add("app " + e.Name + " for " + config.From(ctx).App.Name)
 				return nil
 			}),
 			laravel.Listen(func(_ context.Context, _ *laravel.App, e announced) error {
@@ -95,7 +95,7 @@ func TestListenersRunWhenAnApplicationWithoutADatabaseDispatches(t *testing.T) {
 	client := laraveltest.New(t, options)
 
 	client.PostJSON("/api/orders", map[string]string{"name": "Taylor"}).AssertNoContent()
-	if err := client.App().Events().Dispatch(t.Context(), orderPlaced{OrderID: 2, Name: "Command"}); err != nil {
+	if err := client.App().Events().Dispatch(client.Context(), orderPlaced{OrderID: 2, Name: "Command"}); err != nil {
 		t.Fatal(err)
 	}
 	failed := client.PostJSON("/api/orders", map[string]string{"name": "Closed"}).AssertStatus(500)

@@ -110,7 +110,7 @@ func TestASeederReceivesTheApplication(t *testing.T) {
 	seeders := []Seeder{{Name: "admins", Run: func(ctx context.Context, app *App, tx *db.DB) error {
 		received = app
 
-		return insertUser(app.Config().App.Name)(ctx, app, tx)
+		return insertUser(config.From(ctx).App.Name)(ctx, app, tx)
 	}}}
 	app := seedingApp(t, t.TempDir(), config.Local, seeders)
 	if _, _, err := runCommand(t, app, "migrate", "--seed"); err != nil {

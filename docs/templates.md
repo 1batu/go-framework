@@ -335,13 +335,12 @@ The `view` package has functions for the work most pages share, such as loading 
 | `view.User[models.User](ctx)` | The [logged-in user](authentication.md#retrieving-the-logged-in-user), or nil for a guest |
 | `@view.Auth()`, `@view.Guest()` | Their content, only for a logged-in user, or only for a guest |
 | `@view.Can(policies.UpdatePost(&post))`, `@view.Cannot(...)` | Their content, only when the user may, or may not, do what an [ability](authorization.md) decides |
-| `view.Config(ctx)` | The application's [configuration](configuration.md) |
 | `@view.Links(posts)`, `@view.SimpleLinks(posts)` | A paginator's [page links](pagination.md#rendering-links-in-views) |
 | `@view.Head(head.Head{Title: "Users"})` | The page's title, description, and social tags, from its [head metadata](head.md) |
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
 | `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |
 
-The helpers work in views that `web.View` and `r.RenderView` render. A [mail view](mail.md#mail-views) renders without a request, so it may call only `view.Config`, `view.URL`, and `view.Route`.
+The helpers work in views that `web.View` and `r.RenderView` render. A [mail view](mail.md#mail-views) renders without a request, so it may call only `view.URL` and `view.Route`. Any view may read the application's [configuration](configuration.md) with `config.From(ctx)`.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite

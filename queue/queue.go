@@ -72,6 +72,11 @@ type Config struct {
 	// Events receives a [JobProcessed] after each run of a job on a
 	// worker, and a [JobFailed] after a job that fails for good.
 	Events func(ctx context.Context, event any)
+	// Context returns the context that each run of a job, its middleware,
+	// and its Failed method receive, from the context of the code that
+	// runs it, such as one that carries the application. Nil keeps that
+	// context.
+	Context func(ctx context.Context) context.Context
 }
 
 // A Connection is a backend that keeps jobs, and the queue its jobs join by

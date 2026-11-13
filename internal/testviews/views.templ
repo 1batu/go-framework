@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/pagination"
@@ -70,7 +71,7 @@ templ filters() {
 }
 
 templ About() {
-	@Layout(view.Config(ctx).App.Name, nil) {
+	@Layout(config.From(ctx).App.Name, nil) {
 		<p>About us, at { view.URL(ctx, "/about") }</p>
 		if status, ok := view.Session[string](ctx, "status"); ok {
 			<div class="alert">{ status }</div>

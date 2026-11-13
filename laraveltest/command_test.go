@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/laraveltest"
 )
@@ -39,7 +40,7 @@ func (u *createUser) Run(ctx context.Context, app *laravel.App, c *console.Conso
 		return console.Exit(3)
 	}
 
-	c.Linef("%s (admin: %t) in %s", name, u.admin, app.Config().App.Env)
+	c.Linef("%s (admin: %t) in %s", name, u.admin, config.From(ctx).App.Env)
 	c.Success("User created.")
 
 	return nil

@@ -67,7 +67,7 @@ import (
 )
 
 func Preview(r *web.Request) *web.Response {
-	if r.Config().App.Env != config.Local {
+	if config.From(r).App.Env != config.Local {
 		return web.Abort(http.StatusNotFound)
 	}
 
@@ -78,14 +78,14 @@ func Preview(r *web.Request) *web.Response {
 <a name="accessing-configuration-values"></a>
 ## Accessing configuration values
 
-In a handler or a middleware, the request's `Config` method returns the application's configuration:
+`config.From` returns the application's configuration from a [context](context.md), so it works in a handler, a middleware, a job, a listener, a command, and any function they pass their context to. In a handler, pass the request:
 
 ```go
-name := r.Config().App.Name
-lifetime := r.Config().Session.Lifetime
+name := config.From(r).App.Name
+lifetime := config.From(r).Session.Lifetime
 ```
 
-Outside a request, the application has the same method, and the function that [customizes your middleware](middleware.md#customizing-the-defaults) receives the configuration as its second argument.
+Code that registers your routes, middleware, and schedule runs before any request, so it has no context. The functions that [register routes](routing.md) and [customize your middleware](middleware.md#customizing-the-defaults) receive the configuration as their second argument instead.
 
 Treat the configuration as read-only once the application is built. Every request shares it, so a handler that changes a field changes it for all of them.
 
@@ -176,8 +176,8 @@ Laravel still reads `.env` from the directory that holds `go.mod`, or the direct
 To build paths of your own beneath the base path, use the `App` section's `StoragePath` and `PublicPath` methods. Each joins its arguments onto the directory:
 
 ```go
-invoice := r.Config().App.StoragePath("app", "invoices", "1234.pdf")
-logo := r.Config().App.PublicPath("images", "logo.svg")
+invoice := config.From(ctx).App.StoragePath("app", "invoices", "1234.pdf")
+logo := config.From(ctx).App.PublicPath("images", "logo.svg")
 ```
 
 <a name="configuration-in-tests"></a>
