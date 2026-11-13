@@ -95,6 +95,8 @@ func Show(r *web.Request) *web.Response {
 
 Reading a relationship field never runs a query. Every query takes a context, so you can always see where one runs.
 
+The shorter examples on the rest of this page run in a handler like this one, with the same imports. Examples with a form struct also import `validation` and `validation/rule`, examples that name `db.Values` import `db`, and examples that print import `fmt`.
+
 <a name="declaring-relationships"></a>
 ## Declaring relationships
 
@@ -220,7 +222,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createPostTagTable(ctx context.Context) error {
+func createPostTagTable(ctx context.Context, tx *db.DB) error {
 	return tx.Schema().Create(ctx, "post_tag", func(table *db.Blueprint) {
 		table.ForeignID("post_id").Constrained().CascadeOnDelete()
 		table.ForeignID("tag_id").Constrained().CascadeOnDelete()
@@ -254,7 +256,7 @@ for _, post := range posts {
 
 The query of posts runs first. Then one query loads the users of all those posts, and puts each user in its post's `User` field. To load several relationships, name each one, as in `With("user", "comments", "tags")`. Each relationship runs one query, however many posts there are.
 
-`With` works with every method that reads models: `Get`, `First`, `Find`, `Sole`, `ChunkByID`, and `LazyByID`.
+`With` works with every method that reads models: `Get`, `First`, `Find`, `Sole`, `ChunkByID`, `LazyByID`, and the [paginators](pagination.md).
 
 <a name="nested-eager-loading"></a>
 ### Nested eager loading
@@ -319,7 +321,7 @@ posts, err := model.Query[models.Post]().
 	Get(r)
 ```
 
-A count field may be an `*int`, which stays nil until a query counts it. Use one when a page should leave out a count that it didn't load, as `json:",omitzero"` does for a relationship.
+A count field may be an `*int`, which stays nil until a query counts it. Tag it `json:"comments_count,omitzero"` when a page should leave out a count it didn't load.
 
 <a name="loading-into-models-you-already-have"></a>
 ### Loading into models you already have
@@ -347,15 +349,11 @@ func Show(r *web.Request) *web.Response {
 err := model.LoadMany(r, users, "posts")
 ```
 
-Both replace what the relationship fields already hold, and run their queries every time. When some of your models may already hold a relationship, use `model.LoadMissing` or `model.LoadManyMissing` instead. Say a helper renders posts with their authors, and some of its callers loaded the authors with `With`. `LoadManyMissing` loads the authors only into the posts that don't hold one yet, and runs no query when every post holds its author:
+Both replace what the relationship fields already hold, and run their queries every time. When some of your models may already hold a relationship, use `model.LoadMissing` or `model.LoadManyMissing` instead. Say a helper prepares a feed of posts with their authors, and some of its callers loaded the authors with `With`. `LoadManyMissing` loads the authors only into the posts that don't hold one yet, and runs no query when every post holds its author:
 
 ```go
-func renderFeed(r *web.Request, posts []models.Post) *web.Response {
-	if err := model.LoadManyMissing(r, posts, "user"); err != nil {
-		return web.Fail(err)
-	}
-
-	return web.JSON(posts)
+func withAuthors(ctx context.Context, posts []models.Post) error {
+	return model.LoadManyMissing(ctx, posts, "user")
 }
 ```
 
@@ -453,7 +451,20 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Afterward `comment` holds its new ID and `post_id`. A relationship that names its own keys, such as `foreign_key=author_email,local_key=email`, sets those columns instead. `model.CreateRelated` works through `has_one`, `has_many`, and `belongs_to_many` relationships. A `belongs_to` relationship's foreign key is on the model you already have, so create the related model with `model.Create` and set the key yourself.
+Afterward `comment` holds its new ID and `post_id`. A relationship that names its own keys, such as `foreign_key=author_email,local_key=email`, sets those columns instead. `model.CreateRelated` works through `has_one`, `has_many`, and `belongs_to_many` relationships.
+
+A `belongs_to` relationship works the other way, because the foreign key is on the model you're writing. To set a post's author, pass the user to `model.Associate`. It sets the post's `user_id` to the user's ID and puts a copy of the user in the `User` field. Then create or save the post as usual:
+
+```go
+user := r.User[models.User]()
+
+post := models.Post{Title: "Release notes"}
+model.Associate(&post, "user", user)
+
+if err := model.Create(r, &post); err != nil {
+	return web.Fail(err)
+}
+```
 
 Through a `belongs_to_many` relationship, `model.CreateRelated` inserts the related model and the join row that links it, in one transaction. If the join row fails, the tag doesn't stay either:
 
@@ -740,7 +751,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createCommentsTable(ctx context.Context) error {
+func createCommentsTable(ctx context.Context, tx *db.DB) error {
 	return tx.Schema().Create(ctx, "comments", func(table *db.Blueprint) {
 		table.ID()
 		table.Text("body")
@@ -825,7 +836,9 @@ type Post struct {
 }
 ```
 
-`morph_one` works the same way for a parent with at most one related row, such as a post's cover image. Here `Image` has `ImageableType` and `ImageableID` columns and a `morph_to` field, `Imageable`, as `Comment` has `Commentable`. Both read like `has_many` and `has_one`. `With`, `Has`, `WhereHas`, `WithCount`, `model.Related`, and `model.CreateRelated` take them, and they read only the rows whose type column holds the parent's morph name, so a video's comments never show up under the post with the same ID. `local_key` names another column of the parent, as it does for `has_many`. A `name` that isn't a `morph_to` relationship of `Comment`, or a parent that doesn't implement `Commentable`, panics with the fix.
+`morph_one` works the same way for a parent with at most one related row, such as a post's cover image. Here `Image` has `ImageableType` and `ImageableID` columns and a `morph_to` field, `Imageable`, as `Comment` has `Commentable`.
+
+`morph_many` and `morph_one` read like `has_many` and `has_one`, so `With`, `Has`, `WhereHas`, `WithCount`, `model.Related`, and `model.CreateRelated` take them. They read only the rows whose type column holds the parent's morph name, so a video's comments never show up under the post with the same ID.
 
 <a name="loading-polymorphic-relationships"></a>
 ### Loading polymorphic relationships
@@ -967,7 +980,7 @@ func UpdateOwner(r *web.Request) *web.Response {
 Tags are a common use of a polymorphic many-to-many relationship. A post has many tags and a video has many tags, and each tag belongs to many posts and many videos. One `taggables` join table holds every link, with the tag's key and the type and key of the model it tags:
 
 ```go
-func createTaggablesTable(ctx context.Context) error {
+func createTaggablesTable(ctx context.Context, tx *db.DB) error {
 	return tx.Schema().Create(ctx, "taggables", func(table *db.Blueprint) {
 		table.ForeignID("tag_id").Constrained().CascadeOnDelete()
 		table.Morphs("taggable")

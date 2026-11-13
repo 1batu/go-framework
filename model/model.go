@@ -17,7 +17,10 @@
 //	err = model.Create(ctx, &post)
 //	err = model.Update(ctx, &post, db.Values{"title": form.Title})
 //
-// A missing row is a [*db.NotFoundError], which responds with a 404.
+// Each function and query runs on the database that its ctx carries, so
+// inside db.Transaction it joins the transaction. [Builder.On] runs a query
+// on a connection you hold instead. A missing row is a [*db.NotFoundError],
+// which responds with a 404.
 //
 // A field tagged model:"belongs_to", "has_one", "has_many", or
 // "belongs_to_many" is a relationship, not a column. A query loads it with
@@ -59,6 +62,21 @@
 //	}
 //
 //	Comments []Comment `model:"morph_many,name=commentable"`
+//
+// The name option of a morph_one or morph_many field must be a morph_to
+// relationship of the related model whose interface the parent
+// implements. Otherwise using the relationship panics.
+//
+// A relationship's keys and join table follow conventions, such as user_id
+// for a belongs_to field named User. Options after the kind, as in
+// model:"belongs_to,foreign_key=author_id", name others:
+//
+//   - belongs_to: foreign_key, owner_key
+//   - has_one and has_many: foreign_key, local_key
+//   - belongs_to_many: table, parent_column, related_column
+//   - morph_one and morph_many: name, local_key
+//   - morph_to_many: name, table, related_column
+//   - morphed_by_many: name, table, parent_column
 package model
 
 import (
