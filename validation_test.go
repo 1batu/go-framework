@@ -42,6 +42,19 @@ func storeSignUp(r *web.Request) *web.Response {
 	return web.Text("welcome " + form.Name)
 }
 
+// coupon is a form whose coupon service is down.
+type coupon struct {
+	Name string `json:"name"`
+}
+
+func (coupon) Rules() validation.Rules {
+	down := rule.Func(func(context.Context, validation.Field) error {
+		return errors.New("the coupon service is down")
+	})
+
+	return validation.Rules{"name": {down}}
+}
+
 func signUpRoutes() laravel.Routes {
 	return laravel.Routes{
 		Web: func(route *routing.Router, _ *config.Config) {
@@ -57,13 +70,8 @@ func signUpRoutes() laravel.Routes {
 				return web.NoContent()
 			})
 			route.Post("/coupon", func(r *web.Request) *web.Response {
-				var form struct {
-					Name string `json:"name"`
-				}
-				down := rule.Func(func(context.Context, validation.Field) error {
-					return errors.New("the coupon service is down")
-				})
-				if err := r.Validate(&form, validation.Rules{"name": {down}}); err != nil {
+				var form coupon
+				if err := r.Validate(&form); err != nil {
 					return web.Fail(err)
 				}
 				return web.NoContent()

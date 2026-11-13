@@ -41,9 +41,7 @@ type UniqueRule struct {
 // the user whose profile is being updated, so their own email address
 // isn't taken:
 //
-//	r.Validate(&form, validation.Rules{
-//		"email": {rule.Unique("users", "email").Ignore(user.ID)},
-//	})
+//	"email": {rule.Required, rule.Email, rule.Unique("users", "email").Ignore(user.ID)},
 func (u UniqueRule) Ignore(id any) UniqueRule {
 	u.ignore = id
 

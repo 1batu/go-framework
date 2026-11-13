@@ -4,9 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"reflect"
-	"slices"
 	"strings"
 
 	"github.com/laravel/go-framework/internal/dot"
@@ -51,10 +49,9 @@ import (
 //		return validation.Rules{"target": {rule.Required, target}}, nil
 //	}
 //
-// Rules passed to Validate, such as ones built from a record the handler
-// loaded, are added to the struct's own. Input that fails is an
-// [InputError]: pass it to [Fail], and a form goes back to its page with
-// the errors, while a request that expects JSON gets a 422.
+// Input that fails is an [InputError]: pass it to [Fail], and a form goes
+// back to its page with the errors, while a request that expects JSON gets
+// a 422.
 //
 // A value that doesn't fit its field's type fails the rule the type stands
 // for, and the field's other rules don't run: string for a string, integer
@@ -64,13 +61,13 @@ import (
 // UnmarshalText method, such as time.Time.
 //
 // Validate panics when a rule names a field the struct doesn't have.
-func (r *Request) Validate(dst any, more ...validation.Rules) error {
-	return r.ValidateIn("", dst, more...)
+func (r *Request) Validate(dst any) error {
+	return r.ValidateIn("", dst)
 }
 
 // ValidateIn is [Request.Validate] for one of several forms on a page. Its
 // errors go in the named bag, so each form shows only its own.
-func (r *Request) ValidateIn(bag string, dst any, more ...validation.Rules) error {
+func (r *Request) ValidateIn(bag string, dst any) error {
 	if form, ok := dst.(interface{ Authorize(r *Request) error }); ok {
 		if err := form.Authorize(r); err != nil {
 			return err
@@ -78,10 +75,10 @@ func (r *Request) ValidateIn(bag string, dst any, more ...validation.Rules) erro
 	}
 
 	return r.check(bag, dst, func() (validation.Validator, error) {
-		v := validation.Validator{Rules: validation.Rules{}}
+		var v validation.Validator
 		switch form := dst.(type) {
 		case interface{ Rules() validation.Rules }:
-			maps.Copy(v.Rules, form.Rules())
+			v.Rules = form.Rules()
 		case interface {
 			Rules(r *Request) (validation.Rules, error)
 		}:
@@ -89,12 +86,7 @@ func (r *Request) ValidateIn(bag string, dst any, more ...validation.Rules) erro
 			if err != nil {
 				return v, err
 			}
-			maps.Copy(v.Rules, rules)
-		}
-		for _, rules := range more {
-			for key, added := range rules {
-				v.Rules[key] = slices.Concat(v.Rules[key], added)
-			}
+			v.Rules = rules
 		}
 		if form, ok := dst.(interface{ Messages() validation.Messages }); ok {
 			v.Messages = form.Messages()
@@ -121,8 +113,8 @@ func (r *Request) ValidateIn(bag string, dst any, more ...validation.Rules) erro
 // [validation.Sometimes] that fails is left out. The error is only one that
 // stopped validation, such as a rule's failed query, or a body that doesn't
 // parse.
-func (r *Request) ValidateLenient(dst any, more ...validation.Rules) error {
-	err := r.Validate(dst, more...)
+func (r *Request) ValidateLenient(dst any) error {
+	err := r.Validate(dst)
 	var invalid *InputError
 	if !errors.As(err, &invalid) {
 		return err

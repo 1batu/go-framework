@@ -129,15 +129,22 @@ func TestAssertRedirectFailsForAnotherPath(t *testing.T) {
 	}
 }
 
+// post is a form that needs a title.
+type post struct {
+	Title string `json:"title"`
+}
+
+func (post) Rules() validation.Rules {
+	return validation.Rules{"title": {rule.Required}}
+}
+
 // blog returns a client for an application whose posts need a title and
 // whose reports fail.
 func blog(t testing.TB) *webtest.Client {
 	return laraveltest.New(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Post("/posts", func(r *web.Request) *web.Response {
-			var post struct {
-				Title string `json:"title"`
-			}
-			if err := r.Validate(&post, validation.Rules{"title": {rule.Required}}); err != nil {
+			var form post
+			if err := r.Validate(&form); err != nil {
 				return web.Fail(err)
 			}
 			return web.Redirect("/posts")
@@ -293,10 +300,8 @@ func TestPropDecodesAPropForTheTestToUse(t *testing.T) {
 func TestTheClientFollowsRedirectsToTheirPage(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Post("/posts", func(r *web.Request) *web.Response {
-			var post struct {
-				Title string `json:"title"`
-			}
-			if err := r.Validate(&post, validation.Rules{"title": {rule.Required}}); err != nil {
+			var form post
+			if err := r.Validate(&form); err != nil {
 				return web.Fail(err)
 			}
 			return web.Redirect("/posts/1").With("status", "Published.")

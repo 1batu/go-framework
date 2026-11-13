@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/laravel/go-framework/validation"
@@ -22,7 +21,7 @@ type updateProfile struct {
 func (updateProfile) Rules() validation.Rules {
 	return validation.Rules{
 		"name":     {rule.Required},
-		"nickname": {rule.Max(10)},
+		"nickname": {rule.Max(10), rule.Alpha},
 	}
 }
 
@@ -34,10 +33,10 @@ func (updateProfile) Messages() validation.Messages {
 	return validation.Messages{"name.required": "Who are you?", "age.integer": ":Attribute is a whole number."}
 }
 
-func TestValidateUsesTheFormsLabelsAndMessagesThenTheRulesPassedIn(t *testing.T) {
+func TestValidateUsesTheFormsRulesLabelsAndMessages(t *testing.T) {
 	c := client(t, func(r *web.Request) *web.Response {
 		var form updateProfile
-		if err := r.Validate(&form, validation.Rules{"nickname": {rule.Alpha}}); err != nil {
+		if err := r.Validate(&form); err != nil {
 			return web.Fail(err)
 		}
 
@@ -164,60 +163,24 @@ func TestTheJSONErrorsFollowTheFormsFields(t *testing.T) {
 	}
 }
 
-// teamNameRules is shared by the forms that name a team. Built by append, it
-// has room for one more rule.
-var teamNameRules = append([]validation.Rule{rule.Required, rule.String}, rule.AlphaDash)
-
-type renameTeam struct {
-	Name string `json:"name"`
+type bigOrder struct {
+	ID       int64   `json:"id"`
+	Quantity float64 `json:"quantity"`
+	Ref      string  `json:"ref"`
 }
 
-func (renameTeam) Rules() validation.Rules {
-	return validation.Rules{"name": teamNameRules}
-}
-
-func TestRulesPassedInDontLeakIntoAnotherRequestsRules(t *testing.T) {
-	c := client(t, func(r *web.Request) *web.Response {
-		limit := 10
-		if r.URL.Query().Has("free") {
-			limit = 4
-		}
-		var form renameTeam
-		if err := r.Validate(&form, validation.Rules{"name": {rule.Max(limit)}}); err != nil {
-			return web.Fail(err)
-		}
-
-		return web.NoContent()
-	})
-
-	var wg sync.WaitGroup
-	for i := range 50 {
-		wg.Go(func() {
-			path, want := "/", http.StatusNoContent
-			if i%2 == 0 {
-				path, want = "/?free", http.StatusUnprocessableEntity
-			}
-			if res := c.PostJSON(path, map[string]any{"name": "laravel"}); res.Status != want {
-				t.Errorf("POST %s is %d, want %d", path, res.Status, want)
-			}
-		})
+func (bigOrder) Rules() validation.Rules {
+	return validation.Rules{
+		"id":       {rule.Required, rule.Integer, rule.Min(1)},
+		"quantity": {rule.Numeric},
+		"ref":      {rule.In("9007199254740993")},
 	}
-	wg.Wait()
 }
 
 func TestValidateKeepsAJSONIntegerPast2To53Exact(t *testing.T) {
 	c := client(t, func(r *web.Request) *web.Response {
-		var order struct {
-			ID       int64   `json:"id"`
-			Quantity float64 `json:"quantity"`
-			Ref      string  `json:"ref"`
-		}
-		err := r.Validate(&order, validation.Rules{
-			"id":       {rule.Required, rule.Integer, rule.Min(1)},
-			"quantity": {rule.Numeric},
-			"ref":      {rule.In("9007199254740993")},
-		})
-		if err != nil {
+		var order bigOrder
+		if err := r.Validate(&order); err != nil {
 			return web.Fail(err)
 		}
 
@@ -236,10 +199,14 @@ type tagPost struct {
 	Tags
 }
 
+func (tagPost) Rules() validation.Rules {
+	return validation.Rules{"Tags": {rule.Max(2)}}
+}
+
 func TestAnEmbeddedFieldThatIsntAStructIsNamedByItsType(t *testing.T) {
 	c := client(t, func(r *web.Request) *web.Response {
 		var form tagPost
-		if err := r.Validate(&form, validation.Rules{"Tags": {rule.Max(2)}}); err != nil {
+		if err := r.Validate(&form); err != nil {
 			return web.Fail(err)
 		}
 

@@ -107,8 +107,34 @@ func (joinTeam) Rules() validation.Rules {
 	}
 }
 
+// joinActiveTeam is joinTeam for a team that isn't archived, by an email
+// address that no user with the ID 2 or 3 has.
+type joinActiveTeam joinTeam
+
+func (joinActiveTeam) Rules() validation.Rules {
+	return validation.Rules{
+		// The filter's or stays in parentheses, or it would match user 2
+		// whatever the email.
+		"email": {rule.Required, rule.Email, rule.Unique("apptest_users", "email").Where(func(q *db.Query) *db.Query {
+			return q.Where("id", "=", 3).OrWhere("id", "=", 2)
+		})},
+		"team_id": {rule.Required, rule.Exists("apptest_teams", "id").Where(func(q *db.Query) *db.Query {
+			return q.WhereNull("archived_at")
+		})},
+	}
+}
+
 type updateEmail struct {
 	Email string `json:"email"`
+}
+
+func (updateEmail) Rules(r *web.Request) (validation.Rules, error) {
+	id, err := r.PathInt("user")
+	if err != nil {
+		return nil, err
+	}
+
+	return validation.Rules{"email": {rule.Required, rule.Unique("apptest_users", "email").Ignore(id)}}, nil
 }
 
 func membershipRoutes(route *routing.Router, _ *config.Config) {
@@ -120,30 +146,15 @@ func membershipRoutes(route *routing.Router, _ *config.Config) {
 		return web.NoContent()
 	})
 	route.Post("/active-members", func(r *web.Request) *web.Response {
-		var form joinTeam
-		if err := r.Validate(&form, validation.Rules{
-			// The filter's or stays in parentheses, or it would match user
-			// 2 whatever the email.
-			"email": {rule.Unique("apptest_users", "email").Where(func(q *db.Query) *db.Query {
-				return q.Where("id", "=", 3).OrWhere("id", "=", 2)
-			})},
-			"team_id": {rule.Exists("apptest_teams", "id").Where(func(q *db.Query) *db.Query {
-				return q.WhereNull("archived_at")
-			})},
-		}); err != nil {
+		var form joinActiveTeam
+		if err := r.Validate(&form); err != nil {
 			return web.Fail(err)
 		}
 		return web.NoContent()
 	})
 	route.Put("/users/{user}/email", func(r *web.Request) *web.Response {
-		id, err := r.PathInt("user")
-		if err != nil {
-			return web.Fail(err)
-		}
 		var form updateEmail
-		if err := r.Validate(&form, validation.Rules{
-			"email": {rule.Required, rule.Unique("apptest_users", "email").Ignore(id)},
-		}); err != nil {
+		if err := r.Validate(&form); err != nil {
 			return web.Fail(err)
 		}
 		return web.NoContent()

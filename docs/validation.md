@@ -335,7 +335,7 @@ func Store(r *web.Request) *web.Response {
 
 A form has one `Rules` method, with the request or without it.
 
-When a rule needs a value the handler already has, such as a team it loaded from the URL, pass more rules to `Validate`. They run after the rules the form declares for the same field:
+When a rule needs a value the handler already has, such as a team it loaded from the URL, give the form an unexported field for it, and set the field before you call `Validate`. Binding the input leaves unexported fields alone, so `Rules` can read it:
 
 ```go
 package teams
@@ -351,11 +351,17 @@ import (
 
 type UpdateTeam struct {
 	Name string `json:"name"`
+	team models.Team
 }
 
-func (UpdateTeam) Rules() validation.Rules {
+func (form UpdateTeam) Rules() validation.Rules {
+	limit := 50
+	if form.team.Premium {
+		limit = 255
+	}
+
 	return validation.Rules{
-		"name": {rule.Required},
+		"name": {rule.Required, rule.Max(limit)},
 	}
 }
 
@@ -365,13 +371,8 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	limit := 50
-	if team.Premium {
-		limit = 255
-	}
-
-	var form UpdateTeam
-	if err := r.Validate(&form, validation.Rules{"name": {rule.Max(limit)}}); err != nil {
+	form := UpdateTeam{team: team}
+	if err := r.Validate(&form); err != nil {
 		return web.Fail(err)
 	}
 
@@ -381,7 +382,7 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-The same approach covers any rule that only applies sometimes. An `if` before the call is a conditional rule. It also covers a rule that needs a value from the request, such as the row that [`Unique`](#ignoring-a-row) should ignore.
+An `if` in `Rules` is a conditional rule, so the same approach covers any rule that only applies sometimes. It also covers a rule that needs a value from the request, such as the row that [`Unique`](#ignoring-a-row) should ignore.
 
 <a name="authorizing-the-request"></a>
 ### Authorizing the request
@@ -720,7 +721,7 @@ PostgreSQL and SQLite compare text exactly, so `Unique` lets `Taylor@example.com
 <a name="ignoring-a-row"></a>
 #### Ignoring a row
 
-When users update their profile, their current email address is already in the `users` table, so a plain `Unique` rule reports it as taken. Add the rule in the handler, where you know whose row it is, and skip that row with `Ignore`. This handler runs behind the [`auth` middleware](authentication.md), so it has a user:
+When users update their profile, their current email address is already in the `users` table, so a plain `Unique` rule reports it as taken. Build the rules from the request, where you know whose row it is, and skip that row with `Ignore`. This handler runs behind the [`auth` middleware](authentication.md), so it has a user:
 
 ```go
 package profile
@@ -737,20 +738,17 @@ type UpdateProfile struct {
 	Email string `json:"email"`
 }
 
-func (UpdateProfile) Rules() validation.Rules {
+func (UpdateProfile) Rules(r *web.Request) (validation.Rules, error) {
+	user := r.User[models.User]()
+
 	return validation.Rules{
-		"email": {rule.Required, rule.Email},
-	}
+		"email": {rule.Required, rule.Email, rule.Unique("users", "email").Ignore(user.ID)},
+	}, nil
 }
 
 func Update(r *web.Request) *web.Response {
-	user := r.User[models.User]()
-
 	var form UpdateProfile
-	err := r.Validate(&form, validation.Rules{
-		"email": {rule.Unique("users", "email").Ignore(user.ID)},
-	})
-	if err != nil {
+	if err := r.Validate(&form); err != nil {
 		return web.Fail(err)
 	}
 
@@ -773,7 +771,7 @@ func Update(r *web.Request) *web.Response {
 })},
 ```
 
-When the condition needs a value from the request, add the rule in the handler. Here, an invitation's email must be unique within the team in the URL, not across all teams:
+When the condition needs a value from the request, build the rules from the request. Here, an invitation's email must be unique within the team in the URL, not across all teams:
 
 ```go
 package invitations
@@ -789,26 +787,23 @@ type StoreInvitation struct {
 	Email string `json:"email"`
 }
 
-func (StoreInvitation) Rules() validation.Rules {
-	return validation.Rules{
-		"email": {rule.Required, rule.Email},
+func (StoreInvitation) Rules(r *web.Request) (validation.Rules, error) {
+	team, err := r.PathInt("team")
+	if err != nil {
+		return nil, err
 	}
+
+	return validation.Rules{
+		"email": {rule.Required, rule.Email, rule.Unique("members", "email").Where(func(q *db.Query) *db.Query {
+			return q.Where("team_id", "=", team)
+		})},
+	}, nil
 }
 
 // POST /teams/{team}/invitations
 func Store(r *web.Request) *web.Response {
-	team, err := r.PathInt("team")
-	if err != nil {
-		return web.Fail(err)
-	}
-
 	var form StoreInvitation
-	err = r.Validate(&form, validation.Rules{
-		"email": {rule.Unique("members", "email").Where(func(q *db.Query) *db.Query {
-			return q.Where("team_id", "=", team)
-		})},
-	})
-	if err != nil {
+	if err := r.Validate(&form); err != nil {
 		return web.Fail(err)
 	}
 
