@@ -126,24 +126,16 @@ cfg.Filesystems.Disks["documents"] = config.S3Disk{
 <a name="aws-credentials"></a>
 #### AWS credentials
 
-Long-lived access keys in `.env` work, but on AWS you'll usually give the server an IAM role instead, so there's no secret to copy around or rotate. When a disk has no keys, Laravel looks for credentials where the AWS command line tool does, in this order:
+Long-lived access keys in `.env` work, but on AWS you'll usually give the server an IAM role instead, so there's no secret to copy around or rotate. When a disk has no keys, Laravel finds credentials where the AWS command line tool does: the `AWS_*` environment variables, the profile that `AWS_PROFILE` names, and the role that EC2, ECS, or EKS gives the server. On those platforms, attaching the role is the only step, and Laravel refreshes the role's temporary credentials before they expire.
 
-1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the environment, with `AWS_SESSION_TOKEN` for temporary credentials.
-2. The profile that `AWS_PROFILE` names in `~/.aws/config` and `~/.aws/credentials`, or the `default` profile. The profile may hold keys, assume a role with `role_arn`, use a login from `aws sso login`, or run a `credential_process`.
-3. A web identity token from `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`, which EKS gives pods that use IAM roles for service accounts.
-4. The ECS container credentials endpoint, which ECS tasks and EKS Pod Identity provide.
-5. The EC2 instance metadata service, for the instance's IAM role.
-
-On EC2, ECS, and EKS, the platform sets all of this up, so attaching the role is the only step. On your own machine, `AWS_PROFILE` lets you work as a profile you already use with the AWS command line tool:
+On your own machine, `AWS_PROFILE` lets you work as a profile you already use with the AWS command line tool, including one you log in to with `aws sso login`:
 
 ```ini
 AWS_PROFILE=acme-staging
 AWS_BUCKET=acme-staging-uploads
 ```
 
-Laravel refreshes temporary credentials before they expire, including a login from `aws sso login`. When it finds no credentials, or your SSO session has ended, the disk's operations fail with an error that says where it looked or tells you to log in again. The application still starts, so a machine that never uses S3 needn't have credentials. A profile that needs an MFA code can't sign a server's requests.
-
-The region works the same way. `AWS_DEFAULT_REGION` sets it when you give it one. Otherwise, Laravel looks where the AWS command line tool does: `AWS_REGION`, then the `region` in the profile, then the EC2 instance metadata service, for the instance's own region. Without any of them, the region is `us-east-1`. A disk with an `AWS_ENDPOINT`, such as R2 or MinIO, isn't on AWS, so Laravel never asks the metadata service for its region.
+When Laravel finds no credentials, or your SSO session has ended, the disk's operations fail with an error that says where it looked or tells you to log in again. The application still starts, so a machine that never uses S3 needn't have credentials. Without `AWS_DEFAULT_REGION`, Laravel finds the region the same way, and uses `us-east-1` when nothing sets one.
 
 <a name="read-through-disks"></a>
 ### Read-through disks
@@ -340,32 +332,25 @@ err := storage.From(r).Put(r, "reports/monthly.csv", []byte("name,total\nTaylor,
 <a name="streaming-large-files"></a>
 ### Streaming large files
 
-`Put` holds the whole file in memory. For a large file, such as a video or a database export, use `WriteStream`, which writes what an `io.Reader` reads as it arrives, so the file never has to fit in memory. This command saves a large export from a partner's API to S3:
+`Put` holds the whole file in memory. For a large file, such as a video or a database export, use `WriteStream`, which writes what an `io.Reader` reads as it arrives, so the file never has to fit in memory. This function, which an import command calls, [streams](http-client.md#streaming-responses) a large export from a partner's API to S3:
 
 ```go
 package commands
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
+	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/storage"
 )
 
 func importOrders(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://partner.example.com/exports/orders.csv", nil)
-	if err != nil {
-		return err
-	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := httpclient.EnsureSuccessful().Stream(ctx, http.MethodGet, "https://partner.example.com/exports/orders.csv")
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("the partner answered %s", res.Status)
-	}
 
 	return storage.From(ctx).Disk("s3").WriteStream(ctx, "exports/orders.csv", res.Body)
 }
@@ -447,6 +432,7 @@ import (
 	"net/http"
 
 	"github.com/laravel/go-framework/storage"
+	"github.com/laravel/go-framework/web"
 )
 
 func UpdateFor(r *web.Request) *web.Response {

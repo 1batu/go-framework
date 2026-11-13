@@ -66,7 +66,7 @@ func (info fileInfo) Sys() any           { return nil }
 // Open opens a file for the io/fs package, so a disk works wherever an
 // [fs.FS] does, such as with [fs.ReadFile] or as a mail attachment's
 // source. It opens files, not directories. Its reads have no deadline: in a
-// handler, use [Disk.ReadStream] with the request's context.
+// handler, use [Disk.ReadStream] and pass it the request.
 func (d *Disk) Open(name string) (fs.File, error) {
 	if !fs.ValidPath(name) || name == "." {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}

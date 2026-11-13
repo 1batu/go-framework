@@ -65,7 +65,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createFeaturesTable(ctx context.Context) error {
+func createFeaturesTable(ctx context.Context, tx *db.DB) error {
 	return tx.Schema().Create(ctx, "features", func(table *db.Blueprint) {
 		table.ID()
 		table.String("name")
@@ -82,7 +82,7 @@ Keep the unique index on `name` and `scope`. When two requests check a feature f
 <a name="defining-features"></a>
 ## Defining features
 
-To define a feature, call `feature.Define` with the feature's name and its function. You may keep your features together in a `features` package. The function takes a context and the scope it decides for, usually your `*models.User`, and returns whether the feature is active. This feature rolls a new API out to staff, then to one customer in a hundred:
+To define a feature, call `feature.Define` with the feature's name and its function. You may keep your features together in a `features` package. The function takes a context and the scope it decides for, usually your `*models.User`, and returns whether the feature is active. Say your `User` model has an `IsStaff` field. This feature rolls a new API out to staff, then to one customer in a hundred:
 
 ```go
 // features/features.go
@@ -134,10 +134,10 @@ Laravel stores each value under the feature's name. Renaming it would lose every
 <a name="features-with-dependencies"></a>
 ### Features with dependencies
 
-A feature's function gets only a context and the scope. When it needs something that outlives a request, such as your billing provider's client, build the feature in a function that takes the client, in the same place you build [handlers with dependencies](handlers.md#handlers-with-dependencies):
+A feature's function receives the context of the check, which carries the application, so it may reach your application's [services](configuration.md#your-own-settings) with `services.From(ctx)`. Say your services hold a client for your billing provider. This feature gives the new invoices to users on the business plan:
 
 ```go
-// features/billing.go
+// features/features.go
 package features
 
 import (
@@ -145,23 +145,19 @@ import (
 
 	"github.com/laravel/go-framework/feature"
 
-	"app/billing"
 	"app/models"
+	"app/services"
 )
 
-func NewInvoices(client *billing.Client) *feature.Flag[*models.User, bool] {
-	return feature.Define("new_invoices", func(ctx context.Context, user *models.User) (bool, error) {
-		plan, err := client.Plan(ctx, user.ID)
-		if err != nil {
-			return false, err
-		}
+var NewInvoices = feature.Define("new_invoices", func(ctx context.Context, user *models.User) (bool, error) {
+	plan, err := services.From(ctx).Billing.Plan(ctx, user.ID)
+	if err != nil {
+		return false, err
+	}
 
-		return plan == "business", nil
-	})
-}
+	return plan == "business", nil
+})
 ```
-
-`bootstrap.Options` builds the feature once, lists it in `Options.Features`, and hands it to the handlers that check it.
 
 <a name="rich-values"></a>
 ## Rich values
@@ -528,14 +524,14 @@ type Store interface {
 
 Each method's Go doc comment says what it must do. `Add` must check and store in one atomic step, such as an insert that ignores a conflict on a unique key, so that two requests that check a feature at once agree on one value.
 
-Give the store to your application in the `FeatureStore` option of `bootstrap/app.go`. In this example, `redis` is the client that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
+Give the store to your application in the `FeatureStore` option of `bootstrap/app.go`. In this example, `stores` is a package of your own that holds the Redis store:
 
 ```go
 return laravel.Options{
 	// ...
 
 	Features:     features.All,
-	FeatureStore: stores.RedisFeatureStore{Client: redis},
+	FeatureStore: stores.NewRedisFeatureStore("127.0.0.1:6379"),
 }
 ```
 

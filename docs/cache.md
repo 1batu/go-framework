@@ -94,7 +94,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createCacheTable(ctx context.Context) error {
+func createCacheTable(ctx context.Context, tx *db.DB) error {
 	err := tx.Schema().Create(ctx, "cache", func(table *db.Blueprint) {
 		table.String("key").Primary()
 		table.MediumText("value")
@@ -402,17 +402,17 @@ type Store interface {
 
 Each method's Go doc comment says what it must do. `CompareAndSwap` must check and write in one step, because `Add` and [rate limiting](rate-limiting.md) depend on it.
 
-Give the store to your application in the `Cache` option of `bootstrap/app.go`. Laravel adds the prefix, and the `cache` package's functions reach the store as before. In this example, `memcached` is the client that your `Options` function takes as an argument, as it takes [any dependency](handlers.md#handlers-with-dependencies):
+Give the store to your application in the `Cache` option of `bootstrap/app.go`. Laravel adds the prefix, and the `cache` package's functions reach the store as before. In this example, `stores` is a package of your own that holds the Memcached store:
 
 ```go
 return laravel.Options{
 	// ...
 
-	Cache: stores.MemcachedStore{Client: memcached},
+	Cache: stores.NewMemcachedStore("127.0.0.1:11211"),
 }
 ```
 
-With the `Cache` option set, `CACHE_STORE` is ignored. To use your store as one of the failover store's, wrap them yourself, as in `Cache: cache.NewFailoverStore(stores.MemcachedStore{Client: memcached}, cache.NewMemoryStore())`.
+With the `Cache` option set, `CACHE_STORE` is ignored. To use your store as one of the failover store's, wrap them yourself, as in `Cache: cache.NewFailoverStore(stores.NewMemcachedStore("127.0.0.1:11211"), cache.NewMemoryStore())`.
 
 <a name="testing"></a>
 ## Testing

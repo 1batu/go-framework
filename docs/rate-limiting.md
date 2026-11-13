@@ -90,7 +90,7 @@ When a route has throttles from several groups, each one counts the request. To 
 
 A throttle counts each logged-in user's requests together, from any device or IP address. It counts each guest by IP address, as your [trusted proxies](middleware.md#trusting-proxies) report it. Behind a load balancer, name the balancer as a trusted proxy, or every guest counts as the balancer.
 
-The logged-in user comes from the session, or from a [request guard](authentication.md#authenticating-requests-without-a-session), such as one that reads API tokens. A request guard authenticates the user in its own middleware, so put the throttle after `auth.Via`. Otherwise the throttle runs first and counts every request by IP address:
+The logged-in user comes from the session, or from a [request guard](authentication.md#authenticating-requests-without-a-session), such as the `apitokens.User` guard that reads API tokens. A request guard authenticates the user in its own middleware, so put the throttle after `auth.Via`. Otherwise the throttle runs first and counts every request by IP address:
 
 ```go
 route.Middleware(auth.Via(apitokens.User), middleware.Throttle{Limit: rate.PerMinute(60)}).
@@ -166,7 +166,7 @@ X-RateLimit-Remaining: 42
 
 A request over the limit doesn't reach the handler. It gets a `429 Too Many Requests` instead, with a `Retry-After` header that gives the number of seconds until the client may try again.
 
-The `429` is a `*rate.TooManyAttempts` [error](errors.md), so it renders as JSON for requests that expect JSON, and as an error page otherwise. To show your own page, check for it in the `Errors.Render` option. Laravel adds the rate limit headers to your response:
+The `429` is a `*rate.TooManyAttempts` [error](errors.md), so it renders as JSON for requests that expect JSON, and as an error page otherwise. To show your own page, check for it in the `Errors.Render` option of `bootstrap/app.go`. This one renders a `TooManyAttempts` [view](views.md) of your own that tells the visitor how long to wait, and Laravel adds the rate limit headers to its response:
 
 ```go
 Errors: web.Errors{
@@ -190,7 +190,7 @@ The functions in the `rate` package take a context, a key, and a `rate.Limit`, a
 
 `rate.Attempt` counts an attempt. It returns the quota that's left when the attempt is within the limit, or a `*rate.TooManyAttempts` when it isn't. Pass that error to `web.Fail`, and the client gets the same `429` that `Throttle` responds with.
 
-On a form, a `429` page replaces the page the visitor was on, and they lose what they typed. Answer with an error on the form's field instead, which sends them back to the form with their input. The error's `On` method returns that field error, with `:seconds` in the message replaced by the wait, rounded up to whole seconds. This handler lets each signed-in user post 5 comments a minute:
+On a form, a `429` page replaces the page the visitor was on, and they lose what they typed. Answer with an error on the form's field instead, which sends them back to the form with their input. The error's `On` method returns that field error, with `:seconds` in the message replaced by the wait, rounded up to whole seconds. This handler, on a route that requires a logged-in user, lets each user post 5 comments a minute:
 
 ```go
 package comments
@@ -200,14 +200,15 @@ import (
 	"fmt"
 
 	"github.com/laravel/go-framework/rate"
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
+
+	"app/models"
 )
 
 func Store(r *web.Request) *web.Response {
-	userID, _ := session.Value[int64](r.Session(), "user_id")
+	user := r.User[models.User]()
 
-	_, err := rate.Attempt(r, fmt.Sprintf("comments:%d", userID), rate.PerMinute(5))
+	_, err := rate.Attempt(r, fmt.Sprintf("comments:%d", user.ID), rate.PerMinute(5))
 	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
 		return web.Fail(tooMany.On("body", "You're commenting too often. Try again in :seconds seconds."))
 	}
@@ -275,6 +276,7 @@ func Store(r *web.Request) *web.Response {
 				return web.Fail(hitErr)
 			}
 		}
+
 		return web.Fail(err)
 	}
 
@@ -341,7 +343,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-
 
 	"app/tests"
 )
