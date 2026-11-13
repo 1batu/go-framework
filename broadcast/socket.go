@@ -26,7 +26,7 @@ func WithRequestSocket(ctx context.Context, socket string) context.Context {
 // that sent the request, named by its X-Socket-ID header. The user's other
 // tabs still receive them:
 //
-//	err := r.Broadcast().Event(broadcast.ToOthers(r.Context()), events.OrderShipped{OrderID: 42})
+//	err := event.Dispatch(broadcast.ToOthers(r), events.OrderShipped{OrderID: 42})
 //
 // Without the header, nobody is left out. A header that isn't a socket ID
 // fails the broadcast with a 400.

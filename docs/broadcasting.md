@@ -93,12 +93,13 @@ func (e OrderShipped) BroadcastOn() []broadcast.Channel {
 }
 ```
 
-Then broadcast it with `r.Broadcast()`, such as from the handler that ships the order:
+Then broadcast it through your application's broadcaster, which `broadcast.From` returns, such as from the handler that ships the order:
 
 ```go
 package orders
 
 import (
+	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/web"
 
 	"app/events"
@@ -107,7 +108,7 @@ import (
 func Ship(r *web.Request) *web.Response {
 	// Ship the order...
 
-	err := r.Broadcast().Event(r.Context(), events.OrderShipped{
+	err := broadcast.From(r).Event(r, events.OrderShipped{
 		OrderID:        42,
 		TrackingNumber: "TRACK-123",
 		InternalNote:   "Packed by warehouse B",
@@ -120,7 +121,7 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
-This queues a broadcast of the `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. Code that runs outside a request, such as a [command](console.md), reaches the same broadcaster with `app.Broadcast()`.
+This queues a broadcast of the `OrderShipped` event to the `private-orders.42` channel, with `order_id` and `tracking_number` in its payload. A [command](console.md) or a job reaches the same broadcaster by passing its `ctx` in place of `r`.
 
 <a name="channels"></a>
 ### Channels
@@ -170,7 +171,7 @@ To listen for a name that contains dots, such as `order.shipped`, Echo needs a l
 A broadcast event is also an ordinary [event](events.md), so you may dispatch it instead, and its listeners run as well. When the order ships, the same `OrderShipped` may email the tracking number and reach the browser:
 
 ```go
-err := r.Events().Dispatch(r.Context(), events.OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
+err := event.Dispatch(r, events.OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
 ```
 
 A broadcast that fails doesn't stop the listeners, so a Reverb outage doesn't cost the email that one of them sends. `Dispatch` still returns the broadcast's error, joined with any listener's.
@@ -428,7 +429,7 @@ The browser whose request caused a broadcast usually doesn't need to hear about 
 ```go
 import "github.com/laravel/go-framework/broadcast"
 
-err := r.Broadcast().Event(broadcast.ToOthers(r.Context()), events.OrderShipped{OrderID: 42})
+err := broadcast.From(r).Event(broadcast.ToOthers(r), events.OrderShipped{OrderID: 42})
 ```
 
 `ToOthers` leaves out only the browser tab named in the request's `X-Socket-ID` header, not the user's other tabs. Without the header, nobody is left out.
@@ -453,13 +454,13 @@ Outside a request, such as in a command, name the socket to leave out with `broa
 <a name="one-off-broadcasts"></a>
 ## One-off broadcasts
 
-Some messages don't need an event type of their own, such as the progress of a long export. To publish one, name the channel, the event name, and the payload with `Send`:
+Some messages don't need an event type of their own, such as the progress of a long export. To publish one, name the channel, the event name, and the payload with `broadcast.Send`:
 
 ```go
-err := r.Broadcast().Send(r.Context(), broadcast.Private("exports.42"), "export.progress", map[string]any{"percent": 75})
+err := broadcast.Send(r, broadcast.Private("exports.42"), "export.progress", map[string]any{"percent": 75})
 ```
 
-The payload must encode as a JSON object. Echo listens for this message as `'.export.progress'`, with a leading dot because the name contains dots. `Send` goes through the queue, as events do, and `SendNow` publishes at once. Both take `ToOthers` and `ExceptSocket` through their context, and `r.Broadcast().Connection("pusher")` publishes through another connection.
+The payload must encode as a JSON object. Echo listens for this message as `'.export.progress'`, with a leading dot because the name contains dots. `Send` goes through the queue, as events do, and `SendNow` publishes at once. Both take `ToOthers` and `ExceptSocket` through their context, and `broadcast.Via("pusher").Send(...)` publishes through another connection.
 
 <a name="inertia-live-props"></a>
 ## Inertia live props
@@ -496,7 +497,7 @@ func (OrderShipped) BroadcastQueue() (connection, queue string) {
 }
 ```
 
-To choose them for one call instead, such as for a one-off broadcast, use `r.Broadcast().OnConnection("database")` and `r.Broadcast().OnQueue("exports")`. An event's `BroadcastQueue` wins over both, and both win over `BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE`.
+To choose them for one call instead, such as for a one-off broadcast, start it with `broadcast.OnConnection("database")` or `broadcast.OnQueue("exports")`, as in `broadcast.OnQueue("exports").Send(...)`. An event's `BroadcastQueue` wins over both, and both win over `BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE`.
 
 <a name="publishing-at-once"></a>
 ### Publishing at once
@@ -514,7 +515,7 @@ The broadcast then publishes before `Event` or `Dispatch` returns, and their err
 <a name="database-transactions"></a>
 ### Database transactions
 
-Browsers shouldn't hear about an order that then rolls back. Inside a [transaction](database.md#transactions), dispatch the event through `r.Events()`. Its broadcast joins the queue once the outermost transaction commits, or publishes then with `BroadcastNow`, and a rollback discards it:
+Browsers shouldn't hear about an order that then rolls back. Inside a [transaction](database.md#transactions), dispatch the event with `event.Dispatch` and the transaction's context. Its broadcast joins the queue once the outermost transaction commits, or publishes then with `BroadcastNow`, and a rollback discards it:
 
 ```go
 err := db.Transaction(r, func(ctx context.Context) error {
@@ -522,7 +523,7 @@ err := db.Transaction(r, func(ctx context.Context) error {
 		return err
 	}
 
-	return r.Events().Dispatch(broadcast.ToOthers(ctx), events.OrderShipped{OrderID: 42})
+	return event.Dispatch(broadcast.ToOthers(ctx), events.OrderShipped{OrderID: 42})
 })
 ```
 

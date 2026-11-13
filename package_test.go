@@ -18,6 +18,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/testviews"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
@@ -252,7 +253,7 @@ func TestAPackagesJobsAndTheApplicationsHandlersReachItsServices(t *testing.T) {
 			Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 				route.Post("/entries", func(r *web.Request) *web.Response {
 					ledgerOf(r).add("request")
-					if _, err := r.Queue().Dispatch(r.Context(), ledgerJob{Entry: "job"}); err != nil {
+					if _, err := queue.Dispatch(r, ledgerJob{Entry: "job"}); err != nil {
 						return web.Fail(err)
 					}
 

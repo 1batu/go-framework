@@ -109,7 +109,7 @@ func TestRequestBackgroundWorkOutlivesTheResponse(t *testing.T) {
 func TestBackgroundPanicsAreReported(t *testing.T) {
 	app, logs := backgroundApp(t, nil, nil)
 
-	app.Background(t.Context(), func(context.Context) error { panic("the export broke") })
+	Background(app.Context(t.Context()), func(context.Context) error { panic("the export broke") })
 	if err := app.WaitBackground(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestCommandsWaitForTheirBackgroundWork(t *testing.T) {
 		var done atomic.Bool
 		app, _ := backgroundApp(t, nil, func(options *Options) {
 			options.Commands = []Command{&testCommand{name: "posts:announce", run: func(ctx context.Context, app *App, c *console.Console) error {
-				app.Background(ctx, func(ctx context.Context) error {
+				Background(ctx, func(ctx context.Context) error {
 					time.Sleep(time.Second)
 					done.Store(true)
 
@@ -149,7 +149,7 @@ func TestCommandsCutOffBackgroundWorkAtTheShutdownTimeout(t *testing.T) {
 		cause := make(chan error, 1)
 		app, logs := backgroundApp(t, nil, func(options *Options) {
 			options.Commands = []Command{&testCommand{name: "posts:announce", run: func(ctx context.Context, app *App, c *console.Console) error {
-				app.Background(ctx, func(ctx context.Context) error {
+				Background(ctx, func(ctx context.Context) error {
 					<-ctx.Done()
 					cause <- context.Cause(ctx)
 

@@ -28,6 +28,7 @@ import (
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/httpclienttest"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/tracing"
 	"github.com/laravel/go-framework/web"
@@ -278,7 +279,7 @@ func TestAJobContinuesTheTraceThatDispatchedIt(t *testing.T) {
 		options.Jobs = []any{tracedJob{}}
 		options.Routes.Web = func(route *routing.Router, _ *config.Config) {
 			route.Post("/reports", func(r *web.Request) *web.Response {
-				if _, err := r.Queue().Chain(tracedJob{}, tracedJob{Fail: true}).Dispatch(r.Context()); err != nil {
+				if _, err := queue.NewChain(tracedJob{}, tracedJob{Fail: true}).Dispatch(r); err != nil {
 					return web.Fail(err)
 				}
 

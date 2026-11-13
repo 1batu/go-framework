@@ -14,6 +14,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/queuetest"
@@ -64,7 +65,7 @@ func TestAQueuedListenerRunsItsJobOnTheQueue(t *testing.T) {
 	t.Cleanup(func() { _ = app.Close() })
 
 	for _, name := range []string{"Taylor", "Skipped", "Failing"} {
-		err := app.Events().Dispatch(t.Context(), orderPlaced{OrderID: 42, Name: name})
+		err := event.Dispatch(app.Context(t.Context()), orderPlaced{OrderID: 42, Name: name})
 		if name == "Failing" && err == nil {
 			t.Error("on the sync connection, the failed job's dispatch succeeded, want its error")
 		} else if name != "Failing" && err != nil {
@@ -97,7 +98,7 @@ func TestAQueuedListenerPushesToItsConnectionWithItsDelay(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	if err := app.Events().Dispatch(t.Context(), orderPlaced{OrderID: 7, Name: "Abigail"}); err != nil {
+	if err := event.Dispatch(app.Context(t.Context()), orderPlaced{OrderID: 7, Name: "Abigail"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,20 +139,19 @@ func TestJobsDispatchedThroughATransactionWaitForItsCommit(t *testing.T) {
 			route.Post("/orders", func(r *web.Request) *web.Response {
 				name := r.String("name")
 				err := db.Transaction(r, func(ctx context.Context) error {
-					if err := r.Events().Dispatch(ctx, orderPlaced{OrderID: 1, Name: name}); err != nil {
+					if err := event.Dispatch(ctx, orderPlaced{OrderID: 1, Name: name}); err != nil {
 						return err
 					}
-					q := r.Queue()
-					if _, err := q.Dispatch(ctx, noteJob{Note: name}); err != nil {
+					if _, err := queue.Dispatch(ctx, noteJob{Note: name}); err != nil {
 						return err
 					}
-					if _, err := q.Bulk(ctx, noteJob{Note: name + " in bulk"}); err != nil {
+					if _, err := queue.Bulk(ctx, noteJob{Note: name + " in bulk"}); err != nil {
 						return err
 					}
-					if _, err := q.Chain(noteJob{Note: name + " chained"}).Dispatch(ctx); err != nil {
+					if _, err := queue.NewChain(noteJob{Note: name + " chained"}).Dispatch(ctx); err != nil {
 						return err
 					}
-					if _, err := q.Batch(noteJob{Note: name + " batched"}).Name(name).Dispatch(ctx); err != nil {
+					if _, err := queue.NewBatch(noteJob{Note: name + " batched"}).Name(name).Dispatch(ctx); err != nil {
 						return err
 					}
 					if len(recorder.Pushed[noteJob]()) > 0 || len(recorder.Pushed[receiptJob]()) > 0 || len(recorder.Batches()) > 0 {
@@ -221,7 +221,7 @@ func TestTheWorkersQueueEventsReachTheApplicationsListeners(t *testing.T) {
 		client := laraveltest.New(t, options)
 
 		for _, name := range []string{"Taylor", "Failing"} {
-			if err := client.App().Events().Dispatch(t.Context(), orderPlaced{OrderID: 3, Name: name}); err != nil {
+			if err := event.Dispatch(client.Context(), orderPlaced{OrderID: 3, Name: name}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -246,10 +246,9 @@ func TestDispatchSyncInATransactionRunsTheJobAtOnce(t *testing.T) {
 	options := laravel.Options{Drivers: []db.Driver{sqlite.Driver}, Config: laraveltest.Config(), Jobs: []any{noteJob{}}}
 	options.Config.Database.URL = "sqlite::memory:"
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
-	app := client.App()
 
 	err := db.Transaction(client.Context(), func(ctx context.Context) error {
-		err := app.Queue().DispatchSync(ctx, noteJob{Key: key, Note: "now", Fail: 1})
+		err := queue.DispatchSync(ctx, noteJob{Key: key, Note: "now", Fail: 1})
 		if err == nil || err.Error() != "now failed" {
 			t.Errorf("DispatchSync returned %v, want the job's own error", err)
 		}

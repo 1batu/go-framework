@@ -33,14 +33,14 @@ func (a *App) buildSchedule(define ...func(s *schedule.Schedule, app *App)) erro
 
 	a.schedule = schedule.New(schedule.Config{
 		Cache:       a.kernel.Cache,
-		Events:      a.Events(),
+		Events:      a.kernel.Events,
 		Logger:      a.kernel.Logger,
 		Environment: string(a.Config().App.Env),
 		BasePath:    a.Config().App.BasePath,
 		Commands:    names,
 		RunCommand:  a.runScheduledCommand,
 		Dispatch: func(ctx context.Context, job any) error {
-			_, err := a.Queue().Dispatch(ctx, job)
+			_, err := a.kernel.Queue.Dispatch(ctx, job)
 
 			return err
 		},

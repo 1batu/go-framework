@@ -46,7 +46,7 @@ var users = map[string]*user{
 
 func pay(r *web.Request) *web.Response {
 	customer := users[r.PathValue("user")]
-	if err := r.Notifier().Send(r.Context(), invoicePaid{Invoice: 7}, customer); err != nil {
+	if err := notification.Send(r, invoicePaid{Invoice: 7}, customer); err != nil {
 		return web.Fail(err)
 	}
 
@@ -150,7 +150,7 @@ func TestTheFakeStillRendersEveryMessage(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/broken", func(r *web.Request) *web.Response {
-				return web.Fail(r.Notifier().Send(r.Context(), invoicePaid{Invoice: 7}, &user{Email: "taylor at laravel.com"}))
+				return web.Fail(notification.Send(r, invoicePaid{Invoice: 7}, &user{Email: "taylor at laravel.com"}))
 			})
 		}},
 		Notifications: notifications,

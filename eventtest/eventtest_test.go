@@ -9,6 +9,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/eventtest"
 )
 
@@ -35,7 +36,7 @@ func dispatch(t *testing.T, options laravel.Options, events ...any) {
 		t.Fatal(err)
 	}
 	for _, e := range events {
-		if err := app.Events().Dispatch(t.Context(), e); err != nil {
+		if err := event.Dispatch(app.Context(t.Context()), e); err != nil {
 			t.Fatal(err)
 		}
 	}

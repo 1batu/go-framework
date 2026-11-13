@@ -15,16 +15,16 @@
 //		return []broadcast.Channel{broadcast.Private(fmt.Sprintf("orders.%d", e.OrderID))}
 //	}
 //
-// Handlers reach the application's [Broadcaster] with r.Broadcast(), which
-// publishes an event, or a message that isn't one, through a [Reverb]
-// server:
+// Dispatching the event with event.Dispatch broadcasts it through the
+// application's [Broadcaster], which publishes through a [Reverb] server:
 //
-//	err := r.Broadcast().Event(r.Context(), OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
+//	err := event.Dispatch(r, OrderShipped{OrderID: 42, TrackingNumber: "TRACK-123"})
 //
-// A broadcast goes through the application's queue: a job publishes it,
-// and tries again when the server is down. An event with a BroadcastNow
-// method that returns true, and [Broadcaster.SendNow], publish before the
-// call returns instead, and return the server's error. [ToOthers] leaves
+// [Send] broadcasts a message that isn't an event. A broadcast goes through
+// the application's queue: a job publishes it, and tries again when the
+// server is down. An event with a BroadcastNow method that returns true,
+// and [SendNow], publish before the call returns instead, and return the
+// server's error. [ToOthers] leaves
 // out the browser tab that sent the request.
 // The routing package's Channels decides who may subscribe to private and
 // presence channels.
@@ -324,7 +324,7 @@ func (b *Broadcaster) Event(ctx context.Context, event Event) error {
 // on channel. Subscribers listen for name and receive payload, which must
 // encode as a JSON object:
 //
-//	err := r.Broadcast().Send(ctx, broadcast.Private("exports.42"), "export.progress", map[string]any{"percent": 75})
+//	err := broadcaster.Send(ctx, broadcast.Private("exports.42"), "export.progress", map[string]any{"percent": 75})
 //
 // It fails as [Broadcaster.Event] does.
 func (b *Broadcaster) Send(ctx context.Context, channel Channel, name string, payload any) error {

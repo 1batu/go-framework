@@ -256,10 +256,10 @@ Here `app/webhooks` stands for code of your own that calls another service. The 
 
 Laravel [reports](errors.md#reporting-errors) the error the work returns, as it reports a handler's, and recovers and reports a panic, which would otherwise end the whole process. When the server [shuts down](lifecycle.md#shutting-down), it waits for background work, up to `SERVER_SHUTDOWN_TIMEOUT`. Work still running at that deadline has its context canceled.
 
-Code that has the application rather than a request, such as a [command](console.md#background-work) or a [scheduled task](scheduling.md), starts background work with `app.Background`, which takes the context to keep the values of. A command waits for the work it started before the process exits, up to the same timeout:
+Code that has a `ctx` rather than a request, such as a [command](console.md#background-work), a job, or a [scheduled task](scheduling.md), starts background work with `laravel.Background`, which takes the context to keep the values of. A command waits for the work it started before the process exits, up to the same timeout:
 
 ```go
-app.Background(ctx, func(ctx context.Context) error {
+laravel.Background(ctx, func(ctx context.Context) error {
 	return webhooks.PostPublished(ctx, post.ID)
 })
 ```

@@ -18,6 +18,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -124,7 +125,7 @@ func TestAnApplicationThatDoesntUseRedisMakesNoClient(t *testing.T) {
 	cfg.Redis.Connections["default"] = config.RedisConnection{URL: "bogus://nowhere"}
 	app := laraveltest.New(t, laravel.Options{Config: cfg}).App()
 
-	if err := app.Queue().CheckConnection("redis"); err != nil {
+	if err := queue.From(app.Context(t.Context())).CheckConnection("redis"); err != nil {
 		t.Errorf("the redis queue connection can't take jobs: %v", err)
 	}
 	defer func() {
@@ -320,7 +321,7 @@ func TestTheWorkerRunsTheJobsOnARedisQueue(t *testing.T) {
 	redisQueue.Queue = "app:" + time.Now().Format(time.RFC3339Nano)
 	cfg.Queue.Connections["redis"] = redisQueue
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Jobs: []any{noteJob{}}})
-	q := client.App().Queue()
+	q := queue.From(client.Context())
 
 	key := t.Name()
 	if _, err := q.Bulk(t.Context(), noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}); err != nil {

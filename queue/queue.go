@@ -3,10 +3,10 @@
 //
 // A job is a struct whose fields are its data, with a Handle method that
 // does the work. The application lists its job types in
-// laravel.Options.Jobs, a handler dispatches a job with r.Queue(), and a
+// laravel.Options.Jobs, a handler dispatches a job with [Dispatch], and a
 // worker started with queue:work runs it:
 //
-//	_, err := r.Queue().Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
+//	_, err := queue.Dispatch(r, jobs.ProcessPodcast{PodcastID: podcast.ID})
 //
 // A field tagged queue:"model" holds a model, a pointer to one, or a slice
 // of them. The queue stores each model's ID, and the worker reads the rows
@@ -96,10 +96,17 @@ var DiscardDriver Driver = discardDriver{}
 
 // A Queue dispatches jobs. Its methods that choose a connection, a queue,
 // or a delay return a copy, so a Queue may be shared. Its
-// methods are safe for concurrent use.
+// methods are safe for concurrent use. [From] returns the application's.
 type Queue struct {
+	// shared is nil for the queue of a [Chain] or [PendingBatch] that a
+	// package function started, which dispatches on the queue of the
+	// application that its dispatch's ctx carries.
 	shared *shared
+	settings
+}
 
+// settings choose where and when a dispatch's jobs go.
+type settings struct {
 	connection      string
 	queue           string
 	delay           time.Duration
@@ -169,13 +176,44 @@ func New(cfg Config) (*Queue, error) {
 // named name. It panics when there is no such connection, since connection
 // names are part of the program.
 func (q *Queue) Connection(name string) *Queue {
-	if _, ok := q.shared.cfg.Connections[name]; !ok {
-		panic(fmt.Sprintf("queue: there is no queue connection named %q: add it to config.Queue.Connections", name))
+	s := q.settings
+	s.connection = name
+
+	return q.with(s)
+}
+
+// with returns a copy of q that dispatches with s. It panics when s names
+// a connection that q doesn't have.
+func (q *Queue) with(s settings) *Queue {
+	if _, ok := q.shared.cfg.Connections[s.connection]; s.connection != "" && !ok {
+		panic(fmt.Sprintf("queue: there is no queue connection named %q: add it to config.Queue.Connections", s.connection))
 	}
 	copied := *q
-	copied.connection = name
+	copied.settings = s
 
 	return &copied
+}
+
+// in returns q, or for the queue of a chain or batch that a package
+// function started, the queue of the application that ctx carries, with
+// q's settings. function names the exported function that needed it.
+func (q *Queue) in(ctx context.Context, function string) *Queue {
+	if q.shared != nil {
+		return q
+	}
+
+	return from(ctx, function).with(q.settings)
+}
+
+// adopt returns other, or for the queue of a chain or batch that a package
+// function started, q with other's settings, so a chain or batch that's a
+// step of another dispatches on its queue.
+func (q *Queue) adopt(other *Queue) *Queue {
+	if other.shared != nil {
+		return other
+	}
+
+	return q.with(other.settings)
 }
 
 // OnQueue returns a copy of the queue that dispatches to the queue named

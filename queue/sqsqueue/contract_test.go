@@ -159,7 +159,7 @@ func emulatorConfig(t *testing.T, connection string) *config.Config {
 func TestTheWorkerRunsTheJobsOnAnSQSQueue(t *testing.T) {
 	cfg := emulatorConfig(t, "sqs")
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Jobs: []any{noteJob{}}})
-	q := client.App().Queue()
+	q := queue.From(client.Context())
 
 	key := t.Name()
 	if _, err := q.Bulk(t.Context(), noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}); err != nil {
@@ -230,7 +230,7 @@ func TestLaravelCloudKeepsTheJobsThatFailForGood(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Jobs: []any{failingJob{}}, Drivers: []db.Driver{sqlite.Driver}, Logger: slog.New(slog.DiscardHandler)})
 
 	key := t.Name()
-	if _, err := client.App().Queue().Dispatch(t.Context(), failingJob{Key: key}); err != nil {
+	if _, err := queue.Dispatch(client.Context(), failingJob{Key: key}); err != nil {
 		t.Fatal(err)
 	}
 	client.Command("queue:work --stop-when-empty").AssertSuccessful()

@@ -237,3 +237,15 @@ func TestAMessageNoChannelSendsPanicsWithTheFix(t *testing.T) {
 
 	_ = out.notifier(t).Send(t.Context(), pager{}, &user{name: "Taylor"})
 }
+
+func TestAQueuedMessageForAChannelThatIsGoneFails(t *testing.T) {
+	notifier, err := notification.New(notification.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = notifier.Deliver(t.Context(), "chat", []byte(`{}`))
+	if err == nil || !strings.Contains(err.Error(), `there's no channel named "chat"`) {
+		t.Errorf("Deliver returned %v, want an error that names the channel", err)
+	}
+}

@@ -516,11 +516,11 @@ When the work only needs to happen on a timetable, [schedule](scheduling.md) it 
 <a name="background-work"></a>
 ## Background work
 
-A command may start [background work](context.md#background-work) with `app.Background`, as a handler starts it with `r.Background`. When the command returns, Laravel waits for the work before the process exits. This `posts:announce` command tells a webhook about a post in the background, and reports back right away:
+A command may start [background work](context.md#background-work) with `laravel.Background` and its `ctx`, as a handler starts it with `r.Background`. When the command returns, Laravel waits for the work before the process exits. This `posts:announce` command tells a webhook about a post in the background, and reports back right away:
 
 ```go
 func (a *AnnouncePost) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-	app.Background(ctx, func(ctx context.Context) error {
+	laravel.Background(ctx, func(ctx context.Context) error {
 		return webhooks.PostPublished(ctx, a.post)
 	})
 

@@ -102,7 +102,7 @@ func ListenQueued[E, J any](job func(event E) J) Listener {
 				if skip, ok := any(j).(interface{ ShouldQueue() bool }); ok && !skip.ShouldQueue() {
 					return nil
 				}
-				q := app.Queue()
+				q := app.kernel.Queue
 				if l.connection != "" {
 					q = q.Connection(l.connection)
 				}

@@ -12,6 +12,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/eventtest"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
@@ -85,7 +86,7 @@ func TestListenersRunWhenAnApplicationWithoutADatabaseDispatches(t *testing.T) {
 		},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/orders", func(r *web.Request) *web.Response {
-				if err := r.Events().Dispatch(r.Context(), orderPlaced{OrderID: 1, Name: r.String("name")}); err != nil {
+				if err := event.Dispatch(r, orderPlaced{OrderID: 1, Name: r.String("name")}); err != nil {
 					return web.Fail(err)
 				}
 				return web.NoContent()
@@ -95,7 +96,7 @@ func TestListenersRunWhenAnApplicationWithoutADatabaseDispatches(t *testing.T) {
 	client := laraveltest.New(t, options)
 
 	client.PostJSON("/api/orders", map[string]string{"name": "Taylor"}).AssertNoContent()
-	if err := client.App().Events().Dispatch(client.Context(), orderPlaced{OrderID: 2, Name: "Command"}); err != nil {
+	if err := event.Dispatch(client.Context(), orderPlaced{OrderID: 2, Name: "Command"}); err != nil {
 		t.Fatal(err)
 	}
 	failed := client.PostJSON("/api/orders", map[string]string{"name": "Closed"}).AssertStatus(500)
@@ -146,7 +147,7 @@ func TestListenersOfEventsDispatchedInATransactionWaitForTheCommit(t *testing.T)
 					if err := db.Table("eventtest_orders").Insert(ctx, db.Values{"name": name}); err != nil {
 						return err
 					}
-					if err := r.Events().Dispatch(ctx, orderPlaced{Name: name}); err != nil {
+					if err := event.Dispatch(ctx, orderPlaced{Name: name}); err != nil {
 						return err
 					}
 					h.add("dispatched " + name)
@@ -195,7 +196,7 @@ func TestAnEventFakeRecordsEventsInPlaceOfTheirListeners(t *testing.T) {
 		},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/orders", func(r *web.Request) *web.Response {
-				if err := r.Events().Dispatch(r.Context(), orderPlaced{OrderID: r.Int("id"), Name: r.String("name")}); err != nil {
+				if err := event.Dispatch(r, orderPlaced{OrderID: r.Int("id"), Name: r.String("name")}); err != nil {
 					return web.Fail(err)
 				}
 				return web.NoContent()
@@ -214,5 +215,33 @@ func TestAnEventFakeRecordsEventsInPlaceOfTheirListeners(t *testing.T) {
 	fake.AssertNotDispatched(func(e orderPlaced) bool { return e.OrderID == 7 })
 	if len(h.all()) > 0 {
 		t.Errorf("the faked event ran its listeners: %v", h.all())
+	}
+}
+
+func TestTheEventFakeRecordsWhatCommandsAndTestsDispatch(t *testing.T) {
+	h := &heard{}
+	options := laravel.Options{
+		Listeners: []laravel.Listener{laravel.Listen(func(_ context.Context, _ *laravel.App, e orderPlaced) error {
+			h.add(e.Name)
+			return nil
+		})},
+		Commands: []laravel.Command{dispatchCommand(func(ctx context.Context) error {
+			return event.Dispatch(ctx, orderPlaced{OrderID: 1, Name: "Command"})
+		})},
+	}
+	events := eventtest.New(t)
+	events.Install(t, &options)
+	client := laraveltest.New(t, options)
+
+	client.Command("dispatch:check").AssertSuccessful()
+	if err := event.Dispatch(client.Context(), orderPlaced{OrderID: 2, Name: "Test"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if diff := cmp.Diff([]orderPlaced{{OrderID: 1, Name: "Command"}, {OrderID: 2, Name: "Test"}}, events.Dispatched[orderPlaced]()); diff != "" {
+		t.Errorf("the fake recorded (-want +got):\n%s", diff)
+	}
+	if got := h.all(); len(got) != 0 {
+		t.Errorf("the fake let the listener hear %q", got)
 	}
 }

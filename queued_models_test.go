@@ -145,7 +145,7 @@ func TestModelFieldsAreStoredAsKeysAndReadAgainBeforeTheJobRuns(t *testing.T) {
 		third := create(t, conn, jobPost{UserID: ada.ID, Title: "Third"})
 		ada.Posts = []jobPost{first}
 
-		_, err := client.App().Queue().Bulk(ctx,
+		_, err := queue.Bulk(ctx,
 			greetJob{Key: key, User: ada, Editor: &grace, Posts: []jobPost{third, first, second}},
 			greetJob{Key: key, User: grace},
 		)
@@ -187,7 +187,7 @@ func TestAJobWhoseModelIsGoneFailsForGoodWithoutItsFailedMethod(t *testing.T) {
 		client, key := modelsClient(t, cfg, conn), t.Name()
 		ctx := client.Context()
 		ada, grace := create(t, conn, jobUser{Name: "Ada"}), create(t, conn, jobUser{Name: "Grace"})
-		id, err := client.App().Queue().Dispatch(ctx, greetJob{Key: key, User: ada, Editor: &grace})
+		id, err := queue.Dispatch(ctx, greetJob{Key: key, User: ada, Editor: &grace})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -215,7 +215,7 @@ func TestDeleteWhenMissingModelsDeletesTheJobAndEndsItsChain(t *testing.T) {
 		client, key := modelsClient(t, cfg, conn), t.Name()
 		ctx := client.Context()
 		ada := create(t, conn, jobUser{Name: "Ada"})
-		if _, err := client.App().Queue().Chain(forgetJob{Key: key, User: ada}, noteJob{Key: key, Note: "next"}).Dispatch(ctx); err != nil {
+		if _, err := queue.NewChain(forgetJob{Key: key, User: ada}, noteJob{Key: key, Note: "next"}).Dispatch(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if err := model.Delete(ctx, &ada); err != nil {
@@ -230,7 +230,7 @@ func TestDeleteWhenMissingModelsDeletesTheJobAndEndsItsChain(t *testing.T) {
 
 		key = t.Name() + "/batch"
 		grace := create(t, conn, jobUser{Name: "Grace"})
-		_, err := client.App().Queue().Batch(forgetJob{Key: key, User: grace}, noteJob{Key: key, Note: "b"}).
+		_, err := queue.NewBatch(forgetJob{Key: key, User: grace}, noteJob{Key: key, Note: "b"}).
 			Then(batchNotes{Key: key}).Catch(batchNotes{Key: key}).Finally(batchNotes{Key: key}).Dispatch(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -263,7 +263,7 @@ func TestAModelFieldReadsFromTheConnectionItsTagNames(t *testing.T) {
 		cfg.Database.Connections = map[string]config.Connection{"reporting": {URL: reportingURL}}
 		client, key := modelsClient(t, cfg, conn, summarizeJob{}), t.Name()
 
-		if _, err := client.App().Queue().Dispatch(t.Context(), summarizeJob{Key: key, Region: north}); err != nil {
+		if _, err := queue.Dispatch(client.Context(), summarizeJob{Key: key, Region: north}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := db.Table("apptest_job_regions").On(reporting).Where("id", "=", north.ID).Update(t.Context(), db.Values{"name": "North East"}); err != nil {
@@ -288,7 +288,7 @@ func TestDispatchSyncInATransactionReadsItsModelsThroughIt(t *testing.T) {
 				return err
 			}
 
-			return client.App().Queue().DispatchSync(ctx, greetJob{Key: key, User: ada})
+			return queue.DispatchSync(ctx, greetJob{Key: key, User: ada})
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -303,7 +303,7 @@ func TestTheFakeReadsModelsBackWithoutTheirRelationships(t *testing.T) {
 	options := laravel.Options{Config: laraveltest.Config(), Jobs: modelJobs}
 	fake := queuetest.New(t)
 	fake.Install(t, &options)
-	q := laraveltest.New(t, options).App().Queue()
+	q := queue.From(laraveltest.New(t, options).Context())
 
 	ada := jobUser{ID: 7, Name: "Ada", Posts: []jobPost{{ID: 1, Title: "First"}}}
 	if _, err := q.Dispatch(t.Context(), greetJob{User: ada, Editor: &ada, Posts: ada.Posts}); err != nil {
@@ -355,7 +355,7 @@ func TestJobModelMistakesStopTheApplication(t *testing.T) {
 }
 
 func TestAJobCantHoldAModelWithoutAnID(t *testing.T) {
-	q := laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Jobs: modelJobs}).App().Queue()
+	q := queue.From(laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Jobs: modelJobs}).Context())
 
 	_, err := q.Dispatch(t.Context(), greetJob{User: jobUser{Name: "Ada"}})
 	if want := "greetJob's User field holds a laravel_test.jobUser with no ID: create it before you dispatch the job"; err == nil || !strings.Contains(err.Error(), want) {

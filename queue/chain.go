@@ -12,25 +12,16 @@ import (
 // dispatched only after the one before it succeeds, so if one fails for
 // good, the rest don't run. A job that releases itself holds up the chain
 // until it runs again and succeeds, and a job that deletes itself lets the
-// chain continue. Build one with [Queue.Chain].
+// chain continue. Build one with [NewChain] or [Queue.Chain].
 type Chain struct {
 	q     *Queue
 	steps []any
 	catch []any
 }
 
-// Chain returns a chain of the jobs, in order. A step may also be a batch
-// from [Queue.Batch], and the chain continues once every job of the batch
-// has run:
-//
-//	_, err := r.Queue().Chain(
-//		jobs.ProcessPodcast{PodcastID: id},
-//		jobs.OptimizePodcast{PodcastID: id},
-//		jobs.ReleasePodcast{PodcastID: id},
-//	).Dispatch(ctx)
-//
-// The queue's connection and queue, when it names them, apply to every job
-// in the chain, and its delay to the first.
+// Chain returns a chain of the jobs, in order, on q, as [NewChain] does on
+// the application's queue. The queue's connection and queue, when it names
+// them, apply to every job in the chain, and its delay to the first.
 func (q *Queue) Chain(jobs ...any) *Chain {
 	return &Chain{q: q, steps: jobs}
 }
@@ -59,7 +50,8 @@ func (c *Chain) Catch(callbacks ...any) *Chain {
 // Dispatch dispatches the chain's first step, and returns its ID, or ""
 // when the first step is a batch.
 func (c *Chain) Dispatch(ctx context.Context) (JobID, error) {
-	built, err := c.build()
+	q := c.q.in(ctx, "a queue.NewChain dispatch")
+	built, err := c.build(q)
 	if err != nil {
 		return "", err
 	}
@@ -72,18 +64,19 @@ func (c *Chain) Dispatch(ctx context.Context) (JobID, error) {
 	}
 
 	return id, db.AfterCommit(ctx, func(ctx context.Context) error {
-		return c.q.dispatchChain(ctx, built, "", c.q.delay)
+		return q.dispatchChain(ctx, built, "", q.delay)
 	})
 }
 
-func (c *Chain) build() (chain, error) {
-	links, err := c.q.links(c.steps)
+// build encodes the chain on q, which is c.q bound to a queue.
+func (c *Chain) build(q *Queue) (chain, error) {
+	links, err := q.links(c.steps)
 	if err != nil {
 		return chain{}, err
 	}
-	built := chain{Jobs: links, Connection: c.q.connection, Queue: c.q.queue}
+	built := chain{Jobs: links, Connection: q.connection, Queue: q.queue}
 	for _, callback := range c.catch {
-		e, err := c.q.encodeCallback(callback)
+		e, err := q.encodeCallback(callback)
 		if err != nil {
 			return chain{}, err
 		}
@@ -99,7 +92,7 @@ func (q *Queue) links(steps []any) ([]link, error) {
 	for _, step := range steps {
 		switch step := step.(type) {
 		case *PendingBatch:
-			spec, err := step.build()
+			spec, err := step.build(q.adopt(step.q))
 			if err != nil {
 				return nil, err
 			}
@@ -124,7 +117,7 @@ func (q *Queue) members(jobs []any) ([]chain, error) {
 	members := make([]chain, 0, len(jobs))
 	for _, job := range jobs {
 		if c, ok := job.(*Chain); ok {
-			built, err := c.build()
+			built, err := c.build(q.adopt(c.q))
 			if err != nil {
 				return nil, err
 			}

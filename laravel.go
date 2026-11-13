@@ -497,31 +497,6 @@ func (a *App) Routes() []web.Route {
 	return a.router.Routes()
 }
 
-// Events returns the application's event dispatcher, for code that runs
-// outside a request, such as a command. Handlers use [web.Request.Events].
-func (a *App) Events() *event.Dispatcher {
-	return a.kernel.Events
-}
-
-// Broadcast returns the application's broadcaster, for code that runs
-// outside a request, such as a command. Handlers use
-// [web.Request.Broadcast].
-func (a *App) Broadcast() *broadcast.Broadcaster {
-	return a.kernel.Broadcast
-}
-
-// Queue returns the application's queue, for code that runs outside a
-// request, such as a command or a job. Handlers use [web.Request.Queue].
-func (a *App) Queue() *queue.Queue {
-	return a.kernel.Queue
-}
-
-// Notifier returns the application's notifier, for code that runs outside
-// a request, such as a command. Handlers use [web.Request.Notifier].
-func (a *App) Notifier() *notification.Notifier {
-	return a.kernel.Notifier
-}
-
 // BuildServices adapts the constructor of the application's own services
 // to [Options.Services]. The application holds a pointer to what build
 // returns:

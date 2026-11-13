@@ -78,7 +78,7 @@ func (w *queueWorkCommand) Run(ctx context.Context, app *App, c *console.Console
 	if w.concurrency < 1 {
 		return errors.New("--concurrency must be at least 1")
 	}
-	q := app.Queue()
+	q := queue.From(ctx)
 	connection := q.DefaultConnection()
 	if len(c.Args) > 0 {
 		connection = c.Args[0]
@@ -292,16 +292,16 @@ func (q *queueClearCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (q *queueClearCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	connection := app.Queue().DefaultConnection()
+	connection := queue.From(ctx).DefaultConnection()
 	if len(c.Args) > 0 {
 		connection = c.Args[0]
 	}
-	own, ok := app.Queue().QueueOf(connection)
+	own, ok := queue.From(ctx).QueueOf(connection)
 	if !ok {
 		return fmt.Errorf("queue connection `%s` isn't defined", connection)
 	}
 	name := cmp.Or(q.queue, own)
-	deleted, err := app.Queue().Clear(ctx, connection, name)
+	deleted, err := queue.From(ctx).Clear(ctx, connection, name)
 	switch {
 	case err != nil:
 		return err
@@ -388,9 +388,9 @@ func (p *queuePauseCommand) Run(ctx context.Context, app *App, c *console.Consol
 	case !p.all:
 		connection, name, ok := strings.Cut(c.Args[0], ":")
 		if !ok {
-			connection, name = app.Queue().DefaultConnection(), c.Args[0]
+			connection, name = queue.From(ctx).DefaultConnection(), c.Args[0]
 		}
-		own, defined := app.Queue().QueueOf(connection)
+		own, defined := queue.From(ctx).QueueOf(connection)
 		if !defined {
 			return fmt.Errorf("queue connection `%s` isn't defined", connection)
 		}
@@ -441,7 +441,7 @@ func (*queueFailedCommand) Name() string        { return "queue:failed" }
 func (*queueFailedCommand) Description() string { return "List the failed jobs" }
 
 func (*queueFailedCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	failed := app.Queue().Failed()
+	failed := queue.From(ctx).Failed()
 	if failed == nil {
 		c.Warn(failedNotKept)
 		return nil
@@ -492,7 +492,7 @@ func (*queueRetryCommand) Run(ctx context.Context, app *App, c *console.Console)
 	}
 	c.Args = ids
 
-	failed := app.Queue().Failed()
+	failed := queue.From(ctx).Failed()
 	if failed == nil {
 		c.Warn(failedNotKept)
 		return console.Exit(1)
@@ -533,7 +533,7 @@ func (*queueRetryCommand) Run(ctx context.Context, app *App, c *console.Console)
 		failing = true
 	}
 	for _, job := range jobs {
-		if err := app.Queue().Retry(ctx, job); err != nil {
+		if err := queue.From(ctx).Retry(ctx, job); err != nil {
 			c.Errorf("failed job `%s` couldn't be retried: %v", job.ID, err)
 			failing = true
 			continue
@@ -572,7 +572,7 @@ func retryFromCloud(ctx context.Context, app *App, c *console.Console, url strin
 
 	retried := true
 	for _, job := range jobs {
-		if err := app.Queue().Retry(ctx, job); err != nil {
+		if err := queue.From(ctx).Retry(ctx, job); err != nil {
 			c.Errorf("failed job `%s` couldn't be retried: %v", job.ID, err)
 			retried = false
 			continue
@@ -594,7 +594,7 @@ func (*queueForgetCommand) Arguments() []Argument {
 }
 
 func (*queueForgetCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	failed := app.Queue().Failed()
+	failed := queue.From(ctx).Failed()
 	if failed == nil {
 		c.Warn(failedNotKept)
 		return console.Exit(1)
@@ -624,7 +624,7 @@ func (f *queueFlushCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (f *queueFlushCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	failed := app.Queue().Failed()
+	failed := queue.From(ctx).Failed()
 	if failed == nil {
 		c.Warn(failedNotKept)
 		return nil
@@ -661,7 +661,7 @@ func (*queueRetryBatchCommand) Run(ctx context.Context, app *App, c *console.Con
 	if len(c.Args) == 0 {
 		return errors.New("missing required argument `ID`")
 	}
-	retried, err := app.Queue().RetryBatch(ctx, queue.BatchID(c.Args[0]))
+	retried, err := queue.From(ctx).RetryBatch(ctx, queue.BatchID(c.Args[0]))
 	switch {
 	case err != nil:
 		return err
@@ -691,15 +691,15 @@ func (p *queuePruneBatchesCommand) Flags(flags *flag.FlagSet) {
 
 func (p *queuePruneBatchesCommand) Run(ctx context.Context, app *App, c *console.Console) error {
 	ago := func(hours int) time.Time { return time.Now().Add(-time.Duration(hours) * time.Hour) }
-	deleted, err := app.Queue().PruneBatches(ctx, ago(p.hours), queue.PruneFinished)
+	deleted, err := queue.From(ctx).PruneBatches(ctx, ago(p.hours), queue.PruneFinished)
 	if err == nil && p.unfinished > 0 {
 		var n int64
-		n, err = app.Queue().PruneBatches(ctx, ago(p.unfinished), queue.PruneUnfinished)
+		n, err = queue.From(ctx).PruneBatches(ctx, ago(p.unfinished), queue.PruneUnfinished)
 		deleted += n
 	}
 	if err == nil && p.cancelled > 0 {
 		var n int64
-		n, err = app.Queue().PruneBatches(ctx, ago(p.cancelled), queue.PruneCancelled)
+		n, err = queue.From(ctx).PruneBatches(ctx, ago(p.cancelled), queue.PruneCancelled)
 		deleted += n
 	}
 	switch {

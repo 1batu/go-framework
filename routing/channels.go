@@ -188,7 +188,7 @@ func (c *Channels) authorize(r *web.Request) *web.Response {
 		return web.Abort(http.StatusForbidden)
 	}
 
-	broadcaster := r.Broadcast()
+	broadcaster := broadcast.From(r)
 	if c.connection != "" {
 		broadcaster = broadcaster.Connection(c.connection)
 	}

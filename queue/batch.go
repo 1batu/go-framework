@@ -46,7 +46,7 @@ func (b *Batch) Finished() bool { return b.FinishedAt != nil }
 // its jobs failed.
 func (b *Batch) Cancelled() bool { return b.CancelledAt != nil }
 
-// A PendingBatch is a batch to dispatch, from [Queue.Batch].
+// A PendingBatch is a batch to dispatch, from [NewBatch] or [Queue.Batch].
 type PendingBatch struct {
 	q                    *Queue
 	jobs                 []any
@@ -55,17 +55,8 @@ type PendingBatch struct {
 	allowFailures        bool
 }
 
-// Batch returns a batch of the jobs. A job may also be a chain from
-// [Queue.Chain], whose jobs run one after another, in parallel with the
-// batch's other jobs:
-//
-//	id, err := r.Queue().Batch(
-//		jobs.ImportCsv{ImportID: id, From: 1, To: 100},
-//		jobs.ImportCsv{ImportID: id, From: 101, To: 200},
-//	).Name("Import CSV").Then(jobs.ImportFinished{ImportID: id}).Dispatch(ctx)
-//
-// Batches keep their progress in the job_batches and job_batch_jobs
-// tables, on the default database.
+// Batch returns a batch of the jobs on q, as [NewBatch] does on the
+// application's queue.
 func (q *Queue) Batch(jobs ...any) *PendingBatch {
 	return &PendingBatch{q: q, jobs: jobs}
 }
@@ -121,13 +112,14 @@ func (b *PendingBatch) AllowFailures() *PendingBatch {
 // Dispatch stores the batch, dispatches every job, and returns the batch's
 // ID.
 func (b *PendingBatch) Dispatch(ctx context.Context) (BatchID, error) {
-	spec, err := b.build()
+	q := b.q.in(ctx, "a queue.NewBatch dispatch")
+	spec, err := b.build(q)
 	if err != nil {
 		return "", err
 	}
 
 	return spec.ID, db.AfterCommit(ctx, func(ctx context.Context) error {
-		return b.q.dispatchBatch(ctx, spec)
+		return q.dispatchBatch(ctx, spec)
 	})
 }
 
@@ -154,8 +146,9 @@ type batchOptions struct {
 	Next *chain `json:"next,omitempty"`
 }
 
-func (b *PendingBatch) build() (*batchSpec, error) {
-	members, err := b.q.members(b.jobs)
+// build encodes the batch on q, which is b.q bound to a queue.
+func (b *PendingBatch) build(q *Queue) (*batchSpec, error) {
+	members, err := q.members(b.jobs)
 	if err != nil {
 		return nil, err
 	}
@@ -171,8 +164,8 @@ func (b *PendingBatch) build() (*batchSpec, error) {
 		Name:       b.name,
 		Jobs:       members,
 		Options:    batchOptions{AllowFailures: b.allowFailures},
-		Connection: b.q.connection,
-		Queue:      b.q.queue,
+		Connection: q.connection,
+		Queue:      q.queue,
 	}
 	for _, callbacks := range []struct {
 		from   []any
@@ -180,7 +173,7 @@ func (b *PendingBatch) build() (*batchSpec, error) {
 		method string
 	}{{b.then, &spec.Options.Then, "Then"}, {b.catch, &spec.Options.Catch, "Catch"}, {b.finally, &spec.Options.Finally, "Finally"}} {
 		for _, callback := range callbacks.from {
-			e, err := b.q.encodeCallback(callback)
+			e, err := q.encodeCallback(callback)
 			if err != nil {
 				return nil, err
 			}

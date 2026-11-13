@@ -266,6 +266,30 @@ func (a requestApplication) Storage() *storage.Disk {
 	return a.k.storage().WithURLs(a.URLs())
 }
 
+func (a application) Queue() *queue.Queue {
+	a.k.init()
+
+	return a.k.Queue
+}
+
+func (a application) Broadcast() *broadcast.Broadcaster {
+	a.k.init()
+
+	return a.k.Broadcast
+}
+
+func (a application) Notifier() *notification.Notifier {
+	a.k.init()
+
+	return a.k.Notifier
+}
+
+func (a application) Background(ctx context.Context, work func(ctx context.Context) error) {
+	a.k.background(ctx, work, func(err error) {
+		a.k.logger().ErrorContext(ctx, err.Error(), "background", true)
+	})
+}
+
 func (k *Kernel) logger() *slog.Logger {
 	if k.Logger != nil {
 		return k.Logger

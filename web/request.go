@@ -14,13 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
-	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/internal/authguard"
-	"github.com/laravel/go-framework/notification"
-	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/urls"
 )
@@ -615,44 +611,4 @@ func (r *Request) OnFinish(clean func()) {
 	if finished {
 		clean()
 	}
-}
-
-// Events returns the application's event dispatcher:
-//
-//	err := r.Events().Dispatch(r, events.OrderPlaced{OrderID: order.ID})
-//
-// An event dispatched with a context in a transaction, such as the one
-// db.Transaction gives its function, waits for the commit to reach its
-// listeners.
-func (r *Request) Events() *event.Dispatcher {
-	return r.state.kernel.Events
-}
-
-// Broadcast returns the application's broadcaster, which publishes events
-// and messages to browsers:
-//
-//	err := r.Broadcast().Event(r.Context(), events.OrderShipped{OrderID: 42})
-func (r *Request) Broadcast() *broadcast.Broadcaster {
-	r.state.kernel.init()
-
-	return r.state.kernel.Broadcast
-}
-
-// Queue returns the application's queue, which dispatches jobs to a
-// worker:
-//
-//	_, err := r.Queue().Dispatch(r.Context(), jobs.ProcessPodcast{PodcastID: podcast.ID})
-func (r *Request) Queue() *queue.Queue {
-	r.state.kernel.init()
-
-	return r.state.kernel.Queue
-}
-
-// Notifier returns the application's notifier, which sends notifications:
-//
-//	err := r.Notifier().Send(r.Context(), notifications.InvoicePaid{Invoice: invoice}, customer)
-func (r *Request) Notifier() *notification.Notifier {
-	r.state.kernel.init()
-
-	return r.state.kernel.Notifier
 }

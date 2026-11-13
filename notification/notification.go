@@ -15,9 +15,10 @@
 //		}, nil
 //	}
 //
-// The application's [Notifier] delivers it to each notifiable:
+// [Send] delivers it to each notifiable through the application's
+// [Notifier]:
 //
-//	err := r.Notifier().Send(r.Context(), notifications.InvoicePaid{Invoice: invoice}, customer)
+//	err := notification.Send(r, notifications.InvoicePaid{Invoice: invoice}, customer)
 package notification
 
 import (
@@ -65,8 +66,7 @@ type Messages struct {
 type Routes map[string]any
 
 // A Notifier sends notifications on their channels. The application builds
-// one, which handlers reach with r.Notifier(). Build one yourself with
-// [New].
+// one, which [Send] and [Queue] use. Build one yourself with [New].
 type Notifier struct {
 	mailer   *mail.Mailer
 	channels map[string]Channel
@@ -125,7 +125,7 @@ func New(options Options) (*Notifier, error) {
 
 // Send delivers notification to each notifiable:
 //
-//	err := r.Notifier().Send(ctx, notifications.InvoicePaid{Invoice: invoice}, customer)
+//	err := notifier.Send(ctx, notifications.InvoicePaid{Invoice: invoice}, customer)
 //
 // It builds every message for every notifiable before it sends any, so a
 // message that fails to build or render sends nothing. Then it sends the
@@ -165,7 +165,7 @@ func (n *Notifier) Send[N any](ctx context.Context, notification Notification[N]
 // does, then queues one job for each notifiable and channel, so a queue
 // worker sends them:
 //
-//	err := r.Notifier().OnQueue("notifications").Queue(ctx, notifications.InvoicePaid{Invoice: invoice}, customer)
+//	err := notifier.OnQueue("notifications").Queue(ctx, notifications.InvoicePaid{Invoice: invoice}, customer)
 //
 // Email goes through [mail.Mailer.QueueEmail], to MAIL_QUEUE_CONNECTION
 // and MAIL_QUEUE unless [Notifier.OnConnection] or [Notifier.OnQueue]

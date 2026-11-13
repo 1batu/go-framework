@@ -71,7 +71,7 @@ func (a *App) queueEmail(ctx context.Context, email mail.QueuedEmail, encoded []
 	if err != nil {
 		return err
 	}
-	q := a.Queue().Delay(email.Delay)
+	q := a.kernel.Queue.Delay(email.Delay)
 	if email.Connection != "" {
 		q = q.Connection(email.Connection)
 	}

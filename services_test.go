@@ -11,7 +11,9 @@ import (
 	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
@@ -94,10 +96,10 @@ func tallyOptions(s *tally) laravel.Options {
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/tally", func(r *web.Request) *web.Response {
 				tallyFrom(r).record("handler as " + as(r))
-				if err := r.Events().Dispatch(r, tallied{}); err != nil {
+				if err := event.Dispatch(r, tallied{}); err != nil {
 					return web.Fail(err)
 				}
-				if _, err := r.Queue().Dispatch(r, tallyJob{}); err != nil {
+				if _, err := queue.Dispatch(r, tallyJob{}); err != nil {
 					return web.Fail(err)
 				}
 

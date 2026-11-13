@@ -59,7 +59,7 @@ func newBroadcaster(cfg *config.Config, logger *slog.Logger, app *App, fake broa
 
 // queueBroadcast dispatches a job that publishes the message.
 func (a *App) queueBroadcast(ctx context.Context, message broadcast.QueuedMessage) error {
-	q := a.Queue()
+	q := a.kernel.Queue
 	if message.QueueConnection != "" {
 		q = q.Connection(message.QueueConnection)
 	}
@@ -85,5 +85,5 @@ func (deliverBroadcast) JobOptions() queue.Options {
 }
 
 func (j deliverBroadcast) Handle(ctx context.Context, app *App) error {
-	return app.Broadcast().Publish(ctx, j.Message)
+	return broadcast.From(ctx).Publish(ctx, j.Message)
 }
