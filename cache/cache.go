@@ -25,6 +25,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/laravel/go-framework/db"
 )
 
 // A Store keeps encoded values by key. The framework's stores are
@@ -247,8 +249,8 @@ func (c *Cache) Remember[T any](ctx context.Context, key string, ttl time.Durati
 // goroutine to replace it. Once stale has passed, the value is gone, and
 // Flexible calls fn and waits for it.
 //
-// The goroutine's context has ctx's values but not its cancellation, so
-// the refresh finishes after the response is sent. Of several callers
+// The goroutine's context has ctx's values but not its cancellation or its
+// transaction, so the refresh finishes after the response is sent. Of several callers
 // that find the value stale, one refreshes it. A refresh that fails keeps
 // the stale value, and logs its error with [slog.Default], which
 // laravel.Run sets to the application's logger.
@@ -271,7 +273,7 @@ func (c *Cache) Flexible[T any](ctx context.Context, key string, fresh, stale ti
 				return value, nil
 			}
 
-			go c.refreshFlexible(context.WithoutCancel(ctx), key, created, stale, fn)
+			go c.refreshFlexible(db.Outside(context.WithoutCancel(ctx)), key, created, stale, fn)
 
 			return value, nil
 		}

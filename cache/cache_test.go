@@ -439,6 +439,41 @@ func TestFlexibleServesAStaleValueWhileOneCallerRefreshesIt(t *testing.T) {
 	})
 }
 
+func TestFlexibleRefreshesOutsideTheCallersTransaction(t *testing.T) {
+	conn, err := db.Open(db.Config{URL: "sqlite:database.sqlite", BasePath: t.TempDir()}, sqlite.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	c := cache.New(cache.NewMemoryStore(), "app_")
+	refreshed := make(chan bool)
+	compute := func(ctx context.Context) (int64, error) {
+		if db.InTransaction(ctx) {
+			refreshed <- true
+		}
+		return 1, nil
+	}
+
+	if _, err := c.Flexible(t.Context(), "posts:count", time.Nanosecond, time.Minute, compute); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Millisecond)
+	err = db.Transaction(conn.Context(t.Context()), func(ctx context.Context) error {
+		_, err := c.Flexible(ctx, "posts:count", time.Nanosecond, time.Minute, func(ctx context.Context) (int64, error) {
+			defer close(refreshed)
+			return compute(ctx)
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if <-refreshed {
+		t.Error("the refresh ran in the caller's transaction, which ends before it")
+	}
+}
+
 func TestAFailedRefreshKeepsTheStaleValue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
