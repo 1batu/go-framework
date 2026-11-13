@@ -384,7 +384,7 @@ func (b *Broadcaster) message(ctx context.Context, connection string, event any,
 	if err := validateName(name); err != nil {
 		return Message{}, err
 	}
-	// Sorted keys keep a map payload the same on every run, as Rust sends it.
+	// Sorted keys keep a map payload the same on every run.
 	data, err := json.Marshal(payload, json.Deterministic(true))
 	if err != nil {
 		return Message{}, fmt.Errorf("broadcast: the payload of %s doesn't encode as JSON: %w", name, err)
