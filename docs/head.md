@@ -97,6 +97,8 @@ createInertiaApp({
 
 Leave out the client's `title` callback, because the server already renders your title through its [title template](#titles). Set the title, description, and social tags with `head.Merge`, and keep Inertia's `<Head>` component for tags the server doesn't render. A `<title>` in `<Head>` wins once the page hydrates, while crawlers still read the server's title, so the two can disagree.
 
+Don't render React's own `<title>` element in a page component either. React moves it into the document's head, and the next visit replaces the head's tags from the `head` prop, so React then fails to remove a title that's gone, with `Cannot read properties of null (reading 'removeChild')` in the browser's console.
+
 A [partial reload](inertia.md#lazy-deferred-and-other-props), such as `router.reload({ only: ['reviews'] })`, leaves the `head` prop out, so the page keeps its head while some of its props change. Laravel sends the head as the `head` prop, so a page or shared prop of the same name fails the request with a `500`. Rename yours.
 
 <a name="setting-defaults"></a>
