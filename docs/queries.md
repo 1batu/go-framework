@@ -25,14 +25,13 @@
     - [Upserts](#upserts)
 - [Updates](#updates)
 - [Deletes](#deletes)
-- [Transactions](#transactions)
-    - [Pessimistic locking](#pessimistic-locking)
+- [Pessimistic locking](#pessimistic-locking)
 - [Debugging](#debugging)
 
 <a name="introduction"></a>
 ## Introduction
 
-Most of an application's database work is reading and writing rows: listing the newest posts, counting a user's orders, marking a batch of records as archived. The query builder lets you write those queries as Go method calls and scan the rows into your own structs. Laravel writes the SQL for your database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, on the same connection and in the same transactions as [raw queries](database.md#running-queries). [Models](models.md) build on it.
+Most of an application's database work is reading and writing rows, such as listing the newest posts, counting a user's orders, or marking a batch of records as archived. The query builder lets you write those queries as Go method calls and scan the rows into your own structs. Laravel writes the SQL for your database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, on the same connection and in the same transactions as [raw queries](database.md#running-queries). [Models](models.md) build on it.
 
 Start a query with `db.Table`, add clauses, and finish with a method that runs it. This handler lists the ten most popular published posts:
 
@@ -73,7 +72,7 @@ func Index(r *web.Request) *web.Response {
 
 `Get` scans the rows into the slice you pass, by column name, as [Mapping rows to structs](database.md#mapping-rows-to-structs) describes.
 
-A query is an ordinary Go value. Each clause method returns a new query and leaves the one you called it on as it was, so you may keep a query, pass it to a function, and run it more than once. Nothing reaches the database until you call a method that takes a context, such as `Get`, `Count`, or `Update`. The query runs on the database that context carries, such as the request in a handler, or the transaction it's in:
+A query is an ordinary Go value. Each clause method returns a new query and leaves the one you called it on as it was, so you may keep a query, pass it to a function, and run it more than once. Nothing reaches the database until you call a method that takes a context, such as `Get`, `Count`, or `Update`. The query runs on the database that context carries, and joins the [transaction](database.md#transactions) the context is in:
 
 ```go
 published := db.Table("posts").WhereNotNull("published_at")
@@ -87,9 +86,7 @@ var posts []Post
 err = published.OrderByDesc("votes").Limit(20).Get(ctx, &posts)
 ```
 
-To run a query on a `*db.DB` of your own, such as one that `db.Open` returned, call `On(conn)` before you run it.
-
-The examples on the rest of this page use `ctx` for a context that carries the application, such as `r` in a handler, and the `Post` struct above. Examples that name `db.Values` or `*db.Query` import `github.com/laravel/go-framework/db`.
+The examples on the rest of this page use `ctx` for a context that carries the application, such as `r` in a handler or the context a job receives, and the `Post` struct above. They import `db`, and handlers import `web`, as the example above does.
 
 <a name="running-queries"></a>
 ## Running queries
@@ -346,7 +343,7 @@ db.Table("users").Where("options->languages[0]", "=", "en")
 db.Table("users").Where("options->notifications->mentions", "=", true)
 ```
 
-Compare with the type the document holds: a number for a JSON number, and a string for a JSON string. On SQLite, `Where("options->size", "=", "3")` doesn't match `{"size": 3}`. A key may hold letters, digits, `_`, and `-`.
+Compare with the type the document holds: a number for a JSON number, and a string for a JSON string. On SQLite, `Where("options->size", "=", "3")` doesn't match `{"size": 3}`.
 
 `WhereJSONContains` keeps the rows whose array holds a value, or every value of a slice. `WhereJSONDoesntContain` keeps the others, including rows without the path. `WhereJSONLength` compares an array's length:
 
@@ -396,17 +393,17 @@ A `like` condition gets slow on large text columns and can't rank what it finds.
 func Search(r *web.Request) *web.Response {
 	search := db.FullText{Columns: []string{"title", "body"}, Terms: r.Query("q")}
 
-	var articles []Article
-	err := db.Table("articles").
+	var posts []Post
+	err := db.Table("posts").
 		WhereFullText(search).
 		OrderByRelevance(search).
 		Limit(10).
-		Get(r, &articles)
+		Get(r, &posts)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	return web.JSON(articles)
+	return web.JSON(posts)
 }
 ```
 
@@ -427,7 +424,7 @@ A search in another database's mode fails when it runs. PostgreSQL finds forms o
 > [!WARNING]
 > `db.Boolean` mode fails with a syntax error on ordinary input such as `taylor@example.com` or `C++`. Use it only for terms your application writes. For text from a search box, use the default mode, or `db.WebSearch` on PostgreSQL.
 
-MySQL and MariaDB can't search rows that aren't committed yet, so a test that inserts rows in its own transaction finds nothing. Seed those rows outside the test's transaction.
+MySQL and MariaDB can't search rows that aren't committed yet, and a test's rows never commit, so a test that inserts the rows it searches finds nothing. Insert them in a seeder that the test runs with [`laraveltest.SeedOnce`](testing.md#seeding-the-database), whose rows are committed.
 
 <a name="vector-similarity"></a>
 ### Vector similarity
@@ -440,7 +437,7 @@ Store an embedding as a `db.Vector`, which is a `[]float32`:
 // The embedding your AI provider returns for the document's text...
 embedding := []float32{0.12, -0.53, 0.88}
 
-err := db.Table("documents").Insert(r, db.Values{
+err := db.Table("documents").Insert(ctx, db.Values{
 	"title":     "Napa Valley wineries",
 	"embedding": db.Vector(embedding),
 })
@@ -648,7 +645,10 @@ A left join's columns are `NULL` when no row matches, so scan them into pointer 
 ```go
 unnamed := db.Table("users").Select("id", "email").WhereNull("first_name")
 
-var users []User
+var users []struct {
+	ID    int64
+	Email string
+}
 err := db.Table("users").
 	Select("id", "email").
 	WhereNull("last_name").
@@ -805,34 +805,19 @@ err = db.Table("sessions").Truncate(ctx)
 
 On PostgreSQL and MySQL, `Truncate` fails on a table that another table's foreign key refers to, so empty such a table with `Delete` instead.
 
-<a name="transactions"></a>
-## Transactions
-
-A query runs on the database of the context that runs it, so inside a [transaction](database.md#transactions), the queries you run with the function's context join it, and commit or roll back together:
-
-```go
-func Transfer(ctx context.Context, from, to, amount int64) error {
-	return db.Transaction(ctx, func(ctx context.Context) error {
-		accounts := db.Table("accounts")
-
-		if _, err := accounts.Where("id", "=", from).Decrement(ctx, "balance", amount); err != nil {
-			return err
-		}
-		if _, err := accounts.Where("id", "=", to).Increment(ctx, "balance", amount); err != nil {
-			return err
-		}
-
-		return db.Table("transfers").Insert(ctx, db.Values{"from_id": from, "to_id": to, "amount": amount})
-	})
-}
-```
-
 <a name="pessimistic-locking"></a>
-### Pessimistic locking
+## Pessimistic locking
 
-When two requests read and then change the same row, such as an account balance, one can overwrite the other. Locking prevents that. Inside a transaction, `LockForUpdate` locks the rows a query reads until the transaction ends, so no other transaction can change or lock them. `SharedLock` stops other transactions from changing them, but lets them read:
+When two requests read and then change the same row, such as an account balance, one can overwrite the other. Locking prevents that. Inside a [transaction](database.md#transactions), `LockForUpdate` locks the rows a query reads until the transaction ends, so no other transaction can change or lock them. `SharedLock` stops other transactions from changing them, but lets them read:
 
 ```go
+import (
+	"context"
+	"errors"
+
+	"github.com/laravel/go-framework/db"
+)
+
 var ErrInsufficientFunds = errors.New("the account's balance is too low")
 
 func Withdraw(ctx context.Context, id, amount int64) error {
