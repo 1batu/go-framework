@@ -9,6 +9,7 @@
     - [Amazon SQS](#amazon-sqs)
     - [Laravel Cloud](#laravel-cloud)
 - [Creating jobs](#creating-jobs)
+    - [Models in jobs](#models-in-jobs)
     - [Services in jobs](#services-in-jobs)
     - [Job names](#job-names)
     - [Debounced jobs](#debounced-jobs)
@@ -265,14 +266,62 @@ var All = []any{
 }
 ```
 
-The queue stores the job's exported fields as JSON until a worker runs it, so a job carries plain data, not database connections or open files. Here, the job carries the podcast's ID and reads the podcast when it runs, so it sees the row as it is then, not as it was when you dispatched the job. A `json` tag renames a field, and `json:"-"` leaves one out.
+The queue stores the job's exported fields as JSON until a worker runs it, so a job carries plain data and [models](#models-in-jobs), not database connections or open files. Here, the job carries the podcast's ID and reads the podcast when it runs, so it sees the row as it is then, not as it was when you dispatched the job. A `json` tag renames a field, and `json:"-"` leaves one out.
 
 `Handle` receives the `*laravel.App`, so it reaches the database, the cache, the queue, and your configuration as a command does.
+
+<a name="models-in-jobs"></a>
+### Models in jobs
+
+A job's fields may hold [models](models.md). Tag a model field `queue:"model"`, and the queue stores only the model's ID. Before `Handle` runs, the worker reads the row again, so the job sees the row as it is then, not as it was when you dispatched the job:
+
+```go
+// jobs/send_welcome_email.go
+package jobs
+
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+
+	"app/models"
+)
+
+type SendWelcomeEmail struct {
+	User models.User `queue:"model"`
+}
+
+func (j SendWelcomeEmail) Handle(ctx context.Context, app *laravel.App) error {
+	// Send the welcome email to j.User.Email...
+
+	return nil
+}
+```
+
+Dispatch the job with a model you've saved, as in `jobs.SendWelcomeEmail{User: user}`. A model without an ID fails the dispatch. A `*models.User` field works the same way and may be nil, and a `[]models.User` field stores each user's ID. The worker reads the models without their relationships, so load the ones `Handle` needs, as in `model.Load(ctx, app.DB(), &j.User, "posts")`.
+
+The worker reads the rows from the writer of your default database, so it finds a row you've just created even when you use [read replicas](database.md#read-and-write-connections). For a model that lives in [another database](database.md#using-more-than-one-database), name the connection in the tag. A connection that isn't in `config.Database.Connections` stops the application from starting:
+
+```go
+type SummarizeRegion struct {
+	Region models.Region `queue:"model,connection=reporting"`
+}
+```
+
+If a model's row is gone by the time the job runs, the job fails for good with a `*queue.MissingModelsError`, because a retry can't bring the row back, and its `Failed` method doesn't run. A slice field instead leaves out the models whose rows are gone, and the job runs with the rest. When a missing row means the work no longer matters, such as a welcome email for a user who has already deleted their account, set the `DeleteWhenMissingModels` option to delete the job instead:
+
+```go
+func (SendWelcomeEmail) JobOptions() queue.Options {
+	return queue.Options{DeleteWhenMissingModels: true}
+}
+```
+
+A [queued listener](events.md#queued-listeners)'s job holds models the same way, so a listener of `model.Created[models.User]` may put `e.Model` in a `queue:"model"` field.
 
 <a name="services-in-jobs"></a>
 ### Services in jobs
 
-A job's fields only hold data, so a job that needs a service of your own, such as a payment provider's client, can't carry it. It reaches your application's [services](structure.md#the-services-directory) from `app` instead, with `services.From`:
+A job's fields hold data and models, so a job that needs a service of your own, such as a payment provider's client, can't carry it. It reaches your application's [services](structure.md#the-services-directory) from `app` instead, with `services.From`:
 
 ```go
 // jobs/charge_invoice.go
@@ -306,7 +355,7 @@ The queue stores each job under a name, and finds the job's type by that name wh
 func (ProcessPodcast) JobName() string { return "podcasts.process" }
 ```
 
-Jobs already on the queue keep the fields you dispatched them with. A field you add reads as its zero value from those jobs, so make the zero value mean what the old jobs meant.
+Jobs already on the queue keep the fields you dispatched them with. A field you add reads as its zero value from those jobs, so make the zero value mean what the old jobs meant. A model field you add needs a pointer or a slice, which reads as nil or empty from those jobs.
 
 <a name="debounced-jobs"></a>
 ### Debounced jobs
@@ -439,7 +488,7 @@ err := r.DB().Transaction(r.Context(), func(tx *db.DB) error {
 })
 ```
 
-`Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too, but `DispatchSync` runs the job straight away, inside the transaction. When the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and the data stays committed, as for [work after the commit](database.md#after-commit-work). Outside a transaction, `In` dispatches straight away, so code that takes a `*db.DB` may always dispatch through it.
+`Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too, but `DispatchSync` runs the job straight away, inside the transaction, and reads its [models](#models-in-jobs) through the transaction. When the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and the data stays committed, as for [work after the commit](database.md#after-commit-work). Outside a transaction, `In` dispatches straight away, so code that takes a `*db.DB` may always dispatch through it.
 
 <a name="job-options"></a>
 ## Retries and timeouts

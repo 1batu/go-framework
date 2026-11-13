@@ -50,7 +50,7 @@ func (q *Queue) recorded(p *payload, value any, connection, queue string, delay 
 	if fake == nil || !fake.Records(value) {
 		return false
 	}
-	job, err := q.readBack(p.Job, p.Data)
+	job, err := q.readBack(p.Job, p.Data, value)
 	if err != nil {
 		panic(err)
 	}
@@ -67,16 +67,6 @@ func (q *Queue) recorded(p *payload, value any, connection, queue string, delay 
 	return true
 }
 
-// readBack decodes a stored job, as a worker would.
-func (q *Queue) readBack(name string, data []byte) (any, error) {
-	d, ok := q.shared.byName[name]
-	if !ok {
-		return nil, &UnknownJobError{Job: name}
-	}
-
-	return d.decode(data)
-}
-
 func (q *Queue) readBackChain(links []link) []any {
 	jobs := make([]any, 0, len(links))
 	for _, l := range links {
@@ -84,7 +74,7 @@ func (q *Queue) readBackChain(links []link) []any {
 			jobs = append(jobs, q.batched(l.Batch))
 			continue
 		}
-		job, err := q.readBack(l.Job.Job, l.Job.Data)
+		job, err := q.readBack(l.Job.Job, l.Job.Data, l.Job.value)
 		if err != nil {
 			panic(err)
 		}

@@ -357,7 +357,7 @@ var All = []laravel.Listener{
 
 Dispatching `OrderPlaced` now pushes a `SendReceipt` job, and a [queue worker](queues.md#running-the-worker) runs it. The event's other listeners run in the dispatch as usual. You don't need to add the job to `jobs.All`, because Laravel adds the job of each queued listener to the queue's jobs.
 
-The job is an ordinary job, so it may have everything a job has: [retries and timeouts](queues.md#job-options), a [`Failed` method](queues.md#handling-failures), [middleware](queues.md#job-middleware), and [debouncing](queues.md#debounced-jobs). The queue stores the job's fields as JSON, so copy the values the work needs out of the event, as `QueueReceipt` does. When the event holds a model, store its ID and read the row again in `Handle`, so the job sees the row as it is when it runs.
+The job is an ordinary job, so it may have everything a job has: [retries and timeouts](queues.md#job-options), a [`Failed` method](queues.md#handling-failures), [middleware](queues.md#job-middleware), and [debouncing](queues.md#debounced-jobs). The queue stores the job's fields as JSON, so copy the values the work needs out of the event, as `QueueReceipt` does. When the event holds a model, put it in a [model field](queues.md#models-in-jobs), and the worker reads the row again before `Handle` runs.
 
 An event dispatched through [`tx.Events()`](#database-transactions) pushes the job once the transaction commits, and a rollback drops it, so a worker never emails a receipt for an order that doesn't exist. If the queue can't take the job, the push's error is the listener's error, as any listener's is.
 

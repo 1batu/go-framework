@@ -298,12 +298,12 @@ func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) 
 	if !ok || !d.failed.IsValid() {
 		return
 	}
-	job, decodeErr := d.decode(p.Data)
+	ctx, cancel := context.WithTimeoutCause(ctx, d.options.timeout(), &TimeoutError{Timeout: d.options.timeout()})
+	defer cancel()
+	job, decodeErr := q.decode(ctx, d, p.Data)
 	if decodeErr != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeoutCause(ctx, d.options.timeout(), &TimeoutError{Timeout: d.options.timeout()})
-	defer cancel()
 	ctx = context.WithValue(ctx, attemptKey{}, &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q})
 	if hookErr := call(d.failed, job, ctx, q.shared.app, reflect.ValueOf(&err).Elem()); hookErr != nil {
 		q.shared.logger.ErrorContext(ctx, "queue: the job's Failed method failed: "+hookErr.Error(), "job", p.Job, "id", p.ID)
@@ -329,6 +329,11 @@ func (q *Queue) attempt(ctx context.Context, p *payload, pl place, timeout time.
 	}
 
 	res, a := q.run(ctx, p, pl, timeout)
+	if res.kind == ranSkipped && p.Batch != "" {
+		if err := q.recordMember(ctx, p, memberSkipped, p.Chain.memberIDs(), nil, nil); err != nil {
+			return failure(err, true)
+		}
+	}
 	if res.kind != ranSucceeded && res.kind != ranDeleted {
 		return res
 	}
@@ -348,14 +353,13 @@ func (q *Queue) run(ctx context.Context, p *payload, pl place, timeout time.Dura
 	if q.superseded(ctx, p) {
 		return result{kind: ranDebounced}, nil
 	}
-	job, err := d.decode(p.Data)
-	if err != nil {
-		return failure(err, false), nil
-	}
-	a := &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}
-
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, &TimeoutError{Timeout: timeout})
 	defer cancel()
+	job, err := q.decode(ctx, d, p.Data)
+	if err != nil {
+		return unrestorable(d, err), nil
+	}
+	a := &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}
 	ctx = context.WithValue(ctx, attemptKey{}, a)
 
 	err = runSafely(ctx, func(ctx context.Context) error {
@@ -381,6 +385,22 @@ func (q *Queue) run(ctx context.Context, p *payload, pl place, timeout time.Dura
 	}
 
 	return ended(err), a
+}
+
+// unrestorable is how a job ends when it couldn't be read back: deleted
+// when its models are gone and its options allow it, failed for good when
+// they're gone or its data doesn't decode, and retried when a query failed.
+func unrestorable(d *definition, err error) result {
+	_, missing := errors.AsType[*MissingModelsError](err)
+	_, undecodable := errors.AsType[*UndecodableError](err)
+	switch {
+	case missing && d.options.DeleteWhenMissingModels:
+		return result{kind: ranSkipped}
+	case missing || undecodable:
+		return failure(err, false)
+	}
+
+	return failure(err, true)
 }
 
 func runSafely(ctx context.Context, fn func(ctx context.Context) error) (err error) {

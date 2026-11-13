@@ -87,6 +87,7 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, re
 		Jobs:        jobs,
 		App:         app,
 		Cache:       appCache,
+		Databases:   databases(conn, connections),
 		Fake:        options.QueueFake,
 		Logger:      logger,
 		// The worker's JobProcessed and JobFailed reach the application's
@@ -114,6 +115,18 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, re
 	}
 
 	return q, errors.Join(append(errs, err)...)
+}
+
+// databases are the database connections that jobs' model fields read
+// from: the default database as "", and the named connections.
+func databases(conn *db.DB, connections map[string]*db.DB) map[string]*db.DB {
+	all := maps.Clone(connections)
+	if all == nil {
+		all = map[string]*db.DB{}
+	}
+	all[""] = conn
+
+	return all
 }
 
 // checkQueueConnections fails when BROADCAST_QUEUE_CONNECTION or

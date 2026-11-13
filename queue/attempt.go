@@ -207,7 +207,8 @@ const (
 	ranReleased
 	ranDeleted
 	ranFailed
-	// ranSkipped is a job whose batch was cancelled.
+	// ranSkipped is a job that didn't run, because its batch was cancelled
+	// or, with DeleteWhenMissingModels, its models' rows are gone.
 	ranSkipped
 	// ranDebounced is a job that a later dispatch replaced.
 	ranDebounced
