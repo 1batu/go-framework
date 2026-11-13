@@ -50,7 +50,6 @@ import (
 	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/storage"
-	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -359,7 +358,7 @@ func New(options Options) (*App, error) {
 	handler, routesErr := router.Handler()
 	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
-	mailer, mailErr := newMailer(cfg, logger, router, disks, app, packages.mailers, options)
+	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, options)
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
 		Channels: slices.Concat(packages.notificationChannels, options.NotificationChannels),
@@ -492,14 +491,6 @@ func (a *App) Close() error {
 	return errors.Join(errs...)
 }
 
-// URLs returns a generator for URLs rooted at the application's URL,
-// APP_URL, for code that runs outside a request, such as a command:
-//
-//	link, err := app.URLs().SignedRoute("unsubscribe", "user", 7)
-func (a *App) URLs() *urls.Generator {
-	return a.kernel.URLs()
-}
-
 // Routes returns the application's routes in the order they were
 // registered, followed by its fallbacks.
 func (a *App) Routes() []web.Route {
@@ -517,20 +508,6 @@ func (a *App) Events() *event.Dispatcher {
 // [web.Request.Broadcast].
 func (a *App) Broadcast() *broadcast.Broadcaster {
 	return a.kernel.Broadcast
-}
-
-// Storage returns the application's default disk, from which the others
-// are reached, for code that runs outside a request, such as a command.
-// Handlers use [web.Request.Storage]. Local disks' URLs start at the
-// application's URL, APP_URL.
-func (a *App) Storage() *storage.Disk {
-	return a.kernel.Storage.WithURLs(a.kernel.URLs())
-}
-
-// Mailer returns the application's mailer, for code that runs outside a
-// request, such as a command. Handlers use [web.Request.Mailer].
-func (a *App) Mailer() *mail.Mailer {
-	return a.kernel.Mailer
 }
 
 // Queue returns the application's queue, for code that runs outside a

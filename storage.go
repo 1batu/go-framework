@@ -8,7 +8,10 @@ import (
 	"slices"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/storage"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -45,14 +48,14 @@ func (m mountedDisk) serve(r *web.Request) *web.Response {
 			operation = "upload"
 		}
 		// No ignored parameter may change what a signature allows.
-		signed := *r.URLs()
+		signed := *scope.Get[interface{ URLs() *urls.Generator }](r, "laravel.mountDisks").URLs()
 		signed.Ignore = nil
 		if !slices.Equal(query["operation"], []string{operation}) || len(query["expires"]) != 1 || signed.Verify(r.URL) != nil {
 			return web.Abort(http.StatusNotFound)
 		}
 	}
 
-	disk := r.Storage().Disk(m.name)
+	disk := storage.From(r).Disk(m.name)
 	path := r.PathValue("fallback")
 	if !upload {
 		res := web.DiskFile(disk, path)

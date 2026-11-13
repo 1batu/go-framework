@@ -34,6 +34,7 @@ import (
 	"reflect"
 
 	"github.com/laravel/go-framework/internal/authguard"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -114,7 +115,7 @@ func (unauthenticated) Error() string   { return "Unauthenticated." }
 func (unauthenticated) StatusCode() int { return http.StatusUnauthorized }
 
 func (unauthenticated) Respond(r *web.Request) *web.Response {
-	if r.ExpectsJSON() || !hasRoute(r, "login") {
+	if r.ExpectsJSON() || !urls.Has(r, "login") {
 		return nil
 	}
 	rememberIntended(r)

@@ -77,9 +77,8 @@ The link works for 60 minutes, and stops working if the user changes their email
 To send an email of your own, call `auth.SendVerificationLinkWith`. It takes a function that receives the user and their link, and skips a user who has verified already, as `SendVerificationLink` does:
 
 ```go
-mailer := r.Mailer()
 err := auth.SendVerificationLinkWith(r, user, func(ctx context.Context, user *models.User, link string) error {
-	return mailer.To(user).Send(ctx, mails.VerifyEmail{Link: link})
+	return mail.To(user).Send(ctx, mails.VerifyEmail{Link: link})
 })
 ```
 

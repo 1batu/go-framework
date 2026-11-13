@@ -95,11 +95,11 @@ func TestMIMEHoldsTheBodiesAttachmentsAndInlineImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	disk := fstest.MapFS{"invoices/1234.pdf": {Data: []byte("%PDF invoice")}, "logo.png": {Data: []byte("PNG")}}
-	mailer := newMailer(t, func(o *laravel.Options) { o.Config.App.BasePath = base })
+	ctx := appContext(t, func(o *laravel.Options) { o.Config.App.BasePath = base })
 
-	email, err := mailer.To(mail.Address{Name: "Taylor Otwell", Email: "taylor@laravel.com"}).
+	email, err := mail.To(mail.Address{Name: "Taylor Otwell", Email: "taylor@laravel.com"}).
 		BCC(mail.Address{Email: "audit@acme.test"}).
-		Render(context.Background(), mail.Message{
+		Render(ctx, mail.Message{
 			Subject: "Invoice ✓",
 			View:    templ.Raw(`<p>Thanks</p><img src="cid:logo" alt="Acme">`),
 			Headers: map[string]string{"List-Unsubscribe": "<https://acme.test/unsubscribe>"},
@@ -166,8 +166,7 @@ func TestMIMEHoldsTheBodiesAttachmentsAndInlineImages(t *testing.T) {
 }
 
 func TestAMissingAttachmentFailsTheSend(t *testing.T) {
-	mailer := newMailer(t, nil).To(mail.Address{Email: "taylor@laravel.com"})
-	email, err := mailer.Render(context.Background(), mail.Message{Text: "Hi", Attachments: []mail.Attachment{mail.AttachFS(fstest.MapFS{}, "gone.pdf")}})
+	email, err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Render(appContext(t, nil), mail.Message{Text: "Hi", Attachments: []mail.Attachment{mail.AttachFS(fstest.MapFS{}, "gone.pdf")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +258,7 @@ func TestAnEmailRoundTripsThroughJSON(t *testing.T) {
 }
 
 func TestAnFSAttachmentDoesntEncode(t *testing.T) {
-	email, err := newMailer(t, nil).To(mail.Address{Email: "taylor@laravel.com"}).Render(context.Background(), mail.Message{
+	email, err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Render(appContext(t, nil), mail.Message{
 		Text:        "Hi",
 		Attachments: []mail.Attachment{mail.AttachFS(fstest.MapFS{"a.pdf": {Data: []byte("PDF")}}, "a.pdf")},
 	})
@@ -273,7 +272,7 @@ func TestAnFSAttachmentDoesntEncode(t *testing.T) {
 }
 
 func TestADiskAttachmentFailsWithoutItsDisk(t *testing.T) {
-	_, err := newMailer(t, nil).To(mail.Address{Email: "taylor@laravel.com"}).Render(context.Background(), mail.Message{
+	_, err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Render(appContext(t, nil), mail.Message{
 		Text:        "Hi",
 		Attachments: []mail.Attachment{mail.AttachDisk("s3", "a.pdf")},
 	})
@@ -291,12 +290,12 @@ func TestADiskAttachmentReadsFromTheApplicationsDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := mailtest.New(t)
-	mailer := newMailer(t, func(o *laravel.Options) {
+	ctx := appContext(t, func(o *laravel.Options) {
 		o.Config.Filesystems.Disks["contracts"] = config.LocalDisk{Root: dir}
 		o.Mail = fake
 	})
 
-	err := mailer.To(mail.Address{Email: "taylor@laravel.com"}).Send(context.Background(), mail.Message{
+	err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Send(ctx, mail.Message{
 		Text:        "Your contract",
 		Attachments: []mail.Attachment{mail.AttachDisk("contracts", "contracts/8f3a.pdf").As("Contract.pdf")},
 	})

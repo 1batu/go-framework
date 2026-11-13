@@ -72,7 +72,7 @@ func (u *Upload) Attachment() httpclient.Attachment {
 // name that ends with the file's [Upload.Extension], and returns its path
 // on the disk, for you to keep in your database:
 //
-//	path, err := form.Avatar.Store(r.Context(), r.Storage().Disk("public"), "avatars")
+//	path, err := form.Avatar.Store(r, storage.From(r).Disk("public"), "avatars")
 //
 // An empty directory is the disk's root.
 func (u *Upload) Store(ctx context.Context, disk *storage.Disk, directory string) (string, error) {

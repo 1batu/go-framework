@@ -34,7 +34,7 @@ type Frame struct {
 //	templ OrderShipped(order models.Order) {
 //		@mail.Layout() {
 //			<h1>Your order shipped</h1>
-//			@mail.Button("Track your order", view.URL(ctx, "/orders/"+order.ID))
+//			@mail.Button("Track your order", urls.To(ctx, "/orders/"+order.ID))
 //		}
 //	}
 func Layout() templ.Component {

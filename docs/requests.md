@@ -408,6 +408,7 @@ package avatars
 import (
 	"net/http"
 
+	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -417,7 +418,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Abortf(http.StatusUnprocessableEntity, "Upload a PNG image.")
 	}
 
-	path, err := avatar.Store(r.Context(), r.Storage().Disk("public"), "avatars")
+	path, err := avatar.Store(r, storage.From(r).Disk("public"), "avatars")
 	if err != nil {
 		return web.Fail(err)
 	}

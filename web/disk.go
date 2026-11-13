@@ -13,7 +13,7 @@ import (
 // DiskFile returns a file on a storage disk, shown in the browser, such as
 // a PDF or an image:
 //
-//	return web.DiskFile(r.Storage(), "reports/monthly.pdf")
+//	return web.DiskFile(storage.From(r), "reports/monthly.pdf")
 //
 // Its content type is the one the disk reports unless you set the
 // Content-Type header. The response answers range and conditional requests,
@@ -27,7 +27,7 @@ func DiskFile(disk *storage.Disk, path string) *Response {
 // browser saves under name, or under the last segment of path when name is
 // "". It answers as [DiskFile] does:
 //
-//	return web.DiskDownload(r.Storage(), fmt.Sprintf("invoices/%d.pdf", invoice.ID), "Invoice.pdf")
+//	return web.DiskDownload(storage.From(r), fmt.Sprintf("invoices/%d.pdf", invoice.ID), "Invoice.pdf")
 //
 // Every download goes through your handler, so check that the visitor may
 // have the file first.

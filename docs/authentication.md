@@ -324,7 +324,7 @@ In a [templ view](templates.md), `auth.User` reads the user from the `ctx` that 
 	<span>Signed in as { auth.User[models.User](ctx).Name }</span>
 }
 @view.Guest() {
-	<a href={ view.Route(ctx, "login") }>Log in</a>
+	<a href={ urls.Route(ctx, "login") }>Log in</a>
 }
 ```
 

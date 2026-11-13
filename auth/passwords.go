@@ -8,6 +8,7 @@ import (
 
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/web"
 )
@@ -50,10 +51,8 @@ func SendResetLink[U any, P interface {
 	*U
 	mail.Recipient
 }](r *web.Request, email string) error {
-	mailer := r.Mailer()
-
 	return SendResetLinkWith(r, email, func(ctx context.Context, user *U, link string) error {
-		return mailer.To(P(user)).Queue(ctx, ResetPasswordEmail{URL: link})
+		return mail.To(P(user)).Queue(ctx, ResetPasswordEmail{URL: link})
 	})
 }
 
@@ -61,9 +60,8 @@ func SendResetLink[U any, P interface {
 // send with the user and the link, in place of sending a
 // [ResetPasswordEmail]:
 //
-//	mailer := r.Mailer()
 //	err := auth.SendResetLinkWith(r, form.Email, func(ctx context.Context, user *models.User, link string) error {
-//		return mailer.To(user).Send(ctx, mails.ResetPassword{Link: link})
+//		return mail.To(user).Send(ctx, mails.ResetPassword{Link: link})
 //	})
 //
 // It sends nothing in the cases SendResetLink describes, and when send
@@ -86,7 +84,7 @@ func SendResetLinkWith[U any](r *web.Request, email string, send func(ctx contex
 	}
 
 	token := resetToken()
-	link, err := r.URLs().Route("password.reset", "token", token, "email", email)
+	link, err := urls.Route(r, "password.reset", "token", token, "email", email)
 	if err != nil {
 		return err
 	}

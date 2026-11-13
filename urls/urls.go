@@ -1,20 +1,24 @@
 // Package urls generates URLs to the application's paths and named routes,
 // and signs URLs so the application can tell they haven't been changed.
 //
-// A handler takes its [Generator] from the request, which roots URLs at the
-// host the visitor used:
+// Its functions read the application from ctx. In a request, URLs start at
+// the host the visitor used, and elsewhere, such as in a job or a command,
+// at the application's URL, APP_URL:
 //
-//	link, err := r.URLs().Route("users.show", "user", 7)
+//	link, err := urls.Route(r, "users.show", "user", 7)
 package urls
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // Params are the values for a route's parameters, by name. A route's
@@ -31,8 +35,8 @@ import (
 // tags[]=go&tags[]=web. A domain parameter appears in lowercase.
 type Params map[string]any
 
-// A Route is what the generator needs to know about a named route.
-type Route struct {
+// A NamedRoute is what the generator needs to know about a named route.
+type NamedRoute struct {
 	// URI is the route's path, such as /users/{user}.
 	URI string
 	// Domain is the route's host, such as {account}.example.com, or "" for a
@@ -54,7 +58,7 @@ type Generator struct {
 	// signature, such as utm_source.
 	Ignore []string
 	// Lookup finds a route by its name.
-	Lookup func(name string) (Route, bool)
+	Lookup func(name string) (NamedRoute, bool)
 
 	now func() time.Time
 }
@@ -65,6 +69,81 @@ func (g *Generator) WithRoot(root string) *Generator {
 	clone.Root = root
 
 	return &clone
+}
+
+// application is what package urls reads from the application that a
+// context carries: its generator, rooted at the request's host in a
+// request, and at APP_URL elsewhere.
+type application interface {
+	URLs() *Generator
+}
+
+// To returns the URL to path, as [Generator.To] does, with the generator
+// of the application that ctx carries:
+//
+//	link := urls.To(r, "/about")
+func To(ctx context.Context, path string) string {
+	return scope.Get[application](ctx, "urls.To").URLs().To(path)
+}
+
+// Route returns the URL to the named route, as [Generator.Route] does,
+// with the generator of the application that ctx carries:
+//
+//	link, err := urls.Route(r, "posts.show", "post", post.ID)
+func Route(ctx context.Context, name string, params ...any) (string, error) {
+	return scope.Get[application](ctx, "urls.Route").URLs().Route(name, params...)
+}
+
+// Has reports whether the application that ctx carries has a route named
+// name:
+//
+//	if urls.Has(r, "dashboard") {
+//		return web.RedirectRoute("dashboard")
+//	}
+func Has(ctx context.Context, name string) bool {
+	lookup := scope.Get[application](ctx, "urls.Has").URLs().Lookup
+	if lookup == nil {
+		return false
+	}
+	_, ok := lookup(name)
+
+	return ok
+}
+
+// SignedRoute returns the URL to the named route with a signature, as
+// [Generator.SignedRoute] does, with the generator of the application that
+// ctx carries:
+//
+//	link, err := urls.SignedRoute(ctx, "unsubscribe", "user", user.ID)
+func SignedRoute(ctx context.Context, name string, params ...any) (string, error) {
+	return scope.Get[application](ctx, "urls.SignedRoute").URLs().SignedRoute(name, params...)
+}
+
+// TemporarySignedRoute returns a signed URL to the named route that stops
+// working after lifetime, as [Generator.TemporarySignedRoute] does, with
+// the generator of the application that ctx carries:
+//
+//	link, err := urls.TemporarySignedRoute(ctx, "invitations.accept", 7*24*time.Hour, "event", event.ID)
+func TemporarySignedRoute(ctx context.Context, name string, lifetime time.Duration, params ...any) (string, error) {
+	return scope.Get[application](ctx, "urls.TemporarySignedRoute").URLs().TemporarySignedRoute(name, lifetime, params...)
+}
+
+// TemporarySignedURL returns the URL to path, with query, signed so that it
+// stops working after lifetime, as [Generator.TemporarySignedURL] does,
+// with the generator of the application that ctx carries.
+func TemporarySignedURL(ctx context.Context, path string, lifetime time.Duration, query url.Values) (string, error) {
+	return scope.Get[application](ctx, "urls.TemporarySignedURL").URLs().TemporarySignedURL(path, lifetime, query)
+}
+
+// Verify checks the signature of the URL a request arrived with, as
+// [Generator.Verify] does, with the generator of the application that ctx
+// carries:
+//
+//	if err := urls.Verify(r, r.URL); err != nil {
+//		return web.Abort(http.StatusForbidden)
+//	}
+func Verify(ctx context.Context, link *url.URL, ignore ...string) error {
+	return scope.Get[application](ctx, "urls.Verify").URLs().Verify(link, ignore...)
 }
 
 // To returns the URL to path. A path that is already a URL, such as
@@ -81,7 +160,7 @@ func (g *Generator) To(path string) string {
 // Route returns the URL to the route with the given name. Give its
 // parameters as names and values in pairs, or as one [Params]:
 //
-//	link, err := r.URLs().Route("posts.show", "post", post.ID)
+//	link, err := g.Route("posts.show", "post", post.ID)
 //
 // It fails when no route has the name, when the parameters aren't pairs,
 // when a required parameter is missing or empty, when an optional
@@ -122,7 +201,7 @@ func paramsOf(params []any) (Params, error) {
 
 // route returns the URL to the named route with its parameters.
 func (g *Generator) route(name string, params Params) (string, error) {
-	var route Route
+	var route NamedRoute
 	ok := false
 	if g.Lookup != nil {
 		route, ok = g.Lookup(name)

@@ -218,7 +218,7 @@ return web.Download(path, "export.zip")
 For a file on one of your [storage disks](filesystem.md), including S3, use `web.DiskFile` and `web.DiskDownload`, which take the disk and the file's path on it:
 
 ```go
-return web.DiskDownload(r.Storage(), "invoices/2026-11.pdf", "invoice.pdf")
+return web.DiskDownload(storage.From(r), "invoices/2026-11.pdf", "invoice.pdf")
 ```
 
 > [!NOTE]

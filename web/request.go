@@ -19,11 +19,9 @@ import (
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/internal/authguard"
-	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/session"
-	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 )
 
@@ -172,11 +170,6 @@ func (r *Request) Err() error {
 // Value returns the request context's value for key.
 func (r *Request) Value(key any) any {
 	return r.Context().Value(key)
-}
-
-// URLs returns a generator for URLs on the host this request arrived at.
-func (r *Request) URLs() *urls.Generator {
-	return r.state.kernel.URLs().WithRoot(r.Root())
 }
 
 // Route returns the route that matched, or a zero Route in global middleware
@@ -590,7 +583,7 @@ func (r *Request) ensureBrowsersKeep(cookies []*http.Cookie) error {
 // HasValidSignature reports whether the request's URL carries a signature
 // that matches it and hasn't expired.
 func (r *Request) HasValidSignature() bool {
-	return r.URLs().Verify(r.URL) == nil
+	return urls.Verify(r, r.URL) == nil
 }
 
 // Limits returns the limits on what the request may send.
@@ -643,27 +636,6 @@ func (r *Request) Broadcast() *broadcast.Broadcaster {
 	r.state.kernel.init()
 
 	return r.state.kernel.Broadcast
-}
-
-// Storage returns the application's default disk, which FILESYSTEM_DISK
-// names. Its Disk method returns the others:
-//
-//	err := r.Storage().Put(r.Context(), "reports/monthly.csv", report)
-//
-//	link, err := r.Storage().Disk("public").URL(r.Context(), "avatars/1.png")
-//
-// Local disks' URLs start at the host the request arrived at.
-func (r *Request) Storage() *storage.Disk {
-	return r.state.kernel.storage().WithURLs(r.URLs())
-}
-
-// Mailer returns the application's mailer:
-//
-//	err := r.Mailer().To(user).Send(r.Context(), mails.Welcome{User: user})
-func (r *Request) Mailer() *mail.Mailer {
-	r.state.kernel.init()
-
-	return r.state.kernel.Mailer
 }
 
 // Queue returns the application's queue, which dispatches jobs to a

@@ -47,7 +47,7 @@ func FakeDisk(names ...string) OptionFunc {
 //
 //	client.Disk("public").AssertExists("avatars/1.png")
 func (c *Client) Disk(name string) *Disk {
-	return &Disk{Disk: c.app.Storage().Disk(name), t: c.t}
+	return &Disk{Disk: storage.From(c.Context()).Disk(name), t: c.t}
 }
 
 // A Disk is one of the application's disks in a test.

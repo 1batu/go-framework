@@ -11,6 +11,7 @@ import (
 
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
@@ -22,7 +23,7 @@ func unsubscribing(t *testing.T, validate middleware.ValidateSignature) *webtest
 		route.Get("/unsubscribe/{user}", text("unsubscribed")).Name("unsubscribe").Middleware(validate)
 
 		route.Get("/link", func(r *web.Request) *web.Response {
-			link, err := r.URLs().SignedRoute("unsubscribe", "user", 7)
+			link, err := urls.SignedRoute(r, "unsubscribe", "user", 7)
 			if err != nil {
 				return web.Fail(err)
 			}
@@ -30,7 +31,7 @@ func unsubscribing(t *testing.T, validate middleware.ValidateSignature) *webtest
 			return web.Text(link)
 		})
 		route.Get("/expired", func(r *web.Request) *web.Response {
-			link, err := r.URLs().TemporarySignedRoute("unsubscribe", -time.Minute, "user", 7)
+			link, err := urls.TemporarySignedRoute(r, "unsubscribe", -time.Minute, "user", 7)
 			if err != nil {
 				return web.Fail(err)
 			}

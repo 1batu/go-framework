@@ -1,12 +1,12 @@
 // Package storage keeps files on named disks: directories on the server and
 // buckets in S3-compatible object storage, behind one API.
 //
-// A handler reaches the application's default disk with r.Storage(), and
-// its other disks by name:
+// [From] returns the default disk of the application that a context
+// carries, and its Disk method the other disks by name:
 //
-//	err := r.Storage().Put(r.Context(), "reports/monthly.csv", report)
+//	err := storage.From(ctx).Put(ctx, "reports/monthly.csv", report)
 //
-//	url, err := r.Storage().Disk("public").URL(r.Context(), "avatars/1.png")
+//	url, err := storage.From(r).Disk("public").URL(r, "avatars/1.png")
 //
 // config.Filesystems describes the disks. Paths are relative to a disk's
 // root and use slashes. Reading a file that isn't there fails with an error
@@ -34,6 +34,7 @@ import (
 	"unicode"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/urls"
 )
 
@@ -59,11 +60,22 @@ type disks struct {
 	logger   *slog.Logger
 }
 
+// From returns the default disk of the application that ctx carries, which
+// FILESYSTEM_DISK names. Its Disk method returns the others:
+//
+//	link, err := storage.From(r).Disk("public").URL(r, "avatars/1.png")
+//
+// Local disks' URLs start at the host of the request that ctx is for, or
+// at APP_URL outside a request.
+func From(ctx context.Context) *Disk {
+	return scope.Get[interface{ Storage() *Disk }](ctx, "storage.From").Storage()
+}
+
 // New returns the default disk of the application that cfg describes, from
 // which [Disk.Disk] reaches the others. Relative roots resolve against
 // basePath, and logger receives the problems a read-through disk works
 // around. Local disks have URLs once [Disk.WithURLs] gives them a
-// generator, as r.Storage() does.
+// generator, as [From] does.
 //
 // It fails when a disk's settings are invalid, with every problem in one
 // error.
@@ -202,8 +214,8 @@ func (d *Disk) Build(disk config.Disk) (*Disk, error) {
 }
 
 // WithURLs returns a copy of d whose URLs, and those of the disks it
-// reaches, start at g's root and are signed with g's key. r.Storage()
-// returns disks with the request's generator.
+// reaches, start at g's root and are signed with g's key. [From] returns
+// disks with the generator of ctx's application.
 func (d *Disk) WithURLs(g *urls.Generator) *Disk {
 	clone := *d
 	clone.urls = g

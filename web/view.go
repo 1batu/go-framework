@@ -16,6 +16,7 @@ import (
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/vite"
 )
 
@@ -202,7 +203,7 @@ func (k *Kernel) errorView(r *Request, status int, message string) *Response {
 // without a hash.
 func (r *Request) VendorAsset(namespace, name string) string {
 	name = strings.TrimPrefix(name, "/")
-	link := r.URLs().To("vendor/" + namespace + "/" + name)
+	link := urls.To(r, "vendor/"+namespace+"/"+name)
 	if hash := r.state.kernel.AssetHash; hash != nil {
 		if id, ok := hash(namespace, name); ok {
 			link += "?id=" + id

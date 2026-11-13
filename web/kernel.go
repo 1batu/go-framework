@@ -73,7 +73,7 @@ type Kernel struct {
 	// without running Handler. Empty means there is none.
 	Health string
 	// Routes finds a route by name, for URL generation.
-	Routes func(name string) (urls.Route, bool)
+	Routes func(name string) (urls.NamedRoute, bool)
 	// AssetHash returns a hash of a package's file that the application
 	// serves at /vendor/<namespace>/<name>, for [Request.VendorAsset].
 	AssetHash func(namespace, name string) (string, bool)
@@ -234,6 +234,38 @@ func (a application) Encrypter() (*crypt.Encrypter, error) {
 	return a.k.Encrypter()
 }
 
+// URLs returns a generator for URLs on APP_URL.
+func (a application) URLs() *urls.Generator {
+	return a.k.URLs()
+}
+
+// Storage returns the application's default disk, whose local disks' URLs
+// start at APP_URL.
+func (a application) Storage() *storage.Disk {
+	return a.k.storage().WithURLs(a.URLs())
+}
+
+func (a application) Mailer() *mail.Mailer {
+	a.k.init()
+
+	return a.k.Mailer
+}
+
+// requestApplication is the application in a request's context, whose URLs
+// start at root, the scheme and host the request arrived at.
+type requestApplication struct {
+	application
+	root string
+}
+
+func (a requestApplication) URLs() *urls.Generator {
+	return a.k.URLs().WithRoot(a.root)
+}
+
+func (a requestApplication) Storage() *storage.Disk {
+	return a.k.storage().WithURLs(a.URLs())
+}
+
 func (k *Kernel) logger() *slog.Logger {
 	if k.Logger != nil {
 		return k.Logger
@@ -286,10 +318,10 @@ func (k *Kernel) init() {
 		}
 		if k.Mailer == nil {
 			k.Mailer, _ = mail.New(mail.Options{
-				Config:     k.Config,
-				Transports: map[string]mail.Transport{k.Config.Mail.Mailer: mail.LogTransport{Logger: k.logger()}},
-				URLs:       k.generator,
-				Logger:     k.logger(),
+				Config:      k.Config,
+				Transports:  map[string]mail.Transport{k.Config.Mail.Mailer: mail.LogTransport{Logger: k.logger()}},
+				ViewContext: k.Context,
+				Logger:      k.logger(),
 			})
 		}
 		if k.HTTP == nil {
@@ -437,7 +469,7 @@ const healthy = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><tit
 func (k *Kernel) request(hr *http.Request) *Request {
 	cfg := k.config()
 	id := requestID(hr.Header)
-	ctx, cancel := context.WithCancel(db.TrackWrites(k.Context(hr.Context())))
+	ctx, cancel := context.WithCancel(db.TrackWrites(hr.Context()))
 	hr = hr.WithContext(context.WithValue(ctx, requestIDKey{}, id))
 	ip, secure := k.Proxies.apply(hr)
 	k.trimTrailingSlashes(hr)
@@ -445,6 +477,7 @@ func (k *Kernel) request(hr *http.Request) *Request {
 	if secure {
 		scheme = "https"
 	}
+	hr = hr.WithContext(scope.With(hr.Context(), requestApplication{application{k: k, features: k.Features.Fresh()}, scheme + "://" + hr.Host}))
 	hr = hr.WithContext(head.NewContext(hr.Context(), k.Head, head.Page{Name: cfg.App.Name, Root: scheme + "://" + hr.Host, URL: hr.URL}))
 	if socket := hr.Header.Get(broadcast.SocketHeader); socket != "" {
 		hr = hr.WithContext(broadcast.WithRequestSocket(hr.Context(), socket))

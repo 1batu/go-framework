@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/view"
 )
 
@@ -14,7 +15,7 @@ templ OrderShipped(order int, eta string) {
 		@mail.Panel() {
 			Arriving { eta }
 		}
-		@mail.Button("Track your order", view.URL(ctx, "/orders/"+strconv.Itoa(order)+"/track"))
+		@mail.Button("Track your order", urls.To(ctx, "/orders/"+strconv.Itoa(order)+"/track"))
 	}
 }
 
@@ -41,7 +42,7 @@ templ receiptSubcopy(url string) {
 }
 
 templ RoutedMail() {
-	if link, err := view.Route(ctx, "orders.show", "order", 7); err == nil {
+	if link, err := urls.Route(ctx, "orders.show", "order", 7); err == nil {
 		<a href={ templ.SafeURL(link) }>Your order</a>
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/laravel/go-framework/internal/authguard"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -37,13 +38,13 @@ func (RedirectIfAuthenticated) Handle(r *web.Request, next web.Next) *web.Respon
 	switch {
 	case !Check(r):
 		return next(r)
-	case hasRoute(r, "dashboard"):
+	case urls.Has(r, "dashboard"):
 		return web.RedirectRoute("dashboard")
-	case hasRoute(r, "home"):
+	case urls.Has(r, "home"):
 		return web.RedirectRoute("home")
 	}
 
-	return web.Redirect(r.URLs().To("/"))
+	return web.Redirect(urls.To(r, "/"))
 }
 
 // EnsureEmailIsVerified is the middleware that keeps out users who haven't
@@ -62,7 +63,7 @@ func (EnsureEmailIsVerified) Handle(r *web.Request, next web.Next) *web.Response
 		return web.Fail(ErrUnauthenticated)
 	case verified:
 		return next(r)
-	case r.ExpectsJSON() || !hasRoute(r, "verification.notice"):
+	case r.ExpectsJSON() || !urls.Has(r, "verification.notice"):
 		return web.Fail(&web.Error{Status: http.StatusForbidden, Message: "Your email address is not verified."})
 	}
 	rememberIntended(r)
@@ -136,14 +137,4 @@ func rememberIntended(r *web.Request) {
 	if r.Method == http.MethodGet && r.HasSession() {
 		r.Session().Put(intendedKey, r.FullURL())
 	}
-}
-
-func hasRoute(r *web.Request, name string) bool {
-	lookup := r.URLs().Lookup
-	if lookup == nil {
-		return false
-	}
-	_, ok := lookup(name)
-
-	return ok
 }

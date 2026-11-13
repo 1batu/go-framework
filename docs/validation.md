@@ -229,7 +229,7 @@ After a failed form redirects back, the next request has the errors and the user
 // resources/views/posts.templ
 
 templ PostsCreate() {
-	<form method="POST" action={ view.Route(ctx, "posts.store") }>
+	<form method="POST" action={ urls.Route(ctx, "posts.store") }>
 		@view.CSRFField()
 
 		<label for="title">Title</label>

@@ -35,6 +35,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -312,10 +313,10 @@ func clientOf(r *web.Request, provider Provider) (*config.OAuthClient, error) {
 
 func callbackURL(r *web.Request, provider Provider, client *config.OAuthClient) string {
 	if client.RedirectURI != "" {
-		return r.URLs().To(client.RedirectURI)
+		return urls.To(r, client.RedirectURI)
 	}
 
-	return r.URLs().To("/auth/" + string(provider) + "/callback")
+	return urls.To(r, "/auth/"+string(provider)+"/callback")
 }
 
 func sessionKey(provider Provider) string {

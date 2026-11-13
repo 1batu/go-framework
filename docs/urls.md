@@ -18,7 +18,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Your application links to itself all the time, such as a "View post" link in a page, a `Location` header in an API response, or an unsubscribe link in an email. A handler builds these links as absolute URLs with the generator that `r.URLs()` returns.
+Your application links to itself all the time, such as a "View post" link in a page, a `Location` header in an API response, or an unsubscribe link in an email. Package `urls` builds these links as absolute URLs. Its functions take a `ctx`, so a handler passes `r`, and a job or a command passes the `ctx` it received.
 
 <a name="configuration"></a>
 ## Configuration
@@ -33,10 +33,13 @@ Give a route a [name](routing.md#named-routes), and the rest of your application
 ```go
 package users
 
-import "github.com/laravel/go-framework/web"
+import (
+	"github.com/laravel/go-framework/urls"
+	"github.com/laravel/go-framework/web"
+)
 
 func Store(r *web.Request) *web.Response {
-	link, err := r.URLs().Route("users.show", "user", 1)
+	link, err := urls.Route(r, "users.show", "user", 1)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -57,11 +60,11 @@ To redirect to a route, return [`web.RedirectRoute`](responses.md#redirecting-to
 Give a route's parameters after its name, as names and values in pairs. A route without parameters takes only its name. A value whose name matches no parameter goes into the query string, and a `nil` value is left out, as if you hadn't passed it:
 
 ```go
-r.URLs().Route("home")                                   // "http://example.com"
-r.URLs().Route("users.show", "user", 1)                  // "http://example.com/users/1"
-r.URLs().Route("comments.show", "post", 1, "comment", 2) // "http://example.com/posts/1/comments/2"
-r.URLs().Route("users.index", "page", 2)                 // "http://example.com/users?page=2"
-r.URLs().Route("users.show", "user", 1, "tab", "posts")  // "http://example.com/users/1?tab=posts"
+urls.Route(r, "home")                                   // "http://example.com"
+urls.Route(r, "users.show", "user", 1)                  // "http://example.com/users/1"
+urls.Route(r, "comments.show", "post", 1, "comment", 2) // "http://example.com/posts/1/comments/2"
+urls.Route(r, "users.index", "page", 2)                 // "http://example.com/users?page=2"
+urls.Route(r, "users.show", "user", 1, "tab", "posts")  // "http://example.com/users/1?tab=posts"
 ```
 
 When your code builds the parameters as it runs, such as a filter form's chosen values, pass one `urls.Params`, a map from each name to its value, in place of the pairs:
@@ -72,20 +75,20 @@ if search != "" {
 	params["search"] = search
 }
 
-link, err := r.URLs().Route("users.index", params)
+link, err := urls.Route(r, "users.index", params)
 ```
 
 To leave out an [optional parameter](routing.md#optional-parameters), don't pass it. For a route at `/archive/{year?}`:
 
 ```go
-r.URLs().Route("archive")               // "http://example.com/archive"
-r.URLs().Route("archive", "year", 2026) // "http://example.com/archive/2026"
+urls.Route(r, "archive")               // "http://example.com/archive"
+urls.Route(r, "archive", "year", 2026) // "http://example.com/archive/2026"
 ```
 
 A [wildcard parameter](routing.md#wildcard-parameters) keeps the slashes in its value. For a route at `/files/{path...}`:
 
 ```go
-r.URLs().Route("files.show", "path", "reports/2026/q3.pdf") // "http://example.com/files/reports/2026/q3.pdf"
+urls.Route(r, "files.show", "path", "reports/2026/q3.pdf") // "http://example.com/files/reports/2026/q3.pdf"
 ```
 
 <a name="domain-parameters"></a>
@@ -94,7 +97,7 @@ r.URLs().Route("files.show", "path", "reports/2026/q3.pdf") // "http://example.c
 When a route has a [domain](routing.md#domain-routing), its URL uses that domain in place of the request's host, and keeps the request's scheme and port. Parameters in the domain take their values from the same pairs. For a route named `users.show` at `/users/{user}` on `{account}.example.com`:
 
 ```go
-r.URLs().Route("users.show", "account", "acme", "user", 1) // "http://acme.example.com/users/1"
+urls.Route(r, "users.show", "account", "acme", "user", 1) // "http://acme.example.com/users/1"
 ```
 
 <a name="parameter-values"></a>
@@ -103,7 +106,7 @@ r.URLs().Route("users.show", "account", "acme", "user", 1) // "http://acme.examp
 Laravel formats each value as `fmt.Sprint` does, so numbers, strings, and UUIDs need no conversion, and a type of your own decides how it appears with a `String` method. Pass the value the route reads, such as `post.ID`, and not the model itself, which would print all of its fields:
 
 ```go
-r.URLs().Route("posts.show", "post", post.ID) // "http://example.com/posts/7"
+urls.Route(r, "posts.show", "post", post.ID) // "http://example.com/posts/7"
 ```
 
 <a name="urls-for-paths"></a>
@@ -112,15 +115,15 @@ r.URLs().Route("posts.show", "post", post.ID) // "http://example.com/posts/7"
 When you have a path and no route name, such as a file in your `public` directory, `To` turns the path into a URL:
 
 ```go
-r.URLs().To("/images/logo.png") // "http://example.com/images/logo.png"
+urls.To(r, "/images/logo.png") // "http://example.com/images/logo.png"
 ```
 
 `To` returns a value that is already a URL, such as `https://laravel.com/docs`, unchanged, so you may pass it a link from your data without checking which kind it is.
 
-To build URLs for another host, such as a link from your application to your marketing site, take a copy of the generator with another root:
+To build URLs for another host, such as a link from your application to your marketing site, make a generator with that root:
 
 ```go
-marketing := r.URLs().WithRoot("https://laravel.com")
+marketing := &urls.Generator{Root: "https://laravel.com"}
 
 marketing.To("/pricing") // "https://laravel.com/pricing"
 ```
@@ -139,7 +142,7 @@ Views call it as `view.VendorAsset(ctx, "inspire", "inspire.css")`.
 <a name="urls-outside-a-request"></a>
 ## URLs outside a request
 
-Some links are made where there is no request to take a host from, such as a [console command](console.md) that prints a link to this month's report for your support team. For those, `app.URLs()` returns a generator rooted at `APP_URL`, with the same methods as `r.URLs()`:
+Some links are made where there is no request to take a host from, such as a [console command](console.md) that prints a link to this month's report for your support team, or a [queued job](queues.md) that emails one. Pass the `ctx` that the command or job received, and the URL starts at `APP_URL`:
 
 ```go
 package commands
@@ -150,6 +153,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/urls"
 )
 
 // ReportLink prints a signed link to this month's report.
@@ -159,7 +163,7 @@ func (ReportLink) Name() string        { return "reports:link" }
 func (ReportLink) Description() string { return "Print a link to this month's report" }
 
 func (ReportLink) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
-	link, err := app.URLs().SignedRoute("reports.show", "month", time.Now().Format("2006-01"))
+	link, err := urls.SignedRoute(ctx, "reports.show", "month", time.Now().Format("2006-01"))
 	if err != nil {
 		return err
 	}
@@ -197,7 +201,7 @@ Some links have to work for a visitor who hasn't signed in: an unsubscribe link 
 `SignedRoute` takes the same arguments as `Route`:
 
 ```go
-link, err := r.URLs().SignedRoute("unsubscribe", "user", 1)
+link, err := urls.SignedRoute(r, "unsubscribe", "user", 1)
 
 // "http://example.com/unsubscribe/1?signature=6f1e..."
 ```
@@ -207,7 +211,7 @@ A link that should stop working takes a lifetime. `TemporarySignedRoute` adds th
 ```go
 import "time"
 
-link, err := r.URLs().TemporarySignedRoute("invoices.download", 30*time.Minute, "invoice", 7)
+link, err := urls.TemporarySignedRoute(r, "invoices.download", 30*time.Minute, "invoice", 7)
 
 // "http://example.com/invoices/7/download?expires=1794268800&signature=9b3c..."
 ```
@@ -300,7 +304,7 @@ Set the function as `Render` in the `web.Errors` that your `bootstrap.Options` r
 <a name="testing"></a>
 ## Testing
 
-A test has no request to take a generator from, so let a route make the signed URL and follow it with the [test client](testing.md). Say `POST /newsletter/subscribe` answers with the subscriber's unsubscribe link, as JSON under the key `url`. This test asks for a link, then checks that the link works and that a changed one doesn't:
+A test makes a signed URL with `client.Context()`, which carries the test's application, so the URL starts at `APP_URL`. Follow the link with the [test client](testing.md), then check that a changed one fails:
 
 ```go
 package routes_test
@@ -309,6 +313,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/laravel/go-framework/urls"
 
 	"app/tests"
 )
@@ -316,13 +321,13 @@ import (
 func TestUnsubscribeLinksAreSigned(t *testing.T) {
 	client := tests.New(t)
 
-	var body struct {
-		URL string `json:"url"`
+	link, err := urls.SignedRoute(client.Context(), "unsubscribe", "user", 1)
+	if err != nil {
+		t.Fatal(err)
 	}
-	client.Post("/newsletter/subscribe", nil).AssertCreated().JSON(&body)
 
-	client.Get(body.URL).AssertOK()
-	client.Get(strings.Replace(body.URL, "/unsubscribe/1", "/unsubscribe/2", 1)).AssertForbidden()
+	client.Get(link).AssertOK()
+	client.Get(strings.Replace(link, "/unsubscribe/1", "/unsubscribe/2", 1)).AssertForbidden()
 }
 ```
 

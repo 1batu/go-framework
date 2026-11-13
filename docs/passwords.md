@@ -105,9 +105,8 @@ The link resets the user's password, so keep it out of your logs.
 To send an email of your own, such as one in your application's style, call `auth.SendResetLinkWith`. It takes a function that receives the user and their link, and sends nothing in the same cases as `SendResetLink`:
 
 ```go
-mailer := r.Mailer()
 err := auth.SendResetLinkWith(r, form.Email, func(ctx context.Context, user *models.User, link string) error {
-	return mailer.To(user).Send(ctx, mails.ResetPassword{Link: link})
+	return mail.To(user).Send(ctx, mails.ResetPassword{Link: link})
 })
 ```
 

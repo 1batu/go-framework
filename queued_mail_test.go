@@ -80,7 +80,7 @@ func TestAQueuedEmailIsEncryptedAndTheWorkerSendsIt(t *testing.T) {
 		client := queuedMailClient(t, cfg, sent, written)
 
 		customer := mail.Address{Email: "taylor@laravel.com"}
-		if err := client.App().Mailer().To(customer).Queue(t.Context(), orderShipped{Order: 42}); err != nil {
+		if err := mail.To(customer).Queue(client.Context(), orderShipped{Order: 42}); err != nil {
 			t.Fatal(err)
 		}
 		if len(sent.emails) != 0 {
@@ -117,7 +117,7 @@ func TestAQueuedEmailFailsForGoodOnlyWhenTheProviderRejectsItForGood(t *testing.
 			rejecting := &outbox{err: &mail.RejectedError{Status: status, Err: context.DeadlineExceeded}}
 			client := queuedMailClient(t, cfg, rejecting)
 
-			if err := client.App().Mailer().To(mail.Address{Email: "taylor@laravel.com"}).Queue(t.Context(), orderShipped{}); err != nil {
+			if err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Queue(client.Context(), orderShipped{}); err != nil {
 				t.Fatal(err)
 			}
 			client.Command("queue:work --stop-when-empty").AssertSuccessful()
@@ -138,12 +138,13 @@ func TestTheMailFakeRecordsQueuedEmailWithWhereItWent(t *testing.T) {
 	cfg.Mail.Queue = "mail"
 	fake := mailtest.New(t)
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Mail: fake})
-	mailer := client.App().Mailer().To(mail.Address{Email: "taylor@laravel.com"})
+	ctx := client.Context()
+	mailer := mail.To(mail.Address{Email: "taylor@laravel.com"})
 
-	if err := mailer.Delay(10*time.Minute).Queue(t.Context(), orderShipped{Order: 42}); err != nil {
+	if err := mailer.Delay(10*time.Minute).Queue(ctx, orderShipped{Order: 42}); err != nil {
 		t.Fatal(err)
 	}
-	if err := mailer.OnConnection("sync").OnQueue("priority").Queue(t.Context(), orderShipped{Order: 7}); err != nil {
+	if err := mailer.OnConnection("sync").OnQueue("priority").Queue(ctx, orderShipped{Order: 7}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -156,7 +157,7 @@ func TestTheMailFakeRecordsQueuedEmailWithWhereItWent(t *testing.T) {
 	fake.AssertQueuedTimes[orderShipped](2)
 	fake.AssertSentTimes[orderShipped](0)
 
-	err := mailer.Queue(t.Context(), mail.Message{
+	err := mailer.Queue(ctx, mail.Message{
 		Subject:     "Report",
 		Text:        "Attached",
 		Attachments: []mail.Attachment{mail.AttachFS(fstest.MapFS{"report.csv": {Data: []byte("a,b")}}, "report.csv")},
@@ -174,10 +175,44 @@ func TestTheMailFakeRecordsQueuedEmailThroughTheFailoverMailer(t *testing.T) {
 	fake := mailtest.New(t)
 	client := laraveltest.New(t, laravel.Options{Config: cfg, Mail: fake})
 
-	if err := client.App().Mailer().To(mail.Address{Email: "taylor@laravel.com"}).Queue(t.Context(), orderShipped{Order: 42}); err != nil {
+	if err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Queue(client.Context(), orderShipped{Order: 42}); err != nil {
 		t.Fatal(err)
 	}
 	fake.AssertQueued(func(m orderShipped, email mail.QueuedEmail) bool {
 		return m.Order == 42 && email.Mailer == "failover"
 	})
+}
+
+type welcomeJob struct{ Email string }
+
+func (j welcomeJob) Handle(ctx context.Context, _ *laravel.App) error {
+	return mail.To(mail.Address{Email: j.Email}).Send(ctx, orderShipped{Order: 7})
+}
+
+func TestMailIsSentFromAJobAndATestsContext(t *testing.T) {
+	fake := mailtest.New(t)
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Jobs: []any{welcomeJob{}}}, fake)
+
+	client.Attempt(welcomeJob{Email: "taylor@laravel.com"}).AssertSucceeded()
+	if err := mail.To(mail.Address{Email: "abigail@laravel.com"}).Queue(client.Context(), orderShipped{Order: 8}); err != nil {
+		t.Fatal(err)
+	}
+
+	fake.AssertSent(func(m orderShipped, email *mail.Email) bool {
+		return m.Order == 7 && email.HasTo("taylor@laravel.com")
+	})
+	fake.AssertQueued(func(m orderShipped, email mail.QueuedEmail) bool {
+		return m.Order == 8 && email.HasTo("abigail@laravel.com")
+	})
+}
+
+func TestAMailerWithoutTheApplicationsContextPanicsWithTheFix(t *testing.T) {
+	defer func() {
+		message, _ := recover().(string)
+		if !strings.Contains(message, "mail.Mailer.Send needs the application's context") {
+			t.Errorf("the panic was %q, want one that names mail.Mailer.Send", message)
+		}
+	}()
+
+	_ = mail.To(mail.Address{Email: "taylor@laravel.com"}).Send(t.Context(), orderShipped{})
 }

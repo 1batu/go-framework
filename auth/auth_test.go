@@ -244,13 +244,12 @@ func routes() func(route *routing.Router, cfg *config.Config) {
 			return web.Back()
 		})
 		route.Post("/forgot-password/flaky", func(r *web.Request) *web.Response {
-			mailer := r.Mailer()
 			err := auth.SendResetLinkWith(r, r.String("email"), func(ctx context.Context, user *User, link string) error {
 				if user.Name == "Broken" {
 					return errors.New("the mail provider is down")
 				}
 
-				return mailer.To(user).Queue(ctx, auth.ResetPasswordEmail{URL: link})
+				return mail.To(user).Queue(ctx, auth.ResetPasswordEmail{URL: link})
 			})
 			if err != nil {
 				return web.Fail(err)
