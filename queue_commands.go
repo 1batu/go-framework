@@ -18,19 +18,19 @@ import (
 )
 
 // queueCommands are the queue:* commands.
-func queueCommands() []Command {
+func (a *App) queueCommands() []Command {
 	return []Command{
-		&queueWorkCommand{},
-		&queueClearCommand{},
-		&queueRestartCommand{},
-		&queuePauseCommand{},
-		&queuePauseCommand{resume: true},
-		&queueFailedCommand{},
-		&queueRetryCommand{},
-		&queueForgetCommand{},
-		&queueFlushCommand{},
-		&queueRetryBatchCommand{},
-		&queuePruneBatchesCommand{},
+		&queueWorkCommand{app: a},
+		&queueClearCommand{app: a},
+		&queueRestartCommand{app: a},
+		&queuePauseCommand{app: a},
+		&queuePauseCommand{app: a, resume: true},
+		&queueFailedCommand{app: a},
+		&queueRetryCommand{app: a},
+		&queueForgetCommand{app: a},
+		&queueFlushCommand{app: a},
+		&queueRetryBatchCommand{app: a},
+		&queuePruneBatchesCommand{app: a},
 	}
 }
 
@@ -46,6 +46,8 @@ func pausedKey(connection, queue string) string {
 }
 
 type queueWorkCommand struct {
+	app *App
+
 	queues        string
 	concurrency   int
 	sleep         int
@@ -74,7 +76,7 @@ func (w *queueWorkCommand) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&w.stopWhenEmpty, "stop-when-empty", false, "Stop once the queues are empty")
 }
 
-func (w *queueWorkCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (w *queueWorkCommand) Run(ctx context.Context, c *console.Console) error {
 	if w.concurrency < 1 {
 		return errors.New("--concurrency must be at least 1")
 	}
@@ -108,7 +110,7 @@ func (w *queueWorkCommand) Run(ctx context.Context, app *App, c *console.Console
 	if w.maxTime > 0 {
 		deadline = time.Now().Add(time.Duration(w.maxTime) * time.Second)
 	}
-	signals := newWorkerSignals(ctx, app.kernel.Cache, connection, queues)
+	signals := newWorkerSignals(ctx, w.app.kernel.Cache, connection, queues)
 	sleep := time.Duration(w.sleep) * time.Second
 	slots := make(chan struct{}, w.concurrency)
 	var running sync.WaitGroup
@@ -278,7 +280,10 @@ func (s *workerSignals) check(ctx context.Context, c *console.Console, printing 
 	return false, unpaused
 }
 
-type queueClearCommand struct{ queue string }
+type queueClearCommand struct {
+	app   *App
+	queue string
+}
 
 func (*queueClearCommand) Name() string        { return "queue:clear" }
 func (*queueClearCommand) Description() string { return "Delete the jobs waiting on a queue" }
@@ -291,7 +296,7 @@ func (q *queueClearCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&q.queue, "queue", "", "The `QUEUE` to clear; omit it for the connection's queue")
 }
 
-func (q *queueClearCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (q *queueClearCommand) Run(ctx context.Context, c *console.Console) error {
 	connection := queue.From(ctx).DefaultConnection()
 	if len(c.Args) > 0 {
 		connection = c.Args[0]
@@ -329,15 +334,15 @@ func sharedCache(app *App, c *console.Console) (*cache.Cache, error) {
 	return app.kernel.Cache, nil
 }
 
-type queueRestartCommand struct{}
+type queueRestartCommand struct{ app *App }
 
 func (*queueRestartCommand) Name() string { return "queue:restart" }
 func (*queueRestartCommand) Description() string {
 	return "Tell the workers to exit once their running jobs finish"
 }
 
-func (*queueRestartCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	shared, err := sharedCache(app, c)
+func (q *queueRestartCommand) Run(ctx context.Context, c *console.Console) error {
+	shared, err := sharedCache(q.app, c)
 	if err != nil {
 		return err
 	}
@@ -350,6 +355,8 @@ func (*queueRestartCommand) Run(ctx context.Context, app *App, c *console.Consol
 }
 
 type queuePauseCommand struct {
+	app *App
+
 	resume bool
 	all    bool
 }
@@ -378,7 +385,7 @@ func (p *queuePauseCommand) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&p.all, "all", false, "Every queue on every connection")
 }
 
-func (p *queuePauseCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (p *queuePauseCommand) Run(ctx context.Context, c *console.Console) error {
 	key, label := allPausedKey, "All queues"
 	switch {
 	case p.all && len(c.Args) > 0:
@@ -397,7 +404,7 @@ func (p *queuePauseCommand) Run(ctx context.Context, app *App, c *console.Consol
 		name = cmp.Or(name, own)
 		key, label = pausedKey(connection, name), fmt.Sprintf("Queue `%s:%s`", connection, name)
 	}
-	shared, err := sharedCache(app, c)
+	shared, err := sharedCache(p.app, c)
 	if err != nil {
 		return err
 	}
@@ -435,12 +442,12 @@ func (p *queuePauseCommand) Run(ctx context.Context, app *App, c *console.Consol
 
 const failedNotKept = "Failed jobs aren't kept. The application has no database, or config.Queue.Failed.Discard is set."
 
-type queueFailedCommand struct{}
+type queueFailedCommand struct{ app *App }
 
 func (*queueFailedCommand) Name() string        { return "queue:failed" }
 func (*queueFailedCommand) Description() string { return "List the failed jobs" }
 
-func (*queueFailedCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (q *queueFailedCommand) Run(ctx context.Context, c *console.Console) error {
 	failed := queue.From(ctx).Failed()
 	if failed == nil {
 		c.Warn(failedNotKept)
@@ -463,7 +470,7 @@ func (*queueFailedCommand) Run(ctx context.Context, app *App, c *console.Console
 	return nil
 }
 
-type queueRetryCommand struct{}
+type queueRetryCommand struct{ app *App }
 
 func (*queueRetryCommand) Name() string { return "queue:retry" }
 func (*queueRetryCommand) Description() string {
@@ -474,7 +481,7 @@ func (*queueRetryCommand) Arguments() []Argument {
 	return []Argument{{Name: "ID", Description: "The IDs of the failed jobs, all, or a Laravel Cloud URL for failed jobs it kept", Required: true, Many: true}}
 }
 
-func (*queueRetryCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (q *queueRetryCommand) Run(ctx context.Context, c *console.Console) error {
 	failing := false
 	var ids []string
 	for _, id := range c.Args {
@@ -482,7 +489,7 @@ func (*queueRetryCommand) Run(ctx context.Context, app *App, c *console.Console)
 			ids = append(ids, id)
 			continue
 		}
-		failing = !retryFromCloud(ctx, app, c, id) || failing
+		failing = !retryFromCloud(ctx, q.app, c, id) || failing
 	}
 	if len(ids) == 0 && len(c.Args) > 0 {
 		if failing {
@@ -584,7 +591,7 @@ func retryFromCloud(ctx context.Context, app *App, c *console.Console, url strin
 	return retried
 }
 
-type queueForgetCommand struct{}
+type queueForgetCommand struct{ app *App }
 
 func (*queueForgetCommand) Name() string        { return "queue:forget" }
 func (*queueForgetCommand) Description() string { return "Delete a failed job" }
@@ -593,7 +600,7 @@ func (*queueForgetCommand) Arguments() []Argument {
 	return []Argument{{Name: "ID", Description: "The ID of the failed job", Required: true}}
 }
 
-func (*queueForgetCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (q *queueForgetCommand) Run(ctx context.Context, c *console.Console) error {
 	failed := queue.From(ctx).Failed()
 	if failed == nil {
 		c.Warn(failedNotKept)
@@ -614,7 +621,10 @@ func (*queueForgetCommand) Run(ctx context.Context, app *App, c *console.Console
 	return nil
 }
 
-type queueFlushCommand struct{ hours int }
+type queueFlushCommand struct {
+	app   *App
+	hours int
+}
 
 func (*queueFlushCommand) Name() string        { return "queue:flush" }
 func (*queueFlushCommand) Description() string { return "Delete the failed jobs" }
@@ -623,7 +633,7 @@ func (f *queueFlushCommand) Flags(flags *flag.FlagSet) {
 	flags.IntVar(&f.hours, "hours", 0, "Only delete the jobs that failed more than this many `HOURS` ago")
 }
 
-func (f *queueFlushCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (f *queueFlushCommand) Run(ctx context.Context, c *console.Console) error {
 	failed := queue.From(ctx).Failed()
 	if failed == nil {
 		c.Warn(failedNotKept)
@@ -648,7 +658,7 @@ func (f *queueFlushCommand) Run(ctx context.Context, app *App, c *console.Consol
 	return nil
 }
 
-type queueRetryBatchCommand struct{}
+type queueRetryBatchCommand struct{ app *App }
 
 func (*queueRetryBatchCommand) Name() string        { return "queue:retry-batch" }
 func (*queueRetryBatchCommand) Description() string { return "Retry the failed jobs of a batch" }
@@ -657,7 +667,7 @@ func (*queueRetryBatchCommand) Arguments() []Argument {
 	return []Argument{{Name: "ID", Description: "The ID of the batch", Required: true}}
 }
 
-func (*queueRetryBatchCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (q *queueRetryBatchCommand) Run(ctx context.Context, c *console.Console) error {
 	if len(c.Args) == 0 {
 		return errors.New("missing required argument `ID`")
 	}
@@ -676,7 +686,10 @@ func (*queueRetryBatchCommand) Run(ctx context.Context, app *App, c *console.Con
 	return nil
 }
 
-type queuePruneBatchesCommand struct{ hours, unfinished, cancelled int }
+type queuePruneBatchesCommand struct {
+	app                          *App
+	hours, unfinished, cancelled int
+}
 
 func (*queuePruneBatchesCommand) Name() string { return "queue:prune-batches" }
 func (*queuePruneBatchesCommand) Description() string {
@@ -689,7 +702,7 @@ func (p *queuePruneBatchesCommand) Flags(flags *flag.FlagSet) {
 	flags.IntVar(&p.cancelled, "cancelled", 0, "Also delete cancelled batches created more than this many `HOURS` ago")
 }
 
-func (p *queuePruneBatchesCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (p *queuePruneBatchesCommand) Run(ctx context.Context, c *console.Console) error {
 	ago := func(hours int) time.Time { return time.Now().Add(-time.Duration(hours) * time.Hour) }
 	deleted, err := queue.From(ctx).PruneBatches(ctx, ago(p.hours), queue.PruneFinished)
 	if err == nil && p.unfinished > 0 {

@@ -325,12 +325,11 @@ package seeders
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 
 	"app/database/factories"
 )
 
-func users(ctx context.Context, app *laravel.App) error {
+func users(ctx context.Context) error {
 	_, err := factories.User.Has("posts", 3, factories.Post).CreateMany(ctx, 10)
 
 	return err

@@ -215,7 +215,7 @@ Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) d
 <a name="creating-jobs"></a>
 ## Creating jobs
 
-A job is a struct with a method `Handle(ctx context.Context, app *laravel.App) error`. Put your jobs in the skeleton's `jobs` package, and list a value of each job type in `jobs.All`, so a worker can find a job's type when it runs. `make:job` writes a new job and adds it to the list:
+A job is a struct with a method `Handle(ctx context.Context) error`. Put your jobs in the skeleton's `jobs` package, and list a value of each job type in `jobs.All`, so a worker can find a job's type when it runs. `make:job` writes a new job and adds it to the list:
 
 ```shell
 go run . make:job ProcessPodcast
@@ -230,7 +230,6 @@ package jobs
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/model"
 
 	"app/models"
@@ -240,7 +239,7 @@ type ProcessPodcast struct {
 	PodcastID int64
 }
 
-func (j ProcessPodcast) Handle(ctx context.Context, app *laravel.App) error {
+func (j ProcessPodcast) Handle(ctx context.Context) error {
 	podcast, err := model.Find[models.Podcast](ctx, j.PodcastID)
 	if err != nil {
 		return err
@@ -266,7 +265,7 @@ var All = []any{
 
 The queue stores the job's exported fields as JSON until a worker runs it, so a job carries plain data and [models](#models-in-jobs), not database connections or open files. Here, the job carries the podcast's ID and reads the podcast when it runs, so it sees the row as it is then, not as it was when you dispatched the job. A `json` tag renames a field, and `json:"-"` leaves one out.
 
-`Handle` receives the `*laravel.App`, so it reaches the database, the cache, the queue, and your configuration as a command does.
+`Handle`'s `ctx` carries the application, so the job reaches the database, the cache, the queue, and your configuration through it, as a command does.
 
 <a name="models-in-jobs"></a>
 ### Models in jobs
@@ -280,7 +279,6 @@ package jobs
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 
 	"app/models"
 )
@@ -289,7 +287,7 @@ type SendWelcomeEmail struct {
 	User models.User `queue:"model"`
 }
 
-func (j SendWelcomeEmail) Handle(ctx context.Context, app *laravel.App) error {
+func (j SendWelcomeEmail) Handle(ctx context.Context) error {
 	// Send the welcome email to j.User.Email...
 
 	return nil
@@ -328,7 +326,6 @@ package jobs
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 
 	"app/services"
 )
@@ -337,7 +334,7 @@ type ChargeInvoice struct {
 	InvoiceID int64
 }
 
-func (j ChargeInvoice) Handle(ctx context.Context, app *laravel.App) error {
+func (j ChargeInvoice) Handle(ctx context.Context) error {
 	return services.From(ctx).Billing.Charge(ctx, j.InvoiceID)
 }
 ```
@@ -373,7 +370,7 @@ func (j UpdateSearchIndex) DebounceID() string {
 	return strconv.FormatInt(j.PostID, 10)
 }
 
-func (j UpdateSearchIndex) Handle(ctx context.Context, app *laravel.App) error {
+func (j UpdateSearchIndex) Handle(ctx context.Context) error {
 	// Update the post's search index...
 
 	return nil
@@ -539,7 +536,7 @@ The worker counts each job's errors in your [cache](cache.md), so use a store th
 `queue.AttemptOf(ctx)` describes the current run. `Number()` counts the runs, starting at 1, and `ID()` is the ID that the dispatch returned:
 
 ```go
-func (j ProcessPodcast) Handle(ctx context.Context, app *laravel.App) error {
+func (j ProcessPodcast) Handle(ctx context.Context) error {
 	attempt := queue.AttemptOf(ctx)
 	slog.InfoContext(ctx, "processing podcast", "id", attempt.ID(), "run", attempt.Number())
 
@@ -561,7 +558,7 @@ func (ProcessPodcast) JobOptions() queue.Options {
 	return queue.Options{RetryFor: time.Hour}
 }
 
-func (j ProcessPodcast) Handle(ctx context.Context, app *laravel.App) error {
+func (j ProcessPodcast) Handle(ctx context.Context) error {
 	podcast, err := model.Find[models.Podcast](ctx, j.PodcastID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -590,7 +587,7 @@ Any other error fails the run, and the worker retries the job if its options all
 When a job fails for good, you may want to tell the user or undo work the job had started. To do that, add a `Failed` method next to `Handle`. It receives the error. This job records the error on its podcast, so the app can show the podcast's owner what went wrong:
 
 ```go
-func (j ProcessPodcast) Failed(ctx context.Context, app *laravel.App, err error) error {
+func (j ProcessPodcast) Failed(ctx context.Context, err error) error {
 	_, updateErr := db.Table("podcasts").Where("id", "=", j.PodcastID).
 		Update(ctx, db.Values{"failure": err.Error()})
 
@@ -639,12 +636,12 @@ type SendNewsletter struct {
 	UserID int64
 }
 
-func (SendNewsletter) Middleware(app *laravel.App) []queue.Middleware {
+func (SendNewsletter) Middleware() []queue.Middleware {
 	return []queue.Middleware{SkipUnverifiedUsers, MailRateLimit}
 }
 ```
 
-`Middleware` receives the application, as `Handle` does. A middleware may also return `queue.Delete()` or `queue.Fail(err)` instead of calling `next`, and it may handle the error that `next` returns, such as by releasing the job instead of failing it.
+Each middleware runs with the job's `ctx`, so it reaches the application as `Handle` does. A middleware may also return `queue.Delete()` or `queue.Fail(err)` instead of calling `next`, and it may handle the error that `next` returns, such as by releasing the job instead of failing it.
 
 <a name="job-chains"></a>
 ## Job chains
@@ -682,7 +679,7 @@ Make each job in a chain safe to run twice. If a job succeeds but the worker can
 A running job may add jobs to its chain through its attempt. `PrependToChain` runs jobs next, and `AppendToChain` runs jobs at the end of the chain:
 
 ```go
-func (j ProcessPodcast) Handle(ctx context.Context, app *laravel.App) error {
+func (j ProcessPodcast) Handle(ctx context.Context) error {
 	// ...
 
 	attempt := queue.AttemptOf(ctx)
@@ -706,7 +703,7 @@ type PodcastFailed struct {
 	PodcastID int64
 }
 
-func (c PodcastFailed) Catch(ctx context.Context, app *laravel.App, batch *queue.Batch, err error) error {
+func (c PodcastFailed) Catch(ctx context.Context, batch *queue.Batch, err error) error {
 	_, updateErr := db.Table("podcasts").Where("id", "=", c.PodcastID).
 		Update(ctx, db.Values{"failure": err.Error()})
 
@@ -816,13 +813,13 @@ type ImportFinished struct {
 	ImportID int64
 }
 
-func (c ImportFinished) Then(ctx context.Context, app *laravel.App, batch *queue.Batch) error {
+func (c ImportFinished) Then(ctx context.Context, batch *queue.Batch) error {
 	_, err := db.Table("imports").Where("id", "=", c.ImportID).Update(ctx, db.Values{"completed": true})
 
 	return err
 }
 
-func (c ImportFinished) Catch(ctx context.Context, app *laravel.App, batch *queue.Batch, err error) error {
+func (c ImportFinished) Catch(ctx context.Context, batch *queue.Batch, err error) error {
 	_, updateErr := db.Table("imports").Where("id", "=", c.ImportID).Update(ctx, db.Values{"failure": err.Error()})
 
 	return updateErr
@@ -859,7 +856,7 @@ _, err := queue.NewChain(
 A job of a batch may add jobs to its batch through its attempt. For a large import, the handler may dispatch a batch of one job that splits the file, rather than reading the file to build every job up front:
 
 ```go
-func (j SplitImport) Handle(ctx context.Context, app *laravel.App) error {
+func (j SplitImport) Handle(ctx context.Context) error {
 	var total int64
 	if err := db.Table("imports").Where("id", "=", j.ImportID).Value(ctx, "total_rows", &total); err != nil {
 		return err
@@ -918,7 +915,7 @@ go run . queue:retry-batch 01a1cd68-56b9-78a0-97cb-35ffb6a41b05
 The batches tables keep every batch until you delete it. `queue:prune-batches` deletes the batches that finished more than 24 hours ago, and `--hours` keeps them longer. [Schedule](scheduling.md) it to run daily, in `commands/schedule.go`:
 
 ```go
-func Schedule(s *schedule.Schedule, app *laravel.App) {
+func Schedule(ctx context.Context, s *schedule.Schedule) {
 	s.Command("queue:prune-batches --hours=48").Daily()
 }
 ```
@@ -1068,7 +1065,7 @@ go run . queue:clear database --queue=emails
 The worker dispatches a `queue.JobProcessed` [event](events.md) after each run of a job, with its `Outcome` and `Duration`, and a `queue.JobFailed` after a job fails for good, with its `Err`. Both hold the job's `ID`, `Name`, `Connection`, `Queue`, and `Attempt` in `Job`. Listen for them to report failures to a service of your own, or to record how long jobs take:
 
 ```go
-func ReportFailedJob(ctx context.Context, app *laravel.App, e queue.JobFailed) error {
+func ReportFailedJob(ctx context.Context, e queue.JobFailed) error {
 	slog.ErrorContext(ctx, "A job failed for good.", "job", e.Job.Name, "id", e.Job.ID, "error", e.Err)
 
 	return nil
@@ -1197,7 +1194,7 @@ queued.AssertBatched(func(batch queue.Batched) bool {
 })
 ```
 
-The batch also holds its `Then`, `Catch`, and `Finally` callbacks, and `AllowFailures`. `queued.AssertNothingBatched()` checks that no batch was dispatched. Test a callback by calling its method with `client.App()` and a `*queue.Batch` you build.
+The batch also holds its `Then`, `Catch`, and `Finally` callbacks, and `AllowFailures`. `queued.AssertNothingBatched()` checks that no batch was dispatched. Test a callback by calling its method with `client.Context()` and a `*queue.Batch` you build.
 
 To test a job that adds jobs to its chain or batch, run it with `client.Attempt`, with `queuetest.InBatch()` for a batch. The result's `Chained` and `AddedToBatch` list the jobs it added, without running them, and `AssertBatchCancelled` checks that it cancelled its batch.
 

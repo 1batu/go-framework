@@ -76,7 +76,6 @@ package commands
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/process"
 )
@@ -87,7 +86,7 @@ type Deploy struct{}
 func (*Deploy) Name() string        { return "deploy" }
 func (*Deploy) Description() string { return "Pull the latest code" }
 
-func (*Deploy) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (*Deploy) Run(ctx context.Context, c *console.Console) error {
 	_, err := process.EnsureSuccessful().Run(ctx, "git", "pull")
 
 	return err
@@ -208,7 +207,7 @@ res, err := process.Input("Taylor\nAbigail\n").Run(r, "wc", "-l")
 A long build or import may take minutes, and you may want to show its progress as it goes, such as in a [console command](console.md). Give `Stdout` and `Stderr` a writer, and the runner writes the process's output to it as the process writes it. This command shows a build's output in the terminal:
 
 ```go
-func (*Build) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (*Build) Run(ctx context.Context, c *console.Console) error {
 	_, err := process.Stdout(c.Stdout()).
 		Stderr(c.Stderr()).
 		Timeout(10*time.Minute).

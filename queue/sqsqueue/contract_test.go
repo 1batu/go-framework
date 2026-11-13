@@ -111,7 +111,7 @@ func noted(key string) []string {
 
 type noteJob struct{ Key, Note string }
 
-func (j noteJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j noteJob) Handle(ctx context.Context) error {
 	note(j.Key, j.Note)
 	return nil
 }
@@ -120,12 +120,12 @@ type failingJob struct{ Key string }
 
 func (failingJob) JobOptions() queue.Options { return queue.Options{Tries: 1} }
 
-func (j failingJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j failingJob) Handle(ctx context.Context) error {
 	note(j.Key, "ran")
 	return errors.New("the invoice service is down")
 }
 
-func (j failingJob) Failed(ctx context.Context, app *laravel.App, err error) error {
+func (j failingJob) Failed(ctx context.Context, err error) error {
 	note(j.Key, "failed")
 	return nil
 }

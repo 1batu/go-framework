@@ -158,7 +158,6 @@ import (
 	"fmt"
 	"time"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
 )
@@ -175,7 +174,7 @@ func (p *PrunePosts) Flags(flags *flag.FlagSet) {
 	flags.IntVar(&p.days, "days", 30, "Delete drafts last edited more than this many `days` ago")
 }
 
-func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
 	cutoff := time.Now().AddDate(0, 0, -p.days)
 
 	deleted, err := db.Table("posts").WhereNull("published_at").Where("updated_at", "<", cutoff).Delete(ctx)
@@ -196,7 +195,7 @@ go run . posts:prune --days=90
 go run . posts:prune --help
 ```
 
-`Run` receives the application, so `app.Config()` gives the command what the request's methods give a handler. Its `ctx` carries the application's database, so queries and models run with it, as they do with `r` in a handler. `services.From(ctx)` returns your application's own [services](structure.md#the-services-directory), such as a payment provider's client. A command has no HTTP request, so it has no session or cookies. The `*console.Console` writes the command's [output](#writing-output) and asks its [questions](#prompting-for-input).
+`Run`'s `ctx` carries the application, as `r` does in a handler, so `config.From(ctx)` returns your configuration, and queries and models run with it on the application's database. `services.From(ctx)` returns your application's own [services](structure.md#the-services-directory), such as a payment provider's client. A command has no HTTP request, so it has no session or cookies. The `*console.Console` writes the command's [output](#writing-output) and asks its [questions](#prompting-for-input).
 
 <a name="arguments-and-options"></a>
 ### Arguments and options
@@ -216,7 +215,7 @@ func (*PublishPosts) Arguments() []laravel.Argument {
 	return []laravel.Argument{{Name: "ID", Description: "The IDs of the posts to publish", Required: true, Many: true}}
 }
 
-func (*PublishPosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (*PublishPosts) Run(ctx context.Context, c *console.Console) error {
 	_, err := db.Table("posts").WhereIn("id", c.Args).Update(ctx, db.Values{"published_at": time.Now()})
 
 	return err
@@ -331,7 +330,7 @@ go run . users:import --quiet
 Some commands need answers from the person running them, such as the name and email of a user to create. `Ask` asks a question, `Secret` asks for input that isn't shown as it's typed, such as a password, and `Confirm` asks a yes or no question:
 
 ```go
-func (*CreateUser) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (*CreateUser) Run(ctx context.Context, c *console.Console) error {
 	name, err := c.Ask(ctx, "What is the user's name?", console.Required())
 	if err != nil {
 		return err
@@ -413,7 +412,7 @@ When a deploy script or a cron job runs your command, nobody is there to answer 
 When a command works through thousands of rows, a progress bar tells the person running it how far along it is. Show a progress bar when you know how much work there is, or a spinner when you don't. This command deletes every stale draft, advancing the bar after each one:
 
 ```go
-func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
 	drafts, err := model.Query[models.Post]().WhereNull("published_at").Get(ctx)
 	if err != nil {
 		return err
@@ -457,7 +456,7 @@ A command that returns an error wrapping the context's error, such as a query th
 To stop between pieces of work, check `ctx.Err()` before each one. This command imports a list of users and stops after the user it's on:
 
 ```go
-func (i *ImportUsers) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (i *ImportUsers) Run(ctx context.Context, c *console.Console) error {
 	users, err := readUsers(i.file)
 	if err != nil {
 		return err
@@ -487,7 +486,7 @@ Here, `readUsers` is your application's own code, which returns a `db.Values` fo
 Some commands never finish on their own. A command that fetches your feeds every five minutes runs until you stop it, as `serve` does. Wait for the context with `select`, and return when it ends:
 
 ```go
-func (*WatchFeeds) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (*WatchFeeds) Run(ctx context.Context, c *console.Console) error {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 
@@ -519,7 +518,7 @@ When the work only needs to happen on a timetable, [schedule](scheduling.md) it 
 A command may start [background work](context.md#background-work) with `laravel.Background` and its `ctx`, as a handler starts it with `r.Background`. When the command returns, Laravel waits for the work before the process exits. This `posts:announce` command tells a webhook about a post in the background, and reports back right away:
 
 ```go
-func (a *AnnouncePost) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (a *AnnouncePost) Run(ctx context.Context, c *console.Console) error {
 	laravel.Background(ctx, func(ctx context.Context) error {
 		return webhooks.PostPublished(ctx, a.post)
 	})

@@ -212,7 +212,7 @@ func TestFakeS3Disks(t *testing.T) {
 
 type archiveReport struct{}
 
-func (archiveReport) Handle(ctx context.Context, _ *laravel.App) error {
+func (archiveReport) Handle(ctx context.Context) error {
 	return storage.From(ctx).Put(ctx, "reports/job.csv", []byte("from the job"))
 }
 

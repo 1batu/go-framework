@@ -185,7 +185,7 @@ func TestTheMailFakeRecordsQueuedEmailThroughTheFailoverMailer(t *testing.T) {
 
 type welcomeJob struct{ Email string }
 
-func (j welcomeJob) Handle(ctx context.Context, _ *laravel.App) error {
+func (j welcomeJob) Handle(ctx context.Context) error {
 	return mail.To(mail.Address{Email: j.Email}).Send(ctx, orderShipped{Order: 7})
 }
 

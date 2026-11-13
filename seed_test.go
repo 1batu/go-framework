@@ -13,8 +13,8 @@ import (
 	"github.com/laravel/go-framework/db/sqlite"
 )
 
-func insertUser(name string) func(ctx context.Context, app *App) error {
-	return func(ctx context.Context, app *App) error {
+func insertUser(name string) func(ctx context.Context) error {
+	return func(ctx context.Context) error {
 		return db.Table("users").Insert(ctx, db.Values{"name": name})
 	}
 }
@@ -85,8 +85,8 @@ func TestASeederThatFailsKeepsNothingTheRunWrote(t *testing.T) {
 	failed := errors.New("the import feed is down")
 	seeders := []Seeder{
 		{Name: "admins", Run: insertUser("Taylor")},
-		{Name: "imports", Run: func(ctx context.Context, app *App) error {
-			if err := insertUser("Imported")(ctx, app); err != nil {
+		{Name: "imports", Run: func(ctx context.Context) error {
+			if err := insertUser("Imported")(ctx); err != nil {
 				return err
 			}
 			return failed
@@ -105,21 +105,15 @@ func TestASeederThatFailsKeepsNothingTheRunWrote(t *testing.T) {
 	}
 }
 
-func TestASeederReceivesTheApplication(t *testing.T) {
-	var received *App
-	seeders := []Seeder{{Name: "admins", Run: func(ctx context.Context, app *App) error {
-		received = app
-
-		return insertUser(config.From(ctx).App.Name)(ctx, app)
+func TestASeederRunsInTheApplicationsContext(t *testing.T) {
+	seeders := []Seeder{{Name: "admins", Run: func(ctx context.Context) error {
+		return insertUser(config.From(ctx).App.Name)(ctx)
 	}}}
 	app := seedingApp(t, t.TempDir(), config.Local, seeders)
 	if _, _, err := runCommand(t, app, "migrate", "--seed"); err != nil {
 		t.Fatal(err)
 	}
 
-	if received != app {
-		t.Errorf("the seeder received %p, want the application %p", received, app)
-	}
 	if names := userNames(t, app.Context(t.Context())); len(names) != 1 || names[0] != app.Config().App.Name {
 		t.Errorf("the seeder wrote the users %v, want the application's name", names)
 	}

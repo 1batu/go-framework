@@ -30,20 +30,20 @@ func (a *App) commands(program string) []Command {
 	all.commands = append([]Command{
 		&helpCommand{all},
 		&listCommand{all},
-		&serveCommand{},
-		&routeListCommand{},
-		&keyGenerateCommand{},
-		&cacheClearCommand{},
-		&migrateCommand{},
-		&migrateCommand{fresh: true},
-		&migrateStatusCommand{},
-		&dbSeedCommand{},
-		&makeMigrationCommand{},
-		&makeCommandCommand{},
-		&makeFactoryCommand{},
-		&makeJobCommand{},
-		&featurePurgeCommand{},
-	}, slices.Concat(queueCommands(), scheduleCommands(), a.ownCommands)...)
+		&serveCommand{app: a},
+		&routeListCommand{app: a},
+		&keyGenerateCommand{app: a},
+		&cacheClearCommand{app: a},
+		&migrateCommand{app: a},
+		&migrateCommand{app: a, fresh: true},
+		&migrateStatusCommand{app: a},
+		&dbSeedCommand{app: a},
+		&makeMigrationCommand{app: a},
+		&makeCommandCommand{app: a},
+		&makeFactoryCommand{app: a},
+		&makeJobCommand{app: a},
+		&featurePurgeCommand{app: a},
+	}, slices.Concat(a.queueCommands(), a.scheduleCommands(), a.ownCommands)...)
 
 	return all.commands
 }
@@ -63,7 +63,7 @@ func (*helpCommand) Arguments() []Argument {
 	return []Argument{{Name: "COMMAND", Description: "The command to describe; omit it to list all commands"}}
 }
 
-func (h *helpCommand) Run(_ context.Context, _ *App, c *console.Console) error {
+func (h *helpCommand) Run(_ context.Context, c *console.Console) error {
 	colors := terminal.Detect(c.Stdout())
 	if len(c.Args) == 0 {
 		c.Line(listing(h.program, h.commands, colors))
@@ -86,13 +86,15 @@ type listCommand struct{ *commandList }
 func (*listCommand) Name() string        { return "list" }
 func (*listCommand) Description() string { return "List the available commands" }
 
-func (l *listCommand) Run(_ context.Context, _ *App, c *console.Console) error {
+func (l *listCommand) Run(_ context.Context, c *console.Console) error {
 	c.Line(listing(l.program, l.commands, terminal.Detect(c.Stdout())))
 
 	return nil
 }
 
 type serveCommand struct {
+	app *App
+
 	host string
 	// port is nil unless --port is given, since 0 picks a free port.
 	port *int
@@ -118,17 +120,19 @@ func (s *serveCommand) Flags(flags *flag.FlagSet) {
 	})
 }
 
-func (s *serveCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	server := app.Config().Server
+func (s *serveCommand) Run(ctx context.Context, c *console.Console) error {
+	server := s.app.Config().Server
 	port := server.Port
 	if s.port != nil {
 		port = *s.port
 	}
 
-	return app.serve(ctx, net.JoinHostPort(cmp.Or(s.host, server.Host), strconv.Itoa(port)), c)
+	return s.app.serve(ctx, net.JoinHostPort(cmp.Or(s.host, server.Host), strconv.Itoa(port)), c)
 }
 
 type routeListCommand struct {
+	app *App
+
 	filter                 routeFilter
 	asJSON, withMiddleware bool
 }
@@ -145,11 +149,13 @@ func (r *routeListCommand) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&r.withMiddleware, "middleware", false, "Show each route's middleware under its handler")
 }
 
-func (r *routeListCommand) Run(_ context.Context, app *App, c *console.Console) error {
-	return app.listRoutes(c, r.filter, r.asJSON, r.withMiddleware)
+func (r *routeListCommand) Run(_ context.Context, c *console.Console) error {
+	return r.app.listRoutes(c, r.filter, r.asJSON, r.withMiddleware)
 }
 
 type keyGenerateCommand struct {
+	app *App
+
 	show, force bool
 }
 
@@ -161,17 +167,17 @@ func (k *keyGenerateCommand) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&k.force, "force", false, "Replace an existing key, making previously encrypted data unreadable")
 }
 
-func (k *keyGenerateCommand) Run(_ context.Context, app *App, c *console.Console) error {
-	return app.generateKey(c, k.show, k.force)
+func (k *keyGenerateCommand) Run(_ context.Context, c *console.Console) error {
+	return k.app.generateKey(c, k.show, k.force)
 }
 
-type cacheClearCommand struct{}
+type cacheClearCommand struct{ app *App }
 
 func (*cacheClearCommand) Name() string        { return "cache:clear" }
 func (*cacheClearCommand) Description() string { return "Clear the application cache" }
 
-func (*cacheClearCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	return app.clearCache(ctx, c)
+func (cmd *cacheClearCommand) Run(ctx context.Context, c *console.Console) error {
+	return cmd.app.clearCache(ctx, c)
 }
 
 // routeFilter is what route:list's options keep. Empty fields keep every

@@ -34,7 +34,7 @@ func (j receiptJob) ShouldQueue() bool { return !strings.HasPrefix(j.Name, "Skip
 
 func (receiptJob) JobOptions() queue.Options { return queue.Options{Queue: "emails"} }
 
-func (j receiptJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j receiptJob) Handle(ctx context.Context) error {
 	note(j.Key, fmt.Sprintf("receipt %d for %s", j.OrderID, j.Name))
 	if strings.HasPrefix(j.Name, "Fail") {
 		return errors.New("the mail server is down")
@@ -43,7 +43,7 @@ func (j receiptJob) Handle(ctx context.Context, app *laravel.App) error {
 	return nil
 }
 
-func (j receiptJob) Failed(ctx context.Context, app *laravel.App, err error) error {
+func (j receiptJob) Failed(ctx context.Context, err error) error {
 	note(j.Key, "failed: "+err.Error())
 	return nil
 }
@@ -113,7 +113,7 @@ func TestQueueSettingsOnListenersThatCantUseThemStopTheApplication(t *testing.T)
 		Config: laraveltest.Config(),
 		Env:    config.NewEnv(nil),
 		Listeners: []laravel.Listener{
-			laravel.Listen(func(context.Context, *laravel.App, orderPlaced) error { return nil }).Delay(time.Minute),
+			laravel.Listen(func(context.Context, orderPlaced) error { return nil }).Delay(time.Minute),
 			laravel.ListenQueued(queueReceipt(t.Name())).Connection("reports"),
 		},
 	})
@@ -208,11 +208,11 @@ func TestTheWorkersQueueEventsReachTheApplicationsListeners(t *testing.T) {
 			Drivers: databaseDrivers,
 			Listeners: []laravel.Listener{
 				laravel.ListenQueued(queueReceipt(key)),
-				laravel.Listen(func(_ context.Context, _ *laravel.App, e queue.JobProcessed) error {
+				laravel.Listen(func(_ context.Context, e queue.JobProcessed) error {
 					note(key, fmt.Sprintf("processed %s on %s: %s", e.Job.Name, e.Job.Queue, e.Outcome))
 					return nil
 				}),
-				laravel.Listen(func(_ context.Context, _ *laravel.App, e queue.JobFailed) error {
+				laravel.Listen(func(_ context.Context, e queue.JobFailed) error {
 					note(key, fmt.Sprintf("job failed: %v", e.Err))
 					return nil
 				}),

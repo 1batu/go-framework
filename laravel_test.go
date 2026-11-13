@@ -171,7 +171,7 @@ type userLink struct{}
 func (userLink) Name() string        { return "users:link" }
 func (userLink) Description() string { return "Print the URL to user 7" }
 
-func (userLink) Run(ctx context.Context, _ *laravel.App, c *console.Console) error {
+func (userLink) Run(ctx context.Context, c *console.Console) error {
 	link, err := urls.Route(ctx, "users.show", "user", 7)
 	c.Line(link)
 

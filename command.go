@@ -146,7 +146,7 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 	c.Args = rest
 
 	ctx, span := a.startCommandSpan(ctx, command)
-	err = command.Run(ctx, a, c)
+	err = command.Run(ctx, c)
 	a.waitForBackground(ctx, c.Warnf)
 	endCommandSpan(span, err)
 
@@ -168,7 +168,7 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 //		flags.IntVar(&p.days, "days", 30, "Delete drafts last edited more than this many `days` ago")
 //	}
 //
-//	func (p *PrunePosts) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+//	func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
 //		deleted, err := db.Table("posts").WhereNull("published_at").
 //			Where("updated_at", "<", time.Now().AddDate(0, 0, -p.days)).Delete(ctx)
 //		c.Successf("Deleted %d drafts.", deleted)
@@ -205,7 +205,7 @@ type Command interface {
 	// except a [console.ExitError], which exits with its code, and one
 	// that wraps the context's error after a signal, which exits with
 	// status 130 and prints nothing.
-	Run(ctx context.Context, app *App, c *console.Console) error
+	Run(ctx context.Context, c *console.Console) error
 }
 
 // An Argument is one of a command's arguments, as its help describes it.

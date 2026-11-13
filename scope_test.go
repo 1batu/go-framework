@@ -37,7 +37,7 @@ var recorded = map[string]*scopes{}
 
 type scopedJob struct{ Key string }
 
-func (j scopedJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j scopedJob) Handle(ctx context.Context) error {
 	recorded[j.Key].record(ctx, "job")
 
 	return nil
@@ -50,7 +50,7 @@ type scopedCommand struct{ s *scopes }
 func (scopedCommand) Name() string        { return "scope:check" }
 func (scopedCommand) Description() string { return "Record the command's application" }
 
-func (c scopedCommand) Run(ctx context.Context, app *laravel.App, _ *console.Console) error {
+func (c scopedCommand) Run(ctx context.Context, _ *console.Console) error {
 	c.s.record(ctx, "command")
 
 	return nil
@@ -88,18 +88,19 @@ func TestEveryEntryPointCarriesTheApplication(t *testing.T) {
 				return web.NoContent()
 			})
 		}},
-		Listeners: []laravel.Listener{laravel.Listen(func(ctx context.Context, _ *laravel.App, _ scopedEvent) error {
+		Listeners: []laravel.Listener{laravel.Listen(func(ctx context.Context, _ scopedEvent) error {
 			s.record(ctx, "listener")
 
 			return nil
 		})},
 		Commands: []laravel.Command{scopedCommand{s}},
-		Seeders: []laravel.Seeder{{Name: "scoped", Run: func(ctx context.Context, _ *laravel.App) error {
+		Seeders: []laravel.Seeder{{Name: "scoped", Run: func(ctx context.Context) error {
 			s.record(ctx, "seeder")
 
 			return nil
 		}}},
-		Schedule: func(sch *schedule.Schedule, _ *laravel.App) {
+		Schedule: func(ctx context.Context, sch *schedule.Schedule) {
+			s.record(ctx, "schedule")
 			sch.Call("scope-check", func(ctx context.Context) error {
 				s.record(ctx, "scheduled task")
 
@@ -116,7 +117,7 @@ func TestEveryEntryPointCarriesTheApplication(t *testing.T) {
 	client.Attempt(scopedJob{Key: t.Name()}).AssertSucceeded()
 	s.record(client.Context(), "client")
 
-	want := []string{"background", "client", "command", "handler", "job", "listener", "on finish", "scheduled task", "seeder"}
+	want := []string{"background", "client", "command", "handler", "job", "listener", "on finish", "schedule", "scheduled task", "seeder"}
 	if got := slices.Sorted(func(yield func(string) bool) {
 		for entry, name := range s.seen {
 			if name == "Scoped" && !yield(entry) {

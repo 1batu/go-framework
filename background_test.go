@@ -123,7 +123,7 @@ func TestCommandsWaitForTheirBackgroundWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var done atomic.Bool
 		app, _ := backgroundApp(t, nil, func(options *Options) {
-			options.Commands = []Command{&testCommand{name: "posts:announce", run: func(ctx context.Context, app *App, c *console.Console) error {
+			options.Commands = []Command{&testCommand{name: "posts:announce", run: func(ctx context.Context, c *console.Console) error {
 				Background(ctx, func(ctx context.Context) error {
 					time.Sleep(time.Second)
 					done.Store(true)
@@ -148,7 +148,7 @@ func TestCommandsCutOffBackgroundWorkAtTheShutdownTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cause := make(chan error, 1)
 		app, logs := backgroundApp(t, nil, func(options *Options) {
-			options.Commands = []Command{&testCommand{name: "posts:announce", run: func(ctx context.Context, app *App, c *console.Console) error {
+			options.Commands = []Command{&testCommand{name: "posts:announce", run: func(ctx context.Context, c *console.Console) error {
 				Background(ctx, func(ctx context.Context) error {
 					<-ctx.Done()
 					cause <- context.Cause(ctx)
@@ -204,7 +204,7 @@ func TestServeWaitsForBackgroundWorkAndRunsShutdownTicks(t *testing.T) {
 			return web.Text("counted")
 		})
 	}, func(options *Options) {
-		options.Ticks = []Tick{{Name: "flush-view-counts", Every: time.Hour, RunOnShutdown: true, Run: func(ctx context.Context, app *App) error {
+		options.Ticks = []Tick{{Name: "flush-view-counts", Every: time.Hour, RunOnShutdown: true, Run: func(ctx context.Context) error {
 			record("tick")
 
 			return nil
@@ -243,7 +243,7 @@ func TestTicksRunAtTheirInterval(t *testing.T) {
 
 		app, logs := backgroundApp(t, nil, func(options *Options) {
 			options.Ticks = []Tick{
-				{Name: "flush-view-counts", Every: 10 * time.Second, Run: func(ctx context.Context, app *App) error {
+				{Name: "flush-view-counts", Every: 10 * time.Second, Run: func(ctx context.Context) error {
 					mu.Lock()
 					defer mu.Unlock()
 					at = append(at, "flush@"+time.Since(start).String())
@@ -251,7 +251,7 @@ func TestTicksRunAtTheirInterval(t *testing.T) {
 
 					return errors.New("the counts table is locked")
 				}},
-				{Name: "refresh-flags", Every: time.Minute, Immediately: true, Run: func(ctx context.Context, app *App) error {
+				{Name: "refresh-flags", Every: time.Minute, Immediately: true, Run: func(ctx context.Context) error {
 					mu.Lock()
 					defer mu.Unlock()
 					at = append(at, "refresh@"+time.Since(start).String()+" for "+config.From(ctx).App.Name)
@@ -290,7 +290,7 @@ func TestTickJitterStaysWithinItsBounds(t *testing.T) {
 }
 
 func TestTicksThatCantRunStopTheApplication(t *testing.T) {
-	run := func(context.Context, *App) error { return nil }
+	run := func(context.Context) error { return nil }
 	t.Chdir(t.TempDir())
 	cfg := config.Default()
 	_, err := New(Options{Config: cfg, Ticks: []Tick{

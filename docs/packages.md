@@ -413,7 +413,7 @@ app.Seeders(laravel.Seeder{Name: "billing:plans", Run: seedPlans})
 <a name="commands"></a>
 ## Commands
 
-Add [commands](console.md#writing-commands) with `app.Commands`. A command's `Run` receives the application, so it reads the same configuration and database as your routes. Give the command a field for what it needs from your package, such as the quotes:
+Add [commands](console.md#writing-commands) with `app.Commands`. A command's `Run` receives a `ctx` that carries the application, so it reads the same configuration and database as your routes. Give the command a field for what it needs from your package, such as the quotes:
 
 ```go
 // ListQuotes lists every inspiring quote.
@@ -424,7 +424,7 @@ type ListQuotes struct {
 func (*ListQuotes) Name() string        { return "inspire:list" }
 func (*ListQuotes) Description() string { return "List every inspiring quote" }
 
-func (l *ListQuotes) Run(ctx context.Context, app *laravel.App, c *console.Console) error {
+func (l *ListQuotes) Run(ctx context.Context, c *console.Console) error {
 	for _, quote := range l.quotes.all {
 		c.Line(quote)
 	}
@@ -450,8 +450,8 @@ A package may do its work outside a request too, such as emailing a quote of the
 // SendDailyQuote emails the quote of the day to subscribers.
 type SendDailyQuote struct{}
 
-func (SendDailyQuote) Handle(ctx context.Context, app *laravel.App) error {
-	quote := From(app).Random()
+func (SendDailyQuote) Handle(ctx context.Context) error {
+	quote := From(ctx).Random()
 
 	// Email the quote...
 	_ = quote
@@ -462,7 +462,7 @@ func (SendDailyQuote) Handle(ctx context.Context, app *laravel.App) error {
 func (q *Quotes) Register(app *laravel.Registrar) error {
 	app.Services(q)
 	app.Jobs(SendDailyQuote{})
-	app.Schedule(func(s *schedule.Schedule, app *laravel.App) {
+	app.Schedule(func(ctx context.Context, s *schedule.Schedule) {
 		s.Job(SendDailyQuote{}).DailyAt("08:00")
 	})
 

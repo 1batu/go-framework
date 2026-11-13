@@ -25,7 +25,7 @@ import (
 
 // buildSchedule builds the application's schedule from the packages' and
 // its own schedule functions, and checks every task.
-func (a *App) buildSchedule(define ...func(s *schedule.Schedule, app *App)) error {
+func (a *App) buildSchedule(define ...func(ctx context.Context, s *schedule.Schedule)) error {
 	var names []string
 	for _, command := range a.commands("") {
 		names = append(names, command.Name())
@@ -45,9 +45,10 @@ func (a *App) buildSchedule(define ...func(s *schedule.Schedule, app *App)) erro
 			return err
 		},
 	})
+	ctx := a.Context(context.Background())
 	for _, define := range define {
 		if define != nil {
-			define(a.schedule, a)
+			define(ctx, a.schedule)
 		}
 	}
 
@@ -90,17 +91,17 @@ func (a *App) runScheduledCommand(ctx context.Context, args []string, output io.
 	return 0, err
 }
 
-func scheduleCommands() []Command {
-	return []Command{&scheduleRunCommand{}, &scheduleWorkCommand{}, &scheduleListCommand{}, &scheduleClearCacheCommand{}}
+func (a *App) scheduleCommands() []Command {
+	return []Command{&scheduleRunCommand{app: a}, &scheduleWorkCommand{app: a}, &scheduleListCommand{app: a}, &scheduleClearCacheCommand{app: a}}
 }
 
-type scheduleRunCommand struct{}
+type scheduleRunCommand struct{ app *App }
 
 func (*scheduleRunCommand) Name() string        { return "schedule:run" }
 func (*scheduleRunCommand) Description() string { return "Run the scheduled tasks that are due" }
 
-func (*scheduleRunCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	return app.runSchedule(ctx, c, false)
+func (s *scheduleRunCommand) Run(ctx context.Context, c *console.Console) error {
+	return s.app.runSchedule(ctx, c, false)
 }
 
 // runSchedule runs the tasks due in the current minute, and prints each
@@ -131,13 +132,13 @@ func (a *App) runSchedule(ctx context.Context, c *console.Console, quietWhenIdle
 	return nil
 }
 
-type scheduleWorkCommand struct{}
+type scheduleWorkCommand struct{ app *App }
 
 func (*scheduleWorkCommand) Name() string        { return "schedule:work" }
 func (*scheduleWorkCommand) Description() string { return "Run the scheduled tasks every minute" }
 func (*scheduleWorkCommand) LongRunning() bool   { return true }
 
-func (*scheduleWorkCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (cmd *scheduleWorkCommand) Run(ctx context.Context, c *console.Console) error {
 	c.Info("Running scheduled tasks every minute. Press Ctrl+C to stop.")
 
 	var runs sync.WaitGroup
@@ -153,11 +154,13 @@ func (*scheduleWorkCommand) Run(ctx context.Context, app *App, c *console.Consol
 		// A run with a sub-minute task lasts the whole minute, so the next
 		// minute's run starts alongside it. Each run stops starting tasks
 		// once ctx ends, and waits for the ones in progress.
-		runs.Go(func() { app.runSchedule(ctx, c, true) })
+		runs.Go(func() { cmd.app.runSchedule(ctx, c, true) })
 	}
 }
 
 type scheduleListCommand struct {
+	app *App
+
 	asJSON bool
 }
 
@@ -168,14 +171,14 @@ func (l *scheduleListCommand) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&l.asJSON, "json", false, "Print the tasks as JSON")
 }
 
-func (l *scheduleListCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (l *scheduleListCommand) Run(ctx context.Context, c *console.Console) error {
 	now := time.Now()
-	tasks, err := app.schedule.List(ctx, now)
+	tasks, err := l.app.schedule.List(ctx, now)
 	if err != nil {
 		return err
 	}
 	locks := slices.ContainsFunc(tasks, func(task schedule.Listed) bool { return task.OnOneRunner || task.WithoutOverlapping })
-	if _, ok := app.kernel.Cache.Store().(*cache.MemoryStore); ok && locks {
+	if _, ok := l.app.kernel.Cache.Store().(*cache.MemoryStore); ok && locks {
 		c.Warn("The `memory` cache store keeps its locks in one process, so `WithoutOverlapping` and `OnOneRunner` can't see the other runs of the scheduler. Set `CACHE_STORE=database`.")
 	}
 
@@ -342,15 +345,15 @@ func plural(n int, unit string) string {
 	return strconv.Itoa(n) + " " + unit + "s"
 }
 
-type scheduleClearCacheCommand struct{}
+type scheduleClearCacheCommand struct{ app *App }
 
 func (*scheduleClearCacheCommand) Name() string { return "schedule:clear-cache" }
 func (*scheduleClearCacheCommand) Description() string {
 	return "Release the overlap locks of the scheduled tasks"
 }
 
-func (*scheduleClearCacheCommand) Run(ctx context.Context, app *App, c *console.Console) error {
-	cleared, err := app.schedule.ClearLocks(ctx)
+func (cmd *scheduleClearCacheCommand) Run(ctx context.Context, c *console.Console) error {
+	cleared, err := cmd.app.schedule.ClearLocks(ctx)
 	for _, name := range cleared {
 		c.Successf("Released the overlap lock of `%s`.", name)
 	}

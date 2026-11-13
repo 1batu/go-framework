@@ -570,10 +570,8 @@ type Client struct {
 	contexts []func(ctx context.Context) context.Context
 }
 
-// App returns the application under test, for code that takes it, such
-// as an event listener:
-//
-//	err := listeners.SendReceipt(t.Context(), client.App(), events.OrderPlaced{OrderID: 42})
+// App returns the application under test. Code that the test calls
+// itself, such as a job's Handle, takes [Client.Context] instead.
 func (c *Client) App() *laravel.App {
 	return c.app
 }

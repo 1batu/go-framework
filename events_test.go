@@ -49,7 +49,7 @@ func (h *heard) all() []string {
 type listeningPackage struct{ heard *heard }
 
 func (p listeningPackage) Register(app *laravel.Registrar) error {
-	app.Listeners(laravel.Listen(func(_ context.Context, _ *laravel.App, e orderPlaced) error {
+	app.Listeners(laravel.Listen(func(_ context.Context, e orderPlaced) error {
 		p.heard.add("package " + e.Name)
 		return nil
 	}))
@@ -64,22 +64,22 @@ func TestListenersRunWhenAnApplicationWithoutADatabaseDispatches(t *testing.T) {
 	options := laravel.Options{
 		Packages: []laravel.Package{listeningPackage{heard: h}},
 		Listeners: []laravel.Listener{
-			laravel.Listen(func(ctx context.Context, app *laravel.App, e orderPlaced) error {
+			laravel.Listen(func(ctx context.Context, e orderPlaced) error {
 				h.add("app " + e.Name + " for " + config.From(ctx).App.Name)
 				return nil
 			}),
-			laravel.Listen(func(_ context.Context, _ *laravel.App, e announced) error {
+			laravel.Listen(func(_ context.Context, e announced) error {
 				h.add("announced " + e.Announcement())
 				return nil
 			}),
-			laravel.ListenAtDispatch(func(ctx context.Context, _ *laravel.App, e orderPlaced) error {
+			laravel.ListenAtDispatch(func(ctx context.Context, e orderPlaced) error {
 				h.add("at dispatch " + e.Name)
 				if e.Name == "Closed" {
 					return errListener
 				}
 				return nil
 			}),
-			laravel.Listen(func(_ context.Context, _ *laravel.App, e orderPlaced) error {
+			laravel.Listen(func(_ context.Context, e orderPlaced) error {
 				h.add("last " + e.Name)
 				return nil
 			}),
@@ -126,12 +126,12 @@ func TestListenersOfEventsDispatchedInATransactionWaitForTheCommit(t *testing.T)
 			})
 		}}},
 		Listeners: []laravel.Listener{
-			laravel.ListenAtDispatch(func(ctx context.Context, _ *laravel.App, e orderPlaced) error {
+			laravel.ListenAtDispatch(func(ctx context.Context, e orderPlaced) error {
 				count, err := db.Table("eventtest_orders").Where("name", "=", e.Name).Count(ctx)
 				h.add("reserved " + e.Name + " in the transaction: " + map[bool]string{true: "sees the order", false: "doesn't"}[count == 1])
 				return err
 			}),
-			laravel.Listen(func(ctx context.Context, app *laravel.App, e orderPlaced) error {
+			laravel.Listen(func(ctx context.Context, e orderPlaced) error {
 				count, err := db.Table("eventtest_orders").Where("name", "=", e.Name).Count(ctx)
 				h.add("emailed " + e.Name + map[bool]string{true: " after the commit", false: " too early"}[count == 1])
 				if err == nil && e.Name == "Unlucky" {
@@ -189,7 +189,7 @@ func TestAnEventFakeRecordsEventsInPlaceOfTheirListeners(t *testing.T) {
 	h := &heard{}
 	options := laravel.Options{
 		Listeners: []laravel.Listener{
-			laravel.Listen(func(_ context.Context, _ *laravel.App, e orderPlaced) error {
+			laravel.Listen(func(_ context.Context, e orderPlaced) error {
 				h.add("listener " + e.Name)
 				return nil
 			}),
@@ -221,7 +221,7 @@ func TestAnEventFakeRecordsEventsInPlaceOfTheirListeners(t *testing.T) {
 func TestTheEventFakeRecordsWhatCommandsAndTestsDispatch(t *testing.T) {
 	h := &heard{}
 	options := laravel.Options{
-		Listeners: []laravel.Listener{laravel.Listen(func(_ context.Context, _ *laravel.App, e orderPlaced) error {
+		Listeners: []laravel.Listener{laravel.Listen(func(_ context.Context, e orderPlaced) error {
 			h.add(e.Name)
 			return nil
 		})},

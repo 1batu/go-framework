@@ -18,7 +18,7 @@ import (
 //		laravel.Listen(SendReceipt),
 //	}
 type Listener struct {
-	bind func(app *App, l Listener) event.Listener
+	bind func(l Listener) event.Listener
 
 	// job is a value of a queued listener's job type, which the
 	// application's queue must know. Nil means the listener isn't queued.
@@ -33,19 +33,15 @@ type Listener struct {
 // Listen returns a listener that calls handle with each event of type E
 // that the application dispatches, such as:
 //
-//	func SendReceipt(ctx context.Context, app *laravel.App, e events.OrderPlaced) error {
+//	func SendReceipt(ctx context.Context, e events.OrderPlaced) error {
 //		// Email the receipt...
 //	}
 //
 // When E is an interface, handle receives every event that implements it.
 // An event dispatched with a context in a transaction waits for the
 // commit, as event.Dispatcher.Dispatch describes.
-func Listen[E any](handle func(ctx context.Context, app *App, event E) error) Listener {
-	return Listener{bind: func(app *App, _ Listener) event.Listener {
-		return event.Listen(func(ctx context.Context, e E) error {
-			return handle(ctx, app, e)
-		})
-	}}
+func Listen[E any](handle func(ctx context.Context, event E) error) Listener {
+	return Listener{bind: func(Listener) event.Listener { return event.Listen(handle) }}
 }
 
 // ListenAtDispatch returns a listener that runs as soon as its event is
@@ -53,15 +49,11 @@ func Listen[E any](handle func(ctx context.Context, app *App, event E) error) Li
 // transaction, the listener's writes through ctx join it, so they commit
 // or roll back with it, and its error fails the dispatch:
 //
-//	func ReserveStock(ctx context.Context, app *laravel.App, e events.OrderPlaced) error {
+//	func ReserveStock(ctx context.Context, e events.OrderPlaced) error {
 //		return model.Create(ctx, &models.Reservation{OrderID: e.OrderID})
 //	}
-func ListenAtDispatch[E any](handle func(ctx context.Context, app *App, event E) error) Listener {
-	return Listener{bind: func(app *App, _ Listener) event.Listener {
-		return event.ListenAtDispatch(func(ctx context.Context, e E) error {
-			return handle(ctx, app, e)
-		})
-	}}
+func ListenAtDispatch[E any](handle func(ctx context.Context, event E) error) Listener {
+	return Listener{bind: func(Listener) event.Listener { return event.ListenAtDispatch(handle) }}
 }
 
 // ListenQueued returns a listener that a queue worker runs, rather than
@@ -79,7 +71,7 @@ func ListenAtDispatch[E any](handle func(ctx context.Context, app *App, event E)
 //		return SendReceipt{OrderID: e.OrderID, Email: e.Email}
 //	}
 //
-//	func (j SendReceipt) Handle(ctx context.Context, app *laravel.App) error {
+//	func (j SendReceipt) Handle(ctx context.Context) error {
 //		// Email the receipt...
 //	}
 //
@@ -96,13 +88,13 @@ func ListenAtDispatch[E any](handle func(ctx context.Context, app *App, event E)
 func ListenQueued[E, J any](job func(event E) J) Listener {
 	return Listener{
 		job: *new(J),
-		bind: func(app *App, l Listener) event.Listener {
+		bind: func(l Listener) event.Listener {
 			return event.Listen(func(ctx context.Context, e E) error {
 				j := job(e)
 				if skip, ok := any(j).(interface{ ShouldQueue() bool }); ok && !skip.ShouldQueue() {
 					return nil
 				}
-				q := app.kernel.Queue
+				q := queue.From(ctx)
 				if l.connection != "" {
 					q = q.Connection(l.connection)
 				}
@@ -139,11 +131,11 @@ func (l Listener) Delay(d time.Duration) Listener {
 	return l
 }
 
-// bind returns the listeners for app.
-func bind(app *App, listeners []Listener) []event.Listener {
+// bind returns the event listeners that listeners make.
+func bind(listeners []Listener) []event.Listener {
 	bound := make([]event.Listener, len(listeners))
 	for i, l := range listeners {
-		bound[i] = l.bind(app, l)
+		bound[i] = l.bind(l)
 	}
 
 	return bound

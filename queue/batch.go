@@ -70,8 +70,8 @@ func (b *PendingBatch) Name(name string) *PendingBatch {
 }
 
 // Then returns a copy of the batch that calls the callbacks once every job
-// has succeeded. A callback is a value of a type with a method Then(ctx,
-// app, batch *queue.Batch) error, listed in laravel.Options.Jobs.
+// has succeeded. A callback is a value of a type with a method
+// Then(ctx, batch *queue.Batch) error, listed in laravel.Options.Jobs.
 func (b *PendingBatch) Then(callbacks ...any) *PendingBatch {
 	copied := *b
 	copied.then = append(append([]any(nil), b.then...), callbacks...)
@@ -81,7 +81,7 @@ func (b *PendingBatch) Then(callbacks ...any) *PendingBatch {
 
 // Catch returns a copy of the batch that calls the callbacks when the
 // first job fails for good, with its error. A callback's type has a method
-// Catch(ctx, app, batch *queue.Batch, err error) error.
+// Catch(ctx, batch *queue.Batch, err error) error.
 func (b *PendingBatch) Catch(callbacks ...any) *PendingBatch {
 	copied := *b
 	copied.catch = append(append([]any(nil), b.catch...), callbacks...)
@@ -91,7 +91,7 @@ func (b *PendingBatch) Catch(callbacks ...any) *PendingBatch {
 
 // Finally returns a copy of the batch that calls the callbacks once every
 // job has run, whether it succeeded, failed, or was skipped. A callback's
-// type has a method Finally(ctx, app, batch *queue.Batch) error.
+// type has a method Finally(ctx, batch *queue.Batch) error.
 func (b *PendingBatch) Finally(callbacks ...any) *PendingBatch {
 	copied := *b
 	copied.finally = append(append([]any(nil), b.finally...), callbacks...)
@@ -263,15 +263,15 @@ func (q *Queue) callback(ctx context.Context, callback encoded, method string, b
 	switch method {
 	case "Then":
 		if d.then.IsValid() {
-			return call(d.then, value, ctx, q.shared.app, reflect.ValueOf(batch))
+			return call(d.then, value, ctx, reflect.ValueOf(batch))
 		}
 	case "Catch":
 		if d.catch.IsValid() {
-			return call(d.catch, value, ctx, q.shared.app, reflect.ValueOf(batch), reflect.ValueOf(&failure).Elem())
+			return call(d.catch, value, ctx, reflect.ValueOf(batch), reflect.ValueOf(&failure).Elem())
 		}
 	case "Finally":
 		if d.finally.IsValid() {
-			return call(d.finally, value, ctx, q.shared.app, reflect.ValueOf(batch))
+			return call(d.finally, value, ctx, reflect.ValueOf(batch))
 		}
 	}
 

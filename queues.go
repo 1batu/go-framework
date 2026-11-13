@@ -86,7 +86,6 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, re
 		Connections: queueConnections,
 		Testing:     cfg.App.Env == config.Testing,
 		Jobs:        jobs,
-		App:         app,
 		Cache:       appCache,
 		Databases:   databases(conn, connections),
 		Fake:        options.QueueFake,

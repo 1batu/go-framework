@@ -20,11 +20,11 @@ import (
 type reportsPackage struct{}
 
 func (reportsPackage) Register(app *Registrar) error {
-	app.Commands(&testCommand{name: "reports:generate", run: func(ctx context.Context, app *App, c *console.Console) error {
+	app.Commands(&testCommand{name: "reports:generate", run: func(ctx context.Context, c *console.Console) error {
 		c.Line("generated " + strings.Join(c.Args, ","))
 		return nil
 	}})
-	app.Schedule(func(s *schedule.Schedule, app *App) {
+	app.Schedule(func(_ context.Context, s *schedule.Schedule) {
 		s.Command("reports:generate").DailyAt("06:00")
 	})
 
@@ -33,7 +33,7 @@ func (reportsPackage) Register(app *Registrar) error {
 
 type digestJob struct{ Week int }
 
-func (j digestJob) Handle(ctx context.Context, app *App) error {
+func (j digestJob) Handle(ctx context.Context) error {
 	return os.WriteFile(filepath.Join(config.From(ctx).App.BasePath, "digest"), []byte(strconv.Itoa(j.Week)), 0o644)
 }
 
@@ -56,12 +56,12 @@ func (sendEmails) Arguments() []Argument {
 	return []Argument{{Name: "USER", Many: true}}
 }
 
-func (sendEmails) Run(_ context.Context, _ *App, c *console.Console) error {
+func (sendEmails) Run(_ context.Context, c *console.Console) error {
 	c.Line("sent to " + strings.Join(c.Args, " and "))
 	return nil
 }
 
-func scheduledApp(t *testing.T, define func(s *schedule.Schedule, app *App)) *App {
+func scheduledApp(t *testing.T, define func(ctx context.Context, s *schedule.Schedule)) *App {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -87,7 +87,7 @@ func scheduledApp(t *testing.T, define func(s *schedule.Schedule, app *App)) *Ap
 
 func TestScheduleRunRunsTheDueTasks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		app := scheduledApp(t, func(s *schedule.Schedule, app *App) {
+		app := scheduledApp(t, func(_ context.Context, s *schedule.Schedule) {
 			s.Command("emails:send Taylor", "Abigail Otwell").DailyAt("06:00").SendOutputTo("emails.log")
 			s.Job(digestJob{Week: 41}).DailyAt("06:00")
 			s.Call("never", func(context.Context) error { t.Error("a task that isn't due ran"); return nil }).HourlyAt(30)
@@ -115,7 +115,7 @@ func TestScheduleRunRunsTheDueTasks(t *testing.T) {
 
 func TestScheduleRunFailsWhenATaskFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		app := scheduledApp(t, func(s *schedule.Schedule, app *App) {
+		app := scheduledApp(t, func(_ context.Context, s *schedule.Schedule) {
 			s.Shell("exit 3")
 		})
 
@@ -128,7 +128,7 @@ func TestScheduleRunFailsWhenATaskFails(t *testing.T) {
 
 func TestScheduleListShowsEachTasksNextRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		app := scheduledApp(t, func(s *schedule.Schedule, app *App) {
+		app := scheduledApp(t, func(_ context.Context, s *schedule.Schedule) {
 			s.Call("prune-users", func(context.Context) error { return nil }).EveryTenSeconds().OnOneRunner().Environments("production")
 			s.Exec("node", "scripts/report.js").Timezone("America/Chicago").WeeklyOn(time.Monday, "08:00")
 		})
@@ -165,7 +165,7 @@ func TestScheduleListShowsEachTasksNextRun(t *testing.T) {
 }
 
 func TestScheduleClearCacheReleasesOverlapLocks(t *testing.T) {
-	app := scheduledApp(t, func(s *schedule.Schedule, app *App) {
+	app := scheduledApp(t, func(_ context.Context, s *schedule.Schedule) {
 		s.Call("import", func(context.Context) error { return nil }).WithoutOverlapping()
 	})
 	running := make(chan struct{})
@@ -202,7 +202,7 @@ func TestScheduleClearCacheReleasesOverlapLocks(t *testing.T) {
 func TestATaskThatCantRunStopsTheApplication(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cfg := config.Default()
-	_, err := New(Options{Config: cfg, Schedule: func(s *schedule.Schedule, app *App) {
+	_, err := New(Options{Config: cfg, Schedule: func(_ context.Context, s *schedule.Schedule) {
 		s.Command("posts:prune").Daily()
 	}})
 	if err == nil || !strings.Contains(err.Error(), "the application has no command named posts:prune") {

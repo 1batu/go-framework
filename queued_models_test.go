@@ -43,7 +43,7 @@ type greetJob struct {
 
 func (greetJob) JobOptions() queue.Options { return queue.Options{Tries: 3} }
 
-func (j greetJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j greetJob) Handle(ctx context.Context) error {
 	editor := "none"
 	if j.Editor != nil {
 		editor = j.Editor.Name
@@ -57,7 +57,7 @@ func (j greetJob) Handle(ctx context.Context, app *laravel.App) error {
 	return nil
 }
 
-func (j greetJob) Failed(ctx context.Context, app *laravel.App, err error) error {
+func (j greetJob) Failed(ctx context.Context, err error) error {
 	note(j.Key, "failed")
 	return nil
 }
@@ -69,7 +69,7 @@ type forgetJob struct {
 
 func (forgetJob) JobOptions() queue.Options { return queue.Options{DeleteWhenMissingModels: true} }
 
-func (j forgetJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j forgetJob) Handle(ctx context.Context) error {
 	note(j.Key, "forgot "+j.User.Name)
 	return nil
 }
@@ -86,7 +86,7 @@ type summarizeJob struct {
 	Region jobRegion `queue:"model,connection=reporting"`
 }
 
-func (j summarizeJob) Handle(ctx context.Context, app *laravel.App) error {
+func (j summarizeJob) Handle(ctx context.Context) error {
 	note(j.Key, "summarized "+j.Region.Name)
 	return nil
 }
@@ -327,19 +327,19 @@ type badModelTag struct {
 	User jobUser `queue:"models"`
 }
 
-func (badModelTag) Handle(ctx context.Context, app *laravel.App) error { return nil }
+func (badModelTag) Handle(ctx context.Context) error { return nil }
 
 type notAModel struct {
 	Name string `queue:"model"`
 }
 
-func (notAModel) Handle(ctx context.Context, app *laravel.App) error { return nil }
+func (notAModel) Handle(ctx context.Context) error { return nil }
 
 type unknownConnection struct {
 	User jobUser `queue:"model,connection=archive"`
 }
 
-func (unknownConnection) Handle(ctx context.Context, app *laravel.App) error { return nil }
+func (unknownConnection) Handle(ctx context.Context) error { return nil }
 
 func TestJobModelMistakesStopTheApplication(t *testing.T) {
 	_, err := laravel.New(laravel.Options{Config: laraveltest.Config(), Jobs: []any{badModelTag{}, notAModel{}, unknownConnection{}}})

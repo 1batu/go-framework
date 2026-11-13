@@ -188,9 +188,10 @@ type Options struct {
 	// ticks that packages add. Only the serve command runs them.
 	Ticks []Tick
 	// Schedule defines the application's scheduled tasks, after those that
-	// packages define. It runs once the application is built, so its tasks
-	// may use app. The skeleton defines it in commands.Schedule.
-	Schedule func(s *schedule.Schedule, app *App)
+	// packages define. Its ctx carries the application, so the tasks'
+	// arguments may come from config.From(ctx). The skeleton defines it in
+	// commands.Schedule.
+	Schedule func(ctx context.Context, s *schedule.Schedule)
 
 	// TracerProvider exports the application's traces in place of the OTLP
 	// exporter that the OTEL_* variables configure, such as an
@@ -294,7 +295,7 @@ func New(options Options) (*App, error) {
 	// mustn't cost the email another listener sends.
 	broadcaster, broadcastErr := newBroadcaster(cfg, logger, app, options.Broadcast)
 	listeners := slices.Concat(packages.listeners, options.Listeners)
-	events := event.New(append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(app, listeners)...), options.EventFake)
+	events := event.New(append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(listeners)...), options.EventFake)
 	encrypter, _ := crypt.New(cfg.App.Key, cfg.App.Cipher, cfg.App.PreviousKeys...)
 	conn = conn.WithEncrypter(encrypter).WithMorphs(options.Morphs...)
 	for name, other := range connections {

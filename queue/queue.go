@@ -48,9 +48,6 @@ type Config struct {
 	// Jobs are a value of each job and callback type that the queue may
 	// store, such as jobs.ProcessPodcast{}.
 	Jobs []any
-	// App is the value that each job's methods receive after ctx, such as
-	// the *laravel.App. Its type is the type the methods take.
-	App any
 	// Cache keeps the queue's shared state: debounced dispatches, error
 	// counts, and the restart and pause signals of queue:restart and
 	// queue:pause. Nil keeps it in memory.
@@ -116,7 +113,6 @@ type settings struct {
 
 type shared struct {
 	cfg     Config
-	app     reflect.Value
 	byName  map[string]*definition
 	byType  map[reflect.Type]*definition
 	cache   *cache.Cache
@@ -130,7 +126,6 @@ type shared struct {
 func New(cfg Config) (*Queue, error) {
 	s := &shared{
 		cfg:     cfg,
-		app:     reflect.ValueOf(cfg.App),
 		byName:  map[string]*definition{},
 		byType:  map[reflect.Type]*definition{},
 		cache:   cfg.Cache,
@@ -144,13 +139,9 @@ func New(cfg Config) (*Queue, error) {
 		s.logger = slog.Default()
 	}
 
-	appType := reflect.TypeOf(cfg.App)
-	if appType == nil {
-		appType = reflect.TypeFor[any]()
-	}
 	var errs []error
 	for _, job := range cfg.Jobs {
-		d, err := define(job, appType)
+		d, err := define(job)
 		switch {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("queue: %w", err))

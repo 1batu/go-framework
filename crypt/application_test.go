@@ -21,7 +21,7 @@ type sealToken struct {
 func (sealToken) Name() string        { return "token:seal" }
 func (sealToken) Description() string { return "Encrypt a token" }
 
-func (c sealToken) Run(ctx context.Context, app *laravel.App, _ *console.Console) error {
+func (c sealToken) Run(ctx context.Context, _ *console.Console) error {
 	payload, err := crypt.Encrypt(ctx, map[string]string{"token": "ghp_secret"})
 	*c.payload = payload
 

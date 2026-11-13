@@ -118,9 +118,8 @@ func (o Options) backoff(attempt int) time.Duration {
 //		return next(ctx)
 //	}
 //
-// A job lists its middleware in a method Middleware(app *laravel.App)
-// []queue.Middleware, which receives the application as Handle does. They
-// run in that order, the first outermost.
+// A job lists its middleware in a method Middleware() []queue.Middleware.
+// They run in that order, the first outermost.
 type Middleware func(ctx context.Context, next func(ctx context.Context) error) error
 
 // A definition is a job or callback type that the queue may store: how to
@@ -130,12 +129,12 @@ type definition struct {
 	typ     reflect.Type
 	options Options
 
-	handle     reflect.Value // func(ctx, app) error, a method expression
-	failed     reflect.Value // func(ctx, app, error) error
-	then       reflect.Value // func(ctx, app, *Batch) error
-	catch      reflect.Value // func(ctx, app, *Batch, error) error
-	finally    reflect.Value // func(ctx, app, *Batch) error
-	middleware reflect.Value // func(app) []Middleware
+	handle     reflect.Value // func(ctx) error, a method expression
+	failed     reflect.Value // func(ctx, error) error
+	then       reflect.Value // func(ctx, *Batch) error
+	catch      reflect.Value // func(ctx, *Batch, error) error
+	finally    reflect.Value // func(ctx, *Batch) error
+	middleware reflect.Value // func() []Middleware
 	debounceID func(job any) string
 	// models are the job's fields tagged queue:"model", or nil.
 	models *jobModels
@@ -148,10 +147,10 @@ var (
 	batchType      = reflect.TypeFor[*Batch]()
 )
 
-// define reads a job's methods. A job has Handle(ctx, app) error, and may
+// define reads a job's methods. A job has Handle(ctx) error, and may
 // have Failed, Middleware, DebounceID, JobOptions, and JobName. A callback
 // has one or more of Then, Catch, and Finally.
-func define(job any, appType reflect.Type) (*definition, error) {
+func define(job any) (*definition, error) {
 	if job == nil {
 		return nil, errors.New("a job is nil: list a value of each job type, such as jobs.ProcessPodcast{}")
 	}
@@ -173,14 +172,14 @@ func define(job any, appType reflect.Type) (*definition, error) {
 		if !ok {
 			return reflect.Value{}
 		}
-		want := append([]reflect.Type{typ, contextType, appType}, params...)
+		want := append([]reflect.Type{typ, contextType}, params...)
 		ft := m.Func.Type()
 		matches := ft.NumIn() == len(want) && ft.NumOut() == 1 && ft.Out(0) == errorType
 		for i := 0; matches && i < len(want); i++ {
 			matches = ft.In(i) == want[i]
 		}
 		if !matches {
-			errs = append(errs, fmt.Errorf("the method %s.%s has the wrong signature: it takes (ctx context.Context, app %s%s) and returns an error", typ, name, appType, paramList(params)))
+			errs = append(errs, fmt.Errorf("the method %s.%s has the wrong signature: it takes (ctx context.Context%s) and returns an error", typ, name, paramList(params)))
 			return reflect.Value{}
 		}
 
@@ -188,8 +187,8 @@ func define(job any, appType reflect.Type) (*definition, error) {
 	}
 	if m, ok := typ.MethodByName("Middleware"); ok {
 		ft := m.Func.Type()
-		if ft.NumIn() != 2 || ft.In(1) != appType || ft.NumOut() != 1 || ft.Out(0) != middlewareType {
-			errs = append(errs, fmt.Errorf("the method %s.Middleware has the wrong signature: it takes (app %s) and returns []queue.Middleware", typ, appType))
+		if ft.NumIn() != 1 || ft.NumOut() != 1 || ft.Out(0) != middlewareType {
+			errs = append(errs, fmt.Errorf("the method %s.Middleware has the wrong signature: it takes no arguments and returns []queue.Middleware", typ))
 		} else {
 			d.middleware = m.Func
 		}
@@ -214,7 +213,7 @@ func define(job any, appType reflect.Type) (*definition, error) {
 	case d.name == "":
 		errs = append(errs, fmt.Errorf("the job %s has an empty JobName", typ))
 	case !d.handle.IsValid() && !d.then.IsValid() && !d.catch.IsValid() && !d.finally.IsValid():
-		errs = append(errs, fmt.Errorf("%s isn't a job or a callback: give it a method Handle(ctx context.Context, app %s) error", typ, appType))
+		errs = append(errs, fmt.Errorf("%s isn't a job or a callback: give it a method Handle(ctx context.Context) error", typ))
 	case d.handle.IsValid() && (d.then.IsValid() || d.catch.IsValid() || d.finally.IsValid()):
 		errs = append(errs, fmt.Errorf("%s is a job and a callback: give its Then, Catch, or Finally to a type of its own", typ))
 	}
@@ -295,16 +294,16 @@ func (d *definition) value(job reflect.Value) any {
 	return job.Interface()
 }
 
-// call calls one of the definition's methods with the job, ctx, the app,
-// and args, and returns its error. A panic becomes a [PanicError].
-func call(method reflect.Value, job any, ctx context.Context, app reflect.Value, args ...reflect.Value) (err error) {
+// call calls one of the definition's methods with the job, ctx, and args,
+// and returns its error. A panic becomes a [PanicError].
+func call(method reflect.Value, job any, ctx context.Context, args ...reflect.Value) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = newPanicError(recovered)
 		}
 	}()
 
-	in := append([]reflect.Value{reflect.ValueOf(job), reflect.ValueOf(ctx), app}, args...)
+	in := append([]reflect.Value{reflect.ValueOf(job), reflect.ValueOf(ctx)}, args...)
 	if out := method.Call(in)[0]; !out.IsNil() {
 		return out.Interface().(error)
 	}

@@ -55,7 +55,7 @@ type syncProfile struct {
 	Login string
 }
 
-func (j syncProfile) Handle(ctx context.Context, app *laravel.App) error {
+func (j syncProfile) Handle(ctx context.Context) error {
 	_, err := httpclient.BaseURL("https://api.github.com").AcceptJSON().EnsureSuccessful().Get(ctx, "/users/"+j.Login)
 
 	return err

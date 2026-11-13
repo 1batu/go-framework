@@ -29,7 +29,7 @@ const (
 	modelsDir    = "models"
 )
 
-type makeFactoryCommand struct{}
+type makeFactoryCommand struct{ app *App }
 
 func (*makeFactoryCommand) Name() string        { return "make:factory" }
 func (*makeFactoryCommand) Description() string { return "Create a model factory" }
@@ -38,8 +38,8 @@ func (*makeFactoryCommand) Arguments() []Argument {
 	return []Argument{{Name: "MODEL", Description: "The model's type, such as Post", Required: true}}
 }
 
-func (*makeFactoryCommand) Run(_ context.Context, app *App, c *console.Console) error {
-	return app.makeFactory(c, c.Args[0])
+func (m *makeFactoryCommand) Run(_ context.Context, c *console.Console) error {
+	return m.app.makeFactory(c, c.Args[0])
 }
 
 // makeFactory writes a factory for the model called name to the factories

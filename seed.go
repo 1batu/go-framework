@@ -20,7 +20,7 @@ import (
 //		{Name: "users", Run: users},
 //	}
 //
-//	func users(ctx context.Context, app *laravel.App) error {
+//	func users(ctx context.Context) error {
 //		password, err := hash.Make(ctx, "password")
 //		if err != nil {
 //			return err
@@ -34,12 +34,14 @@ type Seeder struct {
 	// Run writes the seeder's rows through ctx, which is in a transaction
 	// that every seeder of the run shares, so when one fails, nothing the
 	// run wrote is kept. Queries, models, and factories that run with ctx
-	// join it, and its factories share one faker. The app reaches the
-	// application's other services, such as its hasher and storage.
-	Run func(ctx context.Context, app *App) error
+	// join it, and its factories share one faker. Its ctx reaches the rest
+	// of the application too, such as its hasher and storage.
+	Run func(ctx context.Context) error
 }
 
 type dbSeedCommand struct {
+	app *App
+
 	force    bool
 	database string
 }
@@ -56,13 +58,13 @@ func (s *dbSeedCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&s.database, "database", "", "Seed the connection with this `name`, instead of the default database")
 }
 
-func (s *dbSeedCommand) Run(ctx context.Context, app *App, c *console.Console) error {
+func (s *dbSeedCommand) Run(ctx context.Context, c *console.Console) error {
 	name := ""
 	if len(c.Args) > 0 {
 		name = c.Args[0]
 	}
 
-	return app.seed(ctx, c, s.database, name, s.force)
+	return s.app.seed(ctx, c, s.database, name, s.force)
 }
 
 // seed runs the seeder called name, or every seeder when name is empty, on
@@ -105,7 +107,7 @@ func (a *App) Seed(ctx context.Context, names ...string) error {
 	}
 	ctx = seeding(ctx)
 	for _, seeder := range seeders {
-		if err := seeder.Run(ctx, a); err != nil {
+		if err := seeder.Run(ctx); err != nil {
 			return fmt.Errorf("seeding `%s`: %w", seeder.Name, err)
 		}
 	}
@@ -152,7 +154,7 @@ func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, s
 	err := db.Transaction(conn.Context(seeding(ctx)), func(ctx context.Context) error {
 		for _, seeder := range seeders {
 			c.Step("Seeding `" + seeder.Name + "`...")
-			if err := seeder.Run(ctx, a); err != nil {
+			if err := seeder.Run(ctx); err != nil {
 				return err
 			}
 		}

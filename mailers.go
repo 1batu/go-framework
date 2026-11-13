@@ -96,14 +96,10 @@ func (deliverMail) JobName() string { return "laravel.mail.deliver" }
 
 func (deliverMail) JobOptions() queue.Options { return deliveryOptions }
 
-func (j deliverMail) Handle(ctx context.Context, app *App) error {
-	encrypter, err := app.kernel.Encrypter()
+func (j deliverMail) Handle(ctx context.Context) error {
+	decrypted, err := decryptDelivery(ctx, j.Email)
 	if err != nil {
 		return err
-	}
-	decrypted, err := encrypter.DecryptString(j.Email)
-	if err != nil {
-		return queue.Fail(err)
 	}
 	var email mail.Email
 	if err := json.Unmarshal([]byte(decrypted), &email); err != nil {

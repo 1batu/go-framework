@@ -283,7 +283,7 @@ func TestADispatchedEventBroadcastsBeforeItsListenersRun(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{
 		Broadcast: broadcasts,
 		Listeners: []laravel.Listener{
-			laravel.Listen(func(_ context.Context, _ *laravel.App, e OrderShipped) error {
+			laravel.Listen(func(_ context.Context, e OrderShipped) error {
 				seen = append(seen, len(broadcasts.Broadcasts()))
 				return nil
 			}),
@@ -314,7 +314,7 @@ func TestAFailedBroadcastDoesntStopTheListeners(t *testing.T) {
 		Drivers:   []db.Driver{sqlite.Driver},
 		Config:    laraveltest.Config(),
 		Listeners: []laravel.Listener{
-			laravel.Listen(func(_ context.Context, _ *laravel.App, e OrderShipped) error {
+			laravel.Listen(func(_ context.Context, e OrderShipped) error {
 				ran++
 				if e.Note == "fail" {
 					return errWarehouse
