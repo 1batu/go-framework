@@ -246,7 +246,7 @@ import (
 )
 
 func Download(r *web.Request) *web.Response {
-	request, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "https://billing.example.com/invoices/7.pdf", nil)
+	request, err := http.NewRequestWithContext(r, http.MethodGet, "https://billing.example.com/invoices/7.pdf", nil)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -405,7 +405,7 @@ func Count(r *web.Request) *web.Response {
 			}
 
 			select {
-			case <-r.Context().Done():
+			case <-r.Done():
 				return
 			case <-ticker.C:
 			}
@@ -414,7 +414,7 @@ func Count(r *web.Request) *web.Response {
 }
 ```
 
-An event's `Data` is sent as it is when it's a string or a `[]byte`, and as JSON otherwise. A [view](views.md) is rendered as HTML, so a page can add a row as each post is published, as in `web.Event{Name: "post-published", Data: views.PostRow(post)}`. The stream ends when the iterator returns. Make the iterator stop when `r.Context()` is done, as the example does, or it keeps running after the visitor leaves.
+An event's `Data` is sent as it is when it's a string or a `[]byte`, and as JSON otherwise. A [view](views.md) is rendered as HTML, so a page can add a row as each post is published, as in `web.Event{Name: "post-published", Data: views.PostRow(post)}`. The stream ends when the iterator returns. Make the iterator stop when the request ends, as the example does with `r.Done()`, or it keeps running after the visitor leaves.
 
 An event without a `Name` is an `update` event, which the `useEventStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads. The hook sends a `GET` request, as `EventSource` does, and joins the events' data in `message` as they arrive:
 
@@ -461,7 +461,6 @@ package routes_test
 import (
 	"net/url"
 	"testing"
-
 
 	"app/tests"
 )
