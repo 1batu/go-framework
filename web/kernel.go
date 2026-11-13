@@ -30,6 +30,7 @@ import (
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
+	"github.com/laravel/go-framework/process"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/storage"
@@ -113,6 +114,9 @@ type Kernel struct {
 	// HTTP is the application's HTTP client. Nil means one with Laravel's
 	// defaults.
 	HTTP *httpclient.Client
+	// Process is the application's process runner. Nil means one with
+	// Laravel's defaults.
+	Process *process.Runner
 
 	// Services are the application's own services, for
 	// [Request.Services].
@@ -213,6 +217,9 @@ func (k *Kernel) init() {
 		if k.HTTP == nil {
 			k.HTTP = httpclient.New(httpclient.Options{BasePath: app.BasePath, Logger: k.logger()})
 		}
+		if k.Process == nil {
+			k.Process = process.New(process.Options{BasePath: app.BasePath, Logger: k.logger()})
+		}
 		if k.Notifier == nil {
 			// A notifier without package channels can't fail to build...
 			k.Notifier, _ = notification.New(notification.Options{Mailer: k.Mailer})
@@ -225,6 +232,13 @@ func (k *Kernel) HTTPClient() *httpclient.Client {
 	k.init()
 
 	return k.HTTP
+}
+
+// ProcessRunner returns the application's process runner.
+func (k *Kernel) ProcessRunner() *process.Runner {
+	k.init()
+
+	return k.Process
 }
 
 // storage returns the application's default disk. It panics when the
