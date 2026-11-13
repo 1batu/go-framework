@@ -10,6 +10,10 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel/propagation"
+
+	"github.com/laravel/go-framework/internal/telemetry"
 )
 
 // errorBodyLimit is how much of a failed streamed response's body its
@@ -26,7 +30,7 @@ type sent struct {
 }
 
 // send sends a request, and retries it as the client was set to.
-func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool) (sent, error) {
+func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool) (result sent, err error) {
 	if c.err != nil {
 		return sent{}, c.err
 	}
@@ -44,9 +48,11 @@ func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool
 		transport = c.fake.Transport(transport)
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: c.checkRedirect}
+	ctx, span := startSpan(ctx, method, u)
+	defer func() { endSpan(span, result, err) }()
 
 	for attempt := 1; ; attempt++ {
-		result, err := c.attempt(ctx, client, method, u, body, streaming)
+		result, err = c.attempt(ctx, client, method, u, body, streaming)
 		if !c.retries(ctx, err, attempt) {
 			return result, err
 		}
@@ -144,6 +150,7 @@ func (c *Client) request(ctx context.Context, method string, u *url.URL, body *o
 		return nil, fmt.Errorf("httpclient: the request to %s can't be made: %w", redact(u.String()), err)
 	}
 	req.Header = c.header.Clone()
+	telemetry.Propagator.Inject(ctx, propagation.HeaderCarrier(req.Header))
 
 	if body != nil {
 		contents, err := body.open()

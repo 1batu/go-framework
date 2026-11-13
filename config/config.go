@@ -44,6 +44,7 @@ type Config struct {
 	Social      Social
 	Queue       Queue
 	Redis       Redis
+	Tracing     Tracing
 }
 
 // Cache holds the cache's settings.
@@ -278,6 +279,7 @@ func FromEnv(env *Env) *Config {
 		Social:      socialFromEnv(env),
 		Queue:       queueFromEnv(env),
 		Redis:       redisFromEnv(env),
+		Tracing:     tracingFromEnv(env),
 	}
 }
 

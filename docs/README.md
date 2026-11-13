@@ -1,6 +1,6 @@
 # Laravel for Go documentation
 
-Welcome to Laravel for Go! It's a web framework built on Go's `net/http` package, with routing, middleware, validation, sessions, encrypted cookies, a database layer with models and migrations, a cache, authentication and authorization, file storage, mail, notifications, events, broadcasting, feature flags, queues, task scheduling, an HTTP client, processes, and a test client.
+Welcome to Laravel for Go! It's a web framework built on Go's `net/http` package, with routing, middleware, validation, sessions, encrypted cookies, a database layer with models and migrations, a cache, authentication and authorization, file storage, mail, notifications, events, broadcasting, feature flags, queues, task scheduling, an HTTP client, processes, tracing, and a test client.
 
 If you're new here, start with [Installation](installation.md), then read [Routing](routing.md).
 
@@ -54,6 +54,7 @@ import (
 | `notification`, `notificationtest` | Notifications, their channels, and their test fake. |
 | `httpclient`, `httpclienttest` | Requests to other services' APIs, and the fake that answers them in tests. |
 | `process`, `processtest` | Running other programs, and the fake that answers them in tests. |
+| `tracing` | Spans of your own in the traces that Laravel exports with OpenTelemetry. |
 
 Each section's first example shows its imports, and the shorter examples after it assume them.
 
@@ -84,6 +85,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 - [Cookies](cookies.md)
 - [Error handling](errors.md)
 - [Logging](logging.md)
+- [Tracing](tracing.md)
 - [Strings, numbers, and dates](strings.md)
 
 ## Digging deeper

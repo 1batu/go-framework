@@ -419,8 +419,9 @@ func (d *DB) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error
 	return d.pool.PrepareContext(ctx, query)
 }
 
-// finish logs a query and wraps its error.
+// finish logs and traces a query, and wraps its error.
 func (d *DB) finish(ctx context.Context, query string, start time.Time, err error) error {
+	d.trace(ctx, query, start, err)
 	if d.logger != nil && d.logger.Enabled(ctx, slog.LevelDebug) {
 		elapsed := float64(time.Since(start).Microseconds()) / 1000
 		d.logger.DebugContext(ctx, "query", "sql", query, "duration_ms", elapsed, "dialect", d.dialect.String())

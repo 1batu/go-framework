@@ -119,6 +119,7 @@ Treat the configuration as read-only once the application is built. Every reques
 | `Redis.Connections["default"]` | `REDIS_URL`, `REDIS_DB` | `redis://127.0.0.1:6379`, database 0 | The [Redis connection](redis.md#connections) that your code, [sessions](session.md#redis-sessions), and the [redis queue](queues.md#redis) use. |
 | `Redis.Connections["cache"]` | `REDIS_URL`, `REDIS_CACHE_DB` | `redis://127.0.0.1:6379`, database 1 | The Redis connection that the [cache's redis store](cache.md#the-redis-store) uses. |
 | `Cache.FailoverStores` | `CACHE_FAILOVER_STORES` | `database,memory` | The stores that the [failover store](cache.md#the-failover-store) tries, in order. |
+| `Tracing.Endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` | none | Where [traces](tracing.md#exporting-traces) are exported, with `/v1/traces` added. |
 
 The `config` package's documentation lists every field with the variable it reads, and each feature's guide covers its own settings.
 

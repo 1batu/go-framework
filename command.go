@@ -35,15 +35,17 @@ import (
 //		laravel.Run(options)
 //	}
 //
-// When the application can't be built or the command fails, Run prints the
-// error to standard error and exits with status 1, or with status 2 when the
-// command line is wrong. A command that returns a [console.ExitError] exits
-// with its code, and one that stops because the process was told to stop
-// exits with status 130.
+// Run closes the application once the command returns, which exports the
+// spans still waiting. When the application can't be built or the command
+// fails, Run prints the error to standard error and exits with status 1, or
+// with status 2 when the command line is wrong. A command that returns a
+// [console.ExitError] exits with its code, and one that stops because the
+// process was told to stop exits with status 130.
 func Run(options Options) {
 	app, err := New(options)
 	if err == nil {
 		err = app.Run(context.Background())
+		_ = app.Close()
 	}
 	if err == nil {
 		return
@@ -147,8 +149,10 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 	}
 	c.Args = rest
 
+	ctx, span := a.startCommandSpan(ctx, command)
 	err = command.Run(ctx, a, c)
 	a.waitForBackground(ctx, c.Warnf)
+	endCommandSpan(span, err)
 
 	return err
 }
@@ -185,6 +189,11 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 // A command that takes arguments, such as a post's ID, also has a method
 // Arguments() []Argument, which describes them. Run reads them in
 // [console.Console.Args]. A command without the method takes none.
+//
+// A command that runs until something stops it, such as a worker, also has
+// a method LongRunning() bool that returns true. Laravel then runs it
+// without a span, so its work isn't one trace that lasts as long as the
+// process. See package tracing.
 //
 // A command that is a pointer to a struct runs as a copy of the struct, so
 // the options of one run don't stay for the next.

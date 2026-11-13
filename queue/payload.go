@@ -21,6 +21,9 @@ type payload struct {
 	// the ID a FIFO queue drops repeats of.
 	Group           string `json:"group,omitempty"`
 	DeduplicationID string `json:"deduplication_id,omitempty"`
+	// Trace is the trace context of the span that dispatched the job,
+	// which each attempt continues.
+	Trace map[string]string `json:"trace,omitempty"`
 }
 
 // encoded is a job ready to store: its name and its JSON.

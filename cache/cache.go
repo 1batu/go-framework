@@ -83,7 +83,7 @@ func (c *Cache) Store() Store {
 //	name, ok, err := r.Cache().Get[string](ctx, "user:42:name")
 func (c *Cache) Get[T any](ctx context.Context, key string) (T, bool, error) {
 	var value T
-	raw, err := c.store.Get(ctx, c.prefix+key)
+	raw, err := c.ops().Get(ctx, c.prefix+key)
 	if err != nil || raw == nil {
 		return value, false, err
 	}
@@ -107,7 +107,7 @@ func (c *Cache) Pull[T any](ctx context.Context, key string) (T, bool, error) {
 
 // Has reports whether the key has a value.
 func (c *Cache) Has(ctx context.Context, key string) (bool, error) {
-	raw, err := c.store.Get(ctx, c.prefix+key)
+	raw, err := c.ops().Get(ctx, c.prefix+key)
 
 	return raw != nil, err
 }
@@ -122,7 +122,7 @@ func (c *Cache) Put(ctx context.Context, key string, value any, ttl time.Duratio
 		return err
 	}
 
-	return c.store.Put(ctx, c.prefix+key, raw, ttl)
+	return c.ops().Put(ctx, c.prefix+key, raw, ttl)
 }
 
 // Add stores the value for ttl only when the key has no value, and reports
@@ -151,7 +151,7 @@ func (c *Cache) CompareAndSwap(ctx context.Context, key string, old, value any, 
 		return false, err
 	}
 
-	return c.store.CompareAndSwap(ctx, c.prefix+key, oldRaw, raw, ttl)
+	return c.ops().CompareAndSwap(ctx, c.prefix+key, oldRaw, raw, ttl)
 }
 
 // Touch gives the key's value a new lifetime, ttl from now, without
@@ -168,13 +168,13 @@ func (c *Cache) Touch(ctx context.Context, key string, ttl time.Duration) (bool,
 	}
 
 	for {
-		raw, err := c.store.Get(ctx, c.prefix+key)
+		raw, err := c.ops().Get(ctx, c.prefix+key)
 		if err != nil || raw == nil {
 			return false, err
 		}
 		// Swapping the value for itself keeps a value that another caller
 		// writes meanwhile, rather than putting the old one back.
-		touched, err := c.store.CompareAndSwap(ctx, c.prefix+key, raw, raw, ttl)
+		touched, err := c.ops().CompareAndSwap(ctx, c.prefix+key, raw, raw, ttl)
 		if err != nil || touched {
 			return touched, err
 		}
@@ -188,7 +188,7 @@ func (c *Cache) Touch(ctx context.Context, key string, ttl time.Duration) (bool,
 // returns the new value. Pass a negative by to subtract. It reports false,
 // and changes nothing, when the key has no value.
 func (c *Cache) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
-	return c.store.Increment(ctx, c.prefix+key, by)
+	return c.ops().Increment(ctx, c.prefix+key, by)
 }
 
 // IncrementOrAdd adds by to the key's integer value, or stores by for ttl
@@ -229,7 +229,7 @@ func (c *Cache) IncrementOrAdd(ctx context.Context, key string, by int64, ttl ti
 // When several requests miss at once, each of them calls fn. When the work
 // must happen once, take a [Lock].
 func (c *Cache) Remember[T any](ctx context.Context, key string, ttl time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
-	raw, err := c.store.Get(ctx, c.prefix+key)
+	raw, err := c.ops().Get(ctx, c.prefix+key)
 	if err != nil {
 		var zero T
 		return zero, err
@@ -273,7 +273,7 @@ func (c *Cache) Flexible[T any](ctx context.Context, key string, fresh, stale ti
 	}
 
 	if found {
-		raw, err := c.store.Get(ctx, c.prefix+key)
+		raw, err := c.ops().Get(ctx, c.prefix+key)
 		if err != nil {
 			var zero T
 			return zero, err
@@ -343,12 +343,12 @@ func flexibleCreated(key string) string {
 
 // Forget removes the key.
 func (c *Cache) Forget(ctx context.Context, key string) error {
-	return c.store.Forget(ctx, c.prefix+key)
+	return c.ops().Forget(ctx, c.prefix+key)
 }
 
 // Flush removes every value in the store, whatever its prefix.
 func (c *Cache) Flush(ctx context.Context) error {
-	return c.store.Flush(ctx)
+	return c.ops().Flush(ctx)
 }
 
 func encode(key string, value any) ([]byte, error) {
