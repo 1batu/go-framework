@@ -173,15 +173,33 @@ To say what content type you expect back, use `Accept`, or `AcceptJSON` for JSON
 <a name="authentication"></a>
 ### Authentication
 
-Most APIs ask for a key or a token with each request. Keep these out of your code, in [a setting of your own](configuration.md#your-own-settings) that `main.go` reads and gives to the handlers that need it, as [Handlers with dependencies](handlers.md#handlers-with-dependencies) shows. To send a bearer token, use `Token`:
+Most APIs ask for a key or a token with each request. Keep these out of your code, in [a setting of your own](configuration.md#your-own-settings) that `services.New` reads into your application's services:
 
 ```go
-type Handlers struct {
+// services/services.go
+type Services struct {
 	GitHubToken string
 }
 
-func (h Handlers) Show(r *web.Request) *web.Response {
-	res, err := httpclient.Token(h.GitHubToken).Get(r, "https://api.github.com/user")
+func New(env *config.Env, app *laravel.App) Services {
+	return Services{GitHubToken: env.String("GITHUB_TOKEN", "")}
+}
+```
+
+A handler reaches the token with [`services.From(r)`](handlers.md#handlers-with-dependencies). To send a bearer token, use `Token`:
+
+```go
+package profiles
+
+import (
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/web"
+
+	"app/services"
+)
+
+func Show(r *web.Request) *web.Response {
+	res, err := httpclient.Token(services.From(r).GitHubToken).Get(r, "https://api.github.com/user")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -199,21 +217,38 @@ res, err := httpclient.BasicAuth("taylor@laravel.com", "secret").Get(r, "https:/
 <a name="base-urls-and-reusable-clients"></a>
 ### Base URLs and reusable clients
 
-When you call the same API from several places, configure it once. Each option returns a new client and leaves the one you called it on as it was, so a configured client is a template that every request to the API starts from. Set its base URL, token, and other options, then send requests from it. The client resolves relative URLs against the base URL:
+When you call the same API from several places, configure it once. Each option returns a new client and leaves the one you called it on as it was, so a configured client is a template that every request to the API starts from. A client is safe to share between goroutines, so you may build it once in your [services](structure.md#the-services-directory), with its base URL, token, and other options:
 
 ```go
-func github(token string) *httpclient.Client {
-	return httpclient.BaseURL("https://api.github.com").Token(token).AcceptJSON().EnsureSuccessful()
+// services/services.go
+type Services struct {
+	GitHub *httpclient.Client
 }
 
-func (h Handlers) Dashboard(r *web.Request) *web.Response {
-	api := github(h.GitHubToken)
+func New(env *config.Env, app *laravel.App) Services {
+	return Services{
+		GitHub: httpclient.BaseURL("https://api.github.com").
+			Token(env.String("GITHUB_TOKEN", "")).
+			AcceptJSON().
+			EnsureSuccessful(),
+	}
+}
+```
 
-	user, err := api.Get(r, "/user")
+Start the client from a function of the `httpclient` package, as `BaseURL` is here, rather than from `httpclient.New`. Its requests then go through the application's client in the context you send them with, so fakes still answer them in your [tests](#testing).
+
+Then send requests from the template. The client resolves relative URLs against the base URL:
+
+```go
+func Dashboard(r *web.Request) *web.Response {
+	github := services.From(r).GitHub
+
+	user, err := github.Get(r, "/user")
 	if err != nil {
 		return web.Fail(err)
 	}
-	repos, err := api.Query(url.Values{"per_page": {"100"}}).Get(r, "/user/repos")
+
+	repos, err := github.Query(url.Values{"per_page": {"100"}}).Get(r, "/user/repos")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -221,8 +256,6 @@ func (h Handlers) Dashboard(r *web.Request) *web.Response {
 	// ...
 }
 ```
-
-A client is safe to share between goroutines, so you may also build one when your application starts, such as in your [services](structure.md#the-services-directory), and keep it in a struct of your own. Start it from a function of the `httpclient` package, as `github` does, rather than from `httpclient.New`. Its requests then go through the application's client in the context you send them with, so fakes still answer them in your [tests](#testing).
 
 <a name="url-parameters"></a>
 ### URL parameters
@@ -271,8 +304,9 @@ To choose which failures to retry, use `RetryWhen`. Its function receives the fa
 ```go
 res, err := httpclient.Retry(3, 100*time.Millisecond).
 	RetryWhen(func(err error, attempt int) bool {
-		var failed *httpclient.ConnectionError
-		return errors.As(err, &failed)
+		_, unreachable := errors.AsType[*httpclient.ConnectionError](err)
+
+		return unreachable
 	}).
 	Get(r, "https://example.com")
 ```
@@ -381,11 +415,11 @@ When you stream, the [timeout](#timeouts) limits each wait for more of the body 
 <a name="server-sent-events"></a>
 ### Server-sent events
 
-Many AI APIs stream their replies as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events). `httpclient.Events` reads them from a body, and gives you each event once it's complete. Each event has its `Data`, and its `JSON` method decodes the data. This handler reads a reply from OpenAI:
+Many AI APIs stream their replies as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events). `httpclient.Events` reads them from a body, and gives you each event once it's complete. Each event has its `Data`, and its `JSON` method decodes the data. This handler reads a reply from OpenAI, with an API key that your services read from `OPENAI_API_KEY`:
 
 ```go
-func (h Handlers) Chat(r *web.Request) *web.Response {
-	res, err := httpclient.Token(h.OpenAIKey).
+func Chat(r *web.Request) *web.Response {
+	res, err := httpclient.Token(services.From(r).OpenAIKey).
 		JSON(map[string]any{
 			"model":    "gpt-4o-mini",
 			"stream":   true,
@@ -456,6 +490,7 @@ HTTP: func(client *httpclient.Client) *httpclient.Client {
 			if req.URL.Host == "api.example.com" {
 				req.Header.Set("X-Tenant", "acme")
 			}
+
 			return nil
 		}).
 		AfterResponse(func(res *httpclient.Response) {
@@ -480,7 +515,7 @@ api := httpclient.Transport(transport).CheckRedirect(func(*http.Request, []*http
 })
 ```
 
-Keep a client with a transport of its own in a struct, rather than making one for each request, so its requests reuse their connections. Fakes still answer its requests in your tests.
+Keep a client with a transport of its own in your services, rather than making one for each request, so its requests reuse their connections. Fakes still answer its requests in your tests.
 
 <a name="logging"></a>
 ## Logging
@@ -566,6 +601,7 @@ api := httpclienttest.New(t).Respond("api.example.com/*", httpclienttest.AnswerF
 	if req.HasHeader("Authorization", "Bearer secret") {
 		return httpclienttest.Status(200)
 	}
+
 	return httpclienttest.Status(401)
 }))
 ```
