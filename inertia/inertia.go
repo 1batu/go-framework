@@ -3,7 +3,7 @@
 // Svelte, with no API in between.
 //
 //	func Show(r *web.Request) *web.Response {
-//		user, err := store.FindUser(r, r.PathValue("user"))
+//		user, err := model.FromRoute[models.User](r, "user")
 //		if err != nil {
 //			return web.Fail(err)
 //		}
@@ -34,7 +34,7 @@ import (
 // Middleware serves Inertia pages on the routes it runs on. Add it to the
 // web middleware group:
 //
-//	m.Web.Append(inertia.Middleware{RootView: views.App, Share: shared, ErrorPage: "Error"})
+//	m.Web.Append(inertia.Middleware{RootView: views.App, Share: share, ErrorPage: "Error"})
 //
 // RootView is required for full page visits, and every other field is
 // optional.
