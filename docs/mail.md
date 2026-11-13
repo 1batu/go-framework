@@ -118,7 +118,7 @@ AWS_DEFAULT_REGION=us-east-1
 SES_CONFIGURATION_SET=transactional
 ```
 
-On a server with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, that's all it needs, because Laravel finds the role's credentials the way an [S3 disk](filesystem.md#aws-credentials) does. Elsewhere, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or name a profile with `AWS_PROFILE`. Without `AWS_DEFAULT_REGION`, Laravel looks for the region where the AWS command line tool does: `AWS_REGION`, then the profile's `region`, then the EC2 instance's own region, and otherwise `us-east-1`.
+On a server with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, that's all it needs, because Laravel finds the role's credentials the way an [S3 disk](filesystem.md#aws-credentials) does. Elsewhere, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or name a profile with `AWS_PROFILE`. Without `AWS_DEFAULT_REGION`, Laravel finds the region as the AWS command line tool does.
 
 `SES_CONFIGURATION_SET` is optional. SES only sends from addresses and domains that you've verified with it.
 
@@ -405,7 +405,7 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
-`Send` renders the email before anything reaches the provider, so a view that fails to render, an invalid address, or an email without recipients fails in the code that sends. It returns once the provider has accepted the email, and returns the provider's error when it doesn't. A failed send isn't retried, so a handler that must not lose the email may try again, or keep a record of it to send later.
+`Send` renders the email before anything reaches the provider, so a view that fails to render, an invalid address, or an email without recipients fails in the code that sends. It returns once the provider has accepted the email, and returns the provider's error when it doesn't. A failed send isn't retried, so for email that must arrive, [queue it](#queueing-mail) instead.
 
 A [queued job](queues.md), a [command](console.md), or a function deeper in your application sends the same way, with the `ctx` it received. Code that runs outside a request links to `APP_URL`.
 
@@ -434,7 +434,7 @@ A mailable may name recipients of its own, in its message's `To`, `CC`, and `BCC
 <a name="queueing-mail"></a>
 ### Queueing mail
 
-`Send` makes the handler wait for the provider, which usually takes a few hundred milliseconds, and a failed send isn't retried. To answer the visitor straight away and let a [queue worker](queues.md#running-the-worker) send the email, call `Queue` in place of `Send`:
+`Send` makes the handler wait for the provider, which usually takes a few hundred milliseconds, and a failed send isn't retried. To answer the visitor first and let a [queue worker](queues.md#running-the-worker) send the email, call `Queue` in place of `Send`:
 
 ```go
 if err := mail.To(customer).Queue(r, mails.OrderShipped{Order: order}); err != nil {
@@ -455,7 +455,7 @@ err := mail.To(customer).
 	Queue(r, mails.OrderShipped{Order: order})
 ```
 
-`Send` ignores all three, and sends straight away.
+`Send` ignores all three, and sends at once.
 
 <a name="sending-in-the-background"></a>
 <a name="sending-after-the-response"></a>
@@ -476,7 +476,7 @@ Laravel reports a failed send, and the server waits for the email when it shuts 
 <a name="sending-after-a-commit"></a>
 ### Sending after a commit
 
-An email about data that you write in a [transaction](database.md#transactions) should only send once the transaction commits, so a rollback doesn't tell the customer about an order that doesn't exist. Send it from `db.AfterCommit`, which waits for the commit and drops the email on a rollback:
+An email about data that you write in a [transaction](database.md#transactions) should only go out once the transaction commits, so a rollback doesn't tell the customer about an order that doesn't exist. `Queue` already waits when you pass it the transaction's `ctx`: the job joins the queue at the commit, and a rollback drops it. `Send` doesn't wait, so send from `db.AfterCommit`, which holds the function until the commit and drops it on a rollback:
 
 ```go
 err := db.Transaction(r, func(ctx context.Context) error {
