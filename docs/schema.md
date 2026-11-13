@@ -27,7 +27,7 @@
 
 Each database spells `CREATE TABLE` and `ALTER TABLE` a little differently, so a table written in SQL for PostgreSQL may not run on the SQLite database on a teammate's laptop. The schema builder lets you describe a table once in Go, and Laravel writes the SQL for your database, so the same code runs on PostgreSQL, MySQL, MariaDB, and SQLite.
 
-You'll use it in [migrations](migrations.md) most of the time. Call `Schema()` on the migration's transaction, and pass `Create` a function that describes the table:
+You'll use it in [migrations](migrations.md) most of the time. A migration receives its transaction as `tx`. Call `Schema()` on it, and pass `Create` a function that describes the table:
 
 ```go
 // database/migrations/2026_11_10_120000_create_posts_table.go
@@ -39,7 +39,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func createPostsTable(ctx context.Context) error {
+func createPostsTable(ctx context.Context, tx *db.DB) error {
 	return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
 		table.ID()
 		table.ForeignID("user_id").Constrained().CascadeOnDelete()
@@ -54,15 +54,7 @@ func createPostsTable(ctx context.Context) error {
 }
 ```
 
-The other examples on this page go in a migration function like this one, where `tx` is the migration's transaction. Each method of `Schema` runs its change when you call it and returns an error, so check each one:
-
-```go
-if err := tx.Schema().DropIfExists(ctx, "drafts"); err != nil {
-	return err
-}
-
-return tx.Schema().Rename(ctx, "articles", "posts")
-```
+The other examples on this page go in a migration function like this one. Each method of `Schema` runs its change as soon as you call it, and returns an error.
 
 <a name="tables"></a>
 ## Tables
@@ -99,17 +91,17 @@ SQLite can't change or drop a column, or add a foreign key, in place, so Laravel
 <a name="renaming-and-dropping-tables"></a>
 ### Renaming and dropping tables
 
-`Rename` gives a table a new name, and `Drop` deletes it with its rows:
+`Rename` gives a table a new name, and `Drop` deletes a table with its rows. When a migration makes several changes, check each one's error before you make the next:
 
 ```go
-if err := tx.Schema().Rename(ctx, "posts", "articles"); err != nil {
+if err := tx.Schema().Rename(ctx, "articles", "posts"); err != nil {
 	return err
 }
 
-return tx.Schema().Drop(ctx, "articles")
+return tx.Schema().DropIfExists(ctx, "drafts")
 ```
 
-`Drop` fails when the table doesn't exist, and `DropIfExists` doesn't. A renamed table's indexes and foreign keys keep the names they had, such as `posts_user_id_foreign`, so drop them by those names afterward.
+`Drop` fails when the table doesn't exist, and `DropIfExists` doesn't. A renamed table's indexes and foreign keys keep the names they had, such as `articles_user_id_foreign`, so drop them by those names afterward.
 
 <a name="table-options"></a>
 ### Table options
@@ -371,7 +363,7 @@ table.DropConstrainedForeignID("author_id")
 <a name="turning-foreign-key-checks-off"></a>
 ### Turning foreign key checks off
 
-When you clear or seed tables, foreign keys can force an awkward order: you must delete the comments before the posts they belong to. `WithoutForeignKeyConstraints` runs your work in a transaction with the checks off, and turns them back on when the transaction ends, even if the work fails. Call it on the schema of the context's database, such as in a [seeder](seeding.md) or a console command:
+When you clear or seed tables, foreign keys decide the order for you, so you must delete the comments before the posts they belong to. `WithoutForeignKeyConstraints` runs your work in a transaction with the checks off, and turns them back on when the transaction ends, even if the work fails. In a [seeder](seeding.md) or a console command, call it on the schema of the context's database, which `db.From(ctx)` returns:
 
 ```go
 err := db.From(ctx).Schema().WithoutForeignKeyConstraints(ctx, func(ctx context.Context) error {
@@ -380,11 +372,12 @@ err := db.From(ctx).Schema().WithoutForeignKeyConstraints(ctx, func(ctx context.
 	}
 
 	_, err := db.Table("comments").Delete(ctx)
+
 	return err
 })
 ```
 
-Run the queries inside with the function's `ctx`, since the checks are off only on the transaction's connection. On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it delays only the checks of foreign keys created with `.Deferrable()` until the commit:
+Run the queries inside with the function's `ctx`, because the checks are off only on the transaction's connection. On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it delays only the checks of foreign keys created with `.Deferrable()` until the commit:
 
 ```go
 table.ForeignID("post_id").Constrained().Deferrable()
@@ -411,7 +404,7 @@ Write values into the condition, since it can't bind them. Drop a check by its n
 A vector column stores an embedding for [vector similarity](queries.md#vector-similarity) search, with the number of dimensions your AI model's embeddings have. Vector columns work on PostgreSQL with the pgvector extension, and on MariaDB 11.7 or later. On PostgreSQL, `EnsureVectorExtension` installs pgvector if the database doesn't have it yet. MariaDB has vectors built in, so there it does nothing:
 
 ```go
-func createDocumentsTable(ctx context.Context) error {
+func createDocumentsTable(ctx context.Context, tx *db.DB) error {
 	if err := tx.Schema().EnsureVectorExtension(ctx); err != nil {
 		return err
 	}
