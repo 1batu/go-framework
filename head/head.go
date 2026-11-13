@@ -124,12 +124,6 @@ type Config struct {
 	Errors func(status int) Head
 }
 
-// A Request carries the context of a request that Laravel handles, as
-// *web.Request does.
-type Request interface {
-	Context() context.Context
-}
-
 type contextKey struct{}
 
 // state is the head of one request: the application's metadata and what
@@ -152,30 +146,31 @@ func NewContext(ctx context.Context, cfg Config, page Page) context.Context {
 func from(ctx context.Context, caller string) *state {
 	st, ok := ctx.Value(contextKey{}).(*state)
 	if !ok {
-		panic("head: " + caller + " needs a request that Laravel handles")
+		panic("head." + caller + " needs the context of a request that Laravel handles: pass r, or the ctx that a handler or middleware passes on")
 	}
 
 	return st
 }
 
-// Merge adds metadata to the head of the page r renders. Later calls win,
-// so a handler's metadata wins over a middleware's. Merge before the
-// response renders: views and Inertia pages render when the handler
-// returns. It panics for a request that Laravel doesn't handle.
-func Merge(r Request, h Head) {
-	st := from(r.Context(), "Merge")
+// Merge adds metadata to the head of the page that ctx's request renders.
+// In a handler, pass r. Later calls win, so a handler's metadata wins over
+// a middleware's. Merge before the response renders: views and Inertia
+// pages render when the handler returns. It panics when ctx isn't a
+// request's that Laravel handles.
+func Merge(ctx context.Context, h Head) {
+	st := from(ctx, "Merge")
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
 	st.merged = overlay(st.merged, h)
 }
 
-// ErrorPage makes the page r renders an error page with the status, which
-// takes its title from the status and its metadata from the Config's
-// Errors. Laravel calls it for error views and Inertia's error page, and a
-// response of your own that shows an error may call it too.
-func ErrorPage(r Request, status int) {
-	st := from(r.Context(), "ErrorPage")
+// ErrorPage makes the page that ctx's request renders an error page with
+// the status, which takes its title from the status and its metadata from
+// the Config's Errors. Laravel calls it for error views and Inertia's error
+// page, and a response of your own that shows an error may call it too.
+func ErrorPage(ctx context.Context, status int) {
+	st := from(ctx, "ErrorPage")
 	st.mu.Lock()
 	defer st.mu.Unlock()
 

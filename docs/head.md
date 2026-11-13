@@ -175,7 +175,7 @@ Groups nest, and a route's metadata wins over its groups', as an inner group's w
 <a name="metadata-for-a-page"></a>
 ## Metadata for a page
 
-Most metadata depends on the request, such as the title of the post being viewed. `head.Merge` adds metadata to the current request's page. Call it in a handler or a middleware before the response renders. You may call it more than once, and later calls win. This handler gives a post its social image, and hides unpublished posts from search engines:
+Most metadata depends on the request, such as the title of the post being viewed. `head.Merge` adds metadata to the current request's page. Call it before the response renders, with `r` in a handler or a middleware, or with the `ctx` that a handler passes to a function of your own. You may call it more than once, and later calls win. This handler gives a post its social image, and hides unpublished posts from search engines:
 
 ```go
 package posts
