@@ -106,6 +106,6 @@ Now that your application is running, you may be wondering what to learn next. S
 - [Configuration](configuration.md)
 - [Directory structure](structure.md)
 - [Request lifecycle](lifecycle.md)
-- [The request context](context.md)
+- [The context](context.md)
 
 Then build your first pages with [routing](routing.md), [handlers](handlers.md), and [Inertia](inertia.md), store their data with [models](models.md), and [test](testing.md) them as you go.

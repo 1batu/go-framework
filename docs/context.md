@@ -1,4 +1,4 @@
-# The request context
+# The context
 
 - [Introduction](#introduction)
 - [What the context carries](#what-the-context-carries)

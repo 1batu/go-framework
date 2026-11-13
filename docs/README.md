@@ -60,6 +60,8 @@ Each section's first example shows its imports, and the shorter examples after i
 
 Examples also assume your own application's packages. The skeleton's module is named `app`, so its handlers are in packages such as `app/handlers/users`, and a route file refers to them as `users.Show`. Examples that load data use the [models](models.md) in `app/models`: the skeleton's `models.User`, and models of your own, such as the `models.Post` that the models guide defines, or a `models.Team`. A few call an `app/store` package, which stands for code of your own that the example doesn't need to show, such as signing a user in or placing an order.
 
+Code reaches the application through its context. A handler passes `r`, which is a context, and code below it takes a `ctx context.Context` as its first parameter and passes that on, as [The context](context.md) describes.
+
 ## Getting started
 
 - [Installation](installation.md)
@@ -69,7 +71,7 @@ Examples also assume your own application's packages. The skeleton's module is n
 ## Architecture concepts
 
 - [Request lifecycle](lifecycle.md)
-- [The request context](context.md)
+- [The context](context.md)
 
 ## The basics
 
