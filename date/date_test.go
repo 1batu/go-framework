@@ -28,3 +28,20 @@ func TestForHumans(t *testing.T) {
 		}
 	})
 }
+
+func TestDurationForHumans(t *testing.T) {
+	tests := map[time.Duration]string{
+		0:                      "less than a second",
+		999 * time.Millisecond: "less than a second",
+		45 * time.Second:       "45 seconds",
+		61 * time.Second:       "1 minute",
+		-4 * time.Minute:       "4 minutes",
+		90 * time.Minute:       "1 hour",
+		15 * 24 * time.Hour:    "2 weeks",
+	}
+	for d, want := range tests {
+		if got := date.DurationForHumans(d); got != want {
+			t.Errorf("DurationForHumans(%v) = %q, want %q", d, got, want)
+		}
+	}
+}

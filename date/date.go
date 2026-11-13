@@ -1,6 +1,7 @@
 // Package date describes times for people to read.
 //
-//	date.ForHumans(post.CreatedAt)  // 3 minutes ago, or in 2 hours
+//	date.ForHumans(post.CreatedAt)              // 3 minutes ago, or in 2 hours
+//	date.DurationForHumans(incident.Duration()) // 4 minutes
 //
 // To format a time, use its Format method with a layout, as in
 // post.CreatedAt.Format("January 2, 2006").
@@ -24,15 +25,28 @@ func ForHumans(t time.Time) string {
 		return "just now"
 	}
 
+	if future {
+		return "in " + DurationForHumans(d)
+	}
+
+	return DurationForHumans(d) + " ago"
+}
+
+// DurationForHumans describes a length of time in its largest whole unit:
+// "less than a second", "45 seconds", "4 minutes", "1 hour", "2 weeks".
+// A negative duration reads as its length.
+func DurationForHumans(d time.Duration) string {
+	d = d.Abs()
+	if d < time.Second {
+		return "less than a second"
+	}
+
 	amount, unit := largestUnit(d)
 	if amount != 1 {
 		unit += "s"
 	}
-	if future {
-		return fmt.Sprintf("in %d %s", amount, unit)
-	}
 
-	return fmt.Sprintf("%d %s ago", amount, unit)
+	return fmt.Sprintf("%d %s", amount, unit)
 }
 
 func largestUnit(d time.Duration) (int64, string) {
