@@ -773,7 +773,7 @@ func TestAttemptReportsHowAJobEnded(t *testing.T) {
 func TestTheFakeRecordsJobsWithoutRunningThem(t *testing.T) {
 	options := queueOptions(laraveltest.Config())
 	fake := queuetest.New(t, queuetest.Except(uploadJob{}))
-	fake.Install(&options)
+	fake.Install(t, &options)
 	q := laraveltest.New(t, options).App().Queue()
 	key, ctx := t.Name(), t.Context()
 

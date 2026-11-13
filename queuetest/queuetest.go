@@ -5,7 +5,7 @@
 // running them:
 //
 //	queue := queuetest.New(t)
-//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(queue))
+//	client := laraveltest.New(t, bootstrap.Options(), queue)
 //
 //	client.Post("/podcasts", form).AssertRedirect()
 //
@@ -54,7 +54,7 @@ func Except(jobs ...any) Option {
 }
 
 // New returns a fake queue that fails t when an assertion fails. Give it
-// to laraveltest.Fake, and the application records the jobs it dispatches
+// to laraveltest.New, and the application records the jobs it dispatches
 // in place of pushing them. A job the fake records doesn't run. Inside a
 // transaction, a job is recorded once the transaction commits. Each job is
 // stored and read back, as the queue would, so a job the queue can't store
@@ -69,8 +69,8 @@ func New(t testing.TB, with ...Option) *Fake {
 }
 
 // Install makes the application that options describe record its jobs in
-// r. laraveltest.Fake calls it.
-func (r *Fake) Install(options *laravel.Options) {
+// r. laraveltest.New calls it.
+func (r *Fake) Install(_ testing.TB, options *laravel.Options) {
 	options.QueueFake = r
 }
 
@@ -282,8 +282,11 @@ type Result struct {
 // would, and returns how it ended. It doesn't retry the job, run its Failed
 // method, or dispatch the jobs it chains:
 //
-//	queuetest.Attempt(t, client.App().Queue(), jobs.ProcessPodcast{PodcastID: podcast.ID}).
+//	queuetest.Attempt(t, app.Queue(), jobs.ProcessPodcast{PodcastID: podcast.ID}).
 //		AssertReleasedAfter(30 * time.Second)
+//
+// In a test of an application, laraveltest's client.Attempt runs a job on
+// the application under test.
 func Attempt(t testing.TB, q *queue.Queue, job any, options ...AttemptOption) *Result {
 	t.Helper()
 

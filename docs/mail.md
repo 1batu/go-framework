@@ -649,7 +649,7 @@ A [package](packages.md) adds a mailer of its own from its `Register` method, wi
 <a name="testing"></a>
 ## Testing
 
-When you test code that sends email, you want to know which email it sent and to whom, without reaching a provider. `mailtest.New` returns a fake transport that records each email, and `laraveltest.Fake` sends every email through it. The fake records the rendered email, so your assertions cover the views, and a view that fails to render fails the test:
+When you test code that sends email, you want to know which email it sent and to whom, without reaching a provider. `mailtest.New` returns a fake transport that records each email. Give it to `tests.New`, and the application sends every email through it. The fake records the rendered email, so your assertions cover the views, and a view that fails to render fails the test:
 
 ```go
 package routes_test
@@ -662,13 +662,13 @@ import (
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/mailtest"
 
-	"app/bootstrap"
 	"app/mails"
+	"app/tests"
 )
 
 func TestShippingAnOrderEmailsTheCustomer(t *testing.T) {
 	emails := mailtest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(emails))
+	client := tests.New(t, laraveltest.RefreshDatabase, emails)
 
 	// Create the user and the order...
 

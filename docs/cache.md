@@ -424,13 +424,12 @@ package dashboard_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestTheUserCountIsCached(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	res := client.Get("/dashboard").AssertOK()
 

@@ -343,14 +343,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestMessagesAreThrottled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		client := laraveltest.New(t, bootstrap.Options())
+		client := tests.New(t)
 
 		for range 60 {
 			client.PostJSON("/api/messages", map[string]any{"body": "Hello"}).AssertOK()

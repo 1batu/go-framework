@@ -43,6 +43,7 @@ The root of a new application holds these files and directories:
 | `routes/` | The route files and their tests. |
 | `services/` | Your application's own [services](#the-services-directory), such as API clients, built from your settings. |
 | `storage/` | Files the application writes while it runs. |
+| `tests/` | `tests.New`, which builds your application for a [test](testing.md#writing-tests). |
 | `.env.example` | The environment variables the application reads, with placeholder values. |
 | `go.mod`, `go.sum` | The module's name and its dependencies. |
 | `package.json`, `vite.config.ts`, `tsconfig.json` | The frontend's npm packages, its Vite build, and its TypeScript settings. |

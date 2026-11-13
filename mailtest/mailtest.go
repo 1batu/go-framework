@@ -1,10 +1,10 @@
 // Package mailtest records the email an application sends, so a test can
 // assert on it without reaching a provider. Give a [Fake] to
-// laraveltest.Fake:
+// laraveltest.New:
 //
 //	func TestShippingEmailsTheCustomer(t *testing.T) {
 //		sent := mailtest.New(t)
-//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(sent))
+//		client := laraveltest.New(t, bootstrap.Options(), sent)
 //
 //		client.Post("/orders/1/ship").AssertRedirect("/orders/1")
 //
@@ -45,8 +45,8 @@ func New(t testing.TB) *Fake {
 }
 
 // Install makes the application that options describe send every email to
-// f, in place of its mailers. laraveltest.Fake calls it.
-func (f *Fake) Install(options *laravel.Options) {
+// f, in place of its mailers. laraveltest.New calls it.
+func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
 	options.Mail = f
 }
 

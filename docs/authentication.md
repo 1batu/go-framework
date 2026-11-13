@@ -550,13 +550,13 @@ import (
 
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
 	"app/database/factories"
 	"app/models"
+	"app/tests"
 )
 
 func TestTheDashboardGreetsTheUser(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 	user := client.Create(factories.User, func(u *models.User) { u.Name = "Taylor" })
 
 	client.ActingAs(&user).Get("/dashboard").AssertOK().AssertSee("Taylor")
@@ -569,7 +569,7 @@ The skeleton's [`User` factory](factories.md) creates a user whose password is `
 
 ```go
 func TestUsersCanLogIn(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 	client.Create(factories.User, func(u *models.User) { u.Email = "taylor@laravel.com" })
 
 	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"password"}}).

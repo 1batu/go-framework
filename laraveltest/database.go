@@ -17,21 +17,28 @@ import (
 )
 
 // An Option changes the application that [New] builds, such as
-// [RefreshDatabase] or [Fake].
-type Option func(t testing.TB, setup *Setup)
-
-// Setup is what an [Option] changes: the options that [New] builds the
-// application from, and the work to do once it's built.
-type Setup struct {
-	Options laravel.Options
-
-	built []func(client *Client)
+// [RefreshDatabase], or puts a fake in place of one of its services, such
+// as a queuetest.Fake:
+//
+//	queued := queuetest.New(t)
+//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, queued)
+type Option interface {
+	// Install changes the options that New builds the application from.
+	Install(t testing.TB, options *laravel.Options)
 }
 
-// Built runs fn once [New] has built the application, before New returns
-// its client, as [FakeFeature] does to pin a flag.
-func (s *Setup) Built(fn func(client *Client)) {
-	s.built = append(s.built, fn)
+// OptionFunc adapts a function to an [Option].
+type OptionFunc func(t testing.TB, options *laravel.Options)
+
+// Install calls f.
+func (f OptionFunc) Install(t testing.TB, options *laravel.Options) {
+	f(t, options)
+}
+
+// afterBuild is an [Option] that also changes the application once New
+// has built it, as [FakeFeature] does to pin a flag.
+type afterBuild interface {
+	built(client *Client)
 }
 
 // RefreshDatabase gives the client a database that the application's
@@ -64,10 +71,10 @@ func (s *Setup) Built(fn func(client *Client)) {
 // another client's in the same test. Tests that run in parallel each have a
 // transaction of their own, so a test that inserts a unique value that a
 // running test has already inserted waits for that test to end.
-func RefreshDatabase(t testing.TB, setup *Setup) {
-	t.Helper()
+var RefreshDatabase OptionFunc = refreshDatabase
 
-	options := &setup.Options
+func refreshDatabase(t testing.TB, options *laravel.Options) {
+	t.Helper()
 
 	databaseURL, given := testDatabaseURL(t, options)
 	// The migrations include the packages', which the application adds

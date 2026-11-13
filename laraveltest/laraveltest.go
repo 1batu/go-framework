@@ -48,11 +48,9 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	if options.Env == nil {
 		options.Env = config.NewEnv(nil)
 	}
-	setup := Setup{Options: options}
 	for _, option := range with {
-		option(t, &setup)
+		option.Install(t, &options)
 	}
-	options = setup.Options
 	var sessions sessionMiddleware
 	options.Middleware = sessions.capture(options.Middleware)
 
@@ -63,8 +61,10 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	t.Cleanup(func() { _ = app.Close() })
 
 	client := &Client{Client: webtest.New(t, waitingHandler{t, app}), t: t, db: app.DB(), cfg: app.Config(), sessions: sessions, app: app}
-	for _, built := range setup.built {
-		built(client)
+	for _, option := range with {
+		if option, ok := option.(afterBuild); ok {
+			option.built(client)
+		}
 	}
 
 	return client
@@ -95,9 +95,9 @@ func (h waitingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 //	client := laraveltest.New(t, options, laraveltest.Env(map[string]string{"SLACK_WEBHOOK_URL": "https://hooks.slack.com/services/T0/B0/x"}))
 //
 // Laravel's own settings still come from options.Config.
-func Env(vars map[string]string) Option {
-	return func(t testing.TB, setup *Setup) {
-		setup.Options.Env = config.NewEnv(vars)
+func Env(vars map[string]string) OptionFunc {
+	return func(t testing.TB, options *laravel.Options) {
+		options.Env = config.NewEnv(vars)
 	}
 }
 
@@ -110,13 +110,13 @@ func Env(vars map[string]string) Option {
 //	}))
 //
 // The test fails when the application builds no services of type S.
-func Services[S any](change func(s *S)) Option {
-	return func(t testing.TB, setup *Setup) {
-		build := setup.Options.Services
+func Services[S any](change func(s *S)) OptionFunc {
+	return func(t testing.TB, options *laravel.Options) {
+		build := options.Services
 		if build == nil {
 			t.Fatalf("laraveltest: Services changes a %s, but the application's options build no services", reflect.TypeFor[S]())
 		}
-		setup.Options.Services = func(env *config.Env, app *laravel.App) any {
+		options.Services = func(env *config.Env, app *laravel.App) any {
 			built := build(env, app)
 			s, ok := built.(*S)
 			if !ok {

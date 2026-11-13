@@ -390,14 +390,13 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
 	"app/store"
+	"app/tests"
 )
 
 func TestAMissingUserIsNotFound(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.Get("/users/999").AssertNotFound()
 
@@ -407,7 +406,7 @@ func TestAMissingUserIsNotFound(t *testing.T) {
 }
 
 func TestARegisteredEmailIsRejected(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.PostJSON("/api/users", map[string]string{"email": "taylor@example.com"}).
 		AssertInvalid("email")
@@ -418,7 +417,7 @@ A test response also keeps the error it was rendered from, and the errors its re
 
 ```go
 func TestADeclinedCardIsAPaymentError(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.Post("/checkout", url.Values{"card": {"4000000000000002"}}).
 		AssertStatus(http.StatusPaymentRequired).

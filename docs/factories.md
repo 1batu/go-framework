@@ -407,12 +407,12 @@ import (
 
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
 	"app/database/factories"
+	"app/tests"
 )
 
 func TestUsersCanDeleteTheirPosts(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 	user := client.Create(factories.User)
 	post := client.Create(factories.Post.For("user", user))
 

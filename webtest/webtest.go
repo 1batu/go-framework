@@ -2,12 +2,14 @@
 // a network.
 //
 // A [Client] sends requests to any [http.Handler], such as the application,
-// and keeps the cookies it gets back, as a browser does:
+// keeps the cookies it gets back, and follows redirects, as a browser does:
 //
 //	func TestProfile(t *testing.T) {
 //		client := webtest.New(t, app)
 //
-//		client.Post("/login", url.Values{"email": {"taylor@laravel.com"}}).AssertRedirect("/dashboard")
+//		client.Post("/login", url.Values{"email": {"taylor@laravel.com"}}).
+//			AssertRedirect("/dashboard").
+//			AssertSee("Welcome back")
 //		client.Get("/profile").AssertOK().AssertSee("taylor@laravel.com")
 //	}
 //
@@ -48,7 +50,12 @@ type Client struct {
 	// jar holds the cookies that responses set, as the browser holds them.
 	// Every client made from the same [New] shares it.
 	jar map[string]string
+	// stay keeps the client from following redirects.
+	stay bool
 }
+
+// maxRedirects is the most redirects a client follows for one request.
+const maxRedirects = 10
 
 // New returns a client for handler that reports failures to t.
 //
@@ -71,6 +78,16 @@ func (c *Client) WithHeader(key, value string) *Client {
 	clone := *c
 	clone.header = c.header.Clone()
 	clone.header.Set(key, value)
+
+	return &clone
+}
+
+// WithoutRedirects returns a client that returns a redirect as it is, rather
+// than following it, to check a response that a redirect would replace. It
+// shares its cookies with c.
+func (c *Client) WithoutRedirects() *Client {
+	clone := *c
+	clone.stay = true
 
 	return &clone
 }
@@ -220,7 +237,43 @@ func (c *Client) send(method, path, contentType string, body io.Reader) *Respons
 // Do sends a request you built, for anything the other methods don't cover.
 // The client adds its headers and cookies where the request has none of the
 // same name.
+//
+// When the response redirects to a path on the same host, the client
+// follows it as a browser does, up to 10 times, and returns the last
+// response, which holds the redirects it followed. It sends a GET request,
+// or a HEAD request for a HEAD, with the request's headers but not its
+// body. A 307 or 308 keeps the request's method, so the client follows one
+// only for a GET or a HEAD. A redirect to another host, such as a payment
+// provider's, is returned as it is.
 func (c *Client) Do(request *http.Request) *Response {
+	c.t.Helper()
+
+	res := c.do(request)
+	for hops := 0; !c.stay; hops++ {
+		method, ok := res.followWith(request)
+		if !ok {
+			break
+		}
+		if hops == maxRedirects {
+			res.fail("webtest: the client followed %d redirects without reaching a page", maxRedirects)
+			c.t.FailNow()
+		}
+		next := httptest.NewRequest(method, res.Header.Get("Location"), nil)
+		next.Header = request.Header.Clone()
+		for _, key := range []string{"Content-Type", "Content-Length", "Cookie"} {
+			next.Header.Del(key)
+		}
+		followed := c.do(next)
+		followed.Redirects = append(res.Redirects, res)
+		res.Redirects = nil
+		res, request = followed, next
+	}
+
+	return res
+}
+
+// do sends one request.
+func (c *Client) do(request *http.Request) *Response {
 	for key, values := range c.header {
 		if _, set := request.Header[key]; !set {
 			request.Header[key] = values

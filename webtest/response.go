@@ -36,16 +36,70 @@ type Response struct {
 	// Reported holds the errors the request reported, in order: the server
 	// errors it failed with, and those it passed to Request.Report.
 	Reported []error
+	// Redirects are the redirects the client followed to reach this
+	// response, in order, starting with the response to the request the
+	// test sent.
+	Redirects []*Response
 
 	cookies []*http.Cookie
 	client  *Client
 	t       testing.TB
 }
 
-// Cookie returns the cookie the response set under name, or nil. Its value
-// is the one the application gave it: decrypted when the route encrypts
-// cookies.
+// sent returns the response to the request the test sent: the first
+// redirect the client followed, or this response.
+func (res *Response) sent() *Response {
+	if len(res.Redirects) > 0 {
+		return res.Redirects[0]
+	}
+
+	return res
+}
+
+// chain returns the redirects the client followed and this response, in
+// order.
+func (res *Response) chain() []*Response {
+	return append(slices.Clip(res.Redirects), res)
+}
+
+// followWith returns the method a browser follows the response to request
+// with, and false when it doesn't follow it: when the response isn't a
+// redirect to a path on the request's host, or is a 307 or 308 that would
+// send the request's body again.
+func (res *Response) followWith(request *http.Request) (string, bool) {
+	location, err := url.Parse(res.Header.Get("Location"))
+	if err != nil || location.String() == "" || location.Host != "" && location.Host != request.Host {
+		return "", false
+	}
+	bodiless := request.Method == http.MethodGet || request.Method == http.MethodHead
+	switch res.Status {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther:
+		if request.Method == http.MethodHead {
+			return http.MethodHead, true
+		}
+		return http.MethodGet, true
+	case http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return request.Method, bodiless
+	}
+
+	return "", false
+}
+
+// Cookie returns the cookie that the response, or a redirect the client
+// followed to reach it, last set under name, or nil. Its value is the one
+// the application gave it: decrypted when the route encrypts cookies.
 func (res *Response) Cookie(name string) *http.Cookie {
+	chain := res.chain()
+	for i := len(chain) - 1; i >= 0; i-- {
+		if set := chain[i].cookie(name); set != nil {
+			return set
+		}
+	}
+
+	return nil
+}
+
+func (res *Response) cookie(name string) *http.Cookie {
 	for _, set := range res.cookies {
 		if set.Name != name {
 			continue
@@ -77,11 +131,17 @@ func (res *Response) JSON(dst any) {
 	}
 }
 
-// AssertStatus checks the status code.
+// AssertStatus checks the status code of the response, which is the page
+// that any redirects led to. To check a redirect, use
+// [Response.AssertRedirect] or [Client.WithoutRedirects].
 func (res *Response) AssertStatus(status int) *Response {
 	res.t.Helper()
 
-	if res.Status != status {
+	switch {
+	case res.Status == status:
+	case status >= 300 && status < 400 && len(res.Redirects) > 0:
+		res.fail("want status %d %s, but the client followed the redirect: check it with AssertRedirect, or send the request with client.WithoutRedirects()", status, http.StatusText(status))
+	default:
 		res.fail("want status %d %s", status, http.StatusText(status))
 	}
 
@@ -134,14 +194,16 @@ func (res *Response) AssertNotFound() *Response {
 	return res.AssertStatus(http.StatusNotFound)
 }
 
-// AssertRedirect checks that the response redirects to location: a path
-// such as /dashboard, or a whole URL. A path matches a redirect to that
-// path on any host.
+// AssertRedirect checks that the request the test sent redirected to
+// location: a path such as /dashboard, or a whole URL. A path matches a
+// redirect to that path on any host. The response is the page the redirect
+// led to, so later assertions check that page.
 func (res *Response) AssertRedirect(location string) *Response {
 	res.t.Helper()
 
-	got := res.Header.Get("Location")
-	if !res.isRedirect() || (got != location && pathOf(got) != location) {
+	sent := res.sent()
+	got := sent.Header.Get("Location")
+	if !sent.isRedirect() || (got != location && pathOf(got) != location) {
 		res.fail("want a redirect to %s", location)
 	}
 
@@ -163,7 +225,8 @@ func pathOf(location string) string {
 
 // AssertInvalid checks that validation failed with an error for each of the
 // fields: a 422 whose JSON lists them, or a redirect that flashed them to the
-// session's default bag, as a form gets.
+// session's default bag, as a form gets. After a redirect, it reads the
+// errors that the request the test sent flashed.
 func (res *Response) AssertInvalid(fields ...string) *Response {
 	res.t.Helper()
 
@@ -246,8 +309,8 @@ func (res *Response) validationErrors(bag string) map[string][]string {
 		json.Unmarshal([]byte(res.Body), &body)
 		return body.Errors
 	}
-	if res.isRedirect() && res.Request != nil && res.Request.HasSession() {
-		return maps.Collect(res.Request.Session().Errors(bag).All())
+	if sent := res.sent(); sent.isRedirect() && sent.Request != nil && sent.Request.HasSession() {
+		return maps.Collect(sent.Request.Session().Errors(bag).All())
 	}
 
 	return nil
@@ -279,8 +342,9 @@ func (res *Response) AssertHeaderMissing(key string) *Response {
 	return res
 }
 
-// AssertError checks that the response was rendered from an error that
-// matches target, as [errors.Is] matches it:
+// AssertError checks that the response, or a redirect the client followed
+// to reach it, was rendered from an error that matches target, as
+// [errors.Is] matches it:
 //
 //	client.Post("/checkout", form).AssertStatus(402).AssertError(billing.ErrCardDeclined)
 //
@@ -288,35 +352,48 @@ func (res *Response) AssertHeaderMissing(key string) *Response {
 func (res *Response) AssertError(target error) *Response {
 	res.t.Helper()
 
-	if !errors.Is(res.Cause, target) {
-		res.fail("the response was rendered from %s, want %v", describeError(res.Cause), target)
+	if !slices.ContainsFunc(res.chain(), func(hop *Response) bool { return errors.Is(hop.Cause, target) }) {
+		res.fail("the response was rendered from %s, want %v", describeError(res.sent().Cause), target)
 	}
 
 	return res
 }
 
-// AssertReported checks that the request reported an error that matches
-// target, as [errors.Is] matches it, including one passed to
-// Request.Report.
+// AssertReported checks that the request, or a redirect the client
+// followed, reported an error that matches target, as [errors.Is] matches
+// it, including one passed to Request.Report.
 func (res *Response) AssertReported(target error) *Response {
 	res.t.Helper()
 
-	if !slices.ContainsFunc(res.Reported, func(err error) bool { return errors.Is(err, target) }) {
-		res.fail("the request reported %s, want %v among them", describeErrors(res.Reported), target)
+	reported := res.reported()
+	if !slices.ContainsFunc(reported, func(err error) bool { return errors.Is(err, target) }) {
+		res.fail("the request reported %s, want %v among them", describeErrors(reported), target)
 	}
 
 	return res
 }
 
-// AssertNothingReported checks that the request reported no error.
+// AssertNothingReported checks that neither the request nor a redirect the
+// client followed reported an error.
 func (res *Response) AssertNothingReported() *Response {
 	res.t.Helper()
 
-	if len(res.Reported) > 0 {
-		res.fail("the request reported %s, want none", describeErrors(res.Reported))
+	if reported := res.reported(); len(reported) > 0 {
+		res.fail("the request reported %s, want none", describeErrors(reported))
 	}
 
 	return res
+}
+
+// reported returns the errors that the request and the redirects the client
+// followed reported, in order.
+func (res *Response) reported() []error {
+	var reported []error
+	for _, hop := range res.chain() {
+		reported = append(reported, hop.Reported...)
+	}
+
+	return reported
 }
 
 func describeError(err error) string {
@@ -539,7 +616,8 @@ func (res *Response) AssertCookieMissing(name string) *Response {
 }
 
 // AssertSessionHas checks the value at key in the session once the request
-// has finished. Flash data for the next request is there too.
+// the test sent has finished, before the client followed its redirect.
+// Flash data for the next request is there too.
 func (res *Response) AssertSessionHas(key string, want any) *Response {
 	res.t.Helper()
 
@@ -547,7 +625,7 @@ func (res *Response) AssertSessionHas(key string, want any) *Response {
 		return res
 	}
 
-	session := res.Request.Session()
+	session := res.sent().Request.Session()
 	if !session.Exists(key) {
 		res.fail("the session has nothing at %q; it holds %v", key, session.All())
 		return res
@@ -563,8 +641,8 @@ func (res *Response) AssertSessionHas(key string, want any) *Response {
 func (res *Response) AssertSessionMissing(key string) *Response {
 	res.t.Helper()
 
-	if res.hasSession() && res.Request.Session().Exists(key) {
-		res.fail("the session has %v at %q, want nothing", res.Request.Session().Get(key), key)
+	if session := res.sent().Request; res.hasSession() && session.Session().Exists(key) {
+		res.fail("the session has %v at %q, want nothing", session.Session().Get(key), key)
 	}
 
 	return res
@@ -573,7 +651,7 @@ func (res *Response) AssertSessionMissing(key string) *Response {
 func (res *Response) hasSession() bool {
 	res.t.Helper()
 
-	if res.Request == nil || !res.Request.HasSession() {
+	if sent := res.sent(); sent.Request == nil || !sent.Request.HasSession() {
 		res.fail("the request had no session: its route needs the StartSession middleware")
 		return false
 	}
@@ -592,7 +670,11 @@ func (res *Response) fail(format string, args ...any) {
 // summary describes the response for a failure message: its status, where
 // it redirects, its body, and the validation errors it carries.
 func (res *Response) summary() string {
-	summary := fmt.Sprintf("the response is %d %s", res.Status, http.StatusText(res.Status))
+	var summary string
+	for _, hop := range res.Redirects {
+		summary += fmt.Sprintf("the client followed %d %s to %s\n", hop.Status, http.StatusText(hop.Status), hop.Header.Get("Location"))
+	}
+	summary += fmt.Sprintf("the response is %d %s", res.Status, http.StatusText(res.Status))
 	if location := res.Header.Get("Location"); location != "" {
 		summary += ", redirecting to " + location
 	}
@@ -602,8 +684,8 @@ func (res *Response) summary() string {
 	if errors := res.validationErrors(""); len(errors) > 0 {
 		summary += fmt.Sprintf("\nvalidation errors: %v", errors)
 	}
-	if res.Cause != nil {
-		summary += "\nrendered from the error: " + describeError(res.Cause)
+	if cause := res.sent().Cause; cause != nil {
+		summary += "\nrendered from the error: " + describeError(cause)
 	}
 
 	return summary

@@ -258,10 +258,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/web"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestPlacingAnOrderIsLogged(t *testing.T) {
@@ -271,7 +270,7 @@ func TestPlacingAnOrderIsLogged(t *testing.T) {
 	slog.SetDefault(slog.New(web.LogHandler(slog.NewTextHandler(&logs, nil))))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	laraveltest.New(t, bootstrap.Options()).Post("/orders", nil).AssertCreated()
+	tests.New(t).Post("/orders", nil).AssertCreated()
 
 	if !strings.Contains(logs.String(), `msg="Order placed."`) {
 		t.Errorf("the order wasn't logged:\n%s", logs.String())

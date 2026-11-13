@@ -141,13 +141,12 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestForgedRequestsAreRejected(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options()).WithHeader("Sec-Fetch-Site", "cross-site")
+	client := tests.New(t).WithHeader("Sec-Fetch-Site", "cross-site")
 
 	client.Post("/profile", url.Values{"name": {"Mallory"}}).AssertStatus(419)
 }

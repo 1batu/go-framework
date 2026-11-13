@@ -1,11 +1,11 @@
 // Package broadcasttest records an application's broadcasts in a test,
 // instead of publishing them.
 //
-// Give a [Fake] to laraveltest.Fake, then assert on what it recorded:
+// Give a [Fake] to laraveltest.New, then assert on what it recorded:
 //
 //	func TestShippingAnOrderBroadcastsIt(t *testing.T) {
 //		broadcasts := broadcasttest.New(t)
-//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(broadcasts))
+//		client := laraveltest.New(t, bootstrap.Options(), broadcasts)
 //
 //		client.Post("/orders/42/ship", nil).AssertOK()
 //
@@ -51,8 +51,8 @@ func New(t testing.TB) *Fake {
 }
 
 // Install makes the application that options describe record every
-// broadcast in f, in place of publishing it. laraveltest.Fake calls it.
-func (f *Fake) Install(options *laravel.Options) {
+// broadcast in f, in place of publishing it. laraveltest.New calls it.
+func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
 	options.Broadcast = f
 }
 

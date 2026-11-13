@@ -48,10 +48,10 @@ func profile(r *web.Request) *web.Response {
 	return web.Text(user.Name)
 }
 
-func app(t *testing.T, fakes ...laraveltest.Faker) *laraveltest.Client {
+func app(t *testing.T, fakes ...laraveltest.Option) *laraveltest.Client {
 	return laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Get("/profile", profile)
-	}}}, laraveltest.Fake(fakes...))
+	}}}, fakes...)
 }
 
 func TestEachApplicationHasItsOwnFake(t *testing.T) {
@@ -264,7 +264,7 @@ func TestTheApplicationsClientMayBeConfigured(t *testing.T) {
 			return client.UserAgent("Acme/1.0").AfterResponse(func(res *httpclient.Response) { statuses = append(statuses, res.Status) })
 		},
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) { route.Get("/profile", profile) }},
-	}, laraveltest.Fake(fake))
+	}, fake)
 
 	client.Get("/profile?login=taylor").AssertOK()
 

@@ -125,6 +125,7 @@ func viewApp(debug bool) laravel.Options {
 
 func TestAPageFillsItsLayout(t *testing.T) {
 	client := laraveltest.New(t, viewApp(false))
+	client = client.WithoutRedirects()
 
 	client.Get("/posts/create").AssertOK().
 		AssertHeader("Content-Type", "text/html; charset=utf-8").

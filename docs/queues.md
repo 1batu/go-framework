@@ -1121,7 +1121,7 @@ Tests run every job on the `sync` connection, even a job, chain, or batch that n
 <a name="faking-the-queue"></a>
 ### Faking the queue
 
-`queuetest.New` returns a fake queue that records dispatched jobs without pushing or running them. Give it to `laraveltest.Fake` when you build the client, then make assertions on the fake:
+`queuetest.New` returns a fake queue that records dispatched jobs without pushing or running them. Give it to `tests.New` when you build the client, then make assertions on the fake:
 
 ```go
 package podcasts_test
@@ -1133,13 +1133,13 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/queuetest"
 
-	"app/bootstrap"
 	"app/jobs"
+	"app/tests"
 )
 
 func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
 	queued := queuetest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(queued))
+	client := tests.New(t, laraveltest.RefreshDatabase, queued)
 
 	client.Post("/podcasts", url.Values{"title": {"Episode 1"}}).AssertRedirect("/podcasts")
 
@@ -1157,17 +1157,17 @@ To fake only some jobs, pass `queuetest.Only(jobs.ProcessPodcast{})`, or fake ev
 <a name="testing-a-job"></a>
 ### Testing a job
 
-To test a job's `Handle`, run one attempt with `queuetest.Attempt`, and assert how it ended. This test checks that the [`ProcessPodcast` job](#releasing-deleting-and-failing) waits for a podcast that's still uploading:
+To test a job's `Handle`, run one attempt on the application under test with `client.Attempt`, and assert how it ended. This test checks that the [`ProcessPodcast` job](#releasing-deleting-and-failing) waits for a podcast that's still uploading:
 
 ```go
 func TestUploadingPodcastsAreReleased(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 	podcast := models.Podcast{Title: "Episode 1"}
 	if err := model.Create(t.Context(), client.App().DB(), &podcast); err != nil {
 		t.Fatal(err)
 	}
 
-	queuetest.Attempt(t, client.App().Queue(), jobs.ProcessPodcast{PodcastID: podcast.ID}).
+	client.Attempt(jobs.ProcessPodcast{PodcastID: podcast.ID}).
 		AssertReleasedAfter(30 * time.Second)
 }
 ```
@@ -1175,14 +1175,14 @@ func TestUploadingPodcastsAreReleased(t *testing.T) {
 The job runs through its [middleware](#job-middleware), as a worker would run it, and reaches the test application's [services](#services-in-jobs). To test a job that charges an invoice without charging anyone, replace the billing client with one that talks to a fake provider, as [Replacing dependencies](testing.md#replacing-dependencies) shows:
 
 ```go
-client := laraveltest.New(t, bootstrap.Options(), laraveltest.Services(func(s *services.Services) {
+client := tests.New(t, laraveltest.Services(func(s *services.Services) {
 	s.Billing = fakeBilling
 }))
 
-queuetest.Attempt(t, client.App().Queue(), jobs.ChargeInvoice{InvoiceID: 42}).AssertSucceeded()
+client.Attempt(jobs.ChargeInvoice{InvoiceID: 42}).AssertSucceeded()
 ```
 
-`queuetest.Number(3)` sets the run's number. The result has `AssertSucceeded`, `AssertReleased`, `AssertReleasedAfter`, `AssertDeleted`, `AssertFailed`, and `AssertFailedWith(target)`, which checks the error with `errors.Is`. An attempt doesn't retry the job or run its `Failed` method.
+Pass `queuetest.Number(3)` to set the run's number. The result has `AssertSucceeded`, `AssertReleased`, `AssertReleasedAfter`, `AssertDeleted`, `AssertFailed`, and `AssertFailedWith(target)`, which checks the error with `errors.Is`. An attempt doesn't retry the job or run its `Failed` method.
 
 <a name="testing-chains-and-batches"></a>
 <a name="testing-chains"></a>
@@ -1205,7 +1205,7 @@ queued.AssertBatched(func(batch queue.Batched) bool {
 
 The batch also holds its `Then`, `Catch`, and `Finally` callbacks, and `AllowFailures`. `queued.AssertNothingBatched()` checks that no batch was dispatched. Test a callback by calling its method with `client.App()` and a `*queue.Batch` you build.
 
-To test a job that adds jobs to its chain or batch, run it with `queuetest.Attempt`, with `queuetest.InBatch()` for a batch. The result's `Chained` and `AddedToBatch` list the jobs it added, without running them, and `AssertBatchCancelled` checks that it cancelled its batch.
+To test a job that adds jobs to its chain or batch, run it with `client.Attempt`, with `queuetest.InBatch()` for a batch. The result's `Chained` and `AddedToBatch` list the jobs it added, without running them, and `AssertBatchCancelled` checks that it cancelled its batch.
 
 <a name="testing-the-worker"></a>
 ### Testing the worker

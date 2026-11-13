@@ -110,7 +110,7 @@ func TestARequestIsASpanWithTheWorkItDoesInside(t *testing.T) {
 		}},
 	}
 	exporter := traced(&options)
-	client := laraveltest.New(t, options, laraveltest.Fake(fake))
+	client := laraveltest.New(t, options, fake)
 
 	client.WithHeader("traceparent", "00-"+incomingTrace+"-"+incomingParent+"-01").Get("/posts/7").AssertOK().AssertSee("a secret title")
 

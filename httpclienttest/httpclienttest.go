@@ -1,11 +1,11 @@
 // Package httpclienttest answers an application's outgoing HTTP requests
 // with fakes, and records them, so a test never reaches the network. Give a
-// [Fake] to laraveltest.Fake:
+// [Fake] to laraveltest.New:
 //
 //	func TestShowsAGitHubProfile(t *testing.T) {
 //		github := httpclienttest.New(t).
 //			Respond("api.github.com/users/*", httpclienttest.JSON(map[string]any{"login": "taylorotwell"}))
-//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(github))
+//		client := laraveltest.New(t, bootstrap.Options(), github)
 //
 //		client.Get("/profile").AssertOK().AssertSee("taylorotwell")
 //
@@ -68,8 +68,8 @@ func New(t testing.TB) *Fake {
 }
 
 // Install makes the application that options describe send its requests
-// to f. laraveltest.Fake calls it.
-func (f *Fake) Install(options *laravel.Options) {
+// to f. laraveltest.New calls it.
+func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
 	options.HTTPFake = f
 }
 

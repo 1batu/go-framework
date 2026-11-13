@@ -6,9 +6,12 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,20 +38,26 @@ func (r *recorder) Errorf(format string, args ...any) {
 	r.failures = append(r.failures, fmt.Sprintf(format, args...))
 }
 
+// redirectTo redirects requests for /old to location, and answers the
+// rest with their path.
 func redirectTo(location string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, location, http.StatusFound)
+		if r.URL.Path == "/old" {
+			http.Redirect(w, r, location, http.StatusFound)
+			return
+		}
+		io.WriteString(w, "page "+r.URL.RequestURI())
 	})
 }
 
 func TestAssertRedirectMatchesThePathOnAnyHost(t *testing.T) {
-	webtest.New(t, redirectTo("http://example.com/dashboard?tab=posts")).Get("/").AssertRedirect("/dashboard?tab=posts")
-	webtest.New(t, redirectTo("http://example.com/dashboard")).Get("/").AssertRedirect("http://example.com/dashboard")
+	webtest.New(t, redirectTo("http://example.com/dashboard?tab=posts")).Get("/old").AssertRedirect("/dashboard?tab=posts")
+	webtest.New(t, redirectTo("http://example.com/dashboard")).Get("/old").AssertRedirect("http://example.com/dashboard")
 }
 
 func TestAssertRedirectMatchesTheHomePage(t *testing.T) {
-	webtest.New(t, redirectTo("http://example.com")).Get("/").AssertRedirect("/")
-	webtest.New(t, redirectTo("http://example.com?page=2")).Get("/").AssertRedirect("/?page=2")
+	webtest.New(t, redirectTo("http://example.com")).Get("/old").AssertRedirect("/")
+	webtest.New(t, redirectTo("http://example.com?page=2")).Get("/old").AssertRedirect("/?page=2")
 }
 
 func TestAssertSeeFindsTextATemplateEscaped(t *testing.T) {
@@ -112,8 +121,8 @@ func TestACookieSetToExpireInThePastIsRemoved(t *testing.T) {
 func TestAssertRedirectFailsForAnotherPath(t *testing.T) {
 	failing := &recorder{TB: t}
 
-	webtest.New(failing, redirectTo("http://example.com")).Get("/").AssertRedirect("/dashboard")
-	webtest.New(failing, redirectTo("http://example.com/dashboard")).Get("/").AssertRedirect("/")
+	webtest.New(failing, redirectTo("http://example.com")).Get("/old").AssertRedirect("/dashboard")
+	webtest.New(failing, redirectTo("http://example.com/dashboard")).Get("/old").AssertRedirect("/")
 
 	if len(failing.failures) != 2 {
 		t.Errorf("%d assertions failed, want 2", len(failing.failures))
@@ -150,7 +159,7 @@ func TestAFailedAssertionDescribesTheResponse(t *testing.T) {
 	client.Post("/posts", nil).AssertInvalid("body", "slug")
 
 	want := []string{
-		"redirecting to http://example.com/\nvalidation errors: map[title:[The title field is required.]]",
+		"the client followed 302 Found to http://example.com/\nthe response is 404 Not Found",
 		"<p>the reports database refused the connection</p>",
 		"<p>the reports database refused the connection</p>",
 		"the response is 404 Not Found",
@@ -278,5 +287,74 @@ func TestPropDecodesAPropForTheTestToUse(t *testing.T) {
 	res.Prop("event", &event)
 	if event.ID != 7 || len(event.Tags) != 2 || event.Tags[1] != "php" {
 		t.Errorf("the event is %+v", event)
+	}
+}
+
+func TestTheClientFollowsRedirectsToTheirPage(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+		route.Post("/posts", func(r *web.Request) *web.Response {
+			var post struct {
+				Title string `json:"title"`
+			}
+			if err := r.Validate(&post, validation.Rules{"title": {rule.Required}}); err != nil {
+				return web.Fail(err)
+			}
+			return web.Redirect("/posts/1").With("status", "Published.")
+		})
+		route.Get("/posts/1", func(r *web.Request) *web.Response {
+			return web.Text(fmt.Sprintf("post 1 %v %s", r.Session().Get("status"), r.Header.Get("X-Inertia")))
+		})
+		route.Get("/posts/create", func(*web.Request) *web.Response { return web.Text("create") })
+		route.Get("/checkout", func(*web.Request) *web.Response { return web.Redirect("https://pay.example.org/session") })
+		route.Post("/uploads", func(*web.Request) *web.Response {
+			return web.Redirect("/posts/1").WithStatus(http.StatusTemporaryRedirect)
+		})
+	}}}).Client
+	form := client.WithHeader("Referer", "http://example.com/posts/create")
+
+	form.Post("/posts", url.Values{"title": {"Go"}}).
+		AssertRedirect("/posts/1").
+		AssertOK().
+		AssertSee("post 1 Published.").
+		AssertSessionHas("status", "Published.")
+	form.Post("/posts", url.Values{}).AssertRedirect("/posts/create").AssertInvalid("title").AssertSee("create")
+	client.WithHeader("X-Inertia", "true").Post("/posts", url.Values{"title": {"Go"}}).AssertSee("post 1 Published. true")
+
+	client.Get("/checkout").AssertStatus(http.StatusFound).AssertHeader("Location", "https://pay.example.org/session")
+	client.Post("/uploads", nil).AssertStatus(http.StatusTemporaryRedirect)
+	client.WithoutRedirects().Post("/posts", url.Values{"title": {"Go"}}).
+		AssertStatus(http.StatusFound).
+		AssertHeader("Location", "/posts/1")
+
+	failing := &recorder{TB: t}
+	client = laraveltest.New(failing, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+		route.Post("/posts", func(*web.Request) *web.Response { return web.Redirect("/posts/1") })
+	}}}).Client
+	client.Post("/posts", nil).AssertStatus(http.StatusFound)
+	if len(failing.failures) != 1 || !strings.Contains(failing.failures[0], "check it with AssertRedirect, or send the request with client.WithoutRedirects()") {
+		t.Errorf("asserting a redirect's status after following it failed with %q", failing.failures)
+	}
+}
+
+// stopping is a testing.TB that keeps the failures reported to it and
+// stops the goroutine on FailNow.
+type stopping struct {
+	recorder
+}
+
+func (s *stopping) FailNow() { runtime.Goexit() }
+
+func TestARedirectLoopStopsTheTest(t *testing.T) {
+	loop := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/loop", http.StatusFound)
+	})
+	failing := &stopping{recorder{TB: t}}
+
+	var wg sync.WaitGroup
+	wg.Go(func() { webtest.New(failing, loop).Get("/loop") })
+	wg.Wait()
+
+	if len(failing.failures) != 1 || !strings.Contains(failing.failures[0], "followed 10 redirects without reaching a page") {
+		t.Errorf("a redirect loop failed with %q", failing.failures)
 	}
 }

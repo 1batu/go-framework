@@ -367,19 +367,17 @@ To check that a stored value is encrypted, or to prepare an encrypted value for 
 package routes_test
 
 import (
-	"net/http"
 	"net/url"
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
 	"app/store"
+	"app/tests"
 )
 
 func TestTheGitHubTokenIsStoredEncrypted(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
-	client.Post("/accounts/1/github-token", url.Values{"token": {"ghp_secret"}}).AssertStatus(http.StatusFound)
+	client := tests.New(t)
+	client.Post("/accounts/1/github-token", url.Values{"token": {"ghp_secret"}}).AssertSessionHas("status", "Token saved.")
 
 	encrypter, err := client.App().Encrypter()
 	if err != nil {

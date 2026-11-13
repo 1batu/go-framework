@@ -516,13 +516,13 @@ import (
 
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
 	"app/database/factories"
 	"app/models"
+	"app/tests"
 )
 
 func TestTheUserPageShowsTheUser(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 
 	user := client.Create(factories.User, func(u *models.User) { u.Name = "Taylor" })
 

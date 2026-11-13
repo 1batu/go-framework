@@ -1045,13 +1045,12 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestPostsNeedATitle(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.Post("/posts", url.Values{"body": {"A post about Go."}}).
 		AssertInvalid("title").

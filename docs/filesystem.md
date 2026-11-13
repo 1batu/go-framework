@@ -508,11 +508,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/webtest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestUsersCanUploadAnAvatar(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.FakeDisk("public"))
+	client := tests.New(t, laraveltest.FakeDisk("public"))
 
 	avatar, err := os.ReadFile("testdata/avatar.png")
 	if err != nil {

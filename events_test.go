@@ -203,7 +203,7 @@ func TestAnEventFakeRecordsEventsInPlaceOfTheirListeners(t *testing.T) {
 		}},
 	}
 	fake := eventtest.New(t)
-	fake.Install(&options)
+	fake.Install(t, &options)
 	client := laraveltest.New(t, options)
 
 	client.PostJSON("/api/orders", map[string]any{"id": 42, "name": "Taylor"}).AssertNoContent()

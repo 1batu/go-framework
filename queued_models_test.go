@@ -299,7 +299,7 @@ func TestDispatchSyncInATransactionReadsItsModelsThroughIt(t *testing.T) {
 func TestTheFakeReadsModelsBackWithoutTheirRelationships(t *testing.T) {
 	options := laravel.Options{Config: laraveltest.Config(), Jobs: modelJobs}
 	fake := queuetest.New(t)
-	fake.Install(&options)
+	fake.Install(t, &options)
 	q := laraveltest.New(t, options).App().Queue()
 
 	ada := jobUser{ID: 7, Name: "Ada", Posts: []jobPost{{ID: 1, Title: "First"}}}

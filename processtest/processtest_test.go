@@ -41,10 +41,10 @@ func current(r *web.Request) *web.Response {
 	return web.Text(res.Output)
 }
 
-func app(t *testing.T, fakes ...laraveltest.Faker) *laraveltest.Client {
+func app(t *testing.T, fakes ...laraveltest.Option) *laraveltest.Client {
 	return laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Get("/deploys/current", current)
-	}}}, laraveltest.Fake(fakes...))
+	}}}, fakes...)
 }
 
 func runner(fake process.Fake) *process.Runner {

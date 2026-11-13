@@ -398,7 +398,7 @@ func TestAFakedEventDoesntBroadcast(t *testing.T) {
 		}},
 	}
 	events := eventtest.New(t)
-	events.Install(&options)
+	events.Install(t, &options)
 	client := laraveltest.New(t, options)
 
 	client.PostJSON("/api/ship", nil)

@@ -532,9 +532,9 @@ func (p flagPackage) Register(app *laravel.Registrar) error {
 func TestFeaturePurgeKeepsAPackagesFeatures(t *testing.T) {
 	newAPI := feature.Define("new_api", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
 	billingV2 := feature.Define("billing_v2", func(ctx context.Context, user *flagUser) (bool, error) { return true, nil })
-	client := flagAppWith(t, []feature.Definition{newAPI}, func(_ testing.TB, setup *laraveltest.Setup) {
-		setup.Options.Packages = []laravel.Package{flagPackage{billingV2}}
-	})
+	client := flagAppWith(t, []feature.Definition{newAPI}, laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+		options.Packages = []laravel.Package{flagPackage{billingV2}}
+	}))
 	store := client.App().Features().Store()
 	for _, name := range []string{"new_api", "billing_v2", "removed_flag"} {
 		must(t, store.Set(t.Context(), name, "User|1", []byte("true")))

@@ -59,6 +59,7 @@ func TestSessionsLastAcrossRequestsOnEveryDriver(t *testing.T) {
 	for name, store := range drivers {
 		t.Run(name, func(t *testing.T) {
 			client := serve(t, settings(), carts(middleware.EncryptCookies{}, middleware.StartSession{Store: store}))
+			client = client.WithoutRedirects()
 
 			first := client.Post("/cart", url.Values{"items": {"3"}}).AssertRedirect("/cart")
 			client.Get("/cart?keep=1").AssertSee("items=3 status=Saved.")
@@ -219,6 +220,7 @@ func TestOldInputNeverKeepsPasswords(t *testing.T) {
 		})
 	}
 	client := serve(t, settings(), forms)
+	client = client.WithoutRedirects()
 
 	client.Post("/register", url.Values{
 		"email":                 {"taylor@example.com"},
@@ -249,6 +251,7 @@ func TestTextThatIsNotUTF8StillSaves(t *testing.T) {
 		})
 	}
 	client := serve(t, settings(), forms)
+	client = client.WithoutRedirects()
 
 	client.Post("/register", url.Values{"email": {"taylor\xff@example.com"}}).AssertRedirect("/register")
 	client.Get("/register").AssertJSON(map[string]any{"email": "taylor\uFFFD@example.com"})
@@ -312,6 +315,7 @@ func TestARequestThatOverlapsASignOutDoesntBringTheSessionBack(t *testing.T) {
 func TestAStoredSessionRecordsTheClient(t *testing.T) {
 	recorder := &recordingStore{Store: session.NewMemoryStore(time.Hour)}
 	client := serve(t, settings(), carts(middleware.StartSession{Store: recorder})).
+		WithoutRedirects().
 		WithHeader("User-Agent", strings.Repeat("é", 600))
 
 	client.Post("/cart", url.Values{"items": {"3"}})

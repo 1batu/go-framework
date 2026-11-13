@@ -1,10 +1,10 @@
 // Package processtest answers an application's processes with fakes, and
 // records them, so a test never runs a real program. Give a [Fake] to
-// laraveltest.Fake:
+// laraveltest.New:
 //
 //	func TestShowsTheDeployedCommit(t *testing.T) {
 //		processes := processtest.New(t).Respond("git log *", processtest.Result{Output: "a1b2c3 Fix the login redirect\n"})
-//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(processes))
+//		client := laraveltest.New(t, bootstrap.Options(), processes)
 //
 //		client.Get("/deploys/current").AssertOK().AssertSee("a1b2c3")
 //
@@ -52,8 +52,8 @@ func New(t testing.TB) *Fake {
 }
 
 // Install makes the application that options describe run its processes
-// through f. laraveltest.Fake calls it.
-func (f *Fake) Install(options *laravel.Options) {
+// through f. laraveltest.New calls it.
+func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
 	options.ProcessFake = f
 }
 

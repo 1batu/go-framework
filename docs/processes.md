@@ -325,7 +325,7 @@ Each process logs a `debug` line once it finishes, with its program, `exit_code`
 <a name="testing"></a>
 ## Testing
 
-A test shouldn't depend on `ffmpeg` being installed or change your Git checkout. `processtest.New` returns a fake that records your application's processes instead of running them, and `laraveltest.Fake` installs it. By default, every process gets an empty, successful result:
+A test shouldn't depend on `ffmpeg` being installed or change your Git checkout. `processtest.New` returns a fake that records your application's processes instead of running them, and you give it to `tests.New`. By default, every process gets an empty, successful result:
 
 ```go
 package routes_test
@@ -333,15 +333,14 @@ package routes_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/processtest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestImportingRunsTheScript(t *testing.T) {
 	processes := processtest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(processes))
+	client := tests.New(t, processes)
 
 	client.Post("/imports", nil).AssertOK()
 

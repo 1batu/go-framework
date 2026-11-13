@@ -90,7 +90,7 @@ func TestAQueuedListenerPushesToItsConnectionWithItsDelay(t *testing.T) {
 	// own connection shows outside the testing environment.
 	options.Config.App.Env = config.Local
 	fake := queuetest.New(t)
-	fake.Install(&options)
+	fake.Install(t, &options)
 	app, err := laravel.New(options)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestJobsDispatchedThroughATransactionWaitForItsCommit(t *testing.T) {
 	}
 	options.Config.Database.URL = "sqlite::memory:"
 	recorder = queuetest.New(t)
-	recorder.Install(&options)
+	recorder.Install(t, &options)
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 
 	client.PostJSON("/api/orders", map[string]string{"name": "Taylor"}).AssertNoContent()

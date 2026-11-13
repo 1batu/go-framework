@@ -554,12 +554,12 @@ import (
 
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
 	"app/features"
+	"app/tests"
 )
 
 func TestTheNewAPIListsServers(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(),
+	client := tests.New(t,
 		laraveltest.FakeFeature(features.NewAPI, true),
 		laraveltest.FakeFeature(features.PurchaseButton, features.TartOrange),
 	)

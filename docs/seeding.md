@@ -219,12 +219,12 @@ import (
 
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
 	"app/database/seeders"
+	"app/tests"
 )
 
 func TestTheCatalogListsTheProducts(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 	for _, seeder := range seeders.All {
 		if err := seeder.Run(t.Context(), client.App(), client.DB()); err != nil {
 			t.Fatal(err)

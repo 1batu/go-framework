@@ -421,7 +421,7 @@ func SendWelcomeEmail(ctx context.Context, app *laravel.App, e model.Created[mod
 <a name="testing-events"></a>
 ## Testing events
 
-When you test code that dispatches an event, you usually want to check that it dispatched the right event, and test the listeners on their own. `eventtest.New` returns a fake that records the application's events instead of running their listeners. Give it to `laraveltest.Fake` when you build the client, then make assertions on the fake. This test places an order through your `/orders` route:
+When you test code that dispatches an event, you usually want to check that it dispatched the right event, and test the listeners on their own. `eventtest.New` returns a fake that records the application's events instead of running their listeners. Give it to `tests.New` when you build the client, then make assertions on the fake. This test places an order through your `/orders` route:
 
 ```go
 package routes_test
@@ -432,13 +432,13 @@ import (
 	"github.com/laravel/go-framework/eventtest"
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
 	"app/events"
+	"app/tests"
 )
 
 func TestPlacingAnOrderDispatchesAnEvent(t *testing.T) {
 	dispatched := eventtest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(dispatched))
+	client := tests.New(t, laraveltest.RefreshDatabase, dispatched)
 
 	client.PostJSON("/api/orders", map[string]any{"email": "taylor@example.com", "total": 2500}).AssertStatus(201)
 
@@ -472,7 +472,7 @@ A listener is a function, so a test calls it with an event. `client.App()` retur
 
 ```go
 func TestReservingStock(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 
 	err := listeners.ReserveStock(t.Context(), client.App(), client.DB(), events.OrderPlaced{OrderID: 42})
 	if err != nil {
@@ -493,7 +493,7 @@ A queued listener pushes a job, so check it with the [queue fake](queues.md#faki
 ```go
 func TestPlacingAnOrderQueuesTheReceipt(t *testing.T) {
 	queued := queuetest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(queued))
+	client := tests.New(t, laraveltest.RefreshDatabase, queued)
 
 	client.PostJSON("/api/orders", map[string]any{"email": "taylor@example.com", "total": 2500}).AssertStatus(201)
 
@@ -503,4 +503,8 @@ func TestPlacingAnOrderQueuesTheReceipt(t *testing.T) {
 }
 ```
 
-An event fake records the event without running any listener, so nothing reaches the queue. Use the queue fake on its own when you test queued listeners. To test the job's work, run it with [`queuetest.Attempt`](queues.md#testing-a-job), as for any job.
+An event fake records the event without running any listener, so nothing reaches the queue. Use the queue fake on its own when you test queued listeners. To test the job's work, build it with your function and run it with [`client.Attempt`](queues.md#testing-a-job), as for any job:
+
+```go
+client.Attempt(listeners.QueueReceipt(events.OrderPlaced{OrderID: 42, Email: "taylor@example.com"})).AssertSucceeded()
+```

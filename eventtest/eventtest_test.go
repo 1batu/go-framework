@@ -45,7 +45,7 @@ func TestFailedAssertionsNameTheEvents(t *testing.T) {
 	failing := &recorder{TB: t}
 	options := laravel.Options{Env: config.NewEnv(nil)}
 	fake := eventtest.New(failing)
-	fake.Install(&options)
+	fake.Install(t, &options)
 	dispatch(t, options, orderPlaced{Total: 2500}, orderPlaced{Total: 100})
 
 	fake.AssertDispatched[orderShipped]()
@@ -81,7 +81,7 @@ func TestOnlyAndExceptLetOtherEventsRunTheirListeners(t *testing.T) {
 				laravel.Listen(func(context.Context, *laravel.App, orderShipped) error { ran += 10; return nil }),
 			}}
 			fake := eventtest.New(t, test.option)
-			fake.Install(&options)
+			fake.Install(t, &options)
 			dispatch(t, options, orderPlaced{Total: 1}, orderShipped{})
 
 			fake.AssertDispatchedTimes[orderPlaced](1)

@@ -406,9 +406,8 @@ func rememberOnly(header string) string {
 func TestUpdatingThePasswordLogsOutOtherDevices(t *testing.T) {
 	fake := mailtest.New(t)
 	opts := options(fake)
-	setup := laraveltest.Setup{Options: opts}
-	laraveltest.RefreshDatabase(t, &setup)
-	app, err := laravel.New(setup.Options)
+	laraveltest.RefreshDatabase(t, &opts)
+	app, err := laravel.New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,9 +558,8 @@ func TestPasswordResetLinksWorkOnce(t *testing.T) {
 func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
 	fake := mailtest.New(t)
 	opts := options(fake)
-	setup := laraveltest.Setup{Options: opts}
-	laraveltest.RefreshDatabase(t, &setup)
-	app, err := laravel.New(setup.Options)
+	laraveltest.RefreshDatabase(t, &opts)
+	app, err := laravel.New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,9 +691,8 @@ func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
 	opts := options(mailtest.New(t))
 	opts.Config.Session.Driver = "database"
 	opts.Migrations = append(opts.Migrations, db.Migration{Name: "0002_create_sessions_table", Run: createSessions})
-	setup := laraveltest.Setup{Options: opts}
-	laraveltest.RefreshDatabase(t, &setup)
-	app, err := laravel.New(setup.Options)
+	laraveltest.RefreshDatabase(t, &opts)
+	app, err := laravel.New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

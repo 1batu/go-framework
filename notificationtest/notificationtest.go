@@ -1,11 +1,11 @@
 // Package notificationtest records notifications in tests, in place of
 // sending them, and asserts what was sent.
 //
-// Give a [Fake] to laraveltest.Fake:
+// Give a [Fake] to laraveltest.New:
 //
 //	func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
 //		sent := notificationtest.New(t)
-//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(sent))
+//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, sent)
 //
 //		client.Post("/invoices/1/pay", nil).AssertRedirect("/invoices/1")
 //
@@ -42,8 +42,8 @@ func New(t testing.TB) *Fake {
 }
 
 // Install makes the application that options describe record every
-// notification in f, in place of sending it. laraveltest.Fake calls it.
-func (f *Fake) Install(options *laravel.Options) {
+// notification in f, in place of sending it. laraveltest.New calls it.
+func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
 	options.Notifications = f
 }
 

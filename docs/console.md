@@ -546,11 +546,11 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestPruningDeletesOnlyStaleDrafts(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 
 	err := client.DB().Table("posts").Insert(t.Context(),
 		db.Values{"title": "Old draft", "updated_at": time.Now().AddDate(0, -2, 0)},

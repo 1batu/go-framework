@@ -363,11 +363,11 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestPeopleCanSignUpWithGoogle(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 	google := client.FakeSocial(social.Google, &social.Profile{ID: "google-123", Name: "Taylor Otwell", Email: "taylor@laravel.com", EmailVerified: true})
 
 	google.Get("/auth/google/redirect").AssertRedirect("https://social.fake/google/authorize")

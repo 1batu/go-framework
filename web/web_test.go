@@ -452,7 +452,7 @@ func TestFlashWithoutASessionIsDroppedWithAWarning(t *testing.T) {
 		"standard middleware": saved.Through(web.WrapMiddleware(passThrough)),
 	} {
 		k, logs := kernel(handler)
-		webtest.New(t, k).Get("/").AssertRedirect("/cart")
+		webtest.New(t, k).WithoutRedirects().Get("/").AssertRedirect("/cart")
 
 		if got := strings.Count(logs.String(), "level=WARN"); got != 1 || !strings.Contains(logs.String(), "StartSession") {
 			t.Errorf("%s: want one warning that names StartSession:\n%s", name, logs)
@@ -1016,6 +1016,7 @@ func TestResponses(t *testing.T) {
 
 		return web.HTML("<h1>Home</h1>")
 	})
+	c = c.WithoutRedirects()
 
 	c.Get("/").AssertOK().AssertHeader("Content-Type", "text/html; charset=utf-8").AssertHeader("Content-Length", "13").AssertSee("<h1>Home</h1>")
 	c.Head("/").AssertOK().AssertHeader("Content-Length", "13")

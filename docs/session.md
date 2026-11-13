@@ -309,13 +309,12 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestPublishingAPostFlashesAStatus(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.Post("/posts", url.Values{"title": {"Hello"}}).
 		AssertRedirect("/posts").
@@ -330,7 +329,7 @@ To start a request with data already in the session, such as a coupon that an ea
 
 ```go
 func TestPlacingAnOrderUsesTheCoupon(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.WithSession(map[string]any{"coupon": "WELCOME10"}).
 		Post("/orders", url.Values{"product": {"42"}}).

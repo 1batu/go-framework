@@ -158,6 +158,7 @@ func TestFlashDataLastsUntilAPageShowsIt(t *testing.T) {
 		})
 		route.Get("/articles", func(*web.Request) *web.Response { return web.Redirect("/posts") })
 	}})
+	client = client.WithoutRedirects()
 
 	client.Post("/posts", nil).AssertRedirect("/posts")
 
@@ -185,6 +186,7 @@ func TestInertiaVisitsRedirectAsTheClientNeeds(t *testing.T) {
 			return inertia.Location("https://billing.example.com/portal")
 		})
 	}})
+	client = client.WithoutRedirects()
 	inertiaClient := visit(client)
 
 	inertiaClient.Put("/posts/1", nil).AssertStatus(http.StatusSeeOther).AssertHeader("Location", "/posts")
@@ -404,6 +406,7 @@ func TestValidationErrorsReachThePageThatSentTheForm(t *testing.T) {
 			return web.Redirect("/")
 		})
 	}})
+	client = client.WithoutRedirects()
 	form := visit(client).WithHeader("Referer", "http://example.com/posts/create")
 
 	form.Post("/posts", url.Values{"title": {"Go"}}).AssertRedirect("/posts/create")
@@ -496,6 +499,7 @@ func TestHistoryEncryptionAndClearing(t *testing.T) {
 		})
 		route.Inertia("/", "Welcome")
 	}})
+	client = client.WithoutRedirects()
 
 	visit(client).Get("/account").AssertJSONPath("encryptHistory", true)
 	client.Post("/logout", nil).AssertRedirect("/")

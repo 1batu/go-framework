@@ -300,13 +300,12 @@ package routes_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestPostPagesHaveSocialTags(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.Get("/posts/1").AssertOK().
 		AssertTitle("Hello World · Laravel").

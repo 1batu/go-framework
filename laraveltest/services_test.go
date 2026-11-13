@@ -22,7 +22,7 @@ type alerts struct {
 }
 
 func (a alerts) post(ctx context.Context, text string) error {
-	_, err := a.HTTP.JSON(map[string]any{"text": text, "tries": a.Tries}).Post(ctx, a.URL)
+	_, err := a.HTTP.EnsureSuccessful().JSON(map[string]any{"text": text, "tries": a.Tries}).Post(ctx, a.URL)
 
 	return err
 }
@@ -56,7 +56,7 @@ func alerting() laravel.Options {
 
 func TestTheApplicationsServicesAreBuiltFromTheTestsEnvironment(t *testing.T) {
 	hooks := httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
-	client := laraveltest.New(t, alerting(), laraveltest.Fake(hooks))
+	client := laraveltest.New(t, alerting(), hooks)
 
 	client.PostJSON("/api/alerts", nil).AssertNoContent()
 
@@ -65,7 +65,7 @@ func TestTheApplicationsServicesAreBuiltFromTheTestsEnvironment(t *testing.T) {
 	})
 
 	hooks = httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
-	client = laraveltest.New(t, alerting(), laraveltest.Fake(hooks), laraveltest.Env(map[string]string{
+	client = laraveltest.New(t, alerting(), hooks, laraveltest.Env(map[string]string{
 		"ALERTS_URL":   "https://hooks.example.com/ops",
 		"ALERTS_TRIES": "3",
 	}))
@@ -79,7 +79,7 @@ func TestTheApplicationsServicesAreBuiltFromTheTestsEnvironment(t *testing.T) {
 
 func TestServicesChangesOneOfTheBuiltServices(t *testing.T) {
 	hooks := httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
-	client := laraveltest.New(t, alerting(), laraveltest.Fake(hooks), laraveltest.Services(func(s *appServices) {
+	client := laraveltest.New(t, alerting(), hooks, laraveltest.Services(func(s *appServices) {
 		s.Alerts.URL = "https://hooks.example.com/test"
 	}))
 
@@ -99,4 +99,29 @@ func TestAnInvalidVariableThatTheServicesReadStopsTheApplication(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ALERTS_TRIES") {
 		t.Errorf("laravel.New returned %v, want an error that names ALERTS_TRIES", err)
 	}
+}
+
+// alertJob posts an alert through the application's services.
+type alertJob struct {
+	Text string
+}
+
+func (j alertJob) Handle(ctx context.Context, app *laravel.App) error {
+	return app.Services().(*appServices).Alerts.post(ctx, j.Text)
+}
+
+func TestAttemptRunsAJobOnTheTestsApplication(t *testing.T) {
+	hooks := httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
+	options := alerting()
+	options.Jobs = []any{alertJob{}}
+	client := laraveltest.New(t, options, hooks)
+
+	client.Attempt(alertJob{Text: "Billing API is down"}).AssertSucceeded()
+
+	hooks.AssertSent(func(req *httpclienttest.Request) bool {
+		return req.Data()["text"] == "Billing API is down"
+	})
+
+	failing := laraveltest.New(t, options, httpclienttest.New(t).Respond("*", httpclienttest.Status(500)))
+	failing.Attempt(alertJob{Text: "Billing API is down"}).AssertFailed()
 }

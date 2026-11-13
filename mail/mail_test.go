@@ -87,7 +87,7 @@ func newMailer(t *testing.T, change func(*laravel.Options)) *mail.Mailer {
 
 func TestAMailableRendersItsViewAndATextVersion(t *testing.T) {
 	fake := mailtest.New(t)
-	client := laraveltest.New(t, options(t, nil), laraveltest.Fake(fake))
+	client := laraveltest.New(t, options(t, nil), fake)
 
 	client.Post("/orders/42/ship", nil).AssertRedirect("/orders/42")
 

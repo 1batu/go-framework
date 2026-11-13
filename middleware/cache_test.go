@@ -48,6 +48,7 @@ func TestOnlySuccessfulReadsAreCached(t *testing.T) {
 			})
 		})
 	})
+	client = client.WithoutRedirects()
 
 	client.Head("/pricing").AssertHeader("Cache-Control", "public, max-age=3600")
 	client.Post("/pricing", nil).AssertOK().AssertHeaderMissing("Cache-Control").AssertHeaderMissing("ETag")

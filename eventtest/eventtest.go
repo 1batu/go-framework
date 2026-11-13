@@ -4,7 +4,7 @@
 //
 //	func TestPlacingAnOrder(t *testing.T) {
 //		dispatched := eventtest.New(t)
-//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(dispatched))
+//		client := laraveltest.New(t, bootstrap.Options(), dispatched)
 //
 //		client.Post("/orders", url.Values{"total": {"2500"}}).AssertRedirect("/orders")
 //
@@ -56,7 +56,7 @@ func Except(events ...any) Option {
 }
 
 // New returns a fake that fails t when an assertion fails. Give it to
-// laraveltest.Fake, and the application records its events in place of
+// laraveltest.New, and the application records its events in place of
 // running their listeners. It records model events too, such as
 // model.Created. Inside a transaction, it records an event when the
 // transaction commits, and not at all when it rolls back.
@@ -70,8 +70,8 @@ func New(t testing.TB, with ...Option) *Fake {
 }
 
 // Install makes the application that options describe record its events
-// in r. laraveltest.Fake calls it.
-func (r *Fake) Install(options *laravel.Options) {
+// in r. laraveltest.New calls it.
+func (r *Fake) Install(_ testing.TB, options *laravel.Options) {
 	options.EventFake = r
 }
 

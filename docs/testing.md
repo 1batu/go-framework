@@ -31,28 +31,45 @@ package routes_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestTheWelcomePageRenders(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.Get("/").AssertOK()
 }
 ```
 
-`laraveltest.New` builds your application and returns a client for it. `Get` sends a `GET` request, and `AssertOK` checks for a `200` status code. The request goes through middleware, routing, and error handling, as a request from a browser does. When a handler starts [background work](context.md#background-work), the request returns once the work has finished, so the test may check what it did. Most of your tests should look like this one, because a test that sends a request checks your routes, middleware, and handlers together.
+`tests.New` builds your application and returns a client for it. `Get` sends a `GET` request, and `AssertOK` checks for a `200` status code. The request goes through middleware, routing, and error handling, as a request from a browser does. When a handler starts [background work](context.md#background-work), the request returns once the work has finished, so the test may check what it did. Most of your tests should look like this one, because a test that sends a request checks your routes, middleware, and handlers together.
 
 <a name="writing-tests"></a>
 ## Writing tests
 
 Tests are Go tests, so there is nothing new to install or learn. A test is a function whose name starts with `Test`, in a file whose name ends in `_test.go`, and it sits in the same directory as the code it tests.
 
-The skeleton keeps the tests that send requests beside the route files, in `routes/web_test.go` and `routes/api_test.go`. They are in the `routes_test` package, which lets them import `app/bootstrap` and build the application as `main.go` does, from [`bootstrap.Options`](structure.md#the-bootstrap-directory). The test's application builds your [services](structure.md#the-services-directory) as `main.go`'s does, from the test's environment, so a test [replaces](#replacing-dependencies) only the ones it needs.
+The skeleton keeps the tests that send requests beside the route files, in `routes/web_test.go` and `routes/api_test.go`. They are in the `routes_test` package, and they build your application with `tests.New`, from the skeleton's `tests/tests.go`:
 
-Each call to `laraveltest.New` builds a new application. Tests share no sessions, cookies, or configuration, so one test can't change what another sees, and tests may run in parallel with `t.Parallel()`.
+```go
+package tests
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
+func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	return laraveltest.New(t, bootstrap.Options(), with...)
+}
+```
+
+`laraveltest.New` builds the application as `main.go` does, from [`bootstrap.Options`](structure.md#the-bootstrap-directory), including your [services](structure.md#the-services-directory), and each of `with` changes it, such as a [fake](#laravels-fakes) or [`RefreshDatabase`](#refreshing-the-database). Keep what every test needs in `tests.New`. An application whose tests all use the database may add `laraveltest.RefreshDatabase` to it, so each test only names what it changes. Tests of your jobs, listeners, and commands use `tests.New` too, from their own directories.
+
+Each call to `tests.New` builds a new application. Tests share no sessions, cookies, or configuration, so one test can't change what another sees, and tests may run in parallel with `t.Parallel()`.
 
 An assertion that fails reports the failure on the test, with what it expected and the response it got, and the test carries on. Each assertion returns the response, so assertions chain:
 
@@ -106,9 +123,9 @@ func TestErrorsHideTheirDetailsInProduction(t *testing.T) {
 }
 ```
 
-[Packages](packages.md) read their settings from an empty environment in tests. To give them values, pass `laraveltest.Env` to `laraveltest.New`, as [Testing packages](packages.md#testing-packages) shows.
+[Packages](packages.md) read their settings from an empty environment in tests. To give them values, pass `laraveltest.Env` to `tests.New`, as [Testing packages](packages.md#testing-packages) shows.
 
-Settings of [your own](configuration.md#your-own-settings) don't come from the configuration. `main.go` builds your [services](structure.md#the-services-directory) from them, and `bootstrap.Options` takes the services, so a test passes the ones it wants, as [Replacing dependencies](#replacing-dependencies) shows.
+Settings of [your own](configuration.md#your-own-settings) don't come from the configuration. `services.New` reads them while it builds your [services](structure.md#the-services-directory), from the same empty environment, so they get their fallbacks. `laraveltest.Env` gives them values too, and [Replacing dependencies](#replacing-dependencies) shows how to replace a service.
 
 <a name="making-requests"></a>
 ## Making requests
@@ -131,7 +148,7 @@ client.Delete("/users/1")
 `WithHeader` returns a client that sends a header with every request:
 
 ```go
-client := laraveltest.New(t, bootstrap.Options()).WithHeader("Authorization", "Bearer test-token")
+client := tests.New(t).WithHeader("Authorization", "Bearer test-token")
 
 client.GetJSON("/api/user").AssertOK()
 ```
@@ -151,7 +168,7 @@ The client sends `Sec-Fetch-Site: same-origin` with each request, as a browser d
 
 ```go
 func TestAUserCanBeCreated(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	form := url.Values{
 		"name":  {"Taylor"},
@@ -191,7 +208,7 @@ The client keeps the cookies it receives and sends them with its later requests,
 
 ```go
 func TestTheCartRemembersItsItems(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.Post("/cart", url.Values{"product": {"42"}}).AssertRedirect("/cart")
 
@@ -220,16 +237,24 @@ client.Post("/settings", url.Values{"theme": {"light"}}).AssertCookie("theme", "
 <a name="following-redirects"></a>
 ### Following redirects
 
-The client doesn't follow redirects, so you can assert on the redirect itself. `AssertRedirect` takes the path or the whole URL you expect. To check the page the visitor lands on, request it next:
+A form usually answers with a redirect, and the visitor sees the page it leads to. The client follows redirects the same way, so one request checks both: `AssertRedirect` checks where the request you sent redirected, and the assertions after it check the page the visitor lands on, including its [flash message](session.md#flash-data):
 
 ```go
 client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).
-	AssertRedirect("/dashboard")
-
-client.Get("/dashboard").AssertOK().AssertSee("Welcome back, Taylor")
+	AssertRedirect("/dashboard").
+	AssertOK().
+	AssertSee("Welcome back, Taylor")
 ```
 
-When the test doesn't know the destination in advance, read it from the response with `res.Header.Get("Location")`.
+`AssertInvalid`, `AssertSessionHas`, and `AssertSessionMissing` read the session as the request you sent left it, before the client followed its redirect, so they still see the errors and data it flashed. The response's `Redirects` field holds each redirect the client followed, in order.
+
+The client follows redirects to paths on your application, up to ten in a row, and fails the test when there are more. It returns a redirect to another site, such as a payment provider's checkout, as it is. To check a redirect's own status or headers, send the request with `WithoutRedirects`:
+
+```go
+client.WithoutRedirects().Post("/posts", form).
+	AssertStatus(http.StatusSeeOther).
+	AssertHeader("Location", "/posts/1")
+```
 
 <a name="available-assertions"></a>
 ## Available assertions
@@ -246,7 +271,7 @@ When the test doesn't know the destination in advance, read it from the response
 | `AssertInvalid(fields...)` | Validation failed with an error for each field: a `422`, or a redirect that flashed the errors. |
 | `AssertInvalidMessage(field, text)` | A validation error for the field whose message contains the text. |
 | `AssertValid(fields...)` | Validation passed, or none of the fields has an error. |
-| `AssertRedirect(location)` | A redirect to the path or URL. |
+| `AssertRedirect(location)` | That the request you sent redirected to the path or URL. |
 | `AssertHeader(key, value)` | A header's value. |
 | `AssertHeaderMissing(key)` | That the response doesn't have the header. |
 | `AssertSee(text)` | That the body contains the text, as written or as a template escapes it. |
@@ -283,13 +308,12 @@ package routes_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestAUserCanBeCreatedThroughTheAPI(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.PostJSON("/api/users", map[string]any{"name": "Taylor", "email": "taylor@laravel.com"}).
 		AssertCreated().
@@ -359,7 +383,7 @@ A test that signs a user up or publishes a post needs a database with your table
 <a name="refreshing-the-database"></a>
 ### Refreshing the database
 
-To give a test a database, pass `laraveltest.RefreshDatabase` to `laraveltest.New`:
+To give a test a database, pass `laraveltest.RefreshDatabase` to `tests.New`:
 
 ```go
 package routes_test
@@ -371,11 +395,11 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestPublishingAPostSavesIt(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 
 	client.Post("/posts", url.Values{"title": {"Hello"}}).AssertRedirect("/posts")
 
@@ -415,13 +439,13 @@ import (
 
 	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
 	"app/database/factories"
 	"app/models"
+	"app/tests"
 )
 
 func TestThePostPageShowsThePost(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 	user := client.Create(factories.User)
 
 	post := client.Create(factories.Post.For("user", user), func(p *models.Post) { p.Title = "Hello" })
@@ -461,7 +485,7 @@ A nil value matches NULL. When `AssertDatabaseHas` fails, it shows the table's f
 `Command` runs a [console command](console.md) in the client's application, with the client's database, and captures what it printed and its exit status:
 
 ```go
-client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+client := tests.New(t, laraveltest.RefreshDatabase)
 
 client.Command("posts:prune --days=30").AssertSuccessful().AssertErrorOutputContains("Deleted")
 ```
@@ -476,7 +500,7 @@ Your handlers and jobs get what they depend on, such as a payment provider's cli
 To give a service other settings, pass them with `laraveltest.Env`, and `services.New` reads them as it reads `.env`:
 
 ```go
-client := laraveltest.New(t, bootstrap.Options(), laraveltest.Env(map[string]string{"BILLING_CURRENCY": "eur"}))
+client := tests.New(t, laraveltest.Env(map[string]string{"BILLING_CURRENCY": "eur"}))
 ```
 
 When a service sends its requests with Laravel's [HTTP client](http-client.md), which `services.New` gives it as `app.HTTP()`, fake them with `httpclienttest`, as [Laravel's fakes](#laravels-fakes) shows. To replace a service outright, pass `laraveltest.Services` a function that changes the services `services.New` built. For a client that makes its own requests, such as a provider's SDK, replace it with one that talks to a server of your own.
@@ -495,8 +519,8 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/billing"
-	"app/bootstrap"
 	"app/services"
+	"app/tests"
 )
 
 func TestInvoicesAreListed(t *testing.T) {
@@ -508,7 +532,7 @@ func TestInvoicesAreListed(t *testing.T) {
 	billingClient := billing.NewClient("sk_test_key", "usd")
 	billingClient.BaseURL = provider.URL
 
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Services(func(s *services.Services) {
+	client := tests.New(t, laraveltest.Services(func(s *services.Services) {
 		s.Billing = billingClient
 	}))
 
@@ -521,13 +545,13 @@ The other services stay as `services.New` built them. When a handler depends on 
 <a name="laravels-fakes"></a>
 ### Laravel's fakes
 
-Laravel has a fake for each service that reaches outside your process, so a test can check what a request sent without sending it. Make each fake with its package's `New`, give them all to `laraveltest.Fake` when you build the client, and assert with the fake's own methods once the request has run:
+Laravel has a fake for each service that reaches outside your process, so a test can check what a request sent without sending it. Make each fake with its package's `New`, give them all to `tests.New` when you build the client, and assert with the fake's own methods once the request has run:
 
 ```go
 func TestPlacingAnOrder(t *testing.T) {
 	emails := mailtest.New(t)
 	dispatched := eventtest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(emails, dispatched))
+	client := tests.New(t, laraveltest.RefreshDatabase, emails, dispatched)
 
 	client.Post("/orders", url.Values{"total": {"2500"}}).AssertRedirect("/orders")
 

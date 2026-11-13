@@ -44,6 +44,16 @@ func (c *Client) FakeSocialDenied(provider social.Provider) *Client {
 	})
 }
 
+// WithoutRedirects returns a client that returns a redirect as it is,
+// rather than following it, as webtest.Client.WithoutRedirects does. It
+// shares its cookies with c.
+func (c *Client) WithoutRedirects() *Client {
+	clone := *c
+	clone.Client = c.Client.WithoutRedirects()
+
+	return &clone
+}
+
 func (c *Client) withContext(change func(ctx context.Context) context.Context) *Client {
 	clone := *c
 	clone.Client = c.Client.WithContext(change)

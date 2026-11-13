@@ -83,6 +83,7 @@ func TestDontFlashKeepsFieldsOutOfOldInput(t *testing.T) {
 	})
 	k.Errors.DontFlash = []string{"card.number"}
 	c := webtest.New(t, k)
+	c = c.WithoutRedirects()
 
 	for _, path := range []string{"/invalid", "/with-input"} {
 		res := c.Post(path, url.Values{"name": {"Taylor"}, "card[number]": {"4242"}, "card[name]": {"T. Otwell"}, "password": {"secret"}})

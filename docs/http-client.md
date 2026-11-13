@@ -503,7 +503,7 @@ When you [export traces](tracing.md#traces-across-services), each request and it
 <a name="faking-responses"></a>
 ### Faking responses
 
-Your tests shouldn't wait on another service, or charge a real card. `httpclienttest.New` returns a fake that answers your application's requests and records each one for your assertions, and `laraveltest.Fake` installs it. By default, every request gets an empty `200`:
+Your tests shouldn't wait on another service, or charge a real card. `httpclienttest.New` returns a fake that answers your application's requests and records each one for your assertions, and you give it to `tests.New`. By default, every request gets an empty `200`:
 
 ```go
 package routes_test
@@ -512,14 +512,13 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/httpclienttest"
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestShowsAGitHubProfile(t *testing.T) {
 	github := httpclienttest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(github))
+	client := tests.New(t, github)
 
 	client.Get("/profile").AssertOK()
 
@@ -590,7 +589,7 @@ openai := httpclienttest.New(t).Respond("api.openai.com/*", httpclienttest.Text(
 		"data: {\"choices\":[{\"delta\":{\"content\":\"lo!\"}}]}\n\n"+
 		"data: [DONE]\n\n",
 ).WithHeader("Content-Type", "text/event-stream"))
-client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(openai))
+client := tests.New(t, openai)
 
 client.Get("/chat").AssertOK().AssertSee("Hello!")
 ```

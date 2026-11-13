@@ -255,6 +255,7 @@ func TestRedirectsReuseTheRoutesParameters(t *testing.T) {
 		route.Redirect("/old/{page?}", "/posts/{page?}?from=old")
 		route.Redirect("/start/{step?}", "/{step?}")
 	})
+	client = client.WithoutRedirects()
 
 	client.Get("/here").AssertStatus(http.StatusFound).AssertHeader("Location", "/there")
 	client.Post("/here", nil).AssertStatus(http.StatusFound)
@@ -513,6 +514,7 @@ func TestStaticFilesAreServedAfterRoutesAndBeforeTheFallback(t *testing.T) {
 	k := kernel(handler, router)
 	k.Public = public
 	client := webtest.New(t, k)
+	client = client.WithoutRedirects()
 
 	client.Get("/robots.txt").AssertSee("robots route")
 	client.Get("/build/app.css").AssertOK().AssertSee("body{}").AssertHeader("Content-Type", "text/css; charset=utf-8")

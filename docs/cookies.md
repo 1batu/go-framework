@@ -160,13 +160,12 @@ package routes_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 
-	"app/bootstrap"
+	"app/tests"
 )
 
 func TestTheThemeIsRemembered(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := tests.New(t)
 
 	client.Post("/settings/theme", nil).AssertCookie("theme", "dark")
 	client.Get("/settings").AssertSee("Your theme is dark")
