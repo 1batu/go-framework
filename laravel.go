@@ -104,6 +104,10 @@ type Options struct {
 	// opens the one DATABASE_URL names. laraveltest.RefreshDatabase sets it
 	// to a test's transaction.
 	DB *db.DB
+	// Morphs are a value of each model that a polymorphic relationship's
+	// type column may name, such as models.Post{}, so a morph_to
+	// relationship can find a model's type by its morph name.
+	Morphs []any
 
 	// Listeners are the application's event listeners, which run when it
 	// dispatches their events. The skeleton lists them in listeners.All.
@@ -270,9 +274,9 @@ func New(options Options) (*App, error) {
 	listeners := slices.Concat(packages.listeners, options.Listeners)
 	events := event.New(append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(app, listeners)...), options.EventFake)
 	encrypter, _ := crypt.New(cfg.App.Key, cfg.App.Cipher, cfg.App.PreviousKeys...)
-	conn = conn.WithEvents(events).WithEncrypter(encrypter)
+	conn = conn.WithEvents(events).WithEncrypter(encrypter).WithMorphs(options.Morphs...)
 	for name, other := range connections {
-		connections[name] = other.WithEvents(events).WithEncrypter(encrypter)
+		connections[name] = other.WithEvents(events).WithEncrypter(encrypter).WithMorphs(options.Morphs...)
 	}
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 

@@ -30,6 +30,10 @@ type relation struct {
 	// schema, and reading it while reading this one could loop.
 	foreignKey, ownerKey, localKey     string
 	table, parentColumn, relatedColumn string
+	// morph is a polymorphic relationship's name option: the related
+	// model's morph_to relationship, or the prefix of a join table's type
+	// and key columns, such as commentable.
+	morph string
 }
 
 type relationKind string
@@ -39,6 +43,11 @@ const (
 	hasOne        relationKind = "has_one"
 	hasMany       relationKind = "has_many"
 	belongsToMany relationKind = "belongs_to_many"
+	morphTo       relationKind = "morph_to"
+	morphOne      relationKind = "morph_one"
+	morphMany     relationKind = "morph_many"
+	morphToMany   relationKind = "morph_to_many"
+	morphedByMany relationKind = "morphed_by_many"
 )
 
 // tagOptions are the tag options each kind takes, as in
@@ -48,6 +57,16 @@ var tagOptions = map[relationKind][]string{
 	hasOne:        {"foreign_key", "local_key"},
 	hasMany:       {"foreign_key", "local_key"},
 	belongsToMany: {"table", "parent_column", "related_column"},
+	morphTo:       {},
+	morphOne:      {"name", "local_key"},
+	morphMany:     {"name", "local_key"},
+	morphToMany:   {"name", "table", "related_column"},
+	morphedByMany: {"name", "table", "parent_column"},
+}
+
+// joined reports whether the kind links its models through a join table.
+func (k relationKind) joined() bool {
+	return k == belongsToMany || k == morphToMany || k == morphedByMany
 }
 
 // relationsOf reads the fields of t that have a model tag. It panics on a
@@ -74,6 +93,9 @@ func relationsOf(t reflect.Type) []*relation {
 				continue
 			}
 			key, value, _ := strings.Cut(opt, "=")
+			if len(tagOptions[r.kind]) == 0 {
+				panic(fmt.Sprintf("model: %s.%s's tag has the option %q, but a %s relationship takes no options", t.Name(), f.Name, opt, kind))
+			}
 			if !slices.Contains(tagOptions[r.kind], key) || value == "" {
 				panic(fmt.Sprintf("model: %s.%s's tag has the option %q, but a %s relationship takes %s, each with a value", t.Name(), f.Name, opt, kind, strings.Join(tagOptions[r.kind], ", ")))
 			}
@@ -90,7 +112,12 @@ func relationsOf(t reflect.Type) []*relation {
 				r.parentColumn = value
 			case "related_column":
 				r.relatedColumn = value
+			case "name":
+				r.morph = value
 			}
+		}
+		if r.morph == "" && slices.Contains(tagOptions[r.kind], "name") {
+			panic(fmt.Sprintf("model: %s.%s is a %s relationship, so its tag names the morph_to relationship or the join table's columns it reads, as in model:\"%s,name=commentable\"", t.Name(), f.Name, kind, kind))
 		}
 		relations = append(relations, r)
 	}
@@ -100,6 +127,9 @@ func relationsOf(t reflect.Type) []*relation {
 		i := slices.IndexFunc(relations, func(r *relation) bool { return r.name == of })
 		if !isCount || i < 0 {
 			panic(fmt.Sprintf("model: %s.%s is a count, so its name is a relationship's followed by Count, such as CommentsCount for Comments", t.Name(), f.Name))
+		}
+		if relations[i].kind == morphTo {
+			panic(fmt.Sprintf("model: %s.%s counts a morph_to relationship, which refers to one model, so it has no count: filter with Has instead", t.Name(), f.Name))
 		}
 		if !isInteger(f.Type) && (f.Type.Kind() != reflect.Pointer || !isInteger(f.Type.Elem())) {
 			panic(fmt.Sprintf("model: %s.%s is a count, so it's an int or an *int, but it's a %s", t.Name(), f.Name, f.Type))
@@ -113,24 +143,29 @@ func relationsOf(t reflect.Type) []*relation {
 // relatedType returns the model type of a relationship field: User for a
 // belongs_to field of type *User, and Comment for a has_many field of type
 // []Comment. A belongs_to_many field's may be an element type that holds a
-// join row.
+// join row. A morph_to field's is the interface that its models implement.
 func relatedType(t reflect.Type, f reflect.StructField, kind relationKind) reflect.Type {
 	var related reflect.Type
 	switch kind {
-	case belongsTo, hasOne:
+	case morphTo:
+		if f.Type.Kind() != reflect.Interface {
+			panic(fmt.Sprintf("model: %s.%s is a morph_to relationship, so it's an interface that its models implement, such as Commentable, but it's a %s", t.Name(), f.Name, f.Type))
+		}
+		return f.Type
+	case belongsTo, hasOne, morphOne:
 		if f.Type.Kind() != reflect.Pointer || f.Type.Elem().Kind() != reflect.Struct {
 			panic(fmt.Sprintf("model: %s.%s is a %s relationship, so it's a pointer to a model, but it's a %s", t.Name(), f.Name, kind, f.Type))
 		}
 		related = f.Type.Elem()
-	case hasMany, belongsToMany:
+	case hasMany, belongsToMany, morphMany, morphToMany, morphedByMany:
 		if f.Type.Kind() != reflect.Slice || f.Type.Elem().Kind() != reflect.Struct {
 			panic(fmt.Sprintf("model: %s.%s is a %s relationship, so it's a slice of models, but it's a %s", t.Name(), f.Name, kind, f.Type))
 		}
 		related = f.Type.Elem()
 	default:
-		panic(fmt.Sprintf("model: %s.%s's tag is model:%q, but a model tag is belongs_to, has_one, has_many, belongs_to_many, or count", t.Name(), f.Name, kind))
+		panic(fmt.Sprintf("model: %s.%s's tag is model:%q, but a model tag is belongs_to, has_one, has_many, belongs_to_many, morph_to, morph_one, morph_many, morph_to_many, morphed_by_many, or count", t.Name(), f.Name, kind))
 	}
-	if kind != belongsToMany && holdsJoinRow(related) {
+	if !kind.joined() && holdsJoinRow(related) {
 		panic(fmt.Sprintf("model: %s.%s is a %s relationship, but %s holds a join row, which only a belongs_to_many relationship has", t.Name(), f.Name, kind, related))
 	}
 
@@ -166,37 +201,43 @@ func (s *schema) relation(name string) *relation {
 }
 
 // path splits a dotted relationship name, such as comments.user, and checks
-// each relationship, returning the model type the last one reads.
-func (s *schema) path(name string) ([]string, reflect.Type) {
+// each relationship, returning the last one. A morph_to relationship reads
+// a different model for each type, so it can only come last.
+func (s *schema) path(name string) ([]string, *relation) {
 	segments := strings.Split(name, ".")
-	var related reflect.Type
-	for _, segment := range segments {
-		related = s.relation(segment).related
-		s = schemaFor(related)
+	var r *relation
+	for i, segment := range segments {
+		r = s.relation(segment)
+		if r.kind == morphTo && i < len(segments)-1 {
+			panic(fmt.Sprintf("model: %s's %s is a morph_to relationship, so %q can't load past it: load each model's relationships with WithQuery(%q, func(q *model.Builder[M]) *model.Builder[M] { return q.With(...) })", s.name, segment, name, strings.Join(segments[:i+1], ".")))
+		}
+		if r.kind != morphTo {
+			s = schemaFor(r.related)
+		}
 	}
 
-	return segments, related
+	return segments, r
 }
 
 // checkRelated panics when the relationship called name doesn't read R
 // models, for a method that takes a function of a *Builder[R]. R may be the
 // relationship's model, or an element type that embeds it and holds a join
-// row, such as UserRole, when the relationship is belongs_to_many.
+// row, such as UserRole, when the relationship joins a table. Through a
+// morph_to relationship, R is one of the models that implement its
+// interface.
 func checkRelated[R any](s *schema, name, method string) {
-	segments, related := s.path(name)
-	r := schemaOf[R]()
-	if r.model != schemaFor(related).model {
-		panic(fmt.Sprintf("model: %s's %s are %s models, but %s was given a function of a *model.Builder[%s]", s.name, name, related, method, reflect.TypeFor[R]()))
-	}
-	if r.join == nil {
+	_, last := s.path(name)
+	t := reflect.TypeFor[R]()
+	if last.kind == morphTo {
+		checkMorphModel(last, t, method)
 		return
 	}
-	last := s
-	for _, segment := range segments[:len(segments)-1] {
-		last = schemaFor(last.relation(segment).related)
+	r := schemaOf[R]()
+	if r.model != schemaFor(last.related).model {
+		panic(fmt.Sprintf("model: %s's %s are %s models, but %s was given a function of a *model.Builder[%s]", s.name, name, last.related, method, t))
 	}
-	if kind := last.relation(segments[len(segments)-1]).kind; kind != belongsToMany {
-		panic(fmt.Sprintf("model: %s holds a join row, but %s's %s is a %s relationship, which has none", reflect.TypeFor[R](), s.name, name, kind))
+	if r.join != nil && !last.kind.joined() {
+		panic(fmt.Sprintf("model: %s holds a join row, but %s's %s is a %s relationship, which has none", t, s.name, name, last.kind))
 	}
 }
 
@@ -218,16 +259,23 @@ func (r *relation) keys(parent, related *schema) keys {
 	case hasOne, hasMany:
 		foreign := cmp.Or(r.foreignKey, db.ColumnName(parent.name)+"_id")
 		return keys{cmp.Or(r.localKey, parent.key.Column), related.table + "." + foreign}
+	case morphOne, morphMany:
+		r.checkInverse(parent, related)
+		return keys{cmp.Or(r.localKey, parent.key.Column), related.table + "." + r.morph + "_id"}
 	}
 
 	return keys{local: parent.key.Column, remote: r.joinTable(parent, related) + "." + r.parentColumnFor(parent)}
 }
 
 // joinTable returns a belongs_to_many relationship's join table: both
-// models' names in snake case, in alphabetical order, joined by _.
+// models' names in snake case, in alphabetical order, joined by _. A
+// polymorphic one's is its name made plural, such as taggables.
 func (r *relation) joinTable(parent, related *schema) string {
 	if r.table != "" {
 		return r.table
+	}
+	if r.morph != "" {
+		return db.TableName(r.morph)
 	}
 	names := []string{db.ColumnName(parent.name), db.ColumnName(related.name)}
 	slices.Sort(names)
@@ -236,23 +284,39 @@ func (r *relation) joinTable(parent, related *schema) string {
 }
 
 func (r *relation) parentColumnFor(parent *schema) string {
+	if r.kind == morphToMany {
+		return r.morph + "_id"
+	}
+
 	return cmp.Or(r.parentColumn, db.ColumnName(parent.name)+"_id")
 }
 
 func (r *relation) relatedColumnFor(related *schema) string {
+	if r.kind == morphedByMany {
+		return r.morph + "_id"
+	}
+
 	return cmp.Or(r.relatedColumn, db.ColumnName(related.name)+"_id")
 }
 
-// base starts a query of the related table. A belongs_to_many query joins
-// the join table, so its remote column is there to filter by.
+// base starts a query of the related table. A query through a join table
+// joins it, so its remote column is there to filter by. A polymorphic
+// relationship's query keeps only the rows whose type column holds the
+// morph name it reads.
 func (r *relation) base(conn *db.DB, parent, related *schema) *db.Query {
 	q := conn.Table(related.table)
-	if r.kind != belongsToMany {
-		return q
+	switch r.kind {
+	case morphOne, morphMany:
+		return q.Where(related.table+"."+r.morph+"_type", "=", morphNameOf(parent.model))
+	case belongsToMany, morphToMany, morphedByMany:
+		table := r.joinTable(parent, related)
+		q = q.Join(table, table+"."+r.relatedColumnFor(related), "=", related.table+"."+related.key.Column)
+		if column, name := r.joinMorph(parent, related); column != "" {
+			q = q.Where(table+"."+column, "=", name)
+		}
 	}
-	table := r.joinTable(parent, related)
 
-	return q.Join(table, table+"."+r.relatedColumnFor(related), "=", related.table+"."+related.key.Column)
+	return q
 }
 
 // columns returns the columns a query of the related models selects: the
@@ -315,16 +379,20 @@ func keyString(value any) string {
 // has adds a condition to q, a query of s's table, that keeps the rows that
 // have a related row on the relationship path, or with exists false, the
 // rows that have none. query adds WhereHas's clauses to the last
-// relationship's rows.
-func (s *schema) has(conn *db.DB, q *db.Query, path []string, exists bool, query constraint) *db.Query {
+// relationship's rows, which are of the model of, through a morph_to
+// relationship.
+func (s *schema) has(conn *db.DB, q *db.Query, path []string, exists bool, query constraint, of reflect.Type) *db.Query {
 	r := s.relation(path[0])
+	if r.kind == morphTo {
+		return s.hasMorph(conn, q, r, exists, query, of)
+	}
 	related := schemaFor(r.related)
 	k := r.keys(s, related)
 
 	sub := r.base(conn, s, related)
 	switch {
 	case len(path) > 1:
-		sub = related.has(conn, sub, path[1:], true, query)
+		sub = related.has(conn, sub, path[1:], true, query, of)
 	case query != nil:
 		sub, _ = query(conn, sub)
 	}
@@ -351,7 +419,7 @@ func (s *schema) has(conn *db.DB, q *db.Query, path []string, exists bool, query
 func (b *Builder[T]) Has(relation string) *Builder[T] {
 	path, _ := b.schema.path(relation)
 
-	return b.with(b.schema.has(b.conn, b.query, path, true, nil))
+	return b.with(b.schema.has(b.conn, b.query, path, true, nil, nil))
 }
 
 // DoesntHave keeps the models that have no related model on the
@@ -359,7 +427,7 @@ func (b *Builder[T]) Has(relation string) *Builder[T] {
 func (b *Builder[T]) DoesntHave(relation string) *Builder[T] {
 	path, _ := b.schema.path(relation)
 
-	return b.with(b.schema.has(b.conn, b.query, path, false, nil))
+	return b.with(b.schema.has(b.conn, b.query, path, false, nil, nil))
 }
 
 // WhereHas keeps the models that have a related model that query's clauses
@@ -372,12 +440,15 @@ func (b *Builder[T]) DoesntHave(relation string) *Builder[T] {
 //		Get(ctx)
 //
 // The function's builder must read the relationship's model. With a dotted
-// name, its clauses apply to the last relationship's models.
+// name, its clauses apply to the last relationship's models. Through a
+// morph_to relationship, it reads one of the models that implement the
+// relationship's interface, and keeps only the models that refer to one of
+// those.
 func (b *Builder[T]) WhereHas[R any](relation string, query func(*Builder[R]) *Builder[R]) *Builder[T] {
 	path, _ := b.schema.path(relation)
 	checkRelated[R](b.schema, relation, "WhereHas")
 
-	return b.with(b.schema.has(b.conn, b.query, path, true, constrain(query)))
+	return b.with(b.schema.has(b.conn, b.query, path, true, constrain(query), reflect.TypeFor[R]()))
 }
 
 // Related starts a query of one model's related models, such as a post's
@@ -393,9 +464,15 @@ func (b *Builder[T]) WhereHas[R any](relation string, query func(*Builder[R]) *B
 //	model.Related[Comment](conn, &post, "comments").WhereGroup(func(q *model.Builder[Comment]) *model.Builder[Comment] {
 //		return q.Where("approved", "=", true).OrWhere("user_id", "=", user.ID)
 //	})
+//
+// A morph_to relationship reads a model of a different type for each row,
+// so it panics: load it with [Load], or read it with [FindMorph].
 func Related[R, T any](conn *db.DB, m *T, relation string) *Builder[R] {
 	s := schemaOf[T]()
 	r := s.relation(relation)
+	if r.kind == morphTo {
+		panic(fmt.Sprintf("model: %s's %s is a morph_to relationship, which Related can't query: load it with model.Load, or read it with model.FindMorph", s.name, relation))
+	}
 	checkRelated[R](s, relation, "Related")
 	related := schemaOf[R]()
 	k := r.keys(s, related)

@@ -17,6 +17,12 @@
     - [Writing join-row columns](#writing-join-row-columns)
 - [Reading join-row columns](#reading-join-row-columns)
     - [Filtering and ordering by join-row columns](#filtering-and-ordering-by-join-row-columns)
+- [Polymorphic relationships](#polymorphic-relationships)
+    - [Declaring polymorphic relationships](#declaring-polymorphic-relationships)
+    - [Loading polymorphic relationships](#loading-polymorphic-relationships)
+    - [Filtering by the model a relationship refers to](#filtering-polymorphic-relationships)
+    - [Writing polymorphic relationships](#writing-polymorphic-relationships)
+    - [Many-to-many polymorphic relationships](#many-to-many-polymorphic-relationships)
 - [Relationships in JSON](#relationships-in-json)
 
 <a name="introduction"></a>
@@ -100,6 +106,13 @@ Tag a field with the kind of relationship, and give it the matching type:
 | `model:"has_one"` | `*Profile` | The model whose foreign key refers to this one |
 | `model:"has_many"` | `[]Comment` | The models whose foreign keys refer to this one |
 | `model:"belongs_to_many"` | `[]Tag` | The models a join table links to this one |
+| `model:"morph_to"` | `Commentable`, an interface | The model of any of several types that this one's type and key columns refer to |
+| `model:"morph_one,name=imageable"` | `*Image` | The model whose type and key columns refer to this one |
+| `model:"morph_many,name=commentable"` | `[]Comment` | The models whose type and key columns refer to this one |
+| `model:"morph_to_many,name=taggable"` | `[]Tag` | The models a polymorphic join table links to this one |
+| `model:"morphed_by_many,name=taggable"` | `[]Post` | The models of one type that a polymorphic join table links to this one |
+
+The `morph` kinds are [polymorphic relationships](#polymorphic-relationships), which refer to more than one kind of model, such as a comment on either a post or a video.
 
 A relationship's name is its field's name in snake case, as a column's is, so `Comments` is `comments` and `BlogPosts` is `blog_posts`. You pass that name to `With`, `Has`, and the other methods on this page. A name the model doesn't have panics with the relationships it does have, the way an [unknown column](models.md#column-names-are-checked) does:
 
@@ -710,6 +723,288 @@ owners, err := model.Query[models.User](r.DB()).
 
 A column without a table is the related model's, and Laravel checks it against the model's fields. A column of the join table isn't checked, so a misspelled one fails in the database.
 
+<a name="polymorphic-relationships"></a>
+## Polymorphic relationships
+
+Sometimes one kind of model belongs to more than one kind of parent. Say your application lets users comment on both blog posts and videos. Rather than a `comments` table for each, a polymorphic relationship keeps every comment in one table, and each row says which kind of model it belongs to and which one.
+
+The `comments` table holds a type column and a key column for the parent. The schema builder's `Morphs` adds both, with an index on the pair:
+
+```go
+// database/migrations/2026_11_13_090000_create_comments_table.go
+package migrations
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/db"
+)
+
+func createCommentsTable(ctx context.Context, tx *db.DB) error {
+	return tx.Schema().Create(ctx, "comments", func(table *db.Blueprint) {
+		table.ID()
+		table.Text("body")
+		table.Morphs("commentable")
+		table.Timestamps()
+	})
+}
+```
+
+`Morphs("commentable")` adds `commentable_type`, a string, and `commentable_id`, a big integer. Use `UUIDMorphs` or `ULIDMorphs` when the parents have UUID or ULID keys, and the `Nullable` forms when a row may belong to nothing.
+
+<a name="declaring-polymorphic-relationships"></a>
+### Declaring polymorphic relationships
+
+A comment's parent may be a post or a video, so its relationship field holds an interface that both of them implement. Declare the interface beside the model, give it an unexported method, and tag the field `model:"morph_to"`:
+
+```go
+// models/comment.go
+package models
+
+import "time"
+
+// Commentable is a model that users comment on: a *Post or a *Video.
+type Commentable interface{ commentable() }
+
+type Comment struct {
+	ID              int64     `json:"id"`
+	Body            string    `json:"body"`
+	CommentableType string    `json:"commentable_type"`
+	CommentableID   int64     `json:"commentable_id"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+
+	Commentable Commentable `json:"commentable,omitzero" model:"morph_to"`
+}
+```
+
+Then give each parent the interface's method, so the compiler knows which models a comment may belong to:
+
+```go
+// models/post.go
+func (*Post) commentable() {}
+```
+
+```go
+// models/video.go
+func (*Video) commentable() {}
+```
+
+A `morph_to` field reads the two columns named after it, so `Commentable` reads `commentable_type` and `commentable_id`. When those columns are nullable, make both fields pointers, `*string` and `*int64`.
+
+The type column stores each model's morph name. A model's morph name is its type's name in snake case, so `Post` stores `post` and `BlogPost` stores `blog_post`. To store another name, such as one that rows already hold, give the model a `MorphName` method:
+
+```go
+func (Video) MorphName() string { return "clip" }
+```
+
+Renaming a type changes its morph name, so a model that rows already refer to keeps its old name with `MorphName`.
+
+Go can't list the types that implement an interface, so you list the models a type column may name in `Morphs`, in `bootstrap/app.go`. Each `morph_to` relationship reads the ones that implement its interface:
+
+```go
+// bootstrap/app.go
+return laravel.Options{
+	// ...
+	Morphs: []any{models.Post{}, models.Video{}},
+}
+```
+
+Reading a row whose type column holds any other name fails, and two models that implement one interface can't share a morph name.
+
+Then declare the other side on each parent. A `morph_many` field names the `morph_to` relationship that points back, with `name`:
+
+```go
+// models/post.go
+type Post struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+
+	Comments []Comment `json:"comments,omitzero" model:"morph_many,name=commentable"`
+	Image    *Image    `json:"image,omitzero" model:"morph_one,name=imageable"`
+}
+```
+
+`morph_one` works the same way for a parent with at most one related row, such as a post's cover image. Here `Image` has `ImageableType` and `ImageableID` columns and a `morph_to` field, `Imageable`, as `Comment` has `Commentable`. Both read like `has_many` and `has_one`. `With`, `Has`, `WhereHas`, `WithCount`, `model.Related`, and `model.CreateRelated` take them, and they read only the rows whose type column holds the parent's morph name, so a video's comments never show up under the post with the same ID. `local_key` names another column of the parent, as it does for `has_many`. A `name` that isn't a `morph_to` relationship of `Comment`, or a parent that doesn't implement `Commentable`, panics with the fix.
+
+<a name="loading-polymorphic-relationships"></a>
+### Loading polymorphic relationships
+
+Load a `morph_to` relationship with `With`, like any other. The field holds a pointer to the parent, so switch on its type to reach the model:
+
+```go
+func Index(r *web.Request) *web.Response {
+	comments, err := model.Query[models.Comment](r.DB()).
+		With("commentable").
+		Latest("created_at").
+		Limit(50).
+		Get(r.Context())
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	for _, comment := range comments {
+		switch parent := comment.Commentable.(type) {
+		case *models.Post:
+			fmt.Println(comment.Body, "on", parent.Title)
+		case *models.Video:
+			fmt.Println(comment.Body, "on", parent.Name)
+		}
+	}
+
+	return web.JSON(comments)
+}
+```
+
+The load runs one query for each type the comments refer to, so 50 comments on posts and videos take three queries. A comment whose parent is gone loads a nil `Commentable`.
+
+Each parent has relationships of its own. To load them, pass `WithQuery` a function for each model whose relationships you need. Each function runs on that model's query only:
+
+```go
+comments, err := model.Query[models.Comment](r.DB()).
+	WithQuery("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+		return q.With("user")
+	}).
+	WithQuery("commentable", func(q *model.Builder[models.Video]) *model.Builder[models.Video] {
+		return q.With("channel", "tags")
+	}).
+	Get(r.Context())
+```
+
+A dotted name can't go past a `morph_to` relationship, because each parent's type has different relationships, so `With("commentable.user")` panics and points to `WithQuery`. `model.Load` and `model.LoadMissing` take `morph_to` relationships too. A `morph_to` relationship refers to one model, so it has no count. Filter with `Has` instead.
+
+<a name="filtering-polymorphic-relationships"></a>
+### Filtering by the model a relationship refers to
+
+`Has("commentable")` keeps the comments whose parent exists, and `DoesntHave("commentable")` keeps the rest. To filter by the parent's columns, pass `WhereHas` a function of one model's builder. It keeps only the comments on that kind of model, so this skips every comment on a video:
+
+```go
+aboutGo, err := model.Query[models.Comment](r.DB()).
+	WhereHas("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+		return q.Where("title", "like", "%Go%")
+	}).
+	Get(r.Context())
+```
+
+To find the comments of one model you already have, query from its side, with `model.Related[models.Comment](r.DB(), &post, "comments")`. To filter by type without a model, compare the type column with `model.MorphName`, which returns a model's morph name:
+
+```go
+onVideos, err := model.Query[models.Comment](r.DB()).
+	Where("commentable_type", "=", model.MorphName[models.Video]()).
+	Get(r.Context())
+```
+
+<a name="writing-polymorphic-relationships"></a>
+### Writing polymorphic relationships
+
+Creating a comment through its parent's relationship sets both columns:
+
+```go
+comment := models.Comment{Body: form.Body}
+if err := model.CreateRelated(r.Context(), r.DB(), &post, "comments", &comment); err != nil {
+	return web.Fail(err)
+}
+```
+
+To set the parent directly, pass any model that implements the interface to `model.Associate`. It sets the type and key columns, and puts a copy of the parent in the field, so reading `comment.Commentable` runs no query:
+
+```go
+comment := models.Comment{Body: "Great video!"}
+model.Associate(&comment, "commentable", &video)
+
+if err := model.Create(r.Context(), r.DB(), &comment); err != nil {
+	return web.Fail(err)
+}
+```
+
+To move a comment to another parent, associate the new one and save the comment, with `model.Save(r.Context(), r.DB(), &comment)`.
+
+When a form names the parent, such as an image's owner picked from a list, take the type and key as fields and find the model with `model.FindMorph`. Its type argument is the `morph_to` relationship's interface, and it finds only the models in `Morphs` that implement it:
+
+```go
+type ImageOwner struct {
+	ImageableType string `json:"imageable_type"`
+	ImageableID   int64  `json:"imageable_id"`
+}
+
+func (ImageOwner) Rules() validation.Rules {
+	return validation.Rules{
+		"imageable_type": {rule.Required, rule.In("post", "user")},
+		"imageable_id":   {rule.Required},
+	}
+}
+
+func UpdateOwner(r *web.Request) *web.Response {
+	image, err := model.FromRoute[models.Image](r, "image")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var form ImageOwner
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	owner, err := model.FindMorph[models.Imageable](r.Context(), r.DB(), form.ImageableType, form.ImageableID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	model.Associate(&image, "imageable", owner)
+	if err := model.Save(r.Context(), r.DB(), &image); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+```
+
+`FindMorph` returns a `*db.NotFoundError`, which responds with a 404, when no row of that model has the key, or when the type names none of the interface's models.
+
+<a name="many-to-many-polymorphic-relationships"></a>
+### Many-to-many polymorphic relationships
+
+Tags are a common use of a polymorphic many-to-many relationship. A post has many tags and a video has many tags, and each tag belongs to many posts and many videos. One `taggables` join table holds every link, with the tag's key and the type and key of the model it tags:
+
+```go
+func createTaggablesTable(ctx context.Context, tx *db.DB) error {
+	return tx.Schema().Create(ctx, "taggables", func(table *db.Blueprint) {
+		table.ForeignID("tag_id").Constrained().CascadeOnDelete()
+		table.Morphs("taggable")
+
+		table.Unique("tag_id", "taggable_type", "taggable_id")
+	})
+}
+```
+
+Each model that can be tagged declares a `morph_to_many` relationship, and the tag declares one `morphed_by_many` relationship for each type it tags. `name` is the prefix of the join table's type and key columns:
+
+```go
+// models/post.go
+Tags []Tag `json:"tags,omitzero" model:"morph_to_many,name=taggable"`
+```
+
+```go
+// models/tag.go
+type Tag struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+
+	Posts  []Post  `json:"posts,omitzero" model:"morphed_by_many,name=taggable"`
+	Videos []Video `json:"videos,omitzero" model:"morphed_by_many,name=taggable"`
+}
+```
+
+The join table is `name` made plural, `taggables`, and the tag's column is the tag model's name followed by `_id`, `tag_id`. Name others with `table`, and with `related_column` on `morph_to_many` or `parent_column` on `morphed_by_many`. Each side names its model types, so these relationships need no interface and no `Morphs`.
+
+These relationships work as [`belongs_to_many`](#belongs-to-many) does, including an element type that [holds the join row](#reading-join-row-columns), and read only the join rows that hold the model's morph name. `model.Attach`, `Detach`, `Sync`, `Toggle`, `UpdateJoinRow`, and `CreateRelated` write the `taggable_type` column for you, so syncing a video's tags never touches a post's:
+
+```go
+if _, err := model.Sync(r.Context(), r.DB(), &post, "tags", form.TagIDs); err != nil {
+	return web.Fail(err)
+}
+```
+
 <a name="relationships-in-json"></a>
 ## Relationships in JSON
 
@@ -728,3 +1023,9 @@ func Show(r *web.Request) *web.Response {
 ```
 
 A loaded `belongs_to` or `has_one` relationship whose model is missing is nil too, so `omitzero` leaves it out as well. Without `omitzero`, every unloaded relationship encodes as `null`.
+
+A loaded `morph_to` relationship encodes as the model it holds, with no tag. The row's type column, such as `"commentable_type":"post"`, says which model it is:
+
+```json
+{"id":4,"body":"Great video!","commentable_type":"clip","commentable_id":1,"commentable":{"id":1,"name":"Intro"}}
+```
