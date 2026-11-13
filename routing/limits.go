@@ -51,8 +51,8 @@ func (route *Route) Limits(limits web.Limits) *Route {
 // long as it likes, which suits a long download or an event stream's setup.
 //
 // The request's context is canceled at the deadline. A handler that is still
-// running keeps running until it notices, so pass r.Context() to the work
-// it waits on.
+// running keeps running until it notices, so pass r to the work it waits
+// on.
 func (route *Route) Timeout(timeout time.Duration) *Route {
 	route.timeout = atLeast(timeout)
 

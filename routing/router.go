@@ -6,7 +6,7 @@
 //		route.Get("/", home.Show).Name("home")
 //		route.Get("/users/{user}", users.Show).Name("users.show")
 //
-//		admin := route.Prefix("/admin").Middleware(auth.Required{})
+//		admin := route.Prefix("/admin").Middleware(auth.Authenticate{})
 //		admin.Get("/", dashboard.Show)
 //	}
 //
@@ -274,9 +274,9 @@ func (rt *Router) Middleware(middleware ...web.Middleware) *Router {
 
 // Without returns a router whose routes skip middleware of the given types,
 // wherever it was added: on a router, a route, or a middleware group. The
-// type alone matches, so auth.Role{} skips an auth.Role with any settings.
-// Global middleware has already run when the route is known, so it can't be
-// skipped.
+// type alone matches, so middleware.Throttle{} skips a middleware.Throttle
+// with any limit. Global middleware has already run when the route is known,
+// so it can't be skipped.
 //
 //	route.Without(middleware.ValidateCSRFToken{}).Post("/webhooks/stripe", webhooks.Stripe)
 func (rt *Router) Without(middleware ...web.Middleware) *Router {
