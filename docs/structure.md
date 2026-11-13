@@ -129,7 +129,7 @@ func share(r *web.Request) (inertia.Props, error) {
 }
 ```
 
-This is also where you [change the default middleware](middleware.md#customizing-the-defaults) and [customize error handling](errors.md#customizing-the-error-handler). The options are in a package of their own so that `main.go` and your tests build the same application. A test calls `laraveltest.New(t, bootstrap.Options())`, as the [testing guide](testing.md) describes, and puts fakes in the services it passes.
+This is also where you [change the default middleware](middleware.md#customizing-the-defaults) and [customize error handling](errors.md#customizing-the-error-handler). The options are in a package of their own so that `main.go` and your tests build the same application. A test calls `laraveltest.New(t, bootstrap.Options())`, as the [testing guide](testing.md) describes, and passes its fakes as options.
 
 <a name="the-commands-directory"></a>
 ### The `commands` directory
@@ -206,9 +206,20 @@ The skeleton keeps a test file beside each route file, `routes/web_test.go` and 
 <a name="the-services-directory"></a>
 ### The `services` directory
 
-`services/services.go` holds the `Services` struct, your application's own services, such as the client of a payment provider, and the `New` function that builds them from your [settings](configuration.md#your-own-settings). The skeleton's struct starts empty. Add a field for each service, and set it in `New`:
+`services/services.go` holds your application's own services, such as the client of a payment provider, which your handlers and jobs share. It has three parts: the `Services` struct, the `New` function that builds it from your [settings](configuration.md#your-own-settings), and the `From` function that returns it from a context. The skeleton's struct starts empty. Add a field for each service, and set it in `New`:
 
 ```go
+package services
+
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+
+	"app/billing"
+)
+
 type Services struct {
 	Billing *billing.Client
 }
@@ -218,17 +229,23 @@ func New(env *config.Env, app *laravel.App) Services {
 		Billing: billing.NewClient(env.String("STRIPE_KEY", ""), env.String("BILLING_CURRENCY", "usd")),
 	}
 }
+
+func From(ctx context.Context) *Services {
+	return laravel.ServicesOf[*Services](ctx)
+}
 ```
 
-`bootstrap.Options` names `New` in `laravel.Options.Services`, through `laravel.BuildServices`. Laravel calls it once, while it builds the application, with the environment it reads your settings from and with the application itself. A service that calls an API may hold a client that a function of the [`httpclient`](http-client.md#base-urls-and-reusable-clients) package started, such as `httpclient.BaseURL("https://api.stripe.com")`. Its requests go through the application's client in the context you send them with, so a test can fake them. `services.From` returns the services from a [context that carries the application](context.md#the-application): the request that a [handler](handlers.md#handlers-with-dependencies) or middleware receives, or the `ctx` that a [job](queues.md#services-in-jobs), command, listener, or scheduled task receives:
+Here `app/billing` stands for a package of your own. `bootstrap.Options` names `New` in `laravel.Options.Services`, through `laravel.BuildServices`, and Laravel calls it once, while it builds the application. Every request shares the services it built, so a service must be safe to use from several goroutines at once.
+
+`From` returns the services of the application that a [context carries](context.md#the-application). A [handler](handlers.md#handlers-with-dependencies) or a middleware passes the request, and a [job](queues.md#services-in-jobs), a command, a listener, or a scheduled task passes the `ctx` it received:
 
 ```go
 invoices, err := services.From(r).Billing.Invoices(r)
 ```
 
-A test builds the same services from the test's environment, and [replaces](testing.md#replacing-dependencies) only the ones it needs. `services` is a package of its own because `bootstrap` imports your handlers and jobs, and a job that imported `bootstrap` would make an import cycle.
+A test builds the same services, and [replaces](testing.md#replacing-dependencies) only the ones it needs. When a service calls an API, start its client with a function of Laravel's [HTTP client](http-client.md#base-urls-and-reusable-clients) package, such as `httpclient.BaseURL("https://api.stripe.com")`, so a test can fake its requests.
 
-A [package](packages.md#services) keeps its own services, which you reach through the package, such as `inspire.From(ctx)`. Install packages in `bootstrap.Options`, not in `Services`.
+`services` is a package of its own because `bootstrap` imports your handlers and jobs, and a job that imported `bootstrap` would make an import cycle. A [package](packages.md#services) keeps its own services, which you reach through the package, such as `inspire.From(ctx)`. Install packages in `bootstrap.Options`, not in `Services`.
 
 <a name="the-storage-directory"></a>
 ### The `storage` directory
