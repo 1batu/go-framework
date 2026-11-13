@@ -185,6 +185,7 @@ type DB struct {
 	frame     *frame
 	events    *event.Dispatcher
 	encrypter *crypt.Encrypter
+	morphs    []any
 }
 
 // Open returns the database that cfg.URL names, using the driver among

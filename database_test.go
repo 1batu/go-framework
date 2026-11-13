@@ -318,3 +318,60 @@ func TestStickyConnectionsReadTheirOwnWritesForTheRestOfTheRequest(t *testing.T)
 		client.Get("/api/reads").AssertOK().AssertJSON(map[string]bool{"before": true, "after": false})
 	}
 }
+
+type Likeable interface{ likeable() }
+
+type Photo struct {
+	ID      int64  `json:"id"`
+	Caption string `json:"caption"`
+}
+
+func (*Photo) likeable() {}
+
+type Like struct {
+	ID           int64  `json:"id"`
+	LikeableType string `json:"likeable_type"`
+	LikeableID   int64  `json:"likeable_id"`
+
+	Likeable Likeable `json:"likeable,omitzero" model:"morph_to"`
+}
+
+func TestHandlersLoadTheModelsThatMorphsLists(t *testing.T) {
+	options := laravel.Options{
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Get("/likes", func(r *web.Request) *web.Response {
+				likes, err := model.Query[Like](r.DB()).With("likeable").Get(r.Context())
+				if err != nil {
+					return web.Fail(err)
+				}
+
+				return web.JSON(likes)
+			})
+		}},
+		Drivers: []db.Driver{sqlite.Driver},
+		Config:  laraveltest.Config(),
+		Morphs:  []any{Photo{}},
+		Migrations: []db.Migration{{Name: "2026_11_13_000000_create_likes_table", Run: func(ctx context.Context, tx *db.DB) error {
+			if err := tx.Schema().Create(ctx, "photos", func(table *db.Blueprint) { table.ID(); table.String("caption") }); err != nil {
+				return err
+			}
+
+			return tx.Schema().Create(ctx, "likes", func(table *db.Blueprint) { table.ID(); table.Morphs("likeable") })
+		}}},
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	photo := Photo{Caption: "Sunset"}
+	if err := model.Create(t.Context(), client.DB(), &photo); err != nil {
+		t.Fatal(err)
+	}
+	like := Like{}
+	model.Associate(&like, "likeable", photo)
+	if err := model.Create(t.Context(), client.DB(), &like); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Get("/api/likes").AssertOK().AssertJSON([]any{
+		map[string]any{"id": like.ID, "likeable_type": "photo", "likeable_id": photo.ID, "likeable": map[string]any{"id": photo.ID, "caption": "Sunset"}},
+	})
+}

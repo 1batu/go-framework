@@ -60,7 +60,7 @@ type Factory[M any] struct {
 }
 
 // A parent is the model, or the factory of the model, that For gives a
-// belongs_to relationship.
+// belongs_to or morph_to relationship.
 type parent struct {
 	relation string
 	// model is the parent with an ID, or invalid when factory makes one.
@@ -122,10 +122,16 @@ func (f *Factory[M]) Sequence(state func(m *M, i int)) *Factory[M] {
 //	factories.Post.For("user", user)
 //	factories.Post.For("user", factories.User.State(factories.Unverified))
 //
+// Through a morph_to relationship, the parent is a model, or a factory of
+// a model, that implements the relationship's interface, and For sets the
+// type column too:
+//
+//	factories.Comment.For("commentable", factories.Video)
+//
 // The model holds a copy of its parent in the relationship's field. A For
 // replaces an earlier one for the same relationship, and a state that sets
 // the foreign key itself skips it, so no parent is created. It panics when
-// the relationship isn't belongs_to.
+// the relationship isn't belongs_to or morph_to.
 func (f *Factory[M]) For(relation string, of any) *Factory[M] {
 	model.Associated(new(M), relation)
 
@@ -143,13 +149,16 @@ func (f *Factory[M]) For(relation string, of any) *Factory[M] {
 
 // Has returns a factory that creates count models of children's factory
 // for each model, through the model's has_one, has_many, or
-// belongs_to_many relationship, such as a user's posts:
+// belongs_to_many relationship, or their polymorphic forms, such as a
+// user's posts:
 //
 //	user, err := factories.User.Has("posts", 3, factories.Post).Create(ctx, tx, fake)
 //
 // A has_one or has_many child's foreign key holds the model's key, so a
 // For of the child's factory on that relationship creates no other parent.
-// A belongs_to_many child gets a join row. The created model holds its
+// A morph_one or morph_many child's type and key columns name the model,
+// so its factory's For on the morph_to relationship creates no other
+// parent either. A child through a join table gets a join row. The created model holds its
 // children in the relationship's field, and theirs in turn.
 func (f *Factory[M]) Has[R any](relation string, count int, children *Factory[R]) *Factory[M] {
 	_ = model.Relate(new(M), relation, new(R))

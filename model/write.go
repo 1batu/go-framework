@@ -143,6 +143,9 @@ func createAll[T any](ctx context.Context, conn *db.DB, models []T, create func(
 func creator[T, R any](m *T, relation, operation string) (func(context.Context, *db.DB, *R) error, error) {
 	s := writeSchema[T](operation)
 	r := s.relation(relation)
+	if r.kind == morphTo {
+		panic(fmt.Sprintf("model: %s creates a model whose row refers to the %s, but %s's %s is the %s's own type and key columns: create the parent with model.Create, then set it with model.Associate", operation, s.name, s.name, relation, s.name))
+	}
 	related := schemaFor(r.related)
 	if reflect.TypeFor[R]() != related.model {
 		panic(fmt.Sprintf("model: %s's %s are %s models, but %s was given a %s", s.name, relation, related.model, operation, reflect.TypeFor[R]()))
@@ -155,7 +158,7 @@ func creator[T, R any](m *T, relation, operation string) (func(context.Context, 
 		return nil, err
 	}
 
-	if r.kind == belongsToMany {
+	if r.kind.joined() {
 		j := r.joinFor(s, related, s.keyOf(v))
 		return func(ctx context.Context, conn *db.DB, m *R) error {
 			return conn.Transaction(ctx, func(tx *db.DB) error {
@@ -183,8 +186,10 @@ func creator[T, R any](m *T, relation, operation string) (func(context.Context, 
 }
 
 // relater returns the function that sets an R's foreign key to the key of
-// the model that v holds, through r, a has_one or has_many relationship. It
-// returns an error when the model's key is null.
+// the model that v holds, through r, a has_one or has_many relationship,
+// or a morph_one or morph_many relationship, which sets R's type column to
+// the model's morph name too. It returns an error when the model's key is
+// null.
 func relater[R any](s *schema, r *relation, related *schema, v reflect.Value, operation string) (func(m *R) error, error) {
 	k := r.keys(s, related)
 	local := s.keyField(k.local, r).Value(v)
@@ -195,10 +200,21 @@ func relater[R any](s *schema, r *relation, related *schema, v reflect.Value, op
 		local = local.Elem()
 	}
 	foreign := related.keyField(strings.TrimPrefix(k.remote, related.table+"."), r)
+	var morphType *field
+	if r.kind == morphOne || r.kind == morphMany {
+		f := related.keyField(r.morph+"_type", r)
+		morphType = &f
+	}
 
 	return func(m *R) error {
-		if err := assign(foreign.Value(reflect.ValueOf(m).Elem()), local.Interface()); err != nil {
+		v := reflect.ValueOf(m).Elem()
+		if err := assign(foreign.Value(v), local.Interface()); err != nil {
 			return fmt.Errorf("model: %s sets %s.%s to the %s's %s: %w", operation, related.name, foreign.Column, s.name, k.local, err)
+		}
+		if morphType != nil {
+			if err := assign(morphType.Value(v), morphNameOf(s.model)); err != nil {
+				return fmt.Errorf("model: %s sets %s.%s to the %s's morph name: %w", operation, related.name, morphType.Column, s.name, err)
+			}
 		}
 
 		return nil

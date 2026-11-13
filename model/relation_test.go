@@ -830,7 +830,7 @@ func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 		},
 		"attach to has many": {
 			func() { _ = model.Attach(t.Context(), conn, &article, "comments", 1) },
-			"model: Attach writes a join table, but Article's comments is a has_many relationship, not belongs_to_many",
+			"model: Attach writes a join table, but Article's comments is a has_many relationship, not belongs_to_many, morph_to_many, or morphed_by_many",
 		},
 		"join row in a model query": {
 			func() { model.Query[ArticleTag](conn) },

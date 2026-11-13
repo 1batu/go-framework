@@ -76,7 +76,7 @@ func Detach[T, K any](ctx context.Context, conn *db.DB, m *T, relation string, k
 		return 0, err
 	}
 
-	return conn.Table(join.table).Where(join.parentColumn, "=", join.key).WhereIn(join.relatedColumn, keys).Delete(ctx)
+	return join.rows(conn).WhereIn(join.relatedColumn, keys).Delete(ctx)
 }
 
 // Changes are the keys that [Sync] or [Toggle] linked and unlinked.
@@ -187,7 +187,7 @@ func relink[T, K any](ctx context.Context, conn *db.DB, m *T, relation, operatio
 	var changes Changes[K]
 	err = conn.Transaction(ctx, func(tx *db.DB) error {
 		var linked []K
-		err := tx.Table(join.table).Where(join.parentColumn, "=", join.key).OrderBy(join.relatedColumn).Pluck(ctx, join.relatedColumn, &linked)
+		err := join.rows(tx).OrderBy(join.relatedColumn).Pluck(ctx, join.relatedColumn, &linked)
 		if err != nil {
 			return err
 		}
@@ -218,11 +218,15 @@ func relink[T, K any](ctx context.Context, conn *db.DB, m *T, relation, operatio
 	return changes, nil
 }
 
-// A join is the join table of one model's belongs_to_many relationship.
+// A join is the join table of one model's belongs_to_many, morph_to_many,
+// or morphed_by_many relationship.
 type join struct {
 	table, parentColumn, relatedColumn string
 	// key is the model's key, which its join rows hold.
 	key any
+	// morphColumn is a polymorphic join table's type column, and morph the
+	// morph name its rows hold, or empty.
+	morphColumn, morph string
 	// createdAt and updatedAt are the timestamp columns that the
 	// relationship's join row declares, or empty.
 	createdAt, updatedAt string
@@ -233,6 +237,7 @@ type join struct {
 // row with CreatedAt or UpdatedAt fields, its writes set those columns.
 func (r *relation) joinFor(parent, related *schema, key any) join {
 	j := join{table: r.joinTable(parent, related), parentColumn: r.parentColumnFor(parent), relatedColumn: r.relatedColumnFor(related), key: key}
+	j.morphColumn, j.morph = r.joinMorph(parent, related)
 	if related.join == nil {
 		return j
 	}
@@ -265,6 +270,9 @@ func (j join) insert[K any](ctx context.Context, conn *db.DB, keys []K, values f
 			}
 		}
 		row[j.parentColumn], row[j.relatedColumn] = j.key, key
+		if j.morphColumn != "" {
+			row[j.morphColumn] = j.morph
+		}
 		for _, column := range []string{j.createdAt, j.updatedAt} {
 			if _, set := row[column]; column != "" && !set {
 				row[column] = at
@@ -292,9 +300,19 @@ func (j join) update(ctx context.Context, conn *db.DB, key any, values db.Values
 		values = maps.Clone(values)
 		values[j.updatedAt] = now()
 	}
-	_, err := conn.Table(j.table).Where(j.parentColumn, "=", j.key).Where(j.relatedColumn, "=", key).Update(ctx, values)
+	_, err := j.rows(conn).Where(j.relatedColumn, "=", key).Update(ctx, values)
 
 	return err
+}
+
+// rows starts a query of the model's join rows.
+func (j join) rows(conn *db.DB) *db.Query {
+	q := conn.Table(j.table).Where(j.parentColumn, "=", j.key)
+	if j.morphColumn != "" {
+		q = q.Where(j.morphColumn, "=", j.morph)
+	}
+
+	return q
 }
 
 func sameColumns(a, b db.Values) bool {
@@ -330,13 +348,13 @@ func sortedKeys[K comparable](links map[K]db.Values) []K {
 }
 
 // joinOf returns the join table of m's relationship. It panics when the
-// relationship isn't belongs_to_many, and returns an error when m has no ID
+// relationship has no join table, and returns an error when m has no ID
 // yet.
 func joinOf[T any](m *T, relation, operation string) (join, error) {
 	s := schemaOf[T]()
 	r := s.relation(relation)
-	if r.kind != belongsToMany {
-		panic(fmt.Sprintf("model: %s writes a join table, but %s's %s is a %s relationship, not belongs_to_many", operation, s.name, relation, r.kind))
+	if !r.kind.joined() {
+		panic(fmt.Sprintf("model: %s writes a join table, but %s's %s is a %s relationship, not %s", operation, s.name, relation, r.kind, joinedKinds()))
 	}
 	v := reflect.ValueOf(m).Elem()
 	if err := s.requireID(v, operation); err != nil {

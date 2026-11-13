@@ -963,6 +963,9 @@ type Post struct {
 	PublishedAt *time.Time
 	ArchivedAt  time.Time
 	User        *User ` + "`model:\"belongs_to\"`" + `
+	OwnerType   string
+	OwnerID     int64
+	Owner       Owner ` + "`model:\"morph_to\"`" + `
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }

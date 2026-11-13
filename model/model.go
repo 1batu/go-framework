@@ -43,6 +43,22 @@
 //	}
 //
 //	tags, err := model.Related[PostTag](conn, &post, "tags").Where("post_tag.pinned", "=", true).Get(ctx)
+//
+// A polymorphic relationship refers to models of several types. A field
+// tagged model:"morph_to" holds an interface that those models implement,
+// and reads the type and key columns named after it. The application lists
+// the models in laravel.Options.Morphs. The other side is a morph_one or
+// morph_many field that names it, and a join table links models through
+// morph_to_many and morphed_by_many fields:
+//
+//	type Comment struct {
+//		ID              int64
+//		CommentableType string
+//		CommentableID   int64
+//		Commentable     Commentable `model:"morph_to"`
+//	}
+//
+//	Comments []Comment `model:"morph_many,name=commentable"`
 package model
 
 import (

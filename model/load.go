@@ -21,6 +21,9 @@ type loading struct {
 type load struct {
 	path  string
 	query constraint
+	// of is the model that query reads, which picks the model of a
+	// morph_to relationship that the clauses apply to.
+	of reflect.Type
 }
 
 // A constraint adds a constrained load's clauses to the query of the
@@ -65,11 +68,14 @@ func (b *Builder[T]) With(relations ...string) *Builder[T] {
 // The function's builder reads the relationship's models. A Limit or
 // Offset applies to each model's related models, not to all of them
 // together, and a With loads into them. With a dotted name, the clauses
-// apply to the last relationship's models.
+// apply to the last relationship's models. Through a morph_to relationship,
+// the function's builder reads one of the models that implement the
+// relationship's interface, and its clauses apply to that model's query
+// only, so a WithQuery for each model loads each one's relationships.
 func (b *Builder[T]) WithQuery[R any](relation string, query func(*Builder[R]) *Builder[R]) *Builder[T] {
 	checkRelated[R](b.schema, relation, "WithQuery")
 
-	return b.withLoading(loading{loads: []load{{relation, constrain(query)}}})
+	return b.withLoading(loading{loads: []load{{relation, constrain(query), reflect.TypeFor[R]()}}})
 }
 
 // WithCount counts each model's related models, without loading them,
@@ -99,7 +105,7 @@ func (b *Builder[T]) WithCountQuery[R any](relation string, query func(*Builder[
 	b.schema.counted(relation)
 	checkRelated[R](b.schema, relation, "WithCountQuery")
 
-	return b.withLoading(loading{counts: []load{{relation, constrain(query)}}})
+	return b.withLoading(loading{counts: []load{{relation, constrain(query), reflect.TypeFor[R]()}}})
 }
 
 func (b *Builder[T]) withLoading(l loading) *Builder[T] {
@@ -113,6 +119,9 @@ func (b *Builder[T]) withLoading(l loading) *Builder[T] {
 // field.
 func (s *schema) counted(name string) *relation {
 	r := s.relation(name)
+	if r.kind == morphTo {
+		panic(fmt.Sprintf("model: %s's %s is a morph_to relationship, which refers to one model, so it has no count: filter with Has instead", s.name, name))
+	}
 	if r.count == nil {
 		panic(fmt.Sprintf("model: %s's %s has no count field: add %sCount int `model:\"count\"`", s.name, name, r.fieldName))
 	}
@@ -244,6 +253,9 @@ type group struct {
 	name   string
 	query  constraint
 	nested []load
+	// queries are the constrained loads of the relationship, which a
+	// morph_to relationship picks from by model.
+	queries []load
 }
 
 // groups gathers loads by their first relationship, so comments and
@@ -259,9 +271,10 @@ func groups(loads []load) []*group {
 		}
 		switch {
 		case nested:
-			out[i].nested = append(out[i].nested, load{rest, l.query})
+			out[i].nested = append(out[i].nested, load{rest, l.query, l.of})
 		case l.query != nil:
 			out[i].query = l.query
+			out[i].queries = append(out[i].queries, l)
 		}
 	}
 
@@ -272,6 +285,9 @@ func groups(loads []load) []*group {
 // their own relationships, and sets each model's field to its matches.
 func (s *schema) loadRelation(ctx context.Context, conn *db.DB, models []reflect.Value, g *group) error {
 	r := s.relation(g.name)
+	if r.kind == morphTo {
+		return s.loadMorph(ctx, conn, models, r, g)
+	}
 	related := schemaFor(r.related)
 	k := r.keys(s, related)
 	local := s.keyField(k.local, r)
@@ -316,7 +332,7 @@ func (s *schema) loadRelation(ctx context.Context, conn *db.DB, models []reflect
 		}
 		target := m.FieldByIndex(r.index)
 		switch {
-		case r.kind == belongsTo || r.kind == hasOne:
+		case r.typ.Kind() == reflect.Pointer:
 			target.SetZero()
 			if len(matched) > 0 {
 				target.Set(matched[0].Addr())
