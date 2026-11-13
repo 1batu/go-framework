@@ -266,6 +266,7 @@ defer cancel()
 
 if !server.WaitUntil(ready, func(chunk string) bool { return strings.Contains(chunk, "Listening") }) {
 	_, err := server.Stop(time.Second)
+
 	return errors.Join(errors.New("the SSR server didn't start"), err)
 }
 ```
@@ -287,7 +288,7 @@ On Unix, `Signal` sends any signal to the process:
 err := server.Signal(syscall.SIGUSR2)
 ```
 
-On Unix, each process leads its own process group. Signals, stopping, timeouts, and the end of the context reach the whole group, so they also stop the programs the process started, such as the programs a shell command runs. Programs that the process leaves running in the background after it exits on its own keep running.
+On Unix, signals, stopping, timeouts, and the end of the context also reach the programs the process started, such as the programs a shell command runs.
 
 <a name="concurrent-processes"></a>
 ## Concurrent processes
