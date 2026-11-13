@@ -124,12 +124,9 @@ type Kernel struct {
 	// Laravel's defaults.
 	Process *process.Runner
 
-	// Services are the application's own services, for
-	// [Request.Services].
-	Services any
-	// PackageServices are the services that packages registered, for
-	// [Request.PackageServices].
-	PackageServices []any
+	// Services are the services that the application's packages registered,
+	// then the application's own, which laravel.ServicesOf finds by type.
+	Services []any
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
@@ -177,6 +174,10 @@ type application struct {
 
 func (a application) Config() *config.Config {
 	return a.k.config()
+}
+
+func (a application) Services() []any {
+	return a.k.Services
 }
 
 func (k *Kernel) logger() *slog.Logger {

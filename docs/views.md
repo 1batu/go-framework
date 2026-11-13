@@ -212,7 +212,7 @@ if team := shared.Team(ctx); team != nil {
 }
 ```
 
-You don't need a middleware for the logged-in user. `view.User` [returns it](authentication.md#retrieving-the-logged-in-user) in any view.
+You don't need a middleware for the logged-in user. `auth.User` [returns it](authentication.md#retrieving-the-logged-in-user) in any view.
 
 For your application's name, URL, and other settings, `config.From(ctx)` returns its [configuration](configuration.md), as in `{ config.From(ctx).App.Name }`.
 

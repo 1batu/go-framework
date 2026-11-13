@@ -150,7 +150,7 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	invoices, err := services.From(r).Billing.Invoices(r.Context())
+	invoices, err := services.From(r).Billing.Invoices(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -161,11 +161,11 @@ func Index(r *web.Request) *web.Response {
 
 The route file registers `invoices.Index` as it would any handler. Middleware reaches the services the same way, from the request it receives.
 
-The services belong to the application, not to a global, so each application your tests build has its own. A test builds the same services and replaces only the client it needs to, with nothing to swap back afterwards. The testing guide shows a test that [replaces a dependency](testing.md#replacing-dependencies) this way.
+The services belong to the application that the request's context carries, so each application your tests build has its own. A function your handler calls takes a `ctx context.Context` and reaches them with `services.From(ctx)`, so it works from a job or a command too. A test builds the same services and replaces only the client it needs to, with nothing to swap back afterwards. The testing guide shows a test that [replaces a dependency](testing.md#replacing-dependencies) this way.
 
 A package's services come from the package instead, such as `inspire.From(r)`, as [Package services](packages.md#services) describes.
 
-A value that belongs to one request, such as the signed-in user, isn't a dependency. Middleware works those out and puts them in the [request's context](context.md#adding-values-of-your-own).
+A value that belongs to one request isn't a dependency. The request's context carries the signed-in user, which [`auth.User`](authentication.md#retrieving-the-logged-in-user) returns, and middleware may add values of your own, such as the team that a subdomain names, as [Adding values of your own](context.md#adding-values-of-your-own) shows.
 
 <a name="standard-handlers"></a>
 ## Standard handlers

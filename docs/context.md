@@ -117,7 +117,7 @@ func Path(ctx context.Context, number string) string {
 }
 ```
 
-A handler calls `invoices.Path(r, "1234")`, and a job or a command calls it with the context it received. Every place Laravel runs your code gives it a context that carries the application:
+A handler calls `invoices.Path(r, "1234")`, and a job or a command calls it with the context it received. The same context gives your code your application's [services](structure.md#the-services-directory) with `services.From(ctx)`, and, during a request, the [logged-in user](authentication.md#retrieving-the-logged-in-user) with `auth.User`. Every place Laravel runs your code gives it a context that carries the application:
 
 | Your code | Its context |
 | --- | --- |

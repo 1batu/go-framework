@@ -379,6 +379,11 @@ func (s *appServices) record(what string) {
 	s.done = append(s.done, what)
 }
 
+// appServicesFrom is the application's services.From.
+func appServicesFrom(ctx context.Context) *appServices {
+	return laravel.ServicesOf[*appServices](ctx)
+}
+
 func (s *appServices) recorded() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -390,16 +395,16 @@ func (s *appServices) recorded() []string {
 type chargeJob struct{ Invoice string }
 
 func (j chargeJob) Handle(ctx context.Context, app *laravel.App) error {
-	app.Services().(*appServices).record("charged " + j.Invoice)
+	appServicesFrom(ctx).record("charged " + j.Invoice)
 	return nil
 }
 
 // servicesClient builds an application with services s, whose POST
-// /api/charge records the request through r.Services() and dispatches a
+// /api/charge records the request through the services and dispatches a
 // chargeJob.
 func servicesClient(t *testing.T, cfg *config.Config, s *appServices) *laraveltest.Client {
 	charge := func(r *web.Request) *web.Response {
-		r.Services().(*appServices).record("requested")
+		appServicesFrom(r).record("requested")
 		if _, err := r.Queue().Dispatch(r.Context(), chargeJob{Invoice: "1"}); err != nil {
 			return web.Fail(err)
 		}

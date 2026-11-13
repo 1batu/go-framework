@@ -31,6 +31,11 @@ type appServices struct {
 	Alerts alerts
 }
 
+// servicesFrom is the application's services.From.
+func servicesFrom(ctx context.Context) *appServices {
+	return laravel.ServicesOf[*appServices](ctx)
+}
+
 func newServices(env *config.Env, app *laravel.App) appServices {
 	return appServices{Alerts: alerts{
 		URL:   env.String("ALERTS_URL", "https://alerts.example.com/default"),
@@ -44,7 +49,7 @@ func alerting() laravel.Options {
 		Services: laravel.BuildServices(newServices),
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/alerts", func(r *web.Request) *web.Response {
-				if err := r.Services().(*appServices).Alerts.post(r.Context(), "down"); err != nil {
+				if err := servicesFrom(r).Alerts.post(r, "down"); err != nil {
 					return web.Fail(err)
 				}
 
@@ -107,7 +112,7 @@ type alertJob struct {
 }
 
 func (j alertJob) Handle(ctx context.Context, app *laravel.App) error {
-	return app.Services().(*appServices).Alerts.post(ctx, j.Text)
+	return servicesFrom(ctx).Alerts.post(ctx, j.Text)
 }
 
 func TestAttemptRunsAJobOnTheTestsApplication(t *testing.T) {

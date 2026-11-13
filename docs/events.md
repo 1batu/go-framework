@@ -71,7 +71,7 @@ func SendReceipt(ctx context.Context, app *laravel.App, e events.OrderPlaced) er
 }
 ```
 
-The listener receives the application so that it can reach what the application holds, such as `app.DB()`, `app.Cache()`, and `app.Config()`. A listener that needs a service of your own, such as a payment provider's client, reaches it with [`services.From(app)`](structure.md#the-services-directory).
+The listener receives the application so that it can reach what the application holds, such as `app.DB()`, `app.Cache()`, and `app.Config()`. A listener that needs a service of your own, such as a payment provider's client, reaches it with [`services.From(ctx)`](structure.md#the-services-directory). The listener receives the context the event was dispatched with, so during a request, [`auth.User`](authentication.md#retrieving-the-logged-in-user) returns the user who dispatched it.
 
 <a name="registering-listeners"></a>
 ### Registering listeners

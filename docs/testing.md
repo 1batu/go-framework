@@ -546,7 +546,7 @@ To answer a command's prompts, pass a `laraveltest.Answer` for each one. [Testin
 <a name="replacing-dependencies"></a>
 ## Replacing dependencies
 
-Your handlers and jobs get what they depend on, such as a payment provider's client, from your [services](structure.md#the-services-directory), which `services.New` builds and `services.From` returns, and not from a global. A test's application builds the same services, from the test's environment. That environment is empty, so each setting that `services.New` reads gets its fallback. Each test builds its own application, so a test changes only what it needs, and has nothing to swap back afterwards.
+Your handlers and jobs get what they depend on, such as a payment provider's client, from your [services](structure.md#the-services-directory), which `services.New` builds and `services.From` returns from the application in their context. A test's application builds the same services, from the test's environment. That environment is empty, so each setting that `services.New` reads gets its fallback. Each test builds its own application, so a test changes only what it needs, and has nothing to swap back afterwards.
 
 To give a service other settings, pass them with `laraveltest.Env`, and `services.New` reads them as it reads `.env`:
 

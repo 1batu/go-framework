@@ -177,9 +177,9 @@ func (r *Registrar) Jobs(jobs ...any) {
 //		return nil
 //	}
 //
-//	// From returns the Quotes that the application installed.
-//	func From(x interface{ PackageServices() []any }) *Quotes {
-//		return laravel.ServicesOf[*Quotes](x)
+//	// From returns the Quotes that ctx's application installed.
+//	func From(ctx context.Context) *Quotes {
+//		return laravel.ServicesOf[*Quotes](ctx)
 //	}
 //
 // The application fails to start when two packages register services of

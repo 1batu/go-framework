@@ -332,7 +332,7 @@ The `view` package has functions for the work most pages share, such as loading 
 | `view.Error(ctx, "title")` | The field's first validation error, or `""` |
 | `view.Errors(ctx)` | Every field's validation errors, in the order the form declares its fields |
 | `view.Session[string](ctx, "status")` | A value from the session, and whether it's there |
-| `view.User[models.User](ctx)` | The [logged-in user](authentication.md#retrieving-the-logged-in-user), or nil for a guest |
+| `auth.User[models.User](ctx)` | The [logged-in user](authentication.md#retrieving-the-logged-in-user), or nil for a guest |
 | `@view.Auth()`, `@view.Guest()` | Their content, only for a logged-in user, or only for a guest |
 | `@view.Can(policies.UpdatePost(&post))`, `@view.Cannot(...)` | Their content, only when the user may, or may not, do what an [ability](authorization.md) decides |
 | `@view.Links(posts)`, `@view.SimpleLinks(posts)` | A paginator's [page links](pagination.md#rendering-links-in-views) |
@@ -458,19 +458,19 @@ Most layouts show something different to a logged-in user, such as their name an
 </nav>
 ```
 
-`user` is a function of your own, in `resources/views/auth.go`, that returns your `User` type. `view.User` takes your user type in brackets, so naming it once keeps your views short:
+`user` is a function of your own, in `resources/views/auth.go`, that returns your `User` type. `auth.User` takes your user type in brackets, so naming it once keeps your views short:
 
 ```go
 package views
 
 import (
-	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/auth"
 
 	"app/models"
 )
 
 // user returns the logged-in user, or nil for a guest.
-var user = view.User[models.User]
+var user = auth.User[models.User]
 ```
 
 To show a link only to users who may follow it, such as **Edit** on a post its author is reading, give `view.Can` an [ability](authorization.md). `view.Cannot` does the opposite:

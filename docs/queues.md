@@ -321,7 +321,7 @@ A [queued listener](events.md#queued-listeners)'s job holds models the same way,
 <a name="services-in-jobs"></a>
 ### Services in jobs
 
-A job's fields hold data and models, so a job that needs a service of your own, such as a payment provider's client, can't carry it. It reaches your application's [services](structure.md#the-services-directory) from `app` instead, with `services.From`:
+A job's fields hold data and models, so a job that needs a service of your own, such as a payment provider's client, can't carry it. It reaches your application's [services](structure.md#the-services-directory) from its `ctx` instead, with `services.From`:
 
 ```go
 // jobs/charge_invoice.go
@@ -340,11 +340,11 @@ type ChargeInvoice struct {
 }
 
 func (j ChargeInvoice) Handle(ctx context.Context, app *laravel.App) error {
-	return services.From(app).Billing.Charge(ctx, j.InvoiceID)
+	return services.From(ctx).Billing.Charge(ctx, j.InvoiceID)
 }
 ```
 
-The worker and the `sync` connection run the job with the application that dispatched it, so a test that [replaces a service](#testing-a-job) gives its jobs the replacement. A job's `Failed` and `Middleware` methods, and a batch's callbacks, reach the services from `app` too.
+The worker and the `sync` connection run the job with the application that dispatched it, so a test that [replaces a service](#testing-a-job) gives its jobs the replacement. A job's `Failed` method, the middleware it returns, and a batch's callbacks reach the services from their `ctx` too. A job runs without the user who dispatched it, so pass the user's ID in a field when the job needs it.
 
 <a name="job-names"></a>
 ### Job names

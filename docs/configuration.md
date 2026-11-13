@@ -151,7 +151,7 @@ timeout := config.Value(env, "BILLING_TIMEOUT", 10*time.Second, time.ParseDurati
 
 Give a secret such as `STRIPE_KEY` an empty fallback, and have the code that uses it return an error that names the variable when it's empty. Don't make `services.New` fail when a secret is missing. Laravel builds the services for every command, so on a fresh clone with no `.env` yet, `key:generate` would fail before it could create one.
 
-Laravel has no global registry to put your settings in. Your services carry them to the code that uses them: a [handler](handlers.md#handlers-with-dependencies) reaches them with `services.From(r)`, and a [job](queues.md#services-in-jobs), command, or listener with `services.From(app)`.
+Your services carry your settings to the code that uses them. `services.From(ctx)` returns them from the context your code receives: a [handler](handlers.md#handlers-with-dependencies) passes `r`, and a [job](queues.md#services-in-jobs), command, or listener passes its `ctx`.
 
 <a name="debug-mode"></a>
 ## Debug mode

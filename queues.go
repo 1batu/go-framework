@@ -12,6 +12,7 @@ import (
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/queue/redisqueue"
 	"github.com/laravel/go-framework/queue/sqsqueue"
@@ -90,7 +91,10 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, re
 		Databases:   databases(conn, connections),
 		Fake:        options.QueueFake,
 		Logger:      logger,
-		Context:     app.Context,
+		// A job runs without the dispatcher's user, on every connection.
+		Context: func(ctx context.Context) context.Context {
+			return authguard.Without(app.Context(ctx))
+		},
 		// The worker's JobProcessed and JobFailed reach the application's
 		// listeners. Nothing waits for them, so their error is logged.
 		Events: func(ctx context.Context, e any) {

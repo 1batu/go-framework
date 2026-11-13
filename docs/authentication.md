@@ -292,11 +292,35 @@ func Show(r *web.Request) *web.Response {
 
 On a route that [`Authenticate`](#protecting-routes) protects, the user is never nil. The session middleware loads the user before your handler runs, so `r.User` returns no error.
 
-In a [templ view](templates.md), `view.User` returns the same user from the `ctx` that templ gives every view, so a layout can show the user without each handler passing it in. `view.Auth` and `view.Guest` render their content only for a logged-in user, or only for a guest:
+The code your handler calls doesn't need the user as an argument. The request's [context](context.md) carries the user, so `auth.User` returns it from the `ctx` that a function of your own receives:
+
+```go
+package dashboard
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/auth"
+
+	"app/models"
+)
+
+func greeting(ctx context.Context) string {
+	if user := auth.User[models.User](ctx); user != nil {
+		return "Welcome back, " + user.Name
+	}
+
+	return "Welcome"
+}
+```
+
+The dashboard's handler calls `greeting(r)`. A [listener](events.md) receives the context its event was dispatched with, so it reads the same user. A [queued job](queues.md), a command, and a scheduled task have no logged-in user, even on the `sync` connection, so `auth.User` panics there. Give a job the user's ID in one of its fields instead.
+
+In a [templ view](templates.md), `auth.User` reads the user from the `ctx` that templ gives every view, so a layout can show the user without each handler passing it in. `view.Auth` and `view.Guest` render their content only for a logged-in user, or only for a guest:
 
 ```templ
 @view.Auth() {
-	<span>Signed in as { view.User[models.User](ctx).Name }</span>
+	<span>Signed in as { auth.User[models.User](ctx).Name }</span>
 }
 @view.Guest() {
 	<a href={ view.Route(ctx, "login") }>Log in</a>
@@ -305,7 +329,7 @@ In a [templ view](templates.md), `view.User` returns the same user from the `ctx
 
 To skip the type in brackets, name it once in your views package, as [Users and abilities](templates.md#users-and-abilities) shows.
 
-`auth.Check` reports whether a user is logged in, and `auth.ID` returns the user's ID as text. Both work wherever you have the request, such as in [middleware](middleware.md) and in your Inertia middleware's `Share` function. Laravel loads the user once per request, so every call returns the same user.
+`auth.Check` reports whether a user is logged in, and `auth.ID` returns the user's ID as text, or `""` for a guest and for a job. Both take the context too, so they work in [middleware](middleware.md), in your Inertia middleware's `Share` function, and in the code they call. Laravel loads the user once per request, so every call returns the same user.
 
 <a name="protecting-routes"></a>
 ## Protecting routes
@@ -563,7 +587,7 @@ func TestTheDashboardGreetsTheUser(t *testing.T) {
 }
 ```
 
-`ActingAs` works on routes that a [request guard](#authenticating-requests-without-a-session) protects too, without running the guard.
+`ActingAs` works on routes that a [request guard](#authenticating-requests-without-a-session) protects too, without running the guard. To call code of your own as the user, without a request, pass it the client's context, such as `greeting(client.ActingAs(&user).Context())`.
 
 The skeleton's [`User` factory](factories.md) creates a user whose password is `password`. To test logging in itself, create one and post to your login route. The client keeps the response's cookies, and with them the session, for its next request:
 

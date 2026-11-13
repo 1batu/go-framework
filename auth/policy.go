@@ -2,10 +2,9 @@ package auth
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"net/http"
-
-	"github.com/laravel/go-framework/web"
 )
 
 // An Ability decides whether a user may do something, such as update a
@@ -89,9 +88,10 @@ func DenyWithStatus(status int) error {
 //	canDelete, err := auth.Can(r, policies.DeletePost(&post))
 //
 // A guest may only do what a [GuestAbility] allows. The error is a failure,
-// such as a failed query, never a denial.
-func Can[U any, A ~func(user *U) error](r *web.Request, ability A) (bool, error) {
-	err := Authorize(r, ability)
+// such as a failed query, never a denial. Like [User], it reads the user
+// from ctx, so code below the handler may check abilities too.
+func Can[U any, A ~func(user *U) error](ctx context.Context, ability A) (bool, error) {
+	err := Authorize(ctx, ability)
 
 	return allowed(err)
 }
@@ -103,8 +103,10 @@ func Can[U any, A ~func(user *U) error](r *web.Request, ability A) (bool, error)
 //	if err := auth.Authorize(r, policies.UpdatePost(&post)); err != nil {
 //		return web.Fail(err)
 //	}
-func Authorize[U any, A ~func(user *U) error](r *web.Request, ability A) error {
-	return decide(r.User[U](), ability)
+//
+// Like [User], it reads the user from ctx.
+func Authorize[U any, A ~func(user *U) error](ctx context.Context, ability A) error {
+	return decide(User[U](ctx), ability)
 }
 
 // Allows reports whether user may do what ability decides, for a user other
