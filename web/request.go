@@ -27,6 +27,7 @@ import (
 	"github.com/laravel/go-framework/internal/authguard"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
+	"github.com/laravel/go-framework/process"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/session"
@@ -768,4 +769,12 @@ func (r *Request) PackageServices() []any {
 //	res, err := r.HTTP().Token(token).AcceptJSON().Get(r.Context(), "https://api.github.com/user")
 func (r *Request) HTTP() *httpclient.Client {
 	return r.state.kernel.HTTPClient()
+}
+
+// Process returns the application's process runner, which runs other
+// programs:
+//
+//	res, err := r.Process().EnsureSuccessful().Run(r.Context(), "git", "log", "-1", "--format=%h")
+func (r *Request) Process() *process.Runner {
+	return r.state.kernel.ProcessRunner()
 }

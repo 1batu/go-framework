@@ -40,6 +40,7 @@ import (
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/notification"
+	"github.com/laravel/go-framework/process"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/redis"
 	"github.com/laravel/go-framework/routing"
@@ -172,6 +173,9 @@ type Options struct {
 	// HTTPFake answers the application's outgoing HTTP requests in place
 	// of the network, as httpclienttest.Fake does in tests.
 	HTTPFake httpclient.Fake
+	// ProcessFake answers the application's processes in place of running
+	// them, as processtest.Fake does in tests.
+	ProcessFake process.Fake
 
 	// Ticks run at an interval inside each server process, alongside the
 	// ticks that packages add. Only the serve command runs them.
@@ -386,6 +390,7 @@ func New(options Options) (*App, error) {
 			Queue:     jobQueue,
 			Notifier:  notifier,
 			HTTP:      httpClient,
+			Process:   process.New(process.Options{BasePath: cfg.App.BasePath, Logger: logger, Fake: options.ProcessFake}),
 
 			Services:        options.Services,
 			PackageServices: packages.services,
@@ -578,6 +583,13 @@ func ServicesOf[T any](from interface{ PackageServices() []any }) T {
 // request, such as a command or a job. Handlers use [web.Request.HTTP].
 func (a *App) HTTP() *httpclient.Client {
 	return a.kernel.HTTPClient()
+}
+
+// Process returns the application's process runner, for code that runs
+// outside a request, such as a command or a job. Handlers use
+// [web.Request.Process].
+func (a *App) Process() *process.Runner {
+	return a.kernel.ProcessRunner()
 }
 
 // errNoDatabase is the error of every query in an application without
