@@ -742,35 +742,35 @@ func TestABatchThatAllowsFailuresSucceedsOnceItsFailedJobsAreRetried(t *testing.
 func TestJobMiddlewareWrapsHandleInOrder(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.App.Name = "Podcasts"
-	q := queue.From(laraveltest.New(t, queueOptions(cfg)).Context())
+	ctx := laraveltest.New(t, queueOptions(cfg)).Context()
 	key := t.Name()
-	if _, err := q.Dispatch(t.Context(), guardedJob{Key: key}); err != nil {
+	if _, err := queue.From(ctx).Dispatch(t.Context(), guardedJob{Key: key}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"middleware for Podcasts", "before outer", "before inner", "handle", "after inner", "after outer"}; !slices.Equal(noted(key), want) {
 		t.Errorf("noted %q, want %q", noted(key), want)
 	}
 
-	queuetest.Attempt(t, q, guardedJob{Key: key + "/skipped", Skip: true}).AssertDeleted()
+	queuetest.Attempt(t, ctx, guardedJob{Key: key + "/skipped", Skip: true}).AssertDeleted()
 	if want := []string{"middleware for Podcasts", "before outer", "after outer"}; !slices.Equal(noted(key+"/skipped"), want) {
 		t.Errorf("noted %q, want the middleware to skip handle", noted(key+"/skipped"))
 	}
 }
 
 func TestAttemptReportsHowAJobEnded(t *testing.T) {
-	q := queue.From(syncClient(t).Context())
+	ctx := syncClient(t).Context()
 
-	queuetest.Attempt(t, q, uploadJob{Uploaded: true}).AssertSucceeded()
-	queuetest.Attempt(t, q, uploadJob{}).AssertReleasedAfter(30 * time.Second)
-	queuetest.Attempt(t, q, uploadJob{Gone: true}).AssertDeleted()
+	queuetest.Attempt(t, ctx, uploadJob{Uploaded: true}).AssertSucceeded()
+	queuetest.Attempt(t, ctx, uploadJob{}).AssertReleasedAfter(30 * time.Second)
+	queuetest.Attempt(t, ctx, uploadJob{Gone: true}).AssertDeleted()
 
-	result := queuetest.Attempt(t, q, slowJob{}).AssertFailed()
+	result := queuetest.Attempt(t, ctx, slowJob{}).AssertFailed()
 	if _, ok := errors.AsType[*queue.TimeoutError](result.Err); !ok {
 		t.Errorf("the slow job failed with %v, want a timeout", result.Err)
 	}
 
 	key := t.Name()
-	result = queuetest.Attempt(t, q, numberJob{Key: key, Chain: true}, queuetest.Number(3)).AssertSucceeded()
+	result = queuetest.Attempt(t, ctx, numberJob{Key: key, Chain: true}, queuetest.Number(3)).AssertSucceeded()
 	if want := []any{noteJob{Key: key, Note: "prepended"}, noteJob{Key: key, Note: "appended"}}; !slices.Equal(result.Chained, want) {
 		t.Errorf("Chained = %v, want %v", result.Chained, want)
 	}

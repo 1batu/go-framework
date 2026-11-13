@@ -1,9 +1,6 @@
 package laraveltest
 
-import (
-	"github.com/laravel/go-framework/queue"
-	"github.com/laravel/go-framework/queuetest"
-)
+import "github.com/laravel/go-framework/queuetest"
 
 // Attempt runs one attempt of job on the application under test, through
 // its middleware, as a worker would, and returns how it ended, as
@@ -16,5 +13,5 @@ import (
 func (c *Client) Attempt(job any, options ...queuetest.AttemptOption) *queuetest.Result {
 	c.t.Helper()
 
-	return queuetest.Attempt(c.t, queue.From(c.Context()), job, options...)
+	return queuetest.Attempt(c.t, c.Context(), job, options...)
 }
