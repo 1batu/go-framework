@@ -118,7 +118,7 @@ func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) 
 <a name="notifiables"></a>
 ## Notifiables
 
-A notifiable is a type that receives notifications, such as `*models.User` or `*models.Team`. To receive email, it has the `MailAddress` method that [mail recipients](mail.md#recipients) have. The skeleton's `User` model already has one, in `models/user.go`, so a user receives notification email out of the box:
+A notifiable is a type that receives notifications, such as `*models.User` or `*models.Team`. To receive email, it has the `MailAddress` method that [mail recipients](mail.md#recipients) have. The skeleton's `User` model already has one, in `models/user.go`, so users receive notification email with no more code:
 
 ```go
 // models/user.go
@@ -167,14 +167,14 @@ func Pay(r *web.Request) *web.Response {
 }
 ```
 
-`Send` takes any number of notifiables, so to tell a list of users, spread the slice, as in `notification.Send(r, n, users...)`. A [command](console.md) or a job passes the `ctx` it received in place of `r`.
+`Send` takes any number of notifiables, so to tell a list of users, spread the slice, as in `notification.Send(r, n, users...)`. A [command](console.md), a job, or a listener passes the `ctx` it received in place of `r`.
 
 `Send` builds every message for every notifiable before it sends any, so a template error sends nothing. Then it waits for each provider to accept each message. If a provider fails, `Send` returns its error, and the messages before it stay sent.
 
 <a name="queueing-notifications"></a>
 ### Queueing notifications
 
-To answer the visitor straight away and let a [queue worker](queues.md#running-the-worker) deliver the notification, call `notification.Queue` in place of `notification.Send`:
+To answer the visitor first and let a [queue worker](queues.md#running-the-worker) deliver the notification, call `notification.Queue` in place of `notification.Send`:
 
 ```go
 if err := notification.Queue(r, notifications.InvoicePaid{Invoice: invoice}, &customer); err != nil {
@@ -195,7 +195,7 @@ err := notification.OnQueue("notifications").
 <a name="sending-after-the-commit"></a>
 ### Sending after the commit
 
-When you mark the invoice paid inside a [transaction](database.md#transactions), the email shouldn't go out until the transaction commits, or a rollback leaves the customer with an email about a payment that didn't happen. Send from `db.AfterCommit`, which holds the function until the commit and drops it on a rollback:
+When you mark the invoice paid inside a [transaction](database.md#transactions), the email shouldn't go out until the transaction commits, or a rollback leaves the customer with an email about a payment that didn't happen. `notification.Queue` already waits when you pass it the transaction's `ctx`: its jobs join the queue at the commit, and a rollback drops them. `Send` doesn't wait, so send from `db.AfterCommit`, which holds the function until the commit and drops it on a rollback:
 
 ```go
 err = db.Transaction(r, func(ctx context.Context) error {
@@ -425,7 +425,7 @@ The fake records one `notificationtest.Sent` for each notifiable. Its `Notificat
 
 The fake's `Sent[T]()` returns each recorded notification of type `T`, in order, for checks of your own. A failing assertion lists every notification the fake recorded.
 
-The fake records a [queued notification](#queueing-notifications) in place of queueing it, so the test needs no worker. The assertions cover queued notifications too, and `sent.Queued` tells the two apart:
+The fake records a [queued notification](#queueing-notifications) in place of queueing it, so the test needs no worker. A notification queued inside a transaction is recorded at the commit, and a rollback drops it, as the queue would. The assertions cover queued notifications too, and `sent.Queued` tells the two apart:
 
 ```go
 sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {

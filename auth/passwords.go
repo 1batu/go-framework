@@ -36,8 +36,8 @@ type resetEntry struct {
 //
 // The route takes a {token} parameter, and the link puts the email in the
 // query string. The email is queued to the user's MailAddress through the
-// request's mailer, so a worker sends it and the request doesn't wait for
-// the mail provider.
+// application's mailer, so a worker sends it and the request doesn't wait
+// for the mail provider.
 //
 // When no user has the email, SendResetLink sends nothing and returns nil,
 // so the response doesn't tell anyone who has an account. A user who asks

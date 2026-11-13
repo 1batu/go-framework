@@ -131,3 +131,34 @@ func TestAttemptRunsAJobOnTheTestsApplication(t *testing.T) {
 	failing := laraveltest.New(t, options, httpclienttest.New(t).Respond("*", httpclienttest.Status(500)))
 	failing.Attempt(alertJob{Text: "Billing API is down"}).AssertFailed()
 }
+
+func TestConfigureChangesTheTestConfiguration(t *testing.T) {
+	options := laravel.Options{Configure: func(cfg *config.Config, env *config.Env) {
+		cfg.Filesystems.Disks["documents"] = config.LocalDisk{Root: env.String("DOCUMENTS_ROOT", "storage/app/documents")}
+	}}
+
+	client := laraveltest.New(t, options, laraveltest.Env(map[string]string{"DOCUMENTS_ROOT": "storage/app/contracts"}))
+
+	cfg := config.From(client.Context())
+	if cfg.App.Env != config.Testing {
+		t.Errorf("the environment is %q, want %q", cfg.App.Env, config.Testing)
+	}
+	if disk, ok := cfg.Filesystems.Disks["documents"].(config.LocalDisk); !ok || disk.Root != "storage/app/contracts" {
+		t.Errorf("the documents disk is %#v, want a local disk rooted at storage/app/contracts", cfg.Filesystems.Disks["documents"])
+	}
+}
+
+func TestAnInvalidVariableThatConfigureReadsStopsTheApplication(t *testing.T) {
+	options := laravel.Options{
+		Config: laraveltest.Config(),
+		Env:    config.NewEnv(map[string]string{"REPORTING_POOL": "many"}),
+		Configure: func(cfg *config.Config, env *config.Env) {
+			cfg.Database.Connections = map[string]config.Connection{"reporting": {MaxConnections: env.Int("REPORTING_POOL", 10)}}
+		},
+	}
+
+	_, err := laravel.New(options)
+	if err == nil || !strings.Contains(err.Error(), "REPORTING_POOL") {
+		t.Errorf("laravel.New returned %v, want an error that names REPORTING_POOL", err)
+	}
+}

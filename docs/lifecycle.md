@@ -27,13 +27,14 @@ Every Laravel application starts in `main.go`, which passes your options to `lar
 
 1. It finds your application's root directory and reads the [configuration](configuration.md) from the environment and `.env`.
 2. It calls each of your [packages](packages.md), which add their routes, middleware, views, migrations, and commands.
-3. It opens the [database](database.md) that `DATABASE_URL` names, with the driver your options list, and sets up the cache, sessions, queue, mail, and storage your configuration describes. Nothing connects to the database or Redis yet: the first query does, so a command such as `route:list` runs without them.
+3. It opens the [database](database.md) that `DATABASE_URL` names, with the driver your options list, and sets up the cache, sessions, queue, mail, and storage your configuration describes. Nothing connects to the database or Redis yet. The first query does, so a command such as `route:list` runs without them.
 4. It builds the [default middleware](middleware.md#laravels-default-middleware), lets your packages change it, and passes it to your `Middleware` option, so you have the last word.
 5. It calls your packages' route functions and your route files, which register your routes, and checks that the routes and the middleware work together.
+6. It calls `services.New`, which builds your application's own [services](structure.md#the-services-directory) from your settings.
 
 `laravel.New` returns an error that lists every problem it found, such as an invalid setting or two routes that answer the same request, and `laravel.Run` prints it and exits. So a mistake stops the application before it accepts a request, not when a visitor reaches the broken page.
 
-The application that `laravel.New` returns is an `http.Handler`. Nothing in it is global, so each test may build an application of its own, with its own routes, sessions, and configuration.
+The application that `laravel.New` returns is an `http.Handler`. Nothing in it is global. Laravel puts the application in the [context](context.md) of each request, job, and command it runs, so each test may build an application of its own, with its own routes, sessions, and configuration, and tests may run in parallel.
 
 <a name="running-a-command"></a>
 ### Running a command
@@ -62,6 +63,7 @@ A command's context ends when the process is told to stop, as the server's does,
 
 Go's HTTP server calls the application with a standard `*http.Request`. The application's kernel wraps it in a [`web.Request`](requests.md) and prepares it:
 
+- It puts the application in the request's [context](context.md#the-application), so the code you pass `r` to reaches your configuration, database, and services.
 - It gives the request an [ID](logging.md#request-ids), or keeps the one in the `X-Request-Id` header that your load balancer set.
 - It works out the visitor's address and scheme, from the `X-Forwarded-*` headers when the request came through a [proxy you trust](middleware.md#trusting-proxies).
 - It drops a trailing slash from the path, so `/users/` reaches the route for `/users`.

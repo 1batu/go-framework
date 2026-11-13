@@ -20,8 +20,8 @@ type Database struct {
 	// replicas catch up.
 	Sticky bool
 	// Connections are the application's other databases, by name, which
-	// r.Connection returns. FromEnv leaves it empty, so the application
-	// fills it from the variables it chooses:
+	// db.Connection(ctx, name) runs queries on. FromEnv leaves it empty, so
+	// the application fills it from the variables it chooses:
 	//
 	//	cfg.Database.Connections = map[string]config.Connection{
 	//		"reporting": {URL: env.String("REPORTING_DATABASE_URL", "")},

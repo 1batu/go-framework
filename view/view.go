@@ -1,6 +1,6 @@
 // Package view holds Laravel's helpers for views, which are templ
-// components. Each helper takes the context that templ gives every
-// component as ctx, and reads the request the view renders for:
+// components. Each helper reads the request the view renders for from the
+// context that templ gives every component as ctx:
 //
 //	templ Create(post models.Post) {
 //		<form method="POST" action={ urls.Route(ctx, "posts.update", "post", post.ID) }>
@@ -13,17 +13,23 @@
 //		</form>
 //	}
 //
-// The helpers work in components that web.View and Request.RenderView
-// render. A mail view renders without a request, so the helpers panic in
-// it. Any view may build URLs with package urls, as in the example above.
+// The helpers that read the request, such as CSRFField and Old, work in
+// components that web.View renders, and that Render renders with a
+// request. A mail view, or a view that a job renders, has no request, so
+// they panic in it. Vite, ViteReactRefresh, and VendorAsset need only the
+// application, so they work in any view. Any view may build URLs with
+// package urls, as in the example above, and read the configuration with
+// config.From(ctx).
 package view
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"reflect"
 	"strings"
 
@@ -32,8 +38,10 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/internal/reload"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
@@ -43,7 +51,7 @@ import (
 func request(ctx context.Context, helper string) *web.Request {
 	r, ok := viewrequest.From(ctx).(*web.Request)
 	if !ok {
-		panic(fmt.Sprintf("view: %s needs the request, but the component isn't rendering for one: render it with web.View or Request.RenderView, and leave it out of mail views", helper))
+		panic(fmt.Sprintf("view: %s needs the request, but the component isn't rendering for one: render it with web.View, or view.Render with the request, and leave it out of mail views", helper))
 	}
 
 	return r
@@ -54,8 +62,39 @@ func request(ctx context.Context, helper string) *web.Request {
 // it changes:
 //
 //	<link rel="stylesheet" href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
+//
+// It works in any view whose ctx carries the application, including a mail
+// view, with URLs rooted at the request's host in a request and at
+// APP_URL elsewhere. A file that doesn't exist gets a URL without a hash.
 func VendorAsset(ctx context.Context, namespace, name string) string {
-	return request(ctx, "VendorAsset").VendorAsset(namespace, name)
+	name = strings.TrimPrefix(name, "/")
+	link := urls.To(ctx, "vendor/"+namespace+"/"+name)
+	assets := scope.Get[interface {
+		AssetHash(namespace, name string) (string, bool)
+	}](ctx, "view.VendorAsset")
+	if id, ok := assets.AssetHash(namespace, name); ok {
+		link += "?id=" + id
+	}
+
+	return link
+}
+
+// Render renders a view and returns its HTML, such as to save a copy of a
+// report. In a handler, pass r, and the view's helpers read the request.
+// With another context, such as a job's, the view renders as a mail view
+// does: urls.Route and config.From work, and the helpers that read the
+// request panic.
+func Render(ctx context.Context, c templ.Component) ([]byte, error) {
+	if r, ok := ctx.(*web.Request); ok {
+		ctx = viewrequest.With(r.Context(), r)
+	}
+
+	var html bytes.Buffer
+	if err := c.Render(ctx, &html); err != nil {
+		return nil, err
+	}
+
+	return html.Bytes(), nil
 }
 
 // CSRFToken returns the session's CSRF token, for JavaScript that sends it
@@ -274,18 +313,18 @@ func Head(above ...head.Head) templ.Component {
 // when the application restarts, and when templ changes a view's text.
 func Vite(entries ...string) templ.Component {
 	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-		r := request(ctx, "Vite")
-		tags, err := r.Vite().Tags(entries...)
+		assets := vite.From(ctx)
+		tags, err := assets.Tags(entries...)
 		html := string(tags)
 		if errors.Is(err, vite.ErrNoManifest) {
-			r.Logger().WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
+			slog.WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
 			html = "<!-- Vite manifest not found -->"
 		} else if err != nil {
 			return err
 		}
 
-		if _, hot := r.Vite().HotURL(); hot && config.From(r).App.Debug {
-			html += reload.Script(config.From(r).App.BasePath)
+		if _, hot := assets.HotURL(); hot && config.From(ctx).App.Debug {
+			html += reload.Script(config.From(ctx).App.BasePath)
 		}
 		_, err = io.WriteString(w, html)
 
@@ -293,11 +332,32 @@ func Vite(entries ...string) templ.Component {
 	})
 }
 
+// ViteAsset returns the URL of a file that your Vite build processed, such
+// as an image, by its path in your application:
+//
+//	<img src={ view.ViteAsset(ctx, "resources/images/logo.png") } alt="Laravel"/>
+//
+// List the files in the assets option of laravel-vite-plugin. ViteAsset
+// returns an error, which fails the view, when the build doesn't have the
+// file. Without a build, it returns an empty URL and logs a warning, so
+// pages still render, as in tests. It works in any view whose ctx carries
+// the application.
+func ViteAsset(ctx context.Context, path string) (string, error) {
+	url, err := vite.From(ctx).Asset(path)
+	if errors.Is(err, vite.ErrNoManifest) {
+		slog.WarnContext(ctx, "Vite has no build, so the asset has no URL: run npm run build, or npm run dev", "asset", path, "error", err)
+
+		return "", nil
+	}
+
+	return url, err
+}
+
 // ViteReactRefresh renders React Fast Refresh's preamble while Vite's
 // development server runs, and nothing otherwise. Place it before Vite.
 func ViteReactRefresh() templ.Component {
 	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-		_, err := io.WriteString(w, string(request(ctx, "ViteReactRefresh").Vite().ReactRefresh()))
+		_, err := io.WriteString(w, string(vite.From(ctx).ReactRefresh()))
 
 		return err
 	})

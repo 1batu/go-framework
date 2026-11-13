@@ -18,7 +18,7 @@ import (
 
 // alterSQLite runs the commands that SQLite makes in place as they are, and
 // rebuilds the table once for each run of the others.
-func (s *Schema) alterSQLite(ctx context.Context, b *Blueprint) error {
+func (s *SchemaBuilder) alterSQLite(ctx context.Context, b *Blueprint) error {
 	if !s.db.InTransaction() {
 		return s.db.sqliteWithoutForeignKeys(ctx, true, func(tx *DB) error {
 			return tx.Schema().alterSQLite(ctx, b)
@@ -79,7 +79,7 @@ func needsRebuild(command *schemaCommand) bool {
 	return false
 }
 
-func (s *Schema) sqliteInPlace(ctx context.Context, b *Blueprint, command *schemaCommand) ([]string, error) {
+func (s *SchemaBuilder) sqliteInPlace(ctx context.Context, b *Blueprint, command *schemaCommand) ([]string, error) {
 	switch command.kind {
 	case tableComment:
 		return nil, nil
@@ -113,7 +113,7 @@ func (s *Schema) sqliteInPlace(ctx context.Context, b *Blueprint, command *schem
 }
 
 // rebuild rebuilds the table with the commands' changes.
-func (s *Schema) rebuild(ctx context.Context, b *Blueprint, commands []*schemaCommand) error {
+func (s *SchemaBuilder) rebuild(ctx context.Context, b *Blueprint, commands []*schemaCommand) error {
 	if err := s.checkRebuildable(ctx, b.table); err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ func (s *Schema) rebuild(ctx context.Context, b *Blueprint, commands []*schemaCo
 // checkRebuildable fails when foreign key checks are on and another table
 // refers to the one to rebuild, since dropping the old table would delete
 // or orphan the rows that refer to it. A migration turns the checks off.
-func (s *Schema) checkRebuildable(ctx context.Context, table string) error {
+func (s *SchemaBuilder) checkRebuildable(ctx context.Context, table string) error {
 	var enforced int64
 	if err := s.db.SelectOne(ctx, &enforced, "pragma foreign_keys"); err != nil || enforced == 0 {
 		return err
@@ -183,7 +183,7 @@ type sqliteIndex struct {
 	columns []string
 }
 
-func (s *Schema) loadSQLiteTable(ctx context.Context, name string) (*sqliteTable, error) {
+func (s *SchemaBuilder) loadSQLiteTable(ctx context.Context, name string) (*sqliteTable, error) {
 	var create string
 	err := s.db.SelectOne(ctx, &create, "select sql from sqlite_master where type = 'table' and name = ?", name)
 	if errors.Is(err, sql.ErrNoRows) {

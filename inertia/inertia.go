@@ -3,7 +3,7 @@
 // Svelte, with no API in between.
 //
 //	func Show(r *web.Request) *web.Response {
-//		user, err := store.FindUser(r, r.PathValue("user"))
+//		user, err := model.FromRoute[models.User](r, "user")
 //		if err != nil {
 //			return web.Fail(err)
 //		}
@@ -28,13 +28,14 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
 )
 
 // Middleware serves Inertia pages on the routes it runs on. Add it to the
 // web middleware group:
 //
-//	m.Web.Append(inertia.Middleware{RootView: views.App, Share: shared, ErrorPage: "Error"})
+//	m.Web.Append(inertia.Middleware{RootView: views.App, Share: share, ErrorPage: "Error"})
 //
 // RootView is required for full page visits, and every other field is
 // optional.
@@ -148,7 +149,7 @@ func (m Middleware) version(r *web.Request) string {
 		return m.Version(r)
 	}
 
-	hash, _ := r.Vite().ManifestHash()
+	hash, _ := vite.From(r).ManifestHash()
 
 	return hash
 }

@@ -58,7 +58,7 @@ func Show(r *web.Request) *web.Response {
 
 A view is a function call, so the compiler tells you when a view doesn't exist or you pass it the wrong data. The view renders after your handler returns. If it fails, such as when a link names a route that doesn't exist, the response is a `500`, and in [debug mode](errors.md#debug-mode) the error page names the `.templ` file and line.
 
-For a page with no data of its own, you don't need a handler at all. `route.View` registers a route that renders a view:
+For a page with no data of its own, you don't need a handler at all. In `routes/web.go`, `route.View` registers a route that renders a view:
 
 ```go
 route.View("/about", views.About())
@@ -101,16 +101,16 @@ A subdirectory is a separate Go package, so start each of its files with its own
 <a name="rendering-a-view-to-a-string"></a>
 ### Rendering a view to a string
 
-Sometimes you need a view's HTML rather than a response, such as to save a copy of a monthly report. `r.RenderView` renders a view with the request's helpers and returns its HTML as bytes:
+Sometimes you need a view's HTML rather than a response, such as to save a copy of a monthly report. `view.Render` renders a view and returns its HTML as bytes. In a handler, pass `r`, and the view's helpers read the request:
 
 ```go
-html, err := r.RenderView(views.Summary("October", 42))
+html, err := view.Render(r, views.Summary("October", 42))
 if err != nil {
 	return web.Fail(err)
 }
 ```
 
-A view that uses none of [Laravel's helpers](templates.md#laravels-helpers) also renders without a request, such as in a job, with templ's own `Render` method: `views.Summary("October", 42).Render(ctx, &buffer)`.
+A job or a command passes the `ctx` it received. The view may still build links with `urls.Route`, which roots them at `APP_URL`, read `config.From(ctx)`, and call `view.Vite` and `view.VendorAsset`. The helpers that read the request, such as `view.CSRFField`, panic there.
 
 <a name="passing-data-to-views"></a>
 ## Passing data to views
@@ -212,7 +212,7 @@ if team := shared.Team(ctx); team != nil {
 }
 ```
 
-You don't need a middleware for the logged-in user. `auth.User` [returns it](authentication.md#retrieving-the-logged-in-user) in any view.
+You don't need a middleware for the logged-in user. `auth.User[models.User](ctx)` [returns it](authentication.md#retrieving-the-logged-in-user) in any view, or `nil` for a guest.
 
 For your application's name, URL, and other settings, `config.From(ctx)` returns its [configuration](configuration.md), as in `{ config.From(ctx).App.Name }`.
 
@@ -267,7 +267,7 @@ Then render only that piece with `Fragment`:
 return web.View(views.PostsCreate("")).Fragment("form")
 ```
 
-The full page and the fragment come from the same view, so they can't drift apart. To decide per request, such as when htmx sends its `HX-Request` header, call `Fragment` in an `if`.
+The full page and the fragment come from the same view, so they always match. To decide per request, such as when htmx sends its `HX-Request` header, call `Fragment` in an `if`.
 
 When a form that htmx swaps in place fails [validation](validation.md), send the form back with its errors instead of redirecting. Catch the validation error with `errors.AsType`, and give it to the view with `WithErrors`. `view.Error` and `view.Errors` then show these errors in place of the ones the session flashed:
 
@@ -361,7 +361,7 @@ templ serverError(page web.ErrorPage) {
 
 A `switch` on the status gives one page to a single status and another to a whole class of them, as `default` does here for every other client error. Return `nil` to keep Laravel's built-in page for a status.
 
-A request that expects JSON still receives JSON, and in debug mode a server error still shows Laravel's debug page, so you see what went wrong. On routes that run the [Inertia middleware](inertia.md#error-pages), an Inertia error page takes the place of these views.
+A request that expects JSON still receives JSON, and in debug mode a server error still shows Laravel's debug page, so you see what went wrong. When the [Inertia middleware](inertia.md#error-pages) names an error page, that page takes the place of these views on the routes it runs on.
 
 <a name="reloading-and-deploying-views"></a>
 ## Reloading and deploying views
@@ -385,7 +385,6 @@ package routes_test
 
 import (
 	"testing"
-
 
 	"app/tests"
 )

@@ -119,8 +119,8 @@ func TestListenersOfEventsDispatchedInATransactionWaitForTheCommit(t *testing.T)
 	options := laravel.Options{
 		Drivers: []db.Driver{sqlite.Driver},
 		Config:  laraveltest.Config(),
-		Migrations: []db.Migration{{Name: "2026_11_12_000000_create_eventtest_orders_table", Run: func(ctx context.Context, tx *db.DB) error {
-			return tx.Schema().Create(ctx, "eventtest_orders", func(table *db.Blueprint) {
+		Migrations: []db.Migration{{Name: "2026_11_12_000000_create_eventtest_orders_table", Run: func(ctx context.Context) error {
+			return db.Schema(ctx).Create(ctx, "eventtest_orders", func(table *db.Blueprint) {
 				table.ID()
 				table.String("name")
 			})

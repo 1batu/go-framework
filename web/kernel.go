@@ -75,7 +75,7 @@ type Kernel struct {
 	// Routes finds a route by name, for URL generation.
 	Routes func(name string) (urls.NamedRoute, bool)
 	// AssetHash returns a hash of a package's file that the application
-	// serves at /vendor/<namespace>/<name>, for [Request.VendorAsset].
+	// serves at /vendor/<namespace>/<name>, for view.VendorAsset.
 	AssetHash func(namespace, name string) (string, bool)
 	// Public is the directory of static files. A path that names one of its
 	// directories keeps its trailing slash.
@@ -157,8 +157,9 @@ func (k *Kernel) Encrypter() (*crypt.Encrypter, error) {
 }
 
 // URLs returns a generator for URLs rooted at the application's URL,
-// APP_URL. A handler should use [Request.URLs], which roots them at the host
-// the visitor used.
+// APP_URL. A handler should use [urls.Route] and the other functions of
+// package urls with the request, which root its URLs at the host the visitor
+// used.
 func (k *Kernel) URLs() *urls.Generator {
 	k.init()
 
@@ -232,6 +233,20 @@ func (a application) Hasher() hash.Hasher {
 
 func (a application) Encrypter() (*crypt.Encrypter, error) {
 	return a.k.Encrypter()
+}
+
+func (a application) Vite() *vite.Vite {
+	a.k.init()
+
+	return a.k.assets
+}
+
+func (a application) AssetHash(namespace, name string) (string, bool) {
+	if a.k.AssetHash == nil {
+		return "", false
+	}
+
+	return a.k.AssetHash(namespace, name)
 }
 
 // URLs returns a generator for URLs on APP_URL.

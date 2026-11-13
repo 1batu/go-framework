@@ -48,7 +48,7 @@ go run . db:seed
 <a name="writing-seeders"></a>
 ## Writing seeders
 
-A seeder's `Run` function takes a context and the application, and returns an error. The context is in the run's transaction, so every row you write with it commits or rolls back with the run. Inside it, write rows however you like: with [models](models.md), the [query builder](queries.md), or raw SQL. Give each seeder a file of its own in `database/seeders`. This seeder creates the roles an application expects:
+A seeder's `Run` function takes a context and returns an error. The context is in the run's transaction, so every row you write with it commits or rolls back with the run. Inside it, write rows however you like: with [models](models.md), the [query builder](queries.md), or raw SQL. Give each seeder a file of its own in `database/seeders`. This seeder creates the roles an application expects:
 
 ```go
 // database/seeders/roles.go
@@ -73,7 +73,7 @@ func roles(ctx context.Context) error {
 
 Then add it to `All`, as `{Name: "roles", Run: roles}`. A function of your own that you call with `ctx` writes in the run's transaction too.
 
-The seeder's `ctx` reaches the rest of Laravel, as a [command](console.md)'s does: `storage.From(ctx)`, `config.From(ctx)`, and so on.
+The seeder's `ctx` reaches the rest of your application, as a [command](console.md)'s does, so `config.From(ctx)` and `storage.From(ctx)` work in a seeder too.
 
 A seeder's writes through the `model` package run the models' [hooks](models.md#hooks), so a slug that a `Creating` hook sets is set for seeded rows too. They also dispatch model events, whose listeners might send a welcome email to every seeded user. To write without events, pass the writes `event.Muted(ctx)`. This seeder also hashes its user's password with the application's [hasher](hashing.md), so it uses the rounds your `BCRYPT_ROUNDS` sets:
 
@@ -84,7 +84,6 @@ package seeders
 import (
 	"context"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/model"
@@ -141,7 +140,7 @@ func products(ctx context.Context) error {
 
 To fill each column with realistic values instead, such as names and email addresses, use [model factories](factories.md#using-factories-in-seeders), which also hash a user's password once for every user they create.
 
-`model.Create` runs one insert for each product. When you seed thousands of rows and don't need them back as models, build a slice and write it with [`model.Upsert`](models.md#upserts) or the query builder's [`Insert`](queries.md#inserts), which write every row in one statement. Databases limit how many values one statement may bind, so insert a very large slice in chunks of a few thousand values.
+`model.Create` runs one insert for each product. When you seed thousands of rows and don't need them back as models, build a slice and pass it to [`model.InsertMany`](models.md#creating-many-models), which writes many rows in each statement. It sets the timestamps, but runs no hooks and dispatches no events.
 
 When two seeders need the same rows with different values, such as two teams of different sizes, write a plain function that takes them, and call it from both.
 

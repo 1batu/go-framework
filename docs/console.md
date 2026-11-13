@@ -25,7 +25,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Not every job in your application starts with a web request. You may need to import a CSV file every night, delete stale drafts, or fix a few rows in production. Console commands handle these jobs. They're part of your application's own binary, so a command reads the same configuration and database as your routes.
+Not all of your application's work starts with a web request. You may need to import a CSV file every night, delete stale drafts, or fix a few rows in production. Console commands handle this work. They're part of your application's own binary, so a command reads the same configuration and database as your routes.
 
 Run the binary without a command and it serves your application. Name a command and it runs that command instead:
 
@@ -205,6 +205,17 @@ go run . posts:prune --help
 The command's arguments, after its options, are in `c.Args`. A command that takes arguments describes them in an `Arguments` method, which `--help` lists, and Laravel exits with status 2 when a required one is missing. This command publishes the posts whose IDs it receives:
 
 ```go
+package commands
+
+import (
+	"context"
+	"time"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/db"
+)
+
 // PublishPosts publishes drafts.
 type PublishPosts struct{}
 
@@ -271,8 +282,6 @@ func Options() laravel.Options {
 ```
 
 When you write a command by hand, add it to `All` yourself. `list` shows your commands with Laravel's. A colon in the name, as in `posts:prune`, groups the command with the others that start with `posts`.
-
-A command's other fields are the place for what it needs that the application doesn't hold, such as an API client. Set them where you list the command, as in `&SyncInvoices{Stripe: stripe}`.
 
 [Packages](packages.md#commands) add their commands too. A command of yours with the same name as a package's replaces the package's command. A command with the same name as one of Laravel's, or as another of yours, stops the application from starting, with an error that names it.
 
@@ -380,6 +389,14 @@ Each prompt takes the command's context, so Ctrl+C stops it and the command exit
 
 ```go
 language, err := c.Ask(ctx, "Which language?", console.Suggest("Go", "Python", "TypeScript"))
+if err != nil {
+	return err
+}
+
+var emails []string
+if err := db.Table("users").Pluck(ctx, "email", &emails); err != nil {
+	return err
+}
 
 email, err := c.Ask(ctx, "Which user?", console.SuggestFunc(func(input string) []string {
 	var matches []string
@@ -393,7 +410,7 @@ email, err := c.Ask(ctx, "Which user?", console.SuggestFunc(func(input string) [
 }))
 ```
 
-Suggestions don't restrict the answer, so add `console.Validate` if the answer must be one of them. The function runs on every key, so give it values you've already loaded, such as the `emails` above, rather than querying the database.
+Suggestions don't restrict the answer, so add `console.Validate` if the answer must be one of them. The function runs on every key, so load its values first, as this command loads `emails`, rather than querying the database inside it.
 
 For a longer answer, such as a description, add `console.Multiline()`. Enter starts a new line, then Escape shows the answer and Enter submits it:
 
@@ -504,6 +521,8 @@ func (*WatchFeeds) Run(ctx context.Context, c *console.Console) error {
 }
 ```
 
+Here, `refreshFeeds` is your application's own code that fetches the feeds.
+
 Laravel runs every command inside a span of its [trace](tracing.md), which lasts as long as the command does. Under a command that never ends, the span would stay open for the life of the process, and everything the command does would become part of one trace that never finishes. Add a `LongRunning` method that returns `true`, and the command runs without the span, as `serve` and `queue:work` do:
 
 ```go
@@ -515,12 +534,17 @@ When the work only needs to happen on a timetable, [schedule](scheduling.md) it 
 <a name="background-work"></a>
 ## Background work
 
-A command may start [background work](context.md#background-work) with `laravel.Background` and its `ctx`, as a handler starts it with `r.Background`. When the command returns, Laravel waits for the work before the process exits. This `posts:announce` command tells a webhook about a post in the background, and reports back right away:
+A command may start [background work](context.md#background-work) with `laravel.Background` and its `ctx`, as a handler starts it with `r.Background`. When the command returns, Laravel waits for the work before the process exits. This `posts:announce` command tells a webhook about the post whose ID it receives, in the background, and reports back right away:
 
 ```go
-func (a *AnnouncePost) Run(ctx context.Context, c *console.Console) error {
+func (*AnnouncePost) Run(ctx context.Context, c *console.Console) error {
+	post, err := model.Find[models.Post](ctx, c.Args[0])
+	if err != nil {
+		return err
+	}
+
 	laravel.Background(ctx, func(ctx context.Context) error {
-		return webhooks.PostPublished(ctx, a.post)
+		return webhooks.PostPublished(ctx, post)
 	})
 
 	c.Info("Announcing the post.")

@@ -38,7 +38,7 @@ The skeleton already sets up authentication, with a `User` model, a migration fo
 <a name="your-user-type"></a>
 ### Your user type
 
-Your user is a [model](models.md) with an `ID`, a `Password` that holds the password's hash, and a `RememberToken`. Laravel reads those fields by name. The skeleton's `User`, in `models/user.go`, looks like this:
+Your user is a [model](models.md) with an `ID`, a `Password` that holds the password's [hash](hashing.md), and a `RememberToken`. Laravel reads those fields by name. The skeleton's `User`, in `models/user.go`, looks like this:
 
 ```go
 package models
@@ -59,11 +59,19 @@ type User struct {
 
 The `json:"-"` tags keep the hash and the token out of every page and JSON response that holds a user, so keep them.
 
-The `users` table needs a `password` column and a nullable `remember_token` column. The skeleton's migration creates them:
+The `users` table needs a `password` column and a nullable `remember_token` column. The skeleton's [migration](migrations.md) creates them:
 
 ```go
+package migrations
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/db"
+)
+
 func createUsersTable(ctx context.Context) error {
-	return tx.Schema().Create(ctx, "users", func(table *db.Blueprint) {
+	return db.Schema(ctx).Create(ctx, "users", func(table *db.Blueprint) {
 		table.ID()
 		table.String("name")
 		table.String("email").Unique()
@@ -78,7 +86,7 @@ func createUsersTable(ctx context.Context) error {
 <a name="the-session-middleware"></a>
 ### The session middleware
 
-The `auth.Session` middleware keeps the logged-in user's ID in the session, and loads the user on each request that asks for them. It needs the session, so append it to the `web` group, after `StartSession`. The skeleton does this in `bootstrap/app.go`:
+The `auth.Session` middleware keeps the logged-in user's ID in the session, and loads the user on each request. It needs the session, so append it to the `web` group, after `StartSession`. The skeleton does this in `bootstrap/app.go`:
 
 ```go
 import (
@@ -219,6 +227,7 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+
 	user := models.User{Name: form.Name, Email: form.Email, Password: hashed}
 	if err := model.Create(r, &user); err != nil {
 		return web.Fail(err)
@@ -239,9 +248,18 @@ func Store(r *web.Request) *web.Response {
 
 `Attempt` calls `auth.Validate`, then `auth.Login`. To decide what a failed login does, call them yourself. `Validate` returns the user whose email and password match, without logging them in, or nil.
 
-Say your `users` table has a nullable `suspended_at` column. This handler, for the `Login` form [above](#attempting-a-login), logs failed attempts and tells suspended users why they can't log in:
+Say your `users` table has a nullable `suspended_at` column, which your `User` holds in a `SuspendedAt *time.Time` field. This handler, for the `Login` form [above](#attempting-a-login), logs failed attempts and tells suspended users why they can't log in:
 
 ```go
+import (
+	"log/slog"
+
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
 func Store(r *web.Request) *web.Response {
 	var form Login
 	if err := r.Validate(&form); err != nil {
@@ -272,7 +290,7 @@ func Store(r *web.Request) *web.Response {
 <a name="retrieving-the-logged-in-user"></a>
 ## Retrieving the logged-in user
 
-Most pages need the user who's looking at them, to greet them by name or to show their own orders. `r.User` returns the logged-in user, or nil for a guest. Name your user type in brackets:
+Most pages need the user who's looking at them, to greet them by name or to show their own orders. In a handler, `r.User` returns the logged-in user, or nil for a guest. Name your user type in brackets:
 
 ```go
 package dashboard
@@ -293,7 +311,7 @@ func Show(r *web.Request) *web.Response {
 
 On a route that [`Authenticate`](#protecting-routes) protects, the user is never nil. The session middleware loads the user before your handler runs, so `r.User` returns no error.
 
-The code your handler calls doesn't need the user as an argument. The request's [context](context.md) carries the user, so `auth.User` returns it from the `ctx` that a function of your own receives:
+Code below the handler reads the user from its `ctx` with `auth.User`, so it doesn't need the user as an argument:
 
 ```go
 package dashboard
@@ -315,7 +333,7 @@ func greeting(ctx context.Context) string {
 }
 ```
 
-The dashboard's handler calls `greeting(r)`. A [listener](events.md) receives the context its event was dispatched with, so it reads the same user. A [queued job](queues.md), a command, and a scheduled task have no logged-in user, even on the `sync` connection, so `auth.User` panics there. Give a job the user's ID in one of its fields instead.
+The dashboard's handler calls `greeting(r)`. A [listener](events.md) reads the user who dispatched its event. A [queued job](queues.md), a command, and a scheduled task have no logged-in user, so `auth.User` panics there. Give a job the user's ID in one of its fields instead.
 
 In a [templ view](templates.md), `auth.User` reads the user from the `ctx` that templ gives every view, so a layout can show the user without each handler passing it in. `view.Auth` and `view.Guest` render their content only for a logged-in user, or only for a guest:
 
@@ -330,7 +348,7 @@ In a [templ view](templates.md), `auth.User` reads the user from the `ctx` that 
 
 To skip the type in brackets, name it once in your views package, as [Users and abilities](templates.md#users-and-abilities) shows.
 
-`auth.Check` reports whether a user is logged in, and `auth.ID` returns the user's ID as text, or `""` for a guest and for a job. Both take the context too, so they work in [middleware](middleware.md), in your Inertia middleware's `Share` function, and in the code they call. Laravel loads the user once per request, so every call returns the same user.
+`auth.Check` reports whether a user is logged in, and `auth.ID` returns the user's ID as text, or `""` for a guest and for a job. Both take the context too, so they work in [middleware](middleware.md), in your Inertia middleware's `Share` function, and in the code they call.
 
 <a name="protecting-routes"></a>
 ## Protecting routes
@@ -382,6 +400,12 @@ route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Route
 To log the user out, call `auth.Logout`. It removes the session's data, gives the session a new ID and CSRF token, and logs out the user's "remember me" cookies on every device:
 
 ```go
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/web"
+)
+
 func Destroy(r *web.Request) *web.Response {
 	if err := auth.Logout(r); err != nil {
 		return web.Fail(err)
@@ -393,7 +417,7 @@ func Destroy(r *web.Request) *web.Response {
 }
 ```
 
-After a logout, the browser's back button can still show pages the user saw while logged in. With [Inertia](inertia.md#history-encryption), turn on history encryption in your Inertia middleware, and call `inertia.ClearHistory` when the user logs out, as above. The back button then can't restore those pages. Without Inertia, leave out the `ClearHistory` call.
+After a logout, the browser's back button can still show pages the user saw while logged in. With [Inertia](inertia.md#history-encryption), turn on history encryption in your Inertia middleware and call `inertia.ClearHistory`, as above, so the back button can't restore those pages. Without Inertia, leave out the `ClearHistory` call.
 
 <a name="logging-out-other-devices"></a>
 ### Logging out other devices
@@ -401,6 +425,14 @@ After a logout, the browser's back button can still show pages the user saw whil
 A user who stayed logged in on a shared computer may want to log out there from their own device. To log the user out on their other devices and keep this one logged in, ask for their password and pass it to `auth.UpdatePassword`. Hashing the same password again gives a new hash, and when the hash changes, every other session and "remember me" cookie stops working:
 
 ```go
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+)
+
 type LogoutOtherDevices struct {
 	Password string `json:"password"`
 }
@@ -433,6 +465,14 @@ The [`auth.CurrentPassword`](validation.md#current-password) rule rejects the fo
 To change the logged-in user's password, call `auth.UpdatePassword`. It hashes the password, stores the hash, and keeps the current device logged in. Ask for the current password too, so someone who finds the user's laptop unlocked can't take over the account:
 
 ```go
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+)
+
 type UpdatePassword struct {
 	CurrentPassword string `json:"current_password"`
 	Password        string `json:"password"`
@@ -465,16 +505,16 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-Changing a password logs the user out of every other session and "remember me" cookie, including any an attacker is using. This happens whenever the stored hash changes, even when you store it another way, such as from a command. With the `database` [session driver](session.md#the-database-session-table), Laravel also deletes the user's other sessions from the table.
+The form's [`Authorize`](validation.md#authorizing-the-request) method sends a guest to the login page before the form is validated, and `rule.Max(72)` keeps passwords within what bcrypt [reads](hashing.md#password-length).
 
-The form's [`Authorize`](validation.md#authorizing-the-request) method sends a guest to the login page before the form is validated. `rule.Max(72)` keeps passwords within what bcrypt [reads](hashing.md#password-length).
+Changing a password logs the user out of every other session and "remember me" cookie, including any an attacker is using. This happens whenever the stored hash changes, even when you store it another way, such as from a command.
 
 <a name="choosing-who-can-log-in"></a>
 ## Choosing who can log in
 
-To stop some users from logging in, such as suspended accounts, give the session middleware users of your own. They implement `auth.Users`, which has four methods. `FindForLogin` finds the user who logs in with an email. `Find` loads the logged-in user on every later request, from the ID in the session or the "remember me" cookie. Leave a user out of `FindForLogin` to keep them from logging in. Leave them out of `Find` too, to log them out if they're already logged in.
+To stop some users from logging in, such as suspended accounts, give the session middleware users of your own. They implement `auth.Users`. Its `FindForLogin` method finds the user who logs in with an email, and its `Find` method loads the logged-in user on every later request. Leave a user out of `FindForLogin` to keep them from logging in. Leave them out of `Find` too, to log them out if they're already logged in.
 
-The shortest way to write them is to embed `auth.ModelUsers`, which has all four, and replace the two finders. Say your `users` table has a nullable `suspended_at` column. These users, in `models/users.go`, leave suspended users out of both queries:
+The shortest way to write them is to embed `auth.ModelUsers`, which has every method, and replace the two finders. These users, in `models/users.go`, leave out users whose `suspended_at` column is set:
 
 ```go
 package models
@@ -512,9 +552,9 @@ m.Web.Append(auth.Session[models.User]{Users: models.Users{}})
 <a name="authenticating-requests-without-a-session"></a>
 ## Authenticating requests without a session
 
-An API client, such as a mobile app or another server, sends a token with each request instead of a session cookie. To authenticate those requests, write a request guard. It's a function that returns the user that the request's token belongs to, or nil.
+An API client, such as a mobile app or another server, sends a token with each request instead of a session cookie. To authenticate those requests, write a request guard: a function that returns the user that the request's token belongs to, or nil.
 
-Store a hash of each token, not the token itself, so a leaked database doesn't leak working tokens. Say your `users` table has an `api_token` column that holds the token's SHA-256 hash. This guard, in `handlers/apitokens/apitokens.go`, reads the token from the `Authorization: Bearer` header:
+Store a hash of each token, not the token itself, so a leaked database doesn't leak working tokens. A SHA-256 hash is enough for a long random token, and unlike bcrypt, the database can look a row up by it. Say your `users` table has an `api_token` column that holds the hash. This guard, in `handlers/apitokens/apitokens.go`, reads the token from the `Authorization: Bearer` header:
 
 ```go
 package apitokens
@@ -592,6 +632,8 @@ func TestTheDashboardGreetsTheUser(t *testing.T) {
 The skeleton's [`User` factory](factories.md) creates a user whose password is `password`. To test logging in itself, create one and post to your login route. The client keeps the response's cookies, and with them the session, for its next request:
 
 ```go
+import "net/url"
+
 func TestUsersCanLogIn(t *testing.T) {
 	client := tests.New(t, laraveltest.RefreshDatabase)
 	client.Create(factories.User, func(u *models.User) { u.Email = "taylor@laravel.com" })

@@ -6,7 +6,7 @@
 //		sent := mailtest.New(t)
 //		client := laraveltest.New(t, bootstrap.Options(), sent)
 //
-//		client.Post("/orders/1/ship").AssertRedirect("/orders/1")
+//		client.Post("/orders/1/ship", nil).AssertRedirect("/orders/1")
 //
 //		sent.AssertSent(func(m mails.OrderShipped, email *mail.Email) bool {
 //			return email.HasTo("taylor@laravel.com")
@@ -60,7 +60,8 @@ func (f *Fake) Send(_ context.Context, email *mail.Email) error {
 }
 
 // RecordQueued records an email that [mail.Mailer.Queue] would have
-// queued, in place of queueing it.
+// queued, in place of queueing it. Inside a transaction, that is once it
+// commits.
 func (f *Fake) RecordQueued(_ context.Context, email mail.QueuedEmail) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

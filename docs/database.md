@@ -19,10 +19,10 @@
     - [Managing a transaction yourself](#managing-a-transaction-yourself)
     - [Work after the commit](#after-commit-work)
     - [Work outside the transaction](#work-outside-the-transaction)
-- [Queries outside a request](#queries-outside-a-request)
 - [Using more than one database](#using-more-than-one-database)
     - [Opening databases at runtime](#opening-databases-at-runtime)
 - [Read and write connections](#read-and-write-connections)
+- [Queries outside a request](#queries-outside-a-request)
 - [Logging queries](#logging-queries)
 - [Using database/sql directly](#using-databasesql-directly)
 - [Testing](#testing)
@@ -30,9 +30,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Almost every web application stores its data in a database. Laravel supports PostgreSQL, MySQL, MariaDB, and SQLite, and gives you three ways to work with them: raw SQL, the [query builder](queries.md), and [models](models.md). All three share the connection and the transactions this guide describes.
+Almost every web application stores its data in a database. Laravel supports PostgreSQL, MySQL, MariaDB, and SQLite, and gives you three ways to work with them: raw SQL, the [query builder](queries.md), and [models](models.md). All three find the database in the context you run them with, and join the transaction that context is in.
 
-Most of your application's queries will go through models and the query builder. This guide covers connecting to your database, transactions, and the raw SQL you'll write when a query is easier to say in SQL. To create and change tables, write [migrations](migrations.md).
+Most of your application's queries will go through models and the query builder. This guide covers connecting to your database, the raw SQL you'll write when a query is easier to say in SQL, and transactions. To create and change tables, write [migrations](migrations.md).
 
 <a name="configuration"></a>
 ## Configuration
@@ -79,11 +79,7 @@ func Options() laravel.Options {
 | `db/mysql` | `mysql.Driver` | MySQL and MariaDB | `mysql://`, `mariadb://` |
 | `db/sqlite` | `sqlite.Driver` | SQLite | `sqlite:` |
 
-When `DATABASE_URL`'s scheme has no driver in the list, the application refuses to start, and the error names the driver to add:
-
-```text
-db: the database URL's scheme is mysql, but the application's drivers open postgres, postgresql: add the driver for mysql to Options.Drivers
-```
+When `DATABASE_URL`'s scheme has no driver in the list, the application refuses to start, and the error names the driver to add.
 
 <a name="sqlite"></a>
 ### SQLite
@@ -127,7 +123,7 @@ Percent-encode a password with characters such as `@`, `/`, or `:` in the URL, s
 <a name="running-queries"></a>
 ## Running queries
 
-Once `DATABASE_URL` is set, a handler runs SQL with `db.Select`, `db.SelectOne`, and `db.Exec`, and passes them the request, which carries the application's database. Write a `?` for each value. Laravel binds each value as a query parameter, so a value can never inject SQL. This handler shows a user by the ID in the URL, and responds with a `404` when there's no such user:
+Once `DATABASE_URL` is set, a handler runs SQL with `db.Select`, `db.SelectOne`, and `db.Exec`. Write a `?` for each value. Laravel binds each value as a query parameter, so a value can never inject SQL. This handler shows a user by the ID in the URL, and responds with a `404` when there's no such user:
 
 ```go
 // handlers/users/users.go
@@ -157,7 +153,7 @@ func Show(r *web.Request) *web.Response {
 
 `?` works on every database. On PostgreSQL, Laravel numbers the placeholders `$1`, `$2`, and so on before it sends the query, so that's what you'll see in its errors and your log.
 
-Pass the request to every query, so a query stops when [the request ends](context.md#when-a-request-ends). Code below your handlers takes a context, not the request, and runs its queries with it:
+The request is a context that carries the application, which is how `db` finds its database. Pass the request to every query, so a query also stops when [the request ends](context.md#when-a-request-ends). Code below your handlers takes a context, not the request, and runs its queries with it:
 
 ```go
 // orders/orders.go
@@ -176,7 +172,13 @@ func Ship(ctx context.Context, id int64) error {
 }
 ```
 
-A handler calls `orders.Ship(r, id)`. A function written this way also runs in a test, in a console command, and in a [transaction](#transactions), which its queries join.
+A handler calls `orders.Ship(r, id)`. Console commands, queued jobs, listeners, and tests each receive a context that carries the application too, so the same function runs there, and inside a [transaction](#transactions) its queries join the transaction.
+
+The [query builder](queries.md) and [models](models.md) find their database the same way. A query takes no connection when you build it, and runs on the database of the context you give the method that runs it:
+
+```go
+_, err := db.Table("orders").Where("id", "=", id).Update(ctx, db.Values{"status": "shipped"})
+```
 
 <a name="running-a-select-query"></a>
 ### Running a select query
@@ -266,7 +268,7 @@ err := db.Select(ctx, &subscribers, "select * from subscribers order by id")
 
 Watch for names that Go capitalizes inside a word: `GitHubLogin` reads `git_hub_login` unless a tag says `github_login`. The `db` and `json` tags are separate, so a struct that you return as JSON needs both.
 
-Mapping ignores columns that have no field. When a [model](models.md) or a [query builder](queries.md) query reads every column, a field that no column matches is an error, so a misspelled tag fails with `db: subscribers has no column git_hub_login for Subscriber.GitHubLogin`. Tag a field that isn't a column `db:"-"`. A `NULL` in a field that isn't a pointer fails with an error such as `converting NULL to string is unsupported`.
+A column without a field is skipped. When a [model](models.md) or a [query builder](queries.md) query reads every column, a field without a column is an error, so a misspelled tag fails with `db: subscribers has no column git_hub_login for Subscriber.GitHubLogin`. Tag a field that isn't a column `db:"-"`. A `NULL` in a field that isn't a pointer is an error too.
 
 An embedded struct adds its fields, so several structs may share a set of columns:
 
@@ -435,7 +437,7 @@ func Transfer(ctx context.Context, from, to, amount int64) error {
 
 `Transaction` returns the function's error as it is, so a `*db.NotFoundError` inside still responds with a `404`, and `errors.Is` still matches your own errors.
 
-The same goes for everything that runs with the function's context: the [query builder](queries.md), [model](models.md) writes and their hooks, [factories](factories.md), and the functions you call with it. So functions compose. `accounts.Transfer` runs its own transaction when a handler calls it with `r`. Called with the context of a transaction, its `Transaction` creates a savepoint inside the caller's transaction: when its function fails, only its writes roll back, and the outer transaction carries on.
+Everything that runs with the function's context joins the transaction: raw queries, the [query builder](queries.md), [model](models.md) writes and their hooks, [factories](factories.md), and the functions you pass it to. So `accounts.Transfer` runs a transaction of its own when a handler calls it with `r`. When a caller that's already in a transaction calls it, its `Transaction` creates a savepoint inside the caller's transaction instead. If the savepoint's function fails, only its writes roll back, and the outer transaction carries on.
 
 A transaction runs one query at a time, so don't run queries with its context from several goroutines at once. On MySQL and MariaDB, keep statements that change a table, such as `create table`, out of transactions, because they commit the transaction as they run.
 
@@ -505,9 +507,11 @@ func PlaceOrder(ctx context.Context, email string, total int64) error {
 }
 ```
 
-Outside a transaction, `AfterCommit` runs the function at once, so a function that calls it works the same both ways. Inside a savepoint, the function waits for the outermost transaction to commit. The function's context is outside the transaction, which has ended by the time it runs.
+Outside a transaction, `AfterCommit` runs the function at once, so code that calls it works the same both ways. Inside a savepoint, the function waits for the outermost transaction to commit.
 
-When a held function fails, `Transaction` returns its error in a `*db.AfterCommitError`. The data is committed by then, so don't run the transaction again. Check for it with `errors.AsType[*db.AfterCommitError](err)`. [Events](events.md#database-transactions) and [jobs](queues.md#jobs-and-database-transactions) dispatched with a context that's in a transaction wait for the commit in the same way.
+When a held function fails, `Transaction` returns its error in a `*db.AfterCommitError`, which you may check for with `errors.AsType[*db.AfterCommitError](err)`. The data is committed by then, so don't run the transaction again.
+
+You won't need `AfterCommit` for [events](events.md#database-transactions) and [jobs](queues.md#jobs-and-database-transactions). When you dispatch them with a context that's in a transaction, they wait for the commit on their own.
 
 <a name="work-outside-the-transaction"></a>
 ### Work outside the transaction
@@ -515,23 +519,124 @@ When a held function fails, `Transaction` returns its error in a `*db.AfterCommi
 Some writes must stay even when the transaction rolls back, such as a record of a failed payment attempt. `db.Outside` returns a copy of the context whose queries run outside the transaction, on the connection it began on:
 
 ```go
-err := db.Transaction(r, func(ctx context.Context) error {
-	if err := db.Table("payment_attempts").Insert(db.Outside(ctx), db.Values{"order_id": order.ID}); err != nil {
-		return err
-	}
+import (
+	"context"
+	"time"
 
-	return payments.Charge(ctx, order)
-})
+	"github.com/laravel/go-framework/db"
+
+	"app/store"
+)
+
+func Pay(ctx context.Context, orderID int64) error {
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		attempt := db.Values{"order_id": orderID, "attempted_at": time.Now()}
+		if err := db.Table("payment_attempts").Insert(db.Outside(ctx), attempt); err != nil {
+			return err
+		}
+
+		return store.Charge(ctx, orderID)
+	})
+}
 ```
 
-On SQLite, which writes one transaction at a time, a write outside a transaction that has written waits for it to end, so keep such writes before the transaction's first write, or after it.
+SQLite lets one transaction write at a time, and a transaction holds that lock from the moment it begins. So on SQLite, a write outside the transaction waits for the transaction to end, and from inside its function, that write fails after five seconds. On SQLite, make such writes before `Transaction` begins, or after it returns.
 
-Work that outlives the transaction never runs in it. [`r.Background`](context.md#background-work) work, functions that `AfterCommit` holds, and queued jobs all run outside their caller's transaction. A goroutine of your own that keeps the function's context must not query with it once `Transaction` returns: the query fails with `db.ErrTransactionEnded`, whose message says the work outlived the transaction. Give such a goroutine `db.Outside(ctx)`.
+Work that outlives the transaction never runs in it. [`r.Background`](context.md#background-work) work, functions that `AfterCommit` holds, and queued jobs all run outside their caller's transaction. A goroutine of your own is different, so don't let it query with the function's context after `Transaction` returns. Its queries would fail with `db.ErrTransactionEnded`, so give it `db.Outside(ctx)` instead.
+
+<a name="using-more-than-one-database"></a>
+## Using more than one database
+
+Some applications read from a second database, such as a reporting database that another system fills. Give each extra database a named connection in `config.Database.Connections`, in your options' [`configure` function](configuration.md#changing-laravels-configuration), which Laravel runs for your application and its tests. Read each connection's URL from a variable of your choosing:
+
+```go
+// bootstrap/app.go
+package bootstrap
+
+import "github.com/laravel/go-framework/config"
+
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Database.Connections = map[string]config.Connection{
+		"reporting": {URL: env.String("REPORTING_DATABASE_URL", ""), MaxConnections: 20},
+	}
+}
+```
+
+A connection uses the drivers in `Options.Drivers`, so list the driver for each URL's scheme. Like the default database, a connection doesn't connect until its first query. A connection whose URL is empty, such as when the variable isn't set on your machine, fails each query with an error that says so.
+
+`db.Connection` returns a copy of a context whose queries run on the connection by name. Raw SQL, the [query builder](queries.md), [models](models.md), and transactions all run there when you give them that context:
+
+```go
+func Totals(r *web.Request) *web.Response {
+	var totals []struct {
+		Region string `json:"region"`
+		Total  int64  `json:"total"`
+	}
+	reporting := db.Connection(r, "reporting")
+	err := db.Select(reporting, &totals, "select region, sum(total) as total from sales group by region")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(totals)
+}
+```
+
+`db.Connection` takes any context that carries the application, such as a command's or a job's. A name that isn't in `config.Database.Connections` panics with the names that are, since a misspelled name is a mistake in the program.
+
+To run your [migrations](migrations.md#choosing-a-connection) on a named connection, pass its name to `migrate --database`.
+
+[`laraveltest.RefreshDatabase`](#testing) gives a test a transaction on the default database only. Point a named connection at a database for your tests, so a test can't write to the one you develop with.
+
+<a name="opening-databases-at-runtime"></a>
+### Opening databases at runtime
+
+Some applications keep each customer in a database of its own, and store each customer's database URL in a table rather than in configuration. Open such a database with `db.Open`, which takes the URL and the drivers to choose from. A `*db.DB`'s `Context` method returns a copy of a context whose queries run on it, so raw SQL, the query builder, models, and transactions all run on the customer's database:
+
+```go
+conn, err := db.Open(db.Config{URL: databaseURL, MaxConnections: 5}, postgres.Driver)
+if err != nil {
+	return err
+}
+
+ctx = conn.Context(ctx)
+invoices, err := db.Table("invoices").Where("paid", "=", false).Count(ctx)
+```
+
+A `*db.DB` is a pool of connections, and `db.Open` doesn't connect until the first query. Open each customer's database once, such as in a map that one of your [services](structure.md#the-services-directory) keeps behind a mutex, and reuse it. Opening one for each request would leave its connections open.
+
+<a name="read-and-write-connections"></a>
+## Read and write connections
+
+As your traffic grows, you may want to send `select` statements to read replicas and every write to your primary database. List the replicas' hosts in `DB_READ_HOSTS`:
+
+```ini
+DATABASE_URL=postgres://app:secret@primary.internal/app
+DB_READ_HOSTS=replica-1.internal,replica-2.internal:5433
+DB_STICKY=true
+```
+
+Each replica connects with `DATABASE_URL`'s credentials, database, and options, and changes only the host. Laravel picks a replica at random for each select. A named connection takes the same settings as the `ReadHosts` and `Sticky` fields of its `config.Connection`.
+
+A select outside a transaction reads from a replica, unless it locks rows with `LockForUpdate` or `SharedLock`. Every other statement, and every query in a transaction, uses the primary. Raw queries, the query builder, and models all follow these rules, so your handlers don't change.
+
+Replicas can lag a moment behind the primary, so a page that saves a form and then reads the row back might not find it yet. With `DB_STICKY` on, once a request, console command, or queued job writes to a connection, its later reads use the primary, and it reads its own writes. To read one query from the primary, such as a row another request has just written, run it on the connection's `Writer`:
+
+```go
+var post models.Post
+err := db.Table("posts").On(db.From(r).Writer()).Find(r, &post, id)
+```
+
+To send every read to the primary for the rest of the request, call `db.ReadFromWriter` with the request:
+
+```go
+db.ReadFromWriter(r)
+```
 
 <a name="queries-outside-a-request"></a>
 ## Queries outside a request
 
-Some code runs where there is no request, such as a program in your module that a scheduled job runs each morning. `app.Context` returns a context that carries the application, so its queries run on the same database that a handler's do:
+Console commands, queued jobs, and listeners receive a context that carries the application, so they run queries the way handlers do. A program of your own with its own `main`, such as one that your server's cron runs each morning, has no such context. Build the application with `laravel.New`, and `app.Context` returns a context that carries it:
 
 ```go
 // cmd/shipping/main.go
@@ -567,127 +672,7 @@ func main() {
 }
 ```
 
-`laravel.New` reads your `.env` file and opens the pool, and `app.Close` closes it. A [console command](console.md), a queued job, and a listener each receive a context that carries the application already, so they run queries with it.
-
-<a name="using-more-than-one-database"></a>
-## Using more than one database
-
-Some applications read from a second database, such as a reporting database that another system fills. Give each extra database a named connection in `config.Database.Connections`. Build the configuration in `bootstrap/app.go`, and read each connection's URL from a variable of your choosing:
-
-```go
-// bootstrap/app.go
-func Options() laravel.Options {
-	env := config.ReadEnv(config.Root())
-	cfg := config.FromEnv(env)
-	cfg.Database.Connections = map[string]config.Connection{
-		"reporting": {URL: env.String("REPORTING_DATABASE_URL", ""), MaxConnections: 20},
-	}
-
-	return laravel.Options{
-		Config:  cfg,
-		Drivers: []db.Driver{postgres.Driver},
-		// ...
-	}
-}
-```
-
-A connection uses the drivers in `Options.Drivers`, so list the driver for each URL's scheme. Like the default database, a connection doesn't connect until its first query. A connection whose URL is empty, such as when the variable isn't set on your machine, fails each query with an error that says so.
-
-`db.Connection` returns a copy of a context whose queries run on the connection by name. Raw SQL, the [query builder](queries.md), [models](models.md), and transactions all run there with it:
-
-```go
-func Totals(r *web.Request) *web.Response {
-	var totals []struct {
-		Region string `json:"region"`
-		Total  int64  `json:"total"`
-	}
-	reporting := db.Connection(r, "reporting")
-	err := db.Select(reporting, &totals, "select region, sum(total) as total from sales group by region")
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	return web.JSON(totals)
-}
-```
-
-Outside a request, pass the context you have, such as a command's, and `app.Close` closes the connection with the default database. A name that isn't in `config.Database.Connections` panics with the names that are, since a misspelled name is a mistake in the program.
-
-To run your [migrations](migrations.md#choosing-a-connection) on a named connection, pass its name to `migrate --database`.
-
-[`laraveltest.RefreshDatabase`](#testing) gives a test a transaction on the default database only. Point a named connection at a database for your tests, so a test can't write to the one you develop with.
-
-<a name="opening-databases-at-runtime"></a>
-### Opening databases at runtime
-
-Some applications keep each customer in a database of its own, and store each customer's database URL in a table rather than in configuration. Open such a database with `db.Open`, which takes the URL and the drivers to choose from. A `*db.DB`'s `Context` method returns a copy of a context whose queries run on it, so a handler's queries, models, and transactions run on the customer's database with `conn.Context(r)`:
-
-```go
-// tenants/tenants.go
-package tenants
-
-import (
-	"sync"
-
-	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/db/postgres"
-)
-
-// Databases opens each tenant's database once, and keeps it open.
-type Databases struct {
-	mu   sync.Mutex
-	open map[string]*db.DB
-}
-
-func (d *Databases) For(url string) (*db.DB, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	if conn, ok := d.open[url]; ok {
-		return conn, nil
-	}
-	conn, err := db.Open(db.Config{URL: url, MaxConnections: 5}, postgres.Driver)
-	if err != nil {
-		return nil, err
-	}
-	if d.open == nil {
-		d.open = map[string]*db.DB{}
-	}
-	d.open[url] = conn
-
-	return conn, nil
-}
-```
-
-A `*db.DB` is a pool of connections, so open each database once and reuse it, as `For` does. Opening one for each request would leave its connections open.
-
-<a name="read-and-write-connections"></a>
-## Read and write connections
-
-As your traffic grows, you may want to send `select` statements to read replicas and every write to your primary database. List the replicas' hosts in `DB_READ_HOSTS`:
-
-```ini
-DATABASE_URL=postgres://app:secret@primary.internal/app
-DB_READ_HOSTS=replica-1.internal,replica-2.internal:5433
-DB_STICKY=true
-```
-
-Each replica connects with `DATABASE_URL`'s credentials, database, and options, and changes only the host. Laravel picks a replica at random for each select. A named connection takes the same settings as the `ReadHosts` and `Sticky` fields of its `config.Connection`.
-
-A select outside a transaction reads from a replica, unless it locks rows with `LockForUpdate` or `SharedLock`. Every other statement, including a `with` query and an `insert ... returning`, and every query in a transaction, uses the primary. Raw queries, the query builder, and models all follow these rules, so your handlers don't change.
-
-Replicas can lag a moment behind the primary, so a page that saves a form and then reads the row back might not find it yet. With `DB_STICKY` on, once a request, console command, or queued job writes to a connection, its later reads use the primary, and it reads its own writes. To read one query from the primary, such as a row another request has just written, call `Writer`:
-
-```go
-var order Order
-err := db.Table("orders").On(db.From(r).Writer()).Find(r, &order, id)
-```
-
-To send every read to the primary for the rest of the request, call `db.ReadFromWriter` with the request's context:
-
-```go
-db.ReadFromWriter(r)
-```
+`laravel.New` reads your `.env` file and opens the pool, and `app.Close` closes it. For most work of this kind, a [console command](console.md) is simpler, since `go run . orders:pending` gets the context without a `main` of its own.
 
 <a name="logging-queries"></a>
 ## Logging queries

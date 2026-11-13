@@ -57,7 +57,22 @@ REVERB_SCHEME=http
 
 Keep `REVERB_APP_SECRET` on the server. The browser needs only the application key.
 
-Reverb speaks the Pusher protocol, so the `reverb` connection also publishes to [Pusher Channels](https://pusher.com/channels) or any other server that speaks it. To publish to a second server, add a connection to `config.Broadcasting.Connections`, as its documentation shows, and name it with `BROADCAST_CONNECTION` or an [event's `BroadcastVia`](#names-conditions-and-connections).
+Reverb speaks the Pusher protocol, so the `reverb` driver also publishes to [Pusher Channels](https://pusher.com/channels) or any other server that speaks it. To publish to Pusher, add a connection to `cfg.Broadcasting.Connections` in your options' [`configure` function](configuration.md#changing-laravels-configuration), with the credentials from your Pusher dashboard and your cluster's API host:
+
+```go
+// bootstrap/app.go
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Broadcasting.Connections["pusher"] = config.BroadcastConnection{
+		Driver: "reverb",
+		AppID:  env.String("PUSHER_APP_ID", ""),
+		Key:    env.String("PUSHER_APP_KEY", ""),
+		Secret: env.String("PUSHER_APP_SECRET", ""),
+		URL:    "https://api-mt1.pusher.com",
+	}
+}
+```
+
+Then select it with `BROADCAST_CONNECTION=pusher`. To publish only some events through a second connection, name it in an [event's `BroadcastVia`](#names-conditions-and-connections) instead.
 
 Laravel delivers broadcasts through your [queue](queues.md), so a Reverb outage doesn't fail the request that broadcasts. With a database, the queue keeps them in its `jobs` table, so run a [queue worker](queues.md#running-the-worker) whenever you expect broadcasts to reach the browser, in development too. Without a database, the `sync` queue connection publishes each one before the call returns. These variables choose where broadcasts wait:
 
@@ -434,7 +449,7 @@ err := broadcast.From(r).Event(broadcast.ToOthers(r), events.OrderShipped{OrderI
 
 `ToOthers` leaves out only the browser tab named in the request's `X-Socket-ID` header, not the user's other tabs. Without the header, nobody is left out.
 
-Echo adds the header to the requests of a global Axios instance. Inertia's own requests and `fetch` don't send it, so add it yourself, with the ID from Echo's `useSocketId` hook:
+Echo adds the header to the requests of a global Axios instance, and Inertia adds it to its own requests once you pass its `echo()` transport for [live props](#inertia-live-props). Otherwise, add it yourself, with the ID from Echo's `useSocketId` hook:
 
 ```js
 import { router } from '@inertiajs/react';
@@ -527,7 +542,7 @@ err := db.Transaction(r, func(ctx context.Context) error {
 })
 ```
 
-A broadcast that fails to queue or publish after the commit makes `Transaction` return a `*db.AfterCommitError`, and the order stays shipped. The [events guide](events.md#database-transactions) covers the rules. A one-off `Send` doesn't wait for the commit, so to send one after it, call it from `db.AfterCommit`.
+A broadcast that fails to queue or publish after the commit makes `Transaction` return a `*db.AfterCommitError`, and the order stays shipped. The [events guide](events.md#database-transactions) covers the rules. A one-off `Send` with the transaction's `ctx` waits for the commit too, as every queued job does. `SendNow` publishes at once, so to publish after the commit, call it from [`db.AfterCommit`](database.md#after-commit-work).
 
 <a name="testing"></a>
 ## Testing
@@ -561,7 +576,7 @@ func TestShippingAnOrderBroadcastsIt(t *testing.T) {
 }
 ```
 
-`Payload` decodes the payload as JSON, so a number in it is a `float64`. Each recorded `Broadcast` also says how it would have traveled: `Queued` is `false` for a broadcast that publishes at once, and `QueueConnection` and `Queue` name where its job would have gone, or are empty for the defaults. Inside a transaction, the fake records the broadcast at the commit. The fake also has `AssertBroadcasted`, `AssertBroadcastedTimes`, `AssertNotBroadcasted`, and `AssertNothingBroadcasted`, and `Broadcasted` returns an event type's broadcasts. To check a one-off broadcast, read it by its event name:
+`Payload` decodes the payload as JSON, so a number in it is a `float64`. Each recorded `Broadcast` also says how it would have traveled: `Queued` is `false` for a broadcast that publishes at once, and `QueueConnection` and `Queue` name where its job would have gone, or are empty for the defaults. An event that you dispatch, or a broadcast that you send, inside a transaction reaches the fake at the commit, and a rollback drops it. The fake also has `AssertBroadcasted`, `AssertBroadcastedTimes`, `AssertNotBroadcasted`, and `AssertNothingBroadcasted`, and `Broadcasted` returns an event type's broadcasts. To check a one-off broadcast, read it by its event name:
 
 ```go
 progress := broadcasts.Named("export.progress")

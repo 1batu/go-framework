@@ -17,7 +17,7 @@ import (
 //
 //	type User struct {
 //		ID            int64                     `json:"id"`
-//		GitHubToken   *crypt.Encrypted[string]  `json:"-"`
+//		GitHubToken   *crypt.Encrypted[string]  `json:"-" db:"github_token"`
 //		RecoveryCodes crypt.Encrypted[[]string] `json:"-"`
 //	}
 //

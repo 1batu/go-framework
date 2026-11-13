@@ -86,7 +86,7 @@ Laravel names each span the way tracing tools expect, and gives it the attribute
 
 Laravel marks a span as failed when its request responds with a `5xx` status, its command or job attempt fails, its query fails, or its outgoing request gets a `4xx` or `5xx` response or none. Spans never include the values bound to a query or the values you cache.
 
-Spans follow the context. A query, cache operation, or outgoing request becomes a span when the context you pass it belongs to a request, command, job, or [span of your own](#your-own-spans). Pass `r`, or the `ctx` your command or job receives, down to the code that does the work. A query run with `context.Background()` leaves the trace and isn't traced at all.
+Spans follow the context. A query, cache operation, or outgoing request becomes a span when the context you pass it belongs to a request, command, job, or [span of your own](#your-own-spans). Pass `r`, or the `ctx` your command or job receives, down to the code that does the work. A new `context.Background()` carries neither the span nor the application, so pass along the context you received rather than starting a new one.
 
 <a name="your-own-spans"></a>
 ## Your own spans
@@ -128,9 +128,21 @@ Messages you [log](logging.md) with a span's context, at or above your log level
 <a name="spans-in-long-running-commands"></a>
 ### Spans in long-running commands
 
-A [long-running command](console.md#long-running-commands) has no span, so its queries aren't traced. In one, `tracing.Start` begins a new trace instead. Start a span for each pass through the work, so each pass is a trace of its own:
+A [long-running command](console.md#long-running-commands) has no span, so its queries aren't traced. In one, `tracing.Start` begins a new trace instead. Start a span for each pass through the work, so each pass is a trace of its own. This `WatchFeeds` command refreshes your feeds every five minutes:
 
 ```go
+package commands
+
+import (
+	"context"
+	"time"
+
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/tracing"
+)
+
+func (*WatchFeeds) LongRunning() bool { return true }
+
 func (*WatchFeeds) Run(ctx context.Context, c *console.Console) error {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()

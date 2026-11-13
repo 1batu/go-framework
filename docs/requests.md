@@ -43,7 +43,7 @@ func Index(r *web.Request) *web.Response {
 }
 ```
 
-A `web.Request` embeds Go's `*http.Request`, so everything you know from `net/http` is there under its usual name: `r.Method`, `r.URL`, `r.Header`, `r.Context()`, and `r.PathValue`. You may pass `r.Request` to any library that takes a standard request.
+A `web.Request` embeds Go's `*http.Request`, so everything you know from `net/http` is there under its usual name: `r.Method`, `r.URL`, `r.Header`, and `r.PathValue`. You may pass `r.Request` to any library that takes a standard request. The request is also a `context.Context`, so you pass `r` itself to a query, a cache call, or any function of your own that takes a `ctx`.
 
 <a name="request-path-host-and-method"></a>
 ## Request path, host, and method

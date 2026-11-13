@@ -330,7 +330,7 @@ func (e Event) encode(r *Request) (string, error) {
 	case []byte:
 		data = string(value)
 	case templ.Component:
-		html, err := r.RenderView(value)
+		html, err := r.renderView(value)
 		if err != nil {
 			return "", fmt.Errorf("web: rendering an event's view: %w", err)
 		}

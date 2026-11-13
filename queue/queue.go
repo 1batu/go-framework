@@ -10,7 +10,11 @@
 //
 // A field tagged queue:"model" holds a model, a pointer to one, or a slice
 // of them. The queue stores each model's ID, and the worker reads the rows
-// again before Handle runs. See [MissingModelsError].
+// again before Handle runs, from the writer of the default database, so it
+// finds a row just created even with read replicas. A model in another
+// database names its connection, as in queue:"model,connection=reporting",
+// and a connection the application doesn't have stops it from starting.
+// See [MissingModelsError].
 //
 // A job's Handle returns nil when it succeeds, an error to fail (and retry,
 // if its options allow), or one of [Release], [Delete], and [Fail] to

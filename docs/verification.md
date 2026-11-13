@@ -11,7 +11,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Many applications ask new users to prove that their email address is theirs before they use the whole site, such as before they may post or pay. Laravel signs the verification links, checks them when users open them, and keeps unverified users out of the routes you choose. Your application sends the email and provides the pages.
+Many applications ask new users to prove that their email address is theirs before they use the whole site, such as before they may post or pay. Laravel emails users a signed verification link, checks the link when they open it, and keeps unverified users out of the routes you choose. Your application provides the routes and the pages.
 
 Before you start, set up [authentication](authentication.md), so users can log in.
 
@@ -20,9 +20,18 @@ Before you start, set up [authentication](authentication.md), so users can log i
 
 Laravel reads the user's `Email` and `EmailVerifiedAt` fields. The skeleton's `User` has both, and its migration creates the nullable `email_verified_at` column. Laravel sets the column when a user verifies. If you [wrote your own users](authentication.md#choosing-who-can-log-in) by embedding `auth.ModelUsers`, they store verifications already.
 
-Verification needs four routes. Name the notice page `verification.notice` and the link's handler `verification.verify`, since Laravel sends users to them, and put them behind `Authenticate`, since only a logged-in user can verify:
+Verification needs three routes, in your `routes/web.go`. Name the notice page `verification.notice` and the link's handler `verification.verify`, since Laravel sends users to them, and put them behind `Authenticate`, since only a logged-in user can verify:
 
 ```go
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/routing"
+
+	"app/handlers/verification"
+)
+
 route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 	route.Get("/email/verify", verification.Notice).Name("verification.notice")
 	route.Get("/email/verify/{id}/{hash}", verification.Verify).Name("verification.verify")
@@ -117,28 +126,45 @@ An unverified user goes to your `verification.notice` page, and the session reme
 <a name="testing"></a>
 ## Testing
 
-To test a page for verified users, give the test's user an `EmailVerifiedAt` and send the request with [`ActingAs`](authentication.md#testing):
+The skeleton's [`User` factory](factories.md) creates users who have verified their email, so a test of a page for verified users sends its request with [`ActingAs`](authentication.md#testing). The `factories.Unverified` state creates a user who hasn't. To test the link itself, give your application a [mail fake](mail.md#testing), send the link, and request the URL of the `auth.VerificationEmail` that the fake recorded as queued, as the same user:
 
 ```go
-now := time.Now()
-user := models.User{Name: "Taylor", Email: "taylor@laravel.com", EmailVerifiedAt: &now}
-if err := model.Create(client.Context(), &user); err != nil {
-	t.Fatal(err)
+package verification_test
+
+import (
+	"net/url"
+	"testing"
+
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/mailtest"
+
+	"app/database/factories"
+	"app/tests"
+)
+
+func TestOnlyVerifiedUsersSeeBilling(t *testing.T) {
+	client := tests.New(t, laraveltest.RefreshDatabase)
+	verified := client.Create(factories.User)
+	unverified := client.Create(factories.User, factories.Unverified)
+
+	client.ActingAs(&verified).Get("/billing").AssertOK()
+	client.ActingAs(&unverified).Get("/billing").AssertRedirect("/email/verify")
 }
 
-client.ActingAs(&user).Get("/billing").AssertOK()
-```
+func TestUsersVerifyTheirEmailFromTheLink(t *testing.T) {
+	emails := mailtest.New(t)
+	client := tests.New(t, laraveltest.RefreshDatabase, emails)
+	user := client.Create(factories.User, factories.Unverified)
 
-To test the link itself, give your application a [mail fake](mail.md#testing) named `emails`, send the link, and request the URL of the `auth.VerificationEmail` the fake recorded as queued, as the same user:
+	client.ActingAs(&user).Post("/email/verification-notification", nil)
 
-```go
-client.ActingAs(&user).Post("/email/verification-notification", nil)
+	sent := emails.Queued[auth.VerificationEmail]()
+	if len(sent) != 1 {
+		t.Fatalf("queued %d verification emails, want one", len(sent))
+	}
+	link, _ := url.Parse(sent[0].Mailable.URL)
 
-sent := emails.Queued[auth.VerificationEmail]()
-if len(sent) != 1 {
-	t.Fatalf("queued %d verification emails, want one", len(sent))
+	client.ActingAs(&user).Get(link.RequestURI()).AssertRedirect("/dashboard")
 }
-link, _ := url.Parse(sent[0].Mailable.URL)
-
-client.ActingAs(&user).Get(link.RequestURI()).AssertRedirect("/dashboard")
 ```

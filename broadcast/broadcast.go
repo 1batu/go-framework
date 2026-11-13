@@ -41,6 +41,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/laravel/go-framework/db"
 )
 
 // A Channel is a channel to broadcast on. [Public], [Private], and
@@ -212,7 +214,9 @@ type QueuedMessage struct {
 type QueueFunc func(ctx context.Context, message QueuedMessage) error
 
 // A QueueRecorder is a fake connection that records queued messages in
-// place of queueing them, as package broadcasttest's does.
+// place of queueing them, as package broadcasttest's does. Inside a
+// transaction, the broadcaster records a message once the transaction
+// commits, as it would queue it.
 type QueueRecorder interface {
 	RecordQueued(ctx context.Context, message QueuedMessage) error
 }
@@ -366,7 +370,7 @@ func (b *Broadcaster) enqueue(ctx context.Context, queued QueuedMessage) error {
 		return b.Publish(ctx, queued.Message)
 	}
 	if recorder, ok := b.Fake.(QueueRecorder); ok {
-		return recorder.RecordQueued(ctx, queued)
+		return db.AfterCommit(ctx, func(ctx context.Context) error { return recorder.RecordQueued(ctx, queued) })
 	}
 
 	return b.Enqueue(ctx, queued)
@@ -384,7 +388,7 @@ func (b *Broadcaster) message(ctx context.Context, connection string, event any,
 	if err := validateName(name); err != nil {
 		return Message{}, err
 	}
-	// Sorted keys keep a map payload the same on every run, as Rust sends it.
+	// Sorted keys keep a map payload the same on every run.
 	data, err := json.Marshal(payload, json.Deterministic(true))
 	if err != nil {
 		return Message{}, fmt.Errorf("broadcast: the payload of %s doesn't encode as JSON: %w", name, err)

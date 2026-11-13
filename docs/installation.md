@@ -12,7 +12,7 @@
 
 Laravel for Go is a web application framework. Every web application needs routing, middleware, sessions, cookies, a database, error pages, and tests, and Laravel provides them, so you can spend your time on what your application does.
 
-Laravel is built on Go's `net/http` package. Your application is an `http.Handler`, a request embeds the standard `*http.Request`, and a request's context is the standard `context.Context`. The handlers and middleware that other Go libraries provide work in your application through [two small adapters](middleware.md#standard-middleware).
+Laravel is built on Go's `net/http` package. Your application is an `http.Handler`, and a request embeds the standard `*http.Request` and is itself a standard `context.Context`, which carries your application to every function you pass it to. The handlers and middleware that other Go libraries provide work in your application through [two small adapters](middleware.md#standard-middleware).
 
 <a name="creating-an-application"></a>
 ## Creating an application
@@ -106,5 +106,6 @@ Now that your application is running, you may be wondering what to learn next. S
 - [Configuration](configuration.md)
 - [Directory structure](structure.md)
 - [Request lifecycle](lifecycle.md)
+- [The context](context.md)
 
 Then build your first pages with [routing](routing.md), [handlers](handlers.md), and [Inertia](inertia.md), store their data with [models](models.md), and [test](testing.md) them as you go.

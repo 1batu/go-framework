@@ -3,6 +3,7 @@
 - [Basic routing](#basic-routing)
     - [The default route files](#the-default-route-files)
     - [Available router methods](#available-router-methods)
+    - [CSRF protection](#csrf-protection)
     - [Redirect routes](#redirect-routes)
     - [View and Inertia routes](#view-and-inertia-routes)
     - [Listing your routes](#listing-your-routes)
@@ -135,6 +136,21 @@ route.Any("/webhook", webhooks.Receive)
 ```
 
 When a path has routes but none for the request's method, Laravel answers with a `405 Method Not Allowed`. To mount a standard `http.Handler`, such as a metrics endpoint, use `route.Handle`, which the [handlers guide](handlers.md#standard-handlers) covers.
+
+<a name="csrf-protection"></a>
+### CSRF protection
+
+Any HTML form that posts to a route in `routes/web.go` should include a CSRF token field, so Laravel can tell a request from your own pages apart from one that another site forged. In a [view](views.md), `view.CSRFField` writes the field:
+
+```templ
+<form method="POST" action="/profile">
+	@view.CSRFField()
+
+	...
+</form>
+```
+
+The [CSRF protection guide](csrf.md) explains the check, and covers JavaScript requests and webhooks.
 
 <a name="redirect-routes"></a>
 ### Redirect routes

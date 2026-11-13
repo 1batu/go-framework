@@ -47,6 +47,8 @@ A package is any type with a `Register` method that takes a `*laravel.Registrar`
 package inspire
 
 import (
+	"math/rand/v2"
+
 	laravel "github.com/laravel/go-framework"
 )
 
@@ -66,6 +68,11 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 
 	return nil
 }
+
+// Random returns one of the quotes.
+func (q *Quotes) Random() string {
+	return q.all[rand.IntN(len(q.all))]
+}
 ```
 
 The sections below show the registrar's methods one at a time, but your package calls them all from its one `Register` method:
@@ -74,6 +81,7 @@ The sections below show the registrar's methods one at a time, but your package 
 | --- | --- |
 | `Env()` | Nothing. It returns the environment to read [your settings](#configuration) from. |
 | `Config()` | Nothing. It returns the application's configuration. |
+| `Services` | The package's [services](#services), which its jobs and the application's handlers find through the context |
 | `Web`, `API` | [Routes](#routes) in the web or API group |
 | `Channels` | [Broadcast channels](#broadcast-channels) and who may subscribe to them |
 | `Middleware` | [Middleware](#middleware), to the global, web, or API stack |
@@ -145,7 +153,7 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 }
 ```
 
-A variable set to a value that doesn't parse, such as `INSPIRE_HEADER=maybe`, stops the application from starting, in the same error that lists Laravel's own invalid settings.
+Here `builtIn` is the package's own list of quotes. A variable set to a value that doesn't parse, such as `INSPIRE_HEADER=maybe`, stops the application from starting, in the same error that lists Laravel's own invalid settings.
 
 <a name="changing-a-packages-settings"></a>
 ### Changing a package's settings
@@ -348,7 +356,7 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 }
 ```
 
-Link to an asset with `view.VendorAsset` in a view, or with `r.VendorAsset` in a handler:
+Link to an asset with `view.VendorAsset`. It works in any view, including a mail view, and in a handler with `r` as its context:
 
 ```templ
 <link rel="stylesheet" href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
@@ -489,7 +497,7 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 }
 ```
 
-Your handlers check the flag with `feature.For(scope).Active(r, flag)`, as the application's do. Adding it to the application also keeps its stored values when someone runs `feature:purge --except-defined`. Start its name with your package's name, since two flags with the same name stop the application from starting.
+Your handlers check the flag with `feature.Active(r, NewPicker)`, as the application's do. Adding it to the application also keeps its stored values when someone runs `feature:purge --except-defined`. Start its name with your package's name, since two flags with the same name stop the application from starting.
 
 <a name="errors"></a>
 ## Errors
@@ -519,7 +527,7 @@ if i := slices.IndexFunc(q.all, func(quote string) bool { return strings.Contain
 }
 ```
 
-`Register` may run more than once for one value, such as when a test finds the application's migrations before it builds the application. Set the package up the same way each time, as the examples on this page do.
+Laravel may call `Register` more than once for one value, such as in tests, so set the package up the same way each time, as the examples on this page do.
 
 <a name="testing-packages"></a>
 ## Testing packages

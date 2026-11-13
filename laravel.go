@@ -60,6 +60,22 @@ const Version = "0.1.0"
 type Options struct {
 	// Config is the application's configuration. Nil loads it from Env.
 	Config *config.Config
+	// Configure changes Laravel's configuration for settings that an
+	// environment variable can't hold well, such as a second database or a
+	// storage disk of your own. It runs on the configuration that Laravel
+	// built, or that laraveltest built for a test, after packages have
+	// registered, with the environment that the application's own settings
+	// come from:
+	//
+	//	Configure: func(cfg *config.Config, env *config.Env) {
+	//		cfg.Database.Connections = map[string]config.Connection{
+	//			"reporting": {URL: env.String("REPORTING_DATABASE_URL", "")},
+	//		}
+	//	},
+	//
+	// A variable that Configure reads and can't parse stops [New], as the
+	// application's own settings do.
+	Configure func(cfg *config.Config, env *config.Env)
 	// Env is the environment that Laravel reads its configuration from when
 	// Config is nil, and that packages read their own settings from. Nil
 	// reads the process's environment and the .env file in the
@@ -257,8 +273,8 @@ type App struct {
 // configuration is invalid or the routes can't work together, and the
 // error lists every problem.
 func New(options Options) (*App, error) {
-	// Listeners take the application, so they're bound to it before it's
-	// built.
+	// The queue and the broadcaster hold the application for the jobs and
+	// broadcasts they run later, so it exists before they're built.
 	app := new(App)
 	root := config.Root()
 	cfg, env, packages, prepareErr := prepare(options, root)
@@ -615,7 +631,7 @@ func Migrations(options Options) ([]db.Migration, error) {
 // defaults, and every package that failed to register.
 func prepare(options Options, root string) (*config.Config, *config.Env, *Registrar, error) {
 	env := options.Env
-	if env == nil && (options.Config == nil || len(options.Packages) > 0 || options.Services != nil) {
+	if env == nil && (options.Config == nil || len(options.Packages) > 0 || options.Services != nil || options.Configure != nil) {
 		env = config.ReadEnv(root)
 	}
 
@@ -629,6 +645,9 @@ func prepare(options Options, root string) (*config.Config, *config.Env, *Regist
 	}
 
 	packages, packagesErr := register(options.Packages, env, &own)
+	if options.Configure != nil {
+		options.Configure(&own, env)
+	}
 	var envErr error
 	if env != nil {
 		envErr = env.Err()

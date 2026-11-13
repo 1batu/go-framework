@@ -26,6 +26,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -303,7 +304,7 @@ func clientOf(r *web.Request, provider Provider) (*config.OAuthClient, error) {
 	client := map[Provider]*config.OAuthClient{Google: social.Google, GitHub: social.GitHub, Microsoft: social.Microsoft}[provider]
 	if client == nil {
 		prefix := strings.ToUpper(string(provider))
-		r.Logger().Warn(fmt.Sprintf("set %s_CLIENT_ID and %s_CLIENT_SECRET to log in with %s", prefix, prefix, provider.label()))
+		slog.WarnContext(r, fmt.Sprintf("set %s_CLIENT_ID and %s_CLIENT_SECRET to log in with %s", prefix, prefix, provider.label()))
 
 		return nil, ErrNotConfigured
 	}

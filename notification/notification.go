@@ -28,6 +28,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/mail"
 )
 
@@ -184,12 +185,14 @@ func (n *Notifier) Queue[N any](ctx context.Context, notification Notification[N
 	}
 
 	if n.recorder != nil {
-		for _, sent := range outgoing {
-			sent.Queued = true
-			n.recorder.Record(sent)
-		}
+		return db.AfterCommit(ctx, func(context.Context) error {
+			for _, sent := range outgoing {
+				sent.Queued = true
+				n.recorder.Record(sent)
+			}
 
-		return nil
+			return nil
+		})
 	}
 
 	for _, sent := range outgoing {

@@ -19,7 +19,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Your users table may start with a dozen rows, but a list of every user soon grows past what one response should hold. Laravel paginates [query builder](queries.md) results and [models](models.md) with no configuration. A handler reads the page the request asks for with `r.Page`, and the query's `Paginate` reads only that page's rows and builds the links to the other pages. You may return a paginator from an API, pass it to an Inertia page, or render its links in a view.
+Your users table may start with a dozen rows, but a list of every user soon grows past what one response should hold. Laravel paginates [query builder](queries.md) results and [models](models.md) with no configuration. A handler reads the page the request asks for with `r.Page`, and the query's `Paginate` reads only that page's rows and builds the links to the other pages. You may return a paginator from an API, pass it to an [Inertia](inertia.md) page, or render its links in a [view](views.md).
 
 <a name="basic-usage"></a>
 ## Basic usage
@@ -27,12 +27,15 @@ Your users table may start with a dozen rows, but a list of every user soon grow
 <a name="paginating-query-results"></a>
 ### Paginating query results
 
-To paginate a query, pass the request's context and `r.Page` to `Paginate`, with the type of each row in brackets. `r.Page(15)` reads the page number from the request's `page` query parameter, with 15 rows a page. Order the query, so each row appears on exactly one page. This handler responds with a page of subscribers as JSON:
+To paginate a query, pass the request and `r.Page` to `Paginate`, with the type of each row in brackets. `r.Page(15)` reads the page number from the request's `page` query parameter, with 15 rows a page. Order the query, so each row appears on exactly one page. This handler responds with a page of subscribers as JSON:
 
 ```go
 package subscribers
 
-import "github.com/laravel/go-framework/web"
+import (
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/web"
+)
 
 type Subscriber struct {
 	ID    int64  `json:"id"`
@@ -129,7 +132,7 @@ limit 16
 
 We recommend cursor pagination for feeds, infinite scroll, and large tables. It links only to the previous and next pages, so use `Paginate` when your page shows numbered links.
 
-Order by columns that together hold a different value for each row, such as a timestamp followed by the ID. A query without an order pages by `id`. The ordered columns can't hold NULL, and each row needs a field for every ordered column, because the paginator reads each page's cursor from its rows. `r.Page` reads the cursor from the request's `cursor` query parameter, and a cursor that isn't valid, such as one a user edited, reads the first page.
+Order by columns that together hold a different value for each row, such as a timestamp followed by the ID, and that can't hold `NULL`. A query without an order pages by `id`. Each row needs a field for every ordered column, since the paginator reads the next page's cursor from the last row. `r.Page` reads the cursor from the request's `cursor` query parameter.
 
 <a name="customizing-pagination-urls"></a>
 ### Customizing pagination URLs

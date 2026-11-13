@@ -13,10 +13,10 @@
 //
 //	err := events.Dispatch(ctx, OrderPlaced{OrderID: 42})
 //
-// An application's listeners take the application too, and are listed
-// with laravel.Listen in Options.Listeners, and [Dispatch] dispatches to
-// them. An event dispatched with a context that's in a transaction waits
-// for the commit to reach its listeners.
+// An application lists its listeners in Options.Listeners with
+// laravel.Listen, and [Dispatch] dispatches to the listeners of the
+// application that its ctx carries. An event dispatched with a context
+// that's in a transaction waits for the commit to reach its listeners.
 package event
 
 import (

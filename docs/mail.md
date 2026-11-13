@@ -118,7 +118,7 @@ AWS_DEFAULT_REGION=us-east-1
 SES_CONFIGURATION_SET=transactional
 ```
 
-On a server with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, that's all it needs, because Laravel finds the role's credentials the way an [S3 disk](filesystem.md#aws-credentials) does. Elsewhere, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or name a profile with `AWS_PROFILE`. Without `AWS_DEFAULT_REGION`, Laravel looks for the region where the AWS command line tool does: `AWS_REGION`, then the profile's `region`, then the EC2 instance's own region, and otherwise `us-east-1`.
+On a server with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, that's all it needs, because Laravel finds the role's credentials the way an [S3 disk](filesystem.md#aws-credentials) does. Elsewhere, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or name a profile with `AWS_PROFILE`. Without `AWS_DEFAULT_REGION`, Laravel finds the region as the AWS command line tool does.
 
 `SES_CONFIGURATION_SET` is optional. SES only sends from addresses and domains that you've verified with it.
 
@@ -138,18 +138,12 @@ For a provider's SMTP relay, also set `MAIL_USERNAME` and `MAIL_PASSWORD`. The m
 <a name="failing-over"></a>
 ### Failing over
 
-When your provider has an outage, a failover mailer sends through a backup. List the mailers it tries, in order, in `bootstrap/app.go`:
+When your provider has an outage, a failover mailer sends through a backup. List the mailers it tries, in order, in your options' [`configure` function](configuration.md#changing-laravels-configuration):
 
 ```go
 // bootstrap/app.go
-func Options() laravel.Options {
-	cfg := config.FromEnv(config.ReadEnv(config.Root()))
+func configure(cfg *config.Config, env *config.Env) {
 	cfg.Mail.Failover = []string{"resend", "ses"}
-
-	return laravel.Options{
-		Config: cfg,
-		// ...
-	}
 }
 ```
 
@@ -254,7 +248,7 @@ templ orderShipped(order models.Order) {
 }
 ```
 
-Mail views render without a request, since email often sends from a job or a command. `urls.Route` and `urls.To` work in them, with URLs rooted at `APP_URL` even when a handler sends the email, and so does `config.From(ctx)`. The helpers that read the request, such as `view.Old`, `view.CSRFField`, and `view.Vite`, panic in a mail view.
+Mail views render without a request, since email often sends from a job or a command. `urls.Route` and `urls.To` work in them, with URLs rooted at `APP_URL` even when a handler sends the email, and so does `config.From(ctx)`. `view.VendorAsset` works too, so a package's mail may link its own images. The helpers that read the request, such as `view.Old` and `view.CSRFField`, panic in a mail view.
 
 To show your logo in the header, set `MAIL_LOGO_URL` to a public URL. Use a PNG 64 pixels tall and at most 400 pixels wide, because Gmail and Outlook don't show SVG images.
 
@@ -405,7 +399,7 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
-`Send` renders the email before anything reaches the provider, so a view that fails to render, an invalid address, or an email without recipients fails in the code that sends. It returns once the provider has accepted the email, and returns the provider's error when it doesn't. A failed send isn't retried, so a handler that must not lose the email may try again, or keep a record of it to send later.
+`Send` renders the email before anything reaches the provider, so a view that fails to render, an invalid address, or an email without recipients fails in the code that sends. It returns once the provider has accepted the email, and returns the provider's error when it doesn't. A failed send isn't retried, so for email that must arrive, [queue it](#queueing-mail) instead.
 
 A [queued job](queues.md), a [command](console.md), or a function deeper in your application sends the same way, with the `ctx` it received. Code that runs outside a request links to `APP_URL`.
 
@@ -434,7 +428,7 @@ A mailable may name recipients of its own, in its message's `To`, `CC`, and `BCC
 <a name="queueing-mail"></a>
 ### Queueing mail
 
-`Send` makes the handler wait for the provider, which usually takes a few hundred milliseconds, and a failed send isn't retried. To answer the visitor straight away and let a [queue worker](queues.md#running-the-worker) send the email, call `Queue` in place of `Send`:
+`Send` makes the handler wait for the provider, which usually takes a few hundred milliseconds, and a failed send isn't retried. To answer the visitor first and let a [queue worker](queues.md#running-the-worker) send the email, call `Queue` in place of `Send`:
 
 ```go
 if err := mail.To(customer).Queue(r, mails.OrderShipped{Order: order}); err != nil {
@@ -455,7 +449,7 @@ err := mail.To(customer).
 	Queue(r, mails.OrderShipped{Order: order})
 ```
 
-`Send` ignores all three, and sends straight away.
+`Send` ignores all three, and sends at once.
 
 <a name="sending-in-the-background"></a>
 <a name="sending-after-the-response"></a>
@@ -476,7 +470,7 @@ Laravel reports a failed send, and the server waits for the email when it shuts 
 <a name="sending-after-a-commit"></a>
 ### Sending after a commit
 
-An email about data that you write in a [transaction](database.md#transactions) should only send once the transaction commits, so a rollback doesn't tell the customer about an order that doesn't exist. Send it from `db.AfterCommit`, which waits for the commit and drops the email on a rollback:
+An email about data that you write in a [transaction](database.md#transactions) should only go out once the transaction commits, so a rollback doesn't tell the customer about an order that doesn't exist. `Queue` already waits when you pass it the transaction's `ctx`: the job joins the queue at the commit, and a rollback drops it. `Send` doesn't wait, so send from `db.AfterCommit`, which holds the function until the commit and drops it on a rollback:
 
 ```go
 err := db.Transaction(r, func(ctx context.Context) error {
@@ -630,7 +624,6 @@ func Options() laravel.Options {
 	env := config.ReadEnv(config.Root())
 
 	return laravel.Options{
-		Config: config.FromEnv(env),
 		Mailers: map[string]mail.Transport{
 			"postmark": mails.Postmark{Token: env.String("POSTMARK_TOKEN", "")},
 		},
@@ -695,7 +688,7 @@ The fake's assertions take the mailable's type, and an optional function that re
 
 The email has the fields a transport reads, such as `Subject`, `HTML`, `Text`, and `Attachments`, and `HasTo`, `HasCC`, and `HasBCC` to check recipients. When an assertion fails, the test shows each email that was sent.
 
-The fake records queued email in place of queueing it, so the test needs no worker. The match function of `AssertQueued` receives a `mail.QueuedEmail`, which is the rendered email with the `Mailer`, `Connection`, `Queue`, and `Delay` it was queued with. An empty `Connection` or `Queue` means the default:
+The fake records queued email in place of queueing it, so the test needs no worker. Email queued inside a transaction is recorded at the commit, and a rollback drops it, as the queue would. The match function of `AssertQueued` receives a `mail.QueuedEmail`, which is the rendered email with the `Mailer`, `Connection`, `Queue`, and `Delay` it was queued with. An empty `Connection` or `Queue` means the default:
 
 ```go
 emails.AssertQueued(func(m mails.OrderShipped, email mail.QueuedEmail) bool {

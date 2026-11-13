@@ -25,6 +25,7 @@ import (
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -274,16 +275,27 @@ func TestViewsLoadTheViteBuild(t *testing.T) {
 	t.Chdir(dir)
 	options := viewApp(false)
 
-	laraveltest.New(t, options).Get("/assets").AssertOK().AssertSee("<!-- Vite manifest not found -->")
+	client := laraveltest.New(t, options)
+	client.Get("/assets").AssertOK().AssertSee("<!-- Vite manifest not found -->")
+	if url, err := view.ViteAsset(client.Context(), "resources/images/logo.png"); url != "" || err != nil {
+		t.Errorf("without a build, ViteAsset returned %q, %v, want no URL and no error", url, err)
+	}
 
-	manifest := `{"resources/js/app.tsx": {"file": "assets/app-4f2a.js"}}`
+	manifest := `{"resources/js/app.tsx": {"file": "assets/app-4f2a.js"}, "resources/images/logo.png": {"file": "assets/logo-9c1b.png"}}`
 	if err := os.WriteFile(filepath.Join(dir, "public", "build", ".vite", "manifest.json"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// A new application, since outside debug mode the first answer is kept.
-	laraveltest.New(t, options).Get("/assets").AssertOK().
+	client = laraveltest.New(t, options)
+	client.Get("/assets").AssertOK().
 		AssertSee(`<script type="module" src="/build/assets/app-4f2a.js"></script>`).
 		AssertDontSee("EventSource")
+	if url, err := view.ViteAsset(client.Context(), "resources/images/logo.png"); url != "/build/assets/logo-9c1b.png" || err != nil {
+		t.Errorf("ViteAsset returned %q, %v, want the build's copy", url, err)
+	}
+	if _, err := view.ViteAsset(client.Context(), "resources/images/missing.png"); err == nil {
+		t.Error("for a file the build doesn't have, ViteAsset returned no error")
+	}
 }
 
 func TestPagesReloadWhenTheApplicationOrATemplTextChanges(t *testing.T) {

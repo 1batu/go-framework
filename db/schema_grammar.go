@@ -123,7 +123,7 @@ func (b *Blueprint) primaryKey() *Index {
 	return nil
 }
 
-// alterSQL returns the statements for one command of [Schema.Alter] on
+// alterSQL returns the statements for one command of [SchemaBuilder.Alter] on
 // PostgreSQL, MySQL, and MariaDB, and for the commands SQLite makes in
 // place.
 func (b *Blueprint) alterSQL(command *schemaCommand) ([]string, error) {

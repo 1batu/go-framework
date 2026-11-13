@@ -940,13 +940,14 @@ import (
 	"context"
 	"time"
 
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/validation"
 )
 
 type ValidCoupon struct{}
 
 func (ValidCoupon) Validate(ctx context.Context, field validation.Field) error {
-	exists, err := field.DB().Table("coupons").
+	exists, err := db.Table("coupons").
 		Where("code", "=", field.String()).
 		Where("expires_at", ">", time.Now()).
 		Exists(ctx)
@@ -961,7 +962,7 @@ func (ValidCoupon) Validate(ctx context.Context, field validation.Field) error {
 }
 ```
 
-`field.DB()` is the request's database, and `ctx` is the request's context. Use the rule in a form's rules like a built-in one, as in `"coupon": {rule.Required, rules.ValidCoupon{}}`.
+`ctx` is the request's context, so `db.Table` queries the request's database, inside its transaction when it has one. Use the rule in a form's rules like a built-in one, as in `"coupon": {rule.Required, rules.ValidCoupon{}}`.
 
 For a check that only one form needs, `rule.Func` turns a function into a rule:
 

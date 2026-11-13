@@ -51,7 +51,7 @@ import (
 )
 
 func createPostsTable(ctx context.Context) error {
-	return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+	return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
 		table.ID()
 		table.ForeignID("user_id").Constrained().CascadeOnDelete()
 		table.String("title")
@@ -63,9 +63,9 @@ func createPostsTable(ctx context.Context) error {
 }
 ```
 
-The schema builder guide covers every column type, index, and foreign key you can add. A migration may also run SQL with `tx.Exec`, or read and write rows with [`db.Table`](queries.md) or [models](models.md), such as to fill in a new column for existing rows. Its `ctx` is in `tx`, so they run in the migration's transaction.
+The schema builder guide covers every column type, index, and foreign key you can add. A migration may also run SQL with `db.Exec`, or read and write rows with [`db.Table`](queries.md) or [models](models.md), such as to fill in a new column for existing rows. The migration's `ctx` carries its transaction, so the schema builder, queries, and model writes that run with `ctx` all join it.
 
-`tx` is a transaction, and Laravel records the migration in that same transaction. On PostgreSQL and SQLite, a failed migration leaves neither its changes nor its record behind, so you can fix the migration and run it again.
+Laravel records the migration in that same transaction. On PostgreSQL and SQLite, a failed migration leaves neither its changes nor its record behind, so you can fix the migration and run it again.
 
 MySQL and MariaDB commit the transaction when they run a statement that changes a table, such as `CREATE TABLE`. On those databases, a failed migration can leave its earlier changes behind for you to undo by hand, so give each table change its own migration.
 
@@ -77,7 +77,7 @@ Migrations only run forward. There's no `down` function and no command that roll
 ```go
 // database/migrations/2026_11_12_090000_drop_posts_published_at.go
 func dropPostsPublishedAt(ctx context.Context) error {
-	return tx.Schema().Alter(ctx, "posts", func(table *db.Blueprint) {
+	return db.Schema(ctx).Alter(ctx, "posts", func(table *db.Blueprint) {
 		table.DropColumn("published_at")
 	})
 }
@@ -98,17 +98,17 @@ var All = []db.Migration{
 }
 ```
 
-Its function then gets the connection pool instead of a transaction:
+Its `ctx` then carries the connection pool, not a transaction:
 
 ```go
 // database/migrations/2026_11_10_160000_index_posts_slug.go
 func indexPostsSlug(ctx context.Context) error {
 	// A failed concurrent build leaves an invalid index behind, so drop it before trying again.
-	if _, err := tx.Exec(ctx, "drop index concurrently if exists posts_slug_index"); err != nil {
+	if _, err := db.Exec(ctx, "drop index concurrently if exists posts_slug_index"); err != nil {
 		return err
 	}
 
-	return tx.Schema().Alter(ctx, "posts", func(table *db.Blueprint) {
+	return db.Schema(ctx).Alter(ctx, "posts", func(table *db.Blueprint) {
 		table.Index("slug").Online()
 	})
 }
@@ -125,12 +125,12 @@ Most applications run on one database and can skip this section. A package's mig
 // database/migrations/2026_11_11_090000_index_published_posts.go
 func indexPublishedPosts(ctx context.Context) error {
 	sql := "create index posts_published_at_index on posts (published_at) where published_at is not null"
-	if dialect := tx.Dialect(); dialect == db.MySQL || dialect == db.MariaDB {
+	if dialect := db.From(ctx).Dialect(); dialect == db.MySQL || dialect == db.MariaDB {
 		// MySQL and MariaDB have no partial indexes, so they index every row.
 		sql = "create index posts_published_at_index on posts (published_at)"
 	}
 
-	_, err := tx.Exec(ctx, sql)
+	_, err := db.Exec(ctx, sql)
 
 	return err
 }
@@ -147,7 +147,7 @@ go run . migrate
 
 `migrate` creates the `migrations` table the first time, then runs the pending migrations in name order. If a migration fails, `migrate` stops and prints the database's error with the SQL that caused it. The migrations before it stay applied, so once you fix the failing migration, run `migrate` again to run the rest.
 
-When several servers deploy at once, each runs `migrate` safely: the command locks the database while it runs, so each migration runs only once.
+When several servers deploy at once, each may run `migrate`. The command locks the database while it runs, so each migration runs only once.
 
 <a name="creating-a-missing-database"></a>
 ### Creating a missing database
@@ -194,7 +194,7 @@ Migrations run on the default database, the one that `DATABASE_URL` names. When 
 go run . migrate --database reporting
 ```
 
-The command runs every migration in `All` on that connection, and keeps its own `migrations` table there, so each database records which migrations it has run. A migration runs on the `tx` it receives, so it changes whichever database the command chose.
+The command runs every migration in `All` on that connection, and keeps its own `migrations` table there, so each database records which migrations it has run. A migration runs on the connection its `ctx` carries, so it changes whichever database the command chose.
 
 <a name="running-migrations-in-production"></a>
 ### Running migrations in production

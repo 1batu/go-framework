@@ -37,19 +37,12 @@ Files live on named disks. Each disk is a directory on your server or a bucket i
 | `public` | In `storage/app/public` | Anyone, from `/storage` |
 | `s3` | In the bucket that the `AWS_*` variables configure. It's there once you set `AWS_BUCKET` | Whoever your bucket's policy allows |
 
-`config.Filesystems.Disks` holds the disks, by name, and you may add disks of your own to it. Build the configuration in `bootstrap/app.go`. A local disk's root is relative to your application's [base path](configuration.md#the-base-path):
+`config.Filesystems.Disks` holds the disks, by name, and you may add disks of your own to it in your options' [`configure` function](configuration.md#changing-laravels-configuration), which Laravel runs for your application and its tests. A local disk's root is relative to your application's [base path](configuration.md#the-base-path):
 
 ```go
 // bootstrap/app.go
-func Options() laravel.Options {
-	env := config.ReadEnv(config.Root())
-	cfg := config.FromEnv(env)
+func configure(cfg *config.Config, env *config.Env) {
 	cfg.Filesystems.Disks["documents"] = config.LocalDisk{Root: "storage/app/documents"}
-
-	return laravel.Options{
-		Config: cfg,
-		// ...
-	}
 }
 ```
 
@@ -94,22 +87,9 @@ AWS_URL=https://cdn.example.com
 
 `AWS_URL` is the start of the disk's [public URLs](#file-urls), such as your CDN's URL. Your bucket's policy decides who may download its files. Laravel never changes a file's permissions, so a public URL to a file in a private bucket doesn't make the file downloadable.
 
-For Cloudflare R2, create an API token with access to the bucket, and use your account's endpoint. R2 takes the region `auto`:
+For Cloudflare R2, set `AWS_ENDPOINT` to your account's endpoint, `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, and `AWS_DEFAULT_REGION` to `auto`.
 
-```ini
-FILESYSTEM_DISK=s3
-
-AWS_ACCESS_KEY_ID=your-r2-access-key-id
-AWS_SECRET_ACCESS_KEY=your-r2-secret-access-key
-AWS_DEFAULT_REGION=auto
-AWS_BUCKET=your-bucket
-AWS_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
-AWS_URL=https://pub-<HASH>.r2.dev
-```
-
-Set `AWS_URL` to the bucket's public URL, its `r2.dev` address or a custom domain you've connected, so `URL` returns links that browsers can open. [Temporary URLs](#temporary-urls) are signed for R2's API, so they point at the `AWS_ENDPOINT` host rather than `AWS_URL`, and they work on a private bucket. To let browsers upload to a `TemporaryUploadURL`, add a CORS rule to the bucket in Cloudflare's dashboard that allows `PUT` from your application's origin, with the `Content-Type` header.
-
-To add another S3 disk, such as a second bucket, add a `config.S3Disk` in `bootstrap/app.go`, and read its keys from the `env` that your configuration came from:
+To add another S3 disk, such as a second bucket, add a `config.S3Disk` in your options' [`configure` function](configuration.md#changing-laravels-configuration), and read its keys from its `env`:
 
 ```go
 cfg.Filesystems.Disks["documents"] = config.S3Disk{
@@ -126,24 +106,16 @@ cfg.Filesystems.Disks["documents"] = config.S3Disk{
 <a name="aws-credentials"></a>
 #### AWS credentials
 
-Long-lived access keys in `.env` work, but on AWS you'll usually give the server an IAM role instead, so there's no secret to copy around or rotate. When a disk has no keys, Laravel looks for credentials where the AWS command line tool does, in this order:
+Long-lived access keys in `.env` work, but on AWS you'll usually give the server an IAM role instead, so there's no secret to copy around or rotate. When a disk has no keys, Laravel finds credentials where the AWS command line tool does: the `AWS_*` environment variables, the profile that `AWS_PROFILE` names, and the role that EC2, ECS, or EKS gives the server. On those platforms, attaching the role is the only step, and Laravel refreshes the role's temporary credentials before they expire.
 
-1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the environment, with `AWS_SESSION_TOKEN` for temporary credentials.
-2. The profile that `AWS_PROFILE` names in `~/.aws/config` and `~/.aws/credentials`, or the `default` profile. The profile may hold keys, assume a role with `role_arn`, use a login from `aws sso login`, or run a `credential_process`.
-3. A web identity token from `AWS_WEB_IDENTITY_TOKEN_FILE` and `AWS_ROLE_ARN`, which EKS gives pods that use IAM roles for service accounts.
-4. The ECS container credentials endpoint, which ECS tasks and EKS Pod Identity provide.
-5. The EC2 instance metadata service, for the instance's IAM role.
-
-On EC2, ECS, and EKS, the platform sets all of this up, so attaching the role is the only step. On your own machine, `AWS_PROFILE` lets you work as a profile you already use with the AWS command line tool:
+On your own machine, `AWS_PROFILE` lets you work as a profile you already use with the AWS command line tool, including one you log in to with `aws sso login`:
 
 ```ini
 AWS_PROFILE=acme-staging
 AWS_BUCKET=acme-staging-uploads
 ```
 
-Laravel refreshes temporary credentials before they expire, including a login from `aws sso login`. When it finds no credentials, or your SSO session has ended, the disk's operations fail with an error that says where it looked or tells you to log in again. The application still starts, so a machine that never uses S3 needn't have credentials. A profile that needs an MFA code can't sign a server's requests.
-
-The region works the same way. `AWS_DEFAULT_REGION` sets it when you give it one. Otherwise, Laravel looks where the AWS command line tool does: `AWS_REGION`, then the `region` in the profile, then the EC2 instance metadata service, for the instance's own region. Without any of them, the region is `us-east-1`. A disk with an `AWS_ENDPOINT`, such as R2 or MinIO, isn't on AWS, so Laravel never asks the metadata service for its region.
+When Laravel finds no credentials, or your SSO session has ended, the disk's operations fail with an error that says where it looked or tells you to log in again. The application still starts, so a machine that never uses S3 needn't have credentials. Without `AWS_DEFAULT_REGION`, Laravel finds the region the same way, and uses `us-east-1` when nothing sets one.
 
 <a name="read-through-disks"></a>
 ### Read-through disks
@@ -340,32 +312,25 @@ err := storage.From(r).Put(r, "reports/monthly.csv", []byte("name,total\nTaylor,
 <a name="streaming-large-files"></a>
 ### Streaming large files
 
-`Put` holds the whole file in memory. For a large file, such as a video or a database export, use `WriteStream`, which writes what an `io.Reader` reads as it arrives, so the file never has to fit in memory. This command saves a large export from a partner's API to S3:
+`Put` holds the whole file in memory. For a large file, such as a video or a database export, use `WriteStream`, which writes what an `io.Reader` reads as it arrives, so the file never has to fit in memory. This function, which an import command calls, [streams](http-client.md#streaming-responses) a large export from a partner's API to S3:
 
 ```go
 package commands
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 
+	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/storage"
 )
 
 func importOrders(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://partner.example.com/exports/orders.csv", nil)
-	if err != nil {
-		return err
-	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := httpclient.EnsureSuccessful().Stream(ctx, http.MethodGet, "https://partner.example.com/exports/orders.csv")
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("the partner answered %s", res.Status)
-	}
 
 	return storage.From(ctx).Disk("s3").WriteStream(ctx, "exports/orders.csv", res.Body)
 }
@@ -447,6 +412,7 @@ import (
 	"net/http"
 
 	"github.com/laravel/go-framework/storage"
+	"github.com/laravel/go-framework/web"
 )
 
 func UpdateFor(r *web.Request) *web.Response {

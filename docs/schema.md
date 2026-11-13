@@ -27,7 +27,7 @@
 
 Each database spells `CREATE TABLE` and `ALTER TABLE` a little differently, so a table written in SQL for PostgreSQL may not run on the SQLite database on a teammate's laptop. The schema builder lets you describe a table once in Go, and Laravel writes the SQL for your database, so the same code runs on PostgreSQL, MySQL, MariaDB, and SQLite.
 
-You'll use it in [migrations](migrations.md) most of the time. Call `Schema()` on the migration's transaction, and pass `Create` a function that describes the table:
+You'll use it in [migrations](migrations.md) most of the time. `db.Schema(ctx)` returns the schema builder for the transaction that a migration's `ctx` carries. Pass its `Create` a function that describes the table:
 
 ```go
 // database/migrations/2026_11_10_120000_create_posts_table.go
@@ -40,7 +40,7 @@ import (
 )
 
 func createPostsTable(ctx context.Context) error {
-	return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+	return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
 		table.ID()
 		table.ForeignID("user_id").Constrained().CascadeOnDelete()
 		table.String("title")
@@ -54,15 +54,7 @@ func createPostsTable(ctx context.Context) error {
 }
 ```
 
-The other examples on this page go in a migration function like this one, where `tx` is the migration's transaction. Each method of `Schema` runs its change when you call it and returns an error, so check each one:
-
-```go
-if err := tx.Schema().DropIfExists(ctx, "drafts"); err != nil {
-	return err
-}
-
-return tx.Schema().Rename(ctx, "articles", "posts")
-```
+The other examples on this page go in a migration function like this one. Each method of `Schema` runs its change as soon as you call it, and returns an error.
 
 <a name="tables"></a>
 ## Tables
@@ -73,7 +65,7 @@ return tx.Schema().Rename(ctx, "articles", "posts")
 `Create` takes the table's name and a function. The function receives a `*db.Blueprint` and adds the table's columns, indexes, and foreign keys to it:
 
 ```go
-return tx.Schema().Create(ctx, "flights", func(table *db.Blueprint) {
+return db.Schema(ctx).Create(ctx, "flights", func(table *db.Blueprint) {
 	table.ID()
 	table.String("name")
 	table.String("airline")
@@ -87,7 +79,7 @@ return tx.Schema().Create(ctx, "flights", func(table *db.Blueprint) {
 To change a table that already exists, call `Alter` with the same kind of function. `Alter` adds each column you define to the table, and methods such as `RenameColumn` and `DropColumn` change what the table already has:
 
 ```go
-return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
+return db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
 	table.Integer("votes").Default(0)
 	table.RenameColumn("bio", "about")
 	table.DropColumn("legacy_flags")
@@ -99,17 +91,17 @@ SQLite can't change or drop a column, or add a foreign key, in place, so Laravel
 <a name="renaming-and-dropping-tables"></a>
 ### Renaming and dropping tables
 
-`Rename` gives a table a new name, and `Drop` deletes it with its rows:
+`Rename` gives a table a new name, and `Drop` deletes a table with its rows. When a migration makes several changes, check each one's error before you make the next:
 
 ```go
-if err := tx.Schema().Rename(ctx, "posts", "articles"); err != nil {
+if err := db.Schema(ctx).Rename(ctx, "articles", "posts"); err != nil {
 	return err
 }
 
-return tx.Schema().Drop(ctx, "articles")
+return db.Schema(ctx).DropIfExists(ctx, "drafts")
 ```
 
-`Drop` fails when the table doesn't exist, and `DropIfExists` doesn't. A renamed table's indexes and foreign keys keep the names they had, such as `posts_user_id_foreign`, so drop them by those names afterward.
+`Drop` fails when the table doesn't exist, and `DropIfExists` doesn't. A renamed table's indexes and foreign keys keep the names they had, such as `articles_user_id_foreign`, so drop them by those names afterward.
 
 <a name="table-options"></a>
 ### Table options
@@ -182,7 +174,7 @@ A nullable column reads into a pointer to its type, such as `*string` or `*time.
 Columns are `not null` unless you say otherwise. Modifiers chain onto a column to change it:
 
 ```go
-return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
+return db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
 	table.String("nickname").Length(50).Nullable().Comment("Shown next to posts")
 })
 ```
@@ -211,7 +203,7 @@ return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 A default fills a column when an insert leaves it out. `.Default` takes a string, a number, a bool, or an expression from `db.Raw`. Laravel writes a string, number, or bool as a quoted literal for each database. It copies an expression into the SQL as you wrote it, so write one that runs on each of your databases:
 
 ```go
-return tx.Schema().Create(ctx, "flights", func(table *db.Blueprint) {
+return db.Schema(ctx).Create(ctx, "flights", func(table *db.Blueprint) {
 	table.ID()
 	table.String("status").Default("scheduled")
 	table.Integer("seats").Default(180)
@@ -230,7 +222,7 @@ MySQL needs an expression default in parentheses, as `(current_date)` is here. P
 A generated column computes its value from other columns. Pass the SQL expression to `StoredAs` or `VirtualAs`:
 
 ```go
-return tx.Schema().Create(ctx, "line_items", func(table *db.Blueprint) {
+return db.Schema(ctx).Create(ctx, "line_items", func(table *db.Blueprint) {
 	table.ID()
 	table.Integer("price")
 	table.Integer("quantity")
@@ -246,7 +238,7 @@ return tx.Schema().Create(ctx, "line_items", func(table *db.Blueprint) {
 To change an existing column, define it again in `Alter` and end with `.Change()`:
 
 ```go
-return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
+return db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
 	table.String("name").Length(100).Nullable().Change()
 })
 ```
@@ -265,7 +257,7 @@ table.Date("birthday").Change().Using("birthday::date")
 Rename and drop columns in `Alter`:
 
 ```go
-return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
+return db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
 	table.RenameColumn("bio", "about")
 	table.DropColumn("legacy_flags", "legacy_notes")
 })
@@ -282,7 +274,7 @@ return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 An index lets the database find rows without reading the whole table, and a unique index also refuses a second row with the same value. Add an index on one column with a modifier, or on several columns with a blueprint method:
 
 ```go
-return tx.Schema().Create(ctx, "users", func(table *db.Blueprint) {
+return db.Schema(ctx).Create(ctx, "users", func(table *db.Blueprint) {
 	table.ID()
 	table.String("email").Unique()
 	table.ForeignID("team_id")
@@ -323,7 +315,7 @@ On PostgreSQL, building an index blocks writes to the table until the index is b
 Drop an index by its name:
 
 ```go
-return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
+return db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
 	table.DropUnique("users_email_unique")
 	table.DropIndex("users_team_id_created_at_index")
 	table.RenameIndex("users_name_index", "users_display_name_index")
@@ -338,7 +330,7 @@ Use `DropUnique` for a unique index, `DropFullText`, `DropSpatialIndex`, and `Dr
 A foreign key makes the database check that a row's key refers to a row that exists. `Constrained` adds one to a key column, and finds the table from the column's name, so `user_id` references `id` on `users`:
 
 ```go
-return tx.Schema().Create(ctx, "posts", func(table *db.Blueprint) {
+return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
 	table.ID()
 	table.ForeignID("user_id").Constrained().CascadeOnDelete()
 })
@@ -371,7 +363,7 @@ table.DropConstrainedForeignID("author_id")
 <a name="turning-foreign-key-checks-off"></a>
 ### Turning foreign key checks off
 
-When you clear or seed tables, foreign keys can force an awkward order: you must delete the comments before the posts they belong to. `WithoutForeignKeyConstraints` runs your work in a transaction with the checks off, and turns them back on when the transaction ends, even if the work fails. Call it on the schema of the context's database, such as in a [seeder](seeding.md) or a console command:
+When you clear or seed tables, foreign keys decide the order for you, so you must delete the comments before the posts they belong to. `WithoutForeignKeyConstraints` runs your work in a transaction with the checks off, and turns them back on when the transaction ends, even if the work fails. In a [seeder](seeding.md) or a console command, call it on the schema of the context's database, which `db.From(ctx)` returns:
 
 ```go
 err := db.From(ctx).Schema().WithoutForeignKeyConstraints(ctx, func(ctx context.Context) error {
@@ -380,11 +372,12 @@ err := db.From(ctx).Schema().WithoutForeignKeyConstraints(ctx, func(ctx context.
 	}
 
 	_, err := db.Table("comments").Delete(ctx)
+
 	return err
 })
 ```
 
-Run the queries inside with the function's `ctx`, since the checks are off only on the transaction's connection. On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it delays only the checks of foreign keys created with `.Deferrable()` until the commit:
+Run the queries inside with the function's `ctx`, because the checks are off only on the transaction's connection. On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it delays only the checks of foreign keys created with `.Deferrable()` until the commit:
 
 ```go
 table.ForeignID("post_id").Constrained().Deferrable()
@@ -396,7 +389,7 @@ table.ForeignID("post_id").Constrained().Deferrable()
 A check constraint is a condition every row must meet, such as a price that's never negative. The database refuses an insert or an update that breaks it, whichever code writes the row. Give the check a name, and write its condition in SQL:
 
 ```go
-return tx.Schema().Create(ctx, "products", func(table *db.Blueprint) {
+return db.Schema(ctx).Create(ctx, "products", func(table *db.Blueprint) {
 	table.ID()
 	table.Decimal("price", 8, 2)
 	table.Check("products_price_check", "price >= 0")
@@ -412,11 +405,11 @@ A vector column stores an embedding for [vector similarity](queries.md#vector-si
 
 ```go
 func createDocumentsTable(ctx context.Context) error {
-	if err := tx.Schema().EnsureVectorExtension(ctx); err != nil {
+	if err := db.Schema(ctx).EnsureVectorExtension(ctx); err != nil {
 		return err
 	}
 
-	return tx.Schema().Create(ctx, "documents", func(table *db.Blueprint) {
+	return db.Schema(ctx).Create(ctx, "documents", func(table *db.Blueprint) {
 		table.ID()
 		table.String("title")
 		table.Vector("embedding", 1536).Index()
@@ -432,12 +425,12 @@ func createDocumentsTable(ctx context.Context) error {
 Sometimes a migration needs to know what's already there. `HasTable` and `HasColumn` read the database's current schema:
 
 ```go
-has, err := tx.Schema().HasColumn(ctx, "users", "email")
+has, err := db.Schema(ctx).HasColumn(ctx, "users", "email")
 if err != nil {
 	return err
 }
 if !has {
-	return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
+	return db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
 		table.String("email").Nullable()
 	})
 }
@@ -457,7 +450,7 @@ These methods read more of the schema:
 | `Types(ctx)` | A PostgreSQL database's own types, such as its enums |
 
 ```go
-indexed, err := tx.Schema().HasIndex(ctx, "orders", "user_id", "created_at")
+indexed, err := db.Schema(ctx).HasIndex(ctx, "orders", "user_id", "created_at")
 ```
 
 Column types and defaults come back as each database reports them, so they differ between databases.

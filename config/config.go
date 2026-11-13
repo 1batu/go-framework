@@ -1,15 +1,18 @@
 // Package config holds an application's configuration.
 //
-// A [Config] has a section for each part of the framework. Its settings come
-// from environment variables and the application's .env file. To read your
-// own variables alongside the framework's, read the environment once with
-// [ReadEnv] in the [Root] directory, and build both from it:
+// A [Config] has a section for each part of the framework. Laravel builds it
+// once, from environment variables and the application's .env file, when it
+// builds the application, and code reads it with [From] from the context it
+// receives:
 //
-//	env := config.ReadEnv(config.Root())
-//	cfg := config.FromEnv(env)
-//	stripeKey := env.String("STRIPE_KEY", "")
-//	if err := env.Err(); err != nil {
-//		log.Fatal(err)
+//	debug := config.From(ctx).App.Debug
+//
+// An application reads settings of its own from the [Env] that Laravel passes
+// to the constructor of its services. The application doesn't start when one
+// of those variables holds a value that Env can't read:
+//
+//	func New(env *config.Env, app *laravel.App) Services {
+//		return Services{Billing: billing.NewClient(env.String("STRIPE_KEY", ""))}
 //	}
 package config
 
@@ -27,7 +30,8 @@ import (
 	"github.com/laravel/go-framework/internal/scope"
 )
 
-// Config is an application's configuration.
+// Config is an application's configuration. Every request shares it, so
+// treat it as read-only once the application is built.
 type Config struct {
 	App      App
 	Server   Server
