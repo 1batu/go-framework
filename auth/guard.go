@@ -541,8 +541,10 @@ func CheckPassword(r *web.Request, password string) (bool, error) {
 
 // UpdatePassword hashes password and stores it as the logged-in user's.
 // The user stays logged in on this device, and every other session and
-// remember cookie stops working. With the same password, it logs the user
-// out of their other devices. A guest gets [ErrUnauthenticated].
+// remember cookie stops working. A session store that finds a user's
+// sessions, such as the database driver's, also deletes their other
+// sessions. With the same password, it logs the user out of their other
+// devices. A guest gets [ErrUnauthenticated].
 func UpdatePassword(r *web.Request, password string) error {
 	return currentOf(r.Context()).updatePassword(r.Context(), password)
 }

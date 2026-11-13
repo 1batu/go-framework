@@ -88,7 +88,7 @@ import (
 	"github.com/laravel/go-framework/db"
 )
 
-func addSocialLoginToUsersTable(ctx context.Context) error {
+func addSocialLoginToUsersTable(ctx context.Context, tx *db.DB) error {
 	return tx.Schema().Alter(ctx, "users", func(table *db.Blueprint) {
 		table.String("password").Nullable().Change()
 		table.String("provider").Nullable()
@@ -158,7 +158,7 @@ func Redirect(r *web.Request) *web.Response {
 
 `social.Redirect` accepts `google`, `github`, and `microsoft`, so a request for any other provider gets a `404`. A provider whose client ID and secret you haven't set gets a `404` too, and a warning in your log names the variables to set.
 
-Link to the redirect route from your login page. Inertia's `<Link>` works as well as a plain `<a>` tag. For a `<Link>` visit, `social.Redirect` tells Inertia to leave your application with a full page load, since a background request can't follow the redirect to the provider:
+Link to the redirect route from your login page, with Inertia's `<Link>` or a plain `<a>` tag. `social.Redirect` tells Inertia to leave your application with a full page load:
 
 ```tsx
 import { Link } from "@inertiajs/react";
@@ -177,6 +177,7 @@ package sociallogin
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"errors"
 	"time"
@@ -214,8 +215,7 @@ func Callback(r *web.Request) *web.Response {
 	return auth.RedirectIntended("/dashboard")
 }
 
-func findOrCreateUser(r *web.Request, profile *social.Profile) (*models.User, error) {
-	ctx := r.Context()
+func findOrCreateUser(ctx context.Context, profile *social.Profile) (*models.User, error) {
 	provider := string(profile.Provider)
 
 	linked, err := model.Query[models.User]().Where("provider", "=", provider).Where("provider_id", "=", profile.ID).First(ctx)
@@ -266,9 +266,9 @@ The provider confirmed the new user's email address, so the handler marks it ver
 
 Someone who signed up with a password may later click **Continue with Google**. The handler above finds their account by email address, links it to their Google account, and logs them in.
 
-Before it links an account whose email address your application never verified, the handler removes the account's password. Without that step, an attacker could sign up with someone else's address and a password of their choosing, wait for the address's owner to log in with Google, and then log in to the owner's account with that password. Removing the password also logs out every session and remember cookie made with it. The provider just proved who owns the address, so the handler marks it verified. If the owner wants a password, they can set one with a [password reset](passwords.md).
+Before it links an account whose email address your application never verified, the handler removes the account's password and marks the address verified. Otherwise, someone could sign up with another person's address and a password of their own, and keep using that password after the address's owner links their Google account. Removing the password also logs out every session and remember cookie made with it. If the owner wants a password, they can set one with a [password reset](passwords.md).
 
-Only link accounts by an email address that `VerifiedEmail` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's. For example, the administrator of any Microsoft organization can give one of their accounts your user's email address. Linking by that address would let them log in as your user.
+Only link accounts by an email address that `VerifiedEmail` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's: the administrator of any Microsoft organization can give one of their accounts your user's address.
 
 When you need the address for something else, such as a contact address, read `profile.Email`. It holds the address even when the provider didn't verify it, and `profile.EmailVerified` says whether the provider did.
 
@@ -287,7 +287,7 @@ if err != nil {
 }
 ```
 
-You may pass the other errors to `web.Fail`. `social.ErrInvalidState`, a `403`, means the callback doesn't belong to a login from this session, such as when someone opens an old callback URL again. A `*social.ProviderError`, a `502`, means the provider failed or sent a response that Laravel doesn't trust. Laravel reports it, so you'll find the reason in your logs.
+Pass the other errors to `web.Fail`. `social.ErrInvalidState` is a `403` for a callback that doesn't belong to a login from this session, such as an old callback URL opened again. A `*social.ProviderError` is a `502` for a provider that failed, and Laravel reports it, so you'll find the reason in your logs.
 
 <a name="access-scopes-and-optional-parameters"></a>
 ### Access scopes and optional parameters
@@ -325,7 +325,7 @@ Don't put `state`, `scope`, or `redirect_uri` in `Params`. Social login sets the
 | `Token` | `social.Token` | The access token, for calling the provider's API on the user's behalf |
 | `Raw` | `map[string]any` | Everything the provider said about the user |
 
-A field the provider didn't send is empty. The token's `Access` field is the token itself. `Refresh` and `ExpiresAt` are set when the provider sends them, and `Scopes` lists the scopes the user granted. Printing a token hides it, but encoding it as JSON doesn't, so if you call the provider's API later, [encrypt](encryption.md) the token before you store it.
+A field the provider didn't send is empty. The token's `Access` field is the token itself. `Refresh` and `ExpiresAt` are set when the provider sends them, and `Scopes` lists the scopes the user granted. Printing a token hides it, but encoding it as JSON doesn't, so if you call the provider's API later, store the token in an [encrypted column](encryption.md#encrypting-model-columns).
 
 For anything else the provider sends, read `Raw` in your callback. For Google and Microsoft, `Raw` holds the claims of the user's ID token. For GitHub, it holds the response of GitHub's `/user` API, which includes the user's company:
 
@@ -380,16 +380,7 @@ func TestPeopleCanSignUpWithGoogle(t *testing.T) {
 
 The fake client shares its cookies with `client`, so the user it logged in stays logged in for `client`'s requests.
 
-A fake profile's `Raw` is `nil`, so code that reads it, such as the [`hd` check](#restricting-logins-to-your-organization), finds no claims and refuses the user. Give the fake profile the claims the provider would send:
-
-```go
-google := client.FakeSocial(social.Google, &social.Profile{
-	ID:            "google-123",
-	Email:         "taylor@example.com",
-	EmailVerified: true,
-	Raw:           map[string]any{"hd": "example.com"},
-})
-```
+A fake profile's `Raw` is `nil`, so code that reads it, such as the [`hd` check](#restricting-logins-to-your-organization), finds no claims. Give the fake profile the claims the provider would send, as in `Raw: map[string]any{"hd": "example.com"}`.
 
 To test a user who arrives with an unverified email address, leave `EmailVerified` false. To test a user who cancels, use `FakeSocialDenied`. This test expects the callback from [When the user cancels](#when-the-user-cancels), which sends them back to the login page:
 

@@ -4,6 +4,7 @@
 - [Configuration](#configuration)
 - [Basic usage](#basic-usage)
     - [Hashing passwords](#hashing-passwords)
+    - [Storing hashes](#storing-hashes)
     - [Verifying that a password matches a hash](#verifying-that-a-password-matches-a-hash)
     - [Determining if a password needs to be rehashed](#determining-if-a-password-needs-to-be-rehashed)
 
@@ -23,7 +24,7 @@ Most applications rarely call the package directly. [Authentication](authenticat
 BCRYPT_ROUNDS=12
 ```
 
-Tests that use [`laraveltest.Config`](testing.md), as the skeleton's do, hash with 4 rounds to stay fast.
+Tests that use [`laraveltest.New`](testing.md), as the skeleton's do, hash with 4 rounds to stay fast.
 
 <a name="basic-usage"></a>
 ## Basic usage
@@ -31,7 +32,7 @@ Tests that use [`laraveltest.Config`](testing.md), as the skeleton's do, hash wi
 <a name="hashing-passwords"></a>
 ### Hashing passwords
 
-`hash.Make` hashes a password with the rounds that `BCRYPT_ROUNDS` sets. It finds your application's settings in the context, so a handler passes `r`. It returns the hash to store in your users table. This sign-up handler hashes the password from its form and creates the user:
+You may hash a password by calling `hash.Make` with the context and the password. It hashes with the rounds that `BCRYPT_ROUNDS` sets, and returns the hash to store in your users table. This sign-up handler hashes the password from its form and creates the user:
 
 ```go
 package registrations
@@ -80,14 +81,23 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-Code that runs outside a request, such as a [command](console.md) or a [seeder](seeding.md), passes the `ctx` it received: `hash.Make(ctx, password)`.
+A handler passes `r`. A [seeder](seeding.md), a [command](console.md), or a [queued job](queues.md) passes the `ctx` it received: `hash.Make(ctx, "password")`.
 
 <a name="password-length"></a>
 #### Password length
 
 Bcrypt uses only the first 72 bytes of a password, so `Make` refuses a longer one with `hash.ErrTooLong`, which responds with a `422`. Give your password fields `rule.Max(72)`, as above, so a long password fails validation instead, with a message on the field that you can show the user.
 
-Keep the hash out of your pages and JSON responses by tagging the model's field `json:"-"`, as the skeleton's `User` does.
+<a name="storing-hashes"></a>
+### Storing hashes
+
+Store the hash in a `string` field of your user model, and tag it `json:"-"`, as the skeleton's `User` does:
+
+```go
+Password string `json:"-"`
+```
+
+The tag keeps the hash out of every page and JSON response that includes the user.
 
 <a name="verifying-that-a-password-matches-a-hash"></a>
 ### Verifying that a password matches a hash
@@ -114,6 +124,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
 )
 
 if hash.Check(form.Password, user.Password) {
@@ -122,6 +133,7 @@ if hash.Check(form.Password, user.Password) {
 		if err != nil {
 			return web.Fail(err)
 		}
+
 		if err := model.Update(r, &user, db.Values{"password": hashed}); err != nil {
 			return web.Fail(err)
 		}

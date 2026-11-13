@@ -17,7 +17,8 @@ import (
 // a model's table. Write your own to choose who can log in, such as to leave
 // out suspended accounts, and give it to [Session].
 //
-// Find and FindForLogin return nil, nil when no user matches. conn is the
+// Find and FindForLogin return nil, nil when no user matches. Each method
+// receives the request's context, so model queries run on the
 // application's database.
 type Users[U any] interface {
 	// Find returns the user whose ID is id, as text. It loads the logged-in

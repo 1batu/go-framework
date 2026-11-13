@@ -27,9 +27,18 @@ Reset links start with the request's host. The [`TrustHosts`](middleware.md#trus
 <a name="routing"></a>
 ## Routing
 
-A reset needs four routes: two to show the forgot password form and send the link, and two to show the reset form and save the new password. Add them to your `web` routes, behind `RedirectIfAuthenticated`, which sends a user who is already logged in to their home page instead. Name the reset form's route `password.reset`, since the links point to it:
+A reset needs four routes: two to show the forgot password form and send the link, and two to show the reset form and save the new password. Add them to your `routes/web.go`, behind `RedirectIfAuthenticated`, which sends a user who is already logged in to their home page instead. Name the reset form's route `password.reset`, since the links point to it:
 
 ```go
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/routing"
+
+	"app/handlers/passwords"
+)
+
 route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
 	route.Get("/forgot-password", passwords.ShowForgotPassword)
 	route.Post("/forgot-password", passwords.SendResetLink).
@@ -135,7 +144,7 @@ func (NewPassword) Rules() validation.Rules {
 func ShowResetPassword(r *web.Request) *web.Response {
 	return inertia.Render("auth/ResetPassword", inertia.Props{
 		"token": r.PathValue("token"),
-		"email": r.URL.Query().Get("email"),
+		"email": r.Query("email"),
 	})
 }
 
@@ -184,7 +193,7 @@ A user may open a link that has expired, or one they already used. To tell them 
 
 ```go
 func ShowResetPassword(r *web.Request) *web.Response {
-	token, email := r.PathValue("token"), r.URL.Query().Get("email")
+	token, email := r.PathValue("token"), r.Query("email")
 
 	user, err := auth.ValidateResetToken[models.User](r, email, token)
 	if err != nil {

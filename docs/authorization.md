@@ -151,9 +151,18 @@ The wrapper runs before the ability it wraps. It may return `nil` to allow the a
 <a name="abilities-that-query-the-database"></a>
 ### Abilities that query the database
 
-Some decisions need a query. Take the context and the database as arguments, as other code below your handlers does. This ability lets authors delete a post only until someone comments on it:
+Some decisions need a query. Take the context as the policy function's first argument, and run the query with it. This ability lets authors delete a post only until someone comments on it:
 
 ```go
+import (
+	"context"
+
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/model"
+
+	"app/models"
+)
+
 func DeletePost(ctx context.Context, post *models.Post) auth.Ability[models.User] {
 	return func(user *models.User) error {
 		if user.ID != post.UserID {
@@ -173,7 +182,7 @@ func DeletePost(ctx context.Context, post *models.Post) auth.Ability[models.User
 }
 ```
 
-An error that isn't a denial, such as a database outage, fails the request with a server error rather than denying it. A handler passes `r`.
+A handler passes `r`, as in `policies.DeletePost(r, &post)`. An error that isn't a denial, such as a database outage, fails the request with a server error rather than denying it.
 
 <a name="checking-abilities"></a>
 ## Checking abilities
@@ -309,9 +318,23 @@ A hidden button doesn't protect anything, so the handler for the action must sti
 <a name="testing"></a>
 ## Testing
 
-To test a handler's authorization, send requests as different users with [`ActingAs`](authentication.md#testing), and check each response:
+To test a handler's authorization, send requests as different users with [`ActingAs`](authentication.md#testing), and check each response. This test expects the `UpdatePost` ability from [Denying with a message](#denying-with-a-message):
 
 ```go
+package posts_test
+
+import (
+	"strconv"
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/model"
+
+	"app/database/factories"
+	"app/models"
+	"app/tests"
+)
+
 func TestOnlyTheAuthorMayUpdateAPost(t *testing.T) {
 	client := tests.New(t, laraveltest.RefreshDatabase)
 	author := client.Create(factories.User)
