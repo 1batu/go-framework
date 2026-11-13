@@ -270,7 +270,7 @@ Tests that run Redis commands need a Redis server. Point the connection at a dat
 func TestAViewIsCounted(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Redis.Connections["default"] = config.RedisConnection{URL: "redis://127.0.0.1:6379", DB: 15}
-	options := bootstrap.Options()
+	options := bootstrap.Options(services.Services{})
 	options.Config = cfg
 
 	client := laraveltest.New(t, options)

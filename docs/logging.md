@@ -225,9 +225,11 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/web"
+
+	"app/services"
 )
 
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
 
 	return laravel.Options{
@@ -262,6 +264,7 @@ import (
 	"github.com/laravel/go-framework/web"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func TestPlacingAnOrderIsLogged(t *testing.T) {
@@ -271,7 +274,7 @@ func TestPlacingAnOrderIsLogged(t *testing.T) {
 	slog.SetDefault(slog.New(web.LogHandler(slog.NewTextHandler(&logs, nil))))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	laraveltest.New(t, bootstrap.Options()).Post("/orders", nil).AssertCreated()
+	laraveltest.New(t, bootstrap.Options(services.Services{})).Post("/orders", nil).AssertCreated()
 
 	if !strings.Contains(logs.String(), `msg="Order placed."`) {
 		t.Errorf("the order wasn't logged:\n%s", logs.String())

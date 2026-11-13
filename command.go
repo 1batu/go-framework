@@ -24,10 +24,15 @@ import (
 )
 
 // Run builds the application that options describe and runs the command
-// the command line names, as [App.Run] does. It is all that main needs:
+// the command line names, as [App.Run] does. It is all that main needs
+// once it has built the application's options:
 //
 //	func main() {
-//		laravel.Run(bootstrap.Options())
+//		env := config.ReadEnv(config.Root())
+//		options := bootstrap.Options(services.New(env))
+//		options.Env = env
+//
+//		laravel.Run(options)
 //	}
 //
 // When the application can't be built or the command fails, Run prints the

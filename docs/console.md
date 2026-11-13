@@ -80,10 +80,11 @@ import (
 	laravel "github.com/laravel/go-framework"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func main() {
-	app, err := laravel.New(bootstrap.Options())
+	app, err := laravel.New(bootstrap.Options(services.Services{}))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -195,7 +196,7 @@ go run . posts:prune --days=90
 go run . posts:prune --help
 ```
 
-`Run` receives the application, so `app.DB()`, `app.Cache()`, `app.Config()`, and `app.URLs()` give the command what `r.DB()` and the request's other methods give a handler. A command has no HTTP request, so it has no session or cookies. The `*console.Console` writes the command's [output](#writing-output) and asks its [questions](#prompting-for-input).
+`Run` receives the application, so `app.DB()`, `app.Cache()`, `app.Config()`, and `app.URLs()` give the command what `r.DB()` and the request's other methods give a handler. `services.From(app)` returns your application's own [services](structure.md#the-services-directory), such as a payment provider's client. A command has no HTTP request, so it has no session or cookies. The `*console.Console` writes the command's [output](#writing-output) and asks its [questions](#prompting-for-input).
 
 <a name="arguments-and-options"></a>
 ### Arguments and options
@@ -262,7 +263,7 @@ var All = []laravel.Command{
 `bootstrap/app.go` registers the list with `Commands`:
 
 ```go
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	return laravel.Options{
 		Routes:   laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
 		Commands: commands.All,
@@ -541,10 +542,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
+	"app/services"
 )
 
 func TestPruningDeletesOnlyStaleDrafts(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
 
 	err := client.DB().Table("posts").Insert(t.Context(),
 		db.Values{"title": "Old draft", "updated_at": time.Now().AddDate(0, -2, 0)},

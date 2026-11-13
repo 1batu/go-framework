@@ -142,7 +142,7 @@ When your provider has an outage, a failover mailer sends through a backup. List
 
 ```go
 // bootstrap/app.go
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	cfg := config.FromEnv(config.ReadEnv(config.Root()))
 	cfg.Mail.Failover = []string{"resend", "ses"}
 
@@ -627,7 +627,7 @@ Add the transport as a mailer in `Options.Mailers`, under the name `MAIL_MAILER`
 
 ```go
 // bootstrap/app.go
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	env := config.ReadEnv(config.Root())
 
 	return laravel.Options{
@@ -664,11 +664,12 @@ import (
 
 	"app/bootstrap"
 	"app/mails"
+	"app/services"
 )
 
 func TestShippingAnOrderEmailsTheCustomer(t *testing.T) {
 	emails := mailtest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(emails))
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase, laraveltest.Fake(emails))
 
 	// Create the user and the order...
 

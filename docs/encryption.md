@@ -194,11 +194,12 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
+	"app/services"
 	"app/store"
 )
 
 func TestTheGitHubTokenIsStoredEncrypted(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options())
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}))
 	client.Post("/accounts/1/github-token", url.Values{"token": {"ghp_secret"}}).AssertStatus(http.StatusFound)
 
 	encrypter, err := client.App().Encrypter()

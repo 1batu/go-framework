@@ -1,10 +1,13 @@
 package laravel_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -12,6 +15,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/testviews"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
@@ -195,4 +199,103 @@ func stylesheet(page string) string {
 	link, _, _ := strings.Cut(rest, `"`)
 
 	return link
+}
+
+// ledger is a package whose job, and the application's handlers, reach the
+// value it registers as its services.
+type ledger struct {
+	mu      sync.Mutex
+	entries []string
+}
+
+func (l *ledger) Register(app *laravel.Registrar) error {
+	app.Services(l)
+	app.Jobs(ledgerJob{})
+
+	return nil
+}
+
+func (l *ledger) add(entry string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries = append(l.entries, entry)
+}
+
+func (l *ledger) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return slices.Clone(l.entries)
+}
+
+// ledgerOf is the package's From.
+func ledgerOf(x interface{ PackageServices() []any }) *ledger {
+	return laravel.ServicesOf[*ledger](x)
+}
+
+// ledgerJob is the package's own job.
+type ledgerJob struct{ Entry string }
+
+func (j ledgerJob) Handle(ctx context.Context, app *laravel.App) error {
+	ledgerOf(app).add(j.Entry)
+	return nil
+}
+
+func TestAPackagesJobsAndTheApplicationsHandlersReachItsServices(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		useQueueTables(t, cfg, conn)
+		l := &ledger{}
+		client := laraveltest.New(t, laravel.Options{
+			Config:   cfg,
+			Drivers:  databaseDrivers,
+			Packages: []laravel.Package{&quotes{}, l},
+			Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+				route.Post("/entries", func(r *web.Request) *web.Response {
+					ledgerOf(r).add("request")
+					if _, err := r.Queue().Dispatch(r.Context(), ledgerJob{Entry: "job"}); err != nil {
+						return web.Fail(err)
+					}
+
+					return web.NoContent()
+				})
+			}},
+		})
+
+		client.PostJSON("/api/entries", nil).AssertNoContent()
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+		if got, want := l.all(), []string{"request", "job"}; !slices.Equal(got, want) {
+			t.Errorf("the ledger has %q, want %q", got, want)
+		}
+	})
+}
+
+func TestPackageMistakesStopTheApplication(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		packages []laravel.Package
+		want     string
+	}{
+		{"nil", []laravel.Package{&quotes{}, nil}, "laravel: Options.Packages[1] is nil: list the value that the package's constructor returns"},
+		{"nil pointer", []laravel.Package{(*ledger)(nil)}, "laravel: Options.Packages[0] is nil"},
+		{"shared services type", []laravel.Package{&ledger{}, &ledger{}}, "laravel: the package *laravel_test.ledger: its services are a *laravel_test.ledger, as another package's are"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := laravel.New(laravel.Options{Config: laraveltest.Config(), Packages: test.packages})
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Errorf("New returned %v, want an error containing %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestServicesOfAPackageThatIsntInstalledPanics(t *testing.T) {
+	app := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}).App()
+	defer func() {
+		want := "laravel: no package registered services of type *laravel_test.ledger: install the package in laravel.Options.Packages"
+		if got := recover(); got != want {
+			t.Errorf("ServicesOf panicked with %v, want %q", got, want)
+		}
+	}()
+	ledgerOf(app)
 }

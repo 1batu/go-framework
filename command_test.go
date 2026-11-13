@@ -340,7 +340,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		stdout, _, err := runCommand(t, app, args...)
 		if err != nil || !strings.HasPrefix(stdout, "Laravel for Go\n\nUsage: app [OPTIONS] <COMMAND>\n") ||
 			!strings.Contains(stdout, "\nOptions:\n  -q, --quiet           Print only errors\n  -v, --verbose         Print more detail\n  -n, --no-interaction  Answer every prompt with its default\n  -h, --help            Print help\n") ||
-			!strings.Contains(stdout, "\n  serve                 Serve the application\n\n cache\n  cache:clear           Clear the application cache\n\n db\n  db:seed               Seed the database with rows\n\n feature\n  feature:purge         Purge features from storage\n\n key\n  key:generate          Generate an application key\n\n make\n  make:command          Create a command\n  make:factory          Create a model factory\n  make:migration        Create a migration\n\n migrate\n  migrate:fresh         Drop all tables and run every migration\n  migrate:status        Show whether each migration has run\n\n queue\n  queue:clear           Delete the jobs waiting on a queue\n  queue:continue        Let the workers take a paused queue's jobs again\n  queue:failed          List the failed jobs\n  queue:flush           Delete the failed jobs\n  queue:forget          Delete a failed job\n  queue:pause           Stop the workers from taking a queue's jobs\n  queue:prune-batches   Delete old batches from the batches tables\n  queue:restart         Tell the workers to exit once their running jobs finish\n  queue:retry           Put failed jobs back on their queues\n  queue:retry-batch     Retry the failed jobs of a batch\n  queue:work            Run the jobs on a queue connection as they become available\n\n route\n  route:list            List registered routes\n") {
+			!strings.Contains(stdout, "\n  serve                 Serve the application\n\n cache\n  cache:clear           Clear the application cache\n\n db\n  db:seed               Seed the database with rows\n\n feature\n  feature:purge         Purge features from storage\n\n key\n  key:generate          Generate an application key\n\n make\n  make:command          Create a command\n  make:factory          Create a model factory\n  make:job              Create a queued job\n  make:migration        Create a migration\n\n migrate\n  migrate:fresh         Drop all tables and run every migration\n  migrate:status        Show whether each migration has run\n\n queue\n  queue:clear           Delete the jobs waiting on a queue\n  queue:continue        Let the workers take a paused queue's jobs again\n  queue:failed          List the failed jobs\n  queue:flush           Delete the failed jobs\n  queue:forget          Delete a failed job\n  queue:pause           Stop the workers from taking a queue's jobs\n  queue:prune-batches   Delete old batches from the batches tables\n  queue:restart         Tell the workers to exit once their running jobs finish\n  queue:retry           Put failed jobs back on their queues\n  queue:retry-batch     Retry the failed jobs of a batch\n  queue:work            Run the jobs on a queue connection as they become available\n\n route\n  route:list            List registered routes\n") {
 			t.Errorf("%v printed %q with error %v", args, stdout, err)
 		}
 	}
@@ -1015,5 +1015,53 @@ var Post = factory.New(func(fake *factory.Faker) models.Post {
 	}
 	if _, _, err := runCommand(t, app, "make:factory", "Comment"); err == nil || err.Error() != "the `models` package has no `Comment` model; create the model first" {
 		t.Errorf("make:factory for a missing model returned %v", err)
+	}
+}
+
+func TestMakeJobWritesTheJobAndListsIt(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.App.Key = crypt.GenerateKey(cfg.App.Cipher)
+	cfg.App.BasePath = dir
+	app, err := New(Options{Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+
+	_, stderr, err := runCommand(t, app, "make:job", "ProcessPodcast")
+	if err != nil || stderr != "Job created at `jobs/process_podcast.go`.\nRegister your jobs with `Jobs: jobs.All` in `bootstrap/app.go`.\n" {
+		t.Fatalf("make:job printed %q with error %v", stderr, err)
+	}
+	if _, stderr, err := runCommand(t, app, "make:job", "charge_invoice"); err != nil || stderr != "Job created at `jobs/charge_invoice.go`.\n" {
+		t.Fatalf("the second make:job printed %q with error %v", stderr, err)
+	}
+	if _, _, err := runCommand(t, app, "make:job", "ProcessPodcast"); err == nil || err.Error() != "a job already exists in `jobs/process_podcast.go`" {
+		t.Errorf("make:job for an existing job returned %v", err)
+	}
+
+	read := func(name string) string {
+		t.Helper()
+		source, err := os.ReadFile(filepath.Join(dir, "jobs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parser.ParseFile(token.NewFileSet(), name, source, 0); err != nil {
+			t.Errorf("%s doesn't parse: %v", name, err)
+		}
+
+		return string(source)
+	}
+	if list := read("jobs.go"); !strings.Contains(list, "var All = []any{\n\tProcessPodcast{},\n\tChargeInvoice{},\n}\n") {
+		t.Errorf("jobs.go is:\n%s", list)
+	}
+	source := read("charge_invoice.go")
+	for _, want := range []string{
+		"package jobs\n",
+		"func (j ChargeInvoice) Handle(ctx context.Context, app *laravel.App) error {",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("charge_invoice.go is:\n%s\nwant it to contain %s", source, want)
+		}
 	}
 }

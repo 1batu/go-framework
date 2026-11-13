@@ -9,6 +9,7 @@
     - [Amazon SQS](#amazon-sqs)
     - [Laravel Cloud](#laravel-cloud)
 - [Creating jobs](#creating-jobs)
+    - [Services in jobs](#services-in-jobs)
     - [Job names](#job-names)
     - [Debounced jobs](#debounced-jobs)
 - [Dispatching jobs](#dispatching-jobs)
@@ -215,7 +216,11 @@ Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) d
 <a name="creating-jobs"></a>
 ## Creating jobs
 
-A job is a struct with a method `Handle(ctx context.Context, app *laravel.App) error`. Put your jobs in the skeleton's `jobs` package, and list a value of each job type in `jobs.All`, so a worker can find a job's type when it runs.
+A job is a struct with a method `Handle(ctx context.Context, app *laravel.App) error`. Put your jobs in the skeleton's `jobs` package, and list a value of each job type in `jobs.All`, so a worker can find a job's type when it runs. `make:job` writes a new job and adds it to the list:
+
+```shell
+go run . make:job ProcessPodcast
+```
 
 The examples on this page come from a podcast publishing app, which needs to process each uploaded podcast before it's published. This job does that work for a `models.Podcast`:
 
@@ -262,7 +267,35 @@ var All = []any{
 
 The queue stores the job's exported fields as JSON until a worker runs it, so a job carries plain data, not database connections or open files. Here, the job carries the podcast's ID and reads the podcast when it runs, so it sees the row as it is then, not as it was when you dispatched the job. A `json` tag renames a field, and `json:"-"` leaves one out.
 
-`Handle` receives the `*laravel.App`, so it reaches the database, the cache, the queue, and your configuration as a command does. A job that needs a dependency of your own, such as an API client, reads it from a package of yours that `main` sets up, since the job's fields only hold data.
+`Handle` receives the `*laravel.App`, so it reaches the database, the cache, the queue, and your configuration as a command does.
+
+<a name="services-in-jobs"></a>
+### Services in jobs
+
+A job's fields only hold data, so a job that needs a service of your own, such as a payment provider's client, can't carry it. It reaches your application's [services](structure.md#the-services-directory) from `app` instead, with `services.From`:
+
+```go
+// jobs/charge_invoice.go
+package jobs
+
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+
+	"app/services"
+)
+
+type ChargeInvoice struct {
+	InvoiceID int64
+}
+
+func (j ChargeInvoice) Handle(ctx context.Context, app *laravel.App) error {
+	return services.From(app).Billing.Charge(ctx, j.InvoiceID)
+}
+```
+
+The worker and the `sync` connection run the job with the application that dispatched it, so a test that passes [services with fakes in them](#testing-a-job) to `bootstrap.Options` gives its jobs those fakes. A job's `Failed` and `Middleware` methods, and a batch's callbacks, reach the services from `app` too.
 
 <a name="job-names"></a>
 ### Job names
@@ -1053,11 +1086,12 @@ import (
 
 	"app/bootstrap"
 	"app/jobs"
+	"app/services"
 )
 
 func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
 	queued := queuetest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(queued))
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase, laraveltest.Fake(queued))
 
 	client.Post("/podcasts", url.Values{"title": {"Episode 1"}}).AssertRedirect("/podcasts")
 
@@ -1079,7 +1113,7 @@ To test a job's `Handle`, run one attempt with `queuetest.Attempt`, and assert h
 
 ```go
 func TestUploadingPodcastsAreReleased(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
 	podcast := models.Podcast{Title: "Episode 1"}
 	if err := model.Create(t.Context(), client.App().DB(), &podcast); err != nil {
 		t.Fatal(err)
@@ -1090,7 +1124,15 @@ func TestUploadingPodcastsAreReleased(t *testing.T) {
 }
 ```
 
-The job runs through its [middleware](#job-middleware), as a worker would run it. `queuetest.Number(3)` sets the run's number. The result has `AssertSucceeded`, `AssertReleased`, `AssertReleasedAfter`, `AssertDeleted`, `AssertFailed`, and `AssertFailedWith(target)`, which checks the error with `errors.Is`. An attempt doesn't retry the job or run its `Failed` method.
+The job runs through its [middleware](#job-middleware), as a worker would run it, and reaches the [services](#services-in-jobs) the test gave `bootstrap.Options`. To test a job that charges an invoice without charging anyone, pass a billing client that talks to a fake provider, as [Replacing dependencies](testing.md#replacing-dependencies) shows:
+
+```go
+client := laraveltest.New(t, bootstrap.Options(services.Services{Billing: fakeBilling}))
+
+queuetest.Attempt(t, client.App().Queue(), jobs.ChargeInvoice{InvoiceID: 42}).AssertSucceeded()
+```
+
+`queuetest.Number(3)` sets the run's number. The result has `AssertSucceeded`, `AssertReleased`, `AssertReleasedAfter`, `AssertDeleted`, `AssertFailed`, and `AssertFailedWith(target)`, which checks the error with `errors.Is`. An attempt doesn't retry the job or run its `Failed` method.
 
 <a name="testing-chains-and-batches"></a>
 <a name="testing-chains"></a>
@@ -1122,7 +1164,7 @@ To test jobs end to end, run your migrations in the test database, send jobs to 
 
 ```go
 func TestImportedPodcastsAreProcessed(t *testing.T) {
-	options := bootstrap.Options()
+	options := bootstrap.Options(services.Services{})
 	options.Config = laraveltest.Config()
 	options.Config.Queue.Default = "database"
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)

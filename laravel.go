@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -135,6 +136,13 @@ type Options struct {
 	// dispatches, such as jobs.ProcessPodcast{}, so a worker can find a
 	// job's type by its name. The skeleton lists them in jobs.All.
 	Jobs []any
+	// Services are the application's own services, such as the clients of
+	// the APIs it calls, which [App.Services] and r.Services() return. The
+	// skeleton builds them in package services, and its services.From
+	// returns them as their own type, so a handler, job, command, or
+	// listener reaches them as services.From(r) or services.From(app).
+	// Tests set it to services with fakes in them.
+	Services any
 	// QueueConnections add queue connections, or replace the ones in
 	// config.Queue.Connections, by name, such as a connection with a
 	// driver of your own.
@@ -374,6 +382,9 @@ func New(options Options) (*App, error) {
 			Notifier:  notifier,
 			HTTP:      httpClient,
 
+			Services:        options.Services,
+			PackageServices: packages.services,
+
 			Background: app.background.start,
 		},
 		router: router,
@@ -525,6 +536,37 @@ func (a *App) Queue() *queue.Queue {
 // a request, such as a command. Handlers use [web.Request.Notifier].
 func (a *App) Notifier() *notification.Notifier {
 	return a.kernel.Notifier
+}
+
+// Services returns the application's own services, which
+// [Options.Services] holds. The skeleton's services.From returns them as
+// their own type:
+//
+//	func (j ChargeInvoice) Handle(ctx context.Context, app *laravel.App) error {
+//		return services.From(app).Billing.Charge(ctx, j.InvoiceID)
+//	}
+func (a *App) Services() any {
+	return a.kernel.Services
+}
+
+// PackageServices returns the services that the application's packages
+// registered with [Registrar.Services]. A package finds its own with
+// [ServicesOf].
+func (a *App) PackageServices() []any {
+	return a.kernel.PackageServices
+}
+
+// ServicesOf returns the services of type T that a package registered with
+// [Registrar.Services], from the *App or a *web.Request. A package wraps it
+// in a function of its own, such as inspire.From. It panics when no
+// installed package registered services of type T.
+func ServicesOf[T any](from interface{ PackageServices() []any }) T {
+	for _, s := range from.PackageServices() {
+		if found, ok := s.(T); ok {
+			return found
+		}
+	}
+	panic(fmt.Sprintf("laravel: no package registered services of type %s: install the package in laravel.Options.Packages", reflect.TypeFor[T]()))
 }
 
 // HTTP returns the application's HTTP client, for code that runs outside a

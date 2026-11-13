@@ -396,10 +396,11 @@ import (
 
 	"app/bootstrap"
 	"app/database/factories"
+	"app/services"
 )
 
 func TestUsersCanDeleteTheirPosts(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
 	user := client.Create(factories.User)
 	post := client.Create(factories.Post.For("user", user))
 

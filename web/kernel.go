@@ -114,6 +114,13 @@ type Kernel struct {
 	// defaults.
 	HTTP *httpclient.Client
 
+	// Services are the application's own services, for
+	// [Request.Services].
+	Services any
+	// PackageServices are the services that packages registered, for
+	// [Request.PackageServices].
+	PackageServices []any
+
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
 	encrypterErr error

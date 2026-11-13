@@ -5,6 +5,7 @@
 - [Installing a package](#installing-a-package)
 - [Configuration](#configuration)
     - [Changing a package's settings](#changing-a-packages-settings)
+- [Services](#services)
 - [Routes](#routes)
     - [Broadcast channels](#broadcast-channels)
 - [Middleware](#middleware)
@@ -102,9 +103,10 @@ import (
 	laravel "github.com/laravel/go-framework"
 
 	"app/routes"
+	"app/services"
 )
 
-func Options() laravel.Options {
+func Options(s services.Services) laravel.Options {
 	return laravel.Options{
 		Packages: []laravel.Package{inspire.New()},
 		Routes:   laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
@@ -182,7 +184,34 @@ quotes := inspire.New(func(cfg *inspire.Config) {
 })
 ```
 
-The value that `New` returns is also the package's service, so the application may hand it to its own handlers, the way it hands them [any other dependency](handlers.md#handlers-with-dependencies). A handler then calls `h.Quotes.Random()`.
+<a name="services"></a>
+## Services
+
+The value that `New` returns is also the package's service: it holds the quotes. Your package's routes close over it in `Register`, but its [jobs](#jobs-listeners-and-scheduled-tasks) can't, because a worker builds each job from the data that was queued. Register the value with `app.Services` instead, and give your package a `From` function that finds it again:
+
+```go
+func (q *Quotes) Register(app *laravel.Registrar) error {
+	app.Services(q)
+
+	// ...
+
+	return nil
+}
+
+// From returns the Quotes that the application installed, from a request
+// or the *laravel.App.
+func From(x interface{ PackageServices() []any }) *Quotes {
+	return laravel.ServicesOf[*Quotes](x)
+}
+```
+
+`laravel.ServicesOf` finds the services by their type, so give them a type of your package's own. Two packages that register services of the same type stop the application from starting. Your job then reaches the quotes from `app`, and the application's handlers reach them from the request:
+
+```go
+quote := inspire.From(r).Random()
+```
+
+`From` panics when the package isn't installed, since every application that uses your package installs it in `bootstrap.Options`.
 
 <a name="routes"></a>
 ## Routes
@@ -421,12 +450,16 @@ A package may do its work outside a request too, such as emailing a quote of the
 type SendDailyQuote struct{}
 
 func (SendDailyQuote) Handle(ctx context.Context, app *laravel.App) error {
-	// Email today's quote...
+	quote := From(app).Random()
+
+	// Email the quote...
+	_ = quote
 
 	return nil
 }
 
 func (q *Quotes) Register(app *laravel.Registrar) error {
+	app.Services(q)
 	app.Jobs(SendDailyQuote{})
 	app.Schedule(func(s *schedule.Schedule, app *laravel.App) {
 		s.Job(SendDailyQuote{}).DailyAt("08:00")

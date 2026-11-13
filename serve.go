@@ -20,7 +20,7 @@ import (
 // does, for a main of your own that runs the application alongside other
 // work:
 //
-//	app, err := laravel.New(bootstrap.Options())
+//	app, err := laravel.New(options)
 //	if err != nil {
 //		log.Fatal(err)
 //	}
