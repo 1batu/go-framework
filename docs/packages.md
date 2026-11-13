@@ -197,14 +197,13 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 	return nil
 }
 
-// From returns the Quotes that the application installed, from a request
-// or the *laravel.App.
-func From(x interface{ PackageServices() []any }) *Quotes {
-	return laravel.ServicesOf[*Quotes](x)
+// From returns the Quotes that ctx's application installed.
+func From(ctx context.Context) *Quotes {
+	return laravel.ServicesOf[*Quotes](ctx)
 }
 ```
 
-`laravel.ServicesOf` finds the services by their type, so give them a type of your package's own. Two packages that register services of the same type stop the application from starting. Your job then reaches the quotes from `app`, and the application's handlers reach them from the request:
+`laravel.ServicesOf` finds the services by their type in the application that the context carries, so give them a type of your package's own. Two packages that register services of the same type stop the application from starting. Your job then reaches the quotes from the `ctx` it receives, and the application's handlers reach them from the request:
 
 ```go
 quote := inspire.From(r).Random()

@@ -220,15 +220,15 @@ func New(env *config.Env, app *laravel.App) Services {
 }
 ```
 
-`bootstrap.Options` names `New` in `laravel.Options.Services`, through `laravel.BuildServices`. Laravel calls it once, while it builds the application, with the environment it reads your settings from and with the application itself. A service that calls an API may hold `app.HTTP()`, the application's [HTTP client](http-client.md), so a test can fake its requests. `services.From` returns the services from the request that a [handler](handlers.md#handlers-with-dependencies) or middleware receives, or from the `*laravel.App` that a [job](queues.md#services-in-jobs), command, listener, or scheduled task receives:
+`bootstrap.Options` names `New` in `laravel.Options.Services`, through `laravel.BuildServices`. Laravel calls it once, while it builds the application, with the environment it reads your settings from and with the application itself. A service that calls an API may hold `app.HTTP()`, the application's [HTTP client](http-client.md), so a test can fake its requests. `services.From` returns the services from a [context that carries the application](context.md#the-application): the request that a [handler](handlers.md#handlers-with-dependencies) or middleware receives, or the `ctx` that a [job](queues.md#services-in-jobs), command, listener, or scheduled task receives:
 
 ```go
-invoices, err := services.From(r).Billing.Invoices(r.Context())
+invoices, err := services.From(r).Billing.Invoices(r)
 ```
 
 A test builds the same services from the test's environment, and [replaces](testing.md#replacing-dependencies) only the ones it needs. `services` is a package of its own because `bootstrap` imports your handlers and jobs, and a job that imported `bootstrap` would make an import cycle.
 
-A [package](packages.md#services) keeps its own services, which you reach through the package, such as `inspire.From(r)`. Install packages in `bootstrap.Options`, not in `Services`.
+A [package](packages.md#services) keeps its own services, which you reach through the package, such as `inspire.From(ctx)`. Install packages in `bootstrap.Options`, not in `Services`.
 
 <a name="the-storage-directory"></a>
 ### The `storage` directory

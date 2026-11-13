@@ -82,7 +82,7 @@ templ About() {
 
 // Greeting greets the logged-in member, or links a guest to the login page.
 templ Greeting() {
-	if member := view.User[Member](ctx); member != nil {
+	if member := auth.User[Member](ctx); member != nil {
 		<p>Signed in as { member.Name }</p>
 	} else {
 		<a href="/login">Log in</a>
@@ -92,7 +92,7 @@ templ Greeting() {
 // Toolbar shows a post's actions to the members who may take them.
 templ Toolbar(authorID int64) {
 	@view.Auth() {
-		<p>Signed in as { view.User[Member](ctx).Name }</p>
+		<p>Signed in as { auth.User[Member](ctx).Name }</p>
 	}
 	@view.Guest() {
 		<a href="/login">Log in</a>

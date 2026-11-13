@@ -40,6 +40,7 @@ import (
 	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/notification"
@@ -145,15 +146,14 @@ type Options struct {
 	// job's type by its name. The skeleton lists them in jobs.All.
 	Jobs []any
 	// Services builds the application's own services, such as the clients
-	// of the APIs it calls, which [App.Services] and r.Services() return.
-	// [New] calls it once, after the application's own services exist, with
-	// the application's environment, so a service may hold the
-	// application's HTTP client. The skeleton builds them in package
-	// services and passes the constructor through [BuildServices], and its
-	// services.From returns them as their own type, so a handler, job,
-	// command, or listener reaches them as services.From(r) or
-	// services.From(app). Tests build the same services from the test's
-	// environment, and laraveltest.Services replaces one.
+	// of the APIs it calls. [New] calls it once, after the application's
+	// own services exist, with the application's environment, so a service
+	// may hold the application's HTTP client. The skeleton builds them in
+	// package services and passes the constructor through [BuildServices],
+	// and its services.From returns them from a context with [ServicesOf],
+	// so a handler reaches them as services.From(r), and a job, command, or
+	// listener as services.From(ctx). Tests build the same services from
+	// the test's environment, and laraveltest.Services replaces one.
 	Services func(env *config.Env, app *App) any
 	// QueueConnections add queue connections, or replace the ones in
 	// config.Queue.Connections, by name, such as a connection with a
@@ -410,7 +410,7 @@ func New(options Options) (*App, error) {
 			HTTP:      httpClient,
 			Process:   process.New(process.Options{BasePath: cfg.App.BasePath, Logger: logger, Fake: options.ProcessFake}),
 
-			PackageServices: packages.services,
+			Services: packages.services,
 
 			Background: app.background.start,
 		},
@@ -437,7 +437,7 @@ func New(options Options) (*App, error) {
 		}
 		// The environment's problems before now stopped New above, so any
 		// problem now is a variable that the services read.
-		app.kernel.Services = options.Services(env, app)
+		app.kernel.Services = append(app.kernel.Services, options.Services(env, app))
 		if err := env.Err(); err != nil {
 			_ = app.Close()
 			return nil, err
@@ -595,17 +595,6 @@ func (a *App) Notifier() *notification.Notifier {
 	return a.kernel.Notifier
 }
 
-// Services returns the application's own services, which
-// [Options.Services] built. The skeleton's services.From returns them as
-// their own type:
-//
-//	func (j ChargeInvoice) Handle(ctx context.Context, app *laravel.App) error {
-//		return services.From(app).Billing.Charge(ctx, j.InvoiceID)
-//	}
-func (a *App) Services() any {
-	return a.kernel.Services
-}
-
 // BuildServices adapts the constructor of the application's own services
 // to [Options.Services]. The application holds a pointer to what build
 // returns:
@@ -619,24 +608,24 @@ func BuildServices[S any](build func(env *config.Env, app *App) S) func(env *con
 	}
 }
 
-// PackageServices returns the services that the application's packages
-// registered with [Registrar.Services]. A package finds its own with
-// [ServicesOf].
-func (a *App) PackageServices() []any {
-	return a.kernel.PackageServices
-}
-
-// ServicesOf returns the services of type T that a package registered with
-// [Registrar.Services], from the *App or a *web.Request. A package wraps it
-// in a function of its own, such as inspire.From. It panics when no
-// installed package registered services of type T.
-func ServicesOf[T any](from interface{ PackageServices() []any }) T {
-	for _, s := range from.PackageServices() {
+// ServicesOf returns the services of type T that ctx's application holds:
+// its own, which [Options.Services] built, or a package's, which it
+// registered with [Registrar.Services]. The skeleton's services.From and a
+// package's From, such as inspire.From, wrap it:
+//
+//	func From(ctx context.Context) *Services {
+//		return laravel.ServicesOf[*Services](ctx)
+//	}
+//
+// It panics when the application holds no services of type T, or when ctx
+// doesn't carry the application.
+func ServicesOf[T any](ctx context.Context) T {
+	for _, s := range scope.Get[interface{ Services() []any }](ctx, "laravel.ServicesOf").Services() {
 		if found, ok := s.(T); ok {
 			return found
 		}
 	}
-	panic(fmt.Sprintf("laravel: no package registered services of type %s: install the package in laravel.Options.Packages", reflect.TypeFor[T]()))
+	panic(fmt.Sprintf("laravel: the application has no services of type %s: build them in laravel.Options.Services, or install the package that registers them in laravel.Options.Packages", reflect.TypeFor[T]()))
 }
 
 // HTTP returns the application's HTTP client, for code that runs outside a

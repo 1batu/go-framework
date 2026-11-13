@@ -2,6 +2,7 @@ package laraveltest
 
 import (
 	"context"
+	"slices"
 
 	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/auth/social"
@@ -13,7 +14,10 @@ import (
 //	client.ActingAs(&user).Get("/dashboard").AssertOK()
 //
 // It shares its cookies with c. On routes that run auth.Session, the
-// session's operations still work, so the user can log out.
+// session's operations still work, so the user can log out. Its Context
+// logs the user in too, for code that a test calls itself:
+//
+//	err := billing.ChargeCart(client.ActingAs(&user).Context())
 func (c *Client) ActingAs[U any](user *U) *Client {
 	return c.withContext(func(ctx context.Context) context.Context {
 		return auth.ActingAs(ctx, user)
@@ -57,6 +61,7 @@ func (c *Client) WithoutRedirects() *Client {
 func (c *Client) withContext(change func(ctx context.Context) context.Context) *Client {
 	clone := *c
 	clone.Client = c.Client.WithContext(change)
+	clone.contexts = append(slices.Clip(c.contexts), change)
 
 	return &clone
 }

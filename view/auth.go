@@ -30,7 +30,7 @@ func Guest() templ.Component {
 }
 
 // Can renders what it wraps only when the logged-in user may do what the
-// ability decides, as auth.Can reports in a handler:
+// ability decides, as auth.Can reports:
 //
 //	@view.Can(policies.UpdatePost(&post)) {
 //		<a href={ view.Route(ctx, "posts.edit", "post", post.ID) }>Edit</a>
@@ -39,7 +39,7 @@ func Guest() templ.Component {
 // An ability that fails, such as with a failed query, fails the render.
 func Can[U any, A ~func(user *U) error](ability A) templ.Component {
 	return when("Can", func(ctx context.Context) (bool, error) {
-		return auth.Can(request(ctx, "Can"), ability)
+		return auth.Can(ctx, ability)
 	})
 }
 
@@ -47,7 +47,7 @@ func Can[U any, A ~func(user *U) error](ability A) templ.Component {
 // the ability decides.
 func Cannot[U any, A ~func(user *U) error](ability A) templ.Component {
 	return when("Cannot", func(ctx context.Context) (bool, error) {
-		allowed, err := auth.Can(request(ctx, "Cannot"), ability)
+		allowed, err := auth.Can(ctx, ability)
 
 		return !allowed, err
 	})

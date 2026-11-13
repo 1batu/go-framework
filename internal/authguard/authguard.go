@@ -28,6 +28,12 @@ func WithActing(ctx context.Context, g Guard) context.Context {
 	return context.WithValue(ctx, actingKey{}, g)
 }
 
+// Without returns ctx without either guard, for work that doesn't run as
+// the logged-in user, such as a queued job.
+func Without(ctx context.Context) context.Context {
+	return WithActing(With(ctx, nil), nil)
+}
+
 // Middleware returns the guard that a middleware made, or nil.
 func Middleware(ctx context.Context) Guard {
 	g, _ := ctx.Value(key{}).(Guard)

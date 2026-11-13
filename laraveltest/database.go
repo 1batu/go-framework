@@ -564,6 +564,9 @@ type Client struct {
 	cfg      *config.Config
 	sessions sessionMiddleware
 	app      *laravel.App
+	// contexts change Context's context as they change each request's,
+	// such as to log in the user that ActingAs names.
+	contexts []func(ctx context.Context) context.Context
 }
 
 // App returns the application under test, for code that takes it, such
@@ -580,9 +583,15 @@ func (c *Client) App() *laravel.App {
 //
 //	posts, err := digest.PopularPosts(client.Context(), user)
 //
-// It ends when the test does.
+// A client from ActingAs gives a context in which its user is logged in,
+// for code that reads the user with auth.User. It ends when the test does.
 func (c *Client) Context() context.Context {
-	return c.app.Context(c.t.Context())
+	ctx := c.app.Context(c.t.Context())
+	for _, change := range c.contexts {
+		ctx = change(ctx)
+	}
+
+	return ctx
 }
 
 // AssertDatabaseHas asserts that a row of the table has every one of the

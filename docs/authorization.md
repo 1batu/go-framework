@@ -223,6 +223,8 @@ func Show(r *web.Request) *web.Response {
 
 Pass `Authorize`'s error to `web.Fail`, which responds with the [denial's response](#denying-with-a-message). `Can` returns an error only for a failure, never for a denial.
 
+Both read the user from the context, as [`auth.User`](authentication.md#retrieving-the-logged-in-user) does, so a function your handler calls may check an ability with the `ctx` it receives, as in `auth.Authorize(ctx, policies.UpdatePost(&post))`.
+
 A guest gets a `403` from `Authorize`, and `false` from `Can`, unless the ability is a [`GuestAbility`](#guests).
 
 <a name="authorizing-a-form"></a>

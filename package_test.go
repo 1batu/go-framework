@@ -229,15 +229,15 @@ func (l *ledger) all() []string {
 }
 
 // ledgerOf is the package's From.
-func ledgerOf(x interface{ PackageServices() []any }) *ledger {
-	return laravel.ServicesOf[*ledger](x)
+func ledgerOf(ctx context.Context) *ledger {
+	return laravel.ServicesOf[*ledger](ctx)
 }
 
 // ledgerJob is the package's own job.
 type ledgerJob struct{ Entry string }
 
 func (j ledgerJob) Handle(ctx context.Context, app *laravel.App) error {
-	ledgerOf(app).add(j.Entry)
+	ledgerOf(ctx).add(j.Entry)
 	return nil
 }
 
@@ -290,12 +290,12 @@ func TestPackageMistakesStopTheApplication(t *testing.T) {
 }
 
 func TestServicesOfAPackageThatIsntInstalledPanics(t *testing.T) {
-	app := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}).App()
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()})
 	defer func() {
-		want := "laravel: no package registered services of type *laravel_test.ledger: install the package in laravel.Options.Packages"
+		want := "laravel: the application has no services of type *laravel_test.ledger: build them in laravel.Options.Services, or install the package that registers them in laravel.Options.Packages"
 		if got := recover(); got != want {
 			t.Errorf("ServicesOf panicked with %v, want %q", got, want)
 		}
 	}()
-	ledgerOf(app)
+	ledgerOf(client.Context())
 }

@@ -7,9 +7,10 @@
 //	m.Web.Append(auth.Session[models.User]{})
 //
 // Handlers then log users in with [Attempt] or [Login], read them with
-// r.User[models.User](), and log them out with [Logout]. The [Authenticate]
-// middleware keeps guests out of routes, and [Can] and [Authorize] check
-// abilities, which are plain functions of the user:
+// r.User[models.User](), and log them out with [Logout]. Code below the
+// handler reads them from the request's context with [User]. The
+// [Authenticate] middleware keeps guests out of routes, and [Can] and
+// [Authorize] check abilities, which are plain functions of the user:
 //
 //	func UpdatePost(post *models.Post) auth.Ability[models.User] {
 //		return func(user *models.User) error {
@@ -47,16 +48,37 @@ type current interface {
 	emailVerified(ctx context.Context) (verified, loggedIn bool, err error)
 }
 
-// Check reports whether a user is logged in.
-func Check(r *web.Request) bool {
-	return currentOf(r.Context()).userID() != ""
+// User returns the logged-in user, or nil for a guest, from the context of
+// a request, as r.User does in a handler. Name your user type in brackets:
+//
+//	func Greeting(ctx context.Context) string {
+//		if user := auth.User[models.User](ctx); user != nil {
+//			return "Welcome back, " + user.Name
+//		}
+//
+//		return "Welcome"
+//	}
+//
+// A listener receives the context the event was dispatched with, so it
+// reads the user who dispatched it. A queued job, a command, and a
+// scheduled task have no logged-in user: give a job the user's ID in its
+// fields. User panics when ctx has no authentication, or when it logs in
+// users of another type.
+func User[U any](ctx context.Context) *U {
+	return guardOf[U](ctx).User().(*U)
 }
 
-// ID returns the logged-in user's ID as text, or "" for a guest or a route
-// without authentication. The Throttle middleware counts each user's
-// requests by it.
-func ID(r *web.Request) string {
-	g, ok := find(r.Context())
+// Check reports whether a user is logged in. It panics when ctx has no
+// authentication.
+func Check(ctx context.Context) bool {
+	return currentOf(ctx).userID() != ""
+}
+
+// ID returns the logged-in user's ID as text, or "" for a guest or a
+// context without authentication, such as a job's. The Throttle middleware
+// counts each user's requests by it.
+func ID(ctx context.Context) string {
+	g, ok := find(ctx)
 	if !ok {
 		return ""
 	}
@@ -71,8 +93,8 @@ func ID(r *web.Request) string {
 //	func (UpdatePassword) Authorize(r *web.Request) error {
 //		return auth.Authenticated(r)
 //	}
-func Authenticated(r *web.Request) error {
-	if Check(r) {
+func Authenticated(ctx context.Context) error {
+	if Check(ctx) {
 		return nil
 	}
 
@@ -106,7 +128,7 @@ func (unauthenticated) Respond(r *web.Request) *web.Response {
 func guardOf[U any](ctx context.Context) *guard[U] {
 	c, ok := find(ctx)
 	if !ok {
-		panic(fmt.Sprintf("auth: this route has no authentication for %s: append auth.Session[%[1]s]{} to the web middleware group, after StartSession, or protect the route with auth.Via", typeName[U]()))
+		panic(fmt.Sprintf("auth: ctx has no authentication for %s: on a route, append auth.Session[%[1]s]{} to the web middleware group, after StartSession, or protect the route with auth.Via; %s", typeName[U](), noUserOutsideRequests))
 	}
 	g, ok := c.(*guard[U])
 	if !ok {
@@ -120,11 +142,15 @@ func guardOf[U any](ctx context.Context) *guard[U] {
 func currentOf(ctx context.Context) current {
 	c, ok := find(ctx)
 	if !ok {
-		panic("auth: this route has no authentication: append auth.Session to the web middleware group, after StartSession, or protect the route with auth.Via")
+		panic("auth: ctx has no authentication: on a route, append auth.Session to the web middleware group, after StartSession, or protect the route with auth.Via; " + noUserOutsideRequests)
 	}
 
 	return c
 }
+
+// noUserOutsideRequests ends the panic for a context without
+// authentication.
+const noUserOutsideRequests = "a queued job, a command, and a scheduled task have no logged-in user, so give the job the user's ID"
 
 // find returns the request's guard: the one the middleware made, or else the
 // one ActingAs made.
