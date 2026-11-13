@@ -344,7 +344,7 @@ func (j ChargeInvoice) Handle(ctx context.Context, app *laravel.App) error {
 }
 ```
 
-The worker and the `sync` connection run the job with the application that dispatched it, so a test that passes [services with fakes in them](#testing-a-job) to `bootstrap.Options` gives its jobs those fakes. A job's `Failed` and `Middleware` methods, and a batch's callbacks, reach the services from `app` too.
+The worker and the `sync` connection run the job with the application that dispatched it, so a test that [replaces a service](#testing-a-job) gives its jobs the replacement. A job's `Failed` and `Middleware` methods, and a batch's callbacks, reach the services from `app` too.
 
 <a name="job-names"></a>
 ### Job names
@@ -1135,12 +1135,11 @@ import (
 
 	"app/bootstrap"
 	"app/jobs"
-	"app/services"
 )
 
 func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
 	queued := queuetest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase, laraveltest.Fake(queued))
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(queued))
 
 	client.Post("/podcasts", url.Values{"title": {"Episode 1"}}).AssertRedirect("/podcasts")
 
@@ -1162,7 +1161,7 @@ To test a job's `Handle`, run one attempt with `queuetest.Attempt`, and assert h
 
 ```go
 func TestUploadingPodcastsAreReleased(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 	podcast := models.Podcast{Title: "Episode 1"}
 	if err := model.Create(t.Context(), client.App().DB(), &podcast); err != nil {
 		t.Fatal(err)
@@ -1173,10 +1172,12 @@ func TestUploadingPodcastsAreReleased(t *testing.T) {
 }
 ```
 
-The job runs through its [middleware](#job-middleware), as a worker would run it, and reaches the [services](#services-in-jobs) the test gave `bootstrap.Options`. To test a job that charges an invoice without charging anyone, pass a billing client that talks to a fake provider, as [Replacing dependencies](testing.md#replacing-dependencies) shows:
+The job runs through its [middleware](#job-middleware), as a worker would run it, and reaches the test application's [services](#services-in-jobs). To test a job that charges an invoice without charging anyone, replace the billing client with one that talks to a fake provider, as [Replacing dependencies](testing.md#replacing-dependencies) shows:
 
 ```go
-client := laraveltest.New(t, bootstrap.Options(services.Services{Billing: fakeBilling}))
+client := laraveltest.New(t, bootstrap.Options(), laraveltest.Services(func(s *services.Services) {
+	s.Billing = fakeBilling
+}))
 
 queuetest.Attempt(t, client.App().Queue(), jobs.ChargeInvoice{InvoiceID: 42}).AssertSucceeded()
 ```
@@ -1213,7 +1214,7 @@ To test jobs end to end, run your migrations in the test database, send jobs to 
 
 ```go
 func TestImportedPodcastsAreProcessed(t *testing.T) {
-	options := bootstrap.Options(services.Services{})
+	options := bootstrap.Options()
 	options.Config = laraveltest.Config()
 	options.Config.Queue.Default = "database"
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)

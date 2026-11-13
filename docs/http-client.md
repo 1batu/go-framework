@@ -515,12 +515,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
-	"app/services"
 )
 
 func TestShowsAGitHubProfile(t *testing.T) {
 	github := httpclienttest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.Fake(github))
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(github))
 
 	client.Get("/profile").AssertOK()
 
@@ -591,7 +590,7 @@ openai := httpclienttest.New(t).Respond("api.openai.com/*", httpclienttest.Text(
 		"data: {\"choices\":[{\"delta\":{\"content\":\"lo!\"}}]}\n\n"+
 		"data: [DONE]\n\n",
 ).WithHeader("Content-Type", "text/event-stream"))
-client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.Fake(openai))
+client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(openai))
 
 client.Get("/chat").AssertOK().AssertSee("Hello!")
 ```

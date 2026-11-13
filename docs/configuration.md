@@ -128,19 +128,7 @@ The `config` package's documentation lists every field with the variable it read
 
 Your application has settings of its own, such as an API key for a payment provider. Read them from the same environment that Laravel reads, so they come from `.env` on your machine and from the process on your servers.
 
-The skeleton's `main.go` reads the environment with `config.ReadEnv`, passes it to `services.New`, which builds your application's [services](structure.md#the-services-directory), and gives the same environment to Laravel through `Options.Env`:
-
-```go
-func main() {
-	env := config.ReadEnv(config.Root())
-	options := bootstrap.Options(services.New(env))
-	options.Env = env
-
-	laravel.Run(options)
-}
-```
-
-So a setting of your own is read in `services.New`, where you build the service that uses it. Add a field to `Services` for the service, and set it from the environment:
+Laravel passes that environment to `services.New`, which builds your application's [services](structure.md#the-services-directory). So a setting of your own is read in `services.New`, where you build the service that uses it. Add a field to `Services` for the service, and set it from the environment:
 
 ```go
 // services/services.go
@@ -148,7 +136,7 @@ type Services struct {
 	Billing *billing.Client
 }
 
-func New(env *config.Env) Services {
+func New(env *config.Env, app *laravel.App) Services {
 	return Services{
 		Billing: billing.NewClient(env.String("STRIPE_KEY", ""), env.String("BILLING_CURRENCY", "usd")),
 	}
@@ -161,7 +149,7 @@ func New(env *config.Env) Services {
 timeout := config.Value(env, "BILLING_TIMEOUT", 10*time.Second, time.ParseDuration)
 ```
 
-Give a secret such as `STRIPE_KEY` an empty fallback, and have the code that uses it return an error that names the variable when it's empty. Don't make `services.New` fail when a secret is missing. `main` builds the services for every command, so on a fresh clone with no `.env` yet, `key:generate` would fail before it could create one.
+Give a secret such as `STRIPE_KEY` an empty fallback, and have the code that uses it return an error that names the variable when it's empty. Don't make `services.New` fail when a secret is missing. Laravel builds the services for every command, so on a fresh clone with no `.env` yet, `key:generate` would fail before it could create one.
 
 Laravel has no global registry to put your settings in. Your services carry them to the code that uses them: a [handler](handlers.md#handlers-with-dependencies) reaches them with `services.From(r)`, and a [job](queues.md#services-in-jobs), command, or listener with `services.From(app)`.
 
@@ -206,11 +194,10 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
-	"app/services"
 )
 
 func TestTheWelcomePageShowsTheApplicationName(t *testing.T) {
-	options := bootstrap.Options(services.Services{})
+	options := bootstrap.Options()
 	options.Config = laraveltest.Config()
 	options.Config.App.Name = "Bookings"
 

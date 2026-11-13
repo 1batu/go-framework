@@ -80,11 +80,10 @@ import (
 	laravel "github.com/laravel/go-framework"
 
 	"app/bootstrap"
-	"app/services"
 )
 
 func main() {
-	app, err := laravel.New(bootstrap.Options(services.Services{}))
+	app, err := laravel.New(bootstrap.Options())
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -263,7 +262,7 @@ var All = []laravel.Command{
 `bootstrap/app.go` registers the list with `Commands`:
 
 ```go
-func Options(s services.Services) laravel.Options {
+func Options() laravel.Options {
 	return laravel.Options{
 		Routes:   laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},
 		Commands: commands.All,
@@ -548,11 +547,10 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
-	"app/services"
 )
 
 func TestPruningDeletesOnlyStaleDrafts(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 
 	err := client.DB().Table("posts").Insert(t.Context(),
 		db.Values{"title": "Old draft", "updated_at": time.Now().AddDate(0, -2, 0)},

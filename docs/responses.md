@@ -465,11 +465,10 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
-	"app/services"
 )
 
 func TestSavingTheProfileRedirectsBack(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}))
+	client := laraveltest.New(t, bootstrap.Options())
 
 	client.Post("/profile", url.Values{"name": {"Taylor"}}).
 		AssertRedirect("/profile").

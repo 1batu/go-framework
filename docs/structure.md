@@ -47,25 +47,19 @@ The root of a new application holds these files and directories:
 | `go.mod`, `go.sum` | The module's name and its dependencies. |
 | `package.json`, `vite.config.ts`, `tsconfig.json` | The frontend's npm packages, its Vite build, and its TypeScript settings. |
 
-`main.go` is short, and most applications never change it. It reads the environment, builds your [services](#the-services-directory) from it, builds the application from the options in `bootstrap`, and runs the command you named on the command line, which starts the server unless you name another:
+`main.go` is short, and most applications never change it. It builds the application from the options in `bootstrap` and runs the command you named on the command line, which starts the server unless you name another:
 
 ```go
 package main
 
 import (
 	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/config"
 
 	"app/bootstrap"
-	"app/services"
 )
 
 func main() {
-	env := config.ReadEnv(config.Root())
-	options := bootstrap.Options(services.New(env))
-	options.Env = env
-
-	laravel.Run(options)
+	laravel.Run(bootstrap.Options())
 }
 ```
 
@@ -98,9 +92,9 @@ import (
 	"app/services"
 )
 
-func Options(s services.Services) laravel.Options {
+func Options() laravel.Options {
 	return laravel.Options{
-		Services: &s,
+		Services: laravel.BuildServices(services.New),
 		Routes: laravel.Routes{
 			Web:      routes.Web,
 			API:      routes.API,
@@ -134,7 +128,7 @@ func share(r *web.Request) (inertia.Props, error) {
 }
 ```
 
-This is also where you [change the default middleware](middleware.md#customizing-the-defaults) and [customize error handling](errors.md#customizing-the-error-handler). The options are in a package of their own so that `main.go` and your tests build the same application. A test calls `laraveltest.New(t, bootstrap.Options(services.Services{}))`, as the [testing guide](testing.md) describes, and puts fakes in the services it passes.
+This is also where you [change the default middleware](middleware.md#customizing-the-defaults) and [customize error handling](errors.md#customizing-the-error-handler). The options are in a package of their own so that `main.go` and your tests build the same application. A test calls `laraveltest.New(t, bootstrap.Options())`, as the [testing guide](testing.md) describes, and puts fakes in the services it passes.
 
 <a name="the-commands-directory"></a>
 ### The `commands` directory
@@ -211,29 +205,29 @@ The skeleton keeps a test file beside each route file, `routes/web_test.go` and 
 <a name="the-services-directory"></a>
 ### The `services` directory
 
-`services/services.go` holds the `Services` struct, your application's own services, such as the client of a payment provider, and the `New` function that `main.go` calls to build them from your [settings](configuration.md#your-own-settings). The skeleton's struct starts empty. Add a field for each service, and set it in `New`:
+`services/services.go` holds the `Services` struct, your application's own services, such as the client of a payment provider, and the `New` function that builds them from your [settings](configuration.md#your-own-settings). The skeleton's struct starts empty. Add a field for each service, and set it in `New`:
 
 ```go
 type Services struct {
 	Billing *billing.Client
 }
 
-func New(env *config.Env) Services {
+func New(env *config.Env, app *laravel.App) Services {
 	return Services{
 		Billing: billing.NewClient(env.String("STRIPE_KEY", ""), env.String("BILLING_CURRENCY", "usd")),
 	}
 }
 ```
 
-`bootstrap.Options` takes the services and gives them to `laravel.Options.Services`. `services.From` returns them from the request that a [handler](handlers.md#handlers-with-dependencies) or middleware receives, or from the `*laravel.App` that a [job](queues.md#services-in-jobs), command, listener, or scheduled task receives:
+`bootstrap.Options` names `New` in `laravel.Options.Services`, through `laravel.BuildServices`. Laravel calls it once, while it builds the application, with the environment it reads your settings from and with the application itself. A service that calls an API may hold `app.HTTP()`, the application's [HTTP client](http-client.md), so a test can fake its requests. `services.From` returns the services from the request that a [handler](handlers.md#handlers-with-dependencies) or middleware receives, or from the `*laravel.App` that a [job](queues.md#services-in-jobs), command, listener, or scheduled task receives:
 
 ```go
 invoices, err := services.From(r).Billing.Invoices(r.Context())
 ```
 
-Each application has its own services, so a test passes services with fakes in their fields to `bootstrap.Options`. `services` is a package of its own because `bootstrap` imports your handlers and jobs, and a job that imported `bootstrap` would make an import cycle.
+A test builds the same services from the test's environment, and [replaces](testing.md#replacing-dependencies) only the ones it needs. `services` is a package of its own because `bootstrap` imports your handlers and jobs, and a job that imported `bootstrap` would make an import cycle.
 
-A [package](packages.md#services) keeps its own services, which you reach through the package, such as `inspire.From(r)`. Install packages in `bootstrap.Options`, not in `Services`, so a test that passes empty services still installs them.
+A [package](packages.md#services) keeps its own services, which you reach through the package, such as `inspire.From(r)`. Install packages in `bootstrap.Options`, not in `Services`.
 
 <a name="the-storage-directory"></a>
 ### The `storage` directory

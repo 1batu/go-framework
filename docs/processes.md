@@ -337,12 +337,11 @@ import (
 	"github.com/laravel/go-framework/processtest"
 
 	"app/bootstrap"
-	"app/services"
 )
 
 func TestImportingRunsTheScript(t *testing.T) {
 	processes := processtest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.Fake(processes))
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Fake(processes))
 
 	client.Post("/imports", nil).AssertOK()
 

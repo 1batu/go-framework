@@ -360,12 +360,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
-	"app/services"
 )
 
 func TestRecentUsersArePrunedAtMidnight(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
+		client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 
 		time.Sleep(time.Until(time.Date(2000, 1, 2, 0, 0, 0, 0, time.UTC)))
 		client.Command("schedule:run").AssertSuccessful()

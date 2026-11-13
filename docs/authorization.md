@@ -311,7 +311,7 @@ To test a handler's authorization, send requests as different users with [`Actin
 
 ```go
 func TestOnlyTheAuthorMayUpdateAPost(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase)
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
 	author := client.Create(factories.User)
 	other := client.Create(factories.User)
 	post := models.Post{UserID: author.ID, Title: "Hello"}

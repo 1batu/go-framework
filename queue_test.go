@@ -409,7 +409,7 @@ func servicesClient(t *testing.T, cfg *config.Config, s *appServices) *laravelte
 		Config:   cfg,
 		Drivers:  databaseDrivers,
 		Jobs:     []any{chargeJob{}},
-		Services: s,
+		Services: func(*config.Env, *laravel.App) any { return s },
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/charge", charge)
 		}},

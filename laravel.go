@@ -144,13 +144,17 @@ type Options struct {
 	// dispatches, such as jobs.ProcessPodcast{}, so a worker can find a
 	// job's type by its name. The skeleton lists them in jobs.All.
 	Jobs []any
-	// Services are the application's own services, such as the clients of
-	// the APIs it calls, which [App.Services] and r.Services() return. The
-	// skeleton builds them in package services, and its services.From
-	// returns them as their own type, so a handler, job, command, or
-	// listener reaches them as services.From(r) or services.From(app).
-	// Tests set it to services with fakes in them.
-	Services any
+	// Services builds the application's own services, such as the clients
+	// of the APIs it calls, which [App.Services] and r.Services() return.
+	// [New] calls it once, after the application's own services exist, with
+	// the application's environment, so a service may hold the
+	// application's HTTP client. The skeleton builds them in package
+	// services and passes the constructor through [BuildServices], and its
+	// services.From returns them as their own type, so a handler, job,
+	// command, or listener reaches them as services.From(r) or
+	// services.From(app). Tests build the same services from the test's
+	// environment, and laraveltest.Services replaces one.
+	Services func(env *config.Env, app *App) any
 	// QueueConnections add queue connections, or replace the ones in
 	// config.Queue.Connections, by name, such as a connection with a
 	// driver of your own.
@@ -256,7 +260,7 @@ func New(options Options) (*App, error) {
 	// built.
 	app := new(App)
 	root := config.Root()
-	cfg, packages, prepareErr := prepare(options, root)
+	cfg, env, packages, prepareErr := prepare(options, root)
 
 	logger := options.Logger
 	var logs *dailyFiles
@@ -406,7 +410,6 @@ func New(options Options) (*App, error) {
 			HTTP:      httpClient,
 			Process:   process.New(process.Options{BasePath: cfg.App.BasePath, Logger: logger, Fake: options.ProcessFake}),
 
-			Services:        options.Services,
 			PackageServices: packages.services,
 
 			Background: app.background.start,
@@ -427,6 +430,18 @@ func New(options Options) (*App, error) {
 	if err := app.startTracing(cfg, logger, options.TracerProvider); err != nil {
 		_ = app.Close()
 		return nil, err
+	}
+	if options.Services != nil {
+		if env == nil {
+			env = config.NewEnv(nil)
+		}
+		// The environment's problems before now stopped New above, so any
+		// problem now is a variable that the services read.
+		app.kernel.Services = options.Services(env, app)
+		if err := env.Err(); err != nil {
+			_ = app.Close()
+			return nil, err
+		}
 	}
 	if err := app.buildSchedule(append(packages.schedules, options.Schedule)...); err != nil {
 		_ = app.Close()
@@ -567,7 +582,7 @@ func (a *App) Notifier() *notification.Notifier {
 }
 
 // Services returns the application's own services, which
-// [Options.Services] holds. The skeleton's services.From returns them as
+// [Options.Services] built. The skeleton's services.From returns them as
 // their own type:
 //
 //	func (j ChargeInvoice) Handle(ctx context.Context, app *laravel.App) error {
@@ -575,6 +590,19 @@ func (a *App) Notifier() *notification.Notifier {
 //	}
 func (a *App) Services() any {
 	return a.kernel.Services
+}
+
+// BuildServices adapts the constructor of the application's own services
+// to [Options.Services]. The application holds a pointer to what build
+// returns:
+//
+//	Services: laravel.BuildServices(services.New),
+func BuildServices[S any](build func(env *config.Env, app *App) S) func(env *config.Env, app *App) any {
+	return func(env *config.Env, app *App) any {
+		s := build(env, app)
+
+		return &s
+	}
 }
 
 // PackageServices returns the services that the application's packages
@@ -680,7 +708,7 @@ func notFound(*web.Request) *web.Response {
 // them, as they do in [New]. laraveltest.RefreshDatabase uses it to build
 // the test database before the application.
 func Migrations(options Options) ([]db.Migration, error) {
-	_, packages, err := prepare(options, config.Root())
+	_, _, packages, err := prepare(options, config.Root())
 	if err != nil {
 		return nil, err
 	}
@@ -688,12 +716,13 @@ func Migrations(options Options) ([]db.Migration, error) {
 	return slices.Concat(packages.migrations, options.Migrations), nil
 }
 
-// prepare returns the application's configuration and what its packages
-// registered. The error lists the environment's invalid variables, which
-// keep their defaults, and every package that failed to register.
-func prepare(options Options, root string) (*config.Config, *Registrar, error) {
+// prepare returns the application's configuration, the environment that
+// its packages and services read, and what its packages registered. The
+// error lists the environment's invalid variables, which keep their
+// defaults, and every package that failed to register.
+func prepare(options Options, root string) (*config.Config, *config.Env, *Registrar, error) {
 	env := options.Env
-	if env == nil && (options.Config == nil || len(options.Packages) > 0) {
+	if env == nil && (options.Config == nil || len(options.Packages) > 0 || options.Services != nil) {
 		env = config.ReadEnv(root)
 	}
 
@@ -712,7 +741,7 @@ func prepare(options Options, root string) (*config.Config, *Registrar, error) {
 		envErr = env.Err()
 	}
 
-	return &own, packages, errors.Join(envErr, packagesErr)
+	return &own, env, packages, errors.Join(envErr, packagesErr)
 }
 
 // Middleware is the middleware an application runs, apart from what its

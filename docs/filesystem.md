@@ -41,7 +41,7 @@ Files live on named disks. Each disk is a directory on your server or a bucket i
 
 ```go
 // bootstrap/app.go
-func Options(s services.Services) laravel.Options {
+func Options() laravel.Options {
 	env := config.ReadEnv(config.Root())
 	cfg := config.FromEnv(env)
 	cfg.Filesystems.Disks["documents"] = config.LocalDisk{Root: "storage/app/documents"}
@@ -509,11 +509,10 @@ import (
 	"github.com/laravel/go-framework/webtest"
 
 	"app/bootstrap"
-	"app/services"
 )
 
 func TestUsersCanUploadAnAvatar(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.FakeDisk("public"))
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.FakeDisk("public"))
 
 	avatar, err := os.ReadFile("testdata/avatar.png")
 	if err != nil {

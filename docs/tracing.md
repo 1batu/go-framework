@@ -184,18 +184,14 @@ import (
 	"log"
 
 	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/config"
 	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"app/bootstrap"
-	"app/services"
 )
 
 func main() {
-	env := config.ReadEnv(config.Root())
-	options := bootstrap.Options(services.New(env))
-	options.Env = env
+	options := bootstrap.Options()
 
 	exporter, err := stdouttrace.New(stdouttrace.WithPrettyPrint())
 	if err != nil {

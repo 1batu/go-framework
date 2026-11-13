@@ -15,6 +15,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
@@ -87,15 +88,44 @@ func (h waitingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Env gives the application's packages these environment variables, in
-// place of an empty environment, to test a package's settings:
+// Env gives the application's own services and its packages these
+// environment variables, in place of an empty environment, to test their
+// settings:
 //
-//	client := laraveltest.New(t, options, laraveltest.Env(map[string]string{"INSPIRE_HEADER": "off"}))
+//	client := laraveltest.New(t, options, laraveltest.Env(map[string]string{"SLACK_WEBHOOK_URL": "https://hooks.slack.com/services/T0/B0/x"}))
 //
 // Laravel's own settings still come from options.Config.
 func Env(vars map[string]string) Option {
 	return func(t testing.TB, setup *Setup) {
 		setup.Options.Env = config.NewEnv(vars)
+	}
+}
+
+// Services changes the application's own services once options.Services
+// has built them, before the application starts, to replace one with a
+// fake:
+//
+//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Services(func(s *services.Services) {
+//		s.Billing = fakeBilling{}
+//	}))
+//
+// The test fails when the application builds no services of type S.
+func Services[S any](change func(s *S)) Option {
+	return func(t testing.TB, setup *Setup) {
+		build := setup.Options.Services
+		if build == nil {
+			t.Fatalf("laraveltest: Services changes a %s, but the application's options build no services", reflect.TypeFor[S]())
+		}
+		setup.Options.Services = func(env *config.Env, app *laravel.App) any {
+			built := build(env, app)
+			s, ok := built.(*S)
+			if !ok {
+				t.Fatalf("laraveltest: Services changes a %s, but the application's services are a %T", reflect.TypeFor[S](), built)
+			}
+			change(s)
+
+			return s
+		}
 	}
 }
 

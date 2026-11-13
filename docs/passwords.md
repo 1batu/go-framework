@@ -219,12 +219,11 @@ import (
 
 	"app/bootstrap"
 	"app/models"
-	"app/services"
 )
 
 func TestUsersResetTheirPasswordFromTheEmail(t *testing.T) {
 	emails := mailtest.New(t)
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}), laraveltest.RefreshDatabase, laraveltest.Fake(emails))
+	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Fake(emails))
 
 	hashed, _ := client.App().Hasher().Make("old-password")
 	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}

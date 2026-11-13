@@ -161,7 +161,7 @@ func Index(r *web.Request) *web.Response {
 
 The route file registers `invoices.Index` as it would any handler. Middleware reaches the services the same way, from the request it receives.
 
-The services belong to the application, not to a global, so each application your tests build has its own. A test passes services with a client made for the test, and has nothing to swap back afterwards. The testing guide shows a test that [replaces a dependency](testing.md#replacing-dependencies) this way.
+The services belong to the application, not to a global, so each application your tests build has its own. A test builds the same services and replaces only the client it needs to, with nothing to swap back afterwards. The testing guide shows a test that [replaces a dependency](testing.md#replacing-dependencies) this way.
 
 A package's services come from the package instead, such as `inspire.From(r)`, as [Package services](packages.md#services) describes.
 

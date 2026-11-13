@@ -1,0 +1,102 @@
+package laraveltest_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/httpclienttest"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+)
+
+// alerts posts alerts to a webhook with the application's HTTP client.
+type alerts struct {
+	URL   string
+	Tries int
+	HTTP  *httpclient.Client
+}
+
+func (a alerts) post(ctx context.Context, text string) error {
+	_, err := a.HTTP.JSON(map[string]any{"text": text, "tries": a.Tries}).Post(ctx, a.URL)
+
+	return err
+}
+
+type appServices struct {
+	Alerts alerts
+}
+
+func newServices(env *config.Env, app *laravel.App) appServices {
+	return appServices{Alerts: alerts{
+		URL:   env.String("ALERTS_URL", "https://alerts.example.com/default"),
+		Tries: env.Int("ALERTS_TRIES", 1),
+		HTTP:  app.HTTP(),
+	}}
+}
+
+func alerting() laravel.Options {
+	return laravel.Options{
+		Services: laravel.BuildServices(newServices),
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Post("/alerts", func(r *web.Request) *web.Response {
+				if err := r.Services().(*appServices).Alerts.post(r.Context(), "down"); err != nil {
+					return web.Fail(err)
+				}
+
+				return web.NoContent()
+			})
+		}},
+	}
+}
+
+func TestTheApplicationsServicesAreBuiltFromTheTestsEnvironment(t *testing.T) {
+	hooks := httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
+	client := laraveltest.New(t, alerting(), laraveltest.Fake(hooks))
+
+	client.PostJSON("/api/alerts", nil).AssertNoContent()
+
+	hooks.AssertSent(func(req *httpclienttest.Request) bool {
+		return req.URL == "https://alerts.example.com/default" && req.Data()["text"] == "down"
+	})
+
+	hooks = httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
+	client = laraveltest.New(t, alerting(), laraveltest.Fake(hooks), laraveltest.Env(map[string]string{
+		"ALERTS_URL":   "https://hooks.example.com/ops",
+		"ALERTS_TRIES": "3",
+	}))
+
+	client.PostJSON("/api/alerts", nil).AssertNoContent()
+
+	hooks.AssertSent(func(req *httpclienttest.Request) bool {
+		return req.URL == "https://hooks.example.com/ops" && req.Data()["tries"] == float64(3)
+	})
+}
+
+func TestServicesChangesOneOfTheBuiltServices(t *testing.T) {
+	hooks := httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
+	client := laraveltest.New(t, alerting(), laraveltest.Fake(hooks), laraveltest.Services(func(s *appServices) {
+		s.Alerts.URL = "https://hooks.example.com/test"
+	}))
+
+	client.PostJSON("/api/alerts", nil).AssertNoContent()
+
+	hooks.AssertSent(func(req *httpclienttest.Request) bool {
+		return req.URL == "https://hooks.example.com/test" && req.Data()["tries"] == float64(1)
+	})
+}
+
+func TestAnInvalidVariableThatTheServicesReadStopsTheApplication(t *testing.T) {
+	options := alerting()
+	options.Config = laraveltest.Config()
+	options.Env = config.NewEnv(map[string]string{"ALERTS_TRIES": "many"})
+
+	_, err := laravel.New(options)
+	if err == nil || !strings.Contains(err.Error(), "ALERTS_TRIES") {
+		t.Errorf("laravel.New returned %v, want an error that names ALERTS_TRIES", err)
+	}
+}

@@ -103,10 +103,9 @@ import (
 	laravel "github.com/laravel/go-framework"
 
 	"app/routes"
-	"app/services"
 )
 
-func Options(s services.Services) laravel.Options {
+func Options() laravel.Options {
 	return laravel.Options{
 		Packages: []laravel.Package{inspire.New()},
 		Routes:   laravel.Routes{Web: routes.Web, API: routes.API, Health: "/up"},

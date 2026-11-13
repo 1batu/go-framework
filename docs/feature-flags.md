@@ -556,11 +556,10 @@ import (
 
 	"app/bootstrap"
 	"app/features"
-	"app/services"
 )
 
 func TestTheNewAPIListsServers(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}),
+	client := laraveltest.New(t, bootstrap.Options(),
 		laraveltest.FakeFeature(features.NewAPI, true),
 		laraveltest.FakeFeature(features.PurchaseButton, features.TartOrange),
 	)

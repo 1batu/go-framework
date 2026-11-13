@@ -286,10 +286,9 @@ import (
 	"github.com/laravel/go-framework/web"
 
 	"app/routes"
-	"app/services"
 )
 
-func Options(s services.Services) laravel.Options {
+func Options() laravel.Options {
 	return laravel.Options{
 		Routes: laravel.Routes{
 			Web:    routes.Web,
@@ -394,12 +393,11 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 
 	"app/bootstrap"
-	"app/services"
 	"app/store"
 )
 
 func TestAMissingUserIsNotFound(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}))
+	client := laraveltest.New(t, bootstrap.Options())
 
 	client.Get("/users/999").AssertNotFound()
 
@@ -409,7 +407,7 @@ func TestAMissingUserIsNotFound(t *testing.T) {
 }
 
 func TestARegisteredEmailIsRejected(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}))
+	client := laraveltest.New(t, bootstrap.Options())
 
 	client.PostJSON("/api/users", map[string]string{"email": "taylor@example.com"}).
 		AssertInvalid("email")
@@ -420,7 +418,7 @@ A test response also keeps the error it was rendered from, and the errors its re
 
 ```go
 func TestADeclinedCardIsAPaymentError(t *testing.T) {
-	client := laraveltest.New(t, bootstrap.Options(services.Services{}))
+	client := laraveltest.New(t, bootstrap.Options())
 
 	client.Post("/checkout", url.Values{"card": {"4000000000000002"}}).
 		AssertStatus(http.StatusPaymentRequired).
@@ -435,7 +433,7 @@ To test what visitors see in production, turn debug mode off in the test's [conf
 
 ```go
 func TestServerErrorsHideTheirDetails(t *testing.T) {
-	options := bootstrap.Options(services.Services{})
+	options := bootstrap.Options()
 	options.Config = laraveltest.Config()
 	options.Config.App.Debug = false
 
