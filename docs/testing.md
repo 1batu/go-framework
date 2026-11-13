@@ -252,7 +252,7 @@ The client follows redirects to paths on your application, up to ten in a row, a
 
 ```go
 client.WithoutRedirects().Post("/posts", form).
-	AssertStatus(http.StatusSeeOther).
+	AssertStatus(http.StatusFound).
 	AssertHeader("Location", "/posts/1")
 ```
 
