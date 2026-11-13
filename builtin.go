@@ -100,6 +100,7 @@ type serveCommand struct {
 
 func (*serveCommand) Name() string        { return "serve" }
 func (*serveCommand) Description() string { return "Serve the application" }
+func (*serveCommand) LongRunning() bool   { return true }
 
 func (s *serveCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&s.host, "host", "", "Listen on this `address`, instead of the server configuration's")

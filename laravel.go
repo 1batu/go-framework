@@ -17,6 +17,7 @@ package laravel
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,6 +27,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/cache"
@@ -184,6 +187,12 @@ type Options struct {
 	// packages define. It runs once the application is built, so its tasks
 	// may use app. The skeleton defines it in commands.Schedule.
 	Schedule func(s *schedule.Schedule, app *App)
+
+	// TracerProvider exports the application's traces in place of the OTLP
+	// exporter that the OTEL_* variables configure, such as an
+	// OpenTelemetry SDK provider with an exporter of your own. [App.Close]
+	// shuts it down when it has a Shutdown method. See package tracing.
+	TracerProvider trace.TracerProvider
 }
 
 // Routes are an application's routes.
@@ -232,6 +241,11 @@ type App struct {
 	schedule *schedule.Schedule
 	// background is the work that Background and r.Background start.
 	background group
+
+	// tracer starts the spans of commands, or is nil when the application
+	// exports no traces. stopTracing exports the spans still waiting.
+	tracer      trace.Tracer
+	stopTracing func(ctx context.Context) error
 }
 
 // New returns the application that options describe. It fails when the
@@ -410,6 +424,10 @@ func New(options Options) (*App, error) {
 
 		ticks: ticks,
 	}
+	if err := app.startTracing(cfg, logger, options.TracerProvider); err != nil {
+		_ = app.Close()
+		return nil, err
+	}
 	if err := app.buildSchedule(append(packages.schedules, options.Schedule)...); err != nil {
 		_ = app.Close()
 		return nil, err
@@ -464,11 +482,11 @@ func (a *App) Features() *feature.Features {
 	return a.kernel.Features.Fresh()
 }
 
-// Close closes the application's database and Redis connections, the
-// queue drivers that hold connections of their own, and the daily log
-// file.
+// Close exports the spans still waiting, within five seconds, and closes
+// the application's database and Redis connections, the queue drivers that
+// hold connections of their own, and the daily log file.
 func (a *App) Close() error {
-	errs := []error{a.kernel.DB.Close(), a.kernel.Queue.Close(), a.kernel.Redis.Close()}
+	errs := []error{a.shutDownTracing(), a.kernel.DB.Close(), a.kernel.Queue.Close(), a.kernel.Redis.Close()}
 	for _, conn := range a.kernel.Connections {
 		errs = append(errs, conn.Close())
 	}

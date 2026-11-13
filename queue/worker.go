@@ -312,7 +312,10 @@ func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) 
 
 // attempt runs one attempt of the job: its middleware and Handle, then the
 // rest of its chain and its batch's bookkeeping.
-func (q *Queue) attempt(ctx context.Context, p *payload, pl place, timeout time.Duration) result {
+func (q *Queue) attempt(ctx context.Context, p *payload, pl place, timeout time.Duration) (res result) {
+	ctx, span := startSpan(ctx, p, pl)
+	defer func() { endSpan(span, res) }()
+
 	if p.Batch != "" && q.shared.cfg.Batches != nil {
 		cancelled, err := q.shared.cfg.Batches.cancelled(ctx, p.Batch)
 		switch {

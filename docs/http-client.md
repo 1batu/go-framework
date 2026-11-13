@@ -477,7 +477,7 @@ You may also add hooks to one template, such as a client you keep for one API. A
 <a name="transports-and-redirects"></a>
 ### Transports and redirects
 
-For options such as a proxy, a private certificate authority, or a client certificate, give `Transport` an `*http.Transport` of your own. It also takes a transport that wraps another, such as the one an OpenTelemetry library offers. To change how redirects are followed, give `CheckRedirect` a policy, which works as `http.Client`'s does:
+For options such as a proxy, a private certificate authority, or a client certificate, give `Transport` an `*http.Transport` of your own. It also takes a transport that wraps another, such as one that records metrics. To change how redirects are followed, give `CheckRedirect` a policy, which works as `http.Client`'s does:
 
 ```go
 transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -494,6 +494,8 @@ Keep a client with a transport of its own in a struct, rather than making one fo
 ## Logging
 
 Each request logs a `debug` line, with its method, URL, status, and `duration_ms`, or the error it failed with. To see these lines, set `LOG_LEVEL=debug`. URLs in logs and error messages leave out credentials and the query string, where API keys often appear.
+
+When you [export traces](tracing.md#traces-across-services), each request and its retries are one span, and each attempt sends the W3C `traceparent` header, so the service you call can join the trace.
 
 <a name="testing"></a>
 ## Testing

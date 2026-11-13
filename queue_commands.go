@@ -59,6 +59,8 @@ func (*queueWorkCommand) Description() string {
 	return "Run the jobs on a queue connection as they become available"
 }
 
+func (*queueWorkCommand) LongRunning() bool { return true }
+
 func (*queueWorkCommand) Arguments() []Argument {
 	return []Argument{{Name: "CONNECTION", Description: "The connection to work; omit it for the default connection"}}
 }

@@ -8,7 +8,8 @@ import (
 
 // LogHandler returns a handler that adds the request's ID to every record
 // logged with the request's context, so one ID finds all of a request's
-// log lines:
+// log lines. A record logged with a span's context, when the application
+// exports traces, also becomes one of the span's events:
 //
 //	slog.InfoContext(r.Context(), "Order placed.", "order", order.ID)
 //
@@ -27,6 +28,7 @@ type logHandler struct {
 }
 
 func (h logHandler) Handle(ctx context.Context, record slog.Record) error {
+	addEvent(ctx, record)
 	id := RequestID(ctx)
 	switch {
 	case id == "":

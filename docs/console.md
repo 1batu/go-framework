@@ -505,6 +505,12 @@ func (*WatchFeeds) Run(ctx context.Context, app *laravel.App, c *console.Console
 }
 ```
 
+Laravel runs every command inside a span of its [trace](tracing.md), which lasts as long as the command does. Under a command that never ends, the span would stay open for the life of the process, and everything the command does would become part of one trace that never finishes. Add a `LongRunning` method that returns `true`, and the command runs without the span, as `serve` and `queue:work` do:
+
+```go
+func (*WatchFeeds) LongRunning() bool { return true }
+```
+
 When the work only needs to happen on a timetable, [schedule](scheduling.md) it instead. The scheduler runs your command each time it's due, and you don't need a process manager to keep it running.
 
 <a name="background-work"></a>

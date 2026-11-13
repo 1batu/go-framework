@@ -134,6 +134,7 @@ type scheduleWorkCommand struct{}
 
 func (*scheduleWorkCommand) Name() string        { return "schedule:work" }
 func (*scheduleWorkCommand) Description() string { return "Run the scheduled tasks every minute" }
+func (*scheduleWorkCommand) LongRunning() bool   { return true }
 
 func (*scheduleWorkCommand) Run(ctx context.Context, app *App, c *console.Console) error {
 	c.Info("Running scheduled tasks every minute. Press Ctrl+C to stop.")

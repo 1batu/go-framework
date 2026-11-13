@@ -89,6 +89,7 @@ func TestDefault(t *testing.T) {
 			"default": {URL: "redis://127.0.0.1:6379"},
 			"cache":   {URL: "redis://127.0.0.1:6379", DB: 1},
 		}},
+		Tracing: config.Tracing{Sampler: "parentbased_always_on", SamplerRatio: 1},
 	}
 
 	if diff := cmp.Diff(want, config.Default()); diff != "" {
@@ -314,6 +315,7 @@ func TestFromEnv(t *testing.T) {
 			"default": {URL: "rediss://app:secret@redis.internal:6380", DB: 3},
 			"cache":   {URL: "rediss://app:secret@redis.internal:6380", DB: 4},
 		}},
+		Tracing: config.Tracing{Sampler: "parentbased_always_on", SamplerRatio: 1},
 	}
 
 	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {

@@ -1,0 +1,406 @@
+package laravel_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	collector "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/protobuf/proto"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/httpclienttest"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/tracing"
+	"github.com/laravel/go-framework/web"
+)
+
+const (
+	incomingTrace  = "4bf92f3577b34da6a3ce929d0e0e4736"
+	incomingParent = "00f067aa0ba902b7"
+)
+
+// traced exports the application's spans to memory as each one ends.
+func traced(options *laravel.Options) *tracetest.InMemoryExporter {
+	exporter := tracetest.NewInMemoryExporter()
+	options.TracerProvider = sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+
+	return exporter
+}
+
+func spanNamed(t *testing.T, spans tracetest.SpanStubs, name string) tracetest.SpanStub {
+	t.Helper()
+	for _, span := range spans {
+		if span.Name == name {
+			return span
+		}
+	}
+	names := make([]string, len(spans))
+	for i, span := range spans {
+		names[i] = span.Name
+	}
+	t.Fatalf("no span is named %q: the spans are %q", name, names)
+
+	return tracetest.SpanStub{}
+}
+
+func attr(span tracetest.SpanStub, key string) attribute.Value {
+	for _, kv := range span.Attributes {
+		if string(kv.Key) == key {
+			return kv.Value
+		}
+	}
+
+	return attribute.Value{}
+}
+
+func assertChild(t *testing.T, child, parent tracetest.SpanStub) {
+	t.Helper()
+	if child.Parent.SpanID() != parent.SpanContext.SpanID() || child.SpanContext.TraceID() != parent.SpanContext.TraceID() {
+		t.Errorf("the span %q's parent is %s, want %q's span %s", child.Name, child.Parent.SpanID(), parent.Name, parent.SpanContext.SpanID())
+	}
+}
+
+func TestARequestIsASpanWithTheWorkItDoesInside(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Database.URL = "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
+	var sentTraceparent string
+	fake := httpclienttest.New(t).Respond("api.example.com/*", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
+		sentTraceparent = req.Header.Get("traceparent")
+		return httpclienttest.JSON(map[string]int{"likes": 3})
+	}))
+	options := laravel.Options{
+		Config:  cfg,
+		Drivers: databaseDrivers,
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.Get("/posts/{post}", func(r *web.Request) *web.Response {
+				ctx, span := tracing.Start(r.Context(), "LoadPost", attribute.String("post.id", r.PathValue("post")))
+				var title string
+				err := r.DB().SelectOne(ctx, &title, "select ? as title", "a secret title")
+				span.End()
+				if err != nil {
+					return web.Fail(err)
+				}
+				if _, _, err := r.Cache().Get[string](r.Context(), "post:7"); err != nil {
+					return web.Fail(err)
+				}
+				if _, err := r.HTTP().Get(r.Context(), "https://api.example.com/posts/7?key=secret"); err != nil {
+					return web.Fail(err)
+				}
+
+				return web.Text(title)
+			})
+			route.Get("/down", func(r *web.Request) *web.Response { return web.Abort(http.StatusServiceUnavailable) })
+		}},
+	}
+	exporter := traced(&options)
+	client := laraveltest.New(t, options, laraveltest.Fake(fake))
+
+	client.WithHeader("traceparent", "00-"+incomingTrace+"-"+incomingParent+"-01").Get("/posts/7").AssertOK().AssertSee("a secret title")
+
+	spans := exporter.GetSpans()
+	request := spanNamed(t, spans, "GET /posts/{post}")
+	if request.SpanKind != trace.SpanKindServer || request.SpanContext.TraceID().String() != incomingTrace || request.Parent.SpanID().String() != incomingParent || !request.Parent.IsRemote() {
+		t.Errorf("the request's span is a %s span in trace %s under %s, want a server span continuing the incoming traceparent", request.SpanKind, request.SpanContext.TraceID(), request.Parent.SpanID())
+	}
+	if got := attr(request, "http.route").AsString(); got != "/posts/{post}" {
+		t.Errorf("http.route is %q", got)
+	}
+	if got := attr(request, "http.response.status_code").AsInt64(); got != 200 || request.Status.Code == codes.Error {
+		t.Errorf("the request's span has status code %d and status %v, want 200 and not failed", got, request.Status)
+	}
+
+	own := spanNamed(t, spans, "LoadPost")
+	assertChild(t, own, request)
+	if got := attr(own, "post.id").AsString(); got != "7" {
+		t.Errorf("post.id is %q, want 7", got)
+	}
+
+	query := spanNamed(t, spans, "SELECT")
+	assertChild(t, query, own)
+	if got := attr(query, "db.query.text").AsString(); got != "select ? as title" {
+		t.Errorf("db.query.text is %q, want the SQL with its placeholder", got)
+	}
+	if got := attr(query, "db.system.name").AsString(); got != "sqlite" {
+		t.Errorf("db.system.name is %q, want sqlite", got)
+	}
+
+	cached := spanNamed(t, spans, "cache.get")
+	assertChild(t, cached, request)
+	if attr(cached, "cache.hit").AsBool() || attr(cached, "cache.store").AsString() != "memory" {
+		t.Errorf("the cache span's attributes are %v, want a miss in the memory store", cached.Attributes)
+	}
+
+	outgoing := spanNamed(t, spans, "GET")
+	assertChild(t, outgoing, request)
+	if outgoing.SpanKind != trace.SpanKindClient || attr(outgoing, "url.full").AsString() != "https://api.example.com/posts/7" || attr(outgoing, "server.port").AsInt64() != 443 {
+		t.Errorf("the outgoing request's span is %s with %v, want a client span without the query string", outgoing.SpanKind, outgoing.Attributes)
+	}
+	if want := "00-" + incomingTrace + "-" + outgoing.SpanContext.SpanID().String() + "-01"; sentTraceparent != want {
+		t.Errorf("the outgoing request sent traceparent %q, want %q", sentTraceparent, want)
+	}
+
+	for _, span := range spans {
+		for _, kv := range span.Attributes {
+			if strings.Contains(kv.Value.String(), "secret") {
+				t.Errorf("the span %q records %s=%q", span.Name, kv.Key, kv.Value.String())
+			}
+		}
+	}
+
+	exporter.Reset()
+	client.Get("/down").AssertStatus(http.StatusServiceUnavailable)
+	client.Get("/missing").AssertNotFound()
+	spans = exporter.GetSpans()
+	if down := spanNamed(t, spans, "GET /down"); down.Status.Code != codes.Error || down.Parent.IsValid() {
+		t.Errorf("the 503's span has status %v and parent %s, want a failed span starting its own trace", down.Status, down.Parent.SpanID())
+	}
+	if missing := spanNamed(t, spans, "GET"); missing.Status.Code == codes.Error {
+		t.Error("the 404's span is marked as failed, want only a 5xx to fail it")
+	}
+}
+
+type reportCommand struct {
+	name string
+	err  error
+}
+
+func (c *reportCommand) Name() string        { return c.name }
+func (c *reportCommand) Description() string { return "" }
+func (c *reportCommand) Run(ctx context.Context, app *laravel.App, _ *console.Console) error {
+	_, span := tracing.Start(ctx, "Summarize")
+	span.End()
+
+	return c.err
+}
+
+type watchCommand struct{}
+
+func (*watchCommand) Name() string        { return "feeds:watch" }
+func (*watchCommand) Description() string { return "" }
+func (*watchCommand) LongRunning() bool   { return true }
+func (*watchCommand) Run(ctx context.Context, app *laravel.App, _ *console.Console) error {
+	for range 2 {
+		_, span := tracing.Start(ctx, "feeds:refresh")
+		span.End()
+	}
+
+	return nil
+}
+
+func TestACommandIsASpanUnlessItIsLongRunning(t *testing.T) {
+	options := laravel.Options{Commands: []laravel.Command{
+		&reportCommand{name: "reports:generate"},
+		&reportCommand{name: "reports:fail", err: errors.New("the report's data is missing")},
+		&reportCommand{name: "reports:exit", err: console.Exit(3)},
+		&watchCommand{},
+	}}
+	exporter := traced(&options)
+	client := laraveltest.New(t, options)
+
+	client.Command("reports:generate").AssertSuccessful()
+	client.Command("reports:fail").AssertFailed()
+	client.Command("reports:exit").AssertExitCode(3)
+	client.Command("feeds:watch").AssertSuccessful()
+
+	spans := exporter.GetSpans()
+	for _, want := range []struct {
+		name   string
+		code   int64
+		status codes.Code
+	}{
+		{"reports:generate", 0, codes.Unset},
+		{"reports:fail", 1, codes.Error},
+		{"reports:exit", 3, codes.Error},
+	} {
+		span := spanNamed(t, spans, want.name)
+		if got := attr(span, "process.exit.code").AsInt64(); got != want.code || span.Status.Code != want.status {
+			t.Errorf("%s's span has exit code %d and status %v, want %d and %v", want.name, got, span.Status.Code, want.code, want.status)
+		}
+	}
+	if summaries := slices.DeleteFunc(slices.Clone(spans), func(s tracetest.SpanStub) bool { return s.Name != "Summarize" }); len(summaries) != 3 || summaries[0].Parent.SpanID() != spanNamed(t, spans, "reports:generate").SpanContext.SpanID() {
+		t.Errorf("got %d Summarize spans, want one inside each command's span", len(summaries))
+	}
+
+	var refreshes []trace.TraceID
+	for _, span := range spans {
+		switch span.Name {
+		case "feeds:watch":
+			t.Error("the long-running command has a span, want none")
+		case "feeds:refresh":
+			if span.Parent.IsValid() {
+				t.Errorf("a refresh's parent is %s, want it to start a trace", span.Parent.SpanID())
+			}
+			refreshes = append(refreshes, span.SpanContext.TraceID())
+		}
+	}
+	if len(refreshes) != 2 || refreshes[0] == refreshes[1] {
+		t.Errorf("the refreshes are in traces %v, want two traces of their own", refreshes)
+	}
+}
+
+// tracedJob fails when Fail is set.
+type tracedJob struct{ Fail bool }
+
+func (j tracedJob) JobName() string { return "reports.build" }
+
+func (j tracedJob) Handle(ctx context.Context, app *laravel.App) error {
+	if j.Fail {
+		return errors.New("the report couldn't be built")
+	}
+
+	return nil
+}
+
+func TestAJobContinuesTheTraceThatDispatchedIt(t *testing.T) {
+	systems := map[string]string{"sqlite": "sqlite", "postgres": "postgresql", "mysql": "mysql"}
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		useQueueTables(t, cfg, conn)
+		options := queueOptions(cfg)
+		options.Jobs = []any{tracedJob{}}
+		options.Routes.Web = func(route *routing.Router, _ *config.Config) {
+			route.Post("/reports", func(r *web.Request) *web.Response {
+				if _, err := r.Queue().Chain(tracedJob{}, tracedJob{Fail: true}).Dispatch(r.Context()); err != nil {
+					return web.Fail(err)
+				}
+
+				return web.NoContent()
+			})
+		}
+		exporter := traced(&options)
+		client := laraveltest.New(t, options)
+
+		client.Post("/reports", nil).AssertNoContent()
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+		spans := exporter.GetSpans()
+		request := spanNamed(t, spans, "POST /reports")
+		insert := spanNamed(t, spans, "INSERT")
+		assertChild(t, insert, request)
+		if got := attr(insert, "db.system.name").AsString(); got != systems[t.Name()[strings.LastIndex(t.Name(), "/")+1:]] {
+			t.Errorf("db.system.name is %q", got)
+		}
+
+		var jobs []tracetest.SpanStub
+		for _, span := range spans {
+			switch {
+			case span.Name == "reports.build":
+				jobs = append(jobs, span)
+			case span.Name != "INSERT" && span.Name != "POST /reports":
+				t.Errorf("the worker sent a span %q, want only the jobs' spans and the chain's insert", span.Name)
+			}
+		}
+		if len(jobs) != 2 {
+			t.Fatalf("got %d job spans, want one for each job in the chain", len(jobs))
+		}
+		assertChild(t, jobs[0], request)
+		assertChild(t, jobs[1], jobs[0])
+		if jobs[0].SpanKind != trace.SpanKindConsumer || attr(jobs[0], "messaging.destination.name").AsString() != "default" || jobs[0].Status.Code == codes.Error {
+			t.Errorf("the first job's span is %s with %v and status %v", jobs[0].SpanKind, jobs[0].Attributes, jobs[0].Status)
+		}
+		if jobs[1].Status.Code != codes.Error || jobs[1].Status.Description != "the report couldn't be built" {
+			t.Errorf("the failing job's span has status %v, want its error", jobs[1].Status)
+		}
+	})
+}
+
+func TestTheOTLPExporterSendsSampledSpansWhenTheAppCloses(t *testing.T) {
+	var mu sync.Mutex
+	var exported []*collector.ExportTraceServiceRequest
+	collectorServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var request collector.ExportTraceServiceRequest
+		if r.URL.Path != "/v1/traces" || r.Header.Get("x-api-key") != "secret" || proto.Unmarshal(body, &request) != nil {
+			t.Errorf("the exporter sent %s %s with x-api-key %q, want an OTLP export to /v1/traces with the configured header", r.Method, r.URL.Path, r.Header.Get("x-api-key"))
+		}
+		mu.Lock()
+		exported = append(exported, &request)
+		mu.Unlock()
+	}))
+	defer collectorServer.Close()
+
+	env := config.NewEnv(map[string]string{
+		"APP_NAME":                          "Storefront",
+		"OTEL_EXPORTER_OTLP_ENDPOINT":       collectorServer.URL + "/",
+		"OTEL_EXPORTER_OTLP_TRACES_HEADERS": "x-api-key=secret",
+		"OTEL_RESOURCE_ATTRIBUTES":          "deployment.environment.name=production",
+		"OTEL_TRACES_SAMPLER":               "parentbased_traceidratio",
+		"OTEL_TRACES_SAMPLER_ARG":           "0",
+	})
+	cfg := laraveltest.Config()
+	cfg.App.Name = "Storefront"
+	cfg.Tracing = config.FromEnv(env).Tracing
+	client := laraveltest.New(t, laravel.Options{Config: cfg, Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+		route.Get("/", func(r *web.Request) *web.Response { return web.Text("home") })
+	}}})
+
+	client.Get("/").AssertOK()
+	client.WithHeader("traceparent", "00-"+incomingTrace+"-"+incomingParent+"-01").Get("/").AssertOK()
+	if err := client.App().Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	var traces []string
+	var service, environment string
+	for _, request := range exported {
+		for _, resource := range request.ResourceSpans {
+			for _, kv := range resource.Resource.Attributes {
+				switch kv.Key {
+				case "service.name":
+					service = kv.Value.GetStringValue()
+				case "deployment.environment.name":
+					environment = kv.Value.GetStringValue()
+				}
+			}
+			for _, scope := range resource.ScopeSpans {
+				for _, span := range scope.Spans {
+					traces = append(traces, trace.TraceID(span.TraceId).String())
+				}
+			}
+		}
+	}
+	if !slices.Equal(traces, []string{incomingTrace}) {
+		t.Errorf("exported spans in traces %q, want only the span that continued a sampled trace", traces)
+	}
+	if service != "Storefront" || environment != "production" {
+		t.Errorf("exported under service %q in environment %q, want Storefront in production", service, environment)
+	}
+}
+
+func TestAnApplicationWithoutAnExporterStartsNoSpans(t *testing.T) {
+	var inside, own trace.SpanContext
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+		route.Get("/", func(r *web.Request) *web.Response {
+			inside = trace.SpanContextFromContext(r.Context())
+			_, span := tracing.Start(r.Context(), "LoadPost")
+			defer span.End()
+			own = span.SpanContext()
+
+			return web.Text("home")
+		})
+	}}})
+
+	client.WithHeader("traceparent", "00-"+incomingTrace+"-"+incomingParent+"-01").Get("/").AssertOK()
+
+	if inside.IsValid() || own.IsValid() {
+		t.Errorf("the request's context holds span %v and tracing.Start returned %v, want no spans", inside, own)
+	}
+}

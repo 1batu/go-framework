@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
@@ -77,6 +79,9 @@ type Kernel struct {
 	// Stop is closed when the server begins to shut down, which ends event
 	// streams.
 	Stop <-chan struct{}
+	// Tracer starts the spans of requests, and of the work they do. Nil
+	// starts none.
+	Tracer trace.Tracer
 	// Background runs the work that [Request.Background] starts, and
 	// tracks it so shutdown waits for it. Nil runs it in a goroutine that
 	// nothing waits for.
@@ -256,6 +261,7 @@ func (k *Kernel) storage() *storage.Disk {
 // ServeHTTP answers a standard request.
 func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 	started := time.Now()
+	hr, span := k.startSpan(hr)
 	r := k.request(hr)
 	status := http.StatusInternalServerError
 	level := slog.LevelInfo
@@ -272,6 +278,7 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 			"status", status,
 			"duration_ms", float64(elapsed.Microseconds())/1000,
 		)
+		endSpan(span, r, status)
 	}()
 
 	if capture, ok := hr.Context().Value(captureKey{}).(capture); ok {

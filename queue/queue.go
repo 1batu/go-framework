@@ -30,6 +30,7 @@ import (
 
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/telemetry"
 )
 
 // Config describes the queue that [New] builds. The laravel package builds
@@ -372,6 +373,7 @@ func (q *Queue) pushAll(ctx context.Context, all []pending) error {
 			}
 			target = [2]string{job.connection, job.queue}
 		}
+		job.p.Trace = telemetry.Carrier(ctx)
 		data, err := job.p.encode()
 		if err != nil {
 			return err
@@ -500,6 +502,7 @@ func (q *Queue) send(ctx context.Context, p *payload, value any, connection, que
 	if err != nil {
 		return err
 	}
+	p.Trace = telemetry.Carrier(ctx)
 	data, err := p.encode()
 	if err == nil {
 		err = driver.Push(ctx, queue, data, delay)
