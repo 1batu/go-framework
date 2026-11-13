@@ -6,7 +6,7 @@
 //		sent := mailtest.New(t)
 //		client := laraveltest.New(t, bootstrap.Options(), sent)
 //
-//		client.Post("/orders/1/ship").AssertRedirect("/orders/1")
+//		client.Post("/orders/1/ship", nil).AssertRedirect("/orders/1")
 //
 //		sent.AssertSent(func(m mails.OrderShipped, email *mail.Email) bool {
 //			return email.HasTo("taylor@laravel.com")
