@@ -15,7 +15,7 @@
 //	var users []User
 //	err := db.Table("users").Where("votes", ">", 100).OrderBy("name").Get(ctx, &users)
 //
-//	err = db.From(ctx).Select(ctx, &users, "select * from users where active = ?", true)
+//	err = db.Select(ctx, &users, "select * from users where active = ?", true)
 //
 // A ? inside quotes is part of the string, so 'why?' stays as it is. Write ??
 // for a question mark outside quotes, such as PostgreSQL's ? operator for

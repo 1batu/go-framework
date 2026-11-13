@@ -92,8 +92,10 @@ func Connection(ctx context.Context, name string) context.Context {
 //		// ...
 //	})
 //
-// SQLite has one writer at a time, so on SQLite a write outside a
-// transaction that has written waits for the transaction to end.
+// SQLite has one writer at a time, and a transaction holds the write lock
+// from the moment it begins, so on SQLite a write outside a transaction
+// waits for the transaction to end. From inside the transaction's function,
+// such a write fails with a [LockTimeout] after five seconds.
 //
 // Outside a transaction, it returns ctx. Background work, the functions
 // that [AfterCommit] holds, and dispatched jobs run outside their caller's
