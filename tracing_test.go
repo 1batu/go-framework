@@ -349,15 +349,16 @@ func TestTheOTLPExporterSendsSampledSpansWhenTheAppCloses(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.App.Name = "Storefront"
 	cfg.Tracing = config.FromEnv(env).Tracing
-	client := laraveltest.New(t, laravel.Options{Config: cfg, Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
-		route.Get("/", func(r *web.Request) *web.Response { return web.Text("home") })
-	}}})
+	// The client closes its application, which exports the spans, when the
+	// subtest ends.
+	t.Run("requests", func(t *testing.T) {
+		client := laraveltest.New(t, laravel.Options{Config: cfg, Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.Get("/", func(r *web.Request) *web.Response { return web.Text("home") })
+		}}})
 
-	client.Get("/").AssertOK()
-	client.WithHeader("traceparent", "00-"+incomingTrace+"-"+incomingParent+"-01").Get("/").AssertOK()
-	if err := client.App().Close(); err != nil {
-		t.Fatal(err)
-	}
+		client.Get("/").AssertOK()
+		client.WithHeader("traceparent", "00-"+incomingTrace+"-"+incomingParent+"-01").Get("/").AssertOK()
+	})
 
 	mu.Lock()
 	defer mu.Unlock()

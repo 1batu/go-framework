@@ -123,9 +123,9 @@ func TestAContextWithoutTheApplicationHasNoConnection(t *testing.T) {
 func TestAnApplicationThatDoesntUseRedisMakesNoClient(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Redis.Connections["default"] = config.RedisConnection{URL: "bogus://nowhere"}
-	app := laraveltest.New(t, laravel.Options{Config: cfg}).App()
+	ctx := laraveltest.New(t, laravel.Options{Config: cfg}).Context()
 
-	if err := queue.From(app.Context(t.Context())).CheckConnection("redis"); err != nil {
+	if err := queue.From(ctx).CheckConnection("redis"); err != nil {
 		t.Errorf("the redis queue connection can't take jobs: %v", err)
 	}
 	defer func() {
@@ -133,7 +133,7 @@ func TestAnApplicationThatDoesntUseRedisMakesNoClient(t *testing.T) {
 			t.Errorf("Connection(default) panicked with %v, want the URL's error", recovered)
 		}
 	}()
-	redis.Connection(app.Context(t.Context()), "default")
+	redis.Connection(ctx, "default")
 }
 
 func TestClosingTheApplicationClosesTheClients(t *testing.T) {
@@ -222,8 +222,8 @@ func TestTheRedisSessionDriverKeepsSessionsInRedis(t *testing.T) {
 
 func TestAnExistingSessionThatWasDestroyedStaysDestroyed(t *testing.T) {
 	cfg := testConfig(t)
-	app := laraveltest.New(t, laravel.Options{Config: cfg}).App()
-	store := redis.NewSessionStore(redis.Connection(app.Context(t.Context()), "default"), cfg.Cache.Prefix, time.Hour)
+	client := laraveltest.New(t, laravel.Options{Config: cfg})
+	store := redis.NewSessionStore(redis.Connection(client.Context(), "default"), cfg.Cache.Prefix, time.Hour)
 	ctx := t.Context()
 	id := session.NewID()
 

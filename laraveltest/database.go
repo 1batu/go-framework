@@ -570,12 +570,6 @@ type Client struct {
 	contexts []func(ctx context.Context) context.Context
 }
 
-// App returns the application under test. Code that the test calls
-// itself, such as a job's Handle, takes [Client.Context] instead.
-func (c *Client) App() *laravel.App {
-	return c.app
-}
-
 // Context returns the test's context, carrying the application under test,
 // for code that the test calls itself, such as a job's Handle or a
 // function of your own:
