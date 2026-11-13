@@ -40,7 +40,7 @@ type Subscriber struct {
 }
 
 func Index(r *web.Request) *web.Response {
-	subscribers, err := db.Table("subscribers").OrderBy("email").Paginate[Subscriber](r.Context(), r.Page(15))
+	subscribers, err := db.Table("subscribers").OrderBy("email").Paginate[Subscriber](r, r.Page(15))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -54,7 +54,7 @@ func Index(r *web.Request) *web.Response {
 `Paginate` runs a second query to count the matching rows, so it knows how many pages there are. If you only show "Previous" and "Next" links, you don't need that count. `SimplePaginate` skips it, which saves counting every matching row of a large table, and returns a `SimplePaginator`:
 
 ```go
-subscribers, err := db.Table("subscribers").OrderBy("id").SimplePaginate[Subscriber](r.Context(), r.Page(15))
+subscribers, err := db.Table("subscribers").OrderBy("id").SimplePaginate[Subscriber](r, r.Page(15))
 ```
 
 <a name="paginating-models"></a>
@@ -76,7 +76,7 @@ func Index(r *web.Request) *web.Response {
 	posts, err := model.Query[models.Post]().
 		WhereNotNull("published_at").
 		Latest("published_at").
-		Paginate(r.Context(), r.Page(15))
+		Paginate(r, r.Page(15))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -109,7 +109,7 @@ summaries := posts.Map(func(post models.Post) PostSummary {
 posts, err := model.Query[models.Post]().
 	Latest("created_at").
 	Latest("id").
-	CursorPaginate(r.Context(), r.Page(15))
+	CursorPaginate(r, r.Page(15))
 ```
 
 The two kinds of query show the difference. On page 500, `Paginate` asks the database to skip 7,485 rows:
@@ -137,7 +137,7 @@ Order by columns that together hold a different value for each row, such as a ti
 Page URLs use the request's URL and add the page, as in `https://example.com/users?page=2`. They leave out the request's other query parameters, so a link to page 2 of a search drops the search. To keep the whole query string, such as a search and a sort order, call `WithQueryString`:
 
 ```go
-users, err := model.Query[models.User]().OrderBy("name").Paginate(r.Context(), r.Page(15))
+users, err := model.Query[models.User]().OrderBy("name").Paginate(r, r.Page(15))
 if err != nil {
 	return web.Fail(err)
 }
@@ -154,7 +154,7 @@ users, err := model.Query[models.User]().
 		return q.Where("name", "like", "%"+search+"%")
 	}).
 	OrderBy("name").
-	Paginate(r.Context(), r.Page(15))
+	Paginate(r, r.Page(15))
 if err != nil {
 	return web.Fail(err)
 }
@@ -174,12 +174,12 @@ Each of these methods returns a new paginator and leaves the one you called it o
 To show two paginated lists on one page, give each its own query parameter with `r.PageNamed`. It reads the page number, or a cursor for `CursorPaginate`, from the parameter you name, and puts the page there in page URLs. Keep the request's query string, so a link for one list doesn't reset the other:
 
 ```go
-users, err := model.Query[models.User]().OrderBy("name").Paginate(r.Context(), r.PageNamed("users", 15))
+users, err := model.Query[models.User]().OrderBy("name").Paginate(r, r.PageNamed("users", 15))
 if err != nil {
 	return web.Fail(err)
 }
 
-posts, err := model.Query[models.Post]().Latest("id").Paginate(r.Context(), r.PageNamed("posts", 15))
+posts, err := model.Query[models.Post]().Latest("id").Paginate(r, r.PageNamed("posts", 15))
 if err != nil {
 	return web.Fail(err)
 }
@@ -208,7 +208,7 @@ func Search(r *web.Request) *web.Response {
 
 	page := r.Page(15)
 	page.Number = search.Page
-	users, err := model.Query[models.User]().OrderBy("id").Paginate(r.Context(), page)
+	users, err := model.Query[models.User]().OrderBy("id").Paginate(r, page)
 	if err != nil {
 		return web.Fail(err)
 	}

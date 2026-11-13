@@ -255,7 +255,7 @@ func StoreGitHubToken(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := store.SaveGitHubToken(r.Context(), r.PathValue("account"), token); err != nil {
+	if err := store.SaveGitHubToken(r, r.PathValue("account"), token); err != nil {
 		return web.Fail(err)
 	}
 
@@ -274,7 +274,7 @@ The encrypted value is text several times longer than the secret, so store it in
 import "fmt"
 
 func ShowRepositories(r *web.Request) *web.Response {
-	account, err := store.FindAccount(r.Context(), r.PathValue("account"))
+	account, err := store.FindAccount(r, r.PathValue("account"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -284,7 +284,7 @@ func ShowRepositories(r *web.Request) *web.Response {
 		return web.Fail(fmt.Errorf("decrypting the GitHub token of account %d: %w", account.ID, err))
 	}
 
-	repositories, err := store.GitHubRepositories(r.Context(), token)
+	repositories, err := store.GitHubRepositories(r, token)
 	if err != nil {
 		return web.Fail(err)
 	}

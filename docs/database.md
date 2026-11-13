@@ -686,7 +686,7 @@ err := db.Table("orders").On(db.From(r).Writer()).Find(r, &order, id)
 To send every read to the primary for the rest of the request, call `db.ReadFromWriter` with the request's context:
 
 ```go
-db.ReadFromWriter(r.Context())
+db.ReadFromWriter(r)
 ```
 
 <a name="logging-queries"></a>

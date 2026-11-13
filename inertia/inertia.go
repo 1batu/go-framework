@@ -3,7 +3,7 @@
 // Svelte, with no API in between.
 //
 //	func Show(r *web.Request) *web.Response {
-//		user, err := store.FindUser(r.Context(), r.PathValue("user"))
+//		user, err := store.FindUser(r, r.PathValue("user"))
 //		if err != nil {
 //			return web.Fail(err)
 //		}

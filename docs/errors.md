@@ -55,7 +55,7 @@ import (
 )
 
 func Index(r *web.Request) *web.Response {
-	users, err := model.Query[models.User]().OrderBy("name").Get(r.Context())
+	users, err := model.Query[models.User]().OrderBy("name").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -72,7 +72,7 @@ Failing with the error is better than building an error response yourself. The r
 A bare error such as `connection refused` doesn't say what your application was doing. Wrap it with `fmt.Errorf` and `%w` as it travels up, so the log line tells the story:
 
 ```go
-users, err := model.Query[models.User]().OrderBy("name").Get(r.Context())
+users, err := model.Query[models.User]().OrderBy("name").Get(r)
 if err != nil {
 	return web.Fail(fmt.Errorf("listing users for the directory: %w", err))
 }
@@ -188,7 +188,7 @@ An HTTP error is a status you chose, not a fault, so Laravel doesn't report it, 
 The same field gives a status to an error from a library, which has no `StatusCode` method of its own. This handler answers with a `503` when the search service is down:
 
 ```go
-results, err := store.SearchPosts(r.Context(), r.String("q"))
+results, err := store.SearchPosts(r, r.String("q"))
 if err != nil {
 	return web.Fail(&web.Error{Status: http.StatusServiceUnavailable, Err: err})
 }
@@ -242,7 +242,7 @@ Fail when the request can't be answered. An outcome your application expects, su
 Sometimes a failure shouldn't fail the request. If the search index can't be updated, the post is still saved. `r.Report` logs the error and passes it to your [report hook](#reporting-errors), as a server error passed to `web.Fail` is, and the handler carries on. It reports only what `web.Fail` would, so reporting a `404` does nothing:
 
 ```go
-if err := store.IndexPost(r.Context(), post); err != nil {
+if err := store.IndexPost(r, post); err != nil {
 	r.Report(fmt.Errorf("indexing post %d for search: %w", post.ID, err))
 }
 

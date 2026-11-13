@@ -86,7 +86,7 @@ Laravel names each span the way tracing tools expect, and gives it the attribute
 
 Laravel marks a span as failed when its request responds with a `5xx` status, its command or job attempt fails, its query fails, or its outgoing request gets a `4xx` or `5xx` response or none. Spans never include the values bound to a query or the values you cache.
 
-Spans follow the context. A query, cache operation, or outgoing request becomes a span when the context you pass it belongs to a request, command, job, or [span of your own](#your-own-spans). Pass `r.Context()`, or the `ctx` your command or job receives, down to the code that does the work. A query run with `context.Background()` leaves the trace and isn't traced at all.
+Spans follow the context. A query, cache operation, or outgoing request becomes a span when the context you pass it belongs to a request, command, job, or [span of your own](#your-own-spans). Pass `r`, or the `ctx` your command or job receives, down to the code that does the work. A query run with `context.Background()` leaves the trace and isn't traced at all.
 
 <a name="your-own-spans"></a>
 ## Your own spans

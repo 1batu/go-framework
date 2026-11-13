@@ -5,7 +5,7 @@
 // into its response:
 //
 //	func Show(r *web.Request) *web.Response {
-//		user, err := find(r.Context(), r.PathValue("user"))
+//		user, err := find(r, r.PathValue("user"))
 //		if err != nil {
 //			return web.Fail(err)
 //		}

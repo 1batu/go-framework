@@ -80,7 +80,7 @@ import (
 func Show(r *web.Request) *web.Response {
 	post, err := model.Query[models.Post]().
 		With("user", "comments").
-		Find(r.Context(), r.PathValue("post"))
+		Find(r, r.PathValue("post"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -242,7 +242,7 @@ Roles []Role `json:"roles,omitzero" model:"belongs_to_many,table=role_user,paren
 Say you list 25 posts with each author's name. If you found each post's author in a loop, you'd run 26 queries: one for the posts and one for each author. Eager loading needs two. `With` loads a relationship into every model a query returns:
 
 ```go
-posts, err := model.Query[models.Post]().With("user").Latest("created_at").Get(r.Context())
+posts, err := model.Query[models.Post]().With("user").Latest("created_at").Get(r)
 if err != nil {
 	return web.Fail(err)
 }
@@ -262,7 +262,7 @@ The query of posts runs first. Then one query loads the users of all those posts
 To load the relationships of the related models, join the names with a dot. This loads each post's comments, and each comment's author:
 
 ```go
-posts, err := model.Query[models.Post]().With("user", "comments.user").Get(r.Context())
+posts, err := model.Query[models.Post]().With("user", "comments.user").Get(r)
 ```
 
 Each level runs one query, so this is four queries: the posts, their authors, their comments, and the comments' authors.
@@ -277,7 +277,7 @@ users, err := model.Query[models.User]().
 	WithQuery("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.With("comments").Latest("created_at").Limit(3)
 	}).
-	Get(r.Context())
+	Get(r)
 ```
 
 A `Limit` or `Offset` applies to each user's posts, not to all the posts together, so every user gets their own three. Give a limited load an order, so you choose which posts each user gets.
@@ -299,7 +299,7 @@ type Post struct {
 ```
 
 ```go
-posts, err := model.Query[models.Post]().WithCount("comments").Get(r.Context())
+posts, err := model.Query[models.Post]().WithCount("comments").Get(r)
 if err != nil {
 	return web.Fail(err)
 }
@@ -316,7 +316,7 @@ posts, err := model.Query[models.Post]().
 	WithCountQuery("comments", func(q *model.Builder[models.Comment]) *model.Builder[models.Comment] {
 		return q.Where("approved", "=", true)
 	}).
-	Get(r.Context())
+	Get(r)
 ```
 
 A count field may be an `*int`, which stays nil until a query counts it. Use one when a page should leave out a count that it didn't load, as `json:",omitzero"` does for a relationship.
@@ -376,16 +376,16 @@ comments, err := model.Related[models.Comment](&post, "comments").
 	Where("approved", "=", true).
 	Latest("id").
 	Limit(10).
-	Get(r.Context())
+	Get(r)
 ```
 
 The query is a [model query](models.md#retrieving-models) that already keeps only this post's comments, so every clause and read works on it, including `Count`, `Pluck`, and `With`:
 
 ```go
-approved, err := model.Related[models.Comment](&post, "comments").Where("approved", "=", true).Count(r.Context())
+approved, err := model.Related[models.Comment](&post, "comments").Where("approved", "=", true).Count(r)
 ```
 
-`Related` works on each kind of relationship, so `model.Related[models.Tag](&post, "tags")` queries the post's tags through the join table, and `model.Related[models.User](&post, "user").First(r.Context())` reads its author.
+`Related` works on each kind of relationship, so `model.Related[models.Tag](&post, "tags")` queries the post's tags through the join table, and `model.Related[models.User](&post, "user").First(r)` reads its author.
 
 The query's own conditions are joined to the post's with `and`. A condition you add with `OrWhere` is joined to the post's with `or`, though, and would match other posts' comments, so group conditions that use `or` with `WhereGroup`.
 
@@ -395,8 +395,8 @@ The query's own conditions are joined to the post's with `and`. A condition you 
 You may want only the models that have related models, such as the users who have written a post. Pass the relationship to `Has`:
 
 ```go
-authors, err := model.Query[models.User]().Has("posts").Get(r.Context())
-lurkers, err := model.Query[models.User]().DoesntHave("posts").Get(r.Context())
+authors, err := model.Query[models.User]().Has("posts").Get(r)
+lurkers, err := model.Query[models.User]().DoesntHave("posts").Get(r)
 ```
 
 To keep the models whose related models match conditions, use `WhereHas`, which takes a function as `WithQuery` does. This finds the users who have written a popular post:
@@ -406,7 +406,7 @@ popular, err := model.Query[models.User]().
 	WhereHas("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.Where("votes", ">", 100)
 	}).
-	Get(r.Context())
+	Get(r)
 ```
 
 | Method | Keeps the models that have |
@@ -663,7 +663,7 @@ Loading the relationship reads each role's join row with it. A `UserRole` reads 
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.Query[models.User]().With("roles").Find(r.Context(), r.PathValue("user"))
+	user, err := model.Query[models.User]().With("roles").Find(r, r.PathValue("user"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -684,7 +684,7 @@ To read one user's roles with their join rows without loading them into the user
 ```go
 roles, err := model.Related[models.UserRole](&user, "roles").
 	OrderBy("name").
-	Paginate(r.Context(), r.Page(15))
+	Paginate(r, r.Page(15))
 ```
 
 The query is a model query of roles, so `Get`, `First`, `Find`, the paginators, and `ChunkByID` return `UserRole` values. You may still read plain roles with `model.Related[models.Role]`.
@@ -699,7 +699,7 @@ users, err := model.Query[models.User]().
 	WithQuery("roles", func(q *model.Builder[models.UserRole]) *model.Builder[models.UserRole] {
 		return q.Where("role_user.level", "=", "owner").Latest("role_user.created_at")
 	}).
-	Get(r.Context())
+	Get(r)
 ```
 
 To check one user's level without loading their roles, such as in a policy, filter the relationship's query:
@@ -708,7 +708,7 @@ To check one user's level without loading their roles, such as in a policy, filt
 isOwner, err := model.Related[models.Role](&user, "roles").
 	Where("name", "=", "billing").
 	Where("role_user.level", "=", "owner").
-	Exists(r.Context())
+	Exists(r)
 ```
 
 And to find the users who own any role, filter `WhereHas` by the join table's column:
@@ -718,7 +718,7 @@ owners, err := model.Query[models.User]().
 	WhereHas("roles", func(q *model.Builder[models.Role]) *model.Builder[models.Role] {
 		return q.Where("role_user.level", "=", "owner")
 	}).
-	Get(r.Context())
+	Get(r)
 ```
 
 A column without a table is the related model's, and Laravel checks it against the model's fields. A column of the join table isn't checked, so a misspelled one fails in the database.
@@ -838,7 +838,7 @@ func Index(r *web.Request) *web.Response {
 		With("commentable").
 		Latest("created_at").
 		Limit(50).
-		Get(r.Context())
+		Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -868,7 +868,7 @@ comments, err := model.Query[models.Comment]().
 	WithQuery("commentable", func(q *model.Builder[models.Video]) *model.Builder[models.Video] {
 		return q.With("channel", "tags")
 	}).
-	Get(r.Context())
+	Get(r)
 ```
 
 A dotted name can't go past a `morph_to` relationship, because each parent's type has different relationships, so `With("commentable.user")` panics and points to `WithQuery`. `model.Load` and `model.LoadMissing` take `morph_to` relationships too. A `morph_to` relationship refers to one model, so it has no count. Filter with `Has` instead.
@@ -883,7 +883,7 @@ aboutGo, err := model.Query[models.Comment]().
 	WhereHas("commentable", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
 		return q.Where("title", "like", "%Go%")
 	}).
-	Get(r.Context())
+	Get(r)
 ```
 
 To find the comments of one model you already have, query from its side, with `model.Related[models.Comment](&post, "comments")`. To filter by type without a model, compare the type column with `model.MorphName`, which returns a model's morph name:
@@ -891,7 +891,7 @@ To find the comments of one model you already have, query from its side, with `m
 ```go
 onVideos, err := model.Query[models.Comment]().
 	Where("commentable_type", "=", model.MorphName[models.Video]()).
-	Get(r.Context())
+	Get(r)
 ```
 
 <a name="writing-polymorphic-relationships"></a>
@@ -1012,7 +1012,7 @@ A loaded relationship encodes under its field's `json` name, so a page gets the 
 
 ```go
 func Show(r *web.Request) *web.Response {
-	user, err := model.Query[models.User]().With("posts").Find(r.Context(), r.PathValue("user"))
+	user, err := model.Query[models.User]().With("posts").Find(r, r.PathValue("user"))
 	if err != nil {
 		return web.Fail(err)
 	}

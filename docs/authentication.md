@@ -253,7 +253,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if user == nil {
-		slog.InfoContext(r.Context(), "failed login", "email", form.Email)
+		slog.InfoContext(r, "failed login", "email", form.Email)
 
 		return web.Invalid("email", "These credentials do not match our records.")
 	}
@@ -537,7 +537,7 @@ func User(r *web.Request) (*models.User, error) {
 	}
 	sum := sha256.Sum256([]byte(token))
 
-	user, err := model.Query[models.User]().Where("api_token", "=", hex.EncodeToString(sum[:])).First(r.Context())
+	user, err := model.Query[models.User]().Where("api_token", "=", hex.EncodeToString(sum[:])).First(r)
 
 	return auth.Found(&user, err)
 }

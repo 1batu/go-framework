@@ -118,7 +118,7 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	var post Post
-	if err := db.Table("posts").Find(r.Context(), &post, id); err != nil {
+	if err := db.Table("posts").Find(r, &post, id); err != nil {
 		return web.Fail(err)
 	}
 
@@ -401,7 +401,7 @@ func Search(r *web.Request) *web.Response {
 		WhereFullText(search).
 		OrderByRelevance(search).
 		Limit(10).
-		Get(r.Context(), &articles)
+		Get(r, &articles)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -440,7 +440,7 @@ Store an embedding as a `db.Vector`, which is a `[]float32`:
 // The embedding your AI provider returns for the document's text...
 embedding := []float32{0.12, -0.53, 0.88}
 
-err := db.Table("documents").Insert(r.Context(), db.Values{
+err := db.Table("documents").Insert(r, db.Values{
 	"title":     "Napa Valley wineries",
 	"embedding": db.Vector(embedding),
 })
@@ -463,7 +463,7 @@ func Search(r *web.Request) *web.Response {
 	err := db.Table("documents").
 		WhereVectorSimilarTo("embedding", embedding, 0.4).
 		Limit(10).
-		Get(r.Context(), &documents)
+		Get(r, &documents)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -482,7 +482,7 @@ func Related(r *web.Request) *web.Response {
 	}
 
 	var document Document
-	if err := db.Table("documents").Find(r.Context(), &document, id); err != nil {
+	if err := db.Table("documents").Find(r, &document, id); err != nil {
 		return web.Fail(err)
 	}
 
@@ -491,7 +491,7 @@ func Related(r *web.Request) *web.Response {
 		Where("id", "<>", document.ID).
 		OrderByVectorDistance("embedding", document.Embedding).
 		Limit(5).
-		Get(r.Context(), &related)
+		Get(r, &related)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -596,7 +596,7 @@ func Search(r *web.Request) *web.Response {
 			return q.Where("user_id", "=", author)
 		}).
 		Latest("created_at").
-		Get(r.Context(), &posts)
+		Get(r, &posts)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -717,7 +717,7 @@ The query builder doesn't set timestamp columns such as `created_at` for you, so
 func Store(r *web.Request) *web.Response {
 	now := time.Now()
 
-	id, err := db.Table("posts").InsertGetID(r.Context(), db.Values{
+	id, err := db.Table("posts").InsertGetID(r, db.Values{
 		"title":      r.String("title"),
 		"created_at": now,
 		"updated_at": now,
