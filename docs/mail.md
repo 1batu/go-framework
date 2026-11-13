@@ -138,18 +138,12 @@ For a provider's SMTP relay, also set `MAIL_USERNAME` and `MAIL_PASSWORD`. The m
 <a name="failing-over"></a>
 ### Failing over
 
-When your provider has an outage, a failover mailer sends through a backup. List the mailers it tries, in order, in `bootstrap/app.go`:
+When your provider has an outage, a failover mailer sends through a backup. List the mailers it tries, in order, in [`bootstrap.Configure`](configuration.md#changing-laravels-configuration):
 
 ```go
 // bootstrap/app.go
-func Options() laravel.Options {
-	cfg := config.FromEnv(config.ReadEnv(config.Root()))
+func Configure(cfg *config.Config, env *config.Env) {
 	cfg.Mail.Failover = []string{"resend", "ses"}
-
-	return laravel.Options{
-		Config: cfg,
-		// ...
-	}
 }
 ```
 
@@ -630,7 +624,6 @@ func Options() laravel.Options {
 	env := config.ReadEnv(config.Root())
 
 	return laravel.Options{
-		Config: config.FromEnv(env),
 		Mailers: map[string]mail.Transport{
 			"postmark": mails.Postmark{Token: env.String("POSTMARK_TOKEN", "")},
 		},

@@ -547,30 +547,17 @@ Work that outlives the transaction never runs in it. [`r.Background`](context.md
 <a name="using-more-than-one-database"></a>
 ## Using more than one database
 
-Some applications read from a second database, such as a reporting database that another system fills. Give each extra database a named connection in `config.Database.Connections`. Build the configuration in `bootstrap/app.go`, and read each connection's URL from a variable of your choosing:
+Some applications read from a second database, such as a reporting database that another system fills. Give each extra database a named connection in `config.Database.Connections`, in [`bootstrap.Configure`](configuration.md#changing-laravels-configuration), which changes Laravel's configuration for your application and its tests. Read each connection's URL from a variable of your choosing:
 
 ```go
 // bootstrap/app.go
 package bootstrap
 
-import (
-	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/db/postgres"
-)
+import "github.com/laravel/go-framework/config"
 
-func Options() laravel.Options {
-	env := config.ReadEnv(config.Root())
-	cfg := config.FromEnv(env)
+func Configure(cfg *config.Config, env *config.Env) {
 	cfg.Database.Connections = map[string]config.Connection{
 		"reporting": {URL: env.String("REPORTING_DATABASE_URL", ""), MaxConnections: 20},
-	}
-
-	return laravel.Options{
-		Config:  cfg,
-		Drivers: []db.Driver{postgres.Driver},
-		// ...
 	}
 }
 ```

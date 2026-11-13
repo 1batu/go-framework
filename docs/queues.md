@@ -83,28 +83,21 @@ go run . queue:work --queue=high,default
 | `REDIS_QUEUE_CONNECTION`, `REDIS_QUEUE` | The `redis` connection's [Redis connection](#redis) and default queue | `default` and `default` |
 | `SQS_QUEUE` and the [SQS variables](#amazon-sqs) | The `sqs` connection's default queue and its SQS queues | `default` |
 
-The connections live in `cfg.Queue.Connections`. You may add your own, and several connections may use the same driver with different settings. Build the configuration in `bootstrap/app.go`. This `reports` connection keeps its jobs in a `report_jobs` table on the `reporting` [database connection](database.md#using-more-than-one-database):
+The connections live in `cfg.Queue.Connections`. You may add your own, and several connections may use the same driver with different settings. Change them in [`bootstrap.Configure`](configuration.md#changing-laravels-configuration), which changes Laravel's configuration for your application and its tests. This `reports` connection keeps its jobs in a `report_jobs` table on the `reporting` [database connection](database.md#using-more-than-one-database):
 
 ```go
 // bootstrap/app.go
-func Options() laravel.Options {
-	env := config.ReadEnv(config.Root())
-	cfg := config.FromEnv(env)
+func Configure(cfg *config.Config, env *config.Env) {
 	cfg.Queue.Connections["reports"] = config.QueueConnection{
 		Driver:     "database",
 		Connection: "reporting",
 		Table:      "report_jobs",
 		Queue:      "reports",
 	}
-
-	return laravel.Options{
-		Config: cfg,
-		// ...
-	}
 }
 ```
 
-The other examples in this section change `cfg` and read `env` the same way.
+The other examples in this section change `cfg` and read `env` in `Configure` the same way.
 
 <a name="drivers"></a>
 ### Drivers

@@ -37,19 +37,12 @@ Files live on named disks. Each disk is a directory on your server or a bucket i
 | `public` | In `storage/app/public` | Anyone, from `/storage` |
 | `s3` | In the bucket that the `AWS_*` variables configure. It's there once you set `AWS_BUCKET` | Whoever your bucket's policy allows |
 
-`config.Filesystems.Disks` holds the disks, by name, and you may add disks of your own to it. Build the configuration in `bootstrap/app.go`. A local disk's root is relative to your application's [base path](configuration.md#the-base-path):
+`config.Filesystems.Disks` holds the disks, by name, and you may add disks of your own to it in [`bootstrap.Configure`](configuration.md#changing-laravels-configuration), which changes Laravel's configuration for your application and its tests. A local disk's root is relative to your application's [base path](configuration.md#the-base-path):
 
 ```go
 // bootstrap/app.go
-func Options() laravel.Options {
-	env := config.ReadEnv(config.Root())
-	cfg := config.FromEnv(env)
+func Configure(cfg *config.Config, env *config.Env) {
 	cfg.Filesystems.Disks["documents"] = config.LocalDisk{Root: "storage/app/documents"}
-
-	return laravel.Options{
-		Config: cfg,
-		// ...
-	}
 }
 ```
 
@@ -109,7 +102,7 @@ AWS_URL=https://pub-<HASH>.r2.dev
 
 Set `AWS_URL` to the bucket's public URL, its `r2.dev` address or a custom domain you've connected, so `URL` returns links that browsers can open. [Temporary URLs](#temporary-urls) are signed for R2's API, so they point at the `AWS_ENDPOINT` host rather than `AWS_URL`, and they work on a private bucket. To let browsers upload to a `TemporaryUploadURL`, add a CORS rule to the bucket in Cloudflare's dashboard that allows `PUT` from your application's origin, with the `Content-Type` header.
 
-To add another S3 disk, such as a second bucket, add a `config.S3Disk` in `bootstrap/app.go`, and read its keys from the `env` that your configuration came from:
+To add another S3 disk, such as a second bucket, add a `config.S3Disk` in [`bootstrap.Configure`](configuration.md#changing-laravels-configuration), and read its keys from its `env`:
 
 ```go
 cfg.Filesystems.Disks["documents"] = config.S3Disk{

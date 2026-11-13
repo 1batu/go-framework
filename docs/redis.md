@@ -39,21 +39,14 @@ REDIS_URL=rediss://app:p%40ss@redis.internal:6380
 
 The URL's query may set the client's other options, such as `?read_timeout=10s&pool_size=20`. A command waits up to 5 seconds for its reply by default, which suits most applications.
 
-To add a connection, build the configuration in `bootstrap/app.go`, as a [second database](database.md#using-more-than-one-database) does, and add it to `cfg.Redis.Connections`. This one adds a `reports` connection on database 2 of another server:
+To add a connection, add it to `cfg.Redis.Connections` in [`bootstrap.Configure`](configuration.md#changing-laravels-configuration), as a [second database](database.md#using-more-than-one-database) does. This one adds a `reports` connection on database 2 of another server:
 
 ```go
 // bootstrap/app.go
-func Options() laravel.Options {
-	env := config.ReadEnv(config.Root())
-	cfg := config.FromEnv(env)
+func Configure(cfg *config.Config, env *config.Env) {
 	cfg.Redis.Connections["reports"] = config.RedisConnection{
 		URL: env.String("REDIS_REPORTS_URL", "redis://reports.internal:6379"),
 		DB:  2,
-	}
-
-	return laravel.Options{
-		Config: cfg,
-		// ...
 	}
 }
 ```
