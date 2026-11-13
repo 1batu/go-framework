@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -51,6 +52,45 @@ func TestValidateUsesTheFormsLabelsAndMessagesThenTheRulesPassedIn(t *testing.T)
 			"The nick field must not be greater than 10 characters.",
 			"The nick field must only contain letters.",
 		})
+}
+
+type storeMonitor struct {
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+	limit  int
+}
+
+func (form storeMonitor) Rules(r *web.Request) (validation.Rules, error) {
+	if r.URL.Query().Has("flags-down") {
+		return nil, errors.New("the feature flags can't be read")
+	}
+	target := []validation.Rule{rule.Required, rule.Max(form.limit)}
+	if form.Kind == "http" {
+		target = append(target, rule.URL)
+	}
+
+	return validation.Rules{"kind": {rule.In("http", "ping")}, "target": target}, nil
+}
+
+func TestRulesFromTheRequestSeeTheBoundInputAndTheHandlersFields(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		form := storeMonitor{limit: 20}
+		if err := r.Validate(&form); err != nil {
+			return web.Fail(err)
+		}
+
+		return web.NoContent()
+	})
+
+	c.PostJSON("/", map[string]any{"kind": "http", "target": "example.com"}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors.target", []string{"The target field must be a valid URL."})
+	c.PostJSON("/", map[string]any{"kind": "ping", "target": "example.com"}).AssertNoContent()
+	c.PostJSON("/", map[string]any{"kind": "ping", "target": "status.example.com.internal"}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors.target", []string{"The target field must not be greater than 20 characters."})
+	c.PostJSON("/?flags-down", map[string]any{"kind": "ping", "target": "example.com"}).
+		AssertStatus(http.StatusInternalServerError)
 }
 
 type storeOrder struct {

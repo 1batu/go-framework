@@ -277,7 +277,65 @@ if message := view.Error(ctx, "email", "login"); message != "" {
 <a name="rules-from-the-request"></a>
 ## Rules from the request
 
-Some rules depend on the request, such as a name limit that's longer on a premium plan. Pass more rules to `Validate`. They run after the rules the struct declares for the same field:
+Some rules depend on more than the field they check, such as a choice that only some users may pick, or a field whose format depends on another field. Give the form a `Rules` method that takes the request. `Validate` calls it once the input is bound, so the method can read the form's fields, the logged-in user, [feature flags](feature-flags.md), and anything else the request reaches. When it can't build the rules, such as when a feature check fails, it returns the error, and `Validate` returns that error.
+
+Here, a monitor checks a URL or a host name depending on its kind, and only users with the `PingMonitors` feature may create ping monitors:
+
+```go
+package monitors
+
+import (
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+
+	"app/features"
+	"app/models"
+)
+
+type StoreMonitor struct {
+	Kind   string `json:"kind"`
+	Target string `json:"target"`
+}
+
+func (form StoreMonitor) Rules(r *web.Request) (validation.Rules, error) {
+	user := r.User[models.User]()
+	pings, err := r.Features().For(user).Active(r.Context(), features.PingMonitors)
+	if err != nil {
+		return nil, err
+	}
+
+	kinds := []string{"http"}
+	if pings {
+		kinds = append(kinds, "ping")
+	}
+
+	target := rule.Regex(`^[A-Za-z0-9.-]+$`)
+	if form.Kind == "http" {
+		target = rule.URL
+	}
+
+	return validation.Rules{
+		"kind":   {rule.Required, rule.In(kinds...)},
+		"target": {rule.Required, target},
+	}, nil
+}
+
+func Store(r *web.Request) *web.Response {
+	var form StoreMonitor
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	// Create the monitor...
+
+	return web.Back()
+}
+```
+
+A form has one `Rules` method, with the request or without it.
+
+When a rule needs a value the handler already has, such as a team it loaded from the URL, pass more rules to `Validate`. They run after the rules the form declares for the same field:
 
 ```go
 package teams

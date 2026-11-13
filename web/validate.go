@@ -37,10 +37,24 @@ import (
 //		return auth.Authenticated(r)
 //	}
 //
-// More rules, such as ones that depend on the request, are added to the
-// struct's own. Input that fails is an [InputError]: pass it to [Fail],
-// and a form goes back to its page with the errors, while a request that
-// expects JSON gets a 422.
+// Rules that depend on the request, such as on the logged-in user or a
+// feature flag, come from a Rules method that takes the request. Validate
+// calls it once the input is bound, so it can read the struct's fields too,
+// and returns its error without validating:
+//
+//	func (form StoreMonitor) Rules(r *web.Request) (validation.Rules, error) {
+//		target := rule.Regex(`^[A-Za-z0-9.-]+$`)
+//		if form.Kind == "http" {
+//			target = rule.URL
+//		}
+//
+//		return validation.Rules{"target": {rule.Required, target}}, nil
+//	}
+//
+// Rules passed to Validate, such as ones built from a record the handler
+// loaded, are added to the struct's own. Input that fails is an
+// [InputError]: pass it to [Fail], and a form goes back to its page with
+// the errors, while a request that expects JSON gets a 422.
 //
 // A value that doesn't fit its field's type fails the rule the type stands
 // for, and the field's other rules don't run: string for a string, integer
@@ -63,23 +77,34 @@ func (r *Request) ValidateIn(bag string, dst any, more ...validation.Rules) erro
 		}
 	}
 
-	v := validation.Validator{Rules: validation.Rules{}}
-	if form, ok := dst.(interface{ Rules() validation.Rules }); ok {
-		maps.Copy(v.Rules, form.Rules())
-	}
-	for _, rules := range more {
-		for key, added := range rules {
-			v.Rules[key] = slices.Concat(v.Rules[key], added)
+	return r.check(bag, dst, func() (validation.Validator, error) {
+		v := validation.Validator{Rules: validation.Rules{}}
+		switch form := dst.(type) {
+		case interface{ Rules() validation.Rules }:
+			maps.Copy(v.Rules, form.Rules())
+		case interface {
+			Rules(r *Request) (validation.Rules, error)
+		}:
+			rules, err := form.Rules(r)
+			if err != nil {
+				return v, err
+			}
+			maps.Copy(v.Rules, rules)
 		}
-	}
-	if form, ok := dst.(interface{ Messages() validation.Messages }); ok {
-		v.Messages = form.Messages()
-	}
-	if form, ok := dst.(interface{ Labels() validation.Labels }); ok {
-		v.Labels = form.Labels()
-	}
+		for _, rules := range more {
+			for key, added := range rules {
+				v.Rules[key] = slices.Concat(v.Rules[key], added)
+			}
+		}
+		if form, ok := dst.(interface{ Messages() validation.Messages }); ok {
+			v.Messages = form.Messages()
+		}
+		if form, ok := dst.(interface{ Labels() validation.Labels }); ok {
+			v.Labels = form.Labels()
+		}
 
-	return r.check(bag, dst, v)
+		return v, nil
+	})
 }
 
 // ValidateLenient is [Request.Validate] for input that is better dropped
@@ -153,9 +178,10 @@ func Invalid(field, message string) *Response {
 	return Fail(&InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}})
 }
 
-// check binds the input into dst and runs the validator, and reports every
-// problem as one InputError.
-func (r *Request) check(bag string, dst any, v validation.Validator) error {
+// check binds the input into dst and runs the validator that validator
+// returns once the input is bound, and reports every problem as one
+// InputError.
+func (r *Request) check(bag string, dst any, validator func() (validation.Validator, error)) error {
 	if err := r.ParseInput(); err != nil {
 		return err
 	}
@@ -168,6 +194,10 @@ func (r *Request) check(bag string, dst any, v validation.Validator) error {
 	in := r.state.input
 	b := binder{files: in.files, failed: map[string]validation.Failure{}}
 	b.decode(target.Elem(), in.data, "")
+	v, err := validator()
+	if err != nil {
+		return err
+	}
 
 	files := make(map[string][]validation.File, len(in.files))
 	for path, uploads := range in.files {

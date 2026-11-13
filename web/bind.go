@@ -29,7 +29,7 @@ import (
 // A missing field keeps its zero value. A value of the wrong type is an
 // [InputError], which responds with a 422 that names the field.
 func (r *Request) Bind(dst any) error {
-	return r.check("", dst, validation.Validator{})
+	return r.check("", dst, func() (validation.Validator, error) { return validation.Validator{}, nil })
 }
 
 // A binder decodes input into a struct. A value it can't store fails as
