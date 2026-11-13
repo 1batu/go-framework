@@ -69,7 +69,7 @@ func (p Page) size() int {
 // Offset returns how many items come before the page, for a query you
 // write yourself:
 //
-//	err := conn.Select(ctx, &rows, "select * from subscribers order by id limit ? offset ?", page.Size, page.Offset())
+//	err := db.Select(ctx, &rows, "select * from subscribers order by id limit ? offset ?", page.Size, page.Offset())
 func (p Page) Offset() int {
 	before, size := p.number()-1, p.size()
 	if before > math.MaxInt/size {
@@ -195,7 +195,7 @@ type Paginator[T any] struct {
 //
 //	page := r.Page(15)
 //	var subscribers []Subscriber
-//	err := conn.Select(ctx, &subscribers, "select id, email from subscribers order by id limit ? offset ?", page.Size, page.Offset())
+//	err := db.Select(r, &subscribers, "select id, email from subscribers order by id limit ? offset ?", page.Size, page.Offset())
 //	// ...
 //	return web.JSON(pagination.New(subscribers, total, page))
 func New[T any](items []T, total int, page Page) *Paginator[T] {
