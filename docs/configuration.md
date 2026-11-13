@@ -5,6 +5,7 @@
     - [Determining the current environment](#determining-the-current-environment)
 - [Accessing configuration values](#accessing-configuration-values)
 - [The built-in settings](#the-built-in-settings)
+- [Changing Laravel's configuration](#changing-laravels-configuration)
 - [Your own settings](#your-own-settings)
 - [Debug mode](#debug-mode)
 - [The base path](#the-base-path)
@@ -40,6 +41,8 @@ MAIL_FROM_NAME="${APP_NAME} Support"
 DATABASE_URL='postgres://app:s3cr$t@127.0.0.1/app'
 ```
 
+A setting that is on or off, such as `APP_DEBUG`, reads `true`, `1`, `on`, and `yes` as on, and `false`, `0`, `off`, and `no` as off. An empty value, or `null`, counts as unset, so the setting keeps its default.
+
 Keep `.env` out of source control, because it holds secrets such as `APP_KEY`. Commit `.env.example` instead, with placeholder values, so your teammates can see which variables the application needs.
 
 When a variable holds a value Laravel can't use, such as `APP_DEBUG=maybe`, the application refuses to start. The error lists every invalid variable at once, so you may fix them in one pass:
@@ -57,7 +60,7 @@ config: SERVER_PORT is set to "http", which isn't a port from 1 to 65535
 Compare the environment with the `config` package's constants. This handler shows a preview of an email only on a developer's machine:
 
 ```go
-package mail
+package emails
 
 import (
 	"net/http"
@@ -117,21 +120,87 @@ Treat the configuration as read-only once the application is built. Every reques
 | `Mail.FromAddress` | `MAIL_FROM_ADDRESS` | `hello@example.com` | The sender of every email that doesn't name its own. |
 | `Queue.Default` | `QUEUE_CONNECTION` | `database` when `DATABASE_URL` is set, otherwise `sync` | Where [jobs](queues.md#connections-and-queues) are pushed. |
 | `Redis.Connections["default"]` | `REDIS_URL`, `REDIS_DB` | `redis://127.0.0.1:6379`, database 0 | The [Redis connection](redis.md#connections) that your code, [sessions](session.md#redis-sessions), and the [redis queue](queues.md#redis) use. |
-| `Redis.Connections["cache"]` | `REDIS_URL`, `REDIS_CACHE_DB` | `redis://127.0.0.1:6379`, database 1 | The Redis connection that the [cache's redis store](cache.md#the-redis-store) uses. |
-| `Cache.FailoverStores` | `CACHE_FAILOVER_STORES` | `database,memory` | The stores that the [failover store](cache.md#the-failover-store) tries, in order. |
 | `Tracing.Endpoint` | `OTEL_EXPORTER_OTLP_ENDPOINT` | none | Where [traces](tracing.md#exporting-traces) are exported, with `/v1/traces` added. |
 
 The `config` package's documentation lists every field with the variable it reads, and each feature's guide covers its own settings.
 
+<a name="changing-laravels-configuration"></a>
+## Changing Laravel's configuration
+
+Most settings fit in an environment variable, but a few take values that a variable can't hold well, such as a second database or a storage disk of your own. For those, build Laravel's configuration yourself in `bootstrap/app.go`, change its fields, and pass it to `laravel.Options`. Put the changes in a function of their own, so your tests can make them too:
+
+```go
+package bootstrap
+
+import (
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+)
+
+func Options() laravel.Options {
+	env := config.ReadEnv(config.Root())
+	cfg := config.FromEnv(env)
+	Configure(cfg, env)
+
+	return laravel.Options{
+		Config: cfg,
+		// ...
+	}
+}
+
+// Configure changes Laravel's configuration, for the application and its tests.
+func Configure(cfg *config.Config, env *config.Env) {
+	cfg.Database.Connections = map[string]config.Connection{
+		"reporting": {URL: env.String("REPORTING_DATABASE_URL", "")},
+	}
+	cfg.Filesystems.Disks["documents"] = config.LocalDisk{Root: "storage/app/documents"}
+}
+```
+
+`config.ReadEnv` reads the process's environment and the `.env` file in your application's root directory, which `config.Root` finds. `config.FromEnv` builds the configuration from it, as Laravel does when you leave `Config` unset. The guides show the fields each feature adds, such as [named database connections](database.md#using-more-than-one-database) and [storage disks](filesystem.md#configuration).
+
+A configuration that the options set replaces the one that tests otherwise use, so a test would read your `.env` file and run against the database that `DATABASE_URL` names, not a test copy. In `tests/tests.go`, start from [the test configuration](#configuration-in-tests) and make the same changes:
+
+```go
+package tests
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/bootstrap"
+)
+
+func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	options := bootstrap.Options()
+	options.Config = laraveltest.Config()
+	bootstrap.Configure(options.Config, config.NewEnv(nil))
+
+	return laraveltest.New(t, options, with...)
+}
+```
+
 <a name="your-own-settings"></a>
 ## Your own settings
 
-Your application has settings of its own, such as an API key for a payment provider. Read them from the same environment that Laravel reads, so they come from `.env` on your machine and from the process on your servers.
+Your application has settings of its own, such as the API key of a payment provider. Read them from the same environment that Laravel reads, so they come from `.env` on your machine and from the process on your servers.
 
-Laravel passes that environment to `services.New`, which builds your application's [services](structure.md#the-services-directory). So a setting of your own is read in `services.New`, where you build the service that uses it. Add a field to `Services` for the service, and set it from the environment:
+Laravel passes that environment to `services.New`, which builds your application's [services](structure.md#the-services-directory), so read a setting of your own where you build the service that uses it. Add a field to `Services` for the service, and set it from the environment:
 
 ```go
-// services/services.go
+package services
+
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+
+	"app/billing"
+)
+
 type Services struct {
 	Billing *billing.Client
 }
@@ -141,9 +210,15 @@ func New(env *config.Env, app *laravel.App) Services {
 		Billing: billing.NewClient(env.String("STRIPE_KEY", ""), env.String("BILLING_CURRENCY", "usd")),
 	}
 }
+
+func From(ctx context.Context) *Services {
+	return laravel.ServicesOf[*Services](ctx)
+}
 ```
 
-`String`, `Int`, `Bool`, and `List` return a fallback when the variable isn't set. When a variable holds a value they can't read, they return the fallback too, and the application fails to start with an error that lists every invalid variable at once, yours and Laravel's together. For a setting with a type of its own, `config.Value` takes a function that parses it:
+Here `app/billing` stands for a package of your own, and `From` is the function the skeleton's `services` package starts with.
+
+`String`, `Int`, and `Bool` return the fallback you give them when the variable isn't set, and `List` splits a comma-separated value into a slice. When a variable holds a value they can't read, such as `BILLING_RETRIES=many` for `Int`, they return the fallback too, and the application fails to start with an error that lists every invalid variable your services read. For a setting with a type of its own, `config.Value` takes a function that parses it:
 
 ```go
 timeout := config.Value(env, "BILLING_TIMEOUT", 10*time.Second, time.ParseDuration)
@@ -151,7 +226,26 @@ timeout := config.Value(env, "BILLING_TIMEOUT", 10*time.Second, time.ParseDurati
 
 Give a secret such as `STRIPE_KEY` an empty fallback, and have the code that uses it return an error that names the variable when it's empty. Don't make `services.New` fail when a secret is missing. Laravel builds the services for every command, so on a fresh clone with no `.env` yet, `key:generate` would fail before it could create one.
 
-Your services carry your settings to the code that uses them. `services.From(ctx)` returns them from the context your code receives: a [handler](handlers.md#handlers-with-dependencies) passes `r`, and a [job](queues.md#services-in-jobs), command, or listener passes its `ctx`.
+Your services carry your settings to the code that uses them. `services.From(ctx)` returns them from the context your code receives. A [handler](handlers.md#handlers-with-dependencies) passes `r`, and a [job](queues.md#services-in-jobs), command, or listener passes its `ctx`:
+
+```go
+package invoices
+
+import (
+	"github.com/laravel/go-framework/web"
+
+	"app/services"
+)
+
+func Index(r *web.Request) *web.Response {
+	invoices, err := services.From(r).Billing.Invoices(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(invoices)
+}
+```
 
 <a name="debug-mode"></a>
 ## Debug mode
