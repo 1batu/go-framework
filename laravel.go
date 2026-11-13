@@ -257,8 +257,8 @@ type App struct {
 // configuration is invalid or the routes can't work together, and the
 // error lists every problem.
 func New(options Options) (*App, error) {
-	// Listeners take the application, so they're bound to it before it's
-	// built.
+	// The queue and the broadcaster hold the application for the jobs and
+	// broadcasts they run later, so it exists before they're built.
 	app := new(App)
 	root := config.Root()
 	cfg, env, packages, prepareErr := prepare(options, root)
