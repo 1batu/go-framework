@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/laravel/go-framework/console"
@@ -60,9 +61,13 @@ func (a *App) makeFactory(c *console.Console, name string) error {
 	if err != nil {
 		return err
 	}
-	model, err := findModel(filepath.Join(base, modelsDir), name)
+	files, err := parseModels(filepath.Join(base, modelsDir))
 	if err != nil {
 		return err
+	}
+	model, ok := findType(files, name).(*ast.StructType)
+	if !ok {
+		return fmt.Errorf("the `%s` package has no `%s` model; create the model first", modelsDir, name)
 	}
 
 	dir := filepath.Join(base, factoriesDir)
@@ -71,8 +76,9 @@ func (a *App) makeFactory(c *console.Console, name string) error {
 		return err
 	}
 	var parents, missing []factoryParent
-	for _, parent := range requiredParents(model) {
-		if existing[parent.model] {
+	for _, parent := range requiredParents(files, model) {
+		if i := slices.IndexFunc(parent.models, func(m string) bool { return existing[m] }); i >= 0 {
+			parent.models = parent.models[i : i+1]
 			parents = append(parents, parent)
 		} else {
 			missing = append(missing, parent)
@@ -96,9 +102,19 @@ func (a *App) makeFactory(c *console.Console, name string) error {
 	}
 
 	c.Success("Factory created at `" + display + "`.")
+	noun := strings.ReplaceAll(str.Snake(name), "_", " ")
 	for _, parent := range missing {
-		c.Warnf("There's no `%[2]s` factory yet, so the factory doesn't create a `%[1]s` for each %[3]s. Run `make:factory %[2]s`, then add `.For(%[1]q, %[2]s)` to the factory.",
-			parent.relation, parent.model, strings.ReplaceAll(str.Snake(name), "_", " "))
+		switch len(parent.models) {
+		case 0:
+			c.Warnf("No model implements `%s` yet, so the factory doesn't create %s `%s` for each %s.",
+				parent.iface, article(parent.relation), parent.relation, noun)
+		case 1:
+			c.Warnf("There's no `%[2]s` factory yet, so the factory doesn't create %[4]s `%[1]s` for each %[3]s. Run `make:factory %[2]s`, then add `.For(%[1]q, %[2]s)` to the factory.",
+				parent.relation, parent.models[0], noun, article(parent.relation))
+		default:
+			c.Warnf("There's no `%[2]s` factory yet, so the factory doesn't create %[4]s `%[1]s` for each %[3]s. Run `make:factory` for one of them, then add `.For(%[1]q, %[5]s)` to the factory.",
+				parent.relation, strings.Join(parent.models, "` or `"), noun, article(parent.relation), parent.models[0])
+		}
 	}
 
 	return nil
@@ -129,13 +145,14 @@ type factoryField struct {
 	name, value string
 }
 
-// findModel returns the struct called name in the package in dir.
-func findModel(dir, name string) (*ast.StructType, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+// parseModels parses the files of the models package in dir.
+func parseModels(dir string) ([]*ast.File, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
 	}
-	for _, path := range files {
+	var files []*ast.File
+	for _, path := range paths {
 		if strings.HasSuffix(path, "_test.go") {
 			continue
 		}
@@ -143,25 +160,25 @@ func findModel(dir, name string) (*ast.StructType, error) {
 		if err != nil {
 			return nil, fmt.Errorf("`%s` can't be read: %w", filepath.ToSlash(filepath.Join(modelsDir, filepath.Base(path))), err)
 		}
-		if model := findStruct(parsed, name); model != nil {
-			return model, nil
-		}
+		files = append(files, parsed)
 	}
 
-	return nil, fmt.Errorf("the `%s` package has no `%s` model; create the model first", modelsDir, name)
+	return files, nil
 }
 
-// findStruct returns the struct type called name in file, or nil.
-func findStruct(file *ast.File, name string) *ast.StructType {
-	for _, decl := range file.Decls {
-		decl, ok := decl.(*ast.GenDecl)
-		if !ok || decl.Tok != token.TYPE {
-			continue
-		}
-		for _, spec := range decl.Specs {
-			spec := spec.(*ast.TypeSpec)
-			if structType, ok := spec.Type.(*ast.StructType); ok && spec.Name.Name == name {
-				return structType
+// findType returns the type that a declaration in files called name
+// declares, such as a model's struct, or nil.
+func findType(files []*ast.File, name string) ast.Expr {
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			decl, ok := decl.(*ast.GenDecl)
+			if !ok || decl.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range decl.Specs {
+				if spec := spec.(*ast.TypeSpec); spec.Name.Name == name {
+					return spec.Type
+				}
 			}
 		}
 	}
@@ -266,16 +283,18 @@ func fakeText(column string) string {
 	return "fake.Word()"
 }
 
-// A factoryParent is a belongs_to relationship whose foreign key can't be
-// NULL, so each model a factory creates needs a parent from the related
-// model's factory.
+// A factoryParent is a belongs_to or morph_to relationship whose key can't
+// be NULL, so each model a factory creates needs a parent from a factory of
+// one of models. A belongs_to relationship has one model, and a morph_to
+// relationship has each model that implements its interface, iface.
 type factoryParent struct {
-	relation, model string
+	relation, iface string
+	models          []string
 }
 
-// requiredParents returns the belongs_to relationships of model whose
-// foreign key field isn't a pointer.
-func requiredParents(model *ast.StructType) []factoryParent {
+// requiredParents returns the belongs_to and morph_to relationships of
+// model, one of the models in files, whose key field isn't a pointer.
+func requiredParents(files []*ast.File, model *ast.StructType) []factoryParent {
 	columns := map[string]ast.Expr{}
 	for _, field := range model.Fields.List {
 		column := ""
@@ -297,27 +316,91 @@ func requiredParents(model *ast.StructType) []factoryParent {
 			continue
 		}
 		kind, options, _ := strings.Cut(reflect.StructTag(strings.Trim(field.Tag.Value, "`")).Get("model"), ",")
-		if kind != "belongs_to" {
+		if kind != "belongs_to" && kind != "morph_to" {
 			continue
 		}
 		related := strings.TrimPrefix(types.ExprString(field.Type), "*")
 		for _, name := range field.Names {
 			relation := str.Snake(name.Name)
-			foreignKey := relation + "_id"
+			key := relation + "_id"
 			for option := range strings.SplitSeq(options, ",") {
-				if key, ok := strings.CutPrefix(option, "foreign_key="); ok {
-					foreignKey = key
+				if foreignKey, ok := strings.CutPrefix(option, "foreign_key="); ok && kind == "belongs_to" {
+					key = foreignKey
 				}
 			}
-			if typ, ok := columns[foreignKey]; ok {
-				if _, nullable := typ.(*ast.StarExpr); !nullable {
-					parents = append(parents, factoryParent{relation, related})
-				}
+			if typ, ok := columns[key]; !ok {
+				continue
+			} else if _, nullable := typ.(*ast.StarExpr); nullable {
+				continue
+			}
+			if kind == "belongs_to" {
+				parents = append(parents, factoryParent{relation: relation, models: []string{related}})
+			} else {
+				parents = append(parents, factoryParent{relation: relation, iface: related, models: implementers(files, related)})
 			}
 		}
 	}
 
 	return parents
+}
+
+// implementers returns the names of the structs in files that have each
+// method of the interface called iface, in alphabetical order.
+func implementers(files []*ast.File, iface string) []string {
+	typ, ok := findType(files, iface).(*ast.InterfaceType)
+	if !ok {
+		return nil
+	}
+	var required []string
+	for _, method := range typ.Methods.List {
+		for _, name := range method.Names {
+			required = append(required, name.Name)
+		}
+	}
+	if len(required) == 0 {
+		return nil
+	}
+
+	methods := map[string]map[string]bool{}
+	var structs []string
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			switch decl := decl.(type) {
+			case *ast.FuncDecl:
+				if decl.Recv == nil {
+					continue
+				}
+				receiver := decl.Recv.List[0].Type
+				if star, ok := receiver.(*ast.StarExpr); ok {
+					receiver = star.X
+				}
+				if ident, ok := receiver.(*ast.Ident); ok {
+					if methods[ident.Name] == nil {
+						methods[ident.Name] = map[string]bool{}
+					}
+					methods[ident.Name][decl.Name.Name] = true
+				}
+			case *ast.GenDecl:
+				for _, spec := range decl.Specs {
+					if spec, ok := spec.(*ast.TypeSpec); ok {
+						if _, ok := spec.Type.(*ast.StructType); ok {
+							structs = append(structs, spec.Name.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	var names []string
+	for _, name := range structs {
+		if !slices.ContainsFunc(required, func(method string) bool { return !methods[name][method] }) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+
+	return names
 }
 
 // factoryNames returns the names of the package-level variables in the
@@ -360,7 +443,7 @@ func factoryStub(module, name string, fields []factoryField, parents []factoryPa
 	}
 	var chain strings.Builder
 	for _, parent := range parents {
-		fmt.Fprintf(&chain, ".For(%q, %s)", parent.relation, parent.model)
+		fmt.Fprintf(&chain, ".For(%q, %s)", parent.relation, parent.models[0])
 	}
 	imports := `"github.com/laravel/go-framework/factory"`
 	if usesTime {
@@ -375,12 +458,12 @@ import (
 	%q
 )
 
-// %[3]s makes %[4]s with fake values.
+// %[3]s makes %[4]s %[7]s with fake values.
 var %[3]s = factory.New(func(fake *factory.Faker) models.%[3]s {
 	return models.%[3]s{
 %[5]s	}
 })%[6]s
-`, imports, module+"/"+modelsDir, name, article(strings.ReplaceAll(str.Snake(name), "_", " ")), values.String(), chain.String())
+`, imports, module+"/"+modelsDir, name, article(name), values.String(), chain.String(), strings.ReplaceAll(str.Snake(name), "_", " "))
 
 	formatted, err := format.Source([]byte(source))
 	if err != nil {
@@ -390,11 +473,11 @@ var %[3]s = factory.New(func(fake *factory.Faker) models.%[3]s {
 	return formatted
 }
 
-// article puts "a" or "an" before a noun, as in "an incident".
+// article returns "a" or "an" for a noun, as in "an incident".
 func article(noun string) string {
-	if strings.ContainsRune("aeio", rune(noun[0])) {
-		return "an " + noun
+	if strings.ContainsRune("aeioAEIO", rune(noun[0])) {
+		return "an"
 	}
 
-	return "a " + noun
+	return "a"
 }

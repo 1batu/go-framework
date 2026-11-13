@@ -975,11 +975,45 @@ type Post struct {
 		"models/image.go": `package models
 
 type Image struct {
-	ID       int64
-	Path     string
-	VideoID  int64
-	Video    Video ` + "`model:\"belongs_to\"`" + `
+	ID            int64
+	Path          string
+	VideoID       int64
+	Video         Video ` + "`model:\"belongs_to\"`" + `
+	ImageableType string
+	ImageableID   int64
+	Imageable     Imageable ` + "`model:\"morph_to\"`" + `
+	TaggableType  string
+	TaggableID    *int64
+	Taggable      Taggable ` + "`model:\"morph_to\"`" + `
 }
+
+type Imageable interface{ imageable() }
+
+type Taggable interface{ taggable() }
+
+type Album struct{ ID int64 }
+
+func (Album) imageable() {}
+
+func (*Video) imageable() {}
+
+func (*Video) taggable() {}
+`,
+		"models/owners.go": `package models
+
+type Owner interface{ owner() }
+
+type Team struct{ ID int64 }
+
+func (*Team) owner() {}
+
+type User struct{ ID int64 }
+
+func (*User) owner() {}
+
+type Video struct{ ID int64 }
+
+func (*Video) play() {}
 `,
 		"database/factories/user.go": "package factories\n\nvar User = 1\n",
 	}
@@ -1019,15 +1053,17 @@ var Post = factory.New(func(fake *factory.Faker) models.Post {
 		Featured:    fake.Boolean(50),
 		ArchivedAt:  fake.Past(365 * 24 * time.Hour),
 	}
-}).For("user", User)
+}).For("user", User).For("owner", User)
 `
 	if string(source) != want {
 		t.Errorf("make:factory wrote:\n%s\nwant:\n%s", source, want)
 	}
 
 	_, stderr, err := runCommand(t, app, "make:factory", "Image")
-	if err != nil || !strings.Contains(stderr, "There's no `Video` factory yet, so the factory doesn't create a `video` for each image. Run `make:factory Video`, then add `.For(\"video\", Video)` to the factory.") {
-		t.Errorf("make:factory for a model without its parent's factory printed %q with error %v", stderr, err)
+	if err != nil || !strings.Contains(stderr, "There's no `Video` factory yet, so the factory doesn't create a `video` for each image. Run `make:factory Video`, then add `.For(\"video\", Video)` to the factory.") ||
+		!strings.Contains(stderr, "There's no `Album` or `Video` factory yet, so the factory doesn't create an `imageable` for each image. Run `make:factory` for one of them, then add `.For(\"imageable\", Album)` to the factory.") ||
+		strings.Contains(stderr, "taggable") {
+		t.Errorf("make:factory for a model without its parents' factories printed %q with error %v", stderr, err)
 	}
 	image, err := os.ReadFile(filepath.Join(dir, "database", "factories", "image.go"))
 	if err != nil || !strings.Contains(string(image), "// Image makes an image with fake values.") || strings.Contains(string(image), ".For(") {

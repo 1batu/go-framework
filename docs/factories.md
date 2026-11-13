@@ -87,7 +87,7 @@ go run . make:factory Post
 ◆ Factory created at `database/factories/post.go`.
 ```
 
-The factory picks each fake value from the field's name and type, such as `fake.Unique().Email()` for `Email` and `fake.Sentence()` for `Title`. It leaves out the ID, the timestamps, foreign keys such as `UserID`, relationships, and pointer fields, whose columns may be NULL. For each `belongs_to` relationship whose foreign key can't be NULL, it ends the factory with a [`For`](#parents-in-a-factory) that creates the parent with the parent's factory, such as `For("user", User)`. When the parent has no factory yet, the command tells you to run `make:factory` for the parent and add the `For` yourself. Read the factory it writes, and adjust the values to your data.
+The factory picks each fake value from the field's name and type, such as `fake.Unique().Email()` for `Email` and `fake.Sentence()` for `Title`. It leaves out the ID, the timestamps, foreign keys such as `UserID`, relationships, and pointer fields, whose columns may be NULL. For each `belongs_to` relationship whose foreign key can't be NULL, it ends the factory with a [`For`](#parents-in-a-factory) that creates the parent with the parent's factory, such as `For("user", User)`. A `morph_to` relationship whose key can't be NULL gets a `For` too, with the first model in alphabetical order that implements the relationship's interface and has a factory, such as `For("commentable", Post)`. When no parent has a factory yet, the command tells you to run `make:factory` for one and add the `For` yourself. Read the factory it writes, and adjust the values to your data.
 
 <a name="parents-in-a-factory"></a>
 ### Parents in a factory
