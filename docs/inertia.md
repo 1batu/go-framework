@@ -29,7 +29,7 @@
 
 Building a single-page application usually means building two applications: a JSON API on the server, and a client in the browser that routes and loads data from it. Every change to one then needs a matching change to the other. [Inertia](https://inertiajs.com) lets you skip the API. You write routes and handlers as you would for any other page, and each handler renders a React, Vue, or Svelte page component with the props it needs.
 
-Inertia support is built into Laravel, in the `inertia` package. The [application skeleton](installation.md) comes set up with React, TypeScript, Tailwind, and Vite, and adds the Inertia middleware for you, so you may start by [rendering a page](#rendering-pages).
+Inertia support is built into Laravel, in the `inertia` package. The [application skeleton](installation.md) comes set up with React, TypeScript, Tailwind, and [Vite](vite.md), and adds the Inertia middleware for you, so you may start by [rendering a page](#rendering-pages).
 
 <a name="the-inertia-middleware"></a>
 ## The Inertia middleware

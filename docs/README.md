@@ -34,7 +34,7 @@ import (
 | `feature` | Feature flags. |
 | `view` | Laravel's helpers for views, which are templ components. |
 | `head` | Head metadata: titles, descriptions, and social tags. |
-| `vite` | The tags that load your Vite build. |
+| `vite` | Your Vite build: the tags that load it, and the URLs of its files. |
 | `pagination` | Paginators, and the page links in the `view` package. |
 | `console` | A command's output, progress bars, and prompts. |
 | `str`, `number`, `date` | Text, numbers, and dates formatted for people to read. |
@@ -113,6 +113,7 @@ Code reaches the application through its context. A handler passes `r`, which is
 - [Templates](templates.md)
 - [Inertia](inertia.md)
 - [Head metadata](head.md)
+- [Asset bundling (Vite)](vite.md)
 
 ## Database
 

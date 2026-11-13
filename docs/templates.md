@@ -364,22 +364,24 @@ Laravel has functions for the work most pages share, such as loading assets, lin
 | `@view.Head(head.Head{Title: "Users"})` | The page's title, description, and social tags, from its [head metadata](head.md) |
 | `@view.Vite("resources/js/app.tsx")` | The tags that load Vite entry points |
 | `@view.ViteReactRefresh()` | React Fast Refresh, while Vite's development server runs |
+| `view.ViteAsset(ctx, "resources/images/logo.png")` | The URL of a file that [Vite](vite.md#in-views) versioned |
 
-The helpers work in views that `web.View` renders, and that [`view.Render`](views.md#rendering-a-view-to-a-string) renders with a request. A [mail view](mail.md#mail-views), or a view that a job renders, has no request, so the helpers that read it, such as `view.CSRFField` and `view.Old`, panic in it. `view.Vite` and `view.VendorAsset` need only the application, so they work there. `urls.Route` and `urls.To` still work there, with URLs rooted at `APP_URL`. Any view may read the application's [configuration](configuration.md) with `config.From(ctx)`.
+The helpers work in views that `web.View` renders, and that [`view.Render`](views.md#rendering-a-view-to-a-string) renders with a request. A [mail view](mail.md#mail-views), or a view that a job renders, has no request, so the helpers that read it, such as `view.CSRFField` and `view.Old`, panic in it. `view.Vite`, `view.ViteAsset`, and `view.VendorAsset` need only the application, so they work there. `urls.Route` and `urls.To` still work there, with URLs rooted at `APP_URL`. Any view may read the application's [configuration](configuration.md) with `config.From(ctx)`.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite
 
-`view.Vite` writes the `<script>` and `<link>` tags for your [Vite](https://vite.dev) entry points. While `npm run dev` runs, they load from Vite's development server, with hot reloading. Otherwise they load the build that `npm run build` wrote to `public/build`:
+`view.Vite` writes the `<script>` and `<link>` tags for your [Vite](vite.md) entry points, and `view.ViteAsset` returns the URL of an image or font that Vite versioned:
 
 ```templ
 <head>
 	@view.ViteReactRefresh()
 	@view.Vite("resources/css/app.css", "resources/js/app.tsx")
 </head>
+<img src={ view.ViteAsset(ctx, "resources/images/logo.png") } alt="Acme"/>
 ```
 
-List each entry point in `input` in `vite.config.ts`. `view.ViteReactRefresh` is for React and renders nothing without the development server. Until you run `npm run build` or `npm run dev`, `view.Vite` writes an HTML comment in place of the tags and logs a warning, so a page with no styles usually means there's no build yet.
+[Asset bundling](vite.md) covers running Vite, listing entry points, and the files `view.ViteAsset` can find.
 
 <a name="urls"></a>
 ### URLs

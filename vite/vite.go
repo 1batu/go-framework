@@ -217,6 +217,32 @@ window.__vite_plugin_react_preamble_installed__ = true
 </script>`)
 }
 
+// Asset returns the URL of a file that the build processed, such as an
+// image in resources/images that the plugin's assets option lists. The
+// file keeps its path in the source, as in resources/images/logo.png, and
+// the URL names the build's copy, with a hash of its contents. While the
+// development server runs, the URL is the server's.
+//
+// Asset returns an error wrapping [ErrNoManifest] when there is no build,
+// and an error when the file isn't in the build.
+func (v *Vite) Asset(path string) (string, error) {
+	path = strings.TrimPrefix(path, "/")
+	if url, ok := v.HotURL(); ok {
+		return url + "/" + path, nil
+	}
+
+	m, err := v.load()
+	if err != nil {
+		return "", err
+	}
+	c, ok := m.chunks[path]
+	if !ok {
+		return "", fmt.Errorf("vite: %s isn't in the manifest %s: add it to the plugin's assets and build again", path, m.path)
+	}
+
+	return v.asset(c.File), nil
+}
+
 // ManifestHash returns a hash of the build's manifest, which changes with
 // every build that changes an asset. It suits Inertia's asset version.
 func (v *Vite) ManifestHash() (string, error) {

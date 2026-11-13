@@ -174,3 +174,21 @@ func TestMissingBuildsAndEntriesAreErrors(t *testing.T) {
 		t.Errorf("for a missing entry, Tags returned %v", err)
 	}
 }
+
+func TestAnAssetIsTheBuildsCopyOrTheDevelopmentServers(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "build", "manifest.json"), `{"resources/images/logo.png": {"file": "assets/logo-4f2a9c1b.png"}}`)
+	v := vite.New(dir)
+
+	if url, err := v.Asset("resources/images/logo.png"); err != nil || url != "/build/assets/logo-4f2a9c1b.png" {
+		t.Errorf("Asset returned %q, %v, want the build's copy", url, err)
+	}
+	if _, err := v.Asset("resources/images/missing.png"); err == nil || !strings.Contains(err.Error(), "resources/images/missing.png") {
+		t.Errorf("for a file that isn't in the build, Asset returned %v", err)
+	}
+
+	write(t, filepath.Join(dir, "hot"), "http://localhost:5173\n")
+	if url, err := v.Asset("resources/images/logo.png"); err != nil || url != "http://localhost:5173/resources/images/logo.png" {
+		t.Errorf("while the server runs, Asset returned %q, %v", url, err)
+	}
+}

@@ -332,6 +332,27 @@ func Vite(entries ...string) templ.Component {
 	})
 }
 
+// ViteAsset returns the URL of a file that your Vite build processed, such
+// as an image, by its path in your application:
+//
+//	<img src={ view.ViteAsset(ctx, "resources/images/logo.png") } alt="Laravel"/>
+//
+// List the files in the assets option of laravel-vite-plugin. ViteAsset
+// returns an error, which fails the view, when the build doesn't have the
+// file. Without a build, it returns an empty URL and logs a warning, so
+// pages still render, as in tests. It works in any view whose ctx carries
+// the application.
+func ViteAsset(ctx context.Context, path string) (string, error) {
+	url, err := vite.From(ctx).Asset(path)
+	if errors.Is(err, vite.ErrNoManifest) {
+		slog.WarnContext(ctx, "Vite has no build, so the asset has no URL: run npm run build, or npm run dev", "asset", path, "error", err)
+
+		return "", nil
+	}
+
+	return url, err
+}
+
 // ViteReactRefresh renders React Fast Refresh's preamble while Vite's
 // development server runs, and nothing otherwise. Place it before Vite.
 func ViteReactRefresh() templ.Component {
