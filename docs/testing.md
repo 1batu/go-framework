@@ -17,6 +17,7 @@
     - [Seeding the database](#seeding-the-database)
     - [Database assertions](#database-assertions)
 - [Testing commands](#testing-commands)
+- [Calling your code directly](#calling-your-code-directly)
 - [Replacing dependencies](#replacing-dependencies)
     - [Laravel's fakes](#laravels-fakes)
 - [Testing without the application](#testing-without-the-application)
@@ -24,14 +25,13 @@
 <a name="introduction"></a>
 ## Introduction
 
-Every change you make to an application can break a page you didn't touch, and tests catch that before your visitors do. Laravel is built with testing in mind. A test sends requests through your whole application without starting a server, then checks the responses, so a test that proves a page works is three lines:
+Every change you make to an application can break a page you didn't touch, and tests catch that before your visitors do. A Laravel test sends requests through your whole application without starting a server, then checks the responses, so a test that proves a page works is three lines:
 
 ```go
 package routes_test
 
 import (
 	"testing"
-
 
 	"app/tests"
 )
@@ -126,7 +126,7 @@ func TestErrorsHideTheirDetailsInProduction(t *testing.T) {
 
 [Packages](packages.md) read their settings from an empty environment in tests. To give them values, pass `laraveltest.Env` to `tests.New`, as [Testing packages](packages.md#testing-packages) shows.
 
-Settings of [your own](configuration.md#your-own-settings) don't come from the configuration. `services.New` reads them while it builds your [services](structure.md#the-services-directory), from the same empty environment, so they get their fallbacks. `laraveltest.Env` gives them values too, and [Replacing dependencies](#replacing-dependencies) shows how to replace a service.
+Settings of [your own](configuration.md#your-own-settings) come from the same empty environment, so they get their fallbacks. [Replacing dependencies](#replacing-dependencies) shows how to give them values.
 
 <a name="making-requests"></a>
 ## Making requests
@@ -249,7 +249,7 @@ client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"
 
 `AssertInvalid`, `AssertSessionHas`, and `AssertSessionMissing` read the session as the request you sent left it, before the client followed its redirect, so they still see the errors and data it flashed. The response's `Redirects` field holds each redirect the client followed, in order.
 
-The client follows redirects to paths on your application, up to ten in a row, and fails the test when there are more. It returns a redirect to another site, such as a payment provider's checkout, as it is. To check a redirect's own status or headers, send the request with `WithoutRedirects`:
+The client follows redirects to paths on your application, and returns a redirect to another site, such as a payment provider's checkout, as it is. To check a redirect's own status or headers, send the request with `WithoutRedirects`:
 
 ```go
 client.WithoutRedirects().Post("/posts", form).
@@ -308,7 +308,6 @@ package routes_test
 
 import (
 	"testing"
-
 
 	"app/tests"
 )
@@ -422,7 +421,9 @@ options.Config.Database.URL = "postgres://postgres@127.0.0.1/blog_ci"
 client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
 ```
 
-`go test ./...` runs a binary for each package at once, and each binary claims a copy of its own: `laravel_test_1`, `laravel_test_2`, and so on. The copies stay between runs, so your tests don't wait for the migrations every time. A package's tests use the copy they used last, and rebuild it from all of your [migrations](migrations.md) when the package's test binary has changed, which it does whenever you change your application's code or the package's tests. So a migration you edit applies on the next run. Each client then runs in a transaction that's never committed, so its changes disappear when the test ends. Its requests, `client.Context()`, `client.Seed`, and the client's factories read and write through the transaction, so [the queries](database.md#running-queries) in your handlers see what the test wrote. Keep two differences in mind:
+`go test ./...` runs the tests of several packages at once, so each package claims a copy of its own: `laravel_test_1`, `laravel_test_2`, and so on. The copies stay between runs, so your tests don't wait for the migrations every time. Laravel rebuilds a package's copy from all of your [migrations](migrations.md) when your application's code or the package's tests have changed, so a migration you edit applies on the next run.
+
+Each client runs in a transaction that's never committed, so its changes disappear when the test ends. The client's requests, its factories, and the code you call with [`client.Context()`](#calling-your-code-directly) all read and write through that transaction, so [the queries](database.md#running-queries) in your handlers see the rows the test created. Keep two differences in mind:
 
 - Auto-increment IDs keep counting from one test to the next, because a rollback doesn't reset them. Assert the IDs that your application returns, not fixed ones such as `1`.
 - Create tables in migrations, not in tests. On MySQL, a statement such as `CREATE TABLE` commits the transaction.
@@ -455,7 +456,7 @@ func TestThePostPageShowsThePost(t *testing.T) {
 }
 ```
 
-The skeleton has a factory for `User`. [Model factories](factories.md) shows how to write one for `Post`. To check that a model's row exists or is gone, use `AssertModelExists` and `AssertModelMissing`, which the [assertions below](#database-assertions) list. To write rows another way, such as with the [query builder](queries.md), use the client's `DB`, which returns the client's transaction.
+The skeleton has a factory for `User`. [Model factories](factories.md) shows how to write one for `Post`. To check that a model's row exists or is gone, use `AssertModelExists` and `AssertModelMissing`, which the [assertions below](#database-assertions) list. To write rows another way, such as with the [query builder](queries.md), pass it [`client.Context()`](#calling-your-code-directly).
 
 <a name="seeding-the-database"></a>
 ### Seeding the database
@@ -501,9 +502,9 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 }
 ```
 
-The seeders run right after the migrations rebuild a copy, and their rows are committed. Each test rolls back only its own changes, so every test starts with the seeded rows, including tests that count or list rows. Like the migrations, the seeders run again when the test binary changes. They run on your application as `bootstrap.Options` describes it, without the test's fakes.
+The seeders run right after the migrations rebuild a copy, and their rows are committed. Each test rolls back only its own changes, so every test starts with the seeded rows, including tests that count or list rows. Like the migrations, the seeders run again when your code or tests change. They run without the test's fakes.
 
-A package's tests share one copy, so every test of a package needs the same `SeedOnce`, which is why `tests.New` is the place for it. A test that passes other seeders fails and says which seeders the copy has. With a database URL that the test's configuration sets, and on SQLite, there are no copies, and the seeders run in each test's transaction.
+A package's tests share one copy, so every test of a package needs the same `SeedOnce`, which is why `tests.New` is the place for it. A test that passes other seeders fails and says which seeders the copy has.
 
 `Seed` and `SeedOnce` need `RefreshDatabase`, so a test can't write seed data to your development database.
 
@@ -533,7 +534,7 @@ A nil value matches NULL. When `AssertDatabaseHas` fails, it shows the table's f
 <a name="testing-commands"></a>
 ## Testing commands
 
-`Command` runs a [console command](console.md) in the client's application, with the client's database, and captures what it printed and its exit status:
+`Command` runs a [console command](console.md) in the client's application, in the client's transaction, and captures what it printed and its exit status:
 
 ```go
 client := tests.New(t, laraveltest.RefreshDatabase)
@@ -543,10 +544,76 @@ client.Command("posts:prune --days=30").AssertSuccessful().AssertErrorOutputCont
 
 To answer a command's prompts, pass a `laraveltest.Answer` for each one. [Testing commands](console.md#testing-commands) shows the rest.
 
+<a name="calling-your-code-directly"></a>
+## Calling your code directly
+
+Not everything worth testing sits behind a route. A listener, a model's hook, or a function that ranks posts may deserve a test of its own. Call it as you would any Go function, and where it takes a context, pass `client.Context()`. That context carries the client's application, so your code reaches the same configuration, services, and fakes as the client's requests do, and with `RefreshDatabase`, its queries run in the client's transaction.
+
+Say your application has a `digest` package with a function that returns a user's most-voted posts:
+
+```go
+package digest
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/model"
+
+	"app/models"
+)
+
+func PopularPosts(ctx context.Context, user models.User) ([]models.Post, error) {
+	return model.Query[models.Post]().Where("user_id", "=", user.ID).OrderByDesc("votes").Limit(5).Get(ctx)
+}
+```
+
+This test creates two posts, then calls the function with the client's context:
+
+```go
+package digest_test
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/laraveltest"
+
+	"app/database/factories"
+	"app/digest"
+	"app/models"
+	"app/tests"
+)
+
+func TestPopularPostsStartWithTheMostVoted(t *testing.T) {
+	client := tests.New(t, laraveltest.RefreshDatabase)
+	user := client.Create(factories.User)
+	client.Create(factories.Post.For("user", user), func(p *models.Post) { p.Votes = 10 })
+	popular := client.Create(factories.Post.For("user", user), func(p *models.Post) { p.Votes = 150 })
+
+	posts, err := digest.PopularPosts(client.Context(), user)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(posts) != 2 || posts[0].ID != popular.ID {
+		t.Errorf("got %v, want the post with 150 votes first", posts)
+	}
+}
+```
+
+Pass `client.Context()`, not `t.Context()` or `context.Background()`. Those don't carry an application, so Laravel's functions panic and tell you which context to pass. The client's context ends when the test does.
+
+The same context writes rows that no factory makes, such as with the [query builder](queries.md):
+
+```go
+err := db.Table("tags").Insert(client.Context(), db.Values{"name": "laravel"})
+```
+
+For code that reads the logged-in user with `auth.User`, take the context from a client that [acts as the user](authentication.md#testing): `client.ActingAs(&user).Context()`. To run one attempt of a queued job as a worker would, through its middleware, use `client.Attempt`, which [the queues guide](queues.md#testing) covers.
+
 <a name="replacing-dependencies"></a>
 ## Replacing dependencies
 
-Your handlers and jobs get what they depend on, such as a payment provider's client, from your [services](structure.md#the-services-directory), which `services.New` builds and `services.From` returns from the application in their context. A test's application builds the same services, from the test's environment. That environment is empty, so each setting that `services.New` reads gets its fallback. Each test builds its own application, so a test changes only what it needs, and has nothing to swap back afterwards.
+Your handlers and jobs get what they depend on, such as a payment provider's client, from your [services](structure.md#the-services-directory): `services.New` builds them, and `services.From(ctx)` returns them from the application in the context. A test's application builds the same services, from the test's environment. That environment is empty, so each setting that `services.New` reads gets its fallback. Each test builds its own application, so a test changes only what it needs, and has nothing to swap back afterwards.
 
 To give a service other settings, pass them with `laraveltest.Env`, and `services.New` reads them as it reads `.env`:
 
