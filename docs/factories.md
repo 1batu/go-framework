@@ -65,7 +65,7 @@ func Unverified(user *models.User) {
 }
 ```
 
-`factory.New` takes a definition: a function that receives a `*factory.Faker` for [fake data](#fake-data) and returns the model with a value in each column. It returns a `*factory.Factory[models.User]`. `Unverified` is a [state](#factory-states): a plain function that changes a model the factory built. Nothing is registered anywhere, and the compiler checks that each state takes a pointer to the factory's model.
+`factory.New` takes a definition: a function that receives a `*factory.Faker` for [fake data](#fake-data) and returns the model with a value in each column. It returns a `*factory.Factory[models.User]`. `Unverified` is a [state](#factory-states): a plain function that changes a model the factory built. You don't register factories or states anywhere.
 
 Factories insert their models with [`model.Create`](models.md#creating-models), so [hooks](models.md#hooks), [events](models.md#events), timestamps, and database defaults work as they do in a handler. Each call is one transaction, so a model, its parents, and its children go in together, and an error rolls all of them back.
 
@@ -87,7 +87,7 @@ go run . make:factory Post
 ◆ Factory created at `database/factories/post.go`.
 ```
 
-The factory picks each fake value from the field's name and type, such as `fake.Unique().Email()` for `Email` and `fake.Sentence()` for `Title`. It leaves out the ID, the timestamps, foreign keys such as `UserID`, relationships, and pointer fields, whose columns may be NULL. For each `belongs_to` relationship whose foreign key can't be NULL, it ends the factory with a [`For`](#parents-in-a-factory) that creates the parent with the parent's factory, such as `For("user", User)`. A `morph_to` relationship whose key can't be NULL gets a `For` too, with the first model in alphabetical order that implements the relationship's interface and has a factory, such as `For("commentable", Post)`. When no parent has a factory yet, the command tells you to run `make:factory` for one and add the `For` yourself. Read the factory it writes, and adjust the values to your data.
+The factory picks each fake value from the field's name and type, such as `fake.Unique().Email()` for `Email` and `fake.Sentence()` for `Title`. It leaves out the ID, the timestamps, foreign keys such as `UserID`, relationships, and pointer fields, whose columns may be NULL. For each `belongs_to` or `morph_to` relationship whose key can't be NULL, it ends the factory with a [`For`](#parents-in-a-factory) that creates the parent with the parent's factory, such as `For("user", User)`. When the parent has no factory yet, the command tells you to run `make:factory` for it and add the `For` yourself. Read the factory it writes, and adjust the values to your data.
 
 <a name="parents-in-a-factory"></a>
 ### Parents in a factory
@@ -289,26 +289,29 @@ var Admin = User.AfterCreating(func(ctx context.Context, user *models.User) erro
 })
 ```
 
-The model already holds the relationships the factory wrote with `Has`. An error from the function rolls the create back, and the caller gets the error. The function's `ctx` is in the create's transaction, so write with it, and the work belongs to that transaction.
+The model already holds the relationships the factory wrote with `Has`. Write with the function's `ctx`, so the work joins the create's transaction. An error from the function rolls the create back, and the caller gets the error.
 
 `AfterMaking` runs a function with each model once its states and parents are set, before it's inserted, and for `Make` too. Use it for a column that depends on others, such as a slug from the title.
 
 <a name="inserting-many-rows"></a>
 ## Inserting many rows
 
-A seeder that needs thousands of rows doesn't need each one back as a model. `InsertMany` writes the rows with multi-row inserts and returns only an error:
+A seeder that needs thousands of rows doesn't need each one back as a model. `InsertMany` writes the rows with multi-row inserts and returns only an error. This [seeder](#using-factories-in-seeders) spreads ten thousand comments over ten users and fifty posts:
 
 ```go
-users, err := factories.User.CreateMany(ctx, 10)
-if err != nil {
-	return err
-}
-posts, err := factories.Post.Recycle(users).CreateMany(ctx, 50)
-if err != nil {
-	return err
-}
+func comments(ctx context.Context) error {
+	users, err := factories.User.CreateMany(ctx, 10)
+	if err != nil {
+		return err
+	}
 
-return factories.Comment.Recycle(users, posts).InsertMany(ctx, 10_000)
+	posts, err := factories.Post.Recycle(users).CreateMany(ctx, 50)
+	if err != nil {
+		return err
+	}
+
+	return factories.Comment.Recycle(users, posts).InsertMany(ctx, 10_000)
+}
 ```
 
 `InsertMany` sets timestamps, and runs no hooks, no events, and no `AfterCreating` callbacks. It can't create related models, so give it parents that exist: recycle them, pass a model to `For`, or set the foreign key in a state. Otherwise it returns an error before it writes. In a test, `client.InsertMany` does the same and fails the test on an error.
@@ -324,7 +327,6 @@ package seeders
 
 import (
 	"context"
-
 
 	"app/database/factories"
 )
@@ -356,8 +358,6 @@ A factory's definition receives a `*factory.Faker`, which makes random values th
 | `UUID()`, `Alphanumeric(10)` | Identifiers |
 | `Password()` | A hash of `"password"` |
 
-A faker is safe to use from several goroutines.
-
 <a name="unique-values"></a>
 ### Unique values
 
@@ -367,14 +367,12 @@ For a column with a unique index, such as `email`, call `Unique()` first. Its va
 Email: fake.Unique().Email(),
 ```
 
-When ten values in a row repeat, `Unique()` adds a number to the next one, as in `ayla.hirthe.2@example.net`, so it doesn't run out. `Unique().Number(1, 10)` can't add a number, so it panics once it has given out every number in the range. `Unique()` knows only the values it made, not the rows already in the table.
+When it runs short of new values, `Unique()` adds a number to one, as in `ayla.hirthe.2@example.net`. `Unique().Number(1, 10)` can't add a number, so it panics once it has given out every number in the range. `Unique()` knows only the values it made, not the rows already in the table.
 
 <a name="passwords"></a>
 ### Passwords
 
-`Password()` returns a bcrypt hash of `"password"`, so a test can log in as a factory's user with that password. The faker hashes it once, with its hasher, and returns the same hash after that, so creating a thousand users costs one hash instead of a thousand.
-
-The faker hashes with the application's hasher, so passwords use the rounds that your `BCRYPT_ROUNDS` sets. In a test, [`laraveltest.Config`](testing.md#configuring-your-tests) gives the hasher bcrypt's fewest rounds, so tests stay fast.
+`Password()` returns a bcrypt hash of `"password"`, so a test can log in as a factory's user with that password. The faker hashes it once, with the application's hasher, and returns the same hash after that, so creating a thousand users costs one hash instead of a thousand. The hash uses the rounds that your `BCRYPT_ROUNDS` sets. In a test, [`laraveltest.Config`](testing.md#configuring-your-tests) gives the hasher bcrypt's fewest rounds, so tests stay fast.
 
 <a name="repeatable-values"></a>
 ### Repeatable values
