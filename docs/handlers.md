@@ -28,10 +28,22 @@ package posts
 import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
 
 	"app/models"
 )
+
+type UpdatePost struct {
+	Title string `json:"title"`
+}
+
+func (UpdatePost) Rules() validation.Rules {
+	return validation.Rules{
+		"title": {rule.Required, rule.Max(255)},
+	}
+}
 
 func Index(r *web.Request) *web.Response {
 	posts, err := model.Query[models.Post]().Latest("created_at").Get(r)
@@ -57,14 +69,12 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	var input struct {
-		Title string `json:"title"`
-	}
-	if err := r.Bind(&input); err != nil {
+	var form UpdatePost
+	if err := r.Validate(&form); err != nil {
 		return web.Fail(err)
 	}
 
-	if err := model.Update(r, &post, db.Values{"title": input.Title}); err != nil {
+	if err := model.Update(r, &post, db.Values{"title": form.Title}); err != nil {
 		return web.Fail(err)
 	}
 
@@ -72,9 +82,9 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-`Show` reads the post's ID from the [route's parameter](routing.md#route-parameters), and `model.FromRoute` answers with a `404` when no post has it. `Update` [binds the request's input](requests.md#binding-input-to-a-struct) to a struct, saves the new title, and redirects to the post's page.
+`Show` reads the post's ID from the [route's parameter](routing.md#route-parameters), and `model.FromRoute` answers with a `404` when no post has it. `Update` [validates](validation.md) the request's input into an `UpdatePost`, saves the new title, and redirects to the post's page. When the title is missing or too long, `web.Fail` sends the visitor back to the form with the errors.
 
-Every handler has the same signature, `func(r *web.Request) *web.Response`. The request embeds Go's `*http.Request`, so `r.Context()`, `r.Header`, `r.URL`, and `r.PathValue` are the standard ones. The request is also a [context](context.md), so pass `r` to anything that waits, such as a query, and the work stops [when the request ends](context.md#when-a-request-ends).
+Every handler has the same signature, `func(r *web.Request) *web.Response`. The request embeds Go's `*http.Request`, so `r.Header`, `r.URL`, and `r.PathValue` are the standard ones. The request is also a [context](context.md), so pass `r` to anything that waits, such as a query, and the work stops [when the request ends](context.md#when-a-request-ends).
 
 <a name="handlers-and-routes"></a>
 ### Handlers and routes
@@ -100,6 +110,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 ```
 
 Name each package for what it handles, in the plural, and each function for its action, so a route reads `posts.Show` and `orders.Store`. When a package holds the conventional seven actions, [`route.Resource`](routing.md#resource-routes) registers them together.
+
+A handler doesn't choose its own middleware. To require a signed-in user for some of a package's handlers, add [`auth.Authenticate`](middleware.md#assigning-middleware-to-routes) where the route file registers them.
 
 <a name="returning-errors"></a>
 ### Returning errors
