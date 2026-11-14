@@ -21,7 +21,7 @@ import (
 
 // newMailer returns the application's mailer, with Laravel's mailers and
 // those of its packages, and its own. Options.Mail replaces every one of them.
-func newMailer(cfg *config.Config, logger *slog.Logger, disks *storage.Disk, app *App, packages map[string]mail.Transport, options Options) (*mail.Mailer, error) {
+func newMailer(cfg *config.Config, logger *slog.Logger, disks *storage.Disk, app *App, packages map[string]mail.Transport, views mail.Views, options Options) (*mail.Mailer, error) {
 	transports := map[string]mail.Transport{
 		"log":    mail.LogTransport{Logger: logger},
 		"resend": &resend.Transport{Key: cfg.Mail.Resend.Key},
@@ -46,6 +46,7 @@ func newMailer(cfg *config.Config, logger *slog.Logger, disks *storage.Disk, app
 	return mail.New(mail.Options{
 		Config:      cfg,
 		Transports:  transports,
+		Views:       views,
 		ViewContext: app.Context,
 		// Disk panics for a name that isn't a disk, which an attachment's
 		// disk name may be.

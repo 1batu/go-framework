@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,9 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
-
-	"github.com/a-h/templ/runtime"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/auth"
@@ -65,14 +65,15 @@ func viewApp(debug bool) laravel.Options {
 	cfg.App.Name = "Laravel"
 
 	return laravel.Options{
-		Config: cfg,
-		Errors: web.Errors{View: testviews.Error},
+		Config:    cfg,
+		Views:     testviews.Files,
+		ViewFuncs: testviews.Funcs,
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Get("/posts/create", func(*web.Request) *web.Response {
-				return web.View(testviews.CreatePost(7))
+				return web.View("posts.create", 7)
 			})
 			route.Get("/posts/create/form", func(*web.Request) *web.Response {
-				return web.View(testviews.CreatePost(7)).Fragment("form")
+				return web.View("posts.create", 7).Fragment("form")
 			})
 			route.Post("/posts", func(r *web.Request) *web.Response {
 				var form titled
@@ -84,11 +85,11 @@ func viewApp(debug bool) laravel.Options {
 			route.Post("/posts/form", func(r *web.Request) *web.Response {
 				var form titled
 				if err := r.Validate(&form); err != nil {
-					var invalid *web.InputError
-					if !errors.As(err, &invalid) {
+					invalid, ok := errors.AsType[*web.InputError](err)
+					if !ok {
 						return web.Fail(err)
 					}
-					return web.View(testviews.CreatePost(7)).Fragment("form").WithErrors(invalid).
+					return web.View("posts.create", 7).Fragment("form").WithErrors(invalid).
 						WithStatus(http.StatusUnprocessableEntity)
 				}
 				return web.NoContent()
@@ -100,23 +101,23 @@ func viewApp(debug bool) laravel.Options {
 				}
 				return web.NoContent()
 			})
-			route.View("/books/create", testviews.ErrorList())
+			route.View("/books/create", "books.errors", nil)
 			notes := "Long"
-			route.View("/books/edit", testviews.BookForm(412, &notes, 2, true, []string{"go"}))
-			route.View("/books/new", testviews.BookForm(0, nil, 0, false, nil))
+			route.View("/books/edit", "books.form", testviews.Book{Pages: 412, Notes: &notes, Rating: 2, Published: true, Tags: []string{"go"}})
+			route.View("/books/new", "books.form", testviews.Book{})
 			route.Get("/posts/{post}", func(*web.Request) *web.Response { return web.Text("post") }).Name("posts.show")
-			route.View("/about", testviews.About()).Middleware(web.MiddlewareFunc(shareUser))
-			route.View("/greeting", testviews.Greeting()).Middleware(auth.Session[testviews.Member]{})
-			route.View("/toolbar", testviews.Toolbar(1)).Middleware(auth.Session[testviews.Member]{})
+			route.View("/about", "about", nil).Middleware(web.MiddlewareFunc(shareUser))
+			route.View("/greeting", "greeting", nil).Middleware(auth.Session[testviews.Member]{})
+			route.View("/toolbar", "toolbar", int64(1)).Middleware(auth.Session[testviews.Member]{})
 			route.Get("/pages", func(r *web.Request) *web.Response {
 				total := r.Int("total")
-				return web.View(testviews.PostPages(pagination.New([]string{"Hello"}, total, r.Page(10))))
+				return web.View("posts.pages", pagination.New([]string{"Hello"}, total, r.Page(10)))
 			})
 			route.Post("/status", func(r *web.Request) *web.Response {
 				return web.Redirect("/about").With("status", "Saved!")
 			})
-			route.View("/broken", testviews.Broken())
-			route.View("/assets", testviews.Assets())
+			route.View("/broken", "broken", nil)
+			route.View("/assets", "assets", nil)
 			route.Get("/forbidden", func(*web.Request) *web.Response { return web.Abort(http.StatusForbidden) })
 			route.Get("/teapot", func(*web.Request) *web.Response { return web.Abort(http.StatusTeapot) })
 			route.Get("/fails", func(*web.Request) *web.Response { return web.Fail(os.ErrPermission) })
@@ -251,6 +252,18 @@ func TestAViewThatFailsIsAServerError(t *testing.T) {
 	client.Get("/broken").AssertStatus(http.StatusInternalServerError).AssertSee(`no route is named &#34;nope&#34;`)
 }
 
+func TestTwoViewsWithOneNameStopTheApplication(t *testing.T) {
+	views := fstest.MapFS{
+		"invoices/v2.html": {Data: []byte("<h1>Flat</h1>")},
+		"invoices.v2.html": {Data: []byte("<h1>Dotted</h1>")},
+	}
+
+	_, err := laravel.New(laravel.Options{Config: laraveltest.Config(), Env: config.NewEnv(nil), Views: views})
+	if err == nil || !strings.Contains(err.Error(), "resources/views/invoices/v2.html and resources/views/invoices.v2.html are both named invoices.v2") {
+		t.Errorf("New returned %v, want an error naming both files", err)
+	}
+}
+
 func TestErrorViewsReplaceTheBuiltInPage(t *testing.T) {
 	client := laraveltest.New(t, viewApp(false))
 
@@ -259,12 +272,15 @@ func TestErrorViewsReplaceTheBuiltInPage(t *testing.T) {
 	client.Get("/forbidden").AssertForbidden().AssertSee("<h1>Client error 403: Forbidden</h1>")
 	client.Get("/fails").AssertStatus(http.StatusInternalServerError).
 		AssertSee("<h1>Something broke 500: Server Error</h1><p>Server Error</p>")
-	// A status the view returns nil for keeps the built-in page.
-	client.Post("/about", nil).AssertStatus(http.StatusMethodNotAllowed).AssertSee("<title>Method Not Allowed</title>")
+	// A status without a view of its own falls back to its class's.
+	client.Post("/about", nil).AssertStatus(http.StatusMethodNotAllowed).AssertSee("<h1>Client error 405: Method Not Allowed</h1>")
 	// The 418 view fails, so the built-in page shows instead.
 	client.Get("/teapot").AssertStatus(http.StatusTeapot).AssertDontSee("broken")
 	// JSON clients keep JSON.
 	client.GetJSON("/nothing-here").AssertNotFound().AssertJSON(map[string]any{"message": "Not Found"})
+
+	// Without error views, the built-in page shows.
+	laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}).Get("/nothing-here").AssertNotFound().AssertSee("<title>Not Found</title>")
 }
 
 func TestViewsLoadTheViteBuild(t *testing.T) {
@@ -277,8 +293,8 @@ func TestViewsLoadTheViteBuild(t *testing.T) {
 
 	client := laraveltest.New(t, options)
 	client.Get("/assets").AssertOK().AssertSee("<!-- Vite manifest not found -->")
-	if url, err := view.ViteAsset(client.Context(), "resources/images/logo.png"); url != "" || err != nil {
-		t.Errorf("without a build, ViteAsset returned %q, %v, want no URL and no error", url, err)
+	if html, err := view.Render(client.Context(), "asset", "resources/images/logo.png"); string(html) != `<img src="">` || err != nil {
+		t.Errorf("without a build, viteAsset rendered %q, %v, want no URL and no error", html, err)
 	}
 
 	manifest := `{"resources/js/app.tsx": {"file": "assets/app-4f2a.js"}, "resources/images/logo.png": {"file": "assets/logo-9c1b.png"}}`
@@ -290,18 +306,16 @@ func TestViewsLoadTheViteBuild(t *testing.T) {
 	client.Get("/assets").AssertOK().
 		AssertSee(`<script type="module" src="/build/assets/app-4f2a.js"></script>`).
 		AssertDontSee("EventSource")
-	if url, err := view.ViteAsset(client.Context(), "resources/images/logo.png"); url != "/build/assets/logo-9c1b.png" || err != nil {
-		t.Errorf("ViteAsset returned %q, %v, want the build's copy", url, err)
+	if html, err := view.Render(client.Context(), "asset", "resources/images/logo.png"); string(html) != `<img src="/build/assets/logo-9c1b.png">` || err != nil {
+		t.Errorf("viteAsset rendered %q, %v, want the build's copy", html, err)
 	}
-	if _, err := view.ViteAsset(client.Context(), "resources/images/missing.png"); err == nil {
-		t.Error("for a file the build doesn't have, ViteAsset returned no error")
+	if _, err := view.Render(client.Context(), "asset", "resources/images/missing.png"); err == nil {
+		t.Error("for a file the build doesn't have, viteAsset returned no error")
 	}
 }
 
-func TestPagesReloadWhenTheApplicationOrATemplTextChanges(t *testing.T) {
+func TestPagesReloadWhenTheApplicationOrAViewChanges(t *testing.T) {
 	base := t.TempDir()
-	t.Setenv("TEMPL_DEV_MODE", "true")
-	t.Setenv("TEMPL_DEV_MODE_ROOT", t.TempDir())
 	if err := os.MkdirAll(filepath.Join(base, "public"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -312,24 +326,37 @@ func TestPagesReloadWhenTheApplicationOrATemplTextChanges(t *testing.T) {
 	if err := os.MkdirAll(views, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(views, "about.templ"), nil, 0o644); err != nil {
+	assets := filepath.Join(views, "assets.html")
+	if err := os.WriteFile(assets, []byte(`{{vite "resources/js/app.tsx"}}<p>First</p>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	text := runtime.GetDevModeTextFileName(filepath.Join(views, "about.templ"))
 	t.Chdir(base)
 
 	options := viewApp(true)
 	options.Config.App.BasePath = base
-	page := laraveltest.New(t, options).Get("/assets").AssertOK().AssertSee(`new EventSource("/_laravel/reload")`).Body
-	_, rest, _ := strings.Cut(page, `let version = "`)
-	rendered, _, _ := strings.Cut(rest, `"`)
-
 	app, err := laravel.New(options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(app)
 	t.Cleanup(server.Close)
+	get := func(path string) string {
+		res, err := http.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return string(body)
+	}
+
+	page := get("/assets")
+	if !strings.Contains(page, `new EventSource("/_laravel/reload")`) || !strings.Contains(page, "<p>First</p>") {
+		t.Fatalf("in debug mode, the page is %s", page)
+	}
+	_, rest, _ := strings.Cut(page, `let version = "`)
+	rendered, _, _ := strings.Cut(rest, `"`)
+
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/_laravel/reload", nil)
@@ -354,11 +381,19 @@ func TestPagesReloadWhenTheApplicationOrATemplTextChanges(t *testing.T) {
 	if first := next(); first != rendered {
 		t.Errorf("the stream's version is %q, want the page's %q", first, rendered)
 	}
-	if err := os.WriteFile(text, []byte("changed"), 0o644); err != nil {
+	later := time.Now().Add(time.Second)
+	if err := os.WriteFile(assets, []byte(`{{vite "resources/js/app.tsx"}}<p>Second</p>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(assets, later, later); err != nil {
 		t.Fatal(err)
 	}
 	if changed := next(); changed == rendered {
-		t.Errorf("after templ changed a text, the stream sent the page's own version %q", changed)
+		t.Errorf("after a view changed, the stream sent the page's own version %q", changed)
+	}
+	// The running application reads the changed view.
+	if page := get("/assets"); !strings.Contains(page, "<p>Second</p>") {
+		t.Errorf("after the view changed, the page is %s", page)
 	}
 
 	// Outside debug mode there is no stream.
@@ -410,20 +445,20 @@ func TestAssertRendersComparesTheViewAndItsData(t *testing.T) {
 	client := laraveltest.New(t, viewApp(false)).WithHeader("Referer", "http://localhost/posts/create")
 
 	// The view reads a user that middleware put on the context.
-	client.Get("/about").AssertRenders(testviews.About())
+	client.Get("/about").AssertRenders("about", nil)
 
 	// The view reads the errors and input that the failed form flashed.
 	client.Post("/posts", url.Values{"title": {"<b>"}})
-	client.Get("/posts/create").AssertSee("at least 5 characters").AssertRenders(testviews.CreatePost(7))
+	client.Get("/posts/create").AssertSee("at least 5 characters").AssertRenders("posts.create", 7)
 
 	// A fragment is compared with the same fragment.
-	client.Get("/posts/create/form").AssertRenders(testviews.CreatePost(7))
+	client.Get("/posts/create/form").AssertRenders("posts.create", 7)
 
 	failing := &failures{TB: t}
 	other := laraveltest.New(failing, viewApp(false))
-	other.Get("/posts/create").AssertRenders(testviews.CreatePost(8))
-	other.Get("/about").AssertRenders(testviews.CreatePost(7))
-	other.Get("/posts/7").AssertRenders(testviews.About())
+	other.Get("/posts/create").AssertRenders("posts.create", 8)
+	other.Get("/about").AssertRenders("posts.create", 7)
+	other.Get("/posts/7").AssertRenders("about", nil)
 	want := []string{"they differ at byte", "they differ at byte", "the response rendered no view"}
 	if len(failing.reported) != len(want) {
 		t.Fatalf("%d assertions failed, want %d: %q", len(failing.reported), len(want), failing.reported)

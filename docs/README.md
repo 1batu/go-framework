@@ -32,7 +32,7 @@ import (
 | `mail`, `mailtest` | Mail, its transports in `mail/resend`, `mail/ses`, and `mail/smtp`, and the test fake. |
 | `rate` | Rate limits. |
 | `feature` | Feature flags. |
-| `view` | Laravel's helpers for views, which are templ components. |
+| `view` | Rendering views, which are `html/template` files, and the functions Laravel gives them. |
 | `head` | Head metadata: titles, descriptions, and social tags. |
 | `vite` | Your Vite build: the tags that load it, and the URLs of its files. |
 | `pagination` | Paginators, and the page links in the `view` package. |

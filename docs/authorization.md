@@ -286,12 +286,10 @@ allowed, err := auth.Allows(&team, policies.CreateProject())
 
 Your pages often need to know what the user may do, so they can hide an **Edit** button from someone who can't edit. Check the abilities on the server, and send the results to the page. With [Inertia](inertia.md), pass them as props, as the `Show` handler [above](#checking-abilities) does.
 
-In a [templ view](templates.md), check the ability where the button is, with `view.Can`. `view.Cannot` does the opposite, as [Users and abilities](templates.md#users-and-abilities) shows:
+In a [view](templates.md), check the ability where the button is, with `can`. `cannot` does the opposite. Give your views the policy as a function in `ViewFuncs`, as [Users and abilities](templates.md#users-and-abilities) shows:
 
-```templ
-@view.Can(policies.UpdatePost(&post)) {
-	<a href={ urls.Route(ctx, "posts.edit", "post", post.ID) }>Edit</a>
-}
+```html
+{{if can (updatePost .Post)}}<a href="{{route "posts.edit" "post" .Post.ID}}">Edit</a>{{end}}
 ```
 
 For abilities that every page needs, such as whether the user may create posts, return them from your Inertia middleware's `Share` function, in `bootstrap/app.go`:

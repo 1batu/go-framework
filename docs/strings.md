@@ -69,8 +69,8 @@ Capitals in a row stay together, so `str.Snake("UserID")` is `user_id`. A slug k
 
 Give `str.Plural` a count, and it returns the word the count needs. A page that shows how many comments a post has needs no `if` for the singular:
 
-```templ
-<p>{ len(comments) } { str.Plural("comment", len(comments)) }</p>
+```html
+<p>{{len .Comments}} {{plural "comment" (len .Comments)}}</p>
 ```
 
 Laravel names your [models' tables](models.md#table-and-column-names) and your [resource routes' parameters](routing.md#resource-routes) with the same rules.
@@ -143,24 +143,27 @@ date.DurationForHumans(incident.ResolvedAt.Sub(incident.StartedAt)) // 4 minutes
 <a name="in-views"></a>
 ## In views
 
-templ calls any Go function, so these functions are a view's filters. Import the packages in your `.templ` file and call them between braces:
+These functions are a view's filters. A view calls only the functions you give it, so add the ones your views use to `ViewFuncs` in `bootstrap/app.go`, under the names your views call. A generic function needs its type in brackets:
 
-```templ
-package views
+```go
+ViewFuncs: func(ctx context.Context) template.FuncMap {
+	return template.FuncMap{
+		"slug":       str.Slug,
+		"title":      str.Title,
+		"limit":      str.Limit,
+		"plural":     str.Plural,
+		"abbreviate": number.Abbreviate[int64],
+		"forHumans":  date.ForHumans,
+	}
+},
+```
 
-import (
-	"github.com/laravel/go-framework/date"
-	"github.com/laravel/go-framework/number"
-	"github.com/laravel/go-framework/str"
+```html
+<!-- resources/views/posts/card.html -->
 
-	"app/models"
-)
-
-templ PostCard(post models.Post) {
-	<article>
-		<h2><a href={ "/posts/" + str.Slug(post.Title) }>{ str.Title(post.Title) }</a></h2>
-		<p>{ str.Limit(post.Body, 120) }</p>
-		<p>{ number.Abbreviate(post.Views) } views · { date.ForHumans(post.CreatedAt) }</p>
-	</article>
-}
+<article>
+    <h2><a href="/posts/{{slug .Title}}">{{title .Title}}</a></h2>
+    <p>{{limit .Body 120}}</p>
+    <p>{{abbreviate .Views}} views · {{forHumans .CreatedAt}}</p>
+</article>
 ```

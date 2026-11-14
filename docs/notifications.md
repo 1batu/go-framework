@@ -88,12 +88,13 @@ type InvoicePaidEmail struct {
 func (m InvoicePaidEmail) Build() mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Invoice #%d is paid", m.InvoiceID),
-		View:    invoicePaid(m.Name, m.InvoiceID),
+		View:    "mails.invoice-paid",
+		Data:    m,
 	}
 }
 ```
 
-`invoicePaid` is a templ component in the same package, as [Mail views](mail.md#mail-views) describes. The notification returns the mailable as its `Mail`, as in `Mail: mails.InvoicePaidEmail{Name: user.Name, InvoiceID: n.Invoice.ID}`.
+`mails/invoice-paid` is a view in `resources/views/mails`, as [Mail views](mail.md#mail-views) describes, and reads the mailable's fields, as in `{{.Name}}`. The notification returns the mailable as its `Mail`, as in `Mail: mails.InvoicePaidEmail{Name: user.Name, InvoiceID: n.Invoice.ID}`.
 
 <a name="choosing-channels"></a>
 ### Choosing channels for each notifiable

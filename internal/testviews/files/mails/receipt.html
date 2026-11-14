@@ -1,0 +1,10 @@
+{{template "mail::layout" .}}
+{{define "content"}}
+<p>Thanks for your order.</p>
+{{if not isText}}<img src="https://acme.test/hero.png" alt="">{{end}}
+{{template "mail::button" (dict "Label" "View receipt" "URL" . "Secondary" true "Align" "center")}}
+{{mso `<table width="560"><tr><td>`}}<p>Only in Outlook's table</p>{{mso `</td></tr></table>`}}
+{{end}}
+{{define "subcopy"}}{{template "mail::subcopy" (render "receipt-link" .)}}{{end}}
+{{define "receipt-link"}}Or open <a href="{{.}}">{{.}}</a>{{end}}
+{{define "footer"}}{{template "mail::footer" "Acme Inc."}}{{end}}

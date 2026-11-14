@@ -61,7 +61,7 @@ npm install
 npm run dev
 ```
 
-Your application is now running at `http://127.0.0.1:8000`, ready for [your first route](routing.md). `npm run dev` runs four processes side by side: the server, a [queue worker](queues.md#running-the-worker), the [scheduler](scheduling.md#running-the-scheduler-locally), and Vite. It restarts the first three when a `.go` file or `.env` changes, regenerates your [views](views.md#generating-views) as you save them, and reloads the page in your browser. Vite updates your pages as you edit the files in `resources/js`.
+Your application is now running at `http://127.0.0.1:8000`, ready for [your first route](routing.md). `npm run dev` runs four processes side by side: the server, a [queue worker](queues.md#running-the-worker), the [scheduler](scheduling.md#running-the-scheduler-locally), and Vite. It restarts the first three when a `.go` file or `.env` changes, and reloads the page in your browser when you save a [view](views.md#reloading-and-deploying-views). Vite updates your pages as you edit the files in `resources/js`.
 
 To run only the server, without Vite, run `go run .`. Pages then load the assets of your last `npm run build`. `go run .` runs the `serve` command, which is the default. To listen on another address, name the command and pass `--host` or `--port`:
 

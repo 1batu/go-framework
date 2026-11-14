@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/a-h/templ"
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/routing"
@@ -345,7 +344,7 @@ func TestRoutesDescribeTheirHandlers(t *testing.T) {
 	router.Domain("{account}.example.com").Post("/", say("closure"))
 	router.Handle("/metrics", http.NotFoundHandler())
 	router.Redirect("/here", "/there")
-	router.View("/about", templ.Raw("<p>About</p>"))
+	router.View("/about", "about", nil)
 	router.Inertia("/pricing", "Pricing")
 	router.Fallback(say("fallback"))
 	router.Prefix("/api").Fallback(showUser)

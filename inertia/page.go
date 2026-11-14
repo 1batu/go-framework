@@ -6,14 +6,12 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
+	"html/template"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/a-h/templ"
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
@@ -116,38 +114,33 @@ func (st *state) page(r *web.Request, component string, props Props) (*page, err
 	return p, nil
 }
 
-// A Root is what a root view renders around a page:
+// A Root is what a root view renders around a page, as the data of
+// resources/views/app.html:
 //
-//	templ App(page inertia.Root) {
-//		<!DOCTYPE html>
-//		<html lang="en">
-//			<head>
-//				@view.Vite("resources/js/app.tsx", "resources/js/pages/"+page.Component+".tsx")
-//				@page.Head
-//			</head>
-//			<body>
-//				@page.Body
-//			</body>
-//		</html>
-//	}
+//	<!DOCTYPE html>
+//	<html lang="en">
+//		<head>
+//			{{vite "resources/js/app.tsx" (print "resources/js/pages/" .Component ".tsx")}}
+//			{{.Head}}
+//		</head>
+//		<body>
+//			{{.Body}}
+//		</body>
+//	</html>
 type Root struct {
 	// Component is the page component, such as Users/Show.
 	Component string
-	// Head renders the page's head metadata, such as its title and
-	// description, which handlers set with head.Merge. With server-side
-	// rendering, the tags it returned that the metadata doesn't hold follow.
-	Head templ.Component
-	// Body renders the element that Inertia's client renders the page in,
-	// with the page's data.
-	Body templ.Component
+	// Head is the page's head metadata, such as its title and description,
+	// which handlers set with head.Merge. With server-side rendering, the
+	// tags it returned that the metadata doesn't hold follow.
+	Head template.HTML
+	// Body is the element that Inertia's client renders the page in, with
+	// the page's data.
+	Body template.HTML
 }
 
 // rootView renders the root view around the encoded page.
 func (st *state) rootView(r *web.Request, component string, encoded []byte) ([]byte, error) {
-	if st.view == nil {
-		return nil, errors.New("inertia: the middleware has no RootView, the view that holds a full page visit's HTML: set inertia.Middleware's RootView")
-	}
-
 	tags, err := head.Tags(r.Context())
 	if err != nil {
 		return nil, err
@@ -159,7 +152,7 @@ func (st *state) rootView(r *web.Request, component string, encoded []byte) ([]b
 	}
 	tags = append(tags, foreign(tags, rendered)...)
 
-	return view.Render(r, st.view(Root{Component: component, Head: templ.Raw(strings.Join(tags, "\n")), Body: templ.Raw(body)}))
+	return view.Render(r, cmp.Or(st.view, "app"), Root{Component: component, Head: template.HTML(strings.Join(tags, "\n")), Body: template.HTML(body)})
 }
 
 // inertiaKey matches the data-inertia attribute in an element's opening tag.

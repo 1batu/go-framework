@@ -73,7 +73,14 @@ type VerificationEmail struct {
 
 // Build returns the email, with the subject "Verify your email address".
 func (m VerificationEmail) Build() mail.Message {
-	return mail.Message{Subject: "Verify your email address", View: verifyEmailView(m.URL)}
+	return mail.Message{Subject: "Verify your email address", View: "auth::verify-email", Data: linkEmail{URL: m.URL, Minutes: int(verificationLifetime.Minutes())}}
+}
+
+// linkEmail is what the reset and verification emails show: the link, and
+// how many minutes it works.
+type linkEmail struct {
+	URL     string
+	Minutes int
 }
 
 // VerifyEmail verifies the logged-in user's email from the link that

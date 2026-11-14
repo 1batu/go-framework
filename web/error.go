@@ -12,8 +12,6 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/a-h/templ"
-
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/internal/dot"
 	"github.com/laravel/go-framework/validation"
@@ -199,12 +197,6 @@ type Errors struct {
 	// its response fails to render, such as JSON that doesn't encode, the
 	// default is used.
 	Render func(r *Request, err error) *Response
-	// View returns the view for an error page, which takes the place of
-	// Laravel's built-in page, or nil to keep the built-in page for that
-	// status. A request that expects JSON still receives JSON, and a server
-	// error in debug mode still shows the debug page. A view that fails to
-	// render is logged, and the built-in page is shown.
-	View func(page ErrorPage) templ.Component
 	// Respond is called with every error response, the default ones
 	// included, and returns the response to send.
 	Respond func(r *Request, res *Response, err error) *Response

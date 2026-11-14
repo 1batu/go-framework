@@ -1,0 +1,3 @@
+Order #{{.ID}} shipped & arrives {{.ETA}}.
+{{render "track" .}}
+{{define "track"}}Track it at {{url (print "/orders/" .ID "/track")}}{{end}}

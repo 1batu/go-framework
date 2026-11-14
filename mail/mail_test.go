@@ -3,11 +3,12 @@ package mail_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/fstest"
 
-	"github.com/a-h/templ"
 	"github.com/google/go-cmp/cmp"
 
 	laravel "github.com/laravel/go-framework"
@@ -27,7 +28,8 @@ type orderShipped struct {
 func (m orderShipped) Build() mail.Message {
 	return mail.Message{
 		Subject: "Your order has shipped",
-		View:    testviews.OrderShipped(m.order, "Friday"),
+		View:    "mails.order-shipped",
+		Data:    testviews.Order{ID: m.order, ETA: "Friday"},
 	}
 }
 
@@ -46,7 +48,9 @@ func options(t *testing.T, fake *mailtest.Fake) laravel.Options {
 	cfg.App.URL = "https://acme.test"
 	cfg.Mail.FromName = "Acme"
 	options := laravel.Options{
-		Config: cfg,
+		Config:    cfg,
+		Views:     testviews.Files,
+		ViewFuncs: testviews.Funcs,
 		Routes: laravel.Routes{Web: func(route *routing.Router, cfg *config.Config) {
 			route.Post("/orders/{order}/ship", func(r *web.Request) *web.Response {
 				customer := user{"Taylor Otwell", "taylor@laravel.com"}
@@ -125,13 +129,13 @@ Track your order: https://acme.test/orders/42/track
 	}
 }
 
-func TestAFrameReplacesTheLayoutsParts(t *testing.T) {
-	email, err := mail.Render(appContext(t, nil), mail.Message{View: testviews.Receipt("https://acme.test/receipts/9")})
+func TestAnEmailFillsTheLayoutsBlocks(t *testing.T) {
+	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails.receipt", Data: "https://acme.test/receipts/9"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := "Acme: https://acme.test\n\nThanks for your order.\n\nView receipt: https://acme.test/receipts/9\n\nOr open https://acme.test/receipts/9\n\nAcme Inc."
+	want := "Acme: https://acme.test\n\nThanks for your order.\n\nView receipt: https://acme.test/receipts/9\n\nOnly in Outlook's table\n\nOr open https://acme.test/receipts/9\n\nAcme Inc."
 	if diff := cmp.Diff(want, email.Text); diff != "" {
 		t.Errorf("text body (-want +got):\n%s", diff)
 	}
@@ -148,7 +152,7 @@ func TestAFrameReplacesTheLayoutsParts(t *testing.T) {
 func TestMailViewsReadTheApplicationWithoutARequest(t *testing.T) {
 	ctx := appContext(t, nil)
 
-	email, err := mail.Render(ctx, mail.Message{View: testviews.RoutedMail()})
+	email, err := mail.Render(ctx, mail.Message{View: "mails.routed"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,12 +160,10 @@ func TestMailViewsReadTheApplicationWithoutARequest(t *testing.T) {
 		t.Errorf("urls.Route in a mail view gave %s", email.HTML)
 	}
 
-	defer func() {
-		if r := recover(); r == nil || !strings.Contains(r.(string), "leave it out of mail views") {
-			t.Errorf("CSRFField in a mail view recovered %v", r)
-		}
-	}()
-	_, _ = mail.Render(ctx, mail.Message{View: testviews.CSRFMail()})
+	_, err = mail.Render(ctx, mail.Message{View: "mails.csrf"})
+	if err == nil || !strings.Contains(err.Error(), "csrfField needs the request") || !strings.Contains(err.Error(), "leave it out of mail views") {
+		t.Errorf("csrfField in a mail view returned %v, want an error that says to leave it out", err)
+	}
 }
 
 func TestInternationalDomainsSendInTheirASCIIForm(t *testing.T) {
@@ -334,7 +336,7 @@ func TestTheTextVersionFollowsTheHTMLStructure(t *testing.T) {
 	ctx := appContext(t, nil)
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			email, err := mail.Render(ctx, mail.Message{View: templ.Raw(tc.html)})
+			email, err := mail.Render(ctx, mail.Message{HTML: tc.html})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -346,11 +348,84 @@ func TestTheTextVersionFollowsTheHTMLStructure(t *testing.T) {
 }
 
 func TestTextReplacesTheGeneratedVersion(t *testing.T) {
-	email, err := mail.Render(appContext(t, nil), mail.Message{View: templ.Raw("<p>Hi</p>"), Text: "Written by hand"})
+	email, err := mail.Render(appContext(t, nil), mail.Message{HTML: "<p>Hi</p>", Text: "Written by hand"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if email.HTML != "<p>Hi</p>" || email.Text != "Written by hand" {
 		t.Errorf("html %q, text %q", email.HTML, email.Text)
+	}
+}
+
+func TestOutlookSeesItsConditionalComments(t *testing.T) {
+	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails.receipt", Data: "https://acme.test/receipts/9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<!--[if mso]><noscript><xml><o:OfficeDocumentSettings>`,
+		`<!--[if mso]><table width="560"><tr><td><![endif]--><p>Only in Outlook's table</p><!--[if mso]></td></tr></table><![endif]-->`,
+	} {
+		if !strings.Contains(email.HTML, want) {
+			t.Errorf("the HTML body lacks %s:\n%s", want, email.HTML)
+		}
+	}
+	if strings.Contains(email.Text, "mso") || strings.Contains(email.Text, "<table") {
+		t.Errorf("the text body shows Outlook's markup: %q", email.Text)
+	}
+}
+
+func TestAnEmailMayHaveATextViewOfItsOwn(t *testing.T) {
+	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails.order-shipped", TextView: "mails.order-shipped", Data: testviews.Order{ID: 42, ETA: "<Friday>"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// text/template escapes nothing, so the text shows & and < as they are.
+	if want := "Order #42 shipped & arrives <Friday>.\nTrack it at https://acme.test/orders/42/track"; email.Text != want {
+		t.Errorf("text body %q, want %q", email.Text, want)
+	}
+	if !strings.Contains(email.HTML, "Arriving &lt;Friday&gt;") {
+		t.Errorf("the HTML body doesn't escape the ETA:\n%s", email.HTML)
+	}
+}
+
+func TestAnApplicationReplacesOneMailComponent(t *testing.T) {
+	views := fstest.MapFS{"vendor/mail/button.html": {Data: []byte(`<a href="{{.URL}}" class="override">{{.Label}} →</a>`)}}
+	for _, name := range []string{"mails/order-shipped.html"} {
+		data, _ := fs.ReadFile(testviews.Files, name)
+		views[name] = &fstest.MapFile{Data: data}
+	}
+	ctx := appContext(t, func(o *laravel.Options) { o.Views = views })
+
+	email, err := mail.Render(ctx, orderShipped{order: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(email.HTML, `<a href="https://acme.test/orders/42/track" class="override">Track your order →</a>`) {
+		t.Errorf("the button isn't the application's:\n%s", email.HTML)
+	}
+	// The rest of the kit is still Laravel's.
+	for _, want := range []string{`class="panel"`, `© Acme. All rights reserved.`} {
+		if !strings.Contains(email.HTML, want) {
+			t.Errorf("the HTML body lacks Laravel's %s", want)
+		}
+	}
+	if strings.Contains(email.HTML, `class="button-cell"`) {
+		t.Error("Laravel's button still shows")
+	}
+
+	_, err = laravel.New(laravel.Options{Config: laraveltest.Config(), Env: config.NewEnv(nil), Views: fstest.MapFS{"vendor/mail/buton.html": {Data: []byte("x")}}})
+	if err == nil || !strings.Contains(err.Error(), "replaces mail::buton, which isn't a view of the mail namespace") {
+		t.Errorf("New returned %v, want an error naming the misspelled component", err)
+	}
+}
+
+func TestMailViewsEscapeWhatTheyShow(t *testing.T) {
+	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails.hostile", Data: `javascript:alert("<x>")`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(email.HTML, `href="#ZgotmplZ"`) || strings.Contains(email.HTML, "<x>") {
+		t.Errorf("the hostile URL wasn't escaped: %s", email.HTML)
 	}
 }

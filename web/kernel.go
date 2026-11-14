@@ -77,6 +77,9 @@ type Kernel struct {
 	// AssetHash returns a hash of a package's file that the application
 	// serves at /vendor/<namespace>/<name>, for view.VendorAsset.
 	AssetHash func(namespace, name string) (string, bool)
+	// Views are the application's views, which [View] renders by name.
+	// Nil means the kernel has none.
+	Views Views
 	// Public is the directory of static files. A path that names one of its
 	// directories keeps its trailing slash.
 	Public string
@@ -239,6 +242,10 @@ func (a application) Vite() *vite.Vite {
 	a.k.init()
 
 	return a.k.assets
+}
+
+func (a application) Views() Views {
+	return a.k.views()
 }
 
 func (a application) AssetHash(namespace, name string) (string, bool) {

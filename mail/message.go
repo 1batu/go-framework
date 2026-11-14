@@ -8,7 +8,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/a-h/templ"
 	"golang.org/x/net/idna"
 )
 
@@ -81,11 +80,24 @@ type Message struct {
 	To, CC, BCC []Address
 	// Subject is the email's subject.
 	Subject string
-	// View is the HTML body, a templ component. Unless Text is set, the
-	// email's plain text body is generated from it.
-	View templ.Component
-	// Text is the plain text body. Empty means the text generated from
-	// View. With Text and no View, the email has only a text body.
+	// View names the view that renders the HTML body, such as
+	// mails/order-shipped for resources/views/mails/order-shipped.html.
+	// Unless Text or TextView is set, the email's plain text body is
+	// generated from it.
+	View string
+	// Data is what View and TextView render.
+	Data any
+	// HTML is an HTML body that the application built itself, such as
+	// with a Markdown renderer, sent as it is when there's no View. Unless
+	// Text or TextView is set, the plain text body is generated from it.
+	HTML string
+	// TextView names a text view that renders the plain text body, a .txt
+	// file that text/template renders, such as mails.order-shipped for
+	// resources/views/mails/order-shipped.txt.
+	TextView string
+	// Text is the plain text body. Empty means the text that TextView
+	// renders, or else the text generated from View. With Text and no
+	// View, the email has only a text body.
 	Text string
 	// Attachments are the files attached to the email.
 	Attachments []Attachment

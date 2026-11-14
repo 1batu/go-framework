@@ -113,7 +113,7 @@ type ResetPasswordEmail struct {
 
 // Build returns the email, with the subject "Reset your password".
 func (m ResetPasswordEmail) Build() mail.Message {
-	return mail.Message{Subject: "Reset your password", View: resetPasswordView(m.URL)}
+	return mail.Message{Subject: "Reset your password", View: "auth::reset-password", Data: linkEmail{URL: m.URL, Minutes: int(resetLifetime.Minutes())}}
 }
 
 // ValidateResetToken returns the user that a password reset link's email

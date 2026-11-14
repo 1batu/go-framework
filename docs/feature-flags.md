@@ -368,7 +368,7 @@ func share(r *web.Request) (inertia.Props, error) {
 }
 ```
 
-`feature.All` lists the application-wide features, so add them to the same map when your pages need them. For a [templ view](views.md), pass the values the view needs as its arguments, as you pass any other data.
+`feature.All` lists the application-wide features, so add them to the same map when your pages need them. For a [view](views.md), pass the values the view needs in its data, as you pass any other data.
 
 > [!WARNING]
 > Hiding a link doesn't protect the page behind it. Check the feature in that page's handler too, or give its route [`EnsureFeatureIsActive`](#middleware).

@@ -3,7 +3,6 @@ module github.com/laravel/go-framework
 go 1.27
 
 require (
-	github.com/a-h/templ v0.3.1100
 	github.com/gabriel-vasile/mimetype v1.4.16
 	github.com/go-sql-driver/mysql v1.10.1
 	github.com/google/go-cmp v0.7.0

@@ -335,18 +335,17 @@ func greeting(ctx context.Context) string {
 
 The dashboard's handler calls `greeting(r)`. A [listener](events.md) reads the user who dispatched its event. A [queued job](queues.md), a command, and a scheduled task have no logged-in user, so `auth.User` panics there. Give a job the user's ID in one of its fields instead.
 
-In a [templ view](templates.md), `auth.User` reads the user from the `ctx` that templ gives every view, so a layout can show the user without each handler passing it in. `view.Auth` and `view.Guest` render their content only for a logged-in user, or only for a guest:
+In a [view](templates.md), `user` returns the logged-in user, or nothing for a guest, so a layout can show the user without each handler passing it in. `auth` and `guest` report which one the visitor is:
 
-```templ
-@view.Auth() {
-	<span>Signed in as { auth.User[models.User](ctx).Name }</span>
-}
-@view.Guest() {
-	<a href={ urls.Route(ctx, "login") }>Log in</a>
-}
+```html
+{{with user}}
+    <span>Signed in as {{.Name}}</span>
+{{else}}
+    <a href="{{route "login"}}">Log in</a>
+{{end}}
 ```
 
-To skip the type in brackets, name it once in your views package, as [Users and abilities](templates.md#users-and-abilities) shows.
+[Users and abilities](templates.md#users-and-abilities) shows the rest.
 
 `auth.Check` reports whether a user is logged in, and `auth.ID` returns the user's ID as text, or `""` for a guest and for a job. Both take the context too, so they work in [middleware](middleware.md), in your Inertia middleware's `Share` function, and in the code they call.
 

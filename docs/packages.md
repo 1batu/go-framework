@@ -273,68 +273,45 @@ Here, `AddInspiration` is the package's middleware, which adds a quote to each r
 <a name="views"></a>
 ## Views
 
-A package ships its [views](views.md) as templ components in its own Go code, so they compile into the application's binary with the rest of the package. Write them in a `views` package inside your module, such as `github.com/example/inspire/views`. Add templ to your module as a tool, so every contributor generates the views with the same version:
-
-```shell
-go get -tool github.com/a-h/templ/cmd/templ
-```
-
-Generate the views' Go code with `go tool templ generate`, and commit the `_templ.go` files, since applications build your package from what your repository holds. Here's the package's quote page:
-
-```templ
-// views/quote.templ
-
-package views
-
-import (
-	"github.com/laravel/go-framework/urls"
-	"github.com/laravel/go-framework/view"
-)
-
-templ Quote(quote string) {
-	<link rel="stylesheet" href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
-	<blockquote>{ quote }</blockquote>
-	<a href={ urls.Route(ctx, "inspire.page") }>Another</a>
-}
-```
-
-Your handlers render them with `web.View`, as an application's handlers do, so they may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `view.CSRFField` and `view.Old`, and link to their routes with `urls.Route`.
-
-An application that wants your page in its own design replaces the view through your settings. Make the view a field of your `Config`, with yours as the default:
+A package ships its [views](views.md) as `html/template` files that it embeds, so they compile into the application's binary with the rest of the package. Keep them in a `views` directory in your module, and register them with `app.Views` under your package's namespace:
 
 ```go
-// Config is the package's settings.
-type Config struct {
-	// ...
-
-	// Page renders the quote page. Nil means the package's own.
-	Page func(quote string) templ.Component
-}
+//go:embed views
+var views embed.FS
 
 func (q *Quotes) Register(app *laravel.Registrar) error {
-	// Read cfg and apply q.configure...
-
-	q.page = views.Quote
-	if cfg.Page != nil {
-		q.page = cfg.Page
+	files, err := fs.Sub(views, "views")
+	if err != nil {
+		return err
 	}
+	app.Views("inspire", files)
 
 	return nil
 }
+```
 
+Here's the package's quote page:
+
+```html
+<!-- views/quote.html -->
+
+<link rel="stylesheet" href="{{vendorAsset "inspire" "inspire.css"}}">
+<blockquote>{{.}}</blockquote>
+<a href="{{route "inspire.page"}}">Another</a>
+```
+
+Your handlers render a view by its namespace and name, as in `inspire::quote`, so they may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `csrfField` and `old`, and link to their routes with `route`:
+
+```go
 // Page answers GET /inspire/page with a quote on a page.
 func (q *Quotes) Page(r *web.Request) *web.Response {
-	return web.View(q.page(q.Random()))
+	return web.View("inspire::quote", q.Random())
 }
 ```
 
-The application [changes the setting](#changing-a-packages-settings) in `bootstrap/app.go`, with a view from its `resources/views` that takes the same parameters:
+Your views may include each other the same way, as in `{{template "inspire::card" .}}`, and use Laravel's own, such as `{{template "mail::button" ...}}` in a package's mail.
 
-```go
-quotes := inspire.New(func(cfg *inspire.Config) {
-	cfg.Page = views.InspireQuote
-})
-```
+An application that wants your page in its own design replaces the view with its own file, `resources/views/vendor/inspire/quote.html`, which it may start from a copy made by `go run . vendor:publish inspire quote`. The file replaces only that view, so tell your users which views take which data, and keep them small enough that replacing one is easy. The application fails to start when a file in `vendor/inspire` doesn't replace one of your views, and a package can't use a namespace of Laravel's, such as `mail`.
 
 <a name="assets"></a>
 ## Assets
@@ -356,10 +333,10 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 }
 ```
 
-Link to an asset with `view.VendorAsset`. It works in any view, including a mail view, and in a handler with `r` as its context:
+Link to an asset with `vendorAsset`. It works in any view, including a mail view. A handler calls `view.VendorAsset(r, "inspire", "inspire.css")`:
 
-```templ
-<link rel="stylesheet" href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
+```html
+<link rel="stylesheet" href="{{vendorAsset "inspire" "inspire.css"}}">
 ```
 
 The URL includes a hash of the file, as in `/vendor/inspire/inspire.css?id=34b6aba934cd2bfe`, so browsers may cache it for a year and still pick up each new version. An application may replace one of your assets by placing its own file in `public/vendor/inspire`.

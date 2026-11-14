@@ -1,6 +1,6 @@
 // Package mail sends email. Each kind of email is a [Mailable], a type
-// whose Build method returns the [Message] to send, with a templ view as
-// its body:
+// whose Build method returns the [Message] to send, with a view in
+// resources/views as its body:
 //
 //	type OrderShipped struct {
 //		Order models.Order
@@ -9,7 +9,8 @@
 //	func (m OrderShipped) Build() mail.Message {
 //		return mail.Message{
 //			Subject: "Your order has shipped",
-//			View:    mails.OrderShipped(m.Order),
+//			View:    "mails.order-shipped",
+//			Data:    m.Order,
 //		}
 //	}
 //
@@ -28,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -62,6 +64,9 @@ type Options struct {
 	Config *config.Config
 	// Transports are the mailers by name, such as "resend" and "log".
 	Transports map[string]Transport
+	// Views renders the email's views. laravel.New sets it. Nil means a
+	// message with a View fails to render.
+	Views Views
 	// ViewContext returns the context that mail views render with: ctx,
 	// carrying the application with URLs rooted at APP_URL, even when the
 	// email is sent from a request. laravel.New sets it. Nil means views
@@ -77,6 +82,15 @@ type Options struct {
 	// for each mailer that a failover mailer moves past. Nil means
 	// [slog.Default].
 	Logger *slog.Logger
+}
+
+// Views renders mail views by name, such as mails.order-shipped for
+// resources/views/mails/order-shipped.html.
+type Views interface {
+	// Render renders the HTML view named name with data.
+	Render(ctx context.Context, w io.Writer, name string, data any, fragments ...string) error
+	// RenderText renders the text view named name, a .txt file, with data.
+	RenderText(ctx context.Context, w io.Writer, name string, data any) error
 }
 
 // A Mailer sends email through one of the application's mailers, to the
@@ -101,6 +115,7 @@ type app struct {
 	transports map[string]Transport
 	from       Address
 	config     *config.Config
+	views      Views
 	viewCtx    func(ctx context.Context) context.Context
 	disks      func(name string) (fs.FS, error)
 	queue      QueueFunc
@@ -149,6 +164,7 @@ func New(options Options) (*Mailer, error) {
 			transports: transports,
 			from:       Address{Name: cfg.Mail.FromName, Email: cfg.Mail.FromAddress},
 			config:     cfg,
+			views:      options.Views,
 			viewCtx:    options.ViewContext,
 			disks:      options.Disks,
 			queue:      options.Queue,
@@ -323,41 +339,60 @@ func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) 
 		}
 	}
 
-	if message.View != nil {
+	email.HTML = message.HTML
+	if message.View != "" {
 		html, err := m.render(ctx, message, false)
 		if err != nil {
 			return nil, err
 		}
 		email.HTML = html
 	}
-	if email.Text == "" && message.View != nil {
+	switch {
+	case email.Text == "" && message.TextView != "":
+		text, err := m.render(ctx, message, true)
+		if err != nil {
+			return nil, err
+		}
+		email.Text = strings.TrimSpace(text)
+	case email.Text == "" && message.View != "":
 		marked, err := m.render(ctx, message, true)
 		if err != nil {
 			return nil, err
 		}
 		email.Text = textFromHTML(marked)
+	case email.Text == "" && email.HTML != "":
+		email.Text = textFromHTML(email.HTML)
 	}
 
 	return email, nil
 }
 
-// render renders the message's view, as the HTML body or as the markup of
-// its text version.
+// render renders the message's views: its HTML view, or for the text body,
+// its text view, or else its HTML view's markup for the text version.
 func (m *Mailer) render(ctx context.Context, message Message, text bool) (string, error) {
+	if m.app.views == nil {
+		return "", errors.New("mail: the mailer has no views, so it can't render the email's view: set mail.Options.Views")
+	}
 	if m.app.viewCtx != nil {
 		ctx = m.app.viewCtx(ctx)
 	}
 	ctx = viewrequest.With(ctx, viewApp{config: m.app.config})
-	if text {
-		ctx = context.WithValue(ctx, textKey{}, true)
-	}
 
-	var html bytes.Buffer
-	if err := message.View.Render(ctx, &html); err != nil {
+	var body bytes.Buffer
+	var err error
+	switch {
+	case text && message.TextView != "":
+		err = m.app.views.RenderText(ctx, &body, message.TextView, message.Data)
+	case text:
+		err = m.app.views.Render(context.WithValue(ctx, textKey{}, true), &body, message.View, message.Data)
+	default:
+		err = m.app.views.Render(ctx, &body, message.View, message.Data)
+	}
+	if err != nil {
 		return "", fmt.Errorf("mail: the email's view failed to render: %w", err)
 	}
 
-	return html.String(), nil
+	return body.String(), nil
 }
 
 // SendEmail sends an email that [Mailer.Render] returned, through m's
@@ -399,26 +434,24 @@ func (m *Mailer) open(email *Email) error {
 	return nil
 }
 
-// viewApp is what the mail layout reads in a mail view, where there's no
-// request: the configuration.
-type viewApp struct {
-	config *config.Config
-}
-
-func (a viewApp) Config() *config.Config { return a.config }
-
 type textKey struct{}
 
 // IsText reports whether a mail view is rendering for the email's plain
 // text version. Every view renders twice, once for the HTML body and once
 // as markup that becomes the text body, so a view may leave out what has
-// no place in text:
+// no place in text with isText:
 //
-//	if !mail.IsText(ctx) {
-//		<img src={ heroURL } alt=""/>
-//	}
+//	{{if not isText}}<img src="{{.HeroURL}}" alt="">{{end}}
 func IsText(ctx context.Context) bool {
 	text, _ := ctx.Value(textKey{}).(bool)
 
 	return text
 }
+
+// viewApp is what a mail view reads, where there's no request: the
+// configuration of the mailer it renders for.
+type viewApp struct {
+	config *config.Config
+}
+
+func (a viewApp) Config() *config.Config { return a.config }

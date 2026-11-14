@@ -23,8 +23,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/a-h/templ"
-
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/session"
@@ -35,18 +33,18 @@ import (
 // Middleware serves Inertia pages on the routes it runs on. Add it to the
 // web middleware group:
 //
-//	m.Web.Append(inertia.Middleware{RootView: views.App, Share: share, ErrorPage: "Error"})
+//	m.Web.Append(inertia.Middleware{Share: share, ErrorPage: "Error"})
 //
-// RootView is required for full page visits, and every other field is
-// optional.
+// Every field is optional.
 //
 // After a PUT, PATCH, or DELETE request from Inertia's client, the
 // middleware turns a 302 into a 303, so the client follows the redirect with
 // a GET request.
 type Middleware struct {
-	// RootView returns the view that holds a full page visit's HTML, such
-	// as the skeleton's views.App. It's required for full visits.
-	RootView func(root Root) templ.Component
+	// RootView is the name of the view that holds a full page visit's
+	// HTML, which renders a [Root]. Empty means app, the skeleton's
+	// resources/views/app.html.
+	RootView string
 	// Share returns the props every page receives, such as the signed-in
 	// user. It runs before the handler, and an error it returns fails the
 	// request. A page's own prop replaces a shared prop of the same name,
@@ -75,7 +73,7 @@ type contextKey struct{}
 
 // state is what the middleware shares with the pages of one request.
 type state struct {
-	view    func(root Root) templ.Component
+	view    string
 	shared  Props
 	version string
 	encrypt bool

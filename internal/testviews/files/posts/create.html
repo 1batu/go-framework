@@ -1,0 +1,7 @@
+{{template "layout" .}}
+{{define "title"}}New post{{end}}
+{{define "sidebar"}}<p>Filter posts</p>{{end}}
+{{define "content"}}{{template "card" (dict "Title" "Drafts" "Content" (render "drafts" .))}}{{template "card" (dict "Title" "Published" "Content" (render "published" .))}}{{template "form" .}}{{end}}
+{{define "drafts"}}<p>2 drafts</p>{{end}}
+{{define "published"}}<p>5 posts</p>{{end}}
+{{define "form"}}<form method="POST" action="{{route "posts.show" "post" .}}">{{csrfField}}{{methodField "PUT"}}<input name="title" value="{{old "title" "Untitled"}}">{{with error "title"}}<p>{{.}}</p>{{end}}{{template "button" (dict "Attrs" (dict "type" "submit" "class" "primary" "disabled" false) "Content" "Save")}}</form>{{end}}

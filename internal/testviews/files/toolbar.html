@@ -1,0 +1,1 @@
+{{if auth}}<p>Signed in as {{user.Name}}</p>{{end}}{{if guest}}<a href="/login">Log in</a>{{end}}{{if can (editPost .)}}<a href="/edit">Edit</a>{{end}}{{if cannot (editPost .)}}<span>Read only</span>{{end}}

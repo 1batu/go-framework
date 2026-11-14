@@ -223,36 +223,32 @@ The JSON response has a `message` with the first error and a count of the rest, 
 <a name="errors-and-old-input"></a>
 ## Displaying errors and old input
 
-After a failed form redirects back, the next request has the errors and the user's input in the session. In a [view](views.md), `view.Old` returns a field's submitted value, with an optional default, and `view.Error` returns its first error:
+After a failed form redirects back, the next request has the errors and the user's input in the session. In a [view](views.md), `old` returns a field's submitted value, with an optional default, and `error` returns its first error:
 
-```templ
-// resources/views/posts.templ
+```html
+<!-- resources/views/posts/create.html -->
 
-templ PostsCreate() {
-	<form method="POST" action={ urls.Route(ctx, "posts.store") }>
-		@view.CSRFField()
+<form method="POST" action="{{route "posts.store"}}">
+    {{csrfField}}
 
-		<label for="title">Title</label>
-		<input id="title" name="title" value={ view.Old(ctx, "title") }/>
+    <label for="title">Title</label>
+    <input id="title" name="title" value="{{old "title"}}">
 
-		if message := view.Error(ctx, "title"); message != "" {
-			<p class="error">{ message }</p>
-		}
+    {{with error "title"}}<p class="error">{{.}}</p>{{end}}
 
-		<button>Publish</button>
-	</form>
-}
+    <button>Publish</button>
+</form>
 ```
 
 The handler that shows the form passes no errors or input of its own:
 
 ```go
 func Create(r *web.Request) *web.Response {
-	return web.View(views.PostsCreate())
+	return web.View("posts.create", nil)
 }
 ```
 
-Both are flash data, so they're gone after the request that shows the form. `view.Errors` returns every field's messages, for a list above the form, as [Templates](templates.md#validation-errors-and-old-input) shows. Outside a view, `r.Session().Errors("")` and `r.Session().OldInput("title")` read the same values.
+Both are flash data, so they're gone after the request that shows the form. `errors` returns every field's messages, for a list above the form, as [Templates](templates.md#validation-errors-and-old-input) shows. Outside a view, `r.Session().Errors("")` and `r.Session().OldInput("title")` read the same values.
 
 <a name="pages-with-several-forms"></a>
 ### Pages with several forms
@@ -266,13 +262,11 @@ if err := r.ValidateIn("login", &form); err != nil {
 }
 ```
 
-```templ
-if message := view.Error(ctx, "email", "login"); message != "" {
-	<p class="error">{ message }</p>
-}
+```html
+{{with error "email" "login"}}<p class="error">{{.}}</p>{{end}}
 ```
 
-`r.Validate` uses the default bag, which `view.Error` and `view.Errors` read when you name no bag.
+`r.Validate` uses the default bag, which `error` and `errors` read when you name no bag.
 
 <a name="rules-from-the-request"></a>
 ## Rules from the request

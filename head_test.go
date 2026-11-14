@@ -2,10 +2,10 @@ package laravel_test
 
 import (
 	"context"
+	"io/fs"
 	"net/http"
 	"testing"
-
-	"github.com/a-h/templ"
+	"testing/fstest"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
@@ -17,6 +17,18 @@ import (
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
+
+// errorViews are the test views, with a page for every error that shows
+// the head alone.
+func errorViews() fs.FS {
+	views := fstest.MapFS{"errors/4xx.html": {Data: []byte(`<head>{{head}}</head>`)}}
+	for _, name := range []string{"page.html", "app.html"} {
+		data, _ := fs.ReadFile(testviews.Files, name)
+		views[name] = &fstest.MapFile{Data: data}
+	}
+
+	return views
+}
 
 func headApp(t *testing.T) *webtest.Client {
 	cfg := laraveltest.Config()
@@ -37,27 +49,27 @@ func headApp(t *testing.T) *webtest.Client {
 				return head.Head{Robots: "noindex"}
 			},
 		},
-		Errors: web.Errors{View: func(web.ErrorPage) templ.Component { return testviews.Page("") }},
+		Views: errorViews(),
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
-			m.Web.Append(inertia.Middleware{RootView: testviews.Root})
+			m.Web.Append(inertia.Middleware{})
 		},
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
-			route.View("/about", testviews.Page("")).WithHead(head.Head{Title: "About", Description: "Who we are."})
-			route.View("/contact", testviews.Page("Contact"))
+			route.View("/about", "page", "").WithHead(head.Head{Title: "About", Description: "Who we are."})
+			route.View("/contact", "page", "Contact")
 			route.Get("/posts/{post}", func(r *web.Request) *web.Response {
 				head.Merge(r, head.Head{
 					Title:  "Hello <World>",
 					Images: []head.Image{{URL: "/images/hero.jpg", Alt: "A sunrise", Width: 1200, Height: 630}},
 					Meta:   map[string]string{"twitter:title": "Hello"},
 				})
-				return web.View(testviews.Page(""))
+				return web.View("page", "")
 			})
 
 			admin := route.Prefix("/admin").WithHead(head.Head{Robots: "noindex, nofollow", TitleTemplate: "%s · Admin", Description: "Group"})
 			admin.Get("/posts", func(r *web.Request) *web.Response {
 				head.Merge(r, head.Head{Title: "Posts"})
 				head.Merge(r, head.Head{Description: "Handler"})
-				return web.View(testviews.Page(""))
+				return web.View("page", "")
 			}).WithHead(head.Head{Description: "Route", Title: "Route"})
 
 			route.Get("/dashboard", func(r *web.Request) *web.Response {
@@ -69,7 +81,7 @@ func headApp(t *testing.T) *webtest.Client {
 			})
 			route.Get("/template", func(r *web.Request) *web.Response {
 				head.Merge(r, head.Head{Title: "Posts", TitleTemplate: "Posts"})
-				return web.View(testviews.Page(""))
+				return web.View("page", "")
 			})
 		}},
 	}).Client

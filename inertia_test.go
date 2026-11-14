@@ -37,15 +37,14 @@ func inertiaApp(t *testing.T, o inertiaOptions) *webtest.Client {
 	if o.cfg != nil {
 		o.cfg(cfg)
 	}
-	if o.middleware.RootView == nil {
-		o.middleware.RootView = testviews.Root
-	}
 	if o.middleware.Version == nil {
 		o.middleware.Version = func(*web.Request) string { return "v1" }
 	}
 
 	return laraveltest.New(t, laravel.Options{
-		Config: cfg,
+		Config:    cfg,
+		Views:     testviews.Files,
+		ViewFuncs: testviews.Funcs,
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
 			m.Web.Append(o.middleware)
 		},
@@ -483,7 +482,7 @@ func TestAFullVisitNeedsARootView(t *testing.T) {
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) { route.Inertia("/", "Welcome") }},
 	})
 
-	client.Get("/").AssertStatus(http.StatusInternalServerError).AssertSee("set inertia.Middleware&#39;s RootView")
+	client.Get("/").AssertStatus(http.StatusInternalServerError).AssertSee("there&#39;s no view named app: add resources/views/app.html")
 	visit(client.Client).Get("/").AssertOK().AssertInertia("Welcome")
 }
 
