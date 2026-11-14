@@ -306,7 +306,7 @@ Set the function as `Render` in the `web.Errors` that your `bootstrap.Options` r
 A test makes a signed URL with `client.Context()`, which carries the test's application, so the URL starts at `APP_URL`. Follow the link with the [test client](testing.md), then check that a changed one fails:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"strings"

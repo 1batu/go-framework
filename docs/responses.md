@@ -456,7 +456,7 @@ A response that needs the request, such as its session, finishes with `Then`, wh
 The [test client](testing.md) returns each response with assertions for its status, headers, and body:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"net/url"

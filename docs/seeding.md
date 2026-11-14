@@ -208,8 +208,8 @@ Seeding can change or replace data, so in production `db:seed` asks before it ru
 A test that checks a page of products needs the products. The client's `Seed` runs your seeders by name in the test's transaction, with the test's application, so with [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database), the seeded rows disappear when the test ends. With no names, it runs every seeder, as `db:seed` does:
 
 ```go
-// routes/web_test.go
-package routes_test
+// tests/feature/products_test.go
+package feature_test
 
 import (
 	"testing"

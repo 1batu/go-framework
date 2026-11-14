@@ -561,7 +561,7 @@ Here `webhooks` stands for code of your own that calls another service. The wait
 To run a command in a test, build a test client with [`laraveltest.New`](testing.md) and call its `Command` method with the command line, as you'd type it after `go run .`:
 
 ```go
-package commands_test
+package feature_test
 
 import (
 	"testing"

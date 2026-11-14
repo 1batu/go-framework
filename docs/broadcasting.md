@@ -550,7 +550,7 @@ A broadcast that fails to queue or publish after the commit makes `Transaction` 
 `broadcasttest.New` returns a fake connection that records broadcasts instead of queueing or publishing them. Give it to `tests.New` when you build the client, then assert on what it recorded:
 
 ```go
-package orders_test
+package feature_test
 
 import (
 	"testing"

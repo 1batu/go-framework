@@ -422,7 +422,7 @@ Tests that use [`laraveltest.Config`](testing.md#configuring-your-tests), as the
 `client.Context()` carries the test's application, so a test reads the cache the way a handler does:
 
 ```go
-package dashboard_test
+package feature_test
 
 import (
 	"testing"

@@ -250,7 +250,7 @@ An application built with [`laraveltest.New`](testing.md#writing-tests) writes i
 The messages your own code logs go to the default logger of `log/slog`. Only [running the application](#sending-logs-elsewhere) points that logger at the application's, so in a test those messages go to standard error. To assert on what your code logged, make a logger that writes to a buffer the default one for the length of the test:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"bytes"

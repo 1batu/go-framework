@@ -379,7 +379,7 @@ The application fails to start when two channels share a name or a message type.
 Most tests should check that your code sent a notification, not that a provider delivered it. A `notificationtest.Fake` records notifications instead of sending them. Make one with `notificationtest.New`, and give it to `tests.New`:
 
 ```go
-package invoices_test
+package feature_test
 
 import (
 	"testing"

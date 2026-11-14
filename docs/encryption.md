@@ -260,7 +260,7 @@ An application built with [`laraveltest.New`](testing.md#configuring-your-tests)
 To check that a column is stored encrypted, read it with SQL of your own, which scans the ciphertext into a `string`, then decrypt it with the key of the application under test, which `client.Context()` carries. This test posts to the `StoreGitHubToken` handler from [Encrypting model columns](#encrypting-model-columns), at a route such as `POST /settings/github-token`:
 
 ```go
-package settings_test
+package feature_test
 
 import (
 	"net/url"

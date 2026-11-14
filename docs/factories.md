@@ -391,8 +391,8 @@ ctx = factory.WithFaker(ctx, &factory.Faker{Hasher: hash.Hasher{Rounds: config.F
 In a test, create the rows you need with factories, make your request, then check the database. `AssertModelExists` and `AssertModelMissing` find a model's row by its ID, and join the other [database assertions](testing.md#database-assertions):
 
 ```go
-// routes/web_test.go
-package routes_test
+// tests/feature/posts_test.go
+package feature_test
 
 import (
 	"fmt"

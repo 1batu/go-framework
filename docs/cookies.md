@@ -155,7 +155,7 @@ Anyone can read and change a cookie that isn't encrypted, so treat its value as 
 The [test client](testing.md) keeps the cookies it receives and sends them with its later requests, as a browser does. `WithCookie` returns a client that also sends a cookie of your choosing, and the response's assertions read cookies as your application set them, so a test never handles an encrypted value:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"

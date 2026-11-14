@@ -383,7 +383,7 @@ Errors: web.Errors{
 The [test client](testing.md) returns an error response like any other, so assert on its status and body. The application under test runs in debug mode and logs to the test, so when a request fails with a `500` you didn't expect, the test's output shows the error that caused it:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"net/http"

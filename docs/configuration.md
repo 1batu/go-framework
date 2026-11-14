@@ -254,7 +254,7 @@ logo := config.From(ctx).App.PublicPath("images", "logo.svg")
 Tests shouldn't depend on the `.env` file of the machine they run on, so [`laraveltest.New`](testing.md#configuring-your-tests) ignores it and builds your application with a configuration made for tests: the environment is `testing`, debug mode is on, the encryption key is new for each test, and sessions are kept in memory. To test a behavior that depends on a setting, start from `laraveltest.Config` and change the field:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"

@@ -129,7 +129,7 @@ An unverified user goes to your `verification.notice` page, and the session reme
 The skeleton's [`User` factory](factories.md) creates users who have verified their email, so a test of a page for verified users sends its request with [`ActingAs`](authentication.md#testing). The `factories.Unverified` state creates a user who hasn't. To test the link itself, give your application a [mail fake](mail.md#testing), send the link, and request the URL of the `auth.VerificationEmail` that the fake recorded as queued, as the same user:
 
 ```go
-package verification_test
+package feature_test
 
 import (
 	"net/url"

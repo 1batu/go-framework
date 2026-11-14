@@ -419,7 +419,7 @@ func SendWelcomeEmail(ctx context.Context, e model.Created[models.User]) error {
 When you test code that dispatches an event, you usually want to check that it dispatched the right event, and test the listeners on their own. `eventtest.New` returns a fake that records the application's events instead of running their listeners. Give it to `tests.New` when you build the client, then make assertions on the fake. This test places an order through your `/orders` route:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"

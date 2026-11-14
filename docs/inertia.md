@@ -510,7 +510,7 @@ If the SSR server is down, takes more than 5 seconds, or fails to render a page,
 In your [HTTP tests](testing.md), use `AssertInertia` to check which page a response rendered, and `AssertProp` to check its props:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"fmt"

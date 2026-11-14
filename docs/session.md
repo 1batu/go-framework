@@ -311,7 +311,7 @@ Once `StartSession` has a store of its own, `SESSION_DRIVER` may name it, as in 
 The [test client](testing.md) keeps its cookies between requests, as a browser does, so one test can follow a session across several requests. `AssertSessionHas` and `AssertSessionMissing` check the session as the request left it, flash data included:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"net/url"

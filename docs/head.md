@@ -295,7 +295,7 @@ Tags that are the same on every page, such as your icons, theme color, and font 
 In your [HTTP tests](testing.md), these assertions read the `<head>` of an HTML response, or the `head` prop of an Inertia visit, so one test covers views and Inertia pages alike:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"

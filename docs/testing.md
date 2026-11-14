@@ -28,7 +28,7 @@
 Every change you make to an application can break a page you didn't touch, and tests catch that before your visitors do. A Laravel test sends requests through your whole application without starting a server, then checks the responses, so a test that proves a page works is three lines:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"
@@ -48,9 +48,9 @@ func TestTheWelcomePageRenders(t *testing.T) {
 <a name="writing-tests"></a>
 ## Writing tests
 
-Tests are Go tests, so there is nothing new to install or learn. A test is a function whose name starts with `Test`, in a file whose name ends in `_test.go`, and it sits in the same directory as the code it tests.
+Tests are Go tests, so there is nothing new to install or learn. A test is a function whose name starts with `Test`, in a file whose name ends in `_test.go`.
 
-The skeleton keeps the tests that send requests beside the route files, in `routes/web_test.go` and `routes/api_test.go`. They are in the `routes_test` package, and they build your application with `tests.New`, from the skeleton's `tests/tests.go`:
+Your application's tests live in the `tests/feature` directory, in the `feature_test` package. The skeleton starts you with one, `tests/feature/welcome_test.go`, which checks the welcome page. Add a file beside it for each part of your application, such as `posts_test.go` for your posts. Each test builds your application with `tests.New`, from the skeleton's `tests/tests.go`:
 
 ```go
 package tests
@@ -68,7 +68,7 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 }
 ```
 
-`laraveltest.New` builds the application as `main.go` does, from [`bootstrap.Options`](structure.md#the-bootstrap-directory), including your [services](structure.md#the-services-directory), and each of `with` changes it, such as a [fake](#laravels-fakes) or [`RefreshDatabase`](#refreshing-the-database). Keep what every test needs in `tests.New`. An application whose tests all use the database may add `laraveltest.RefreshDatabase` to it, so each test only names what it changes. Tests of your jobs, listeners, and commands use `tests.New` too, from their own directories.
+`laraveltest.New` builds the application as `main.go` does, from [`bootstrap.Options`](structure.md#the-bootstrap-directory), including your [services](structure.md#the-services-directory), and each of `with` changes it, such as a [fake](#laravels-fakes) or [`RefreshDatabase`](#refreshing-the-database). Keep what every test needs in `tests.New`. An application whose tests all use the database may add `laraveltest.RefreshDatabase` to it, so each test only names what it changes. Tests of your jobs, listeners, and commands use `tests.New` too, so they belong in `tests/feature` as well. Only a test that doesn't need the application sits beside the code it tests, as [Testing without the application](#testing-without-the-application) shows.
 
 Each call to `tests.New` builds a new application. Tests share no sessions, cookies, or configuration, so one test can't change what another sees, and tests may run in parallel with `t.Parallel()`.
 
@@ -92,7 +92,7 @@ go test ./...
 To run one test, name its package and pass a pattern that matches the test's name:
 
 ```shell
-go test ./routes -run TestTheWelcomePageRenders
+go test ./tests/feature -run TestTheWelcomePageRenders
 ```
 
 The application under test logs to the test, so a failing test shows each request it sent and each error the application reported. Pass `-v` to see the log of passing tests too.
@@ -305,7 +305,7 @@ if name := res.Request.Route().Name; name != "users.show" {
 `GetJSON` sends a `GET` request that asks for JSON back. `PostJSON`, `PutJSON`, and `PatchJSON` do the same and send a value of yours as the JSON body. The value may be anything that encodes to JSON, such as a struct or a map:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"
@@ -387,7 +387,7 @@ A test that signs a user up or publishes a post needs a database with your table
 To give a test a database, pass `laraveltest.RefreshDatabase` to `tests.New`:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"net/url"
@@ -434,7 +434,7 @@ Your application's own transactions run as savepoints of the test's transaction.
 To give a test the rows it needs, create them with a [model factory](factories.md). The client's `Create` inserts the model through the client's transaction and fails the test when the insert fails:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"fmt"
@@ -465,7 +465,7 @@ The skeleton has a factory for `User`. [Model factories](factories.md) shows how
 To give a test the rows that one of your [seeders](seeding.md) writes, call the client's `Seed` with the seeder's name. It runs in the client's transaction, so its rows disappear when the test ends, and with no names, it runs every seeder, as `db:seed` does:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"
@@ -571,7 +571,7 @@ func PopularPosts(ctx context.Context, user models.User) ([]models.Post, error) 
 This test creates two posts, then calls the function with the client's context:
 
 ```go
-package digest_test
+package feature_test
 
 import (
 	"testing"
@@ -627,7 +627,7 @@ When a service sends its requests with a client that a function of Laravel's [HT
 Say your `billing.Client` calls a provider over HTTP, at the address in its `BaseURL` field. This test starts a fake provider with the standard library's `httptest` package and points the client at it:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"io"

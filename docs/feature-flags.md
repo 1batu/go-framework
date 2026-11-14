@@ -545,7 +545,7 @@ Tests use the `memory` store, and each test builds its own application, so every
 To control a feature's value in a test, pass `laraveltest.FakeFeature` when you build the client. It pins the value for every scope, for the whole test:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"

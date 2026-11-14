@@ -471,7 +471,7 @@ for path, err := range storage.From(r).Files(r, "reports") {
 `laraveltest.FakeDisk` replaces disks with empty temporary directories for the test, even disks that use S3, so a test never touches your real files. `client.Disk` returns a disk with assertions about its files. This test uploads an avatar to the `UpdateFor` handler from [File uploads](#file-uploads):
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"os"

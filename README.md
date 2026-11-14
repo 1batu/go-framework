@@ -37,7 +37,7 @@ func store(r *web.Request) *web.Response {
 ```
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"

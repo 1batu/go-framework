@@ -213,7 +213,7 @@ func ShowResetPassword(r *web.Request) *web.Response {
 To test the whole flow, give your application a [mail fake](mail.md#testing), post the email, read the link from the `auth.ResetPasswordEmail` it recorded as queued, and post the reset form with the link's token. The test client's database and cache start empty for each test, so tokens from one test never reach another:
 
 ```go
-package passwords_test
+package feature_test
 
 import (
 	"net/url"

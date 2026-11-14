@@ -321,7 +321,7 @@ A hidden button doesn't protect anything, so the handler for the action must sti
 To test a handler's authorization, send requests as different users with [`ActingAs`](authentication.md#testing), and check each response. This test expects the `UpdatePost` ability from [Denying with a message](#denying-with-a-message):
 
 ```go
-package posts_test
+package feature_test
 
 import (
 	"strconv"

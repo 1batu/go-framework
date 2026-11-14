@@ -350,7 +350,7 @@ Only `serve` runs ticks. Other commands, the scheduler, and tests don't, so a te
 To test your schedule, run `schedule:run` with the [test client](console.md#testing-commands) at the minute a task should run. Go's `testing/synctest` package runs a test in a bubble whose clock starts at midnight UTC on January 1st, 2000, and `time.Sleep` moves it forward at once, so you can travel to any minute:
 
 ```go
-package commands_test
+package feature_test
 
 import (
 	"testing"

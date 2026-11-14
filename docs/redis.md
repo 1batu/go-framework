@@ -269,8 +269,8 @@ When Redis restarts or fails over, the client opens new connections for the comm
 Tests that run Redis commands need a Redis server. Point the connection at a database that your application doesn't use, so a test may clear it, and pass the configuration in the test's options:
 
 ```go
-// routes/web_test.go
-package routes_test
+// tests/feature/views_test.go
+package feature_test
 
 import (
 	"testing"

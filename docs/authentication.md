@@ -607,7 +607,7 @@ A request guard needs no session, so it works on routes in the `api` group. Beca
 To send a test request as a logged-in user, use `ActingAs` on the test client:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"

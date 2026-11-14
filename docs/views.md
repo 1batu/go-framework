@@ -381,7 +381,7 @@ A [package](packages.md#views) ships its views as templ components, which it exp
 Test a view by requesting the page and checking what it shows:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"

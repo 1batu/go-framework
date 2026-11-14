@@ -337,7 +337,7 @@ A job that releases itself often needs a `RetryFor` rather than a number of trie
 Each test application has its own memory cache, so counts don't carry over between tests. To test what happens later, run the test in a [`synctest`](https://pkg.go.dev/testing/synctest) bubble, where `time.Sleep` moves the clock forward at once rather than wait:
 
 ```go
-package messages_test
+package feature_test
 
 import (
 	"testing"

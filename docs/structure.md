@@ -15,6 +15,7 @@
     - [The `routes` directory](#the-routes-directory)
     - [The `services` directory](#the-services-directory)
     - [The `storage` directory](#the-storage-directory)
+    - [The `tests` directory](#the-tests-directory)
 - [Adding your own packages](#adding-your-own-packages)
 
 <a name="introduction"></a>
@@ -40,10 +41,10 @@ The root of a new application holds these files and directories:
 | `models/` | The structs that stand for your tables. |
 | `public/` | Files that browsers load directly, such as the favicon and your built assets. |
 | `resources/` | Your frontend: page components, CSS, and images, and the views. |
-| `routes/` | The route files and their tests. |
+| `routes/` | The route files. |
 | `services/` | Your application's own [services](#the-services-directory), such as API clients, built from your settings. |
 | `storage/` | Files the application writes while it runs. |
-| `tests/` | `tests.New`, which builds your application for a [test](testing.md#writing-tests). |
+| `tests/` | Your [tests](testing.md#writing-tests), and `tests.New`, which builds your application for them. |
 | `.env.example` | The environment variables the application reads, with placeholder values. |
 | `go.mod`, `go.sum` | The module's name and its dependencies. |
 | `package.json`, `vite.config.ts`, `tsconfig.json` | The frontend's npm packages, its Vite build, and its TypeScript settings. |
@@ -201,8 +202,6 @@ Anyone may download the files in this directory, so keep templates, uploads you 
 
 `routes/web.go` registers the routes that browsers visit, which have sessions, encrypted cookies, and CSRF protection. `routes/api.go` registers stateless routes, which answer under `/api` and report errors as JSON. The [routing guide](routing.md#the-default-route-files) covers both. `routes/channels.go` decides who may subscribe to your [broadcast channels](broadcasting.md#authorizing-subscriptions).
 
-The skeleton keeps a test file beside each route file, `routes/web_test.go` and `routes/api_test.go`, which send requests to those routes.
-
 <a name="the-services-directory"></a>
 ### The `services` directory
 
@@ -251,6 +250,11 @@ A test builds the same services, and [replaces](testing.md#replacing-dependencie
 ### The `storage` directory
 
 `storage` holds files the application writes while it runs, such as sessions when `SESSION_DRIVER` is `file`. `storage/app/private` and `storage/app/public` hold the files of the `local` and `public` [storage disks](filesystem.md). The user your application runs as must be able to write to it.
+
+<a name="the-tests-directory"></a>
+### The `tests` directory
+
+`tests/tests.go` holds `tests.New`, which builds your application for a test from the same options as `main.go`. Your tests live in `tests/feature`, in the `feature_test` package, and send requests and run commands through the application that `tests.New` builds. The skeleton starts with `tests/feature/welcome_test.go`, which checks the welcome page. [Testing](testing.md#writing-tests) covers how to write them.
 
 <a name="adding-your-own-packages"></a>
 ## Adding your own packages

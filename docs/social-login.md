@@ -354,7 +354,7 @@ You may also pass `"hd": {"example.com"}` in [`Params`](#access-scopes-and-optio
 Your tests shouldn't log in to Google. The test client's `FakeSocial` method returns a client whose logins with a provider skip it. With that client, `social.Redirect` sends the user to a fake URL, and `social.User` returns the profile you give it, without asking the provider or checking the session:
 
 ```go
-package sociallogin_test
+package feature_test
 
 import (
 	"testing"

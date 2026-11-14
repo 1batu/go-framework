@@ -1077,7 +1077,7 @@ Tests run every job on the `sync` connection, even a job, chain, or batch that n
 `queuetest.New` returns a fake queue that records dispatched jobs without pushing or running them. Give it to `tests.New` when you build the client, then make assertions on the fake:
 
 ```go
-package podcasts_test
+package feature_test
 
 import (
 	"net/url"

@@ -533,7 +533,7 @@ When you [export traces](tracing.md#traces-across-services), each request and it
 Your tests shouldn't wait on another service, or charge a real card. `httpclienttest.New` returns a fake that answers your application's requests and records each one for your assertions, and you give it to `tests.New`. By default, every request gets an empty `200`:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"testing"

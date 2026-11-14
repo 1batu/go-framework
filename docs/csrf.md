@@ -135,7 +135,7 @@ m.Replace(middleware.ValidateCSRFToken{AllowSameSite: true})
 Laravel's [test client](testing.md) marks each request as same-origin, as a browser does for your own pages, so your tests don't need tokens. To test the protection itself, send the request as if it came from another site:
 
 ```go
-package routes_test
+package feature_test
 
 import (
 	"net/url"
