@@ -382,7 +382,7 @@ See [Inertia's infinite scroll docs](https://inertiajs.com/docs/v3/data-props/in
 In a [view](views.md), give the paginator as the view's data, and render its links with Laravel's `pagination::links` view. It renders numbered links styled with Tailwind, with **Previous** and **Next** at either end, and nothing when every item fits on one page:
 
 ```go
-return web.View("posts/index", posts)
+return web.View("posts.index", posts)
 ```
 
 ```html

@@ -94,9 +94,10 @@ type Options struct {
 	// Laravel's defaults.
 	Middleware func(m *Middleware, cfg *config.Config)
 	// Views are the application's views, the html/template files in
-	// resources/views, which the skeleton embeds as views.Files. A file's
-	// path without its extension names it, as in posts/show, and a file in
-	// vendor/mail replaces one of Laravel's mail components. In debug mode,
+	// resources/views, which the skeleton embeds as resources.Views. A
+	// file's path without its extension and with dots for slashes names it,
+	// as in posts.show, and a file in vendor/mail replaces one of Laravel's
+	// mail components. In debug mode,
 	// views are read from resources/views on disk, so an edit shows
 	// without a restart.
 	Views fs.FS

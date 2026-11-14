@@ -9,7 +9,7 @@
 //	func (m OrderShipped) Build() mail.Message {
 //		return mail.Message{
 //			Subject: "Your order has shipped",
-//			View:    "mails/order-shipped",
+//			View:    "mails.order-shipped",
 //			Data:    m.Order,
 //		}
 //	}
@@ -84,7 +84,7 @@ type Options struct {
 	Logger *slog.Logger
 }
 
-// Views renders mail views by name, such as mails/order-shipped for
+// Views renders mail views by name, such as mails.order-shipped for
 // resources/views/mails/order-shipped.html.
 type Views interface {
 	// Render renders the HTML view named name with data.

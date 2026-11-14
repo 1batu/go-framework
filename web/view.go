@@ -16,7 +16,7 @@ import (
 	"github.com/laravel/go-framework/session"
 )
 
-// Views renders the application's views by name, such as posts/show for
+// Views renders the application's views by name, such as posts.show for
 // resources/views/posts/show.html.
 type Views interface {
 	// Has reports whether there's a view named name.
@@ -29,7 +29,7 @@ type Views interface {
 // View returns a response that renders the view named name, the file
 // resources/views/<name>.html, with data:
 //
-//	return web.View("posts/create", tags)
+//	return web.View("posts.create", tags)
 //
 // The view renders right after the handler returns, before the middleware
 // around the route sees the response, with the request's context, so
@@ -82,7 +82,7 @@ func (res *Response) Fragment(names ...string) *Response {
 //		if !ok {
 //			return web.Fail(err)
 //		}
-//		return web.View("posts/create", form).Fragment("form").WithErrors(invalid).
+//		return web.View("posts.create", form).Fragment("form").WithErrors(invalid).
 //			WithStatus(http.StatusUnprocessableEntity)
 //	}
 //
@@ -149,7 +149,7 @@ func (r *Request) Rerender(name string, data any) ([]byte, error) {
 // A Partial is a view to render as a piece of a page, such as the data of
 // a server-sent [Event].
 type Partial struct {
-	// View is the view's name, such as posts/row.
+	// View is the view's name, such as posts.row.
 	View string
 	// Data is what the view renders.
 	Data any
@@ -183,13 +183,13 @@ type ErrorPage struct {
 
 // errorView renders the application's view for an error status, or
 // returns nil when it has none for the status or the view fails. The view
-// for a 404 is errors/404, and errors/4xx and errors/5xx stand in for the
+// for a 404 is errors.404, and errors.4xx and errors.5xx stand in for the
 // statuses without a view of their own.
 func (k *Kernel) errorView(r *Request, status int, message string) *Response {
 	views := k.views()
-	name := fmt.Sprintf("errors/%d", status)
+	name := fmt.Sprintf("errors.%d", status)
 	if !views.Has(name) {
-		name = fmt.Sprintf("errors/%dxx", status/100)
+		name = fmt.Sprintf("errors.%dxx", status/100)
 		if !views.Has(name) {
 			return nil
 		}

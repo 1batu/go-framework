@@ -33,7 +33,7 @@ Most pages need more than fixed HTML. An orders page lists the signed-in user's 
 
 This page covers what you'll use day to day. For the rest of the syntax, see the [`text/template`](https://pkg.go.dev/text/template) package's documentation, which `html/template` shares.
 
-A view is an `.html` file in `resources/views`. Its name is its path without the extension, so `resources/views/posts/show.html` is `posts/show`. The handler gives it one value, which the view calls `.`:
+A view is an `.html` file in `resources/views`. Its name is its path without the extension, with dots for slashes, so `resources/views/posts/show.html` is `posts.show`. The handler gives it one value, which the view calls `.`:
 
 ```html
 <!-- resources/views/posts/show.html -->
@@ -45,7 +45,7 @@ A view is an `.html` file in `resources/views`. Its name is its path without the
 ```
 
 ```go
-return web.View("posts/show", post)
+return web.View("posts.show", post)
 ```
 
 <a name="displaying-data"></a>
@@ -197,7 +197,7 @@ A page renders the layout, and defines its own `content`:
 {{end}}
 ```
 
-Each view renders from a set of its own, made of the view's file and the files it includes. So the `content` that `users/index` defines never shows in another page, and a page that defines no `content` keeps the layout's.
+Each view renders from a set of its own, made of the view's file and the files it includes. So the `content` that `users.index` defines never shows in another page, and a page that defines no `content` keeps the layout's.
 
 `head` renders the page's `<title>` through your application's title template, as in `Users · Laravel`, along with the description and social tags that the page's [head metadata](head.md) sets. The handler sets the title with `head.Merge(r, head.Head{Title: "Users"})`, and a page without a handler may set its own with `{{head "Users"}}`.
 
@@ -234,11 +234,11 @@ To include one view in another, name it with `template`, and give it the data it
 
 ```html
 {{range .Posts}}
-    {{template "posts/card" .}}
+    {{template "posts.card" .}}
 {{end}}
 ```
 
-`template` passes one value. To pass several, build a map with `dict`, which takes names and values in pairs: `{{template "posts/card" (dict "Post" . "Compact" true)}}`.
+`template` passes one value. To pass several, build a map with `dict`, which takes names and values in pairs: `{{template "posts.card" (dict "Post" . "Compact" true)}}`.
 
 <a name="components"></a>
 ## Components
@@ -257,8 +257,8 @@ Most applications repeat small pieces of markup, such as buttons and cards, acro
 A view can't pass markup inline, so the page writes each card's content as a block of its own, and `render` turns the block into the value the card shows. The block reads the data that `render` gives it, here the page's:
 
 ```html
-{{template "components/card" (dict "Title" "Orders" "Content" (render "orders" .))}}
-{{template "components/card" (dict "Title" "Invoices" "Content" (render "invoices" .))}}
+{{template "components.card" (dict "Title" "Orders" "Content" (render "orders" .))}}
+{{template "components.card" (dict "Title" "Invoices" "Content" (render "invoices" .))}}
 
 {{define "orders"}}<p>{{len .Orders}} this week</p>{{end}}
 {{define "invoices"}}<p>{{len .Invoices}} unpaid</p>{{end}}
@@ -278,7 +278,7 @@ A component often needs to accept extra HTML attributes, such as a class or a `d
 ```
 
 ```html
-{{template "components/button" (dict "Label" "Ship order" "Attrs" (dict "type" "submit" "class" "mr-2" "data-order" .ID "disabled" (not .CanShip)))}}
+{{template "components.button" (dict "Label" "Ship order" "Attrs" (dict "type" "submit" "class" "mr-2" "data-order" .ID "disabled" (not .CanShip)))}}
 ```
 
 ```html

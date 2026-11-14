@@ -86,7 +86,7 @@ There's nothing to generate. Laravel parses every view when the application star
 <a name="nested-view-directories"></a>
 ### Organizing views
 
-As an application grows, group its views in subdirectories, such as `resources/views/admin`. A view in a subdirectory is named with its path, as in `web.View("admin/dashboard", stats)`, and any view may include it the same way, as in `{{template "admin/sidebar" .}}`.
+As an application grows, group its views in subdirectories, such as `resources/views/admin`. A view in a subdirectory is named with dots for slashes, so `resources/views/admin/dashboard.html` is `admin.dashboard`. Return it as `web.View("admin.dashboard", stats)`, and include one from any view the same way, as in `{{template "admin.sidebar" .}}`. Since dots stand for directories, keep them out of file names. When two files get one name, such as `admin/v2.html` and `admin.v2.html`, the application fails to start.
 
 <a name="rendering-a-view-to-a-string"></a>
 ### Rendering a view to a string
@@ -94,7 +94,7 @@ As an application grows, group its views in subdirectories, such as `resources/v
 Sometimes you need a view's HTML rather than a response, such as to save a copy of a monthly report. `view.Render` renders a view and returns its HTML as bytes. In a handler, pass `r`, and the view's helpers read the request:
 
 ```go
-html, err := view.Render(r, "reports/summary", report)
+html, err := view.Render(r, "reports.summary", report)
 if err != nil {
 	return web.Fail(err)
 }
@@ -128,7 +128,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.View("users/index", IndexPage{Title: "Users", Users: users})
+	return web.View("users.index", IndexPage{Title: "Users", Users: users})
 }
 ```
 
@@ -215,7 +215,7 @@ You don't need a middleware for the logged-in user. `{{user}}` returns it in any
 A view escapes every string it displays, so HTML your handler builds would show up as text. To display markup as it is, such as a post's body rendered from Markdown, pass it to the view as a `template.HTML`. Here, `renderMarkdown` is your own function that converts the post's body with the Markdown library you choose:
 
 ```go
-return web.View("posts/show", ShowPage{Post: post, Body: template.HTML(renderMarkdown(post))})
+return web.View("posts.show", ShowPage{Post: post, Body: template.HTML(renderMarkdown(post))})
 ```
 
 ```html
@@ -253,7 +253,7 @@ A page that updates part of itself, such as with [htmx](https://htmx.org), asks 
 Then render only that block with `Fragment`:
 
 ```go
-return web.View("posts/create", "").Fragment("form")
+return web.View("posts.create", "").Fragment("form")
 ```
 
 The full page and the fragment come from the same view, so they always match. To decide per request, such as when htmx sends its `HX-Request` header, call `Fragment` in an `if`.
@@ -288,7 +288,7 @@ func Store(r *web.Request) *web.Response {
 			return web.Fail(err)
 		}
 
-		return web.View("posts/create", form.Title).Fragment("form").WithErrors(invalid).
+		return web.View("posts.create", form.Title).Fragment("form").WithErrors(invalid).
 			WithStatus(http.StatusUnprocessableEntity)
 	}
 

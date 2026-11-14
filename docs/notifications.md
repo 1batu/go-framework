@@ -88,7 +88,7 @@ type InvoicePaidEmail struct {
 func (m InvoicePaidEmail) Build() mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Invoice #%d is paid", m.InvoiceID),
-		View:    "mails/invoice-paid",
+		View:    "mails.invoice-paid",
 		Data:    m,
 	}
 }

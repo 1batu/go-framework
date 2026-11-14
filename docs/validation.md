@@ -244,7 +244,7 @@ The handler that shows the form passes no errors or input of its own:
 
 ```go
 func Create(r *web.Request) *web.Response {
-	return web.View("posts/create", nil)
+	return web.View("posts.create", nil)
 }
 ```
 

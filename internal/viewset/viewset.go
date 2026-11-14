@@ -2,10 +2,11 @@
 // files, with the views of the framework and its packages, and renders them
 // by name.
 //
-// A view is a file, named by its path without the extension, as in
-// posts/show. A namespace's views are named with the namespace first, as in
-// mail::button, and an application replaces one with its own file in
-// vendor/<namespace>/, such as vendor/mail/button.html.
+// A view is a file, named by its path without the extension and with dots
+// for slashes, as in posts.show for posts/show.html. A namespace's views are
+// named with the namespace first, as in mail::button, and an application
+// replaces one with its own file in vendor/<namespace>/, such as
+// vendor/mail/button.html.
 //
 // Each view renders from a set of its own: the files it includes, by
 // {{template}} or by a name it passes to a function, and the files those
@@ -123,7 +124,7 @@ func (s *Set) RenderText(ctx context.Context, w io.Writer, name string, data any
 		return err
 	}
 	if c.text.files[name] == nil {
-		return fmt.Errorf("view: there's no text view named %s: add %s.txt to resources/views", name, name)
+		return fmt.Errorf("view: there's no text view named %s: add resources/views/%s.txt", name, strings.ReplaceAll(name, ".", "/"))
 	}
 
 	t := texttemplate.New(name)
@@ -250,8 +251,8 @@ func (s *Set) compile() (*compiled, error) {
 		errs = append(errs, collect(s.options.App, "", app))
 		for _, id := range slices.Sorted(maps.Keys(app)) {
 			src := app[id]
-			rest, vendored := strings.CutPrefix(src.name, "vendor/")
-			namespace, view, ok := strings.Cut(rest, "/")
+			rest, vendored := strings.CutPrefix(src.name, "vendor.")
+			namespace, view, ok := strings.Cut(rest, ".")
 			if !vendored || !ok {
 				sources[id] = src
 				continue
@@ -307,7 +308,8 @@ type source struct {
 }
 
 // collect reads the .html and .txt files of fsys into sources, named with
-// prefix and their paths without extensions.
+// prefix and their paths without extensions, with dots for slashes. It
+// fails when two files have one name, such as a/b.c.html and a/b/c.html.
 func collect(fsys fs.FS, prefix string, sources map[string]source) error {
 	return fs.WalkDir(fsys, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -321,8 +323,12 @@ func collect(fsys fs.FS, prefix string, sources map[string]source) error {
 		if err != nil {
 			return err
 		}
-		view := strings.TrimSuffix(name, ext)
-		sources[prefix+view+ext] = source{name: prefix + view, ext: ext, path: cmp.Or(prefix, "resources/views/") + name, text: string(text)}
+		view := strings.ReplaceAll(strings.TrimSuffix(name, ext), "/", ".")
+		src := source{name: prefix + view, ext: ext, path: cmp.Or(prefix, "resources/views/") + name, text: string(text)}
+		if other, exists := sources[src.name+ext]; exists {
+			return fmt.Errorf("view: %s and %s are both named %s: rename one of them", other.path, src.path, src.name)
+		}
+		sources[src.name+ext] = src
 
 		return nil
 	})
@@ -450,7 +456,7 @@ func (c *compiled) view(s *Set, name string) (*view, error) {
 		return v.(*view), nil
 	}
 	if c.html.files[name] == nil {
-		return nil, fmt.Errorf("view: there's no view named %s: add %s.html to resources/views", name, name)
+		return nil, fmt.Errorf("view: there's no view named %s: add resources/views/%s.html", name, strings.ReplaceAll(name, ".", "/"))
 	}
 
 	pristine := template.New(name)

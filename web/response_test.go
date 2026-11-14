@@ -62,7 +62,7 @@ func TestAnEventsViewRendersWithTheRequest(t *testing.T) {
 	k, _ := kernel(func(r *web.Request) *web.Response {
 		return web.EventStream{
 			Events: func(yield func(web.Event) bool) {
-				yield(web.Event{Name: "task-added", Data: web.Partial{View: "tasks/row", Data: "Ship <it>"}})
+				yield(web.Event{Name: "task-added", Data: web.Partial{View: "tasks.row", Data: "Ship <it>"}})
 			},
 			NoEnd: true,
 		}.Response()

@@ -28,7 +28,7 @@ type orderShipped struct {
 func (m orderShipped) Build() mail.Message {
 	return mail.Message{
 		Subject: "Your order has shipped",
-		View:    "mails/order-shipped",
+		View:    "mails.order-shipped",
 		Data:    testviews.Order{ID: m.order, ETA: "Friday"},
 	}
 }
@@ -130,7 +130,7 @@ Track your order: https://acme.test/orders/42/track
 }
 
 func TestAnEmailFillsTheLayoutsBlocks(t *testing.T) {
-	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails/receipt", Data: "https://acme.test/receipts/9"})
+	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails.receipt", Data: "https://acme.test/receipts/9"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestAnEmailFillsTheLayoutsBlocks(t *testing.T) {
 func TestMailViewsReadTheApplicationWithoutARequest(t *testing.T) {
 	ctx := appContext(t, nil)
 
-	email, err := mail.Render(ctx, mail.Message{View: "mails/routed"})
+	email, err := mail.Render(ctx, mail.Message{View: "mails.routed"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestMailViewsReadTheApplicationWithoutARequest(t *testing.T) {
 		t.Errorf("urls.Route in a mail view gave %s", email.HTML)
 	}
 
-	_, err = mail.Render(ctx, mail.Message{View: "mails/csrf"})
+	_, err = mail.Render(ctx, mail.Message{View: "mails.csrf"})
 	if err == nil || !strings.Contains(err.Error(), "csrfField needs the request") || !strings.Contains(err.Error(), "leave it out of mail views") {
 		t.Errorf("csrfField in a mail view returned %v, want an error that says to leave it out", err)
 	}
@@ -358,7 +358,7 @@ func TestTextReplacesTheGeneratedVersion(t *testing.T) {
 }
 
 func TestOutlookSeesItsConditionalComments(t *testing.T) {
-	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails/receipt", Data: "https://acme.test/receipts/9"})
+	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails.receipt", Data: "https://acme.test/receipts/9"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func TestOutlookSeesItsConditionalComments(t *testing.T) {
 }
 
 func TestAnEmailMayHaveATextViewOfItsOwn(t *testing.T) {
-	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails/order-shipped", TextView: "mails/order-shipped", Data: testviews.Order{ID: 42, ETA: "<Friday>"}})
+	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails.order-shipped", TextView: "mails.order-shipped", Data: testviews.Order{ID: 42, ETA: "<Friday>"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +421,7 @@ func TestAnApplicationReplacesOneMailComponent(t *testing.T) {
 }
 
 func TestMailViewsEscapeWhatTheyShow(t *testing.T) {
-	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails/hostile", Data: `javascript:alert("<x>")`})
+	email, err := mail.Render(appContext(t, nil), mail.Message{View: "mails.hostile", Data: `javascript:alert("<x>")`})
 	if err != nil {
 		t.Fatal(err)
 	}

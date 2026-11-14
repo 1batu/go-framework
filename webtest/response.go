@@ -457,7 +457,7 @@ func describeErrors(errs []error) string {
 // the context its middleware gave it, and the same fragments. It checks the
 // view and the data the handler gave it in one assertion:
 //
-//	client.Get("/posts/1").AssertRenders("posts/show", post)
+//	client.Get("/posts/1").AssertRenders("posts.show", post)
 func (res *Response) AssertRenders(name string, data any) *Response {
 	res.t.Helper()
 

@@ -92,7 +92,7 @@ type Message struct {
 	// Text or TextView is set, the plain text body is generated from it.
 	HTML string
 	// TextView names a text view that renders the plain text body, a .txt
-	// file that text/template renders, such as mails/order-shipped for
+	// file that text/template renders, such as mails.order-shipped for
 	// resources/views/mails/order-shipped.txt.
 	TextView string
 	// Text is the plain text body. Empty means the text that TextView

@@ -41,7 +41,7 @@ func Show(r *web.Request) *web.Response {
 
 	head.Merge(r, head.Head{Title: post.Title, Type: "article"})
 
-	return web.View("posts/show", post)
+	return web.View("posts.show", post)
 }
 ```
 
@@ -198,7 +198,7 @@ func Show(r *web.Request) *web.Response {
 		head.Merge(r, head.Head{Robots: "noindex, nofollow"})
 	}
 
-	return web.View("posts/show", post)
+	return web.View("posts.show", post)
 }
 ```
 

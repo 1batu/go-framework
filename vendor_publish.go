@@ -42,13 +42,15 @@ func (a *App) publishViews(c *console.Console, namespace string, only []string) 
 	}
 
 	var names []string
+	found := map[string]bool{}
 	err := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
-		view := strings.TrimSuffix(name, path.Ext(name))
+		view := strings.ReplaceAll(strings.TrimSuffix(name, path.Ext(name)), "/", ".")
 		if len(only) == 0 || slices.Contains(only, view) {
 			names = append(names, name)
+			found[view] = true
 		}
 
 		return nil
@@ -57,7 +59,7 @@ func (a *App) publishViews(c *console.Console, namespace string, only []string) 
 		return err
 	}
 	for _, view := range only {
-		if !slices.ContainsFunc(names, func(name string) bool { return strings.TrimSuffix(name, path.Ext(name)) == view }) {
+		if !found[view] {
 			return fmt.Errorf("the `%s` namespace has no view named `%s`", namespace, view)
 		}
 	}

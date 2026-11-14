@@ -482,7 +482,7 @@ func TestAFullVisitNeedsARootView(t *testing.T) {
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) { route.Inertia("/", "Welcome") }},
 	})
 
-	client.Get("/").AssertStatus(http.StatusInternalServerError).AssertSee("there&#39;s no view named app: add app.html to resources/views")
+	client.Get("/").AssertStatus(http.StatusInternalServerError).AssertSee("there&#39;s no view named app: add resources/views/app.html")
 	visit(client.Client).Get("/").AssertOK().AssertInertia("Welcome")
 }
 

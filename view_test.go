@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	laravel "github.com/laravel/go-framework"
@@ -69,10 +70,10 @@ func viewApp(debug bool) laravel.Options {
 		ViewFuncs: testviews.Funcs,
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 			route.Get("/posts/create", func(*web.Request) *web.Response {
-				return web.View("posts/create", 7)
+				return web.View("posts.create", 7)
 			})
 			route.Get("/posts/create/form", func(*web.Request) *web.Response {
-				return web.View("posts/create", 7).Fragment("form")
+				return web.View("posts.create", 7).Fragment("form")
 			})
 			route.Post("/posts", func(r *web.Request) *web.Response {
 				var form titled
@@ -88,7 +89,7 @@ func viewApp(debug bool) laravel.Options {
 					if !ok {
 						return web.Fail(err)
 					}
-					return web.View("posts/create", 7).Fragment("form").WithErrors(invalid).
+					return web.View("posts.create", 7).Fragment("form").WithErrors(invalid).
 						WithStatus(http.StatusUnprocessableEntity)
 				}
 				return web.NoContent()
@@ -100,17 +101,17 @@ func viewApp(debug bool) laravel.Options {
 				}
 				return web.NoContent()
 			})
-			route.View("/books/create", "books/errors", nil)
+			route.View("/books/create", "books.errors", nil)
 			notes := "Long"
-			route.View("/books/edit", "books/form", testviews.Book{Pages: 412, Notes: &notes, Rating: 2, Published: true, Tags: []string{"go"}})
-			route.View("/books/new", "books/form", testviews.Book{})
+			route.View("/books/edit", "books.form", testviews.Book{Pages: 412, Notes: &notes, Rating: 2, Published: true, Tags: []string{"go"}})
+			route.View("/books/new", "books.form", testviews.Book{})
 			route.Get("/posts/{post}", func(*web.Request) *web.Response { return web.Text("post") }).Name("posts.show")
 			route.View("/about", "about", nil).Middleware(web.MiddlewareFunc(shareUser))
 			route.View("/greeting", "greeting", nil).Middleware(auth.Session[testviews.Member]{})
 			route.View("/toolbar", "toolbar", int64(1)).Middleware(auth.Session[testviews.Member]{})
 			route.Get("/pages", func(r *web.Request) *web.Response {
 				total := r.Int("total")
-				return web.View("posts/pages", pagination.New([]string{"Hello"}, total, r.Page(10)))
+				return web.View("posts.pages", pagination.New([]string{"Hello"}, total, r.Page(10)))
 			})
 			route.Post("/status", func(r *web.Request) *web.Response {
 				return web.Redirect("/about").With("status", "Saved!")
@@ -249,6 +250,18 @@ func TestAViewThatFailsIsAServerError(t *testing.T) {
 	client := laraveltest.New(t, viewApp(true))
 
 	client.Get("/broken").AssertStatus(http.StatusInternalServerError).AssertSee(`no route is named &#34;nope&#34;`)
+}
+
+func TestTwoViewsWithOneNameStopTheApplication(t *testing.T) {
+	views := fstest.MapFS{
+		"invoices/v2.html": {Data: []byte("<h1>Flat</h1>")},
+		"invoices.v2.html": {Data: []byte("<h1>Dotted</h1>")},
+	}
+
+	_, err := laravel.New(laravel.Options{Config: laraveltest.Config(), Env: config.NewEnv(nil), Views: views})
+	if err == nil || !strings.Contains(err.Error(), "resources/views/invoices/v2.html and resources/views/invoices.v2.html are both named invoices.v2") {
+		t.Errorf("New returned %v, want an error naming both files", err)
+	}
 }
 
 func TestErrorViewsReplaceTheBuiltInPage(t *testing.T) {
@@ -436,15 +449,15 @@ func TestAssertRendersComparesTheViewAndItsData(t *testing.T) {
 
 	// The view reads the errors and input that the failed form flashed.
 	client.Post("/posts", url.Values{"title": {"<b>"}})
-	client.Get("/posts/create").AssertSee("at least 5 characters").AssertRenders("posts/create", 7)
+	client.Get("/posts/create").AssertSee("at least 5 characters").AssertRenders("posts.create", 7)
 
 	// A fragment is compared with the same fragment.
-	client.Get("/posts/create/form").AssertRenders("posts/create", 7)
+	client.Get("/posts/create/form").AssertRenders("posts.create", 7)
 
 	failing := &failures{TB: t}
 	other := laraveltest.New(failing, viewApp(false))
-	other.Get("/posts/create").AssertRenders("posts/create", 8)
-	other.Get("/about").AssertRenders("posts/create", 7)
+	other.Get("/posts/create").AssertRenders("posts.create", 8)
+	other.Get("/about").AssertRenders("posts.create", 7)
 	other.Get("/posts/7").AssertRenders("about", nil)
 	want := []string{"they differ at byte", "they differ at byte", "the response rendered no view"}
 	if len(failing.reported) != len(want) {

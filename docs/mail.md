@@ -180,7 +180,7 @@ type OrderShipped struct {
 func (m OrderShipped) Build() mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Order #%d has shipped", m.Order.ID),
-		View:    "mails/order-shipped",
+		View:    "mails.order-shipped",
 		Data:    m.Order,
 	}
 }
@@ -524,7 +524,7 @@ type InvoicePaid struct {
 func (m InvoicePaid) Build() mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Invoice #%d", m.Number),
-		View:    "mails/invoice-paid",
+		View:    "mails.invoice-paid",
 		Data:    m.Number,
 		Attachments: []mail.Attachment{
 			mail.AttachData(m.PDF, fmt.Sprintf("Invoice-%d.pdf", m.Number)),
@@ -556,7 +556,7 @@ To show an image inside the email, rather than as an attachment, put it in the m
 ```go
 mail.Message{
 	Subject: "Welcome to Acme",
-	View:    "mails/welcome",
+	View:    "mails.welcome",
 	Inline:  map[string]mail.Attachment{"logo": mail.AttachFile("resources/images/logo.png")},
 }
 ```
