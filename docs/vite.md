@@ -40,31 +40,27 @@ laravel({
 }),
 ```
 
-Then load them in the `<head>` of your layout with `view.Vite`. It writes the `<script>` and `<link>` tags, from the development server while it runs and from the build otherwise, along with the CSS that each script imports:
+Then load them in the `<head>` of your layout with `vite`. It writes the `<script>` and `<link>` tags, from the development server while it runs and from the build otherwise, along with the CSS that each script imports:
 
-```templ
-package views
+```html
+<!-- resources/views/layout.html -->
 
-import "github.com/laravel/go-framework/view"
-
-templ Layout(title string) {
-	<!DOCTYPE html>
-	<html lang="en">
-		<head>
-			<title>{ title }</title>
-			@view.ViteReactRefresh()
-			@view.Vite("resources/css/app.css", "resources/js/app.tsx")
-		</head>
-		<body>
-			{ children... }
-		</body>
-	</html>
-}
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        {{head}}
+        {{viteReactRefresh}}
+        {{vite "resources/css/app.css" "resources/js/app.tsx"}}
+    </head>
+    <body>
+        {{block "content" .}}{{end}}
+    </body>
+</html>
 ```
 
-`view.ViteReactRefresh` turns on React Fast Refresh while the development server runs, and renders nothing otherwise. Place it before `view.Vite`, and leave it out when you don't use React. An Inertia application loads its scripts the same way, in its [root view](inertia.md#the-root-view).
+`viteReactRefresh` turns on React Fast Refresh while the development server runs, and renders nothing otherwise. Place it before `vite`, and leave it out when you don't use React. An Inertia application loads its scripts the same way, in its [root view](inertia.md#the-root-view).
 
-Until you run `npm run build` or `npm run dev`, `view.Vite` writes an HTML comment in place of the tags and logs a warning, so a page with no styles usually means there's no build yet.
+Until you run `npm run build` or `npm run dev`, `vite` writes an HTML comment in place of the tags and logs a warning, so a page with no styles usually means there's no build yet.
 
 <a name="processing-static-assets"></a>
 ## Processing static assets
@@ -89,7 +85,7 @@ Relative paths start from the file that refers to them, so `../../images` in `re
 <a name="in-views"></a>
 ### In views
 
-A templ view can't import a file, so tell Vite about the files your views use with the plugin's `assets` option:
+A view can't import a file, so tell Vite about the files your views use with the plugin's `assets` option:
 
 ```ts
 laravel({
@@ -98,13 +94,13 @@ laravel({
 }),
 ```
 
-`npm run build` now versions those files, and `view.ViteAsset` returns a file's URL by its path in your application:
+`npm run build` now versions those files, and `viteAsset` returns a file's URL by its path in your application:
 
-```templ
-<img src={ view.ViteAsset(ctx, "resources/images/logo.png") } alt="Acme"/>
+```html
+<img src="{{viteAsset "resources/images/logo.png"}}" alt="Acme">
 ```
 
-While the development server runs, the URL is the server's. A file that the build doesn't have, such as one outside `assets` or one added since your last build, fails the render with an error that names it. `view.ViteAsset` needs only the application, so it works in [mail views](mail.md#mail-views) and views that jobs render too.
+While the development server runs, the URL is the server's. A file that the build doesn't have, such as one outside `assets` or one added since your last build, fails the render with an error that names it. `viteAsset` needs only the application, so it works in [mail views](mail.md#mail-views) and views that jobs render too.
 
 <a name="environment-variables"></a>
 ## Environment variables
@@ -125,4 +121,4 @@ const dsn = import.meta.env.VITE_SENTRY_DSN;
 <a name="vite-in-tests"></a>
 ## Vite in tests
 
-Your tests don't need a build. With none, `view.Vite` writes its comment, and `view.ViteAsset` returns an empty URL, so pages render and your assertions still see their content. Both log a warning. With a build, they work as they do in production, so a test catches a `view.ViteAsset` path that the build doesn't have.
+Your tests don't need a build. With none, `vite` writes its comment, and `viteAsset` returns an empty URL, so pages render and your assertions still see their content. Both log a warning. With a build, they work as they do in production, so a test catches a `viteAsset` path that the build doesn't have.

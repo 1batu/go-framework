@@ -1,16 +1,16 @@
 package web_test
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"testing"
+	"testing/fstest"
 
-	"github.com/a-h/templ"
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/laravel/go-framework/internal/viewset"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/web"
@@ -55,19 +55,21 @@ func TestStreamedDownloadsAndKeyedJSONStreams(t *testing.T) {
 }
 
 func TestAnEventsViewRendersWithTheRequest(t *testing.T) {
-	row := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-		_, err := io.WriteString(w, "<li>Ship it</li>")
-
-		return err
-	})
-	c := client(t, func(r *web.Request) *web.Response {
+	views, err := viewset.New(viewset.Options{App: fstest.MapFS{"tasks/row.html": {Data: []byte(`<li>{{.}}</li>`)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ := kernel(func(r *web.Request) *web.Response {
 		return web.EventStream{
-			Events: func(yield func(web.Event) bool) { yield(web.Event{Name: "task-added", Data: row}) },
-			NoEnd:  true,
+			Events: func(yield func(web.Event) bool) {
+				yield(web.Event{Name: "task-added", Data: web.Partial{View: "tasks/row", Data: "Ship <it>"}})
+			},
+			NoEnd: true,
 		}.Response()
 	})
+	k.Views = views
 
-	if diff := cmp.Diff("event: task-added\ndata: <li>Ship it</li>\n\n", c.Get("/").Body); diff != "" {
+	if diff := cmp.Diff("event: task-added\ndata: <li>Ship &lt;it&gt;</li>\n\n", webtest.New(t, k).Get("/").Body); diff != "" {
 		t.Errorf("events differ (-want +got):\n%s", diff)
 	}
 }

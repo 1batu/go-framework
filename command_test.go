@@ -1140,3 +1140,35 @@ func TestMakeJobWritesTheJobAndListsIt(t *testing.T) {
 		}
 	}
 }
+
+func TestVendorPublishCopiesViewsToChange(t *testing.T) {
+	dir := t.TempDir()
+	app := application(t, dir, func(cfg *config.Config) { cfg.App.BasePath = dir })
+
+	_, stderr, err := runCommand(t, app, "vendor:publish", "mail", "button")
+	if err != nil || stderr != "Copied `resources/views/vendor/mail/button.html`.\n" {
+		t.Fatalf("vendor:publish printed %q with error %v", stderr, err)
+	}
+	copied, err := os.ReadFile(filepath.Join(dir, "resources", "views", "vendor", "mail", "button.html"))
+	if err != nil || !strings.Contains(string(copied), `class="button-cell"`) {
+		t.Fatalf("the copy is %q, %v, want Laravel's button", copied, err)
+	}
+
+	// A copy the application changed stays as it is.
+	if err := os.WriteFile(filepath.Join(dir, "resources", "views", "vendor", "mail", "button.html"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, err := runCommand(t, app, "vendor:publish", "mail"); err != nil || !strings.Contains(stderr, "`resources/views/vendor/mail/button.html` already exists") || !strings.Contains(stderr, "Copied `resources/views/vendor/mail/layout.html`.") {
+		t.Errorf("publishing every mail view printed %q with error %v", stderr, err)
+	}
+	if mine, _ := os.ReadFile(filepath.Join(dir, "resources", "views", "vendor", "mail", "button.html")); string(mine) != "mine" {
+		t.Errorf("vendor:publish replaced the application's copy with %q", mine)
+	}
+
+	if _, _, err := runCommand(t, app, "vendor:publish", "mail", "buton"); err == nil || err.Error() != "the `mail` namespace has no view named `buton`" {
+		t.Errorf("vendor:publish for a misspelled view returned %v", err)
+	}
+	if _, _, err := runCommand(t, app, "vendor:publish", "mial"); err == nil || !strings.Contains(err.Error(), "use one of auth, mail, pagination") {
+		t.Errorf("vendor:publish for a misspelled namespace returned %v", err)
+	}
+}

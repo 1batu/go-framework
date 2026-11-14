@@ -1,0 +1,10 @@
+{{template "mail::layout" .}}
+
+{{define "content"}}
+<h1>Verify your email address</h1>
+<p>Use the button below to verify the email address for your {{config.App.Name}} account.</p>
+{{template "mail::button" (dict "Label" "Verify email address" "URL" .URL)}}
+<p>This link expires in {{.Minutes}} minutes. If you didn't create an account, you can ignore this email.</p>
+{{end}}
+
+{{define "subcopy"}}{{template "auth::link-subcopy" .URL}}{{end}}

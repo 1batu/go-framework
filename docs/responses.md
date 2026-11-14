@@ -64,7 +64,7 @@ return web.HTML("<p>Your order has shipped.</p>")
 `web.HTML` sends the string as it is, so escape any value you put in it. For a whole page, return a [view](views.md), which escapes every value for you, or an [Inertia page](inertia.md), as the skeleton's welcome page does:
 
 ```go
-return web.View(views.PostsShow(post))
+return web.View("posts/show", post)
 ```
 
 <a name="created-and-no-content"></a>

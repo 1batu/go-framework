@@ -16,7 +16,6 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/a-h/templ"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
@@ -101,7 +100,7 @@ func TestMIMEHoldsTheBodiesAttachmentsAndInlineImages(t *testing.T) {
 		BCC(mail.Address{Email: "audit@acme.test"}).
 		Render(ctx, mail.Message{
 			Subject: "Invoice ✓",
-			View:    templ.Raw(`<p>Thanks</p><img src="cid:logo" alt="Acme">`),
+			HTML:    `<p>Thanks</p><img src="cid:logo" alt="Acme">`,
 			Headers: map[string]string{"List-Unsubscribe": "<https://acme.test/unsubscribe>"},
 			Attachments: []mail.Attachment{
 				mail.AttachData([]byte("a,b"), "report.csv"),
@@ -205,7 +204,7 @@ func TestAnEmailRoundTripsThroughJSON(t *testing.T) {
 	rendered, err := mailer("queuing").To(mail.Address{Name: "Taylor", Email: "taylor@laravel.com"}).BCC(mail.Address{Email: "audit@acme.test"}).
 		Render(context.Background(), mail.Message{
 			Subject: "Your contract",
-			View:    templ.Raw(`<p>Signed</p><img src="cid:logo" alt="">`),
+			HTML:    `<p>Signed</p><img src="cid:logo" alt="">`,
 			Headers: map[string]string{"List-Unsubscribe": "<https://acme.test/unsubscribe>"},
 			Tags:    map[string]string{"category": "contracts"},
 			Attachments: []mail.Attachment{

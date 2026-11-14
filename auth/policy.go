@@ -26,6 +26,12 @@ import (
 //	}
 type Ability[U any] func(user *U) error
 
+// Allowed reports whether the logged-in user may do what a decides, as
+// [Can] does. A view's can and cannot call it.
+func (a Ability[U]) Allowed(ctx context.Context) (bool, error) {
+	return Can(ctx, a)
+}
+
 // A GuestAbility is an [Ability] that decides for guests too, whom it
 // receives as nil.
 //
@@ -35,6 +41,12 @@ type Ability[U any] func(user *U) error
 //		}
 //	}
 type GuestAbility[U any] func(user *U) error
+
+// Allowed reports whether the logged-in user, or a guest, may do what a
+// decides, as [Can] does. A view's can and cannot call it.
+func (a GuestAbility[U]) Allowed(ctx context.Context) (bool, error) {
+	return Can(ctx, a)
+}
 
 // A Denial is an ability's answer that the user may not act. It responds
 // with its status, a 403 unless [DenyAsNotFound] or [DenyWithStatus] chose

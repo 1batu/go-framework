@@ -41,7 +41,7 @@ func Show(r *web.Request) *web.Response {
 
 	head.Merge(r, head.Head{Title: post.Title, Type: "article"})
 
-	return web.View(views.PostsShow(post))
+	return web.View("posts/show", post)
 }
 ```
 
@@ -53,40 +53,31 @@ The skeleton's Inertia root view already renders the head. If you write a layout
 <a name="in-views"></a>
 ### In views
 
-Render `view.Head` in your layout's `<head>`, after tags that are the same on every page, such as `charset` and `viewport`. A layout that takes a title may pass it along, and it renders through the [title template](#titles):
+Render `head` in your layout's `<head>`, after tags that are the same on every page, such as `charset` and `viewport`. A view may give it a title, which renders through the [title template](#titles):
 
-```templ
-// resources/views/layout.templ
+```html
+<!-- resources/views/layout.html -->
 
-package views
-
-import (
-	"github.com/laravel/go-framework/head"
-	"github.com/laravel/go-framework/view"
-)
-
-templ Layout(title string) {
-	<!DOCTYPE html>
-	<html lang="en">
-		<head>
-			<meta charset="utf-8"/>
-			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			@view.Head(head.Head{Title: title})
-			@view.Vite("resources/css/app.css")
-		</head>
-		<body>
-			{ children... }
-		</body>
-	</html>
-}
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        {{head}}
+        {{vite "resources/css/app.css"}}
+    </head>
+    <body>
+        {{block "content" .}}{{end}}
+    </body>
+</html>
 ```
 
-The head renders with the view, so call `head.Merge` before your handler returns. A `Head` given to `view.Head` wins over what your handler merged, so pass an empty title when the handler sets it.
+The head renders with the view, so call `head.Merge` before your handler returns. A title given to `head`, as in `{{head "Users"}}`, wins over what your handler merged.
 
 <a name="in-inertia-pages"></a>
 ### In Inertia pages
 
-The [root view](inertia.md#the-root-view) renders the head with `@page.Head`. Each page also carries its tags in a `head` prop, so Inertia's client can update them as the visitor navigates. The skeleton turns this on with the client's `serverHead` option, in `resources/js/app.tsx`:
+The [root view](inertia.md#the-root-view) renders the head with `{{.Head}}`. Each page also carries its tags in a `head` prop, so Inertia's client can update them as the visitor navigates. The skeleton turns this on with the client's `serverHead` option, in `resources/js/app.tsx`:
 
 ```ts
 createInertiaApp({
@@ -164,7 +155,7 @@ Error metadata wins over route and handler metadata. It applies to your [error v
 Some pages have metadata you know ahead of time, such as a contact page's title, or a robots rule for a whole admin area. Routes and route groups take a `head.Head` with `WithHead`, in your route file:
 
 ```go
-route.View("/contact", views.Contact()).WithHead(head.Head{Title: "Contact Us", Description: "Get in touch."})
+route.View("/contact", "contact", nil).WithHead(head.Head{Title: "Contact Us", Description: "Get in touch."})
 
 admin := route.Prefix("/admin").WithHead(head.Head{Robots: "noindex, nofollow", TitleTemplate: "%s · Admin"})
 admin.Get("/dashboard", dashboard.Show).WithHead(head.Head{Title: "Dashboard"})
@@ -207,7 +198,7 @@ func Show(r *web.Request) *web.Response {
 		head.Merge(r, head.Head{Robots: "noindex, nofollow"})
 	}
 
-	return web.View(views.PostsShow(post))
+	return web.View("posts/show", post)
 }
 ```
 
@@ -222,7 +213,7 @@ From lowest to highest, the layers are:
 2. The defaults.
 3. The route's groups, then the route.
 4. Every `head.Merge` call, in order.
-5. The `Head` that a layout gives `view.Head`.
+5. The title that a view gives `head`, as in `{{head "Users"}}`.
 6. On an error page, the status's text as the title, then the config's `Errors`.
 
 Each field of a higher layer that isn't empty wins, and lower layers keep their other fields. A route's description survives a handler that sets only the title. A layer's `Images` replace the lower layers' images, so a post's hero image doesn't sit next to the site's default image. `Meta` entries and `Links` replace the lower layers' entries with the same name, or the same `Rel` and `Hreflang`, and add to the rest.

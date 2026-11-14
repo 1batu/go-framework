@@ -12,6 +12,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/feature"
+	"github.com/laravel/go-framework/internal/views"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/queue"
@@ -20,8 +21,8 @@ import (
 )
 
 // A Package adds routes, middleware, assets, migrations, and commands to
-// the applications that install it. Its views are templ components that
-// its handlers render. An application installs a package by listing it in
+// the applications that install it. Its views are html/template files that
+// it embeds and adds with [Registrar.Views]. An application installs a package by listing it in
 // [Options.Packages]:
 //
 //	laravel.Options{
@@ -51,6 +52,7 @@ type Registrar struct {
 	migrations []db.Migration
 	seeders    []Seeder
 	assets     map[string]fs.FS
+	views      map[string]fs.FS
 	commands   []Command
 	channels   []func(channel *routing.Channels)
 	features   []feature.Definition
@@ -136,6 +138,19 @@ func (r *Registrar) Features(flags ...feature.Definition) {
 // overrides one with its own file in public/vendor/inspire.
 func (r *Registrar) Assets(namespace string, files fs.FS) {
 	r.namespace("assets", r.assets, namespace, files)
+}
+
+// Views adds the package's views, the html/template files of files, such
+// as an embed.FS, named with the namespace first: the package's
+// quote.html renders as web.View("inspire::quote", data). An application
+// replaces one with its own file in resources/views/vendor/inspire, such
+// as quote.html.
+func (r *Registrar) Views(namespace string, files fs.FS) {
+	if _, laravel := views.Namespaces()[namespace]; laravel {
+		r.problems = append(r.problems, fmt.Errorf("the views namespace %s is Laravel's: give the package's views a namespace of its own", namespace))
+		return
+	}
+	r.namespace("views", r.views, namespace, files)
 }
 
 // Commands adds commands that the application runs by name, as it runs
@@ -243,6 +258,7 @@ func register(packages []Package, env *config.Env, cfg *config.Config) (*Registr
 		env:    env,
 		cfg:    cfg,
 		assets: map[string]fs.FS{},
+		views:  map[string]fs.FS{},
 
 		queueConnections: map[string]queue.Connection{},
 	}

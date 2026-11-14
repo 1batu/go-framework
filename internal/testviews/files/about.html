@@ -1,0 +1,2 @@
+{{template "layout" .}}
+{{define "content"}}<p>About us, at {{url "/about"}}</p>{{with session "status"}}<div class="alert">{{.}}</div>{{end}}<p>Signed in as {{sharedUser}}</p>{{end}}

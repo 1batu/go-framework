@@ -42,6 +42,7 @@ func (a *App) commands(program string) []Command {
 		&makeCommandCommand{app: a},
 		&makeFactoryCommand{app: a},
 		&makeJobCommand{app: a},
+		&vendorPublishCommand{app: a},
 		&featurePurgeCommand{app: a},
 	}, slices.Concat(a.queueCommands(), a.scheduleCommands(), a.ownCommands)...)
 

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/a-h/templ"
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/cookie"
@@ -453,20 +452,20 @@ func describeErrors(errs []error) string {
 	return strings.Join(described, ", ")
 }
 
-// AssertRenders checks that the body is c, rendered the way the response's
-// view rendered: with the request's helpers, the context its middleware
-// gave it, and the same fragments. It checks the view and the data the
-// handler gave it in one assertion:
+// AssertRenders checks that the body is the view named name, rendered with
+// data the way the response's view rendered: with the request's helpers,
+// the context its middleware gave it, and the same fragments. It checks the
+// view and the data the handler gave it in one assertion:
 //
-//	client.Get("/posts/1").AssertRenders(views.PostsShow(post))
-func (res *Response) AssertRenders(c templ.Component) *Response {
+//	client.Get("/posts/1").AssertRenders("posts/show", post)
+func (res *Response) AssertRenders(name string, data any) *Response {
 	res.t.Helper()
 
 	if res.Request == nil {
 		res.fail("the handler isn't an application, so its view can't be rendered again")
 		return res
 	}
-	want, err := res.Request.Rerender(c)
+	want, err := res.Request.Rerender(name, data)
 	if errors.Is(err, web.ErrNoView) {
 		res.fail("the response rendered no view")
 		return res

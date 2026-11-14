@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html/template"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -91,6 +93,22 @@ type Options struct {
 	// Middleware changes the middleware the application runs. It receives
 	// Laravel's defaults.
 	Middleware func(m *Middleware, cfg *config.Config)
+	// Views are the application's views, the html/template files in
+	// resources/views, which the skeleton embeds as views.Files. A file's
+	// path without its extension names it, as in posts/show, and a file in
+	// vendor/mail replaces one of Laravel's mail components. In debug mode,
+	// views are read from resources/views on disk, so an edit shows
+	// without a restart.
+	Views fs.FS
+	// ViewFuncs returns the application's own functions for its views,
+	// which take ctx, the context of each render, from the closure:
+	//
+	//	ViewFuncs: func(ctx context.Context) template.FuncMap {
+	//		return template.FuncMap{"team": func() *models.Team { return shared.Team(ctx) }}
+	//	},
+	//
+	// A function of the same name as one of Laravel's replaces it.
+	ViewFuncs func(ctx context.Context) template.FuncMap
 	// Errors customizes how errors are reported and rendered.
 	Errors web.Errors
 	// Head is the head metadata every page starts from, such as a
@@ -253,6 +271,9 @@ type App struct {
 	seeders     []Seeder
 	drivers     []db.Driver
 	ownCommands []Command
+	// viewNamespaces are the views of Laravel and its packages, which
+	// vendor:publish copies.
+	viewNamespaces map[string]fs.FS
 
 	stop func()
 	// logs are the daily log channel's files, or nil.
@@ -375,7 +396,9 @@ func New(options Options) (*App, error) {
 	handler, routesErr := router.Handler()
 	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
-	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, options)
+	namespaces := viewNamespaces(packages.views)
+	appViews, viewsErr := newViews(cfg, namespaces, options)
+	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
 		Channels: slices.Concat(packages.notificationChannels, options.NotificationChannels),
@@ -388,7 +411,7 @@ func New(options Options) (*App, error) {
 	}
 	ticks := slices.Concat(packages.ticks, options.Ticks)
 	ticksErr := checkTicks(ticks)
-	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, mailErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -410,6 +433,7 @@ func New(options Options) (*App, error) {
 			Health:    health,
 			Routes:    router.Lookup,
 			AssetHash: router.AssetHash,
+			Views:     appViews,
 			Public:    public,
 			Stop:      stop,
 
@@ -435,10 +459,11 @@ func New(options Options) (*App, error) {
 		router: router,
 		root:   root,
 
-		migrations:  slices.Concat(packages.migrations, options.Migrations),
-		seeders:     seeders(packages.seeders, options.Seeders),
-		drivers:     options.Drivers,
-		ownCommands: ownCommands,
+		migrations:     slices.Concat(packages.migrations, options.Migrations),
+		seeders:        seeders(packages.seeders, options.Seeders),
+		drivers:        options.Drivers,
+		viewNamespaces: namespaces,
+		ownCommands:    ownCommands,
 
 		stop: sync.OnceFunc(func() { close(stop) }),
 		logs: logs,

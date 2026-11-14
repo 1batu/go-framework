@@ -11,8 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/a-h/templ"
 )
 
 // Stream returns a response that is sent as it's made, such as an AI model's
@@ -170,8 +168,8 @@ type Event struct {
 	// is named update, which the @laravel/stream hooks listen for.
 	Name string
 	// Data is the event's payload. A string or a []byte is sent as it is,
-	// a view, a templ component, is rendered as HTML with the request's
-	// helpers, and anything else is sent as JSON.
+	// a [Partial] is rendered as HTML with the request's view functions,
+	// and anything else is sent as JSON.
 	Data any
 	// ID sets the browser's last event ID, which it sends back when it
 	// reconnects.
@@ -329,8 +327,8 @@ func (e Event) encode(r *Request) (string, error) {
 		data = value
 	case []byte:
 		data = string(value)
-	case templ.Component:
-		html, err := r.renderView(value)
+	case Partial:
+		html, err := r.renderView(value.View, value.Data)
 		if err != nil {
 			return "", fmt.Errorf("web: rendering an event's view: %w", err)
 		}

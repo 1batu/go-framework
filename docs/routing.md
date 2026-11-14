@@ -140,13 +140,13 @@ When a path has routes but none for the request's method, Laravel answers with a
 <a name="csrf-protection"></a>
 ### CSRF protection
 
-Any HTML form that posts to a route in `routes/web.go` should include a CSRF token field, so Laravel can tell a request from your own pages apart from one that another site forged. In a [view](views.md), `view.CSRFField` writes the field:
+Any HTML form that posts to a route in `routes/web.go` should include a CSRF token field, so Laravel can tell a request from your own pages apart from one that another site forged. In a [view](views.md), `csrfField` writes the field:
 
-```templ
+```html
 <form method="POST" action="/profile">
-	@view.CSRFField()
+    {{csrfField}}
 
-	...
+    ...
 </form>
 ```
 
@@ -175,7 +175,7 @@ route.Redirect("/u/{user}", "/users/{user}/profile")
 When a route only shows a page, you don't need a handler. `View` renders a [view](views.md), and `Inertia` renders an [Inertia page component](inertia.md), each with no data of its own:
 
 ```go
-route.View("/about", views.About())
+route.View("/about", "about", nil)
 
 route.Inertia("/pricing", "Pricing")
 ```
@@ -602,12 +602,12 @@ Before the fallback, Laravel looks in your application's `public` directory, so 
 
 HTML forms can only send `GET` and `POST`. To reach a `PUT`, `PATCH`, or `DELETE` route from a form, send a `POST` with a hidden `_method` field that names the method:
 
-```templ
+```html
 <form action="/photos/7" method="POST">
-	@view.MethodField("DELETE")
-	@view.CSRFField()
+    {{methodField "DELETE"}}
+    {{csrfField}}
 
-	<button>Delete photo</button>
+    <button>Delete photo</button>
 </form>
 ```
 

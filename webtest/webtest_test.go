@@ -239,9 +239,11 @@ func TestAssertInertiaNeedsThePagesFile(t *testing.T) {
 	cfg.App.BasePath = base
 	pages := func(t testing.TB) *webtest.Client {
 		return laraveltest.New(t, laravel.Options{
-			Config: cfg,
+			Config:    cfg,
+			Views:     testviews.Files,
+			ViewFuncs: testviews.Funcs,
 			Middleware: func(m *laravel.Middleware, _ *config.Config) {
-				m.Web.Append(inertia.Middleware{RootView: testviews.Root})
+				m.Web.Append(inertia.Middleware{})
 			},
 			Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 				route.Inertia("/users/1", "Users/Show")

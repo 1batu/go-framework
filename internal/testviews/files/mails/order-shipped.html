@@ -1,0 +1,8 @@
+{{template "mail::layout" .}}
+{{define "content"}}
+<h1>Your order shipped</h1>
+<p>Order #{{.ID}} is on its way.</p>
+{{template "mail::panel" (render "eta" .)}}
+{{template "mail::button" (dict "Label" "Track your order" "URL" (url (print "/orders/" .ID "/track")))}}
+{{end}}
+{{define "eta"}}Arriving {{.ETA}}{{end}}

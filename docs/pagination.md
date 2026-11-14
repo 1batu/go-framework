@@ -379,28 +379,23 @@ See [Inertia's infinite scroll docs](https://inertiajs.com/docs/v3/data-props/in
 <a name="rendering-links-in-views"></a>
 ### Rendering links in views
 
-In a [view](views.md), take the paginator as a parameter, and render its links with `view.Links`. It renders numbered links styled with Tailwind, with **Previous** and **Next** at either end, and nothing when every item fits on one page:
+In a [view](views.md), give the paginator as the view's data, and render its links with Laravel's `pagination::links` view. It renders numbered links styled with Tailwind, with **Previous** and **Next** at either end, and nothing when every item fits on one page:
 
-```templ
-package views
-
-import (
-	"github.com/laravel/go-framework/pagination"
-	"github.com/laravel/go-framework/view"
-
-	"app/models"
-)
-
-templ PostsIndex(posts *pagination.Paginator[models.Post]) {
-	for _, post := range posts.Items() {
-		<article>{ post.Title }</article>
-	}
-
-	@view.Links(posts)
-}
+```go
+return web.View("posts/index", posts)
 ```
 
-`view.SimpleLinks` renders only **Previous** and **Next**, and suits every paginator, including one from [`SimplePaginate`](#paginating-query-results) or [`CursorPaginate`](#cursor-pagination), which doesn't count its pages.
+```html
+<!-- resources/views/posts/index.html -->
+
+{{range .Items}}
+    <article>{{.Title}}</article>
+{{end}}
+
+{{template "pagination::links" .}}
+```
+
+`pagination::simple` renders only **Previous** and **Next**, and suits every paginator, including one from [`SimplePaginate`](#paginating-query-results) or [`CursorPaginate`](#cursor-pagination), which doesn't count its pages.
 
 Tailwind generates only the classes it finds in your own files, so the skeleton's `resources/css/app.css` names the classes that these links use. If your application started without it, add this line, or the links render unstyled:
 
@@ -410,35 +405,23 @@ Tailwind generates only the classes it finds in your own files, so the skeleton'
 
 For markup of your own, link to the pages around the current one with the paginator's `PreviousPageURL` and `NextPageURL` methods, which return `""` at either end:
 
-```templ
-templ PostsIndex(posts *pagination.Paginator[models.Post]) {
-	for _, post := range posts.Items() {
-		<article>{ post.Title }</article>
-	}
-
-	<nav>
-		if url := posts.PreviousPageURL(); url != "" {
-			<a href={ templ.SafeURL(url) } rel="prev">Previous</a>
-		}
-		<span>Page { posts.CurrentPage() } of { posts.LastPage() }</span>
-		if url := posts.NextPageURL(); url != "" {
-			<a href={ templ.SafeURL(url) } rel="next">Next</a>
-		}
-	</nav>
-}
+```html
+<nav>
+    {{with .PreviousPageURL}}<a href="{{.}}" rel="prev">Previous</a>{{end}}
+    <span>Page {{.CurrentPage}} of {{.LastPage}}</span>
+    {{with .NextPageURL}}<a href="{{.}}" rel="next">Next</a>{{end}}
+</nav>
 ```
 
-For numbered links, loop over `posts.Links()`. Each link has a `URL`, a `Label`, a `Page`, and `Active`. The labels are text, such as `« Previous`, `2`, and `Next »`, and a gap's label is `...`:
+To change the links in every view, copy Laravel's into your application with `go run . vendor:publish pagination`, and edit `resources/views/vendor/pagination/link.html`.
 
-```templ
+For numbered links, loop over `.Links`. Each link has a `URL`, a `Label`, a `Page`, and `Active`. The labels are text, such as `« Previous`, `2`, and `Next »`, and a gap's label is `...`:
+
+```html
 <nav>
-	for _, link := range posts.Links() {
-		if link.URL == "" {
-			<span>{ link.Label }</span>
-		} else {
-			<a href={ templ.SafeURL(link.URL) } class={ templ.KV("active", link.Active) }>{ link.Label }</a>
-		}
-	}
+    {{range .Links}}
+        {{if .URL}}<a href="{{.URL}}" class="{{if .Active}}active{{end}}">{{.Label}}</a>{{else}}<span>{{.Label}}</span>{{end}}
+    {{end}}
 </nav>
 ```
 

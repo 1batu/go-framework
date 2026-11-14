@@ -1,0 +1,51 @@
+package laravel
+
+import (
+	"context"
+	"html/template"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/views"
+	"github.com/laravel/go-framework/internal/viewset"
+	"github.com/laravel/go-framework/view"
+)
+
+// viewNamespaces returns the views of Laravel and its packages, by
+// namespace.
+func viewNamespaces(packages map[string]fs.FS) map[string]fs.FS {
+	namespaces := views.Namespaces()
+	maps.Copy(namespaces, packages)
+
+	return namespaces
+}
+
+// newViews parses the application's views with those of Laravel and its
+// packages. In debug mode, the application's views are read from
+// resources/views on disk when it's there, and read again when they change,
+// so an edit shows without a restart.
+func newViews(cfg *config.Config, namespaces map[string]fs.FS, options Options) (*viewset.Set, error) {
+	app, reload := options.Views, false
+	if dir := filepath.Join(cfg.App.BasePath, "resources", "views"); cfg.App.Debug && app != nil {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			app, reload = os.DirFS(dir), true
+		}
+	}
+
+	return viewset.New(viewset.Options{
+		Namespaces: namespaces,
+		App:        app,
+		Reload:     reload,
+		Funcs: func(ctx context.Context) template.FuncMap {
+			funcs := view.Funcs(ctx)
+			if options.ViewFuncs != nil {
+				maps.Copy(funcs, options.ViewFuncs(ctx))
+			}
+
+			return funcs
+		},
+	})
+}

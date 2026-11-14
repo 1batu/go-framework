@@ -129,7 +129,7 @@ func Show(r *web.Request) *web.Response {
 		return web.JSON(user)
 	}
 
-	return web.View(views.UsersShow(user))
+	return web.View("users/show", user)
 }
 ```
 

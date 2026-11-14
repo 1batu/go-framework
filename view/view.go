@@ -1,45 +1,43 @@
-// Package view holds Laravel's helpers for views, which are templ
-// components. Each helper reads the request the view renders for from the
-// context that templ gives every component as ctx:
+// Package view renders views, which are html/template files in
+// resources/views, and holds the functions that Laravel gives every view.
+// Each function reads what it needs, such as the request, from the context
+// of the render, so a view calls it without passing anything along:
 //
-//	templ Create(post models.Post) {
-//		<form method="POST" action={ urls.Route(ctx, "posts.update", "post", post.ID) }>
-//			@view.CSRFField()
-//			@view.MethodField("PUT")
-//			<input name="title" value={ view.Old(ctx, "title", post.Title) }/>
-//			if message := view.Error(ctx, "title"); message != "" {
-//				<p class="error">{ message }</p>
-//			}
-//		</form>
-//	}
+//	<form method="POST" action="{{route "posts.update" "post" .Post.ID}}">
+//		{{csrfField}}
+//		{{methodField "PUT"}}
+//		<input name="title" value="{{old "title" .Post.Title}}">
+//		{{with error "title"}}<p class="error">{{.}}</p>{{end}}
+//	</form>
 //
-// The helpers that read the request, such as CSRFField and Old, work in
-// components that web.View renders, and that Render renders with a
-// request. A mail view, or a view that a job renders, has no request, so
-// they panic in it. Vite, ViteReactRefresh, and VendorAsset need only the
-// application, so they work in any view. Any view may build URLs with
-// package urls, as in the example above, and read the configuration with
-// config.From(ctx).
+// The functions that read the request, such as csrfField and old, work in
+// views that web.View renders, and that Render renders with a request. A
+// mail view, or a view that a job renders, has no request, so they fail in
+// it. vite, viteAsset, and vendorAsset need only the application, so they
+// work in any view. Any view may build URLs with route and url, and read
+// the configuration with config.
 package view
 
 import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
+	"html/template"
 	"log/slog"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
-
-	"github.com/a-h/templ"
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/viewrequest"
+	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
@@ -47,11 +45,76 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
+// Render renders the view named name with data and returns its HTML, such
+// as to save a copy of a report. In a handler, pass r, and the view's
+// functions read the request. With another context, such as a job's, the
+// view renders as a mail view does: route and config work, and the
+// functions that read the request fail.
+func Render(ctx context.Context, name string, data any) ([]byte, error) {
+	views := scope.Get[interface{ Views() web.Views }](ctx, "view.Render").Views()
+	if r, ok := ctx.(*web.Request); ok {
+		ctx = viewrequest.With(r.Context(), r)
+	}
+
+	var html bytes.Buffer
+	if err := views.Render(ctx, &html, name, data); err != nil {
+		return nil, err
+	}
+
+	return html.Bytes(), nil
+}
+
+// Funcs returns the functions Laravel gives every view, bound to ctx, the
+// context of the render. The application calls it for each set of views it
+// parses.
+func Funcs(ctx context.Context) template.FuncMap {
+	return template.FuncMap{
+		"config": func() *config.Config { return config.From(ctx) },
+		"route": func(name string, params ...any) (string, error) {
+			return urls.Route(ctx, name, params...)
+		},
+		"url":         func(path string) string { return urls.To(ctx, path) },
+		"vendorAsset": func(namespace, name string) string { return VendorAsset(ctx, namespace, name) },
+		"vite":        func(entries ...string) (template.HTML, error) { return viteTags(ctx, entries) },
+		"viteAsset":   func(path string) (string, error) { return viteAsset(ctx, path) },
+		"viteReactRefresh": func() template.HTML {
+			return vite.From(ctx).ReactRefresh()
+		},
+		"head":        func(title ...string) (template.HTML, error) { return headTags(ctx, title) },
+		"csrfToken":   func() string { return csrfToken(ctx, "csrfToken") },
+		"csrfField":   func() template.HTML { return csrfField(ctx) },
+		"methodField": methodField,
+		"old":         func(field string, fallback ...any) string { return old(ctx, field, fallback...) },
+		"selected": func(field string, value, current any) bool {
+			return chosen(ctx, "selected", field, value, current)
+		},
+		"checked": func(field string, value, current any) bool {
+			return chosen(ctx, "checked", field, value, current)
+		},
+		"error":   func(field string, bag ...string) string { return firstError(ctx, field, bag...) },
+		"errors":  func(bag ...string) validation.Errors { return fieldErrors(ctx, bag...) },
+		"session": func(key string) any { return sessionValue(ctx, key) },
+		"auth":    func() bool { return loggedIn(ctx, "auth") },
+		"guest":   func() bool { return !loggedIn(ctx, "guest") },
+		"user":    func() any { return user(ctx) },
+		"can":     func(ability any) (bool, error) { return can(ctx, "can", ability) },
+		"cannot": func(ability any) (bool, error) {
+			allowed, err := can(ctx, "cannot", ability)
+			return !allowed, err
+		},
+		"pageLinks": pageLinks,
+		"isText":    func() bool { return mail.IsText(ctx) },
+		"mso":       mso,
+		"json":      toJSON,
+		"merge":     merge,
+	}
+}
+
 // request returns the request ctx renders a view for.
 func request(ctx context.Context, helper string) *web.Request {
 	r, ok := viewrequest.From(ctx).(*web.Request)
 	if !ok {
-		panic(fmt.Sprintf("view: %s needs the request, but the component isn't rendering for one: render it with web.View, or view.Render with the request, and leave it out of mail views", helper))
+		panic(fmt.Sprintf("view: %s needs the request, but the view isn't rendering for one: render it with web.View, or view.Render with the request, and leave it out of mail views", helper))
 	}
 
 	return r
@@ -59,13 +122,12 @@ func request(ctx context.Context, helper string) *web.Request {
 
 // VendorAsset returns the URL of a file that a package serves, such as its
 // stylesheet, with a hash of the file so browsers fetch it again only when
-// it changes:
+// it changes, as a view's vendorAsset does:
 //
-//	<link rel="stylesheet" href={ view.VendorAsset(ctx, "inspire", "inspire.css") }/>
+//	link := view.VendorAsset(r, "inspire", "inspire.css")
 //
-// It works in any view whose ctx carries the application, including a mail
-// view, with URLs rooted at the request's host in a request and at
-// APP_URL elsewhere. A file that doesn't exist gets a URL without a hash.
+// URLs are rooted at the request's host in a request and at APP_URL
+// elsewhere. A file that doesn't exist gets a URL without a hash.
 func VendorAsset(ctx context.Context, namespace, name string) string {
 	name = strings.TrimPrefix(name, "/")
 	link := urls.To(ctx, "vendor/"+namespace+"/"+name)
@@ -79,28 +141,10 @@ func VendorAsset(ctx context.Context, namespace, name string) string {
 	return link
 }
 
-// Render renders a view and returns its HTML, such as to save a copy of a
-// report. In a handler, pass r, and the view's helpers read the request.
-// With another context, such as a job's, the view renders as a mail view
-// does: urls.Route and config.From work, and the helpers that read the
-// request panic.
-func Render(ctx context.Context, c templ.Component) ([]byte, error) {
-	if r, ok := ctx.(*web.Request); ok {
-		ctx = viewrequest.With(r.Context(), r)
-	}
-
-	var html bytes.Buffer
-	if err := c.Render(ctx, &html); err != nil {
-		return nil, err
-	}
-
-	return html.Bytes(), nil
-}
-
-// CSRFToken returns the session's CSRF token, for JavaScript that sends it
-// in an X-CSRF-TOKEN header. It's empty on a route without a session.
-func CSRFToken(ctx context.Context) string {
-	r := request(ctx, "CSRFToken")
+// csrfToken returns the session's CSRF token. It's empty on a route without
+// a session.
+func csrfToken(ctx context.Context, helper string) string {
+	r := request(ctx, helper)
 	if !r.HasSession() {
 		return ""
 	}
@@ -108,37 +152,27 @@ func CSRFToken(ctx context.Context) string {
 	return r.Session().Token()
 }
 
-// CSRFField renders the hidden _token field that a form posting to the
-// application needs. It renders nothing on a route without a session.
-func CSRFField() templ.Component {
-	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-		token := CSRFToken(ctx)
-		if token == "" {
-			return nil
-		}
-		_, err := io.WriteString(w, `<input type="hidden" name="_token" value="`+templ.EscapeString(token)+`" autocomplete="off">`)
+// csrfField renders the hidden _token field that a form posting to the
+// application needs, or nothing on a route without a session.
+func csrfField(ctx context.Context) template.HTML {
+	token := csrfToken(ctx, "csrfField")
+	if token == "" {
+		return ""
+	}
 
-		return err
-	})
+	return template.HTML(`<input type="hidden" name="_token" value="` + template.HTMLEscapeString(token) + `" autocomplete="off">`)
 }
 
-// MethodField renders the hidden _method field that makes a form's POST
+// methodField renders the hidden _method field that makes a form's POST
 // act as another method, such as PUT or DELETE.
-func MethodField(method string) templ.Component {
-	return templ.Raw(`<input type="hidden" name="_method" value="` + templ.EscapeString(method) + `">`)
+func methodField(method string) template.HTML {
+	return template.HTML(`<input type="hidden" name="_method" value="` + template.HTMLEscapeString(method) + `">`)
 }
 
-// Old returns the value the user submitted for a field before a failed
-// validation, or else the fallback, such as the value a model holds:
-//
-//	<input name="pages" value={ view.Old(ctx, "pages", book.Pages) }/>
-//
-// A field the user emptied stays empty rather than showing the fallback. The
-// fallback is displayed as fmt.Sprint shows it, and a nil pointer shows
-// nothing. Name a nested field with dots, as in address.city. Password
-// fields are never kept.
-func Old(ctx context.Context, field string, fallback ...any) string {
-	if value, ok := oldInput(ctx, "Old", field); ok {
+// old returns the value the user submitted for a field before a failed
+// validation, or else the fallback. A field the user emptied stays empty.
+func old(ctx context.Context, field string, fallback ...any) string {
+	if value, ok := oldInput(ctx, "old", field); ok {
 		return display(value)
 	}
 	if len(fallback) > 0 {
@@ -146,32 +180,6 @@ func Old(ctx context.Context, field string, fallback ...any) string {
 	}
 
 	return ""
-}
-
-// Selected reports whether an option's value is the field's choice: what the
-// user submitted before a failed validation, or else current, such as the
-// value a model holds. Use it for an <option>'s selected attribute:
-//
-//	<option value={ strconv.Itoa(rating) } selected?={ view.Selected(ctx, "rating", rating, book.Rating) }>{ rating }</option>
-//
-// Values match when they display the same, so the number 3 matches the
-// submitted text "3". When the choice is a list, such as a multiple select's,
-// any of its items may match.
-func Selected(ctx context.Context, field string, value, current any) bool {
-	return chosen(ctx, "Selected", field, value, current)
-}
-
-// Checked reports whether a checkbox or radio button is checked, as Selected
-// does for an option. For a single checkbox, current may be a bool:
-//
-//	<input type="hidden" name="published" value="0"/>
-//	<input type="checkbox" name="published" value="1" checked?={ view.Checked(ctx, "published", 1, post.Published) }/>
-//
-// A browser sends nothing for an unchecked box, so put a hidden field with
-// the same name before it, as above, to keep it unchecked after a failed
-// submission.
-func Checked(ctx context.Context, field string, value, current any) bool {
-	return chosen(ctx, "Checked", field, value, current)
 }
 
 // chosen reports whether value is the field's old input, or else current.
@@ -230,22 +238,19 @@ func display(value any) string {
 	return fmt.Sprint(value)
 }
 
-// Error returns a field's first validation error, or "" when it has none.
-// On a page with several forms, name the form's bag second.
-func Error(ctx context.Context, field string, bag ...string) string {
-	if messages := Errors(ctx, bag...).Messages(field); len(messages) > 0 {
+// firstError returns a field's first validation error, or "".
+func firstError(ctx context.Context, field string, bag ...string) string {
+	if messages := fieldErrors(ctx, bag...).Messages(field); len(messages) > 0 {
 		return messages[0]
 	}
 
 	return ""
 }
 
-// Errors returns every field's validation errors, from the default bag or
-// the one named, in the order the form declares its fields. They're the
-// errors the session flashed, or those a response gave the view with
-// web.Response.WithErrors.
-func Errors(ctx context.Context, bag ...string) validation.Errors {
-	r := request(ctx, "Errors")
+// fieldErrors returns every field's validation errors, from the default
+// bag or the one named, in the order the form declares its fields.
+func fieldErrors(ctx context.Context, bag ...string) validation.Errors {
+	r := request(ctx, "errors")
 	name := session.DefaultBag
 	if len(bag) > 0 {
 		name = cmp.Or(bag[0], session.DefaultBag)
@@ -261,88 +266,54 @@ func Errors(ctx context.Context, bag ...string) validation.Errors {
 	return r.Session().Errors(name)
 }
 
-// Session returns the session's value at key as a T, such as a flashed
-// status message. It reports false when the key is missing, its value isn't
-// a T, or the route has no session:
-//
-//	if status, ok := view.Session[string](ctx, "status"); ok {
-//		<div class="alert">{ status }</div>
-//	}
-func Session[T any](ctx context.Context, key string) (T, bool) {
-	r := request(ctx, "Session")
+// sessionValue returns the session's value at key, or nil.
+func sessionValue(ctx context.Context, key string) any {
+	r := request(ctx, "session")
 	if !r.HasSession() {
-		var zero T
-		return zero, false
+		return nil
+	}
+	value, _ := session.Value[any](r.Session(), key)
+
+	return value
+}
+
+// headTags renders the page's head metadata, with title over what the
+// routes and handlers merged.
+func headTags(ctx context.Context, title []string) (template.HTML, error) {
+	request(ctx, "head")
+	var above []head.Head
+	if len(title) > 0 {
+		above = append(above, head.Head{Title: title[0]})
+	}
+	tags, err := head.Render(ctx, above...)
+
+	return template.HTML(tags), err
+}
+
+// viteTags renders the tags that load Vite entry points. Without a build, it
+// renders a comment and logs a warning, so pages still render, as in tests.
+// While the development server runs in debug mode, the page also reloads
+// when the application restarts or a view changes.
+func viteTags(ctx context.Context, entries []string) (template.HTML, error) {
+	assets := vite.From(ctx)
+	tags, err := assets.Tags(entries...)
+	if errors.Is(err, vite.ErrNoManifest) {
+		slog.WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
+		tags = "<!-- Vite manifest not found -->"
+	} else if err != nil {
+		return "", err
 	}
 
-	return session.Value[T](r.Session(), key)
+	if _, hot := assets.HotURL(); hot && config.From(ctx).App.Debug {
+		tags += template.HTML(reload.Script(config.From(ctx).App.BasePath))
+	}
+
+	return tags, nil
 }
 
-// Head renders the page's head metadata: its title, description,
-// canonical link, and social tags. They come from the application's head
-// defaults, the route, what handlers merged with head.Merge, and then the
-// heads given here, such as a title that the layout takes:
-//
-//	templ Layout(title string) {
-//		<head>
-//			<meta charset="utf-8"/>
-//			@view.Head(head.Head{Title: title})
-//		</head>
-//	}
-//
-// The render fails when a title template doesn't hold %s once.
-func Head(above ...head.Head) templ.Component {
-	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-		request(ctx, "Head")
-		tags, err := head.Render(ctx, above...)
-		if err != nil {
-			return err
-		}
-		_, err = io.WriteString(w, tags)
-
-		return err
-	})
-}
-
-// Vite renders the tags that load Vite entry points: from the development
-// server while npm run dev runs, and otherwise from the build in
-// public/build. Without a build, it renders a comment and logs a warning,
-// so pages still render, as in tests.
-//
-// While the development server runs in debug mode, the page also reloads
-// when the application restarts, and when templ changes a view's text.
-func Vite(entries ...string) templ.Component {
-	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-		assets := vite.From(ctx)
-		tags, err := assets.Tags(entries...)
-		html := string(tags)
-		if errors.Is(err, vite.ErrNoManifest) {
-			slog.WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
-			html = "<!-- Vite manifest not found -->"
-		} else if err != nil {
-			return err
-		}
-
-		if _, hot := assets.HotURL(); hot && config.From(ctx).App.Debug {
-			html += reload.Script(config.From(ctx).App.BasePath)
-		}
-		_, err = io.WriteString(w, html)
-
-		return err
-	})
-}
-
-// ViteAsset returns the URL of a file that your Vite build processed, such
-// as an image, by its path in your application:
-//
-//	<img src={ view.ViteAsset(ctx, "resources/images/logo.png") } alt="Laravel"/>
-//
-// List the files in the assets option of laravel-vite-plugin. ViteAsset
-// returns an error, which fails the view, when the build doesn't have the
-// file. Without a build, it returns an empty URL and logs a warning, so
-// pages still render, as in tests. It works in any view whose ctx carries
-// the application.
-func ViteAsset(ctx context.Context, path string) (string, error) {
+// viteAsset returns the URL of a file that the Vite build processed. Without
+// a build, it returns an empty URL and logs a warning.
+func viteAsset(ctx context.Context, path string) (string, error) {
 	url, err := vite.From(ctx).Asset(path)
 	if errors.Is(err, vite.ErrNoManifest) {
 		slog.WarnContext(ctx, "Vite has no build, so the asset has no URL: run npm run build, or npm run dev", "asset", path, "error", err)
@@ -353,32 +324,30 @@ func ViteAsset(ctx context.Context, path string) (string, error) {
 	return url, err
 }
 
-// ViteReactRefresh renders React Fast Refresh's preamble while Vite's
-// development server runs, and nothing otherwise. Place it before Vite.
-func ViteReactRefresh() templ.Component {
-	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-		_, err := io.WriteString(w, string(vite.From(ctx).ReactRefresh()))
-
-		return err
-	})
+// mso wraps markup for Outlook on Windows in a conditional comment, which
+// other mail clients skip. html/template drops the comments a view writes,
+// so a view writes them with mso instead. The markup is written as it is,
+// so give it only the view's own text, never data.
+func mso(markup string) template.HTML {
+	return template.HTML("<!--[if mso]>" + markup + "<![endif]-->")
 }
 
-// Merge returns a component's attributes with its defaults: the class and
+// toJSON encodes value as JSON, for an attribute that a script reads, such
+// as Alpine's x-data.
+func toJSON(value any) (string, error) {
+	encoded, err := json.Marshal(value)
+
+	return string(encoded), err
+}
+
+// merge renders a component's attributes with its defaults: the class and
 // style it's given add to the defaults, and any other attribute replaces
-// its default. Spread the result on the component's element:
-//
-//	templ Button(attrs templ.Attributes) {
-//		<button { view.Merge(attrs, templ.Attributes{"type": "button", "class": "btn"})... }>
-//			{ children... }
-//		</button>
-//	}
-//
-// A true value renders the attribute's bare name, as in disabled, and
-// false leaves it out.
-func Merge(attrs, defaults templ.Attributes) templ.Attributes {
-	merged := templ.Attributes{}
-	for name, value := range defaults {
-		merged[name] = value
+// its default. A true value renders the attribute's bare name, as in
+// disabled, and false leaves it out. Values are escaped.
+func merge(attrs, defaults map[string]any) template.HTMLAttr {
+	merged := maps.Clone(defaults)
+	if merged == nil {
+		merged = map[string]any{}
 	}
 	for name, value := range attrs {
 		if def, ok := merged[name]; ok && (name == "class" || name == "style") {
@@ -392,5 +361,17 @@ func Merge(attrs, defaults templ.Attributes) templ.Attributes {
 		merged[name] = value
 	}
 
-	return merged
+	var rendered []string
+	for _, name := range slices.Sorted(maps.Keys(merged)) {
+		switch value := merged[name].(type) {
+		case bool:
+			if value {
+				rendered = append(rendered, template.HTMLEscapeString(name))
+			}
+		default:
+			rendered = append(rendered, template.HTMLEscapeString(name)+`="`+template.HTMLEscapeString(fmt.Sprint(value))+`"`)
+		}
+	}
+
+	return template.HTMLAttr(strings.Join(rendered, " "))
 }

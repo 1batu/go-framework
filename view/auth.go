@@ -2,78 +2,44 @@ package view
 
 import (
 	"context"
-	"io"
+	"fmt"
 	"reflect"
 
-	"github.com/a-h/templ"
-
-	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/internal/authguard"
 )
 
-// Auth renders what it wraps only for a logged-in user:
-//
-//	@view.Auth() {
-//		<a href={ urls.Route(ctx, "dashboard") }>Dashboard</a>
-//	}
-func Auth() templ.Component {
-	return when("Auth", func(ctx context.Context) (bool, error) { return loggedIn(ctx), nil })
-}
-
-// Guest renders what it wraps only for a guest:
-//
-//	@view.Guest() {
-//		<a href={ urls.Route(ctx, "login") }>Log in</a>
-//	}
-func Guest() templ.Component {
-	return when("Guest", func(ctx context.Context) (bool, error) { return !loggedIn(ctx), nil })
-}
-
-// Can renders what it wraps only when the logged-in user may do what the
-// ability decides, as auth.Can reports:
-//
-//	@view.Can(policies.UpdatePost(&post)) {
-//		<a href={ urls.Route(ctx, "posts.edit", "post", post.ID) }>Edit</a>
-//	}
-//
-// An ability that fails, such as with a failed query, fails the render.
-func Can[U any, A ~func(user *U) error](ability A) templ.Component {
-	return when("Can", func(ctx context.Context) (bool, error) {
-		return auth.Can(ctx, ability)
-	})
-}
-
-// Cannot renders what it wraps only when the logged-in user may not do what
-// the ability decides.
-func Cannot[U any, A ~func(user *U) error](ability A) templ.Component {
-	return when("Cannot", func(ctx context.Context) (bool, error) {
-		allowed, err := auth.Can(ctx, ability)
-
-		return !allowed, err
-	})
-}
-
-// when renders the component's children when show reports true.
-func when(helper string, show func(ctx context.Context) (bool, error)) templ.Component {
-	return templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-		request(ctx, helper)
-		ok, err := show(ctx)
-		if err != nil || !ok {
-			return err
-		}
-
-		return templ.GetChildren(ctx).Render(templ.ClearChildren(ctx), w)
-	})
-}
-
 // loggedIn reports whether the request has a logged-in user, without
 // naming the user's type.
-func loggedIn(ctx context.Context) bool {
-	g := authguard.Find(ctx)
-	if g == nil {
-		return false
-	}
-	user := reflect.ValueOf(g.User())
+func loggedIn(ctx context.Context, helper string) bool {
+	request(ctx, helper)
+	user := reflect.ValueOf(user(ctx))
 
 	return user.IsValid() && !user.IsNil()
+}
+
+// user returns the logged-in user, a *U, or nil for a guest.
+func user(ctx context.Context) any {
+	g := authguard.Find(ctx)
+	if g == nil {
+		return nil
+	}
+	if u := g.User(); !reflect.ValueOf(u).IsNil() {
+		return u
+	}
+
+	return nil
+}
+
+// can reports whether the logged-in user may do what an auth.Ability or
+// auth.GuestAbility decides.
+func can(ctx context.Context, helper string, ability any) (bool, error) {
+	request(ctx, helper)
+	a, ok := ability.(interface {
+		Allowed(ctx context.Context) (bool, error)
+	})
+	if !ok {
+		return false, fmt.Errorf("view: %s takes an auth.Ability or an auth.GuestAbility, such as a policy returns, not a %T", helper, ability)
+	}
+
+	return a.Allowed(ctx)
 }

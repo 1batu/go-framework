@@ -12,8 +12,9 @@
     - [The message](#the-message)
 - [Mail views](#mail-views)
     - [Mail components](#mail-components)
+    - [Outlook](#outlook)
     - [Plain text versions](#plain-text-versions)
-    - [Customizing the layout](#customizing-the-layout)
+    - [Customizing the layout and components](#customizing-the-layout)
     - [Previewing mail](#previewing-mail)
 - [Sending mail](#sending-mail)
     - [Recipients](#recipients)
@@ -28,7 +29,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most applications email their users, such as an order confirmation when an order ships or a link that resets a forgotten password. With package `mail`, you describe each kind of email as a mailable, a type whose `Build` method returns the message to send, with a [templ](views.md) view as its body. Then you send it through Resend, Amazon SES, an SMTP server, or a transport of your own.
+Most applications email their users, such as an order confirmation when an order ships or a link that resets a forgotten password. With package `mail`, you describe each kind of email as a mailable, a type whose `Build` method returns the message to send, with a [view](views.md) as its body. Then you send it through Resend, Amazon SES, an SMTP server, or a transport of your own.
 
 Laravel renders the view, generates a plain text version of it, and hands the email to the mailer's transport. Name the recipients with `mail.To`, and send with the `ctx` you have: `r` in a handler, or the `ctx` that a job or command received:
 
@@ -158,7 +159,7 @@ The failover mailer logs a warning each time a mailer fails, and moves on to the
 <a name="writing-mailables"></a>
 ## Writing mailables
 
-A mailable is a type that describes one kind of email. Keep your mailables, and the views they render, in a package such as `app/mails`. Say your application has an `Order` [model](models.md). This mailable is the email a customer gets when their order ships:
+A mailable is a type that describes one kind of email. Keep your mailables in a package such as `app/mails`, and the views they render in `resources/views/mails`. Say your application has an `Order` [model](models.md). This mailable is the email a customer gets when their order ships:
 
 ```go
 // mails/order_shipped.go
@@ -179,12 +180,13 @@ type OrderShipped struct {
 func (m OrderShipped) Build() mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Order #%d has shipped", m.Order.ID),
-		View:    orderShipped(m.Order),
+		View:    "mails/order-shipped",
+		Data:    m.Order,
 	}
 }
 ```
 
-`orderShipped` is the email's view, a templ component in the same package, which [Mail views](#mail-views) shows. Only its mailable renders it, so it may stay unexported.
+`mails/order-shipped` names the email's view, `resources/views/mails/order-shipped.html`, which [Mail views](#mail-views) shows, and `Data` is what the view displays.
 
 The mailable's fields are what the email needs to know, so the code that sends it fills them in. Build runs when you send, so a field set from the database shows the data as it is then.
 
@@ -199,7 +201,10 @@ The mailable's fields are what the email needs to know, so the code that sends i
 | `ReplyTo` | Addresses that replies go to. |
 | `To`, `CC`, `BCC` | Recipients, added to those the code that sends names. |
 | `Subject` | The subject. |
-| `View` | The HTML body, a templ component. Laravel generates the text body from it too. |
+| `View` | The name of the view that renders the HTML body, such as `mails/order-shipped`. Laravel generates the text body from it too. |
+| `Data` | What `View` and `TextView` display. |
+| `TextView` | The name of a [`.txt` view](#plain-text-versions) that renders the text body, in place of the generated one. |
+| `HTML` | An HTML body you built yourself, such as with a Markdown renderer, for an email without a `View`. |
 | `Text` | The plain text body, in place of the generated one. With `Text` and no `View`, the email has only a text body. |
 | `Attachments` | [Files to attach](#attachments). |
 | `Inline` | [Images that the HTML shows](#inline-images), by content ID. |
@@ -219,52 +224,68 @@ err := mail.To(mail.Address{Email: "ops@example.com"}).Send(ctx, mail.Message{
 <a name="mail-views"></a>
 ## Mail views
 
-A mail view is an ordinary templ component. Wrap its body in `mail.Layout` to give it Laravel's email frame: a header that shows your logo or `APP_NAME` and links to `APP_URL`, and a footer:
+A mail view is an `html/template` file in `resources/views`, like any other [view](views.md). It renders Laravel's email frame with `{{template "mail::layout" .}}`, and fills the frame's `content` block with its body. The frame has a header that shows your logo or `APP_NAME` and links to `APP_URL`, and a footer:
 
-```templ
-// mails/order_shipped.templ
-package mails
+```html
+<!-- resources/views/mails/order-shipped.html -->
 
-import (
-	"strconv"
+{{template "mail::layout" .}}
 
-	"github.com/laravel/go-framework/mail"
-	"github.com/laravel/go-framework/urls"
+{{define "content"}}
+<h1>Your order shipped</h1>
+<p>Order #{{.ID}} is on its way.</p>
+{{template "mail::panel" (render "eta" .)}}
+{{template "mail::button" (dict "Label" "Track your order" "URL" (route "orders.show" "order" .ID))}}
+{{end}}
 
-	"app/models"
-)
-
-templ orderShipped(order models.Order) {
-	@mail.Layout() {
-		<h1>Your order shipped</h1>
-		<p>Order #{ strconv.FormatInt(order.ID, 10) } is on its way.</p>
-		@mail.Panel() {
-			Arriving { order.ETA }
-		}
-		if link, err := urls.Route(ctx, "orders.show", "order", order.ID); err == nil {
-			@mail.Button("Track your order", link)
-		}
-	}
-}
+{{define "eta"}}Arriving {{.ETA}}{{end}}
 ```
 
-Mail views render without a request, since email often sends from a job or a command. `urls.Route` and `urls.To` work in them, with URLs rooted at `APP_URL` even when a handler sends the email, and so does `config.From(ctx)`. `view.VendorAsset` works too, so a package's mail may link its own images. The helpers that read the request, such as `view.Old` and `view.CSRFField`, panic in a mail view.
+The mailable's `Data` is the view's `.`, here the order. Each email renders from a set of its own, so another email's `content` block never shows in this one.
+
+Mail views render without a request, since email often sends from a job or a command. `route` and `url` work in them, with URLs rooted at `APP_URL` even when a handler sends the email, and so does `config`. `vendorAsset` works too, so a package's mail may link its own images. The functions that read the request, such as `old` and `csrfField`, fail the render in a mail view.
 
 To show your logo in the header, set `MAIL_LOGO_URL` to a public URL. Use a PNG 64 pixels tall and at most 400 pixels wide, because Gmail and Outlook don't show SVG images.
 
 <a name="mail-components"></a>
 ### Mail components
 
-Package `mail` holds components for the parts most emails share:
+Laravel's `mail` views hold components for the parts most emails share. A component takes one value, so give the button its settings with `dict`, and give the components that wrap content a block of your own, rendered with `render`:
 
 | Component | Shows |
 | --- | --- |
-| `@mail.Button(label, url)` | A link styled as a button. Pass a `mail.ButtonStyle{Secondary: true}` for a white button with a border, or `Align: "center"` or `"right"` to move it. |
-| `@mail.Panel() { ... }` | A box that sets its content apart. |
-| `@mail.Table() { ... }` | A wrapper for an HTML `<table>`, which the layout styles as a data table. |
-| `@mail.Subcopy() { ... }` | Fine print below the body, for the layout's `Subcopy`. |
-| `@mail.Header(name, url, logo)` | The header row that `mail.Layout` shows. |
-| `@mail.Footer() { ... }` | The footer that `mail.Layout` shows. |
+| `{{template "mail::button" (dict "Label" "Pay" "URL" .URL)}}` | A link styled as a button. Add `"Secondary" true` for a white button with a border, or `"Align" "center"` or `"right"` to move it. |
+| `{{template "mail::panel" (render "eta" .)}}` | A box that sets its content apart. |
+| `{{template "mail::table" (render "items" .)}}` | A wrapper for an HTML `<table>`, which the layout styles as a data table. |
+| `{{template "mail::subcopy" (render "link" .)}}` | Fine print below the body, for the layout's `subcopy` block. |
+| `{{template "mail::header"}}` | The header row that the layout shows. |
+| `{{template "mail::footer" "Acme Inc."}}` | The footer that the layout shows. |
+
+`render` runs one of the view's own `{{define}}` blocks and returns its HTML, escaped as the block's markup requires, so a table's rows may loop over your data:
+
+```html
+{{template "mail::table" (render "items" .)}}
+
+{{define "items"}}
+<table>
+<tr><th>Item</th><th>Qty</th><th>Amount</th></tr>
+{{range .Items}}<tr><td>{{.Name}}</td><td>{{.Qty}}</td><td>{{.Amount}}</td></tr>{{end}}
+</table>
+{{end}}
+```
+
+<a name="outlook"></a>
+### Outlook
+
+Outlook on Windows draws email with Word, so emails often give it markup of its own in conditional comments, such as a fixed-width table. `html/template` drops every comment a view writes, so write them with `mso`, which wraps your markup in `<!--[if mso]>` and `<![endif]-->`:
+
+```html
+{{mso `<table width="560"><tr><td>`}}
+<p>Only Outlook sees the table around this paragraph.</p>
+{{mso `</td></tr></table>`}}
+```
+
+`mso` writes its markup as it is, without escaping, so give it only text you write in the view, never data. The layout already sets Outlook's DPI this way.
 
 <a name="plain-text-versions"></a>
 ### Plain text versions
@@ -286,48 +307,51 @@ Track your order: https://acme.test/orders/42
 © Acme. All rights reserved.
 ```
 
-Laravel renders the view a second time to make the text, and `mail.IsText(ctx)` is true during that render, so your own views may leave out markup that has no place in text:
+Laravel renders the view a second time to make the text, and `isText` is true during that render, so your own views may leave out markup that has no place in text:
 
-```templ
-if !mail.IsText(ctx) {
-	<img src="https://acme.test/images/hero.png" alt=""/>
-}
+```html
+{{if not isText}}<img src="https://acme.test/images/hero.png" alt="">{{end}}
 ```
 
-To write the text body yourself, set the message's `Text`.
+To write the text body yourself, add a `.txt` view with the same name, `resources/views/mails/order-shipped.txt`, and set the message's `TextView`. `text/template` renders it, which escapes nothing, so `&` and `<` show as they are:
+
+```text
+Your order #{{.ID}} shipped, and arrives {{.ETA}}.
+
+Track it at {{route "orders.show" "order" .ID}}
+```
+
+For a text body that needs no view, set the message's `Text`.
 
 <a name="customizing-the-layout"></a>
-### Customizing the layout
+<a name="customizing-mail-components"></a>
+### Customizing the layout and components
 
-To give every email the same footer, fine print, or extra CSS, write a layout of your own around `mail.CustomLayout`. Each part of its `mail.Frame` that you set replaces Laravel's:
+To change one part of the frame for one email, define the layout's block of that name in the email's view. The layout has `head`, for tags such as a `<style>` block, `header`, `subcopy`, for fine print above the footer, and `footer`:
 
-```templ
-// mails/layout.templ
-package mails
+```html
+{{define "footer"}}{{template "mail::footer" (render "preferences" .)}}{{end}}
 
-import (
-	"github.com/laravel/go-framework/mail"
-	"github.com/laravel/go-framework/urls"
-)
-
-templ layout() {
-	@mail.CustomLayout(mail.Frame{Footer: footer(), Head: head()}) {
-		{ children... }
-	}
-}
-
-templ footer() {
-	@mail.Footer() {
-		Acme Inc. · <a href={ templ.SafeURL(urls.To(ctx, "/settings/email")) }>Email preferences</a>
-	}
-}
-
-templ head() {
-	<style>.content h1 { font-size: 20px; }</style>
-}
+{{define "preferences"}}Acme Inc. · <a href="{{url "/settings/email"}}">Email preferences</a>{{end}}
 ```
 
-Then wrap your views in `@layout()` in place of `@mail.Layout()`. The generated text body uses your parts too. CSS in `Head` may restyle headings, paragraphs, links, lists, and tables. It can't change the components' colors, because some mail clients ignore `<style>` blocks, so the components set their styles inline. To change those, write components of your own, starting from the ones in Laravel's `mail/layout.templ`.
+To change a part of every email, replace Laravel's view of it. `vendor:publish` copies a component into `resources/views/vendor/mail`, as in `go run . vendor:publish mail button`, and you change your copy. Run it without a component's name to copy all of them. Laravel then renders your file wherever any email, including Laravel's own password reset and verification emails, renders that component, and keeps its own for the rest. This `resources/views/vendor/mail/button.html` makes every button a rose-red pill:
+
+```html
+{{if isText}}
+<p><a href="{{.URL}}">{{.Label}}</a></p>
+{{else}}
+<table class="action" align="center" cellpadding="0" cellspacing="0" role="presentation" style="margin: 8px auto 24px;">
+<tr>
+<td align="center" bgcolor="#e11d48" style="border-radius: 999px; background-color: #e11d48;">
+<a href="{{.URL}}" target="_blank" rel="noopener" style="display: inline-block; padding: 14px 28px; border-radius: 999px; color: #ffffff; font-size: 15px; font-weight: 700; text-decoration: none;">{{.Label}} →</a>
+</td>
+</tr>
+</table>
+{{end}}
+```
+
+Keep the `isText` branch, so the text version still shows the button's label and URL. The application fails to start when a file in `vendor/mail` doesn't replace one of Laravel's views, such as a misspelled `buton.html`. Replace `layout.html` the same way to change the frame of every email. Set its styles inline, because some mail clients ignore `<style>` blocks.
 
 <a name="previewing-mail"></a>
 ### Previewing mail
@@ -500,7 +524,8 @@ type InvoicePaid struct {
 func (m InvoicePaid) Build() mail.Message {
 	return mail.Message{
 		Subject: fmt.Sprintf("Invoice #%d", m.Number),
-		View:    invoicePaid(m.Number),
+		View:    "mails/invoice-paid",
+		Data:    m.Number,
 		Attachments: []mail.Attachment{
 			mail.AttachData(m.PDF, fmt.Sprintf("Invoice-%d.pdf", m.Number)),
 			mail.AttachFile("resources/terms.pdf"),
@@ -531,13 +556,13 @@ To show an image inside the email, rather than as an attachment, put it in the m
 ```go
 mail.Message{
 	Subject: "Welcome to Acme",
-	View:    welcome(),
+	View:    "mails/welcome",
 	Inline:  map[string]mail.Attachment{"logo": mail.AttachFile("resources/images/logo.png")},
 }
 ```
 
-```templ
-<img src="cid:logo" alt="Acme"/>
+```html
+<img src="cid:logo" alt="Acme">
 ```
 
 <a name="writing-a-transport"></a>
