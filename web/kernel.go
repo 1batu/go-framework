@@ -34,6 +34,7 @@ import (
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/internal/scope"
+	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/process"
@@ -143,6 +144,9 @@ type Kernel struct {
 	// Process is the application's process runner. Nil means one with
 	// Laravel's defaults.
 	Process *process.Runner
+	// Lottery decides the application's lottery draws. Nil leaves them to
+	// chance.
+	Lottery lottery.Results
 
 	// Services are the services that the application's packages registered,
 	// then the application's own, which laravel.ServicesOf finds by type.
@@ -225,6 +229,10 @@ func (a application) NamedCache(name string) (*cache.Cache, error) {
 	}
 
 	return nil, fmt.Errorf("laravel: cache.Named is given %q, which isn't a cache store", name)
+}
+
+func (a application) Lottery() lottery.Results {
+	return a.k.Lottery
 }
 
 func (a application) Redis() *redis.Connections {

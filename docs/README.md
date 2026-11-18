@@ -104,6 +104,7 @@ Code reaches the application through its context. A handler passes `r`, which is
 - [Feature flags](feature-flags.md)
 - [File storage](filesystem.md)
 - [HTTP client](http-client.md)
+- [Lottery](lottery.md)
 - [Mail](mail.md)
 - [Notifications](notifications.md)
 - [SMS](sms.md)

@@ -42,6 +42,7 @@ import (
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/internal/scope"
+	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/notification"
@@ -250,6 +251,9 @@ type Options struct {
 	// ProcessFake answers the application's processes in place of running
 	// them, as processtest.Fake does in tests.
 	ProcessFake process.Fake
+	// Lottery decides the application's lottery draws in place of chance,
+	// such as lottery.AlwaysWin in tests. laraveltest.Lottery sets it.
+	Lottery lottery.Results
 
 	// Ticks run at an interval inside each server process, alongside the
 	// ticks that packages add. Only the serve command runs them.
@@ -502,6 +506,7 @@ func New(options Options) (*App, error) {
 			Notifier:  notifier,
 			HTTP:      httpClient,
 			Process:   process.New(process.Options{BasePath: cfg.App.BasePath, Logger: logger, Fake: options.ProcessFake}),
+			Lottery:   options.Lottery,
 
 			Services: packages.services,
 

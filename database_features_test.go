@@ -18,6 +18,7 @@ import (
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/routing"
@@ -228,6 +229,38 @@ func TestTheDatabaseSessionDriverKeepsSessionsInTheTable(t *testing.T) {
 			t.Fatal(err)
 		}
 		client.Get("/recall").AssertSee("locale: ").AssertDontSee("fr")
+	})
+}
+
+func TestTheSessionLotteryDecidesWhenExpiredSessionsAreRemoved(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		cfg.Session.Driver = "database"
+		stale := time.Now().Add(-cfg.Session.Lifetime - time.Minute).Unix()
+		insert := "insert into apptest_sessions (id, payload, last_activity) values ('" + strings.Repeat("s", 40) + "', '{}', ?)"
+		if _, err := conn.Exec(t.Context(), insert, stale); err != nil {
+			t.Fatal(err)
+		}
+		visit := func(results lottery.Results) {
+			options := laravel.Options{Config: cfg, Drivers: databaseDrivers, Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+				route.Get("/", func(r *web.Request) *web.Response { return web.Text("ok") })
+			}}}
+			// The first visit starts a session, and the second, which has
+			// one, draws for the cleanup.
+			client := laraveltest.New(t, options, laraveltest.Lottery(results))
+			client.Get("/").AssertOK()
+			client.Get("/").AssertOK()
+		}
+
+		visit(lottery.AlwaysLose)
+		var count int64
+		if err := conn.SelectOne(t.Context(), &count, "select count(*) from apptest_sessions where last_activity = ?", stale); err != nil || count != 1 {
+			t.Fatalf("after a lost draw, %d expired sessions remain (%v), want 1", count, err)
+		}
+
+		visit(lottery.AlwaysWin)
+		if err := conn.SelectOne(t.Context(), &count, "select count(*) from apptest_sessions where last_activity = ?", stale); err != nil || count != 0 {
+			t.Errorf("after a won draw, %d expired sessions remain (%v), want 0", count, err)
+		}
 	})
 }
 

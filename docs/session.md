@@ -88,7 +88,7 @@ Run `go run . migrate` to create the table, then select the driver:
 SESSION_DRIVER=database
 ```
 
-Each row also records the logged-in user's ID, and the time, IP address, and user agent of the session's latest request, so you may use the table to show users the devices they're logged in on. When a user [changes their password](authentication.md#changing-a-password), Laravel deletes their other sessions. Laravel also deletes sessions that have been idle longer than `SESSION_LIFETIME`, so you don't need to schedule a cleanup.
+Each row also records the logged-in user's ID, and the time, IP address, and user agent of the session's latest request, so you may use the table to show users the devices they're logged in on. When a user [changes their password](authentication.md#changing-a-password), Laravel deletes their other sessions. Laravel also deletes sessions that have been idle longer than `SESSION_LIFETIME`, on about 1 request in 50 that a [lottery](lottery.md) picks, so you don't need to schedule a cleanup.
 
 <a name="redis-sessions"></a>
 ### Redis sessions
