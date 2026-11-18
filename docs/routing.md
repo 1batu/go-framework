@@ -335,7 +335,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-[Finding a model from a route](models.md#finding-a-model-from-a-route) covers finding a post by another column, such as its slug, and scopes, such as finding only a published post.
+A parameter's braces hold only its name, so a route can't say which column to look in, as `{post:slug}` would. Find the model in the handler instead. [Finding a model from a route](models.md#finding-a-model-from-a-route) shows how to find a post by another column, such as its slug, or with a scope, such as only a published post. It also shows how to find a model through its parent in a nested route, such as `/users/{user}/posts/{post}`, so one user's post doesn't show under another user's URL.
 
 <a name="how-routes-are-matched"></a>
 ### How routes are matched
