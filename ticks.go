@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/laravel/go-framework/internal/values"
 )
 
 // A Tick runs a function at an interval inside each server process, such as
@@ -127,10 +130,11 @@ func (a *App) startTicks(stop <-chan struct{}) <-chan struct{} {
 // it and its deadline cuts it off. The channel is closed when it's done.
 func (a *App) startTick(tick Tick) <-chan struct{} {
 	finished := make(chan struct{})
-	a.background.start(a.Context(context.Background()), func(ctx context.Context) {
+	ctx := values.WithEntry(a.Context(context.Background()), slog.String("tick", tick.Name))
+	a.background.start(ctx, func(ctx context.Context) {
 		defer close(finished)
 		if err := runRecovered(ctx, tick.Run); err != nil && !endedByShutdown(ctx, err) {
-			a.kernel.Logger.ErrorContext(ctx, err.Error(), "tick", tick.Name)
+			a.kernel.Logger.ErrorContext(ctx, err.Error())
 		}
 	})
 

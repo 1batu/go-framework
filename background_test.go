@@ -50,7 +50,7 @@ func backgroundApp(t *testing.T, routes func(route *routing.Router, _ *config.Co
 	cfg.App.Env = config.Testing
 	cfg.Server.ShutdownTimeout = 2 * time.Second
 	logs := &lockedBuffer{}
-	options := Options{Config: cfg, Routes: Routes{API: routes}, Logger: slog.New(slog.NewTextHandler(logs, nil))}
+	options := Options{Config: cfg, Routes: Routes{API: routes}, Logger: slog.New(web.LogHandler(slog.NewTextHandler(logs, nil)))}
 	if change != nil {
 		change(&options)
 	}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
@@ -139,4 +141,71 @@ func TestCommandSplitsTheLineAsAShellWould(t *testing.T) {
 	).AssertOutputContains("Taylor Otwell (admin: true)")
 
 	commandClient(t).Command(`help "user:create"`).AssertSuccessful().AssertOutputContains("Make the user an administrator")
+}
+
+// watchFeeds refreshes feeds until a signal it traps stops it.
+type watchFeeds struct{}
+
+func (watchFeeds) Name() string         { return "feeds:watch" }
+func (watchFeeds) Description() string  { return "Refresh feeds until stopped" }
+func (watchFeeds) Signals() []os.Signal { return []os.Signal{os.Interrupt} }
+
+func (watchFeeds) Run(ctx context.Context, c *console.Console) error {
+	select {
+	case sig := <-c.Signals:
+		c.Infof("Stopped on %v.", sig)
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestASignalReachesACommandThatTrapsIt(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Commands: []laravel.Command{watchFeeds{}, &createUser{}}})
+
+	client.Command("feeds:watch", laraveltest.Signal(os.Interrupt)).
+		AssertSuccessful().
+		AssertErrorOutputContains("Stopped on interrupt.").
+		AssertOutputMissing("Stopped")
+
+	recorder := &recording{TB: t}
+	laraveltest.New(recorder, laravel.Options{Commands: []laravel.Command{&createUser{}}}).
+		Command("user:create --admin", laraveltest.Signal(syscall.SIGHUP),
+			laraveltest.Answer("What is the user's name?", "Taylor"),
+			laraveltest.Answer("Create the user?", "yes"),
+		)
+	if want := "the command didn't receive the signal hangup"; !strings.Contains(strings.Join(recorder.failures, "\n"), want) {
+		t.Errorf("the test recorded %q, want %q", recorder.failures, want)
+	}
+}
+
+func TestOutputMissingAssertions(t *testing.T) {
+	quiet := laraveltest.New(t, laravel.Options{Commands: []laravel.Command{&createUser{}}})
+	quiet.Command("user:create -q",
+		laraveltest.Answer("What is the user's name?", "Taylor"),
+		laraveltest.Answer("Create the user?", "yes"),
+	).AssertNoOutput().AssertOutputMissing("Taylor").AssertErrorOutputMissing("User created.")
+
+	for _, test := range []struct {
+		name   string
+		assert func(r *laraveltest.CommandResult)
+		want   string
+	}{
+		{"output", func(r *laraveltest.CommandResult) { r.AssertOutputMissing("Taylor") }, `the command's output contains "Taylor"`},
+		{"messages", func(r *laraveltest.CommandResult) { r.AssertErrorOutputMissing("created") }, `the command's messages contain "created"`},
+		{"anything", func(r *laraveltest.CommandResult) { r.AssertNoOutput() }, "the command printed output, want none"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := &recording{TB: t}
+			result := laraveltest.New(recorder, laravel.Options{Commands: []laravel.Command{&createUser{}}}).
+				Command("user:create",
+					laraveltest.Answer("What is the user's name?", "Taylor"),
+					laraveltest.Answer("Create the user?", "yes"),
+				)
+			test.assert(result)
+			if !strings.Contains(strings.Join(recorder.failures, "\n"), test.want) {
+				t.Errorf("the test recorded %q, want %q", recorder.failures, test.want)
+			}
+		})
+	}
 }

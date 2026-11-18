@@ -147,11 +147,13 @@ func (r *routeListCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&r.filter.name, "name", "", "Only include names containing this `text`")
 	flags.StringVar(&r.filter.handler, "handler", "", "Only include handlers containing this `text`")
 	flags.StringVar(&r.filter.method, "method", "", "Only include routes that answer this `method`")
-	flags.BoolVar(&r.withMiddleware, "middleware", false, "Show each route's middleware under its handler")
+	flags.BoolVar(&r.withMiddleware, "middleware", false, "Show each route's middleware under its handler, as -v does")
 }
 
+// Run lists the routes. -v shows each route's middleware, and -vv the full
+// names of handlers and middleware.
 func (r *routeListCommand) Run(_ context.Context, c *console.Console) error {
-	return r.app.listRoutes(c, r.filter, r.asJSON, r.withMiddleware)
+	return r.app.listRoutes(c, r.filter, r.asJSON, r.withMiddleware || c.Verbosity >= console.Verbose, c.Verbosity >= console.VeryVerbose)
 }
 
 type keyGenerateCommand struct {
@@ -196,7 +198,7 @@ func (f routeFilter) keeps(route web.Route) bool {
 		strings.Contains(route.Handler, f.handler) && (f.method == "" || answers)
 }
 
-func (a *App) listRoutes(c *console.Console, filter routeFilter, asJSON, withMiddleware bool) error {
+func (a *App) listRoutes(c *console.Console, filter routeFilter, asJSON, withMiddleware, fullNames bool) error {
 	type row struct {
 		Domain     string   `json:"domain"`
 		Methods    []string `json:"methods"`
@@ -244,6 +246,10 @@ func (a *App) listRoutes(c *console.Console, filter routeFilter, asJSON, withMid
 		handlers[i] = row.Handler
 		middleware = append(middleware, row.Middleware...)
 	}
+	label := handlerLabel
+	if fullNames {
+		label = func(name string, _ []string) string { return name }
+	}
 
 	columns := []terminal.Column{{Header: "Method", Tone: terminal.Accent}}
 	if domains {
@@ -270,13 +276,13 @@ func (a *App) listRoutes(c *console.Console, filter routeFilter, asJSON, withMid
 		if names {
 			cell = append(cell, row.Name)
 		}
-		cells = append(cells, append(cell, handlerLabel(row.Handler, handlers)))
+		cells = append(cells, append(cell, label(row.Handler, handlers)))
 
 		// Each middleware gets a line of its own under the handler.
 		if withMiddleware {
 			for _, name := range row.Middleware {
 				line := make([]string, len(columns))
-				line[len(line)-1] = "⇂ " + handlerLabel(name, middleware)
+				line[len(line)-1] = "⇂ " + label(name, middleware)
 				cells = append(cells, line)
 			}
 		}
