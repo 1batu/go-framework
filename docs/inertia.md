@@ -68,7 +68,7 @@ func Options() laravel.Options {
 func share(r *web.Request) (inertia.Props, error) {
 	return inertia.Props{
 		"name":      config.From(r).App.Name,
-		"auth.user": r.User[models.User](),
+		"auth.user": models.CurrentUser(r),
 	}, nil
 }
 ```
@@ -292,7 +292,7 @@ import (
 func share(r *web.Request) (inertia.Props, error) {
 	return inertia.Props{
 		"name":      config.From(r).App.Name,
-		"auth.user": r.User[models.User](),
+		"auth.user": models.CurrentUser(r),
 		"cartCount": inertia.Lazy(func(context.Context) (int, error) {
 			cart, _ := session.Value[[]string](r.Session(), "cart")
 

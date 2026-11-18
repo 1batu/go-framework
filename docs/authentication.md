@@ -333,6 +333,16 @@ func greeting(ctx context.Context) string {
 }
 ```
 
+The starter application wraps this call in `models.CurrentUser`, so code that reads the user doesn't repeat the type in brackets:
+
+```go
+func CurrentUser(ctx context.Context) *User {
+	return auth.User[User](ctx)
+}
+```
+
+Pass it the request in a handler, as in `models.CurrentUser(r)`, or the `ctx` of the code below it.
+
 The dashboard's handler calls `greeting(r)`. A [listener](events.md) reads the user who dispatched its event.
 
 A [queued job](queues.md), a command, and a scheduled task have no logged-in user, so `auth.User` panics there. When one of them runs code that reads the user or [checks an ability](authorization.md), log the user in for that code with `auth.WithUser`. It returns a copy of the context in which the user is logged in, so `auth.User`, `auth.Check`, and `auth.Authorize` work as they do in a request. For example, this job publishes a post for its author through the same `posts.Publish` function that the post's handler calls, which checks that the author may publish it:
