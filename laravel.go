@@ -189,7 +189,8 @@ type Options struct {
 	// SlackActions are a value of each action type that the application's
 	// Slack buttons and menus run, such as actions.Refund{}, so
 	// slack.Interactions and the queue worker can find an action by its
-	// name. See [slack.Action].
+	// name. Packages add theirs with [Registrar.SlackActions]. See
+	// [slack.Action].
 	SlackActions []slack.Action
 	// Jobs are a value of each job and callback type the application
 	// dispatches, such as jobs.ProcessPodcast{}, so a worker can find a
@@ -419,7 +420,7 @@ func New(options Options) (*App, error) {
 	appViews, viewsErr := newViews(cfg, namespaces, packages.viewFuncs, options)
 	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)
 	texter, smsErr := newTexter(cfg, logger, app, options)
-	bot, slackErr := slack.New(slack.Options{Recorder: options.Slack, Actions: options.SlackActions, Queue: app.queueSlackAction, Logger: logger})
+	bot, slackErr := slack.New(slack.Options{Recorder: options.Slack, Actions: slices.Concat(packages.slackActions, options.SlackActions), Queue: app.queueSlackAction, Logger: logger})
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
 		Channels: slices.Concat([]notification.Channel{sms.Channel, slack.Channel}, packages.notificationChannels, options.NotificationChannels),

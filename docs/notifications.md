@@ -121,9 +121,16 @@ func (u User) SMSNumber() string {
 }
 ```
 
-A notifiable whose `SMSNumber` returns `""` doesn't receive the text. A text with an empty `Body` fails the send before anything goes out. To send from another number than `SMS_FROM`, set the text's `From`. On demand, name the number under `"sms"`, as in `notification.Routes{"sms": "+15555550123"}`.
+A notifiable whose `SMSNumber` returns `""` doesn't receive the text. A text with an empty `Body` fails the send before anything goes out. To send from another number than `SMS_FROM`, set the text's `From`. To send through a [sender of your own](sms.md#adding-senders), such as the `alerts` sender you keep for on-call pages, set its `Sender`, as in `sms.Text{Body: body, Sender: "alerts"}`. On demand, name the number under `"sms"`, as in `notification.Routes{"sms": "+15555550123"}`.
 
-A [queued notification](#queueing-notifications) sends its text from a worker, which retries it with the same idempotency key, so a retry doesn't text the user twice. The text goes to the queue's default connection and queue, like messages on [channels of your own](#channels-of-your-own), not to `SMS_QUEUE`. In tests, `notificationtest.Message[sms.Text](sent)` returns the text a notifiable received.
+A [queued notification](#queueing-notifications) sends its text from a worker, which retries it with the same idempotency key, so a retry doesn't text the user twice. The text goes to the queue's default connection and queue, like messages on [channels of your own](#channels-of-your-own), not to `SMS_QUEUE`. In tests, `notificationtest.Message[sms.Text](sent)` returns the text a notifiable received, and `false` when it received none:
+
+```go
+sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
+	text, ok := notificationtest.Message[sms.Text](paid)
+	return ok && text.Body == "Invoice #1 is paid."
+})
+```
 
 <a name="slack-messages"></a>
 ### Slack messages
@@ -455,7 +462,7 @@ func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
 
 The fake still builds, renders, and validates each message as a real send would, so a template error or a Discord message that's too long fails the test. It tells notifiables apart by their address and routes, so the test's own `customer` matches the user the handler loaded.
 
-The fake records one `notificationtest.Sent` for each notifiable. Its `Notification` field is the notification, `Mail` is the rendered email, or `nil` when the notifiable received none, and `notificationtest.Message[discord.Message](sent)` returns the message on a channel of your own.
+The fake records one `notificationtest.Sent` for each notifiable. Its `Notification` field is the notification, `Mail` is the rendered email, or `nil` when the notifiable received none, and `notificationtest.Message[discord.Message](sent)` returns the message on a channel of your own, with `false` when the notifiable received none.
 
 | Method | Checks |
 | --- | --- |

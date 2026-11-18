@@ -71,6 +71,8 @@ To send through the `alerts` sender, name it with `sms.Use`. It works with `Send
 err := sms.Use("alerts").To("+15555550123").Send(ctx, "The deploy finished.")
 ```
 
+A [notification's](notifications.md#sms-messages) text names it in its `Sender`, as in `sms.Text{Body: body, Sender: "alerts"}`. Sending through a sender that doesn't exist panics, since a misspelled name is a mistake in the program.
+
 <a name="sending-messages"></a>
 ## Sending messages
 
@@ -155,7 +157,7 @@ func TestCustomersHearWhenTheirOrderShips(t *testing.T) {
 }
 ```
 
-The fake counts `Send` as sent and `Queue` as queued, and has assertions for each:
+The fake counts `Send` as sent and `Queue` as queued, and has assertions for each. A [queued notification](notifications.md#queueing-notifications)'s text counts as sent, because tests run its job on the `sync` queue. To check that a notification was queued, use the [notification fake](notifications.md#testing):
 
 | Method | Checks or returns |
 | --- | --- |

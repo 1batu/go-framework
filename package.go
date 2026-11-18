@@ -23,6 +23,7 @@ import (
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/slack"
 )
 
 // A Package adds routes, middleware, assets, migrations, and commands to
@@ -68,6 +69,7 @@ type Registrar struct {
 	queueConnections map[string]queue.Connection
 
 	notificationChannels []notification.Channel
+	slackActions         []slack.Action
 	ticks                []Tick
 	schedules            []func(ctx context.Context, s *schedule.Schedule)
 	services             []any
@@ -231,6 +233,16 @@ func (r *Registrar) QueueConnection(name string, connection queue.Connection) {
 // [notification.NewChannel].
 func (r *Registrar) NotificationChannels(channels ...notification.Channel) {
 	r.notificationChannels = append(r.notificationChannels, channels...)
+}
+
+// SlackActions adds a value of each [slack.Action] type that the
+// package's Slack buttons and menus run, alongside
+// [Options.SlackActions], so a click on one of them finds its type. Give
+// each an ActionName that starts with the package's name, such as
+// billing.refund, since two action types with one name stop the
+// application from starting.
+func (r *Registrar) SlackActions(actions ...slack.Action) {
+	r.slackActions = append(r.slackActions, actions...)
 }
 
 // Ticks adds ticks that run inside each server process, alongside

@@ -54,7 +54,9 @@ func (f *Fake) Record(post slack.Post) {
 	f.posts = append(f.posts, post)
 }
 
-// Sent returns the messages that notifications posted, in order.
+// Sent returns the messages that notifications posted, and the responses
+// that actions gave their clicks, in order. A response has its
+// [slack.Post.Response] set.
 func (f *Fake) Sent() []slack.Post {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -62,7 +64,12 @@ func (f *Fake) Sent() []slack.Post {
 	return append([]slack.Post(nil), f.posts...)
 }
 
-// AssertSent fails the test unless a posted message matches match.
+// AssertSent fails the test unless a posted message or an action's
+// response matches match:
+//
+//	posts.AssertSent(func(post slack.Post) bool {
+//		return post.Response == slack.Updated && strings.Contains(string(post.Message.Text), "refunded")
+//	})
 func (f *Fake) AssertSent(match func(post slack.Post) bool) {
 	f.t.Helper()
 	for _, post := range f.Sent() {
@@ -73,8 +80,8 @@ func (f *Fake) AssertSent(match func(post slack.Post) bool) {
 	f.t.Errorf("slacktest: expected a matching Slack message to be posted, but none was. Posted:\n%s", describe(f.Sent()))
 }
 
-// AssertSentTimes fails the test unless exactly count messages were
-// posted.
+// AssertSentTimes fails the test unless exactly count messages and
+// responses were posted.
 func (f *Fake) AssertSentTimes(count int) {
 	f.t.Helper()
 	if sent := len(f.Sent()); sent != count {
@@ -82,7 +89,8 @@ func (f *Fake) AssertSentTimes(count int) {
 	}
 }
 
-// AssertNothingSent fails the test when any message was posted.
+// AssertNothingSent fails the test when any message or response was
+// posted.
 func (f *Fake) AssertNothingSent() {
 	f.t.Helper()
 	if sent := f.Sent(); len(sent) > 0 {
@@ -96,6 +104,10 @@ func describe(posts []slack.Post) string {
 	}
 	var lines []string
 	for _, post := range posts {
+		if post.Response != "" {
+			lines = append(lines, fmt.Sprintf("  %s in %s: %q", post.Response, post.Route.Channel, post.Message.Text))
+			continue
+		}
 		lines = append(lines, fmt.Sprintf("  to %s: %q", post.Route, post.Message.Text))
 	}
 

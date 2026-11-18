@@ -855,6 +855,8 @@ func TestPlacingAnOrder(t *testing.T) {
 | --- | --- | --- |
 | `mailtest.New(t)` | Each email | [Mail](mail.md#testing) |
 | `notificationtest.New(t)` | Each notification | [Notifications](notifications.md#testing) |
+| `smstest.New(t)` | Each text message | [SMS](sms.md#testing) |
+| `slacktest.New(t)` | Each Slack message, and each response of a Slack action | [Slack](slack.md#testing) |
 | `eventtest.New(t)` | Each event, in place of running its listeners | [Events](events.md#testing-events) |
 | `queuetest.New(t)` | Each dispatched job | [Queues](queues.md#faking-the-queue) |
 | `broadcasttest.New(t)` | Each broadcast | [Broadcasting](broadcasting.md#testing) |

@@ -30,6 +30,10 @@ type Text struct {
 	// From is the number, short code, or sender ID the message comes from,
 	// in place of the sender's number and SMS_FROM.
 	From string `json:"from,omitzero"`
+	// Sender names the sender that sends the text, such as "alerts", in
+	// place of SMS_SENDER, as [Use] does. Sending panics when the
+	// application has no sender with the name.
+	Sender string `json:"sender,omitzero"`
 	// ID is the provider's idempotency key. Empty means a new key for each
 	// send. A queued notification keeps the key it was queued with, so its
 	// retries don't text the notifiable twice.
@@ -61,10 +65,14 @@ func (t Text) MarshalJSON() ([]byte, error) {
 }
 
 // Channel sends notifications' [Text] messages through the application's
-// default sender. Laravel registers it, so a notification sends a text
-// message by adding a Text to its Channels.
+// default sender, or the one the text names. Laravel registers it, so a
+// notification sends a text message by adding a Text to its Channels.
 var Channel = notification.NewChannel("sms", Notifiable.SMSNumber, func(ctx context.Context, number string, text Text) error {
-	t := To(number).bind(ctx, "sms.Channel")
+	t := To(number)
+	if text.Sender != "" {
+		t = t.Use(text.Sender)
+	}
+	t = t.bind(ctx, "sms.Channel")
 	if text.From != "" {
 		t = t.From(text.From)
 	}

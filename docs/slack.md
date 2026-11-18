@@ -200,15 +200,15 @@ Some messages ask for a response, such as a payment alert with a **Refund** butt
 1. Mount `slack.Interactions` in your API routes, in `routes/api.go`, whose routes skip CSRF protection:
 
     ```go
-    route.Handle("POST /slack/interactions", slack.Interactions)
+    route.Handle("POST /slack/interactions", slack.Interactions{})
     ```
 
 2. In your app's settings, open **Interactivity & Shortcuts** and turn on **Interactivity**. Set the **Request URL** to the route's URL, such as `https://example.com/api/slack/interactions`. If **Socket Mode** is enabled, turn it off under **Settings** first, because `slack.Interactions` receives requests over HTTP.
 3. Copy the **Signing Secret** from **Basic Information** into `SLACK_SIGNING_SECRET`.
 
-`slack.Interactions` is a standard `http.Handler`, so it reads the request's body itself and checks its signature against the exact bytes Slack sent. It answers a request that Slack didn't sign, or signed more than five minutes ago, with a `401`, and answers every request with a `500` until `SLACK_SIGNING_SECRET` is set.
+`slack.Interactions` is a standard `http.Handler`, so it reads the request's body itself and checks its signature against the exact bytes Slack sent. It answers a request that Slack didn't sign, or whose timestamp is more than five minutes from the server's clock, with a `401`, and answers every request with a `500` until `SLACK_SIGNING_SECRET` is set.
 
-Slack waits only three seconds for an answer, so `slack.Interactions` queues each action and answers straight away. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development, which runs each action during the request.
+Slack waits only three seconds for an answer, so `slack.Interactions` queues each action and answers straight away. Each click becomes a `laravel.slack.action` job on the queue's default connection and queue, encrypted with your application key, since it holds the URL that answers the click. [Run a queue worker](queues.md#running-the-worker) that works that queue, or set `QUEUE_CONNECTION=sync` in development, which runs each action during the request.
 
 <a name="writing-actions"></a>
 ### Writing actions
@@ -264,6 +264,8 @@ List a value of each action type in your application's options, in `bootstrap/ap
 SlackActions: []slack.Action{actions.Refund{}},
 ```
 
+A [package](packages.md) adds its actions with `app.SlackActions` in its `Register` method.
+
 Put the action in a button, and Slack sends it back with each click:
 
 ```go
@@ -275,7 +277,7 @@ slack.Button{
 }
 ```
 
-The message stores the action's fields as JSON, so keep them to IDs and load the rest in `Handle`. A button holds up to 2,000 characters of them, and a menu option 150, and a message over those limits fails like any message over [Slack's limits](#slacks-limits). Nobody can change the fields, because Slack signs each request, but anyone who can see the message can click the button. Always check in `Handle` that the person who clicked may do what the action does, as `Refund` does above.
+The message stores the action's fields as JSON, so keep them to IDs and load the rest in `Handle`. A button holds up to 2,000 characters of them, a menu option 150, and a users or conversations menu 255, counting the action's name. A message over those limits fails like any message over [Slack's limits](#slacks-limits). Nobody can change the fields, because Slack signs each request, but anyone who can see the message can click the button. Always check in `Handle` that the person who clicked may do what the action does, as `Refund` does above.
 
 The action runs in a queued job, encrypted with your application key, because the interaction holds the URL that replies go to. When `Handle` returns an error, the job fails as other jobs do. Slack sends the action's name back with each click: the type's package path and name, such as `app/actions.Refund`. Before you move or rename an action, give it an `ActionName() string` method that returns its old name. Otherwise the buttons in messages you've already sent stop working. A click on an action that isn't listed, or whose fields no longer decode, gets an answer and nothing else, and Laravel logs a warning.
 
@@ -466,7 +468,29 @@ func TestDeployingNotifiesTheTeam(t *testing.T) {
 
 A message over [Slack's limits](#slacks-limits) fails the test, as it would fail a real send. Besides `AssertSent`, the fake has `AssertSentTimes(count)`, `AssertNothingSent()`, and `Sent()`, which returns each post in order.
 
-The [notification fake](notifications.md#testing) records Slack messages with the rest of each notification too, and `notificationtest.Message[slack.Message](sent)` returns the message that was built. To check the JSON that Slack receives, fake the [HTTP client](http-client.md#testing) instead, and read the body of the request to `slack.com/api/chat.postMessage`.
+The fake records the responses of [actions](#replying-to-the-user) too, in place of sending them to Slack. A response's `Response` is `slack.Replied`, `slack.Updated`, or `slack.Deleted`, and its route's `Channel` is the channel of the message that was clicked. So you may test an action without a click, by calling its `Handle` with an `Interaction` of your own. This test checks that the [`Refund`](#writing-actions) action turns away a user who isn't an admin:
+
+```go
+func TestOnlyAdminsCanRefundInvoices(t *testing.T) {
+	posts := slacktest.New(t)
+	client := tests.New(t, laraveltest.RefreshDatabase, posts)
+
+	// Create a user who isn't an admin, with the Slack ID U0123ABCDEF...
+
+	interaction := &slack.Interaction{UserID: "U0123ABCDEF", ChannelID: "C0123ABCDEF", MessageTS: "1700000000.000100"}
+	if err := (actions.Refund{InvoiceID: 42}).Handle(client.Context(), interaction); err != nil {
+		t.Fatal(err)
+	}
+
+	posts.AssertSent(func(post slack.Post) bool {
+		return post.Response == slack.Replied && post.Message.Text == "Only admins can refund invoices."
+	})
+}
+```
+
+To test the route that receives clicks, send it the request that Slack sends: a form whose `payload` field holds the [`block_actions` payload](https://docs.slack.dev/reference/interaction-payloads/block_actions-payload) as JSON. Read the element's `action_id` and `value` from the message's JSON, as the HTTP client fake records it. Sign the request as Slack does: set `X-Slack-Request-Timestamp` to the time in Unix seconds, and `X-Slack-Signature` to `v0=` and the hex HMAC-SHA256 of `v0:`, the timestamp, `:`, and the body, keyed with your signing secret. Build it with `httptest.NewRequest`, and send it with [`client.Do`](testing.md#making-requests). Tests run actions on the `sync` queue, so the action has run by the time the response arrives. The [queue fake](queues.md#testing) records the click's job without running it, so your action doesn't run. To test what an action does alongside the queue fake, call its `Handle`.
+
+The [notification fake](notifications.md#testing) records Slack messages with the rest of each notification too, and `notificationtest.Message[slack.Message](sent)` returns the message that was built, with `false` when the notifiable received none. To check the JSON that Slack receives, fake the [HTTP client](http-client.md#testing) instead, and read the body of the request to `slack.com/api/chat.postMessage`.
 
 To test your callback without a real workspace, fake Slack's answer to `slack.com/api/oauth.v2.access` with the [HTTP client fake](http-client.md#testing). Then sign in, store a state in the session with [`WithSession`](session.md#testing), and visit the callback with the same state:
 

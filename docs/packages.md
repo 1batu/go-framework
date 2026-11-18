@@ -93,6 +93,7 @@ The sections below show the registrar's methods one at a time, but your package 
 | `Jobs`, `Listeners`, `Schedule` | [Queued jobs, event listeners, and scheduled tasks](#jobs-listeners-and-scheduled-tasks) |
 | `Features` | [Feature flags](#feature-flags) |
 | `Mailer`, `NotificationChannels`, `QueueConnection`, `Ticks` | A [mailer](mail.md#writing-a-transport), [notification channels](notifications.md#channels-of-your-own), a [queue connection](queues.md#writing-a-driver), or [ticks](scheduling.md#ticks), which work as the application's own do |
+| `SlackActions` | The [actions](slack.md#writing-actions) behind the package's Slack buttons and menus |
 
 <a name="installing-a-package"></a>
 ## Installing a package
