@@ -124,6 +124,20 @@ type Options struct {
 	// duration. A request whose client left before the response was ready
 	// shows nginx's status 499, which no client receives.
 	Logger *slog.Logger
+	// LogHandler sends the application's log records through a handler of
+	// your own, alongside the channels or Logger, such as one that sends
+	// errors to a tracker. It receives the application's handler, and
+	// returns the handler that receives every record first, which passes
+	// each on to next:
+	//
+	//	LogHandler: func(next slog.Handler, env *config.Env) (slog.Handler, error) {
+	//		return slog.NewMultiHandler(next, web.LogHandler(tracker.Handler(slog.LevelError))), nil
+	//	},
+	//
+	// It runs once, before the application's services are built, and
+	// receives the records before the handlers that packages add. An
+	// error stops the application from starting.
+	LogHandler func(next slog.Handler, env *config.Env) (slog.Handler, error)
 	// Drivers are the database drivers the application may connect with,
 	// such as postgres.Driver. DATABASE_URL's scheme picks one.
 	Drivers []db.Driver
@@ -326,6 +340,14 @@ func New(options Options) (*App, error) {
 		logger, logs, loggerErr = newLogger(cfg)
 	}
 	logger = packages.logger(logger)
+	if options.LogHandler != nil && prepareErr == nil {
+		handler, err := options.LogHandler(logger.Handler(), env)
+		if err != nil {
+			loggerErr = errors.Join(loggerErr, fmt.Errorf("laravel: Options.LogHandler: %w", err))
+		} else {
+			logger = slog.New(handler)
+		}
+	}
 
 	conn, dbErr := options.DB, error(nil)
 	if conn == nil && cfg.Database.URL != "" {

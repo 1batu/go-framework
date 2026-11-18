@@ -458,3 +458,75 @@ func TestAMisspelledPackageStoreNamesThePackagesStores(t *testing.T) {
 		}
 	}
 }
+
+// orderedHandler records each message under its name, then passes the
+// record on.
+type orderedHandler struct {
+	name string
+	seen *[]string
+	mu   *sync.Mutex
+	next slog.Handler
+}
+
+func (h orderedHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h orderedHandler) Handle(ctx context.Context, record slog.Record) error {
+	h.mu.Lock()
+	*h.seen = append(*h.seen, h.name+": "+record.Message)
+	h.mu.Unlock()
+
+	return h.next.Handle(ctx, record)
+}
+
+func (h orderedHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h orderedHandler) WithGroup(string) slog.Handler      { return h }
+
+type orderedPackage struct {
+	seen *[]string
+	mu   *sync.Mutex
+}
+
+func (p orderedPackage) Register(app *laravel.Registrar) error {
+	app.LogHandler(func(next slog.Handler) slog.Handler {
+		return orderedHandler{"package", p.seen, p.mu, next}
+	})
+
+	return nil
+}
+
+func TestTheApplicationsLogHandlerReceivesRecordsBeforeThePackages(t *testing.T) {
+	var seen []string
+	var mu sync.Mutex
+	client := laraveltest.New(t, laravel.Options{
+		Config:   laraveltest.Config(),
+		Env:      config.NewEnv(map[string]string{"TRACKER_NAME": "tracker"}),
+		Packages: []laravel.Package{orderedPackage{&seen, &mu}},
+		LogHandler: func(next slog.Handler, env *config.Env) (slog.Handler, error) {
+			return orderedHandler{env.String("TRACKER_NAME", ""), &seen, &mu, next}, nil
+		},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.Get("/ping", func(*web.Request) *web.Response { return web.Text("pong") })
+		}},
+	})
+
+	client.Get("/ping").AssertOK()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"tracker: GET /ping 200", "package: GET /ping 200"}; !slices.Equal(seen, want) {
+		t.Errorf("the handlers received %q, want %q", seen, want)
+	}
+}
+
+func TestALogHandlerThatFailsStopsTheApplication(t *testing.T) {
+	_, err := laravel.New(laravel.Options{
+		Config: laraveltest.Config(),
+		Env:    config.NewEnv(nil),
+		LogHandler: func(slog.Handler, *config.Env) (slog.Handler, error) {
+			return nil, errors.New("the tracker's DSN isn't valid")
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "Options.LogHandler: the tracker's DSN isn't valid") {
+		t.Errorf("New returned %v, want the log handler's error", err)
+	}
+}
