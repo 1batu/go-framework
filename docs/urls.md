@@ -215,7 +215,13 @@ link, err := urls.TemporarySignedRoute(r, "invoices.download", 30*time.Minute, "
 // "http://example.com/invoices/7/download?expires=1794268800&signature=9b3c..."
 ```
 
-For a path that no named route has, `TemporarySignedURL` signs the path itself, with any query parameters you give it. [Storage disks](filesystem.md#temporary-urls) use it for their temporary URLs.
+When the link should stop working at a known time rather than after a lifetime, such as a payment link that expires when the invoice falls due, use `TemporarySignedRouteUntil` with that time:
+
+```go
+link, err := urls.TemporarySignedRouteUntil(r, "invoices.pay", invoice.DueAt, "invoice", invoice.ID)
+```
+
+For a path that no named route has, `TemporarySignedURL` signs the path itself, with any query parameters you give it, and `TemporarySignedURLUntil` signs it until a time. [Storage disks](filesystem.md#temporary-urls) use `TemporarySignedURL` for their temporary URLs.
 
 The signature covers the whole URL. It proves that your application made the link, but it doesn't hide what's in it, so don't put a secret in a parameter.
 

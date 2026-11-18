@@ -27,6 +27,17 @@ func TestSignedURLsMatchLaravelClassic(t *testing.T) {
 	if err := g.Verify(at("/invoices/1", query)); err != nil {
 		t.Errorf("Verify = %v", err)
 	}
+
+	// A link that expires at a time, rather than after a span, signs the
+	// same way, whatever the time is now.
+	g.Now = func() time.Time { return time.Unix(1_000_000_000, 0) }
+	expires := time.Unix(2_000_000_000, 0)
+	if got, err := g.TemporarySignedRouteUntil("invoices", expires, Params{"invoice": 1}); err != nil || got != signed {
+		t.Errorf("TemporarySignedRouteUntil = %q, %v, want %q", got, err, signed)
+	}
+	if got, err := g.TemporarySignedURLUntil("/invoices/1", expires, nil); err != nil || got != signed {
+		t.Errorf("TemporarySignedURLUntil = %q, %v, want %q", got, err, signed)
+	}
 }
 
 func TestVerify(t *testing.T) {
