@@ -503,6 +503,57 @@ func (b *Builder[T]) Exists(ctx context.Context) (bool, error) {
 	return b.query.Exists(b.context(ctx))
 }
 
+// CountDistinct returns how many different values the column holds in the
+// matching models, leaving out null.
+func (b *Builder[T]) CountDistinct(ctx context.Context, column string) (int, error) {
+	return b.query.CountDistinct(b.context(ctx), b.schema.column(column))
+}
+
+// Sum returns the sum of the column over the matching models, as V, which
+// is 0 when none match:
+//
+//	votes, err := model.Query[Post]().Where("user_id", "=", user.ID).Sum[int64](ctx, "votes")
+func (b *Builder[T]) Sum[V any](ctx context.Context, column string) (V, error) {
+	return aggregate[V](ctx, b, (*db.Query).Sum, column)
+}
+
+// Avg returns the average of the column over the matching models, as V.
+// When no model may match, which averages to null, V is a pointer, such as
+// *float64, which is then nil.
+func (b *Builder[T]) Avg[V any](ctx context.Context, column string) (V, error) {
+	return aggregate[V](ctx, b, (*db.Query).Avg, column)
+}
+
+// Min returns the column's smallest value in the matching models, as V.
+// When no model may match, V is a pointer, which is then nil.
+func (b *Builder[T]) Min[V any](ctx context.Context, column string) (V, error) {
+	return aggregate[V](ctx, b, (*db.Query).Min, column)
+}
+
+// Max returns the column's largest value in the matching models, as V.
+// When no model may match, V is a pointer, which is then nil.
+func (b *Builder[T]) Max[V any](ctx context.Context, column string) (V, error) {
+	return aggregate[V](ctx, b, (*db.Query).Max, column)
+}
+
+func aggregate[V, T any](ctx context.Context, b *Builder[T], fn func(*db.Query, context.Context, string, any) error, column string) (V, error) {
+	var value V
+	err := fn(b.query, b.context(ctx), b.schema.column(column), &value)
+
+	return value, err
+}
+
+// Value returns one column of the first matching model, as V, without
+// reading the model. No match is a [*db.NotFoundError]:
+//
+//	title, err := model.Query[Post]().Latest("votes").Value[string](ctx, "title")
+func (b *Builder[T]) Value[V any](ctx context.Context, column string) (V, error) {
+	var value V
+	err := b.query.Value(b.context(ctx), b.schema.column(column), &value)
+
+	return value, err
+}
+
 // Pluck returns one column of every matching model, as V:
 //
 //	titles, err := model.Query[Post]().OrderBy("title").Pluck[string](ctx, "title")

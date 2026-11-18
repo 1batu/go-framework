@@ -243,6 +243,44 @@ func TestModelQueriesHaveTheQueryBuildersClauses(t *testing.T) {
 	})
 }
 
+func TestModelQueriesAggregateAColumn(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := model.Query[Post]()
+
+		if sum, err := posts.Sum[int64](ctx, "votes"); err != nil || sum != 611 {
+			t.Errorf("the sum is %d (%v), want 611", sum, err)
+		}
+		if sum, err := posts.Where("votes", ">", 1000).Sum[int64](ctx, "votes"); err != nil || sum != 0 {
+			t.Errorf("the sum of no posts is %d (%v), want 0", sum, err)
+		}
+		if avg, err := posts.Scope(Published).Avg[float64](ctx, "votes"); err != nil || avg != 55.5 {
+			t.Errorf("the average is %v (%v), want 55.5", avg, err)
+		}
+		if avg, err := posts.Where("votes", ">", 1000).Avg[*float64](ctx, "votes"); err != nil || avg != nil {
+			t.Errorf("the average of no posts is %v (%v), want nil", avg, err)
+		}
+		if lowest, err := posts.Min[int64](ctx, "votes"); err != nil || lowest != 12 {
+			t.Errorf("the smallest is %d (%v), want 12", lowest, err)
+		}
+		if highest, err := posts.Scope(Published).Max[int64](ctx, "votes"); err != nil || highest != 99 {
+			t.Errorf("the largest published is %d (%v), want 99", highest, err)
+		}
+		if latest, err := posts.Max[*time.Time](ctx, "published_at"); err != nil || latest == nil || !latest.Equal(published) {
+			t.Errorf("the latest publication is %v (%v), want %v", latest, err, published)
+		}
+		if title, err := posts.Latest("votes").Value[string](ctx, "title"); err != nil || title != "Draft" {
+			t.Errorf("the most-voted title is %q (%v), want Draft", title, err)
+		}
+		if _, err := posts.Where("votes", ">", 1000).Value[string](ctx, "title"); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("the value of no post returned %v, want a not-found error", err)
+		}
+		if statuses, err := posts.CountDistinct(ctx, "status"); err != nil || statuses != 1 {
+			t.Errorf("the posts have %d statuses (%v), want 1", statuses, err)
+		}
+	})
+}
+
 func TestModelQueryClausesCheckAndQualifyTheirColumns(t *testing.T) {
 	conn, err := db.Open(db.Config{URL: "postgres://127.0.0.1:1/omega"}, postgres.Driver)
 	if err != nil {

@@ -161,8 +161,12 @@ Once you've declared a model and created its table, you may retrieve its rows. S
 | `Find(ctx, key)` | `Post` whose ID is `key`, or a `*db.NotFoundError` |
 | `Sole(ctx)` | `Post`, or an error unless exactly one post matches |
 | `Count(ctx)` | `int` |
+| `CountDistinct(ctx, column)` | `int`, the number of different values in the column |
 | `Exists(ctx)` | `bool` |
 | `Pluck[V](ctx, column)` | `[]V`, one column of each post |
+| `Value[V](ctx, column)` | `V`, one column of the first post, or a `*db.NotFoundError` |
+| `Sum[V](ctx, column)` | `V`, the column's total, which is 0 when no post matches |
+| `Avg[V](ctx, column)`, `Min[V]`, `Max[V]` | `V`, the column's average, smallest, or largest value |
 
 A `*db.NotFoundError` responds with a 404, so a handler passes it to `web.Fail` like any other error and needs no check of its own:
 
@@ -179,7 +183,10 @@ To handle a missing row yourself, such as in code that skips a post someone dele
 
 ```go
 titles, err := model.Query[models.Post]().OrderBy("title").Pluck[string](r, "title")
+votes, err := model.Query[models.Post]().Where("user_id", "=", user.ID).Sum[int64](r, "votes")
 ```
+
+The average, smallest, and largest value of no posts is NULL. When no post may match, ask for a pointer, such as `Avg[*float64]`, which is then `nil`.
 
 A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to total rows by group, or to map them into another type, start with [`db.Table`](queries.md) instead.
 
