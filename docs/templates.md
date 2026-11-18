@@ -202,7 +202,19 @@ A page renders the layout, and defines its own `content`:
 
 Each view renders from a set of its own, made of the view's file and the files it includes. So the `content` that `users.index` defines never shows in another page, and a page that defines no `content` keeps the layout's.
 
-`head` renders the page's `<title>` through your application's title template, as in `Users · Laravel`, along with the description and social tags that the page's [head metadata](head.md) sets. The handler sets the title with `head.Merge(r, head.Head{Title: "Users"})`, and a page without a handler may set its own with `{{head "Users"}}`.
+`head` renders the page's `<title>` through your application's title template, as in `Users · Laravel`, along with the description and social tags that the page's [head metadata](head.md) sets. The handler sets the title with `head.Merge(r, head.Head{Title: "Users"})`.
+
+A page may set its own title by giving `head` one, as in `{{head "Users"}}`. `head` writes its tags where it's called, and the layout renders its `<head>` before the page's `content`, so a call inside `content` lands in the body. Wrap the layout's `head` in a block:
+
+```html
+{{block "head" .}}{{head}}{{end}}
+```
+
+Then the page defines the block, and may build the title from its data:
+
+```html
+{{define "head"}}{{head (print "Orders for " .Customer.Name)}}{{end}}
+```
 
 A layout may extend another layout. An `admin/layout.html` renders `layout` and defines `content` as its menu and a `{{block "admin" .}}{{end}}`, which its pages fill.
 
@@ -321,7 +333,7 @@ Laravel gives every view functions for the work most pages share, such as loadin
 | `{{dict "Title" "Orders"}}`, `{{render "orders" .}}`, `{{merge ...}}` | A map, a block's HTML, and a component's attributes, for [components](#components) |
 | `{{json .Chart}}` | The value as JSON |
 
-The helpers work in views that `web.View` renders, and that [`view.Render`](views.md#rendering-a-view-to-a-string) renders with a request. A [mail view](mail.md#mail-views), or a view that a job renders, has no request, so the helpers that read it, such as `csrfField` and `old`, fail the render there. `vite`, `viteAsset`, and `vendorAsset` need only the application, so they work there. `route` and `url` still work there, with URLs rooted at `APP_URL`.
+The helpers work in views that `web.View` renders, and that [`view.Render`](views.md#rendering-a-view-to-a-string) renders with a request. A [mail view](mail.md#mail-views), or a view that a job or a command renders, has no request, so the helpers that read it fail the render there: `csrfField`, `csrfToken`, `old`, `selected`, `checked`, `error`, `errors`, `session`, `auth`, `guest`, `can`, `cannot`, and `head`. `user` returns nothing there. `vite`, `viteAsset`, and `vendorAsset` need only the application, so they work there. `route` and `url` still work there, with URLs rooted at `APP_URL`.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite
@@ -480,10 +492,11 @@ Other template languages have filters, such as one that capitalizes a title. In 
 | --- | --- |
 | `upper`, `lower` | The value's text in upper or lower case. |
 | `title` | Each word capitalized: `{{title "a nice title"}}` is `A Nice Title`. |
-| `date` | A `time.Time` in a [layout](https://pkg.go.dev/time#pkg-constants), `January 2, 2006` unless you give another: `{{date "Jan 2, 15:04" .PlacedAt}}`. Give a location after the layout to show it there: `{{date "Jan 2, 15:04" "America/Chicago" .PlacedAt}}`. |
+| `date` | A `time.Time` in a [layout](https://pkg.go.dev/time#pkg-constants), `January 2, 2006` unless you give another: `{{date "Jan 2, 15:04" .PlacedAt}}`. Give a location after the layout to show it there: `{{date "Jan 2, 15:04" "America/Chicago" .PlacedAt}}`. Leave the location out for a `date` column, which holds a day rather than a moment. |
 | `forHumans` | How long ago, or until, a time is: `3 minutes ago`, or `in 2 hours`. |
-| `default` | A fallback for an empty value, such as `""`, `0`, or `nil`: `{{.Bio \| default "No bio yet."}}`. |
-| `round` | A number rounded to whole numbers, or to the decimals you give: `{{round 2 .Average}}`. |
+| `now` | The current time on the application's clock, which [time travel](testing.md#time-travel) moves in tests: `{{date "2006" now}}`. |
+| `default` | A fallback for an empty value, such as `""`, `0`, `nil`, or a zero `time.Time`: `{{.Bio \| default "No bio yet."}}`. |
+| `round` | A number rounded to whole numbers, or to the decimals you give: `{{round 2 .Average}}`. A [`numeric.Decimal`](database.md#dates-times-and-decimals) rounds exactly and keeps those decimals, so `{{round 2 .Price}}` of `19.5` is `19.50`. |
 
 `date` and `forHumans` render nothing for a nil `*time.Time`, so a nullable column such as `PublishedAt` needs no `if`.
 
@@ -504,7 +517,7 @@ Other template languages have filters, such as one that capitalizes a title. In 
 | `sum`, `min`, `max` | The total, smallest, or largest of the numbers, or of a field: `{{sum "Total" .Orders}}`. |
 | `seq` | The numbers from 1 to a last one, or from a first to a last: `{{range seq 1 5}}`. |
 
-A field may name a field of a field, such as `Author.Name`, and a key of a map. Here's an orders page that groups orders by their status and shows each group's total:
+A field may name a field of a field, such as `Author.Name`, and a key of a map. Money kept as [`numeric.Decimal`](database.md#dates-times-and-decimals) works in each of them: `sum` adds Decimals exactly, `sort`, `min`, and `max` compare them as numbers, and `unique` and `groupBy` treat `8.25` and `8.250` as one value. `sum` returns a Decimal even for an empty list, so a [function of your own](#functions-of-your-own) that formats a Decimal also works for a month without orders. `min` and `max` of an empty list return nothing, for `default` or `with` to handle. Here's an orders page that groups orders by their status and shows each group's total:
 
 ```html
 {{range groupBy "Status" .Orders}}
@@ -561,6 +574,12 @@ ViewFuncs: func(ctx context.Context) template.FuncMap {
 
 A function of yours with the same name as one of Laravel's replaces it in your views.
 
+Templates pass a value to a function as it is, without converting it. A function that takes a `string` fails on a named string type, such as a `Status` of `type Status string`, with "wrong type for value; expected string". Take `any` and format the value with `fmt.Sprint`, or take your own type:
+
+```go
+"title": func(value any) string { return str.Headline(fmt.Sprint(value)) },
+```
+
 <a name="catching-mistakes"></a>
 ## Catching mistakes
 
@@ -569,10 +588,21 @@ Laravel parses every view when the application starts, so a view that doesn't pa
 <a name="dumping-values"></a>
 ### Dumping values
 
-When a view doesn't show what you expect, look at the data it has. `dump` renders a value in Go syntax, inside a `<pre>`:
+When a view doesn't show what you expect, look at the data it has. `dump` renders a value in Go syntax, inside a `<pre>`, with each field on a line of its own. It shows what a pointer points to, so a nullable column reads `&"Pays by ACH"` and the logged-in user from `{{dump user}}` shows its fields:
 
 ```html
-{{dump .}}
+{{dump .Invoice.LineItems}}
+```
+
+```text
+[]models.LineItem{
+  models.LineItem{
+    ID: 8,
+    Description: "Design sprint",
+    Notes: &"Workshop with the founders",
+    Quantity: numeric.MustParse("1.50"),
+  },
+}
 ```
 
 `dump` renders only in [debug mode](errors.md#debug-mode), so one you forget in a view never shows in production.

@@ -365,7 +365,8 @@ func parseText(src source, funcs template.FuncMap) (map[string]*parse.Tree, erro
 }
 
 // references returns the names that a tree may include: those of the
-// templates it calls, and every string it passes, such as to render.
+// templates it calls, and those it gives render. Other strings, such as a
+// route's name, aren't references, even when a view has the same name.
 func references(node parse.Node) []string {
 	var names []string
 	var walk func(node parse.Node)
@@ -386,6 +387,13 @@ func references(node parse.Node) []string {
 				}
 			}
 		case *parse.CommandNode:
+			if len(n.Args) > 1 {
+				if fn, ok := n.Args[0].(*parse.IdentifierNode); ok && fn.Ident == "render" {
+					if name, ok := n.Args[1].(*parse.StringNode); ok {
+						names = append(names, name.Text)
+					}
+				}
+			}
 			for _, arg := range n.Args {
 				walk(arg)
 			}
@@ -406,8 +414,6 @@ func references(node parse.Node) []string {
 		case *parse.TemplateNode:
 			names = append(names, n.Name)
 			walk(n.Pipe)
-		case *parse.StringNode:
-			names = append(names, n.Text)
 		}
 	}
 	walk(node)

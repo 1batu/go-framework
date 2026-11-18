@@ -2,11 +2,15 @@ package view
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/laravel/go-framework/numeric"
 )
 
 // A Group is the items of a list that share a field's value, as a view's
@@ -96,6 +100,41 @@ func field(item reflect.Value, path string) (reflect.Value, error) {
 	}
 
 	return item, nil
+}
+
+// fieldType returns the type of the field at path in items of type t, or
+// nil when only the items' values can tell, as in a list of []any.
+func fieldType(t reflect.Type, path string) reflect.Type {
+	if t == nil {
+		return nil
+	}
+	if path != "" {
+		for name := range strings.SplitSeq(path, ".") {
+			for t.Kind() == reflect.Pointer {
+				t = t.Elem()
+			}
+			switch t.Kind() {
+			case reflect.Struct:
+				f, ok := t.FieldByName(name)
+				if !ok {
+					return nil
+				}
+				t = f.Type
+			case reflect.Map:
+				t = t.Elem()
+			default:
+				return nil
+			}
+		}
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.Interface {
+		return nil
+	}
+
+	return t
 }
 
 // interfaceOf returns the value v holds, or nil for the zero Value.
@@ -192,7 +231,7 @@ func unique(list any) (any, error) {
 		if !item.Comparable() {
 			return nil, fmt.Errorf("%s values can't be compared, so unique can't find duplicates", item.Type())
 		}
-		if key := item.Interface(); !seen[key] {
+		if key := keyOf(item); !seen[key] {
 			seen[key] = true
 			kept = append(kept, item)
 		}
@@ -237,12 +276,12 @@ func groupBy(path string, list any) ([]Group, error) {
 		if v.IsValid() && !v.Comparable() {
 			return nil, fmt.Errorf("%s values can't be compared, so groupBy can't group by %s", v.Type(), path)
 		}
-		key := interfaceOf(v)
+		key := keyOf(v)
 		i, ok := index[key]
 		if !ok {
 			i = len(groups)
 			index[key] = i
-			groups = append(groups, Group{Key: key})
+			groups = append(groups, Group{Key: interfaceOf(v)})
 		}
 		groups[i].Items = append(groups[i].Items, item.Interface())
 	}
@@ -273,20 +312,27 @@ func batch(size int, list any) ([][]any, error) {
 }
 
 // sum adds a list's numbers, or a field of each item, which comes first. A
-// list of integers sums to an int64, and one with a float to a float64.
+// list of integers sums to an int64, one with a float to a float64, and one
+// with a numeric.Decimal to an exact Decimal. The type the list declares
+// decides too, so an empty list of Decimals sums to a zero Decimal.
 func sum(args ...any) (any, error) {
 	path, list, err := fieldAndList(args)
 	if err != nil {
 		return nil, err
 	}
-	_, items, err := elements(list)
+	elem, items, err := elements(list)
 	if err != nil {
 		return nil, err
 	}
 
 	var ints int64
 	var floats float64
-	hasFloat := false
+	var decimals numeric.Decimal
+	hasFloat, hasDecimal := false, false
+	if t := fieldType(elem, path); t != nil {
+		hasFloat = t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64
+		hasDecimal = t == decimalType
+	}
 	for _, item := range items {
 		v, err := field(item, path)
 		if err != nil {
@@ -301,11 +347,19 @@ func sum(args ...any) (any, error) {
 		case v.CanFloat():
 			floats += v.Float()
 			hasFloat = true
+		case v.Type() == decimalType:
+			decimals = decimals.Add(v.Interface().(numeric.Decimal))
+			hasDecimal = true
 		default:
 			return nil, fmt.Errorf("sum adds numbers, not %s", v.Type())
 		}
 	}
-	if hasFloat {
+	switch {
+	case hasDecimal && hasFloat:
+		return nil, errors.New("sum can't add a float to a numeric.Decimal exactly, so make every number a Decimal")
+	case hasDecimal:
+		return decimals.Add(numeric.FromInt(ints)), nil
+	case hasFloat:
 		return float64(ints) + floats, nil
 	}
 
@@ -372,10 +426,14 @@ func seq(args ...int) ([]int, error) {
 	return numbers, nil
 }
 
-var timeType = reflect.TypeFor[time.Time]()
+var (
+	timeType    = reflect.TypeFor[time.Time]()
+	decimalType = reflect.TypeFor[numeric.Decimal]()
+)
 
 // compare orders two values of a list: numbers, text, booleans, or times,
-// with nil before everything.
+// with nil before everything. A numeric.Decimal compares exactly with
+// another or with an integer.
 func compare(a, b reflect.Value) (int, error) {
 	a, b = indirect(a), indirect(b)
 	switch {
@@ -392,6 +450,11 @@ func compare(a, b reflect.Value) (int, error) {
 	case a.Type() == timeType && b.Type() == timeType:
 		return a.Interface().(time.Time).Compare(b.Interface().(time.Time)), nil
 	}
+	if x, ok := exact(a); ok && (a.Type() == decimalType || b.Type() == decimalType) {
+		if y, ok := exact(b); ok {
+			return x.Cmp(y), nil
+		}
+	}
 	x, aIsNumber := toFloat(a)
 	y, bIsNumber := toFloat(b)
 	if aIsNumber && bIsNumber {
@@ -399,6 +462,44 @@ func compare(a, b reflect.Value) (int, error) {
 	}
 
 	return 0, fmt.Errorf("%s and %s can't be compared", a.Type(), b.Type())
+}
+
+// exact returns a numeric.Decimal or an integer as a Decimal.
+func exact(v reflect.Value) (numeric.Decimal, bool) {
+	switch {
+	case v.Type() == decimalType:
+		return v.Interface().(numeric.Decimal), true
+	case v.CanInt():
+		return numeric.FromInt(v.Int()), true
+	case v.CanUint() && v.Uint() <= math.MaxInt64:
+		return numeric.FromInt(int64(v.Uint())), true
+	}
+
+	return numeric.Decimal{}, false
+}
+
+// keyOf returns what a list's value is equal by, for a map's key. A
+// numeric.Decimal is equal by its number, whatever its scale, so 8.25 and
+// 8.250 are one value.
+func keyOf(v reflect.Value) any {
+	if d := indirect(v); d.IsValid() && d.Type() == decimalType {
+		return decimalKey(trimZeros(d.Interface().(numeric.Decimal).String()))
+	}
+
+	return interfaceOf(v)
+}
+
+// A decimalKey is a numeric.Decimal's number without trailing zeros.
+type decimalKey string
+
+// trimZeros removes the zeros at the end of a decimal's fraction, and its
+// point when nothing follows it.
+func trimZeros(number string) string {
+	if !strings.Contains(number, ".") {
+		return number
+	}
+
+	return strings.TrimSuffix(strings.TrimRight(number, "0"), ".")
 }
 
 func boolInt(b bool) int {

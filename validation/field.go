@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/laravel/go-framework/numeric"
 )
 
 // A Kind is what a field holds, which decides how size rules measure it:
@@ -20,7 +22,7 @@ const (
 	Unknown Kind = iota
 	// Text is a string.
 	Text
-	// Number is an integer or a float.
+	// Number is an integer, a float, or a numeric.Decimal.
 	Number
 	// List is a slice, an array, or a map.
 	List
@@ -80,12 +82,17 @@ func (f Field) Kind() Kind {
 	return Unknown
 }
 
+var decimalType = reflect.TypeFor[numeric.Decimal]()
+
 func kindOfType(t reflect.Type) Kind {
 	if t == nil {
 		return Unknown
 	}
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
+	}
+	if t == decimalType {
+		return Number
 	}
 
 	switch t.Kind() {

@@ -1,0 +1,35 @@
+package view_test
+
+import (
+	"testing"
+	"testing/fstest"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/web"
+)
+
+func TestAViewDoesntBorrowTheBlocksOfAViewItOnlyNames(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Views: fstest.MapFS{
+			"layout.html":      {Data: []byte(`<title>{{block "title" .}}Ledger{{end}}</title>{{block "content" .}}{{end}}`)},
+			"posts/index.html": {Data: []byte(`{{template "layout" .}}{{define "title"}}Posts{{end}}{{define "content"}}All posts{{end}}`)},
+			"cards/post.html":  {Data: []byte(`<article>{{.}}</article>`)},
+			"about.html": {Data: []byte(`{{template "layout" .}}{{define "content"}}` +
+				`<a href="{{route "posts.index"}}">Posts</a>{{render "cards.post" "Hello"}}{{end}}`)},
+		},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.Get("/posts", func(*web.Request) *web.Response { return web.View("posts.index", nil) }).Name("posts.index")
+		}},
+	})
+
+	html, err := view.Render(client.Context(), "about", nil)
+
+	want := `<title>Ledger</title><a href="http://localhost/posts">Posts</a><article>Hello</article>`
+	if err != nil || string(html) != want {
+		t.Errorf("about rendered %q, %v, want %q", html, err, want)
+	}
+}

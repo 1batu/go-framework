@@ -6,10 +6,13 @@ import (
 	"html/template"
 	"math"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/date"
+	"github.com/laravel/go-framework/numeric"
 )
 
 // defaultDateLayout is the layout date formats with when a view gives none,
@@ -77,33 +80,43 @@ func timeOf(value any) (time.Time, bool, error) {
 }
 
 // fallback returns value, or fallback when value is empty, as if judges it:
-// nil, zero, an empty string, or an empty list.
+// nil, zero, an empty string, or an empty list. A value whose IsZero method
+// reports true, such as a zero time.Time or numeric.Decimal, is empty too.
 func fallback(fallback, value any) any {
-	if truth, _ := template.IsTrue(value); truth {
-		return value
+	if truth, _ := template.IsTrue(value); !truth {
+		return fallback
+	}
+	if zero, ok := value.(interface{ IsZero() bool }); ok && zero.IsZero() {
+		return fallback
 	}
 
-	return fallback
+	return value
 }
 
 // round rounds the number that comes last in args to the number of
 // decimals that may come before it, or to none. Halves round away from
-// zero.
-func round(args ...any) (float64, error) {
+// zero. A numeric.Decimal rounds exactly, and keeps the decimals it rounds
+// to, so 19.5 rounded to 2 decimals shows as 19.50.
+func round(args ...any) (any, error) {
 	if len(args) == 0 || len(args) > 2 {
-		return 0, fmt.Errorf("round takes a number, after an optional number of decimals, but has %d arguments", len(args))
-	}
-	n, ok := toFloat(indirect(reflect.ValueOf(args[len(args)-1])))
-	if !ok {
-		return 0, fmt.Errorf("round needs a number, not %T", args[len(args)-1])
+		return nil, fmt.Errorf("round takes a number, after an optional number of decimals, but has %d arguments", len(args))
 	}
 	places := 0
 	if len(args) == 2 {
 		decimals := reflect.ValueOf(args[0])
 		if !decimals.CanInt() {
-			return 0, fmt.Errorf("the number of decimals must be an integer, not %T", args[0])
+			return nil, fmt.Errorf("the number of decimals must be an integer, not %T", args[0])
 		}
 		places = int(decimals.Int())
+	}
+
+	value := indirect(reflect.ValueOf(args[len(args)-1]))
+	if value.IsValid() && value.Type() == decimalType {
+		return value.Interface().(numeric.Decimal).Round(places), nil
+	}
+	n, ok := toFloat(value)
+	if !ok {
+		return nil, fmt.Errorf("round needs a number, not %T", args[len(args)-1])
 	}
 
 	scale := math.Pow10(places)
@@ -118,7 +131,106 @@ func dump(ctx context.Context, value any) template.HTML {
 		return ""
 	}
 
-	return template.HTML(`<pre class="dump">` + template.HTMLEscapeString(fmt.Sprintf("%#v", value)) + `</pre>`)
+	var out strings.Builder
+	goSyntax(&out, reflect.ValueOf(value), map[uintptr]bool{}, 0)
+
+	return template.HTML(`<pre class="dump">` + template.HTMLEscapeString(out.String()) + `</pre>`)
+}
+
+var goStringer = reflect.TypeFor[fmt.GoStringer]()
+
+// goSyntax writes v as %#v does, but writes what a pointer points to, as
+// in &"text", so a model's nullable columns and a list of pointers show
+// their values. A pointer back to a value it's inside shows its address.
+// Like gofmt, it puts each field, element, and map entry on a line of its
+// own, indented by depth.
+func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool, depth int) {
+	if v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface && v.IsValid() && v.Type().Implements(goStringer) && v.CanInterface() {
+		out.WriteString(v.Interface().(fmt.GoStringer).GoString())
+		return
+	}
+
+	// item starts the next field, element, or entry on a line of its own.
+	item := func() {
+		out.WriteString("\n" + strings.Repeat("  ", depth+1))
+	}
+	// end closes a composite literal that holds n items.
+	end := func(n int) {
+		if n > 0 {
+			out.WriteString(",\n" + strings.Repeat("  ", depth))
+		}
+		out.WriteString("}")
+	}
+
+	switch v.Kind() {
+	case reflect.Pointer:
+		switch {
+		case v.IsNil():
+			fmt.Fprintf(out, "(%s)(nil)", v.Type())
+			return
+		case inside[v.Pointer()]:
+			fmt.Fprintf(out, "(%s)(%#x)", v.Type(), v.Pointer())
+			return
+		}
+		inside[v.Pointer()] = true
+		defer delete(inside, v.Pointer())
+		out.WriteString("&")
+		goSyntax(out, v.Elem(), inside, depth)
+		return
+	case reflect.Interface:
+		if !v.IsNil() {
+			goSyntax(out, v.Elem(), inside, depth)
+			return
+		}
+	case reflect.Struct:
+		out.WriteString(v.Type().String() + "{")
+		for i := range v.NumField() {
+			if i > 0 {
+				out.WriteString(",")
+			}
+			item()
+			out.WriteString(v.Type().Field(i).Name + ": ")
+			goSyntax(out, v.Field(i), inside, depth+1)
+		}
+		end(v.NumField())
+		return
+	case reflect.Slice, reflect.Array:
+		if v.Kind() == reflect.Slice && v.IsNil() {
+			break
+		}
+		out.WriteString(v.Type().String() + "{")
+		for i := range v.Len() {
+			if i > 0 {
+				out.WriteString(",")
+			}
+			item()
+			goSyntax(out, v.Index(i), inside, depth+1)
+		}
+		end(v.Len())
+		return
+	case reflect.Map:
+		if v.IsNil() {
+			break
+		}
+		keys := v.MapKeys()
+		slices.SortFunc(keys, func(a, b reflect.Value) int {
+			return strings.Compare(fmt.Sprintf("%#v", a), fmt.Sprintf("%#v", b))
+		})
+		out.WriteString(v.Type().String() + "{")
+		for i, key := range keys {
+			if i > 0 {
+				out.WriteString(",")
+			}
+			item()
+			goSyntax(out, key, inside, depth+1)
+			out.WriteString(": ")
+			goSyntax(out, v.MapIndex(key), inside, depth+1)
+		}
+		end(len(keys))
+		return
+	}
+
+	fmt.Fprintf(out, "%#v", v)
 }
 
 // caseOf returns a function that changes the case of the text a value

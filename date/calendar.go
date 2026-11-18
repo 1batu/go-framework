@@ -17,7 +17,8 @@ func IsFuture(ctx context.Context, t time.Time) bool {
 
 // IsToday reports whether t is on today's date, in t's location. Just after
 // midnight UTC it's still yesterday in Chicago, so to ask about a user's
-// day, pass t.In(location) for the user's location.
+// day, pass t.In(location) for the user's location. For a date that has no
+// time, such as a date column, pass [ShiftTimezone](t, location) instead.
 func IsToday(ctx context.Context, t time.Time) bool {
 	return daysFromToday(ctx, t) == 0
 }
@@ -30,6 +31,23 @@ func IsTomorrow(ctx context.Context, t time.Time) bool {
 // IsYesterday reports whether t is on yesterday's date, in t's location.
 func IsYesterday(ctx context.Context, t time.Time) bool {
 	return daysFromToday(ctx, t) == -1
+}
+
+// ShiftTimezone returns t's date and clock time in loc, as if t had been
+// written there. A date column, such as an invoice's due date, reads as
+// midnight UTC, and t.In(loc) would move it to the evening before in
+// America/Chicago. ShiftTimezone keeps it on its day, at midnight in loc, so
+// the checks against today answer for a user in loc:
+//
+//	due := date.ShiftTimezone(invoice.DueOn, chicago)
+//	if date.IsTomorrow(r, due) {
+//		// ...
+//	}
+//
+// A clock time that loc skips, such as at a daylight saving change, moves
+// forward, as with [time.Date].
+func ShiftTimezone(t time.Time, loc *time.Location) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
 }
 
 // daysFromToday returns how many dates t is after today, in t's location.

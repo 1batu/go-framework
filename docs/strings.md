@@ -101,6 +101,19 @@ Paths, URLs, and keys often hold the part you need between separators. These fun
 | `str.BetweenFirst("[a] and [b]", "[", "]")` | `a` |
 | `str.Take("Build something amazing!", 5)` | `Build` |
 
+`str.Between` and `str.BetweenFirst` skip a separator the text doesn't contain, so `str.BetweenFirst("ACH [INV-0042 ref 9921", "[", "]")` is `INV-0042 ref 9921`, and `str.BetweenFirst("ACH ref 9921", "[", "]")` is the whole memo. When your code depends on whether the separators are there, such as when it reads an invoice number from a payment memo, use `strings.Cut`, which reports what it found:
+
+```go
+_, rest, opened := strings.Cut(memo, "[")
+number, _, closed := strings.Cut(rest, "]")
+if !opened || !closed {
+	return web.Invalid("memo", "Name the invoice in brackets, as in [INV-0042].")
+}
+if number != invoice.Number {
+	return web.Invalid("memo", "The memo names "+number+", not "+invoice.Number+".")
+}
+```
+
 `str.Start` and `str.Finish` make sure text starts or ends with exactly one copy of a prefix or a suffix, such as the slash of a path:
 
 | Function | Result |
@@ -212,7 +225,7 @@ A half rounds away from zero, so `number.Format(1234.5)` is `1,235`. The formats
 <a name="money"></a>
 ### Money
 
-Most applications store money as a whole number of cents, so a total never picks up a floating-point error. `number.Cents` shows an amount in cents, and `number.Currency` shows one in whole units:
+Money needs exact amounts, so a total never picks up a floating-point error. Applications store it as a whole number of cents, or as a [`numeric.Decimal`](database.md#dates-times-and-decimals) in a `decimal` column. `number.Cents` shows an amount in cents, and `number.Currency` shows one in whole units:
 
 ```go
 number.Cents(199950, "USD")    // $1,999.50
@@ -227,6 +240,12 @@ Currencies without a minor unit, such as the yen and the won, show no decimals. 
 ```go
 number.Currency(1999, "JPY") // ¥1,999
 number.Cents(1999, "JPY")    // ¥1,999
+```
+
+To show a `numeric.Decimal`, round it to the currency's decimals first, which is exact, then pass it as a float. A float can't hold every half cent, so `1.005` passed as it is shows as `$1.00`:
+
+```go
+number.Currency(invoice.Total.Round(2).Float64(), "USD") // $1,883.55
 ```
 
 <a name="dates"></a>
@@ -272,6 +291,21 @@ if err != nil {
 }
 
 placedToday := date.IsToday(r, order.PlacedAt.In(chicago))
+```
+
+A `date` column, such as an invoice's due date, holds a day rather than a moment, and reads as midnight UTC. Converting it with `In` would move November 20 to the evening of November 19 in Chicago. `date.ShiftTimezone` keeps the day and gives it the user's location, so the checks answer for their calendar:
+
+```go
+due := date.ShiftTimezone(invoice.DueOn, chicago)
+
+dueTomorrow := date.IsTomorrow(r, due)
+daysLeft := date.DiffInDays(date.StartOfDay(date.Now(r).In(chicago)), due)
+```
+
+`date.Today` is midnight on the server's clock, which is usually UTC. Converting it with `In` gives the evening before in Chicago, so a form that defaults to `date.Today(r).In(chicago)` shows yesterday's date all morning. Convert the current time first, then take the start of its day, as `daysLeft` does above:
+
+```go
+today := date.StartOfDay(date.Now(r).In(chicago))
 ```
 
 The checks between times need no context:
@@ -329,7 +363,7 @@ client := tests.New(t).Travel(25 * time.Hour)
 <a name="in-views"></a>
 ## In views
 
-Every view can call `upper`, `lower`, `title`, `date`, `forHumans`, `default`, and `round`, along with list functions such as `join` and `sum`. [Formatting values](templates.md#formatting-values) lists them. To call another function from this page in your views, add it to `ViewFuncs` in `bootstrap/app.go`, under the name your views call. A generic function needs its type in brackets:
+Every view can call `upper`, `lower`, `title`, `date`, `forHumans`, `now`, `default`, and `round`, along with list functions such as `join` and `sum`. [Formatting values](templates.md#formatting-values) lists them. To call another function from this page in your views, add it to `ViewFuncs` in `bootstrap/app.go`, under the name your views call. A generic function needs its type in brackets:
 
 ```go
 ViewFuncs: func(ctx context.Context) template.FuncMap {

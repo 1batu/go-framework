@@ -24,7 +24,9 @@ func Now(ctx context.Context) time.Time {
 }
 
 // Today returns the start of the current day, midnight in the location of
-// [Now]'s time.
+// [Now]'s time, which is the server's, usually UTC. For a user's day,
+// convert the time first: StartOfDay(Now(ctx).In(loc)). Today(ctx).In(loc)
+// is the evening before in a location west of UTC.
 func Today(ctx context.Context) time.Time {
 	now := Now(ctx)
 

@@ -60,8 +60,10 @@ func BeforeLast(s, search string) string {
 }
 
 // Between returns what's between the first from and the last to after it:
-// Between("[a] and [b]", "[", "]") is "a] and [b". It returns all of s when
-// from or to is empty.
+// Between("[a] and [b]", "[", "]") is "a] and [b". It skips a search that s
+// doesn't contain, so Between("[a", "[", "]") is "a" and Between("a", "[",
+// "]") is "a". Use [strings.Cut] when you need to know whether s holds them.
+// It returns all of s when from or to is empty.
 func Between(s, from, to string) string {
 	if from == "" || to == "" {
 		return s
@@ -71,7 +73,8 @@ func Between(s, from, to string) string {
 }
 
 // BetweenFirst returns what's between the first from and the first to after
-// it: BetweenFirst("[a] and [b]", "[", "]") is "a".
+// it: BetweenFirst("[a] and [b]", "[", "]") is "a". Like [Between], it skips a
+// search that s doesn't contain.
 func BetweenFirst(s, from, to string) string {
 	if from == "" || to == "" {
 		return s

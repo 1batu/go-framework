@@ -1,6 +1,7 @@
 package view_test
 
 import (
+	"html"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -8,6 +9,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/numeric"
 	"github.com/laravel/go-framework/view"
 )
 
@@ -58,6 +60,7 @@ func TestFormattingFunctions(t *testing.T) {
 		{"default replaces an empty string", `{{. | default "Untitled"}}`, "", "Untitled"},
 		{"default replaces zero", `{{default "none" .}}`, 0, "none"},
 		{"default keeps a value", `{{. | default "Untitled"}}`, "Hello", "Hello"},
+		{"default replaces a zero time", `{{default "never" .}}`, time.Time{}, "never"},
 		{"round to a whole number", `{{round .}}`, 2.5, "3"},
 		{"round away from zero", `{{. | round 1}}`, -2.25, "-2.3"},
 		{"round an integer", `{{round 2 .}}`, 7, "7"},
@@ -67,6 +70,17 @@ func TestFormattingFunctions(t *testing.T) {
 		if err != nil || got != test.want {
 			t.Errorf("%s: %s rendered %q, %v, want %q", test.name, test.source, got, err, test.want)
 		}
+	}
+}
+
+func TestNowReadsTheApplicationsClock(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Views: fstest.MapFS{"page.html": {Data: []byte(`{{date "2006-01" now}} · {{forHumans now}}`)}},
+	}).TravelTo(time.Date(2031, 7, 4, 12, 0, 0, 0, time.UTC))
+
+	html, err := view.Render(client.Context(), "page", nil)
+	if want := "2031-07 · just now"; err != nil || string(html) != want {
+		t.Errorf("rendered %q, %v, want %q", html, err, want)
 	}
 }
 
@@ -118,6 +132,51 @@ func TestListFunctions(t *testing.T) {
 	}
 }
 
+type invoice struct {
+	Number  string
+	Total   numeric.Decimal
+	TaxRate numeric.Decimal
+	Tip     *numeric.Decimal
+}
+
+func TestFunctionsWorkWithDecimals(t *testing.T) {
+	d := numeric.MustParse
+	tip := d("2.50")
+	invoices := []invoice{
+		{Number: "A", Total: d("10.10"), TaxRate: d("8.25"), Tip: &tip},
+		{Number: "B", Total: d("9.75"), TaxRate: d("20")},
+		{Number: "C", Total: d("100.20"), TaxRate: d("8.250")},
+	}
+	tests := []struct {
+		name, source string
+		data         any
+		want         string
+	}{
+		{"sum adds exactly", `{{sum "Total" .}}`, invoices, "120.05"},
+		{"sum skips nil", `{{sum "Tip" .}}`, invoices, "2.50"},
+		{"sum of decimals and integers", `{{sum .}}`, []any{d("0.10"), 2, d("0.20")}, "2.30"},
+		{"sum of no decimals is a decimal", `{{printf "%T %v" (sum "Total" .) (sum "Total" .)}}`, []invoice{}, "numeric.Decimal 0"},
+		{"sum of no decimal pointers is a decimal", `{{printf "%T" (sum "Tip" .)}}`, []*invoice{}, "numeric.Decimal"},
+		{"min compares numbers, not text", `{{min "Total" .}}`, invoices, "9.75"},
+		{"max", `{{max "Total" .}}`, invoices, "100.20"},
+		{"sort by a decimal", `{{range sort "Total" .}}{{.Number}}{{end}}`, invoices, "BAC"},
+		{"sort decimals and integers", `{{sort . | join " "}}`, []any{d("10.5"), 9, d("9.25")}, "9 9.25 10.5"},
+		{"unique ignores the scale", `{{pluck "TaxRate" . | unique | join " "}}`, invoices, "8.25 20"},
+		{"groupBy ignores the scale", `{{range groupBy "TaxRate" .}}{{.Key}}:{{len .Items}} {{end}}`, invoices, "8.25:2 20:1 "},
+		{"round half away from zero, exactly", `{{round 2 .}}`, d("1.005"), "1.01"},
+		{"round a sum", `{{sum "Total" . | round 1}}`, invoices, "120.1"},
+		{"round to a whole number", `{{round .}}`, d("-2.5"), "-3"},
+		{"default replaces zero", `{{default "none" .}}`, numeric.Decimal{}, "none"},
+		{"default keeps a value", `{{default "none" .}}`, d("0.01"), "0.01"},
+	}
+	for _, test := range tests {
+		got, err := render(t, false, test.source, test.data)
+		if err != nil || got != test.want {
+			t.Errorf("%s: %s rendered %q, %v, want %q", test.name, test.source, got, err, test.want)
+		}
+	}
+}
+
 func TestListFunctionsExplainMistakes(t *testing.T) {
 	tests := []struct {
 		name, source string
@@ -129,6 +188,7 @@ func TestListFunctionsExplainMistakes(t *testing.T) {
 		{"a list that isn't one", `{{first .}}`, "text", "a list is needed, not string"},
 		{"seq with no step", `{{seq 1 0 5}}`, nil, "seq's step can't be 0"},
 		{"date of text", `{{date .}}`, "2026-10-05", "a time.Time is needed, not string"},
+		{"sum of a decimal and a float", `{{sum .}}`, []any{numeric.MustParse("1.5"), 0.25}, "sum can't add a float to a numeric.Decimal exactly"},
 	}
 	for _, test := range tests {
 		_, err := render(t, false, test.source, test.data)
@@ -142,8 +202,38 @@ func TestDumpShowsOnlyInDebugMode(t *testing.T) {
 	data := author{Name: `<b>Ada</b>`}
 
 	got, err := render(t, true, `{{dump .}}`, data)
-	if want := `<pre class="dump">view_test.author{Name:&#34;&lt;b&gt;Ada&lt;/b&gt;&#34;}</pre>`; err != nil || got != want {
+	if want := "<pre class=\"dump\">view_test.author{\n  Name: &#34;&lt;b&gt;Ada&lt;/b&gt;&#34;,\n}</pre>"; err != nil || got != want {
 		t.Errorf("in debug mode, dump rendered %q, %v, want %q", got, err, want)
+	}
+
+	notes := "Pays by ACH"
+	paidAt := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	type client struct {
+		Name    string
+		Notes   *string
+		Phone   *string
+		PaidAt  *time.Time
+		Balance numeric.Decimal
+		Tags    map[string]*string
+		Next    *client
+	}
+	ada := &client{Name: "Ada", Notes: &notes, PaidAt: &paidAt, Balance: numeric.MustParse("12.50"), Tags: map[string]*string{"vip": &notes}}
+	ada.Next = ada
+	got, err = render(t, true, `{{dump .}}`, []*client{ada})
+	got = html.UnescapeString(got)
+	want := `<pre class="dump">[]*view_test.client{
+  &view_test.client{
+    Name: "Ada",
+    Notes: &"Pays by ACH",
+    Phone: (*string)(nil),
+    PaidAt: &time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC),
+    Balance: numeric.MustParse("12.50"),
+    Tags: map[string]*string{
+      "vip": &"Pays by ACH",
+    },
+    Next: (*view_test.client)(0x`
+	if err != nil || !strings.Contains(got, want) {
+		t.Errorf("dump of pointers rendered %q, %v, want it to contain %q", got, err, want)
 	}
 
 	got, err = render(t, false, `[{{dump .}}]`, data)
