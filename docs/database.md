@@ -604,7 +604,7 @@ func PlaceOrder(ctx context.Context, email string, total int64) error {
 
 Outside a transaction, `AfterCommit` runs the function at once, so code that calls it works the same both ways. Inside a savepoint, the function waits for the outermost transaction to commit.
 
-When a held function fails, `Transaction` returns its error in a `*db.AfterCommitError`, which you may check for with `errors.AsType[*db.AfterCommitError](err)`. The data is committed by then, so don't run the transaction again.
+When a held function fails, the data is committed already, so there's nothing for the caller to undo or retry. `Transaction` [reports](errors.md#reporting-and-carrying-on) the error to your report hook as a `*db.AfterCommitError` and returns `nil`, and the held functions after it don't run. In a test, check the report with `AssertReported`.
 
 You won't need `AfterCommit` for [events](events.md#database-transactions) and [jobs](queues.md#jobs-and-database-transactions). When you dispatch them with a context that's in a transaction, they wait for the commit on their own.
 

@@ -328,12 +328,11 @@ func TestAFailedBroadcastDoesntStopTheListeners(t *testing.T) {
 				txErr := db.Transaction(r, func(ctx context.Context) error {
 					return event.Dispatch(ctx, OrderShipped{OrderID: 42})
 				})
-				_, afterCommit := errors.AsType[*db.AfterCommitError](txErr)
 
 				return web.JSON(map[string]bool{
 					"broadcast":        errors.Is(err, errReverbDown),
 					"listener":         errors.Is(err, errWarehouse),
-					"after the commit": afterCommit && errors.Is(txErr, errReverbDown),
+					"after the commit": txErr == nil,
 				})
 			})
 		}},
@@ -341,7 +340,8 @@ func TestAFailedBroadcastDoesntStopTheListeners(t *testing.T) {
 	options.Config.Database.URL = "sqlite::memory:"
 	client := laraveltest.New(t, options)
 
-	client.PostJSON("/api/ship", nil).AssertOK().AssertJSON(map[string]bool{"broadcast": true, "listener": true, "after the commit": true})
+	client.PostJSON("/api/ship", nil).AssertOK().AssertJSON(map[string]bool{"broadcast": true, "listener": true, "after the commit": true}).
+		AssertReported(errReverbDown)
 	if ran != 2 {
 		t.Errorf("the listener ran %d times, want once for each dispatch, despite the failed broadcasts", ran)
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/laravel/go-framework/db/mysql"
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/numeric"
 )
 
@@ -951,9 +952,16 @@ func TestAfterCommitWaitsForTheOutermostCommit(t *testing.T) {
 	})
 }
 
-func TestAfterCommitFailuresReturnFromTheCommittedTransaction(t *testing.T) {
+// reporter is an application that records what work after a commit
+// reports.
+type reporter struct{ reported []error }
+
+func (r *reporter) Report(_ context.Context, err error) { r.reported = append(r.reported, err) }
+
+func TestAfterCommitFailuresAreReportedFromTheCommittedTransaction(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := conn.Context(t.Context())
+		app := &reporter{}
+		ctx := scope.With(conn.Context(t.Context()), app)
 		failed := errors.New("the email failed")
 		skipped := true
 
@@ -970,9 +978,14 @@ func TestAfterCommitFailuresReturnFromTheCommittedTransaction(t *testing.T) {
 			})
 		})
 
-		afterCommit, ok := errors.AsType[*db.AfterCommitError](err)
-		if !ok || !errors.Is(afterCommit, failed) {
-			t.Fatalf("the transaction returned %v, want an *AfterCommitError with the email's error", err)
+		if err != nil {
+			t.Fatalf("the transaction returned %v, want nil, since its data is committed", err)
+		}
+		if len(app.reported) != 1 {
+			t.Fatalf("reported %v, want the email's error once", app.reported)
+		}
+		if afterCommit, ok := errors.AsType[*db.AfterCommitError](app.reported[0]); !ok || !errors.Is(afterCommit, failed) {
+			t.Errorf("reported %v, want an *AfterCommitError with the email's error", app.reported[0])
 		}
 		if !skipped {
 			t.Error("the work after the failure ran, want it skipped")
@@ -1019,7 +1032,8 @@ func TestAfterCommitOnACommittedCopyRunsWhenItsSavepointsAreReleased(t *testing.
 
 func TestACommittedTransactionDoesntRetryWhenItsAfterCommitWorkDeadlocks(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
-		ctx := conn.Context(t.Context())
+		app := &reporter{}
+		ctx := scope.With(conn.Context(t.Context()), app)
 		attempts := 0
 		err := db.TransactionWithAttempts(ctx, 3, func(ctx context.Context) error {
 			attempts++
@@ -1027,8 +1041,8 @@ func TestACommittedTransactionDoesntRetryWhenItsAfterCommitWorkDeadlocks(t *test
 				return &db.QueryError{SQL: "update dbtest_posts set votes = 1", Err: errors.New("deadlock"), Failure: db.Deadlock}
 			})
 		})
-		if _, ok := errors.AsType[*db.AfterCommitError](err); !ok || attempts != 1 {
-			t.Errorf("the transaction ran %d times and returned %v, want 1 run and an *AfterCommitError", attempts, err)
+		if err != nil || attempts != 1 || len(app.reported) != 1 {
+			t.Errorf("the transaction ran %d times, returned %v, and reported %v, want 1 run, nil, and the deadlock reported", attempts, err, app.reported)
 		}
 	})
 }

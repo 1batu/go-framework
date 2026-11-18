@@ -542,7 +542,7 @@ err := db.Transaction(r, func(ctx context.Context) error {
 })
 ```
 
-A broadcast that fails to queue or publish after the commit makes `Transaction` return a `*db.AfterCommitError`, and the order stays shipped. The [events guide](events.md#database-transactions) covers the rules. A one-off `Send` with the transaction's `ctx` waits for the commit too, as every queued job does. `SendNow` publishes at once, so to publish after the commit, call it from [`db.AfterCommit`](database.md#after-commit-work).
+When a broadcast fails to queue or publish after the commit, the order stays shipped, and `Transaction` reports the error rather than returning it. The [events guide](events.md#database-transactions) covers the rules. A one-off `Send` with the transaction's `ctx` waits for the commit too, as every queued job does. `SendNow` publishes at once, so to publish after the commit, call it from [`db.AfterCommit`](database.md#after-commit-work).
 
 <a name="testing"></a>
 ## Testing

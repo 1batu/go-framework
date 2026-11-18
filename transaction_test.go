@@ -172,3 +172,47 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 		}
 	})
 }
+
+var errOrderReceipt = errors.New("the receipt couldn't be sent")
+
+// orderReceiptJob writes an order and fails to send its receipt after the
+// commit.
+type orderReceiptJob struct{}
+
+func (orderReceiptJob) JobOptions() queue.Options { return queue.Options{Tries: 3} }
+
+func (orderReceiptJob) Handle(ctx context.Context) error {
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		if err := model.Create(ctx, &txOrder{Name: "Receipt"}); err != nil {
+			return err
+		}
+
+		return db.AfterCommit(ctx, func(context.Context) error { return errOrderReceipt })
+	})
+}
+
+func TestAJobWhoseWorkAfterTheCommitFailsSucceedsAndReportsIt(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		for _, statement := range []string{"drop table if exists apptest_tx_orders", "drop table if exists apptest_tx_audits"} {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for table, column := range map[string]string{"apptest_tx_orders": "name", "apptest_tx_audits": "note"} {
+			if err := conn.Schema().Create(ctx, table, func(table *db.Blueprint) {
+				table.ID()
+				table.String(column)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		client := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: databaseDrivers, Jobs: []any{orderReceiptJob{}}})
+
+		// A failure would retry the job, and each retry would write the
+		// order again.
+		client.Attempt(orderReceiptJob{}).AssertSucceeded()
+		client.AssertReported(errOrderReceipt)
+		client.AssertDatabaseCount("apptest_tx_orders", 1)
+	})
+}

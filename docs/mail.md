@@ -508,7 +508,7 @@ err := db.Transaction(r, func(ctx context.Context) error {
 })
 ```
 
-When the send fails, `Transaction` returns its error in a `*db.AfterCommitError`, and the order stays saved.
+When the send fails, the order stays saved. `Transaction` [reports](errors.md#reporting-and-carrying-on) the error to your report hook and returns `nil`.
 
 <a name="attachments"></a>
 ## Attachments

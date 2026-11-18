@@ -1,13 +1,17 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // Transaction runs fn in a transaction on ctx's connection, and gives fn
@@ -32,6 +36,12 @@ import (
 // context once Transaction returns: its queries fail with
 // [ErrTransactionEnded]. Give such work [Outside], or hold it with
 // [AfterCommit].
+//
+// When work that [AfterCommit] held fails after the commit, such as an
+// event's listener or a queued job's push, the data stays committed, so
+// Transaction returns nil. It reports the failure as an [*AfterCommitError]
+// to the application's report hook, as laravel.Report does, or logs it
+// when ctx carries no application.
 func Transaction(ctx context.Context, fn func(ctx context.Context) error) error {
 	return connection(ctx, "db.Transaction").transaction(ctx, func(tx *DB) error {
 		return fn(tx.Context(ctx))
@@ -56,7 +66,29 @@ func (d *DB) transaction(ctx context.Context, fn func(tx *DB) error) (err error)
 		return errors.Join(err, tx.Rollback(ctx))
 	}
 
-	return tx.Commit(ctx)
+	err = tx.Commit(ctx)
+	if held, ok := errors.AsType[*AfterCommitError](err); ok {
+		// The data is committed, so the caller has nothing to undo or retry.
+		d.report(ctx, held)
+
+		return nil
+	}
+
+	return err
+}
+
+// report reports work that failed after a commit to the application that
+// ctx carries, or logs it.
+func (d *DB) report(ctx context.Context, err error) {
+	if app, ok := scope.Find[interface {
+		Report(ctx context.Context, err error)
+	}](ctx); ok {
+		app.Report(ctx, err)
+
+		return
+	}
+
+	cmp.Or(d.logger, slog.Default()).ErrorContext(ctx, err.Error())
 }
 
 // TransactionWithAttempts runs fn as [Transaction] does, and runs it again
@@ -77,11 +109,6 @@ func TransactionWithAttempts(ctx context.Context, attempts int, fn func(ctx cont
 	var err error
 	for range max(attempts, 1) {
 		err = conn.transaction(ctx, func(tx *DB) error { return fn(tx.Context(ctx)) })
-		// Work after the commit can fail with a deadlock of its own, but
-		// the transaction has committed, so it mustn't run again.
-		if _, committed := errors.AsType[*AfterCommitError](err); committed {
-			return err
-		}
 		if failure := FailureOf(err); failure != Deadlock && failure != LockTimeout {
 			return err
 		}
@@ -238,8 +265,9 @@ func (d *DB) guard(ctx context.Context) {
 // transaction, AfterCommit runs fn at once and returns its error. Held
 // functions run in the order they were registered, once the commit has
 // succeeded, with ctx outside the transaction, as [Outside] returns it. The
-// first one to fail stops the rest, and [Transaction] returns its error in
-// an [*AfterCommitError], with the data committed.
+// first one to fail stops the rest. [Transaction] reports its error in an
+// [*AfterCommitError] and returns nil, since the data is committed, and
+// [DB.Commit] returns it.
 //
 // AfterCommit fails in a transaction that has rolled back.
 func AfterCommit(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -272,7 +300,8 @@ func (d *DB) AsCommitted() *DB {
 
 // An AfterCommitError is the error of a function that [AfterCommit]
 // held until a commit. The transaction's data is committed, so running the
-// transaction again would write it twice.
+// transaction again would write it twice. [Transaction] reports it, and
+// [DB.Commit] returns it.
 type AfterCommitError struct {
 	Err error
 }
