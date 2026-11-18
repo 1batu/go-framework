@@ -67,11 +67,11 @@ package migrations
 import (
 	"context"
 
-	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/schema"
 )
 
 func createSessionsTable(ctx context.Context) error {
-	return db.Schema(ctx).Create(ctx, "sessions", func(table *db.Blueprint) {
+	return schema.Create(ctx, "sessions", func(table *schema.Blueprint) {
 		table.String("id").Primary()
 		table.BigInteger("user_id").Nullable().Index()
 		table.String("ip_address").Length(45).Nullable()

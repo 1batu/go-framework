@@ -484,12 +484,12 @@ func migrationStub(pkg, function, name, create, table string) []byte {
 	body := "return nil"
 	switch {
 	case create != "":
-		body = fmt.Sprintf("return db.Schema(ctx).Create(ctx, %q, func(table *db.Blueprint) {\ntable.ID()\ntable.Timestamps()\n})", create)
+		body = fmt.Sprintf("return schema.Create(ctx, %q, func(table *schema.Blueprint) {\ntable.ID()\ntable.Timestamps()\n})", create)
 	case table != "":
-		body = fmt.Sprintf("return db.Schema(ctx).Alter(ctx, %q, func(table *db.Blueprint) {\n})", table)
+		body = fmt.Sprintf("return schema.Alter(ctx, %q, func(table *schema.Blueprint) {\n})", table)
 	}
 	if body != "return nil" {
-		imports = "import (\n\"context\"\n\n\"github.com/laravel/go-framework/db\"\n)"
+		imports = "import (\n\"context\"\n\n\"github.com/laravel/go-framework/schema\"\n)"
 	}
 
 	var source bytes.Buffer

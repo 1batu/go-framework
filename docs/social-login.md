@@ -85,11 +85,11 @@ package migrations
 import (
 	"context"
 
-	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/schema"
 )
 
 func addSocialLoginToUsersTable(ctx context.Context) error {
-	return db.Schema(ctx).Alter(ctx, "users", func(table *db.Blueprint) {
+	return schema.Alter(ctx, "users", func(table *schema.Blueprint) {
 		table.String("password").Nullable().Change()
 		table.String("provider").Nullable()
 		table.String("provider_id").Nullable()

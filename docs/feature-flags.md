@@ -62,11 +62,11 @@ package migrations
 import (
 	"context"
 
-	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/schema"
 )
 
 func createFeaturesTable(ctx context.Context) error {
-	return db.Schema(ctx).Create(ctx, "features", func(table *db.Blueprint) {
+	return schema.Create(ctx, "features", func(table *schema.Blueprint) {
 		table.ID()
 		table.String("name")
 		table.String("scope")

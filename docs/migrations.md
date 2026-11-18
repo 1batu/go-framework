@@ -47,11 +47,11 @@ package migrations
 import (
 	"context"
 
-	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/schema"
 )
 
 func createPostsTable(ctx context.Context) error {
-	return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
+	return schema.Create(ctx, "posts", func(table *schema.Blueprint) {
 		table.ID()
 		table.ForeignID("user_id").Constrained().CascadeOnDelete()
 		table.String("title")
@@ -77,7 +77,7 @@ Migrations only run forward. There's no `down` function and no command that roll
 ```go
 // database/migrations/2026_11_12_090000_drop_posts_published_at.go
 func dropPostsPublishedAt(ctx context.Context) error {
-	return db.Schema(ctx).Alter(ctx, "posts", func(table *db.Blueprint) {
+	return schema.Alter(ctx, "posts", func(table *schema.Blueprint) {
 		table.DropColumn("published_at")
 	})
 }
@@ -108,7 +108,7 @@ func indexPostsSlug(ctx context.Context) error {
 		return err
 	}
 
-	return db.Schema(ctx).Alter(ctx, "posts", func(table *db.Blueprint) {
+	return schema.Alter(ctx, "posts", func(table *schema.Blueprint) {
 		table.Index("slug").Online()
 	})
 }

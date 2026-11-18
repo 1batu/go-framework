@@ -92,11 +92,11 @@ package migrations
 import (
 	"context"
 
-	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/schema"
 )
 
 func createCacheTable(ctx context.Context) error {
-	err := db.Schema(ctx).Create(ctx, "cache", func(table *db.Blueprint) {
+	err := schema.Create(ctx, "cache", func(table *schema.Blueprint) {
 		table.String("key").Primary()
 		table.MediumText("value")
 		table.BigInteger("expiration").Index()
@@ -105,7 +105,7 @@ func createCacheTable(ctx context.Context) error {
 		return err
 	}
 
-	return db.Schema(ctx).Create(ctx, "cache_locks", func(table *db.Blueprint) {
+	return schema.Create(ctx, "cache_locks", func(table *schema.Blueprint) {
 		table.String("key").Primary()
 		table.String("owner")
 		table.BigInteger("expiration").Index()

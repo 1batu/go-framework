@@ -43,7 +43,8 @@ import (
 | `inertia` | Inertia pages. |
 | `crypt` | Encryption. |
 | `auth`, `auth/social`, `hash` | Authentication, authorization, password resets, email verification, social login, and password hashing. |
-| `db` | Database connections, raw queries, transactions, the query builder, the schema builder, and migrations. |
+| `db` | Database connections, raw queries, transactions, the query builder, and migrations. |
+| `schema` | The schema builder, which creates and changes tables in migrations. |
 | `db/postgres`, `db/mysql`, `db/sqlite` | The database drivers. |
 | `model` | Models, which read and write a table's rows as structs. |
 | `factory` | Model factories and fake data, for tests and seeders. |

@@ -226,11 +226,11 @@ package migrations
 import (
 	"context"
 
-	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/schema"
 )
 
 func createPostTagTable(ctx context.Context) error {
-	return db.Schema(ctx).Create(ctx, "post_tag", func(table *db.Blueprint) {
+	return schema.Create(ctx, "post_tag", func(table *schema.Blueprint) {
 		table.ForeignID("post_id").Constrained().CascadeOnDelete()
 		table.ForeignID("tag_id").Constrained().CascadeOnDelete()
 
@@ -979,11 +979,11 @@ package migrations
 import (
 	"context"
 
-	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/schema"
 )
 
 func createCommentsTable(ctx context.Context) error {
-	return db.Schema(ctx).Create(ctx, "comments", func(table *db.Blueprint) {
+	return schema.Create(ctx, "comments", func(table *schema.Blueprint) {
 		table.ID()
 		table.Text("body")
 		table.Morphs("commentable")
@@ -1212,7 +1212,7 @@ Tags are a common use of a polymorphic many-to-many relationship. A post has man
 
 ```go
 func createTaggablesTable(ctx context.Context) error {
-	return db.Schema(ctx).Create(ctx, "taggables", func(table *db.Blueprint) {
+	return schema.Create(ctx, "taggables", func(table *schema.Blueprint) {
 		table.ForeignID("tag_id").Constrained().CascadeOnDelete()
 		table.Morphs("taggable")
 
