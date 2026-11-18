@@ -34,12 +34,15 @@ import (
 	"unicode"
 
 	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/urls"
 )
 
 // ErrTooLarge means a file is larger than [Disk.Get] reads into memory.
 var ErrTooLarge = errors.New("storage: file is too large to read into memory")
+
+// errUnresolved is the error of a method without a context on a disk from
+// [Use], which finds its disk only in a call's context.
+var errUnresolved = errors.New("storage: a disk from storage.Use finds its disk in each call's context, so this method needs a disk from storage.From(ctx)")
 
 // MaxGet is the most bytes [Disk.Get] and [Disk.JSON] read.
 const MaxGet = 8 << 20
@@ -68,7 +71,7 @@ type disks struct {
 // Local disks' URLs start at the host of the request that ctx is for, or
 // at APP_URL outside a request.
 func From(ctx context.Context) *Disk {
-	return scope.Get[interface{ Storage() *Disk }](ctx, "storage.From").Storage()
+	return from(ctx, "storage.From")
 }
 
 // New returns the default disk of the application that cfg describes, from
@@ -183,6 +186,9 @@ func checkMount(mount string) error {
 // Disk returns the application's disk named name. It panics when
 // config.Filesystems.Disks has no disk of that name.
 func (d *Disk) Disk(name string) *Disk {
+	if d.disks == nil {
+		return Use(name)
+	}
 	opened, ok := d.disks.named[name]
 	if !ok {
 		panic(fmt.Sprintf("storage: there's no disk named %s in config.Filesystems.Disks", name))
@@ -196,6 +202,9 @@ func (d *Disk) Disk(name string) *Disk {
 // name the application's disks. A built disk isn't served, so it can't
 // have a mount or URLs, but web.DiskDownload can still send its files.
 func (d *Disk) Build(disk config.Disk) (*Disk, error) {
+	if d.disks == nil {
+		return nil, errUnresolved
+	}
 	if local, ok := disk.(config.LocalDisk); ok && local.Mount != "" {
 		return nil, errors.New("storage: a built disk isn't served, so it can't have a mount")
 	}
@@ -227,6 +236,7 @@ func (d *Disk) WithURLs(g *urls.Generator) *Disk {
 // you're done. On a read-through disk, a file read from the fallback is
 // copied to the primary first, as the disk's promotion says.
 func (d *Disk) ReadStream(ctx context.Context, path string) (*File, error) {
+	d = d.in(ctx)
 	path, err := clean("open", path, false)
 	if err != nil {
 		return nil, err
@@ -241,6 +251,7 @@ func (d *Disk) ReadStream(ctx context.Context, path string) (*File, error) {
 // files of a disk that isn't Public. An S3 disk sends a stream over 8 MiB
 // in 8 MiB parts.
 func (d *Disk) WriteStream(ctx context.Context, path string, r io.Reader) error {
+	d = d.in(ctx)
 	path, err := clean("write", path, false)
 	if err != nil {
 		return err
@@ -251,12 +262,14 @@ func (d *Disk) WriteStream(ctx context.Context, path string, r io.Reader) error 
 
 // Put writes contents to path, replacing any file there.
 func (d *Disk) Put(ctx context.Context, path string, contents []byte) error {
+	d = d.in(ctx)
 	return d.WriteStream(ctx, path, bytes.NewReader(contents))
 }
 
 // Get reads a file of up to [MaxGet] bytes into memory. A larger file fails
 // with [ErrTooLarge]: read it with [Disk.GetWithLimit] or [Disk.ReadStream].
 func (d *Disk) Get(ctx context.Context, path string) ([]byte, error) {
+	d = d.in(ctx)
 	return d.GetWithLimit(ctx, path, MaxGet)
 }
 
@@ -264,6 +277,7 @@ func (d *Disk) Get(ctx context.Context, path string) ([]byte, error) {
 // file, or one that grows past limit as it's read, fails with
 // [ErrTooLarge].
 func (d *Disk) GetWithLimit(ctx context.Context, path string, limit int64) ([]byte, error) {
+	d = d.in(ctx)
 	file, err := d.ReadStream(ctx, path)
 	if err != nil {
 		return nil, err
@@ -286,6 +300,7 @@ func (d *Disk) GetWithLimit(ctx context.Context, path string, limit int64) ([]by
 
 // JSON decodes a JSON file of up to [MaxGet] bytes into dst.
 func (d *Disk) JSON(ctx context.Context, path string, dst any) error {
+	d = d.in(ctx)
 	contents, err := d.Get(ctx, path)
 	if err != nil {
 		return err
@@ -296,6 +311,7 @@ func (d *Disk) JSON(ctx context.Context, path string, dst any) error {
 
 // Metadata returns a file's size, content type, and last modification.
 func (d *Disk) Metadata(ctx context.Context, path string) (Metadata, error) {
+	d = d.in(ctx)
 	path, err := clean("stat", path, false)
 	if err != nil {
 		return Metadata{}, err
@@ -306,6 +322,7 @@ func (d *Disk) Metadata(ctx context.Context, path string) (Metadata, error) {
 
 // Exists reports whether there's a file at path.
 func (d *Disk) Exists(ctx context.Context, path string) (bool, error) {
+	d = d.in(ctx)
 	_, err := d.Metadata(ctx, path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -316,6 +333,7 @@ func (d *Disk) Exists(ctx context.Context, path string) (bool, error) {
 
 // Missing reports whether there's no file at path.
 func (d *Disk) Missing(ctx context.Context, path string) (bool, error) {
+	d = d.in(ctx)
 	exists, err := d.Exists(ctx, path)
 
 	return !exists, err
@@ -323,6 +341,7 @@ func (d *Disk) Missing(ctx context.Context, path string) (bool, error) {
 
 // Size returns a file's size in bytes.
 func (d *Disk) Size(ctx context.Context, path string) (int64, error) {
+	d = d.in(ctx)
 	metadata, err := d.Metadata(ctx, path)
 
 	return metadata.Size, err
@@ -330,6 +349,7 @@ func (d *Disk) Size(ctx context.Context, path string) (int64, error) {
 
 // LastModified returns when a file last changed.
 func (d *Disk) LastModified(ctx context.Context, path string) (time.Time, error) {
+	d = d.in(ctx)
 	metadata, err := d.Metadata(ctx, path)
 
 	return metadata.LastModified, err
@@ -338,6 +358,7 @@ func (d *Disk) LastModified(ctx context.Context, path string) (time.Time, error)
 // MimeType returns a file's content type, which comes from its name or the
 // storage service, not from its contents. It's "" when neither says.
 func (d *Disk) MimeType(ctx context.Context, path string) (string, error) {
+	d = d.in(ctx)
 	metadata, err := d.Metadata(ctx, path)
 
 	return metadata.ContentType, err
@@ -345,6 +366,7 @@ func (d *Disk) MimeType(ctx context.Context, path string) (string, error) {
 
 // Delete removes a file. Deleting a file that isn't there succeeds.
 func (d *Disk) Delete(ctx context.Context, path string) error {
+	d = d.in(ctx)
 	path, err := clean("delete", path, false)
 	if err != nil {
 		return err
@@ -355,26 +377,31 @@ func (d *Disk) Delete(ctx context.Context, path string) error {
 
 // Files returns the files in a directory. "" is the disk's root.
 func (d *Disk) Files(ctx context.Context, directory string) iter.Seq2[string, error] {
+	d = d.in(ctx)
 	return d.list(ctx, directory, false, false)
 }
 
 // AllFiles returns the files in a directory and its subdirectories.
 func (d *Disk) AllFiles(ctx context.Context, directory string) iter.Seq2[string, error] {
+	d = d.in(ctx)
 	return d.list(ctx, directory, true, false)
 }
 
 // Directories returns the directories in a directory.
 func (d *Disk) Directories(ctx context.Context, directory string) iter.Seq2[string, error] {
+	d = d.in(ctx)
 	return d.list(ctx, directory, false, true)
 }
 
 // AllDirectories returns the directories in a directory and its
 // subdirectories.
 func (d *Disk) AllDirectories(ctx context.Context, directory string) iter.Seq2[string, error] {
+	d = d.in(ctx)
 	return d.list(ctx, directory, true, true)
 }
 
 func (d *Disk) list(ctx context.Context, directory string, recursive, directories bool) iter.Seq2[string, error] {
+	d = d.in(ctx)
 	directory, err := clean("list", directory, true)
 	if err != nil {
 		return func(yield func(string, error) bool) { yield("", err) }
@@ -385,6 +412,7 @@ func (d *Disk) list(ctx context.Context, directory string, recursive, directorie
 
 // MakeDirectory creates a directory, and the directories above it.
 func (d *Disk) MakeDirectory(ctx context.Context, path string) error {
+	d = d.in(ctx)
 	path, err := clean("mkdir", path, false)
 	if err != nil {
 		return err
@@ -395,6 +423,7 @@ func (d *Disk) MakeDirectory(ctx context.Context, path string) error {
 
 // DirectoryExists reports whether there's a directory at path.
 func (d *Disk) DirectoryExists(ctx context.Context, path string) (bool, error) {
+	d = d.in(ctx)
 	path, err := clean("stat", path, false)
 	if err != nil {
 		return false, err
@@ -405,6 +434,7 @@ func (d *Disk) DirectoryExists(ctx context.Context, path string) (bool, error) {
 
 // DeleteDirectory removes a directory and everything in it.
 func (d *Disk) DeleteDirectory(ctx context.Context, path string) error {
+	d = d.in(ctx)
 	path, err := clean("delete", path, false)
 	if err != nil {
 		return err
@@ -418,6 +448,7 @@ func (d *Disk) DeleteDirectory(ctx context.Context, path string) error {
 // read-through disk uses the disk that has the file. Other disks fail with
 // an error that matches [errors.ErrUnsupported].
 func (d *Disk) URL(ctx context.Context, path string) (string, error) {
+	d = d.in(ctx)
 	path, err := clean("url", path, false)
 	if err != nil {
 		return "", err
@@ -448,6 +479,7 @@ func (d *Disk) URL(ctx context.Context, path string) (string, error) {
 // serves the file from the disk's mount, so the disk needs one. On S3, the
 // URL is presigned, and takes the browser straight to the bucket.
 func (d *Disk) TemporaryURL(ctx context.Context, path string, lifetime time.Duration) (string, error) {
+	d = d.in(ctx)
 	path, err := clean("url", path, false)
 	if err != nil {
 		return "", err
@@ -467,6 +499,7 @@ func (d *Disk) TemporaryURL(ctx context.Context, path string, lifetime time.Dura
 // which must send them unchanged. A read-through disk uploads to its
 // primary.
 func (d *Disk) TemporaryUploadURL(ctx context.Context, path string, lifetime time.Duration) (SignedRequest, error) {
+	d = d.in(ctx)
 	path, err := clean("url", path, false)
 	if err != nil {
 		return SignedRequest{}, err
@@ -484,6 +517,7 @@ type SignedRequest struct {
 }
 
 func (d *Disk) sign(ctx context.Context, store driver, path string, lifetime time.Duration, upload bool) (SignedRequest, error) {
+	d = d.in(ctx)
 	method, operation := http.MethodGet, "download"
 	if upload {
 		method, operation = http.MethodPut, "upload"

@@ -30,7 +30,7 @@ func storageApp(t *testing.T, change ...func(cfg *config.Config)) *laraveltest.C
 		Routes: laravel.Routes{
 			API: func(route *routing.Router, _ *config.Config) {
 				route.Post("/avatar", func(r *web.Request) *web.Response {
-					path, err := r.File("avatar").Store(r, storage.From(r).Disk("public"), "avatars")
+					path, err := r.File("avatar").Store(r, storage.Use("public"), "avatars")
 					if err != nil {
 						return web.Fail(err)
 					}
@@ -50,7 +50,7 @@ func storageApp(t *testing.T, change ...func(cfg *config.Config)) *laraveltest.C
 					return web.DiskDownload(storage.From(r), "invoices/1.pdf", "Invoice.pdf")
 				})
 				route.Get("/invoice/temporary", func(r *web.Request) *web.Response {
-					link, err := storage.From(r).TemporaryURL(r, "invoices/1.pdf", time.Minute)
+					link, err := storage.TemporaryURL(r, "invoices/1.pdf", time.Minute)
 					if err != nil {
 						return web.Fail(err)
 					}
@@ -58,7 +58,7 @@ func storageApp(t *testing.T, change ...func(cfg *config.Config)) *laraveltest.C
 					return web.Text(link)
 				})
 				route.Get("/upload-url", func(r *web.Request) *web.Response {
-					upload, err := storage.From(r).TemporaryUploadURL(r, "incoming/video.mp4", time.Minute)
+					upload, err := storage.TemporaryUploadURL(r, "incoming/video.mp4", time.Minute)
 					if err != nil {
 						return web.Fail(err)
 					}
@@ -213,7 +213,7 @@ func TestFakeS3Disks(t *testing.T) {
 type archiveReport struct{}
 
 func (archiveReport) Handle(ctx context.Context) error {
-	return storage.From(ctx).Put(ctx, "reports/job.csv", []byte("from the job"))
+	return storage.Put(ctx, "reports/job.csv", []byte("from the job"))
 }
 
 func TestDisksAreReachedFromAJobAndATestsContext(t *testing.T) {
@@ -222,13 +222,18 @@ func TestDisksAreReachedFromAJobAndATestsContext(t *testing.T) {
 	ctx := client.Context()
 
 	client.Attempt(archiveReport{}).AssertSucceeded()
-	if err := storage.From(ctx).Disk("public").Put(ctx, "avatars/1.png", png); err != nil {
+	if err := storage.Use("public").Put(ctx, "avatars/1.png", png); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.CopyToDisk(ctx, "reports/job.csv", storage.Use("public"), "reports/copy.csv"); err != nil {
 		t.Fatal(err)
 	}
 
 	client.Disk("local").AssertContents("reports/job.csv", "from the job")
+	client.Disk("local").AssertMissing("avatars/1.png")
 	client.Disk("public").AssertContents("avatars/1.png", string(png))
-	link, err := storage.From(ctx).Disk("public").URL(ctx, "avatars/1.png")
+	client.Disk("public").AssertContents("reports/copy.csv", "from the job")
+	link, err := storage.Use("public").URL(ctx, "avatars/1.png")
 	if err != nil || link != "http://localhost/storage/avatars/1.png" {
 		t.Errorf("URL outside a request = %q, %v, want the file at APP_URL", link, err)
 	}

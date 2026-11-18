@@ -71,6 +71,9 @@ func (d *Disk) Open(name string) (fs.File, error) {
 	if !fs.ValidPath(name) || name == "." {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
+	if d.driver == nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: errUnresolved}
+	}
 	file, err := d.ReadStream(context.Background(), name)
 	if err != nil {
 		return nil, err
