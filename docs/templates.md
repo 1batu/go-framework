@@ -517,7 +517,7 @@ Other template languages have filters, such as one that capitalizes a title. In 
 | `sum`, `min`, `max` | The total, smallest, or largest of the numbers, or of a field: `{{sum "Total" .Orders}}`. |
 | `seq` | The numbers from 1 to a last one, or from a first to a last: `{{range seq 1 5}}`. |
 
-A field may name a field of a field, such as `Author.Name`, and a key of a map. Money kept as [`numeric.Decimal`](database.md#dates-times-and-decimals) works in each of them: `sum` adds Decimals exactly, `sort`, `min`, and `max` compare them as numbers, and `unique` and `groupBy` treat `8.25` and `8.250` as one value. Here's an orders page that groups orders by their status and shows each group's total:
+A field may name a field of a field, such as `Author.Name`, and a key of a map. Money kept as [`numeric.Decimal`](database.md#dates-times-and-decimals) works in each of them: `sum` adds Decimals exactly, `sort`, `min`, and `max` compare them as numbers, and `unique` and `groupBy` treat `8.25` and `8.250` as one value. `sum` returns a Decimal even for an empty list, so a [function of your own](#functions-of-your-own) that formats a Decimal also works for a month without orders. `min` and `max` of an empty list return nothing, for `default` or `with` to handle. Here's an orders page that groups orders by their status and shows each group's total:
 
 ```html
 {{range groupBy "Status" .Orders}}

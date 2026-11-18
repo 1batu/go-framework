@@ -102,6 +102,41 @@ func field(item reflect.Value, path string) (reflect.Value, error) {
 	return item, nil
 }
 
+// fieldType returns the type of the field at path in items of type t, or
+// nil when only the items' values can tell, as in a list of []any.
+func fieldType(t reflect.Type, path string) reflect.Type {
+	if t == nil {
+		return nil
+	}
+	if path != "" {
+		for name := range strings.SplitSeq(path, ".") {
+			for t.Kind() == reflect.Pointer {
+				t = t.Elem()
+			}
+			switch t.Kind() {
+			case reflect.Struct:
+				f, ok := t.FieldByName(name)
+				if !ok {
+					return nil
+				}
+				t = f.Type
+			case reflect.Map:
+				t = t.Elem()
+			default:
+				return nil
+			}
+		}
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.Interface {
+		return nil
+	}
+
+	return t
+}
+
 // interfaceOf returns the value v holds, or nil for the zero Value.
 func interfaceOf(v reflect.Value) any {
 	if !v.IsValid() {
@@ -278,13 +313,14 @@ func batch(size int, list any) ([][]any, error) {
 
 // sum adds a list's numbers, or a field of each item, which comes first. A
 // list of integers sums to an int64, one with a float to a float64, and one
-// with a numeric.Decimal to an exact Decimal.
+// with a numeric.Decimal to an exact Decimal. The type the list declares
+// decides too, so an empty list of Decimals sums to a zero Decimal.
 func sum(args ...any) (any, error) {
 	path, list, err := fieldAndList(args)
 	if err != nil {
 		return nil, err
 	}
-	_, items, err := elements(list)
+	elem, items, err := elements(list)
 	if err != nil {
 		return nil, err
 	}
@@ -293,6 +329,10 @@ func sum(args ...any) (any, error) {
 	var floats float64
 	var decimals numeric.Decimal
 	hasFloat, hasDecimal := false, false
+	if t := fieldType(elem, path); t != nil {
+		hasFloat = t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64
+		hasDecimal = t == decimalType
+	}
 	for _, item := range items {
 		v, err := field(item, path)
 		if err != nil {

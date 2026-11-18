@@ -155,6 +155,8 @@ func TestFunctionsWorkWithDecimals(t *testing.T) {
 		{"sum adds exactly", `{{sum "Total" .}}`, invoices, "120.05"},
 		{"sum skips nil", `{{sum "Tip" .}}`, invoices, "2.50"},
 		{"sum of decimals and integers", `{{sum .}}`, []any{d("0.10"), 2, d("0.20")}, "2.30"},
+		{"sum of no decimals is a decimal", `{{printf "%T %v" (sum "Total" .) (sum "Total" .)}}`, []invoice{}, "numeric.Decimal 0"},
+		{"sum of no decimal pointers is a decimal", `{{printf "%T" (sum "Tip" .)}}`, []*invoice{}, "numeric.Decimal"},
 		{"min compares numbers, not text", `{{min "Total" .}}`, invoices, "9.75"},
 		{"max", `{{max "Total" .}}`, invoices, "100.20"},
 		{"sort by a decimal", `{{range sort "Total" .}}{{.Number}}{{end}}`, invoices, "BAC"},
