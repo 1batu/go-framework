@@ -65,7 +65,7 @@ func interactive(t *testing.T, with ...laraveltest.Option) *laraveltest.Client {
 		Config:       cfg,
 		SlackActions: []slack.Action{refund{}, setPriority{}, assign{}},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
-			route.Handle("POST /slack/interactions", slack.Interactions)
+			route.Handle("POST /slack/interactions", slack.Interactions{})
 		}},
 	}, with...)
 }
@@ -223,7 +223,7 @@ func TestAPackagesActionsRunWhenClicked(t *testing.T) {
 		Config:   cfg,
 		Packages: []laravel.Package{refunds{}},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
-			route.Handle("POST /slack/interactions", slack.Interactions)
+			route.Handle("POST /slack/interactions", slack.Interactions{})
 		}},
 	}, api)
 	button := map[string]any{"type": "button", "action_id": "github.com/laravel/go-framework/slack_test.refund#0"}
@@ -255,7 +255,7 @@ func TestInteractionsSlackDidntSignJustNowAreRefused(t *testing.T) {
 func TestAnEmptySigningSecretLetsNoRequestThrough(t *testing.T) {
 	cfg := laraveltest.Config()
 	client := laraveltest.New(t, laravel.Options{Config: cfg, SlackActions: []slack.Action{refund{}}, Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
-		route.Handle("POST /slack/interactions", slack.Interactions)
+		route.Handle("POST /slack/interactions", slack.Interactions{})
 	}}})
 	payload := clicked(map[string]any{"type": "button", "action_id": "github.com/laravel/go-framework/slack_test.refund#0"}, map[string]any{"value": `{"invoice":1}`})
 

@@ -200,13 +200,13 @@ Some messages ask for a response, such as a payment alert with a **Refund** butt
 1. Mount `slack.Interactions` in your API routes, in `routes/api.go`, whose routes skip CSRF protection:
 
     ```go
-    route.Handle("POST /slack/interactions", slack.Interactions)
+    route.Handle("POST /slack/interactions", slack.Interactions{})
     ```
 
 2. In your app's settings, open **Interactivity & Shortcuts** and turn on **Interactivity**. Set the **Request URL** to the route's URL, such as `https://example.com/api/slack/interactions`. If **Socket Mode** is enabled, turn it off under **Settings** first, because `slack.Interactions` receives requests over HTTP.
 3. Copy the **Signing Secret** from **Basic Information** into `SLACK_SIGNING_SECRET`.
 
-`slack.Interactions` is a standard `http.Handler`, so it reads the request's body itself and checks its signature against the exact bytes Slack sent. It answers a request that Slack didn't sign, or signed more than five minutes ago, with a `401`, and answers every request with a `500` until `SLACK_SIGNING_SECRET` is set.
+`slack.Interactions` is a standard `http.Handler`, so it reads the request's body itself and checks its signature against the exact bytes Slack sent. It answers a request that Slack didn't sign, or whose timestamp is more than five minutes from the server's clock, with a `401`, and answers every request with a `500` until `SLACK_SIGNING_SECRET` is set.
 
 Slack waits only three seconds for an answer, so `slack.Interactions` queues each action and answers straight away. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development, which runs each action during the request.
 

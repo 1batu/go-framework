@@ -206,7 +206,7 @@ func (b *Bot) decode(name string, data []byte) (Action, error) {
 // Interactions receives Slack's interaction requests. Point your Slack
 // app's Request URL at a route to it, in your API routes:
 //
-//	route.Handle("POST /slack/interactions", slack.Interactions)
+//	route.Handle("POST /slack/interactions", slack.Interactions{})
 //
 // It checks each request's signature with SLACK_SIGNING_SECRET, and
 // refuses requests more than five minutes old with a 401. It queues the
@@ -216,9 +216,10 @@ func (b *Bot) decode(name string, data []byte) (Action, error) {
 // does an action that's no longer registered or whose fields no longer
 // decode, which it logs as a warning. A malformed payload gets a 400, and a
 // missing signing secret or a job that can't be queued a 500.
-var Interactions http.Handler = http.HandlerFunc(interactions)
+type Interactions struct{}
 
-func interactions(w http.ResponseWriter, r *http.Request) {
+// ServeHTTP answers one interaction request.
+func (Interactions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	bot := from(ctx, "slack.Interactions")
 	secret := config.From(ctx).Slack.SigningSecret
