@@ -1,6 +1,9 @@
 package db_test
 
 import (
+	"database/sql"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -164,6 +167,13 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 			{"doesn't contain", settings.WhereJSONDoesntContain("options->languages", "de"), []string{"abigail"}},
 			{"a missing path doesn't contain", settings.WhereJSONDoesntContain("options->missing", "de"), []string{"taylor", "abigail"}},
 			{"length", settings.WhereJSONLength("options->languages", ">", 1), []string{"taylor"}},
+			{"has a key", settings.WhereJSONContainsKey("options->theme"), []string{"taylor"}},
+			{"has a nested key", settings.WhereJSONContainsKey("options->notifications->mentions"), []string{"taylor", "abigail"}},
+			{"has an element", settings.WhereJSONContainsKey("options->languages[1]"), []string{"taylor"}},
+			{"a key of a missing object", settings.WhereJSONContainsKey("options->missing->theme"), nil},
+			{"a key of a string", settings.WhereJSONContainsKey("options->language->theme"), nil},
+			{"doesn't have a key", settings.WhereJSONDoesntContainKey("options->theme"), []string{"abigail"}},
+			{"doesn't have an element", settings.WhereJSONDoesntContainKey("options->languages[1]"), []string{"abigail"}},
 			{"ordered by a key", settings.OrderByDesc("options->language"), []string{"abigail", "taylor"}},
 		}
 		for _, c := range cases {
@@ -256,6 +266,482 @@ func TestFullTextSearchesFindAndRankWords(t *testing.T) {
 		}
 		if _, err := articles.WhereFullText(db.FullText{Columns: []string{"title"}, Terms: "x", Mode: wrong}).Count(ctx); err == nil || !strings.Contains(err.Error(), "search mode runs on") {
 			t.Errorf("another database's mode ran with %v, want an error", err)
+		}
+	})
+}
+
+func TestJoinsAndSubqueriesAsSourcesAndColumns(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		insert(t, conn, "dbtest_users", db.Values{"name": "Abigail", "email": "abigail@laravel.com"})
+		users := db.Table("dbtest_users").On(conn)
+		posts := db.Table("dbtest_posts").On(conn)
+
+		type row struct {
+			Name  string
+			Title *string
+		}
+		var got []row
+		err := posts.RightJoin("dbtest_users", "dbtest_users.id", "=", "dbtest_posts.user_id").
+			Select("dbtest_users.name", "dbtest_posts.title").
+			OrderBy("dbtest_users.id").OrderBy("dbtest_posts.id").
+			Get(ctx, &got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 4 || got[3].Name != "Abigail" || got[3].Title != nil {
+			t.Errorf("RightJoin read %+v, want Taylor's three posts and Abigail with none", got)
+		}
+
+		if n, err := users.CrossJoin("dbtest_posts").Count(ctx); err != nil || n != 6 {
+			t.Errorf("CrossJoin counted %d (%v), want 2 users × 3 posts", n, err)
+		}
+
+		var popular []string
+		err = users.JoinOn("dbtest_posts as p", func(q *db.Query) *db.Query {
+			return q.WhereColumn("p.user_id", "=", "dbtest_users.id").Where("p.votes", ">", 50)
+		}).OrderBy("p.votes").Pluck(ctx, "p.title", &popular)
+		if diff := cmp.Diff([]string{"Popular", "Draft"}, popular); err != nil || diff != "" {
+			t.Errorf("JoinOn read %v (%v), want the posts with more than 50 votes", popular, err)
+		}
+
+		var everyone []row
+		err = users.LeftJoinOn("dbtest_posts as p", func(q *db.Query) *db.Query {
+			return q.WhereColumn("p.user_id", "=", "dbtest_users.id").Where("p.title", "=", "Hello")
+		}).Select("name", "p.title").OrderBy("dbtest_users.id").Get(ctx, &everyone)
+		if err != nil || len(everyone) != 2 || *everyone[0].Title != "Hello" || everyone[1].Title != nil {
+			t.Errorf("LeftJoinOn read %+v (%v), want Taylor with Hello and Abigail with none", everyone, err)
+		}
+
+		if _, err := users.JoinOn("dbtest_posts", func(q *db.Query) *db.Query { return q }).Count(ctx); err == nil {
+			t.Error("a JoinOn without a condition counted, want an error")
+		}
+
+		most := posts.Select("user_id").SelectRaw("max(votes) as most").GroupBy("user_id")
+		var best []struct {
+			Name string
+			Most int64
+		}
+		err = users.JoinSub(most, "most", "most.user_id", "=", "dbtest_users.id").Select("name", "most.most").Get(ctx, &best)
+		if err != nil || len(best) != 1 || best[0].Name != "Taylor" || best[0].Most != 500 {
+			t.Errorf("JoinSub read %+v (%v), want Taylor with 500", best, err)
+		}
+		var all []struct {
+			Name string
+			Most *int64
+		}
+		err = users.LeftJoinSub(most, "most", "most.user_id", "=", "dbtest_users.id").Select("name", "most.most").OrderBy("name").Get(ctx, &all)
+		if err != nil || len(all) != 2 || all[0].Most != nil || *all[1].Most != 500 {
+			t.Errorf("LeftJoinSub read %+v (%v), want Abigail without a most and Taylor with 500", all, err)
+		}
+
+		totals := posts.Select("user_id").SelectRaw("sum(votes) as total").GroupBy("user_id")
+		var big []int64
+		if err := db.TableSub(totals, "totals").On(conn).Where("total", ">", 600).Pluck(ctx, "user_id", &big); err != nil || len(big) != 1 {
+			t.Errorf("TableSub read %v (%v), want Taylor's id", big, err)
+		}
+		if _, err := db.TableSub(totals, "totals").On(conn).Delete(ctx); err == nil {
+			t.Error("a delete from a subquery ran, want an error")
+		}
+
+		counted := posts.SelectRaw("count(*)").WhereColumn("dbtest_posts.user_id", "=", "dbtest_users.id")
+		var counts []struct {
+			Name       string
+			PostsCount int64
+		}
+		if err := users.Select("name").SelectSub(counted, "posts_count").OrderBy("id").Get(ctx, &counts); err != nil || len(counts) != 2 || counts[0].PostsCount != 3 || counts[1].PostsCount != 0 {
+			t.Errorf("SelectSub read %+v (%v), want 3 for Taylor and 0 for Abigail", counts, err)
+		}
+	})
+}
+
+func TestExistsAndSubqueryComparisons(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		insert(t, conn, "dbtest_users", db.Values{"name": "Abigail", "email": "abigail@laravel.com"})
+		users := db.Table("dbtest_users").On(conn)
+		authored := db.Table("dbtest_posts").WhereColumn("dbtest_posts.user_id", "=", "dbtest_users.id")
+
+		names := func(q *db.Query) []string {
+			t.Helper()
+			var got []string
+			if err := q.OrderBy("id").Pluck(ctx, "name", &got); err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		if diff := cmp.Diff([]string{"Taylor"}, names(users.WhereExists(authored))); diff != "" {
+			t.Errorf("WhereExists names differ (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"Abigail"}, names(users.WhereNotExists(authored))); diff != "" {
+			t.Errorf("WhereNotExists names differ (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"Taylor"}, names(users.WhereExists(authored.Where("votes", ">", 400)))); diff != "" {
+			t.Errorf("WhereExists with a value names differ (-want +got):\n%s", diff)
+		}
+
+		most := db.Table("dbtest_posts").SelectRaw("max(votes)").WhereColumn("dbtest_posts.user_id", "=", "dbtest_users.id")
+		if diff := cmp.Diff([]string{"Taylor"}, names(users.WhereSub(most, ">=", 500))); diff != "" {
+			t.Errorf("WhereSub names differ (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"Abigail"}, names(users.WhereSub(most, "=", nil))); diff != "" {
+			t.Errorf("WhereSub with nil names differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestHavingFiltersGroupsByAggregates(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		abigail := insert(t, conn, "dbtest_users", db.Values{"name": "Abigail", "email": "abigail@laravel.com"})
+		insert(t, conn, "dbtest_posts", db.Values{"user_id": abigail, "title": "First", "votes": 700})
+		byUser := db.Table("dbtest_posts").On(conn).Select("user_id").GroupBy("user_id").OrderBy("user_id")
+
+		authors := func(q *db.Query) int {
+			t.Helper()
+			var ids []int64
+			if err := q.Pluck(ctx, "user_id", &ids); err != nil {
+				t.Fatal(err)
+			}
+			return len(ids)
+		}
+		cases := []struct {
+			name  string
+			query *db.Query
+			want  int
+		}{
+			{"count", byUser.Having("count(*)", "=", 3), 1},
+			{"sum", byUser.Having("sum(votes)", ">", 600), 2},
+			{"sum above both", byUser.Having("SUM( votes )", ">", 700), 0},
+			{"min", byUser.Having("min(votes)", ">=", 700), 1},
+			{"count distinct", byUser.Having("count(distinct title)", ">", 1), 1},
+			{"a grouped column", byUser.Having("user_id", "=", abigail), 1},
+			{"or", byUser.Having("max(votes)", "=", 500).OrHaving("max(votes)", "=", 700), 2},
+		}
+		for _, c := range cases {
+			if got := authors(c.query); got != c.want {
+				t.Errorf("%s: %d groups, want %d", c.name, got, c.want)
+			}
+		}
+
+		if _, err := byUser.Having("sum(*)", ">", 1).Count(ctx); err == nil {
+			t.Error("sum(*) counted, want an error")
+		}
+	})
+}
+
+func TestOrderingByListsRandomlyAndAgain(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		posts := db.Table("dbtest_posts").On(conn)
+		cases := []struct {
+			name  string
+			query *db.Query
+			want  []string
+		}{
+			{"in order of", posts.InOrderOf("title", "Draft", "Hello").OrderBy("id"), []string{"Draft", "Hello", "Popular"}},
+			{"in order of nothing", posts.InOrderOf("title").OrderByDesc("id"), []string{"Draft", "Popular", "Hello"}},
+			{"in order of null", posts.InOrderOf("published_at", nil).OrderBy("id"), []string{"Draft", "Hello", "Popular"}},
+			{"reorder", posts.Latest("votes").Reorder().OrderBy("title"), []string{"Draft", "Hello", "Popular"}},
+			{"for page", posts.OrderBy("id").ForPage(2, 2), []string{"Draft"}},
+			{"for page zero", posts.OrderBy("id").ForPage(0, 2), []string{"Hello", "Popular"}},
+			{"direction", posts.OrderByDirection("votes", db.Desc), []string{"Draft", "Popular", "Hello"}},
+		}
+		for _, c := range cases {
+			if diff := cmp.Diff(c.want, titles(t, c.query)); diff != "" {
+				t.Errorf("%s: titles differ (-want +got):\n%s", c.name, diff)
+			}
+		}
+
+		if got := titles(t, posts.InRandomOrder()); len(got) != 3 {
+			t.Errorf("InRandomOrder read %v, want every post", got)
+		}
+	})
+}
+
+func TestParseDirectionRejectsAnythingButAscAndDesc(t *testing.T) {
+	for input, want := range map[string]db.Direction{"asc": db.Asc, "DESC": db.Desc, "Desc": db.Desc} {
+		if got, err := db.ParseDirection(input); err != nil || got != want {
+			t.Errorf("ParseDirection(%q) = %v (%v), want %v", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"", "descending", "desc;drop table users", " asc"} {
+		_, err := db.ParseDirection(input)
+		directionErr, ok := errors.AsType[*db.DirectionError](err)
+		if !ok || directionErr.StatusCode() != 400 {
+			t.Errorf("ParseDirection(%q) = %v, want a 400 DirectionError", input, err)
+		}
+	}
+}
+
+func TestRelativeDatesCompareWithNowWhenTheQueryRuns(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		now := time.Now().UTC()
+		if now.Add(-time.Minute).Day() != now.Day() || now.Add(time.Minute).Day() != now.Day() {
+			t.Skip("today is about to change, so today's rows are ambiguous")
+		}
+		users := db.Table("dbtest_users").On(conn)
+		var taylor int64
+		if err := users.Value(ctx, "id", &taylor); err != nil {
+			t.Fatal(err)
+		}
+		insert(t, conn, "dbtest_posts", db.Values{"user_id": taylor, "title": "Today", "published_at": now.Add(-time.Second)})
+		insert(t, conn, "dbtest_posts", db.Values{"user_id": taylor, "title": "Soon", "published_at": now.Add(48 * time.Hour)})
+		posts := db.Table("dbtest_posts").On(conn).OrderBy("id")
+
+		cases := []struct {
+			name  string
+			query *db.Query
+			want  []string
+		}{
+			{"past", posts.WherePast("published_at"), []string{"Hello", "Popular", "Today"}},
+			{"now or past", posts.WhereNowOrPast("published_at"), []string{"Hello", "Popular", "Today"}},
+			{"future", posts.WhereFuture("published_at"), []string{"Soon"}},
+			{"now or future", posts.WhereNowOrFuture("published_at"), []string{"Soon"}},
+			{"today", posts.WhereToday("published_at"), []string{"Today"}},
+			{"before today", posts.WhereBeforeToday("published_at"), []string{"Hello", "Popular"}},
+			{"today or before", posts.WhereTodayOrBefore("published_at"), []string{"Hello", "Popular", "Today"}},
+			{"after today", posts.WhereAfterToday("published_at"), []string{"Soon"}},
+			{"today or after", posts.WhereTodayOrAfter("published_at"), []string{"Today", "Soon"}},
+			{"in a subquery", posts.WhereIn("id", db.Table("dbtest_posts").Select("id").WhereFuture("published_at")), []string{"Soon"}},
+		}
+		for _, c := range cases {
+			if diff := cmp.Diff(c.want, titles(t, c.query)); diff != "" {
+				t.Errorf("%s: titles differ (-want +got):\n%s", c.name, diff)
+			}
+		}
+
+		_, args, err := posts.WhereToday("published_at").WherePast("published_at").ToSQL(ctx)
+		if err != nil || len(args) != 2 || args[0] != now.Format(time.DateOnly) {
+			t.Fatalf("ToSQL bound %#v (%v), want today's date and the time", args, err)
+		}
+		if bound, ok := args[1].(time.Time); !ok || bound.Before(now) || bound.Location() != time.UTC {
+			t.Errorf("ToSQL bound %#v for now, want the time in UTC when it ran", args[1])
+		}
+	})
+}
+
+func TestNullSafeComparisonsAndCaseSensitiveLikes(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn).OrderBy("id")
+		if _, err := posts.Reorder().Where("title", "=", "Hello").Update(ctx, db.Values{"body": "x"}); err != nil {
+			t.Fatal(err)
+		}
+		var taylor int64
+		if err := db.Table("dbtest_users").On(conn).Value(ctx, "id", &taylor); err != nil {
+			t.Fatal(err)
+		}
+		insert(t, conn, "dbtest_posts", db.Values{"user_id": taylor, "title": "Why?"})
+		insert(t, conn, "dbtest_posts", db.Values{"user_id": taylor, "title": "Whyx"})
+
+		cases := []struct {
+			name  string
+			query *db.Query
+			want  []string
+		}{
+			{"distinct from a value", posts.WhereDistinctFrom("body", "x"), []string{"Popular", "Draft", "Why?", "Whyx"}},
+			{"distinct from null", posts.WhereDistinctFrom("body", nil), []string{"Hello"}},
+			{"not distinct from a value", posts.WhereNotDistinctFrom("body", "x"), []string{"Hello"}},
+			{"not distinct from null", posts.WhereNotDistinctFrom("body", nil), []string{"Popular", "Draft", "Why?", "Whyx"}},
+			{"like ignores case", posts.WhereLike("title", "hel%", false), []string{"Hello"}},
+			{"like with case", posts.WhereLike("title", "hel%", true), nil},
+			{"like with the right case", posts.WhereLike("title", "Hel_o", true), []string{"Hello"}},
+			{"not like with case", posts.WhereNotLike("title", "%o%", true), []string{"Draft", "Why?", "Whyx"}},
+			{"not like ignores case", posts.WhereNotLike("title", "%H%", false), []string{"Popular", "Draft"}},
+			{"a question mark is literal", posts.WhereLike("title", "Why?", true), []string{"Why?"}},
+			{"a star is literal", posts.WhereLike("title", "Why*", true), nil},
+		}
+		for _, c := range cases {
+			if diff := cmp.Diff(c.want, titles(t, c.query)); diff != "" {
+				t.Errorf("%s: titles differ (-want +got):\n%s", c.name, diff)
+			}
+		}
+	})
+}
+
+func TestUpdateOrInsertUpdatesTheMatchOrInsertsOne(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		users := db.Table("dbtest_users").On(conn)
+
+		if err := users.UpdateOrInsert(ctx, db.Values{"email": "taylor@laravel.com"}, db.Values{"name": "Otwell"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := users.UpdateOrInsert(ctx, db.Values{"email": "jess@laravel.com"}, db.Values{"name": "Jess"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := users.UpdateOrInsert(ctx, db.Values{"email": "jess@laravel.com"}, db.Values{}); err != nil {
+			t.Fatal(err)
+		}
+
+		var got []struct{ Name, Email string }
+		if err := users.Select("name", "email").OrderBy("id").Get(ctx, &got); err != nil {
+			t.Fatal(err)
+		}
+		want := []struct{ Name, Email string }{{"Otwell", "taylor@laravel.com"}, {"Jess", "jess@laravel.com"}}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("users differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestReturningWritesScanTheRowsTheyWrote(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		mariadb := conn.Dialect() == db.MariaDB
+		if mariadb && os.Getenv("OMEGA_TEST_MARIADB_URL") == "" {
+			t.Skip("the MariaDB run uses a MySQL server, which has no returning clause")
+		}
+		users := db.Table("dbtest_users").On(conn)
+
+		if conn.Dialect() == db.MySQL {
+			var user struct{ ID int64 }
+			err := users.InsertReturning(ctx, &user, db.Values{"name": "Jess", "email": "jess@laravel.com"})
+			if err == nil || !strings.Contains(err.Error(), "MySQL") {
+				t.Errorf("InsertReturning on MySQL returned %v, want an error that names MySQL", err)
+			}
+			return
+		}
+
+		type user struct {
+			ID    int64
+			Name  string
+			Email string
+		}
+		var jess user
+		if err := users.InsertReturning(ctx, &jess, db.Values{"name": "Jess", "email": "jess@laravel.com"}); err != nil {
+			t.Fatal(err)
+		}
+		if jess.ID == 0 || jess.Name != "Jess" {
+			t.Errorf("InsertReturning scanned %+v, want Jess with an id", jess)
+		}
+
+		var ids []int64
+		err := users.Select("id").InsertReturning(ctx, &ids, db.Values{"name": "A", "email": "a@laravel.com"}, db.Values{"name": "B", "email": "b@laravel.com"})
+		if err != nil || len(ids) != 2 || ids[0] <= jess.ID {
+			t.Errorf("InsertReturning into a slice scanned %v (%v), want two new ids", ids, err)
+		}
+
+		if !mariadb {
+			var renamed []user
+			if err := users.WhereIn("id", ids).UpdateReturning(ctx, &renamed, db.Values{"name": "Renamed"}); err != nil || len(renamed) != 2 || renamed[0].Name != "Renamed" {
+				t.Errorf("UpdateReturning scanned %+v (%v), want two renamed users", renamed, err)
+			}
+			var nobody user
+			if err := users.Where("id", "=", -1).UpdateReturning(ctx, &nobody, db.Values{"name": "Nobody"}); !errors.Is(err, sql.ErrNoRows) {
+				t.Errorf("UpdateReturning with no match returned %v, want a not found error", err)
+			}
+		}
+
+		var deleted user
+		if err := users.Where("id", "=", jess.ID).DeleteReturning(ctx, &deleted); err != nil || deleted != jess {
+			t.Errorf("DeleteReturning scanned %+v (%v), want %+v", deleted, err, jess)
+		}
+		if n, err := users.Where("id", "=", jess.ID).Count(ctx); err != nil || n != 0 {
+			t.Errorf("Jess is still there: %d (%v)", n, err)
+		}
+	})
+}
+
+func TestChunkingInTheQuerysOrderAndBackwards(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn)
+
+		var pages [][]string
+		for page, err := range posts.Select("title").OrderByDesc("votes").Chunk[string](ctx, 2) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages = append(pages, page)
+		}
+		if diff := cmp.Diff([][]string{{"Draft", "Popular"}, {"Hello"}}, pages); diff != "" {
+			t.Errorf("Chunk pages differ (-want +got):\n%s", diff)
+		}
+
+		pages = nil
+		for page, err := range posts.Select("title").OrderBy("id").Offset(1).Limit(2).Chunk[string](ctx, 1) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages = append(pages, page)
+		}
+		if diff := cmp.Diff([][]string{{"Popular"}, {"Draft"}}, pages); diff != "" {
+			t.Errorf("Chunk within a limit and offset differs (-want +got):\n%s", diff)
+		}
+
+		for _, err := range posts.Chunk[Post](ctx, 2) {
+			if err == nil || !strings.Contains(err.Error(), "order") {
+				t.Errorf("Chunk without an order yielded %v, want an error that asks for one", err)
+			}
+		}
+
+		var newest [][]string
+		for page, err := range posts.Where("votes", "<", 400).OrWhere("title", "=", "Draft").ChunkByIDDesc[Post](ctx, 2, "id") {
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, post := range page {
+				names = append(names, post.Title)
+			}
+			newest = append(newest, names)
+		}
+		if diff := cmp.Diff([][]string{{"Draft", "Popular"}, {"Hello"}}, newest); diff != "" {
+			t.Errorf("ChunkByIDDesc pages differ (-want +got):\n%s", diff)
+		}
+
+		var lazy []string
+		for post, err := range posts.LazyByIDDesc[Post](ctx, 1, "id") {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if lazy = append(lazy, post.Title); len(lazy) == 2 {
+				break
+			}
+		}
+		if diff := cmp.Diff([]string{"Draft", "Popular"}, lazy); diff != "" {
+			t.Errorf("LazyByIDDesc differs (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestCursorYieldsEveryRowOfOneQuery(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn).OrderBy("id")
+
+		var got []string
+		for post, err := range posts.Cursor[Post](ctx) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, post.Title)
+		}
+		if diff := cmp.Diff([]string{"Hello", "Popular", "Draft"}, got); diff != "" {
+			t.Errorf("Cursor differs (-want +got):\n%s", diff)
+		}
+
+		for votes, err := range posts.Select("votes").Cursor[int64](ctx) {
+			if err != nil || votes != 12 {
+				t.Errorf("Cursor of one column yielded %d (%v), want 12 first", votes, err)
+			}
+			break
+		}
+		if n, err := posts.Count(ctx); err != nil || n != 3 {
+			t.Errorf("after a broken loop, Count = %d (%v): the cursor's connection wasn't released", n, err)
+		}
+
+		for _, err := range db.Table("dbtest_posts").On(conn).Select("title").Cursor[struct{ Missing string }](ctx) {
+			if err != nil {
+				t.Errorf("a cursor of a struct without the read column failed: %v", err)
+			}
+		}
+		for _, err := range db.Table("dbtest_missing").On(conn).Cursor[Post](ctx) {
+			if err == nil {
+				t.Error("a cursor on a missing table yielded no error")
+			}
 		}
 	})
 }

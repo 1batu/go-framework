@@ -285,6 +285,54 @@ func eachValue(element any) any {
 	return element
 }
 
+// WhereJSONContainsKey adds a condition that the JSON document in column
+// has the last key of its path, even when the key holds JSON null. An
+// index, as in "options->languages[1]", checks that the array has that
+// element:
+//
+//	db.Table("users").WhereJSONContainsKey("options->theme")
+func (q *Query) WhereJSONContainsKey(column string) *Query {
+	return q.jsonContainsKey(column, false)
+}
+
+// WhereJSONDoesntContainKey adds a condition that the JSON document in
+// column doesn't have the last key of its path, which includes rows whose
+// column is NULL.
+func (q *Query) WhereJSONDoesntContainKey(column string) *Query {
+	return q.jsonContainsKey(column, true)
+}
+
+func (q *Query) jsonContainsKey(column string, negated bool) *Query {
+	path, err := parseColumn(column)
+	if err != nil {
+		return q.fail(err)
+	}
+	if len(path.steps) == 0 {
+		return q.fail(fmt.Errorf("db: WhereJSONContainsKey needs a column with a JSON path, such as options->theme, but it was given %s", column))
+	}
+	not := ""
+	if negated {
+		not = "not "
+	}
+
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		switch d {
+		case Postgres:
+			last := path.steps[len(path.steps)-1]
+			parent := d.jsonb(jsonPath{column: path.column, steps: path.steps[:len(path.steps)-1]})
+			if last.key == "" {
+				return Expr{SQL: not + "(case when jsonb_typeof(" + parent + ") = 'array' then jsonb_array_length(" + parent + ") > " + strconv.Itoa(last.index) + " else false end)"}, nil
+			}
+			return Expr{SQL: not + "(case when jsonb_typeof(" + parent + ") = 'object' then jsonb_exists(" + parent + ", '" + last.key + "') else false end)"}, nil
+		case MySQL, MariaDB:
+			return Expr{SQL: not + "coalesce(json_contains_path(" + d.Quote(path.column) + ", 'one', " + pathLiteral(path.steps) + "), 0)"}, nil
+		}
+
+		return Expr{SQL: not + "(json_type(" + d.document(path) + ") is not null)"}, nil
+	})
+}
+
 // WhereJSONLength adds a condition on the length of the JSON array in
 // column, or at its path:
 //
@@ -366,7 +414,7 @@ type jsonWrite struct {
 // bound to placeholder.
 func jsonValue(value any, placeholder, before, after string) (string, []any, error) {
 	if expr, ok := value.(Expr); ok {
-		return before + expr.SQL + after, expr.Args, nil
+		return before + expr.SQL + after, expr.Args, expr.err
 	}
 	encoded, err := json.Marshal(value)
 	if err != nil {

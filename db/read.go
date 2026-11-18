@@ -16,7 +16,7 @@ func (q *Query) ToSQL(ctx context.Context) (string, []any, error) {
 	conn := q.conn(ctx)
 	sql, args, err := q.compileSelect(conn)
 
-	return conn.rebind(sql), args, err
+	return conn.rebind(sql), clocked(ctx, args), err
 }
 
 // compileSelect writes the select statement with ? placeholders.
@@ -152,7 +152,16 @@ func (q *Query) compileBody(conn *DB) (string, []any, error) {
 		sb.WriteString(column.SQL)
 		args = append(args, column.Args...)
 	}
-	sb.WriteString(" from " + d.Quote(q.table))
+	if q.from == nil {
+		sb.WriteString(" from " + d.Quote(q.table))
+	} else {
+		from, err := q.from(conn)
+		if err != nil {
+			return "", nil, err
+		}
+		sb.WriteString(" from " + from.SQL)
+		args = append(args, from.Args...)
+	}
 
 	for _, join := range joins {
 		sb.WriteString(" " + join.SQL)
@@ -562,15 +571,36 @@ func (q *Query) ChunkByID[T any](ctx context.Context, size int, key string) iter
 // ChunkByIDFunc reads pages as [Query.ChunkByID] does, with get reading
 // each page's rows from the query for the page.
 func (q *Query) ChunkByIDFunc[T any](ctx context.Context, size int, key string, get func(context.Context, *Query) ([]T, error)) iter.Seq2[[]T, error] {
+	return q.chunkByID(ctx, size, key, false, get)
+}
+
+// ChunkByIDDesc reads the matching rows in pages of size, as
+// [Query.ChunkByID] does, from the largest key to the smallest, such as
+// the newest rows first.
+func (q *Query) ChunkByIDDesc[T any](ctx context.Context, size int, key string) iter.Seq2[[]T, error] {
+	return q.chunkByID(ctx, size, key, true, getRows[T])
+}
+
+// ChunkByIDDescFunc reads pages as [Query.ChunkByIDDesc] does, with get
+// reading each page's rows from the query for the page.
+func (q *Query) ChunkByIDDescFunc[T any](ctx context.Context, size int, key string, get func(context.Context, *Query) ([]T, error)) iter.Seq2[[]T, error] {
+	return q.chunkByID(ctx, size, key, true, get)
+}
+
+func (q *Query) chunkByID[T any](ctx context.Context, size int, key string, desc bool, get func(context.Context, *Query) ([]T, error)) iter.Seq2[[]T, error] {
 	return func(yield func([]T, error) bool) {
 		base := q.grouped()
+		after := ">"
+		if desc {
+			after = "<"
+		}
 		var last any
 		for {
 			page := base.clone()
 			page.orders = nil
-			page = page.Limit(size).OrderBy(q.qualify(key))
+			page = page.Limit(size).orderBy(q.qualify(key), desc)
 			if last != nil {
-				page = page.Where(q.qualify(key), ">", last)
+				page = page.Where(q.qualify(key), after, last)
 			}
 
 			rows, err := get(ctx, page)
@@ -598,8 +628,19 @@ func (q *Query) ChunkByIDFunc[T any](ctx context.Context, size int, key string, 
 // LazyByID reads the rows a page at a time, as [Query.ChunkByID] does, and
 // yields them one at a time.
 func (q *Query) LazyByID[T any](ctx context.Context, size int, key string) iter.Seq2[T, error] {
+	return rowByRow(q.ChunkByID[T](ctx, size, key))
+}
+
+// LazyByIDDesc reads the rows a page at a time, as [Query.ChunkByIDDesc]
+// does, and yields them one at a time.
+func (q *Query) LazyByIDDesc[T any](ctx context.Context, size int, key string) iter.Seq2[T, error] {
+	return rowByRow(q.ChunkByIDDesc[T](ctx, size, key))
+}
+
+// rowByRow yields each row of each page.
+func rowByRow[T any](pages iter.Seq2[[]T, error]) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		for rows, err := range q.ChunkByID[T](ctx, size, key) {
+		for rows, err := range pages {
 			if err != nil {
 				var zero T
 				yield(zero, err)
@@ -610,6 +651,112 @@ func (q *Query) LazyByID[T any](ctx context.Context, size int, key string) iter.
 					return
 				}
 			}
+		}
+	}
+}
+
+// Chunk reads the matching rows in pages of size, in the query's order,
+// with a limit and an offset:
+//
+//	for emails, err := range db.Table("users").Select("email").OrderBy("id").Chunk[string](ctx, 100) {
+//		// ...
+//	}
+//
+// The query needs an order, so the pages don't overlap. A loop that
+// changes which rows match makes later pages skip rows, so use
+// [Query.ChunkByID] for one. The query's own limit and offset still apply.
+func (q *Query) Chunk[T any](ctx context.Context, size int) iter.Seq2[[]T, error] {
+	return q.ChunkFunc(ctx, size, getRows[T])
+}
+
+// ChunkFunc reads pages as [Query.Chunk] does, with get reading each
+// page's rows from the query for the page.
+func (q *Query) ChunkFunc[T any](ctx context.Context, size int, get func(context.Context, *Query) ([]T, error)) iter.Seq2[[]T, error] {
+	return func(yield func([]T, error) bool) {
+		switch {
+		case len(q.orders) == 0:
+			yield(nil, errors.New("db: Chunk needs an order, so the pages don't overlap: add OrderBy, or use ChunkByID"))
+			return
+		case size < 1:
+			yield(nil, fmt.Errorf("db: Chunk needs a size of at least 1, but it was given %d", size))
+			return
+		}
+
+		offset := q.offset
+		var remaining *int
+		if q.limit != nil {
+			remaining = new(*q.limit)
+		}
+		for {
+			n := size
+			if remaining != nil {
+				n = min(n, *remaining)
+			}
+			if n == 0 {
+				return
+			}
+
+			rows, err := get(ctx, q.Offset(offset).Limit(n))
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if len(rows) > 0 && !yield(rows, nil) || len(rows) < n {
+				return
+			}
+			offset += n
+			if remaining != nil {
+				*remaining -= n
+			}
+		}
+	}
+}
+
+// Cursor runs the query once and yields its rows one at a time, scanned
+// into T, without holding them all in memory:
+//
+//	for email, err := range db.Table("subscribers").Select("email").Cursor[string](ctx) {
+//		if err != nil {
+//			return err
+//		}
+//		// Send the newsletter...
+//	}
+//
+// It holds a connection until the loop ends, so keep slow work out of the
+// loop. Inside a transaction, the loop can't run other queries, since the
+// rows hold the transaction's connection.
+func (q *Query) Cursor[T any](ctx context.Context) iter.Seq2[T, error] {
+	return func(yield func(T, error) bool) {
+		var zero T
+		rows, source, err := q.query(ctx)
+		if err != nil {
+			yield(zero, err)
+			return
+		}
+		defer rows.Close()
+
+		columns, err := rows.Columns()
+		if err != nil {
+			yield(zero, err)
+			return
+		}
+		fields, err := columnFields(reflect.TypeFor[T](), columns, source)
+		if err != nil {
+			yield(zero, err)
+			return
+		}
+		for rows.Next() {
+			var row T
+			if err := scanRow(rows, fields, reflect.ValueOf(&row)); err != nil {
+				yield(zero, err)
+				return
+			}
+			if !yield(row, nil) {
+				return
+			}
+		}
+		if err := rows.Err(); err != nil {
+			yield(zero, err)
 		}
 	}
 }

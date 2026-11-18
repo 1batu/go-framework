@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -135,8 +136,8 @@ func (q *Query) insert(ctx context.Context, verb, suffix string, rows []Values) 
 }
 
 func (q *Query) insertSQL(conn *DB, verb string, rows []Values) (string, []any, error) {
-	if q.err != nil {
-		return "", nil, q.err
+	if err := q.writable(); err != nil {
+		return "", nil, err
 	}
 	columns := slices.Sorted(maps.Keys(rows[0]))
 	if len(columns) == 0 {
@@ -177,8 +178,8 @@ func (q *Query) insertSQL(conn *DB, verb string, rows []Values) (string, []any, 
 //	n, err := db.Table("archived_users").InsertUsing(ctx, []string{"user_id", "email"}, inactive)
 func (q *Query) InsertUsing(ctx context.Context, columns []string, query *Query) (int64, error) {
 	conn := q.conn(ctx)
-	if q.err != nil {
-		return 0, q.err
+	if err := q.writable(); err != nil {
+		return 0, err
 	}
 	sql, args, err := query.compileSelect(conn)
 	if err != nil {
@@ -205,7 +206,17 @@ func (q *Query) Update(ctx context.Context, values Values) (int64, error) {
 	if len(values) == 0 {
 		return 0, nil
 	}
+	statement, args, err := q.updateSQL(conn, values)
+	if err != nil {
+		return 0, err
+	}
 
+	return q.exec(ctx, conn, statement, args)
+}
+
+// updateSQL returns the update statement that sets values on the matching
+// rows.
+func (q *Query) updateSQL(conn *DB, values Values) (string, []any, error) {
 	// Writes to the keys of one JSON column set the column once.
 	writes := map[string][]jsonWrite{}
 	paths := map[string]jsonPath{}
@@ -215,7 +226,7 @@ func (q *Query) Update(ctx context.Context, values Values) (int64, error) {
 		}
 		path, err := parseColumn(column)
 		if err != nil {
-			return 0, err
+			return "", nil, err
 		}
 		paths[column] = path
 		writes[path.column] = append(writes[path.column], jsonWrite{path.steps, value})
@@ -240,13 +251,13 @@ func (q *Query) Update(ctx context.Context, values Values) (int64, error) {
 			sql, more = conn.quote(column)+" = "+operand.SQL, operand.Args
 		}
 		if err != nil {
-			return 0, err
+			return "", nil, err
 		}
 		sets = append(sets, sql)
 		args = append(args, more...)
 	}
 
-	return q.write(ctx, conn, "update "+conn.quote(q.table)+" set "+strings.Join(sets, ", "), args)
+	return q.writeSQL(conn, "update "+conn.quote(q.table)+" set "+strings.Join(sets, ", "), args)
 }
 
 // Increment adds by to the column of every matching row, in the database,
@@ -266,14 +277,22 @@ func (q *Query) Decrement(ctx context.Context, column string, by int64) (int64, 
 // Delete deletes every matching row and returns how many it deleted.
 func (q *Query) Delete(ctx context.Context) (int64, error) {
 	conn := q.conn(ctx)
-	return q.write(ctx, conn, "delete from "+conn.quote(q.table), nil)
+	statement, args, err := q.writeSQL(conn, "delete from "+conn.quote(q.table), nil)
+	if err != nil {
+		return 0, err
+	}
+
+	return q.exec(ctx, conn, statement, args)
 }
 
 // Truncate deletes every row of the table and resets its auto-increment
 // counter.
 func (q *Query) Truncate(ctx context.Context) error {
 	conn := q.conn(ctx)
-	var err error
+	err := q.writable()
+	if err != nil {
+		return err
+	}
 	switch conn.dialect {
 	case Postgres:
 		_, err = conn.ExecContext(ctx, "truncate table "+conn.quote(q.table)+" restart identity")
@@ -291,27 +310,168 @@ func (q *Query) Truncate(ctx context.Context) error {
 	return err
 }
 
-func (q *Query) write(ctx context.Context, conn *DB, statement string, args []any) (int64, error) {
-	switch {
-	case q.err != nil:
-		return 0, q.err
+// writeSQL returns an update or delete statement with the query's
+// conditions.
+func (q *Query) writeSQL(conn *DB, statement string, args []any) (string, []any, error) {
+	switch err := q.writable(); {
+	case err != nil:
+		return "", nil, err
 	case len(q.joins) > 0 || len(q.groups) > 0 || len(q.havings) > 0 || len(q.orders) > 0 || q.limit != nil || q.offset > 0:
-		return 0, errors.New("db: an update or delete can't have joins, groups, an order, or a limit: filter by a subquery instead, such as WhereIn(\"id\", subquery)")
+		return "", nil, errors.New("db: an update or delete can't have joins, groups, an order, or a limit: filter by a subquery instead, such as WhereIn(\"id\", subquery)")
 	}
 
 	if len(q.wheres) > 0 {
 		sql, whereArgs, err := conditionSQL(conn, q.wheres)
 		if err != nil {
-			return 0, err
+			return "", nil, err
 		}
 		statement += " where " + sql
 		args = append(args, whereArgs...)
 	}
 
+	return statement, args, nil
+}
+
+// exec runs a statement and returns how many rows it affected.
+func (q *Query) exec(ctx context.Context, conn *DB, statement string, args []any) (int64, error) {
 	result, err := conn.ExecContext(ctx, conn.rebind(statement), args...)
 	if err != nil {
 		return 0, err
 	}
 
 	return result.RowsAffected()
+}
+
+// writable returns why the query can't write rows, or nil.
+func (q *Query) writable() error {
+	if q.err != nil {
+		return q.err
+	}
+	if q.from != nil {
+		return fmt.Errorf("db: the query reads the subquery %s, so it can't insert, update, or delete rows", q.table)
+	}
+
+	return nil
+}
+
+// UpdateOrInsert updates the rows that match attributes with values, or
+// inserts attributes and values together as a row when none match:
+//
+//	err := db.Table("users").UpdateOrInsert(ctx, db.Values{"email": "taylor@laravel.com"}, db.Values{"name": "Taylor"})
+//
+// It checks, then writes, so two requests at the same moment can both
+// insert. Use [Query.Upsert], with a unique index, when that matters.
+func (q *Query) UpdateOrInsert(ctx context.Context, attributes, values Values) error {
+	conn := q.conn(ctx)
+	matching := q.grouped().On(conn.Writer())
+	for _, column := range slices.Sorted(maps.Keys(attributes)) {
+		matching = matching.Where(column, "=", attributes[column])
+	}
+
+	exists, err := matching.Exists(ctx)
+	if err != nil || exists && len(values) == 0 {
+		return err
+	}
+	if exists {
+		_, err = matching.Update(ctx, values)
+		return err
+	}
+
+	row := maps.Clone(attributes)
+	maps.Copy(row, values)
+
+	return q.On(conn).Insert(ctx, row)
+}
+
+// InsertReturning inserts rows and scans them, as the database stored
+// them with their defaults and generated keys, into dst: a pointer to a
+// slice for every row, or to a struct or a single value for the first. It
+// reads the columns the query selects, or every column:
+//
+//	var post Post
+//	err := db.Table("posts").InsertReturning(ctx, &post, db.Values{"title": "Hello"})
+//
+// It runs on PostgreSQL, SQLite, and MariaDB, whose insert has a returning
+// clause. MySQL's doesn't, so it fails there.
+func (q *Query) InsertReturning(ctx context.Context, dst any, rows ...Values) error {
+	conn := q.conn(ctx)
+	if len(rows) == 0 {
+		return errors.New("db: InsertReturning needs at least one row")
+	}
+	sql, args, err := q.insertSQL(conn, "insert into", rows)
+	if err != nil {
+		return err
+	}
+
+	return q.returning(ctx, conn, "insert", sql, args, dst)
+}
+
+// UpdateReturning updates the matching rows, as [Query.Update] does, and
+// scans them as they are after the update into dst, as
+// [Query.InsertReturning] does. With a struct, no matching row is a
+// [*NotFoundError]. It runs on PostgreSQL and SQLite.
+func (q *Query) UpdateReturning(ctx context.Context, dst any, values Values) error {
+	conn := q.conn(ctx)
+	if len(values) == 0 {
+		return errors.New("db: UpdateReturning needs at least one column to update")
+	}
+	sql, args, err := q.updateSQL(conn, values)
+	if err != nil {
+		return err
+	}
+
+	return q.returning(ctx, conn, "update", sql, args, dst)
+}
+
+// DeleteReturning deletes the matching rows and scans them as they were
+// into dst, as [Query.InsertReturning] does. With a struct, no matching
+// row is a [*NotFoundError]. It runs on PostgreSQL, SQLite, and MariaDB.
+func (q *Query) DeleteReturning(ctx context.Context, dst any) error {
+	conn := q.conn(ctx)
+	sql, args, err := q.writeSQL(conn, "delete from "+conn.quote(q.table), nil)
+	if err != nil {
+		return err
+	}
+
+	return q.returning(ctx, conn, "delete", sql, args, dst)
+}
+
+// returning runs a write with a returning clause of the query's columns,
+// and scans the rows it returns into dst.
+func (q *Query) returning(ctx context.Context, conn *DB, verb, statement string, args []any, dst any) error {
+	if d := conn.dialect; d == MySQL || d == MariaDB && verb == "update" {
+		return fmt.Errorf("db: %s has no returning clause for %s statements: run the %[2]s, then read the rows", databaseName(d), verb)
+	}
+
+	columns, err := compile(conn, q.columns)
+	if err != nil {
+		return err
+	}
+	clause := " returning *"
+	for i, column := range columns {
+		if i == 0 {
+			clause = " returning "
+		} else {
+			clause += ", "
+		}
+		clause += column.SQL
+		args = append(args, column.Args...)
+	}
+
+	rows, err := conn.rows(ctx, conn.rebind(statement+clause), args...)
+	if err != nil {
+		return err
+	}
+	if target := reflect.TypeOf(dst); target.Kind() == reflect.Pointer && target.Elem().Kind() == reflect.Slice && target.Elem() != bytesType {
+		return scanAll(rows, dst, q.source(conn))
+	}
+
+	return scanOne(rows, dst, q.source(conn))
+}
+
+var bytesType = reflect.TypeFor[[]byte]()
+
+// databaseName returns the dialect's database as people write it.
+func databaseName(d Dialect) string {
+	return map[Dialect]string{Postgres: "PostgreSQL", MySQL: "MySQL", MariaDB: "MariaDB", SQLite: "SQLite"}[d]
 }
