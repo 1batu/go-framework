@@ -1163,7 +1163,7 @@ queued.AssertBatched(func(batch queue.Batched) bool {
 })
 ```
 
-The batch also holds its `Then`, `Catch`, and `Finally` callbacks, and `AllowFailures`. `queued.AssertNothingBatched()` checks that no batch was dispatched. Test a callback by calling its method with `client.Context()` and a `*queue.Batch` you build.
+The batch also holds its `Then`, `Catch`, and `Finally` callbacks, and `AllowFailures`. `queued.AssertBatchCount(n)` checks how many batches were dispatched, and `queued.AssertNothingBatched()` checks that none was. `AssertPushedWithoutChain[T]()` checks that a job of type `T` was dispatched on its own, without a chain after it. Test a callback by calling its method with `client.Context()` and a `*queue.Batch` you build.
 
 To test a job that adds jobs to its chain or batch, run it with `client.Attempt`, with `queuetest.InBatch()` for a batch. The result's `Chained` and `AddedToBatch` list the jobs it added, without running them, and `AssertBatchCancelled` checks that it cancelled its batch.
 

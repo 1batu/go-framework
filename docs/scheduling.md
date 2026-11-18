@@ -339,7 +339,19 @@ The interval counts from when the previous tick finishes, so ticks never overlap
 | `Jitter` | Waits up to this much longer or shorter than the interval, at random, so servers started together don't tick at once |
 | `RunOnShutdown` | Runs the tick once more when the server stops, after the requests and [background work](context.md#background-work) in progress finish, so what they buffered isn't lost |
 
-Only `serve` runs ticks. Other commands, the scheduler, and tests don't, so a test calls the tick's function itself.
+Only `serve` runs ticks. Other commands, the scheduler, and tests don't. To run one in a test, call the client's `Tick` with its name. It returns the tick's error, and with [`RefreshDatabase`](testing.md#refreshing-the-database) the tick's queries run in the client's transaction:
+
+```go
+func TestFlushingSavesViewCounts(t *testing.T) {
+	client := tests.New(t, laraveltest.RefreshDatabase)
+
+	if err := client.Tick("flush-view-counts"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Assert on what the tick saved...
+}
+```
 
 > [!NOTE]
 > Every server process runs every tick. For work that should run once across all your servers, or at a time of day, schedule a task instead.

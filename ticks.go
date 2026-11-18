@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"time"
 )
@@ -18,9 +19,9 @@ import (
 //	},
 //
 // Only the serve command runs ticks. Other commands and tests don't, so a
-// test calls the tick's function itself. Every server process runs every
-// tick: for work that should run once across your servers, or at a time of
-// day, use the scheduler.
+// test runs a tick with laraveltest's Client.Tick. Every server process
+// runs every tick: for work that should run once across your servers, or at
+// a time of day, use the scheduler.
 type Tick struct {
 	// Name names the tick in its log lines. Each tick needs a name of its
 	// own, so a package should start its ticks' names with its own name.
@@ -44,6 +45,12 @@ type Tick struct {
 	// as usual. Its context ends when the server's shutdown deadline
 	// passes.
 	Run func(ctx context.Context) error
+}
+
+// Ticks returns the application's ticks: its packages' ticks, then those
+// of [Options.Ticks].
+func (a *App) Ticks() []Tick {
+	return slices.Clone(a.ticks)
 }
 
 // checkTicks reports the ticks that can't run.
