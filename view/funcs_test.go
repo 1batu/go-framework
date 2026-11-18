@@ -8,6 +8,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/numeric"
 	"github.com/laravel/go-framework/view"
 )
 
@@ -58,6 +59,7 @@ func TestFormattingFunctions(t *testing.T) {
 		{"default replaces an empty string", `{{. | default "Untitled"}}`, "", "Untitled"},
 		{"default replaces zero", `{{default "none" .}}`, 0, "none"},
 		{"default keeps a value", `{{. | default "Untitled"}}`, "Hello", "Hello"},
+		{"default replaces a zero time", `{{default "never" .}}`, time.Time{}, "never"},
 		{"round to a whole number", `{{round .}}`, 2.5, "3"},
 		{"round away from zero", `{{. | round 1}}`, -2.25, "-2.3"},
 		{"round an integer", `{{round 2 .}}`, 7, "7"},
@@ -118,6 +120,49 @@ func TestListFunctions(t *testing.T) {
 	}
 }
 
+type invoice struct {
+	Number  string
+	Total   numeric.Decimal
+	TaxRate numeric.Decimal
+	Tip     *numeric.Decimal
+}
+
+func TestFunctionsWorkWithDecimals(t *testing.T) {
+	d := numeric.MustParse
+	tip := d("2.50")
+	invoices := []invoice{
+		{Number: "A", Total: d("10.10"), TaxRate: d("8.25"), Tip: &tip},
+		{Number: "B", Total: d("9.75"), TaxRate: d("20")},
+		{Number: "C", Total: d("100.20"), TaxRate: d("8.250")},
+	}
+	tests := []struct {
+		name, source string
+		data         any
+		want         string
+	}{
+		{"sum adds exactly", `{{sum "Total" .}}`, invoices, "120.05"},
+		{"sum skips nil", `{{sum "Tip" .}}`, invoices, "2.50"},
+		{"sum of decimals and integers", `{{sum .}}`, []any{d("0.10"), 2, d("0.20")}, "2.30"},
+		{"min compares numbers, not text", `{{min "Total" .}}`, invoices, "9.75"},
+		{"max", `{{max "Total" .}}`, invoices, "100.20"},
+		{"sort by a decimal", `{{range sort "Total" .}}{{.Number}}{{end}}`, invoices, "BAC"},
+		{"sort decimals and integers", `{{sort . | join " "}}`, []any{d("10.5"), 9, d("9.25")}, "9 9.25 10.5"},
+		{"unique ignores the scale", `{{pluck "TaxRate" . | unique | join " "}}`, invoices, "8.25 20"},
+		{"groupBy ignores the scale", `{{range groupBy "TaxRate" .}}{{.Key}}:{{len .Items}} {{end}}`, invoices, "8.25:2 20:1 "},
+		{"round half away from zero, exactly", `{{round 2 .}}`, d("1.005"), "1.01"},
+		{"round a sum", `{{sum "Total" . | round 1}}`, invoices, "120.1"},
+		{"round to a whole number", `{{round .}}`, d("-2.5"), "-3"},
+		{"default replaces zero", `{{default "none" .}}`, numeric.Decimal{}, "none"},
+		{"default keeps a value", `{{default "none" .}}`, d("0.01"), "0.01"},
+	}
+	for _, test := range tests {
+		got, err := render(t, false, test.source, test.data)
+		if err != nil || got != test.want {
+			t.Errorf("%s: %s rendered %q, %v, want %q", test.name, test.source, got, err, test.want)
+		}
+	}
+}
+
 func TestListFunctionsExplainMistakes(t *testing.T) {
 	tests := []struct {
 		name, source string
@@ -129,6 +174,7 @@ func TestListFunctionsExplainMistakes(t *testing.T) {
 		{"a list that isn't one", `{{first .}}`, "text", "a list is needed, not string"},
 		{"seq with no step", `{{seq 1 0 5}}`, nil, "seq's step can't be 0"},
 		{"date of text", `{{date .}}`, "2026-10-05", "a time.Time is needed, not string"},
+		{"sum of a decimal and a float", `{{sum .}}`, []any{numeric.MustParse("1.5"), 0.25}, "sum can't add a float to a numeric.Decimal exactly"},
 	}
 	for _, test := range tests {
 		_, err := render(t, false, test.source, test.data)

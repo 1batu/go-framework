@@ -482,8 +482,8 @@ Other template languages have filters, such as one that capitalizes a title. In 
 | `title` | Each word capitalized: `{{title "a nice title"}}` is `A Nice Title`. |
 | `date` | A `time.Time` in a [layout](https://pkg.go.dev/time#pkg-constants), `January 2, 2006` unless you give another: `{{date "Jan 2, 15:04" .PlacedAt}}`. Give a location after the layout to show it there: `{{date "Jan 2, 15:04" "America/Chicago" .PlacedAt}}`. |
 | `forHumans` | How long ago, or until, a time is: `3 minutes ago`, or `in 2 hours`. |
-| `default` | A fallback for an empty value, such as `""`, `0`, or `nil`: `{{.Bio \| default "No bio yet."}}`. |
-| `round` | A number rounded to whole numbers, or to the decimals you give: `{{round 2 .Average}}`. |
+| `default` | A fallback for an empty value, such as `""`, `0`, `nil`, or a zero `time.Time`: `{{.Bio \| default "No bio yet."}}`. |
+| `round` | A number rounded to whole numbers, or to the decimals you give: `{{round 2 .Average}}`. A [`numeric.Decimal`](database.md#dates-times-and-decimals) rounds exactly and keeps those decimals, so `{{round 2 .Price}}` of `19.5` is `19.50`. |
 
 `date` and `forHumans` render nothing for a nil `*time.Time`, so a nullable column such as `PublishedAt` needs no `if`.
 
@@ -504,7 +504,7 @@ Other template languages have filters, such as one that capitalizes a title. In 
 | `sum`, `min`, `max` | The total, smallest, or largest of the numbers, or of a field: `{{sum "Total" .Orders}}`. |
 | `seq` | The numbers from 1 to a last one, or from a first to a last: `{{range seq 1 5}}`. |
 
-A field may name a field of a field, such as `Author.Name`, and a key of a map. Here's an orders page that groups orders by their status and shows each group's total:
+A field may name a field of a field, such as `Author.Name`, and a key of a map. Money kept as [`numeric.Decimal`](database.md#dates-times-and-decimals) works in each of them: `sum` adds Decimals exactly, `sort`, `min`, and `max` compare them as numbers, and `unique` and `groupBy` treat `8.25` and `8.250` as one value. Here's an orders page that groups orders by their status and shows each group's total:
 
 ```html
 {{range groupBy "Status" .Orders}}

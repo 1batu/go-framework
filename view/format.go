@@ -10,6 +10,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/date"
+	"github.com/laravel/go-framework/numeric"
 )
 
 // defaultDateLayout is the layout date formats with when a view gives none,
@@ -77,33 +78,43 @@ func timeOf(value any) (time.Time, bool, error) {
 }
 
 // fallback returns value, or fallback when value is empty, as if judges it:
-// nil, zero, an empty string, or an empty list.
+// nil, zero, an empty string, or an empty list. A value whose IsZero method
+// reports true, such as a zero time.Time or numeric.Decimal, is empty too.
 func fallback(fallback, value any) any {
-	if truth, _ := template.IsTrue(value); truth {
-		return value
+	if truth, _ := template.IsTrue(value); !truth {
+		return fallback
+	}
+	if zero, ok := value.(interface{ IsZero() bool }); ok && zero.IsZero() {
+		return fallback
 	}
 
-	return fallback
+	return value
 }
 
 // round rounds the number that comes last in args to the number of
 // decimals that may come before it, or to none. Halves round away from
-// zero.
-func round(args ...any) (float64, error) {
+// zero. A numeric.Decimal rounds exactly, and keeps the decimals it rounds
+// to, so 19.5 rounded to 2 decimals shows as 19.50.
+func round(args ...any) (any, error) {
 	if len(args) == 0 || len(args) > 2 {
-		return 0, fmt.Errorf("round takes a number, after an optional number of decimals, but has %d arguments", len(args))
-	}
-	n, ok := toFloat(indirect(reflect.ValueOf(args[len(args)-1])))
-	if !ok {
-		return 0, fmt.Errorf("round needs a number, not %T", args[len(args)-1])
+		return nil, fmt.Errorf("round takes a number, after an optional number of decimals, but has %d arguments", len(args))
 	}
 	places := 0
 	if len(args) == 2 {
 		decimals := reflect.ValueOf(args[0])
 		if !decimals.CanInt() {
-			return 0, fmt.Errorf("the number of decimals must be an integer, not %T", args[0])
+			return nil, fmt.Errorf("the number of decimals must be an integer, not %T", args[0])
 		}
 		places = int(decimals.Int())
+	}
+
+	value := indirect(reflect.ValueOf(args[len(args)-1]))
+	if value.IsValid() && value.Type() == decimalType {
+		return value.Interface().(numeric.Decimal).Round(places), nil
+	}
+	n, ok := toFloat(value)
+	if !ok {
+		return nil, fmt.Errorf("round needs a number, not %T", args[len(args)-1])
 	}
 
 	scale := math.Pow10(places)
