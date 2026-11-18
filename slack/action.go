@@ -21,6 +21,8 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/queue"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // An Action is what a [Button] or menu does when someone uses it: a type
@@ -395,6 +397,6 @@ func actionID(name, kind, carried string) string {
 }
 
 // now returns the current time.
-func now(context.Context) time.Time {
-	return time.Now()
+func now(ctx context.Context) time.Time {
+	return scope.Now(ctx)
 }
