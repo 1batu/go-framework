@@ -183,6 +183,22 @@ return web.Abortf(http.StatusForbidden, "Only the author of %q may delete it.", 
 
 An error passed with `%w` is kept as the cause, where `errors.Is` and your log find it.
 
+`web.Abort` and `web.Abortf` return a response, so only a handler or a middleware can return them. Code below the handler, such as a function in your [business logic](structure.md#business-logic) that a job also calls, returns an `error`. For example, resolving a ticket that's already resolved is a conflict. Return `web.Errorf`, which takes the same status and message as `web.Abortf`:
+
+```go
+func Resolve(ctx context.Context, agent *models.User, ticket *models.Ticket) error {
+	if ticket.Status == models.StatusResolved {
+		return web.Errorf(http.StatusConflict, "Ticket #%d is already resolved.", ticket.ID)
+	}
+
+	// Resolve the ticket...
+
+	return nil
+}
+```
+
+The handler passes the error to `web.Fail`, as it passes any other error, and the visitor gets a `409` with the message. The error keeps its status when you wrap it with `fmt.Errorf` and `%w`. A job that calls `Resolve` gets an ordinary error, whose text is the message.
+
 An HTTP error is a status you chose, not a fault, so Laravel doesn't report it, even a `503`. When something went wrong behind it, give it the cause with `%w` or with a `web.Error`'s `Err` field, and Laravel reports the server error with its cause.
 
 The same field gives a status to an error from a library, which has no `StatusCode` method of its own. This handler answers with a `503` when the search service is down:

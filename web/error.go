@@ -102,12 +102,27 @@ func Abort(status int) *Response {
 }
 
 // Abortf returns the error response for the given status, with a formatted
-// message for the visitor. An error argument formatted with %w is kept as
-// the cause.
+// message for the visitor, as [Errorf] builds the error. An error argument
+// formatted with %w is kept as the cause.
 func Abortf(status int, format string, args ...any) *Response {
+	return fail(Errorf(status, format, args...), callerOf())
+}
+
+// Errorf returns an [Error] with the status and a formatted message for
+// the visitor, for code below the handler that returns an error rather
+// than a response, such as a function that resolves a ticket:
+//
+//	if ticket.Status == models.StatusResolved {
+//		return web.Errorf(http.StatusConflict, "Ticket #%d is already resolved.", ticket.ID)
+//	}
+//
+// The handler passes it to [Fail], wrapped or not, and responds with the
+// status and the message. An error argument formatted with %w is kept as
+// the cause, which makes the error a fault that Laravel reports.
+func Errorf(status int, format string, args ...any) error {
 	err := fmt.Errorf(format, args...)
 
-	return fail(&Error{Status: status, Message: err.Error(), Err: errors.Unwrap(err)}, callerOf())
+	return &Error{Status: status, Message: err.Error(), Err: errors.Unwrap(err)}
 }
 
 // Error returns Message, or else the status's text and the cause, as in
