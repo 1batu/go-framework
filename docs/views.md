@@ -115,7 +115,21 @@ if err != nil {
 }
 ```
 
-A job or a command passes the `ctx` it received. The view may still build links with `route`, which roots them at `APP_URL`, read `config`, and call `vite` and `vendorAsset`. The helpers that read the request, such as `csrfField`, fail the render there.
+A job or a command passes the `ctx` it received. The view may still build links with `route`, which roots them at `APP_URL`, read `config`, and call `vite` and `vendorAsset`. The helpers that read the request, such as `csrfField`, `auth`, and `head`, fail the render there, and [Laravel's helpers](templates.md#laravels-helpers) lists them all. Your site's layout usually calls `head`, so a page that extends it fails there too. To save a copy of a page from a command, put the report in a view of its own, such as `reports.summary`, and include it in the page's `content` block and in a layout for the copy that calls none of those helpers:
+
+```html
+<!-- resources/views/reports/print.html -->
+
+<!DOCTYPE html>
+<html lang="en">
+    <head><title>{{.Title}}</title></head>
+    <body>{{template "reports.summary" .}}</body>
+</html>
+```
+
+```go
+html, err := view.Render(ctx, "reports.print", report)
+```
 
 <a name="passing-data-to-views"></a>
 ## Passing data to views

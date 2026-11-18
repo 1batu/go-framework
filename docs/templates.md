@@ -202,7 +202,19 @@ A page renders the layout, and defines its own `content`:
 
 Each view renders from a set of its own, made of the view's file and the files it includes. So the `content` that `users.index` defines never shows in another page, and a page that defines no `content` keeps the layout's.
 
-`head` renders the page's `<title>` through your application's title template, as in `Users · Laravel`, along with the description and social tags that the page's [head metadata](head.md) sets. The handler sets the title with `head.Merge(r, head.Head{Title: "Users"})`, and a page without a handler may set its own with `{{head "Users"}}`.
+`head` renders the page's `<title>` through your application's title template, as in `Users · Laravel`, along with the description and social tags that the page's [head metadata](head.md) sets. The handler sets the title with `head.Merge(r, head.Head{Title: "Users"})`.
+
+A page may set its own title by giving `head` one, as in `{{head "Users"}}`. `head` writes its tags where it's called, and the layout renders its `<head>` before the page's `content`, so a call inside `content` lands in the body. Wrap the layout's `head` in a block:
+
+```html
+{{block "head" .}}{{head}}{{end}}
+```
+
+Then the page defines the block, and may build the title from its data:
+
+```html
+{{define "head"}}{{head (print "Orders for " .Customer.Name)}}{{end}}
+```
 
 A layout may extend another layout. An `admin/layout.html` renders `layout` and defines `content` as its menu and a `{{block "admin" .}}{{end}}`, which its pages fill.
 
@@ -321,7 +333,7 @@ Laravel gives every view functions for the work most pages share, such as loadin
 | `{{dict "Title" "Orders"}}`, `{{render "orders" .}}`, `{{merge ...}}` | A map, a block's HTML, and a component's attributes, for [components](#components) |
 | `{{json .Chart}}` | The value as JSON |
 
-The helpers work in views that `web.View` renders, and that [`view.Render`](views.md#rendering-a-view-to-a-string) renders with a request. A [mail view](mail.md#mail-views), or a view that a job renders, has no request, so the helpers that read it, such as `csrfField` and `old`, fail the render there. `vite`, `viteAsset`, and `vendorAsset` need only the application, so they work there. `route` and `url` still work there, with URLs rooted at `APP_URL`.
+The helpers work in views that `web.View` renders, and that [`view.Render`](views.md#rendering-a-view-to-a-string) renders with a request. A [mail view](mail.md#mail-views), or a view that a job or a command renders, has no request, so the helpers that read it fail the render there: `csrfField`, `csrfToken`, `old`, `selected`, `checked`, `error`, `errors`, `session`, `auth`, `guest`, `can`, `cannot`, and `head`. `user` returns nothing there. `vite`, `viteAsset`, and `vendorAsset` need only the application, so they work there. `route` and `url` still work there, with URLs rooted at `APP_URL`.
 
 <a name="assets-with-vite"></a>
 ### Assets with Vite
