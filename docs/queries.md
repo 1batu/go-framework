@@ -211,7 +211,7 @@ for users, err := range inactive.ChunkByID[User](ctx, 100, "id") {
 }
 ```
 
-The query must read the key column, and the row type needs a field for it. `ChunkByID` orders the rows by the key itself, in place of any order the query has.
+The query must read the key column, and the row type needs a field for it. On a query with joins, a key without a table is the first table's, and you may name another table's, as in `ChunkByID[Row](ctx, 100, "orders.id")`. `ChunkByID` orders the rows by the key itself, in place of any order the query has.
 
 `LazyByID` takes the same arguments and hands you one row at a time, while it still reads a page per query:
 

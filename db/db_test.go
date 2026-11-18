@@ -502,6 +502,39 @@ func TestChunkingByIDSurvivesDeletingTheRowsItReads(t *testing.T) {
 	})
 }
 
+func TestChunkingAJoinedQueryByAQualifiedKey(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn).
+			Join("dbtest_users", "dbtest_users.id", "=", "dbtest_posts.user_id").
+			Select("dbtest_posts.id", "dbtest_posts.title", "dbtest_users.name")
+		type row struct {
+			ID    int64
+			Title string
+			Name  string
+		}
+
+		var titles []string
+		for page, err := range posts.ChunkByIDDesc[row](ctx, 2, "dbtest_posts.id") {
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, post := range page {
+				titles = append(titles, post.Title)
+			}
+		}
+		for post, err := range posts.LazyByID[row](ctx, 2, "dbtest_posts.id") {
+			if err != nil {
+				t.Fatal(err)
+			}
+			titles = append(titles, post.Title)
+		}
+		if diff := cmp.Diff([]string{"Draft", "Popular", "Hello", "Hello", "Popular", "Draft"}, titles); diff != "" {
+			t.Errorf("titles differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
 func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
