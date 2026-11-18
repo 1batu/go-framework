@@ -606,7 +606,7 @@ func TestShowsAGitHubProfile(t *testing.T) {
 }
 ```
 
-Each application has its own fake, so tests that run in parallel never share one. The fake also answers requests that your test sends itself with `client.Context()`, such as by calling a job's `Handle` or a function of your own.
+Each application has its own fake, so tests that run in parallel never share one. An application takes one fake, so when your test calls several APIs, give one fake a pattern for each, as below. Passing `tests.New` a second fake fails the test. The fake also answers requests that your test sends itself with `client.Context()`, such as by calling a job's `Handle` or a function of your own.
 
 To fake specific URLs, pass URL patterns to `Respond`. A pattern may match anywhere in the URL, and `*` matches anything. Each request gets the answer of the first pattern that matches it. `httpclienttest.Status`, `Text`, and `JSON` make a response, and `WithStatus`, `WithHeader`, and `WithBody` change it:
 

@@ -377,3 +377,23 @@ func TestRetryAfterReadsADateAgainstTheApplicationsClock(t *testing.T) {
 		t.Errorf("a 500's RetryAfter = %s, want none", wait)
 	}
 }
+
+func TestASecondFakeFailsTheTestRatherThanReplacingTheFirst(t *testing.T) {
+	github, stripe := httpclienttest.New(t), httpclienttest.New(t)
+	options := laravel.Options{}
+	rec := &recorder{TB: t}
+
+	github.Install(rec, &options)
+	github.Install(rec, &options)
+	if len(rec.failures) != 0 {
+		t.Fatalf("installing the same fake again failed: %v", rec.failures)
+	}
+	stripe.Install(rec, &options)
+
+	if len(rec.failures) != 1 || !strings.Contains(rec.failures[0], "already has an HTTP fake") {
+		t.Errorf("failures = %v, want one about the first fake", rec.failures)
+	}
+	if options.HTTPFake != github {
+		t.Error("the second fake replaced the first")
+	}
+}
