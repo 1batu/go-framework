@@ -302,6 +302,12 @@ dueTomorrow := date.IsTomorrow(r, due)
 daysLeft := date.DiffInDays(date.StartOfDay(date.Now(r).In(chicago)), due)
 ```
 
+`date.Today` is midnight on the server's clock, which is usually UTC. Converting it with `In` gives the evening before in Chicago, so a form that defaults to `date.Today(r).In(chicago)` shows yesterday's date all morning. Convert the current time first, then take the start of its day, as `daysLeft` does above:
+
+```go
+today := date.StartOfDay(date.Now(r).In(chicago))
+```
+
 The checks between times need no context:
 
 | Function | Reports whether |
