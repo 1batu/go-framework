@@ -217,7 +217,7 @@ func TestWithoutOverlappingSkipsWhileAnEarlierRunHoldsTheLock(t *testing.T) {
 		})}, nil)
 		s := newSchedule(store, events, nil)
 		s.Call("import", func(context.Context) error {
-			ran.add(time.Now().Format("15:04"))
+			ran.add(time.Now().UTC().Format("15:04"))
 			time.Sleep(90 * time.Second)
 			return nil
 		}).WithoutOverlapping()
