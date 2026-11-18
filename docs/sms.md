@@ -157,7 +157,7 @@ func TestCustomersHearWhenTheirOrderShips(t *testing.T) {
 }
 ```
 
-The fake counts `Send` as sent and `Queue` as queued, and has assertions for each:
+The fake counts `Send` as sent and `Queue` as queued, and has assertions for each. A [queued notification](notifications.md#queueing-notifications)'s text counts as sent, because tests run its job on the `sync` queue. To check that a notification was queued, use the [notification fake](notifications.md#testing):
 
 | Method | Checks or returns |
 | --- | --- |

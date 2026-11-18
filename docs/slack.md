@@ -277,7 +277,7 @@ slack.Button{
 }
 ```
 
-The message stores the action's fields as JSON, so keep them to IDs and load the rest in `Handle`. A button holds up to 2,000 characters of them, and a menu option 150, and a message over those limits fails like any message over [Slack's limits](#slacks-limits). Nobody can change the fields, because Slack signs each request, but anyone who can see the message can click the button. Always check in `Handle` that the person who clicked may do what the action does, as `Refund` does above.
+The message stores the action's fields as JSON, so keep them to IDs and load the rest in `Handle`. A button holds up to 2,000 characters of them, a menu option 150, and a users or conversations menu 255, counting the action's name. A message over those limits fails like any message over [Slack's limits](#slacks-limits). Nobody can change the fields, because Slack signs each request, but anyone who can see the message can click the button. Always check in `Handle` that the person who clicked may do what the action does, as `Refund` does above.
 
 The action runs in a queued job, encrypted with your application key, because the interaction holds the URL that replies go to. When `Handle` returns an error, the job fails as other jobs do. Slack sends the action's name back with each click: the type's package path and name, such as `app/actions.Refund`. Before you move or rename an action, give it an `ActionName() string` method that returns its old name. Otherwise the buttons in messages you've already sent stop working. A click on an action that isn't listed, or whose fields no longer decode, gets an answer and nothing else, and Laravel logs a warning.
 
