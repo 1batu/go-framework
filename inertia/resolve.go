@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -231,16 +232,37 @@ func asProp(value any) Prop {
 	return Prop{value: value}
 }
 
+// asFunc returns value as a Func when it's a function that takes a context
+// and returns a value of any type and an error, such as a query's Get
+// method.
 func asFunc(value any) (Func, bool) {
 	switch value := value.(type) {
+	case nil:
+		return nil, false
 	case Func:
 		return value, true
 	case func(context.Context) (any, error):
 		return value, true
 	}
 
-	return nil, false
+	fn := reflect.ValueOf(value)
+	kind := fn.Type()
+	if kind.Kind() != reflect.Func || fn.IsNil() || kind.NumIn() != 1 || kind.In(0) != contextType || kind.NumOut() != 2 || kind.Out(1) != errorType || kind.IsVariadic() {
+		return nil, false
+	}
+
+	return func(ctx context.Context) (any, error) {
+		out := fn.Call([]reflect.Value{reflect.ValueOf(&ctx).Elem()})
+		err, _ := out[1].Interface().(error)
+
+		return out[0].Interface(), err
+	}, true
 }
+
+var (
+	contextType = reflect.TypeFor[context.Context]()
+	errorType   = reflect.TypeFor[error]()
+)
 
 func asMap(value any) (map[string]any, bool) {
 	switch value := value.(type) {

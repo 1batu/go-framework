@@ -12,9 +12,10 @@ import (
 )
 
 // Props are a page's props, by name. A value may be any value that encodes
-// as JSON, nested Props, a [Func], which runs only when the page needs the
-// prop, or a [Prop] such as [Defer]. A key with dots, such as
-// "auth.permissions", sets a nested prop.
+// as JSON, nested Props, a function that takes a context and returns a
+// value and an error, which runs only when the page needs the prop, such
+// as a query's Get method, or a [Prop] such as [Defer]. A key with dots,
+// such as "auth.permissions", sets a nested prop.
 type Props map[string]any
 
 // A Func computes a prop when the page needs it. A partial reload that
@@ -131,7 +132,11 @@ func Scroll(page any) *Prop {
 }
 
 // Once returns a prop that the client keeps after its first load and reuses
-// on later pages that have it, until it expires.
+// on later pages that have it, until it expires. Its value may be a
+// function, as a value in [Props] may, which then runs only when the client
+// doesn't have the prop yet:
+//
+//	"plans": inertia.Once(model.Query[models.Plan]().OrderBy("price").Get).As("billing.plans"),
 func Once(value any) *Prop {
 	return &Prop{value: value, once: true}
 }
