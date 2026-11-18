@@ -97,6 +97,7 @@ func TestListFunctions(t *testing.T) {
 		data         any
 		want         string
 	}{
+		{"list", `{{range list "UTC" "America/Chicago" .}}[{{.}}]{{end}}`, "Europe/Paris", "[UTC][America/Chicago][Europe/Paris]"},
 		{"join", `{{. | join ", "}}`, []int{1, 2, 3}, "1, 2, 3"},
 		{"join a nil list", `[{{join ", " .}}]`, []string(nil), "[]"},
 		{"first", `{{first .}}`, []string{"a", "b"}, "a"},

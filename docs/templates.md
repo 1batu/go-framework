@@ -507,6 +507,7 @@ Other template languages have filters, such as one that capitalizes a title. In 
 
 | Function | Result |
 | --- | --- |
+| `list` | A list of the values you give, such as fixed options: `{{range list "UTC" "America/Chicago"}}`. |
 | `join` | The items as text, joined by a separator: `{{.Tags \| join ", "}}`. |
 | `first`, `last` | The first or last item, or nothing for an empty list. |
 | `sort` | The items in order, or ordered by a field: `{{range sort "Name" .Users}}`. |
