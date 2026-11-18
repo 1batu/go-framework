@@ -784,6 +784,8 @@ Laravel then [logs](logging.md) each query with its SQL and how long it took. Th
 time=2026-11-10T14:03:27.512Z level=DEBUG msg=query sql="select * from users where id = $1" duration_ms=0.42 dialect=postgres request_id=6f1c0a9d2b3e4f5a8c7d9e0f1a2b3c4d
 ```
 
+A [queue worker](queues.md#running-the-worker) looks for jobs every few seconds. It doesn't log the queries that look, so its log shows the queries that claim and run each job. [Query listeners](#listening-for-queries) still see every query.
+
 <a name="listening-for-queries"></a>
 ## Listening for queries
 

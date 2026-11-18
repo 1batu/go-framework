@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -468,6 +469,31 @@ func TestTheWorkersJobsReachTheApplicationsServices(t *testing.T) {
 		if got, want := s.recorded(), []string{"requested", "charged 1"}; !slices.Equal(got, want) {
 			t.Errorf("the services recorded %q, want %q", got, want)
 		}
+	})
+}
+
+func TestTheWorkersDebugLogShowsTheQueriesThatClaimAJobAndNotEveryPoll(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		useQueueTables(t, cfg, conn)
+		cfg.Cache.Store = "database"
+		logs := &lockedBuffer{}
+		options := queueOptions(cfg)
+		options.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		client := laraveltest.New(t, options)
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		if strings.Contains(logs.String(), "msg=query") {
+			t.Errorf("a worker that found no job logged queries:\n%s", logs)
+		}
+
+		if _, err := queue.Dispatch(client.Context(), noteJob{Key: t.Name(), Note: "claimed"}); err != nil {
+			t.Fatal(err)
+		}
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		if !strings.Contains(logs.String(), `sql="update `) {
+			t.Errorf("the worker didn't log the query that claimed the job:\n%s", logs)
+		}
+		client.AssertDatabaseCount("apptest_jobs", 0)
 	})
 }
 
