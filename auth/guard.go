@@ -127,7 +127,7 @@ type guard[U any] struct {
 	keys [][]byte
 	// sent is the remember cookie the browser sent, or nil.
 	sent *remembered
-	// preset is the user that ActingAs or a request guard logged in.
+	// preset is the user that WithUser or a request guard logged in.
 	preset *U
 
 	mu     sync.Mutex
@@ -460,7 +460,7 @@ func (g *guard[U]) requireSession(operation string) error {
 		return nil
 	}
 
-	return fmt.Errorf("auth: %s needs a session, but this request's user came from a request guard or ActingAs: use it on routes that run auth.Session", operation)
+	return fmt.Errorf("auth: %s needs a session, but this request's user came from a request guard or auth.WithUser: use it on routes that run auth.Session", operation)
 }
 
 // fingerprint signs the user's password hash, so a session or remember

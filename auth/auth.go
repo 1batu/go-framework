@@ -62,8 +62,8 @@ type current interface {
 //
 // A listener receives the context the event was dispatched with, so it
 // reads the user who dispatched it. A queued job, a command, and a
-// scheduled task have no logged-in user: give a job the user's ID in its
-// fields. User panics when ctx has no authentication, or when it logs in
+// scheduled task have no logged-in user until [WithUser] gives their ctx
+// one. User panics when ctx has no authentication, or when it logs in
 // users of another type.
 func User[U any](ctx context.Context) *U {
 	return guardOf[U](ctx).User().(*U)
@@ -151,28 +151,33 @@ func currentOf(ctx context.Context) current {
 
 // noUserOutsideRequests ends the panic for a context without
 // authentication.
-const noUserOutsideRequests = "a queued job, a command, and a scheduled task have no logged-in user, so give the job the user's ID"
+const noUserOutsideRequests = "a queued job, a command, and a scheduled task have no logged-in user, so pass one with auth.WithUser(ctx, &user)"
 
 // find returns the request's guard: the one the middleware made, or else the
-// one ActingAs made.
+// one WithUser made.
 func find(ctx context.Context) (current, bool) {
 	c, ok := authguard.Find(ctx).(current)
 
 	return c, ok
 }
 
-// ActingAs returns a context in which user is logged in, without a session
-// and without running a request guard. laraveltest's ActingAs uses it, so a
-// test can send a request as a user:
+// WithUser returns a copy of ctx in which user is logged in, without a
+// session and without running a request guard. Code outside a request,
+// such as a queued job or a command, uses it to run shared code that reads
+// the user with [User] or checks an ability with [Authorize]:
 //
-//	client.ActingAs(&user).Get("/dashboard").AssertOK()
+//	func (j PublishPost) Handle(ctx context.Context) error {
+//		return posts.Publish(auth.WithUser(ctx, &j.Author), &j.Post)
+//	}
 //
-// No client can set a request's context, so this doesn't open a way in.
-func ActingAs[U any](ctx context.Context, user *U) context.Context {
+// laraveltest's ActingAs uses it too, so a test can send a request as a
+// user. No client can set a request's context, so this doesn't open a way
+// in.
+func WithUser[U any](ctx context.Context, user *U) context.Context {
 	return authguard.WithActing(ctx, &guard[U]{preset: user, loaded: true, user: user})
 }
 
-// actingAs returns the user ActingAs logged in, when it's a U.
+// actingAs returns the user WithUser logged in, when it's a U.
 func actingAs[U any](ctx context.Context) (*U, bool) {
 	g, ok := authguard.Acting(ctx).(*guard[U])
 	if !ok {

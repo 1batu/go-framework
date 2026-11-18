@@ -3,6 +3,7 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -462,6 +463,34 @@ func TestAbilitiesDecideForUsersAndGuests(t *testing.T) {
 	failing := auth.Ability[User](func(*User) error { return errors.New("the database is down") })
 	if ok, err := auth.Allows(&author, failing); ok || err == nil {
 		t.Errorf("a failing ability allowed the action, or its error was lost")
+	}
+}
+
+func TestWithUserLogsAUserInForCodeOutsideARequest(t *testing.T) {
+	// A job's or a command's context has no logged-in user, and the panic
+	// says how to give it one.
+	func() {
+		defer func() {
+			if message := fmt.Sprint(recover()); !strings.Contains(message, "auth.WithUser(ctx, &user)") {
+				t.Errorf("auth.User panicked with %q, want it to name auth.WithUser", message)
+			}
+		}()
+		auth.User[User](context.Background())
+	}()
+
+	ctx := auth.WithUser(context.Background(), &User{ID: 7, Name: "Taylor"})
+
+	if user := auth.User[User](ctx); user == nil || user.Name != "Taylor" {
+		t.Errorf("auth.User returned %v, want Taylor", user)
+	}
+	if !auth.Check(ctx) || auth.ID(ctx) != "7" {
+		t.Errorf("auth.Check is %v and auth.ID is %q, want true and 7", auth.Check(ctx), auth.ID(ctx))
+	}
+	if err := auth.Authorize(ctx, UpdatePost(&Post{UserID: 7})); err != nil {
+		t.Errorf("Taylor may not update her own post: %v", err)
+	}
+	if err := auth.Authorize(ctx, UpdatePost(&Post{UserID: 8})); err == nil {
+		t.Error("Taylor may update another user's post")
 	}
 }
 
