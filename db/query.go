@@ -185,7 +185,8 @@ func (q *Query) SelectRaw(sql string, args ...any) *Query {
 	return c
 }
 
-// Distinct reads each distinct row once.
+// Distinct reads each distinct row once. PostgreSQL can't compare json
+// columns, so a query that reads one fails there: use jsonb columns.
 func (q *Query) Distinct() *Query {
 	c := q.clone()
 	c.distinct = true
@@ -1019,10 +1020,11 @@ func (d Direction) String() string {
 }
 
 // ParseDirection reads a direction from input, such as a query string's
-// sort=desc: asc or desc, in any case. Anything else is a
-// [*DirectionError], which responds with a 400:
+// sort=desc: asc or desc, in any case. Anything else, including "", is a
+// [*DirectionError], which responds with a 400, so give a parameter the
+// request may leave out a default:
 //
-//	direction, err := db.ParseDirection(r.Query("direction"))
+//	direction, err := db.ParseDirection(cmp.Or(r.Query("direction"), "asc"))
 //	if err != nil {
 //		return web.Fail(err)
 //	}

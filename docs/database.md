@@ -51,7 +51,7 @@ When your application defines [named connections](#using-more-than-one-database)
 DB_CONNECTION=sqlite
 ```
 
-A name that isn't one of your connections stops the application from starting, with an error that names it.
+A name that isn't one of your connections stops the application from starting, with an error that names it. Tests ignore `DB_CONNECTION`, since [`RefreshDatabase`](#testing) names its test database after `DATABASE_URL`, so to run your tests on another database, set `DATABASE_URL` for the run, as in `DATABASE_URL=mysql://root@127.0.0.1/laravel go test ./...`.
 
 The URL's scheme picks the driver: `postgres://`, `mysql://`, `mariadb://`, or `sqlite:`. MySQL and MariaDB share a driver, but each accepts SQL that the other rejects, so use `mariadb://` for a MariaDB server, and the query builder writes MariaDB's SQL.
 

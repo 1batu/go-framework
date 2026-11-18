@@ -244,7 +244,7 @@ A cursor holds a connection from the pool until the loop ends, so keep slow work
 <a name="select-statements"></a>
 ## Select statements
 
-Without `Select`, a query reads every column. `Select` names the columns, each with an optional alias, and each call adds to the list. `Distinct` reads each distinct row once:
+Without `Select`, a query reads every column. `Select` names the columns, each with an optional alias, and each call adds to the list. `Distinct` reads each distinct row once. PostgreSQL can't compare a `json` column, so `Distinct` and [`Union`](#unions) fail on a query that reads one: create the column with [`table.JSONB`](schema.md#column-types), whose values PostgreSQL compares, or leave it out of the select:
 
 ```go
 var authors []struct {
@@ -506,7 +506,7 @@ Full-text search runs on PostgreSQL, MySQL, and MariaDB. The columns need a full
 
 | Mode | Database | Terms |
 | --- | --- | --- |
-| `db.NaturalLanguage` | Every database | Words to find. The default |
+| `db.NaturalLanguage` | Every database | Words to find. The default. PostgreSQL keeps the rows that have every word, while MySQL and MariaDB keep those with any of them and rank the rows with more first |
 | `db.WebSearch` | PostgreSQL | Search engine syntax: quotes for a phrase, `or`, and `-` to leave out a word |
 | `db.Phrase` | PostgreSQL | The words next to each other, in order |
 | `db.Boolean` | MySQL and MariaDB | `+` before a required word, `-` before one to leave out, and `*` after a prefix |
@@ -625,11 +625,18 @@ newest := db.Table("posts").Latest("created_at")
 byTitle := newest.Reorder().OrderBy("title")
 ```
 
-To sort in a direction from the request, such as `?direction=desc`, parse it with `db.ParseDirection`. It accepts `asc` and `desc` in any case, and anything else is an error that responds with a `400`:
+To sort in a direction from the request, such as `?direction=desc`, parse it with `db.ParseDirection`. It accepts `asc` and `desc` in any case, and anything else, including an empty string, is an error that responds with a `400`. A link to the page usually leaves the direction out, so give it a default with `cmp.Or`:
 
 ```go
+import (
+	"cmp"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/web"
+)
+
 func Index(r *web.Request) *web.Response {
-	direction, err := db.ParseDirection(r.Query("direction"))
+	direction, err := db.ParseDirection(cmp.Or(r.Query("direction"), "asc"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -693,7 +700,7 @@ func NewestComments(ctx context.Context, postIDs []int64) ([]Comment, error) {
 }
 ```
 
-Each group's rows follow the query's order. When you load comments through a model relationship, a [constrained eager load](model-relationships.md#constraining-eager-loads) with a limit does this for you.
+Each group's rows follow the query's order. The rows come back ranked across the groups: each post's newest comment first, then each post's second newest, and so on. Sort them by `post_id` in Go when the page shows them grouped. When you load comments through a model relationship, a [constrained eager load](model-relationships.md#constraining-eager-loads) with a limit does this for you.
 
 <a name="conditional-clauses"></a>
 ## Conditional clauses
