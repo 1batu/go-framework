@@ -147,6 +147,12 @@ func Timeout(timeout time.Duration) *Client {
 	return application().Timeout(timeout)
 }
 
+// TotalTimeout starts a client of the application's with
+// [Client.TotalTimeout].
+func TotalTimeout(timeout time.Duration) *Client {
+	return application().TotalTimeout(timeout)
+}
+
 // ConnectTimeout starts a client of the application's with
 // [Client.ConnectTimeout].
 func ConnectTimeout(timeout time.Duration) *Client {

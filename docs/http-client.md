@@ -296,6 +296,19 @@ res, err = httpclient.Retry(5, 100*time.Millisecond, 200*time.Millisecond, 400*t
 
 When every attempt fails, the request returns the last attempt's error.
 
+A rate-limited or overloaded service often says when to come back. When a `429` or `503` response has a `Retry-After` header, the client waits at least that long before the next attempt, whether the header gives a number of seconds or a date. The client waits only when the wait fits: within the request's [timeout](#timeouts), or, with a `TotalTimeout`, before the total time runs out. Otherwise it stops retrying and returns that response's error, so you may read the header and try again later, such as from a queued job. A request without a timeout never waits longer than its own wait would.
+
+Each attempt has its own [timeout](#timeouts), so five attempts that each take up to 30 seconds, plus the waits between them, can keep a page waiting for minutes. To limit the attempts and the waits together, use `TotalTimeout`. Each attempt then gets the time that's left when that's shorter than its timeout, and the request stops retrying when the next wait wouldn't end in time:
+
+```go
+res, err := httpclient.Timeout(2*time.Second).
+	Retry(5, 200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond).
+	TotalTimeout(5*time.Second).
+	Get(r, "https://api.github.com/users/taylorotwell")
+```
+
+With a `TotalTimeout` of 5 seconds, a `Retry-After` of 3 seconds is honored when 3 seconds are left, even though each attempt may take only 2, and a `Retry-After` of 24 hours returns the error at once.
+
 > [!WARNING]
 > A retry sends the same request again. Retry only requests that are safe to repeat, such as a payment with an idempotency key.
 
@@ -411,6 +424,23 @@ if err := storage.From(r).Disk("local").WriteStream(r, "exports/orders.csv", res
 ```
 
 When you stream, the [timeout](#timeouts) limits each wait for more of the body rather than the whole body, so a long stream that keeps sending never times out. A stream that stops sending fails its next read with a `*httpclient.ConnectionError`.
+
+To pass a streamed response on to the visitor as it arrives, such as a file that a storage API serves, return it with `web.Proxy`. The visitor receives its status, its headers, and its body, which is never held in memory, and Laravel closes the body once it's sent:
+
+```go
+func Invoice(r *web.Request) *web.Response {
+	res, err := httpclient.Token(services.From(r).BillingKey).
+		EnsureSuccessful().
+		Stream(r, http.MethodGet, "https://billing.example.com/invoices/"+r.PathValue("invoice")+".pdf")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Proxy(res).WithHeader("Content-Disposition", `attachment; filename="invoice.pdf"`)
+}
+```
+
+`web.Proxy` leaves out the headers that describe one connection, such as `Connection` and `Transfer-Encoding`, and `Set-Cookie`, which would set the other service's cookies on your domain. Change the response as you would any other, such as to name the download.
 
 <a name="server-sent-events"></a>
 ### Server-sent events

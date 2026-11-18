@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [Writing seeders](#writing-seeders)
     - [Writing many rows](#writing-many-rows)
+    - [Calling other seeders](#calling-other-seeders)
     - [Seeders you can run again](#seeders-you-can-run-again)
 - [Running seeders](#running-seeders)
     - [Seeding after migrating](#seeding-after-migrating)
@@ -141,6 +142,45 @@ func products(ctx context.Context) error {
 To fill each column with realistic values instead, such as names and email addresses, use [model factories](factories.md#using-factories-in-seeders), which also hash a user's password once for every user they create.
 
 `model.Create` runs one insert for each product. When you seed thousands of rows and don't need them back as models, build a slice and pass it to [`model.InsertMany`](models.md#creating-many-models), which writes many rows in each statement. It sets the timestamps, but runs no hooks and dispatches no events.
+
+<a name="calling-other-seeders"></a>
+### Calling other seeders
+
+Some seeders need rows that another seeder writes: comments need posts to belong to. To run another seeder first, call `laravel.CallSeeder` with its name and your `ctx`. Its rows join the run's transaction:
+
+```go
+// database/seeders/comments.go
+package seeders
+
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/db"
+)
+
+func comments(ctx context.Context) error {
+	if err := laravel.CallSeeder(ctx, "posts"); err != nil {
+		return err
+	}
+
+	var posts []int64
+	if err := db.Table("posts").Pluck(ctx, "id", &posts); err != nil {
+		return err
+	}
+	for _, post := range posts {
+		if err := db.Table("comments").Insert(ctx, db.Values{"post_id": post, "body": "First!"}); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+```
+
+Each seeder runs at most once each time you seed, even when `All` lists it and other seeders call it too. So `go run . db:seed comments` seeds the posts first, and `go run . db:seed` with `posts` and `comments` both in `All` still writes the posts once. A seeder you call runs with your `ctx`, so it's muted when you pass it `event.Muted(ctx)`.
+
+`CallSeeder` fails for a name that isn't one of your seeders. It needs a seeding run's `ctx`, so call it from a seeder, not from a command or a handler.
 
 When two seeders need the same rows with different values, such as two teams of different sizes, write a plain function that takes them, and call it from both.
 

@@ -15,7 +15,7 @@ import (
 // Redis expires the sessions that go idle, and the store needs no garbage
 // collection.
 type SessionStore struct {
-	client   *goredis.Client
+	client   Client
 	prefix   string
 	lifetime time.Duration
 }
@@ -23,7 +23,7 @@ type SessionStore struct {
 // NewSessionStore returns a store that keeps sessions through client,
 // under keys that start with prefix. Sessions expire once they are idle
 // for lifetime.
-func NewSessionStore(client *Client, prefix string, lifetime time.Duration) *SessionStore {
+func NewSessionStore(client Client, prefix string, lifetime time.Duration) *SessionStore {
 	return &SessionStore{client: client, prefix: prefix, lifetime: lifetime}
 }
 

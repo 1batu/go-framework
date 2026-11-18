@@ -310,6 +310,7 @@ func New(options Options) (*App, error) {
 	if logger == nil {
 		logger, logs, loggerErr = newLogger(cfg)
 	}
+	logger = packages.logger(logger)
 
 	conn, dbErr := options.DB, error(nil)
 	if conn == nil && cfg.Database.URL != "" {
@@ -322,11 +323,11 @@ func New(options Options) (*App, error) {
 
 	cacheConn, cacheConnErr := storeConnection(conn, connections, "DB_CACHE_CONNECTION", cfg.Cache.Connection)
 	redisConnections := redis.New(cfg.Redis)
-	appCache, cacheErr := cacheStore(cfg, cacheConn, redisConnections, options.Cache)
+	appCache, cacheErr := cacheStore(cfg, cacheConn, redisConnections, packages.cacheStores, options.Cache)
 	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
-	m, sessionsErr := newMiddleware(cfg, sessionConn, redisConnections, packages.middleware, options.Middleware)
+	m, sessionsErr := newMiddleware(cfg, sessionConn, redisConnections, packages.sessionStores, packages.middleware, options.Middleware)
 	featureConn, featureConnErr := storeConnection(conn, connections, "DB_FEATURE_CONNECTION", cfg.Features.Connection)
-	appFeatures, featuresErr := newFeatures(cfg, featureConn, slices.Concat(packages.features, options.Features), options.FeatureStore)
+	appFeatures, featuresErr := newFeatures(cfg, featureConn, slices.Concat(packages.features, options.Features), packages.featureStores, options.FeatureStore)
 	disks, storageErr := storage.New(cfg.Filesystems, cfg.App.BasePath, logger)
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
@@ -401,7 +402,7 @@ func New(options Options) (*App, error) {
 	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
 	namespaces := viewNamespaces(packages.views)
-	appViews, viewsErr := newViews(cfg, namespaces, options)
+	appViews, viewsErr := newViews(cfg, namespaces, packages.viewFuncs, options)
 	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
@@ -743,8 +744,8 @@ func (m *Middleware) Remove(middleware ...web.Middleware) {
 
 // newMiddleware returns Laravel's default middleware as the packages, then
 // the Middleware option, change it.
-func newMiddleware(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages []func(m *Middleware), change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
-	store, err := sessionStore(cfg, conn, redisConnections)
+func newMiddleware(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, sessionStores map[string]session.Store, packages []func(m *Middleware), change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
+	store, err := sessionStore(cfg, conn, redisConnections, sessionStores)
 	m := &Middleware{
 		Global: web.Stack{
 			middleware.TrustHosts{},
@@ -793,14 +794,14 @@ func storeConnection(conn *db.DB, connections map[string]*db.DB, variable, name 
 }
 
 // cacheStore returns the cache with the application's own store, or else
-// the store CACHE_STORE names. A nil conn means the application has no
-// database.
-func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, own cache.Store) (*cache.Cache, error) {
+// the store CACHE_STORE names, which may be one of packages. A nil conn
+// means the application has no database.
+func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]cache.Store, own cache.Store) (*cache.Cache, error) {
 	if own != nil {
 		return cache.New(own, cfg.Cache.Prefix), nil
 	}
 	if cfg.Cache.Store != "failover" {
-		store, err := namedCacheStore(cfg, conn, redisConnections, cfg.Cache.Store, "CACHE_STORE is set to")
+		store, err := namedCacheStore(cfg, conn, redisConnections, packages, cfg.Cache.Store, "CACHE_STORE is set to")
 		return cache.New(store, cfg.Cache.Prefix), err
 	}
 
@@ -810,7 +811,7 @@ func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connect
 	var stores []cache.Store
 	var errs []error
 	for _, name := range cfg.Cache.FailoverStores {
-		store, err := namedCacheStore(cfg, conn, redisConnections, name, "CACHE_FAILOVER_STORES lists")
+		store, err := namedCacheStore(cfg, conn, redisConnections, packages, name, "CACHE_FAILOVER_STORES lists")
 		stores = append(stores, store)
 		errs = append(errs, err)
 	}
@@ -823,8 +824,10 @@ func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connect
 
 // namedCacheStore returns the store called name. Setting says where the
 // name came from, such as "CACHE_STORE is set to", for the error.
-func namedCacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, name, setting string) (cache.Store, error) {
+func namedCacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]cache.Store, name, setting string) (cache.Store, error) {
 	switch {
+	case packages[name] != nil:
+		return packages[name], nil
 	case name == "memory":
 		return cache.NewMemoryStore(), nil
 	case name == "database" && conn == nil:
@@ -847,11 +850,13 @@ func namedCacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Co
 }
 
 // newFeatures returns the application's features, in its own store or else
-// the one FEATURE_STORE names. A nil conn means the application has no
-// database.
-func newFeatures(cfg *config.Config, conn *db.DB, flags []feature.Definition, store feature.Store) (*feature.Features, error) {
+// the one FEATURE_STORE names, which may be one of packages. A nil conn
+// means the application has no database.
+func newFeatures(cfg *config.Config, conn *db.DB, flags []feature.Definition, packages map[string]feature.Store, store feature.Store) (*feature.Features, error) {
 	switch name := cfg.Features.Store; {
 	case store != nil:
+	case packages[name] != nil:
+		store = packages[name]
 	case name == "memory" || name == "" && conn == nil:
 		store = feature.NewMemoryStore()
 	case name == "database" && conn == nil:
@@ -865,10 +870,13 @@ func newFeatures(cfg *config.Config, conn *db.DB, flags []feature.Definition, st
 	return feature.New(store, flags...)
 }
 
-// sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
-// driver, which keeps each session in its own cookie. A nil conn means the
-// application has no database.
-func sessionStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections) (session.Store, error) {
+// sessionStore returns the store SESSION_DRIVER names, which may be one of
+// packages. Nil is the cookie driver, which keeps each session in its own
+// cookie. A nil conn means the application has no database.
+func sessionStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]session.Store) (session.Store, error) {
+	if store, ok := packages[cfg.Session.Driver]; ok {
+		return store, nil
+	}
 	switch driver := cfg.Session.Driver; driver {
 	case "cookie":
 		return nil, nil

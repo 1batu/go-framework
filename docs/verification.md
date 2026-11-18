@@ -6,6 +6,7 @@
     - [Sending your own email](#sending-your-own-email)
 - [Verifying the email](#verifying-the-email)
 - [Requiring a verified email](#requiring-a-verified-email)
+- [Changing a user's email](#changing-the-email)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -122,6 +123,55 @@ route.Middleware(auth.Authenticate{}, auth.EnsureEmailIsVerified{}).Group(func(r
 ```
 
 An unverified user goes to your `verification.notice` page, and the session remembers the page they asked for, so `Verify` above can send them back to it. A request that expects JSON gets a `403` with "Your email address is not verified."
+
+<a name="changing-the-email"></a>
+## Changing a user's email
+
+A new address needs verifying too. When a user changes their email, clear `email_verified_at` in the same update, then send a link to the new address:
+
+```go
+package profile
+
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+type UpdateEmail struct {
+	Email string `json:"email"`
+}
+
+func (UpdateEmail) Rules(r *web.Request) (validation.Rules, error) {
+	return validation.Rules{
+		"email": {rule.Required, rule.Email, rule.Unique("users", "email").Ignore(r.User[models.User]().ID)},
+	}, nil
+}
+
+func UpdateEmailAddress(r *web.Request) *web.Response {
+	var form UpdateEmail
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	user := r.User[models.User]()
+	if err := model.Update(r, user, db.Values{"email": form.Email, "email_verified_at": nil}); err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.SendVerificationLink(r, user); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+```
+
+`model.Update` sets the user's `Email` and `EmailVerifiedAt` fields to what it stored, so `SendVerificationLink` sees an unverified user and sends the link to the new address. Links sent to the old address stop working, because each link works only while the user still has the address it was sent to.
 
 <a name="testing"></a>
 ## Testing
