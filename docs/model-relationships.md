@@ -12,6 +12,7 @@
     - [Loading into models you already have](#loading-into-models-you-already-have)
 - [Querying related models](#querying-related-models)
 - [Filtering by related models](#filtering-by-related-models)
+    - [Filtering by the number of related models](#filtering-by-the-number-of-related-models)
 - [Creating related models](#creating-related-models)
 - [Attaching and syncing join rows](#attaching-and-syncing-join-rows)
     - [Writing join-row columns](#writing-join-row-columns)
@@ -412,8 +413,30 @@ popular, err := model.Query[models.User]().
 | `Has("posts")` | At least one post |
 | `WhereHas("posts", query)` | At least one post that `query` matches |
 | `DoesntHave("posts")` | No posts |
+| `WhereDoesntHave("posts", query)` | No post that `query` matches, which includes having no posts |
 
 A dotted name looks through each relationship, so `Has("posts.comments")` keeps the users who have a post with a comment.
+
+<a name="filtering-by-the-number-of-related-models"></a>
+### Filtering by the number of related models
+
+Sometimes one related model isn't enough, such as when a leaderboard lists only the users who have written three posts or more. `HasCount` compares the number of related models with a count:
+
+```go
+prolific, err := model.Query[models.User]().HasCount("posts", ">=", 3).Get(r)
+```
+
+To count only some of the related models, use `WhereHasCount`, which takes a function as `WhereHas` does. This finds the users with at least three posts that have more than 10 votes:
+
+```go
+popular, err := model.Query[models.User]().
+	WhereHasCount("posts", ">=", 3, func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+		return q.Where("votes", ">", 10)
+	}).
+	Get(r)
+```
+
+The operator is `=`, `<>`, `<`, `<=`, `>`, or `>=`. A comparison that zero meets, such as `HasCount("posts", "<", 3)`, keeps the users with no posts too. With a dotted name, the count is of the last relationship's models, so `HasCount("posts.comments", ">=", 5)` keeps the users who have a post with five comments or more.
 
 <a name="creating-related-models"></a>
 ## Creating related models

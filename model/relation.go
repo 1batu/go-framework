@@ -451,6 +451,126 @@ func (b *Builder[T]) WhereHas[R any](relation string, query func(*Builder[R]) *B
 	return b.with(b.schema.has(b.query, path, true, constrain(query), reflect.TypeFor[R]()))
 }
 
+// WhereDoesntHave keeps the models that have no related model that query's
+// clauses match, which includes the models with no related models at all,
+// such as the users without a popular post:
+//
+//	unrecognized, err := model.Query[User]().
+//		WhereDoesntHave("posts", func(q *model.Builder[Post]) *model.Builder[Post] {
+//			return q.Where("votes", ">", 100)
+//		}).
+//		Get(ctx)
+//
+// It takes what [Builder.WhereHas] takes.
+func (b *Builder[T]) WhereDoesntHave[R any](relation string, query func(*Builder[R]) *Builder[R]) *Builder[T] {
+	path, _ := b.schema.path(relation)
+	checkRelated[R](b.schema, relation, "WhereDoesntHave")
+
+	return b.with(b.schema.has(b.query, path, false, constrain(query), reflect.TypeFor[R]()))
+}
+
+// HasCount keeps the models whose number of related models compares with
+// count by operator, which is =, <>, <, <=, >, or >=, such as the users
+// who have written three posts or more:
+//
+//	prolific, err := model.Query[User]().HasCount("posts", ">=", 3).Get(ctx)
+//
+// A dotted name, such as posts.comments, counts the last relationship's
+// models, and keeps the users with a post whose comments it counts.
+func (b *Builder[T]) HasCount(relation, operator string, count int) *Builder[T] {
+	path, _ := b.schema.path(relation)
+
+	return b.with(b.schema.hasCount(b.query, path, checkCount(operator), count, nil))
+}
+
+// WhereHasCount keeps the models whose number of related models that
+// query's clauses match compares with count, as [Builder.HasCount] does,
+// such as the users with three popular posts or more:
+//
+//	popular, err := model.Query[User]().
+//		WhereHasCount("posts", ">=", 3, func(q *model.Builder[Post]) *model.Builder[Post] {
+//			return q.Where("votes", ">", 100)
+//		}).
+//		Get(ctx)
+func (b *Builder[T]) WhereHasCount[R any](relation, operator string, count int, query func(*Builder[R]) *Builder[R]) *Builder[T] {
+	path, _ := b.schema.path(relation)
+	checkRelated[R](b.schema, relation, "WhereHasCount")
+
+	return b.with(b.schema.hasCount(b.query, path, checkCount(operator), count, constrain(query)))
+}
+
+// counts are the operators that compare a number of related models, with
+// the operator that negates each.
+var counts = map[string]string{"=": "<>", "<>": "=", "!=": "=", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
+
+// checkCount panics unless operator compares a count.
+func checkCount(operator string) string {
+	if _, ok := counts[operator]; !ok {
+		panic(fmt.Sprintf("model: a count compares with =, <>, <, <=, >, or >=, not %q", operator))
+	}
+
+	return operator
+}
+
+// hasCount adds a condition to q, a query of s's table, that keeps the rows
+// whose number of related rows on the relationship path compares with
+// count by operator. query adds its clauses to the last relationship's
+// rows, the ones it counts, and the relationships before them need one
+// related row whose count compares.
+func (s *schema) hasCount(q *db.Query, path []string, operator string, count int, query constraint) *db.Query {
+	r := s.relation(path[0])
+	if r.kind == morphTo {
+		panic(fmt.Sprintf("model: %s's %s is a morph_to relationship, which refers to one model, so it has no count: filter with Has instead", s.name, r.name))
+	}
+	related := schemaFor(r.related)
+	if len(path) > 1 {
+		return s.has(q, path[:1], true, func(sub *db.Query) (*db.Query, loading) {
+			return related.hasCount(sub, path[1:], operator, count, query), loading{}
+		}, nil)
+	}
+
+	k := r.keys(s, related)
+	sub := r.base(s, related)
+	if query != nil {
+		sub, _ = query(sub)
+	}
+	// A model without related rows has none in the subquery's groups, so
+	// when no rows compare, the condition keeps the models outside the
+	// groups that don't.
+	zero := compareCount(0, operator, count)
+	if zero {
+		operator = counts[operator]
+	}
+	sub = sub.Select(k.remote).WhereNotNull(k.remote).GroupBy(k.remote).HavingRaw("count(*) "+operator+" ?", count)
+
+	local := s.table + "." + k.local
+	if !zero {
+		return q.WhereIn(local, sub)
+	}
+
+	return q.WhereGroup(func(g *db.Query) *db.Query {
+		return g.WhereNull(local).OrWhereGroup(func(g *db.Query) *db.Query { return g.WhereNotIn(local, sub) })
+	})
+}
+
+// compareCount reports whether n compares with count by operator.
+func compareCount(n int, operator string, count int) bool {
+	switch operator {
+	case "=":
+		return n == count
+	case "<>", "!=":
+		return n != count
+	case "<":
+		return n < count
+	case "<=":
+		return n <= count
+	case ">":
+		return n > count
+	}
+
+	return n >= count
+}
+
 // Related starts a query of one model's related models, such as a post's
 // comments:
 //

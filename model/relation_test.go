@@ -481,14 +481,23 @@ func TestHasFiltersByRelatedModels(t *testing.T) {
 			query *model.Builder[User]
 			want  []string
 		}{
-			"has":              {model.Query[User]().Has("articles"), []string{"Abigail", "Taylor"}},
-			"doesn't have":     {model.Query[User]().DoesntHave("articles"), []string{"Nuno"}},
-			"has one":          {model.Query[User]().Has("profile"), []string{"Taylor"}},
-			"where has":        {model.Query[User]().WhereHas("articles", popular), []string{"Taylor"}},
-			"nested has":       {model.Query[User]().Has("articles.comments"), []string{"Abigail", "Taylor"}},
-			"nested where has": {model.Query[User]().WhereHas("articles.comments", unapproved), []string{"Taylor"}},
-			"has by email":     {model.Query[User]().Has("authored"), []string{"Abigail", "Taylor"}},
-			"with other where": {model.Query[User]().Has("articles").Where("name", "<>", "Taylor"), []string{"Abigail"}},
+			"has":                       {model.Query[User]().Has("articles"), []string{"Abigail", "Taylor"}},
+			"doesn't have":              {model.Query[User]().DoesntHave("articles"), []string{"Nuno"}},
+			"has one":                   {model.Query[User]().Has("profile"), []string{"Taylor"}},
+			"where has":                 {model.Query[User]().WhereHas("articles", popular), []string{"Taylor"}},
+			"nested has":                {model.Query[User]().Has("articles.comments"), []string{"Abigail", "Taylor"}},
+			"nested where has":          {model.Query[User]().WhereHas("articles.comments", unapproved), []string{"Taylor"}},
+			"has by email":              {model.Query[User]().Has("authored"), []string{"Abigail", "Taylor"}},
+			"with other where":          {model.Query[User]().Has("articles").Where("name", "<>", "Taylor"), []string{"Abigail"}},
+			"where doesn't have":        {model.Query[User]().WhereDoesntHave("articles", popular), []string{"Abigail", "Nuno"}},
+			"nested where doesn't have": {model.Query[User]().WhereDoesntHave("articles.comments", unapproved), []string{"Abigail", "Nuno"}},
+			"has two or more":           {model.Query[User]().HasCount("articles", ">=", 2), []string{"Taylor"}},
+			"has fewer than two":        {model.Query[User]().HasCount("articles", "<", 2), []string{"Abigail", "Nuno"}},
+			"has none":                  {model.Query[User]().HasCount("articles", "=", 0), []string{"Nuno"}},
+			"hasn't exactly one":        {model.Query[User]().HasCount("articles", "<>", 1), []string{"Nuno", "Taylor"}},
+			"where has one":             {model.Query[User]().WhereHasCount("articles", "=", 1, popular), []string{"Taylor"}},
+			"where has none":            {model.Query[User]().WhereHasCount("articles", "<=", 0, popular), []string{"Abigail", "Nuno"}},
+			"nested has three":          {model.Query[User]().HasCount("articles.comments", ">=", 3), []string{"Taylor"}},
 		} {
 			if diff := cmp.Diff(c.want, users(c.query)); diff != "" {
 				t.Errorf("%s: users differ (-want +got):\n%s", name, diff)
@@ -503,6 +512,8 @@ func TestHasFiltersByRelatedModels(t *testing.T) {
 			"doesn't have a null key":   {model.Query[Article]().DoesntHave("editor"), []string{"Guest", "Second"}},
 			"belongs to many":           {model.Query[Article]().Has("tags"), []string{"Guest", "Hello"}},
 			"doesn't belong to many":    {model.Query[Article]().DoesntHave("tags"), []string{"Second"}},
+			"belongs to two":            {model.Query[Article]().HasCount("tags", ">=", 2), []string{"Hello"}},
+			"no editor by count":        {model.Query[Article]().HasCount("editor", "=", 0), []string{"Guest", "Second"}},
 			"belongs to by email":       {model.Query[Article]().Has("author"), []string{"Hello", "Second"}},
 			"where has belongs to many": {model.Query[Article]().WhereHas("tags", func(q *model.Builder[Tag]) *model.Builder[Tag] { return q.Where("name", "=", "rust") }), []string{"Hello"}},
 		} {
@@ -912,6 +923,10 @@ func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 		"create the wrong model": {
 			func() { _ = model.CreateRelated(conn.Context(t.Context()), &article, "comments", &Tag{}) },
 			"model: Article's comments are model_test.Comment models, but CreateRelated was given a model_test.Tag",
+		},
+		"count operator": {
+			func() { model.Query[User]().HasCount("articles", "like", 2) },
+			`model: a count compares with =, <>, <, <=, >, or >=, not "like"`,
 		},
 		"wrong field type": {
 			func() { model.Query[Broken]() },
