@@ -101,6 +101,19 @@ Paths, URLs, and keys often hold the part you need between separators. These fun
 | `str.BetweenFirst("[a] and [b]", "[", "]")` | `a` |
 | `str.Take("Build something amazing!", 5)` | `Build` |
 
+`str.Between` and `str.BetweenFirst` skip a separator the text doesn't contain, so `str.BetweenFirst("ACH [INV-0042 ref 9921", "[", "]")` is `INV-0042 ref 9921`, and `str.BetweenFirst("ACH ref 9921", "[", "]")` is the whole memo. When your code depends on whether the separators are there, such as when it reads an invoice number from a payment memo, use `strings.Cut`, which reports what it found:
+
+```go
+_, rest, opened := strings.Cut(memo, "[")
+number, _, closed := strings.Cut(rest, "]")
+if !opened || !closed {
+	return web.Invalid("memo", "Name the invoice in brackets, as in [INV-0042].")
+}
+if number != invoice.Number {
+	return web.Invalid("memo", "The memo names "+number+", not "+invoice.Number+".")
+}
+```
+
 `str.Start` and `str.Finish` make sure text starts or ends with exactly one copy of a prefix or a suffix, such as the slash of a path:
 
 | Function | Result |
