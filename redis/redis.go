@@ -27,8 +27,9 @@ import (
 )
 
 // Client is a go-redis client, which runs every Redis command, so code that
-// keeps one needn't import go-redis as well.
-type Client = goredis.Client
+// keeps one needn't import go-redis as well. It is a *goredis.Client for a
+// server, or a *goredis.ClusterClient for a Redis Cluster.
+type Client = goredis.UniversalClient
 
 // Nil is the error of a command whose key has no value, such as a GET of a
 // missing key. Check for it with errors.Is.
@@ -39,22 +40,27 @@ const Nil = goredis.Nil
 // for. A client connects on its first command, so an application that
 // runs none opens no connection. Its methods are safe for concurrent use.
 type Connections struct {
-	servers map[string]config.RedisConnection
-
-	mu      sync.Mutex
-	clients map[string]*Client
+	mu       sync.Mutex
+	servers  map[string]config.RedisConnection
+	clients  map[string]Client
+	replaced []Client
 }
 
 // New returns the connections to the servers in cfg.
 func New(cfg config.Redis) *Connections {
-	return &Connections{servers: maps.Clone(cfg.Connections), clients: map[string]*Client{}}
+	servers := maps.Clone(cfg.Connections)
+	if servers == nil {
+		servers = map[string]config.RedisConnection{}
+	}
+
+	return &Connections{servers: servers, clients: map[string]Client{}}
 }
 
 // Client returns the client of the connection named name. Every call for a
 // name returns the same client, which keeps a pool of connections that its
 // callers share. It fails when there's no connection named name, or when
-// the connection's URL is invalid.
-func (c *Connections) Client(name string) (*Client, error) {
+// the connection's settings are invalid.
+func (c *Connections) Client(name string) (Client, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -65,20 +71,45 @@ func (c *Connections) Client(name string) (*Client, error) {
 	if !ok {
 		return nil, fmt.Errorf("redis: there is no connection named %q in config.Redis.Connections, which has %s", name, strings.Join(slices.Sorted(maps.Keys(c.servers)), ", "))
 	}
-	options, err := clientOptions(server)
+	client, err := newClient(server)
 	if err != nil {
 		return nil, fmt.Errorf("redis: the connection %s: %w", name, err)
 	}
-	client := goredis.NewClient(options)
 	c.clients[name] = client
 
 	return client, nil
+}
+
+// Add adds a connection named name, or replaces the one of that name, such
+// as a connection whose URL the application loads from its database:
+//
+//	redis.From(ctx).Add("reports", config.RedisConnection{URL: url})
+//
+// Later calls for name return a client for the new server. A client that
+// was returned before keeps its server until the application closes, and
+// so do the stores that Laravel made with it when the application
+// started, such as the cache's and the sessions'.
+func (c *Connections) Add(name string, server config.RedisConnection) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if client, ok := c.clients[name]; ok {
+		c.replaced = append(c.replaced, client)
+		delete(c.clients, name)
+	}
+	c.servers[name] = server
 }
 
 // application is what package redis reads from the application that a
 // context carries.
 type application interface {
 	Redis() *Connections
+}
+
+// From returns the Redis connections of the application that ctx carries,
+// such as to add one with [Connections.Add].
+func From(ctx context.Context) *Connections {
+	return scope.Get[application](ctx, "redis.From").Redis()
 }
 
 // Connection returns the client of the application's Redis connection
@@ -89,8 +120,8 @@ type application interface {
 //
 // Every call for a name returns the same client, which connects on its
 // first command. It panics when there's no connection named name, or when
-// the connection's URL is invalid.
-func Connection(ctx context.Context, name string) *Client {
+// the connection's settings are invalid.
+func Connection(ctx context.Context, name string) Client {
 	client, err := scope.Get[application](ctx, "redis.Connection").Redis().Client(name)
 	if err != nil {
 		panic(err)
@@ -99,25 +130,60 @@ func Connection(ctx context.Context, name string) *Client {
 	return client
 }
 
-// Close closes the clients, and their connections. A later Client makes a
-// new one.
+// Close closes the clients, and their connections, including those that
+// [Connections.Add] replaced. A later Client makes a new one.
 func (c *Connections) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	var errs []error
-	for _, client := range c.clients {
+	for _, client := range slices.Concat(slices.Collect(maps.Values(c.clients)), c.replaced) {
 		errs = append(errs, client.Close())
 	}
 	clear(c.clients)
+	c.replaced = nil
 
 	return errors.Join(errs...)
 }
 
-// clientOptions reads the server's URL, with its DB unless the URL names a
-// database. A context that ends stops a command, so a worker told to stop
+// newClient returns a client for the server, or for the cluster that it
+// lists. A context that ends stops a command, so a worker told to stop
 // stops waiting for a job, and a request whose client left stops waiting
 // for Redis.
+func newClient(server config.RedisConnection) (Client, error) {
+	if len(server.Cluster) == 0 {
+		options, err := clientOptions(server)
+		if err != nil {
+			return nil, err
+		}
+
+		return goredis.NewClient(options), nil
+	}
+
+	switch {
+	case server.URL != "":
+		return nil, errors.New("it sets both URL and Cluster: set one")
+	case server.DB != 0:
+		return nil, fmt.Errorf("it's a cluster with DB %d, but a cluster has only database 0", server.DB)
+	}
+	options, err := goredis.ParseClusterURL(server.Cluster[0])
+	if err != nil {
+		return nil, err
+	}
+	for _, node := range server.Cluster[1:] {
+		other, err := goredis.ParseClusterURL(node)
+		if err != nil {
+			return nil, err
+		}
+		options.Addrs = append(options.Addrs, other.Addrs...)
+	}
+	options.ContextTimeoutEnabled = true
+
+	return goredis.NewClusterClient(options), nil
+}
+
+// clientOptions reads the server's URL, with its DB unless the URL names a
+// database.
 func clientOptions(server config.RedisConnection) (*goredis.Options, error) {
 	options, err := goredis.ParseURL(server.URL)
 	if err != nil {
