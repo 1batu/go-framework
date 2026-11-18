@@ -538,7 +538,7 @@ users, err := console.Spin(c, "Loading users...", func() ([]models.User, error) 
 
 To end a spinner yourself, start it with `c.Spinner("Loading users...")` and end it as you'd end a bar.
 
-Messages that the command writes while a bar or spinner is showing, such as `c.Warn`, appear above it. Ask your questions before you start one, and show one at a time. When the output isn't a terminal, such as in a log file or a test, a bar shows only the message it ends with, and `-q` hides everything but `Fail`.
+Messages that the command writes while a bar or spinner is showing, such as `c.Warn`, appear above it, and so do the lines your code [logs](logging.md) to the `stderr` channel. Ask your questions before you start one, and show one at a time. When the output isn't a terminal, such as in a log file or a test, a bar shows only the message it ends with, and `-q` hides everything but `Fail`.
 
 <a name="processing-collections"></a>
 ### Processing collections

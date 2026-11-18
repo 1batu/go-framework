@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/laravel/go-framework/internal/terminal"
 
 	"github.com/laravel/go-framework/console"
 )
@@ -257,5 +260,33 @@ func TestAProgressGroupDrawsItsBarsTogether(t *testing.T) {
 	}
 	if !strings.HasSuffix(out, "■ Ready.\r\n") {
 		t.Errorf("the terminal ends with %q, want the group to end failed", out)
+	}
+}
+
+func TestTheLogWritesAboveAProgressBar(t *testing.T) {
+	s := openScreen(t)
+	stderr := os.Stderr
+	os.Stderr = s.tty
+	t.Cleanup(func() { os.Stderr = stderr })
+	c := console.New(nil, os.Stdout, os.Stderr)
+	logger := slog.New(slog.NewTextHandler(terminal.Stderr, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		},
+	}))
+
+	bar := c.Progress(2, "Deploying...")
+	logger.Info("Step finished.")
+	bar.Advance(1)
+	bar.Finish("Deployed.")
+
+	// The bar is cleared before the line, and drawn again after it.
+	drawn := s.output()
+	want := "0/2\r\x1b[2Klevel=INFO msg=\"Step finished.\"\r\n\r\x1b[2K◐ Deploying...  "
+	if !strings.Contains(drawn, want) {
+		t.Errorf("the screen shows %q", drawn)
 	}
 }

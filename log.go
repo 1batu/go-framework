@@ -41,7 +41,8 @@ func newLogger(cfg *config.Config) (*slog.Logger, *dailyFiles, error) {
 		case format != "text" && format != "json":
 			errs = append(errs, fmt.Errorf("log: the %s channel's format is %q, which isn't text or json", channel.Name, format))
 		case channel.Name == "stderr":
-			w = os.Stderr
+			// Lines go above a command's progress bars, not through them.
+			w = terminal.Stderr
 		case channel.Name == "stdout":
 			w = os.Stdout
 		case channel.Name == "daily":
