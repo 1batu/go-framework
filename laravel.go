@@ -486,6 +486,7 @@ func New(options Options) (*App, error) {
 			Events:      events,
 			Redis:       redisConnections,
 			Cache:       appCache,
+			NamedCache:  namedCaches(cfg, cacheConn, redisConnections, packages.cacheStores, appCache),
 
 			Features:  appFeatures,
 			Broadcast: broadcaster,
@@ -861,6 +862,40 @@ func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connect
 	}
 
 	return cache.New(cache.NewFailoverStore(stores...), cfg.Cache.Prefix), nil
+}
+
+// namedCaches returns the function behind cache.Named. It opens each store
+// once, the first time it's named, and gives appCache for the store that
+// CACHE_STORE names, so both reach the same values.
+func namedCaches(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]cache.Store, appCache *cache.Cache) func(name string) (*cache.Cache, error) {
+	var mu sync.Mutex
+	opened := map[string]*cache.Cache{cfg.Cache.Store: appCache}
+
+	return func(name string) (*cache.Cache, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if c, ok := opened[name]; ok {
+			return c, nil
+		}
+		var c *cache.Cache
+		if name == "failover" {
+			failover := *cfg
+			failover.Cache.Store = name
+			var err error
+			if c, err = cacheStore(&failover, conn, redisConnections, packages, nil); err != nil {
+				return nil, err
+			}
+		} else {
+			store, err := namedCacheStore(cfg, conn, redisConnections, packages, name, "cache.Named is given")
+			if err != nil {
+				return nil, err
+			}
+			c = cache.New(store, cfg.Cache.Prefix)
+		}
+		opened[name] = c
+
+		return c, nil
+	}
 }
 
 // namedCacheStore returns the store called name. Setting says where the

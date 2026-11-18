@@ -63,6 +63,19 @@ type Store interface {
 	ReleaseLock(ctx context.Context, name, owner string) (bool, error)
 }
 
+// A ManyStore is a [Store] that reads and writes several keys at once, as
+// Redis does in one round trip. [Cache.Many] and [Cache.PutMany] use it
+// when the store has it, and read and write one key at a time when it
+// doesn't.
+type ManyStore interface {
+	Store
+	// GetMany returns the keys' values in the order of keys, with nil for
+	// each key that has no value.
+	GetMany(ctx context.Context, keys []string) ([][]byte, error)
+	// PutMany stores each value for ttl under its key.
+	PutMany(ctx context.Context, values map[string][]byte, ttl time.Duration) error
+}
+
 // A Cache reads and writes JSON values in a [Store], with a prefix in front
 // of every key, so applications that share a store don't read each other's
 // values. Its methods are safe for concurrent use.
@@ -95,6 +108,80 @@ func (c *Cache) Get[T any](ctx context.Context, key string) (T, bool, error) {
 	}
 
 	return value, true, nil
+}
+
+// Many returns the values of the keys that have one, as Ts, by key. A key
+// without a value isn't in the map:
+//
+//	names, err := c.Many[string](ctx, "user:1:name", "user:2:name")
+//
+// A value that doesn't decode as a T is an error.
+func (c *Cache) Many[T any](ctx context.Context, keys ...string) (map[string]T, error) {
+	prefixed := make([]string, len(keys))
+	for i, key := range keys {
+		prefixed[i] = c.prefix + key
+	}
+	raws := make([][]byte, len(keys))
+	if many, ok := c.store.(ManyStore); ok {
+		var err error
+		if raws, err = many.GetMany(ctx, prefixed); err != nil {
+			return nil, err
+		}
+	} else {
+		for i, key := range prefixed {
+			raw, err := c.ops().Get(ctx, key)
+			if err != nil {
+				return nil, err
+			}
+			raws[i] = raw
+		}
+	}
+
+	values := make(map[string]T, len(keys))
+	for i, raw := range raws {
+		if raw == nil {
+			continue
+		}
+		var value T
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, fmt.Errorf("cache: the value of %s isn't a %T: %w", keys[i], value, err)
+		}
+		values[keys[i]] = value
+	}
+
+	return values, nil
+}
+
+// PutMany stores each value under its key for ttl. A ttl of zero or less
+// removes the keys.
+func (c *Cache) PutMany(ctx context.Context, values map[string]any, ttl time.Duration) error {
+	raws := make(map[string][]byte, len(values))
+	for key, value := range values {
+		if ttl <= 0 {
+			if err := c.Forget(ctx, key); err != nil {
+				return err
+			}
+			continue
+		}
+		raw, err := encode(key, value)
+		if err != nil {
+			return err
+		}
+		raws[c.prefix+key] = raw
+	}
+	if len(raws) == 0 {
+		return nil
+	}
+	if many, ok := c.store.(ManyStore); ok {
+		return many.PutMany(ctx, raws, ttl)
+	}
+	for key, raw := range raws {
+		if err := c.ops().Put(ctx, key, raw, ttl); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // Pull returns the key's value as a T, as [Cache.Get] does, and removes the

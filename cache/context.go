@@ -19,12 +19,43 @@ func from(ctx context.Context, function string) *Cache {
 	return scope.Get[application](ctx, function).Cache()
 }
 
+// Named returns the application's cache in the store called name, such as
+// database while CACHE_STORE is redis, or a store a package added. Its
+// functions are [Cache]'s methods:
+//
+//	reports := cache.Named(r, "database")
+//	total, err := reports.Remember[int](r, "reports:total", time.Hour, countOrders)
+//
+// Each store opens once, the first time it's named, and the store that
+// CACHE_STORE names is the application's cache itself. Named panics when
+// there's no store called name, or when the store can't open, such as the
+// database store in an application without a database.
+func Named(ctx context.Context, name string) *Cache {
+	stores := scope.Get[interface {
+		NamedCache(name string) (*Cache, error)
+	}](ctx, "cache.Named")
+	c, err := stores.NamedCache(name)
+	if err != nil {
+		panic(err.Error())
+	}
+
+	return c
+}
+
 // Get returns the key's value in the application's cache as a T, as
 // [Cache.Get] does. It reports false when the key has no value:
 //
 //	name, ok, err := cache.Get[string](r, "user:42:name")
 func Get[T any](ctx context.Context, key string) (T, bool, error) {
 	return from(ctx, "cache.Get").Get[T](ctx, key)
+}
+
+// Many returns the values of the keys that have one in the application's
+// cache, as Ts, as [Cache.Many] does:
+//
+//	names, err := cache.Many[string](r, "user:1:name", "user:2:name")
+func Many[T any](ctx context.Context, keys ...string) (map[string]T, error) {
+	return from(ctx, "cache.Many").Many[T](ctx, keys...)
 }
 
 // Pull returns the key's value in the application's cache as a T, and
@@ -44,6 +75,14 @@ func Has(ctx context.Context, key string) (bool, error) {
 //	err := cache.Put(r, "user:42:name", "Taylor", 10*time.Minute)
 func Put(ctx context.Context, key string, value any, ttl time.Duration) error {
 	return from(ctx, "cache.Put").Put(ctx, key, value, ttl)
+}
+
+// PutMany stores each value under its key in the application's cache for
+// ttl, as [Cache.PutMany] does:
+//
+//	err := cache.PutMany(r, map[string]any{"user:1:name": "Taylor", "user:2:name": "Abigail"}, 10*time.Minute)
+func PutMany(ctx context.Context, values map[string]any, ttl time.Duration) error {
+	return from(ctx, "cache.PutMany").PutMany(ctx, values, ttl)
 }
 
 // Add stores the value in the application's cache for ttl only when the

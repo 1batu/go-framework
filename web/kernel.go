@@ -105,6 +105,9 @@ type Kernel struct {
 	// Cache is the application's cache. Nil means a memory cache of the
 	// kernel's own.
 	Cache *cache.Cache
+	// NamedCache returns the application's cache in the store called name,
+	// for cache.Named. Nil knows only Cache, under CACHE_STORE's name.
+	NamedCache func(name string) (*cache.Cache, error)
 	// Redis are the application's Redis connections. Nil means those that
 	// Config describes.
 	Redis *redis.Connections
@@ -211,6 +214,17 @@ func (a application) Services() []any {
 
 func (a application) Cache() *cache.Cache {
 	return a.k.Cache
+}
+
+func (a application) NamedCache(name string) (*cache.Cache, error) {
+	if a.k.NamedCache != nil {
+		return a.k.NamedCache(name)
+	}
+	if name == a.k.config().Cache.Store {
+		return a.k.Cache, nil
+	}
+
+	return nil, fmt.Errorf("laravel: cache.Named is given %q, which isn't a cache store", name)
 }
 
 func (a application) Redis() *redis.Connections {

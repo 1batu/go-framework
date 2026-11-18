@@ -256,6 +256,42 @@ func TestTheDatabaseCacheStoreIsSharedByApplications(t *testing.T) {
 	})
 }
 
+func TestNamedReachesAnotherCacheStoreBesideTheDefault(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		cfg.Cache.Store = "memory"
+		ctx := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: databaseDrivers}).Context()
+
+		if err := cache.Named(ctx, "database").Put(ctx, "report", "ready", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		var value string
+		if err := conn.SelectOne(t.Context(), &value, "select value from apptest_cache where "+conn.Dialect().Quote("key")+" = ?", "laravel_cache_report"); err != nil || value != `"ready"` {
+			t.Errorf("the cache table holds %q (%v) under the prefixed key, want \"ready\"", value, err)
+		}
+		if has, _ := cache.Has(ctx, "report"); has {
+			t.Error("the default memory store has the value written to the database store")
+		}
+
+		if err := cache.Put(ctx, "theme", "dark", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok, _ := cache.Named(ctx, "memory").Get[string](ctx, "theme"); got != "dark" || !ok {
+			t.Errorf("Named(memory) read %q, %t, want the default store's dark", got, ok)
+		}
+		if got, ok, _ := cache.Named(ctx, "database").Get[string](ctx, "report"); got != "ready" || !ok {
+			t.Errorf("a second Named(database) read %q, %t, want ready", got, ok)
+		}
+
+		defer func() {
+			want := `laravel: cache.Named is given "memcached", which isn't a cache store: use memory, database, redis, failover, or discard`
+			if message, _ := recover().(string); !strings.HasPrefix(message, want) {
+				t.Errorf("Named(memcached) panicked with %q, want %q", message, want)
+			}
+		}()
+		cache.Named(ctx, "memcached")
+	})
+}
+
 func throttledRoutes(route *routing.Router, _ *config.Config) {
 	ok := func(*web.Request) *web.Response { return web.Text("ok") }
 	minute := rate.PerMinute(3)
