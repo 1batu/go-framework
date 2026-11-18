@@ -145,6 +145,7 @@ func checkQueueConnections(cfg *config.Config, q *queue.Queue) error {
 	for _, setting := range []struct{ name, connection, what string }{
 		{"BROADCAST_QUEUE_CONNECTION", cfg.Broadcasting.QueueConnection, "broadcasts"},
 		{"MAIL_QUEUE_CONNECTION", cfg.Mail.QueueConnection, "email"},
+		{"SMS_QUEUE_CONNECTION", cfg.SMS.QueueConnection, "text messages"},
 	} {
 		if setting.connection == "" {
 			continue

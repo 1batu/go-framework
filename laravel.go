@@ -51,6 +51,8 @@ import (
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/slack"
+	"github.com/laravel/go-framework/sms"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
 )
@@ -177,6 +179,18 @@ type Options struct {
 	// mailer, such as a mailtest.Fake that records them. Nil sends through
 	// the mailer that MAIL_MAILER names.
 	Mail mail.Transport
+	// SMS is the sender that sends every text message, in place of every
+	// sender, such as an smstest.Fake that records them. Nil sends through
+	// the sender that SMS_SENDER names.
+	SMS sms.Sender
+	// Slack records every Slack message in place of posting it, as
+	// slacktest.Fake does in tests. Nil posts them.
+	Slack slack.Recorder
+	// SlackActions are a value of each action type that the application's
+	// Slack buttons and menus run, such as actions.Refund{}, so
+	// slack.Interactions and the queue worker can find an action by its
+	// name. See [slack.Action].
+	SlackActions []slack.Action
 	// Jobs are a value of each job and callback type the application
 	// dispatches, such as jobs.ProcessPodcast{}, so a worker can find a
 	// job's type by its name. The skeleton lists them in jobs.All.
@@ -399,14 +413,16 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
 	namespaces := viewNamespaces(packages.views)
 	appViews, viewsErr := newViews(cfg, namespaces, packages.viewFuncs, options)
 	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)
+	texter, smsErr := newTexter(cfg, logger, app, options)
+	bot, slackErr := slack.New(slack.Options{Recorder: options.Slack, Actions: options.SlackActions, Queue: app.queueSlackAction, Logger: logger})
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
-		Channels: slices.Concat(packages.notificationChannels, options.NotificationChannels),
+		Channels: slices.Concat([]notification.Channel{sms.Channel, slack.Channel}, packages.notificationChannels, options.NotificationChannels),
 		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})
@@ -416,7 +432,7 @@ func New(options Options) (*App, error) {
 	}
 	ticks := slices.Concat(packages.ticks, options.Ticks)
 	ticksErr := checkTicks(ticks)
-	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -452,6 +468,8 @@ func New(options Options) (*App, error) {
 			Broadcast: broadcaster,
 			Storage:   disks,
 			Mailer:    mailer,
+			SMS:       texter,
+			Slack:     bot,
 			Queue:     jobQueue,
 			Notifier:  notifier,
 			HTTP:      httpClient,
