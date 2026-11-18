@@ -37,7 +37,7 @@ func TestNumbersNormalizeToE164AndNationalOrMalformedNumbersFail(t *testing.T) {
 	}
 }
 
-func telnyxApp(t *testing.T, change func(cfg *config.Config), with ...laraveltest.Option) *laraveltest.Client {
+func telnyxApp(t *testing.T, change func(cfg *config.Config)) *laraveltest.Client {
 	cfg := laraveltest.Config()
 	cfg.SMS.Sender = "telnyx"
 	cfg.SMS.Telnyx.Key = "KEY_TEST"
@@ -45,17 +45,17 @@ func telnyxApp(t *testing.T, change func(cfg *config.Config), with ...laraveltes
 		change(cfg)
 	}
 
-	return laraveltest.New(t, laravel.Options{Config: cfg}, with...)
+	return laraveltest.New(t, laravel.Options{Config: cfg})
 }
 
 func TestTheMessagesNumberWinsOverTheSendersAndTheSendersOverSMSFrom(t *testing.T) {
-	telnyx := httpclienttest.New(t)
 	client := telnyxApp(t, func(cfg *config.Config) {
 		cfg.SMS.From = "+15555550100"
 		cfg.SMS.Senders = map[string]config.Telnyx{
 			"alerts": {Key: "KEY_ALERTS", From: "+15555550150", MessagingProfileID: "profile-alerts"},
 		}
-	}, telnyx)
+	})
+	telnyx := httpclienttest.New(client)
 	ctx := client.Context()
 
 	for _, send := range []func() error{
@@ -92,9 +92,11 @@ func TestTheMessagesNumberWinsOverTheSendersAndTheSendersOverSMSFrom(t *testing.
 }
 
 func TestInvalidMessagesAndMissingSettingsFailBeforeTelnyxIsCalled(t *testing.T) {
-	telnyx := httpclienttest.New(t)
-	ctx := telnyxApp(t, nil, telnyx).Context()
-	noKey := telnyxApp(t, func(cfg *config.Config) { cfg.SMS.Telnyx.Key = "" }, telnyx).Context()
+	client := telnyxApp(t, nil)
+	telnyx := httpclienttest.New(client)
+	withoutKey := telnyxApp(t, func(cfg *config.Config) { cfg.SMS.Telnyx.Key = "" })
+	telnyxWithoutKey := httpclienttest.New(withoutKey)
+	ctx, noKey := client.Context(), withoutKey.Context()
 
 	for _, failed := range []struct {
 		err  error
@@ -111,6 +113,7 @@ func TestInvalidMessagesAndMissingSettingsFailBeforeTelnyxIsCalled(t *testing.T)
 		}
 	}
 	telnyx.AssertNothingSent()
+	telnyxWithoutKey.AssertNothingSent()
 }
 
 func TestTheLogSenderLogsTheTextOnlyAtDebug(t *testing.T) {
@@ -134,10 +137,10 @@ func TestTheLogSenderLogsTheTextOnlyAtDebug(t *testing.T) {
 }
 
 func TestTheFakeRecordsSentAndQueuedMessagesWithWhereTheyWent(t *testing.T) {
-	texts := smstest.New(t)
 	cfg := laraveltest.Config()
 	cfg.SMS.Queue = "sms"
-	client := laraveltest.New(t, laravel.Options{Config: cfg}, texts)
+	client := laraveltest.New(t, laravel.Options{Config: cfg})
+	texts := smstest.New(client)
 	ctx := client.Context()
 
 	if err := sms.To("+1 555 555 0123").Send(ctx, "Your code is 913642"); err != nil {
@@ -162,8 +165,8 @@ func TestTheFakeRecordsSentAndQueuedMessagesWithWhereTheyWent(t *testing.T) {
 
 func TestTheFakesFailuresListWhatItRecorded(t *testing.T) {
 	recorder := &failures{TB: t}
-	texts := smstest.New(recorder)
-	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}, texts)
+	client := laraveltest.New(recorder, laravel.Options{Config: laraveltest.Config()})
+	texts := smstest.New(client)
 	if err := sms.To("+15555550123").Send(client.Context(), "Hello"); err != nil {
 		t.Fatal(err)
 	}
@@ -207,8 +210,8 @@ func (n orderShipped) Messages(customer) (notification.Messages, error) {
 }
 
 func TestNotificationsSendTextsToEachNotifiablesNumber(t *testing.T) {
-	texts := smstest.New(t)
-	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}, texts)
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()})
+	texts := smstest.New(client)
 
 	err := notification.Send(client.Context(), orderShipped{Order: 42}, customer{Phone: "+15555550123"}, customer{})
 	if err != nil {
@@ -222,8 +225,8 @@ func TestNotificationsSendTextsToEachNotifiablesNumber(t *testing.T) {
 }
 
 func TestTheNotificationFakeRecordsTexts(t *testing.T) {
-	sent := notificationtest.New(t)
-	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}, sent)
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()})
+	sent := notificationtest.New(client)
 
 	if err := notification.Send(client.Context(), orderShipped{Order: 42}, customer{Phone: "+15555550123"}); err != nil {
 		t.Fatal(err)
@@ -242,8 +245,8 @@ func (emptyText) Messages(customer) (notification.Messages, error) {
 }
 
 func TestAnEmptyNotificationTextFailsBeforeAnythingIsSent(t *testing.T) {
-	texts := smstest.New(t)
-	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}, texts)
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()})
+	texts := smstest.New(client)
 
 	err := notification.Send(client.Context(), emptyText{}, customer{Phone: "+15555550123"})
 
@@ -254,9 +257,9 @@ func TestAnEmptyNotificationTextFailsBeforeAnythingIsSent(t *testing.T) {
 }
 
 func TestEveryAttemptOfAQueuedNotificationTextSendsTheSameIdempotencyKey(t *testing.T) {
-	jobs := queuetest.New(t)
-	telnyx := httpclienttest.New(t).Respond("api.telnyx.com/*", httpclienttest.NewSequence(httpclienttest.Status(503), httpclienttest.JSON(map[string]any{"data": map[string]string{"id": "msg-1"}})))
-	client := telnyxApp(t, func(cfg *config.Config) { cfg.SMS.From = "+15555550100" }, jobs, telnyx)
+	client := telnyxApp(t, func(cfg *config.Config) { cfg.SMS.From = "+15555550100" })
+	jobs := queuetest.New(client)
+	telnyx := httpclienttest.New(client).Respond("api.telnyx.com/*", httpclienttest.NewSequence(httpclienttest.Status(503), httpclienttest.JSON(map[string]any{"data": map[string]string{"id": "msg-1"}})))
 
 	if err := notification.Queue(client.Context(), orderShipped{Order: 42}, customer{Phone: "+15555550123"}); err != nil {
 		t.Fatal(err)

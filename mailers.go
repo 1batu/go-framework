@@ -20,7 +20,7 @@ import (
 )
 
 // newMailer returns the application's mailer, with Laravel's mailers and
-// those of its packages, and its own. Options.Mail replaces every one of them.
+// those of its packages, and its own in Options.Mailers.
 func newMailer(cfg *config.Config, logger *slog.Logger, disks *storage.Disk, app *App, packages map[string]mail.Transport, views mail.Views, options Options) (*mail.Mailer, error) {
 	transports := map[string]mail.Transport{
 		"log":    mail.LogTransport{Logger: logger},
@@ -37,11 +37,6 @@ func newMailer(cfg *config.Config, logger *slog.Logger, disks *storage.Disk, app
 	}
 	maps.Copy(transports, packages)
 	maps.Copy(transports, options.Mailers)
-	if options.Mail != nil {
-		for name := range transports {
-			transports[name] = options.Mail
-		}
-	}
 
 	return mail.New(mail.Options{
 		Config:      cfg,

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/queuetest"
 )
@@ -29,7 +31,7 @@ func (renamedJob) JobName() string { return "billing.charge" }
 
 func TestFailuresNameJobsByTheirJobName(t *testing.T) {
 	failing := &recorder{TB: t}
-	fake := queuetest.New(failing)
+	fake := queuetest.New(laraveltest.New(failing, laravel.Options{}))
 	fake.Record(queue.Pushed{Job: renamedJob{}})
 
 	fake.AssertNothingPushed()
@@ -41,7 +43,7 @@ func TestFailuresNameJobsByTheirJobName(t *testing.T) {
 
 func TestChainAndBatchAssertions(t *testing.T) {
 	failing := &recorder{TB: t}
-	fake := queuetest.New(failing)
+	fake := queuetest.New(laraveltest.New(failing, laravel.Options{}))
 	fake.Record(queue.Pushed{Job: shipOrder{}, Chain: []any{sendReceipt{}}})
 	fake.Record(queue.Pushed{Job: sendReceipt{}})
 	fake.RecordBatch(queue.Batched{Name: "Import"})

@@ -416,10 +416,12 @@ func TestAssertRedirectToRouteBuildsTheRoutesURL(t *testing.T) {
 		res.AssertRedirectToRoute("orders.show", "order", 43)
 		res.AssertRedirectToRoute("orders.missing")
 		res.AssertRedirectContains("/carts")
+		res.AssertRedirect("")
 	},
 		`want a redirect to http://example.com/orders/43, the route "orders.show"`,
 		`the URL of the route "orders.missing" can't be built`,
 		`want a redirect to a location that contains "/carts"`,
+		"AssertRedirect needs the location to expect: for a location you can't predict, such as one with a generated ID, use AssertRedirectContains",
 	)
 }
 

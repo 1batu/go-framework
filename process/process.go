@@ -36,6 +36,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/internal/scope"
 )
 
@@ -58,7 +59,9 @@ type Runner struct {
 
 	logger   *slog.Logger
 	basePath string
-	fake     Fake
+	// fake is shared by the runners made from this one, so a fake that a
+	// test installs answers them all.
+	fake *fake.Slot[Fake]
 
 	dir              string
 	timeout          time.Duration
@@ -81,12 +84,11 @@ type Options struct {
 	// Logger receives a debug line for each process. Nil means
 	// [slog.Default].
 	Logger *slog.Logger
-	// Fake answers processes in place of running them, in tests.
-	Fake Fake
 }
 
 // A Fake answers an application's processes in place of running them, and
-// records them, in tests. processtest.Fake is one.
+// records them, in tests. processtest.New installs one with
+// [Runner.Fake].
 type Fake interface {
 	// Run returns the result that cmd would have, or the error that
 	// running it would fail with, such as a [*StartError] or a
@@ -106,9 +108,17 @@ func New(options Options) *Runner {
 	return &Runner{
 		logger:   cmp.Or(options.Logger, slog.Default()),
 		basePath: options.BasePath,
-		fake:     options.Fake,
+		fake:     &fake.Slot[Fake]{},
 		timeout:  60 * time.Second,
 	}
+}
+
+// Fake makes f answer the processes of r and of every runner made from it,
+// in place of running them, from now on. It reports false, and changes
+// nothing, when they have a fake already. processtest.New calls it on the
+// application's runner.
+func (r *Runner) Fake(f Fake) bool {
+	return r.fake.Set(f)
 }
 
 // with returns a copy of r changed by change. Maps and slices are copied

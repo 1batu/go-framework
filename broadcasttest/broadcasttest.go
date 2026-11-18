@@ -1,11 +1,12 @@
 // Package broadcasttest records an application's broadcasts in a test,
 // instead of publishing them.
 //
-// Give a [Fake] to laraveltest.New, then assert on what it recorded:
+// Install a [Fake] on the test's client with [New], then assert on what it
+// recorded:
 //
 //	func TestShippingAnOrderBroadcastsIt(t *testing.T) {
-//		broadcasts := broadcasttest.New(t)
-//		client := laraveltest.New(t, bootstrap.Options(), broadcasts)
+//		client := laraveltest.New(t, bootstrap.Options())
+//		broadcasts := broadcasttest.New(client)
 //
 //		client.Post("/orders/42/ship", nil).AssertOK()
 //
@@ -24,8 +25,8 @@ import (
 	"sync"
 	"testing"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/broadcast"
+	"github.com/laravel/go-framework/internal/fake"
 )
 
 // A Fake is a broadcast connection that records each broadcast in place of
@@ -46,14 +47,13 @@ type Broadcast struct {
 }
 
 // New returns a fake that fails t when an assertion fails.
-func New(t testing.TB) *Fake {
-	return &Fake{t: t}
-}
+func New(client interface{ Context() context.Context }) *Fake {
+	f := &Fake{}
+	f.t = fake.Install(client, "broadcasttest.New", "keep the fake that call returned, and assert on it", func(app interface{ Broadcast() *broadcast.Broadcaster }) bool {
+		return app.Broadcast().Fake(f)
+	})
 
-// Install makes the application that options describe record every
-// broadcast in f, in place of publishing it. laraveltest.New calls it.
-func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
-	options.Broadcast = f
+	return f
 }
 
 // Publish records a message that would have been published at once.

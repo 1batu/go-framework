@@ -1156,7 +1156,7 @@ func (a eventsApp) Events() *event.Dispatcher { return a.events }
 // withEvents returns ctx with an application whose dispatcher runs
 // listeners.
 func withEvents(ctx context.Context, listeners []event.Listener) context.Context {
-	return scope.With(ctx, eventsApp{event.New(listeners, nil)})
+	return scope.With(ctx, eventsApp{event.New(listeners)})
 }
 
 func TestWritesOfOneModelDispatchModelEvents(t *testing.T) {

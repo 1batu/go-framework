@@ -67,11 +67,13 @@ import (
 )
 
 func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	with = append([]laraveltest.Option{laraveltest.RefreshDatabase}, with...)
+
 	return laraveltest.New(t, bootstrap.Options(), with...)
 }
 ```
 
-`laraveltest.New` builds the application as `main.go` does, from [`bootstrap.Options`](structure.md#the-bootstrap-directory), including your [services](structure.md#the-services-directory), and each of `with` changes it, such as a [fake](#laravels-fakes) or [`RefreshDatabase`](#refreshing-the-database). Keep what every test needs in `tests.New`. An application whose tests all use the database may add `laraveltest.RefreshDatabase` to it, so each test only names what it changes. Tests of your jobs, listeners, and commands use `tests.New` too, so they belong in `tests/feature` as well. Only a test that doesn't need the application sits beside the code it tests, as [Testing without the application](#testing-without-the-application) shows.
+`laraveltest.New` builds the application as `main.go` does, from [`bootstrap.Options`](structure.md#the-bootstrap-directory), including your [services](structure.md#the-services-directory), and each of `with` changes it, such as [`laraveltest.FakeDisk`](filesystem.md#testing). The skeleton's `tests.New` adds [`RefreshDatabase`](#refreshing-the-database), so every test gets a database of its own. Keep what every test needs in `tests.New`, so each test only names what it changes. Tests of your jobs, listeners, and commands use `tests.New` too, so they belong in `tests/feature` as well. Only a test that doesn't need the application sits beside the code it tests, as [Testing without the application](#testing-without-the-application) shows.
 
 Each call to `tests.New` builds a new application. Tests share no sessions, cookies, or configuration, so one test can't change what another sees, and tests may run in parallel with `t.Parallel()`.
 
@@ -260,7 +262,7 @@ A client is one browser: all the clients you make from it with `WithHeader`, `Fr
 
 ```go
 func TestChangingThePasswordLogsOutOtherDevices(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 	client.Create(factories.User, func(u *models.User) { u.Email = "taylor@laravel.com" })
 	login := url.Values{"email": {"taylor@laravel.com"}, "password": {"password"}}
 
@@ -563,7 +565,7 @@ A test that signs a user up or publishes a post needs a database with your table
 <a name="refreshing-the-database"></a>
 ### Refreshing the database
 
-To give a test a database, pass `laraveltest.RefreshDatabase` to `tests.New`:
+The skeleton's `tests.New` passes `laraveltest.RefreshDatabase` to `laraveltest.New`, so every test that it builds has a database:
 
 ```go
 package feature_test
@@ -573,13 +575,12 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/laraveltest"
 
 	"app/tests"
 )
 
 func TestPublishingAPostSavesIt(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 
 	client.Post("/posts", url.Values{"title": {"Hello"}}).AssertRedirect("/posts")
 
@@ -590,6 +591,8 @@ func TestPublishingAPostSavesIt(t *testing.T) {
 Tests don't run against the database that `DATABASE_URL` names, because they would change your development data. They use a numbered copy of a test database beside it, whose name adds `_test` and a number: when `DATABASE_URL` is `postgres://postgres@127.0.0.1/laravel`, tests use `laravel_test_1`. `RefreshDatabase` reads `DATABASE_URL` from your `.env` file or the process's environment, even though the rest of the test's configuration ignores them, and creates the copies when they're missing.
 
 On SQLite, each client gets a new database in memory, and your migrations run for each client.
+
+If your application has no database, remove `laraveltest.RefreshDatabase` from `tests/tests.go`. Without it, your tests don't need a database server running.
 
 To use another database, such as on your CI server, set its URL in the test's configuration, and `RefreshDatabase` uses that URL as it is, running only the migrations it hasn't run:
 
@@ -619,15 +622,13 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
-
 	"app/database/factories"
 	"app/models"
 	"app/tests"
 )
 
 func TestThePostPageShowsThePost(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 	user := client.Create(factories.User)
 
 	post := client.Create(factories.Post.For("user", user), func(p *models.Post) { p.Title = "Hello" })
@@ -649,13 +650,11 @@ package feature_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
-
 	"app/tests"
 )
 
 func TestTheArchiveListsEveryPost(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 
 	client.Seed("posts").Get("/archive").AssertOK().AssertSee("Archive")
 }
@@ -718,7 +717,7 @@ A nil value matches NULL. When `AssertDatabaseHas` fails, it shows the table's f
 `Command` runs a [console command](console.md) in the client's application, in the client's transaction, and captures what it printed and its exit status:
 
 ```go
-client := tests.New(t, laraveltest.RefreshDatabase)
+client := tests.New(t)
 
 client.Command("posts:prune --days=30").AssertSuccessful().AssertErrorOutputContains("Deleted")
 ```
@@ -756,8 +755,6 @@ package feature_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
-
 	"app/database/factories"
 	"app/digest"
 	"app/models"
@@ -765,7 +762,7 @@ import (
 )
 
 func TestPopularPostsStartWithTheMostVoted(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 	user := client.Create(factories.User)
 	client.Create(factories.Post.For("user", user), func(p *models.Post) { p.Votes = 10 })
 	popular := client.Create(factories.Post.For("user", user), func(p *models.Post) { p.Votes = 150 })
@@ -802,7 +799,7 @@ To give a service other settings, pass them with `laraveltest.Env`, and `service
 client := tests.New(t, laraveltest.Env(map[string]string{"BILLING_CURRENCY": "eur"}))
 ```
 
-When a service sends its requests with a client that a function of Laravel's [HTTP client](http-client.md#base-urls-and-reusable-clients) package started, fake them with `httpclienttest`, as [Laravel's fakes](#laravels-fakes) shows. To replace a service outright, pass `laraveltest.Services` a function that changes the services `services.New` built. For a client that makes its own requests, such as a provider's SDK, replace it with one that talks to a server of your own.
+When a service sends its requests with a client that a function of Laravel's [HTTP client](http-client.md#base-urls-and-reusable-clients) package started, fake them with `httpclienttest`, as [Laravel's fakes](#laravels-fakes) shows. To replace a service outright, set its field on the services that `services.From(client.Context())` returns. The test's application reads its services from there on every request, so the next request uses the replacement. For a client that makes its own requests, such as a provider's SDK, replace it with one that talks to a server of your own.
 
 Say your `billing.Client` calls a provider over HTTP, at the address in its `BaseURL` field. This test starts a fake provider with the standard library's `httptest` package and points the client at it:
 
@@ -814,8 +811,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/laravel/go-framework/laraveltest"
 
 	"app/billing"
 	"app/services"
@@ -831,26 +826,25 @@ func TestInvoicesAreListed(t *testing.T) {
 	billingClient := billing.NewClient("sk_test_key", "usd")
 	billingClient.BaseURL = provider.URL
 
-	client := tests.New(t, laraveltest.Services(func(s *services.Services) {
-		s.Billing = billingClient
-	}))
+	client := tests.New(t)
+	services.From(client.Context()).Billing = billingClient
 
 	client.Get("/invoices").AssertOK().AssertSee("4200")
 }
 ```
 
-The other services stay as `services.New` built them. When a handler depends on an interface, set its field to a small type of your own that implements it. Either way, the test builds the whole application, and only the edge of it that leaves your process is fake.
+The other services stay as `services.New` built them. Replace a service before the first request that uses it, and don't change it while a request is running. When a handler depends on an interface, set its field to a small type of your own that implements it. Either way, the test builds the whole application, and only the edge of it that leaves your process is fake.
 
 <a name="laravels-fakes"></a>
 ### Laravel's fakes
 
-Laravel has a fake for each service that reaches outside your process, so a test can check what a request sent without sending it. Make each fake with its package's `New`, give them all to `tests.New` when you build the client, and assert with the fake's own methods once the request has run:
+Laravel has a fake for each service that reaches outside your process, so a test can check what a request sent without sending it. Build the client first, then pass it to each fake's `New`, which installs the fake in that client's application and returns it. Once the request has run, assert with the fake's own methods:
 
 ```go
 func TestPlacingAnOrder(t *testing.T) {
-	emails := mailtest.New(t)
-	dispatched := eventtest.New(t)
-	client := tests.New(t, laraveltest.RefreshDatabase, emails, dispatched)
+	client := tests.New(t)
+	dispatched := eventtest.New(client)
+	emails := mailtest.New(client)
 
 	client.Post("/orders", url.Values{"total": {"2500"}}).AssertRedirect("/orders")
 
@@ -861,15 +855,17 @@ func TestPlacingAnOrder(t *testing.T) {
 
 | Fake | Records, in place of doing it | Guide |
 | --- | --- | --- |
-| `mailtest.New(t)` | Each email | [Mail](mail.md#testing) |
-| `notificationtest.New(t)` | Each notification | [Notifications](notifications.md#testing) |
-| `smstest.New(t)` | Each text message | [SMS](sms.md#testing) |
-| `slacktest.New(t)` | Each Slack message, and each response of a Slack action | [Slack](slack.md#testing) |
-| `eventtest.New(t)` | Each event, in place of running its listeners | [Events](events.md#testing-events) |
-| `queuetest.New(t)` | Each dispatched job | [Queues](queues.md#faking-the-queue) |
-| `broadcasttest.New(t)` | Each broadcast | [Broadcasting](broadcasting.md#testing) |
-| `httpclienttest.New(t)` | Each outgoing HTTP request, which it answers with a fake response | [HTTP client](http-client.md#testing) |
-| `processtest.New(t)` | Each process the application runs, which it answers with a fake result | [Processes](processes.md#testing) |
+| `mailtest.New(client)` | Each email | [Mail](mail.md#testing) |
+| `notificationtest.New(client)` | Each notification | [Notifications](notifications.md#testing) |
+| `smstest.New(client)` | Each text message | [SMS](sms.md#testing) |
+| `slacktest.New(client)` | Each Slack message, and each response of a Slack action | [Slack](slack.md#testing) |
+| `eventtest.New(client)` | Each event, in place of running its listeners | [Events](events.md#testing-events) |
+| `queuetest.New(client)` | Each dispatched job | [Queues](queues.md#faking-the-queue) |
+| `broadcasttest.New(client)` | Each broadcast | [Broadcasting](broadcasting.md#testing) |
+| `httpclienttest.New(client)` | Each outgoing HTTP request, which it answers with a fake response | [HTTP client](http-client.md#testing) |
+| `processtest.New(client)` | Each process the application runs, which it answers with a fake result | [Processes](processes.md#testing) |
+
+An application holds one fake of each kind. A second call to the same package's `New` for one client fails the test, because the first fake would stop recording without telling you. Keep the fake the first call returned, and give an `httpclienttest` fake a pattern for each API it answers.
 
 Two more options fake what a request reads rather than what it sends. `laraveltest.FakeDisk` replaces [storage disks](filesystem.md#testing) with temporary directories, and `laraveltest.FakeFeature` pins a [feature flag](feature-flags.md#testing) to a value. `laraveltest.Queue("database")` sends jobs to a real queue in place of running them when they're dispatched, for [testing the worker](queues.md#testing-the-worker).
 
@@ -904,7 +900,8 @@ func TestInvitationsExpireAfterADay(t *testing.T) {
 
 `Travel` moves the time forward by a `time.Duration`. After it travels, the application's time stands still until you call `TravelBack`. Each method returns the client, so you may chain a request after it. You may also call these methods:
 
-- `TravelTo(t)` travels to a `time.Time`. For a month or a year, add it to the current time, as in `client.TravelTo(date.Now(client.Context()).AddDate(0, 1, 0))`.
+- `TravelTo(t)` travels to a `time.Time`. For a month or a year, add it to the current time, as in `client.TravelTo(client.Now().AddDate(0, 1, 0))`.
+- `Now()` returns the application's current time, which a test uses to build times the application compares with its own, such as a post scheduled two hours from now: `client.Now().Add(2 * time.Hour)`.
 - `Freeze()` stops time where it is.
 - `FreezeSecond()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
 - `TravelBack()` returns to the present.

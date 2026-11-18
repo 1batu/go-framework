@@ -547,7 +547,7 @@ When a broadcast fails to queue or publish after the commit, the order stays shi
 <a name="testing"></a>
 ## Testing
 
-`broadcasttest.New` returns a fake connection that records broadcasts instead of queueing or publishing them. Give it to `tests.New` when you build the client, then assert on what it recorded:
+`broadcasttest.New` installs a fake connection in your test's application that records broadcasts instead of queueing or publishing them. Build the client, pass it to `broadcasttest.New`, then assert on what it recorded:
 
 ```go
 package feature_test
@@ -563,8 +563,8 @@ import (
 )
 
 func TestShippingAnOrderBroadcastsIt(t *testing.T) {
-	broadcasts := broadcasttest.New(t)
-	client := tests.New(t, broadcasts)
+	client := tests.New(t)
+	broadcasts := broadcasttest.New(client)
 
 	client.Post("/orders/42/ship", nil).AssertNoContent()
 

@@ -25,8 +25,8 @@ func TestAQueuedTextIsEncryptedAndTheWorkerSendsIt(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
 		useQueueTables(t, cfg, conn)
 		useTelnyx(cfg)
-		telnyx := httpclienttest.New(t).Respond("api.telnyx.com/*", telnyxCreated)
-		client := laraveltest.New(t, queueOptions(cfg), telnyx)
+		client := laraveltest.New(t, queueOptions(cfg))
+		telnyx := httpclienttest.New(client).Respond("api.telnyx.com/*", telnyxCreated)
 
 		if err := sms.To("+1 (555) 555-0123").Queue(client.Context(), "Your sign-in code is 913642"); err != nil {
 			t.Fatal(err)
@@ -68,7 +68,8 @@ func TestAQueuedTextFailsForGoodOnlyWhenTelnyxRefusesItForGood(t *testing.T) {
 			useQueueTables(t, cfg, conn)
 			useTelnyx(cfg)
 			answer := httpclienttest.JSON(map[string]any{"errors": []map[string]string{{"code": refusal.code, "title": "Refused"}}}).WithStatus(refusal.status)
-			client := laraveltest.New(t, queueOptions(cfg), httpclienttest.New(t).Respond("api.telnyx.com/*", answer))
+			client := laraveltest.New(t, queueOptions(cfg))
+			httpclienttest.New(client).Respond("api.telnyx.com/*", answer)
 
 			if err := sms.To("+15555550123").Queue(client.Context(), "Hi"); err != nil {
 				t.Fatal(err)
@@ -88,9 +89,9 @@ func TestAQueuedTextFailsForGoodOnlyWhenTelnyxRefusesItForGood(t *testing.T) {
 func TestEveryAttemptOfAQueuedTextSendsTheSameIdempotencyKey(t *testing.T) {
 	cfg := laraveltest.Config()
 	useTelnyx(cfg)
-	jobs := queuetest.New(t)
-	telnyx := httpclienttest.New(t).Respond("api.telnyx.com/*", httpclienttest.NewSequence(httpclienttest.Status(503), telnyxCreated))
-	client := laraveltest.New(t, queueOptions(cfg), jobs, telnyx)
+	client := laraveltest.New(t, queueOptions(cfg))
+	telnyx := httpclienttest.New(client).Respond("api.telnyx.com/*", httpclienttest.NewSequence(httpclienttest.Status(503), telnyxCreated))
+	jobs := queuetest.New(client)
 
 	if err := sms.To("+15555550123").OnQueue("sms").Queue(client.Context(), "Hi"); err != nil {
 		t.Fatal(err)

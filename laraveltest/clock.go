@@ -30,6 +30,14 @@ func (c *Client) TravelTo(t time.Time) *Client {
 	return c
 }
 
+// Now returns the application's time, as date.Now does in the code under
+// test, so a test can compute times relative to it:
+//
+//	later := client.FreezeSecond().Now().Add(2 * time.Hour)
+func (c *Client) Now() time.Time {
+	return c.clock().Now()
+}
+
 // Freeze stops the application's time where it is.
 func (c *Client) Freeze() *Client {
 	return c.TravelTo(c.clock().Now())

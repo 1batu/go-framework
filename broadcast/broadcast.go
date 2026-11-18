@@ -43,6 +43,7 @@ import (
 	"strings"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/fake"
 )
 
 // A Channel is a channel to broadcast on. [Public], [Private], and
@@ -236,11 +237,6 @@ type Broadcaster struct {
 	Default string
 	// Connections are the connections, by name.
 	Connections map[string]Connection
-	// Fake, when set, publishes every broadcast in place of its connection,
-	// as a test's fake does. A fake that is a [QueueRecorder] records
-	// queued broadcasts in place of queueing them. Subscriptions are still
-	// authorized with the connection's credentials.
-	Fake Connection
 	// Enqueue pushes queued broadcasts to the queue. laravel.New sets it.
 	// Nil publishes every broadcast at once.
 	Enqueue QueueFunc
@@ -249,6 +245,32 @@ type Broadcaster struct {
 	// BROADCAST_QUEUE. Empty means the queue's defaults.
 	QueueConnection string
 	Queue           string
+
+	// fake is shared by the broadcasters made from this one, so a fake
+	// that a test installs publishes for them all. It's nil in a
+	// broadcaster that [New] didn't build.
+	fake *fake.Slot[Connection]
+}
+
+// New returns a broadcaster that publishes through connections, by name,
+// and through the one named def unless a broadcast names another. Set its
+// other fields before it publishes.
+func New(def string, connections map[string]Connection) *Broadcaster {
+	return &Broadcaster{Default: def, Connections: connections, fake: &fake.Slot[Connection]{}}
+}
+
+// Fake makes conn publish every broadcast in place of its connection, from
+// now on, as a test's fake does. A fake that is a [QueueRecorder] records
+// queued broadcasts in place of queueing them. Subscriptions are still
+// authorized with the connection's credentials. It reports false, and
+// changes nothing, when the broadcaster has a fake already, and panics for
+// a broadcaster that [New] didn't build. broadcasttest.New calls it.
+func (b *Broadcaster) Fake(conn Connection) bool {
+	if b.fake == nil {
+		panic("broadcast: Fake needs a broadcaster that broadcast.New built")
+	}
+
+	return b.fake.Set(conn)
 }
 
 // Connection returns a broadcaster that publishes through the connection
@@ -358,8 +380,8 @@ func (b *Broadcaster) Publish(ctx context.Context, message Message) error {
 	if err != nil {
 		return err
 	}
-	if b.Fake != nil {
-		conn = b.Fake
+	if fake, ok := b.fake.Get(); ok {
+		conn = fake
 	}
 
 	return conn.Publish(ctx, message)
@@ -369,7 +391,8 @@ func (b *Broadcaster) enqueue(ctx context.Context, queued QueuedMessage) error {
 	if b.Enqueue == nil {
 		return b.Publish(ctx, queued.Message)
 	}
-	if recorder, ok := b.Fake.(QueueRecorder); ok {
+	fake, _ := b.fake.Get()
+	if recorder, ok := fake.(QueueRecorder); ok {
 		return db.AfterCommit(ctx, func(ctx context.Context) error { return recorder.RecordQueued(ctx, queued) })
 	}
 

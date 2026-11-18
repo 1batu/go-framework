@@ -222,7 +222,6 @@ import (
 
 	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/hash"
-	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/mailtest"
 	"github.com/laravel/go-framework/model"
 
@@ -231,8 +230,8 @@ import (
 )
 
 func TestUsersResetTheirPasswordFromTheEmail(t *testing.T) {
-	emails := mailtest.New(t)
-	client := tests.New(t, laraveltest.RefreshDatabase, emails)
+	client := tests.New(t)
+	emails := mailtest.New(client)
 
 	hashed, _ := hash.Make(client.Context(), "old-password")
 	user := models.User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}

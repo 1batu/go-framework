@@ -29,7 +29,6 @@ import (
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
-	"github.com/laravel/go-framework/webtest"
 )
 
 type User struct {
@@ -288,7 +287,7 @@ func apiRoutes(route *routing.Router, cfg *config.Config) {
 }
 
 // options describes an application with users in SQLite.
-func options(fake *mailtest.Fake) laravel.Options {
+func options() laravel.Options {
 	cfg := laraveltest.Config()
 	cfg.Database.URL = "sqlite::memory:"
 	cfg.Hashing.Rounds = hash.MinRounds
@@ -297,7 +296,6 @@ func options(fake *mailtest.Fake) laravel.Options {
 		Config:     cfg,
 		Drivers:    []db.Driver{sqlite.Driver},
 		Migrations: []db.Migration{{Name: "0001_create_users_table", Run: createUsers}},
-		Mail:       fake,
 		Routes:     laravel.Routes{Web: routes(), API: apiRoutes},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			m.Web.Append(auth.Session[User]{})
@@ -306,9 +304,9 @@ func options(fake *mailtest.Fake) laravel.Options {
 }
 
 func newClient(t *testing.T) (*laraveltest.Client, *mailtest.Fake) {
-	fake := mailtest.New(t)
+	client := laraveltest.New(t, options(), laraveltest.RefreshDatabase)
 
-	return laraveltest.New(t, options(fake), laraveltest.RefreshDatabase), fake
+	return client, mailtest.New(client)
 }
 
 func createUser(t *testing.T, client *laraveltest.Client, name, email, password string) User {
@@ -404,21 +402,14 @@ func rememberOnly(header string) string {
 }
 
 func TestUpdatingThePasswordLogsOutOtherDevices(t *testing.T) {
-	fake := mailtest.New(t)
-	opts := options(fake)
-	laraveltest.RefreshDatabase.Install(t, &opts)
-	app, err := laravel.New(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = app.Close() })
-	hashed, _ := hash.Make(app.Context(t.Context()), "secret")
+	client := laraveltest.New(t, options(), laraveltest.RefreshDatabase)
+	hashed, _ := hash.Make(client.Context(), "secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(app.Context(t.Context()), &user); err != nil {
+	if err := model.Create(client.Context(), &user); err != nil {
 		t.Fatal(err)
 	}
-	laptop, phone := webtest.New(t, app), webtest.New(t, app)
-	for _, device := range []*webtest.Client{laptop, phone} {
+	laptop, phone := client, client.NewBrowser()
+	for _, device := range []*laraveltest.Client{laptop, phone} {
 		device.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}, "remember": {"1"}}).AssertRedirect("/dashboard")
 	}
 
@@ -584,20 +575,14 @@ func TestPasswordResetLinksWorkOnce(t *testing.T) {
 }
 
 func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
-	fake := mailtest.New(t)
-	opts := options(fake)
-	laraveltest.RefreshDatabase.Install(t, &opts)
-	app, err := laravel.New(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = app.Close() })
-	hashed, _ := hash.Make(app.Context(t.Context()), "secret")
+	client := laraveltest.New(t, options(), laraveltest.RefreshDatabase)
+	fake := mailtest.New(client)
+	hashed, _ := hash.Make(client.Context(), "secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(app.Context(t.Context()), &user); err != nil {
+	if err := model.Create(client.Context(), &user); err != nil {
 		t.Fatal(err)
 	}
-	webtest.New(t, app).Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}})
+	client.NewBrowser().Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}})
 	link, err := url.Parse(resetLinks(fake)[0])
 	if err != nil {
 		t.Fatal(err)
@@ -605,7 +590,7 @@ func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
 	token := strings.TrimPrefix(link.Path, "/reset-password/")
 
 	passwords := []string{"first-secret", "second-secret"}
-	clients := []*webtest.Client{webtest.New(t, app), webtest.New(t, app)}
+	clients := []*laraveltest.Client{client.NewBrowser(), client.NewBrowser()}
 	statuses := make([]int, len(passwords))
 	start := make(chan struct{})
 	var done sync.WaitGroup
@@ -628,7 +613,7 @@ func TestConcurrentResetsWithOneTokenLetOneWin(t *testing.T) {
 	if len(winners) != 1 {
 		t.Fatalf("%d resets succeeded with statuses %v, want exactly one", len(winners), statuses)
 	}
-	stored, err := model.Find[User](app.Context(t.Context()), user.ID)
+	stored, err := model.Find[User](client.Context(), user.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -716,28 +701,23 @@ func createSessions(ctx context.Context) error {
 }
 
 func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
-	opts := options(mailtest.New(t))
+	opts := options()
 	opts.Config.Session.Driver = "database"
 	opts.Migrations = append(opts.Migrations, db.Migration{Name: "0002_create_sessions_table", Run: createSessions})
-	laraveltest.RefreshDatabase.Install(t, &opts)
-	app, err := laravel.New(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = app.Close() })
-	hashed, _ := hash.Make(app.Context(t.Context()), "secret")
+	client := laraveltest.New(t, opts, laraveltest.RefreshDatabase)
+	hashed, _ := hash.Make(client.Context(), "secret")
 	user := User{Name: "Taylor", Email: "taylor@laravel.com", Password: hashed}
-	if err := model.Create(app.Context(t.Context()), &user); err != nil {
+	if err := model.Create(client.Context(), &user); err != nil {
 		t.Fatal(err)
 	}
-	laptop, phone, guest := webtest.New(t, app), webtest.New(t, app), webtest.New(t, app)
-	for _, device := range []*webtest.Client{laptop, phone} {
+	laptop, phone, guest := client, client.NewBrowser(), client.NewBrowser()
+	for _, device := range []*laraveltest.Client{laptop, phone} {
 		device.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"secret"}}).AssertRedirect("/dashboard")
 	}
 	guest.Get("/whoami").AssertSee("guest")
 
 	count := func(query func(q *db.Query) *db.Query) int {
-		n, err := query(db.Table("sessions")).Count(app.Context(t.Context()))
+		n, err := query(db.Table("sessions")).Count(client.Context())
 		if err != nil {
 			t.Fatal(err)
 		}

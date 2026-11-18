@@ -1,10 +1,10 @@
 // Package mailtest records the email an application sends, so a test can
-// assert on it without reaching a provider. Give a [Fake] to
-// laraveltest.New:
+// assert on it without reaching a provider. Install a [Fake] on the test's
+// client with [New]:
 //
 //	func TestShippingEmailsTheCustomer(t *testing.T) {
-//		sent := mailtest.New(t)
-//		client := laraveltest.New(t, bootstrap.Options(), sent)
+//		client := laraveltest.New(t, bootstrap.Options())
+//		sent := mailtest.New(client)
 //
 //		client.Post("/orders/1/ship", nil).AssertRedirect("/orders/1")
 //
@@ -25,7 +25,7 @@ import (
 	"sync"
 	"testing"
 
-	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/mail"
 )
 
@@ -40,14 +40,13 @@ type Fake struct {
 }
 
 // New returns a fake that fails t when an assertion fails.
-func New(t testing.TB) *Fake {
-	return &Fake{t: t}
-}
+func New(client interface{ Context() context.Context }) *Fake {
+	f := &Fake{}
+	f.t = fake.Install(client, "mailtest.New", "keep the fake that call returned, and assert on it", func(app interface{ Mailer() *mail.Mailer }) bool {
+		return app.Mailer().Fake(f)
+	})
 
-// Install makes the application that options describe send every email to
-// f, in place of its mailers. laraveltest.New calls it.
-func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
-	options.Mail = f
+	return f
 }
 
 // Send records the email.

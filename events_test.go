@@ -200,9 +200,8 @@ func TestAnEventFakeRecordsEventsInPlaceOfTheirListeners(t *testing.T) {
 			})
 		}},
 	}
-	fake := eventtest.New(t)
-	fake.Install(t, &options)
 	client := laraveltest.New(t, options)
+	fake := eventtest.New(client)
 
 	client.PostJSON("/api/orders", map[string]any{"id": 42, "name": "Taylor"}).AssertNoContent()
 
@@ -226,9 +225,8 @@ func TestTheEventFakeRecordsWhatCommandsAndTestsDispatch(t *testing.T) {
 			return event.Dispatch(ctx, orderPlaced{OrderID: 1, Name: "Command"})
 		})},
 	}
-	events := eventtest.New(t)
-	events.Install(t, &options)
 	client := laraveltest.New(t, options)
+	events := eventtest.New(client)
 
 	client.Command("dispatch:check").AssertSuccessful()
 	if err := event.Dispatch(client.Context(), orderPlaced{OrderID: 2, Name: "Test"}); err != nil {

@@ -325,7 +325,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/model"
 
 	"app/database/factories"
@@ -334,7 +333,7 @@ import (
 )
 
 func TestOnlyTheAuthorMayUpdateAPost(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 	author := client.Create(factories.User)
 	other := client.Create(factories.User)
 	post := models.Post{UserID: author.ID, Title: "Hello"}

@@ -3,8 +3,8 @@
 // exercises dispatched the right ones:
 //
 //	func TestPlacingAnOrder(t *testing.T) {
-//		dispatched := eventtest.New(t)
-//		client := laraveltest.New(t, bootstrap.Options(), dispatched)
+//		client := laraveltest.New(t, bootstrap.Options())
+//		dispatched := eventtest.New(client)
 //
 //		client.Post("/orders", url.Values{"total": {"2500"}}).AssertRedirect("/orders")
 //
@@ -15,13 +15,15 @@
 package eventtest
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
 	"sync"
 	"testing"
 
-	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/event"
+	"github.com/laravel/go-framework/internal/fake"
 )
 
 // A Fake holds the events an application dispatched, in place of running
@@ -60,19 +62,16 @@ func Except(events ...any) Option {
 // running their listeners. It records model events too, such as
 // model.Created. Inside a transaction, it records an event when the
 // transaction commits, and not at all when it rolls back.
-func New(t testing.TB, with ...Option) *Fake {
-	r := &Fake{t: t}
+func New(client interface{ Context() context.Context }, with ...Option) *Fake {
+	r := &Fake{}
 	for _, option := range with {
 		option(r)
 	}
+	r.t = fake.Install(client, "eventtest.New", "keep the fake that call returned, and assert on it", func(app interface{ Events() *event.Dispatcher }) bool {
+		return app.Events().Fake(r)
+	})
 
 	return r
-}
-
-// Install makes the application that options describe record its events
-// in r. laraveltest.New calls it.
-func (r *Fake) Install(_ testing.TB, options *laravel.Options) {
-	options.EventFake = r
 }
 
 // Records reports whether r records events of this one's type.

@@ -151,8 +151,8 @@ func (r *Running) WaitUntil(ctx context.Context, match func(chunk string) bool) 
 func (r *Runner) start(ctx context.Context, cmd *Command, waitable bool) (*Running, error) {
 	out := &output{quietly: r.quietly, writers: [2]io.Writer{r.stdout, r.stderr}, keep: waitable}
 	running := &Running{cmd: cmd, output: out, ensureSuccessful: r.ensureSuccessful, done: make(chan struct{})}
-	if r.fake != nil {
-		return running, r.replay(running, cmd)
+	if fake, ok := r.fake.Get(); ok {
+		return running, replay(fake, running, cmd)
 	}
 	if ctx.Err() != nil {
 		return nil, ended(cmd, context.Cause(ctx))
@@ -206,11 +206,11 @@ func (r *Runner) start(ctx context.Context, cmd *Command, waitable bool) (*Runni
 
 // replay finishes a faked process with the fake's answer. A process that a
 // fake can't start, or doesn't answer, fails to start.
-func (r *Runner) replay(running *Running, cmd *Command) error {
+func replay(fake Fake, running *Running, cmd *Command) error {
 	defer close(running.done)
 	defer running.output.close()
 
-	res, err := r.fake.Run(cmd)
+	res, err := fake.Run(cmd)
 	var timedOut *TimeoutError
 	if err != nil && !errors.As(err, &timedOut) {
 		return err

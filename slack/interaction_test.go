@@ -110,8 +110,8 @@ func clicked(element map[string]any, used map[string]any) map[string]any {
 }
 
 func TestButtonsAndMenusRunTheirActionsWithTheInteraction(t *testing.T) {
-	api := httpclienttest.New(t).Respond("slack.com/api/*", slackAccepts).Respond("hooks.slack.com/actions/*", slackAccepts)
-	client := interactive(t, api)
+	client := interactive(t)
+	api := httpclienttest.New(client).Respond("slack.com/api/*", slackAccepts).Respond("hooks.slack.com/actions/*", slackAccepts)
 	message := slack.Message{Text: "Taylor paid invoice #42", Blocks: []slack.Block{slack.Actions{Elements: []slack.Element{
 		slack.Button{Label: "View", URL: "https://forge.test/invoices/42", Style: slack.Primary},
 		slack.Button{Label: "Refund", Action: refund{Invoice: 42}, Style: slack.Danger, Confirm: &slack.Confirm{Text: "Refund $1,200?"}},
@@ -172,9 +172,9 @@ func TestButtonsAndMenusRunTheirActionsWithTheInteraction(t *testing.T) {
 }
 
 func TestTheFakeRecordsAnActionsResponsesInPlaceOfPostingThem(t *testing.T) {
-	posts := slacktest.New(t)
-	api := httpclienttest.New(t)
-	client := interactive(t, posts, api)
+	client := interactive(t)
+	api := httpclienttest.New(client)
+	posts := slacktest.New(client)
 	interaction := &slack.Interaction{UserID: "U777", ChannelID: "C0123", MessageTS: "1.2"}
 
 	if err := (refund{Invoice: 42}).Handle(client.Context(), interaction); err != nil {
@@ -216,7 +216,6 @@ func (refunds) Register(app *laravel.Registrar) error {
 }
 
 func TestAPackagesActionsRunWhenClicked(t *testing.T) {
-	api := httpclienttest.New(t).Respond("hooks.slack.com/actions/*", slackAccepts)
 	cfg := laraveltest.Config()
 	cfg.Slack.SigningSecret = secret
 	client := laraveltest.New(t, laravel.Options{
@@ -225,7 +224,8 @@ func TestAPackagesActionsRunWhenClicked(t *testing.T) {
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Handle("POST /slack/interactions", slack.Interactions{})
 		}},
-	}, api)
+	})
+	api := httpclienttest.New(client).Respond("hooks.slack.com/actions/*", slackAccepts)
 	button := map[string]any{"type": "button", "action_id": "github.com/laravel/go-framework/slack_test.refund#0"}
 
 	client.Do(signed(clicked(button, map[string]any{"value": `{"invoice":7}`}), 0, secret)).AssertOK()
@@ -236,8 +236,8 @@ func TestAPackagesActionsRunWhenClicked(t *testing.T) {
 }
 
 func TestInteractionsSlackDidntSignJustNowAreRefused(t *testing.T) {
-	api := httpclienttest.New(t).PreventStrayRequests()
-	client := interactive(t, api)
+	client := interactive(t)
+	api := httpclienttest.New(client).PreventStrayRequests()
 	payload := clicked(map[string]any{"type": "button", "action_id": "github.com/laravel/go-framework/slack_test.refund#0"}, map[string]any{"value": `{"invoice":1}`})
 
 	forged := signed(payload, 0, secret)
@@ -263,8 +263,8 @@ func TestAnEmptySigningSecretLetsNoRequestThrough(t *testing.T) {
 }
 
 func TestUnknownOrUndecodableActionsAreAnsweredAndSkipped(t *testing.T) {
-	api := httpclienttest.New(t).PreventStrayRequests()
-	client := interactive(t, api)
+	client := interactive(t)
+	api := httpclienttest.New(client).PreventStrayRequests()
 
 	for _, payload := range []map[string]any{
 		clicked(map[string]any{"type": "button", "action_id": "app/actions.Gone#0"}, map[string]any{"value": `{}`}),
@@ -347,9 +347,9 @@ func (renamed) ActionName() string { return "tests.priority" }
 func (renamed) Handle(context.Context, *slack.Interaction) error { return nil }
 
 func TestAQueuedActionKeepsItsResponseURLEncryptedAndAWorkerRunsIt(t *testing.T) {
-	jobs := queuetest.New(t)
-	api := httpclienttest.New(t).Respond("hooks.slack.com/actions/*", slackAccepts)
-	client := interactive(t, jobs, api)
+	client := interactive(t)
+	api := httpclienttest.New(client).Respond("hooks.slack.com/actions/*", slackAccepts)
+	jobs := queuetest.New(client)
 	button := map[string]any{"type": "button", "action_id": "github.com/laravel/go-framework/slack_test.refund#0"}
 
 	client.Do(signed(clicked(button, map[string]any{"value": `{"invoice":42}`}), 0, secret)).AssertOK()

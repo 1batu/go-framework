@@ -379,6 +379,10 @@ func (res *Response) assertStatusClass(class int, want string) *Response {
 func (res *Response) AssertRedirect(location string) *Response {
 	res.t.Helper()
 
+	if location == "" {
+		res.fail("AssertRedirect needs the location to expect: for a location you can't predict, such as one with a generated ID, use AssertRedirectContains with the part you can, or AssertRedirectToRoute")
+		return res
+	}
 	sent := res.sent()
 	got := sent.Header.Get("Location")
 	if !sent.isRedirect() || (got != location && pathOf(got) != location) {

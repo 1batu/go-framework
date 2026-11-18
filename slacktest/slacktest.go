@@ -1,10 +1,10 @@
 // Package slacktest records what an application posts to Slack, so a test
-// can assert on it without posting to a real workspace. Give a [Fake] to
-// laraveltest.New:
+// can assert on it without posting to a real workspace. Install a [Fake] on
+// the test's client with [New]:
 //
 //	func TestDeployingNotifiesTheTeam(t *testing.T) {
-//		posts := slacktest.New(t)
-//		client := laraveltest.New(t, bootstrap.Options(), posts)
+//		client := laraveltest.New(t, bootstrap.Options())
+//		posts := slacktest.New(client)
 //
 //		client.Post("/teams/1/deployments", nil).AssertOK()
 //
@@ -18,12 +18,13 @@
 package slacktest
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 
-	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/slack"
 )
 
@@ -37,14 +38,13 @@ type Fake struct {
 }
 
 // New returns a fake that fails t when an assertion fails.
-func New(t testing.TB) *Fake {
-	return &Fake{t: t}
-}
+func New(client interface{ Context() context.Context }) *Fake {
+	f := &Fake{}
+	f.t = fake.Install(client, "slacktest.New", "keep the fake that call returned, and assert on it", func(app interface{ Slack() *slack.Bot }) bool {
+		return app.Slack().Fake(f)
+	})
 
-// Install makes the application that options describe record its Slack
-// messages in f. laraveltest.New calls it.
-func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
-	options.Slack = f
+	return f
 }
 
 // Record records a post.

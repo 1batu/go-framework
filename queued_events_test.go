@@ -90,15 +90,10 @@ func TestAQueuedListenerPushesToItsConnectionWithItsDelay(t *testing.T) {
 	// Tests send every job to the default connection, so the listener's
 	// own connection shows outside the testing environment.
 	options.Config.App.Env = config.Local
-	fake := queuetest.New(t)
-	fake.Install(t, &options)
-	app, err := laravel.New(options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = app.Close() })
+	client := laraveltest.New(t, options)
+	fake := queuetest.New(client)
 
-	if err := event.Dispatch(app.Context(t.Context()), orderPlaced{OrderID: 7, Name: "Abigail"}); err != nil {
+	if err := event.Dispatch(client.Context(), orderPlaced{OrderID: 7, Name: "Abigail"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -170,9 +165,8 @@ func TestJobsDispatchedThroughATransactionWaitForItsCommit(t *testing.T) {
 		}},
 	}
 	options.Config.Database.URL = "sqlite::memory:"
-	recorder = queuetest.New(t)
-	recorder.Install(t, &options)
 	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	recorder = queuetest.New(client)
 
 	client.PostJSON("/api/orders", map[string]string{"name": "Taylor"}).AssertNoContent()
 	client.PostJSON("/api/orders", map[string]string{"name": "Rolled back"}).AssertStatus(402)

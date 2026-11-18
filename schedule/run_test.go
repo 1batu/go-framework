@@ -214,7 +214,7 @@ func TestWithoutOverlappingSkipsWhileAnEarlierRunHoldsTheLock(t *testing.T) {
 		events := event.New([]event.Listener{event.Listen(func(_ context.Context, e TaskSkipped) error {
 			skipped.add(e.Task.Name)
 			return nil
-		})}, nil)
+		})})
 		s := newSchedule(store, events, nil)
 		s.Call("import", func(context.Context) error {
 			ran.add(time.Now().UTC().Format("15:04"))
@@ -282,7 +282,7 @@ func TestChecksAndHooksRunAroundTheTask(t *testing.T) {
 			event.Listen(func(_ context.Context, e TaskFinished) error { ran.add("finished:" + e.Result.Task.Name); return nil }),
 			event.Listen(func(_ context.Context, e TaskFailed) error { ran.add("failed:" + e.Result.Task.Name); return nil }),
 			event.Listen(func(_ context.Context, e TaskSkipped) error { ran.add("skipped:" + e.Task.Name); return nil }),
-		}, nil)
+		})
 		s := newSchedule(nil, events, &logs)
 		s.Call("send", func(context.Context) error {
 			ran.add("send")

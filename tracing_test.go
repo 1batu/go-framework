@@ -84,10 +84,6 @@ func TestARequestIsASpanWithTheWorkItDoesInside(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Database.URL = "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")
 	var sentTraceparent string
-	fake := httpclienttest.New(t).Respond("api.example.com/*", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
-		sentTraceparent = req.Header.Get("traceparent")
-		return httpclienttest.JSON(map[string]int{"likes": 3})
-	}))
 	options := laravel.Options{
 		Config:  cfg,
 		Drivers: databaseDrivers,
@@ -113,7 +109,11 @@ func TestARequestIsASpanWithTheWorkItDoesInside(t *testing.T) {
 		}},
 	}
 	exporter := traced(&options)
-	client := laraveltest.New(t, options, fake)
+	client := laraveltest.New(t, options)
+	httpclienttest.New(client).Respond("api.example.com/*", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
+		sentTraceparent = req.Header.Get("traceparent")
+		return httpclienttest.JSON(map[string]int{"likes": 3})
+	}))
 
 	client.WithHeader("traceparent", "00-"+incomingTrace+"-"+incomingParent+"-01").Get("/posts/7").AssertOK().AssertSee("a secret title")
 

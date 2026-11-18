@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/internal/scope"
 )
 
@@ -55,7 +56,9 @@ type Client struct {
 
 	logger   *slog.Logger
 	basePath string
-	fake     Fake
+	// fake is shared by the clients made from this one, so a fake that a
+	// test installs answers them all.
+	fake *fake.Slot[Fake]
 
 	transport     http.RoundTripper
 	checkRedirect func(req *http.Request, via []*http.Request) error
@@ -90,12 +93,11 @@ type Options struct {
 	// UserAgent is the User-Agent header of requests that don't set their
 	// own. Empty means Laravel-Go.
 	UserAgent string
-	// Fake answers requests in place of the network, in tests.
-	Fake Fake
 }
 
 // A Fake answers an application's requests in place of the network, and
-// records them, in tests. httpclienttest.Fake is one.
+// records them, in tests. httpclienttest.New installs one with
+// [Client.Fake].
 type Fake interface {
 	// Transport returns the transport that a request is sent with in
 	// place of next. It calls next for requests it lets reach the network.
@@ -114,11 +116,19 @@ func New(options Options) *Client {
 	return &Client{
 		logger:    cmp.Or(options.Logger, slog.Default()),
 		basePath:  options.BasePath,
-		fake:      options.Fake,
+		fake:      &fake.Slot[Fake]{},
 		transport: newTransport(10 * time.Second),
 		timeout:   30 * time.Second,
 		header:    http.Header{"User-Agent": {cmp.Or(options.UserAgent, "Laravel-Go")}},
 	}
+}
+
+// Fake makes f answer the requests of c and of every client made from it,
+// in place of the network, from now on. It reports false, and changes
+// nothing, when they have a fake already. httpclienttest.New calls it on the
+// application's client.
+func (c *Client) Fake(f Fake) bool {
+	return c.fake.Set(f)
 }
 
 // newTransport returns a transport with its own connections, which waits

@@ -874,9 +874,8 @@ func TestTheFakeRecordsJobsWithoutRunningThem(t *testing.T) {
 
 		return err
 	})}
-	fake := queuetest.New(t, queuetest.Except(uploadJob{}))
-	fake.Install(t, &options)
 	client := laraveltest.New(t, options)
+	fake := queuetest.New(client, queuetest.Except(uploadJob{}))
 	ctx := client.Context()
 
 	client.Command("dispatch:check").AssertSuccessful()

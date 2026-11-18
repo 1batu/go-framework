@@ -1,11 +1,12 @@
 package mailtest_test
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
 
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/mailtest"
 )
@@ -28,22 +29,19 @@ type receipt struct{}
 
 func (receipt) Build() mail.Message { return mail.Message{Subject: "Receipt"} }
 
-func send(t *testing.T, fake *mailtest.Fake, mailables ...mail.Mailable) {
+func send(t *testing.T, client *laraveltest.Client, mailables ...mail.Mailable) {
 	t.Helper()
-	mailer, err := mail.New(mail.Options{Transports: map[string]mail.Transport{"log": fake}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, m := range mailables {
-		if err := mailer.To(mail.Address{Email: "taylor@laravel.com"}).Send(context.Background(), m); err != nil {
+		if err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Send(client.Context(), m); err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
 func TestAssertionsPassForWhatWasSent(t *testing.T) {
-	fake := mailtest.New(t)
-	send(t, fake, welcome{"Taylor"}, welcome{"Abigail"})
+	client := laraveltest.New(t, laravel.Options{})
+	fake := mailtest.New(client)
+	send(t, client, welcome{"Taylor"}, welcome{"Abigail"})
 
 	fake.AssertSent[welcome]()
 	fake.AssertSent(func(m welcome, email *mail.Email) bool {
@@ -58,8 +56,9 @@ func TestAssertionsPassForWhatWasSent(t *testing.T) {
 
 func TestAssertionsFailWithWhatWasSent(t *testing.T) {
 	failing := &recorder{TB: t}
-	fake := mailtest.New(failing)
-	send(t, fake, welcome{"Taylor"})
+	client := laraveltest.New(failing, laravel.Options{})
+	fake := mailtest.New(client)
+	send(t, client, welcome{"Taylor"})
 
 	fake.AssertSent[receipt]()
 	fake.AssertSent(func(m welcome, _ *mail.Email) bool { return m.name == "Abigail" })

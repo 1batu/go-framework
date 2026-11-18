@@ -8,9 +8,9 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/event"
 	"github.com/laravel/go-framework/eventtest"
+	"github.com/laravel/go-framework/laraveltest"
 )
 
 type orderPlaced struct{ Total int }
@@ -28,15 +28,11 @@ func (r *recorder) Errorf(format string, args ...any) {
 	r.failures = append(r.failures, fmt.Sprintf(format, args...))
 }
 
-func dispatch(t *testing.T, options laravel.Options, events ...any) {
+func dispatch(t *testing.T, client *laraveltest.Client, events ...any) {
 	t.Helper()
 
-	app, err := laravel.New(options)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, e := range events {
-		if err := event.Dispatch(app.Context(t.Context()), e); err != nil {
+		if err := event.Dispatch(client.Context(), e); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,10 +40,9 @@ func dispatch(t *testing.T, options laravel.Options, events ...any) {
 
 func TestFailedAssertionsNameTheEvents(t *testing.T) {
 	failing := &recorder{TB: t}
-	options := laravel.Options{Env: config.NewEnv(nil)}
-	fake := eventtest.New(failing)
-	fake.Install(t, &options)
-	dispatch(t, options, orderPlaced{Total: 2500}, orderPlaced{Total: 100})
+	client := laraveltest.New(failing, laravel.Options{})
+	fake := eventtest.New(client)
+	dispatch(t, client, orderPlaced{Total: 2500}, orderPlaced{Total: 100})
 
 	fake.AssertDispatched[orderShipped]()
 	fake.AssertDispatched(func(e orderPlaced) bool { return e.Total == 7 })
@@ -77,13 +72,12 @@ func TestOnlyAndExceptLetOtherEventsRunTheirListeners(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ran := 0
-			options := laravel.Options{Env: config.NewEnv(nil), Listeners: []laravel.Listener{
+			client := laraveltest.New(t, laravel.Options{Listeners: []laravel.Listener{
 				laravel.Listen(func(context.Context, orderPlaced) error { ran++; return nil }),
 				laravel.Listen(func(context.Context, orderShipped) error { ran += 10; return nil }),
-			}}
-			fake := eventtest.New(t, test.option)
-			fake.Install(t, &options)
-			dispatch(t, options, orderPlaced{Total: 1}, orderShipped{})
+			}})
+			fake := eventtest.New(client, test.option)
+			dispatch(t, client, orderPlaced{Total: 1}, orderShipped{})
 
 			fake.AssertDispatchedTimes[orderPlaced](1)
 			fake.AssertNotDispatched[orderShipped]()

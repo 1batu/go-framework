@@ -198,7 +198,7 @@ func (s *batchSpec) memberIDs() []string {
 
 // dispatchBatch stores the batch and dispatches each of its chains.
 func (q *Queue) dispatchBatch(ctx context.Context, spec *batchSpec) error {
-	if fake := q.shared.cfg.Fake; fake != nil {
+	if fake, ok := q.shared.fake.Get(); ok {
 		fake.RecordBatch(q.batched(spec))
 		return nil
 	}

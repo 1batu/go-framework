@@ -15,7 +15,7 @@ import (
 // default connection must work when the application starts. Another
 // connection that can't fails each broadcast through it. Queued broadcasts
 // go to the application's queue.
-func newBroadcaster(cfg *config.Config, logger *slog.Logger, app *App, fake broadcast.Connection) (*broadcast.Broadcaster, error) {
+func newBroadcaster(cfg *config.Config, logger *slog.Logger, app *App) (*broadcast.Broadcaster, error) {
 	settings := cfg.Broadcasting
 	connections := map[string]broadcast.Connection{}
 	for name, connection := range settings.Connections {
@@ -47,14 +47,12 @@ func newBroadcaster(cfg *config.Config, logger *slog.Logger, app *App, fake broa
 		}
 	}
 
-	return &broadcast.Broadcaster{
-		Default:         settings.Connection,
-		Connections:     connections,
-		Fake:            fake,
-		Enqueue:         app.queueBroadcast,
-		QueueConnection: settings.QueueConnection,
-		Queue:           settings.Queue,
-	}, nil
+	b := broadcast.New(settings.Connection, connections)
+	b.Enqueue = app.queueBroadcast
+	b.QueueConnection = settings.QueueConnection
+	b.Queue = settings.Queue
+
+	return b, nil
 }
 
 // queueBroadcast dispatches a job that publishes the message.

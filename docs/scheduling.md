@@ -343,7 +343,7 @@ Only `serve` runs ticks. Other commands, the scheduler, and tests don't. To run 
 
 ```go
 func TestFlushingSavesViewCounts(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 
 	if err := client.Tick("flush-view-counts"); err != nil {
 		t.Fatal(err)
@@ -369,13 +369,12 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/laraveltest"
 
 	"app/tests"
 )
 
 func TestRecentUsersArePrunedAtMidnight(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 
 	if err := db.Table("recent_users").Insert(client.Context(), db.Values{"name": "Taylor"}); err != nil {
 		t.Fatal(err)

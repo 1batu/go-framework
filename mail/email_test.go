@@ -181,7 +181,7 @@ func TestAnEmailRoundTripsThroughJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	s3 := fstest.MapFS{"contracts/8f3a.pdf": {Data: []byte("%PDF contract")}, "logo.png": {Data: []byte("PNG")}}
-	fake := mailtest.New(t)
+	fake := &outbox{}
 	mailer := func(name string) *mail.Mailer {
 		cfg := config.Default()
 		cfg.App.BasePath = base
@@ -235,7 +235,7 @@ func TestAnEmailRoundTripsThroughJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sent := fake.Emails()[0]
+	sent := fake.sent()[0]
 	opts := cmp.Comparer(func(a, b mail.Attachment) bool {
 		return a.Name() == b.Name() && a.ContentType() == b.ContentType() && a.ContentID() == b.ContentID() && a.URL() == b.URL()
 	})
@@ -288,11 +288,11 @@ func TestADiskAttachmentReadsFromTheApplicationsDisk(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "contracts", "8f3a.pdf"), []byte("%PDF contract"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fake := mailtest.New(t)
-	ctx := appContext(t, func(o *laravel.Options) {
+	client := app(t, func(o *laravel.Options) {
 		o.Config.Filesystems.Disks["contracts"] = config.LocalDisk{Root: dir}
-		o.Mail = fake
 	})
+	fake := mailtest.New(client)
+	ctx := client.Context()
 
 	err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Send(ctx, mail.Message{
 		Text:        "Your contract",

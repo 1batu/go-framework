@@ -268,14 +268,13 @@ import (
 
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/laraveltest"
 
 	"app/database/factories"
 	"app/tests"
 )
 
 func TestTheGitHubTokenIsStoredEncrypted(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 	ctx := client.Context()
 	user := client.Create(factories.User)
 

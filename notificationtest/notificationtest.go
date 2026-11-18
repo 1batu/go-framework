@@ -1,11 +1,11 @@
 // Package notificationtest records notifications in tests, in place of
 // sending them, and asserts what was sent.
 //
-// Give a [Fake] to laraveltest.New:
+// Install a [Fake] on the test's client with [New]:
 //
 //	func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
-//		sent := notificationtest.New(t)
-//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, sent)
+//		client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase)
+//		sent := notificationtest.New(client)
 //
 //		client.Post("/invoices/1/pay", nil).AssertRedirect("/invoices/1")
 //
@@ -17,13 +17,14 @@
 package notificationtest
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 
-	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/notification"
 )
@@ -37,14 +38,13 @@ type Fake struct {
 }
 
 // New returns a fake that fails t when an assertion fails.
-func New(t testing.TB) *Fake {
-	return &Fake{t: t}
-}
+func New(client interface{ Context() context.Context }) *Fake {
+	f := &Fake{}
+	f.t = fake.Install(client, "notificationtest.New", "keep the fake that call returned, and assert on it", func(app interface{ Notifier() *notification.Notifier }) bool {
+		return app.Notifier().Fake(f)
+	})
 
-// Install makes the application that options describe record every
-// notification in f, in place of sending it. laraveltest.New calls it.
-func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
-	options.Notifications = f
+	return f
 }
 
 // Record keeps one notifiable's messages.

@@ -48,11 +48,11 @@ func (d deployed) Messages(team) (notification.Messages, error) {
 	return notification.Messages{Channels: []any{d.Message}}, nil
 }
 
-func app(t *testing.T, with ...laraveltest.Option) *laraveltest.Client {
+func app(t testing.TB) *laraveltest.Client {
 	cfg := laraveltest.Config()
 	cfg.Slack.BotToken = "xoxb-app"
 
-	return laraveltest.New(t, laravel.Options{Config: cfg}, with...)
+	return laraveltest.New(t, laravel.Options{Config: cfg})
 }
 
 var slackAccepts = httpclienttest.JSON(map[string]any{"ok": true})
@@ -62,8 +62,8 @@ func plain(text string) map[string]any { return map[string]any{"type": "plain_te
 func mrkdwn(text string) map[string]any { return map[string]any{"type": "mrkdwn", "text": text} }
 
 func TestNotificationsPostBlockKitMessagesWithTheRoutesToken(t *testing.T) {
-	api := httpclienttest.New(t).Respond("slack.com/api/*", slackAccepts)
-	client := app(t, api)
+	client := app(t)
+	api := httpclienttest.New(client).Respond("slack.com/api/*", slackAccepts)
 	message := slack.Message{
 		Text: slack.Markdownf("Invoice #42 was paid by %s", "<Taylor>"),
 		Blocks: []slack.Block{
@@ -130,8 +130,8 @@ func TestNotificationsPostBlockKitMessagesWithTheRoutesToken(t *testing.T) {
 }
 
 func TestRoutesWithoutATokenUseTheBotTokenAndWebhooksUseNone(t *testing.T) {
-	api := httpclienttest.New(t).Respond("slack.com/api/*", slackAccepts)
-	client := app(t, api)
+	client := app(t)
+	api := httpclienttest.New(client).Respond("slack.com/api/*", slackAccepts)
 
 	for _, route := range []slack.Route{{Channel: "#ops"}, {Webhook: "https://hooks.slack.com/services/T0/B0/X"}} {
 		if err := notification.Send(client.Context(), deployed{slack.Message{Text: "Hi"}}, team{route}); err != nil {
@@ -152,8 +152,8 @@ func TestRoutesWithoutATokenUseTheBotTokenAndWebhooksUseNone(t *testing.T) {
 }
 
 func TestMessagesOverSlacksLimitsFailBeforeAnyIsSent(t *testing.T) {
-	api := httpclienttest.New(t)
-	client := app(t, api)
+	client := app(t)
+	api := httpclienttest.New(client)
 	blocks := []slack.Block{slack.Header{Text: strings.Repeat("x", 151)}, slack.Section{Text: slack.Markdown(strings.Repeat("x", 3214))}}
 
 	err := notification.Send(client.Context(), deployed{slack.Message{Text: "Hi", Blocks: blocks}}, team{slack.Route{Channel: "C1"}})
@@ -202,7 +202,8 @@ func TestOnlyLastingRefusalsArePermanent(t *testing.T) {
 		{slack.Route{Webhook: "https://hooks.slack.com/services/T0/B0/X"}, httpclienttest.Status(404), true},
 		{slack.Route{Webhook: "https://hooks.slack.com/services/T0/B0/X"}, httpclienttest.Status(500), false},
 	} {
-		client := app(t, httpclienttest.New(t).Respond("slack.com/*", c.answer))
+		client := app(t)
+		httpclienttest.New(client).Respond("slack.com/*", c.answer)
 
 		err := notification.Send(client.Context(), deployed{slack.Message{Text: "Hi"}}, team{c.route})
 
@@ -216,7 +217,8 @@ func TestOnlyLastingRefusalsArePermanent(t *testing.T) {
 func TestFailuresNeverShowTheWebhooksURL(t *testing.T) {
 	secret := "https://hooks.slack.com/services/T0/B0/SECRET"
 	for _, answer := range []httpclienttest.Answer{httpclienttest.FailedConnection(), httpclienttest.Status(500)} {
-		client := app(t, httpclienttest.New(t).Respond("hooks.slack.com/*", answer))
+		client := app(t)
+		httpclienttest.New(client).Respond("hooks.slack.com/*", answer)
 
 		err := notification.Send(client.Context(), deployed{slack.Message{Text: "Hi"}}, team{slack.Route{Webhook: secret}})
 
@@ -230,8 +232,8 @@ func TestFailuresNeverShowTheWebhooksURL(t *testing.T) {
 }
 
 func TestAQueuedMessagePostsTheSameJSONAsASentOne(t *testing.T) {
-	api := httpclienttest.New(t).Respond("slack.com/api/*", slackAccepts)
-	client := app(t, api)
+	client := app(t)
+	api := httpclienttest.New(client).Respond("slack.com/api/*", slackAccepts)
 	message := slack.Message{
 		Text:              "Deployed",
 		Blocks:            []slack.Block{slack.Section{Text: "Deployed *forge*.", Fields: []slack.Field{{Label: "Commit", Value: "`abc`"}}}},
@@ -258,11 +260,10 @@ func TestAQueuedMessagePostsTheSameJSONAsASentOne(t *testing.T) {
 }
 
 func TestTheFakesRecordSlackMessages(t *testing.T) {
-	posts := slacktest.New(t)
-	notifications := notificationtest.New(t)
 	ops := team{slack.Route{Channel: "C0123"}}
 
-	client := app(t, posts)
+	client := app(t)
+	posts := slacktest.New(client)
 	if err := notification.Send(client.Context(), deployed{slack.Message{Text: "forge was deployed"}}, ops, team{}); err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +280,8 @@ func TestTheFakesRecordSlackMessages(t *testing.T) {
 	}
 	posts.AssertSentTimes(1)
 
-	client = app(t, notifications)
+	client = app(t)
+	notifications := notificationtest.New(client)
 	if err := notification.Send(client.Context(), deployed{slack.Message{Text: "forge was deployed"}}, ops); err != nil {
 		t.Fatal(err)
 	}

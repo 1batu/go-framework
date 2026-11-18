@@ -1,10 +1,10 @@
 // Package smstest records the text messages an application sends, so a
-// test can assert on them without texting a real phone. Give a [Fake] to
-// laraveltest.New:
+// test can assert on them without texting a real phone. Install a [Fake] on
+// the test's client with [New]:
 //
 //	func TestShippingTextsTheCustomer(t *testing.T) {
-//		texts := smstest.New(t)
-//		client := laraveltest.New(t, bootstrap.Options(), texts)
+//		client := laraveltest.New(t, bootstrap.Options())
+//		texts := smstest.New(client)
 //
 //		client.Post("/orders/1/ship", nil).AssertRedirect("/orders/1")
 //
@@ -24,7 +24,7 @@ import (
 	"sync"
 	"testing"
 
-	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/sms"
 )
 
@@ -39,14 +39,13 @@ type Fake struct {
 }
 
 // New returns a fake that fails t when an assertion fails.
-func New(t testing.TB) *Fake {
-	return &Fake{t: t}
-}
+func New(client interface{ Context() context.Context }) *Fake {
+	f := &Fake{}
+	f.t = fake.Install(client, "smstest.New", "keep the fake that call returned, and assert on it", func(app interface{ SMS() *sms.Texter }) bool {
+		return app.SMS().Fake(f)
+	})
 
-// Install makes the application that options describe send every text
-// message to f, in place of its senders. laraveltest.New calls it.
-func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
-	options.SMS = f
+	return f
 }
 
 // Send records the message.

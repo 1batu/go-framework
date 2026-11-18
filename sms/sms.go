@@ -29,6 +29,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/queue"
 )
@@ -71,9 +72,6 @@ type Options struct {
 	// Config is the SMS configuration. The texter has a log sender, a
 	// telnyx sender, and a Telnyx sender for each of Config.Senders.
 	Config config.SMS
-	// Sender replaces every sender, such as an smstest.Fake. Nil sends
-	// through the configured senders.
-	Sender Sender
 	// Queue pushes the messages that [Texter.Queue] queues. laravel.New
 	// sets it. Nil means Queue fails.
 	Queue QueueFunc
@@ -105,6 +103,7 @@ type placement struct {
 type app struct {
 	config  config.SMS
 	senders map[string]Sender
+	fake    fake.Slot[Sender]
 	queue   QueueFunc
 	logger  *slog.Logger
 }
@@ -122,12 +121,6 @@ func New(options Options) (*Texter, error) {
 	for name, settings := range cfg.Senders {
 		senders[name] = Telnyx{Settings: settings}
 	}
-	if options.Sender != nil {
-		for name := range senders {
-			senders[name] = options.Sender
-		}
-	}
-
 	t := &Texter{
 		app:  &app{config: cfg, senders: senders, queue: options.Queue, logger: logger},
 		name: cmp.Or(cfg.Sender, "log"),
@@ -234,8 +227,18 @@ func (t *Texter) bind(ctx context.Context, function string) *Texter {
 
 // sender returns the sender that t sends through. It panics when there's
 // none with t's name.
+// Fake makes sender send every message, in place of every sender, from
+// now on, after the texter has checked it. It reports false, and changes
+// nothing, when the texter has a fake already. smstest.New calls it.
+func (t *Texter) Fake(sender Sender) bool {
+	return t.app.fake.Set(sender)
+}
+
 func (t *Texter) sender() Sender {
 	sender, ok := t.app.senders[t.name]
+	if fake, faked := t.app.fake.Get(); faked && ok {
+		return fake
+	}
 	if !ok {
 		panic(fmt.Sprintf("sms: there's no sender named %q: use one of %s", t.name, names(t.app.senders)))
 	}

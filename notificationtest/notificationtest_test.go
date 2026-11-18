@@ -53,25 +53,18 @@ func pay(r *web.Request) *web.Response {
 	return web.NoContent()
 }
 
-func app(t *testing.T, fake *notificationtest.Fake) *laraveltest.Client {
+func app(t testing.TB) *laraveltest.Client {
 	return laraveltest.New(t, laravel.Options{
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/users/{user}/pay", pay)
 		}},
-		Notifications: fake,
 	})
 }
 
 func TestTheNotificationFakeKeepsEmailFromTheMailFake(t *testing.T) {
-	emails := mailtest.New(t)
-	notifications := notificationtest.New(t)
-	client := laraveltest.New(t, laravel.Options{
-		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
-			route.Post("/users/{user}/pay", pay)
-		}},
-		Mail:          emails,
-		Notifications: notifications,
-	})
+	client := app(t)
+	emails := mailtest.New(client)
+	notifications := notificationtest.New(client)
 
 	client.Post("/api/users/1/pay", nil).AssertNoContent()
 
@@ -80,13 +73,8 @@ func TestTheNotificationFakeKeepsEmailFromTheMailFake(t *testing.T) {
 }
 
 func TestWithoutTheNotificationFakeEmailReachesTheMailFake(t *testing.T) {
-	emails := mailtest.New(t)
-	client := laraveltest.New(t, laravel.Options{
-		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
-			route.Post("/users/{user}/pay", pay)
-		}},
-		Mail: emails,
-	})
+	client := app(t)
+	emails := mailtest.New(client)
 
 	client.Post("/api/users/1/pay", nil).AssertNoContent()
 
@@ -96,8 +84,8 @@ func TestWithoutTheNotificationFakeEmailReachesTheMailFake(t *testing.T) {
 }
 
 func TestTheFakeRecordsWhatAHandlerSent(t *testing.T) {
-	notifications := notificationtest.New(t)
-	client := app(t, notifications)
+	client := app(t)
+	notifications := notificationtest.New(client)
 
 	client.Post("/api/users/1/pay", nil).AssertNoContent()
 
@@ -124,8 +112,8 @@ func (r *recorder) Errorf(format string, args ...any) {
 
 func TestFailingAssertionsListWhatWasSent(t *testing.T) {
 	failing := &recorder{TB: t}
-	notifications := notificationtest.New(failing)
-	client := app(t, notifications)
+	client := app(failing)
+	notifications := notificationtest.New(client)
 
 	client.Post("/api/users/1/pay", nil).AssertNoContent()
 
@@ -146,15 +134,14 @@ func TestFailingAssertionsListWhatWasSent(t *testing.T) {
 }
 
 func TestTheFakeStillRendersEveryMessage(t *testing.T) {
-	notifications := notificationtest.New(t)
 	client := laraveltest.New(t, laravel.Options{
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/broken", func(r *web.Request) *web.Response {
 				return web.Fail(notification.Send(r, invoicePaid{Invoice: 7}, &user{Email: "taylor at laravel.com"}))
 			})
 		}},
-		Notifications: notifications,
 	})
+	notifications := notificationtest.New(client)
 
 	client.Post("/api/broken", nil).AssertStatus(500)
 

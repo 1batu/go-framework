@@ -28,6 +28,7 @@ import (
 	"log/slog"
 	"reflect"
 
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/internal/scope"
 )
 
@@ -78,9 +79,6 @@ type Options struct {
 	// Queue pushes the actions that [Interactions] queues. laravel.New
 	// sets it.
 	Queue QueueFunc
-	// Recorder receives every post and every action's response in place
-	// of Slack, as a test's fake does. Nil posts to Slack.
-	Recorder Recorder
 	// Logger receives a debug line for each message posted. Nil means
 	// [slog.Default].
 	Logger *slog.Logger
@@ -90,7 +88,7 @@ type Options struct {
 // builds the application's, and [Channel] posts through the bot of the
 // application in its ctx.
 type Bot struct {
-	recorder Recorder
+	recorder fake.Slot[Recorder]
 	logger   *slog.Logger
 	actions  map[string]reflect.Type
 	queue    QueueFunc
@@ -101,10 +99,9 @@ type Bot struct {
 // those actions out.
 func New(options Options) (*Bot, error) {
 	b := &Bot{
-		recorder: options.Recorder,
-		logger:   cmp.Or(options.Logger, slog.Default()),
-		actions:  map[string]reflect.Type{},
-		queue:    options.Queue,
+		logger:  cmp.Or(options.Logger, slog.Default()),
+		actions: map[string]reflect.Type{},
+		queue:   options.Queue,
 	}
 	var errs []error
 	for _, action := range options.Actions {
@@ -121,6 +118,13 @@ func New(options Options) (*Bot, error) {
 	}
 
 	return b, errors.Join(errs...)
+}
+
+// Fake makes r receive every post and every action's response in place of
+// Slack, from now on, once the bot has checked them. It reports false, and
+// changes nothing, when the bot has a fake already. slacktest.New calls it.
+func (b *Bot) Fake(r Recorder) bool {
+	return b.recorder.Set(r)
 }
 
 // from returns the bot of the application that ctx carries. function names

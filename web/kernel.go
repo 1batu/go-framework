@@ -361,6 +361,12 @@ func (a application) Background(ctx context.Context, work func(ctx context.Conte
 	a.k.background(ctx, work, func(err error) { a.Report(ctx, err) })
 }
 
+// Logger returns the application's logger, which a test points at the
+// test's own output.
+func (a application) Logger() *slog.Logger {
+	return a.k.logger()
+}
+
 // Report reports err as a server error that a handler returned is, for code
 // outside a request, such as a job or a command.
 func (a application) Report(ctx context.Context, err error) {

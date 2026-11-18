@@ -211,13 +211,13 @@ func TestAQueuedNotificationFailsForGoodOnlyWhenTheChannelSaysSo(t *testing.T) {
 }
 
 func TestTheNotificationFakeRecordsQueuedNotifications(t *testing.T) {
-	fake := notificationtest.New(t)
 	chat := &chatService{}
-	options := laravel.Options{Config: laraveltest.Config(), Notifications: fake, NotificationChannels: []notification.Channel{chat.channel()}}
+	options := laravel.Options{Config: laraveltest.Config(), NotificationChannels: []notification.Channel{chat.channel()}}
 	options.Commands = []laravel.Command{dispatchCommand(func(ctx context.Context) error {
 		return notification.Send(ctx, deployFinished{Version: "v3"}, team[1])
 	})}
 	client := laraveltest.New(t, options)
+	fake := notificationtest.New(client)
 
 	if err := notification.Delay(time.Minute).Queue(client.Context(), deployFinished{Version: "v2"}, team[0]); err != nil {
 		t.Fatal(err)
@@ -237,20 +237,17 @@ func TestTheNotificationFakeRecordsQueuedNotifications(t *testing.T) {
 }
 
 func TestTheFakesRecordWhatATransactionQueuesOnlyOnceItCommits(t *testing.T) {
-	emails := mailtest.New(t)
-	broadcasts := broadcasttest.New(t)
-	notifications := notificationtest.New(t)
 	chat := &chatService{}
 	options := laravel.Options{
 		Config:               laraveltest.Config(),
 		Drivers:              []db.Driver{sqlite.Driver},
-		Mail:                 emails,
-		Broadcast:            broadcasts,
-		Notifications:        notifications,
 		NotificationChannels: []notification.Channel{chat.channel()},
 	}
 	options.Config.Database.URL = "sqlite::memory:"
 	client := laraveltest.New(t, options)
+	emails := mailtest.New(client)
+	broadcasts := broadcasttest.New(client)
+	notifications := notificationtest.New(client)
 	queueAll := func(ctx context.Context, version string) error {
 		if err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Queue(ctx, orderShipped{Order: 42}); err != nil {
 			return err

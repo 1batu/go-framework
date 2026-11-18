@@ -120,8 +120,8 @@ func (i *Interaction) respond(ctx context.Context, kind Response, message Messag
 // action's Handle with an Interaction of its own, which has no response
 // URL.
 func (i *Interaction) record(ctx context.Context, kind Response, message Message) bool {
-	recorder := from(ctx, "slack.Interaction").recorder
-	if recorder == nil {
+	recorder, ok := from(ctx, "slack.Interaction").recorder.Get()
+	if !ok {
 		return false
 	}
 	recorder.Record(Post{Route: Route{Channel: i.ChannelID}, Message: message, Response: kind})

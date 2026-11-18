@@ -449,12 +449,12 @@ Teams often want their messages in another channel later, such as one they pick 
 <a name="testing"></a>
 ## Testing
 
-You'll want to check that the right teams hear about the right events without posting to a real workspace. A `slacktest.Fake` records each message in place of posting it. Make one with `slacktest.New`, and give it to `tests.New`:
+You'll want to check that the right teams hear about the right events without posting to a real workspace. A `slacktest.Fake` records each message in place of posting it. Build the client, then pass it to `slacktest.New`, which installs the fake in the client's application:
 
 ```go
 func TestDeployingNotifiesTheTeam(t *testing.T) {
-	posts := slacktest.New(t)
-	client := tests.New(t, laraveltest.RefreshDatabase, posts)
+	client := tests.New(t)
+	posts := slacktest.New(client)
 
 	// Create the team with its Slack channel...
 
@@ -472,8 +472,8 @@ The fake records the responses of [actions](#replying-to-the-user) too, in place
 
 ```go
 func TestOnlyAdminsCanRefundInvoices(t *testing.T) {
-	posts := slacktest.New(t)
-	client := tests.New(t, laraveltest.RefreshDatabase, posts)
+	client := tests.New(t)
+	posts := slacktest.New(client)
 
 	// Create a user who isn't an admin, with the Slack ID U0123ABCDEF...
 
@@ -496,12 +496,12 @@ To test your callback without a real workspace, fake Slack's answer to `slack.co
 
 ```go
 func TestAddingTheAppStoresTheTeamsChannel(t *testing.T) {
-	api := httpclienttest.New(t).Respond("slack.com/api/oauth.v2.access", httpclienttest.JSON(map[string]any{
 		"ok":               true,
 		"access_token":     "xoxb-test",
 		"incoming_webhook": map[string]any{"channel_id": "C0123ABCDEF"},
 	}))
-	client := tests.New(t, laraveltest.RefreshDatabase, api)
+	client := tests.New(t)
+	api := httpclienttest.New(client).Respond("slack.com/api/oauth.v2.access", httpclienttest.JSON(map[string]any{
 
 	// Create a team and a user in it...
 

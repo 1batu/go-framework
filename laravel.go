@@ -32,7 +32,6 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
@@ -171,9 +170,6 @@ type Options struct {
 	// dispatches their events. The skeleton lists them in listeners.All.
 	// Each runs after the listeners that packages register.
 	Listeners []Listener
-	// EventFake records the events the application dispatches in place of
-	// running their listeners, in tests. eventtest.Fake sets it.
-	EventFake event.Fake
 	// Features are the application's feature flags, which feature.Active
 	// checks and feature:purge keeps when it's given --except-defined. The
 	// skeleton lists them in features.All.
@@ -181,26 +177,10 @@ type Options struct {
 	// FeatureStore is the store that feature values are kept in, such as a
 	// Redis store of your own. Nil uses the store that FEATURE_STORE names.
 	FeatureStore feature.Store
-	// Broadcast publishes every broadcast in place of the connections in
-	// config.Broadcasting, such as a broadcasttest.Fake. Subscriptions to
-	// private and presence channels are still authorized with the
-	// configured connection's credentials.
-	Broadcast broadcast.Connection
 	// Mailers are the application's own mailers, by name, such as a
 	// transport for another provider. MAIL_MAILER may name one, and one
 	// with the name of a built-in mailer, such as smtp, replaces it.
 	Mailers map[string]mail.Transport
-	// Mail is the transport that sends every email, in place of every
-	// mailer, such as a mailtest.Fake that records them. Nil sends through
-	// the mailer that MAIL_MAILER names.
-	Mail mail.Transport
-	// SMS is the sender that sends every text message, in place of every
-	// sender, such as an smstest.Fake that records them. Nil sends through
-	// the sender that SMS_SENDER names.
-	SMS sms.Sender
-	// Slack records every Slack message in place of posting it, as
-	// slacktest.Fake does in tests. Nil posts them.
-	Slack slack.Recorder
 	// SlackActions are a value of each action type that the application's
 	// Slack buttons and menus run, such as actions.Refund{}, so
 	// slack.Interactions and the queue worker can find an action by its
@@ -221,23 +201,18 @@ type Options struct {
 	// and its services.From returns them from a context with [ServicesOf],
 	// so a handler reaches them as services.From(r), and a job, command, or
 	// listener as services.From(ctx). Tests build the same services from
-	// the test's environment, and laraveltest.Services replaces one.
+	// the test's environment, and a test replaces one by setting its field,
+	// as in services.From(client.Context()).Billing = fakeBilling.
 	Services func(env *config.Env, app *App) any
 	// QueueConnections add queue connections, or replace the ones in
 	// config.Queue.Connections, by name, such as a connection with a
 	// driver of your own.
 	QueueConnections map[string]queue.Connection
-	// QueueFake records dispatched jobs in place of pushing them, as
-	// queuetest.Fake sets it.
-	QueueFake queue.Recorder
 
 	// NotificationChannels are notification channels of the application's
 	// own, such as one for Discord, alongside those its packages add. See
 	// [notification.NewChannel].
 	NotificationChannels []notification.Channel
-	// Notifications receives every notification in place of its channels,
-	// as notificationtest.Fake does in tests. Nil sends them.
-	Notifications notification.Recorder
 
 	// HTTP configures the application's HTTP client, which package
 	// httpclient's functions send with. It receives Laravel's client, and
@@ -245,12 +220,6 @@ type Options struct {
 	// timeout or hooks. Start from the client it receives, so fakes still
 	// answer its requests in tests.
 	HTTP func(client *httpclient.Client) *httpclient.Client
-	// HTTPFake answers the application's outgoing HTTP requests in place
-	// of the network, as httpclienttest.Fake does in tests.
-	HTTPFake httpclient.Fake
-	// ProcessFake answers the application's processes in place of running
-	// them, as processtest.Fake does in tests.
-	ProcessFake process.Fake
 	// Lottery decides the application's lottery draws in place of chance,
 	// such as lottery.AlwaysWin in tests. laraveltest.Lottery sets it.
 	Lottery lottery.Results
@@ -379,9 +348,9 @@ func New(options Options) (*App, error) {
 	// Broadcasting listens first, so browsers hear of an event before slow
 	// listeners run. A failed broadcast doesn't stop them: a WebSocket push
 	// mustn't cost the email another listener sends.
-	broadcaster, broadcastErr := newBroadcaster(cfg, logger, app, options.Broadcast)
+	broadcaster, broadcastErr := newBroadcaster(cfg, logger, app)
 	listeners := slices.Concat(packages.listeners, options.Listeners)
-	events := event.New(append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(listeners)...), options.EventFake)
+	events := event.New(append([]event.Listener{event.Listen(broadcaster.Event).ContinueOnError()}, bind(listeners)...))
 	encrypter, _ := crypt.New(cfg.App.Key, cfg.App.Cipher, cfg.App.PreviousKeys...)
 	conn = conn.WithEncrypter(encrypter).WithMorphs(options.Morphs...)
 	for name, other := range connections {
@@ -449,15 +418,14 @@ func New(options Options) (*App, error) {
 	namespaces := viewNamespaces(packages.views)
 	appViews, viewsErr := newViews(cfg, namespaces, packages.viewFuncs, options)
 	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)
-	texter, smsErr := newTexter(cfg, logger, app, options)
-	bot, slackErr := slack.New(slack.Options{Recorder: options.Slack, Actions: slices.Concat(packages.slackActions, options.SlackActions), Queue: app.queueSlackAction, Logger: logger})
+	texter, smsErr := newTexter(cfg, logger, app)
+	bot, slackErr := slack.New(slack.Options{Actions: slices.Concat(packages.slackActions, options.SlackActions), Queue: app.queueSlackAction, Logger: logger})
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
 		Channels: slices.Concat([]notification.Channel{sms.Channel.OnConnection(cfg.SMS.QueueConnection).OnQueue(cfg.SMS.Queue), slack.Channel}, packages.notificationChannels, options.NotificationChannels),
-		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})
-	httpClient := httpclient.New(httpclient.Options{BasePath: cfg.App.BasePath, Logger: logger, UserAgent: "Laravel-Go/" + Version, Fake: options.HTTPFake})
+	httpClient := httpclient.New(httpclient.Options{BasePath: cfg.App.BasePath, Logger: logger, UserAgent: "Laravel-Go/" + Version})
 	if options.HTTP != nil {
 		httpClient = options.HTTP(httpClient)
 	}
@@ -505,7 +473,7 @@ func New(options Options) (*App, error) {
 			Queue:     jobQueue,
 			Notifier:  notifier,
 			HTTP:      httpClient,
-			Process:   process.New(process.Options{BasePath: cfg.App.BasePath, Logger: logger, Fake: options.ProcessFake}),
+			Process:   process.New(process.Options{BasePath: cfg.App.BasePath, Logger: logger}),
 			Lottery:   options.Lottery,
 
 			Services: packages.services,

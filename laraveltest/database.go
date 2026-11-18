@@ -19,15 +19,17 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/factory"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/webtest"
 )
 
 // An Option changes the application that [New] builds, such as
-// [RefreshDatabase], or puts a fake in place of one of its services, such
-// as a queuetest.Fake:
+// [RefreshDatabase] or [FakeDisk]:
 //
-//	queued := queuetest.New(t)
-//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, queued)
+//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.FakeDisk("public"))
+//
+// Fakes of the application's services, such as a queuetest.Fake, aren't
+// options: install them on the client New returns.
 type Option interface {
 	// Install changes the options that New builds the application from.
 	Install(t testing.TB, options *laravel.Options)
@@ -582,7 +584,7 @@ type Client struct {
 // a context in which its user is logged in, for code that reads the user
 // with auth.User. It ends when the test does.
 func (c *Client) Context() context.Context {
-	ctx := factory.WithFaker(c.app.Context(c.t.Context()), c.Faker())
+	ctx := fake.WithTest(factory.WithFaker(c.app.Context(c.t.Context()), c.Faker()), c.t)
 	for _, change := range c.contexts {
 		ctx = change(ctx)
 	}

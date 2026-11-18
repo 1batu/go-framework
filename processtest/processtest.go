@@ -1,10 +1,11 @@
 // Package processtest answers an application's processes with fakes, and
-// records them, so a test never runs a real program. Give a [Fake] to
-// laraveltest.New:
+// records them, so a test never runs a real program. Install a [Fake] on the
+// test's client with [New]:
 //
 //	func TestShowsTheDeployedCommit(t *testing.T) {
-//		processes := processtest.New(t).Respond("git log *", processtest.Result{Output: "a1b2c3 Fix the login redirect\n"})
-//		client := laraveltest.New(t, bootstrap.Options(), processes)
+//		client := laraveltest.New(t, bootstrap.Options())
+//		processes := processtest.New(client).
+//			Respond("git log *", processtest.Result{Output: "a1b2c3 Fix the login redirect\n"})
 //
 //		client.Get("/deploys/current").AssertOK().AssertSee("a1b2c3")
 //
@@ -16,6 +17,7 @@
 package processtest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -24,7 +26,7 @@ import (
 	"sync"
 	"testing"
 
-	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/process"
 )
 
@@ -47,14 +49,13 @@ type pattern struct {
 }
 
 // New returns a fake that fails t when an assertion fails.
-func New(t testing.TB) *Fake {
-	return &Fake{t: t}
-}
+func New(client interface{ Context() context.Context }) *Fake {
+	f := &Fake{}
+	f.t = fake.Install(client, "processtest.New", "keep the fake that call returned, and assert on it", func(app interface{ Process() *process.Runner }) bool {
+		return app.Process().Fake(f)
+	})
 
-// Install makes the application that options describe run its processes
-// through f. laraveltest.New calls it.
-func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
-	options.ProcessFake = f
+	return f
 }
 
 // Respond answers processes whose command line matches pattern with

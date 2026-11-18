@@ -62,8 +62,8 @@ func alerting() laravel.Options {
 }
 
 func TestTheApplicationsServicesAreBuiltFromTheTestsEnvironment(t *testing.T) {
-	hooks := httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
-	client := laraveltest.New(t, alerting(), hooks)
+	client := laraveltest.New(t, alerting())
+	hooks := httpclienttest.New(client).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
 
 	client.PostJSON("/api/alerts", nil).AssertNoContent()
 
@@ -71,11 +71,11 @@ func TestTheApplicationsServicesAreBuiltFromTheTestsEnvironment(t *testing.T) {
 		return req.URL == "https://alerts.example.com/default" && req.Data()["text"] == "down"
 	})
 
-	hooks = httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
-	client = laraveltest.New(t, alerting(), hooks, laraveltest.Env(map[string]string{
+	client = laraveltest.New(t, alerting(), laraveltest.Env(map[string]string{
 		"ALERTS_URL":   "https://hooks.example.com/ops",
 		"ALERTS_TRIES": "3",
 	}))
+	hooks = httpclienttest.New(client).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
 
 	client.PostJSON("/api/alerts", nil).AssertNoContent()
 
@@ -84,11 +84,10 @@ func TestTheApplicationsServicesAreBuiltFromTheTestsEnvironment(t *testing.T) {
 	})
 }
 
-func TestServicesChangesOneOfTheBuiltServices(t *testing.T) {
-	hooks := httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
-	client := laraveltest.New(t, alerting(), hooks, laraveltest.Services(func(s *appServices) {
-		s.Alerts.URL = "https://hooks.example.com/test"
-	}))
+func TestATestChangesOneOfTheBuiltServices(t *testing.T) {
+	client := laraveltest.New(t, alerting())
+	servicesFrom(client.Context()).Alerts.URL = "https://hooks.example.com/test"
+	hooks := httpclienttest.New(client).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
 
 	client.PostJSON("/api/alerts", nil).AssertNoContent()
 
@@ -118,10 +117,10 @@ func (j alertJob) Handle(ctx context.Context) error {
 }
 
 func TestAttemptRunsAJobOnTheTestsApplication(t *testing.T) {
-	hooks := httpclienttest.New(t).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
 	options := alerting()
 	options.Jobs = []any{alertJob{}}
-	client := laraveltest.New(t, options, hooks)
+	client := laraveltest.New(t, options)
+	hooks := httpclienttest.New(client).Respond("*", httpclienttest.Status(200)).PreventStrayRequests()
 
 	client.Attempt(alertJob{Text: "Billing API is down"}).AssertSucceeded()
 
@@ -129,7 +128,8 @@ func TestAttemptRunsAJobOnTheTestsApplication(t *testing.T) {
 		return req.Data()["text"] == "Billing API is down"
 	})
 
-	failing := laraveltest.New(t, options, httpclienttest.New(t).Respond("*", httpclienttest.Status(500)))
+	failing := laraveltest.New(t, options)
+	httpclienttest.New(failing).Respond("*", httpclienttest.Status(500))
 	failing.Attempt(alertJob{Text: "Billing API is down"}).AssertFailed()
 }
 
@@ -137,15 +137,15 @@ func TestQueueSendsJobsToTheNamedConnectionInPlaceOfSync(t *testing.T) {
 	options := alerting()
 	options.Jobs = []any{alertJob{}}
 
-	synced := httpclienttest.New(t).Respond("*", httpclienttest.Status(200))
-	client := laraveltest.New(t, options, synced)
+	client := laraveltest.New(t, options)
+	synced := httpclienttest.New(client).Respond("*", httpclienttest.Status(200))
 	if _, err := queue.Dispatch(client.Context(), alertJob{Text: "Billing API is down"}); err != nil {
 		t.Fatal(err)
 	}
 	synced.AssertSentCount(1)
 
-	discarded := httpclienttest.New(t).Respond("*", httpclienttest.Status(200))
-	client = laraveltest.New(t, options, discarded, laraveltest.Queue("discard"))
+	client = laraveltest.New(t, options, laraveltest.Queue("discard"))
+	discarded := httpclienttest.New(client).Respond("*", httpclienttest.Status(200))
 	if _, err := queue.Dispatch(client.Context(), alertJob{Text: "Billing API is down"}); err != nil {
 		t.Fatal(err)
 	}

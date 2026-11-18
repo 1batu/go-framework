@@ -88,7 +88,6 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, re
 		Jobs:        jobs,
 		Cache:       appCache,
 		Databases:   databases(conn, connections),
-		Fake:        options.QueueFake,
 		Logger:      logger,
 		// A job runs without the dispatcher's user, on every connection.
 		Context: func(ctx context.Context) context.Context {
