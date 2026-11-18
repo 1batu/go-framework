@@ -13,6 +13,10 @@
     - [Writing actions](#writing-actions)
     - [Menus](#menus)
     - [Replying to the user](#replying-to-the-user)
+- [Posting to your users' workspaces](#posting-to-your-users-workspaces)
+    - [Distributing your app](#distributing-your-app)
+    - [Adding the app to a workspace](#adding-the-app-to-a-workspace)
+    - [Routing to an installation](#routing-to-an-installation)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -70,7 +74,7 @@ Before you send Slack messages, create a Slack app. The app is the bot that post
 
 To post to any public channel without an invitation, add the `chat:write.public` scope too. Private channels always need the invitation.
 
-Laravel reads the token into `cfg.Slack.BotToken`, from `SLACK_BOT_TOKEN`, or from `SLACK_BOT_USER_OAUTH_TOKEN` when `SLACK_BOT_TOKEN` isn't set. When your messages have buttons or menus, you'll also set `SLACK_SIGNING_SECRET`, as [Receiving interactions](#receiving-interactions) describes.
+Laravel reads the token into `cfg.Slack.BotToken`, from `SLACK_BOT_TOKEN`, or from `SLACK_BOT_USER_OAUTH_TOKEN` when `SLACK_BOT_TOKEN` isn't set. When your messages have buttons or menus, you'll also set `SLACK_SIGNING_SECRET`, as [Receiving interactions](#receiving-interactions) describes. To let other workspaces add your app, you'll set `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` as well, as [Distributing your app](#distributing-your-app) describes.
 
 <a name="routing-notifications"></a>
 ## Routing notifications
@@ -309,6 +313,137 @@ The `*slack.Interaction` replies through a URL that Slack sends with each click,
 
 Slack accepts up to five replies to a click, within 30 minutes of it. To post after that, send a notification.
 
+<a name="posting-to-your-users-workspaces"></a>
+## Posting to your users' workspaces
+
+A platform that notifies its customers, such as with deployment messages in each team's channel, needs its app in each customer's workspace. Each customer adds your app through Slack's OAuth flow, which gives your application a bot token for their workspace.
+
+<a name="distributing-your-app"></a>
+### Distributing your app
+
+1. In your app's settings, open **OAuth & Permissions**. Under **Redirect URLs**, add your callback URL, such as `https://example.com/slack/callback`. It must use HTTPS.
+2. Add the bot token scopes your app needs, such as `chat:write` and `incoming-webhook`. With `incoming-webhook`, the person who adds the app picks a channel on Slack's consent screen.
+3. Open **Manage Distribution** and activate public distribution. Other workspaces can then add your app without a listing in the Slack Marketplace.
+4. Copy the **Client ID** and **Client Secret** from **Basic Information** into `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`.
+
+Laravel reads them into `cfg.Slack.ClientID` and `cfg.Slack.ClientSecret`.
+
+<a name="adding-the-app-to-a-workspace"></a>
+### Adding the app to a workspace
+
+Two handlers add the app: one that sends the customer to Slack, and one that Slack sends them back to. The first stores a random `state` in the [session](session.md), and the second checks it, so another site can't connect its own workspace to your customer's team.
+
+Say each user belongs to a team through a `TeamID` field, and your teams table has a `slack_channel_id` column and a nullable `text` column named `slack_bot_token`. The token posts as your app in the customer's workspace, so [encrypt it](encryption.md#encrypting-model-columns):
+
+```go
+// models/team.go
+type Team struct {
+	ID             int64                    `json:"id"`
+	Name           string                   `json:"name"`
+	SlackChannelID string                   `json:"slack_channel_id"`
+	SlackBotToken  *crypt.Encrypted[string] `json:"-"`
+	CreatedAt      time.Time                `json:"created_at"`
+	UpdatedAt      time.Time                `json:"updated_at"`
+}
+```
+
+`slack.AuthorizeURL` returns the address of Slack's consent screen, with your client ID, the scopes, and the state. After the customer allows the app, `slack.Install` trades the code that Slack sends back for the workspace's bot token and the channel the customer picked. The callback stores both on the team:
+
+```go
+// handlers/slackapp/slackapp.go
+package slackapp
+
+import (
+	"crypto/rand"
+	"net/http"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/slack"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Connect(r *web.Request) *web.Response {
+	state := rand.Text()
+
+	r.Session().Put("slack.state", state)
+
+	return web.Redirect(slack.AuthorizeURL(r, state, "chat:write", "incoming-webhook"))
+}
+
+func Callback(r *web.Request) *web.Response {
+	state, _ := r.Session().Pull("slack.state").(string)
+	if state == "" || state != r.Query("state") {
+		return web.Abort(http.StatusForbidden)
+	}
+
+	code := r.Query("code")
+	if code == "" {
+		return web.Abort(http.StatusBadRequest)
+	}
+
+	installation, err := slack.Install(r, code)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	team, err := model.Find[models.Team](r, r.User[models.User]().TeamID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = model.Update(r, &team, db.Values{
+		"slack_channel_id": installation.Webhook.ChannelID,
+		"slack_bot_token":  installation.BotToken,
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Redirect("/settings/notifications")
+}
+```
+
+When the customer cancels, Slack sends them back with an `error` query parameter instead of a `code`, so the callback responds with a `400`. The `Installation` also holds the workspace's `TeamID` and `TeamName`, which you may store to show the customer which workspace they connected.
+
+Register both handlers in your `web` routes, which provide the session, for signed-in users:
+
+```go
+// routes/web.go
+route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
+	route.Get("/slack/connect", slackapp.Connect)
+	route.Get("/slack/callback", slackapp.Callback)
+})
+```
+
+Then link to the first route with an **Add to Slack** button on your team's settings page:
+
+```html
+<a href="/slack/connect">Add to Slack</a>
+```
+
+<a name="routing-to-an-installation"></a>
+### Routing to an installation
+
+Route each team's notifications with its own token. A route's `Token` replaces `SLACK_BOT_TOKEN` for that route:
+
+```go
+// models/team.go
+func (t Team) SlackRoute() slack.Route {
+	if t.SlackBotToken == nil {
+		return slack.Route{}
+	}
+
+	return slack.Route{Channel: t.SlackChannelID, Token: t.SlackBotToken.Value}
+}
+```
+
+A team that hasn't added the app gets an empty route, so it doesn't receive Slack messages.
+
+Teams often want their messages in another channel later, such as one they pick on your settings page. Store that channel's ID in `slack_channel_id` instead, and ask the team to invite your app to the channel with `/invite @YourApp`. A public channel needs no invitation when the app has the `chat:write.public` scope.
+
 <a name="testing"></a>
 ## Testing
 
@@ -332,3 +467,23 @@ func TestDeployingNotifiesTheTeam(t *testing.T) {
 A message over [Slack's limits](#slacks-limits) fails the test, as it would fail a real send. Besides `AssertSent`, the fake has `AssertSentTimes(count)`, `AssertNothingSent()`, and `Sent()`, which returns each post in order.
 
 The [notification fake](notifications.md#testing) records Slack messages with the rest of each notification too, and `notificationtest.Message[slack.Message](sent)` returns the message that was built. To check the JSON that Slack receives, fake the [HTTP client](http-client.md#testing) instead, and read the body of the request to `slack.com/api/chat.postMessage`.
+
+To test your callback without a real workspace, fake Slack's answer to `slack.com/api/oauth.v2.access` with the [HTTP client fake](http-client.md#testing). Then sign in, store a state in the session with [`WithSession`](session.md#testing), and visit the callback with the same state:
+
+```go
+func TestAddingTheAppStoresTheTeamsChannel(t *testing.T) {
+	api := httpclienttest.New(t).Respond("slack.com/api/oauth.v2.access", httpclienttest.JSON(map[string]any{
+		"ok":               true,
+		"access_token":     "xoxb-test",
+		"incoming_webhook": map[string]any{"channel_id": "C0123ABCDEF"},
+	}))
+	client := tests.New(t, laraveltest.RefreshDatabase, api)
+
+	// Create a team and a user in it...
+
+	client.ActingAs(&user).
+		WithSession(map[string]any{"slack.state": "test-state"}).
+		Get("/slack/callback?state=test-state&code=test-code").
+		AssertRedirect("/settings/notifications")
+}
+```

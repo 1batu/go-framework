@@ -191,6 +191,8 @@ func TestFromEnv(t *testing.T) {
 		"TELNYX_MESSAGING_PROFILE_ID":  "profile-1",
 		"SLACK_BOT_USER_OAUTH_TOKEN":   "xoxb-classic",
 		"SLACK_SIGNING_SECRET":         "shh",
+		"SLACK_CLIENT_ID":              "123.456",
+		"SLACK_CLIENT_SECRET":          "client-secret",
 		"BROADCAST_QUEUE_CONNECTION":   "database",
 		"BROADCAST_QUEUE":              "broadcasts",
 		"REDIS_URL":                    "rediss://app:secret@redis.internal:6380",
@@ -298,7 +300,7 @@ func TestFromEnv(t *testing.T) {
 			Queue:           "sms",
 			Telnyx:          config.Telnyx{Key: "KEY_SDK", MessagingProfileID: "profile-1"},
 		},
-		Slack:   config.Slack{BotToken: "xoxb-classic", SigningSecret: "shh"},
+		Slack:   config.Slack{BotToken: "xoxb-classic", SigningSecret: "shh", ClientID: "123.456", ClientSecret: "client-secret"},
 		Hashing: config.Hashing{Rounds: 10},
 		Social: config.Social{
 			GitHub:          &config.OAuthClient{ClientID: "Iv1.8a61f9b3a7aba766", ClientSecret: "github-secret", RedirectURI: "/login/github/callback"},

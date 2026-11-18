@@ -140,7 +140,8 @@ func client(cfg config.Slack) *httpclient.Client {
 	return httpclient.Timeout(cmp.Or(cfg.Timeout, 10*time.Second))
 }
 
-// A RefusedError is Slack's refusal of a message.
+// A RefusedError is Slack's refusal of a request, such as a message or an
+// installation.
 type RefusedError struct {
 	// Status is the HTTP status Slack answered.
 	Status int
