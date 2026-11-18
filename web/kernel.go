@@ -39,6 +39,7 @@ import (
 	"github.com/laravel/go-framework/process"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/redis"
+	"github.com/laravel/go-framework/sms"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/vite"
@@ -119,6 +120,9 @@ type Kernel struct {
 	// Mailer is the application's mailer. Nil means one of the kernel's own
 	// that logs each email.
 	Mailer *mail.Mailer
+	// SMS is the application's texter. Nil means one of the kernel's own
+	// that logs each text message.
+	SMS *sms.Texter
 	// Queue is the application's queue. Nil means a queue whose jobs run
 	// as they're dispatched.
 	Queue *queue.Queue
@@ -273,6 +277,12 @@ func (a application) Mailer() *mail.Mailer {
 	return a.k.Mailer
 }
 
+func (a application) SMS() *sms.Texter {
+	a.k.init()
+
+	return a.k.SMS
+}
+
 // requestApplication is the application in a request's context, whose URLs
 // start at root, the scheme and host the request arrived at.
 type requestApplication struct {
@@ -369,6 +379,9 @@ func (k *Kernel) init() {
 				ViewContext: k.Context,
 				Logger:      k.logger(),
 			})
+		}
+		if k.SMS == nil {
+			k.SMS, _ = sms.New(sms.Options{Logger: k.logger()})
 		}
 		if k.HTTP == nil {
 			k.HTTP = httpclient.New(httpclient.Options{BasePath: app.BasePath, Logger: k.logger()})

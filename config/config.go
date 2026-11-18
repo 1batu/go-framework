@@ -46,6 +46,7 @@ type Config struct {
 
 	Filesystems Filesystems
 	Mail        Mail
+	SMS         SMS
 	Hashing     Hashing
 	Social      Social
 	Queue       Queue
@@ -292,6 +293,7 @@ func FromEnv(env *Env) *Config {
 
 		Filesystems: filesystemsFromEnv(env),
 		Mail:        mailFromEnv(env, name),
+		SMS:         smsFromEnv(env),
 		Hashing:     hashingFromEnv(env),
 		Social:      socialFromEnv(env),
 		Queue:       queueFromEnv(env),

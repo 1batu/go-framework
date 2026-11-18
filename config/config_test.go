@@ -71,6 +71,7 @@ func TestDefault(t *testing.T) {
 			SES:         config.SES{},
 			SMTP:        config.SMTP{Host: "127.0.0.1", Port: 2525},
 		},
+		SMS:     config.SMS{Sender: "log"},
 		Hashing: config.Hashing{Rounds: 12},
 		Social:  config.Social{MicrosoftTenant: "common"},
 		Queue: config.Queue{
@@ -182,6 +183,12 @@ func TestFromEnv(t *testing.T) {
 		"DB_QUEUE_FAILED_TABLE":        "app_failed_jobs",
 		"MAIL_QUEUE_CONNECTION":        "sync",
 		"MAIL_QUEUE":                   "mail",
+		"SMS_SENDER":                   "Telnyx",
+		"SMS_FROM":                     "+15555550100",
+		"SMS_QUEUE_CONNECTION":         "sync",
+		"SMS_QUEUE":                    "sms",
+		"TELNYX_API_KEY":               "KEY_SDK",
+		"TELNYX_MESSAGING_PROFILE_ID":  "profile-1",
 		"BROADCAST_QUEUE_CONNECTION":   "database",
 		"BROADCAST_QUEUE":              "broadcasts",
 		"REDIS_URL":                    "rediss://app:secret@redis.internal:6380",
@@ -281,6 +288,13 @@ func TestFromEnv(t *testing.T) {
 			SMTP:            config.SMTP{Scheme: "smtps", Host: "smtp.orders.test", Port: 465, Username: "orders", Password: "hunter2", LocalDomain: "orders.test"},
 			QueueConnection: "sync",
 			Queue:           "mail",
+		},
+		SMS: config.SMS{
+			Sender:          "telnyx",
+			From:            "+15555550100",
+			QueueConnection: "sync",
+			Queue:           "sms",
+			Telnyx:          config.Telnyx{Key: "KEY_SDK", MessagingProfileID: "profile-1"},
 		},
 		Hashing: config.Hashing{Rounds: 10},
 		Social: config.Social{
@@ -478,5 +492,13 @@ func TestPathsResolveBeneathTheBasePath(t *testing.T) {
 	}
 	if got, want := app.PublicPath(), filepath.Join("/srv/orders", "public"); got != want {
 		t.Errorf("PublicPath() = %q, want %q", got, want)
+	}
+}
+
+func TestTelnyxKeyWinsOverTelnyxAPIKey(t *testing.T) {
+	cfg := config.FromEnv(config.NewEnv(map[string]string{"TELNYX_KEY": "KEY_OMEGA", "TELNYX_API_KEY": "KEY_SDK"}))
+
+	if cfg.SMS.Telnyx.Key != "KEY_OMEGA" {
+		t.Errorf("the Telnyx key is %q, want TELNYX_KEY's KEY_OMEGA", cfg.SMS.Telnyx.Key)
 	}
 }
