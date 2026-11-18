@@ -437,6 +437,14 @@ client.GetJSON("/api/users").AssertOK().
 	AssertJSONMissingPath("data.0.password")
 ```
 
+A key with dots in it can't be part of a path, because the dots split it. The keys of a `422`'s `errors` object are like this, such as `items.0.quantity`. Check those with `AssertInvalidMessage`, described below. For other keys like these, read the object that holds them with `AssertJSONPathWhere`:
+
+```go
+res.AssertJSONPathWhere("errors", func(errors map[string][]string) bool {
+	return slices.Contains(errors["items.0.quantity"], "The items.0.quantity field must be at least 1.")
+})
+```
+
 `AssertJSON` matches from the top of the body. To find a value anywhere in it, such as one user in a list, use `AssertJSONFragment`. `AssertJSONMissing` checks that the value appears nowhere:
 
 ```go
