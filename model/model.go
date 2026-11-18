@@ -80,6 +80,7 @@
 package model
 
 import (
+	"context"
 	"encoding"
 	"fmt"
 	"reflect"
@@ -321,10 +322,15 @@ func (s *schema) keyOf(v reflect.Value) any {
 	return s.key.Value(v).Interface()
 }
 
-// now is the time a write stamps: UTC, to the second, as the columns that
-// the schema builder's Timestamps creates store it.
-func now() time.Time {
-	return time.Now().UTC().Truncate(time.Second)
+// now returns the current time.
+func now(context.Context) time.Time {
+	return time.Now()
+}
+
+// stampTime is the time a write stamps: now, in UTC, to the second, as the
+// columns that the schema builder's Timestamps creates store it.
+func stampTime(ctx context.Context) time.Time {
+	return now(ctx).UTC().Truncate(time.Second)
 }
 
 // stamp sets a timestamp field to at. With onlyZero, it keeps a time the
