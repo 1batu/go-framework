@@ -186,7 +186,7 @@ func (m OrderShipped) Build() mail.Message {
 }
 ```
 
-`mails/order-shipped` names the email's view, `resources/views/mails/order-shipped.html`, which [Mail views](#mail-views) shows, and `Data` is what the view displays.
+`mails.order-shipped` names the email's view, `resources/views/mails/order-shipped.html`, which [Mail views](#mail-views) shows, and `Data` is what the view displays.
 
 The mailable's fields are what the email needs to know, so the code that sends it fills them in. Build runs when you send, so a field set from the database shows the data as it is then.
 
@@ -201,7 +201,7 @@ The mailable's fields are what the email needs to know, so the code that sends i
 | `ReplyTo` | Addresses that replies go to. |
 | `To`, `CC`, `BCC` | Recipients, added to those the code that sends names. |
 | `Subject` | The subject. |
-| `View` | The name of the view that renders the HTML body, such as `mails/order-shipped`. Laravel generates the text body from it too. |
+| `View` | The name of the view that renders the HTML body, such as `mails.order-shipped`. Laravel generates the text body from it too. |
 | `Data` | What `View` and `TextView` display. |
 | `TextView` | The name of a [`.txt` view](#plain-text-versions) that renders the text body, in place of the generated one. |
 | `HTML` | An HTML body you built yourself, such as with a Markdown renderer, for an email without a `View`. |

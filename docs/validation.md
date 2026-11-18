@@ -433,6 +433,7 @@ package bookings
 import (
 	"time"
 
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
@@ -454,8 +455,8 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	startsOn, _ := time.Parse(time.DateOnly, form.StartsOn)
-	if startsOn.Before(time.Now().Truncate(24 * time.Hour)) {
+	startsOn, _ := time.ParseInLocation(time.DateOnly, form.StartsOn, time.Local)
+	if startsOn.Before(date.Today(r)) {
 		return web.Invalid("starts_on", "The arrival date can't be in the past.")
 	}
 
@@ -932,8 +933,8 @@ package rules
 
 import (
 	"context"
-	"time"
 
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/validation"
 )
@@ -943,7 +944,7 @@ type ValidCoupon struct{}
 func (ValidCoupon) Validate(ctx context.Context, field validation.Field) error {
 	exists, err := db.Table("coupons").
 		Where("code", "=", field.String()).
-		Where("expires_at", ">", time.Now()).
+		Where("expires_at", ">", date.Now(ctx)).
 		Exists(ctx)
 	if err != nil {
 		return err

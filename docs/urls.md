@@ -149,9 +149,9 @@ package commands
 
 import (
 	"context"
-	"time"
 
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/urls"
 )
 
@@ -162,7 +162,7 @@ func (ReportLink) Name() string        { return "reports:link" }
 func (ReportLink) Description() string { return "Print a link to this month's report" }
 
 func (ReportLink) Run(ctx context.Context, c *console.Console) error {
-	link, err := urls.SignedRoute(ctx, "reports.show", "month", time.Now().Format("2006-01"))
+	link, err := urls.SignedRoute(ctx, "reports.show", "month", date.Now(ctx).Format("2006-01"))
 	if err != nil {
 		return err
 	}
