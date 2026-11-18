@@ -98,6 +98,18 @@ The routes in `routes/web.go` are the pages that browsers visit. They run the `w
 
 The routes in `routes/api.go` are stateless. Laravel puts them under the `/api` prefix, so `route.Get("/version", ...)` in that file answers at `/api/version`. They run the `api` middleware group, which is empty by default, and their [errors](errors.md) are always JSON. Leave `API` out of the options when your application has no API.
 
+To put them under another prefix, such as one with a version, set `APIPrefix` beside them in `bootstrap/app.go`:
+
+```go
+Routes: laravel.Routes{
+	Web:       routes.Web,
+	API:       routes.API,
+	APIPrefix: "/api/v1",
+},
+```
+
+The [CORS](#cors) middleware opens `/api/*` either way, so a prefix that starts elsewhere needs its paths listed there too.
+
 Each route function receives your application's [configuration](configuration.md), so you may register some routes only in some environments, such as a page that previews your emails while you work on them:
 
 ```go

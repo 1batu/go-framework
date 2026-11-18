@@ -274,11 +274,14 @@ type Routes struct {
 	// receives the application's configuration, so some routes may be
 	// registered only in some environments.
 	Web func(route *routing.Router, cfg *config.Config)
-	// API registers the stateless routes, under /api. They run the API
-	// middleware and answer errors as JSON. A path under /api that matches
-	// no route answers with a JSON 404. It receives the configuration as
-	// Web does.
+	// API registers the stateless routes, under APIPrefix. They run the
+	// API middleware and answer errors as JSON. A path under the prefix
+	// that matches no route answers with a JSON 404. It receives the
+	// configuration as Web does.
 	API func(route *routing.Router, cfg *config.Config)
+	// APIPrefix is the path the API routes are under, such as /api/v1.
+	// Empty means /api.
+	APIPrefix string
 	// Health is the path of the health check, such as /up. It answers GET
 	// requests with a 200 before any middleware runs, on any host, and logs
 	// them at the debug level. A GET route at the same path could never run,
@@ -397,11 +400,12 @@ func New(options Options) (*App, error) {
 		}
 	}
 	if len(apiRoutes) > 0 {
-		api := router.Prefix("/api").Middleware(m.API...).JSON()
+		prefix := "/" + strings.Trim(cmp.Or(options.Routes.APIPrefix, "/api"), "/")
+		api := router.Prefix(prefix).Middleware(m.API...).JSON()
 		for _, routes := range apiRoutes {
 			routes(api, cfg)
 		}
-		// A path under /api that matches no route is a JSON 404, as the
+		// A path under the prefix that matches no route is a JSON 404, as the
 		// errors of matched API routes are. A fallback of the app's own
 		// comes first.
 		api.Fallback(notFound)

@@ -96,6 +96,16 @@ func TestUnmatchedAPIPathsAnswerWithJSON(t *testing.T) {
 	client.Get("/apiary").AssertNotFound().AssertHeader("Content-Type", "text/html; charset=utf-8")
 }
 
+func TestAPIRoutesMayHaveAPrefixOfTheirOwn(t *testing.T) {
+	r := routes()
+	r.APIPrefix = "api/v1/"
+	client := laraveltest.New(t, laravel.Options{Routes: r})
+
+	client.Post("/api/v1/name", nil).AssertOK().AssertSee("stored")
+	client.Get("/api/v1/missing").AssertNotFound().AssertJSON(map[string]any{"message": "Not Found"})
+	client.Get("/api/name").AssertNotFound().AssertHeader("Content-Type", "text/html; charset=utf-8")
+}
+
 func TestAPIFallbackOfTheAppComesFirst(t *testing.T) {
 	r := routes()
 	register := r.API
