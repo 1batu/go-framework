@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -52,6 +53,51 @@ func TestStreamedDownloadsAndKeyedJSONStreams(t *testing.T) {
 		AssertSee("name\nTaylor\n")
 	c.Get("/keyed").AssertHeader("Content-Type", "application/json").AssertJSON(map[string][]int{"ids": {1, 2}})
 	c.Get("/keyed-empty").AssertJSON(map[string][]int{"ids": {}})
+}
+
+// closeRecorder is a body that records whether it was closed.
+type closeRecorder struct {
+	io.Reader
+	closed bool
+}
+
+func (b *closeRecorder) Close() error {
+	b.closed = true
+
+	return nil
+}
+
+func TestAProxiedResponsePassesOnItsStatusHeadersAndBody(t *testing.T) {
+	body := &closeRecorder{Reader: strings.NewReader("%PDF-1.7 report")}
+	c := client(t, func(r *web.Request) *web.Response {
+		return web.Proxy(&http.Response{
+			StatusCode: http.StatusPartialContent,
+			Header: http.Header{
+				"Content-Type":  {"application/pdf"},
+				"Content-Range": {"bytes 0-14/15"},
+				"Connection":    {"X-Hop"},
+				"X-Hop":         {"one connection"},
+				"Keep-Alive":    {"timeout=5"},
+				"Set-Cookie":    {"tracker=1"},
+			},
+			Body: body,
+		}).WithHeader("Content-Disposition", `attachment; filename="report.pdf"`)
+	})
+
+	res := c.Get("/").AssertStatus(http.StatusPartialContent).
+		AssertHeader("Content-Type", "application/pdf").
+		AssertHeader("Content-Range", "bytes 0-14/15").
+		AssertHeader("Content-Disposition", `attachment; filename="report.pdf"`).
+		AssertSee("%PDF-1.7 report")
+
+	for _, name := range []string{"Connection", "X-Hop", "Keep-Alive", "Set-Cookie"} {
+		if value := res.Header.Get(name); value != "" {
+			t.Errorf("the %s header was passed on as %q", name, value)
+		}
+	}
+	if !body.closed {
+		t.Error("the proxied body wasn't closed")
+	}
 }
 
 func TestAnEventsViewRendersWithTheRequest(t *testing.T) {
