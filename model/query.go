@@ -564,6 +564,31 @@ func (b *Builder[T]) Pluck[V any](ctx context.Context, column string) ([]V, erro
 	return values, err
 }
 
+// Chunk reads the matching models in pages of size, in the query's order,
+// and loads the relationships that With names into each page. Each page
+// skips the models of the pages before it, so a loop that changes or
+// deletes the models it reads, or their order, may skip some: use
+// ChunkByID for those. The models the order leaves tied are ordered by ID,
+// so each page reads the same models every time.
+func (b *Builder[T]) Chunk(ctx context.Context, size int) iter.Seq2[[]T, error] {
+	ctx = b.context(ctx)
+	ordered := b.OrderBy(b.schema.key.Column)
+	return func(yield func([]T, error) bool) {
+		for page := 0; ; page++ {
+			models, err := ordered.get(ctx, ordered.query.Offset(page*size).Limit(size))
+			if err == nil && len(models) == 0 {
+				return
+			}
+			if err == nil {
+				err = ordered.loadAll(ctx, models)
+			}
+			if !yield(models, err) || err != nil || len(models) < size {
+				return
+			}
+		}
+	}
+}
+
 // ChunkByID reads the matching models in pages of size, ordered by ID, as
 // [db.Query.ChunkByID] does, so the loop may change or delete them.
 // Each page loads the relationships that With names.

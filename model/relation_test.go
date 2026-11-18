@@ -549,6 +549,44 @@ func TestLoadLoadsIntoModelsYouHave(t *testing.T) {
 	})
 }
 
+func TestChunkReadsPagesInTheQuerysOrder(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+
+		var pages [][]string
+		var loaded []int
+		for articles, err := range model.Query[Article]().With("comments").OrderByDesc("user_id").Chunk(ctx, 2) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			page := make([]string, len(articles))
+			for i, article := range articles {
+				page[i] = article.Title
+				loaded = append(loaded, len(article.Comments))
+			}
+			pages = append(pages, page)
+		}
+		if diff := cmp.Diff([][]string{{"Guest", "Hello"}, {"Second"}}, pages); diff != "" {
+			t.Errorf("pages differ (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]int{1, 3, 0}, loaded); diff != "" {
+			t.Errorf("each page's loaded comments differ (-want +got):\n%s", diff)
+		}
+
+		pages = nil
+		for articles, err := range model.Query[Article]().Chunk(ctx, 3) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages = append(pages, names(articles, articleTitle))
+		}
+		if len(pages) != 1 || len(pages[0]) != 3 {
+			t.Errorf("a query of three articles in pages of three read %v, want one page", pages)
+		}
+	})
+}
+
 func TestReplicateLeavesOutRelationshipsAndCounts(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())

@@ -337,6 +337,8 @@ func DeleteUnvotedPosts(ctx context.Context) error {
 
 `LazyByID` reads the same pages and yields one model at a time, as in `for post, err := range unvoted.LazyByID(ctx, 100)`.
 
+`Chunk` reads pages in the query's own order, such as the most popular posts first. Each page skips the posts of the pages before it, so a loop that deletes posts, or changes the columns the query filters or orders by, would skip some. Use `ChunkByID` for those. Each of these loads the query's [relationships](model-relationships.md#eager-loading) into every page.
+
 <a name="finding-a-model-from-a-route"></a>
 ## Finding a model from a route
 
