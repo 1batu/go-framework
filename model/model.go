@@ -277,17 +277,22 @@ func (s *schema) check(column string) {
 
 // column checks a column a read names and qualifies it with the table, so
 // it stays unambiguous after a join. A column of another table, such as
-// users.name, is left as it is.
+// users.name, is left as it is. A JSON path, as in options->language, is
+// checked by its column.
 func (s *schema) column(column string) string {
-	table, name, qualified := strings.Cut(column, ".")
+	column, path, json := strings.Cut(column, "->")
+	if json {
+		path = "->" + path
+	}
+	table, name, qualified := strings.Cut(strings.TrimSpace(column), ".")
 	if !qualified {
 		name = table
 	} else if table != s.table {
-		return column
+		return column + path
 	}
 	s.check(name)
 
-	return s.table + "." + name
+	return s.table + "." + name + path
 }
 
 // parseKey converts a key from a URL to the type of the ID field. It

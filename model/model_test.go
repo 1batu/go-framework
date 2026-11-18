@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -182,6 +183,112 @@ func TestQueriesReturnModels(t *testing.T) {
 			t.Errorf("no posts encoded as %s, want []", encoded)
 		}
 	})
+}
+
+func TestModelQueriesHaveTheQueryBuildersClauses(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		if _, err := db.Table("modeltest_posts").On(conn).Where("title", "=", "Popular").Update(ctx, db.Values{"published_at": published.AddDate(-1, 0, 0)}); err != nil {
+			t.Fatal(err)
+		}
+
+		for name, test := range map[string]struct {
+			query *model.Builder[Post]
+			want  []string
+		}{
+			"WhereYear":  {model.Query[Post]().WhereYear("published_at", "=", 2026), []string{"Hello"}},
+			"WhereMonth": {model.Query[Post]().WhereMonth("published_at", "=", 11), []string{"Hello", "Popular"}},
+			"WhereDay":   {model.Query[Post]().WhereDay("published_at", "<>", 11), []string{"Hello", "Popular"}},
+			"WhereDate":  {model.Query[Post]().WhereDate("published_at", "<", "2026-01-01"), []string{"Popular"}},
+			"WhereTime":  {model.Query[Post]().WhereTime("published_at", "=", "12:00:00"), []string{"Hello", "Popular"}},
+			"Union": {
+				model.Query[Post]().Where("votes", ">", 400).Union(model.Query[Post]().Where("title", "=", "Hello")).OrderBy("title"),
+				[]string{"Draft", "Hello"},
+			},
+			"UnionAll": {
+				model.Query[Post]().Where("votes", ">", 400).UnionAll(model.Query[Post]().Where("votes", ">", 400)),
+				[]string{"Draft", "Draft"},
+			},
+			"LimitPer": {
+				model.Query[Post]().OrderByDesc("votes").Limit(1).LimitPer("status"),
+				[]string{"Draft"},
+			},
+			"Distinct": {
+				model.Query[Post]().Join("modeltest_posts as others", "others.votes", ">=", "votes").Distinct().OrderBy("title"),
+				[]string{"Draft", "Hello", "Popular"},
+			},
+			"GroupBy": {
+				model.Query[Post]().
+					Join("modeltest_posts as others", "others.votes", ">=", "votes").
+					GroupBy("id", "title", "slug", "body", "votes", "status", "published_at", "created_at", "updated_at").
+					HavingRaw("count(*) >= ?", 2).
+					OrderBy("title"),
+				[]string{"Hello", "Popular"},
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				posts, err := test.query.Get(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := titles(posts)
+				if name != "Union" && name != "Distinct" && name != "GroupBy" {
+					slices.Sort(got)
+				}
+				if diff := cmp.Diff(test.want, got); diff != "" {
+					t.Errorf("titles differ (-want +got):\n%s", diff)
+				}
+			})
+		}
+	})
+}
+
+func TestModelQueryClausesCheckAndQualifyTheirColumns(t *testing.T) {
+	conn, err := db.Open(db.Config{URL: "postgres://127.0.0.1:1/omega"}, postgres.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := conn.Context(t.Context())
+	search := db.FullText{Columns: []string{"title", "body"}, Terms: "laravel"}
+
+	for name, test := range map[string]struct {
+		query *model.Builder[Post]
+		want  string
+	}{
+		"WhereJSONContains":      {model.Query[Post]().WhereJSONContains("body->tags", "go"), `"modeltest_posts"."body"`},
+		"WhereJSONLength":        {model.Query[Post]().WhereJSONLength("body->tags", ">", 1), `jsonb_array_length(("modeltest_posts"."body"::jsonb->'tags')) > $1`},
+		"WhereJSONDoesntContain": {model.Query[Post]().WhereJSONDoesntContain("body", "go"), `"modeltest_posts"."body"`},
+		"OrderByJSONPath":        {model.Query[Post]().OrderBy("body->rank"), `order by ("modeltest_posts"."body"::jsonb->'rank') asc`},
+		"WhereFullText":          {model.Query[Post]().WhereFullText(search).OrderByRelevance(search), `"modeltest_posts"."title"`},
+		"OrderByVectorDistance":  {model.Query[Post]().OrderByVectorDistance("body", db.Vector{1, 0}), `"modeltest_posts"."body"`},
+		"GroupBy":                {model.Query[Post]().GroupBy("id"), `group by "modeltest_posts"."id"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sql, _, err := test.query.ToSQL(ctx)
+			if !strings.Contains(sql, test.want) {
+				t.Errorf("the query is %s (%v), want it to contain %s", sql, err, test.want)
+			}
+		})
+	}
+
+	want := `model: Post has no column "titel": its columns are id, title, slug, body, votes, status, published_at, created_at, updated_at`
+	for name, use := range map[string]func(){
+		"WhereJSONContains": func() { model.Query[Post]().WhereJSONContains("titel->tags", "go") },
+		"WhereFullText":     func() { model.Query[Post]().WhereFullText(db.FullText{Columns: []string{"titel"}}) },
+		"WhereDate":         func() { model.Query[Post]().WhereDate("titel", "=", "2026-01-01") },
+		"LimitPer":          func() { model.Query[Post]().LimitPer("titel") },
+		"GroupBy":           func() { model.Query[Post]().GroupBy("id", "titel") },
+		"WhereVector":       func() { model.Query[Post]().WhereVectorSimilarTo("titel", db.Vector{1}, 0.5) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if got := fmt.Sprint(recover()); got != want {
+					t.Errorf("panicked with %q, want %q", got, want)
+				}
+			}()
+			use()
+		})
+	}
 }
 
 func TestMissingAndAmbiguousModelsAreErrors(t *testing.T) {

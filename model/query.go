@@ -6,6 +6,7 @@ import (
 	"iter"
 	"maps"
 	"reflect"
+	"strings"
 
 	"github.com/laravel/go-framework/db"
 )
@@ -31,6 +32,9 @@ type Builder[T any] struct {
 	conn    *db.DB
 	query   *db.Query
 	loading loading
+	// unioned reports whether the query has a union, whose order names the
+	// columns without the table.
+	unioned bool
 }
 
 // Query starts a query on T's table:
@@ -141,6 +145,93 @@ func (b *Builder[T]) WhereColumn(first, operator, second string) *Builder[T] {
 	return b.with(b.query.WhereColumn(b.schema.column(first), operator, b.schema.column(second)))
 }
 
+// WhereDate adds a condition on the date part of a date and time column,
+// such as WhereDate("created_at", "=", "2026-10-31"), as
+// [db.Query.WhereDate] does.
+func (b *Builder[T]) WhereDate(column, operator string, value any) *Builder[T] {
+	return b.with(b.query.WhereDate(b.schema.column(column), operator, value))
+}
+
+// WhereTime adds a condition on the time of day of a date and time column,
+// such as WhereTime("created_at", ">=", "17:00:00").
+func (b *Builder[T]) WhereTime(column, operator string, value any) *Builder[T] {
+	return b.with(b.query.WhereTime(b.schema.column(column), operator, value))
+}
+
+// WhereYear adds a condition on the year of a date column.
+func (b *Builder[T]) WhereYear(column, operator string, year int) *Builder[T] {
+	return b.with(b.query.WhereYear(b.schema.column(column), operator, year))
+}
+
+// WhereMonth adds a condition on the month of a date column, from 1 for
+// January to 12.
+func (b *Builder[T]) WhereMonth(column, operator string, month int) *Builder[T] {
+	return b.with(b.query.WhereMonth(b.schema.column(column), operator, month))
+}
+
+// WhereDay adds a condition on the day of the month of a date column.
+func (b *Builder[T]) WhereDay(column, operator string, day int) *Builder[T] {
+	return b.with(b.query.WhereDay(b.schema.column(column), operator, day))
+}
+
+// WhereJSONContains adds a condition that the JSON document in column, or
+// at its path, contains value, as [db.Query.WhereJSONContains] does:
+//
+//	model.Query[User]().WhereJSONContains("options->languages", "en")
+func (b *Builder[T]) WhereJSONContains(column string, value any) *Builder[T] {
+	return b.with(b.query.WhereJSONContains(b.schema.column(column), value))
+}
+
+// WhereJSONDoesntContain adds a condition that the JSON document in column,
+// or at its path, doesn't contain value.
+func (b *Builder[T]) WhereJSONDoesntContain(column string, value any) *Builder[T] {
+	return b.with(b.query.WhereJSONDoesntContain(b.schema.column(column), value))
+}
+
+// WhereJSONLength adds a condition on the length of the JSON array in
+// column, or at its path, such as WhereJSONLength("options->languages", ">",
+// 1).
+func (b *Builder[T]) WhereJSONLength(column, operator string, length int) *Builder[T] {
+	return b.with(b.query.WhereJSONLength(b.schema.column(column), operator, length))
+}
+
+// WhereFullText adds a condition that the search's columns match its terms,
+// as [db.Query.WhereFullText] does.
+func (b *Builder[T]) WhereFullText(search db.FullText) *Builder[T] {
+	return b.with(b.query.WhereFullText(b.schema.search(search)))
+}
+
+// OrderByRelevance sorts the models by how well they match the search,
+// best first.
+func (b *Builder[T]) OrderByRelevance(search db.FullText) *Builder[T] {
+	return b.with(b.query.OrderByRelevance(b.schema.search(search)))
+}
+
+// search checks the columns of a full-text search and qualifies them with
+// the table.
+func (s *schema) search(search db.FullText) db.FullText {
+	columns := make([]string, len(search.Columns))
+	for i, column := range search.Columns {
+		columns[i] = s.column(column)
+	}
+	search.Columns = columns
+
+	return search
+}
+
+// WhereVectorSimilarTo keeps the models whose vector column has a cosine
+// similarity of at least minSimilarity to the embedding, most similar
+// first, as [db.Query.WhereVectorSimilarTo] does.
+func (b *Builder[T]) WhereVectorSimilarTo(column string, embedding db.Vector, minSimilarity float64) *Builder[T] {
+	return b.with(b.query.WhereVectorSimilarTo(b.schema.column(column), embedding, minSimilarity))
+}
+
+// OrderByVectorDistance sorts the models by the cosine distance between
+// their vector column and the embedding, nearest first.
+func (b *Builder[T]) OrderByVectorDistance(column string, embedding db.Vector) *Builder[T] {
+	return b.with(b.query.OrderByVectorDistance(b.schema.column(column), embedding))
+}
+
 // WhereRaw adds a raw condition, joined with and. Its columns aren't
 // checked.
 func (b *Builder[T]) WhereRaw(sql string, args ...any) *Builder[T] {
@@ -163,15 +254,75 @@ func (b *Builder[T]) LeftJoin(table, first, operator, second string) *Builder[T]
 	return b.with(b.query.LeftJoin(table, b.schema.column(first), operator, b.schema.column(second)))
 }
 
+// Distinct reads each model once, for a query whose joins match a model
+// more than once.
+func (b *Builder[T]) Distinct() *Builder[T] {
+	return b.with(b.query.Distinct())
+}
+
+// GroupBy groups the rows by the columns, for a HavingRaw condition on
+// each model's joined rows:
+//
+//	model.Query[Post]().
+//		Join("comments", "comments.post_id", "=", "id").
+//		GroupBy("id").
+//		HavingRaw("count(*) > ?", 10)
+func (b *Builder[T]) GroupBy(columns ...string) *Builder[T] {
+	checked := make([]string, len(columns))
+	for i, column := range columns {
+		checked[i] = b.schema.column(column)
+	}
+
+	return b.with(b.query.GroupBy(checked...))
+}
+
+// HavingRaw adds a raw condition on the groups. Its columns aren't
+// checked.
+func (b *Builder[T]) HavingRaw(sql string, args ...any) *Builder[T] {
+	return b.with(b.query.HavingRaw(sql, args...))
+}
+
+// Union adds the models of another query that this one doesn't already
+// have, as [db.Query.Union] does. The query's order, limit, and offset
+// apply to all the models, so add the order after Union:
+//
+//	model.Query[Post]().Where("votes", ">", 100).Union(model.Query[Post]().Where("featured", "=", true)).Latest("id")
+func (b *Builder[T]) Union(other *Builder[T]) *Builder[T] {
+	c := b.with(b.query.Union(other.query))
+	c.unioned = true
+
+	return c
+}
+
+// UnionAll adds the models of another query, keeping the ones both have.
+func (b *Builder[T]) UnionAll(other *Builder[T]) *Builder[T] {
+	c := b.with(b.query.UnionAll(other.query))
+	c.unioned = true
+
+	return c
+}
+
 // OrderBy sorts the models by the column, smallest first. Each later
 // OrderBy sorts the models the earlier ones leave tied.
 func (b *Builder[T]) OrderBy(column string) *Builder[T] {
-	return b.with(b.query.OrderBy(b.schema.column(column)))
+	return b.with(b.query.OrderBy(b.orderColumn(column)))
 }
 
 // OrderByDesc sorts the models by the column, largest first.
 func (b *Builder[T]) OrderByDesc(column string) *Builder[T] {
-	return b.with(b.query.OrderByDesc(b.schema.column(column)))
+	return b.with(b.query.OrderByDesc(b.orderColumn(column)))
+}
+
+// orderColumn checks a column an order names, and qualifies it with the
+// table unless the query has a union, whose order applies to the rows of
+// every query in it.
+func (b *Builder[T]) orderColumn(column string) string {
+	qualified := b.schema.column(column)
+	if !b.unioned {
+		return qualified
+	}
+
+	return strings.TrimPrefix(qualified, b.schema.table+".")
 }
 
 // OrderByRaw sorts the models by raw SQL.
@@ -197,6 +348,15 @@ func (b *Builder[T]) Limit(n int) *Builder[T] {
 // Offset skips the first n models.
 func (b *Builder[T]) Offset(n int) *Builder[T] {
 	return b.with(b.query.Offset(n))
+}
+
+// LimitPer applies Limit and Offset to each group of models with the same
+// value in column, as [db.Query.LimitPer] does, so this reads each user's
+// three newest posts:
+//
+//	model.Query[Post]().WhereIn("user_id", ids).Latest("id").Limit(3).LimitPer("user_id")
+func (b *Builder[T]) LimitPer(column string) *Builder[T] {
+	return b.with(b.query.LimitPer(b.schema.column(column)))
 }
 
 // LockForUpdate locks the rows it reads until the transaction ends, as

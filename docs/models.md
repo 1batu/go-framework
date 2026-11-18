@@ -181,7 +181,17 @@ To handle a missing row yourself, such as in code that skips a post someone dele
 titles, err := model.Query[models.Post]().OrderBy("title").Pluck[string](r, "title")
 ```
 
-A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to group rows, or to map them into another type, start with [`db.Table`](queries.md) instead.
+A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to total rows by group, or to map them into another type, start with [`db.Table`](queries.md) instead.
+
+A model query with a `Union` orders all of its models together, so name the order after the union. Its columns then name the model's own, without a table:
+
+```go
+posts, err := model.Query[models.Post]().
+	Where("votes", ">", 100).
+	Union(model.Query[models.Post]().WhereNull("published_at")).
+	Latest("id").
+	Get(r)
+```
 
 Like the query builder's queries, a model query is a value. Each clause returns a new query, so you may keep one and build several queries from it.
 
