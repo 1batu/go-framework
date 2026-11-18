@@ -5,6 +5,9 @@
     - [Belongs to](#belongs-to)
     - [Has one and has many](#has-one-and-has-many)
     - [Belongs to many](#belongs-to-many)
+    - [Has one of many](#has-one-of-many)
+    - [Filtered relationships](#filtered-relationships)
+    - [Has one through and has many through](#has-many-through)
 - [Eager loading](#eager-loading)
     - [Nested eager loading](#nested-eager-loading)
     - [Constraining eager loads](#constraining-eager-loads)
@@ -114,6 +117,8 @@ Tag a field with the kind of relationship, and give it the matching type:
 | `model:"morph_many,name=commentable"` | `[]Comment` | The models whose type and key columns refer to this one |
 | `model:"morph_to_many,name=taggable"` | `[]Tag` | The models a polymorphic join table links to this one |
 | `model:"morphed_by_many,name=taggable"` | `[]Post` | The models of one type that a polymorphic join table links to this one |
+| `model:"has_one_through,through=car.owner"` | `*Owner` | The model that another model's relationship holds, through this one's relationship to that model |
+| `model:"has_many_through,through=environments.deployments"` | `[]Deployment` | The models that other models' relationships hold, through this one's relationship to those models |
 
 The `morph` kinds are [polymorphic relationships](#polymorphic-relationships), which refer to more than one kind of model, such as a comment on either a post or a video.
 
@@ -238,6 +243,142 @@ To use other names, pass the options:
 ```go
 Roles []Role `json:"roles,omitzero" model:"belongs_to_many,table=role_user,parent_column=member_id,related_column=role_id"`
 ```
+
+<a name="has-one-of-many"></a>
+### Has one of many
+
+Sometimes a model has many related models, but you often need only one of them, such as a user's latest order. Declare a `has_one` field with the `of_many` option, next to the `has_many`:
+
+```go
+// models/user.go
+type User struct {
+	ID int64 `json:"id"`
+	// ...
+
+	Orders      []Order `json:"orders,omitzero" model:"has_many"`
+	LatestOrder *Order  `json:"latest_order,omitzero" model:"has_one,of_many=latest"`
+}
+```
+
+`LatestOrder` holds the order with the largest ID, and `of_many=oldest` picks the smallest. To pick by another column, name it after `max:` or `min:`. These pick the most recently placed order and the most expensive one:
+
+```go
+LatestOrder  *Order `json:"latest_order,omitzero" model:"has_one,of_many=max:placed_at"`
+LargestOrder *Order `json:"largest_order,omitzero" model:"has_one,of_many=max:price"`
+```
+
+When two orders share the largest price, the one with the larger ID wins, and `min:` breaks ties toward the smaller ID. Orders whose column is NULL are never picked. A `morph_one` and a [`has_one_through`](#has-many-through) relationship take `of_many` too.
+
+The relationship works like any `has_one`. You may load it with `With`, count it, query it with `model.Related`, and filter by it with `WhereHas`. A condition applies to the order the relationship picked, so this finds the users whose latest order is still pending, not the users with any pending order:
+
+```go
+waiting, err := model.Query[models.User]().
+	WhereHas("latest_order", func(q *model.Builder[models.Order]) *model.Builder[models.Order] {
+		return q.Where("status", "=", "pending")
+	}).
+	With("latest_order").
+	Get(r)
+```
+
+The same goes for [constrained eager loads](#constraining-eager-loads): `WithQuery("latest_order", ...)` loads the latest order only when it meets the clauses. To declare the latest order that meets a condition, such as the latest paid order, give the relationship a [`scope`](#filtered-relationships), which applies before the pick.
+
+Each query picks the order for every user at once, with a window function, so loading the latest orders of 25 users is one query.
+
+<a name="filtered-relationships"></a>
+### Filtered relationships
+
+Some relationships hold only some of the related rows, such as a user's published posts or the roles a user administers. Write a method of the related model that adds the conditions, shaped like a [scope](models.md#scopes), and name it in the relationship's `scope` option:
+
+```go
+// models/post.go
+func (Post) Published(q *model.Builder[Post]) *model.Builder[Post] {
+	return q.WhereNotNull("published_at")
+}
+```
+
+```go
+// models/user.go
+type User struct {
+	ID int64 `json:"id"`
+	// ...
+
+	Posts          []Post `json:"posts,omitzero" model:"has_many"`
+	PublishedPosts []Post `json:"published_posts,omitzero" model:"has_many,scope=Published"`
+}
+```
+
+`PublishedPosts` works like any `has_many`. `model.Related[models.Post](&user, "published_posts")` queries only the published posts, and `With`, `WithCount`, `Has`, `WhereHas`, `DoesntHave`, and the [aggregates](#sums-extremes-averages-and-existence) read only them. This lists the users who have published a post, with their published posts:
+
+```go
+authors, err := model.Query[models.User]().Has("published_posts").With("published_posts").Get(r)
+```
+
+A method named in a tag that doesn't exist, or doesn't take and return the related model's builder, panics the first time the relationship is used, naming the method it expects. Every relationship tag takes `scope`, except `morph_to`.
+
+A `belongs_to_many` scope may name the columns of the join table. These are the roles whose `role_user` row holds the level `admin`:
+
+```go
+// models/role.go
+func (Role) Administered(q *model.Builder[Role]) *model.Builder[Role] {
+	return q.Where("role_user.level", "=", "admin")
+}
+```
+
+```go
+AdminRoles []Role `json:"admin_roles,omitzero" model:"belongs_to_many,table=role_user,scope=Administered"`
+```
+
+`model.Detach`, `Sync`, `Toggle`, and `UpdateJoinRow` through a filtered `belongs_to_many` touch only the join rows of the roles the scope keeps, so `model.Sync(r, &user, "admin_roles", form.RoleIDs)` leaves the user's other roles alone.
+
+A write through a filtered relationship doesn't set the columns its scope compares. `model.CreateRelated(r, &user, "published_posts", &post)` creates a draft until you set its `PublishedAt`, and `model.Attach(r, &user, "admin_roles", role.ID)` inserts a join row whose `level` is the column's default. Set those columns yourself, as with `model.AttachWith(r, &user, "admin_roles", map[int64]db.Values{role.ID: {"level": "admin"}})`.
+
+The scope applies wherever the relationship does. `model:"has_one,of_many=latest,scope=Published"` holds the latest published post, and a [through relationship](#has-many-through) such as `model:"has_many_through,through=published_posts.comments"` reads only the comments on published posts.
+
+<a name="has-many-through"></a>
+### Has one through and has many through
+
+A through relationship reaches distant rows through an intermediate model. Say a project has many environments, and each environment has many deployments. A project has no column that deployments refer to, but its deployments are the deployments of its environments:
+
+```go
+// models/project.go
+type Project struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+
+	Environments []Environment `json:"environments,omitzero" model:"has_many"`
+	Deployments  []Deployment  `json:"deployments,omitzero" model:"has_many_through,through=environments.deployments"`
+}
+```
+
+```go
+// models/environment.go
+type Environment struct {
+	ID        int64  `json:"id"`
+	ProjectID int64  `json:"project_id"`
+	Name      string `json:"name"`
+
+	Deployments []Deployment `json:"deployments,omitzero" model:"has_many"`
+}
+```
+
+The `through` option names two relationships, joined by a dot: this model's relationship to the intermediate model, then the intermediate model's relationship to the related model. Each may be a `has_one`, `has_many`, `morph_one`, or `morph_many` without `of_many`, and the keys and columns come from them, so a through relationship takes no key or column options. It does take [`scope`](#filtered-relationships), and `has_one_through` takes [`of_many`](#has-one-of-many). The first relationship's scope applies to the intermediate rows, so `through=production_environments.deployments` reads the deployments of the environments that scope keeps.
+
+`has_one_through` works the same way when there's at most one related row, such as a mechanic's car's owner, where a mechanic has one car and a car has one owner. To pick one of many rows through the intermediate model, such as a project's latest deployment in any environment, give the through relationship `of_many` itself:
+
+```go
+CarOwner         *Owner      `json:"car_owner,omitzero" model:"has_one_through,through=car.owner"`
+LatestDeployment *Deployment `json:"latest_deployment,omitzero" model:"has_one_through,through=environments.deployments,of_many=latest"`
+```
+
+A through relationship reads like a `has_many` or `has_one`: `With`, `WithCount`, `Has`, `WhereHas`, and `model.Related` work with it. Its query joins the intermediate table, so you may filter by that table's columns. These are the project's production deployments:
+
+```go
+deployments, err := model.Related[models.Deployment](&project, "deployments").
+	Where("environments.name", "=", "production").
+	Get(r)
+```
+
+A through relationship only reads, since it can't choose which environment a new deployment belongs to. Create a deployment through its environment, as in `model.CreateRelated(r, &environment, "deployments", &deployment)`. `model.CreateRelated` and `model.Relate` through `deployments` panic, naming `Environment`'s `deployments` relationship.
 
 <a name="eager-loading"></a>
 ## Eager loading

@@ -298,7 +298,7 @@ func (s *schema) loadRelation(ctx context.Context, models []reflect.Value, g *gr
 	rows := reflect.New(reflect.SliceOf(related.rowType(r.related, parentField))).Elem()
 	nested := loading{loads: g.nested}
 	if keys := keysOf(models, local); len(keys) > 0 {
-		q := r.base(s, related).
+		q := r.rows(s, related, keys).
 			Select(append(r.columns(s, related), k.remote+" as laravel_parent")...).
 			WhereIn(k.remote, keys).
 			LimitPer(k.remote)
@@ -359,7 +359,7 @@ func (s *schema) loadCount(ctx context.Context, models []reflect.Value, c load) 
 
 	counts := map[string]int{}
 	if keys := keysOf(models, local); len(keys) > 0 {
-		q := r.base(s, related).WhereIn(k.remote, keys)
+		q := r.rows(s, related, keys).WhereIn(k.remote, keys)
 		if c.query != nil {
 			q, _ = c.query(q)
 		}

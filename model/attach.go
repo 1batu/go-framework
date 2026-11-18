@@ -76,7 +76,12 @@ func Detach[T, K any](ctx context.Context, m *T, relation string, keys ...K) (in
 		return 0, err
 	}
 
-	return join.rows().WhereIn(join.relatedColumn, keys).Delete(ctx)
+	rows, err := join.held(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	return rows.WhereIn(join.relatedColumn, keys).Delete(ctx)
 }
 
 // Changes are the keys that [Sync] or [Toggle] linked and unlinked.
@@ -186,9 +191,12 @@ func relink[T, K any](ctx context.Context, m *T, relation, operation string, cha
 
 	var changes Changes[K]
 	err = db.Transaction(ctx, func(ctx context.Context) error {
-		var linked []K
-		err := join.rows().OrderBy(join.relatedColumn).Pluck(ctx, join.relatedColumn, &linked)
+		rows, err := join.held(ctx)
 		if err != nil {
+			return err
+		}
+		var linked []K
+		if err := rows.OrderBy(join.relatedColumn).Pluck(ctx, join.relatedColumn, &linked); err != nil {
 			return err
 		}
 		var kept []K
@@ -230,6 +238,11 @@ type join struct {
 	// createdAt and updatedAt are the timestamp columns that the
 	// relationship's join row declares, or empty.
 	createdAt, updatedAt string
+	// scoped is a query of the related models of a relationship with a
+	// scope, whose join rows its writes may change, or nil.
+	scoped *db.Query
+	// relatedKey is the related table's key column.
+	relatedKey string
 }
 
 // joinFor returns the join table of r, a belongs_to_many relationship of
@@ -300,9 +313,29 @@ func (j join) update(ctx context.Context, key any, values db.Values) error {
 		values = maps.Clone(values)
 		values[j.updatedAt] = stampTime(ctx)
 	}
-	_, err := j.rows().Where(j.relatedColumn, "=", key).Update(ctx, values)
+	rows, err := j.held(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = rows.Where(j.relatedColumn, "=", key).Update(ctx, values)
 
 	return err
+}
+
+// held starts a query of the join rows that the model's relationship
+// holds: every join row of the model, or with a scope, the rows of the
+// related models it keeps. MySQL can't write a table that a subquery of
+// the write reads, so it reads their keys first.
+func (j join) held(ctx context.Context) (*db.Query, error) {
+	if j.scoped == nil {
+		return j.rows(), nil
+	}
+	var keys []any
+	if err := j.scoped.Pluck(ctx, j.relatedKey, &keys); err != nil {
+		return nil, err
+	}
+
+	return j.rows().WhereIn(j.relatedColumn, keys), nil
 }
 
 // rows starts a query of the model's join rows.
@@ -361,5 +394,12 @@ func joinOf[T any](m *T, relation, operation string) (join, error) {
 		return join{}, err
 	}
 
-	return r.joinFor(s, schemaFor(r.related), s.keyOf(v)), nil
+	related := schemaFor(r.related)
+	j := r.joinFor(s, related, s.keyOf(v))
+	if r.scope != "" {
+		j.scoped = r.rows(s, related, nil).Where(r.keys(s, related).remote, "=", j.key)
+		j.relatedKey = related.table + "." + related.key.Column
+	}
+
+	return j, nil
 }

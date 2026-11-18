@@ -34,39 +34,70 @@ type relation struct {
 	// model's morph_to relationship, or the prefix of a join table's type
 	// and key columns, such as commentable.
 	morph string
+	// owner is the name of the model whose field this is.
+	owner string
+	// scope is the scope option: the related model's method that keeps the
+	// related rows the relationship holds, or "".
+	scope string
+	// ofMany is how a has_one, morph_one, or has_one_through relationship
+	// picks one of many related rows, or nil.
+	ofMany *ofMany
+	// through is a through relationship's relationships: this model's to
+	// the intermediate model, then the intermediate model's to the related
+	// model.
+	through []string
+}
+
+// ofMany is the related row that a relationship's of_many option picks:
+// the one with the largest value of column, or with desc false, the
+// smallest, with ties broken by the key in the same direction. An empty
+// column picks by the key.
+type ofMany struct {
+	column string
+	desc   bool
 }
 
 type relationKind string
 
 const (
-	belongsTo     relationKind = "belongs_to"
-	hasOne        relationKind = "has_one"
-	hasMany       relationKind = "has_many"
-	belongsToMany relationKind = "belongs_to_many"
-	morphTo       relationKind = "morph_to"
-	morphOne      relationKind = "morph_one"
-	morphMany     relationKind = "morph_many"
-	morphToMany   relationKind = "morph_to_many"
-	morphedByMany relationKind = "morphed_by_many"
+	belongsTo      relationKind = "belongs_to"
+	hasOne         relationKind = "has_one"
+	hasMany        relationKind = "has_many"
+	belongsToMany  relationKind = "belongs_to_many"
+	morphTo        relationKind = "morph_to"
+	morphOne       relationKind = "morph_one"
+	morphMany      relationKind = "morph_many"
+	morphToMany    relationKind = "morph_to_many"
+	morphedByMany  relationKind = "morphed_by_many"
+	hasOneThrough  relationKind = "has_one_through"
+	hasManyThrough relationKind = "has_many_through"
 )
 
 // tagOptions are the tag options each kind takes, as in
 // model:"belongs_to,foreign_key=author_id".
 var tagOptions = map[relationKind][]string{
-	belongsTo:     {"foreign_key", "owner_key"},
-	hasOne:        {"foreign_key", "local_key"},
-	hasMany:       {"foreign_key", "local_key"},
-	belongsToMany: {"table", "parent_column", "related_column"},
-	morphTo:       {},
-	morphOne:      {"name", "local_key"},
-	morphMany:     {"name", "local_key"},
-	morphToMany:   {"name", "table", "related_column"},
-	morphedByMany: {"name", "table", "parent_column"},
+	belongsTo:      {"foreign_key", "owner_key", "scope"},
+	hasOne:         {"foreign_key", "local_key", "of_many", "scope"},
+	hasMany:        {"foreign_key", "local_key", "scope"},
+	belongsToMany:  {"table", "parent_column", "related_column", "scope"},
+	morphTo:        {},
+	morphOne:       {"name", "local_key", "of_many", "scope"},
+	morphMany:      {"name", "local_key", "scope"},
+	morphToMany:    {"name", "table", "related_column", "scope"},
+	morphedByMany:  {"name", "table", "parent_column", "scope"},
+	hasOneThrough:  {"through", "of_many", "scope"},
+	hasManyThrough: {"through", "scope"},
 }
 
 // joined reports whether the kind links its models through a join table.
 func (k relationKind) joined() bool {
 	return k == belongsToMany || k == morphToMany || k == morphedByMany
+}
+
+// isThrough reports whether the kind reaches its models through another
+// model.
+func (k relationKind) isThrough() bool {
+	return k == hasOneThrough || k == hasManyThrough
 }
 
 // relationsOf reads the fields of t that have a model tag. It panics on a
@@ -86,7 +117,7 @@ func relationsOf(t reflect.Type) []*relation {
 			continue
 		}
 
-		r := &relation{name: db.ColumnName(f.Name), fieldName: f.Name, kind: relationKind(kind), index: f.Index, typ: f.Type}
+		r := &relation{name: db.ColumnName(f.Name), fieldName: f.Name, kind: relationKind(kind), index: f.Index, typ: f.Type, owner: t.Name()}
 		r.related = relatedType(t, f, r.kind)
 		for opt := range strings.SplitSeq(opts, ",") {
 			if opt == "" {
@@ -114,10 +145,19 @@ func relationsOf(t reflect.Type) []*relation {
 				r.relatedColumn = value
 			case "name":
 				r.morph = value
+			case "scope":
+				r.scope = value
+			case "of_many":
+				r.ofMany = parseOfMany(t, f, value)
+			case "through":
+				r.through = strings.Split(value, ".")
 			}
 		}
 		if r.morph == "" && slices.Contains(tagOptions[r.kind], "name") {
 			panic(fmt.Sprintf("model: %s.%s is a %s relationship, so its tag names the morph_to relationship or the join table's columns it reads, as in model:\"%s,name=commentable\"", t.Name(), f.Name, kind, kind))
+		}
+		if r.kind.isThrough() && len(r.through) != 2 {
+			panic(fmt.Sprintf("model: %s.%s is a %s relationship, so its tag names this model's relationship to the intermediate model and that model's relationship to the related model, as in model:\"%s,through=environments.deployments\"", t.Name(), f.Name, kind, kind))
 		}
 		relations = append(relations, r)
 	}
@@ -140,6 +180,20 @@ func relationsOf(t reflect.Type) []*relation {
 	return relations
 }
 
+// parseOfMany reads an of_many option: latest or oldest, which pick by the
+// key, or max:column or min:column.
+func parseOfMany(t reflect.Type, f reflect.StructField, value string) *ofMany {
+	switch fn, column, _ := strings.Cut(value, ":"); {
+	case value == "latest":
+		return &ofMany{desc: true}
+	case value == "oldest":
+		return &ofMany{}
+	case (fn == "max" || fn == "min") && column != "":
+		return &ofMany{column: column, desc: fn == "max"}
+	}
+	panic(fmt.Sprintf("model: %s.%s's tag has the option of_many=%s, but of_many is latest, oldest, max:column, or min:column", t.Name(), f.Name, value))
+}
+
 // relatedType returns the model type of a relationship field: User for a
 // belongs_to field of type *User, and Comment for a has_many field of type
 // []Comment. A belongs_to_many field's may be an element type that holds a
@@ -152,18 +206,18 @@ func relatedType(t reflect.Type, f reflect.StructField, kind relationKind) refle
 			panic(fmt.Sprintf("model: %s.%s is a morph_to relationship, so it's an interface that its models implement, such as Commentable, but it's a %s", t.Name(), f.Name, f.Type))
 		}
 		return f.Type
-	case belongsTo, hasOne, morphOne:
+	case belongsTo, hasOne, morphOne, hasOneThrough:
 		if f.Type.Kind() != reflect.Pointer || f.Type.Elem().Kind() != reflect.Struct {
 			panic(fmt.Sprintf("model: %s.%s is a %s relationship, so it's a pointer to a model, but it's a %s", t.Name(), f.Name, kind, f.Type))
 		}
 		related = f.Type.Elem()
-	case hasMany, belongsToMany, morphMany, morphToMany, morphedByMany:
+	case hasMany, belongsToMany, morphMany, morphToMany, morphedByMany, hasManyThrough:
 		if f.Type.Kind() != reflect.Slice || f.Type.Elem().Kind() != reflect.Struct {
 			panic(fmt.Sprintf("model: %s.%s is a %s relationship, so it's a slice of models, but it's a %s", t.Name(), f.Name, kind, f.Type))
 		}
 		related = f.Type.Elem()
 	default:
-		panic(fmt.Sprintf("model: %s.%s's tag is model:%q, but a model tag is belongs_to, has_one, has_many, belongs_to_many, morph_to, morph_one, morph_many, morph_to_many, morphed_by_many, or count", t.Name(), f.Name, kind))
+		panic(fmt.Sprintf("model: %s.%s's tag is model:%q, but a model tag is belongs_to, has_one, has_many, belongs_to_many, morph_to, morph_one, morph_many, morph_to_many, morphed_by_many, has_one_through, has_many_through, or count", t.Name(), f.Name, kind))
 	}
 	if !kind.joined() && holdsJoinRow(related) {
 		panic(fmt.Sprintf("model: %s.%s is a %s relationship, but %s holds a join row, which only a belongs_to_many relationship has", t.Name(), f.Name, kind, related))
@@ -262,6 +316,9 @@ func (r *relation) keys(parent, related *schema) keys {
 	case morphOne, morphMany:
 		r.checkInverse(parent, related)
 		return keys{cmp.Or(r.localKey, parent.key.Column), related.table + "." + r.morph + "_id"}
+	case hasOneThrough, hasManyThrough:
+		first, intermediate, _ := r.hops(parent, related)
+		return first.keys(parent, intermediate)
 	}
 
 	return keys{local: parent.key.Column, remote: r.joinTable(parent, related) + "." + r.parentColumnFor(parent)}
@@ -306,6 +363,8 @@ func (r *relation) relatedColumnFor(related *schema) string {
 func (r *relation) base(parent, related *schema) *db.Query {
 	q := db.Table(related.table)
 	switch r.kind {
+	case hasOneThrough, hasManyThrough:
+		return r.throughBase(parent, related)
 	case morphOne, morphMany:
 		return q.Where(related.table+"."+r.morph+"_type", "=", morphNameOf(parent.model))
 	case belongsToMany, morphToMany, morphedByMany:
@@ -317,6 +376,80 @@ func (r *relation) base(parent, related *schema) *db.Query {
 	}
 
 	return q
+}
+
+// rows starts a query of the related rows that r holds: the rows that base
+// reaches, the ones its scope keeps, and with of_many, the one it picks for
+// each parent. With keys, it picks for the parents with those keys only.
+func (r *relation) rows(parent, related *schema, keys []any) *db.Query {
+	q := r.scoped(r.base(parent, related), related)
+	if r.ofMany == nil {
+		return q
+	}
+
+	remote := r.keys(parent, related).remote
+	key := related.table + "." + related.key.Column
+	order := (*db.Query).OrderBy
+	if r.ofMany.desc {
+		order = (*db.Query).OrderByDesc
+	}
+	picked := q.Select(key)
+	if keys != nil {
+		picked = picked.WhereIn(remote, keys)
+	}
+	if r.ofMany.column != "" {
+		column := related.column(r.ofMany.column)
+		picked = order(picked.WhereNotNull(column), column)
+	}
+
+	return q.WhereIn(key, order(picked, key).Limit(1).LimitPer(remote))
+}
+
+// scoped returns q, a query of r's related rows, with the clauses of the
+// related model's method that r's scope option names.
+func (r *relation) scoped(q *db.Query, related *schema) *db.Query {
+	if r.scope == "" {
+		return q
+	}
+
+	return applyScope(q, r.related, related, r.scope, r.owner+"."+r.fieldName)
+}
+
+// A scopeBuilder is a *Builder[T] of a type that only reflection knows,
+// which a scope method takes and returns.
+type scopeBuilder interface {
+	// start makes the builder a query of q, and returns its model.
+	start(q *db.Query) reflect.Type
+	built() *db.Query
+}
+
+func (b *Builder[T]) start(q *db.Query) reflect.Type {
+	b.schema, b.query = schemaOf[T](), q
+
+	return b.schema.model
+}
+
+func (b *Builder[T]) built() *db.Query {
+	return b.query
+}
+
+// applyScope returns q with the clauses of t's method called name, which
+// takes and returns a *Builder of t's model. field names the relationship
+// field whose tag names it. It panics when t has no such method.
+func applyScope(q *db.Query, t reflect.Type, s *schema, name, field string) *db.Query {
+	method := reflect.New(t).MethodByName(name)
+	var b scopeBuilder
+	if method.IsValid() {
+		mt := method.Type()
+		if mt.NumIn() == 1 && mt.NumOut() == 1 && mt.In(0) == mt.Out(0) && mt.In(0).Kind() == reflect.Pointer {
+			b, _ = reflect.New(mt.In(0).Elem()).Interface().(scopeBuilder)
+		}
+	}
+	if b == nil || b.start(q) != s.model {
+		panic(fmt.Sprintf("model: %s's tag has the option scope=%s, so %s has the method func (%[3]s) %[2]s(q *model.Builder[%[3]s]) *model.Builder[%[3]s]", field, name, t.Name()))
+	}
+
+	return method.Call([]reflect.Value{reflect.ValueOf(b)})[0].Interface().(scopeBuilder).built()
 }
 
 // columns returns the columns a query of the related models selects: the
@@ -389,7 +522,7 @@ func (s *schema) has(q *db.Query, path []string, exists bool, query constraint, 
 	related := schemaFor(r.related)
 	k := r.keys(s, related)
 
-	sub := r.base(s, related)
+	sub := r.rows(s, related, nil)
 	switch {
 	case len(path) > 1:
 		sub = related.has(sub, path[1:], true, query, of)
@@ -530,7 +663,7 @@ func (s *schema) hasCount(q *db.Query, path []string, operator string, count int
 	}
 
 	k := r.keys(s, related)
-	sub := r.base(s, related)
+	sub := r.rows(s, related, nil)
 	if query != nil {
 		sub, _ = query(sub)
 	}
@@ -598,7 +731,7 @@ func Related[R, T any](m *T, relation string) *Builder[R] {
 	k := r.keys(s, related)
 
 	value, _ := keyValue(s.keyField(k.local, r).Value(reflect.ValueOf(m).Elem()))
-	q := r.base(s, related).Select(r.columns(s, related)...).Where(k.remote, "=", value)
+	q := r.rows(s, related, []any{value}).Select(r.columns(s, related)...).Where(k.remote, "=", value)
 
 	return &Builder[R]{schema: related, query: q}
 }

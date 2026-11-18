@@ -148,6 +148,7 @@ func creator[T, R any](m *T, relation, operation string) (func(context.Context, 
 	if r.kind == morphTo {
 		panic(fmt.Sprintf("model: %s creates a model whose row refers to the %s, but %s's %s is the %s's own type and key columns: create the parent with model.Create, then set it with model.Associate", operation, s.name, s.name, relation, s.name))
 	}
+	r.readOnly(s, operation)
 	related := schemaFor(r.related)
 	if reflect.TypeFor[R]() != related.model {
 		panic(fmt.Sprintf("model: %s's %s are %s models, but %s was given a %s", s.name, relation, related.model, operation, reflect.TypeFor[R]()))

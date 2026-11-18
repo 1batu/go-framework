@@ -77,6 +77,17 @@
 //   - morph_one and morph_many: name, local_key
 //   - morph_to_many: name, table, related_column
 //   - morphed_by_many: name, table, parent_column
+//
+// A has_one_through or has_many_through field reaches its models through
+// another model, by the relationships its through option names, as in
+// model:"has_many_through,through=environments.deployments".
+//
+// Every kind but morph_to takes scope, which names a method of the related
+// model that keeps the rows the relationship holds, as in
+// model:"has_many,scope=Published" with func (Post) Published(q
+// *Builder[Post]) *Builder[Post]. A has_one, morph_one, or has_one_through
+// field takes of_many, which picks one of many related rows: latest,
+// oldest, max:column, or min:column, as in model:"has_one,of_many=latest".
 package model
 
 import (
