@@ -189,6 +189,8 @@ func TestFromEnv(t *testing.T) {
 		"SMS_QUEUE":                    "sms",
 		"TELNYX_API_KEY":               "KEY_SDK",
 		"TELNYX_MESSAGING_PROFILE_ID":  "profile-1",
+		"SLACK_BOT_USER_OAUTH_TOKEN":   "xoxb-classic",
+		"SLACK_SIGNING_SECRET":         "shh",
 		"BROADCAST_QUEUE_CONNECTION":   "database",
 		"BROADCAST_QUEUE":              "broadcasts",
 		"REDIS_URL":                    "rediss://app:secret@redis.internal:6380",
@@ -296,6 +298,7 @@ func TestFromEnv(t *testing.T) {
 			Queue:           "sms",
 			Telnyx:          config.Telnyx{Key: "KEY_SDK", MessagingProfileID: "profile-1"},
 		},
+		Slack:   config.Slack{BotToken: "xoxb-classic", SigningSecret: "shh"},
 		Hashing: config.Hashing{Rounds: 10},
 		Social: config.Social{
 			GitHub:          &config.OAuthClient{ClientID: "Iv1.8a61f9b3a7aba766", ClientSecret: "github-secret", RedirectURI: "/login/github/callback"},
@@ -500,5 +503,13 @@ func TestTelnyxKeyWinsOverTelnyxAPIKey(t *testing.T) {
 
 	if cfg.SMS.Telnyx.Key != "KEY_OMEGA" {
 		t.Errorf("the Telnyx key is %q, want TELNYX_KEY's KEY_OMEGA", cfg.SMS.Telnyx.Key)
+	}
+}
+
+func TestSlackBotTokenWinsOverTheClassicVariable(t *testing.T) {
+	cfg := config.FromEnv(config.NewEnv(map[string]string{"SLACK_BOT_TOKEN": "xoxb-new", "SLACK_BOT_USER_OAUTH_TOKEN": "xoxb-classic"}))
+
+	if cfg.Slack.BotToken != "xoxb-new" {
+		t.Errorf("the bot token is %q, want SLACK_BOT_TOKEN's xoxb-new", cfg.Slack.BotToken)
 	}
 }

@@ -4,6 +4,7 @@
 - [Writing notifications](#writing-notifications)
     - [Mail messages](#mail-messages)
     - [SMS messages](#sms-messages)
+    - [Slack messages](#slack-messages)
     - [Choosing channels for each notifiable](#choosing-channels)
 - [Notifiables](#notifiables)
 - [Sending notifications](#sending-notifications)
@@ -22,7 +23,7 @@
 
 Your application often needs to tell users that something happened. When a customer pays an invoice, you might email them and post the payment to their team's Discord server. A notification describes that event once, with one message for each channel, and Laravel delivers each message to each user or team you name.
 
-Laravel sends notifications by email and [text message](#sms-messages), and through [channels you write](#channels-of-your-own) or that packages add, such as Discord. It has no database or broadcast channel yet, so it doesn't keep notifications for your users to read later.
+Laravel sends notifications by email, [text message](#sms-messages), and [Slack](#slack-messages), and through [channels you write](#channels-of-your-own) or that packages add, such as Discord. It has no database or broadcast channel yet, so it doesn't keep notifications for your users to read later.
 
 Keep notifications short and informational. To send one email with its own layout and attachments, such as an order receipt, send it with [mail](mail.md) directly.
 
@@ -124,6 +125,21 @@ A notifiable whose `SMSNumber` returns `""` doesn't receive the text. A text wit
 
 A [queued notification](#queueing-notifications) sends its text from a worker, which retries it with the same idempotency key, so a retry doesn't text the user twice. The text goes to the queue's default connection and queue, like messages on [channels of your own](#channels-of-your-own), not to `SMS_QUEUE`. In tests, `notificationtest.Message[sms.Text](sent)` returns the text a notifiable received.
 
+<a name="slack-messages"></a>
+### Slack messages
+
+To post to Slack, add a `slack.Message` to the notification's `Channels`. Laravel posts it to the route the notifiable's `SlackRoute` method returns, such as a team's channel:
+
+```go
+func (n InvoicePaid) Messages(team *models.Team) (notification.Messages, error) {
+	return notification.Messages{
+		Channels: []any{slack.Message{Text: slack.Markdownf("Invoice #%d was paid by %s", n.Invoice.ID, n.Customer.Name)}},
+	}, nil
+}
+```
+
+[Slack](slack.md) covers setting up a Slack app, routes, Block Kit blocks, and escaping the text that your users wrote. On demand, name the route under `"slack"`, as in `notification.Routes{"slack": slack.Route{Channel: "C0123ABCDEF"}}`.
+
 <a name="choosing-channels"></a>
 ### Choosing channels for each notifiable
 
@@ -156,7 +172,7 @@ func (u User) MailAddress() mail.Address {
 }
 ```
 
-Give any other notifiable a `MailAddress` method of its own, such as a team that receives its invoices at a billing address. To receive [text messages](#sms-messages), a notifiable has an `SMSNumber` method. When `MailAddress` returns the zero `mail.Address`, the send skips email for that notifiable. Each [channel of your own](#channels-of-your-own) asks for a method of its own in the same way. If a notifiable lacks the method for a message its notification builds, such as `MailAddress` for an email, `Send` panics and names the method to add.
+Give any other notifiable a `MailAddress` method of its own, such as a team that receives its invoices at a billing address. To receive [text messages](#sms-messages), a notifiable has an `SMSNumber` method, and to receive [Slack messages](#slack-messages), a `SlackRoute` method. When `MailAddress` returns the zero `mail.Address`, the send skips email for that notifiable. Each [channel of your own](#channels-of-your-own) asks for a method of its own in the same way. If a notifiable lacks the method for a message its notification builds, such as `MailAddress` for an email, `Send` panics and names the method to add.
 
 <a name="sending-notifications"></a>
 ## Sending notifications

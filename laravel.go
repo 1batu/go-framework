@@ -51,6 +51,7 @@ import (
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/slack"
 	"github.com/laravel/go-framework/sms"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
@@ -179,6 +180,9 @@ type Options struct {
 	// sender, such as an smstest.Fake that records them. Nil sends through
 	// the sender that SMS_SENDER names.
 	SMS sms.Sender
+	// Slack records every Slack message in place of posting it, as
+	// slacktest.Fake does in tests. Nil posts them.
+	Slack slack.Recorder
 	// Jobs are a value of each job and callback type the application
 	// dispatches, such as jobs.ProcessPodcast{}, so a worker can find a
 	// job's type by its name. The skeleton lists them in jobs.All.
@@ -406,9 +410,10 @@ func New(options Options) (*App, error) {
 	appViews, viewsErr := newViews(cfg, namespaces, options)
 	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)
 	texter, smsErr := newTexter(cfg, logger, app, options)
+	bot, slackErr := slack.New(slack.Options{Recorder: options.Slack, Logger: logger})
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
-		Channels: slices.Concat([]notification.Channel{sms.Channel}, packages.notificationChannels, options.NotificationChannels),
+		Channels: slices.Concat([]notification.Channel{sms.Channel, slack.Channel}, packages.notificationChannels, options.NotificationChannels),
 		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})
@@ -418,7 +423,7 @@ func New(options Options) (*App, error) {
 	}
 	ticks := slices.Concat(packages.ticks, options.Ticks)
 	ticksErr := checkTicks(ticks)
-	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -455,6 +460,7 @@ func New(options Options) (*App, error) {
 			Storage:   disks,
 			Mailer:    mailer,
 			SMS:       texter,
+			Slack:     bot,
 			Queue:     jobQueue,
 			Notifier:  notifier,
 			HTTP:      httpClient,
