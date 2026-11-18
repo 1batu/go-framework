@@ -23,6 +23,22 @@ type shipOrder struct{}
 
 type sendReceipt struct{}
 
+type renamedJob struct{}
+
+func (renamedJob) JobName() string { return "billing.charge" }
+
+func TestFailuresNameJobsByTheirJobName(t *testing.T) {
+	failing := &recorder{TB: t}
+	fake := queuetest.New(failing)
+	fake.Record(queue.Pushed{Job: renamedJob{}})
+
+	fake.AssertNothingPushed()
+
+	if len(failing.failures) != 1 || !strings.Contains(failing.failures[0], "Dispatched: [billing.charge]") {
+		t.Errorf("the failures are %q, want one that lists billing.charge", failing.failures)
+	}
+}
+
 func TestChainAndBatchAssertions(t *testing.T) {
 	failing := &recorder{TB: t}
 	fake := queuetest.New(failing)

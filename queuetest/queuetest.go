@@ -254,6 +254,9 @@ func (r *Fake) names() string {
 	names := make([]string, len(pushed))
 	for i, job := range pushed {
 		names[i] = fmt.Sprintf("%T", job.Job)
+		if named, ok := job.Job.(interface{ JobName() string }); ok {
+			names[i] = named.JobName()
+		}
 	}
 
 	return fmt.Sprint(names)
