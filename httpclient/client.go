@@ -356,6 +356,10 @@ func (c *Client) CheckRedirect(policy func(req *http.Request, via []*http.Reques
 // when there's no timeout, the request returns that response's error
 // without waiting. With a [Client.TotalTimeout], the request instead stops
 // retrying when the next wait wouldn't end before it.
+//
+// Requests that a fake answers don't wait between attempts, but the waits
+// they skip count toward the total timeout, so they make as many attempts
+// as real ones would.
 func (c *Client) Retry(times int, waits ...time.Duration) *Client {
 	return c.with(func(c *Client) {
 		c.retry = retry{times: times, waits: waits}

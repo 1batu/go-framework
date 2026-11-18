@@ -601,7 +601,20 @@ To test what happens when a host can't be reached, use `httpclienttest.FailedCon
 github := httpclienttest.New(t).Respond("api.github.com/*", httpclienttest.FailedConnection())
 ```
 
-Faked requests go through the client's hooks and retries as real requests do, but don't wait between retries.
+Faked requests go through the client's hooks and retries as real requests do, but don't wait between retries. A wait they skip still counts toward a [`TotalTimeout`](#retries), so a faked request makes as many attempts as a real one would, and a test of a `Retry-After` that's too long for the total time sees the request give up. A `Retry-After` date is read against your application's clock, so build it from `date.Now(client.Context())` after you [freeze the time](testing.md#time-travel) with `FreezeSecond`, since an HTTP date holds whole seconds. Say your `/api/stock/{sku}` route asks a warehouse for stock with `Retry` and a `TotalTimeout` of a few seconds, and fails when the warehouse doesn't answer:
+
+```go
+func TestStockGivesUpWhenTheWarehouseIsDownForADay(t *testing.T) {
+	warehouse := httpclienttest.New(t)
+	client := tests.New(t, warehouse).FreezeSecond()
+	tomorrow := date.Now(client.Context()).Add(24 * time.Hour).UTC().Format(http.TimeFormat)
+	warehouse.Respond("warehouse.example.com/*", httpclienttest.Status(503).WithHeader("Retry-After", tomorrow))
+
+	client.GetJSON("/api/stock/SKU-001").AssertStatus(500)
+
+	warehouse.AssertSentCount(1)
+}
+```
 
 > [!NOTE]
 > The fake answers requests sent with Laravel's HTTP client. It doesn't fake libraries that make their own requests, such as an SDK with its own `http.Client`. Point those at a server your test starts with `httptest.NewServer`, as [Replacing dependencies](testing.md#replacing-dependencies) shows.

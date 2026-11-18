@@ -336,3 +336,16 @@ func TestStreamedFakesCarryEvents(t *testing.T) {
 		t.Errorf("events (-want +got):\n%s", diff)
 	}
 }
+
+func TestFakedRetriesStopAtTheTotalTimeoutAsRealOnesDo(t *testing.T) {
+	fake := httpclienttest.New(t).Respond("*", httpclienttest.Status(503).WithHeader("Retry-After", "2"))
+	client := httpclient.New(httpclient.Options{Fake: fake})
+
+	_, err := client.EnsureSuccessful().Retry(5, 100*time.Millisecond).TotalTimeout(3*time.Second).Get(t.Context(), "https://example.com")
+
+	if err == nil {
+		t.Fatal("the request succeeded, want the 503")
+	}
+	// The first 2-second wait fits in 3 seconds, and a second one doesn't.
+	fake.AssertSentCount(2)
+}
