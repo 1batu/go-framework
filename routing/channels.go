@@ -2,10 +2,12 @@ package routing
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/laravel/go-framework/broadcast"
+	appscope "github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -167,7 +169,7 @@ func (c *Channels) authorize(r *web.Request) *web.Response {
 	} else if name, ok := strings.CutPrefix(wire, "presence-"); ok {
 		channel = broadcast.Presence(name)
 	} else {
-		return web.Abort(http.StatusForbidden)
+		return refuse(r, slog.LevelWarn, wire, "only private and presence channels need authorization")
 	}
 	if channel.Validate() != nil {
 		return web.Abortf(http.StatusBadRequest, "Invalid broadcast channel name.")
@@ -175,17 +177,22 @@ func (c *Channels) authorize(r *web.Request) *web.Response {
 
 	route, captures, ok := c.match(channel)
 	if !ok {
-		return web.Abort(http.StatusForbidden)
+		kind := "private"
+		if channel.Kind() == broadcast.PresenceChannel {
+			kind = "presence"
+		}
+
+		return refuse(r, slog.LevelWarn, wire, fmt.Sprintf("no %s channel in Routes.Channels matches it", kind))
 	}
 	for name, value := range captures {
 		r.SetPathValue(name, value)
 	}
 	member, allowed, err := route.authorize(r)
 	if err != nil {
-		return refused(err)
+		return refused(r, slog.LevelInfo, wire, fmt.Errorf("the channel's callback refused it: %w", err))
 	}
 	if !allowed {
-		return web.Abort(http.StatusForbidden)
+		return refuse(r, slog.LevelInfo, wire, "the channel's callback refused the user")
 	}
 
 	broadcaster := broadcast.From(r)
@@ -194,7 +201,7 @@ func (c *Channels) authorize(r *web.Request) *web.Response {
 	}
 	grant, err := broadcaster.Authorize(socket, channel, member)
 	if err != nil {
-		return refused(err)
+		return refused(r, slog.LevelWarn, wire, err)
 	}
 
 	return web.JSON(grant)
@@ -202,13 +209,32 @@ func (c *Channels) authorize(r *web.Request) *web.Response {
 
 // refused is the response to a callback's or a grant's error. One that
 // responds with a 403 or a 404, such as a channel parameter with no row,
-// refuses the subscription without saying why.
-func refused(err error) *web.Response {
+// or a connection that can't sign grants, refuses the subscription, and
+// the log says why at level. Any other error fails the request.
+func refused(r *web.Request, level slog.Level, channel string, err error) *web.Response {
 	if status := web.StatusOf(err); status == http.StatusForbidden || status == http.StatusNotFound {
-		return web.Abort(http.StatusForbidden)
+		return refuse(r, level, channel, err.Error())
 	}
 
 	return web.Fail(err)
+}
+
+// refuse logs why the subscription to channel was refused, and responds
+// with a 403, which tells the browser nothing more.
+func refuse(r *web.Request, level slog.Level, channel, reason string) *web.Response {
+	logger(r).Log(r, level, "Broadcast subscription refused.", "channel", channel, "reason", reason)
+
+	return web.Abort(http.StatusForbidden)
+}
+
+// logger returns the logger of the request's application, which logs to
+// the test in a test.
+func logger(r *web.Request) *slog.Logger {
+	if app, ok := appscope.Find[interface{ Logger() *slog.Logger }](r); ok {
+		return app.Logger()
+	}
+
+	return slog.Default()
 }
 
 // match returns the first route of the channel's kind that its name

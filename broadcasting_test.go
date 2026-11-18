@@ -1,11 +1,13 @@
 package laravel_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -169,6 +171,51 @@ func TestOnlyAReverbConnectionGrantsSubscriptions(t *testing.T) {
 	})
 
 	subscribe(client.Client, "private-orders.42").AssertForbidden()
+}
+
+func TestRefusedSubscriptionsLogWhy(t *testing.T) {
+	refusals := func(t *testing.T, cfg *config.Config) (*laraveltest.Client, *bytes.Buffer) {
+		var logs bytes.Buffer
+		client := laraveltest.New(t, laravel.Options{
+			Config: cfg,
+			Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+			Routes: laravel.Routes{Channels: func(channel *routing.Channels) {
+				channel.Private("orders.{order}", func(r *web.Request) (bool, error) {
+					return r.PathValue("order") == "42", nil
+				})
+			}},
+		})
+
+		return client, &logs
+	}
+	logged := func(t *testing.T, logs *bytes.Buffer, channel, want string) {
+		t.Helper()
+		for line := range strings.Lines(logs.String()) {
+			if strings.Contains(line, "Broadcast subscription refused") && strings.Contains(line, "channel="+channel+" ") {
+				if !strings.Contains(line, want) {
+					t.Errorf("the refusal of %s logs\n%s\nwant it to contain %s", channel, line, want)
+				}
+				return
+			}
+		}
+		t.Errorf("nothing logged why %s was refused:\n%s", channel, logs)
+	}
+
+	client, logs := refusals(t, reverbConfig())
+	subscribe(client.Client, "private-orders.7").AssertForbidden()
+	subscribe(client.Client, "private-invoices.42").AssertForbidden()
+	subscribe(client.Client, "presence-orders.42").AssertForbidden()
+
+	logged(t, logs, "private-orders.7", `level=INFO msg="Broadcast subscription refused." channel=private-orders.7 reason="the channel's callback refused the user"`)
+	logged(t, logs, "private-invoices.42", `level=WARN msg="Broadcast subscription refused." channel=private-invoices.42 reason="no private channel in Routes.Channels matches it"`)
+	logged(t, logs, "presence-orders.42", `reason="no presence channel in Routes.Channels matches it"`)
+
+	cfg := reverbConfig()
+	cfg.Broadcasting.Connection = "log"
+	client, logs = refusals(t, cfg)
+	subscribe(client.Client, "private-orders.42").AssertForbidden()
+
+	logged(t, logs, "private-orders.42", `level=WARN msg="Broadcast subscription refused." channel=private-orders.42 reason="broadcast: the connection \"log\" can't authorize subscriptions: only a Reverb connection can"`)
 }
 
 func TestChannelsSignWithTheConnectionTheyAreVia(t *testing.T) {
