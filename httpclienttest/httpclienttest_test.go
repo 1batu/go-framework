@@ -16,6 +16,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/httpclienttest"
 	"github.com/laravel/go-framework/laraveltest"
@@ -348,4 +349,31 @@ func TestFakedRetriesStopAtTheTotalTimeoutAsRealOnesDo(t *testing.T) {
 	}
 	// The first 2-second wait fits in 3 seconds, and a second one doesn't.
 	fake.AssertSentCount(2)
+}
+
+func TestRetryAfterReadsADateAgainstTheApplicationsClock(t *testing.T) {
+	fake := httpclienttest.New(t)
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}, fake).Travel(48 * time.Hour).FreezeSecond()
+	ctx := client.Context()
+	later := date.Now(ctx).Add(time.Hour).UTC().Format(http.TimeFormat)
+	fake.Respond("example.com/date", httpclienttest.Status(503).WithHeader("Retry-After", later)).
+		Respond("example.com/seconds", httpclienttest.Status(429).WithHeader("Retry-After", "120")).
+		Respond("example.com/error", httpclienttest.Status(500).WithHeader("Retry-After", "120"))
+
+	for path, want := range map[string]time.Duration{"date": time.Hour, "seconds": 2 * time.Minute} {
+		res, err := httpclient.Get(ctx, "https://example.com/"+path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wait, ok := res.RetryAfter(ctx); !ok || wait != want {
+			t.Errorf("%s: RetryAfter = %s, %v; want %s", path, wait, ok, want)
+		}
+	}
+	res, err := httpclient.Get(ctx, "https://example.com/error")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wait, ok := res.RetryAfter(ctx); ok {
+		t.Errorf("a 500's RetryAfter = %s, want none", wait)
+	}
 }

@@ -296,7 +296,30 @@ res, err = httpclient.Retry(5, 100*time.Millisecond, 200*time.Millisecond, 400*t
 
 When every attempt fails, the request returns the last attempt's error.
 
-A rate-limited or overloaded service often says when to come back. When a `429` or `503` response has a `Retry-After` header, the client waits at least that long before the next attempt, whether the header gives a number of seconds or a date. The client waits only when the wait fits: within the request's [timeout](#timeouts), or, with a `TotalTimeout`, before the total time runs out. Otherwise it stops retrying and returns that response's error, so you may read the header and try again later, such as from a queued job. A request without a timeout never waits longer than its own wait would.
+A rate-limited or overloaded service often says when to come back. When a `429` or `503` response has a `Retry-After` header, the client waits at least that long before the next attempt, whether the header gives a number of seconds or a date. The client waits only when the wait fits: within the request's [timeout](#timeouts), or, with a `TotalTimeout`, before the total time runs out. Otherwise it stops retrying and returns that response's error, so you may try again later, such as from a queued job. A request without a timeout never waits longer than its own wait would.
+
+The response's `RetryAfter` method reads the header for you, whether it holds seconds or a date, and reads a date against your application's clock. A [queued job](queues.md#releasing-deleting-and-failing) may then release itself for as long as the service asked:
+
+```go
+type ReserveStock struct {
+	SKU      string `json:"sku"`
+	Quantity int    `json:"quantity"`
+}
+
+func (j ReserveStock) Handle(ctx context.Context) error {
+	_, err := httpclient.JSON(j).Retry(3, time.Second).TotalTimeout(10*time.Second).
+		Post(ctx, "https://warehouse.example.com/reservations")
+	if status, ok := errors.AsType[*httpclient.StatusError](err); ok {
+		if wait, ok := status.Response.RetryAfter(ctx); ok {
+			return queue.Release(wait)
+		}
+	}
+
+	return err
+}
+```
+
+`RetryAfter` reports `false` for a status other than `429` or `503`, and for a header that's missing or doesn't parse.
 
 Each attempt has its own [timeout](#timeouts), so five attempts that each take up to 30 seconds, plus the waits between them, can keep a page waiting for minutes. To limit the attempts and the waits together, use `TotalTimeout`. Each attempt then gets the time that's left when that's shorter than its timeout, and the request stops retrying when the next wait wouldn't end in time:
 

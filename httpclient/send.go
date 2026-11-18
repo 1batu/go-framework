@@ -108,7 +108,11 @@ func (c *Client) retryWait(ctx context.Context, err error, attempt int, deadline
 	}
 
 	backoff := c.retry.wait(attempt)
-	asked, ok := retryAfter(ctx, status)
+	var asked time.Duration
+	var ok bool
+	if status != nil {
+		asked, ok = status.Response.RetryAfter(ctx)
+	}
 	wait := backoff
 	if ok {
 		wait = max(backoff, asked)
