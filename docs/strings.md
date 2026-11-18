@@ -212,7 +212,7 @@ A half rounds away from zero, so `number.Format(1234.5)` is `1,235`. The formats
 <a name="money"></a>
 ### Money
 
-Most applications store money as a whole number of cents, so a total never picks up a floating-point error. `number.Cents` shows an amount in cents, and `number.Currency` shows one in whole units:
+Money needs exact amounts, so a total never picks up a floating-point error. Applications store it as a whole number of cents, or as a [`numeric.Decimal`](database.md#dates-times-and-decimals) in a `decimal` column. `number.Cents` shows an amount in cents, and `number.Currency` shows one in whole units:
 
 ```go
 number.Cents(199950, "USD")    // $1,999.50
@@ -227,6 +227,12 @@ Currencies without a minor unit, such as the yen and the won, show no decimals. 
 ```go
 number.Currency(1999, "JPY") // ¥1,999
 number.Cents(1999, "JPY")    // ¥1,999
+```
+
+To show a `numeric.Decimal`, round it to the currency's decimals first, which is exact, then pass it as a float. A float can't hold every half cent, so `1.005` passed as it is shows as `$1.00`:
+
+```go
+number.Currency(invoice.Total.Round(2).Float64(), "USD") // $1,883.55
 ```
 
 <a name="dates"></a>
