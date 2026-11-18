@@ -553,7 +553,7 @@ client.GetJSON("/api/users/999").AssertNotFound().AssertJSONPath("message", "Not
 
 Because the application under test runs in debug mode and logs to the test, a `500` you didn't expect explains itself: the failing test's output includes the error that the application reported.
 
-To check which error a response came from, use `AssertError`, which matches it as `errors.Is` does. `AssertReported` and `AssertNothingReported` check the errors the request reported. The [error handling guide](errors.md#testing-errors) shows them, and how to test an error handler of your own.
+To check which error a response came from, use `AssertError`, which matches it as `errors.Is` does. `AssertReported` and `AssertNothingReported` check the errors the request reported. The client has both too, for every error the application reported during the test, including those that `laravel.Report` reported from a job or a command. The [error handling guide](errors.md#testing-errors) shows them, and how to test an error handler of your own.
 
 <a name="testing-the-database"></a>
 ## Testing the database

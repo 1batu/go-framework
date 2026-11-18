@@ -59,6 +59,8 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	}
 	var sessions sessionMiddleware
 	options.Middleware = sessions.capture(options.Middleware)
+	reported := &reports{}
+	options.Errors.Report = reported.around(options.Errors.Report)
 
 	app, err := laravel.New(options)
 	if err != nil {
@@ -66,7 +68,7 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	client := &Client{Client: webtest.New(t, waitingHandler{t, app}), t: t, cfg: app.Config(), sessions: sessions, app: app}
+	client := &Client{Client: webtest.New(t, waitingHandler{t, app}), t: t, cfg: app.Config(), sessions: sessions, app: app, reported: reported}
 	for _, option := range with {
 		if option, ok := option.(afterBuild); ok {
 			option.built(client)

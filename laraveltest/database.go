@@ -565,6 +565,7 @@ type Client struct {
 	cfg      *config.Config
 	sessions sessionMiddleware
 	app      *laravel.App
+	reported *reports
 	// contexts change Context's context as they change each request's,
 	// such as to log in the user that ActingAs names.
 	contexts []func(ctx context.Context) context.Context

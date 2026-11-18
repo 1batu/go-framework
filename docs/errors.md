@@ -249,6 +249,31 @@ if err := store.IndexPost(r, post); err != nil {
 return web.Created(post)
 ```
 
+Code below the handler, such as a job or a function that a handler and a command both call, has a `ctx` rather than a request. It reports with `laravel.Report`, which works the same way in a request, a job, a command, a listener, or a scheduled task:
+
+```go
+package store
+
+import (
+	"context"
+	"fmt"
+
+	laravel "github.com/laravel/go-framework"
+
+	"app/models"
+)
+
+func Publish(ctx context.Context, post *models.Post) error {
+	// Publish the post...
+
+	if err := IndexPost(ctx, post); err != nil {
+		laravel.Report(ctx, fmt.Errorf("indexing post %d for search: %w", post.ID, err))
+	}
+
+	return nil
+}
+```
+
 <a name="panics"></a>
 ### Panics
 
@@ -312,11 +337,15 @@ The sections below define each function in the same package.
 
 Laravel reports server errors, which are those with a status of `500` or above, and leaves client errors such as a `404` alone. It also leaves alone an [HTTP error](#http-errors) without a cause, which the handler chose on purpose, and an error caused by the visitor leaving, such as a query that [stopped with the request](context.md#when-a-request-ends).
 
-To report an error, Laravel logs it at the `error` level with the request's method and path, then calls your `Report` function with the request and the error. That's where you send the error to an error tracker:
+To report an error, Laravel logs it at the `error` level, then calls your `Report` function with the context it was reported in and the error. That's where you send the error to an error tracker. During a request, the context is the request itself, so you may read the request's route. An error that `laravel.Report` reports from a job or a command has no request:
 
 ```go
-func reportError(r *web.Request, err error) {
-	// Send err to your error tracker, tagged with r.Route().Name and r.ID()...
+func reportError(ctx context.Context, err error) {
+	if r, ok := ctx.(*web.Request); ok {
+		// Tag the error with r.Route().Name...
+	}
+
+	// Send err to your error tracker, tagged with web.RequestID(ctx)...
 }
 ```
 
@@ -434,6 +463,13 @@ func TestADeclinedCardIsAPaymentError(t *testing.T) {
 		AssertError(store.ErrCardDeclined).
 		AssertNothingReported()
 }
+```
+
+An error that `laravel.Report` reports outside a request, such as from a job that the test runs with `client.Attempt`, belongs to no response. Check it on the client, which sees every error the application reported during the test:
+
+```go
+client.Attempt(jobs.PublishPost{PostID: post.ID}).AssertSucceeded()
+client.AssertReported(search.ErrUnavailable)
 ```
 
 To check an error's type and fields, use `AssertErrorWhere`, which finds the error as `errors.AsType` does. If the handler wraps the declined card in a `*store.DeclinedError` with a `Reason` field, this test checks the reason. `AssertReportedWhere` checks the type and fields of an error the request reported in the same way. `AssertNotReported` checks that the request didn't report a matching error, such as one your application handles as an expected outcome. The response's `Cause` field holds the error, and its `Reported` field holds every error the request reported:

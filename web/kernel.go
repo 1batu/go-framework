@@ -327,6 +327,8 @@ func (a application) SMS() *sms.Texter {
 type requestApplication struct {
 	application
 	root string
+	// request is the request whose context carries this application.
+	request *Request
 }
 
 func (a requestApplication) URLs() *urls.Generator {
@@ -356,9 +358,27 @@ func (a application) Notifier() *notification.Notifier {
 }
 
 func (a application) Background(ctx context.Context, work func(ctx context.Context) error) {
-	a.k.background(ctx, work, func(err error) {
-		a.k.logger().ErrorContext(ctx, err.Error(), "background", true)
-	})
+	a.k.background(ctx, work, func(err error) { a.Report(ctx, err) })
+}
+
+// Report reports err as a server error that a handler returned is, for code
+// outside a request, such as a job or a command.
+func (a application) Report(ctx context.Context, err error) {
+	if isFault(err) {
+		a.k.report(ctx, err)
+	}
+}
+
+func (a requestApplication) Background(ctx context.Context, work func(ctx context.Context) error) {
+	a.k.background(ctx, work, func(err error) { a.Report(ctx, err) })
+}
+
+// Report reports err as r.Report does, for code that has the request's
+// context but not the request.
+func (a requestApplication) Report(ctx context.Context, err error) {
+	if isFault(err) {
+		a.k.report(a.request.WithContext(ctx), err)
+	}
 }
 
 func (k *Kernel) logger() *slog.Logger {
@@ -579,7 +599,8 @@ func (k *Kernel) request(hr *http.Request) *Request {
 	if secure {
 		scheme = "https"
 	}
-	hr = hr.WithContext(scope.With(hr.Context(), requestApplication{application{k: k, features: k.Features.Fresh()}, scheme + "://" + hr.Host}))
+	r := &Request{}
+	hr = hr.WithContext(scope.With(hr.Context(), requestApplication{application{k: k, features: k.Features.Fresh()}, scheme + "://" + hr.Host, r}))
 	hr = hr.WithContext(head.NewContext(hr.Context(), k.Head, head.Page{Name: cfg.App.Name, Root: scheme + "://" + hr.Host, URL: hr.URL}))
 	if socket := hr.Header.Get(broadcast.SocketHeader); socket != "" {
 		hr = hr.WithContext(broadcast.WithRequestSocket(hr.Context(), socket))
@@ -612,7 +633,9 @@ func (k *Kernel) request(hr *http.Request) *Request {
 		hr.Body = &limitedBody{body: hr.Body, limits: st.limits, form: mediaType == "multipart/form-data"}
 	}
 
-	return &Request{Request: hr, state: st}
+	*r = Request{Request: hr, state: st}
+
+	return r
 }
 
 // trimTrailingSlashes routes /users/ as /users, so routing and everything

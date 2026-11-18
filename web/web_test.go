@@ -103,7 +103,7 @@ func TestServerErrorsAreHiddenAndReported(t *testing.T) {
 	k, logs := kernel(func(*web.Request) *web.Response { return web.Fail(failure) })
 
 	var reported error
-	k.Errors.Report = func(_ *web.Request, err error) { reported = err }
+	k.Errors.Report = func(_ context.Context, err error) { reported = err }
 
 	webtest.New(t, k).GetJSON("/").
 		AssertStatus(http.StatusInternalServerError).
@@ -158,7 +158,7 @@ func TestFailingWithANilErrorIsAReportedServerError(t *testing.T) {
 	k, _ := kernel(func(*web.Request) *web.Response { return web.Fail(err) })
 
 	var reported error
-	k.Errors.Report = func(_ *web.Request, err error) { reported = err }
+	k.Errors.Report = func(_ context.Context, err error) { reported = err }
 
 	webtest.New(t, k).GetJSON("/").AssertStatus(http.StatusInternalServerError)
 
@@ -177,7 +177,7 @@ func TestAVisitorWhoLeavesIsNotAServerError(t *testing.T) {
 		// visitor has gone.
 		return web.Fail(fmt.Errorf("loading the report: %w", r.Context().Err()))
 	})
-	k.Errors.Report = func(_ *web.Request, err error) { t.Errorf("reported %v", err) }
+	k.Errors.Report = func(_ context.Context, err error) { t.Errorf("reported %v", err) }
 
 	server := httptest.NewServer(k)
 	ctx, leave := context.WithCancel(context.Background())
@@ -207,7 +207,7 @@ func TestARequestCutOffAtShutdownIsUnavailableAndNotReported(t *testing.T) {
 
 		return web.Fail(fmt.Errorf("exporting: %w", r.Context().Err()))
 	})
-	k.Errors.Report = func(_ *web.Request, err error) { t.Errorf("reported %v", err) }
+	k.Errors.Report = func(_ context.Context, err error) { t.Errorf("reported %v", err) }
 
 	// The server cuts requests off this way at its shutdown deadline.
 	requests, cutOff := context.WithCancelCause(context.Background())
@@ -249,7 +249,7 @@ func TestAHandlerThatOutlivesItsTimeoutIsReportedOnce(t *testing.T) {
 
 	k, _ := kernel(handler)
 	reported := make(chan error, 2)
-	k.Errors.Report = func(_ *web.Request, err error) { reported <- err }
+	k.Errors.Report = func(_ context.Context, err error) { reported <- err }
 
 	webtest.New(t, k).Get("/slow").AssertStatus(http.StatusServiceUnavailable)
 	<-answeredLate
@@ -285,7 +285,7 @@ func TestOnlyServerErrorsWithACauseAreReported(t *testing.T) {
 		return web.Fail(&web.Error{Status: http.StatusBadGateway, Err: refused})
 	})
 	var reported []string
-	k.Errors.Report = func(_ *web.Request, err error) { reported = append(reported, err.Error()) }
+	k.Errors.Report = func(_ context.Context, err error) { reported = append(reported, err.Error()) }
 	c := webtest.New(t, k)
 
 	c.Get("/importing").AssertStatus(http.StatusServiceUnavailable).AssertHeader("Retry-After", "60")
@@ -397,7 +397,7 @@ func TestClientErrorsAreShownAndNotReported(t *testing.T) {
 	k, _ := kernel(func(*web.Request) *web.Response {
 		return web.Fail(&web.Error{Status: http.StatusPaymentRequired, Message: "Upgrade <now>.", Header: http.Header{"X-Plan": {"free"}}})
 	})
-	k.Errors.Report = func(_ *web.Request, err error) { t.Errorf("reported %v", err) }
+	k.Errors.Report = func(_ context.Context, err error) { t.Errorf("reported %v", err) }
 
 	webtest.New(t, k).Get("/").
 		AssertStatus(http.StatusPaymentRequired).
@@ -536,7 +536,7 @@ func TestACookieTooLargeForBrowsersFailsUntilProduction(t *testing.T) {
 		k.Config = config.Default()
 		k.Config.App.Env = test.env
 		var reported error
-		k.Errors.Report = func(_ *web.Request, err error) { reported = err }
+		k.Errors.Report = func(_ context.Context, err error) { reported = err }
 
 		res := webtest.New(t, k).Get("/")
 
@@ -1146,7 +1146,7 @@ func TestAJSONStreamThatFailsIsReportedAndCutShort(t *testing.T) {
 	})
 
 	reported := make(chan error, 1)
-	k.Errors.Report = func(_ *web.Request, err error) { reported <- err }
+	k.Errors.Report = func(_ context.Context, err error) { reported <- err }
 	server := httptest.NewServer(k)
 	defer server.Close()
 
