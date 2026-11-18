@@ -234,3 +234,34 @@ func TestOutputMissingAssertions(t *testing.T) {
 		})
 	}
 }
+
+// failures is a testing.TB that keeps the failures reported to it.
+type failures struct {
+	testing.TB
+	messages []string
+}
+
+func (f *failures) Errorf(format string, args ...any) {
+	f.messages = append(f.messages, fmt.Sprintf(format, args...))
+}
+
+func TestAnOutputAssertionNamesTheStreamThatHasTheText(t *testing.T) {
+	failing := &failures{TB: t}
+	client := laraveltest.New(failing, laravel.Options{Commands: []laravel.Command{&createUser{}}})
+
+	result := client.Command("user:create", laraveltest.Answer("What is the user's name?", "Taylor"), laraveltest.Answer("Create the user?", "yes"))
+	// "User created." is a message, on standard error, and the name is
+	// output, on standard output.
+	result.AssertOutputContains("User created.").AssertErrorOutputContains("Taylor (admin")
+	result.AssertOutputContains("Not printed")
+
+	want := []string{"check them with AssertErrorOutputContains", "check it with AssertOutputContains", ""}
+	if len(failing.messages) != len(want) {
+		t.Fatalf("%d assertions failed, want %d: %q", len(failing.messages), len(want), failing.messages)
+	}
+	for i, hint := range want {
+		if hint == "" && strings.Contains(failing.messages[i], "check") || !strings.Contains(failing.messages[i], hint) {
+			t.Errorf("failure %d is %q, want the hint %q", i, failing.messages[i], hint)
+		}
+	}
+}
