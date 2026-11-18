@@ -117,6 +117,35 @@ func TestServerErrorsAreHiddenAndReported(t *testing.T) {
 	}
 }
 
+func TestAnErrorfFromBelowTheHandlerRespondsWithItsStatusAndMessage(t *testing.T) {
+	timeout := errors.New("i/o timeout")
+	resolve := func(ticket int) error {
+		if ticket == 7 {
+			return web.Errorf(http.StatusConflict, "Ticket #%d is already resolved.", ticket)
+		}
+
+		return web.Errorf(http.StatusBadGateway, "The CRM is down: %w", timeout)
+	}
+	k, _ := kernel(func(r *web.Request) *web.Response {
+		ticket, _ := strconv.Atoi(r.URL.Query().Get("ticket"))
+		if err := resolve(ticket); err != nil {
+			return web.Fail(fmt.Errorf("resolving ticket %d: %w", ticket, err))
+		}
+
+		return web.NoContent()
+	})
+	var reported []error
+	k.Errors.Report = func(_ context.Context, err error) { reported = append(reported, err) }
+	client := webtest.New(t, k)
+
+	client.GetJSON("/?ticket=7").AssertStatus(http.StatusConflict).AssertJSONPath("message", "Ticket #7 is already resolved.")
+	client.GetJSON("/?ticket=8").AssertStatus(http.StatusBadGateway).AssertJSONPath("message", "Server Error")
+
+	if len(reported) != 1 || !errors.Is(reported[0], timeout) {
+		t.Errorf("reported %v, want only the fault with a cause, which wraps the timeout", reported)
+	}
+}
+
 func TestAReportedErrorsLogLineHasTheLineThatFailed(t *testing.T) {
 	var failedAt, abortedAt string
 	k, logs := kernel(func(r *web.Request) *web.Response {
