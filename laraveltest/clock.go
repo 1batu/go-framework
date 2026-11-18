@@ -21,8 +21,9 @@ func (c *Client) Travel(d time.Duration) *Client {
 }
 
 // TravelTo moves the application's time to t, and stops it there, as
-// [Client.Travel] does. For calendar units, add them to date.Now, as in
-// client.TravelTo(date.Now(client.Context()).AddDate(0, 1, 0)).
+// [Client.Travel] does. date.Now returns the time in the local zone, as
+// time.Now does, whichever zone t is in. For calendar units, add them to
+// date.Now, as in client.TravelTo(date.Now(client.Context()).AddDate(0, 1, 0)).
 func (c *Client) TravelTo(t time.Time) *Client {
 	c.clock().StopAt(t)
 

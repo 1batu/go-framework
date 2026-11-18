@@ -32,14 +32,17 @@ func clockPage() laravel.Options {
 func TestTravelMovesTheApplicationsTimeAndStopsIt(t *testing.T) {
 	client := laraveltest.New(t, clockPage())
 	other := laraveltest.New(t, clockPage())
-	at := time.Date(2030, time.March, 4, 15, 30, 45, 500, time.UTC)
+	at := time.Date(2030, time.March, 4, 15, 30, 45, 500, time.Local)
+	stamp := func(t time.Time) string {
+		return t.Format(time.RFC3339Nano) + " " + date.StartOfDay(t).Format(time.RFC3339)
+	}
 
-	client.TravelTo(at).Get("/now").AssertSee("2030-03-04T15:30:45.0000005Z 2030-03-04T00:00:00Z")
+	client.TravelTo(at).Get("/now").AssertSee(stamp(at))
 	if got := date.Now(client.Context()); !got.Equal(at) {
 		t.Errorf("after TravelTo, the time is %s", got)
 	}
 
-	client.Travel(25 * time.Hour).Get("/now").AssertSee("2030-03-05T16:30:45.0000005Z 2030-03-05T00:00:00Z")
+	client.Travel(25 * time.Hour).Get("/now").AssertSee(stamp(at.Add(25 * time.Hour)))
 
 	if got := date.Now(other.Context()); got.Year() == 2030 {
 		t.Errorf("traveling moved another application's time to %s", got)
@@ -154,7 +157,7 @@ func TestScheduleRunRunsTheTasksDueAtTheTravelledMinute(t *testing.T) {
 	var ran []string
 	options := laravel.Options{Schedule: func(_ context.Context, s *schedule.Schedule) {
 		s.Call("report", func(ctx context.Context) error {
-			ran = append(ran, date.Now(ctx).Format("15:04"))
+			ran = append(ran, date.Now(ctx).UTC().Format("15:04"))
 			return nil
 		}).DailyAt("06:00")
 	}}
@@ -167,5 +170,26 @@ func TestScheduleRunRunsTheTasksDueAtTheTravelledMinute(t *testing.T) {
 
 	if len(ran) != 1 || ran[0] != "06:00" {
 		t.Errorf("the 06:00 task ran at %v, want once at 06:00", ran)
+	}
+}
+
+func TestTravelKeepsTheTimeInTheLocalZoneAsTimeNowDoes(t *testing.T) {
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Skip(err)
+	}
+	local := time.Local
+	time.Local = chicago
+	t.Cleanup(func() { time.Local = local })
+	client := laraveltest.New(t, clockPage())
+
+	if got := date.Now(client.Context()).Location(); got != time.Local {
+		t.Fatalf("before travelling, the time is in %s, want the local zone", got)
+	}
+
+	client.TravelTo(time.Date(2030, time.March, 4, 3, 0, 0, 0, time.UTC))
+
+	if got := date.Today(client.Context()); !got.Equal(time.Date(2030, time.March, 3, 0, 0, 0, 0, chicago)) {
+		t.Errorf("at 03:00 UTC, today in Chicago starts at %s, want March 3rd's midnight there", got)
 	}
 }
