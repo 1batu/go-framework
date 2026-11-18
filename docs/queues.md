@@ -835,16 +835,16 @@ func (j SplitImport) Handle(ctx context.Context) error {
 }
 ```
 
-The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.CancelBatch()`. The worker then skips the batch's jobs that haven't run yet, and the batch's `Then` callbacks never run. Outside a job, call `queue.From(ctx).CancelBatch(ctx, batchID)`.
+The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.CancelBatch()`. The worker then skips the batch's jobs that haven't run yet, and the batch's `Then` callbacks never run. Outside a job, call `queue.CancelBatch(ctx, batchID)`.
 
 <a name="inspecting-batches"></a>
 ### Inspecting batches
 
-`FindBatch` reads a batch by its ID, so you may show its progress. It's a method of the application's queue, which `queue.From` returns. It reports false when the batch doesn't exist:
+`queue.FindBatch` reads a batch by its ID, so you may show its progress. It reports false when the batch doesn't exist:
 
 ```go
 func Show(r *web.Request) *web.Response {
-	batch, ok, err := queue.From(r).FindBatch(r, queue.BatchID(r.PathValue("batch")))
+	batch, ok, err := queue.FindBatch(r, queue.BatchID(r.PathValue("batch")))
 	switch {
 	case err != nil:
 		return web.Fail(err)

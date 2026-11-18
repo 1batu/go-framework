@@ -8,10 +8,9 @@ import (
 )
 
 // From returns the queue of the application that ctx carries, for what the
-// package's functions don't cover, such as reading a batch or counting a
-// queue's jobs:
+// package's functions don't cover, such as counting a queue's jobs:
 //
-//	batch, ok, err := queue.From(r).FindBatch(r, id)
+//	sizes, ok, err := queue.From(ctx).Sizes(ctx, "redis", "emails")
 //
 // It panics when ctx doesn't carry the application, such as
 // context.Background().
@@ -189,4 +188,41 @@ func (p *PendingDispatch) Chain(jobs ...any) *Chain {
 // and queue.
 func (p *PendingDispatch) Batch(jobs ...any) *PendingBatch {
 	return &PendingBatch{q: &Queue{settings: p.settings}, jobs: jobs}
+}
+
+// FindBatch reads the batch with the ID from the queue of the application
+// that ctx carries, as [Queue.FindBatch] does. It reports false when there
+// is none:
+//
+//	batch, ok, err := queue.FindBatch(r, id)
+func FindBatch(ctx context.Context, id BatchID) (*Batch, bool, error) {
+	return from(ctx, "queue.FindBatch").FindBatch(ctx, id)
+}
+
+// CancelBatch cancels the batch, as [Queue.CancelBatch] does.
+func CancelBatch(ctx context.Context, id BatchID) error {
+	return from(ctx, "queue.CancelBatch").CancelBatch(ctx, id)
+}
+
+// RetryBatch retries every failed job of the batch, as [Queue.RetryBatch]
+// does, and returns how many it retried.
+func RetryBatch(ctx context.Context, id BatchID) (int, error) {
+	return from(ctx, "queue.RetryBatch").RetryBatch(ctx, id)
+}
+
+// PruneBatches deletes old batches, as [Queue.PruneBatches] does, and
+// returns how many it deleted.
+func PruneBatches(ctx context.Context, before time.Time, which Prune) (int64, error) {
+	return from(ctx, "queue.PruneBatches").PruneBatches(ctx, before, which)
+}
+
+// Clear deletes the jobs waiting on a connection's queue, as [Queue.Clear]
+// does, and returns how many there were.
+func Clear(ctx context.Context, connection, queue string) (int64, error) {
+	return from(ctx, "queue.Clear").Clear(ctx, connection, queue)
+}
+
+// Retry puts a failed job back on its queue, as [Queue.Retry] does.
+func Retry(ctx context.Context, job FailedJob) error {
+	return from(ctx, "queue.Retry").Retry(ctx, job)
 }

@@ -10,12 +10,14 @@ import (
 // Copy copies a file to destination on the same disk, replacing any file
 // there.
 func (d *Disk) Copy(ctx context.Context, path, destination string) error {
+	d = d.in(ctx)
 	return transfer(ctx, d.driver, path, d.driver, destination, false)
 }
 
 // Move moves a file to destination on the same disk, replacing any file
 // there.
 func (d *Disk) Move(ctx context.Context, path, destination string) error {
+	d = d.in(ctx)
 	return transfer(ctx, d.driver, path, d.driver, destination, true)
 }
 
@@ -26,6 +28,8 @@ func (d *Disk) Move(ctx context.Context, path, destination string) error {
 //
 //	err := local.CopyToDisk(ctx, "reports/annual.pdf", s3, "")
 func (d *Disk) CopyToDisk(ctx context.Context, path string, to *Disk, as string) error {
+	d = d.in(ctx)
+	to = to.in(ctx)
 	return transfer(ctx, d.driver, path, to.driver, cmp.Or(as, path), false)
 }
 
@@ -33,6 +37,8 @@ func (d *Disk) CopyToDisk(ctx context.Context, path string, to *Disk, as string)
 // as is "". It copies the file, then deletes the original, which stays
 // where it was when the copy fails.
 func (d *Disk) MoveToDisk(ctx context.Context, path string, to *Disk, as string) error {
+	d = d.in(ctx)
+	to = to.in(ctx)
 	return transfer(ctx, d.driver, path, to.driver, cmp.Or(as, path), true)
 }
 

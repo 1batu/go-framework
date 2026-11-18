@@ -441,7 +441,7 @@ if err != nil {
 }
 defer res.Body.Close()
 
-if err := storage.From(r).Disk("local").WriteStream(r, "exports/orders.csv", res.Body); err != nil {
+if err := storage.Use("local").WriteStream(r, "exports/orders.csv", res.Body); err != nil {
 	return web.Fail(err)
 }
 ```
