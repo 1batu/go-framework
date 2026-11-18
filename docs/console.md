@@ -459,7 +459,7 @@ roles, err := c.MultiChoice(ctx, "Which roles?", []string{"admin", "editor", "vi
 
 A default is one of the choices. `console.Defaults` gives `MultiChoice` the choices it starts with picked, and `console.Required()` makes it refuse an answer with none. For a long list, add `console.Searchable()`, and the person filters the menu by typing.
 
-
+<a name="suggestions-and-multiline-answers"></a>
 ### Suggestions and multiline answers
 
 `console.Suggest` offers answers as the person types, from the ones that start with what they've typed. Tab takes the highlighted suggestion, and the arrow keys move between them. For suggestions that depend on what's typed, such as matching rows, pass a function to `console.SuggestFunc` instead:

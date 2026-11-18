@@ -28,9 +28,9 @@ Routes in the `web` [middleware group](middleware.md#middleware-groups) have a s
 
 | Driver | Where the data is kept |
 | --- | --- |
-| `cookie` | In the visitor's own cookie, encrypted. This is the default, and it needs no storage on the server. |
+| `cookie` | In the visitor's own cookie, encrypted. It needs no storage on the server, and it's the framework's default when `SESSION_DRIVER` isn't set. |
 | `file` | In files under `storage/framework/sessions`. |
-| `database` | In a [table](#the-database-session-table) in the database that `DATABASE_URL` names. |
+| `database` | In a [table](#the-database-session-table) in the database that `DATABASE_URL` names. The skeleton's `.env.example` selects this driver. |
 | `redis` | In [Redis](#redis-sessions). |
 | `memory` | In the process's memory, where it is lost on restart. Tests use this driver. |
 
@@ -52,7 +52,7 @@ The other `SESSION_` variables set the cookie's name and attributes, such as `SE
 <a name="the-database-session-table"></a>
 ### The database session table
 
-The `database` driver needs a table to hold the sessions. Generate a migration for it:
+The `database` driver needs a table to hold the sessions. The skeleton's first migration creates it, so a new application needs nothing more. An application without it may generate a migration for it:
 
 ```shell
 go run . make:migration create_sessions_table
