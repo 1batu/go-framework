@@ -775,7 +775,7 @@ time=2026-11-10T14:03:27.512Z level=DEBUG msg=query sql="select * from users whe
 <a name="listening-for-queries"></a>
 ## Listening for queries
 
-To act on each query your application runs, such as to report the slow ones to your error tracker, give your options a `QueryListener`. Laravel calls it after each query that succeeds, on every connection. It receives the context that ran the query, and the query's SQL and duration:
+To act on each query your application runs, such as to report the slow ones to your error tracker, give your options a `QueryListener`. Laravel calls it after each query that succeeds, on every connection and in [transactions](#transactions), whose commits and savepoints it sees too. Tests that use [`RefreshDatabase`](#testing) call it as well. It receives the context that ran the query, and the query's SQL and duration:
 
 ```go
 // bootstrap/app.go

@@ -128,7 +128,7 @@ func (d *DB) child(sqlTx *sql.Tx, depth int, f *frame) *DB {
 		outside = d
 	}
 
-	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, tx: sqlTx, depth: depth, statementSavepoints: d.statementSavepoints, frame: f, ended: new(atomic.Bool), outside: outside, encrypter: d.encrypter, morphs: d.morphs}
+	return &DB{pool: d.pool, dialect: d.dialect, driver: d.driver, logger: d.logger, listener: d.listener, tx: sqlTx, depth: depth, statementSavepoints: d.statementSavepoints, frame: f, ended: new(atomic.Bool), outside: outside, encrypter: d.encrypter, morphs: d.morphs}
 }
 
 // ErrTransactionEnded is the error of a query on a transaction that has
