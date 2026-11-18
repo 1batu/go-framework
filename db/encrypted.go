@@ -70,8 +70,12 @@ func (d *DB) encrypt(args []any) ([]any, error) {
 
 // target returns what a query scans a column into for the addressable v:
 // v's address, or for a [crypt.Encrypted] or a pointer to one, a scanner
-// that decrypts the column into it.
+// that decrypts the column into it. On SQLite, a time scans through
+// [sqliteTime].
 func (d *DB) target(v reflect.Value) any {
+	if d.dialect == SQLite && (v.Type() == timeType || v.Type() == reflect.PointerTo(timeType)) {
+		return sqliteTime{v}
+	}
 	ptr := v.Addr().Interface()
 	if _, ok := ptr.(encryptedColumn); ok {
 		return decrypting{v, d.encrypter}

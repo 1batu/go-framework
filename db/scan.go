@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -203,4 +204,65 @@ func field(v reflect.Value, index []int) reflect.Value {
 	}
 
 	return v
+}
+
+// sqliteTime scans a time, or a pointer to one, on SQLite. The driver reads
+// a column declared as a date or time as a time, but an expression, such as
+// max(published_at), has no declared type, so it reads the text that SQLite
+// stores.
+type sqliteTime struct {
+	field reflect.Value
+}
+
+func (s sqliteTime) Scan(src any) error {
+	var t time.Time
+	var err error
+	switch src := src.(type) {
+	case nil:
+		if s.field.Kind() != reflect.Pointer {
+			return errors.New("db: the column is NULL, which a time.Time can't hold: declare the field as a *time.Time")
+		}
+		s.field.SetZero()
+		return nil
+	case time.Time:
+		t = src
+	case string:
+		t, err = parseSQLiteTime(src)
+	case []byte:
+		t, err = parseSQLiteTime(string(src))
+	default:
+		return fmt.Errorf("db: a time column holds a time or text, but this one holds a %T", src)
+	}
+	if err != nil {
+		return err
+	}
+	if s.field.Kind() == reflect.Pointer {
+		s.field.Set(reflect.ValueOf(&t))
+	} else {
+		s.field.Set(reflect.ValueOf(t))
+	}
+
+	return nil
+}
+
+// sqliteTimeLayouts are the formats SQLite's date and time functions and
+// the driver write.
+var sqliteTimeLayouts = []string{
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04",
+	"2006-01-02T15:04",
+	time.DateOnly,
+}
+
+func parseSQLiteTime(text string) (time.Time, error) {
+	for _, layout := range sqliteTimeLayouts {
+		if t, err := time.ParseInLocation(layout, text, time.UTC); err == nil {
+			return t, nil
+		}
+	}
+
+	return time.Time{}, fmt.Errorf("db: %q isn't a time that SQLite writes", text)
 }
