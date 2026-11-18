@@ -45,6 +45,9 @@ func Detect(w io.Writer) Colors {
 
 // IsTerminal reports whether w is a terminal.
 func IsTerminal(w io.Writer) bool {
+	if w == Stderr {
+		w = os.Stderr
+	}
 	file, ok := w.(*os.File)
 	if !ok {
 		return false

@@ -538,7 +538,7 @@ users, err := console.Spin(c, "Loading users...", func() ([]models.User, error) 
 
 To end a spinner yourself, start it with `c.Spinner("Loading users...")` and end it as you'd end a bar.
 
-Messages that the command writes while a bar or spinner is showing, such as `c.Warn`, appear above it. Ask your questions before you start one, and show one at a time. When the output isn't a terminal, such as in a log file or a test, a bar shows only the message it ends with, and `-q` hides everything but `Fail`.
+Messages that the command writes while a bar or spinner is showing, such as `c.Warn`, appear above it, and so do the lines your code [logs](logging.md) to the `stderr` channel. Ask your questions before you start one, and show one at a time. When the output isn't a terminal, such as in a log file or a test, a bar shows only the message it ends with, and `-q` hides everything but `Fail`.
 
 <a name="processing-collections"></a>
 ### Processing collections
@@ -658,7 +658,7 @@ func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
 }
 ```
 
-The command returns `console.Exit(130)` when it stops early, the status a shell gives a command that Ctrl+C stops, so a script that runs it can tell the drafts aren't all deleted. A command that traps `os.Interrupt` decides when to stop, so a second Ctrl+C doesn't end the process either.
+The command returns `console.Exit(130)` when it stops early, the status a shell gives a command that Ctrl+C stops, so a script that runs it can tell the drafts aren't all deleted. A command that traps `os.Interrupt` decides when to stop, so a second Ctrl+C doesn't end the process either. The one exception is a prompt: Ctrl+C or `SIGTERM` while a prompt waits for an answer stops the prompt, and the command exits with status 130, as it would without the trap. Other signals that arrive while a prompt waits are dropped.
 
 `os.Interrupt` is Ctrl+C on every platform. On Unix, you may also trap `syscall.SIGTERM`, `syscall.SIGHUP`, `syscall.SIGQUIT`, `syscall.SIGUSR1`, and `syscall.SIGUSR2`, such as `SIGUSR1` to print how far the work has come.
 

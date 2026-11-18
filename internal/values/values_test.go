@@ -2,8 +2,11 @@ package values
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestValuesSurviveTheirJSON(t *testing.T) {
@@ -52,9 +55,33 @@ func TestValuesSurviveTheirJSON(t *testing.T) {
 	}
 }
 
-func TestAValueThatIsntJSONNamesItsKey(t *testing.T) {
-	ctx := WithLogged(context.Background(), slog.Any("callback", func() {}))
-	if _, _, err := Encode(ctx); err == nil || err.Error()[:30] != "the context value `callback` c" {
+func TestAHiddenValueThatIsntJSONNamesItsKey(t *testing.T) {
+	ctx := WithHidden(context.Background(), "callback", func() {})
+	if _, _, err := Encode(ctx); err == nil || !strings.HasPrefix(err.Error(), "the hidden context value `callback` can't") {
 		t.Errorf("Encode returned %v", err)
+	}
+}
+
+func TestLoggedValuesThatArentJSONTravelAsTheirText(t *testing.T) {
+	ctx := WithLogged(context.Background(),
+		slog.Duration("elapsed", 1500*time.Millisecond),
+		slog.Any("cause", errors.New("connection reset")),
+		slog.Uint64("big", 1<<63),
+	)
+
+	logged, _, err := Encode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"elapsed":"1.5s","cause":"connection reset","big":9223372036854775808}`; string(logged) != want {
+		t.Errorf("Encode returned %s, want %s", logged, want)
+	}
+
+	restored, err := Restore(context.Background(), logged, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if big := Logged(restored)[2].Value; big.Kind() != slog.KindUint64 || big.Uint64() != 1<<63 {
+		t.Errorf("the uint64 came back as %s %v", big.Kind(), big)
 	}
 }

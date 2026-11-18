@@ -33,8 +33,9 @@ import (
 //	ctx = log.With(ctx, "tenant", tenant.Slug, "plan", tenant.Plan)
 //
 // A key that ctx already carries takes the new value. A queued job that
-// the context dispatches carries the values as JSON, so give it values
-// that encode as JSON.
+// the context dispatches carries the values as JSON. A value that JSON
+// can't hold, such as a time.Duration or an error, reaches the job as its
+// text.
 func With(ctx context.Context, args ...any) context.Context {
 	return values.WithLogged(ctx, slog.Group("", args...).Value.Group()...)
 }
@@ -53,7 +54,8 @@ func Without(ctx context.Context, keys ...string) context.Context {
 //	}
 //
 // In a queued job, a value is what it became as JSON: a string, an int64
-// for a whole number, a float64, a bool, a []any, or a group for an object.
+// for a whole number, or a uint64 for one too large for an int64, a
+// float64, a bool, a []any, or a group for an object.
 func Value(ctx context.Context, key string) (slog.Value, bool) {
 	logged := values.Logged(ctx)
 	at := slices.IndexFunc(logged, func(attr slog.Attr) bool { return attr.Key == key })
@@ -84,11 +86,13 @@ func WithHidden(ctx context.Context, key string, value any) context.Context {
 }
 
 // Hidden returns the hidden value that ctx carries for key as a T, and
-// whether it carries one that is a T:
+// whether it carries one that converts to a T:
 //
 //	impersonator, ok := log.Hidden[int64](ctx, "impersonator")
 //
-// In a queued job, the value decodes from JSON into a T.
+// A value that isn't a T converts through its JSON, as it does in a queued
+// job, so an int that a request added reads as an int64 in the request and
+// in its jobs alike.
 func Hidden[T any](ctx context.Context, key string) (T, bool) {
 	return values.Hidden[T](ctx, key)
 }

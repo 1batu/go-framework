@@ -33,11 +33,7 @@ func writeObject(enc *jsontext.Encoder, attrs []slog.Attr) error {
 			continue
 		}
 
-		raw, err := json.Marshal(value.Any())
-		if err != nil {
-			return fmt.Errorf("the context value `%s` can't be encoded as JSON: %w", attr.Key, err)
-		}
-		if err := enc.WriteValue(raw); err != nil {
+		if err := enc.WriteValue(encodeValue(value)); err != nil {
 			return err
 		}
 	}
@@ -45,8 +41,32 @@ func writeObject(enc *jsontext.Encoder, attrs []slog.Attr) error {
 	return enc.WriteToken(jsontext.EndObject)
 }
 
+// encodeValue returns a value as JSON. A value that JSON can't encode, or
+// can't encode as a log line shows it, such as a duration or an error, is
+// its text, so a value added for the log lines never stops a dispatch.
+func encodeValue(value slog.Value) jsontext.Value {
+	text := func(s string) jsontext.Value {
+		raw, _ := json.Marshal(s)
+
+		return raw
+	}
+	if value.Kind() == slog.KindDuration {
+		return text(value.String())
+	}
+	if err, ok := value.Any().(error); ok {
+		return text(err.Error())
+	}
+	raw, err := json.Marshal(value.Any())
+	if err != nil {
+		return text(value.String())
+	}
+
+	return raw
+}
+
 // decodeObject reads a JSON object as attributes, in its order. A nested
-// object is a group, a whole number an int64, and an array a []any.
+// object is a group, a whole number an int64, or a uint64 beyond an int64's
+// range, and an array a []any.
 func decodeObject(dec *jsontext.Decoder) ([]slog.Attr, error) {
 	if token, err := dec.ReadToken(); err != nil {
 		return nil, err
@@ -86,6 +106,9 @@ func decodeValue(dec *jsontext.Decoder) (slog.Value, error) {
 	if raw.Kind() == '0' {
 		if n, err := strconv.ParseInt(string(raw), 10, 64); err == nil {
 			return slog.Int64Value(n), nil
+		}
+		if n, err := strconv.ParseUint(string(raw), 10, 64); err == nil {
+			return slog.Uint64Value(n), nil
 		}
 	}
 	var value any

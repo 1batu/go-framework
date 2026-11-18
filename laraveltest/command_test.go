@@ -71,6 +71,31 @@ func TestACommandRunsWithScriptedAnswers(t *testing.T) {
 		AssertErrorOutputContains("Cancelled.")
 }
 
+// pickRoles asks which roles to grant, from a menu.
+type pickRoles struct{}
+
+func (pickRoles) Name() string        { return "roles:pick" }
+func (pickRoles) Description() string { return "Pick roles" }
+
+func (pickRoles) Run(ctx context.Context, c *console.Console) error {
+	roles, err := c.MultiChoice(ctx, "Which roles?", []string{"admin", "editor", "viewer"})
+	if err != nil {
+		return err
+	}
+	c.Line(strings.Join(roles, "+"))
+
+	return nil
+}
+
+func TestAnsweringAMenuShowsOnlyWhatTheCommandPrints(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Commands: []laravel.Command{pickRoles{}}})
+
+	client.Command("roles:pick", laraveltest.Answer("Which roles?", "viewer, admin")).
+		AssertSuccessful().
+		AssertOutputContains("admin+viewer").
+		AssertErrorOutputMissing("editor")
+}
+
 func TestACommandWithoutAnswersTakesThePromptsDefaults(t *testing.T) {
 	result := commandClient(t).Command("user:create")
 

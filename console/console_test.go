@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/laravel/go-framework/console"
@@ -191,5 +194,20 @@ func TestQuietProgressShowsOnlyAFailure(t *testing.T) {
 
 	if want := "Couldn't sync.\n"; stderr.String() != want {
 		t.Errorf("quiet progress printed %q, want %q", stderr, want)
+	}
+}
+
+func TestCtrlCStopsAPromptOfACommandThatTrapsIt(t *testing.T) {
+	waiting, _ := io.Pipe()
+	c := console.New(waiting, &bytes.Buffer{}, &bytes.Buffer{})
+	signals := make(chan os.Signal, 2)
+	c.Signals = signals
+	signals <- syscall.SIGHUP
+	signals <- os.Interrupt
+
+	_, err := c.Ask(t.Context(), "Name?")
+
+	if exit, ok := errors.AsType[*console.ExitError](err); !ok || exit.Code != 130 {
+		t.Errorf("Ask returned %v, want it to stop with status 130", err)
 	}
 }

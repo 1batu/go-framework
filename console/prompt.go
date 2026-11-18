@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/term"
 
@@ -333,10 +334,10 @@ func checkPicked(picked []string, required bool, checks []func(answer string) er
 	return nil
 }
 
-// listChoices numbers the choices on standard error, to answer by number
-// off a terminal.
+// listChoices numbers the choices on standard error, for a person to
+// answer by number off a terminal.
 func (c *Console) listChoices(choices []string) {
-	if c.Input == nil {
+	if _, scripted := c.Input.(answerer); c.Input == nil || scripted {
 		return
 	}
 	for i, choice := range choices {
@@ -450,9 +451,10 @@ func (c *Console) ask(ctx context.Context, p *prompt) (string, error) {
 	}
 }
 
-// readLine reads a line of Input, or returns early when ctx ends. The read
-// then stays blocked, so the command should return. A secret line isn't
-// shown as it's typed on a terminal.
+// readLine reads a line of Input, or returns early when ctx ends or the
+// command's trapped Ctrl+C or SIGTERM arrives. The read then stays blocked,
+// so the command should return. Other trapped signals that arrive while it
+// waits are dropped. A secret line isn't shown as it's typed on a terminal.
 func (c *Console) readLine(ctx context.Context, secret bool) (string, error) {
 	type read struct {
 		line string
@@ -488,10 +490,19 @@ func (c *Console) readLine(ctx context.Context, secret bool) (string, error) {
 		}()
 	}
 
-	select {
-	case r := <-lines:
-		return r.line, r.err
-	case <-ctx.Done():
-		return "", ctx.Err()
+	for {
+		select {
+		case r := <-lines:
+			return r.line, r.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case sig := <-c.Signals:
+			// A command that traps Ctrl+C still stops at a prompt, as it
+			// does in a menu, since its context never ends.
+			if sig == os.Interrupt || sig == syscall.SIGTERM {
+				io.WriteString(c.stderr, "\n")
+				return "", interrupted
+			}
+		}
 	}
 }

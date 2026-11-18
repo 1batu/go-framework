@@ -100,8 +100,9 @@ func WithoutLogged(ctx context.Context, keys ...string) context.Context {
 	return context.WithValue(ctx, contextKey{}, s)
 }
 
-// Hidden returns the hidden value of key as a T, and whether ctx has one of
-// that type.
+// Hidden returns the hidden value of key as a T, and whether ctx has one
+// that is a T. A value of another type converts to a T through its JSON, as
+// a job's does, so an int added in a request reads as an int64 there too.
 func Hidden[T any](ctx context.Context, key string) (T, bool) {
 	var zero T
 	at := slices.IndexFunc(from(ctx).hidden, func(h hiddenValue) bool { return h.key == key })
@@ -109,19 +110,24 @@ func Hidden[T any](ctx context.Context, key string) (T, bool) {
 		return zero, false
 	}
 
-	switch value := from(ctx).hidden[at].value.(type) {
-	case T:
+	value := from(ctx).hidden[at].value
+	if value, ok := value.(T); ok {
 		return value, true
-	case encoded:
-		var decoded T
-		if err := json.Unmarshal(value, &decoded); err != nil {
+	}
+	raw, isEncoded := value.(encoded)
+	if !isEncoded {
+		marshaled, err := json.Marshal(value)
+		if err != nil {
 			return zero, false
 		}
-
-		return decoded, true
+		raw = marshaled
+	}
+	var decoded T
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return zero, false
 	}
 
-	return zero, false
+	return decoded, true
 }
 
 // WithHidden returns a copy of ctx that carries value for key, out of its
@@ -143,8 +149,8 @@ func WithoutHidden(ctx context.Context, keys ...string) context.Context {
 }
 
 // Encode returns ctx's logged and hidden values as JSON objects for a job's
-// payload, or nil for none. A value that doesn't encode as JSON is an error
-// that names its key.
+// payload, or nil for none. A logged value that doesn't encode as JSON is
+// its text. A hidden value that doesn't is an error that names its key.
 func Encode(ctx context.Context) (logged, hidden jsontext.Value, err error) {
 	s := from(ctx)
 	if len(s.logged) > 0 {

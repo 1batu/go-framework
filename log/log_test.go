@@ -62,3 +62,14 @@ func TestValuesReadBack(t *testing.T) {
 		t.Errorf("Attrs returned %v", attrs)
 	}
 }
+
+func TestAHiddenValueReadsAsATypeItConvertsTo(t *testing.T) {
+	ctx := log.WithHidden(context.Background(), "impersonator", 7)
+
+	if id, ok := log.Hidden[int64](ctx, "impersonator"); !ok || id != 7 {
+		t.Errorf("an int read as an int64 returned %d, %t, as a queued job reads it", id, ok)
+	}
+	if _, ok := log.Hidden[string](ctx, "impersonator"); ok {
+		t.Error("a number read as a string")
+	}
+}

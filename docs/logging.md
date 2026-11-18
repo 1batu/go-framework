@@ -267,51 +267,59 @@ When your application starts, Laravel makes its logger the default for `log/slog
 <a name="sentry"></a>
 ### Sentry
 
-Your logs show you a failure once you go looking for it. An error tracker such as [Sentry](https://sentry.io) tells your team when one happens. To send your server errors to Sentry, add Sentry's Go SDK to your application:
+Your logs show you a failure once you go looking for it. An error tracker such as [Sentry](https://sentry.io) tells your team when one happens. To send your errors to Sentry, add Sentry's Go SDK and its `slog` handler to your application:
 
 ```shell
-go get github.com/getsentry/sentry-go
+go get github.com/getsentry/sentry-go github.com/getsentry/sentry-go/slog
 ```
 
-Then start Sentry where your application builds its [services](structure.md#the-services-directory), in `services/services.go`, with the DSN from your `.env`. An empty `SENTRY_DSN`, as in development, sends nothing:
+Then start Sentry from a small [package](packages.md) of your own in `bootstrap`, with the DSN from your `.env`. An empty `SENTRY_DSN`, as in development and tests, sends nothing. The package also adds Sentry's `slog` handler with [`LogHandler`](packages.md#logging), which sends your error lines to Sentry as Sentry logs, with each line's attributes:
 
 ```go
-package services
+// bootstrap/sentry.go
+package bootstrap
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	sentryslog "github.com/getsentry/sentry-go/slog"
 
 	laravel "github.com/laravel/go-framework"
-	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/web"
 )
 
-type Services struct{}
+// errorTracking sends the application's errors to Sentry.
+type errorTracking struct{}
 
-func New(env *config.Env, app *laravel.App) Services {
+func (errorTracking) Register(app *laravel.Registrar) error {
 	transport := sentry.NewHTTPSyncTransport()
 	transport.Timeout = 3 * time.Second
 
 	err := sentry.Init(sentry.ClientOptions{
-		Dsn:         env.String("SENTRY_DSN", ""),
+		Dsn:         app.Env().String("SENTRY_DSN", ""),
 		Environment: string(app.Config().App.Env),
 		Transport:   transport,
 	})
 	if err != nil {
-		panic(err)
+		return err
 	}
 
-	return Services{}
-}
+	app.LogHandler(func(next slog.Handler) slog.Handler {
+		errors := sentryslog.Option{LogLevel: []slog.Level{slog.LevelError}}.NewSentryHandler(context.Background())
 
-func From(ctx context.Context) *Services {
-	return laravel.ServicesOf[*Services](ctx)
+		return slog.NewMultiHandler(next, web.LogHandler(errors))
+	})
+
+	return nil
 }
 ```
 
-The sync transport sends each error before the report returns, so an error isn't lost when a deploy stops the server right after it. A `SENTRY_DSN` that isn't valid stops your application from starting.
+List it in `bootstrap/app.go` with `Packages: []laravel.Package{errorTracking{}}`. A `SENTRY_DSN` that isn't valid stops your application from starting. The sync transport sends each error before the report returns, so an error isn't lost when a deploy stops the server right after it.
+
+Jobs and scheduled tasks don't call the report hook below, so their failures reach Sentry through this handler. `next` is your application's own handler, which keeps writing every line to your channels. Wrapping Sentry's handler with `web.LogHandler` gives each of its lines the job, its ID, and the [values you added](#adding-context), such as `tenant`. Start Sentry in `Register`, as here, rather than in `services.New`: Sentry's handler sends through the client that exists when the handler is made, and Laravel makes your logger before it builds your services.
 
 Laravel calls your [report hook](errors.md#reporting-errors) with each server error a request reports. Send the error to Sentry there, tagged with the request's ID and the [values you added](#adding-context) to its context:
 
@@ -337,7 +345,7 @@ func reportError(r *web.Request, err error) {
 }
 ```
 
-Name it in `bootstrap/app.go` with `Errors: web.Errors{Report: reportError}`. Jobs and scheduled tasks don't call the report hook, so their failures reach Sentry only through the logger. Sentry's `slog` handler, in `github.com/getsentry/sentry-go/slog`, sends log lines as Sentry logs, with each line's attributes. Wrap it with `web.LogHandler` and give it to your application's `Logger`, alongside a handler for your terminal through `slog.NewMultiHandler`, as [above](#sending-logs-elsewhere) shows. To export traces to Sentry too, see [Tracing](tracing.md#sentry).
+Name it in `bootstrap/app.go` with `Errors: web.Errors{Report: reportError}`. Each request error then reaches Sentry twice: as an issue from the report hook, with its stack, and as a log line from the handler. To export traces to Sentry too, see [Tracing](tracing.md#sentry).
 
 <a name="testing"></a>
 ## Testing

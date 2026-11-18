@@ -297,6 +297,10 @@ func (a *App) listRoutes(c *console.Console, filter routeFilter, asJSON, withMid
 // app/routes.Web.func1.
 var closure = regexp.MustCompile(`\.func\d+(\.\d+)*$`)
 
+// typePackages matches the import path before a type's name, such as the
+// app/ of app/models.User.
+var typePackages = regexp.MustCompile(`[\w.-]+(/[\w.-]+)*/`)
+
 // handlerLabel returns a handler's name as route:list shows it: its
 // package's last path element and the function, such as welcome.Show, with
 // as many more elements as it takes to tell it from the other handlers.
@@ -310,12 +314,19 @@ func handlerLabel(handler string, handlers []string) string {
 		return "Closure"
 	}
 
+	// A generic type's arguments, such as [app/models.User], name their
+	// own packages, so they show by their last elements.
 	last := func(name string, elements int) string {
+		name, args, _ := strings.Cut(name, "[")
 		parts := strings.Split(name, "/")
+		if args != "" {
+			args = "[" + typePackages.ReplaceAllString(args, "")
+		}
 
-		return strings.Join(parts[max(len(parts)-elements, 0):], "/")
+		return strings.Join(parts[max(len(parts)-elements, 0):], "/") + args
 	}
-	for elements := 1; elements < strings.Count(handler, "/")+1; elements++ {
+	base, _, _ := strings.Cut(handler, "[")
+	for elements := 1; elements < strings.Count(base, "/")+1; elements++ {
 		label := last(handler, elements)
 		if !slices.ContainsFunc(handlers, func(other string) bool { return other != handler && last(other, elements) == label }) {
 			return label

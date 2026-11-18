@@ -139,7 +139,7 @@ if tenant, ok := log.Value(ctx, "tenant"); ok {
 }
 ```
 
-A [queued job](queues.md) starts with the values of the context that dispatched it, so its log lines carry the same tenant as the request. The job's payload holds them as JSON, so add values that encode as JSON, such as strings and numbers. A server error the request reports carries the values too, and your [report hook](errors.md#reporting-errors) may read them all with `log.Attrs(r)`, such as to tag the error in your error tracker. To see how the values look in your log lines, check out the logging guide's section on [adding context](logging.md#adding-context).
+A [queued job](queues.md) starts with the values of the context that dispatched it, so its log lines carry the same tenant as the request. The job's payload holds them as JSON: strings, numbers, booleans, lists, and structs arrive as they left, with a struct as a group of its fields. A value that JSON can't hold, such as a `time.Duration` or an error, arrives as its text, as the log line shows it. A server error the request reports carries the values too, and your [report hook](errors.md#reporting-errors) may read them all with `log.Attrs(r)`, such as to tag the error in your error tracker. To see how the values look in your log lines, check out the logging guide's section on [adding context](logging.md#adding-context).
 
 <a name="hidden-values"></a>
 ### Hidden values
@@ -152,7 +152,7 @@ ctx = log.WithHidden(ctx, "impersonator", admin.ID)
 impersonator, ok := log.Hidden[int64](ctx, "impersonator")
 ```
 
-In a job, the value is decoded from JSON into that type. `log.WithoutHidden` removes it. Use a hidden value only when a job needs it. For a value that only the code in this process reads, add it with a key of your own, as the next section shows.
+A job reads the value from its JSON, so `log.Hidden` converts a value through JSON when it isn't already that type, in the request as in the job: an `int` you added reads as an `int64`, and a struct reads as a struct with the same JSON fields. Unlike a logged value, a hidden value that JSON can't hold fails the dispatch, since the job would have no way to read it. `log.WithoutHidden` removes it. Use a hidden value only when a job needs it. For a value that only the code in this process reads, add it with a key of your own, as the next section shows.
 
 <a name="adding-values-of-your-own"></a>
 ### Adding values of your own

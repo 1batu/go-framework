@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,6 +76,9 @@ type board struct {
 	rows int
 	// stop ends the animation, and stopped closes once it has.
 	stop, stopped chan struct{}
+	// hide stops the log's lines from going above the board, for a board
+	// on the process's standard error.
+	hide func()
 }
 
 // progressWidth is the bar's width, in cells.
@@ -258,6 +262,9 @@ func (b *board) show(animate bool) {
 	}
 
 	b.c.board.Store(b)
+	if b.c.stderr == io.Writer(os.Stderr) {
+		b.hide = terminal.Show(b.c.above)
+	}
 	b.mu.Lock()
 	b.draw()
 	b.mu.Unlock()
@@ -302,6 +309,9 @@ func (b *board) close() {
 	if b.stop != nil {
 		close(b.stop)
 		<-b.stopped
+	}
+	if b.hide != nil {
+		b.hide()
 	}
 	if b.c.board.CompareAndSwap(b, nil) {
 		b.mu.Lock()
