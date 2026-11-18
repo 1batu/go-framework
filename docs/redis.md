@@ -296,6 +296,14 @@ count, err := redis.Connection(ctx, "reports").DBSize(ctx).Result()
 
 Later calls to `redis.Connection` use the new settings. A client you received before keeps the old server until your application closes, and so do the cache and session stores, which Laravel connects when your application starts.
 
+Adding the settings a connection already has keeps its client, so you may add the connection each time you need it, such as in every request for a team, without opening a new pool of connections each time. A connection whose settings keep changing opens a new pool each time, so name each server's connection after what it belongs to, such as `"team:" + team.Slug`.
+
+A cluster may be added the same way, with its nodes in `Cluster`:
+
+```go
+redis.From(ctx).Add("warehouse:"+warehouse.Code, config.RedisConnection{Cluster: strings.Split(warehouse.RedisNodes, ",")})
+```
+
 <a name="testing"></a>
 ## Testing
 

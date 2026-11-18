@@ -410,3 +410,36 @@ func TestTheWorkerRunsTheJobsOnARedisQueue(t *testing.T) {
 
 	client.Command("queue:clear redis").AssertSuccessful().AssertErrorOutputContains("1 job cleared from `redis:" + redisQueue.Queue + "`.")
 }
+
+func TestAddingTheSameSettingsAgainKeepsTheClient(t *testing.T) {
+	connections := redis.New(config.Redis{})
+	t.Cleanup(func() { _ = connections.Close() })
+	for name, settings := range map[string]config.RedisConnection{
+		"server":  {URL: "redis://127.0.0.1:6379", DB: 3},
+		"cluster": {Cluster: []string{"redis://127.0.0.1:7000", "redis://127.0.0.1:7001"}},
+	} {
+		connections.Add(name, settings)
+		first, err := connections.Client(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// A request that adds the connection it needs, as each request for
+		// a team might, mustn't open another pool each time.
+		connections.Add(name, settings)
+		if again, _ := connections.Client(name); again != first {
+			t.Errorf("%s: adding the same settings again replaced the client", name)
+		}
+
+		settings.Cluster = slices.Clone(settings.Cluster)
+		settings.DB, settings.Cluster = 0, append(settings.Cluster, "redis://127.0.0.1:7002")
+		if settings.URL != "" {
+			settings.Cluster = nil
+			settings.DB = 4
+		}
+		connections.Add(name, settings)
+		if changed, _ := connections.Client(name); changed == first {
+			t.Errorf("%s: adding new settings kept the old client", name)
+		}
+	}
+}
