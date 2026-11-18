@@ -169,3 +169,30 @@ func TestDiffInMonths(t *testing.T) {
 		}
 	}
 }
+
+func TestShiftTimezoneKeepsADatesDay(t *testing.T) {
+	chicago := chicago(t)
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A date column of November 20 reads as midnight UTC.
+	due := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+
+	if got, want := date.ShiftTimezone(due, chicago), time.Date(2026, 11, 20, 0, 0, 0, 0, chicago); !got.Equal(want) {
+		t.Errorf("ShiftTimezone gave %v, want %v", got, want)
+	}
+
+	ctx := at(t, time.Date(2026, 11, 18, 12, 0, 0, 0, chicago))
+	if date.IsTomorrow(ctx, date.ShiftTimezone(due, chicago)) {
+		t.Error("November 20 is tomorrow on November 18 in Chicago")
+	}
+	if !date.IsTomorrow(ctx, date.ShiftTimezone(due.AddDate(0, 0, -1), chicago)) {
+		t.Error("November 19 isn't tomorrow on November 18 in Chicago")
+	}
+
+	ctx = at(t, time.Date(2026, 11, 20, 3, 0, 0, 0, tokyo))
+	if !date.IsToday(ctx, date.ShiftTimezone(due, tokyo)) {
+		t.Error("November 20 isn't today at 3 AM on November 20 in Tokyo")
+	}
+}

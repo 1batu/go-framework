@@ -274,6 +274,15 @@ if err != nil {
 placedToday := date.IsToday(r, order.PlacedAt.In(chicago))
 ```
 
+A `date` column, such as an invoice's due date, holds a day rather than a moment, and reads as midnight UTC. Converting it with `In` would move November 20 to the evening of November 19 in Chicago. `date.ShiftTimezone` keeps the day and gives it the user's location, so the checks answer for their calendar:
+
+```go
+due := date.ShiftTimezone(invoice.DueOn, chicago)
+
+dueTomorrow := date.IsTomorrow(r, due)
+daysLeft := date.DiffInDays(date.StartOfDay(date.Now(r).In(chicago)), due)
+```
+
 The checks between times need no context:
 
 | Function | Reports whether |
