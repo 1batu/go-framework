@@ -84,13 +84,23 @@ func (b *Builder[T]) with(q *db.Query) *Builder[T] {
 }
 
 // Where adds a condition, such as Where("votes", ">", 100), as
-// [db.Query.Where] does.
+// [db.Query.Where] does. A field tagged db:",embed" compares every column
+// it spans, so Where("total", "=", price) matches both total_amount and
+// total_currency.
 func (b *Builder[T]) Where(column, operator string, value any) *Builder[T] {
+	if e, ok := b.schema.embedded(column); ok {
+		return b.with(b.query.WhereGroup(e.equals(b.schema, operator, value)))
+	}
+
 	return b.with(b.query.Where(b.schema.column(column), operator, value))
 }
 
 // OrWhere adds a condition joined to the ones before it with or.
 func (b *Builder[T]) OrWhere(column, operator string, value any) *Builder[T] {
+	if e, ok := b.schema.embedded(column); ok {
+		return b.with(b.query.OrWhereGroup(e.equals(b.schema, operator, value)))
+	}
+
 	return b.with(b.query.OrWhere(b.schema.column(column), operator, value))
 }
 
@@ -660,8 +670,10 @@ func (b *Builder[T]) Delete(ctx context.Context) (int64, error) {
 }
 
 // touched checks the columns of values and returns them with updated_at
-// set, when the model has it and values doesn't.
+// set, when the model has it and values doesn't. An embedded value sets
+// the columns it spans.
 func (s *schema) touched(ctx context.Context, values db.Values) db.Values {
+	values = s.expand(values)
 	for column := range values {
 		s.check(column)
 	}

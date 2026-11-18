@@ -572,6 +572,94 @@ func TestReplicateCopiesTheColumnsIntoANewModel(t *testing.T) {
 	}
 }
 
+type Money struct {
+	Amount   int64  `json:"amount"`
+	Currency string `json:"currency"`
+}
+
+type Order struct {
+	ID       int64 `json:"id"`
+	Total    Money `json:"total" db:",embed"`
+	Refunded Money `json:"refunded" db:"refund,embed"`
+}
+
+func (Order) TableName() string { return "modeltest_orders" }
+
+func TestEmbeddedValuesSpanSeveralColumns(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		for _, statement := range []string{
+			"drop table if exists modeltest_orders",
+			"create table modeltest_orders (id integer primary key, total_amount integer not null, total_currency varchar(3) not null, refund_amount integer not null, refund_currency varchar(3) not null)",
+		} {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		usd := func(amount int64) Money { return Money{amount, "USD"} }
+
+		order := Order{ID: 1, Total: usd(1500), Refunded: usd(0)}
+		if err := model.Create(ctx, &order); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Create(ctx, &Order{ID: 2, Total: Money{1500, "EUR"}, Refunded: usd(0)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Update(ctx, &order, db.Values{"refund": usd(500)}); err != nil {
+			t.Fatal(err)
+		}
+		if want := (Order{ID: 1, Total: usd(1500), Refunded: usd(500)}); order != want {
+			t.Errorf("the updated order is %+v, want %+v", order, want)
+		}
+
+		found, err := model.Query[Order]().Where("total", "=", usd(1500)).Sole(ctx)
+		if err != nil || found != order {
+			t.Errorf("the order with a total of 15 dollars is %+v (%v), want %+v", found, err, order)
+		}
+		euros, err := model.Query[Order]().Where("total_currency", "=", "EUR").OrWhere("refund", "=", usd(500)).OrderBy("id").Pluck[int64](ctx, "id")
+		if diff := cmp.Diff([]int64{1, 2}, euros); err != nil || diff != "" {
+			t.Errorf("orders in euros or refunded 5 dollars differ (%v) (-want +got):\n%s", err, diff)
+		}
+		if _, err := model.Query[Order]().Where("id", "=", 2).Update(ctx, db.Values{"refund": Money{100, "EUR"}}); err != nil {
+			t.Fatal(err)
+		}
+
+		var rows []Order
+		if err := db.Table("modeltest_orders").On(conn).OrderBy("id").Get(ctx, &rows); err != nil {
+			t.Fatal(err)
+		}
+		if want := []Order{order, {ID: 2, Total: Money{1500, "EUR"}, Refunded: Money{100, "EUR"}}}; !slices.Equal(rows, want) {
+			t.Errorf("the rows read as %+v, want %+v", rows, want)
+		}
+		if encoded, _ := json.Marshal(order); string(encoded) != `{"id":1,"total":{"amount":1500,"currency":"USD"},"refunded":{"amount":500,"currency":"USD"}}` {
+			t.Errorf("the order encoded as %s", encoded)
+		}
+	})
+
+	for name, test := range map[string]struct {
+		use  func()
+		want string
+	}{
+		"an operator other than =": {
+			func() { model.Query[Order]().Where("total", ">", Money{}) },
+			"model: Order's total spans several columns, so a condition on it compares with =, not >: compare one of its columns, such as total_amount",
+		},
+		"a value of another type": {
+			func() { model.Query[Order]().Where("total", "=", 1500) },
+			"model: Order's total is a model_test.Money, which spans the columns total_*, but it was given a int",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if got := fmt.Sprint(recover()); got != test.want {
+					t.Errorf("panicked with %q, want %q", got, test.want)
+				}
+			}()
+			test.use()
+		})
+	}
+}
+
 func TestSaveWritesEveryColumn(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())

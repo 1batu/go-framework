@@ -373,6 +373,7 @@ func updating[T any](ctx context.Context, m *T, values db.Values, named bool, be
 		if err := hook.Updating(ctx, values); err != nil {
 			return err
 		}
+		values = s.expand(values)
 		for column := range values {
 			s.check(column)
 		}
@@ -519,6 +520,7 @@ func firstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m 
 	for _, column := range slices.Sorted(maps.Keys(attributes)) {
 		query = query.Where(column, "=", attributes[column])
 	}
+	values = s.expand(values)
 	for column := range values {
 		s.check(column)
 	}
@@ -528,7 +530,7 @@ func firstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m 
 		return m, false, err
 	}
 
-	row := maps.Clone(attributes)
+	row := maps.Clone(s.expand(attributes))
 	if row == nil {
 		row = db.Values{}
 	}

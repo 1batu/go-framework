@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,11 +26,17 @@ type Field struct {
 // nor is a field with a model tag, which holds a relationship or a count
 // that the model package loads. An embedded struct or pointer to a struct
 // adds its fields, as encoding/json does.
+//
+// A struct field tagged db:",embed" holds a value over several columns,
+// such as a price's amount and currency. Its columns are its fields', each
+// after the field's own column and _, so Total Money reads total_amount
+// and total_currency, and db:"price,embed" reads price_amount and
+// price_currency.
 func Fields(t reflect.Type) []Field {
 	var out []Field
 	for i := range t.NumField() {
 		f := t.Field(i)
-		tag, _, _ := strings.Cut(f.Tag.Get("db"), ",")
+		tag, options, _ := strings.Cut(f.Tag.Get("db"), ",")
 		if _, relationship := f.Tag.Lookup("model"); tag == "-" || relationship {
 			continue
 		}
@@ -53,6 +60,15 @@ func Fields(t reflect.Type) []Field {
 		column := tag
 		if column == "" {
 			column = ColumnName(f.Name)
+		}
+		if slices.Contains(strings.Split(options, ","), "embed") {
+			if f.Type.Kind() != reflect.Struct || f.Type == timeType {
+				panic(fmt.Sprintf("db: %s.%s is tagged db:\",embed\", so it's a struct whose fields are columns, but it's a %s", t.Name(), f.Name, f.Type))
+			}
+			for _, inner := range Fields(f.Type) {
+				out = append(out, Field{Column: column + "_" + inner.Column, Index: append([]int{i}, inner.Index...)})
+			}
+			continue
 		}
 		out = append(out, Field{Column: column, Index: []int{i}})
 	}

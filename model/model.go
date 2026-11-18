@@ -104,6 +104,8 @@ type schema struct {
 	// createdAt and updatedAt are the timestamp fields, or nil.
 	createdAt, updatedAt *field
 	relations            []*relation
+	// embeds are the fields tagged db:",embed", which span several columns.
+	embeds []embed
 	// model is the model's type: the type itself, or the model an element
 	// type embeds.
 	model reflect.Type
@@ -155,6 +157,7 @@ func schemaFor(t reflect.Type) *schema {
 		s.table = named.TableName()
 	}
 
+	s.embeds = embedsOf(t)
 	id, hasID := t.FieldByName("ID")
 	for _, f := range db.Fields(t) {
 		structField := t.FieldByIndex(f.Index)

@@ -6,6 +6,7 @@
     - [Primary keys](#primary-keys)
     - [Timestamps](#timestamps)
     - [Database defaults](#database-defaults)
+    - [Values over several columns](#values-over-several-columns)
 - [Retrieving models](#retrieving-models)
     - [Column names are checked](#column-names-are-checked)
     - [Comparing models](#comparing-models)
@@ -150,6 +151,41 @@ type Order struct {
 A create that sets the field, such as `Order{Status: "paid"}`, writes it. The tag may follow a column name, as in `db:"state,default"`.
 
 A create can't tell a zero value you chose from a field you left unset, so it never writes `false` or `""` to a field tagged `db:",default"`. When you need to write the zero value, such as an inactive account when the `active` column defaults to true, make the field a pointer. A nil `Active *bool` takes the default, and a pointer to `false` writes `false`.
+
+<a name="values-over-several-columns"></a>
+### Values over several columns
+
+Some values need more than one column. A price is an amount and a currency, and storing them apart lets the database sum the amounts and index the currency. Declare a struct whose fields are those columns, and tag the model's field that holds it `db:",embed"`:
+
+```go
+// models/order.go
+type Money struct {
+	Amount   int64  `json:"amount"`
+	Currency string `json:"currency"`
+}
+
+type Order struct {
+	ID       int64 `json:"id"`
+	Total    Money `json:"total" db:",embed"`
+	Refunded Money `json:"refunded" db:"refund,embed"`
+}
+```
+
+The columns take the field's column as a prefix, so `Total` reads and writes `total_amount` and `total_currency`, and `Refunded`, whose tag names the column `refund`, reads and writes `refund_amount` and `refund_currency`. To use the struct's columns without a prefix, embed it in the model as an anonymous field, as in `struct { ID int64; Money }`.
+
+One value sets every column, in `model.Create` and in the values of an update, where the field's column names it, and a condition compares every column with `=`:
+
+```go
+order := models.Order{Total: models.Money{Amount: 1500, Currency: "USD"}}
+err := model.Create(r, &order)
+
+err = model.Update(r, &order, db.Values{"refund": models.Money{Amount: 500, Currency: "USD"}})
+
+paid, err := model.Query[models.Order]().Where("total", "=", order.Total).Get(r)
+large, err := model.Query[models.Order]().Where("total_amount", ">", 1000).Get(r)
+```
+
+Name a single column, such as `total_amount`, to filter, order, or pluck by it. A model returned as JSON holds the value as an object, such as `"total": {"amount": 1500, "currency": "USD"}`. The `db:",embed"` tag works in [`db.Table`](queries.md) queries too, which scan rows into the same structs.
 
 <a name="retrieving-models"></a>
 ## Retrieving models
