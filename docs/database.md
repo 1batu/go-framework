@@ -356,51 +356,73 @@ To get whole rows back from an insert, update, or delete, including the defaults
 <a name="json-columns-and-types-of-your-own"></a>
 ### JSON columns and types of your own
 
-A field may have any type that `database/sql` knows how to read and write. To store a type of your own, give it a `Value` method, which returns what to write, and a `Scan` method, which reads the column back. This type stores a user's preferences as JSON:
+Some data has a shape but no columns of its own, such as the steps a customer took before they hit a bug, or a user's notification preferences. Store it in a `json` column, and declare its field as a `db.JSON` of the Go type it holds:
 
 ```go
-import (
-	"database/sql/driver"
-	"encoding/json/v2"
-	"fmt"
-)
+import "github.com/laravel/go-framework/db"
 
 type Preferences struct {
 	Theme         string `json:"theme"`
 	Notifications bool   `json:"notifications"`
 }
 
-func (p Preferences) Value() (driver.Value, error) {
-	return json.Marshal(p)
-}
-
-func (p *Preferences) Scan(src any) error {
-	switch src := src.(type) {
-	case string:
-		return json.Unmarshal([]byte(src), p)
-	case []byte:
-		return json.Unmarshal(src, p)
-	}
-
-	return fmt.Errorf("preferences: can't scan a %T", src)
+type User struct {
+	ID          int64                 `json:"id"`
+	Name        string                `json:"name"`
+	Roles       db.JSON[[]string]     `json:"roles"`
+	Preferences *db.JSON[Preferences] `json:"preferences"`
 }
 ```
 
-Bind the type like any other value, and use it as a field:
+The value is in the field's `V`, as it is in the standard library's `sql.Null`. A query writes `V` as JSON and decodes the column back into it, so you bind a `db.JSON` like any other value and read `V` once the row is scanned:
 
 ```go
-preferences := Preferences{Theme: "dark", Notifications: true}
+preferences := db.JSON[Preferences]{V: Preferences{Theme: "dark", Notifications: true}}
 
 _, err := db.Exec(ctx, "update users set preferences = ? where id = ?", preferences, 42)
 
-var user struct {
-	ID          int64
-	Preferences Preferences
-}
-err = db.SelectOne(ctx, &user, "select id, preferences from users where id = ?", 42)
+var user User
+err = db.SelectOne(ctx, &user, "select * from users where id = ?", 42)
+
+theme := user.Preferences.V.Theme
 ```
 
-`Scan` accepts both a string and bytes, because drivers return a JSON column as either. A nullable JSON column scans into a pointer, such as `*Preferences`, which is `nil` for `NULL`.
+Declare a nullable column's field as a pointer, such as `*db.JSON[Preferences]`, which is `nil` for `NULL`. When you return the user as JSON, each field holds its value itself, as in `"roles": ["admin", "billing"]`, not an object with a `V` key. To filter by a key inside the document, such as every user whose theme is dark, check out the query builder's section on [JSON columns](queries.md#json-columns).
+
+A field may also have a type of your own that stores its value in another format. Give the type a `Value` method, which returns what to write, and a `Scan` method, which reads the column back. This `Color` is stored as text, such as `#ff2d20`:
+
+```go
+import (
+	"database/sql/driver"
+	"fmt"
+)
+
+type Color struct {
+	R, G, B uint8
+}
+
+func (c Color) Value() (driver.Value, error) {
+	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B), nil
+}
+
+func (c *Color) Scan(src any) error {
+	var text string
+	switch src := src.(type) {
+	case string:
+		text = src
+	case []byte:
+		text = string(src)
+	default:
+		return fmt.Errorf("color: can't scan a %T", src)
+	}
+
+	_, err := fmt.Sscanf(text, "#%02x%02x%02x", &c.R, &c.G, &c.B)
+
+	return err
+}
+```
+
+`Scan` accepts both a string and bytes, because drivers return a text column as either.
 
 <a name="dates-times-and-decimals"></a>
 ### Dates, times, and decimals
