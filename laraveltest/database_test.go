@@ -118,6 +118,25 @@ func TestRefreshDatabaseRollsBackEachClientsWrites(t *testing.T) {
 	})
 }
 
+func TestRefreshDatabaseCallsTheQueryListener(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, databaseURL string) {
+		var inserts atomic.Int64
+		options := flights(databaseURL)
+		options.QueryListener = func(_ context.Context, q db.ExecutedQuery) {
+			if strings.HasPrefix(q.SQL, "insert into") && strings.Contains(q.SQL, "laraveltest_flights") {
+				inserts.Add(1)
+			}
+		}
+		client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+
+		client.PostJSON("/api/flights", map[string]any{"name": "LAX"}).AssertNoContent()
+
+		if got := inserts.Load(); got != 1 {
+			t.Errorf("the query listener saw %d inserts, want 1", got)
+		}
+	})
+}
+
 func TestAHandlersTransactionIsASavepointInTheTestsTransaction(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, databaseURL string) {
 		client := laraveltest.New(t, flights(databaseURL), laraveltest.RefreshDatabase)
