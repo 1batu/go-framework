@@ -256,6 +256,32 @@ client.WithCookie("theme", "dark").Get("/settings").AssertSee("Dark mode")
 client.Post("/settings", url.Values{"theme": {"light"}}).AssertCookie("theme", "light")
 ```
 
+A client is one browser: all the clients you make from it with `WithHeader`, `From`, or `ActingAs` share its cookies, and so its session. To follow a second visitor, or the same user on a second device, call `NewBrowser`. It returns a client of the same application, with its database, clock, and fakes, and with a cookie jar of its own. This test checks that changing a password logs the user out on their other devices:
+
+```go
+func TestChangingThePasswordLogsOutOtherDevices(t *testing.T) {
+	client := tests.New(t, laraveltest.RefreshDatabase)
+	client.Create(factories.User, func(u *models.User) { u.Email = "taylor@laravel.com" })
+	login := url.Values{"email": {"taylor@laravel.com"}, "password": {"password"}}
+
+	laptop := client
+	laptop.Post("/login", login).AssertAuthenticated()
+	phone := client.NewBrowser()
+	phone.Post("/login", login).AssertAuthenticated()
+
+	laptop.Put("/settings/password", url.Values{
+		"current_password":      {"password"},
+		"password":              {"new-password"},
+		"password_confirmation": {"new-password"},
+	}).AssertValid()
+
+	laptop.Get("/dashboard").AssertOK()
+	phone.Get("/dashboard").AssertRedirect("/login")
+}
+```
+
+A second call to `tests.New` doesn't do the same: it builds another application, with another encryption key, database transaction, and clock.
+
 <a name="following-redirects"></a>
 ### Following redirects
 

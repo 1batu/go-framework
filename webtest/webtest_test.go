@@ -380,3 +380,28 @@ func TestARedirectLoopStopsTheTest(t *testing.T) {
 		t.Errorf("a redirect loop failed with %q", failing.failures)
 	}
 }
+
+func TestNewBrowserKeepsCookiesOfItsOwn(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if name := r.URL.Query().Get("name"); name != "" {
+			http.SetCookie(w, &http.Cookie{Name: "visitor", Value: name})
+		}
+		visitor := "none"
+		if cookie, err := r.Cookie("visitor"); err == nil {
+			visitor = cookie.Value
+		}
+		fmt.Fprintf(w, "visitor=%s device=%s", visitor, r.Header.Get("X-Device"))
+	})
+	laptop := webtest.New(t, handler).WithHeader("X-Device", "laptop")
+	laptop.Get("/?name=ada").AssertOK()
+
+	phone := laptop.NewBrowser()
+	if body := phone.Get("/").Body; body != "visitor=none device=" {
+		t.Errorf("the new browser sent %q, want no cookie and no header", body)
+	}
+	phone.Get("/?name=bob").AssertOK()
+
+	if laptopBody, phoneBody := laptop.Get("/").Body, phone.Get("/").Body; laptopBody != "visitor=ada device=laptop" || phoneBody != "visitor=bob device=" {
+		t.Errorf("the laptop sent %q and the phone %q, want each its own cookie", laptopBody, phoneBody)
+	}
+}

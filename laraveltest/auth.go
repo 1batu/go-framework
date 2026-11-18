@@ -58,6 +58,24 @@ func (c *Client) WithoutRedirects() *Client {
 	return &clone
 }
 
+// NewBrowser returns a client of the same application with an empty
+// cookie jar of its own, as a second browser has, so one test can follow two
+// visitors, or one user logged in on two devices:
+//
+//	client.Post("/login", form)
+//	phone := client.NewBrowser()
+//	phone.Post("/login", form)
+//
+// It shares c's application, so its database, clock, and fakes, but none
+// of c's cookies, headers, or ActingAs user.
+func (c *Client) NewBrowser() *Client {
+	clone := *c
+	clone.Client = c.Client.NewBrowser()
+	clone.contexts = nil
+
+	return &clone
+}
+
 func (c *Client) withContext(change func(ctx context.Context) context.Context) *Client {
 	clone := *c
 	clone.Client = c.Client.WithContext(change)

@@ -75,6 +75,18 @@ func New(t testing.TB, handler http.Handler) *Client {
 	}
 }
 
+// NewBrowser returns a client for the same handler with an empty cookie
+// jar of its own, as a second browser has, to test two visitors, or one
+// user on two devices, in one test. It keeps none of c's headers or other
+// settings, and the two clients never see each other's cookies:
+//
+//	laptop.Post("/login", form)
+//	phone := laptop.NewBrowser()
+//	phone.Post("/login", form)
+func (c *Client) NewBrowser() *Client {
+	return New(c.t, c.handler)
+}
+
 // WithHeader returns a client that sends the header with every request. It
 // shares its cookies with c.
 func (c *Client) WithHeader(key, value string) *Client {
