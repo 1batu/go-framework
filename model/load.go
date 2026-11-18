@@ -11,9 +11,10 @@ import (
 )
 
 // loading is what a read loads into the models it returns: relationships,
-// and counts of related models.
+// and counts and other aggregates of related models.
 type loading struct {
 	loads, counts []load
+	aggregates    []aggregateLoad
 }
 
 // A load is a relationship to load, by a dotted path such as
@@ -110,7 +111,7 @@ func (b *Builder[T]) WithCountQuery[R any](relation string, query func(*Builder[
 
 func (b *Builder[T]) withLoading(l loading) *Builder[T] {
 	c := *b
-	c.loading = loading{slices.Concat(b.loading.loads, l.loads), slices.Concat(b.loading.counts, l.counts)}
+	c.loading = loading{slices.Concat(b.loading.loads, l.loads), slices.Concat(b.loading.counts, l.counts), slices.Concat(b.loading.aggregates, l.aggregates)}
 
 	return &c
 }
@@ -243,6 +244,11 @@ func (s *schema) load(ctx context.Context, models []reflect.Value, l loading) er
 			return err
 		}
 	}
+	for _, a := range l.aggregates {
+		if err := s.loadAggregate(ctx, models, a); err != nil {
+			return err
+		}
+	}
 
 	return nil
 }
@@ -305,7 +311,7 @@ func (s *schema) loadRelation(ctx context.Context, models []reflect.Value, g *gr
 		if g.query != nil {
 			var more loading
 			q, more = g.query(q)
-			nested = loading{slices.Concat(nested.loads, more.loads), more.counts}
+			nested = loading{slices.Concat(nested.loads, more.loads), more.counts, more.aggregates}
 		}
 		if err := q.Get(ctx, rows.Addr().Interface()); err != nil {
 			return err

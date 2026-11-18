@@ -44,6 +44,14 @@ type User struct {
 	ArticleCommentsCount   int       `json:"article_comments_count" model:"count"`
 	PopularArticleComments []Comment `json:"popular_article_comments,omitzero" model:"has_many_through,through=popular_articles.comments"`
 	LatestComment          *Comment  `json:"latest_comment,omitzero" model:"has_one_through,through=articles.comments,of_many=latest"`
+
+	ArticlesVotes       int64    `json:"articles_votes" model:"sum=articles.votes"`
+	ArticlesAvgVotes    *float64 `json:"articles_avg_votes" model:"avg=articles.votes"`
+	ArticlesMinVotes    *int64   `json:"articles_min_votes" model:"min=articles.votes"`
+	ArticlesMaxTitle    string   `json:"articles_max_title" model:"max=articles.title"`
+	HasArticles         bool     `json:"has_articles" model:"exists=articles"`
+	HasProfile          *bool    `json:"has_profile" model:"exists=profile"`
+	PopularArticlesVote int64    `json:"popular_articles_vote" model:"sum=popular_articles.votes"`
 }
 
 func (User) TableName() string { return "modeltest_users" }
@@ -74,6 +82,7 @@ type Article struct {
 	Taggings      []ArticleTag `json:"taggings,omitzero" model:"belongs_to_many"`
 	Stamped       []StampedTag `json:"stamped,omitzero" model:"belongs_to_many"`
 	PinnedTags    []Tag        `json:"pinned_tags,omitzero" model:"belongs_to_many,scope=Pinned"`
+	HasPinned     bool         `json:"has_pinned,omitzero" model:"exists=pinned_tags"`
 }
 
 func (Article) TableName() string { return "modeltest_articles" }
@@ -708,6 +717,61 @@ func TestThroughRelationshipsReachModelsThroughAnother(t *testing.T) {
 	})
 }
 
+func TestRelationshipAggregatesFillTheirFields(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		b := related(t, conn)
+
+		users, err := model.Query[User]().
+			WithSum("articles", "votes").
+			WithAvg("articles", "votes").
+			WithMin("articles", "votes").
+			WithMax("articles", "title").
+			WithSum("popular_articles", "votes").
+			WithExists("articles", "profile").
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type aggregates struct {
+			Sum, Popular int64
+			Avg          *float64
+			Min          *int64
+			MaxTitle     string
+			Has          bool
+			Profile      *bool
+		}
+		got := map[string]aggregates{}
+		for _, u := range users {
+			got[u.Name] = aggregates{u.ArticlesVotes, u.PopularArticlesVote, u.ArticlesAvgVotes, u.ArticlesMinVotes, u.ArticlesMaxTitle, u.HasArticles, u.HasProfile}
+		}
+		yes, no := true, false
+		avg, five, ten := 30.0, int64(5), int64(10)
+		fiveF := 5.0
+		want := map[string]aggregates{
+			"Taylor":  {60, 50, &avg, &ten, "Second", true, &yes},
+			"Abigail": {5, 0, &fiveF, &five, "Guest", true, &no},
+			"Nuno":    {0, 0, nil, nil, "", false, &no},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("aggregates differ (-want +got):\n%s", diff)
+		}
+
+		// A join-row column aggregates too, and a model you have loads them.
+		if _, err := db.Table("article_tag").On(conn).Where("tag_id", "=", b.rust.ID).Update(ctx, db.Values{"pinned": true}); err != nil {
+			t.Fatal(err)
+		}
+		articles, err := model.Query[Article]().WithExists("pinned_tags").OrderBy("id").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !articles[0].HasPinned || articles[2].HasPinned {
+			t.Errorf("Hello and Guest have pinned tags %v and %v, want true and false", articles[0].HasPinned, articles[2].HasPinned)
+		}
+	})
+}
+
 func TestLoadLoadsIntoModelsYouHave(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
@@ -1062,6 +1126,12 @@ type ThroughBroken struct {
 	Authors  []User    `model:"has_many_through,through=articles.user"`
 }
 
+type AvgBroken struct {
+	ID       int64
+	Articles []Article `model:"has_many"`
+	Average  string    `model:"avg=articles.votes"`
+}
+
 func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 	conn := db.Unavailable(nil)
 	article := Article{ID: 1}
@@ -1137,6 +1207,14 @@ func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 		"through a belongs_to": {
 			func() { model.Query[ThroughBroken]().Has("authors") },
 			"model: ThroughBroken.Authors reaches its models through Article's user, which is a belongs_to relationship, but a through relationship reaches them through has_one, has_many, morph_one, or morph_many relationships without of_many",
+		},
+		"no aggregate field": {
+			func() { model.Query[Article]().WithSum("comments", "id") },
+			`model: Article has no field for the sum of its comments: add a field tagged model:"sum=comments.id"`,
+		},
+		"aggregate field type": {
+			func() { model.Query[AvgBroken]() },
+			`model: AvgBroken.Average is tagged model:"avg=articles.votes", so it's a float or a pointer to one, but it's a string`,
 		},
 		"count operator": {
 			func() { model.Query[User]().HasCount("articles", "like", 2) },

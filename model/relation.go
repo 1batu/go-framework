@@ -24,6 +24,9 @@ type relation struct {
 	related   reflect.Type
 	// count is the index of the field that WithCount fills, or nil.
 	count []int
+	// aggregates are the fields that WithSum, WithAvg, WithMin, WithMax,
+	// and WithExists fill.
+	aggregates []aggregateField
 
 	// The tag's options. An empty option takes its default when the
 	// relation is used, since some defaults need the related model's
@@ -46,6 +49,24 @@ type relation struct {
 	// the intermediate model, then the intermediate model's to the related
 	// model.
 	through []string
+}
+
+// An aggregateField is a field tagged with an aggregate of a relationship's
+// rows, as in model:"sum=posts.votes": the function, the related model's
+// column, which exists has none of, and the field's index.
+type aggregateField struct {
+	fn, column string
+	index      []int
+}
+
+// aggregateKinds are the functions of an aggregate field's tag, with the
+// kinds of field each fills.
+var aggregateKinds = map[string]string{
+	"sum":    "a number",
+	"avg":    "a float",
+	"min":    "a value",
+	"max":    "a value",
+	"exists": "a bool",
 }
 
 // ofMany is the related row that a relationship's of_many option picks:
@@ -105,6 +126,11 @@ func (k relationKind) isThrough() bool {
 func relationsOf(t reflect.Type) []*relation {
 	var relations []*relation
 	counts := map[string]reflect.StructField{}
+	type tagged struct {
+		fn, relation, column string
+		field                reflect.StructField
+	}
+	var aggregates []tagged
 	for i := range t.NumField() {
 		f := t.Field(i)
 		tag, ok := f.Tag.Lookup("model")
@@ -114,6 +140,11 @@ func relationsOf(t reflect.Type) []*relation {
 		kind, opts, _ := strings.Cut(tag, ",")
 		if kind == "count" {
 			counts[db.ColumnName(f.Name)] = f
+			continue
+		}
+		if fn, target, ok := strings.Cut(kind, "="); ok && aggregateKinds[fn] != "" {
+			relation, column, _ := strings.Cut(target, ".")
+			aggregates = append(aggregates, tagged{fn, relation, column, f})
 			continue
 		}
 
@@ -177,7 +208,39 @@ func relationsOf(t reflect.Type) []*relation {
 		relations[i].count = f.Index
 	}
 
+	for _, a := range aggregates {
+		i := slices.IndexFunc(relations, func(r *relation) bool { return r.name == a.relation })
+		if i < 0 || (a.fn == "exists") != (a.column == "") {
+			panic(fmt.Sprintf("model: %s.%s is tagged model:%q, but an aggregate names a relationship and its model's column, as in sum=posts.votes, or a relationship alone for exists, as in exists=posts", t.Name(), a.field.Name, a.field.Tag.Get("model")))
+		}
+		if relations[i].kind == morphTo {
+			panic(fmt.Sprintf("model: %s.%s aggregates a morph_to relationship, which refers to one model: filter with Has instead", t.Name(), a.field.Name))
+		}
+		if !fitsAggregate(a.fn, a.field.Type) {
+			panic(fmt.Sprintf("model: %s.%s is tagged model:%q, so it's %s or a pointer to one, but it's a %s", t.Name(), a.field.Name, a.field.Tag.Get("model"), aggregateKinds[a.fn], a.field.Type))
+		}
+		relations[i].aggregates = append(relations[i].aggregates, aggregateField{a.fn, a.column, a.field.Index})
+	}
+
 	return relations
+}
+
+// fitsAggregate reports whether a field of type t may hold the aggregate
+// fn: a number for sum, a float for avg, and a bool for exists.
+func fitsAggregate(fn string, t reflect.Type) bool {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch fn {
+	case "sum":
+		return isInteger(t) || t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64
+	case "avg":
+		return t.Kind() == reflect.Float32 || t.Kind() == reflect.Float64
+	case "exists":
+		return t.Kind() == reflect.Bool
+	}
+
+	return true
 }
 
 // parseOfMany reads an of_many option: latest or oldest, which pick by the
@@ -217,7 +280,7 @@ func relatedType(t reflect.Type, f reflect.StructField, kind relationKind) refle
 		}
 		related = f.Type.Elem()
 	default:
-		panic(fmt.Sprintf("model: %s.%s's tag is model:%q, but a model tag is belongs_to, has_one, has_many, belongs_to_many, morph_to, morph_one, morph_many, morph_to_many, morphed_by_many, has_one_through, has_many_through, or count", t.Name(), f.Name, kind))
+		panic(fmt.Sprintf("model: %s.%s's tag is model:%q, but a model tag is belongs_to, has_one, has_many, belongs_to_many, morph_to, morph_one, morph_many, morph_to_many, morphed_by_many, has_one_through, has_many_through, count, or an aggregate such as sum=posts.votes", t.Name(), f.Name, kind))
 	}
 	if !kind.joined() && holdsJoinRow(related) {
 		panic(fmt.Sprintf("model: %s.%s is a %s relationship, but %s holds a join row, which only a belongs_to_many relationship has", t.Name(), f.Name, kind, related))

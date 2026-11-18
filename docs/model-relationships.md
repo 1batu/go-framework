@@ -12,6 +12,7 @@
     - [Nested eager loading](#nested-eager-loading)
     - [Constraining eager loads](#constraining-eager-loads)
     - [Counting related models](#counting-related-models)
+    - [Sums, extremes, averages, and existence](#sums-extremes-averages-and-existence)
     - [Loading into models you already have](#loading-into-models-you-already-have)
 - [Querying related models](#querying-related-models)
 - [Filtering by related models](#filtering-by-related-models)
@@ -464,6 +465,50 @@ posts, err := model.Query[models.Post]().
 ```
 
 A count field may be an `*int`, which stays nil until a query counts it. Tag it `json:"comments_count,omitzero"` when a page should leave out a count it didn't load.
+
+<a name="sums-extremes-averages-and-existence"></a>
+### Sums, extremes, averages, and existence
+
+Besides counting, you may add up, average, or pick the largest or smallest value of a related model's column, without loading the related models. A list of authors may show each author's total votes across their posts, and when they last published. Give the model a field for each value, tagged with the function, the relationship, and the related model's column:
+
+```go
+// models/user.go
+type User struct {
+	ID int64 `json:"id"`
+	// ...
+
+	Posts          []Post     `json:"posts,omitzero" model:"has_many"`
+	PostsVotes     int64      `json:"posts_votes" model:"sum=posts.votes"`
+	LastPublished  *time.Time `json:"last_published" model:"max=posts.published_at"`
+	HasPosts       bool       `json:"has_posts" model:"exists=posts"`
+}
+```
+
+Then pass the relationship and the column to `WithSum`, `WithAvg`, `WithMin`, or `WithMax`, and the relationships to `WithExists`:
+
+```go
+users, err := model.Query[models.User]().
+	WithSum("posts", "votes").
+	WithMax("posts", "published_at").
+	WithExists("posts").
+	Get(r)
+if err != nil {
+	return web.Fail(err)
+}
+
+for _, user := range users {
+	fmt.Println(user.Name, "has", user.PostsVotes, "votes")
+}
+```
+
+| Tag | Field | Without related models |
+| --- | --- | --- |
+| `sum=posts.votes` | An integer or a float | 0 |
+| `avg=posts.votes` | A float, usually `*float64` | `nil` |
+| `min=posts.votes`, `max=posts.votes` | The column's type, usually a pointer to it | `nil`, or the zero value |
+| `exists=posts` | `bool` | `false` |
+
+Each aggregate runs one query, whatever the number of users. A missing field panics with the tag to add. The column may be a [join-row column](#reading-join-row-columns), named with the join table, as in `max=roles.role_user.expires_at` with `WithMax("roles", "role_user.expires_at")`. To aggregate only some of the related rows, such as the votes on published posts, aggregate a [filtered relationship](#filtered-relationships), as in `sum=published_posts.votes`.
 
 <a name="loading-into-models-you-already-have"></a>
 ### Loading into models you already have

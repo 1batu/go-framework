@@ -200,6 +200,11 @@ func schemaFor(t reflect.Type) *schema {
 		if r.count != nil {
 			promoted.count = slices.Concat(embedded.Index, r.count)
 		}
+		promoted.aggregates = nil
+		for _, a := range r.aggregates {
+			a.index = slices.Concat(embedded.Index, a.index)
+			promoted.aggregates = append(promoted.aggregates, a)
+		}
 		s.relations = append(s.relations, &promoted)
 	}
 
