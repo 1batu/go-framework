@@ -1,6 +1,7 @@
 package laraveltest_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
@@ -146,4 +148,24 @@ func TestLaravelReadsTheMovedTime(t *testing.T) {
 			t.Errorf("the limit still refuses attempts 3 hours later: %v", err)
 		}
 	})
+}
+
+func TestScheduleRunRunsTheTasksDueAtTheTravelledMinute(t *testing.T) {
+	var ran []string
+	options := laravel.Options{Schedule: func(_ context.Context, s *schedule.Schedule) {
+		s.Call("report", func(ctx context.Context) error {
+			ran = append(ran, date.Now(ctx).Format("15:04"))
+			return nil
+		}).DailyAt("06:00")
+	}}
+	client := laraveltest.New(t, options)
+
+	client.TravelTo(time.Date(2030, time.March, 4, 5, 59, 30, 0, time.UTC))
+	client.Command("schedule:run").AssertSuccessful()
+	client.TravelTo(time.Date(2030, time.March, 4, 6, 0, 10, 0, time.UTC))
+	client.Command("schedule:run").AssertSuccessful()
+
+	if len(ran) != 1 || ran[0] != "06:00" {
+		t.Errorf("the 06:00 task ran at %v, want once at 06:00", ran)
+	}
 }

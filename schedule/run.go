@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/values"
 )
 
@@ -29,12 +30,16 @@ import (
 // for the tasks in progress, whose context carries on. report receives each
 // task that ran or failed, as it finishes.
 //
+// The current minute is the one on the clock of the application that ctx
+// carries, so a test that travels in time runs the tasks due then. Repeats
+// wait in real time for the rest of that minute.
+//
 // When a task fails, Run logs the error and still runs the other tasks. It
 // doesn't catch up on minutes it missed.
 func (s *Schedule) Run(ctx context.Context, report func(Result)) (due int, err error) {
-	now := time.Now()
+	now := scope.Now(ctx)
 	minute := now.Truncate(time.Minute)
-	end := minute.Add(time.Minute)
+	end := time.Now().Add(minute.Add(time.Minute).Sub(now))
 
 	var tasks []*Task
 	for _, task := range s.tasks {

@@ -873,7 +873,7 @@ func TestInvitationsExpireAfterADay(t *testing.T) {
 - `FreezeSecond()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
 - `TravelBack()` returns to the present.
 
-Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), delayed jobs, and model timestamps. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with `date.Now(ctx)`, not `time.Now()`, so tests can move it. `date.Today(ctx)` returns the start of the current day:
+Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), [password reset links](passwords.md), delayed jobs, model timestamps, and the minute that [`schedule:run`](scheduling.md#testing) runs the tasks of. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with `date.Now(ctx)`, not `time.Now()`, so tests can move it. `date.Today(ctx)` returns the start of the current day:
 
 ```go
 import "github.com/laravel/go-framework/date"
