@@ -4,6 +4,7 @@
 - [Creating and rendering views](#creating-and-rendering-views)
     - [Embedding views](#generating-views)
     - [Organizing views](#nested-view-directories)
+    - [Determining if a view exists](#determining-if-a-view-exists)
     - [Rendering a view to a string](#rendering-a-view-to-a-string)
 - [Passing data to views](#passing-data-to-views)
     - [Sharing data with all views](#sharing-data-with-all-views)
@@ -87,6 +88,20 @@ There's nothing to generate. Laravel parses every view when the application star
 ### Organizing views
 
 As an application grows, group its views in subdirectories, such as `resources/views/admin`. A view in a subdirectory is named with dots for slashes, so `resources/views/admin/dashboard.html` is `admin.dashboard`. Return it as `web.View("admin.dashboard", stats)`, and include one from any view the same way, as in `{{template "admin.sidebar" .}}`. Since dots stand for directories, keep them out of file names. When two files get one name, such as `admin/v2.html` and `admin.v2.html`, the application fails to start.
+
+<a name="determining-if-a-view-exists"></a>
+### Determining if a view exists
+
+Sometimes a page has a view of its own for some records and a shared one for the rest, such as a pricing page with a custom layout for a few plans. To check whether a view exists, call `view.Exists` with the view's name. It finds your own views and those of [packages](#views-from-packages):
+
+```go
+name := "plans." + plan.Slug
+if !view.Exists(r, name) {
+	name = "plans.default"
+}
+
+return web.View(name, plan)
+```
 
 <a name="rendering-a-view-to-a-string"></a>
 ### Rendering a view to a string
