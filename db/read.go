@@ -383,9 +383,9 @@ func (q *Query) grouped() *Query {
 }
 
 // qualify prefixes a column with the table, or its alias, when the query
-// joins other tables.
+// joins other tables and the column doesn't name a table of its own.
 func (q *Query) qualify(column string) string {
-	if len(q.joins) == 0 {
+	if len(q.joins) == 0 || strings.Contains(column, ".") {
 		return column
 	}
 	if _, alias, ok := cutAlias(q.table); ok {
@@ -561,8 +561,10 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 //		// ...
 //	}
 //
-// The query must read the key column. The pages are ordered by the key in
-// place of any order the query has. Reading stops when the loop ends, so a
+// The query must read the key column. On a query with joins, a key without
+// a table is the first table's, and a key such as "posts.id" names
+// another. The pages are ordered by the key in place of any order the
+// query has. Reading stops when the loop ends, so a
 // break or return runs no more queries.
 func (q *Query) ChunkByID[T any](ctx context.Context, size int, key string) iter.Seq2[[]T, error] {
 	return q.ChunkByIDFunc(ctx, size, key, getRows[T])

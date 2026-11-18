@@ -51,7 +51,7 @@ When your application defines [named connections](#using-more-than-one-database)
 DB_CONNECTION=sqlite
 ```
 
-A name that isn't one of your connections stops the application from starting, with an error that names it.
+A name that isn't one of your connections stops the application from starting, with an error that names it. Tests ignore `DB_CONNECTION`, since [`RefreshDatabase`](#testing) names its test database after `DATABASE_URL`, so to run your tests on another database, set `DATABASE_URL` for the run, as in `DATABASE_URL=mysql://root@127.0.0.1/laravel go test ./...`.
 
 The URL's scheme picks the driver: `postgres://`, `mysql://`, `mariadb://`, or `sqlite:`. MySQL and MariaDB share a driver, but each accepts SQL that the other rejects, so use `mariadb://` for a MariaDB server, and the query builder writes MariaDB's SQL.
 
@@ -775,7 +775,7 @@ time=2026-11-10T14:03:27.512Z level=DEBUG msg=query sql="select * from users whe
 <a name="listening-for-queries"></a>
 ## Listening for queries
 
-To act on each query your application runs, such as to report the slow ones to your error tracker, give your options a `QueryListener`. Laravel calls it after each query that succeeds, on every connection. It receives the context that ran the query, and the query's SQL and duration:
+To act on each query your application runs, such as to report the slow ones to your error tracker, give your options a `QueryListener`. Laravel calls it after each query that succeeds, on every connection and in [transactions](#transactions), whose commits and savepoints it sees too. Tests that use [`RefreshDatabase`](#testing) call it as well. It receives the context that ran the query, and the query's SQL and duration:
 
 ```go
 // bootstrap/app.go

@@ -200,7 +200,7 @@ func refresh(t testing.TB, options *laravel.Options, seeds *seeding) (seededOnce
 	cfg.Database.URL = databaseURL
 	options.Config = &cfg
 
-	conn, err := db.Open(db.Config{URL: databaseURL, Logger: options.Logger, StatementSavepoints: true}, options.Drivers...)
+	conn, err := db.Open(db.Config{URL: databaseURL, Logger: options.Logger, Listener: options.QueryListener, StatementSavepoints: true}, options.Drivers...)
 	if err != nil {
 		t.Fatal(err)
 	}

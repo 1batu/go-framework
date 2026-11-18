@@ -228,7 +228,7 @@ The average, smallest, and largest value of no posts is NULL. When no post may m
 
 A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to total rows by group, or to map them into another type, start with [`db.Table`](queries.md) instead.
 
-A model query with a `Union` orders all of its models together, so name the order after the union. Its columns then name the model's own, without a table:
+A model query with a `Union` orders all of its models together, so name the order after the union. Its columns then name the model's own, without a table. A union compares whole rows, and so does `Distinct`, which PostgreSQL can't do for a `json` column, so give a model that's read this way [`table.JSONB`](schema.md#column-types) columns:
 
 ```go
 posts, err := model.Query[models.Post]().

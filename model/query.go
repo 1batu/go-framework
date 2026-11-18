@@ -297,6 +297,9 @@ func (b *Builder[T]) HavingRaw(sql string, args ...any) *Builder[T] {
 // apply to all the models, so add the order after Union:
 //
 //	model.Query[Post]().Where("votes", ">", 100).Union(model.Query[Post]().Where("featured", "=", true)).Latest("id")
+//
+// A union compares whole rows, which PostgreSQL can't do for json columns,
+// so give such a model jsonb columns.
 func (b *Builder[T]) Union(other *Builder[T]) *Builder[T] {
 	c := b.with(b.query.Union(other.query))
 	c.unioned = true
