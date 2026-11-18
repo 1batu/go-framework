@@ -162,10 +162,9 @@ package commands
 import (
 	"context"
 	"flag"
-	"fmt"
-	"time"
 
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 )
 
@@ -182,7 +181,7 @@ func (p *PrunePosts) Flags(flags *flag.FlagSet) {
 }
 
 func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
-	cutoff := time.Now().AddDate(0, 0, -p.days)
+	cutoff := date.Now(ctx).AddDate(0, 0, -p.days)
 
 	deleted, err := db.Table("posts").WhereNull("published_at").Where("updated_at", "<", cutoff).Delete(ctx)
 	if err != nil {
@@ -216,10 +215,10 @@ package commands
 
 import (
 	"context"
-	"time"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 )
 
@@ -234,7 +233,7 @@ func (*PublishPosts) Arguments() []laravel.Argument {
 }
 
 func (*PublishPosts) Run(ctx context.Context, c *console.Console) error {
-	_, err := db.Table("posts").WhereIn("id", c.Args).Update(ctx, db.Values{"published_at": time.Now()})
+	_, err := db.Table("posts").WhereIn("id", c.Args).Update(ctx, db.Values{"published_at": date.Now(ctx)})
 
 	return err
 }
@@ -730,8 +729,8 @@ package feature_test
 
 import (
 	"testing"
-	"time"
 
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/laraveltest"
 
@@ -740,11 +739,12 @@ import (
 
 func TestPruningDeletesOnlyStaleDrafts(t *testing.T) {
 	client := tests.New(t, laraveltest.RefreshDatabase)
+	now := date.Now(client.Context())
 
 	err := db.Table("posts").Insert(client.Context(),
-		db.Values{"title": "Old draft", "updated_at": time.Now().AddDate(0, -2, 0)},
-		db.Values{"title": "Older draft", "updated_at": time.Now().AddDate(0, -3, 0)},
-		db.Values{"title": "New draft", "updated_at": time.Now()},
+		db.Values{"title": "Old draft", "updated_at": now.AddDate(0, -2, 0)},
+		db.Values{"title": "Older draft", "updated_at": now.AddDate(0, -3, 0)},
+		db.Values{"title": "New draft", "updated_at": now},
 	)
 	if err != nil {
 		t.Fatal(err)

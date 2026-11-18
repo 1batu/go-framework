@@ -24,9 +24,11 @@ func (c *Clock) Now() time.Time {
 	return time.Now()
 }
 
-// StopAt stops the clock at t, until Run.
+// StopAt stops the clock at t, until Run. The clock shows t in the local
+// zone, as time.Now does, so a day computed from it starts at the same
+// midnight whether or not the clock is stopped.
 func (c *Clock) StopAt(t time.Time) {
-	t = t.Round(0)
+	t = t.Round(0).In(time.Local)
 	c.stopped.Store(&t)
 }
 

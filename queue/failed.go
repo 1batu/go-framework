@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // FailedJobs keeps the jobs that failed for good in a database table with
@@ -132,7 +133,7 @@ func (q *Queue) Retry(ctx context.Context, job FailedJob) error {
 	if err != nil {
 		return err
 	}
-	p.DispatchedAt = time.Now().Unix()
+	p.DispatchedAt = scope.Now(ctx).Unix()
 	data, err := p.encode()
 	if err != nil {
 		return err

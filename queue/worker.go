@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/values"
 )
 
@@ -129,7 +130,7 @@ func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
 // exhausted fails a job that has run past its RetryFor or its Tries, or
 // that stopped its last worker on its last MaxErrors.
 func (w *Worker) exhausted(ctx context.Context, job Reserved, p *payload, options Options, counted *errorCount) *result {
-	if expired(p, options) {
+	if expired(ctx, p, options) {
 		r := failure(fmt.Errorf("queue: %s has run past its RetryFor", p.Job), false)
 		return &r
 	}
@@ -149,8 +150,10 @@ func (w *Worker) exhausted(ctx context.Context, job Reserved, p *payload, option
 	return nil
 }
 
-func expired(p *payload, options Options) bool {
-	return options.RetryFor > 0 && p.DispatchedAt+int64(options.RetryFor/time.Second) <= time.Now().Unix()
+// expired reports whether the job has run past its RetryFor, on the clock
+// of the application that ctx carries.
+func expired(ctx context.Context, p *payload, options Options) bool {
+	return options.RetryFor > 0 && p.DispatchedAt+int64(options.RetryFor/time.Second) <= scope.Now(ctx).Unix()
 }
 
 // heartbeat renews the job's reservation every [Heartbeat] until stop is
@@ -231,7 +234,7 @@ func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place,
 
 func (w *Worker) outOfRetries(ctx context.Context, job Reserved, p *payload, options Options, counted *errorCount) bool {
 	if options.RetryFor > 0 {
-		if expired(p, options) {
+		if expired(ctx, p, options) {
 			return true
 		}
 	} else if job.Attempts() >= options.tries() {

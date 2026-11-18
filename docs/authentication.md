@@ -182,7 +182,7 @@ When you raise `BCRYPT_ROUNDS`, `Attempt` also replaces the user's hash with one
 <a name="remembering-users"></a>
 ### Remembering users
 
-Many applications show a "remember me" checkbox on their login form. Pass its value to `Attempt`, as the handler above does. A remembered user gets an encrypted cookie that lasts 400 days. After their session ends, the cookie logs them in again on their next visit.
+Many applications show a "remember me" checkbox on their login form. Pass its value to `Attempt`, as the handler above does. A remembered user gets an encrypted cookie, `remember_web`, that lasts 400 days. After their session ends, the cookie logs them in again on their next visit.
 
 <a name="logging-in-a-user-you-already-have"></a>
 ### Logging in a user you already have
@@ -645,4 +645,4 @@ func TestUsersCanLogIn(t *testing.T) {
 }
 ```
 
-`AssertAuthenticated` checks that the session has a logged-in user once the request has finished, `AssertAuthenticatedAs(&user)` checks which user, by ID, and `AssertGuest` checks that it has none, such as after logging out or a failed login. They read the session, so a request from `ActingAs`, which logs its user in without the session, counts as a guest unless the handler logs a user in.
+`AssertAuthenticated` checks that the session has a logged-in user once the request has finished, `AssertAuthenticatedAs(&user)` checks which user, by ID, and `AssertGuest` checks that it has none, such as after logging out or a failed login. To check that a login remembered the user, use `AssertCookiePresent("remember_web")`. They read the session, so a request from `ActingAs`, which logs its user in without the session, counts as a guest unless the handler logs a user in.

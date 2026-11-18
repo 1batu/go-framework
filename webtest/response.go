@@ -785,6 +785,32 @@ func (res *Response) AssertErrorWhere[E error](check func(E) bool) *Response {
 	return res
 }
 
+// AssertReportedWhere checks that the request, or a redirect the client
+// followed, reported an error that is, or wraps, an E that passes check, as
+// [errors.AsType] finds it. It matches what [Response.AssertErrorWhere]
+// matches, for the errors the request reported, such as one a handler passed
+// to Request.Report before it carried on:
+//
+//	res.AssertReportedWhere(func(err *httpclient.StatusError) bool { return err.Response.Status == 502 })
+func (res *Response) AssertReportedWhere[E error](check func(E) bool) *Response {
+	res.t.Helper()
+
+	var found []E
+	for _, reported := range res.reported() {
+		if err, ok := errors.AsType[E](reported); ok {
+			found = append(found, err)
+		}
+	}
+	switch {
+	case len(found) == 0:
+		res.fail("the request reported %s, want a reported %s", describeErrors(res.reported()), reflect.TypeFor[E]())
+	case !slices.ContainsFunc(found, check):
+		res.fail("the request reported %s, which fails the check", describeError(found[0]))
+	}
+
+	return res
+}
+
 // AssertNotReported checks that neither the request nor a redirect the
 // client followed reported an error that matches target, as [errors.Is]
 // matches it, such as an error the application handles as an expected

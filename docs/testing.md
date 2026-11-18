@@ -256,6 +256,32 @@ client.WithCookie("theme", "dark").Get("/settings").AssertSee("Dark mode")
 client.Post("/settings", url.Values{"theme": {"light"}}).AssertCookie("theme", "light")
 ```
 
+A client is one browser: all the clients you make from it with `WithHeader`, `From`, or `ActingAs` share its cookies, and so its session. To follow a second visitor, or the same user on a second device, call `NewBrowser`. It returns a client of the same application, with its database, clock, and fakes, and with a cookie jar of its own. This test checks that changing a password logs the user out on their other devices:
+
+```go
+func TestChangingThePasswordLogsOutOtherDevices(t *testing.T) {
+	client := tests.New(t, laraveltest.RefreshDatabase)
+	client.Create(factories.User, func(u *models.User) { u.Email = "taylor@laravel.com" })
+	login := url.Values{"email": {"taylor@laravel.com"}, "password": {"password"}}
+
+	laptop := client
+	laptop.Post("/login", login).AssertAuthenticated()
+	phone := client.NewBrowser()
+	phone.Post("/login", login).AssertAuthenticated()
+
+	laptop.Put("/settings/password", url.Values{
+		"current_password":      {"password"},
+		"password":              {"new-password"},
+		"password_confirmation": {"new-password"},
+	}).AssertValid()
+
+	laptop.Get("/dashboard").AssertOK()
+	phone.Get("/dashboard").AssertRedirect("/login")
+}
+```
+
+A second call to `tests.New` doesn't do the same: it builds another application, with another encryption key, database transaction, and clock.
+
 <a name="following-redirects"></a>
 ### Following redirects
 
@@ -346,11 +372,11 @@ func TestSignUpsNeedAValidEmail(t *testing.T) {
 | `AssertSessionHasInput(key, want)`, `AssertSessionMissingInput(key)` | The [old input](#redirecting-back) flashed for the next page. |
 | `AssertAuthenticated()`, `AssertAuthenticatedAs(&user)`, `AssertGuest()` | Who the session has [logged in](authentication.md#testing). |
 | `AssertError(target)`, `AssertErrorWhere(check)` | The [error](#testing-errors) the response was rendered from. |
-| `AssertReported(target)`, `AssertNotReported(target)`, `AssertNothingReported()` | The errors the request reported. |
+| `AssertReported(target)`, `AssertReportedWhere(check)`, `AssertNotReported(target)`, `AssertNothingReported()` | The errors the request reported. |
 
 The assertions with a `check` take a function whose argument's type is the one to read the value as, such as `func(items []int) bool`.
 
-To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, `AssertDeferred`, `AssertFlash`, and `AssertInertiaMatches`, which checks the props as [fluent JSON assertions](#fluent-json-assertions) do. `Prop` decodes a prop for the test to use, as `JSON` decodes the body. To check a page's title, description, and social tags, use `AssertTitle`, `AssertMeta`, `AssertMetaMissing`, and `AssertLink`, which [Testing the head](head.md#testing-the-head) describes.
+To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, `AssertDeferred`, `AssertFlash`, and `AssertInertiaMatches`, which checks the props as [fluent JSON assertions](#fluent-json-assertions) do. `Prop` decodes a prop for the test to use, as `JSON` decodes the body, and `Flash` decodes the page's flash data. To check a page's title, description, and social tags, use `AssertTitle`, `AssertMeta`, `AssertMetaMissing`, and `AssertLink`, which [Testing the head](head.md#testing-the-head) describes.
 
 The response also carries the request as your application saw it, in its `Request` field. Use it to check what no assertion covers, such as which route answered:
 
@@ -873,7 +899,7 @@ func TestInvitationsExpireAfterADay(t *testing.T) {
 - `FreezeSecond()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
 - `TravelBack()` returns to the present.
 
-Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), delayed jobs, and model timestamps. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with `date.Now(ctx)`, not `time.Now()`, so tests can move it. `date.Today(ctx)` returns the start of the current day:
+Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), [password reset links](passwords.md), delayed jobs and their [`RetryFor`](queues.md#job-options), model timestamps, and the minute that [`schedule:run`](scheduling.md#testing) runs the tasks of. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with `date.Now(ctx)`, not `time.Now()`, so tests can move it. `date.Today(ctx)` returns the start of the current day:
 
 ```go
 import "github.com/laravel/go-framework/date"

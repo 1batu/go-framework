@@ -6,8 +6,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"log/slog"
-	"time"
 
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/telemetry"
 	"github.com/laravel/go-framework/internal/values"
 )
@@ -79,14 +79,16 @@ func (c chain) memberIDs() []string {
 	return ids
 }
 
-func newPayload(job encoded) *payload {
+// newPayload makes the payload of job, dispatched now on the clock of the
+// application that ctx carries.
+func newPayload(ctx context.Context, job encoded) *payload {
 	return &payload{
 		Version:      payloadVersion,
 		ID:           job.ID,
 		Job:          job.Job,
 		Data:         job.Data,
 		DebounceID:   job.DebounceID,
-		DispatchedAt: time.Now().Unix(),
+		DispatchedAt: scope.Now(ctx).Unix(),
 	}
 }
 
