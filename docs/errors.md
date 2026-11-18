@@ -364,6 +364,8 @@ func finishError(r *web.Request, res *web.Response, err error) *web.Response {
 }
 ```
 
+`Respond` may also return a new response, such as a redirect. When that response fails to finish, such as a redirect to a URL that isn't valid, the error's own response is sent instead. An Inertia application may use `Respond` to send visitors whose page expired back to the form with a message, instead of showing the `419` page. See [Expired pages](inertia.md#expired-pages).
+
 <a name="keeping-input-out-of-old-input"></a>
 ### Keeping input out of old input
 

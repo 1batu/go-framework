@@ -198,7 +198,9 @@ type Errors struct {
 	// default is used.
 	Render func(r *Request, err error) *Response
 	// Respond is called with every error response, the default ones
-	// included, and returns the response to send.
+	// included, and returns the response to send. When that response fails
+	// to finish, such as a redirect to a URL that isn't valid, the error's
+	// own response is sent.
 	Respond func(r *Request, res *Response, err error) *Response
 	// DontFlash names input fields that are never flashed as old input,
 	// such as "ssn" or "card.number", when an invalid form goes back or a
@@ -277,7 +279,9 @@ func (k *Kernel) renderError(r *Request, err error) *Response {
 		maps.Copy(res.Header, withHeader.Header())
 	}
 	if k.Errors.Respond != nil {
-		res = k.Errors.Respond(r, res, err)
+		if adjusted := k.Errors.Respond(r, res, err); adjusted != nil && adjusted.finish(r) == nil {
+			res = adjusted
+		}
 	}
 
 	return res
