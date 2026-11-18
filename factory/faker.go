@@ -32,6 +32,7 @@ func FakerOf(ctx context.Context) *Faker {
 	fake := &Faker{}
 	if app, ok := appscope.Find[interface{ Config() *config.Config }](ctx); ok {
 		fake.Hasher = hash.Hasher{Rounds: app.Config().Hashing.Rounds}
+		fake.Now = func() time.Time { return appscope.Now(ctx) }
 	}
 
 	return fake
@@ -55,6 +56,11 @@ type Faker struct {
 	// seed. laraveltest seeds each test's faker from the test's name, so a
 	// test that fails gets the same values when it runs again.
 	Seed uint64
+	// Now returns the time that [Faker.Past] and [Faker.Future] count from.
+	// Nil means time.Now. The faker that FakerOf and laraveltest give you
+	// reads the application's clock, so a test that travels in time moves
+	// these values too.
+	Now func() time.Time
 
 	mu   sync.Mutex
 	rand *rand.Rand
@@ -197,14 +203,22 @@ func (f *Faker) Pick[T any](items ...T) T {
 	return draw(f, func(r *rand.Rand) T { return pick(r, items) })
 }
 
-// Past returns a time within d before now, to the second.
+// Past returns a time within d before [Faker.Now], to the second.
 func (f *Faker) Past(d time.Duration) time.Time {
-	return draw(f, func(r *rand.Rand) time.Time { return time.Now().Add(-randomSpan(r, d)) })
+	return draw(f, func(r *rand.Rand) time.Time { return f.now().Add(-randomSpan(r, d)) })
 }
 
-// Future returns a time within d after now, to the second.
+// Future returns a time within d after [Faker.Now], to the second.
 func (f *Faker) Future(d time.Duration) time.Time {
-	return draw(f, func(r *rand.Rand) time.Time { return time.Now().Add(randomSpan(r, d)) })
+	return draw(f, func(r *rand.Rand) time.Time { return f.now().Add(randomSpan(r, d)) })
+}
+
+func (f *Faker) now() time.Time {
+	if f.Now == nil {
+		return time.Now()
+	}
+
+	return f.Now()
 }
 
 // randomSpan returns a whole number of seconds from one to d.

@@ -10,6 +10,7 @@ import (
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/date"
+	"github.com/laravel/go-framework/factory"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/model"
@@ -191,5 +192,24 @@ func TestTravelKeepsTheTimeInTheLocalZoneAsTimeNowDoes(t *testing.T) {
 
 	if got := date.Today(client.Context()); !got.Equal(time.Date(2030, time.March, 3, 0, 0, 0, 0, chicago)) {
 		t.Errorf("at 03:00 UTC, today in Chicago starts at %s, want March 3rd's midnight there", got)
+	}
+}
+
+func TestTheFakersPastAndFutureCountFromTheTravelledTime(t *testing.T) {
+	client := laraveltest.New(t, clockPage())
+	at := time.Date(2030, time.March, 4, 15, 30, 0, 0, time.UTC)
+	client.TravelTo(at)
+
+	past, future := client.Faker().Past(24*time.Hour), client.Faker().Future(24*time.Hour)
+	if past.Before(at.Add(-24*time.Hour)) || !past.Before(at) {
+		t.Errorf("Past(24h) returned %v, want a time in the day before %v", past, at)
+	}
+	if !future.After(at) || future.After(at.Add(24*time.Hour)) {
+		t.Errorf("Future(24h) returned %v, want a time in the day after %v", future, at)
+	}
+
+	fake := factory.FakerOf(client.Context())
+	if past := fake.Past(time.Hour); past.Before(at.Add(-time.Hour)) || !past.Before(at) {
+		t.Errorf("the context's faker returned %v, want a time in the hour before %v", past, at)
 	}
 }
