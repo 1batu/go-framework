@@ -19,7 +19,8 @@ import (
 // returns it with its ID. An error fails the test:
 //
 //	user := client.Create(factories.User)
-//	unverified := client.Create(factories.User, factories.Unverified)
+//	unverified := client.Create(factories.User.State(factories.Unverified))
+//	taylor := client.Create(factories.User, func(u *models.User) { u.Name = "Taylor" })
 //	post := client.Create(factories.Post.For("user", user))
 func (c *Client) Create[M any](f *factory.Factory[M], states ...func(m *M)) M {
 	c.t.Helper()

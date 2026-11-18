@@ -294,17 +294,18 @@ When you write a command by hand, add it to `All` yourself. `list` shows your co
 <a name="writing-output"></a>
 ## Writing output
 
-A command writes its results and its messages to separate streams, so its results stay clean when you pipe them to another program. Messages go to standard error, each with a colored marker:
+A command tells you what it's doing and what it did with messages, each with a colored marker. Messages that report progress go to standard output, with the command's results. Warnings and errors go to standard error, so a script or a cron log that runs the command can tell a problem apart from its normal output:
 
 ```go
 c.Info("Importing users...")
 c.Step("Reading users.csv...")
+c.Success("Imported.")
+
 c.Warn("Skipping a duplicate.")
 c.Error("Could not read users.csv.")
-c.Success("Imported.")
 ```
 
-Results go to standard output. `Line` writes a line, `NewLine` writes an empty one, and `Table` writes rows as aligned columns under their headers:
+A command's results go to standard output too. `Line` writes a line, `NewLine` writes an empty one, and `Table` writes rows as aligned columns under their headers:
 
 ```go
 c.Line("Import complete.")
@@ -323,7 +324,7 @@ c.Successf("Imported %d users.", imported)
 c.Linef("%d rows skipped", skipped)
 ```
 
-To show a titled message on standard error, such as the next steps after an install, use `Note`. The title gets the `Info` marker, and the body goes under it:
+To show a titled message, such as the next steps after an install, use `Note`. The title gets the `Info` marker, and the body goes under it:
 
 ```go
 c.Note("Next steps", "Review your configuration, then run the import.")
@@ -751,14 +752,14 @@ func TestPruningDeletesOnlyStaleDrafts(t *testing.T) {
 
 	client.Command("posts:prune --days=30").
 		AssertSuccessful().
-		AssertErrorOutputContains("Deleted 2 drafts.")
+		AssertOutputContains("Deleted 2 drafts.")
 
 	client.AssertDatabaseMissing("posts", db.Values{"title": "Old draft"})
 	client.AssertDatabaseHas("posts", db.Values{"title": "New draft"})
 }
 ```
 
-The command runs in the test's process, with the client's database, so it sees the rows the test created. `Line` and `Table` go to standard output, so check them with `AssertOutputContains`. Messages go to standard error, so check them with `AssertErrorOutputContains`. `AssertOutputMissing` and `AssertErrorOutputMissing` check that a stream doesn't contain some text, and `AssertNoOutput` checks that the command printed nothing. `AssertExitCode` and `AssertFailed` check the exit status. The line is split on spaces, and quotes group words. To pass exact arguments, use `client.CommandArgs([]string{"posts:publish", "42"})`.
+The command runs in the test's process, with the client's database, so it sees the rows the test created. Its results and messages, such as `Line`, `Table`, `Info`, and `Success`, go to standard output, so check them with `AssertOutputContains`. Warnings and errors from `Warn` and `Error` go to standard error, so check them with `AssertErrorOutputContains`. When you check the wrong stream, the failure tells you which one holds the text. `AssertOutputMissing` and `AssertErrorOutputMissing` check that a stream doesn't contain some text, and `AssertNoOutput` checks that the command printed nothing. `AssertExitCode` and `AssertFailed` check the exit status. The line is split on spaces, and quotes group words. To pass exact arguments, use `client.CommandArgs([]string{"posts:publish", "42"})`.
 
 To answer prompts, pass `laraveltest.Answer` for each one, in the order the command asks them:
 

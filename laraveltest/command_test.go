@@ -61,7 +61,7 @@ func TestACommandRunsWithScriptedAnswers(t *testing.T) {
 	).
 		AssertSuccessful().
 		AssertOutputContains("Taylor (admin: true) in testing").
-		AssertErrorOutputContains("User created.")
+		AssertOutputContains("User created.")
 
 	client.Command("user:create",
 		laraveltest.Answer("What is the user's name?", "Taylor"),
@@ -190,8 +190,8 @@ func TestASignalReachesACommandThatTrapsIt(t *testing.T) {
 
 	client.Command("feeds:watch", laraveltest.Signal(os.Interrupt)).
 		AssertSuccessful().
-		AssertErrorOutputContains("Stopped on interrupt.").
-		AssertOutputMissing("Stopped")
+		AssertOutputContains("Stopped on interrupt.").
+		AssertErrorOutputMissing("Stopped")
 
 	recorder := &recording{TB: t}
 	laraveltest.New(recorder, laravel.Options{Commands: []laravel.Command{&createUser{}}}).
@@ -209,23 +209,24 @@ func TestOutputMissingAssertions(t *testing.T) {
 	quiet.Command("user:create -q",
 		laraveltest.Answer("What is the user's name?", "Taylor"),
 		laraveltest.Answer("Create the user?", "yes"),
-	).AssertNoOutput().AssertOutputMissing("Taylor").AssertErrorOutputMissing("User created.")
+	).AssertNoOutput().AssertOutputMissing("Taylor").AssertOutputMissing("User created.")
 
 	for _, test := range []struct {
-		name   string
-		assert func(r *laraveltest.CommandResult)
-		want   string
+		name    string
+		confirm string
+		assert  func(r *laraveltest.CommandResult)
+		want    string
 	}{
-		{"output", func(r *laraveltest.CommandResult) { r.AssertOutputMissing("Taylor") }, `the command's output contains "Taylor"`},
-		{"messages", func(r *laraveltest.CommandResult) { r.AssertErrorOutputMissing("created") }, `the command's messages contain "created"`},
-		{"anything", func(r *laraveltest.CommandResult) { r.AssertNoOutput() }, "the command printed output, want none"},
+		{"output", "yes", func(r *laraveltest.CommandResult) { r.AssertOutputMissing("Taylor") }, `the command's output contains "Taylor"`},
+		{"warnings", "no", func(r *laraveltest.CommandResult) { r.AssertErrorOutputMissing("Cancelled") }, `the command's warnings and errors contain "Cancelled"`},
+		{"anything", "yes", func(r *laraveltest.CommandResult) { r.AssertNoOutput() }, "the command printed output, want none"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			recorder := &recording{TB: t}
 			result := laraveltest.New(recorder, laravel.Options{Commands: []laravel.Command{&createUser{}}}).
 				Command("user:create",
 					laraveltest.Answer("What is the user's name?", "Taylor"),
-					laraveltest.Answer("Create the user?", "yes"),
+					laraveltest.Answer("Create the user?", test.confirm),
 				)
 			test.assert(result)
 			if !strings.Contains(strings.Join(recorder.failures, "\n"), test.want) {
@@ -249,11 +250,13 @@ func TestAnOutputAssertionNamesTheStreamThatHasTheText(t *testing.T) {
 	failing := &failures{TB: t}
 	client := laraveltest.New(failing, laravel.Options{Commands: []laravel.Command{&createUser{}}})
 
-	result := client.Command("user:create", laraveltest.Answer("What is the user's name?", "Taylor"), laraveltest.Answer("Create the user?", "yes"))
-	// "User created." is a message, on standard error, and the name is
-	// output, on standard output.
-	result.AssertOutputContains("User created.").AssertErrorOutputContains("Taylor (admin")
-	result.AssertOutputContains("Not printed")
+	// "Cancelled." is a warning, on standard error, and "User created." is a
+	// message, on standard output. Each is asserted on the wrong stream.
+	client.Command("user:create", laraveltest.Answer("What is the user's name?", "Taylor"), laraveltest.Answer("Create the user?", "no")).
+		AssertOutputContains("Cancelled.")
+	client.Command("user:create", laraveltest.Answer("What is the user's name?", "Taylor"), laraveltest.Answer("Create the user?", "yes")).
+		AssertErrorOutputContains("User created.").
+		AssertOutputContains("Not printed")
 
 	want := []string{"check them with AssertErrorOutputContains", "check it with AssertOutputContains", ""}
 	if len(failing.messages) != len(want) {

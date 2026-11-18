@@ -102,7 +102,7 @@ func TestSuggestionsCompleteTheAnswerOnATerminal(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := openScreen(t)
-			c := console.New(s.tty, &bytes.Buffer{}, s.tty)
+			c := console.New(s.tty, s.tty, s.tty)
 			go s.typeKeys(tt.keys...)
 
 			// A lost Enter leaves the prompt waiting, so a deadline turns it into a failure.
@@ -121,7 +121,7 @@ func TestSuggestionsCompleteTheAnswerOnATerminal(t *testing.T) {
 
 func TestMultilineAnswersOnATerminal(t *testing.T) {
 	s := openScreen(t)
-	c := console.New(s.tty, &bytes.Buffer{}, s.tty)
+	c := console.New(s.tty, s.tty, s.tty)
 	go s.typeKeys("A blog", "\r", "for cats", "\x1b", "\r")
 
 	answer, err := c.Ask(t.Context(), "Describe your project", console.Multiline(), console.Required())
@@ -135,7 +135,7 @@ func TestMultilineAnswersOnATerminal(t *testing.T) {
 
 func TestProgressDrawsABarAndEndsWithItsMessage(t *testing.T) {
 	s := openScreen(t)
-	c := console.New(nil, &bytes.Buffer{}, s.tty)
+	c := console.New(nil, s.tty, s.tty)
 
 	bar := c.Progress(4, "Deleting drafts...")
 	bar.Advance(2)
@@ -161,7 +161,7 @@ func TestProgressDrawsABarAndEndsWithItsMessage(t *testing.T) {
 
 func TestSpinFailsWithItsMessageOnATerminal(t *testing.T) {
 	s := openScreen(t)
-	c := console.New(nil, &bytes.Buffer{}, s.tty)
+	c := console.New(nil, s.tty, s.tty)
 
 	_, err := console.Spin(c, "Loading users...", func() (int, error) {
 		time.Sleep(200 * time.Millisecond)
@@ -203,7 +203,7 @@ func TestMenusOnATerminal(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := openScreen(t)
-			c := console.New(s.tty, &bytes.Buffer{}, s.tty)
+			c := console.New(s.tty, s.tty, s.tty)
 			go s.typeKeys(tt.keys...)
 
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -222,7 +222,7 @@ func TestMenusOnATerminal(t *testing.T) {
 
 func TestAPlaceholderShowsInTheEmptyAnswer(t *testing.T) {
 	s := openScreen(t)
-	c := console.New(s.tty, &bytes.Buffer{}, s.tty)
+	c := console.New(s.tty, s.tty, s.tty)
 	go s.typeKeys("taylor@laravel.com", "\r")
 
 	answer, err := c.Ask(t.Context(), "Email?", console.Placeholder("you@example.com"), console.Hint("We never share it."))
@@ -237,7 +237,7 @@ func TestAPlaceholderShowsInTheEmptyAnswer(t *testing.T) {
 
 func TestAProgressGroupDrawsItsBarsTogether(t *testing.T) {
 	s := openScreen(t)
-	c := console.New(nil, &bytes.Buffer{}, s.tty)
+	c := console.New(nil, s.tty, s.tty)
 
 	group := c.ProgressGroup("Preparing...")
 	assets := group.Spinner("Building assets...")

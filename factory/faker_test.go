@@ -128,7 +128,7 @@ var drafts = factory.New(func(fake *factory.Faker) draft {
 
 func TestMakeAppliesStatesInOrder(t *testing.T) {
 	fake := &factory.Faker{}
-	doubled := drafts.State(func(d *draft) { d.Title = "Draft"; d.Votes = 10 })
+	doubled := drafts.State(func(_ *factory.Faker, d *draft) { d.Title = "Draft"; d.Votes = 10 })
 
 	got := doubled.Make(factory.WithFaker(t.Context(), fake), func(d *draft) { d.Votes *= 2 })
 	if got != (draft{Title: "Draft", Votes: 20}) {

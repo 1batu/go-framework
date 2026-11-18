@@ -195,7 +195,7 @@ func (c *Console) Choice(ctx context.Context, question string, choices []string,
 		return "", fmt.Errorf("console: the default %q of the prompt %q isn't one of its choices", *p.fallback, question)
 	}
 
-	if file, ok := c.Input.(*os.File); ok && c.marks {
+	if file, ok := c.Input.(*os.File); ok && c.marks.stderr {
 		at := 0
 		if p.fallback != nil {
 			at = slices.Index(choices, *p.fallback)
@@ -259,7 +259,7 @@ func (c *Console) MultiChoice(ctx context.Context, question string, choices []st
 		return result
 	}
 
-	if file, ok := c.Input.(*os.File); ok && c.marks {
+	if file, ok := c.Input.(*os.File); ok && c.marks.stderr {
 		picked := make([]bool, len(choices))
 		for i, choice := range choices {
 			picked[i] = slices.Contains(defaults, choice)
@@ -401,7 +401,7 @@ func (c *Console) ask(ctx context.Context, p *prompt) (string, error) {
 		return value, nil
 	}
 
-	if file, ok := c.Input.(*os.File); ok && c.marks && (p.suggest != nil || p.multiline || p.placeholder != "" || p.hint != "") && !p.secret {
+	if file, ok := c.Input.(*os.File); ok && c.marks.stderr && (p.suggest != nil || p.multiline || p.placeholder != "" || p.hint != "") && !p.secret {
 		return c.edit(ctx, file, p)
 	}
 
@@ -412,7 +412,7 @@ func (c *Console) ask(ctx context.Context, p *prompt) (string, error) {
 	if p.suffix != "" {
 		question += " " + terminal.Muted.Paint(p.suffix, c.colors.stderr)
 	}
-	if c.marks {
+	if c.marks.stderr {
 		question = terminal.Accent.Paint("›", c.colors.stderr) + " " + question
 	}
 

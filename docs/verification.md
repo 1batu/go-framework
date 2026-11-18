@@ -195,7 +195,7 @@ import (
 func TestOnlyVerifiedUsersSeeBilling(t *testing.T) {
 	client := tests.New(t)
 	verified := client.Create(factories.User)
-	unverified := client.Create(factories.User, factories.Unverified)
+	unverified := client.Create(factories.User.State(factories.Unverified))
 
 	client.ActingAs(&verified).Get("/billing").AssertOK()
 	client.ActingAs(&unverified).Get("/billing").AssertRedirect("/email/verify")
@@ -204,7 +204,7 @@ func TestOnlyVerifiedUsersSeeBilling(t *testing.T) {
 func TestUsersVerifyTheirEmailFromTheLink(t *testing.T) {
 	client := tests.New(t)
 	emails := mailtest.New(client)
-	user := client.Create(factories.User, factories.Unverified)
+	user := client.Create(factories.User.State(factories.Unverified))
 
 	client.ActingAs(&user).Post("/email/verification-notification", nil)
 

@@ -509,8 +509,8 @@ func TestTheWorkerRunsTheJobsOnADatabaseQueue(t *testing.T) {
 		}
 
 		client.Command("queue:work --stop-when-empty").AssertSuccessful().
-			AssertErrorOutputContains("Processing jobs from `database:default`.").
-			AssertErrorOutputContains("github.com/laravel/go-framework_test.noteJob")
+			AssertOutputContains("Processing jobs from `database:default`.").
+			AssertOutputContains("github.com/laravel/go-framework_test.noteJob")
 
 		if got := noted(key); !slices.Equal(got, []string{"a", "b", "c"}) {
 			t.Errorf("the worker ran %q, want a, b, and c in order", got)
@@ -569,7 +569,7 @@ func TestAJobRetriesThenFailsForGoodAndQueueRetryRunsItAgain(t *testing.T) {
 		client.AssertDatabaseHas("apptest_failed_jobs", db.Values{"job_id": string(id), "connection": "database", "queue": "default", "error": "the service timed out"})
 
 		client.Command("queue:failed").AssertSuccessful().AssertOutputContains(string(id))
-		client.Command("queue:retry all").AssertSuccessful().AssertErrorOutputContains(fmt.Sprintf("Failed job `%s` retried.", id))
+		client.Command("queue:retry all").AssertSuccessful().AssertOutputContains(fmt.Sprintf("Failed job `%s` retried.", id))
 		client.AssertDatabaseCount("apptest_failed_jobs", 0)
 
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
@@ -655,13 +655,13 @@ func TestAPausedQueueKeepsItsJobsUntilItContinues(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		client.Command("queue:pause database:default").AssertSuccessful().AssertErrorOutputContains("Queue `database:default` paused.")
+		client.Command("queue:pause database:default").AssertSuccessful().AssertOutputContains("Queue `database:default` paused.")
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
 		if got := noted(key); len(got) != 0 {
 			t.Fatalf("a paused queue's job ran: %q", got)
 		}
 
-		client.Command("queue:continue default").AssertSuccessful().AssertErrorOutputContains("Queue `database:default` resumed.")
+		client.Command("queue:continue default").AssertSuccessful().AssertOutputContains("Queue `database:default` resumed.")
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
 		if got := noted(key); !slices.Equal(got, []string{"ran"}) {
 			t.Errorf("noted %q, want the job to run once the queue continues", got)
@@ -675,11 +675,11 @@ func TestARestartSignalStopsTheWorker(t *testing.T) {
 		go func() { done <- client.Command("queue:work --sleep=0") }()
 
 		time.Sleep(100 * time.Millisecond)
-		client.Command("queue:restart").AssertSuccessful().AssertErrorOutputContains("Restart signal sent.")
+		client.Command("queue:restart").AssertSuccessful().AssertOutputContains("Restart signal sent.")
 
 		select {
 		case result := <-done:
-			result.AssertSuccessful().AssertErrorOutputContains("Restart signal received.")
+			result.AssertSuccessful().AssertOutputContains("Restart signal received.")
 		case <-time.After(5 * time.Second):
 			t.Fatal("the worker didn't stop after queue:restart")
 		}
@@ -704,7 +704,7 @@ func TestOnlyTheLatestDebouncedDispatchRuns(t *testing.T) {
 		if _, err := db.Table("apptest_jobs").On(conn).Update(t.Context(), db.Values{"available_at": time.Now().Unix()}); err != nil {
 			t.Fatal(err)
 		}
-		client.Command("queue:work --stop-when-empty").AssertSuccessful().AssertErrorOutputContains("debouncedJob debounced")
+		client.Command("queue:work --stop-when-empty").AssertSuccessful().AssertOutputContains("debouncedJob debounced")
 
 		got := noted(key)
 		slices.Sort(got)
@@ -806,7 +806,7 @@ func TestABatchThatAllowsFailuresSucceedsOnceItsFailedJobsAreRetried(t *testing.
 			t.Errorf("noted %q, want b to run despite a's failure", noted(key))
 		}
 
-		client.Command("queue:retry-batch " + string(id)).AssertSuccessful().AssertErrorOutputContains("1 failed job of batch")
+		client.Command("queue:retry-batch " + string(id)).AssertSuccessful().AssertOutputContains("1 failed job of batch")
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
 		got := noted(key)
 		if want := []string{"a", "then 2/2"}; !slices.Equal(got[4:], want) {

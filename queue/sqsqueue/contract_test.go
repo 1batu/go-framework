@@ -170,7 +170,7 @@ func TestTheWorkerRunsTheJobsOnAnSQSQueue(t *testing.T) {
 	}
 
 	client.Command("queue:work --stop-when-empty").AssertSuccessful().
-		AssertErrorOutputContains("Processing jobs from `sqs:" + cfg.Queue.Connections["sqs"].Queue + "`.")
+		AssertOutputContains("Processing jobs from `sqs:" + cfg.Queue.Connections["sqs"].Queue + "`.")
 	got := noted(key)
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"a", "b"}) {
