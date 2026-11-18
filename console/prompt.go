@@ -333,10 +333,10 @@ func checkPicked(picked []string, required bool, checks []func(answer string) er
 	return nil
 }
 
-// listChoices numbers the choices on standard error, to answer by number
-// off a terminal.
+// listChoices numbers the choices on standard error, for a person to
+// answer by number off a terminal.
 func (c *Console) listChoices(choices []string) {
-	if c.Input == nil {
+	if _, scripted := c.Input.(answerer); c.Input == nil || scripted {
 		return
 	}
 	for i, choice := range choices {
