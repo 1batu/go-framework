@@ -192,6 +192,27 @@ func TestDumpShowsOnlyInDebugMode(t *testing.T) {
 		t.Errorf("in debug mode, dump rendered %q, %v, want %q", got, err, want)
 	}
 
+	notes := "Pays by ACH"
+	paidAt := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	type client struct {
+		Name    string
+		Notes   *string
+		Phone   *string
+		PaidAt  *time.Time
+		Balance numeric.Decimal
+		Tags    map[string]*string
+		Next    *client
+	}
+	ada := &client{Name: "Ada", Notes: &notes, PaidAt: &paidAt, Balance: numeric.MustParse("12.50"), Tags: map[string]*string{"vip": &notes}}
+	ada.Next = ada
+	got, err = render(t, true, `{{dump .}}`, []*client{ada})
+	want := `[]*view_test.client{&amp;view_test.client{Name:&#34;Ada&#34;, Notes:&amp;&#34;Pays by ACH&#34;, Phone:(*string)(nil), ` +
+		`PaidAt:&amp;time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC), Balance:numeric.MustParse(&#34;12.50&#34;), ` +
+		`Tags:map[string]*string{&#34;vip&#34;:&amp;&#34;Pays by ACH&#34;}, Next:(*view_test.client)(0x`
+	if err != nil || !strings.Contains(got, want) {
+		t.Errorf("dump of pointers rendered %q, %v, want it to contain %q", got, err, want)
+	}
+
 	got, err = render(t, false, `[{{dump .}}]`, data)
 	if err != nil || got != "[]" {
 		t.Errorf("outside debug mode, dump rendered %q, %v, want nothing", got, err)

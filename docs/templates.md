@@ -581,7 +581,7 @@ Laravel parses every view when the application starts, so a view that doesn't pa
 <a name="dumping-values"></a>
 ### Dumping values
 
-When a view doesn't show what you expect, look at the data it has. `dump` renders a value in Go syntax, inside a `<pre>`:
+When a view doesn't show what you expect, look at the data it has. `dump` renders a value in Go syntax, inside a `<pre>`. It shows what a pointer points to, so a nullable column reads `&"Pays by ACH"` and the logged-in user from `{{dump user}}` shows its fields:
 
 ```html
 {{dump .}}

@@ -6,6 +6,8 @@ import (
 	"html/template"
 	"math"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/laravel/go-framework/config"
@@ -129,7 +131,89 @@ func dump(ctx context.Context, value any) template.HTML {
 		return ""
 	}
 
-	return template.HTML(`<pre class="dump">` + template.HTMLEscapeString(fmt.Sprintf("%#v", value)) + `</pre>`)
+	var out strings.Builder
+	goSyntax(&out, reflect.ValueOf(value), map[uintptr]bool{})
+
+	return template.HTML(`<pre class="dump">` + template.HTMLEscapeString(out.String()) + `</pre>`)
+}
+
+var goStringer = reflect.TypeFor[fmt.GoStringer]()
+
+// goSyntax writes v as %#v does, but writes what a pointer points to, as
+// in &"text", so a model's nullable columns and a list of pointers show
+// their values. A pointer back to a value it's inside shows its address.
+func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool) {
+	if v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface && v.IsValid() && v.Type().Implements(goStringer) && v.CanInterface() {
+		out.WriteString(v.Interface().(fmt.GoStringer).GoString())
+		return
+	}
+
+	switch v.Kind() {
+	case reflect.Pointer:
+		switch {
+		case v.IsNil():
+			fmt.Fprintf(out, "(%s)(nil)", v.Type())
+			return
+		case inside[v.Pointer()]:
+			fmt.Fprintf(out, "(%s)(%#x)", v.Type(), v.Pointer())
+			return
+		}
+		inside[v.Pointer()] = true
+		defer delete(inside, v.Pointer())
+		out.WriteString("&")
+		goSyntax(out, v.Elem(), inside)
+		return
+	case reflect.Interface:
+		if !v.IsNil() {
+			goSyntax(out, v.Elem(), inside)
+			return
+		}
+	case reflect.Struct:
+		out.WriteString(v.Type().String() + "{")
+		for i := range v.NumField() {
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			out.WriteString(v.Type().Field(i).Name + ":")
+			goSyntax(out, v.Field(i), inside)
+		}
+		out.WriteString("}")
+		return
+	case reflect.Slice, reflect.Array:
+		if v.Kind() == reflect.Slice && v.IsNil() {
+			break
+		}
+		out.WriteString(v.Type().String() + "{")
+		for i := range v.Len() {
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			goSyntax(out, v.Index(i), inside)
+		}
+		out.WriteString("}")
+		return
+	case reflect.Map:
+		if v.IsNil() {
+			break
+		}
+		keys := v.MapKeys()
+		slices.SortFunc(keys, func(a, b reflect.Value) int {
+			return strings.Compare(fmt.Sprintf("%#v", a), fmt.Sprintf("%#v", b))
+		})
+		out.WriteString(v.Type().String() + "{")
+		for i, key := range keys {
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			goSyntax(out, key, inside)
+			out.WriteString(":")
+			goSyntax(out, v.MapIndex(key), inside)
+		}
+		out.WriteString("}")
+		return
+	}
+
+	fmt.Fprintf(out, "%#v", v)
 }
 
 // caseOf returns a function that changes the case of the text a value
