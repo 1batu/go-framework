@@ -67,11 +67,11 @@ package migrations
 import (
 	"context"
 
-	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/schema"
 )
 
 func createUsersTable(ctx context.Context) error {
-	return db.Schema(ctx).Create(ctx, "users", func(table *db.Blueprint) {
+	return schema.Create(ctx, "users", func(table *schema.Blueprint) {
 		table.ID()
 		table.String("name")
 		table.String("email").Unique()

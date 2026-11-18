@@ -269,8 +269,8 @@ func TestMakeMigrationWritesTheFileAndListsIt(t *testing.T) {
 		return string(source)
 	}
 	for glob, want := range map[string]string{
-		"*_create_flights_table.go":        "func createFlightsTable(ctx context.Context) error {\n\treturn db.Schema(ctx).Create(ctx, \"flights\", func(table *db.Blueprint) {\n\t\ttable.ID()\n\t\ttable.Timestamps()\n\t})\n}\n",
-		"*_add_status_to_flights_table.go": "func addStatusToFlightsTable(ctx context.Context) error {\n\treturn db.Schema(ctx).Alter(ctx, \"flights\", func(table *db.Blueprint) {\n\t})\n}\n",
+		"*_create_flights_table.go":        "func createFlightsTable(ctx context.Context) error {\n\treturn schema.Create(ctx, \"flights\", func(table *schema.Blueprint) {\n\t\ttable.ID()\n\t\ttable.Timestamps()\n\t})\n}\n",
+		"*_add_status_to_flights_table.go": "func addStatusToFlightsTable(ctx context.Context) error {\n\treturn schema.Alter(ctx, \"flights\", func(table *schema.Blueprint) {\n\t})\n}\n",
 		"*_backfill_statuses.go":           "func backfillStatuses(ctx context.Context) error {\n\treturn nil\n}\n",
 	} {
 		if source := contents(glob); !strings.HasPrefix(source, "package migrations\n") || !strings.HasSuffix(source, want) {
