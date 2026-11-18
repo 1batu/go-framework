@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
@@ -205,6 +207,50 @@ func TestNamedConnectionsExplainWhatsMissing(t *testing.T) {
 		}
 	}()
 	db.Connection(ctx, "reportng")
+}
+
+func TestDBConnectionNamesTheDefaultDatabaseAndListenersSeeEveryConnection(t *testing.T) {
+	path := "sqlite://" + filepath.Join(t.TempDir(), "main.sqlite")
+	main, err := db.Open(db.Config{URL: path}, sqlite.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = main.Close() })
+	if _, err := main.Exec(t.Context(), "create table marker (name text)"); err != nil {
+		t.Fatal(err)
+	}
+
+	var listened []string
+	options := laravel.Options{
+		Drivers:       []db.Driver{sqlite.Driver},
+		Config:        laraveltest.Config(),
+		QueryListener: func(_ context.Context, q db.ExecutedQuery) { listened = append(listened, q.SQL) },
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	options.Config.Database.Default = "main"
+	options.Config.Database.Connections = map[string]config.Connection{"main": {URL: path}, "audit": {URL: "sqlite::memory:"}}
+	app, err := laravel.New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+
+	ctx := app.Context(t.Context())
+	if _, err := db.Exec(ctx, "insert into marker (name) values (?)", "default"); err != nil {
+		t.Fatalf("the default database isn't the main connection: %v", err)
+	}
+	if _, err := db.Exec(db.Connection(ctx, "audit"), "select 1"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"insert into marker (name) values (?)", "select 1"}
+	if diff := cmp.Diff(want, listened); diff != "" {
+		t.Errorf("the listener saw other queries (-want +got):\n%s", diff)
+	}
+
+	options.Config.Database.Default = "mian"
+	if _, err := laravel.New(options); err == nil || !strings.Contains(err.Error(), `DB_CONNECTION is set to "mian"`) {
+		t.Errorf("New with an unknown DB_CONNECTION returned %v, want an error that names it", err)
+	}
 }
 
 func TestANamedConnectionWithoutItsDriverDoesntStart(t *testing.T) {

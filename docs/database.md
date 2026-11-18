@@ -13,6 +13,7 @@
     - [Mapping rows to structs](#mapping-rows-to-structs)
     - [Returning inserted IDs](#returning-inserted-ids)
     - [JSON columns and types of your own](#json-columns-and-types-of-your-own)
+    - [Dates, times, and decimals](#dates-times-and-decimals)
     - [Handling errors](#handling-errors)
 - [Transactions](#transactions)
     - [Handling deadlocks](#handling-deadlocks)
@@ -24,6 +25,7 @@
 - [Read and write connections](#read-and-write-connections)
 - [Queries outside a request](#queries-outside-a-request)
 - [Logging queries](#logging-queries)
+- [Listening for queries](#listening-for-queries)
 - [Using database/sql directly](#using-databasesql-directly)
 - [Testing](#testing)
 
@@ -42,6 +44,14 @@ Most of your application's queries will go through models and the query builder.
 ```ini
 DATABASE_URL=postgres://postgres@127.0.0.1/laravel
 ```
+
+When your application defines [named connections](#using-more-than-one-database), `DB_CONNECTION` may name one of them as the default database instead, such as to switch between a local SQLite file and PostgreSQL. The named connection's URL and settings then replace `DATABASE_URL`'s:
+
+```ini
+DB_CONNECTION=sqlite
+```
+
+A name that isn't one of your connections stops the application from starting, with an error that names it.
 
 The URL's scheme picks the driver: `postgres://`, `mysql://`, `mariadb://`, or `sqlite:`. MySQL and MariaDB share a driver, but each accepts SQL that the other rejects, so use `mariadb://` for a MariaDB server, and the query builder writes MariaDB's SQL.
 
@@ -212,7 +222,15 @@ err = db.SelectOne(ctx, &count, "select count(*) from users")
 
 When no row matches, `Select` leaves the slice empty, and `SelectOne` returns a `*db.NotFoundError`, which responds with a `404`, as [Handling errors](#handling-errors) describes.
 
-`Select` loads every row into memory, which is too much when you send a newsletter to every subscriber. To work through a large table, use the query builder's [`LazyByID`](queries.md#chunking-and-streaming), which reads a page of rows at a time.
+`Select` loads every row into memory, which is too much when you send a newsletter to every subscriber. To work through a large table, use the query builder's [`LazyByID`](queries.md#chunking-and-streaming), which reads a page of rows at a time, or its `Cursor`, which reads the rows of one query as the database sends them.
+
+A stored procedure on MySQL or MariaDB may return several result sets. `db.SelectSets` scans each set into the slice in its place:
+
+```go
+var users []models.User
+var orders []models.Order
+err := db.SelectSets(ctx, []any{&users, &orders}, "call customer_summary(?)", 42)
+```
 
 <a name="running-insert-update-and-delete-statements"></a>
 ### Running insert, update, and delete statements
@@ -245,7 +263,34 @@ _, err := db.Exec(ctx, "update users set nickname = ?, updated_at = ? where id =
 
 Laravel writes and reads every time in UTC, whatever its location.
 
-A slice doesn't spread into a list, so `where id in (?)` with a `[]int64` fails. Use the query builder's [`WhereIn`](queries.md#lists-nulls-and-ranges), which binds one value per item.
+To match against a list, wrap a slice in `db.In`. It binds one value per item, in place of its `?`:
+
+```go
+roles := []string{"admin", "editor"}
+
+var users []models.User
+err := db.Select(ctx, &users, "select * from users where role in (?)", db.In(roles))
+```
+
+An empty slice makes the query fail without running, since `in ()` isn't SQL, so check for one when the list comes from input. A slice passed without `db.In` binds as one value, which most drivers refuse.
+
+To insert many rows in one statement, pass them with `db.Rows` after `values`. It writes one parenthesized row per item, and each row holds the columns you name, in that order. A row is a struct, whose fields map to columns as they do when [rows are scanned](#mapping-rows-to-structs), or a `db.Values`:
+
+```go
+type NewUser struct {
+	Name  string
+	Email string
+}
+
+users := []NewUser{
+	{Name: "Taylor", Email: "taylor@laravel.com"},
+	{Name: "Jess", Email: "jess@laravel.com"},
+}
+
+result, err := db.Exec(ctx, "insert into users (name, email) values ?", db.Rows(users, "name", "email"))
+```
+
+Each column of each row is a parameter, and PostgreSQL and MySQL allow 65,535 parameters in one statement, while SQLite allows 32,766. Insert a larger slice in several calls.
 
 <a name="mapping-rows-to-structs"></a>
 ### Mapping rows to structs
@@ -306,6 +351,8 @@ if err != nil {
 id, err := result.LastInsertId()
 ```
 
+To get whole rows back from an insert, update, or delete, including the defaults and keys the database filled in, use the query builder's [returning writes](queries.md#returning-the-rows-a-write-changes).
+
 <a name="json-columns-and-types-of-your-own"></a>
 ### JSON columns and types of your own
 
@@ -354,6 +401,42 @@ err = db.SelectOne(ctx, &user, "select id, preferences from users where id = ?",
 ```
 
 `Scan` accepts both a string and bytes, because drivers return a JSON column as either. A nullable JSON column scans into a pointer, such as `*Preferences`, which is `nil` for `NULL`.
+
+<a name="dates-times-and-decimals"></a>
+### Dates, times, and decimals
+
+Dates and times read and write as `time.Time`, in UTC. Money and other exact amounts, such as a price of `149.99`, need a type that a `float64` can't be, since `0.1 + 0.2` is `0.30000000000000004` as a float. Store them in a `decimal` column, and read and write them as `numeric.Decimal`:
+
+```go
+import (
+	"context"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/numeric"
+)
+
+type Order struct {
+	ID    int64            `json:"id"`
+	Total numeric.Decimal  `json:"total"`
+	Tip   *numeric.Decimal `json:"tip"`
+}
+
+func AddShipping(ctx context.Context, id int64) error {
+	var order Order
+	if err := db.Table("orders").Find(ctx, &order, id); err != nil {
+		return err
+	}
+
+	total := order.Total.Add(numeric.MustParse("4.99"))
+	_, err := db.Table("orders").Where("id", "=", id).Update(ctx, db.Values{"total": total})
+
+	return err
+}
+```
+
+Parse decimals from text with `numeric.Parse`, never from a float, so they keep every digit. `Add`, `Sub`, and `Mul` are exact, and `Div` and `Round` round half away from zero to the places you give them. Compare with `Cmp` or `Equal` rather than `==`, since `1.5` and `1.50` are the same number. A `Decimal` encodes to JSON as a string, such as `"149.99"`, so a JavaScript client keeps every digit, and it decodes from a JSON string or number, or from a form field. A nullable column scans into a `*numeric.Decimal`.
+
+SQLite has no exact decimal type and keeps a `decimal` column's fractions as floats, which hold about 15 digits. That's enough for prices, but store larger decimals in a text column on SQLite.
 
 <a name="handling-errors"></a>
 ### Handling errors
@@ -688,6 +771,38 @@ Laravel then [logs](logging.md) each query with its SQL and how long it took. Th
 ```text
 time=2026-11-10T14:03:27.512Z level=DEBUG msg=query sql="select * from users where id = $1" duration_ms=0.42 dialect=postgres request_id=6f1c0a9d2b3e4f5a8c7d9e0f1a2b3c4d
 ```
+
+<a name="listening-for-queries"></a>
+## Listening for queries
+
+To act on each query your application runs, such as to report the slow ones to your error tracker, give your options a `QueryListener`. Laravel calls it after each query that succeeds, on every connection. It receives the context that ran the query, and the query's SQL and duration:
+
+```go
+// bootstrap/app.go
+package bootstrap
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/db"
+)
+
+func Options() laravel.Options {
+	return laravel.Options{
+		// ...
+		QueryListener: func(ctx context.Context, q db.ExecutedQuery) {
+			if q.Duration > 500*time.Millisecond {
+				slog.WarnContext(ctx, "slow query", "sql", q.SQL, "duration", q.Duration)
+			}
+		},
+	}
+}
+```
+
+The listener sees the SQL with its placeholders, but not the values bound to them, so passwords and tokens stay out of what it logs. It runs before the query returns, so keep it fast. A connection you open yourself with `db.Open` takes a listener in the `Listener` field of its `db.Config`.
 
 <a name="using-databasesql-directly"></a>
 ## Using database/sql directly

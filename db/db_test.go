@@ -18,6 +18,7 @@ import (
 	"github.com/laravel/go-framework/db/mysql"
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/numeric"
 )
 
 var drivers = []db.Driver{postgres.Driver, mysql.Driver, sqlite.Driver}
@@ -995,6 +996,174 @@ func TestACommittedTransactionDoesntRetryWhenItsAfterCommitWorkDeadlocks(t *test
 		})
 		if _, ok := errors.AsType[*db.AfterCommitError](err); !ok || attempts != 1 {
 			t.Errorf("the transaction ran %d times and returned %v, want 1 run and an *AfterCommitError", attempts, err)
+		}
+	})
+}
+
+func TestRawQueriesSpreadListsAndRows(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		var got []string
+		err := db.Select(ctx, &got, "select title from dbtest_posts where title in (?) and votes > ? order by id", db.In([]string{"Hello", "Draft", "Missing"}), 10)
+		if diff := cmp.Diff([]string{"Hello", "Draft"}, got); err != nil || diff != "" {
+			t.Errorf("In read %v (%v), want Hello and Draft", got, err)
+		}
+
+		if err := db.Select(ctx, &got, "select title from dbtest_posts where title in (?)", db.In([]string{})); err == nil || !strings.Contains(err.Error(), "empty") {
+			t.Errorf("an empty In returned %v, want an error that says it's empty", err)
+		}
+
+		type newUser struct {
+			Name  string
+			Email string `db:"email_address"`
+		}
+		users := []newUser{{"Jess", "jess@laravel.com"}, {"James", "james@laravel.com"}}
+		result, err := db.Exec(ctx, "insert into dbtest_users (name, email) values ?", db.Rows(users, "name", "email_address"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 2 {
+			t.Errorf("Rows inserted %d (%v), want 2", n, err)
+		}
+		_, err = db.Exec(ctx, "insert into dbtest_users (email, name) values ?", db.Rows([]db.Values{{"name": "Nuno", "email": "nuno@laravel.com"}}, "email", "name"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Select(ctx, &got, "select name from dbtest_users where email like ? order by id", "%@laravel.com"); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Taylor", "Jess", "James", "Nuno"}, got); diff != "" {
+			t.Errorf("names differ (-want +got):\n%s", diff)
+		}
+		if _, err := db.Exec(ctx, "insert into dbtest_users (name) values ?", db.Rows(users, "nickname")); err == nil || !strings.Contains(err.Error(), "nickname") {
+			t.Errorf("Rows with a missing column returned %v, want an error that names it", err)
+		}
+
+		var count int64
+		err = db.SelectOne(ctx, &count, "select count(*) from dbtest_posts where title <> '?' and votes > ?", db.Raw("? * 2", 10))
+		if err != nil || count != 2 {
+			t.Errorf("a Raw argument counted %d (%v), want 2 posts over 20 votes", count, err)
+		}
+
+		titles := db.Table("dbtest_posts").On(conn).WhereRaw("title in (?)", db.In([]string{"Hello", "Popular"})).OrderBy("id")
+		var built []string
+		if err := titles.Pluck(ctx, "title", &built); err != nil || len(built) != 2 {
+			t.Errorf("WhereRaw with In read %v (%v), want Hello and Popular", built, err)
+		}
+	})
+}
+
+func TestSelectSetsScansEachResultSet(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		if conn.Dialect() != db.MySQL {
+			t.Skip("only MySQL's procedures return several result sets")
+		}
+		statements := []string{
+			"drop procedure if exists dbtest_summary",
+			"create procedure dbtest_summary(in minimum int) begin select name from dbtest_users; select title from dbtest_posts where votes > minimum order by id; end",
+		}
+		for _, statement := range statements {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		var names, popular []string
+		if err := db.SelectSets(ctx, []any{&names, &popular}, "call dbtest_summary(?)", 50); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Taylor"}, names); diff != "" {
+			t.Errorf("the first set differs (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"Popular", "Draft"}, popular); diff != "" {
+			t.Errorf("the second set differs (-want +got):\n%s", diff)
+		}
+
+		var one, two, three []string
+		if err := db.SelectSets(ctx, []any{&one, &two, &three}, "select name from dbtest_users"); err == nil {
+			t.Error("SelectSets with more slices than sets succeeded, want an error")
+		}
+	})
+}
+
+func TestListenersSeeEachQueryThatRan(t *testing.T) {
+	var seen []db.ExecutedQuery
+	conn, err := db.Open(db.Config{URL: "sqlite::memory:", Listener: func(ctx context.Context, q db.ExecutedQuery) {
+		if ctx.Value(listenerKey{}) != "request" {
+			t.Errorf("the listener got a context without the query's values")
+		}
+		seen = append(seen, q)
+	}}, drivers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	ctx := conn.Context(context.WithValue(t.Context(), listenerKey{}, "request"))
+	if _, err := db.Exec(ctx, "create table listened (id integer)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table("listened").Insert(ctx, db.Values{"id": 42}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, "select * from missing"); err == nil {
+		t.Fatal("a query on a missing table succeeded")
+	}
+
+	var statements []string
+	for _, q := range seen {
+		statements = append(statements, q.SQL)
+		if q.Dialect != db.SQLite || q.Duration <= 0 {
+			t.Errorf("the listener saw %+v, want SQLite and a duration", q)
+		}
+	}
+	want := []string{"create table listened (id integer)", `insert into "listened" ("id") values (?)`}
+	if diff := cmp.Diff(want, statements); diff != "" {
+		t.Errorf("the listener saw other queries (-want +got):\n%s", diff)
+	}
+}
+
+type listenerKey struct{}
+
+func TestDecimalsKeepEveryDigitInColumnsAndSums(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		create(t, conn, "dbtest_orders", func(table *db.Blueprint) {
+			table.ID()
+			table.Decimal("total", 12, 2)
+			table.Decimal("tip", 12, 2).Nullable()
+		})
+		orders := db.Table("dbtest_orders").On(conn)
+		err := orders.Insert(ctx,
+			db.Values{"total": numeric.MustParse("0.10"), "tip": nil},
+			db.Values{"total": numeric.MustParse("0.20"), "tip": numeric.MustParse("1.05")},
+			db.Values{"total": numeric.MustParse("9999999999.99"), "tip": nil},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var order struct {
+			Total numeric.Decimal
+			Tip   *numeric.Decimal
+		}
+		if err := orders.Where("total", "=", numeric.MustParse("0.2")).First(ctx, &order); err != nil {
+			t.Fatal(err)
+		}
+		if !order.Total.Equal(numeric.MustParse("0.20")) || order.Tip == nil || !order.Tip.Equal(numeric.MustParse("1.05")) {
+			t.Errorf("read %s and %v, want 0.20 and 1.05", order.Total, order.Tip)
+		}
+
+		if sumsFloats := conn.Dialect() == db.SQLite; sumsFloats {
+			return
+		}
+		var small, all numeric.Decimal
+		if err := orders.Where("total", "<", 1).Sum(ctx, "total", &small); err != nil || !small.Equal(numeric.MustParse("0.3")) {
+			t.Errorf("Sum = %s (%v), want exactly 0.3", small, err)
+		}
+		if err := orders.Sum(ctx, "total", &all); err != nil || !all.Equal(numeric.MustParse("10000000000.29")) {
+			t.Errorf("Sum = %s (%v), want 10000000000.29", all, err)
 		}
 	})
 }

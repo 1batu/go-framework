@@ -79,6 +79,12 @@ type source struct {
 func scanAll(rows *rows, dst any, from source) error {
 	defer rows.Close()
 
+	return scanSet(rows, dst, from)
+}
+
+// scanSet scans every row of the current result set into dst, a pointer to
+// a slice, and leaves rows open for the next set.
+func scanSet(rows *rows, dst any, from source) error {
 	slice := reflect.ValueOf(dst)
 	if slice.Kind() != reflect.Pointer || slice.Elem().Kind() != reflect.Slice {
 		panic(fmt.Sprintf("db: scanning rows needs a pointer to a slice, but it was given %T", dst))
