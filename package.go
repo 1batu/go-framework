@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html/template"
 	"io/fs"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
 
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/feature"
@@ -18,6 +21,7 @@ import (
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/schedule"
+	"github.com/laravel/go-framework/session"
 )
 
 // A Package adds routes, middleware, assets, migrations, and commands to
@@ -66,6 +70,12 @@ type Registrar struct {
 	ticks                []Tick
 	schedules            []func(ctx context.Context, s *schedule.Schedule)
 	services             []any
+
+	cacheStores   map[string]cache.Store
+	sessionStores map[string]session.Store
+	featureStores map[string]feature.Store
+	logHandlers   []func(next slog.Handler) slog.Handler
+	viewFuncs     []func(ctx context.Context) template.FuncMap
 
 	// problems are the mistakes found while the current package
 	// registers, such as a namespace another package has.
@@ -238,6 +248,87 @@ func (r *Registrar) Ticks(ticks ...Tick) {
 //	})
 func (r *Registrar) Schedule(define func(ctx context.Context, s *schedule.Schedule)) {
 	r.schedules = append(r.schedules, define)
+}
+
+// CacheStore adds a cache store called name, such as one for another
+// service. CACHE_STORE, or CACHE_FAILOVER_STORES, may then name it. The
+// names of Laravel's stores, such as redis, are taken.
+func (r *Registrar) CacheStore(name string, store cache.Store) {
+	r.cacheStores = addStore(r, "cache", r.cacheStores, name, store, "memory", "database", "redis", "failover", "discard")
+}
+
+// SessionStore adds a session store called name, such as one for another
+// service. SESSION_DRIVER may then name it. The names of Laravel's
+// drivers, such as redis, are taken.
+func (r *Registrar) SessionStore(name string, store session.Store) {
+	r.sessionStores = addStore(r, "session", r.sessionStores, name, store, "cookie", "database", "file", "memory", "redis")
+}
+
+// FeatureStore adds a store for feature values called name, such as one
+// for another service. FEATURE_STORE may then name it. The names of
+// Laravel's stores, database and memory, are taken.
+func (r *Registrar) FeatureStore(name string, store feature.Store) {
+	r.featureStores = addStore(r, "feature", r.featureStores, name, store, "database", "memory")
+}
+
+// addStore adds store to stores under name, unless name is one of
+// Laravel's or another package's, or store is nil.
+func addStore[S any](r *Registrar, kind string, stores map[string]S, name string, store S, laravel ...string) map[string]S {
+	_, taken := stores[name]
+	switch {
+	case any(store) == nil:
+		r.problems = append(r.problems, fmt.Errorf("the %s store %s is nil: give it the store's value", kind, name))
+	case name == "" || slices.Contains(laravel, name):
+		r.problems = append(r.problems, fmt.Errorf("the %s store name %q is Laravel's: give the package's store a name of its own", kind, name))
+	case taken:
+		r.problems = append(r.problems, fmt.Errorf("the %s store %s is already taken by another package", kind, name))
+	default:
+		if stores == nil {
+			stores = map[string]S{}
+		}
+		stores[name] = store
+	}
+
+	return stores
+}
+
+// LogHandler sends the application's log records through a handler of the
+// package's own, such as one that sends errors to a tracker. wrap receives
+// the application's handler, and returns the handler that receives every
+// record first, which passes each on to next:
+//
+//	app.LogHandler(func(next slog.Handler) slog.Handler {
+//		return slog.NewMultiHandler(next, tracker.Handler(slog.LevelError))
+//	})
+//
+// The handler receives each record with the context it was logged with,
+// so web.RequestID(ctx) returns the request's ID. Handlers of later
+// packages receive the records first.
+func (r *Registrar) LogHandler(wrap func(next slog.Handler) slog.Handler) {
+	r.logHandlers = append(r.logHandlers, wrap)
+}
+
+// ViewFuncs adds functions to every view, such as the application's and
+// the package's own, alongside [Options.ViewFuncs]. They take ctx, the
+// context of each render, from the closure. A function of the same name
+// as one of Laravel's replaces it, and the application's replace the
+// package's.
+func (r *Registrar) ViewFuncs(funcs func(ctx context.Context) template.FuncMap) {
+	r.viewFuncs = append(r.viewFuncs, funcs)
+}
+
+// logger returns logger, with its handler wrapped by the packages' log
+// handlers.
+func (r *Registrar) logger(logger *slog.Logger) *slog.Logger {
+	if len(r.logHandlers) == 0 {
+		return logger
+	}
+	handler := logger.Handler()
+	for _, wrap := range r.logHandlers {
+		handler = wrap(handler)
+	}
+
+	return slog.New(handler)
 }
 
 func (r *Registrar) namespace(kind string, into map[string]fs.FS, namespace string, files fs.FS) {

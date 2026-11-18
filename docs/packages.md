@@ -17,7 +17,9 @@
 - [Commands](#commands)
 - [Jobs, listeners, and scheduled tasks](#jobs-listeners-and-scheduled-tasks)
 - [Feature flags](#feature-flags)
+- [Stores and drivers](#stores-and-drivers)
 - [Errors](#errors)
+- [Logging](#logging)
 - [Checks at startup](#checks-at-startup)
 - [Testing packages](#testing-packages)
 
@@ -311,6 +313,16 @@ func (q *Quotes) Page(r *web.Request) *web.Response {
 
 Your views may include each other the same way, as in `{{template "inspire::card" .}}`, and use Laravel's own, such as `{{template "mail::button" ...}}` in a package's mail.
 
+To give views functions of your own, such as one that formats a quote's author, add them with `app.ViewFuncs`. It takes the same kind of function as the application's [`ViewFuncs` option](views.md#sharing-data-with-all-views), which receives the context of each render. Your functions join Laravel's in every view, the application's too, and the application's functions of the same name replace yours, so start their names with your package's name:
+
+```go
+app.ViewFuncs(func(ctx context.Context) template.FuncMap {
+	return template.FuncMap{
+		"inspireAuthor": func(name string) string { return "— " + name },
+	}
+})
+```
+
 An application that wants your page in its own design replaces the view with its own file, `resources/views/vendor/inspire/quote.html`, which it may start from a copy made by `go run . vendor:publish inspire quote`. The file replaces only that view, so tell your users which views take which data, and keep them small enough that replacing one is easy. The application fails to start when a file in `vendor/inspire` doesn't replace one of your views, and a package can't use a namespace of Laravel's, such as `mail`.
 
 <a name="assets"></a>
@@ -476,6 +488,31 @@ func (q *Quotes) Register(app *laravel.Registrar) error {
 
 Your handlers check the flag with `feature.Active(r, NewPicker)`, as the application's do. Adding it to the application also keeps its stored values when someone runs `feature:purge --except-defined`. Start its name with your package's name, since two flags with the same name stop the application from starting.
 
+<a name="stores-and-drivers"></a>
+## Stores and drivers
+
+A package may give the application another place to keep its data, such as a cache store backed by a service your package wraps. Add a store with a name, and the application picks it with the setting that picks Laravel's own:
+
+| Method | Adds | Picked by |
+| --- | --- | --- |
+| `app.CacheStore(name, store)` | A [`cache.Store`](cache.md#cache-stores-of-your-own) | `CACHE_STORE`, or `CACHE_FAILOVER_STORES` |
+| `app.SessionStore(name, store)` | A [`session.Store`](session.md#session-stores-of-your-own) | `SESSION_DRIVER` |
+| `app.FeatureStore(name, store)` | A [`feature.Store`](feature-flags.md#feature-stores-of-your-own) | `FEATURE_STORE` |
+| `app.Mailer(name, transport)` | A [`mail.Transport`](mail.md#writing-a-transport) | `MAIL_MAILER` |
+| `app.QueueConnection(name, connection)` | A [`queue.Connection`](queues.md#writing-a-driver) | `QUEUE_CONNECTION` |
+
+This package adds a cache store named `vault`, so an application that installs it sets `CACHE_STORE=vault`:
+
+```go
+func (v *Vault) Register(app *laravel.Registrar) error {
+	app.CacheStore("vault", NewCacheStore(app.Env().String("VAULT_URL", "")))
+
+	return nil
+}
+```
+
+The names of Laravel's own stores, such as `redis` and `database`, are taken, and so is a name another package added, so registering one stops the application from starting. An application that sets its own store, as `Options.Cache` does, uses that store instead.
+
 <a name="errors"></a>
 ## Errors
 
@@ -489,6 +526,26 @@ func (CardDeclined) Error() string { return "The card was declined." }
 
 func (CardDeclined) StatusCode() int { return http.StatusPaymentRequired }
 ```
+
+<a name="logging"></a>
+## Logging
+
+A package may send the application's logs somewhere of its own, such as an error tracker. `app.LogHandler` takes a function that receives the application's `slog` handler and returns the handler that receives every record first. Pass each record on to the application's handler, so the log channels still receive it. `slog.NewMultiHandler` does both:
+
+```go
+func (t *Tracker) Register(app *laravel.Registrar) error {
+	if t.key == "" {
+		return nil
+	}
+	app.LogHandler(func(next slog.Handler) slog.Handler {
+		return slog.NewMultiHandler(next, t.Handler(slog.LevelError))
+	})
+
+	return nil
+}
+```
+
+Here, `t.Handler` returns the package's own `slog.Handler`, which sends the records of a level to the tracker. It receives each record with the context it was logged with, so `web.RequestID(ctx)` returns the request's ID. The handler wraps the application's logger in tests too. See the [logging guide](logging.md) for the records that Laravel logs.
 
 <a name="checks-at-startup"></a>
 ## Checks at startup
