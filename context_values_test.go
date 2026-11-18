@@ -116,7 +116,8 @@ func TestAReportedErrorCarriesTheValuesThatMiddlewareAdded(t *testing.T) {
 
 	client.Get("/api/invoices").AssertStatus(500)
 
-	if !strings.Contains(logs.String(), `msg="the invoice store is down" method=GET path=/api/invoices request_id=`) ||
+	if !strings.Contains(logs.String(), `msg="the invoice store is down" method=GET path=/api/invoices location=`) ||
+		!strings.Contains(logs.String(), "request_id=") ||
 		!strings.Contains(logs.String(), "tenant=acme") {
 		t.Errorf("the error was logged as:\n%s", logs.String())
 	}

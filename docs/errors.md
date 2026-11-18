@@ -320,6 +320,12 @@ func reportError(r *web.Request, err error) {
 }
 ```
 
+A Go error carries no stack trace, so when a handler or middleware fails with `web.Fail`, `web.Abort`, or `web.Abortf`, the log line also has the file and line that called it, as `location`. A panic's line has its whole stack instead:
+
+```text
+level=ERROR msg="charge declined" method=POST path=/orders location=/srv/app/handlers/orders/orders.go:42 request_id=6f1c0a9d2b3e4f5a8c7d9e0f1a2b3c4d
+```
+
 <a name="ignoring-errors"></a>
 ### Ignoring errors
 
