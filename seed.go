@@ -105,9 +105,9 @@ func (a *App) Seed(ctx context.Context, names ...string) error {
 			seeders = append(seeders, named...)
 		}
 	}
-	ctx = seeding(ctx)
+	ctx, run := a.seeding(ctx, nil)
 	for _, seeder := range seeders {
-		if err := seeder.Run(ctx); err != nil {
+		if err := run.call(ctx, seeder); err != nil {
 			return fmt.Errorf("seeding `%s`: %w", seeder.Name, err)
 		}
 	}
@@ -151,10 +151,10 @@ func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, s
 		return nil
 	}
 
-	err := db.Transaction(conn.Context(seeding(ctx)), func(ctx context.Context) error {
+	ctx, run := a.seeding(ctx, func(name string) { c.Step("Seeding `" + name + "`...") })
+	err := db.Transaction(conn.Context(ctx), func(ctx context.Context) error {
 		for _, seeder := range seeders {
-			c.Step("Seeding `" + seeder.Name + "`...")
-			if err := seeder.Run(ctx); err != nil {
+			if err := run.call(ctx, seeder); err != nil {
 				return err
 			}
 		}
@@ -169,8 +169,63 @@ func (a *App) runSeeders(ctx context.Context, c *console.Console, conn *db.DB, s
 	return nil
 }
 
-// seeding returns ctx with a faker that the run's factories share, unless
-// ctx has one, such as a test's.
-func seeding(ctx context.Context) context.Context {
-	return factory.WithFaker(ctx, factory.FakerOf(ctx))
+// CallSeeder runs the application's seeder called name from another
+// seeder, with ctx, so its rows join the run's transaction:
+//
+//	func comments(ctx context.Context) error {
+//		if err := laravel.CallSeeder(ctx, "posts"); err != nil {
+//			return err
+//		}
+//
+//		// Add comments to the posts...
+//	}
+//
+// Each seeder runs at most once in a seeding run, whether db:seed runs it,
+// another seeder calls it, or both, so a seeder may call the seeders it
+// depends on and their rows are still written once. It fails when the
+// application has no seeder called name, and panics when ctx isn't a
+// seeding run's, such as a command's.
+func CallSeeder(ctx context.Context, name string) error {
+	run, ok := ctx.Value(seedRunKey{}).(*seedRun)
+	if !ok {
+		panic("laravel.CallSeeder needs a seeding run's context: call it from a seeder, with the ctx that its Run received")
+	}
+	seeder, err := run.app.seeder(name)
+	if err != nil {
+		return err
+	}
+
+	return run.call(ctx, seeder[0])
+}
+
+type seedRunKey struct{}
+
+// A seedRun is one run of seeders, which runs each seeder at most once.
+type seedRun struct {
+	app *App
+	// step announces a seeder as it starts, or is nil.
+	step func(name string)
+	ran  map[string]bool
+}
+
+// call runs the seeder with ctx, unless it already ran in the run.
+func (run *seedRun) call(ctx context.Context, seeder Seeder) error {
+	if run.ran[seeder.Name] {
+		return nil
+	}
+	run.ran[seeder.Name] = true
+	if run.step != nil {
+		run.step(seeder.Name)
+	}
+
+	return seeder.Run(ctx)
+}
+
+// seeding starts a seeding run in ctx, with a faker that the run's
+// factories share, unless ctx has one, such as a test's.
+func (a *App) seeding(ctx context.Context, step func(name string)) (context.Context, *seedRun) {
+	run := &seedRun{app: a, step: step, ran: map[string]bool{}}
+	ctx = factory.WithFaker(ctx, factory.FakerOf(ctx))
+
+	return context.WithValue(ctx, seedRunKey{}, run), run
 }
