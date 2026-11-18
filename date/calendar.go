@@ -1,0 +1,155 @@
+package date
+
+import (
+	"context"
+	"time"
+)
+
+// IsPast reports whether t is before now.
+func IsPast(ctx context.Context, t time.Time) bool {
+	return t.Before(now(ctx))
+}
+
+// IsFuture reports whether t is after now.
+func IsFuture(ctx context.Context, t time.Time) bool {
+	return t.After(now(ctx))
+}
+
+// IsToday reports whether t is on today's date, in t's location. Just after
+// midnight UTC it's still yesterday in Chicago, so to ask about a user's
+// day, pass t.In(location) for the user's location.
+func IsToday(ctx context.Context, t time.Time) bool {
+	return daysFromToday(ctx, t) == 0
+}
+
+// IsTomorrow reports whether t is on tomorrow's date, in t's location.
+func IsTomorrow(ctx context.Context, t time.Time) bool {
+	return daysFromToday(ctx, t) == 1
+}
+
+// IsYesterday reports whether t is on yesterday's date, in t's location.
+func IsYesterday(ctx context.Context, t time.Time) bool {
+	return daysFromToday(ctx, t) == -1
+}
+
+// daysFromToday returns how many dates t is after today, in t's location.
+func daysFromToday(ctx context.Context, t time.Time) int {
+	return datesBetween(now(ctx).In(t.Location()), t)
+}
+
+// IsWeekend reports whether t is on a Saturday or a Sunday.
+func IsWeekend(t time.Time) bool {
+	return t.Weekday() == time.Saturday || t.Weekday() == time.Sunday
+}
+
+// IsWeekday reports whether t is on a day from Monday to Friday.
+func IsWeekday(t time.Time) bool {
+	return !IsWeekend(t)
+}
+
+// IsSameDay reports whether a and b are on the same date, in a's location.
+func IsSameDay(a, b time.Time) bool {
+	return datesBetween(a, b.In(a.Location())) == 0
+}
+
+// IsBetween reports whether t is from start to end, including both.
+func IsBetween(t, start, end time.Time) bool {
+	return !t.Before(start) && !t.After(end)
+}
+
+// StartOfDay returns midnight at the start of t's date, in t's location.
+func StartOfDay(t time.Time) time.Time {
+	year, month, day := t.Date()
+
+	return time.Date(year, month, day, 0, 0, 0, 0, t.Location())
+}
+
+// EndOfDay returns the last nanosecond of t's date, in t's location, so
+// StartOfDay and EndOfDay bound a day, as in a query for today's orders.
+func EndOfDay(t time.Time) time.Time {
+	year, month, day := t.Date()
+
+	return time.Date(year, month, day, 23, 59, 59, 999_999_999, t.Location())
+}
+
+// StartOfWeek returns midnight at the start of the Monday of t's week.
+func StartOfWeek(t time.Time) time.Time {
+	year, month, day := t.Date()
+	sinceMonday := (int(t.Weekday()) + 6) % 7
+
+	return time.Date(year, month, day-sinceMonday, 0, 0, 0, 0, t.Location())
+}
+
+// FirstOfMonth returns midnight at the start of the first day of t's month.
+func FirstOfMonth(t time.Time) time.Time {
+	year, month, _ := t.Date()
+
+	return time.Date(year, month, 1, 0, 0, 0, 0, t.Location())
+}
+
+// LastOfMonth returns the last nanosecond of the last day of t's month, so
+// FirstOfMonth and LastOfMonth bound a month.
+func LastOfMonth(t time.Time) time.Time {
+	year, month, _ := t.Date()
+
+	return EndOfDay(time.Date(year, month+1, 0, 0, 0, 0, 0, t.Location()))
+}
+
+// DiffInDays returns the whole days from a to b, negative when b is
+// earlier. Days follow the calendar in a's location, so a day ends at the
+// same time on the next date, and a 23-hour day across a daylight saving
+// change counts as one. For an exact length of time, use b.Sub(a).
+func DiffInDays(a, b time.Time) int {
+	b = b.In(a.Location())
+	days := datesBetween(a, b)
+	switch {
+	case days > 0 && clock(b) < clock(a):
+		days--
+	case days < 0 && clock(b) > clock(a):
+		days++
+	}
+
+	return days
+}
+
+// DiffInMonths returns the whole months from a to b, negative when b is
+// earlier. A month ends on the same day and time of the next month, so
+// January 31 to February 28 is no whole month, and January 15 to March 14
+// is one.
+func DiffInMonths(a, b time.Time) int {
+	b = b.In(a.Location())
+	yearA, monthA, dayA := a.Date()
+	yearB, monthB, dayB := b.Date()
+	months := (yearB-yearA)*12 + int(monthB-monthA)
+
+	earlierInMonth := dayB < dayA || dayB == dayA && clock(b) < clock(a)
+	laterInMonth := dayB > dayA || dayB == dayA && clock(b) > clock(a)
+	switch {
+	case months > 0 && earlierInMonth:
+		months--
+	case months < 0 && laterInMonth:
+		months++
+	}
+
+	return months
+}
+
+// datesBetween returns how many dates b's date is after a's, each in its
+// own location.
+func datesBetween(a, b time.Time) int {
+	civil := func(t time.Time) time.Time {
+		year, month, day := t.Date()
+
+		return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	}
+
+	return int((civil(b).Unix() - civil(a).Unix()) / (24 * 60 * 60))
+}
+
+// clock returns the time of day on t's wall clock.
+func clock(t time.Time) time.Duration {
+	hour, minute, second := t.Clock()
+
+	return time.Duration(hour)*time.Hour + time.Duration(minute)*time.Minute +
+		time.Duration(second)*time.Second + time.Duration(t.Nanosecond())
+}

@@ -1,6 +1,7 @@
 package date_test
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,7 +23,7 @@ func TestForHumans(t *testing.T) {
 			-400 * 24 * time.Hour:        "1 year ago",
 		}
 		for offset, want := range tests {
-			if got := date.ForHumans(now.Add(offset)); got != want {
+			if got := date.ForHumans(context.Background(), now.Add(offset)); got != want {
 				t.Errorf("ForHumans(now%+v) = %q, want %q", offset, got, want)
 			}
 		}

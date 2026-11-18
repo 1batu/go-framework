@@ -2,13 +2,20 @@
 // becomes its slug, a column becomes a heading, and a long comment becomes
 // a one-line preview.
 //
-//	str.Slug("My First Post")             // my-first-post
-//	str.Headline("first_name")            // First Name
-//	str.Limit("The quick brown fox", 9)   // The quick...
-//	str.Plural("comment", len(comments))  // comment, or comments
+//	str.Slug("My First Post")              // my-first-post
+//	str.Headline("first_name")             // First Name
+//	str.Limit("The quick brown fox", 9)    // The quick...
+//	str.Plural("comment", len(comments))   // comment, or comments
+//	str.AfterLast("app/Http/Kernel", "/")  // Kernel
+//	str.Mask("taylor@example.com", '*', 3) // tay***************
+//
+// It also makes random strings and identifiers: str.Random for tokens,
+// str.Password, and str.UUID, str.UUID7, and str.ULID for keys.
 //
 // For upper and lower case, use the standard library's strings.ToUpper and
-// strings.ToLower. Lengths count characters, not bytes.
+// strings.ToLower, and to remove a prefix or a suffix once,
+// strings.TrimPrefix and strings.TrimSuffix. Lengths, positions, and widths
+// count characters, not bytes.
 package str
 
 import (
@@ -86,38 +93,64 @@ func Camel(s string) string {
 	return string(studly)
 }
 
+// LowerFirst lowers the case of the first letter: "Taylor" is "taylor".
+func LowerFirst(s string) string {
+	for i, r := range s {
+		if i == 0 {
+			return string(unicode.ToLower(r)) + s[len(string(r)):]
+		}
+	}
+
+	return s
+}
+
+// SplitUpper splits s before each capital letter: "laravelOmega" is
+// "laravel" and "Omega", and "LaravelPHP" is "Laravel", "P", "H", and "P".
+func SplitUpper(s string) []string {
+	var pieces []string
+	start := 0
+	for i, r := range s {
+		if unicode.IsUpper(r) && i > start {
+			pieces = append(pieces, s[start:i])
+			start = i
+		}
+	}
+	if start < len(s) {
+		pieces = append(pieces, s[start:])
+	}
+
+	return pieces
+}
+
 // Slug returns text as a URL slug: "Hello World!" is "hello-world".
-// Accented letters stay, so "Café" is "café".
+// Accented letters stay, so "Café" is "café". For a slug of ASCII letters
+// only, pass the text through ASCII first.
 func Slug(s string) string {
+	return SlugWith(s, "-")
+}
+
+// SlugWith returns text as a slug with words joined by separator:
+// SlugWith("Hello World", "_") is "hello_world".
+func SlugWith(s, separator string) string {
 	var words []string
 	for word := range strings.FieldsFuncSeq(s, func(r rune) bool { return !isWordRune(r) }) {
 		words = append(words, strings.ToLower(word))
 	}
 
-	return strings.Join(words, "-")
+	return strings.Join(words, separator)
 }
 
 // Limit shortens text to at most n characters, and ends text it cut with
 // "...": Limit("The quick brown fox", 9) is "The quick...".
 func Limit(s string, n int) string {
-	runes := []rune(s)
-	if len(runes) <= n {
-		return s
-	}
-
-	return strings.TrimRightFunc(string(runes[:n]), unicode.IsSpace) + "..."
+	return LimitWith(s, n, "...")
 }
 
 // Words shortens text to at most n words, and ends text it cut with "...":
 // Words("Perfectly balanced, as all things should be.", 3) is
 // "Perfectly balanced, as...".
 func Words(s string, n int) string {
-	words := strings.Fields(s)
-	if len(words) <= n {
-		return s
-	}
-
-	return strings.Join(words[:n], " ") + "..."
+	return WordsWith(s, n, "...")
 }
 
 // Squish trims text and collapses each run of white space inside it to one

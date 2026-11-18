@@ -22,8 +22,11 @@
     - [Users and abilities](#users-and-abilities)
     - [Session data](#session-data)
 - [Formatting values](#formatting-values)
+    - [Working with lists](#working-with-lists)
+    - [More formatting functions](#more-formatting-functions)
 - [Functions of your own](#functions-of-your-own)
 - [Catching mistakes](#catching-mistakes)
+    - [Dumping values](#dumping-values)
 - [What isn't supported](#what-isnt-supported)
 
 <a name="introduction"></a>
@@ -461,29 +464,80 @@ To show a link only to users who may follow it, such as **Edit** on a post its a
 <a name="formatting-values"></a>
 ## Formatting values
 
-Other template languages have filters, such as one that capitalizes a title. In a view, a function does that job, and the `str`, `number`, and `date` packages have the ones most pages need. Give your views the ones you use in `ViewFuncs`, in `bootstrap/app.go`. A generic function needs its type in brackets:
+Other template languages have filters, such as one that capitalizes a title. In a view, a function does that job, and Laravel gives every view the ones most pages need. A function that takes options takes the value last, so you may pass the value through a pipeline with `|`, as in `{{.Price | round 2}}`:
+
+```html
+<tr>
+    <td>{{title .CustomerName}}</td>
+    <td>{{.Status | upper}}</td>
+    <td>{{date "Jan 2, 15:04" .PlacedAt}}</td>
+    <td>{{forHumans .CreatedAt}}</td>
+    <td>{{.Notes | default "No notes"}}</td>
+</tr>
+```
+
+| Function | Result |
+| --- | --- |
+| `upper`, `lower` | The value's text in upper or lower case. |
+| `title` | Each word capitalized: `{{title "a nice title"}}` is `A Nice Title`. |
+| `date` | A `time.Time` in a [layout](https://pkg.go.dev/time#pkg-constants), `January 2, 2006` unless you give another: `{{date "Jan 2, 15:04" .PlacedAt}}`. Give a location after the layout to show it there: `{{date "Jan 2, 15:04" "America/Chicago" .PlacedAt}}`. |
+| `forHumans` | How long ago, or until, a time is: `3 minutes ago`, or `in 2 hours`. |
+| `default` | A fallback for an empty value, such as `""`, `0`, or `nil`: `{{.Bio \| default "No bio yet."}}`. |
+| `round` | A number rounded to whole numbers, or to the decimals you give: `{{round 2 .Average}}`. |
+
+`date` and `forHumans` render nothing for a nil `*time.Time`, so a nullable column such as `PublishedAt` needs no `if`.
+
+<a name="working-with-lists"></a>
+### Working with lists
+
+`len`, `index`, and `slice` come with `html/template`. Laravel adds these list functions to every view:
+
+| Function | Result |
+| --- | --- |
+| `join` | The items as text, joined by a separator: `{{.Tags \| join ", "}}`. |
+| `first`, `last` | The first or last item, or nothing for an empty list. |
+| `sort` | The items in order, or ordered by a field: `{{range sort "Name" .Users}}`. |
+| `reverse`, `unique` | The items in the opposite order, or without repeats. |
+| `pluck` | A field of each item: `{{pluck "Email" .Users \| join ", "}}`. |
+| `groupBy` | The items in groups that share a field, each with its `Key` and its `Items`. |
+| `batch` | The items in rows of a size, for a grid: `{{range batch 3 .Products}}`. |
+| `sum`, `min`, `max` | The total, smallest, or largest of the numbers, or of a field: `{{sum "Total" .Orders}}`. |
+| `seq` | The numbers from 1 to a last one, or from a first to a last: `{{range seq 1 5}}`. |
+
+A field may name a field of a field, such as `Author.Name`, and a key of a map. Here's an orders page that groups orders by their status and shows each group's total:
+
+```html
+{{range groupBy "Status" .Orders}}
+    <h2>{{title .Key}} ({{len .Items}})</h2>
+    <p>Total: {{sum "Total" .Items | round 2}}</p>
+    <ul>
+        {{range .Items}}<li>#{{.Number}}</li>{{end}}
+    </ul>
+{{end}}
+```
+
+<a name="more-formatting-functions"></a>
+### More formatting functions
+
+The `str`, `number`, and `date` packages have more functions than every view gets, such as `str.Slug`, `str.Limit`, and `number.Cents`. To use one in your views, add it to `ViewFuncs` in `bootstrap/app.go`. A generic function needs its type in brackets:
 
 ```go
 ViewFuncs: func(ctx context.Context) template.FuncMap {
 	return template.FuncMap{
-		"title":     str.Title,
-		"plural":    str.Plural,
-		"cents":     number.Cents[int64],
-		"forHumans": date.ForHumans,
+		"limit":  str.Limit,
+		"plural": str.Plural,
+		"cents":  number.Cents[int64],
 	}
 },
 ```
 
 ```html
-<tr>
-    <td>{{title .CustomerName}}</td>
-    <td>{{len .Items}} {{plural "item" (len .Items)}}</td>
-    <td>{{cents .TotalCents "USD"}}</td>
-    <td>{{forHumans .CreatedAt}}</td>
-</tr>
+<td>{{limit .Description 60}}</td>
+<td>{{len .Items}} {{plural "item" (len .Items)}}</td>
+<td>{{cents .TotalCents "USD"}}</td>
 ```
 
-[Strings, numbers, and dates](strings.md) lists every function, such as `str.Slug`, `str.Limit`, and `number.FileSize`.
+For the rest of the functions you may add, such as `str.Excerpt` and `number.FileSize`, see [Strings, numbers, and dates](strings.md).
 
 <a name="functions-of-your-own"></a>
 ## Functions of your own
@@ -511,6 +565,17 @@ A function of yours with the same name as one of Laravel's replaces it in your v
 ## Catching mistakes
 
 Laravel parses every view when the application starts, so a view that doesn't parse, or that calls a function no one defined, stops the application with an error that names the file. A field or a view name that doesn't exist, such as `{{.Titel}}`, parses fine and fails only when that line renders, as a `500` with the view's name and line. Mistakes in a branch that rarely runs, such as an `{{if .Refunded}}`, can wait a long time to show up, so give each view a [test](views.md#testing-views) that renders it with each branch it has.
+
+<a name="dumping-values"></a>
+### Dumping values
+
+When a view doesn't show what you expect, look at the data it has. `dump` renders a value in Go syntax, inside a `<pre>`:
+
+```html
+{{dump .}}
+```
+
+`dump` renders only in [debug mode](errors.md#debug-mode), so one you forget in a view never shows in production.
 
 <a name="what-isnt-supported"></a>
 ## What isn't supported
