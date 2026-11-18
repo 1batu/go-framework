@@ -195,10 +195,14 @@ func TestTravelKeepsTheTimeInTheLocalZoneAsTimeNowDoes(t *testing.T) {
 	}
 }
 
-func TestTheFakersPastAndFutureCountFromTheTravelledTime(t *testing.T) {
+func TestTheFakersNowPastAndFutureCountFromTheTravelledTime(t *testing.T) {
 	client := laraveltest.New(t, clockPage())
 	at := time.Date(2030, time.March, 4, 15, 30, 0, 0, time.UTC)
 	client.TravelTo(at)
+
+	if now := client.Faker().Now(); !now.Equal(at) {
+		t.Errorf("Now returned %v, want the travelled time %v", now, at)
+	}
 
 	past, future := client.Faker().Past(24*time.Hour), client.Faker().Future(24*time.Hour)
 	if past.Before(at.Add(-24*time.Hour)) || !past.Before(at) {

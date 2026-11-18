@@ -180,10 +180,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
 
 	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/auth/social"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/model"
@@ -233,7 +233,7 @@ func findOrCreateUser(ctx context.Context, profile *social.Profile) (*models.Use
 
 	user, err := model.Query[models.User]().Where("email", "=", email).First(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
-		now := time.Now()
+		now := date.Now(ctx)
 		user = models.User{Name: cmp.Or(profile.Name, email), Email: email, EmailVerifiedAt: &now, Provider: &provider, ProviderID: &profile.ID}
 
 		return &user, model.Create(ctx, &user)
@@ -243,7 +243,7 @@ func findOrCreateUser(ctx context.Context, profile *social.Profile) (*models.Use
 	}
 
 	if user.EmailVerifiedAt == nil {
-		if err := model.Update(ctx, &user, db.Values{"password": nil, "email_verified_at": time.Now()}); err != nil {
+		if err := model.Update(ctx, &user, db.Values{"password": nil, "email_verified_at": date.Now(ctx)}); err != nil {
 			return nil, err
 		}
 	}

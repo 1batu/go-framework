@@ -32,7 +32,7 @@ func FakerOf(ctx context.Context) *Faker {
 	fake := &Faker{}
 	if app, ok := appscope.Find[interface{ Config() *config.Config }](ctx); ok {
 		fake.Hasher = hash.Hasher{Rounds: app.Config().Hashing.Rounds}
-		fake.Now = func() time.Time { return appscope.Now(ctx) }
+		fake.Clock = func() time.Time { return appscope.Now(ctx) }
 	}
 
 	return fake
@@ -56,11 +56,11 @@ type Faker struct {
 	// seed. laraveltest seeds each test's faker from the test's name, so a
 	// test that fails gets the same values when it runs again.
 	Seed uint64
-	// Now returns the time that [Faker.Past] and [Faker.Future] count from.
-	// Nil means time.Now. The faker that FakerOf and laraveltest give you
-	// reads the application's clock, so a test that travels in time moves
-	// these values too.
-	Now func() time.Time
+	// Clock returns the time that [Faker.Now] returns, and that
+	// [Faker.Past] and [Faker.Future] count from. Nil means time.Now. The
+	// faker that FakerOf and laraveltest give you reads the application's
+	// clock, so a test that travels in time moves these values too.
+	Clock func() time.Time
 
 	mu   sync.Mutex
 	rand *rand.Rand
@@ -205,20 +205,27 @@ func (f *Faker) Pick[T any](items ...T) T {
 
 // Past returns a time within d before [Faker.Now], to the second.
 func (f *Faker) Past(d time.Duration) time.Time {
-	return draw(f, func(r *rand.Rand) time.Time { return f.now().Add(-randomSpan(r, d)) })
+	return draw(f, func(r *rand.Rand) time.Time { return f.Now().Add(-randomSpan(r, d)) })
 }
 
 // Future returns a time within d after [Faker.Now], to the second.
 func (f *Faker) Future(d time.Duration) time.Time {
-	return draw(f, func(r *rand.Rand) time.Time { return f.now().Add(randomSpan(r, d)) })
+	return draw(f, func(r *rand.Rand) time.Time { return f.Now().Add(randomSpan(r, d)) })
 }
 
-func (f *Faker) now() time.Time {
-	if f.Now == nil {
+// Now returns the current time on the faker's clock, for a definition's
+// timestamps, such as a user whose email is already verified:
+//
+//	EmailVerifiedAt: new(fake.Now()),
+//
+// In a test, it's the application's time, so it moves when the test
+// travels.
+func (f *Faker) Now() time.Time {
+	if f.Clock == nil {
 		return time.Now()
 	}
 
-	return f.Now()
+	return f.Clock()
 }
 
 // randomSpan returns a whole number of seconds from one to d.

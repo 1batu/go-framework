@@ -42,8 +42,6 @@ The skeleton includes a factory for its `User` model, in `database/factories/use
 package factories
 
 import (
-	"time"
-
 	"github.com/laravel/go-framework/factory"
 
 	"app/models"
@@ -54,7 +52,7 @@ var User = factory.New(func(fake *factory.Faker) models.User {
 	return models.User{
 		Name:            fake.Name(),
 		Email:           fake.Unique().Email(),
-		EmailVerifiedAt: new(time.Now()),
+		EmailVerifiedAt: new(fake.Now()),
 		Password:        fake.Password(),
 	}
 })
