@@ -137,6 +137,9 @@ type Kernel struct {
 	// then the application's own, which laravel.ServicesOf finds by type.
 	Services []any
 
+	// clock is the application's clock, which a test may stop.
+	clock scope.Clock
+
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
 	encrypterErr error
@@ -188,6 +191,10 @@ type application struct {
 
 func (a application) Config() *config.Config {
 	return a.k.config()
+}
+
+func (a application) Clock() *scope.Clock {
+	return &a.k.clock
 }
 
 func (a application) Services() []any {

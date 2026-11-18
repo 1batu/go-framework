@@ -1,0 +1,32 @@
+package date
+
+import (
+	"context"
+	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
+)
+
+// Now returns the current time on the clock of the application that ctx
+// carries. It's time.Now, unless a test has moved the application's time
+// with laraveltest's Travel or Freeze. Laravel reads the time this way for
+// sessions, cache expiry, signed URLs, rate limits, delayed jobs, and model
+// timestamps, so read it the same way in your code, and tests can move it
+// instead of waiting:
+//
+//	if post.PublishAt.After(date.Now(r)) {
+//		return web.Abort(http.StatusNotFound)
+//	}
+//
+// It panics when ctx doesn't carry the application.
+func Now(ctx context.Context) time.Time {
+	return scope.ClockOf(ctx, "date.Now").Now()
+}
+
+// Today returns the start of the current day, midnight in the location of
+// [Now]'s time.
+func Today(ctx context.Context) time.Time {
+	now := Now(ctx)
+
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+}

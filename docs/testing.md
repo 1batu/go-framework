@@ -22,6 +22,7 @@
 - [Calling your code directly](#calling-your-code-directly)
 - [Replacing dependencies](#replacing-dependencies)
     - [Laravel's fakes](#laravels-fakes)
+- [Time travel](#time-travel)
 - [Testing without the application](#testing-without-the-application)
 
 <a name="introduction"></a>
@@ -835,6 +836,52 @@ func TestPlacingAnOrder(t *testing.T) {
 | `processtest.New(t)` | Each process the application runs, which it answers with a fake result | [Processes](processes.md#testing) |
 
 Two more options fake what a request reads rather than what it sends. `laraveltest.FakeDisk` replaces [storage disks](filesystem.md#testing) with temporary directories, and `laraveltest.FakeFeature` pins a [feature flag](feature-flags.md#testing) to a value.
+
+<a name="time-travel"></a>
+## Time travel
+
+To test what happens later, such as an invitation expiring, move your application's time forward instead of waiting. Say your invitation links work for a day:
+
+```go
+package feature_test
+
+import (
+	"testing"
+	"time"
+
+	"app/tests"
+)
+
+func TestInvitationsExpireAfterADay(t *testing.T) {
+	client := tests.New(t)
+
+	var invitation struct {
+		Link string `json:"link"`
+	}
+	client.PostJSON("/invitations", nil).AssertCreated().JSON(&invitation)
+
+	client.Travel(25 * time.Hour)
+
+	client.Get(invitation.Link).AssertForbidden()
+}
+```
+
+`Travel` moves the time forward by a `time.Duration`. After it travels, the application's time stands still until you call `TravelBack`. Each method returns the client, so you may chain a request after it. You may also call these methods:
+
+- `TravelTo(t)` travels to a `time.Time`. For a month or a year, add it to the current time, as in `client.TravelTo(date.Now(client.Context()).AddDate(0, 1, 0))`.
+- `Freeze()` stops time where it is.
+- `FreezeSecond()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
+- `TravelBack()` returns to the present.
+
+Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), delayed jobs, and model timestamps. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with `date.Now(ctx)`, not `time.Now()`, so tests can move it. `date.Today(ctx)` returns the start of the current day:
+
+```go
+import "github.com/laravel/go-framework/date"
+
+if invitation.ExpiresAt.Before(date.Now(r)) {
+	return web.Abort(http.StatusForbidden)
+}
+```
 
 <a name="testing-without-the-application"></a>
 ## Testing without the application
