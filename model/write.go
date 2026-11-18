@@ -413,6 +413,67 @@ func Delete[T any](ctx context.Context, m *T) error {
 	})
 }
 
+// Is reports whether a and b are the same row: each has an ID, and the IDs
+// are equal. It ignores their other fields, so a model you changed is
+// still the row you read. A model doesn't know the connection it was read
+// from, so compare models of one database:
+//
+//	fromAuthor := model.Is(comment.User, post.User)
+//
+// A nil model is no row, so it is no other model either.
+func Is[T any](a, b *T) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	s := schemaOf[T]()
+	ka, okA := keyValue(s.key.Value(reflect.ValueOf(a).Elem()))
+	kb, okB := keyValue(s.key.Value(reflect.ValueOf(b).Elem()))
+
+	return okA && okB && !reflect.ValueOf(ka).IsZero() && keyString(ka) == keyString(kb)
+}
+
+// Replicate returns a copy of m to create as a new row, such as a billing
+// address that matches the shipping address. The copy has a zero ID and
+// zero timestamps, so [Create] gives it its own, and holds none of m's
+// relationships or counts, which belong to m's row:
+//
+//	billing := model.Replicate(shipping)
+//	billing.Kind = "billing"
+//	err := model.Create(ctx, &billing)
+//
+// To leave a column out of the copy, set its field to the zero value, and
+// the new row takes the column's default or NULL.
+func Replicate[T any](m T) T {
+	s := writeSchema[T]("Replicate")
+	v := WithoutRelations(reflect.ValueOf(m))
+	for _, f := range []*field{&s.key, s.createdAt, s.updatedAt} {
+		if f != nil {
+			unshared(v, f.Index).SetZero()
+		}
+	}
+
+	return v.Interface().(T)
+}
+
+// unshared returns the field of v at index, after pointing each embedded
+// pointer on the way to it at a copy, so setting the field leaves the
+// struct that v shares the pointer with as it was.
+func unshared(v reflect.Value, index []int) reflect.Value {
+	for i, x := range index {
+		if i > 0 && v.Kind() == reflect.Pointer {
+			copied := reflect.New(v.Type().Elem())
+			if !v.IsNil() {
+				copied.Elem().Set(v.Elem())
+			}
+			v.Set(copied)
+			v = copied.Elem()
+		}
+		v = v.Field(x)
+	}
+
+	return v
+}
+
 // Refresh reads the model's row again, such as after a query changed it.
 func Refresh[T any](ctx context.Context, m *T) error {
 	s := writeSchema[T]("Refresh")

@@ -527,6 +527,51 @@ func TestIncrementAddsInTheDatabase(t *testing.T) {
 	})
 }
 
+func TestIsComparesTheModelsKeys(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		hello, again, draft := find(t, conn, "hello"), find(t, conn, "hello"), find(t, conn, "draft")
+		again.Title = "Changed"
+
+		for name, test := range map[string]struct {
+			a, b *Post
+			want bool
+		}{
+			"the same row":          {&hello, &again, true},
+			"another row":           {&hello, &draft, false},
+			"a model without an ID": {&Post{}, &Post{}, false},
+			"nil":                   {&hello, nil, false},
+		} {
+			if got := model.Is(test.a, test.b); got != test.want {
+				t.Errorf("Is for %s returned %v, want %v", name, got, test.want)
+			}
+		}
+	})
+}
+
+func TestReplicateCopiesTheColumnsIntoANewModel(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		original := find(t, conn, "hello")
+
+		copied := model.Replicate(original)
+		if copied.ID != 0 || !copied.CreatedAt.IsZero() || copied.UpdatedAt != nil || copied.Title != "Hello" || copied.Votes != 12 {
+			t.Errorf("the copy is %+v, want Hello's columns without its ID and timestamps", copied)
+		}
+		copied.Slug = "hello-again"
+		if err := model.Create(ctx, &copied); err != nil {
+			t.Fatal(err)
+		}
+		if copied.ID == original.ID || original.ID == 0 || !copied.PublishedAt.Equal(published) {
+			t.Errorf("the copy is %+v and the original %+v, want two rows with Hello's publication", copied, original)
+		}
+	})
+
+	keyed := KeyedTicket{Key: &Key{ID: 7}, Priority: 1}
+	if copied := model.Replicate(keyed); copied.Key.ID != 0 || keyed.Key.ID != 7 {
+		t.Errorf("the copy's ID is %d and the original's %d, want 0 and 7", copied.Key.ID, keyed.Key.ID)
+	}
+}
+
 func TestSaveWritesEveryColumn(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())

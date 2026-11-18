@@ -8,6 +8,7 @@
     - [Database defaults](#database-defaults)
 - [Retrieving models](#retrieving-models)
     - [Column names are checked](#column-names-are-checked)
+    - [Comparing models](#comparing-models)
     - [Ordering results](#ordering-results)
     - [Scopes](#scopes)
     - [Chunking and streaming](#chunking-and-streaming)
@@ -17,6 +18,7 @@
     - [Creating many models](#creating-many-models)
     - [Finding or creating models](#finding-or-creating-models)
     - [Upserts](#upserts)
+    - [Replicating models](#replicating-models)
 - [Updating models](#updating-models)
     - [Saving every column](#saving-every-column)
     - [Incrementing a column](#incrementing-a-column)
@@ -223,6 +225,25 @@ posts, err := model.Query[models.Post]().
 ```
 
 The check skips raw SQL, such as `WhereRaw("extract(dow from created_at) = 1")`.
+
+<a name="comparing-models"></a>
+### Comparing models
+
+Sometimes you hold two models and need to know whether they're the same row, such as whether a comment's author also wrote the post. `model.Is` takes two pointers to models, so a loaded `belongs_to` or `has_one` [relationship](model-relationships.md) works as it is:
+
+```go
+post, err := model.Query[models.Post]().With("user", "comments.user").Find(r, r.PathValue("post"))
+if err != nil {
+	return web.Fail(err)
+}
+
+for _, comment := range post.Comments {
+	fromAuthor := model.Is(comment.User, post.User)
+	// ...
+}
+```
+
+`Is` compares the models' IDs and ignores their other fields, so a model you changed is still the row you read. A model without an ID, or a nil pointer, isn't any row. A model doesn't know which connection it came from, so compare models of the same database. To check a model's values, as a test does, compare the structs with `==` or `cmp.Diff` instead.
 
 <a name="ordering-results"></a>
 ### Ordering results
@@ -547,6 +568,27 @@ func ImportProducts(ctx context.Context) error {
 `Upsert` inserts a product with a new SKU. For a SKU that exists, it updates `name`, `price`, and `updated_at`, and keeps the rest of the row. The identifying columns need a unique index, such as on `sku`. Without update columns, `Upsert` updates every column but the ID, `created_at`, and the identifying columns.
 
 `Upsert` writes the rows without reading them back, so the models you pass keep a zero ID.
+
+<a name="replicating-models"></a>
+### Replicating models
+
+Sometimes a new row shares most of its columns with a row you already have, such as a billing address that matches the shipping address. `model.Replicate` returns a copy of a model to create, with a zero ID and zero timestamps. Change the fields that differ, then create it:
+
+```go
+billing := model.Replicate(shipping)
+billing.Kind = "billing"
+
+if err := model.Create(r, &billing); err != nil {
+	return web.Fail(err)
+}
+```
+
+The copy gets its own ID and timestamps when you create it. It holds none of the relationships or counts that `shipping` loaded, since a relationship such as the address's orders belongs to the original row. To leave a column out of the copy, set its field to the zero value, and the new row takes NULL or, for a field tagged `db:",default"`, the column's default:
+
+```go
+copied := model.Replicate(flight)
+copied.LastFlownAt = nil
+```
 
 <a name="updating-models"></a>
 ## Updating models

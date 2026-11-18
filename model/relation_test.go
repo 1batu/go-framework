@@ -549,6 +549,25 @@ func TestLoadLoadsIntoModelsYouHave(t *testing.T) {
 	})
 }
 
+func TestReplicateLeavesOutRelationshipsAndCounts(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+
+		hello, err := model.Query[Article]().With("user", "comments").WithCount("comments").Where("title", "=", "Hello").First(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied := model.Replicate(hello)
+		if copied.User != nil || copied.Comments != nil || copied.CommentsCount != nil || copied.UserID != hello.UserID {
+			t.Errorf("the copy is %+v, want Hello's columns without its relationships and counts", copied)
+		}
+		if hello.User == nil || len(hello.Comments) != 3 {
+			t.Errorf("the original lost its relationships: %+v", hello)
+		}
+	})
+}
+
 func TestRelatedQueriesOneModelsRelatedModels(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
