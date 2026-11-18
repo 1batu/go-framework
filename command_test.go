@@ -146,6 +146,32 @@ func TestRouteListShowsEachRoutesMiddleware(t *testing.T) {
 	}
 }
 
+// gate is a generic middleware, whose name names its type argument's
+// package.
+type gate[T any] struct{}
+
+func (gate[T]) Handle(r *web.Request, next web.Next) *web.Response { return next(r) }
+
+func TestRouteListNamesGenericMiddlewareByTheirLastElements(t *testing.T) {
+	app, err := New(Options{
+		Config: config.Default(),
+		Routes: Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Middleware(gate[config.Config]{}).Get("/orders", show)
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, _, err := runCommand(t, app, "route:list", "-v", "--path=/api/orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "⇂ go-framework.gate[config.Config]\n"; !strings.HasSuffix(stdout, want) {
+		t.Errorf("route:list -v printed:\n%s\nwant it to end with %q", stdout, want)
+	}
+}
+
 func TestRouteListFiltersByMethodAndName(t *testing.T) {
 	app := application(t, t.TempDir(), nil)
 
