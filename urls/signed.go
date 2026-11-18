@@ -162,8 +162,8 @@ func (g *Generator) Verify(link *url.URL, ignore ...string) error {
 }
 
 func (g *Generator) time() time.Time {
-	if g.now != nil {
-		return g.now()
+	if g.Now != nil {
+		return g.Now()
 	}
 
 	return time.Now()

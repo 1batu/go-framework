@@ -1,0 +1,149 @@
+package laraveltest_test
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/date"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/middleware"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/rate"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/urls"
+	"github.com/laravel/go-framework/web"
+)
+
+// clockPage shows the application's time.
+func clockPage() laravel.Options {
+	return laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+		route.Get("/now", func(r *web.Request) *web.Response {
+			return web.Text(date.Now(r).Format(time.RFC3339Nano) + " " + date.Today(r).Format(time.RFC3339))
+		})
+	}}}
+}
+
+func TestTravelMovesTheApplicationsTimeAndStopsIt(t *testing.T) {
+	client := laraveltest.New(t, clockPage())
+	other := laraveltest.New(t, clockPage())
+	at := time.Date(2030, time.March, 4, 15, 30, 45, 500, time.UTC)
+
+	client.TravelTo(at).Get("/now").AssertSee("2030-03-04T15:30:45.0000005Z 2030-03-04T00:00:00Z")
+	if got := date.Now(client.Context()); !got.Equal(at) {
+		t.Errorf("after TravelTo, the time is %s", got)
+	}
+
+	client.Travel(25 * time.Hour).Get("/now").AssertSee("2030-03-05T16:30:45.0000005Z 2030-03-05T00:00:00Z")
+
+	if got := date.Now(other.Context()); got.Year() == 2030 {
+		t.Errorf("traveling moved another application's time to %s", got)
+	}
+
+	if got := date.Now(client.TravelBack().Context()); time.Since(got).Abs() > time.Minute {
+		t.Errorf("after TravelBack, the time is %s", got)
+	}
+}
+
+func TestFreezeStopsTheTime(t *testing.T) {
+	client := laraveltest.New(t, clockPage())
+
+	frozen := date.Now(client.Freeze().Context())
+	time.Sleep(2 * time.Millisecond)
+	if got := date.Now(client.Context()); !got.Equal(frozen) {
+		t.Errorf("the frozen time moved from %s to %s", frozen, got)
+	}
+
+	second := date.Now(client.FreezeSecond().Context())
+	if second.Nanosecond() != 0 || second.Unix() != frozen.Unix() {
+		t.Errorf("FreezeSecond stopped at %s, want the start of %s's second", second, frozen)
+	}
+}
+
+func TestDateNowNeedsTheApplication(t *testing.T) {
+	defer func() {
+		if recovered := recover(); recovered == nil {
+			t.Error("date.Now didn't panic without the application")
+		}
+	}()
+
+	date.Now(t.Context())
+}
+
+// event is a model with timestamps.
+type event struct {
+	ID        int64
+	Name      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (event) TableName() string { return "laraveltest_events" }
+
+func TestLaravelReadsTheMovedTime(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, databaseURL string) {
+		options := flights(databaseURL)
+		options.Routes.Web = func(route *routing.Router, _ *config.Config) {
+			route.Get("/invitation", func(r *web.Request) *web.Response {
+				link, err := urls.TemporarySignedRoute(r, "invitations.accept", time.Hour)
+				if err != nil {
+					return web.Fail(err)
+				}
+				return web.Text(link)
+			})
+			route.Middleware(middleware.ValidateSignature{}).Get("/invitations/accept", func(*web.Request) *web.Response {
+				return web.Text("accepted")
+			}).Name("invitations.accept")
+			route.Post("/cart", func(r *web.Request) *web.Response {
+				r.Session().Put("cart", "SKU-42")
+				return web.NoContent()
+			})
+			route.Get("/cart", func(r *web.Request) *web.Response {
+				return web.Text(fmt.Sprint(r.Session().Get("cart")))
+			})
+		}
+		client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+		ctx := client.Context()
+		at := time.Date(2030, time.March, 4, 15, 30, 45, 0, time.UTC)
+
+		client.TravelTo(at)
+		link := client.Get("/invitation").AssertOK().Body
+		client.Get(link).AssertSee("accepted")
+		client.Post("/cart", nil).AssertNoContent()
+		client.Get("/cart").AssertSee("SKU-42")
+		if err := cache.Put(ctx, "greeting", "hello", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rate.Attempt(ctx, "login", rate.PerMinute(1)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rate.Attempt(ctx, "login", rate.PerMinute(1)); err == nil {
+			t.Error("a second attempt within the minute was allowed")
+		}
+		created := event{Name: "Launch"}
+		if err := model.Create(ctx, &created); err != nil {
+			t.Fatal(err)
+		}
+		found, err := model.Find[event](ctx, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found.CreatedAt.Equal(at) || !found.UpdatedAt.Equal(at) {
+			t.Errorf("the event was stamped %s and %s, want %s", found.CreatedAt, found.UpdatedAt, at)
+		}
+
+		client.Travel(3 * time.Hour)
+
+		client.Get(link).AssertForbidden()
+		client.Get("/cart").AssertDontSee("SKU-42")
+		if cached, err := cache.Has(ctx, "greeting"); err != nil || cached {
+			t.Errorf("the cached value is still there 3 hours later: %v", err)
+		}
+		if _, err := rate.Attempt(ctx, "login", rate.PerMinute(1)); err != nil {
+			t.Errorf("the limit still refuses attempts 3 hours later: %v", err)
+		}
+	})
+}

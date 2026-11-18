@@ -320,7 +320,11 @@ Both follow the calendar, not a count of hours. A day ends at the same time on t
 <a name="testing-dates"></a>
 ### Testing dates
 
-`date.ForHumans` and the checks against now measure from `time.Now`. To test a page that shows them, run the test in a [`synctest`](https://pkg.go.dev/testing/synctest) bubble, where the clock starts at a fixed time and `time.Sleep` moves it forward at once. [Rate limiting](rate-limiting.md#testing) shows a test in a bubble.
+`date.ForHumans` and the checks against now read the application's clock, so a test moves them with the client's [time travel](testing.md#time-travel):
+
+```go
+client := tests.New(t).Travel(25 * time.Hour)
+```
 
 <a name="in-views"></a>
 ## In views

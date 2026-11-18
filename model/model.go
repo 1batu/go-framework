@@ -101,6 +101,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // schema is what the package knows about a model type, or about an element
@@ -346,9 +347,10 @@ func (s *schema) keyOf(v reflect.Value) any {
 	return s.key.Value(v).Interface()
 }
 
-// now returns the current time.
-func now(context.Context) time.Time {
-	return time.Now()
+// now returns the current time on the clock of the application that ctx
+// carries.
+func now(ctx context.Context) time.Time {
+	return scope.Now(ctx)
 }
 
 // stampTime is the time a write stamps: now, in UTC, to the second, as the

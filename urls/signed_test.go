@@ -16,7 +16,7 @@ func TestSignedURLsMatchLaravelClassic(t *testing.T) {
 	const signed = "http://localhost/invoices/1?expires=2000000000&signature=f3721b4dfac03380e99b29a5e9cf416e4d307bfcec9972cfbc5d55bb419cdb7f"
 
 	g := generator()
-	g.now = func() time.Time { return time.Unix(2_000_000_000-3600, 0) }
+	g.Now = func() time.Time { return time.Unix(2_000_000_000-3600, 0) }
 
 	got, err := g.TemporarySignedRoute("invoices", time.Hour, Params{"invoice": 1})
 	if err != nil || got != signed {
@@ -56,7 +56,7 @@ func TestVerify(t *testing.T) {
 		}
 	}
 
-	g.now = func() time.Time { return time.Unix(1_900_000_000, 0).Add(time.Hour + time.Second) }
+	g.Now = func() time.Time { return time.Unix(1_900_000_000, 0).Add(time.Hour + time.Second) }
 	if err := g.Verify(at("/invoices/1", query)); !errors.Is(err, ErrExpired) {
 		t.Errorf("past the expiry: Verify = %v, want ErrExpired", err)
 	}

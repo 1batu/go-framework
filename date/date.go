@@ -25,7 +25,7 @@ import (
 
 // now returns the current time on the application's clock.
 func now(ctx context.Context) time.Time {
-	return time.Now()
+	return Now(ctx)
 }
 
 // ForHumans returns how long ago a time was, or how long until it comes,

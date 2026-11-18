@@ -1,0 +1,51 @@
+package queuetest_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/laravel/go-framework/queue"
+	"github.com/laravel/go-framework/queuetest"
+)
+
+// recorder is a testing.TB that keeps the failures reported to it.
+type recorder struct {
+	testing.TB
+	failures []string
+}
+
+func (r *recorder) Errorf(format string, args ...any) {
+	r.failures = append(r.failures, fmt.Sprintf(format, args...))
+}
+
+type shipOrder struct{}
+
+type sendReceipt struct{}
+
+func TestChainAndBatchAssertions(t *testing.T) {
+	failing := &recorder{TB: t}
+	fake := queuetest.New(failing)
+	fake.Record(queue.Pushed{Job: shipOrder{}, Chain: []any{sendReceipt{}}})
+	fake.Record(queue.Pushed{Job: sendReceipt{}})
+	fake.RecordBatch(queue.Batched{Name: "Import"})
+	fake.RecordBatch(queue.Batched{Name: "Export"})
+
+	fake.AssertPushedWithoutChain[sendReceipt]()
+	fake.AssertBatchCount(2)
+	fake.AssertPushedWithoutChain[shipOrder]()
+	fake.AssertBatchCount(1)
+
+	want := []string{
+		"expected a queuetest_test.shipOrder without a chain, but it was dispatched with [queuetest_test.sendReceipt]",
+		"expected 1 batches to be dispatched, but 2 were",
+	}
+	if len(failing.failures) != len(want) {
+		t.Fatalf("the failures are %q, want %d", failing.failures, len(want))
+	}
+	for i, text := range want {
+		if !strings.Contains(failing.failures[i], text) {
+			t.Errorf("failure %d is %q, want it to contain %q", i, failing.failures[i], text)
+		}
+	}
+}

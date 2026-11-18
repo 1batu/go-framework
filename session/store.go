@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // A Store keeps session payloads between requests. The framework has stores
@@ -79,26 +81,26 @@ func NewMemoryStore(lifetime time.Duration) *MemoryStore {
 	return &MemoryStore{lifetime: lifetime, sessions: map[string]memorySession{}}
 }
 
-func (m *MemoryStore) Read(_ context.Context, id string) ([]byte, error) {
+func (m *MemoryStore) Read(ctx context.Context, id string) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	session, ok := m.sessions[id]
-	if !ok || time.Since(session.written) > m.lifetime {
+	if !ok || scope.Now(ctx).Sub(session.written) > m.lifetime {
 		return nil, nil
 	}
 
 	return session.payload, nil
 }
 
-func (m *MemoryStore) Write(_ context.Context, id string, payload []byte, write Write) error {
+func (m *MemoryStore) Write(ctx context.Context, id string, payload []byte, write Write) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if _, stored := m.sessions[id]; write.Existing && !stored {
 		return nil
 	}
-	m.sessions[id] = memorySession{payload: payload, written: time.Now()}
+	m.sessions[id] = memorySession{payload: payload, written: scope.Now(ctx)}
 
 	return nil
 }
@@ -112,12 +114,12 @@ func (m *MemoryStore) Destroy(_ context.Context, id string) error {
 	return nil
 }
 
-func (m *MemoryStore) CollectGarbage(context.Context) error {
+func (m *MemoryStore) CollectGarbage(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	for id, session := range m.sessions {
-		if time.Since(session.written) > m.lifetime {
+		if scope.Now(ctx).Sub(session.written) > m.lifetime {
 			delete(m.sessions, id)
 		}
 	}
@@ -137,7 +139,7 @@ func NewFileStore(dir string, lifetime time.Duration) *FileStore {
 	return &FileStore{dir: dir, lifetime: lifetime}
 }
 
-func (f *FileStore) Read(_ context.Context, id string) ([]byte, error) {
+func (f *FileStore) Read(ctx context.Context, id string) ([]byte, error) {
 	path, err := f.path(id)
 	if err != nil {
 		return nil, nil
@@ -158,7 +160,7 @@ func (f *FileStore) Read(_ context.Context, id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if time.Since(info.ModTime()) > f.lifetime {
+	if scope.Now(ctx).Sub(info.ModTime()) > f.lifetime {
 		return nil, nil
 	}
 
@@ -207,7 +209,7 @@ func (f *FileStore) Destroy(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *FileStore) CollectGarbage(context.Context) error {
+func (f *FileStore) CollectGarbage(ctx context.Context) error {
 	entries, err := os.ReadDir(f.dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -218,7 +220,7 @@ func (f *FileStore) CollectGarbage(context.Context) error {
 
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || !ValidID(entry.Name()) || time.Since(info.ModTime()) <= f.lifetime {
+		if err != nil || !ValidID(entry.Name()) || scope.Now(ctx).Sub(info.ModTime()) <= f.lifetime {
 			continue
 		}
 		os.Remove(filepath.Join(f.dir, entry.Name()))

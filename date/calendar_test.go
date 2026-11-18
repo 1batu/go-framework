@@ -3,12 +3,19 @@ package date_test
 import (
 	"context"
 	"testing"
-	"testing/synctest"
 	"time"
 	_ "time/tzdata"
 
+	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/date"
+	"github.com/laravel/go-framework/laraveltest"
 )
+
+func at(t *testing.T, now time.Time) context.Context {
+	t.Helper()
+
+	return laraveltest.New(t, laravel.Options{}).TravelTo(now).Context()
+}
 
 func chicago(t *testing.T) *time.Location {
 	t.Helper()
@@ -21,35 +28,31 @@ func chicago(t *testing.T) *time.Location {
 }
 
 func TestChecksAgainstNow(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := context.Background()
-		now := time.Now()
+	now := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	ctx := at(t, now)
 
-		if !date.IsPast(ctx, now.Add(-time.Second)) || date.IsPast(ctx, now.Add(time.Second)) {
-			t.Error("IsPast is wrong a second either side of now")
-		}
-		if !date.IsFuture(ctx, now.Add(time.Second)) || date.IsFuture(ctx, now) {
-			t.Error("IsFuture is wrong at now and a second after")
-		}
-	})
+	if !date.IsPast(ctx, now.Add(-time.Second)) || date.IsPast(ctx, now.Add(time.Second)) {
+		t.Error("IsPast is wrong a second either side of now")
+	}
+	if !date.IsFuture(ctx, now.Add(time.Second)) || date.IsFuture(ctx, now) {
+		t.Error("IsFuture is wrong at now and a second after")
+	}
 }
 
 func TestDayChecksUseTheTimesLocationAtMidnightUTC(t *testing.T) {
 	chicago := chicago(t)
-	synctest.Test(t, func(t *testing.T) {
-		ctx := context.Background()
-		morning := time.Date(1999, 12, 31, 10, 0, 0, 0, chicago)
+	ctx := at(t, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
+	morning := time.Date(1999, 12, 31, 10, 0, 0, 0, chicago)
 
-		if !date.IsToday(ctx, morning) {
-			t.Error("December 31 in Chicago isn't today in Chicago")
-		}
-		if !date.IsYesterday(ctx, morning.UTC()) || date.IsToday(ctx, morning.UTC()) {
-			t.Error("December 31 in UTC isn't yesterday in UTC")
-		}
-		if !date.IsTomorrow(ctx, time.Date(2000, 1, 1, 23, 0, 0, 0, chicago)) {
-			t.Error("January 1 in Chicago isn't tomorrow in Chicago")
-		}
-	})
+	if !date.IsToday(ctx, morning) {
+		t.Error("December 31 in Chicago isn't today in Chicago")
+	}
+	if !date.IsYesterday(ctx, morning.UTC()) || date.IsToday(ctx, morning.UTC()) {
+		t.Error("December 31 in UTC isn't yesterday in UTC")
+	}
+	if !date.IsTomorrow(ctx, time.Date(2000, 1, 1, 23, 0, 0, 0, chicago)) {
+		t.Error("January 1 in Chicago isn't tomorrow in Chicago")
+	}
 }
 
 func TestWeekends(t *testing.T) {

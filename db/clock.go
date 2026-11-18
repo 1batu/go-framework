@@ -4,11 +4,13 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // now returns the current time for the queries that ctx runs.
 func now(ctx context.Context) time.Time {
-	return time.Now()
+	return scope.Now(ctx)
 }
 
 // A clock is a value that a relative date condition, such as

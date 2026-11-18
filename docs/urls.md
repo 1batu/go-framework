@@ -330,4 +330,14 @@ func TestUnsubscribeLinksAreSigned(t *testing.T) {
 }
 ```
 
-To test that a link from `TemporarySignedRoute` expires, run the test in a [`synctest`](https://pkg.go.dev/testing/synctest) bubble with `synctest.Test`. Inside the bubble, `time.Sleep` moves the clock forward at once, so sleeping past the link's lifetime makes the next request with the link get the `403`. Tests that use [`RefreshDatabase`](testing.md#refreshing-the-database) work in a bubble too.
+To test that a link from `TemporarySignedRoute` expires, [travel](testing.md#time-travel) past its lifetime, and the next request with the link gets the `403`:
+
+```go
+link, err := urls.TemporarySignedRoute(client.Context(), "invitations.accept", 24*time.Hour, "event", 7)
+if err != nil {
+	t.Fatal(err)
+}
+
+client.Get(link).AssertOK()
+client.Travel(25 * time.Hour).Get(link).AssertForbidden()
+```

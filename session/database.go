@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // DatabaseStore keeps sessions in a database table with Laravel's columns:
@@ -30,7 +31,7 @@ func (d *DatabaseStore) Read(ctx context.Context, id string) ([]byte, error) {
 		LastActivity int64
 	}
 	err := db.Table(d.table).On(d.conn).Select("payload", "last_activity").Where("id", "=", id).Get(ctx, &rows)
-	if err != nil || len(rows) == 0 || rows[0].LastActivity < d.idleSince() {
+	if err != nil || len(rows) == 0 || rows[0].LastActivity < d.idleSince(ctx) {
 		return nil, err
 	}
 
@@ -42,7 +43,7 @@ func (d *DatabaseStore) Read(ctx context.Context, id string) ([]byte, error) {
 func (d *DatabaseStore) Write(ctx context.Context, id string, payload []byte, write Write) error {
 	row := db.Values{
 		"payload":       string(payload),
-		"last_activity": time.Now().Unix(),
+		"last_activity": scope.Now(ctx).Unix(),
 		"ip_address":    nullable(write.IP),
 		"user_agent":    nullable(write.UserAgent),
 		"user_id":       nullable(write.UserID),
@@ -84,13 +85,13 @@ func (d *DatabaseStore) DestroyOthers(ctx context.Context, userID, except string
 // CollectGarbage deletes the sessions that have been idle for longer than
 // the lifetime.
 func (d *DatabaseStore) CollectGarbage(ctx context.Context) error {
-	_, err := db.Table(d.table).On(d.conn).Where("last_activity", "<", d.idleSince()).Delete(ctx)
+	_, err := db.Table(d.table).On(d.conn).Where("last_activity", "<", d.idleSince(ctx)).Delete(ctx)
 
 	return err
 }
 
 // idleSince returns the Unix time before which a session's last activity
 // means it has expired.
-func (d *DatabaseStore) idleSince() int64 {
-	return time.Now().Add(-d.lifetime).Unix()
+func (d *DatabaseStore) idleSince(ctx context.Context) int64 {
+	return scope.Now(ctx).Add(-d.lifetime).Unix()
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 const (
@@ -37,13 +38,13 @@ func (d *DatabaseDriver) row(queue string, payload []byte, available, created in
 }
 
 func (d *DatabaseDriver) Push(ctx context.Context, queue string, payload []byte, delay time.Duration) error {
-	now := time.Now().Unix()
+	now := scope.Now(ctx).Unix()
 
 	return db.Table(d.table).On(d.conn).Insert(ctx, d.row(queue, payload, now+seconds(delay), now))
 }
 
 func (d *DatabaseDriver) PushBulk(ctx context.Context, queue string, payloads [][]byte) error {
-	now := time.Now().Unix()
+	now := scope.Now(ctx).Unix()
 	for start := 0; start < len(payloads); start += bulkRows {
 		chunk := payloads[start:min(start+bulkRows, len(payloads))]
 		rows := make([]db.Values, len(chunk))
@@ -73,7 +74,7 @@ func available(now int64) func(q *db.Query) *db.Query {
 func (d *DatabaseDriver) Reserve(ctx context.Context, queues []string) (Reserved, error) {
 	for _, queue := range queues {
 		for {
-			now := time.Now().Unix()
+			now := scope.Now(ctx).Unix()
 			var found []struct {
 				ID       int64
 				Attempts int
@@ -127,7 +128,7 @@ func (d *DatabaseDriver) Clear(ctx context.Context, queue string) (int64, error)
 }
 
 func (d *DatabaseDriver) Sizes(ctx context.Context, queue string) (Sizes, error) {
-	now := time.Now().Unix()
+	now := scope.Now(ctx).Unix()
 	jobs := db.Table(d.table).On(d.conn).Where("queue", "=", queue)
 	pending := jobs.WhereGroup(available(now))
 
@@ -173,7 +174,7 @@ func (j *databaseJob) Attempts() int   { return j.attempts }
 
 func (j *databaseJob) Renew(ctx context.Context) (bool, error) {
 	renewed, err := j.driver.attempt(j.id, j.attempts).WhereNotNull("reserved_at").
-		Update(ctx, db.Values{"reserved_at": time.Now().Unix()})
+		Update(ctx, db.Values{"reserved_at": scope.Now(ctx).Unix()})
 
 	return renewed > 0, err
 }
@@ -186,7 +187,7 @@ func (j *databaseJob) Delete(ctx context.Context) (bool, error) {
 
 func (j *databaseJob) Release(ctx context.Context, delay time.Duration) (bool, error) {
 	released, err := j.driver.attempt(j.id, j.attempts).
-		Update(ctx, db.Values{"reserved_at": nil, "available_at": time.Now().Unix() + seconds(delay)})
+		Update(ctx, db.Values{"reserved_at": nil, "available_at": scope.Now(ctx).Unix() + seconds(delay)})
 
 	return released > 0, err
 }

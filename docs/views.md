@@ -387,4 +387,14 @@ func TestTheGreetingGreetsJames(t *testing.T) {
 
 When the two differ, the failure shows where. A response that rendered a [fragment](#rendering-fragments) is compared with the same fragment of the view you name.
 
+To check the view's name and one value of its data, without the rest of the page, use `AssertViewIs` and `AssertViewHas`. The path reads the data as the view does, with a map's key, a struct's field, or a list's index:
+
+```go
+client.Get("/posts").AssertOK().
+	AssertViewIs("posts.index").
+	AssertViewHas("Posts.0.Title", "Hello").
+	AssertViewWhere("Posts", func(posts []models.Post) bool { return len(posts) == 3 }).
+	AssertViewMissing("Drafts")
+```
+
 A view's mistakes, such as a field it doesn't have, show up only when it renders, so request each page in a test, with data that takes each `if` and `range` the view has.

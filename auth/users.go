@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/model"
 )
 
@@ -93,7 +94,7 @@ func (m ModelUsers[U]) UpdateRememberToken(ctx context.Context, user *U, token s
 }
 
 func (m ModelUsers[U]) MarkEmailAsVerified(ctx context.Context, user *U) error {
-	return model.Update(ctx, user, db.Values{"email_verified_at": time.Now()})
+	return model.Update(ctx, user, db.Values{"email_verified_at": scope.Now(ctx)})
 }
 
 // Found returns a [Users] query's result: the user, or nil, nil when the

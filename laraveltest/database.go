@@ -625,6 +625,17 @@ func (c *Client) AssertDatabaseCount(table string, count int) *Client {
 	return c
 }
 
+// AssertDatabaseEmpty asserts that the table has no rows.
+func (c *Client) AssertDatabaseEmpty(table string) *Client {
+	c.t.Helper()
+
+	if n := c.count(table, nil); n > 0 {
+		c.t.Errorf("%s has %d rows, want none\n%s", table, n, c.rows(table))
+	}
+
+	return c
+}
+
 // Seed runs the application's seeders called names, or every seeder when
 // names is empty, as db:seed does, in the client's transaction, so their
 // rows disappear when the test ends:
