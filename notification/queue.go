@@ -1,6 +1,7 @@
 package notification
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -80,5 +81,11 @@ func (n *Notifier) queueDelivery(ctx context.Context, d delivery) error {
 		return fmt.Errorf("the %s message can't be queued: %w", d.channel.name, err)
 	}
 
-	return n.queue(ctx, QueuedMessage{Channel: d.channel.name, Data: data, Connection: n.connection, Queue: n.onQueue, Delay: n.delay})
+	return n.queue(ctx, QueuedMessage{
+		Channel:    d.channel.name,
+		Data:       data,
+		Connection: cmp.Or(n.connection, d.channel.connection),
+		Queue:      cmp.Or(n.onQueue, d.channel.queue),
+		Delay:      n.delay,
+	})
 }

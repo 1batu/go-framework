@@ -21,6 +21,7 @@ import (
 	"github.com/laravel/go-framework/mailtest"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/notificationtest"
+	"github.com/laravel/go-framework/sms"
 )
 
 // member receives email and chat messages.
@@ -130,6 +131,60 @@ func TestAQueuedNotificationQueuesAJobForEachNotifiableAndChannel(t *testing.T) 
 			t.Errorf("the worker sent %d emails, want one to each member", len(emails.emails))
 		}
 		client.AssertDatabaseCount("apptest_jobs", 0)
+	})
+}
+
+// pagedMember also receives text messages.
+type pagedMember struct {
+	member
+	Phone string
+}
+
+func (m pagedMember) SMSNumber() string { return m.Phone }
+
+type outage struct{}
+
+func (outage) Messages(pagedMember) (notification.Messages, error) {
+	return notification.Messages{
+		Mail:     mail.Message{Subject: "The site is down", Text: "We're on it"},
+		Channels: []any{sms.Text{Body: "The site is down"}, chatPost{Text: "The site is down"}},
+	}, nil
+}
+
+func TestEachChannelsQueuedMessagesGoToItsQueueUnlessTheNotificationNamesOne(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		useQueueTables(t, cfg, conn)
+		cfg.Mail.Queue, cfg.SMS.Queue = "mail", "texts"
+		options := queueOptions(cfg)
+		options.NotificationChannels = []notification.Channel{(&chatService{}).channel().OnQueue("chat")}
+		client := laraveltest.New(t, options)
+		oncall := pagedMember{member: team[0], Phone: "+15555550123"}
+
+		queues := func() []string {
+			var queues []string
+			if err := db.Table("apptest_jobs").On(conn).OrderBy("id").Pluck(t.Context(), "queue", &queues); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Table("apptest_jobs").On(conn).Delete(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			return queues
+		}
+
+		if err := notification.Queue(client.Context(), outage{}, oncall); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := queues(), []string{"mail", "texts", "chat"}; !slices.Equal(got, want) {
+			t.Errorf("the email, text, and chat jobs went to %q, want %q", got, want)
+		}
+
+		if err := notification.OnQueue("urgent").Queue(client.Context(), outage{}, oncall); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := queues(), []string{"urgent", "urgent", "urgent"}; !slices.Equal(got, want) {
+			t.Errorf("with OnQueue, the jobs went to %q, want %q", got, want)
+		}
 	})
 }
 

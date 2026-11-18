@@ -25,7 +25,7 @@ Laravel reads its SMS configuration from these environment variables into `cfg.S
 | --- | --- | --- |
 | `SMS_SENDER` | The default sender | `log` |
 | `SMS_FROM` | The number, short code, or sender ID that messages come from | None |
-| `SMS_QUEUE_CONNECTION`, `SMS_QUEUE` | Where [queued messages](#queueing-messages) go | The queue's default connection, and that connection's default queue |
+| `SMS_QUEUE_CONNECTION`, `SMS_QUEUE` | Where [queued messages](#queueing-messages) and [notifications' texts](notifications.md#queueing-notifications) go | The queue's default connection, and that connection's default queue |
 
 The default `log` sender sends nothing, so a new application can't text anyone until you choose Telnyx. It logs each message's recipient at the `info` level and its text at `debug`. To read the text in development, such as a sign-in code you need to type in, set `LOG_LEVEL=debug`.
 

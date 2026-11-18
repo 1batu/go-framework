@@ -170,9 +170,12 @@ func (n *Notifier) Send[N any](ctx context.Context, notification Notification[N]
 //
 // Email goes through [mail.Mailer.QueueEmail], to MAIL_QUEUE_CONNECTION
 // and MAIL_QUEUE unless [Notifier.OnConnection] or [Notifier.OnQueue]
-// names others. A message on a package channel is stored as JSON,
-// encrypted with the application key, and goes to the default connection
-// and its default queue unless they're named. Each job tries three times,
+// names others. Text messages go to SMS_QUEUE_CONNECTION and SMS_QUEUE
+// the same way. A message on a package channel is stored as JSON,
+// encrypted with the application key, and goes to the connection and
+// queue that [Channel.OnConnection] and [Channel.OnQueue] name, or the
+// default connection and its default queue, unless the notification
+// names others. Each job tries three times,
 // ten seconds and then a minute apart, and fails without another try when
 // the channel's error has a Permanent() bool method that reports true.
 //

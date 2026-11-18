@@ -445,7 +445,7 @@ func New(options Options) (*App, error) {
 	bot, slackErr := slack.New(slack.Options{Recorder: options.Slack, Actions: slices.Concat(packages.slackActions, options.SlackActions), Queue: app.queueSlackAction, Logger: logger})
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
-		Channels: slices.Concat([]notification.Channel{sms.Channel, slack.Channel}, packages.notificationChannels, options.NotificationChannels),
+		Channels: slices.Concat([]notification.Channel{sms.Channel.OnConnection(cfg.SMS.QueueConnection).OnQueue(cfg.SMS.Queue), slack.Channel}, packages.notificationChannels, options.NotificationChannels),
 		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})

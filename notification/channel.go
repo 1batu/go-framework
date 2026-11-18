@@ -23,6 +23,9 @@ type Channel struct {
 	// deliver sends what encode stored.
 	encode  func(route, message any) ([]byte, error)
 	deliver func(ctx context.Context, data []byte) error
+	// connection and queue are where the channel's queued deliveries go
+	// when the notification doesn't name others.
+	connection, queue string
 }
 
 // stored is a queued delivery's route and message.
@@ -110,6 +113,29 @@ func NewChannel[N any, R comparable, M any](name string, route func(notifiable N
 // Name returns the channel's name, such as "discord".
 func (c Channel) Name() string {
 	return c.name
+}
+
+// OnConnection returns a copy of the channel whose queued deliveries go to
+// the queue connection named name, unless the notification names another
+// with [Notifier.OnConnection], such as a connection that a package's own
+// environment variable picks:
+//
+//	channel := discord.NewChannel(client).OnConnection(env.String("DISCORD_QUEUE_CONNECTION", ""))
+//
+// An empty name keeps the queue's default connection.
+func (c Channel) OnConnection(name string) Channel {
+	c.connection = name
+
+	return c
+}
+
+// OnQueue returns a copy of the channel whose queued deliveries go to the
+// queue named name, unless the notification names another with
+// [Notifier.OnQueue]. An empty name keeps the connection's default queue.
+func (c Channel) OnQueue(name string) Channel {
+	c.queue = name
+
+	return c
 }
 
 // routeOf returns the notifiable's route on the channel, or nil when it has

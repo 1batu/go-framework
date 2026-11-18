@@ -123,7 +123,7 @@ func (u User) SMSNumber() string {
 
 A notifiable whose `SMSNumber` returns `""` doesn't receive the text. A text with an empty `Body` fails the send before anything goes out. To send from another number than `SMS_FROM`, set the text's `From`. To send through a [sender of your own](sms.md#adding-senders), such as the `alerts` sender you keep for on-call pages, set its `Sender`, as in `sms.Text{Body: body, Sender: "alerts"}`. On demand, name the number under `"sms"`, as in `notification.Routes{"sms": "+15555550123"}`.
 
-A [queued notification](#queueing-notifications) sends its text from a worker, which retries it with the same idempotency key, so a retry doesn't text the user twice. The text goes to the queue's default connection and queue, like messages on [channels of your own](#channels-of-your-own), not to `SMS_QUEUE`. In tests, `notificationtest.Message[sms.Text](sent)` returns the text a notifiable received, and `false` when it received none:
+A [queued notification](#queueing-notifications) sends its text from a worker, which retries it with the same idempotency key, so a retry doesn't text the user twice. The text goes to the connection and queue that `SMS_QUEUE_CONNECTION` and `SMS_QUEUE` name, as the notification's email goes to `MAIL_QUEUE`. In tests, `notificationtest.Message[sms.Text](sent)` returns the text a notifiable received, and `false` when it received none:
 
 ```go
 sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
@@ -236,7 +236,7 @@ if err := notification.Queue(r, notifications.InvoicePaid{Invoice: invoice}, &cu
 
 `Queue` builds and renders every message now, as `Send` does, so a template error queues nothing. Then it queues one job for each notifiable and channel, and the worker delivers each one on its own. If Discord is down, the email still goes out, and only the Discord message retries. Each job tries three times, ten seconds and then a minute apart.
 
-A notification's email goes through [queued mail](mail.md#queueing-mail), to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. A message on a [channel of your own](#channels-of-your-own) goes to the queue's default connection and queue. `notification.OnConnection`, `notification.OnQueue`, and `notification.Delay` change them for every message of one notification. Start with one, and chain the others before `Queue`:
+A notification's email goes through [queued mail](mail.md#queueing-mail), to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name, and its text message to the ones that `SMS_QUEUE_CONNECTION` and `SMS_QUEUE` name. A message on a [channel of your own](#channels-of-your-own) goes to the queue's default connection and queue, unless the channel [names its own](#queueing-your-channels-messages). `notification.OnConnection`, `notification.OnQueue`, and `notification.Delay` change them for every message of one notification. Start with one, and chain the others before `Queue`:
 
 ```go
 err := notification.OnQueue("notifications").
@@ -382,6 +382,13 @@ List the channel in your application's options, in `bootstrap/app.go`:
 
 ```go
 NotificationChannels: []notification.Channel{discord.Channel},
+```
+
+<a name="queueing-your-channels-messages"></a>
+To send the channel's [queued messages](#queueing-notifications) through a queue of their own, such as one that a separate worker serves, name it with `OnQueue`, and the connection with `OnConnection`. A notification that names a queue with `notification.OnQueue` still sends its messages there:
+
+```go
+NotificationChannels: []notification.Channel{discord.Channel.OnQueue("discord")},
 ```
 
 <a name="sending-through-your-channel"></a>
