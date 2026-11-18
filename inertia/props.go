@@ -47,11 +47,14 @@ type Prop struct {
 	group    string
 	rescue   bool
 
-	merge   merging
-	matchOn []string
-	scroll  bool
+	merge      merging
+	appendsAt  []string
+	prependsAt []string
+	matchOn    []string
+	scroll     bool
 
 	once    bool
+	onceKey string
 	expires time.Time
 	fresh   bool
 
@@ -231,6 +234,33 @@ func (p *Prop) Prepend() *Prop {
 	return p
 }
 
+// AppendAt makes a partial reload append the items at path inside the
+// prop to the page's, such as the data of a paginator, and replace the
+// rest of the prop:
+//
+//	"users": inertia.Merge(paginator).AppendAt("data"),
+//
+// Call it again to append at several paths.
+func (p *Prop) AppendAt(path string) *Prop {
+	p.appendsAt = append(p.appendsAt, path)
+	if p.merge == noMerge {
+		p.merge = appendItems
+	}
+
+	return p
+}
+
+// PrependAt makes a partial reload put the items at path inside the prop
+// before the page's, as [Prop.AppendAt] appends them.
+func (p *Prop) PrependAt(path string) *Prop {
+	p.prependsAt = append(p.prependsAt, path)
+	if p.merge == noMerge {
+		p.merge = appendItems
+	}
+
+	return p
+}
+
 // DeepMerge makes a partial reload merge the prop at every depth.
 func (p *Prop) DeepMerge() *Prop {
 	p.merge = deepMerge
@@ -249,6 +279,17 @@ func (p *Prop) MatchOn(fields ...string) *Prop {
 // Once makes the client keep the prop after its first load.
 func (p *Prop) Once() *Prop {
 	p.once = true
+
+	return p
+}
+
+// As makes the prop a once prop that the client keeps under key, in place
+// of the prop's name, so pages that name it differently share it:
+//
+//	"plans": inertia.Once(loadPlans).As("billing.plans"),
+func (p *Prop) As(key string) *Prop {
+	p.once = true
+	p.onceKey = key
 
 	return p
 }

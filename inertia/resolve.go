@@ -1,6 +1,7 @@
 package inertia
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -273,7 +274,7 @@ func (rs *resolver) skipsFullVisit(prop Prop, path string) bool {
 }
 
 func (rs *resolver) alreadyLoaded(prop Prop, path string) bool {
-	return prop.once && !prop.fresh && slices.Contains(rs.loaded, path)
+	return prop.once && !prop.fresh && slices.Contains(rs.loaded, cmp.Or(prop.onceKey, path))
 }
 
 // collect records how the client merges and keeps the prop. A partial
@@ -289,12 +290,19 @@ func (rs *resolver) collect(prop Prop, path string) {
 			rs.meta.PrependProps = append(rs.meta.PrependProps, path+".data")
 		case prop.scroll:
 			rs.meta.MergeProps = append(rs.meta.MergeProps, path+".data")
+		case prop.merge == deepMerge:
+			rs.meta.DeepMergeProps = append(rs.meta.DeepMergeProps, path)
+		case len(prop.appendsAt) > 0 || len(prop.prependsAt) > 0:
+			for _, at := range prop.appendsAt {
+				rs.meta.MergeProps = append(rs.meta.MergeProps, path+"."+at)
+			}
+			for _, at := range prop.prependsAt {
+				rs.meta.PrependProps = append(rs.meta.PrependProps, path+"."+at)
+			}
 		case prop.merge == appendItems:
 			rs.meta.MergeProps = append(rs.meta.MergeProps, path)
 		case prop.merge == prependItems:
 			rs.meta.PrependProps = append(rs.meta.PrependProps, path)
-		case prop.merge == deepMerge:
-			rs.meta.DeepMergeProps = append(rs.meta.DeepMergeProps, path)
 		}
 		for _, field := range prop.matchOn {
 			rs.meta.MatchPropsOn = append(rs.meta.MatchPropsOn, path+"."+field)
@@ -313,7 +321,7 @@ func (rs *resolver) collectOnce(prop Prop, path string) {
 		at := prop.expires.UnixMilli()
 		once.ExpiresAt = &at
 	}
-	rs.meta.OnceProps[path] = once
+	rs.meta.OnceProps[cmp.Or(prop.onceKey, path)] = once
 }
 
 // collectLive records a live prop's listeners. A partial reload describes
