@@ -110,6 +110,25 @@ func Env(vars map[string]string) OptionFunc {
 	}
 }
 
+// Queue makes the queue connection named name the default, in place of
+// sync, so jobs wait in a real queue until the test runs a worker:
+//
+//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Queue("database"))
+//
+// The test fails when config.Queue.Connections has no such connection.
+func Queue(name string) OptionFunc {
+	return func(t testing.TB, options *laravel.Options) {
+		t.Helper()
+
+		if _, ok := options.Config.Queue.Connections[name]; !ok {
+			t.Fatalf("laraveltest: there's no queue connection named %s in config.Queue.Connections", name)
+		}
+		cfg := *options.Config
+		cfg.Queue.Default = name
+		options.Config = &cfg
+	}
+}
+
 // Services changes the application's own services once options.Services
 // has built them, before the application starts, to replace one with a
 // fake:

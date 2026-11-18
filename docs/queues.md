@@ -1170,14 +1170,11 @@ To test a job that adds jobs to its chain or batch, run it with `client.Attempt`
 <a name="testing-the-worker"></a>
 ### Testing the worker
 
-To test jobs end to end, run your migrations in the test database, send jobs to the `database` connection, and run the worker until the queue is empty:
+To test jobs end to end, run your migrations in the test database, and send jobs to the `database` connection with `laraveltest.Queue`. Jobs then wait in the `jobs` table, in place of running when they're dispatched, until the test runs the worker:
 
 ```go
 func TestImportedPodcastsAreProcessed(t *testing.T) {
-	options := bootstrap.Options()
-	options.Config = laraveltest.Config()
-	options.Config.Queue.Default = "database"
-	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase, laraveltest.Queue("database"))
 
 	if _, err := queue.Dispatch(client.Context(), jobs.ProcessPodcast{PodcastID: 42}); err != nil {
 		t.Fatal(err)

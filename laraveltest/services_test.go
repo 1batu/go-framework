@@ -10,6 +10,7 @@ import (
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/httpclienttest"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
@@ -130,6 +131,25 @@ func TestAttemptRunsAJobOnTheTestsApplication(t *testing.T) {
 
 	failing := laraveltest.New(t, options, httpclienttest.New(t).Respond("*", httpclienttest.Status(500)))
 	failing.Attempt(alertJob{Text: "Billing API is down"}).AssertFailed()
+}
+
+func TestQueueSendsJobsToTheNamedConnectionInPlaceOfSync(t *testing.T) {
+	options := alerting()
+	options.Jobs = []any{alertJob{}}
+
+	synced := httpclienttest.New(t).Respond("*", httpclienttest.Status(200))
+	client := laraveltest.New(t, options, synced)
+	if _, err := queue.Dispatch(client.Context(), alertJob{Text: "Billing API is down"}); err != nil {
+		t.Fatal(err)
+	}
+	synced.AssertSentCount(1)
+
+	discarded := httpclienttest.New(t).Respond("*", httpclienttest.Status(200))
+	client = laraveltest.New(t, options, discarded, laraveltest.Queue("discard"))
+	if _, err := queue.Dispatch(client.Context(), alertJob{Text: "Billing API is down"}); err != nil {
+		t.Fatal(err)
+	}
+	discarded.AssertNothingSent()
 }
 
 func TestConfigureChangesTheTestConfiguration(t *testing.T) {
