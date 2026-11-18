@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 const batchChunk = 200
@@ -48,7 +49,7 @@ func (s *BatchStore) create(ctx context.Context, spec *batchSpec) error {
 		return fmt.Errorf("queue: the batch couldn't be encoded: %w", err)
 	}
 	members := spec.memberIDs()
-	now := time.Now().Unix()
+	now := scope.Now(ctx).Unix()
 	row := db.Values{
 		"id": string(spec.ID), "name": spec.Name, "total_jobs": len(members), "pending_jobs": len(members),
 		"failed_jobs": 0, "options": string(options), "created_at": now, "finished_at": nil,
@@ -178,7 +179,7 @@ func (s *BatchStore) record(ctx context.Context, id BatchID, member string, to m
 
 		wasPending, wasFailed := row.PendingJobs+pendingBy, row.FailedJobs-failedBy
 		cancelled, finished := row.CancelledAt != nil, row.FinishedAt != nil
-		now := time.Now().Unix()
+		now := scope.Now(ctx).Unix()
 		failedNow := to == memberFailed && changed > 0
 		if failedNow && !options.AllowFailures && !cancelled {
 			if _, err := db.Table(s.table).Where("id", "=", string(id)).Update(ctx, db.Values{"cancelled_at": now}); err != nil {
@@ -227,7 +228,7 @@ func (s *BatchStore) setStatus(ctx context.Context, id BatchID, members []string
 
 func (s *BatchStore) cancel(ctx context.Context, id BatchID) error {
 	_, err := db.Table(s.table).On(s.conn).Where("id", "=", string(id)).WhereNull("cancelled_at").
-		Update(ctx, db.Values{"cancelled_at": time.Now().Unix()})
+		Update(ctx, db.Values{"cancelled_at": scope.Now(ctx).Unix()})
 
 	return err
 }

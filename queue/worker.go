@@ -214,7 +214,7 @@ func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place,
 		}
 		if held {
 			if !kept {
-				w.q.recordFailed(ctx, FailedJob{ID: p.ID, Connection: pl.connection, Queue: pl.queue, Payload: job.Payload(), Error: res.err.Error(), FailedAt: time.Now()})
+				w.q.recordFailed(ctx, FailedJob{ID: p.ID, Connection: pl.connection, Queue: pl.queue, Payload: job.Payload(), Error: res.err.Error(), FailedAt: scope.Now(ctx)})
 			}
 			w.q.failForGood(ctx, p, pl, res.err)
 		}
@@ -260,7 +260,7 @@ func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, starte
 	if held && !kept {
 		w.q.recordFailed(ctx, FailedJob{
 			ID: JobID(cmpOr(string(stored.ID), NewID())), Connection: w.connection, Queue: job.Queue(),
-			Payload: job.Payload(), Error: err.Error(), FailedAt: time.Now(),
+			Payload: job.Payload(), Error: err.Error(), FailedAt: scope.Now(ctx),
 		})
 	}
 	if held {

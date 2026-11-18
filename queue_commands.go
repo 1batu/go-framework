@@ -12,6 +12,7 @@ import (
 
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/terminal"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/queue/sqsqueue"
@@ -641,7 +642,7 @@ func (f *queueFlushCommand) Run(ctx context.Context, c *console.Console) error {
 	}
 	var before time.Time
 	if f.hours > 0 {
-		before = time.Now().Add(-time.Duration(f.hours) * time.Hour)
+		before = scope.Now(ctx).Add(-time.Duration(f.hours) * time.Hour)
 	}
 	deleted, err := failed.Flush(ctx, before)
 	switch {
@@ -703,7 +704,7 @@ func (p *queuePruneBatchesCommand) Flags(flags *flag.FlagSet) {
 }
 
 func (p *queuePruneBatchesCommand) Run(ctx context.Context, c *console.Console) error {
-	ago := func(hours int) time.Time { return time.Now().Add(-time.Duration(hours) * time.Hour) }
+	ago := func(hours int) time.Time { return scope.Now(ctx).Add(-time.Duration(hours) * time.Hour) }
 	deleted, err := queue.From(ctx).PruneBatches(ctx, ago(p.hours), queue.PruneFinished)
 	if err == nil && p.unfinished > 0 {
 		var n int64

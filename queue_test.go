@@ -555,6 +555,23 @@ func TestAJobRetriesThenFailsForGoodAndQueueRetryRunsItAgain(t *testing.T) {
 	})
 }
 
+func TestQueueFlushCountsHoursOnTheApplicationsClock(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		if _, err := queue.Dispatch(client.Context(), retriedJob{Key: t.Name(), Fail: 3}); err != nil {
+			t.Fatal(err)
+		}
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+		client.Travel(23 * time.Hour)
+		client.Command("queue:flush --hours=24").AssertSuccessful()
+		client.AssertDatabaseCount("apptest_failed_jobs", 1)
+
+		client.Travel(2 * time.Hour)
+		client.Command("queue:flush --hours=24").AssertSuccessful()
+		client.AssertDatabaseCount("apptest_failed_jobs", 0)
+	})
+}
+
 func TestAFailedJobWaitsOutItsBackoff(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		key := t.Name()
