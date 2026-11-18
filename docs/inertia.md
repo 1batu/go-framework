@@ -658,12 +658,22 @@ The top level may leave props unchecked, such as `errors` and the props that eve
 <a name="testing-partial-reloads"></a>
 ### Testing partial reloads
 
-To test the props a [partial reload](#lazy-deferred-and-other-props) gets, reload the page you asserted on. `ReloadOnly` asks for only the given props, as `router.reload({ only: [...] })` does in the browser, and `ReloadExcept` asks for every prop except the given ones. To load a page's deferred props as the browser does after the first render, reload only them:
+To test the props a [partial reload](#lazy-deferred-and-other-props) gets, reload the page you asserted on. `ReloadOnly` asks for only the given props, as `router.reload({ only: [...] })` does in the browser. `ReloadExcept` asks for every prop except the given ones, and `Reload` reloads the whole page. Each reload sends the client's cookies and user, and returns the reloaded page's response:
 
 ```go
-page := client.Get("/dashboard").AssertDeferred("stats").AssertPropMissing("stats")
+page := client.Get("/dashboard").AssertPropMissing("stats")
 
 page.ReloadOnly("stats").AssertProp("stats.visits", 120)
 
 page.ReloadExcept("stats").AssertProp("user.name", "Taylor").AssertPropMissing("stats")
+```
+
+To load a page's [deferred props](#lazy-deferred-and-other-props) as the browser does after the first render, use `LoadDeferredProps`. To load the props of only some groups, use `LoadDeferredGroups`:
+
+```go
+page := client.Get("/dashboard").AssertDeferred("stats").AssertPropMissing("stats")
+
+page.LoadDeferredProps().AssertProp("stats.visits", 120)
+
+page.LoadDeferredGroups("sidebar").AssertProp("teams.0.name", "Laravel")
 ```

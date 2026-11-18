@@ -278,6 +278,10 @@ func TestDeferredPropsLoadAfterThePageInTheirGroups(t *testing.T) {
 		AssertProp("activity", []string{"Signed in"}).
 		AssertPropMissing("feed").
 		AssertJSONPath("rescuedProps", []string{"feed"})
+
+	page.LoadDeferredGroups("reports").AssertProp("sales", 120).AssertProp("visits", 9).AssertPropMissing("activity")
+	page.LoadDeferredProps().AssertProp("activity", []string{"Signed in"}).AssertProp("sales", 120).AssertProp("visits", 9)
+	page.Reload().AssertOK().AssertDeferred("activity", "sales", "visits").AssertPropMissing("sales")
 }
 
 func TestMergeAndOncePropsDescribeThemselvesToTheClient(t *testing.T) {

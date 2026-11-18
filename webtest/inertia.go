@@ -2,6 +2,7 @@ package webtest
 
 import (
 	"encoding/json/v2"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -269,6 +270,62 @@ func (res *Response) ReloadExcept(props ...string) *Response {
 	return res.reload("X-Inertia-Partial-Except", props)
 }
 
+// Reload visits the response's Inertia page again, as the client does
+// when it reloads the whole page, and returns the new page's response:
+//
+//	client.Get("/dashboard").AssertProp("visits", 1).Reload().AssertProp("visits", 2)
+func (res *Response) Reload() *Response {
+	res.t.Helper()
+
+	return res.reload("", nil)
+}
+
+// LoadDeferredProps sends the partial reload that loads every prop the
+// response's Inertia page defers, as the client does after the page first
+// renders:
+//
+//	client.Get("/dashboard").AssertPropMissing("stats").
+//		LoadDeferredProps().AssertProp("stats.visits", 42)
+func (res *Response) LoadDeferredProps() *Response {
+	res.t.Helper()
+
+	page, ok := res.page()
+	if !ok {
+		res.t.FailNow()
+	}
+
+	return res.LoadDeferredGroups(slices.Sorted(maps.Keys(page.DeferredProps))...)
+}
+
+// LoadDeferredGroups sends the partial reload that loads the props of the
+// named deferred groups, as the client does for each group:
+//
+//	client.Get("/dashboard").LoadDeferredGroups("sidebar").AssertProp("teams.0.name", "Laravel")
+//
+// A group the page doesn't defer fails the test.
+func (res *Response) LoadDeferredGroups(groups ...string) *Response {
+	res.t.Helper()
+
+	page, ok := res.page()
+	if !ok {
+		res.t.FailNow()
+	}
+
+	var props []string
+	for _, group := range groups {
+		deferred, ok := page.DeferredProps[group]
+		if !ok {
+			res.fail("the Inertia page defers no group named %q; it defers %v", group, page.DeferredProps)
+			res.t.FailNow()
+		}
+		props = append(props, deferred...)
+	}
+
+	return res.reload("X-Inertia-Partial-Data", props)
+}
+
+// reload visits the response's Inertia page again. With a header and
+// props, it's the partial reload that asks for the props by that header.
 func (res *Response) reload(header string, props []string) *Response {
 	res.t.Helper()
 
@@ -280,8 +337,10 @@ func (res *Response) reload(header string, props []string) *Response {
 	request := httptest.NewRequest(http.MethodGet, page.URL, nil)
 	request.Header.Set("X-Inertia", "true")
 	request.Header.Set("X-Inertia-Version", page.Version)
-	request.Header.Set("X-Inertia-Partial-Component", page.Component)
-	request.Header.Set(header, strings.Join(props, ","))
+	if header != "" && len(props) > 0 {
+		request.Header.Set("X-Inertia-Partial-Component", page.Component)
+		request.Header.Set(header, strings.Join(props, ","))
+	}
 
 	return res.client.Do(request)
 }
