@@ -243,6 +243,13 @@ func (d Decimal) String() string {
 	return sign + digits[:point] + "." + digits[point:]
 }
 
+// GoString returns d as the Go code that makes it, such as
+// numeric.MustParse("19.90"), so %#v, a test's failure, and a view's dump
+// show its number.
+func (d Decimal) GoString() string {
+	return `numeric.MustParse("` + d.String() + `")`
+}
+
 // MarshalText returns d as [Decimal.String] writes it.
 func (d Decimal) MarshalText() ([]byte, error) {
 	return []byte(d.String()), nil

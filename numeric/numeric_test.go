@@ -2,6 +2,7 @@ package numeric_test
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"testing"
 
 	"github.com/laravel/go-framework/numeric"
@@ -146,5 +147,17 @@ func TestScanReadsWhatEachDriverReturns(t *testing.T) {
 	}
 	if v, err := numeric.MustParse("19.90").Value(); err != nil || v != "19.90" {
 		t.Errorf("Value = %v (%v), want 19.90", v, err)
+	}
+}
+
+func TestGoSyntaxShowsTheNumber(t *testing.T) {
+	line := struct {
+		Amount numeric.Decimal
+		Tip    *numeric.Decimal
+	}{Amount: numeric.MustParse("32.50")}
+
+	got := fmt.Sprintf("%#v", line)
+	if want := `struct { Amount numeric.Decimal; Tip *numeric.Decimal }{Amount:numeric.MustParse("32.50"), Tip:<nil>}`; got != want {
+		t.Errorf("%%#v is %s, want %s", got, want)
 	}
 }
