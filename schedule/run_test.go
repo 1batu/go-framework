@@ -13,6 +13,7 @@ import (
 
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/event"
+	"github.com/laravel/go-framework/web"
 )
 
 // recorder collects what the tasks did, in order.
@@ -45,7 +46,7 @@ func newSchedule(store cache.Store, events *event.Dispatcher, logs *bytes.Buffer
 	return New(Config{
 		Cache:       cache.New(store, ""),
 		Events:      events,
-		Logger:      slog.New(slog.NewTextHandler(logs, nil)),
+		Logger:      slog.New(web.LogHandler(slog.NewTextHandler(logs, nil))),
 		Environment: "production",
 	})
 }
@@ -310,7 +311,7 @@ func TestChecksAndHooksRunAroundTheTask(t *testing.T) {
 		if ran.String() != want {
 			t.Errorf("ran:\n%s\nwant:\n%s", ran.String(), want)
 		}
-		for _, line := range []string{"the mail server refused", "panic: the hook broke", "scheduled_task=send"} {
+		for _, line := range []string{"the mail server refused", "panic: the hook broke", "task=send"} {
 			if !strings.Contains(logs.String(), line) {
 				t.Errorf("the log doesn't say %q:\n%s", line, logs.String())
 			}

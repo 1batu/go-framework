@@ -1172,3 +1172,35 @@ func TestVendorPublishCopiesViewsToChange(t *testing.T) {
 		t.Errorf("vendor:publish for a misspelled namespace returned %v", err)
 	}
 }
+
+// watchCommand runs until something stops it.
+type watchCommand struct{ testCommand }
+
+func (*watchCommand) LongRunning() bool { return true }
+
+func TestACommandsLogLinesNameIt(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(web.LogHandler(slog.NewTextHandler(&logs, nil)))
+	logPruned := func(ctx context.Context, _ *console.Console) error {
+		logger.InfoContext(ctx, "Pruned.")
+		return nil
+	}
+	app, err := packagedApp(t,
+		&testCommand{name: "posts:prune", run: logPruned},
+		&watchCommand{testCommand{name: "feeds:watch", run: logPruned}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"posts:prune", "feeds:watch"} {
+		if _, _, err := runCommand(t, app, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], `msg=Pruned. command=posts:prune`) || strings.Contains(lines[1], "command=") {
+		t.Errorf("the commands logged:\n%s\nwant only posts:prune's line to name it", logs.String())
+	}
+}

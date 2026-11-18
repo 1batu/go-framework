@@ -5,11 +5,13 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/values"
 )
 
 // errorsTTL is how long the worker counts a job's errors for MaxErrors.
@@ -84,6 +86,9 @@ func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
 	ctx = db.TrackWrites(ctx)
 	started := time.Now()
 	p, err := decodePayload(job.Payload())
+	if err == nil {
+		ctx, err = p.restore(ctx)
+	}
 	if err != nil {
 		return w.unreadable(ctx, job, err, started)
 	}
@@ -135,7 +140,7 @@ func (w *Worker) exhausted(ctx context.Context, job Reserved, p *payload, option
 	if counted == nil || counted.started(ctx) {
 		return nil
 	}
-	w.q.shared.logger.WarnContext(ctx, "queue: the worker running this job stopped before it finished, which counts as an error", "job", p.Job)
+	w.q.shared.logger.WarnContext(ctx, "queue: the worker running this job stopped before it finished, which counts as an error")
 	if counted.exceeded(ctx) {
 		r := failure(fmt.Errorf("queue: %s stopped its worker, and that was the last of its %d MaxErrors", p.Job, counted.max), false)
 		return &r
@@ -196,7 +201,7 @@ func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place,
 		return Released, err
 	case ranFailed:
 		if res.retry && !w.outOfRetries(ctx, job, p, options, counted) {
-			w.q.shared.logger.ErrorContext(ctx, res.err.Error(), "job", p.Job, "id", p.ID, "attempt", pl.number)
+			w.q.shared.logger.ErrorContext(ctx, res.err.Error(), "attempt", pl.number)
 			_, err := job.Release(ctx, options.backoff(job.Attempts()))
 			return Retrying, err
 		}
@@ -244,6 +249,7 @@ func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, starte
 	}
 	_ = json.Unmarshal(job.Payload(), &stored)
 	name := cmpOr(stored.Job, "an unreadable job")
+	ctx = values.WithEntry(ctx, slog.String("job", name))
 	held, kept, deleteErr := remove(ctx, job, err)
 	if deleteErr != nil {
 		return Processed{}, deleteErr
@@ -255,7 +261,7 @@ func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, starte
 		})
 	}
 	if held {
-		w.q.shared.logger.ErrorContext(ctx, err.Error(), "job", name)
+		w.q.shared.logger.ErrorContext(ctx, err.Error())
 	}
 
 	return Processed{Name: name, Outcome: Failed, Duration: time.Since(started), Err: err}, nil
@@ -267,7 +273,7 @@ func (q *Queue) failForGood(ctx context.Context, p *payload, pl place, err error
 	q.failChainAndBatch(ctx, p, err)
 	q.runFailed(ctx, p, pl, err)
 	q.emit(ctx, JobFailed{Job: info(p, pl), Err: err})
-	q.shared.logger.ErrorContext(ctx, err.Error(), "job", p.Job, "id", p.ID, "attempt", pl.number)
+	q.shared.logger.ErrorContext(ctx, err.Error(), "attempt", pl.number)
 }
 
 func (q *Queue) recordFailed(ctx context.Context, job FailedJob) {
@@ -276,7 +282,7 @@ func (q *Queue) recordFailed(ctx context.Context, job FailedJob) {
 		return
 	}
 	if err := failed.record(ctx, job); err != nil {
-		q.shared.logger.ErrorContext(ctx, "queue: a failed job couldn't be kept: "+err.Error(), "job", job.Name())
+		q.shared.logger.ErrorContext(ctx, "queue: a failed job couldn't be kept: "+err.Error())
 	}
 }
 
@@ -288,7 +294,7 @@ func (q *Queue) failChainAndBatch(ctx context.Context, p *payload, err error) {
 		return
 	}
 	if recordErr := q.recordMember(ctx, p, memberFailed, p.Chain.memberIDs(), nil, err); recordErr != nil {
-		q.shared.logger.ErrorContext(ctx, "queue: the job's failure couldn't be recorded in its batch: "+recordErr.Error(), "job", p.Job, "batch", p.Batch)
+		q.shared.logger.ErrorContext(ctx, "queue: the job's failure couldn't be recorded in its batch: "+recordErr.Error(), "batch", p.Batch)
 	}
 }
 
@@ -306,7 +312,7 @@ func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) 
 		return
 	}
 	if hookErr := call(d.failed, job, ctx, reflect.ValueOf(&err).Elem()); hookErr != nil {
-		q.shared.logger.ErrorContext(ctx, "queue: the job's Failed method failed: "+hookErr.Error(), "job", p.Job, "id", p.ID)
+		q.shared.logger.ErrorContext(ctx, "queue: the job's Failed method failed: "+hookErr.Error())
 	}
 }
 
@@ -519,6 +525,7 @@ func (q *Queue) recordMember(ctx context.Context, p *payload, to memberStatus, r
 // runOnce runs a job on the sync connection: one attempt, then its Failed
 // method when it fails. It returns the job's error.
 func (q *Queue) runOnce(ctx context.Context, p *payload, connection, queue string) error {
+	ctx = p.entry(ctx)
 	pl := place{connection: connection, queue: queue, number: 1}
 	var timeout time.Duration = defaultTimeout
 	if d, ok := q.shared.byName[p.Job]; ok {

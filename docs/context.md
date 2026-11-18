@@ -5,6 +5,8 @@
     - [The application](#the-application)
     - [The context of each entry point](#the-context-of-each-entry-point)
     - [The request's ID](#the-requests-id)
+    - [Values for log lines and jobs](#values-for-log-lines-and-jobs)
+    - [Hidden values](#hidden-values)
     - [Adding values of your own](#adding-values-of-your-own)
 - [Passing the context on](#passing-the-context-on)
 - [When a request ends](#when-a-request-ends)
@@ -104,6 +106,53 @@ slog.InfoContext(ctx, "Order placed.", "order", order.ID)
 ```
 
 Everything else about a request stays on the request: its input, its session, its cookies, and its route. When a function away from the handler needs one of these, read the value in the handler and pass it as an argument.
+
+<a name="values-for-log-lines-and-jobs"></a>
+### Values for log lines and jobs
+
+When you're reading logs, you often want to know which tenant or user a line came from. The `log` package adds values like these to the context, and every line logged with that context carries them, so you can find every line a tenant's request wrote. A [middleware](middleware.md) is a good place to add them:
+
+```go
+package tenants
+
+import (
+	"strings"
+
+	"github.com/laravel/go-framework/log"
+	"github.com/laravel/go-framework/web"
+)
+
+// Identify adds the tenant that the request's subdomain names to its log lines.
+func Identify(r *web.Request, next web.Next) *web.Response {
+	// acme.example.com is the acme tenant...
+	tenant, _, _ := strings.Cut(r.Host, ".")
+
+	return next(r.WithContext(log.With(r, "tenant", tenant)))
+}
+```
+
+`log.With` takes keys and values, or `slog.Attr` values, as `slog.With` does. Adding a key again replaces its value. Like `context.WithValue`, it returns a new context, so pass that context on, as the middleware passes the request on with `r.WithContext`. Code that runs later in the request reads a value back with `log.Value`, and `log.Without` returns a context without it:
+
+```go
+if tenant, ok := log.Value(ctx, "tenant"); ok {
+	slog.InfoContext(ctx, "Tenant found.", "slug", tenant.String())
+}
+```
+
+A [queued job](queues.md) starts with the values of the context that dispatched it, so its log lines carry the same tenant as the request. The job's payload holds them as JSON, so add values that encode as JSON, such as strings and numbers. A server error the request reports carries the values too, and your [report hook](errors.md#reporting-errors) may read them all with `log.Attrs(r)`, such as to tag the error in your error tracker. To see how the values look in your log lines, check out the logging guide's section on [adding context](logging.md#adding-context).
+
+<a name="hidden-values"></a>
+### Hidden values
+
+Some values belong with the work but not in your logs, such as the ID of an admin who is acting as another user. `log.WithHidden` adds a value that the context's queued jobs carry but its log lines don't show. Read it back with `log.Hidden`, which returns it as the type you name:
+
+```go
+ctx = log.WithHidden(ctx, "impersonator", admin.ID)
+
+impersonator, ok := log.Hidden[int64](ctx, "impersonator")
+```
+
+In a job, the value is decoded from JSON into that type. `log.WithoutHidden` removes it. Use a hidden value only when a job needs it. For a value that only the code in this process reads, add it with a key of your own, as the next section shows.
 
 <a name="adding-values-of-your-own"></a>
 ### Adding values of your own

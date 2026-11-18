@@ -21,6 +21,7 @@ import (
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/terminal"
+	"github.com/laravel/go-framework/internal/values"
 )
 
 // Run builds the application that options describe and runs the command
@@ -145,6 +146,9 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 	}
 	c.Args = rest
 
+	if !isLongRunning(command) {
+		ctx = values.WithEntry(ctx, slog.String("command", command.Name()))
+	}
 	ctx, span := a.startCommandSpan(ctx, command)
 	err = command.Run(ctx, c)
 	a.waitForBackground(ctx, c.Warnf)
@@ -622,4 +626,12 @@ func listing(program string, commands []Command, colors terminal.Colors) string 
 	}
 
 	return b.String()
+}
+
+// isLongRunning reports whether the command runs until something stops it,
+// such as a worker, which has no span or command attribute of its own.
+func isLongRunning(c Command) bool {
+	long, ok := c.(interface{ LongRunning() bool })
+
+	return ok && long.LongRunning()
 }
