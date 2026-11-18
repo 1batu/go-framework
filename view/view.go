@@ -22,6 +22,7 @@
 //
 //	<h2>{{.Title | title}}</h2>
 //	<time>{{date "Jan 2, 15:04" .PublishedAt}}</time> · {{forHumans .CreatedAt}}
+//	<footer>© {{date "2006" now}}</footer>
 //	<p>{{.Tags | join ", "}}</p>
 //	<p>{{.Summary | default "No summary yet."}}</p>
 //	<p>Total: {{sum "Total" .Orders | round 2}}</p>
@@ -42,8 +43,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/scope"
@@ -125,6 +128,7 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"title":     caseOf(str.Title),
 		"date":      func(args ...any) (string, error) { return formatDate(args) },
 		"forHumans": func(t any) (string, error) { return forHumans(ctx, t) },
+		"now":       func() time.Time { return date.Now(ctx) },
 		"default":   fallback,
 		"round":     round,
 		"dump":      func(value any) template.HTML { return dump(ctx, value) },

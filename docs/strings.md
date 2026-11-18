@@ -344,7 +344,7 @@ client := tests.New(t).Travel(25 * time.Hour)
 <a name="in-views"></a>
 ## In views
 
-Every view can call `upper`, `lower`, `title`, `date`, `forHumans`, `default`, and `round`, along with list functions such as `join` and `sum`. [Formatting values](templates.md#formatting-values) lists them. To call another function from this page in your views, add it to `ViewFuncs` in `bootstrap/app.go`, under the name your views call. A generic function needs its type in brackets:
+Every view can call `upper`, `lower`, `title`, `date`, `forHumans`, `now`, `default`, and `round`, along with list functions such as `join` and `sum`. [Formatting values](templates.md#formatting-values) lists them. To call another function from this page in your views, add it to `ViewFuncs` in `bootstrap/app.go`, under the name your views call. A generic function needs its type in brackets:
 
 ```go
 ViewFuncs: func(ctx context.Context) template.FuncMap {

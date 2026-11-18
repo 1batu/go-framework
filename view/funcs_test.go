@@ -72,6 +72,17 @@ func TestFormattingFunctions(t *testing.T) {
 	}
 }
 
+func TestNowReadsTheApplicationsClock(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Views: fstest.MapFS{"page.html": {Data: []byte(`{{date "2006-01" now}} · {{forHumans now}}`)}},
+	}).TravelTo(time.Date(2031, 7, 4, 12, 0, 0, 0, time.UTC))
+
+	html, err := view.Render(client.Context(), "page", nil)
+	if want := "2031-07 · just now"; err != nil || string(html) != want {
+		t.Errorf("rendered %q, %v, want %q", html, err, want)
+	}
+}
+
 func TestListFunctions(t *testing.T) {
 	ada, grace := &author{"Ada"}, &author{"Grace"}
 	paidAt := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
