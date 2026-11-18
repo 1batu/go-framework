@@ -278,6 +278,10 @@ func TestDeferredPropsLoadAfterThePageInTheirGroups(t *testing.T) {
 		AssertProp("activity", []string{"Signed in"}).
 		AssertPropMissing("feed").
 		AssertJSONPath("rescuedProps", []string{"feed"})
+
+	page.LoadDeferredGroups("reports").AssertProp("sales", 120).AssertProp("visits", 9).AssertPropMissing("activity")
+	page.LoadDeferredProps().AssertProp("activity", []string{"Signed in"}).AssertProp("sales", 120).AssertProp("visits", 9)
+	page.Reload().AssertOK().AssertDeferred("activity", "sales", "visits").AssertPropMissing("sales")
 }
 
 func TestMergeAndOncePropsDescribeThemselvesToTheClient(t *testing.T) {
@@ -303,6 +307,79 @@ func TestMergeAndOncePropsDescribeThemselvesToTheClient(t *testing.T) {
 
 	// A reset reload replaces the merged prop.
 	visit(client).WithHeader("X-Inertia-Reset", "posts").Get("/feed").AssertDontSee(`"mergeProps"`).AssertDontSee(`"matchPropsOn"`)
+}
+
+func TestPropsMergeAtNestedPathsAndShareOnceKeys(t *testing.T) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
+		route.Get("/users", func(r *web.Request) *web.Response {
+			return inertia.Render("Users/Index", inertia.Props{
+				"users":    inertia.Merge(map[string]any{"data": []int{1, 2}, "total": 4}).AppendAt("data").MatchOn("data.id"),
+				"messages": inertia.Lazy(func(context.Context) (map[string]any, error) { return map[string]any{"items": []int{9}}, nil }).PrependAt("items"),
+				"plans":    inertia.Once([]string{"pro"}).As("billing.plans"),
+			})
+		})
+	}})
+
+	client.Get("/users").AssertOK().
+		AssertSee(`"mergeProps":["users.data"],"prependProps":["messages.items"],"matchPropsOn":["users.data.id"]`).
+		AssertSee(`"onceProps":{"billing.plans":{"prop":"plans","expiresAt":null}}`)
+
+	// The client keeps the once prop under its key, not its name.
+	visit(client).WithHeader("X-Inertia-Except-Once-Props", "plans").Get("/users").AssertProp("plans", []any{"pro"})
+	visit(client).WithHeader("X-Inertia-Except-Once-Props", "billing.plans").Get("/users").
+		AssertPropMissing("plans").
+		AssertSee(`"onceProps":{"billing.plans":{"prop":"plans","expiresAt":null}}`)
+}
+
+func TestARootViewReceivesItsOwnDataAndAPageMayKeepTheFragment(t *testing.T) {
+	client := inertiaApp(t, inertiaOptions{
+		middleware: inertia.Middleware{RootView: "themed"},
+		routes: func(route *routing.Router, _ *config.Config) {
+			route.Get("/dashboard", func(r *web.Request) *web.Response {
+				inertia.ViewData(r, "theme", "dark")
+				return inertia.Render("Dashboard", nil)
+			})
+			route.Inertia("/plain", "Plain")
+			route.Post("/comments", func(r *web.Request) *web.Response {
+				inertia.PreserveFragment(r)
+				return web.Redirect("/plain")
+			})
+		},
+	})
+
+	res := client.Get("/dashboard").AssertOK().AssertSee(`<html class="dark">`)
+	if strings.Contains(res.Body, "theme") {
+		t.Errorf("the page received the root view's data: %s", res.Body)
+	}
+	client.Get("/plain").AssertOK().AssertSee(`<html class="">`)
+	visit(client).Get("/plain").AssertDontSee("preserveFragment")
+
+	client.WithoutRedirects().Post("/comments", nil).AssertRedirect("/plain")
+	visit(client).Get("/plain").AssertJSONPath("preserveFragment", true)
+	visit(client).Get("/plain").AssertDontSee("preserveFragment")
+}
+
+func TestAnExpiredInertiaFormGoesBackWithTheRespondHooksFlash(t *testing.T) {
+	client := inertiaApp(t, inertiaOptions{
+		middleware: inertia.Middleware{Share: func(r *web.Request) (inertia.Props, error) {
+			return inertia.Props{"notice": r.Session().Get("notice")}, nil
+		}},
+		routes: func(route *routing.Router, _ *config.Config) {
+			route.Inertia("/profile", "Profile")
+			route.Patch("/profile", func(r *web.Request) *web.Response { return web.Text("saved") })
+		},
+		errors: web.Errors{Respond: func(r *web.Request, res *web.Response, err error) *web.Response {
+			if res.Status == 419 && r.Header.Get("X-Inertia") != "" {
+				return web.Back().WithStatus(http.StatusSeeOther).With("notice", "The page expired. Please try again.")
+			}
+			return res
+		}},
+	})
+	crossSite := client.WithoutRedirects().WithHeader("Sec-Fetch-Site", "cross-site")
+
+	visit(crossSite).WithHeader("Referer", "/profile").Patch("/profile", url.Values{"_token": {"stale"}}).AssertStatus(http.StatusSeeOther).AssertRedirect("/profile")
+	visit(client).Get("/profile").AssertProp("notice", "The page expired. Please try again.")
+	crossSite.Patch("/profile", nil).AssertStatus(419)
 }
 
 func TestAFuncPropMayReturnAPropOrMap(t *testing.T) {
@@ -632,5 +709,33 @@ func TestALivePropTheClientCantFollowFailsThePage(t *testing.T) {
 		if !strings.Contains(res.Body, "orders") || !strings.Contains(res.Body, "live") {
 			t.Errorf("a live prop with %s fails with %q", name, res.Body)
 		}
+	}
+}
+
+func TestPropsTakeFunctionsThatReturnAnyType(t *testing.T) {
+	var runs atomic.Int32
+	plans := func(context.Context) ([]string, error) {
+		runs.Add(1)
+		return []string{"pro"}, nil
+	}
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
+		route.Get("/billing", func(r *web.Request) *web.Response {
+			return inertia.Render("Billing", inertia.Props{
+				"plans":    inertia.Once(plans).As("billing.plans"),
+				"invoices": inertia.Merge(func(context.Context) ([]int, error) { return []int{7}, nil }),
+				"total":    func(context.Context) (int, error) { return 42, nil },
+			})
+		})
+	}})
+
+	client.Get("/billing").AssertOK().
+		AssertProp("plans", []string{"pro"}).
+		AssertProp("invoices", []int{7}).
+		AssertProp("total", 42)
+
+	// A client that keeps the plans doesn't make the function run.
+	visit(client).WithHeader("X-Inertia-Except-Once-Props", "billing.plans").Get("/billing").AssertPropMissing("plans")
+	if got := runs.Load(); got != 1 {
+		t.Errorf("the plans function ran %d times, want once", got)
 	}
 }

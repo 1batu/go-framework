@@ -43,7 +43,7 @@ func View(name string, data any) *Response {
 		if invalid := res.view.errors; invalid != nil {
 			ctx = viewrequest.WithErrors(ctx, cmp.Or(invalid.Bag, session.DefaultBag), invalid.Fields)
 		}
-		rendered := &renderedView{ctx: ctx, views: r.state.kernel.views(), fragments: res.view.fragments}
+		rendered := &renderedView{ctx: ctx, views: r.state.kernel.views(), name: res.view.name, data: res.view.data, fragments: res.view.fragments}
 		// A test renders the view again after the session has dropped its
 		// flash data, so it renders with the session as it is now.
 		if r.state.captured != nil && r.HasSession() {
@@ -109,6 +109,8 @@ type viewRender struct {
 type renderedView struct {
 	ctx       context.Context
 	views     Views
+	name      string
+	data      any
 	fragments []string
 	// session is a copy of the session when the view rendered, kept for
 	// requests that a test captured.
@@ -144,6 +146,17 @@ func (r *Request) Rerender(name string, data any) ([]byte, error) {
 	}
 
 	return view.render(name, data)
+}
+
+// RenderedView returns the name of the view the request rendered and the
+// data the handler gave it, so a test can check them, as webtest's
+// AssertViewIs does. ok is false when the request rendered no view.
+func (r *Request) RenderedView() (name string, data any, ok bool) {
+	if r.state.view == nil {
+		return "", nil, false
+	}
+
+	return r.state.view.name, r.state.view.data, true
 }
 
 // A Partial is a view to render as a piece of a page, such as the data of

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/terminal"
+	"github.com/laravel/go-framework/internal/values"
 )
 
 // Run builds the application that options describe and runs the command
@@ -83,28 +85,57 @@ func (a *App) Run(ctx context.Context) error {
 // command serves the application, as [App.Run] does. Unlike Run, Call
 // doesn't listen for signals: the command stops when ctx ends.
 func (a *App) Call(ctx context.Context, c *console.Console, args ...string) error {
-	return a.call(ctx, filepath.Base(os.Args[0]), args, c)
+	return a.call(ctx, filepath.Base(os.Args[0]), args, c, false)
 }
 
 func (a *App) run(ctx context.Context, program string, args []string, c *console.Console) error {
-	signalled, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	// Once the first signal ends the context, a second ends the process.
-	context.AfterFunc(signalled, stop)
+	return a.call(ctx, program, args, c, true)
+}
 
-	err := a.call(signalled, program, args, c)
-	if errors.Is(err, context.Canceled) && signalled.Err() != nil && ctx.Err() == nil {
-		return errInterrupted
+// listen returns the command's context, which ends when the process gets
+// SIGINT or SIGTERM, unless the command traps it. A second signal ends the
+// process at once. The signals the command traps reach c.Signals. stop
+// stops listening.
+func (a *App) listen(ctx context.Context, command Command, c *console.Console) (signalled context.Context, stop func()) {
+	var trapped []os.Signal
+	if trapping, ok := command.(interface{ Signals() []os.Signal }); ok {
+		trapped = trapping.Signals()
+	}
+	stopping := slices.DeleteFunc([]os.Signal{os.Interrupt, syscall.SIGTERM}, func(s os.Signal) bool {
+		return slices.Contains(trapped, s)
+	})
+
+	signalled, cancel := context.WithCancel(ctx)
+	stop = cancel
+	if len(stopping) > 0 {
+		var release context.CancelFunc
+		signalled, release = signal.NotifyContext(ctx, stopping...)
+		// Once the first signal ends the context, a second ends the process.
+		context.AfterFunc(signalled, release)
+		stop = release
+	}
+	if len(trapped) > 0 {
+		received := make(chan os.Signal, 8)
+		signal.Notify(received, trapped...)
+		c.Signals = received
+		release := stop
+		stop = func() {
+			signal.Stop(received)
+			release()
+		}
 	}
 
-	return err
+	return signalled, stop
 }
 
 // errInterrupted is a command that stopped because the process was told to
 // stop. It exits with status 130 and prints nothing more.
 var errInterrupted = console.Exit(130)
 
-func (a *App) call(ctx context.Context, program string, args []string, c *console.Console) error {
+// call runs a command line. With listen, the command's context ends when
+// the process gets SIGINT or SIGTERM, unless the command traps them, and
+// the signals it traps reach c.Signals.
+func (a *App) call(ctx context.Context, program string, args []string, c *console.Console, listen bool) (err error) {
 	ctx = a.Context(ctx)
 	name := "serve"
 	switch {
@@ -137,14 +168,29 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 	switch {
 	case global.quiet:
 		c.Verbosity = console.Quiet
-	case global.verbose:
-		c.Verbosity = console.Verbose
+	case global.verbose > 0:
+		c.Verbosity = min(console.Verbosity(global.verbose), console.Debug)
 	}
 	if global.noInteraction {
 		c.Input = nil
 	}
 	c.Args = rest
 
+	if listen {
+		parent := ctx
+		signalled, stop := a.listen(parent, command, c)
+		defer stop()
+		defer func() {
+			if errors.Is(err, context.Canceled) && signalled.Err() != nil && parent.Err() == nil {
+				err = errInterrupted
+			}
+		}()
+		ctx = signalled
+	}
+
+	if !isLongRunning(command) {
+		ctx = values.WithEntry(ctx, slog.String("command", command.Name()))
+	}
 	ctx, span := a.startCommandSpan(ctx, command)
 	err = command.Run(ctx, c)
 	a.waitForBackground(ctx, c.Warnf)
@@ -179,8 +225,14 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 // A command with options also has a method Flags(flags *flag.FlagSet),
 // which declares them, usually bound to the command's fields. Laravel
 // parses them before Run, lists them in the command's help, and exits with
-// status 2 on a mistake. Every command also accepts -q, -v, -n, and -h, so
-// a command can't declare options with those names.
+// status 2 on a mistake. Every command also accepts -q, -v, -vv, -vvv, -n,
+// and -h, so a command can't declare options with those names.
+//
+// A command that handles signals itself, such as to finish the page of work
+// at hand, also has a method Signals() []os.Signal, which lists the signals
+// it traps. They reach [console.Console.Signals] instead of ending the
+// command's context. A command that traps SIGINT or SIGTERM stops when it
+// decides to, even on a second Ctrl+C.
 //
 // A command that takes arguments, such as a post's ID, also has a method
 // Arguments() []Argument, which describes them. Run reads them in
@@ -252,20 +304,54 @@ func fresh(c Command) Command {
 
 // globalOptions are the options every command accepts.
 type globalOptions struct {
-	quiet, verbose, noInteraction bool
+	quiet, noInteraction bool
+	// verbose counts the -v options, so -vv is 2.
+	verbose counter
+}
+
+// A counter is a bool option that counts each time it's given, by its step,
+// as -v counts 1 and -vv counts 2.
+type counter int
+
+type counterFlag struct {
+	n    *counter
+	step int
+}
+
+func (f counterFlag) String() string   { return "" }
+func (f counterFlag) IsBoolFlag() bool { return true }
+
+// Set counts a bare or true option by the flag's step, and takes a number,
+// as in --verbose=2, as the level itself.
+func (f counterFlag) Set(value string) error {
+	if given, err := strconv.ParseBool(value); err == nil {
+		if given {
+			*f.n += counter(f.step)
+		}
+
+		return nil
+	}
+	level, err := strconv.Atoi(value)
+	if err != nil || level < 0 || level > 3 {
+		return errors.New("give no value, or a level from 0 to 3")
+	}
+	*f.n = counter(level)
+
+	return nil
 }
 
 // global are the names of the options every command accepts, which help
 // lists apart from the command's own.
 var global = []struct{ short, long, help string }{
 	{"q", "quiet", "Print only errors"},
-	{"v", "verbose", "Print more detail"},
+	{"v", "verbose", "Print more detail, or more still with -vv and -vvv"},
 	{"n", "no-interaction", "Answer every prompt with its default"},
 	{"h", "help", "Print help"},
 }
 
 func isGlobal(name string) bool {
-	return slices.ContainsFunc(global, func(g struct{ short, long, help string }) bool { return g.short == name || g.long == name })
+	return name == "vv" || name == "vvv" ||
+		slices.ContainsFunc(global, func(g struct{ short, long, help string }) bool { return g.short == name || g.long == name })
 }
 
 // declare returns the flag set with the command's options and the options
@@ -281,8 +367,8 @@ func declare(c Command) (*flag.FlagSet, *globalOptions) {
 	for _, name := range []string{"q", "quiet"} {
 		flags.BoolVar(&options.quiet, name, false, "")
 	}
-	for _, name := range []string{"v", "verbose"} {
-		flags.BoolVar(&options.verbose, name, false, "")
+	for name, step := range map[string]int{"v": 1, "verbose": 1, "vv": 2, "vvv": 3} {
+		flags.Var(counterFlag{&options.verbose, step}, name, "")
 	}
 	for _, name := range []string{"n", "no-interaction"} {
 		flags.BoolVar(&options.noInteraction, name, false, "")
@@ -622,4 +708,12 @@ func listing(program string, commands []Command, colors terminal.Colors) string 
 	}
 
 	return b.String()
+}
+
+// isLongRunning reports whether the command runs until something stops it,
+// such as a worker, which has no span or command attribute of its own.
+func isLongRunning(c Command) bool {
+	long, ok := c.(interface{ LongRunning() bool })
+
+	return ok && long.LongRunning()
 }

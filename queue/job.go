@@ -2,14 +2,13 @@ package queue
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
 	"time"
+
+	"github.com/laravel/go-framework/str"
 )
 
 // A JobID identifies one dispatch of a job, across its runs. It is a
@@ -22,15 +21,7 @@ type BatchID string
 // NewID returns a version 7 UUID, as job and batch IDs are: 48 bits of
 // Unix milliseconds, then random bits, with the version and variant set.
 func NewID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	binary.BigEndian.PutUint64(b[:8], uint64(time.Now().UnixMilli())<<16|binary.BigEndian.Uint64(b[:8])&0xffff)
-	b[6] = b[6]&0x0f | 0x70
-	b[8] = b[8]&0x3f | 0x80
-
-	h := hex.EncodeToString(b[:])
-
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+	return str.UUID7()
 }
 
 // Options are a job's retry, timeout, and routing settings. A job type

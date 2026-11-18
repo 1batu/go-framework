@@ -134,6 +134,13 @@ func SelectOne(ctx context.Context, dst any, query string, args ...any) error {
 	return connection(ctx, "db.SelectOne").SelectOne(ctx, dst, query, args...)
 }
 
+// SelectSets runs a query that returns several result sets on ctx's
+// connection, as [From] finds it, and scans each set into the slice that
+// the element of dsts in its place points to, as [DB.SelectSets] does.
+func SelectSets(ctx context.Context, dsts []any, query string, args ...any) error {
+	return connection(ctx, "db.SelectSets").SelectSets(ctx, dsts, query, args...)
+}
+
 // Table starts a query on the table name, such as "users", or "users as u"
 // with an alias. The query runs on the connection of the ctx that runs it,
 // as [From] finds it:

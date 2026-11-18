@@ -59,8 +59,9 @@ type Generator struct {
 	Ignore []string
 	// Lookup finds a route by its name.
 	Lookup func(name string) (NamedRoute, bool)
-
-	now func() time.Time
+	// Now returns the current time, which temporary signed URLs expire
+	// from. Nil means time.Now.
+	Now func() time.Time
 }
 
 // WithRoot returns a copy of g whose URLs start with root.
@@ -128,11 +129,27 @@ func TemporarySignedRoute(ctx context.Context, name string, lifetime time.Durati
 	return scope.Get[application](ctx, "urls.TemporarySignedRoute").URLs().TemporarySignedRoute(name, lifetime, params...)
 }
 
+// TemporarySignedRouteUntil returns a signed URL to the named route that
+// stops working at expires, as [Generator.TemporarySignedRouteUntil] does,
+// with the generator of the application that ctx carries:
+//
+//	link, err := urls.TemporarySignedRouteUntil(ctx, "invoices.pay", invoice.DueAt, "invoice", invoice.ID)
+func TemporarySignedRouteUntil(ctx context.Context, name string, expires time.Time, params ...any) (string, error) {
+	return scope.Get[application](ctx, "urls.TemporarySignedRouteUntil").URLs().TemporarySignedRouteUntil(name, expires, params...)
+}
+
 // TemporarySignedURL returns the URL to path, with query, signed so that it
 // stops working after lifetime, as [Generator.TemporarySignedURL] does,
 // with the generator of the application that ctx carries.
 func TemporarySignedURL(ctx context.Context, path string, lifetime time.Duration, query url.Values) (string, error) {
 	return scope.Get[application](ctx, "urls.TemporarySignedURL").URLs().TemporarySignedURL(path, lifetime, query)
+}
+
+// TemporarySignedURLUntil returns the URL to path, with query, signed so
+// that it stops working at expires, as [Generator.TemporarySignedURLUntil]
+// does, with the generator of the application that ctx carries.
+func TemporarySignedURLUntil(ctx context.Context, path string, expires time.Time, query url.Values) (string, error) {
+	return scope.Get[application](ctx, "urls.TemporarySignedURLUntil").URLs().TemporarySignedURLUntil(path, expires, query)
 }
 
 // Verify checks the signature of the URL a request arrived with, as

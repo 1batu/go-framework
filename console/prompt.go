@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/term"
 
@@ -25,9 +26,39 @@ func Default(answer string) Option {
 	return func(p *prompt) { p.fallback = &answer }
 }
 
-// Required rejects an empty answer.
+// Defaults are the choices that [Console.MultiChoice] picks when someone
+// presses Enter, or when nobody can answer, as with -n. Defaults() with no
+// choices picks none.
+func Defaults(choices ...string) Option {
+	return func(p *prompt) {
+		p.defaults = append(p.defaults, choices...)
+		p.hasDefaults = true
+	}
+}
+
+// Required rejects an empty answer, and a [Console.MultiChoice] without a
+// choice picked.
 func Required() Option {
 	return func(p *prompt) { p.required = true }
+}
+
+// Placeholder shows text in the empty answer on a terminal, such as an
+// example of what to type. Unlike [Default], it isn't an answer.
+func Placeholder(text string) Option {
+	return func(p *prompt) { p.placeholder = text }
+}
+
+// Hint shows text with the question, such as what the answer is for: under
+// it on a terminal, and before it elsewhere.
+func Hint(text string) Option {
+	return func(p *prompt) { p.hint = text }
+}
+
+// Searchable lets the person filter a menu's choices by typing on a
+// terminal, for [Console.Choice] and [Console.MultiChoice] with many
+// choices. Elsewhere, the answer is a choice or its number, as always.
+func Searchable() Option {
+	return func(p *prompt) { p.searchable = true }
 }
 
 // Validate checks each answer. An error's message is shown, and the
@@ -70,11 +101,18 @@ func Multiline() Option {
 // prompt is one question and the answers it accepts.
 type prompt struct {
 	question string
-	// hint follows the question, such as [y/N].
-	hint     string
+	// suffix follows the question, such as [y/N].
+	suffix   string
 	fallback *string
-	required bool
-	checks   []func(answer string) error
+	// defaults are a MultiChoice's default choices. hasDefaults reports
+	// whether it has any, which may be none.
+	defaults    []string
+	hasDefaults bool
+	required    bool
+	// hint shows under the question, and placeholder in the empty answer.
+	hint, placeholder string
+	searchable        bool
+	checks            []func(answer string) error
 	// parse turns an answer into its value, such as yes for y. Nil keeps
 	// the answer as it is.
 	parse func(answer string) (string, error)
@@ -109,7 +147,7 @@ type answerer interface {
 func (c *Console) Ask(ctx context.Context, question string, options ...Option) (string, error) {
 	p := newPrompt(question, options)
 	if p.fallback != nil && *p.fallback != "" {
-		p.hint = "[" + *p.fallback + "]"
+		p.suffix = "[" + *p.fallback + "]"
 	}
 
 	return c.ask(ctx, p)
@@ -128,9 +166,9 @@ func (c *Console) Secret(ctx context.Context, question string, options ...Option
 // answer, or nobody to answer, is fallback.
 func (c *Console) Confirm(ctx context.Context, question string, fallback bool) (bool, error) {
 	p := newPrompt(question, nil)
-	p.hint, p.fallback = "[y/N]", new("no")
+	p.suffix, p.fallback = "[y/N]", new("no")
 	if fallback {
-		p.hint, p.fallback = "[Y/n]", new("yes")
+		p.suffix, p.fallback = "[Y/n]", new("yes")
 	}
 	p.parse = func(answer string) (string, error) {
 		switch strings.ToLower(answer) {
@@ -163,7 +201,12 @@ func (c *Console) Choice(ctx context.Context, question string, choices []string,
 			at = slices.Index(choices, *p.fallback)
 		}
 
-		return c.menu(ctx, file, question, choices, at)
+		picked, err := c.menu(ctx, file, p, choices, false, at, nil)
+		if err != nil {
+			return "", err
+		}
+
+		return choices[picked[0]], nil
 	}
 
 	p.parse = func(answer string) (string, error) {
@@ -177,15 +220,129 @@ func (c *Console) Choice(ctx context.Context, question string, choices []string,
 		return "", notAccepted("Choose one of the options, by its name or its number.")
 	}
 	if p.fallback != nil {
-		p.hint = "[" + *p.fallback + "]"
+		p.suffix = "[" + *p.fallback + "]"
 	}
-	if c.Input != nil {
+	c.listChoices(choices)
+
+	return c.ask(ctx, p)
+}
+
+// MultiChoice asks for any number of the choices and returns those picked,
+// in the order of choices. On a terminal, the choices are a menu where the
+// space bar picks each one and Enter submits. Elsewhere, the answer is the
+// choices or their numbers, separated by commas:
+//
+//	roles, err := c.MultiChoice(ctx, "Which roles?", []string{"admin", "editor", "viewer"}, console.Defaults("editor"))
+//
+// [Defaults] picks choices to start from, and [Required] rejects an answer
+// that picks none. [Validate] checks each choice picked.
+func (c *Console) MultiChoice(ctx context.Context, question string, choices []string, options ...Option) ([]string, error) {
+	p := newPrompt(question, options)
+	defaults := p.defaults
+	if p.fallback != nil {
+		defaults = append(slices.Clone(defaults), *p.fallback)
+		p.hasDefaults = true
+	}
+	for _, choice := range defaults {
+		if !slices.Contains(choices, choice) {
+			return nil, fmt.Errorf("console: the default %q of the prompt %q isn't one of its choices", choice, question)
+		}
+	}
+	ordered := func(picked func(choice string) bool) []string {
+		result := []string{}
+		for _, choice := range choices {
+			if picked(choice) {
+				result = append(result, choice)
+			}
+		}
+
+		return result
+	}
+
+	if file, ok := c.Input.(*os.File); ok && c.marks {
+		picked := make([]bool, len(choices))
 		for i, choice := range choices {
-			fmt.Fprintf(c.stderr, "  %s %s\n", terminal.Muted.Paint(strconv.Itoa(i+1)+")", c.colors.stderr), choice)
+			picked[i] = slices.Contains(defaults, choice)
+		}
+		indexes, err := c.menu(ctx, file, p, choices, true, 0, picked)
+		if err != nil {
+			return nil, err
+		}
+		result := make([]string, len(indexes))
+		for i, index := range indexes {
+			result[i] = choices[index]
+		}
+
+		return result, nil
+	}
+	if c.Input == nil {
+		if !p.hasDefaults {
+			return nil, fmt.Errorf("the prompt `%s` needs an answer, but nobody can give one: pass the value as an option, or give the prompt defaults", question)
+		}
+
+		return ordered(func(choice string) bool { return slices.Contains(defaults, choice) }), nil
+	}
+
+	var picked []string
+	checks, required := p.checks, p.required
+	p.checks, p.required, p.fallback = nil, false, nil
+	p.parse = func(answer string) (string, error) {
+		var named []string
+		for part := range strings.SplitSeq(answer, ",") {
+			part = strings.TrimSpace(part)
+			if n, err := strconv.Atoi(part); err == nil && n >= 1 && n <= len(choices) {
+				named = append(named, choices[n-1])
+			} else if slices.Contains(choices, part) {
+				named = append(named, part)
+			} else if part != "" {
+				return "", notAccepted("Choose from the options, by their names or numbers, separated by commas.")
+			}
+		}
+		if answer == "" {
+			named = defaults
+		}
+		picked = ordered(func(choice string) bool { return slices.Contains(named, choice) })
+
+		return answer, checkPicked(picked, required, checks)
+	}
+	if len(defaults) > 0 {
+		p.suffix = "[" + strings.Join(ordered(func(choice string) bool { return slices.Contains(defaults, choice) }), ", ") + "]"
+	}
+	c.listChoices(choices)
+
+	if _, err := c.ask(ctx, p); err != nil {
+		return nil, err
+	}
+
+	return picked, nil
+}
+
+// checkPicked returns the message to show when a menu's choices aren't
+// accepted.
+func checkPicked(picked []string, required bool, checks []func(answer string) error) error {
+	if required && len(picked) == 0 {
+		return notAccepted("Choose at least one option.")
+	}
+	for _, choice := range picked {
+		for _, check := range checks {
+			if err := check(choice); err != nil {
+				return err
+			}
 		}
 	}
 
-	return c.ask(ctx, p)
+	return nil
+}
+
+// listChoices numbers the choices on standard error, for a person to
+// answer by number off a terminal.
+func (c *Console) listChoices(choices []string) {
+	if _, scripted := c.Input.(answerer); c.Input == nil || scripted {
+		return
+	}
+	for i, choice := range choices {
+		fmt.Fprintf(c.stderr, "  %s %s\n", terminal.Muted.Paint(strconv.Itoa(i+1)+")", c.colors.stderr), choice)
+	}
 }
 
 func newPrompt(question string, options []Option) *prompt {
@@ -244,13 +401,16 @@ func (c *Console) ask(ctx context.Context, p *prompt) (string, error) {
 		return value, nil
 	}
 
-	if file, ok := c.Input.(*os.File); ok && c.marks && (p.suggest != nil || p.multiline) && !p.secret {
+	if file, ok := c.Input.(*os.File); ok && c.marks && (p.suggest != nil || p.multiline || p.placeholder != "" || p.hint != "") && !p.secret {
 		return c.edit(ctx, file, p)
 	}
 
-	question := p.question
 	if p.hint != "" {
-		question += " " + terminal.Muted.Paint(p.hint, c.colors.stderr)
+		io.WriteString(c.stderr, terminal.Muted.Paint("  "+p.hint, c.colors.stderr)+"\n")
+	}
+	question := p.question
+	if p.suffix != "" {
+		question += " " + terminal.Muted.Paint(p.suffix, c.colors.stderr)
 	}
 	if c.marks {
 		question = terminal.Accent.Paint("›", c.colors.stderr) + " " + question
@@ -291,9 +451,10 @@ func (c *Console) ask(ctx context.Context, p *prompt) (string, error) {
 	}
 }
 
-// readLine reads a line of Input, or returns early when ctx ends. The read
-// then stays blocked, so the command should return. A secret line isn't
-// shown as it's typed on a terminal.
+// readLine reads a line of Input, or returns early when ctx ends or the
+// command's trapped Ctrl+C or SIGTERM arrives. The read then stays blocked,
+// so the command should return. Other trapped signals that arrive while it
+// waits are dropped. A secret line isn't shown as it's typed on a terminal.
 func (c *Console) readLine(ctx context.Context, secret bool) (string, error) {
 	type read struct {
 		line string
@@ -329,10 +490,19 @@ func (c *Console) readLine(ctx context.Context, secret bool) (string, error) {
 		}()
 	}
 
-	select {
-	case r := <-lines:
-		return r.line, r.err
-	case <-ctx.Done():
-		return "", ctx.Err()
+	for {
+		select {
+		case r := <-lines:
+			return r.line, r.err
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case sig := <-c.Signals:
+			// A command that traps Ctrl+C still stops at a prompt, as it
+			// does in a menu, since its context never ends.
+			if sig == os.Interrupt || sig == syscall.SIGTERM {
+				io.WriteString(c.stderr, "\n")
+				return "", interrupted
+			}
+		}
 	}
 }

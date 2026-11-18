@@ -26,6 +26,7 @@ import (
 	"io"
 	"maps"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -52,6 +53,8 @@ type Client struct {
 	jar map[string]string
 	// stay keeps the client from following redirects.
 	stay bool
+	// ip is the address requests come from, or "" for httptest's.
+	ip string
 }
 
 // maxRedirects is the most redirects a client follows for one request.
@@ -72,12 +75,46 @@ func New(t testing.TB, handler http.Handler) *Client {
 	}
 }
 
+// NewBrowser returns a client for the same handler with an empty cookie
+// jar of its own, as a second browser has, to test two visitors, or one
+// user on two devices, in one test. It keeps none of c's headers or other
+// settings, and the two clients never see each other's cookies:
+//
+//	laptop.Post("/login", form)
+//	phone := laptop.NewBrowser()
+//	phone.Post("/login", form)
+func (c *Client) NewBrowser() *Client {
+	return New(c.t, c.handler)
+}
+
 // WithHeader returns a client that sends the header with every request. It
 // shares its cookies with c.
 func (c *Client) WithHeader(key, value string) *Client {
 	clone := *c
 	clone.header = c.header.Clone()
 	clone.header.Set(key, value)
+
+	return &clone
+}
+
+// From returns a client whose requests say they came from page, a path or a
+// URL, in their Referer header, as a browser's form submissions do. Use it
+// to test a redirect back with [Response.AssertRedirectBack]. It shares its
+// cookies with c.
+func (c *Client) From(page string) *Client {
+	return c.WithHeader("Referer", page)
+}
+
+// WithIP returns a client whose requests come from the IP address ip, in
+// place of 192.0.2.1. Use a load balancer's address to test trusted
+// proxies, or a visitor's to test Request.IP:
+//
+//	client.WithIP("10.0.0.1").WithHeader("X-Forwarded-For", "203.0.113.7").Get("/")
+//
+// It shares its cookies with c.
+func (c *Client) WithIP(ip string) *Client {
+	clone := *c
+	clone.ip = ip
 
 	return &clone
 }
@@ -296,6 +333,14 @@ func (c *Client) do(request *http.Request) *Response {
 	for _, change := range c.contexts {
 		request = request.WithContext(change(request.Context()))
 	}
+	if c.ip != "" {
+		request.RemoteAddr = net.JoinHostPort(c.ip, "1234")
+	}
+	sentURL := *request.URL
+	sentURL.Scheme, sentURL.Host = "http", request.Host
+	if request.TLS != nil {
+		sentURL.Scheme = "https"
+	}
 
 	var captured web.Captured
 	recorder := httptest.NewRecorder()
@@ -317,6 +362,8 @@ func (c *Client) do(request *http.Request) *Response {
 		Request:  captured.Request,
 		Cause:    captured.Cause,
 		Reported: captured.Reported,
+		url:      &sentURL,
+		referer:  request.Header.Get("Referer"),
 		cookies:  result.Cookies(),
 		client:   c,
 		t:        c.t,

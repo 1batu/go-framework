@@ -24,10 +24,11 @@ func viewNamespaces(packages map[string]fs.FS) map[string]fs.FS {
 }
 
 // newViews parses the application's views with those of Laravel and its
-// packages. In debug mode, the application's views are read from
+// packages, with Laravel's functions, then the packages', then the
+// application's. In debug mode, the application's views are read from
 // resources/views on disk when it's there, and read again when they change,
 // so an edit shows without a restart.
-func newViews(cfg *config.Config, namespaces map[string]fs.FS, options Options) (*viewset.Set, error) {
+func newViews(cfg *config.Config, namespaces map[string]fs.FS, packages []func(ctx context.Context) template.FuncMap, options Options) (*viewset.Set, error) {
 	app, reload := options.Views, false
 	if dir := filepath.Join(cfg.App.BasePath, "resources", "views"); cfg.App.Debug && app != nil {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
@@ -41,6 +42,9 @@ func newViews(cfg *config.Config, namespaces map[string]fs.FS, options Options) 
 		Reload:     reload,
 		Funcs: func(ctx context.Context) template.FuncMap {
 			funcs := view.Funcs(ctx)
+			for _, own := range packages {
+				maps.Copy(funcs, own(ctx))
+			}
 			if options.ViewFuncs != nil {
 				maps.Copy(funcs, options.ViewFuncs(ctx))
 			}

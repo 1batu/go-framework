@@ -71,6 +71,7 @@ func TestDefault(t *testing.T) {
 			SES:         config.SES{},
 			SMTP:        config.SMTP{Host: "127.0.0.1", Port: 2525},
 		},
+		SMS:     config.SMS{Sender: "log"},
 		Hashing: config.Hashing{Rounds: 12},
 		Social:  config.Social{MicrosoftTenant: "common"},
 		Queue: config.Queue{
@@ -182,6 +183,16 @@ func TestFromEnv(t *testing.T) {
 		"DB_QUEUE_FAILED_TABLE":        "app_failed_jobs",
 		"MAIL_QUEUE_CONNECTION":        "sync",
 		"MAIL_QUEUE":                   "mail",
+		"SMS_SENDER":                   "Telnyx",
+		"SMS_FROM":                     "+15555550100",
+		"SMS_QUEUE_CONNECTION":         "sync",
+		"SMS_QUEUE":                    "sms",
+		"TELNYX_API_KEY":               "KEY_SDK",
+		"TELNYX_MESSAGING_PROFILE_ID":  "profile-1",
+		"SLACK_BOT_USER_OAUTH_TOKEN":   "xoxb-classic",
+		"SLACK_SIGNING_SECRET":         "shh",
+		"SLACK_CLIENT_ID":              "123.456",
+		"SLACK_CLIENT_SECRET":          "client-secret",
 		"BROADCAST_QUEUE_CONNECTION":   "database",
 		"BROADCAST_QUEUE":              "broadcasts",
 		"REDIS_URL":                    "rediss://app:secret@redis.internal:6380",
@@ -282,6 +293,14 @@ func TestFromEnv(t *testing.T) {
 			QueueConnection: "sync",
 			Queue:           "mail",
 		},
+		SMS: config.SMS{
+			Sender:          "telnyx",
+			From:            "+15555550100",
+			QueueConnection: "sync",
+			Queue:           "sms",
+			Telnyx:          config.Telnyx{Key: "KEY_SDK", MessagingProfileID: "profile-1"},
+		},
+		Slack:   config.Slack{BotToken: "xoxb-classic", SigningSecret: "shh", ClientID: "123.456", ClientSecret: "client-secret"},
 		Hashing: config.Hashing{Rounds: 10},
 		Social: config.Social{
 			GitHub:          &config.OAuthClient{ClientID: "Iv1.8a61f9b3a7aba766", ClientSecret: "github-secret", RedirectURI: "/login/github/callback"},
@@ -478,5 +497,21 @@ func TestPathsResolveBeneathTheBasePath(t *testing.T) {
 	}
 	if got, want := app.PublicPath(), filepath.Join("/srv/orders", "public"); got != want {
 		t.Errorf("PublicPath() = %q, want %q", got, want)
+	}
+}
+
+func TestTelnyxKeyWinsOverTelnyxAPIKey(t *testing.T) {
+	cfg := config.FromEnv(config.NewEnv(map[string]string{"TELNYX_KEY": "KEY_OMEGA", "TELNYX_API_KEY": "KEY_SDK"}))
+
+	if cfg.SMS.Telnyx.Key != "KEY_OMEGA" {
+		t.Errorf("the Telnyx key is %q, want TELNYX_KEY's KEY_OMEGA", cfg.SMS.Telnyx.Key)
+	}
+}
+
+func TestSlackBotTokenWinsOverTheClassicVariable(t *testing.T) {
+	cfg := config.FromEnv(config.NewEnv(map[string]string{"SLACK_BOT_TOKEN": "xoxb-new", "SLACK_BOT_USER_OAUTH_TOKEN": "xoxb-classic"}))
+
+	if cfg.Slack.BotToken != "xoxb-new" {
+		t.Errorf("the bot token is %q, want SLACK_BOT_TOKEN's xoxb-new", cfg.Slack.BotToken)
 	}
 }

@@ -23,20 +23,22 @@ import (
 
 // Session keys, the same as Inertia's Laravel adapter uses.
 const (
-	flashKey        = "inertia.flash_data"
-	clearHistoryKey = "inertia.clear_history"
+	flashKey            = "inertia.flash_data"
+	clearHistoryKey     = "inertia.clear_history"
+	preserveFragmentKey = "inertia.preserve_fragment"
 )
 
 // page is the page object the client renders.
 type page struct {
-	Component      string         `json:"component"`
-	Props          map[string]any `json:"props"`
-	URL            string         `json:"url"`
-	Version        string         `json:"version"`
-	metadata       `json:",inline"`
-	ClearHistory   bool           `json:"clearHistory,omitzero"`
-	EncryptHistory bool           `json:"encryptHistory,omitzero"`
-	Flash          map[string]any `json:"flash,omitempty"`
+	Component        string         `json:"component"`
+	Props            map[string]any `json:"props"`
+	URL              string         `json:"url"`
+	Version          string         `json:"version"`
+	metadata         `json:",inline"`
+	ClearHistory     bool           `json:"clearHistory,omitzero"`
+	EncryptHistory   bool           `json:"encryptHistory,omitzero"`
+	PreserveFragment bool           `json:"preserveFragment,omitzero"`
+	Flash            map[string]any `json:"flash,omitempty"`
 }
 
 // Render returns the response for a page component, such as Users/Show,
@@ -105,6 +107,9 @@ func (st *state) page(r *web.Request, component string, props Props) (*page, err
 		if s.Pull(clearHistoryKey) != nil {
 			p.ClearHistory = true
 		}
+		if s.Pull(preserveFragmentKey) != nil {
+			p.PreserveFragment = true
+		}
 		if flashed, ok := session.Value[map[string]any](s, flashKey); ok && len(flashed) > 0 {
 			s.Forget(flashKey)
 			p.Flash = flashed
@@ -137,6 +142,10 @@ type Root struct {
 	// Body is the element that Inertia's client renders the page in, with
 	// the page's data.
 	Body template.HTML
+	// Data is the data that the handler passed to [ViewData], for this
+	// response's root view only, such as {{.Data.theme}}. The page doesn't
+	// receive it.
+	Data map[string]any
 }
 
 // rootView renders the root view around the encoded page.
@@ -152,7 +161,7 @@ func (st *state) rootView(r *web.Request, component string, encoded []byte) ([]b
 	}
 	tags = append(tags, foreign(tags, rendered)...)
 
-	return view.Render(r, cmp.Or(st.view, "app"), Root{Component: component, Head: template.HTML(strings.Join(tags, "\n")), Body: template.HTML(body)})
+	return view.Render(r, cmp.Or(st.view, "app"), Root{Component: component, Head: template.HTML(strings.Join(tags, "\n")), Body: template.HTML(body), Data: st.viewData})
 }
 
 // inertiaKey matches the data-inertia attribute in an element's opening tag.
@@ -222,6 +231,32 @@ func EncryptHistory(r *web.Request) {
 		panic(err)
 	}
 	st.encrypt = true
+}
+
+// ViewData passes a value to the root view of the page this request
+// renders, as the root's Data, and not to the page itself, such as a
+// theme for the html element's class:
+//
+//	inertia.ViewData(r, "theme", "dark")
+//
+//	return inertia.Render("Dashboard", inertia.Props{})
+//
+// An Inertia visit receives no root view, so it ignores the data. It
+// panics on a route without the [Middleware].
+func ViewData(r *web.Request, key string, value any) {
+	st, err := from(r)
+	if err != nil {
+		panic(err)
+	}
+	st.viewData[key] = value
+}
+
+// PreserveFragment makes the client carry the fragment of the URL the
+// visitor asked for, such as #install, over to the URL that this request
+// redirects to. A browser doesn't send the fragment, so only the client
+// knows it. It needs the route to have a session.
+func PreserveFragment(r *web.Request) {
+	r.Session().Flash(preserveFragmentKey, true)
 }
 
 // ClearHistory makes the next page the visitor sees discard the encrypted

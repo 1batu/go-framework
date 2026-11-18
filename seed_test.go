@@ -185,3 +185,52 @@ func TestDBSeedRunsAPackagesSeedersFirstUnlessTheApplicationReplacesThem(t *test
 		t.Errorf("db:seed wrote the users %v, want the package's plans, then the application's admins", names)
 	}
 }
+
+func TestACalledSeederRunsOnceInEachRun(t *testing.T) {
+	seeders := []Seeder{
+		{Name: "admins", Run: insertUser("Taylor")},
+		{Name: "members", Run: func(ctx context.Context) error {
+			if err := CallSeeder(ctx, "admins"); err != nil {
+				return err
+			}
+			return insertUser("Abigail")(ctx)
+		}},
+		{Name: "guests", Run: func(ctx context.Context) error {
+			if err := CallSeeder(ctx, "members"); err != nil {
+				return err
+			}
+			return CallSeeder(ctx, "visitors")
+		}},
+	}
+	app := seedingApp(t, t.TempDir(), config.Local, seeders)
+	if _, _, err := runCommand(t, app, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+
+	_, stderr, err := runCommand(t, app, "db:seed", "members")
+	if want := "Seeding `members`...\nSeeding `admins`...\nDatabase seeded.\n"; err != nil || stderr != want {
+		t.Errorf("db:seed members printed %q with error %v, want %q", stderr, err, want)
+	}
+	if names := userNames(t, app.Context(t.Context())); strings.Join(names, ",") != "Taylor,Abigail" {
+		t.Errorf("db:seed members wrote the users %v, want Taylor then Abigail", names)
+	}
+
+	ctx := app.Context(t.Context())
+	if _, err := db.Table("users").Delete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err = app.Seed(ctx, "admins", "members", "guests")
+	if want := "seeding `guests`: the application has no seeder named `visitors`; its seeders are `admins`, `members`, `guests`"; err == nil || err.Error() != want {
+		t.Errorf("Seed returned %v, want %q", err, want)
+	}
+	if names := userNames(t, ctx); strings.Join(names, ",") != "Taylor,Abigail" {
+		t.Errorf("the run wrote the users %v, want each seeder's user once", names)
+	}
+
+	defer func() {
+		if message, _ := recover().(string); !strings.HasPrefix(message, "laravel.CallSeeder needs a seeding run's context") {
+			t.Errorf("CallSeeder outside a run panicked with %q", message)
+		}
+	}()
+	_ = CallSeeder(ctx, "admins")
+}

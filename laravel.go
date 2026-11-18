@@ -51,6 +51,8 @@ import (
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/slack"
+	"github.com/laravel/go-framework/sms"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
 )
@@ -122,9 +124,26 @@ type Options struct {
 	// duration. A request whose client left before the response was ready
 	// shows nginx's status 499, which no client receives.
 	Logger *slog.Logger
+	// LogHandler sends the application's log records through a handler of
+	// your own, alongside the channels or Logger, such as one that sends
+	// errors to a tracker. It receives the application's handler, and
+	// returns the handler that receives every record first, which passes
+	// each on to next:
+	//
+	//	LogHandler: func(next slog.Handler, env *config.Env) (slog.Handler, error) {
+	//		return slog.NewMultiHandler(next, web.LogHandler(tracker.Handler(slog.LevelError))), nil
+	//	},
+	//
+	// It runs once, before the application's services are built, and
+	// receives the records before the handlers that packages add. An
+	// error stops the application from starting.
+	LogHandler func(next slog.Handler, env *config.Env) (slog.Handler, error)
 	// Drivers are the database drivers the application may connect with,
 	// such as postgres.Driver. DATABASE_URL's scheme picks one.
 	Drivers []db.Driver
+	// QueryListener is called after each query that runs without an
+	// error, on every database connection, such as to log slow queries.
+	QueryListener db.Listener
 	// Cache is the store the cache keeps its values in, such as a store of
 	// your own. Nil uses the store that CACHE_STORE names.
 	Cache cache.Store
@@ -174,6 +193,19 @@ type Options struct {
 	// mailer, such as a mailtest.Fake that records them. Nil sends through
 	// the mailer that MAIL_MAILER names.
 	Mail mail.Transport
+	// SMS is the sender that sends every text message, in place of every
+	// sender, such as an smstest.Fake that records them. Nil sends through
+	// the sender that SMS_SENDER names.
+	SMS sms.Sender
+	// Slack records every Slack message in place of posting it, as
+	// slacktest.Fake does in tests. Nil posts them.
+	Slack slack.Recorder
+	// SlackActions are a value of each action type that the application's
+	// Slack buttons and menus run, such as actions.Refund{}, so
+	// slack.Interactions and the queue worker can find an action by its
+	// name. Packages add theirs with [Registrar.SlackActions]. See
+	// [slack.Action].
+	SlackActions []slack.Action
 	// Jobs are a value of each job and callback type the application
 	// dispatches, such as jobs.ProcessPodcast{}, so a worker can find a
 	// job's type by its name. The skeleton lists them in jobs.All.
@@ -307,23 +339,32 @@ func New(options Options) (*App, error) {
 	if logger == nil {
 		logger, logs, loggerErr = newLogger(cfg)
 	}
+	logger = packages.logger(logger)
+	if options.LogHandler != nil && prepareErr == nil {
+		handler, err := options.LogHandler(logger.Handler(), env)
+		if err != nil {
+			loggerErr = errors.Join(loggerErr, fmt.Errorf("laravel: Options.LogHandler: %w", err))
+		} else {
+			logger = slog.New(handler)
+		}
+	}
 
 	conn, dbErr := options.DB, error(nil)
 	if conn == nil && cfg.Database.URL != "" {
-		if conn, dbErr = openDatabase(cfg, logger, options.Drivers); dbErr != nil {
+		if conn, dbErr = openDatabase(cfg, logger, options.Drivers, options.QueryListener); dbErr != nil {
 			conn = db.Unavailable(dbErr)
 		}
 	}
 
-	connections, connectionsErr := openConnections(cfg, logger, options.Drivers)
+	connections, connectionsErr := openConnections(cfg, logger, options.Drivers, options.QueryListener)
 
 	cacheConn, cacheConnErr := storeConnection(conn, connections, "DB_CACHE_CONNECTION", cfg.Cache.Connection)
 	redisConnections := redis.New(cfg.Redis)
-	appCache, cacheErr := cacheStore(cfg, cacheConn, redisConnections, options.Cache)
+	appCache, cacheErr := cacheStore(cfg, cacheConn, redisConnections, packages.cacheStores, options.Cache)
 	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
-	m, sessionsErr := newMiddleware(cfg, sessionConn, redisConnections, packages.middleware, options.Middleware)
+	m, sessionsErr := newMiddleware(cfg, sessionConn, redisConnections, packages.sessionStores, packages.middleware, options.Middleware)
 	featureConn, featureConnErr := storeConnection(conn, connections, "DB_FEATURE_CONNECTION", cfg.Features.Connection)
-	appFeatures, featuresErr := newFeatures(cfg, featureConn, slices.Concat(packages.features, options.Features), options.FeatureStore)
+	appFeatures, featuresErr := newFeatures(cfg, featureConn, slices.Concat(packages.features, options.Features), packages.featureStores, options.FeatureStore)
 	disks, storageErr := storage.New(cfg.Filesystems, cfg.App.BasePath, logger)
 	if conn == nil {
 		conn = db.Unavailable(errNoDatabase)
@@ -395,14 +436,16 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
 	namespaces := viewNamespaces(packages.views)
-	appViews, viewsErr := newViews(cfg, namespaces, options)
+	appViews, viewsErr := newViews(cfg, namespaces, packages.viewFuncs, options)
 	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)
+	texter, smsErr := newTexter(cfg, logger, app, options)
+	bot, slackErr := slack.New(slack.Options{Recorder: options.Slack, Actions: slices.Concat(packages.slackActions, options.SlackActions), Queue: app.queueSlackAction, Logger: logger})
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
-		Channels: slices.Concat(packages.notificationChannels, options.NotificationChannels),
+		Channels: slices.Concat([]notification.Channel{sms.Channel.OnConnection(cfg.SMS.QueueConnection).OnQueue(cfg.SMS.Queue), slack.Channel}, packages.notificationChannels, options.NotificationChannels),
 		Recorder: options.Notifications,
 		Queue:    app.queueNotification,
 	})
@@ -412,7 +455,7 @@ func New(options Options) (*App, error) {
 	}
 	ticks := slices.Concat(packages.ticks, options.Ticks)
 	ticksErr := checkTicks(ticks)
-	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -448,6 +491,8 @@ func New(options Options) (*App, error) {
 			Broadcast: broadcaster,
 			Storage:   disks,
 			Mailer:    mailer,
+			SMS:       texter,
+			Slack:     bot,
 			Queue:     jobQueue,
 			Notifier:  notifier,
 			HTTP:      httpClient,
@@ -578,7 +623,7 @@ func ServicesOf[T any](ctx context.Context) T {
 var errNoDatabase = errors.New("laravel: the application has no database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel")
 
 // openDatabase opens the database DATABASE_URL names.
-func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) (*db.DB, error) {
+func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver, listener db.Listener) (*db.DB, error) {
 	return db.Open(db.Config{
 		URL:            cfg.Database.URL,
 		BasePath:       cfg.App.BasePath,
@@ -586,13 +631,14 @@ func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) 
 		ReadHosts:      cfg.Database.ReadHosts,
 		Sticky:         cfg.Database.Sticky,
 		Logger:         logger,
+		Listener:       listener,
 	}, drivers...)
 }
 
 // openConnections opens the named connections in config.Database.Connections.
 // Like the default database, a connection doesn't connect until its first
 // query.
-func openConnections(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) (map[string]*db.DB, error) {
+func openConnections(cfg *config.Config, logger *slog.Logger, drivers []db.Driver, listener db.Listener) (map[string]*db.DB, error) {
 	connections := map[string]*db.DB{}
 	var errs []error
 	for name, connection := range cfg.Database.Connections {
@@ -608,6 +654,7 @@ func openConnections(cfg *config.Config, logger *slog.Logger, drivers []db.Drive
 			ReadHosts:      connection.ReadHosts,
 			Sticky:         connection.Sticky,
 			Logger:         logger,
+			Listener:       listener,
 		}, drivers...)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("the database connection %s: %w", name, err))
@@ -678,8 +725,24 @@ func prepare(options Options, root string) (*config.Config, *config.Env, *Regist
 	if env != nil {
 		envErr = env.Err()
 	}
+	defaultErr := useDefaultConnection(&own.Database)
 
-	return &own, env, packages, errors.Join(envErr, packagesErr)
+	return &own, env, packages, errors.Join(envErr, packagesErr, defaultErr)
+}
+
+// useDefaultConnection makes the connection that DB_CONNECTION names the
+// default database, in place of DATABASE_URL's.
+func useDefaultConnection(database *config.Database) error {
+	if database.Default == "" {
+		return nil
+	}
+	connection, ok := database.Connections[database.Default]
+	if !ok {
+		return fmt.Errorf("laravel: DB_CONNECTION is set to %q, which isn't a connection in config.Database.Connections", database.Default)
+	}
+	database.URL, database.MaxConnections, database.ReadHosts, database.Sticky = connection.URL, connection.MaxConnections, connection.ReadHosts, connection.Sticky
+
+	return nil
 }
 
 // Middleware is the middleware an application runs, apart from what its
@@ -722,8 +785,8 @@ func (m *Middleware) Remove(middleware ...web.Middleware) {
 
 // newMiddleware returns Laravel's default middleware as the packages, then
 // the Middleware option, change it.
-func newMiddleware(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages []func(m *Middleware), change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
-	store, err := sessionStore(cfg, conn, redisConnections)
+func newMiddleware(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, sessionStores map[string]session.Store, packages []func(m *Middleware), change func(m *Middleware, cfg *config.Config)) (*Middleware, error) {
+	store, err := sessionStore(cfg, conn, redisConnections, sessionStores)
 	m := &Middleware{
 		Global: web.Stack{
 			middleware.TrustHosts{},
@@ -772,14 +835,14 @@ func storeConnection(conn *db.DB, connections map[string]*db.DB, variable, name 
 }
 
 // cacheStore returns the cache with the application's own store, or else
-// the store CACHE_STORE names. A nil conn means the application has no
-// database.
-func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, own cache.Store) (*cache.Cache, error) {
+// the store CACHE_STORE names, which may be one of packages. A nil conn
+// means the application has no database.
+func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]cache.Store, own cache.Store) (*cache.Cache, error) {
 	if own != nil {
 		return cache.New(own, cfg.Cache.Prefix), nil
 	}
 	if cfg.Cache.Store != "failover" {
-		store, err := namedCacheStore(cfg, conn, redisConnections, cfg.Cache.Store, "CACHE_STORE is set to")
+		store, err := namedCacheStore(cfg, conn, redisConnections, packages, cfg.Cache.Store, "CACHE_STORE is set to")
 		return cache.New(store, cfg.Cache.Prefix), err
 	}
 
@@ -789,7 +852,7 @@ func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connect
 	var stores []cache.Store
 	var errs []error
 	for _, name := range cfg.Cache.FailoverStores {
-		store, err := namedCacheStore(cfg, conn, redisConnections, name, "CACHE_FAILOVER_STORES lists")
+		store, err := namedCacheStore(cfg, conn, redisConnections, packages, name, "CACHE_FAILOVER_STORES lists")
 		stores = append(stores, store)
 		errs = append(errs, err)
 	}
@@ -802,8 +865,10 @@ func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connect
 
 // namedCacheStore returns the store called name. Setting says where the
 // name came from, such as "CACHE_STORE is set to", for the error.
-func namedCacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, name, setting string) (cache.Store, error) {
+func namedCacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]cache.Store, name, setting string) (cache.Store, error) {
 	switch {
+	case packages[name] != nil:
+		return packages[name], nil
 	case name == "memory":
 		return cache.NewMemoryStore(), nil
 	case name == "database" && conn == nil:
@@ -821,16 +886,18 @@ func namedCacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Co
 	case name == "discard":
 		return cache.DiscardStore{}, nil
 	default:
-		return nil, fmt.Errorf("laravel: %s %q, which isn't a cache store: use memory, database, redis, failover, or discard, or set Options.Cache to a store of your own", setting, name)
+		return nil, fmt.Errorf("laravel: %s %q, which isn't a cache store: use %s, or set Options.Cache to a store of your own", setting, name, storeNames([]string{"memory", "database", "redis", "failover", "discard"}, packages))
 	}
 }
 
 // newFeatures returns the application's features, in its own store or else
-// the one FEATURE_STORE names. A nil conn means the application has no
-// database.
-func newFeatures(cfg *config.Config, conn *db.DB, flags []feature.Definition, store feature.Store) (*feature.Features, error) {
+// the one FEATURE_STORE names, which may be one of packages. A nil conn
+// means the application has no database.
+func newFeatures(cfg *config.Config, conn *db.DB, flags []feature.Definition, packages map[string]feature.Store, store feature.Store) (*feature.Features, error) {
 	switch name := cfg.Features.Store; {
 	case store != nil:
+	case packages[name] != nil:
+		store = packages[name]
 	case name == "memory" || name == "" && conn == nil:
 		store = feature.NewMemoryStore()
 	case name == "database" && conn == nil:
@@ -838,16 +905,19 @@ func newFeatures(cfg *config.Config, conn *db.DB, flags []feature.Definition, st
 	case name == "database" || name == "":
 		store = feature.NewDatabaseStore(conn, cfg.Features.Table)
 	default:
-		return nil, fmt.Errorf("laravel: FEATURE_STORE is set to %q, which isn't a feature store: use database or memory, or set Options.FeatureStore to a store of your own", name)
+		return nil, fmt.Errorf("laravel: FEATURE_STORE is set to %q, which isn't a feature store: use %s, or set Options.FeatureStore to a store of your own", name, storeNames([]string{"database", "memory"}, packages))
 	}
 
 	return feature.New(store, flags...)
 }
 
-// sessionStore returns the store SESSION_DRIVER names. Nil is the cookie
-// driver, which keeps each session in its own cookie. A nil conn means the
-// application has no database.
-func sessionStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections) (session.Store, error) {
+// sessionStore returns the store SESSION_DRIVER names, which may be one of
+// packages. Nil is the cookie driver, which keeps each session in its own
+// cookie. A nil conn means the application has no database.
+func sessionStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]session.Store) (session.Store, error) {
+	if store, ok := packages[cfg.Session.Driver]; ok {
+		return store, nil
+	}
 	switch driver := cfg.Session.Driver; driver {
 	case "cookie":
 		return nil, nil
@@ -871,7 +941,7 @@ func sessionStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Conne
 
 		return redis.NewSessionStore(client, cfg.Cache.Prefix, cfg.Session.Lifetime), nil
 	default:
-		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, database, redis, or memory, or replace the StartSession middleware with one that has your store", driver)
+		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use %s, or replace the StartSession middleware with one that has your store", driver, storeNames([]string{"cookie", "file", "database", "redis", "memory"}, packages))
 	}
 }
 

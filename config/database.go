@@ -19,6 +19,10 @@ type Database struct {
 	// written, from DB_STICKY, so it reads its own writes while the
 	// replicas catch up.
 	Sticky bool
+	// Default names the connection in Connections that is the default
+	// database, from DB_CONNECTION, in place of URL and the settings
+	// beside it. Empty means URL's database.
+	Default string
 	// Connections are the application's other databases, by name, which
 	// db.Connection(ctx, name) runs queries on. FromEnv leaves it empty, so
 	// the application fills it from the variables it chooses:
@@ -44,6 +48,7 @@ type Connection struct {
 
 func databaseFromEnv(env *Env) Database {
 	return Database{
+		Default:        env.String("DB_CONNECTION", ""),
 		URL:            env.String("DATABASE_URL", ""),
 		MaxConnections: Value(env, "DB_MAX_CONNECTIONS", 10, parseCount),
 		ReadHosts:      env.List("DB_READ_HOSTS"),

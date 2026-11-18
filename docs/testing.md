@@ -9,8 +9,10 @@
     - [Sending input](#sending-input)
     - [Cookies and sessions](#cookies-and-sessions)
     - [Following redirects](#following-redirects)
+    - [Redirecting back](#redirecting-back)
 - [Available assertions](#available-assertions)
 - [Testing JSON APIs](#testing-json-apis)
+    - [Fluent JSON assertions](#fluent-json-assertions)
 - [Testing errors](#testing-errors)
 - [Testing the database](#testing-the-database)
     - [Refreshing the database](#refreshing-the-database)
@@ -20,6 +22,7 @@
 - [Calling your code directly](#calling-your-code-directly)
 - [Replacing dependencies](#replacing-dependencies)
     - [Laravel's fakes](#laravels-fakes)
+- [Time travel](#time-travel)
 - [Testing without the application](#testing-without-the-application)
 
 <a name="introduction"></a>
@@ -162,6 +165,12 @@ client.WithHeader("X-Requested-With", "XMLHttpRequest").Get("/notifications").As
 
 The client sends `Sec-Fetch-Site: same-origin` with each request, as a browser does for your own pages, so its requests pass [CSRF protection](csrf.md#testing) without a token.
 
+Requests come from the address `192.0.2.1`. To send them from another IP address, such as when you test [trusted proxies](middleware.md#trusting-proxies) or [rate limits](rate-limiting.md#testing), use `WithIP`:
+
+```go
+client.WithIP("203.0.113.7").Get("/").AssertOK()
+```
+
 <a name="sending-input"></a>
 ### Sending input
 
@@ -202,6 +211,18 @@ client.Upload("/profile/avatar", url.Values{"caption": {"Me"}}, webtest.File{
 }).AssertRedirect("/profile")
 ```
 
+To test a size limit or an image upload without a file of your own, use `webtest.FakeFile(field, name, kilobytes)`, a file of that size, or `webtest.FakeImage(field, name, width, height)`, a PNG of those dimensions:
+
+```go
+client.Upload("/profile/avatar", nil, webtest.FakeImage("avatar", "avatar.png", 640, 480)).
+	AssertRedirect("/profile")
+
+client.Upload("/documents", nil, webtest.FakeFile("document", "report.pdf", 6000)).
+	AssertInvalid("document")
+```
+
+A fake file holds only zeros, so rules that check what a file contains, such as `rule.Image` and `rule.Mimes`, reject it.
+
 <a name="cookies-and-sessions"></a>
 ### Cookies and sessions
 
@@ -235,6 +256,32 @@ client.WithCookie("theme", "dark").Get("/settings").AssertSee("Dark mode")
 client.Post("/settings", url.Values{"theme": {"light"}}).AssertCookie("theme", "light")
 ```
 
+A client is one browser: all the clients you make from it with `WithHeader`, `From`, or `ActingAs` share its cookies, and so its session. To follow a second visitor, or the same user on a second device, call `NewBrowser`. It returns a client of the same application, with its database, clock, and fakes, and with a cookie jar of its own. This test checks that changing a password logs the user out on their other devices:
+
+```go
+func TestChangingThePasswordLogsOutOtherDevices(t *testing.T) {
+	client := tests.New(t, laraveltest.RefreshDatabase)
+	client.Create(factories.User, func(u *models.User) { u.Email = "taylor@laravel.com" })
+	login := url.Values{"email": {"taylor@laravel.com"}, "password": {"password"}}
+
+	laptop := client
+	laptop.Post("/login", login).AssertAuthenticated()
+	phone := client.NewBrowser()
+	phone.Post("/login", login).AssertAuthenticated()
+
+	laptop.Put("/settings/password", url.Values{
+		"current_password":      {"password"},
+		"password":              {"new-password"},
+		"password_confirmation": {"new-password"},
+	}).AssertValid()
+
+	laptop.Get("/dashboard").AssertOK()
+	phone.Get("/dashboard").AssertRedirect("/login")
+}
+```
+
+A second call to `tests.New` doesn't do the same: it builds another application, with another encryption key, database transaction, and clock.
+
 <a name="following-redirects"></a>
 ### Following redirects
 
@@ -253,9 +300,37 @@ The client follows redirects to paths on your application, and returns a redirec
 
 ```go
 client.WithoutRedirects().Post("/posts", form).
-	AssertStatus(http.StatusFound).
+	AssertFound().
 	AssertHeader("Location", "/posts/1")
 ```
+
+To check that a redirect goes to a named route, use `AssertRedirectToRoute` with the route's name and parameters, as [`urls.Route`](urls.md) takes them. `AssertRedirectToSignedRoute` also checks that the URL has a valid [signature](urls.md#signed-urls) that hasn't expired:
+
+```go
+client.Post("/posts", url.Values{"title": {"Hello"}}).AssertRedirectToRoute("posts.show", "post", 1)
+
+client.Post("/invitations", form).AssertRedirectToSignedRoute("invitations.accept", "invitation", 7)
+```
+
+<a name="redirecting-back"></a>
+### Redirecting back
+
+A form that fails validation sends the browser back to the page it came from, with the errors and the input it sent. The test client doesn't know which page that was until you tell it, so send the request `From` the page, then check the redirect with `AssertRedirectBackWithErrors`:
+
+```go
+func TestSignUpsNeedAValidEmail(t *testing.T) {
+	client := tests.New(t)
+
+	form := url.Values{"name": {"Taylor"}, "email": {"taylor"}, "password": {"secret123"}}
+
+	client.From("/sign-up").Post("/sign-up", form).
+		AssertRedirectBackWithErrors("email").
+		AssertSessionHasInput("email", "taylor").
+		AssertSessionMissingInput("password")
+}
+```
+
+`From` sets the request's `Referer` header. `AssertRedirectBack` checks only the redirect, and `AssertRedirectBackWithoutErrors` also checks that validation passed. `AssertSessionHasInput` checks the [old input](validation.md#errors-and-old-input) that the next page's form shows, and password fields are never flashed.
 
 <a name="available-assertions"></a>
 ## Available assertions
@@ -263,31 +338,45 @@ client.WithoutRedirects().Post("/posts", form).
 | Assertion | What it checks |
 | --- | --- |
 | `AssertStatus(status)` | The status code. |
-| `AssertOK()` | A `200`. |
-| `AssertCreated()` | A `201`. |
+| `AssertOK()`, `AssertCreated()`, `AssertAccepted()` | A `200`, `201`, or `202`. |
 | `AssertNoContent()` | A `204` with an empty body. |
-| `AssertUnauthorized()` | A `401`. |
-| `AssertForbidden()` | A `403`. |
-| `AssertNotFound()` | A `404`. |
+| `AssertSuccessful()`, `AssertClientError()`, `AssertServerError()` | Any `2xx`, `4xx`, or `5xx`. |
+| `AssertBadRequest()`, `AssertUnauthorized()`, `AssertPaymentRequired()`, `AssertForbidden()`, `AssertNotFound()` | A `400`, `401`, `402`, `403`, or `404`. |
+| `AssertMethodNotAllowed()`, `AssertNotAcceptable()`, `AssertRequestTimeout()`, `AssertConflict()`, `AssertGone()` | A `405`, `406`, `408`, `409`, or `410`. |
+| `AssertUnsupportedMediaType()`, `AssertUnprocessable()`, `AssertFailedDependency()`, `AssertTooManyRequests()` | A `415`, `422`, `424`, or `429`. |
+| `AssertInternalServerError()`, `AssertServiceUnavailable()` | A `500` or `503`. |
+| `AssertMovedPermanently()`, `AssertFound()`, `AssertNotModified()`, `AssertTemporaryRedirect()`, `AssertPermanentRedirect()` | A `301`, `302`, `304`, `307`, or `308`, which you see only [without following redirects](#following-redirects). |
+| `AssertRedirect(location)`, `AssertRedirectContains(text)` | That the request you sent redirected to the path or URL, or to a location that contains the text. |
+| `AssertRedirectToRoute(name, params...)`, `AssertRedirectToSignedRoute(name, params...)` | A redirect to the named route, or to a valid [signed URL](urls.md#signed-urls) of it. |
+| `AssertRedirectBack()`, `AssertRedirectBackWithErrors(fields...)`, `AssertRedirectBackWithoutErrors()` | A redirect to the page the request came [from](#redirecting-back). |
 | `AssertInvalid(fields...)` | Validation failed with an error for each field: a `422`, or a redirect that flashed the errors. |
 | `AssertInvalidMessage(field, text)` | A validation error for the field whose message contains the text. |
 | `AssertInvalidIn`, `AssertInvalidMessageIn`, `AssertValidIn` | The same checks, for a form that puts its errors in a [named bag](validation.md#pages-with-several-forms). |
 | `AssertValid(fields...)` | Validation passed, or none of the fields has an error. |
-| `AssertRedirect(location)` | That the request you sent redirected to the path or URL. |
-| `AssertHeader(key, value)` | A header's value. |
-| `AssertHeaderMissing(key)` | That the response doesn't have the header. |
-| `AssertSee(text)` | That the body contains the text, as written or as a template escapes it. |
-| `AssertDontSee(text)` | That the body doesn't contain the text, as written or escaped. |
+| `AssertHeader(key, value)`, `AssertHeaderContains(key, text)` | A header's value, or part of it. |
+| `AssertHeaderPresent(key)`, `AssertHeaderMissing(key)` | That the response has the header, or doesn't. |
+| `AssertDownload(name)` | That the response downloads a file with the name. |
+| `AssertSee(text)`, `AssertDontSee(text)` | That the body contains the text, or doesn't, as written or as a template escapes it. |
+| `AssertSeeInOrder(texts...)` | That the body contains the texts in order. |
+| `AssertSeeHTML(markup)`, `AssertDontSeeHTML(markup)` | That the body contains the markup exactly as written, or doesn't. |
 | `AssertRenders(name, data)` | That the body is the view with that data, rendered with the response's request. See [Testing views](views.md#testing-views). |
-| `AssertJSON(want)` | That the body is JSON equal to the value. |
-| `AssertJSONPath(path, want)` | The value at a dot path in the JSON body. |
+| `AssertViewIs(name)`, `AssertViewHas(path, want)` | The [view](views.md#testing-views) the response rendered, and its data. |
+| `AssertViewWhere(path, check)`, `AssertViewMissing(path)` | That a value of the view's data passes your check, or that the data has nothing at the path. |
+| `AssertJSON(want)` and the other JSON assertions | The JSON body, as [Testing JSON APIs](#testing-json-apis) describes. |
 | `AssertCookie(name, value)` | The value of a cookie that the response sets. |
+| `AssertCookiePresent(name)` | That the response sets the cookie, with any value. |
 | `AssertCookieExpired(name)` | That the response removes the cookie from the browser. |
 | `AssertCookieMissing(name)` | That the response neither sets nor removes the cookie. |
-| `AssertSessionHas(key, want)` | The value at a key in the session. |
-| `AssertSessionMissing(key)` | That the session has nothing at the key. |
+| `AssertSessionHas(key, want)`, `AssertSessionMissing(key)` | The value at a key in the session, or that it has nothing there. |
+| `AssertSessionPresent(key)`, `AssertSessionWhere(key, check)` | That the session has a value at the key, or one that passes your check. |
+| `AssertSessionHasInput(key, want)`, `AssertSessionMissingInput(key)` | The [old input](#redirecting-back) flashed for the next page. |
+| `AssertAuthenticated()`, `AssertAuthenticatedAs(&user)`, `AssertGuest()` | Who the session has [logged in](authentication.md#testing). |
+| `AssertError(target)`, `AssertErrorWhere(check)` | The [error](#testing-errors) the response was rendered from. |
+| `AssertReported(target)`, `AssertReportedWhere(check)`, `AssertNotReported(target)`, `AssertNothingReported()` | The errors the request reported. |
 
-To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, `AssertDeferred`, and `AssertFlash`. `Prop` decodes a prop for the test to use, as `JSON` decodes the body. To check a page's title, description, and social tags, use `AssertTitle`, `AssertMeta`, `AssertMetaMissing`, and `AssertLink`, which [Testing the head](head.md#testing-the-head) describes.
+The assertions with a `check` take a function whose argument's type is the one to read the value as, such as `func(items []int) bool`.
+
+To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, `AssertDeferred`, `AssertFlash`, and `AssertInertiaMatches`, which checks the props as [fluent JSON assertions](#fluent-json-assertions) do. `Prop` decodes a prop for the test to use, as `JSON` decodes the body, and `Flash` decodes the page's flash data. To check a page's title, description, and social tags, use `AssertTitle`, `AssertMeta`, `AssertMetaMissing`, and `AssertLink`, which [Testing the head](head.md#testing-the-head) describes.
 
 The response also carries the request as your application saw it, in its `Request` field. Use it to check what no assertion covers, such as which route answered:
 
@@ -322,21 +411,50 @@ func TestAUserCanBeCreatedThroughTheAPI(t *testing.T) {
 }
 ```
 
-`AssertJSON` compares the whole body with a value, and reports the difference between the two when they don't match. The order of an object's keys doesn't matter:
+`AssertJSON` checks that the body contains a value. The body may have keys the value doesn't mention, and a list may have more items after the ones you give, so a response that gains a field, such as a timestamp, still passes. The order of an object's keys doesn't matter:
 
 ```go
-client.GetJSON("/api/users/1").AssertOK().AssertJSON(map[string]any{
-	"data": map[string]any{"id": 1, "name": "Taylor", "email": "taylor@laravel.com"},
+client.GetJSON("/api/users").AssertOK().AssertJSON(map[string]any{
+	"data": []any{map[string]any{"name": "Taylor"}, map[string]any{"name": "Abigail"}},
 })
 ```
 
-`AssertJSONPath` checks one value and ignores the rest of the body, which suits a response with fields that change, such as timestamps. The path's segments are object keys and list indexes, joined by dots, so `0.name` reads the first item's name from a body that is a list:
+A failure names where the JSON first differs, such as `data.1.name`. To check the whole body, with no other keys or items, use `AssertExactJSON`. `AssertSimilarJSON` is the same, but accepts lists in any order.
+
+`AssertJSONPath` checks one value and ignores the rest of the body. The path's segments are object keys and list indexes, joined by dots, so `0.name` reads the first item's name from a body that is a list. `AssertJSONCount` counts the items of the list or object at a path, and the path `""` counts the body itself:
 
 ```go
 client.GetJSON("/api/users").AssertOK().
 	AssertJSONPath("data.0.name", "Taylor").
-	AssertJSONPath("meta.total", 2)
+	AssertJSONCount("data", 2)
 ```
+
+To check a value with your own code, use `AssertJSONPathWhere`, whose function's argument type is the type to read the value as. To check that a path has no value, use `AssertJSONMissingPath`:
+
+```go
+client.GetJSON("/api/users").AssertOK().
+	AssertJSONPathWhere("meta.total", func(total int) bool { return total >= 2 }).
+	AssertJSONMissingPath("data.0.password")
+```
+
+`AssertJSON` matches from the top of the body. To find a value anywhere in it, such as one user in a list, use `AssertJSONFragment`. `AssertJSONMissing` checks that the value appears nowhere:
+
+```go
+client.GetJSON("/api/users").AssertOK().
+	AssertJSONFragment(map[string]any{"name": "Taylor", "role": "admin"}).
+	AssertJSONMissing(map[string]any{"name": "Jess"})
+```
+
+To check the shape of a response without its values, use `AssertJSONStructure`. A list names keys, a map names keys with the structure of their values, and the key `*` gives the structure of every item in a list:
+
+```go
+client.GetJSON("/api/users").AssertOK().AssertJSONStructure(map[string]any{
+	"data": map[string]any{"*": []any{"id", "name", map[string]any{"team": []any{"id", "name"}}}},
+	"meta": []any{"total"},
+})
+```
+
+`AssertExactJSONStructure` also fails when the body has a key the structure doesn't name.
 
 To work with the body as your own type, decode it with `JSON`, which fails the test when the body isn't valid JSON for that type. A field matches the key with exactly its name, so give each field a `json` tag:
 
@@ -360,6 +478,59 @@ client.PostJSON("/api/users", map[string]any{"name": ""}).
 	AssertInvalid("name", "email").
 	AssertInvalidMessage("email", "The email field is required.")
 ```
+
+<a name="fluent-json-assertions"></a>
+### Fluent JSON assertions
+
+An API response often grows a field nobody meant to send, such as a password hash. `AssertJSONMatches` gives a function of yours the body as a `*webtest.JSON`, and fails unless the function checks every key, so a new key fails your test until you check it:
+
+```go
+package feature_test
+
+import (
+	"testing"
+
+	"github.com/laravel/go-framework/webtest"
+
+	"app/tests"
+)
+
+func TestUsersAreShownWithoutTheirPassword(t *testing.T) {
+	client := tests.New(t)
+
+	client.GetJSON("/api/users/1").AssertJSONMatches(func(j *webtest.JSON) {
+		j.Equals("id", 1).
+			Equals("name", "Taylor").
+			Missing("password").
+			Scope("team", func(team *webtest.JSON) { team.Has("id").Etc() })
+	})
+}
+```
+
+`Scope` checks the object or list at a path, with paths that start there, and the same rule applies inside it. Call `Etc` to allow the keys you don't check. For a list, `First` checks its first item and `Each` checks every item:
+
+```go
+client.GetJSON("/api/users").AssertJSONMatches(func(j *webtest.JSON) {
+	j.Count("data", 2).
+		First("data", func(user *webtest.JSON) { user.Equals("name", "Taylor").Etc() }).
+		Each("data", func(user *webtest.JSON) {
+			user.Where("id", func(id int) bool { return id > 0 }).Missing("password").Etc()
+		}).
+		Etc()
+})
+```
+
+| Method | What it checks |
+| --- | --- |
+| `Has(path)`, `HasAny(paths...)`, `Missing(path)` | That a path has a value, that one of the paths does, or that it has none. |
+| `Equals(path, want)` | The value at a path. |
+| `Where(path, check)` | That the value at a path passes your check, read as the function's argument type. |
+| `Contains(path, item)` | That a list or object has the item. |
+| `Count(path, n)`, `CountBetween(path, least, most)` | How many items a list or object has. |
+| `Scope(path, check)`, `First(path, check)`, `Each(path, check)` | The value at a path, a list's first item, or each item, with a function of its own. |
+| `Etc()` | Nothing: it allows the keys the function doesn't check. |
+
+`AssertInertiaMatches` checks an [Inertia page's](inertia.md#testing-pages) props with the same methods.
 
 <a name="testing-errors"></a>
 ## Testing errors
@@ -527,6 +698,7 @@ client.AssertDatabaseCount("posts", 1)
 | `AssertDatabaseHas(table, values)` | That a row has all the given column values |
 | `AssertDatabaseMissing(table, values)` | That no row has all the given column values |
 | `AssertDatabaseCount(table, count)` | That the table has exactly `count` rows |
+| `AssertDatabaseEmpty(table)` | That the table has no rows |
 | `AssertModelExists(&model)` | That the model's row exists, found by its ID |
 | `AssertModelMissing(&model)` | That the model's row doesn't exist |
 
@@ -683,6 +855,8 @@ func TestPlacingAnOrder(t *testing.T) {
 | --- | --- | --- |
 | `mailtest.New(t)` | Each email | [Mail](mail.md#testing) |
 | `notificationtest.New(t)` | Each notification | [Notifications](notifications.md#testing) |
+| `smstest.New(t)` | Each text message | [SMS](sms.md#testing) |
+| `slacktest.New(t)` | Each Slack message, and each response of a Slack action | [Slack](slack.md#testing) |
 | `eventtest.New(t)` | Each event, in place of running its listeners | [Events](events.md#testing-events) |
 | `queuetest.New(t)` | Each dispatched job | [Queues](queues.md#faking-the-queue) |
 | `broadcasttest.New(t)` | Each broadcast | [Broadcasting](broadcasting.md#testing) |
@@ -690,6 +864,52 @@ func TestPlacingAnOrder(t *testing.T) {
 | `processtest.New(t)` | Each process the application runs, which it answers with a fake result | [Processes](processes.md#testing) |
 
 Two more options fake what a request reads rather than what it sends. `laraveltest.FakeDisk` replaces [storage disks](filesystem.md#testing) with temporary directories, and `laraveltest.FakeFeature` pins a [feature flag](feature-flags.md#testing) to a value.
+
+<a name="time-travel"></a>
+## Time travel
+
+To test what happens later, such as an invitation expiring, move your application's time forward instead of waiting. Say your invitation links work for a day:
+
+```go
+package feature_test
+
+import (
+	"testing"
+	"time"
+
+	"app/tests"
+)
+
+func TestInvitationsExpireAfterADay(t *testing.T) {
+	client := tests.New(t)
+
+	var invitation struct {
+		Link string `json:"link"`
+	}
+	client.PostJSON("/invitations", nil).AssertCreated().JSON(&invitation)
+
+	client.Travel(25 * time.Hour)
+
+	client.Get(invitation.Link).AssertForbidden()
+}
+```
+
+`Travel` moves the time forward by a `time.Duration`. After it travels, the application's time stands still until you call `TravelBack`. Each method returns the client, so you may chain a request after it. You may also call these methods:
+
+- `TravelTo(t)` travels to a `time.Time`. For a month or a year, add it to the current time, as in `client.TravelTo(date.Now(client.Context()).AddDate(0, 1, 0))`.
+- `Freeze()` stops time where it is.
+- `FreezeSecond()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
+- `TravelBack()` returns to the present.
+
+Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), [password reset links](passwords.md), delayed jobs and their [`RetryFor`](queues.md#job-options), model timestamps, and the minute that [`schedule:run`](scheduling.md#testing) runs the tasks of. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with `date.Now(ctx)`, not `time.Now()`, so tests can move it. `date.Today(ctx)` returns the start of the current day:
+
+```go
+import "github.com/laravel/go-framework/date"
+
+if invitation.ExpiresAt.Before(date.Now(r)) {
+	return web.Abort(http.StatusForbidden)
+}
+```
 
 <a name="testing-without-the-application"></a>
 ## Testing without the application

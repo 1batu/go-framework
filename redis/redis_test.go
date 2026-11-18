@@ -99,7 +99,7 @@ func TestHandlersCommandsAndTestsShareAConnectionsClient(t *testing.T) {
 	if views, err := first.Get(ctx, key).Int(); views != 2 || err != nil {
 		t.Errorf("the test's client read %d views (%v), want the handler's and the command's 2", views, err)
 	}
-	if db := redis.Connection(ctx, "cache").Options().DB; db != cacheDB {
+	if db := redis.Connection(ctx, "cache").(*goredis.Client).Options().DB; db != cacheDB {
 		t.Errorf("the cache connection selects database %d, want %d", db, cacheDB)
 	}
 
@@ -289,6 +289,73 @@ func TestSettingsThatNameAnUnknownRedisConnectionStopTheApplication(t *testing.T
 	}
 }
 
+func TestAddingAConnectionAtRuntime(t *testing.T) {
+	cfg := testConfig(t)
+	ctx := laraveltest.New(t, laravel.Options{Config: cfg}).Context()
+	key := cfg.Cache.Prefix + "runtime"
+	before := redis.Connection(ctx, "default")
+
+	redis.From(ctx).Add("reports", config.RedisConnection{URL: cfg.Redis.Connections["default"].URL, DB: cacheDB})
+	redis.From(ctx).Add("default", config.RedisConnection{URL: cfg.Redis.Connections["default"].URL, DB: cacheDB})
+
+	if err := redis.Connection(ctx, "reports").Set(ctx, key, "seen", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if value, err := redis.Connection(ctx, "default").Get(ctx, key).Result(); value != "seen" || err != nil {
+		t.Errorf("the replaced default connection read %q (%v), want the reports database's value", value, err)
+	}
+	if err := before.Get(ctx, key).Err(); err != redis.Nil {
+		t.Errorf("the client from before Add read %v, want its own database, which lacks the key", err)
+	}
+	if redis.Connection(ctx, "default") == before {
+		t.Error("Connection returned the replaced client after Add")
+	}
+}
+
+func TestAClusterConnectionFindsItsNodes(t *testing.T) {
+	url := os.Getenv("OMEGA_TEST_REDIS_CLUSTER_URL")
+	if url == "" {
+		t.Skip("OMEGA_TEST_REDIS_CLUSTER_URL isn't set")
+	}
+	cfg := laraveltest.Config()
+	cfg.Redis.Connections["cache"] = config.RedisConnection{Cluster: []string{url, url}}
+	cfg.Cache.Store = "redis"
+	cfg.Cache.RedisLockConnection = "cache"
+	cfg.Cache.Prefix = "redistest_cluster_"
+	ctx := laraveltest.New(t, laravel.Options{Config: cfg}).Context()
+
+	client := redis.Connection(ctx, "cache")
+	if _, ok := client.(*goredis.ClusterClient); !ok {
+		t.Fatalf("the connection's client is a %T, want a cluster client", client)
+	}
+	if err := cache.Put(ctx, "plan", "pro", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if plan, _, err := cache.Get[string](ctx, "plan"); plan != "pro" || err != nil {
+		t.Errorf("the cluster cache returned %q (%v), want pro", plan, err)
+	}
+	if err := cache.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := client.Exists(ctx, "redistest_cluster_plan").Result(); exists != 0 || err != nil {
+		t.Errorf("after a flush the key exists %d times (%v), want 0", exists, err)
+	}
+}
+
+func TestAClusterNeedsItsOwnSettings(t *testing.T) {
+	for want, server := range map[string]config.RedisConnection{
+		"sets both URL and Cluster":        {URL: "redis://127.0.0.1:6379", Cluster: []string{"redis://127.0.0.1:7000"}},
+		"a cluster has only database 0":    {Cluster: []string{"redis://127.0.0.1:7000"}, DB: 2},
+		"the connection sessions: redis: ": {Cluster: []string{"bogus://127.0.0.1:7000"}},
+	} {
+		connections := redis.New(config.Redis{})
+		connections.Add("sessions", server)
+		if _, err := connections.Client("sessions"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Client returned %v, want an error containing %q", err, want)
+		}
+	}
+}
+
 var ran struct {
 	sync.Mutex
 	notes map[string][]string
@@ -342,4 +409,37 @@ func TestTheWorkerRunsTheJobsOnARedisQueue(t *testing.T) {
 	}
 
 	client.Command("queue:clear redis").AssertSuccessful().AssertErrorOutputContains("1 job cleared from `redis:" + redisQueue.Queue + "`.")
+}
+
+func TestAddingTheSameSettingsAgainKeepsTheClient(t *testing.T) {
+	connections := redis.New(config.Redis{})
+	t.Cleanup(func() { _ = connections.Close() })
+	for name, settings := range map[string]config.RedisConnection{
+		"server":  {URL: "redis://127.0.0.1:6379", DB: 3},
+		"cluster": {Cluster: []string{"redis://127.0.0.1:7000", "redis://127.0.0.1:7001"}},
+	} {
+		connections.Add(name, settings)
+		first, err := connections.Client(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// A request that adds the connection it needs, as each request for
+		// a team might, mustn't open another pool each time.
+		connections.Add(name, settings)
+		if again, _ := connections.Client(name); again != first {
+			t.Errorf("%s: adding the same settings again replaced the client", name)
+		}
+
+		settings.Cluster = slices.Clone(settings.Cluster)
+		settings.DB, settings.Cluster = 0, append(settings.Cluster, "redis://127.0.0.1:7002")
+		if settings.URL != "" {
+			settings.Cluster = nil
+			settings.DB = 4
+		}
+		connections.Add(name, settings)
+		if changed, _ := connections.Client(name); changed == first {
+			t.Errorf("%s: adding new settings kept the old client", name)
+		}
+	}
 }

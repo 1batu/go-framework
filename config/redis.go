@@ -12,7 +12,8 @@ type Redis struct {
 	Connections map[string]RedisConnection
 }
 
-// A RedisConnection is a Redis server, and the database on it.
+// A RedisConnection is a Redis server, and the database on it, or a Redis
+// Cluster.
 type RedisConnection struct {
 	// URL is the server, such as redis://user:secret@redis.internal:6379,
 	// rediss:// for TLS, or unix:///run/redis.sock. Its query may set the
@@ -21,6 +22,11 @@ type RedisConnection struct {
 	// DB is the database number. A database in the URL, such as the 2 in
 	// redis://redis.internal:6379/2, wins over it.
 	DB int
+	// Cluster lists some of a Redis Cluster's nodes, in place of URL, such
+	// as redis://10.0.0.1:6379 and redis://10.0.0.2:6379. The client
+	// discovers the others. The first node's credentials and query apply
+	// to every node. A cluster has only database 0, so leave DB at zero.
+	Cluster []string
 }
 
 func redisFromEnv(env *Env) Redis {

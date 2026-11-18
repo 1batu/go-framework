@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,8 +33,11 @@ import (
 type Query struct {
 	// db is the connection from On, or nil for the connection of the ctx
 	// that runs the query.
-	db       *DB
-	table    string
+	db    *DB
+	table string
+	// from is the subquery that TableSub reads from, under the alias in
+	// table, or nil for the table itself.
+	from     fragment
 	distinct bool
 	columns  []fragment
 	joins    []fragment
@@ -67,7 +71,9 @@ type fragment func(conn *DB) (Expr, error)
 
 // fixed returns a fragment that's the same SQL on every dialect.
 func fixed(sql string, args ...any) fragment {
-	return func(*DB) (Expr, error) { return Expr{SQL: sql, Args: args}, nil }
+	expr := expanded(sql, args)
+
+	return func(*DB) (Expr, error) { return expr, expr.err }
 }
 
 // quoted returns a fragment that's an identifier, quoted for the dialect,
@@ -94,13 +100,18 @@ type order struct {
 type Expr struct {
 	SQL  string
 	Args []any
+	// err is why the expression can't be written, such as an empty [In].
+	err error
 }
 
 // Raw returns raw SQL to use as a column, a condition, or a value:
 //
 //	db.Table("posts").Update(ctx, db.Values{"views": db.Raw("views + ?", 1)})
+//
+// An argument that's an Expr itself, such as one from [In], writes its SQL
+// in place of its ?.
 func Raw(sql string, args ...any) Expr {
-	return Expr{SQL: sql, Args: args}
+	return expanded(sql, args)
 }
 
 // Values are a row's columns and their values, for inserts and updates. A
@@ -166,6 +177,15 @@ func (q *Query) Select(columns ...string) *Query {
 	return c
 }
 
+// Reselect replaces the columns the query reads with columns, as [Query.Select]
+// names them, such as to read one column of a query that reads them all.
+func (q *Query) Reselect(columns ...string) *Query {
+	c := q.clone()
+	c.columns = nil
+
+	return c.Select(columns...)
+}
+
 // SelectRaw adds a raw column, such as "count(*) as total".
 func (q *Query) SelectRaw(sql string, args ...any) *Query {
 	c := q.clone()
@@ -174,12 +194,44 @@ func (q *Query) SelectRaw(sql string, args ...any) *Query {
 	return c
 }
 
-// Distinct reads each distinct row once.
+// Distinct reads each distinct row once. PostgreSQL can't compare json
+// columns, so a query that reads one fails there: use jsonb columns.
 func (q *Query) Distinct() *Query {
 	c := q.clone()
 	c.distinct = true
 
 	return c
+}
+
+// SelectSub adds a column that's the value of a subquery, under alias:
+//
+//	posts := db.Table("posts").SelectRaw("count(*)").WhereColumn("posts.user_id", "=", "users.id")
+//	err := db.Table("users").Select("name").SelectSub(posts, "posts_count").Get(ctx, &users)
+func (q *Query) SelectSub(sub *Query, alias string) *Query {
+	c := q.clone()
+	c.columns = append(c.columns, subquery(sub, alias))
+
+	return c
+}
+
+// TableSub starts a query on the rows of another query, under alias, as
+// [Table] starts one on a table:
+//
+//	totals := db.Table("orders").Select("user_id").SelectRaw("sum(total) as spent").GroupBy("user_id")
+//	err := db.TableSub(totals, "totals").Where("spent", ">", 1000).Get(ctx, &customers)
+//
+// Such a query reads rows only, so an insert, update, or delete fails.
+func TableSub(sub *Query, alias string) *Query {
+	return &Query{table: alias, from: subquery(sub, alias)}
+}
+
+// subquery returns the fragment for a subquery under alias, as in
+// (select ...) as "alias".
+func subquery(sub *Query, alias string) fragment {
+	return func(conn *DB) (Expr, error) {
+		sql, args, err := sub.compileSelect(conn)
+		return Expr{SQL: "(" + sql + ") as " + conn.dialect.quotePart(alias), Args: args}, err
+	}
 }
 
 // Join adds an inner join, such as Join("posts", "posts.user_id", "=",
@@ -188,20 +240,90 @@ func (q *Query) Join(table, first, operator, second string) *Query {
 	return q.join("inner join", table, first, operator, second)
 }
 
-// LeftJoin adds a left join.
+// LeftJoin adds a left join, which keeps the query's rows that no joined
+// row matches, with NULL in the joined columns.
 func (q *Query) LeftJoin(table, first, operator, second string) *Query {
 	return q.join("left join", table, first, operator, second)
 }
 
-func (q *Query) join(kind, table, first, operator, second string) *Query {
-	op, err := checkOperator(operator)
-	if err != nil {
-		return q.fail(err)
-	}
+// RightJoin adds a right join, which keeps the joined table's rows that no
+// row of the query matches.
+func (q *Query) RightJoin(table, first, operator, second string) *Query {
+	return q.join("right join", table, first, operator, second)
+}
+
+// CrossJoin adds a cross join, which pairs every row with every row of
+// table.
+func (q *Query) CrossJoin(table string) *Query {
 	c := q.clone()
 	c.joins = append(c.joins, func(conn *DB) (Expr, error) {
-		d := conn.dialect
-		return Expr{SQL: kind + " " + d.Quote(table) + " on " + d.Quote(first) + " " + op + " " + d.Quote(second)}, nil
+		return Expr{SQL: "cross join " + conn.quote(table)}, nil
+	})
+
+	return c
+}
+
+// JoinOn adds an inner join on the conditions that on adds, which may
+// compare columns with WhereColumn and values with the other Where
+// methods:
+//
+//	q.LeftJoinOn("refunds as r", func(q *db.Query) *db.Query {
+//		return q.WhereColumn("r.order_id", "=", "o.id").Where("r.status", "=", "approved")
+//	})
+func (q *Query) JoinOn(table string, on func(q *Query) *Query) *Query {
+	return q.joinOn("inner join", quoted(table, ""), on)
+}
+
+// LeftJoinOn adds a left join on the conditions that on adds.
+func (q *Query) LeftJoinOn(table string, on func(q *Query) *Query) *Query {
+	return q.joinOn("left join", quoted(table, ""), on)
+}
+
+// RightJoinOn adds a right join on the conditions that on adds.
+func (q *Query) RightJoinOn(table string, on func(q *Query) *Query) *Query {
+	return q.joinOn("right join", quoted(table, ""), on)
+}
+
+// JoinSub adds an inner join of a subquery's rows, under alias:
+//
+//	latest := db.Table("posts").Select("user_id").SelectRaw("max(created_at) as last_posted_at").GroupBy("user_id")
+//	q := db.Table("users").JoinSub(latest, "latest", "latest.user_id", "=", "users.id")
+func (q *Query) JoinSub(sub *Query, alias, first, operator, second string) *Query {
+	return q.joinOn("inner join", subquery(sub, alias), onColumns(first, operator, second))
+}
+
+// LeftJoinSub adds a left join of a subquery's rows, under alias.
+func (q *Query) LeftJoinSub(sub *Query, alias, first, operator, second string) *Query {
+	return q.joinOn("left join", subquery(sub, alias), onColumns(first, operator, second))
+}
+
+func (q *Query) join(kind, table, first, operator, second string) *Query {
+	return q.joinOn(kind, quoted(table, ""), onColumns(first, operator, second))
+}
+
+// onColumns returns the condition of a join that compares two columns.
+func onColumns(first, operator, second string) func(q *Query) *Query {
+	return func(q *Query) *Query { return q.WhereColumn(first, operator, second) }
+}
+
+func (q *Query) joinOn(kind string, source fragment, on func(q *Query) *Query) *Query {
+	inner := on(&Query{table: q.table})
+	if inner.err != nil {
+		return q.fail(inner.err)
+	}
+	if len(inner.wheres) == 0 {
+		return q.fail(fmt.Errorf("db: a %s needs a condition: add one in the function, or use CrossJoin", kind))
+	}
+
+	c := q.clone()
+	c.joins = append(c.joins, func(conn *DB) (Expr, error) {
+		table, err := source(conn)
+		if err != nil {
+			return Expr{}, err
+		}
+		condition, args, err := conditionSQL(conn, inner.wheres)
+
+		return Expr{SQL: kind + " " + table.SQL + " on " + condition, Args: append(table.Args, args...)}, err
 	})
 
 	return c
@@ -267,7 +389,7 @@ func (q *Query) where(boolean, column, operator string, value any) *Query {
 func (d *DB) operand(value any) (Expr, error) {
 	switch v := value.(type) {
 	case Expr:
-		return v, nil
+		return v, v.err
 	case *Query:
 		sql, args, err := v.compileSelect(d)
 		return Expr{SQL: "(" + sql + ")", Args: args}, err
@@ -449,6 +571,235 @@ func (q *Query) WhereColumn(first, operator, second string) *Query {
 	})
 }
 
+// WhereExists adds a condition that sub returns a row. sub may refer to
+// the query's columns, by naming them with their table:
+//
+//	orders := db.Table("orders").WhereColumn("orders.user_id", "=", "users.id")
+//	customers := db.Table("users").WhereExists(orders)
+func (q *Query) WhereExists(sub *Query) *Query {
+	return q.exists("exists", sub)
+}
+
+// WhereNotExists adds a condition that sub returns no row.
+func (q *Query) WhereNotExists(sub *Query) *Query {
+	return q.exists("not exists", sub)
+}
+
+func (q *Query) exists(operator string, sub *Query) *Query {
+	return q.add("and", func(conn *DB) (Expr, error) {
+		sql, args, err := sub.compileSelect(conn)
+		return Expr{SQL: operator + " (" + sql + ")", Args: args}, err
+	})
+}
+
+// WhereSub adds a condition that compares the value of a subquery, which
+// reads one column of one row, with value:
+//
+//	plan := db.Table("plans").Select("name").WhereColumn("plans.id", "=", "users.plan_id")
+//	pro := db.Table("users").WhereSub(plan, "=", "Pro")
+//
+// Comparing with nil is is null, as it is for [Query.Where].
+func (q *Query) WhereSub(sub *Query, operator string, value any) *Query {
+	op, err := checkOperator(operator)
+	if err != nil {
+		return q.fail(err)
+	}
+
+	return q.add("and", func(conn *DB) (Expr, error) {
+		left, err := conn.operand(sub)
+		if err != nil {
+			return Expr{}, err
+		}
+
+		return comparison(conn, left, op, value)
+	})
+}
+
+// comparison returns the condition that left compares with value, where
+// nil is NULL.
+func comparison(conn *DB, left Expr, op string, value any) (Expr, error) {
+	if value == nil {
+		switch op {
+		case "=":
+			return Expr{SQL: left.SQL + " is null", Args: left.Args}, nil
+		case "<>", "!=":
+			return Expr{SQL: left.SQL + " is not null", Args: left.Args}, nil
+		}
+	}
+	operand, err := conn.operand(value)
+
+	return Expr{SQL: left.SQL + " " + op + " " + operand.SQL, Args: append(slices.Clone(left.Args), operand.Args...)}, err
+}
+
+// WhereDistinctFrom adds a condition that the column's value differs from
+// value, counting NULL as a value of its own, so it matches the rows where
+// one of them is NULL and the other isn't:
+//
+//	q.WhereDistinctFrom("team_id", teamID)
+//
+// Where with <> leaves out the rows whose column is NULL.
+func (q *Query) WhereDistinctFrom(column string, value any) *Query {
+	return q.distinctFrom(column, value, false)
+}
+
+// WhereNotDistinctFrom adds a condition that the column's value equals
+// value, counting NULL as a value of its own, so NULL matches NULL.
+func (q *Query) WhereNotDistinctFrom(column string, value any) *Query {
+	return q.distinctFrom(column, value, true)
+}
+
+func (q *Query) distinctFrom(column string, value any, negated bool) *Query {
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		left, bind, err := d.compared(column, value)
+		if err != nil {
+			return Expr{}, err
+		}
+		operand, err := conn.operand(bind(value))
+		if err != nil {
+			return Expr{}, err
+		}
+
+		var sql string
+		switch {
+		case d == Postgres && negated:
+			sql = left + " is not distinct from " + operand.SQL
+		case d == Postgres:
+			sql = left + " is distinct from " + operand.SQL
+		case d == SQLite && negated:
+			sql = left + " is " + operand.SQL
+		case d == SQLite:
+			sql = left + " is not " + operand.SQL
+		case negated:
+			sql = left + " <=> " + operand.SQL
+		default:
+			sql = "not (" + left + " <=> " + operand.SQL + ")"
+		}
+
+		return Expr{SQL: sql, Args: operand.Args}, nil
+	})
+}
+
+// WhereLike adds a condition that the column matches a like pattern, where
+// % matches any text and _ any one character. With caseSensitive false, it
+// ignores case on every database: PostgreSQL compares with ilike. With
+// caseSensitive true, it tells SUMMER25 from summer25 on every database,
+// whatever the column's collation:
+//
+//	db.Table("coupons").WhereLike("code", "SUMMER%", true)
+func (q *Query) WhereLike(column, pattern string, caseSensitive bool) *Query {
+	return q.like(column, pattern, caseSensitive, false)
+}
+
+// WhereNotLike adds a condition that the column doesn't match a like
+// pattern, as [Query.WhereLike] matches it.
+func (q *Query) WhereNotLike(column, pattern string, caseSensitive bool) *Query {
+	return q.like(column, pattern, caseSensitive, true)
+}
+
+func (q *Query) like(column, pattern string, caseSensitive, negated bool) *Query {
+	not := ""
+	if negated {
+		not = " not"
+	}
+
+	return q.add("and", func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		left, err := d.column(column)
+		if err != nil {
+			return Expr{}, err
+		}
+
+		switch {
+		case d == Postgres && caseSensitive:
+			return Expr{SQL: left + "::text" + not + " like ?", Args: []any{pattern}}, nil
+		case d == Postgres:
+			return Expr{SQL: left + "::text" + not + " ilike ?", Args: []any{pattern}}, nil
+		case d == SQLite && caseSensitive:
+			return Expr{SQL: left + not + " glob ?", Args: []any{globPattern(pattern)}}, nil
+		case caseSensitive:
+			return Expr{SQL: left + not + " like ? collate utf8mb4_bin", Args: []any{pattern}}, nil
+		}
+
+		return Expr{SQL: left + not + " like ?", Args: []any{pattern}}, nil
+	})
+}
+
+// globPattern returns a like pattern as SQLite's glob pattern, whose glob
+// never ignores case.
+func globPattern(pattern string) string {
+	var sb strings.Builder
+	for _, r := range pattern {
+		switch r {
+		case '%':
+			sb.WriteByte('*')
+		case '_':
+			sb.WriteByte('?')
+		case '*', '?', '[':
+			sb.WriteString("[" + string(r) + "]")
+		default:
+			sb.WriteRune(r)
+		}
+	}
+
+	return sb.String()
+}
+
+// WherePast adds a condition that the date and time column is earlier than
+// now. Now is when the query runs, on the clock of the context that runs
+// it.
+func (q *Query) WherePast(column string) *Query {
+	return q.where("and", column, "<", clock{})
+}
+
+// WhereNowOrPast adds a condition that the date and time column is now or
+// earlier.
+func (q *Query) WhereNowOrPast(column string) *Query {
+	return q.where("and", column, "<=", clock{})
+}
+
+// WhereFuture adds a condition that the date and time column is later than
+// now.
+func (q *Query) WhereFuture(column string) *Query {
+	return q.where("and", column, ">", clock{})
+}
+
+// WhereNowOrFuture adds a condition that the date and time column is now
+// or later.
+func (q *Query) WhereNowOrFuture(column string) *Query {
+	return q.where("and", column, ">=", clock{})
+}
+
+// WhereToday adds a condition that the date and time column falls on
+// today's date in UTC, the timezone Laravel stores times in.
+func (q *Query) WhereToday(column string) *Query {
+	return q.wherePart(datePart, column, "=", clock{today: true})
+}
+
+// WhereBeforeToday adds a condition that the date and time column falls on
+// a day before today, in UTC.
+func (q *Query) WhereBeforeToday(column string) *Query {
+	return q.wherePart(datePart, column, "<", clock{today: true})
+}
+
+// WhereTodayOrBefore adds a condition that the date and time column falls
+// on today or a day before, in UTC.
+func (q *Query) WhereTodayOrBefore(column string) *Query {
+	return q.wherePart(datePart, column, "<=", clock{today: true})
+}
+
+// WhereAfterToday adds a condition that the date and time column falls on
+// a day after today, in UTC.
+func (q *Query) WhereAfterToday(column string) *Query {
+	return q.wherePart(datePart, column, ">", clock{today: true})
+}
+
+// WhereTodayOrAfter adds a condition that the date and time column falls
+// on today or a day after, in UTC.
+func (q *Query) WhereTodayOrAfter(column string) *Query {
+	return q.wherePart(datePart, column, ">=", clock{today: true})
+}
+
 // WhereDate adds a condition on the date part of a date and time column,
 // such as WhereDate("created_at", "=", "2026-10-31"). A [time.Time]
 // compares by its date in its own location.
@@ -572,6 +923,67 @@ func (q *Query) HavingRaw(sql string, args ...any) *Query {
 	return c
 }
 
+// Having adds a condition on the groups, joined with and. column is a
+// grouped column, or an aggregate of one: count(*), count(column),
+// count(distinct column), sum(column), avg(column), min(column), or
+// max(column):
+//
+//	db.Table("orders").Select("user_id").GroupBy("user_id").Having("sum(total)", ">=", 1000)
+//
+// Write the aggregate rather than its alias from Select, since PostgreSQL
+// can't refer to an alias there.
+func (q *Query) Having(column, operator string, value any) *Query {
+	return q.having("and", column, operator, value)
+}
+
+// OrHaving adds a condition on the groups, joined with or.
+func (q *Query) OrHaving(column, operator string, value any) *Query {
+	return q.having("or", column, operator, value)
+}
+
+func (q *Query) having(boolean, column, operator string, value any) *Query {
+	op, err := checkOperator(operator)
+	if err != nil {
+		return q.fail(err)
+	}
+
+	c := q.clone()
+	c.havings = append(c.havings, condition{boolean, func(conn *DB) (Expr, error) {
+		left, err := conn.dialect.aggregated(column)
+		if err != nil {
+			return Expr{}, err
+		}
+
+		return comparison(conn, Expr{SQL: left}, op, value)
+	}})
+
+	return c
+}
+
+var aggregate = regexp.MustCompile(`(?i)^(count|sum|avg|min|max)\(\s*(distinct\s+)?(.+?)\s*\)$`)
+
+// aggregated returns the SQL for a column, or for an aggregate of one, as
+// [Query.Having] takes it.
+func (d Dialect) aggregated(column string) (string, error) {
+	m := aggregate.FindStringSubmatch(strings.TrimSpace(column))
+	if m == nil {
+		return d.column(column)
+	}
+	function, distinct, inner := strings.ToLower(m[1]), strings.ToLower(m[2]), m[3]
+	if inner == "*" {
+		if function != "count" || distinct != "" {
+			return "", fmt.Errorf("db: %s isn't an aggregate: only count takes *", column)
+		}
+		return "count(*)", nil
+	}
+	sql, err := d.column(inner)
+	if distinct != "" {
+		sql = "distinct " + sql
+	}
+
+	return function + "(" + sql + ")", err
+}
+
 // OrderBy sorts the rows by the column, smallest first. Each later OrderBy
 // sorts the rows the earlier ones leave tied. A column with a JSON path
 // sorts numbers as numbers, except on MariaDB, which sorts the JSON's text.
@@ -595,6 +1007,125 @@ func (q *Query) orderBy(column string, desc bool) *Query {
 		sql, err := d.ordered(column)
 		return Expr{SQL: sql + direction}, err
 	}})
+}
+
+// A Direction is the way rows sort: [Asc], smallest first, or [Desc],
+// largest first.
+type Direction int
+
+const (
+	// Asc sorts smallest first.
+	Asc Direction = iota
+	// Desc sorts largest first.
+	Desc
+)
+
+func (d Direction) String() string {
+	if d == Desc {
+		return "desc"
+	}
+
+	return "asc"
+}
+
+// ParseDirection reads a direction from input, such as a query string's
+// sort=desc: asc or desc, in any case. Anything else, including "", is a
+// [*DirectionError], which responds with a 400, so give a parameter the
+// request may leave out a default:
+//
+//	direction, err := db.ParseDirection(cmp.Or(r.Query("direction"), "asc"))
+//	if err != nil {
+//		return web.Fail(err)
+//	}
+//	q = q.OrderByDirection("name", direction)
+func ParseDirection(s string) (Direction, error) {
+	switch strings.ToLower(s) {
+	case "asc":
+		return Asc, nil
+	case "desc":
+		return Desc, nil
+	}
+
+	return Asc, &DirectionError{Input: s}
+}
+
+// DirectionError is the error for a sort direction that isn't asc or desc.
+type DirectionError struct {
+	Input string
+}
+
+func (e *DirectionError) Error() string {
+	return fmt.Sprintf("db: the sort direction must be asc or desc, but it was %q", e.Input)
+}
+
+// StatusCode returns 400.
+func (e *DirectionError) StatusCode() int { return 400 }
+
+// OrderByDirection sorts the rows by the column in direction.
+func (q *Query) OrderByDirection(column string, direction Direction) *Query {
+	return q.orderBy(column, direction == Desc)
+}
+
+// InOrderOf sorts the rows by where the column's value is in values, with
+// the rows whose value isn't there last, such as tickets by the order a
+// support team works through their statuses:
+//
+//	db.Table("tickets").InOrderOf("status", "escalated", "open", "pending").OrderBy("id")
+//
+// A nil value matches NULL. No values sorts nothing. Cursor pagination
+// and unions can't sort this way.
+func (q *Query) InOrderOf(column string, values ...any) *Query {
+	if len(values) == 0 {
+		return q
+	}
+
+	return q.order(order{sql: func(conn *DB) (Expr, error) {
+		d := conn.dialect
+		left, bind, err := d.compared(column, values...)
+		if err != nil {
+			return Expr{}, err
+		}
+		var sb strings.Builder
+		var args []any
+		sb.WriteString("case")
+		for i, value := range values {
+			if value == nil {
+				fmt.Fprintf(&sb, " when %s is null then %d", left, i)
+				continue
+			}
+			operand, err := conn.operand(bind(value))
+			if err != nil {
+				return Expr{}, err
+			}
+			fmt.Fprintf(&sb, " when %s = %s then %d", left, operand.SQL, i)
+			args = append(args, operand.Args...)
+		}
+		fmt.Fprintf(&sb, " else %d end", len(values))
+
+		return Expr{SQL: sb.String(), Args: args}, nil
+	}})
+}
+
+// InRandomOrder sorts the rows in a random order.
+func (q *Query) InRandomOrder() *Query {
+	return q.order(order{sql: func(conn *DB) (Expr, error) {
+		if conn.dialect == MySQL || conn.dialect == MariaDB {
+			return Expr{SQL: "rand()"}, nil
+		}
+		return Expr{SQL: "random()"}, nil
+	}})
+}
+
+// Reorder removes the query's order, so an OrderBy after it starts a new
+// one:
+//
+//	newest := db.Table("posts").Latest("created_at")
+//	byTitle := newest.Reorder().OrderBy("title")
+func (q *Query) Reorder() *Query {
+	c := q.clone()
+	c.orders = nil
+
+	return c
 }
 
 // OrderByRaw sorts the rows by raw SQL.
@@ -634,6 +1165,12 @@ func (q *Query) Offset(n int) *Query {
 	c.offset = n
 
 	return c
+}
+
+// ForPage reads page number page of perPage rows, counting pages from 1,
+// so ForPage(3, 15) is Limit(15).Offset(30). A page below 1 is page 1.
+func (q *Query) ForPage(page, perPage int) *Query {
+	return q.Offset((max(page, 1) - 1) * max(perPage, 0)).Limit(perPage)
 }
 
 // LimitPer applies Limit and Offset to each group of rows with the same

@@ -4,8 +4,10 @@ import (
 	"errors"
 	"hash/fnv"
 	"sync"
+	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/factory"
 	"github.com/laravel/go-framework/hash"
@@ -107,9 +109,11 @@ func (c *Client) modelExists[M any](m *M) bool {
 var fakers sync.Map
 
 // Faker returns the test's faker, which [Client.Context] carries, so
-// factories that run with it, such as through [Client.Create], use it. It hashes passwords with the
-// application's hasher, and its values are seeded from the test's name, so
-// a test that fails gets the same values when it runs again.
+// factories that run with it, such as through [Client.Create], use it. It
+// hashes passwords with the application's hasher, its times count from the
+// application's clock, which [Client.Travel] moves, and its values are
+// seeded from the test's name, so a test that fails gets the same values
+// when it runs again.
 //
 // Every client of a test shares one faker, so values from Unique don't
 // repeat across the test's clients.
@@ -120,8 +124,12 @@ func (c *Client) Faker() *factory.Faker {
 
 	name := fnv.New64a()
 	name.Write([]byte(c.t.Name()))
-	rounds := config.From(c.app.Context(c.t.Context())).Hashing.Rounds
-	fake, loaded := fakers.LoadOrStore(c.t, &factory.Faker{Hasher: hash.Hasher{Rounds: rounds}, Seed: name.Sum64()})
+	ctx := c.app.Context(c.t.Context())
+	fake, loaded := fakers.LoadOrStore(c.t, &factory.Faker{
+		Hasher: hash.Hasher{Rounds: config.From(ctx).Hashing.Rounds},
+		Seed:   name.Sum64(),
+		Now:    func() time.Time { return date.Now(ctx) },
+	})
 	if !loaded {
 		c.t.Cleanup(func() { fakers.Delete(c.t) })
 	}

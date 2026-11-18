@@ -4,6 +4,7 @@
 - [Creating and rendering views](#creating-and-rendering-views)
     - [Embedding views](#generating-views)
     - [Organizing views](#nested-view-directories)
+    - [Determining if a view exists](#determining-if-a-view-exists)
     - [Rendering a view to a string](#rendering-a-view-to-a-string)
 - [Passing data to views](#passing-data-to-views)
     - [Sharing data with all views](#sharing-data-with-all-views)
@@ -88,6 +89,20 @@ There's nothing to generate. Laravel parses every view when the application star
 
 As an application grows, group its views in subdirectories, such as `resources/views/admin`. A view in a subdirectory is named with dots for slashes, so `resources/views/admin/dashboard.html` is `admin.dashboard`. Return it as `web.View("admin.dashboard", stats)`, and include one from any view the same way, as in `{{template "admin.sidebar" .}}`. Since dots stand for directories, keep them out of file names. When two files get one name, such as `admin/v2.html` and `admin.v2.html`, the application fails to start.
 
+<a name="determining-if-a-view-exists"></a>
+### Determining if a view exists
+
+Sometimes a page has a view of its own for some records and a shared one for the rest, such as a pricing page with a custom layout for a few plans. To check whether a view exists, call `view.Exists` with the view's name. It finds your own views and those of [packages](#views-from-packages):
+
+```go
+name := "plans." + plan.Slug
+if !view.Exists(r, name) {
+	name = "plans.default"
+}
+
+return web.View(name, plan)
+```
+
 <a name="rendering-a-view-to-a-string"></a>
 ### Rendering a view to a string
 
@@ -100,7 +115,21 @@ if err != nil {
 }
 ```
 
-A job or a command passes the `ctx` it received. The view may still build links with `route`, which roots them at `APP_URL`, read `config`, and call `vite` and `vendorAsset`. The helpers that read the request, such as `csrfField`, fail the render there.
+A job or a command passes the `ctx` it received. The view may still build links with `route`, which roots them at `APP_URL`, read `config`, and call `vite` and `vendorAsset`. The helpers that read the request, such as `csrfField`, `auth`, and `head`, fail the render there, and [Laravel's helpers](templates.md#laravels-helpers) lists them all. Your site's layout usually calls `head`, so a page that extends it fails there too. To save a copy of a page from a command, put the report in a view of its own, such as `reports.summary`, and include it in the page's `content` block and in a layout for the copy that calls none of those helpers:
+
+```html
+<!-- resources/views/reports/print.html -->
+
+<!DOCTYPE html>
+<html lang="en">
+    <head><title>{{.Title}}</title></head>
+    <body>{{template "reports.summary" .}}</body>
+</html>
+```
+
+```go
+html, err := view.Render(ctx, "reports.print", report)
+```
 
 <a name="passing-data-to-views"></a>
 ## Passing data to views
@@ -371,5 +400,15 @@ func TestTheGreetingGreetsJames(t *testing.T) {
 ```
 
 When the two differ, the failure shows where. A response that rendered a [fragment](#rendering-fragments) is compared with the same fragment of the view you name.
+
+To check the view's name and one value of its data, without the rest of the page, use `AssertViewIs` and `AssertViewHas`. The path reads the data as the view does, with a map's key, a struct's field, or a list's index:
+
+```go
+client.Get("/posts").AssertOK().
+	AssertViewIs("posts.index").
+	AssertViewHas("Posts.0.Title", "Hello").
+	AssertViewWhere("Posts", func(posts []models.Post) bool { return len(posts) == 3 }).
+	AssertViewMissing("Drafts")
+```
 
 A view's mistakes, such as a field it doesn't have, show up only when it renders, so request each page in a test, with data that takes each `if` and `range` the view has.

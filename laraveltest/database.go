@@ -200,7 +200,7 @@ func refresh(t testing.TB, options *laravel.Options, seeds *seeding) (seededOnce
 	cfg.Database.URL = databaseURL
 	options.Config = &cfg
 
-	conn, err := db.Open(db.Config{URL: databaseURL, Logger: options.Logger, StatementSavepoints: true}, options.Drivers...)
+	conn, err := db.Open(db.Config{URL: databaseURL, Logger: options.Logger, Listener: options.QueryListener, StatementSavepoints: true}, options.Drivers...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,6 +620,17 @@ func (c *Client) AssertDatabaseCount(table string, count int) *Client {
 
 	if n := c.count(table, nil); n != count {
 		c.t.Errorf("%s has %d rows, want %d", table, n, count)
+	}
+
+	return c
+}
+
+// AssertDatabaseEmpty asserts that the table has no rows.
+func (c *Client) AssertDatabaseEmpty(table string) *Client {
+	c.t.Helper()
+
+	if n := c.count(table, nil); n > 0 {
+		c.t.Errorf("%s has %d rows, want none\n%s", table, n, c.rows(table))
 	}
 
 	return c

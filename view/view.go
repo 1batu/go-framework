@@ -16,6 +16,18 @@
 // it. vite, viteAsset, and vendorAsset need only the application, so they
 // work in any view. Any view may build URLs with route and url, and read
 // the configuration with config.
+//
+// Every view may also format values and work with lists. Functions that
+// take options take the value last, so a pipeline can pass it:
+//
+//	<h2>{{.Title | title}}</h2>
+//	<time>{{date "Jan 2, 15:04" .PublishedAt}}</time> · {{forHumans .CreatedAt}}
+//	<footer>© {{date "2006" now}}</footer>
+//	<p>{{.Tags | join ", "}}</p>
+//	<p>{{.Summary | default "No summary yet."}}</p>
+//	<p>Total: {{sum "Total" .Orders | round 2}}</p>
+//	{{range groupBy "Status" .Orders}}<h3>{{.Key}}</h3>{{len .Items}}{{end}}
+//	{{dump .}}
 package view
 
 import (
@@ -31,14 +43,17 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/internal/reload"
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/session"
+	"github.com/laravel/go-framework/str"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/vite"
@@ -107,7 +122,42 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"mso":       mso,
 		"json":      toJSON,
 		"merge":     merge,
+
+		"upper":     caseOf(strings.ToUpper),
+		"lower":     caseOf(strings.ToLower),
+		"title":     caseOf(str.Title),
+		"date":      func(args ...any) (string, error) { return formatDate(args) },
+		"forHumans": func(t any) (string, error) { return forHumans(ctx, t) },
+		"now":       func() time.Time { return date.Now(ctx) },
+		"default":   fallback,
+		"round":     round,
+		"dump":      func(value any) template.HTML { return dump(ctx, value) },
+
+		"join":    join,
+		"first":   first,
+		"last":    last,
+		"sort":    sortList,
+		"reverse": reverse,
+		"unique":  unique,
+		"pluck":   pluck,
+		"groupBy": groupBy,
+		"batch":   batch,
+		"sum":     sum,
+		"min":     func(args ...any) (any, error) { return extreme(-1, args) },
+		"max":     func(args ...any) (any, error) { return extreme(1, args) },
+		"seq":     seq,
 	}
+}
+
+// Exists reports whether there's a view named name, such as to render a
+// page of its own for some records and a default for the others:
+//
+//	name := "plans." + plan.Slug
+//	if !view.Exists(r, name) {
+//		name = "plans.default"
+//	}
+func Exists(ctx context.Context, name string) bool {
+	return scope.Get[interface{ Views() web.Views }](ctx, "view.Exists").Views().Has(name)
 }
 
 // request returns the request ctx renders a view for.

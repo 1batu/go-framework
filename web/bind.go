@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/internal/dot"
+	"github.com/laravel/go-framework/numeric"
 	"github.com/laravel/go-framework/validation"
 )
 
@@ -45,7 +46,19 @@ var (
 	filesType       = reflect.TypeFor[[]*Upload]()
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 	timeType        = reflect.TypeFor[time.Time]()
+	decimalType     = reflect.TypeFor[numeric.Decimal]()
 )
+
+// textOf returns the text of a form's value or of a JSON string or number,
+// which a field that decodes text, such as a numeric.Decimal, reads.
+func textOf(value any) (string, bool) {
+	switch value.(type) {
+	case string, float64, int64:
+		return (validation.Field{Value: value}).String(), true
+	}
+
+	return "", false
+}
 
 func (b *binder) fail(path, rule string) {
 	b.failed[path] = validation.Failure{Rule: rule}
@@ -78,11 +91,14 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 		return
 	}
 
-	if text, ok := value.(string); ok && target.CanAddr() && target.Addr().Type().Implements(textUnmarshaler) {
+	if text, ok := textOf(value); ok && target.CanAddr() && target.Addr().Type().Implements(textUnmarshaler) {
 		if err := target.Addr().Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(text)); err != nil {
 			rule := "invalid"
-			if target.Type() == timeType {
+			switch target.Type() {
+			case timeType:
 				rule = "date"
+			case decimalType:
+				rule = "numeric"
 			}
 			b.fail(path, rule)
 		}

@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"net/url"
 	"testing"
+	"time"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -100,5 +102,21 @@ func TestTheInAssertionsCheckTheNamedBag(t *testing.T) {
 		AssertInvalidMessageIn("note", "body", "too long")
 	if len(failing.failures) != 4 {
 		t.Errorf("the assertions reported %d failures, want 4: %q", len(failing.failures), failing.failures)
+	}
+}
+
+func TestNewBrowserHasASessionOfItsOwnInTheSameApplication(t *testing.T) {
+	first := laraveltest.New(t, orders())
+	second := first.NewBrowser()
+
+	first.WithSession(map[string]any{"coupon": "FIRST", "cart.items": 1})
+	second.WithSession(map[string]any{"coupon": "SECOND", "cart.items": 2})
+
+	first.Get("/cart").AssertSee("items=1 coupon=FIRST")
+	second.Get("/cart").AssertSee("items=2 coupon=SECOND")
+
+	first.TravelTo(time.Date(2030, time.March, 4, 9, 0, 0, 0, time.UTC))
+	if got := date.Now(second.Context()); got.Year() != 2030 {
+		t.Errorf("the second browser's application reads %s, want the first's travelled time", got)
 	}
 }

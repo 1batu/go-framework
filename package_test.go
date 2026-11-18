@@ -3,20 +3,28 @@ package laravel_test
 import (
 	"context"
 	"errors"
+	"html/template"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/feature"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/web"
 )
@@ -281,6 +289,11 @@ func TestPackageMistakesStopTheApplication(t *testing.T) {
 		{"nil", []laravel.Package{&quotes{}, nil}, "laravel: Options.Packages[1] is nil: list the value that the package's constructor returns"},
 		{"nil pointer", []laravel.Package{(*ledger)(nil)}, "laravel: Options.Packages[0] is nil"},
 		{"shared services type", []laravel.Package{&ledger{}, &ledger{}}, "laravel: the package *laravel_test.ledger: its services are a *laravel_test.ledger, as another package's are"},
+		{"Laravel's store name", []laravel.Package{registerFunc(func(app *laravel.Registrar) { app.CacheStore("redis", cache.NewMemoryStore()) })}, `the cache store name "redis" is Laravel's`},
+		{"shared store name", []laravel.Package{
+			registerFunc(func(app *laravel.Registrar) { app.SessionStore("vault", session.NewMemoryStore(time.Hour)) }),
+			registerFunc(func(app *laravel.Registrar) { app.SessionStore("vault", session.NewMemoryStore(time.Hour)) }),
+		}, "the session store vault is already taken by another package"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := laravel.New(laravel.Options{Config: laraveltest.Config(), Packages: test.packages})
@@ -289,6 +302,15 @@ func TestPackageMistakesStopTheApplication(t *testing.T) {
 			}
 		})
 	}
+}
+
+// registerFunc is a package whose Register calls the function.
+type registerFunc func(app *laravel.Registrar)
+
+func (f registerFunc) Register(app *laravel.Registrar) error {
+	f(app)
+
+	return nil
 }
 
 func TestServicesOfAPackageThatIsntInstalledPanics(t *testing.T) {
@@ -315,5 +337,196 @@ func TestAPackagesViewLinksItsAssetOutsideARequest(t *testing.T) {
 	want := `<link href="https://quotes.example.com/vendor/inspire/inspire.css?id=`
 	if !strings.Contains(string(html), want) {
 		t.Errorf("the view rendered %s, want a link that starts %s", html, want)
+	}
+}
+
+// storeKeeper is a package that adds stores, a log handler, and view
+// functions, as one for another service would.
+type storeKeeper struct {
+	cache    *cache.MemoryStore
+	sessions *writtenSessions
+	features *feature.MemoryStore
+
+	mu     sync.Mutex
+	logged []string
+}
+
+// writtenSessions is a session store that counts its writes.
+type writtenSessions struct {
+	*session.MemoryStore
+	writes atomic.Int32
+}
+
+func (s *writtenSessions) Write(ctx context.Context, id string, payload []byte, write session.Write) error {
+	s.writes.Add(1)
+
+	return s.MemoryStore.Write(ctx, id, payload, write)
+}
+
+func (k *storeKeeper) Register(app *laravel.Registrar) error {
+	app.CacheStore("vault", k.cache)
+	app.SessionStore("vault", k.sessions)
+	app.FeatureStore("vault", k.features)
+	app.LogHandler(func(next slog.Handler) slog.Handler {
+		return slog.NewMultiHandler(next, recordHandler{k})
+	})
+	app.ViewFuncs(func(ctx context.Context) template.FuncMap {
+		return template.FuncMap{"shout": strings.ToUpper, "signature": func() string { return "the package's" }}
+	})
+
+	return nil
+}
+
+// recordHandler records each message, with the request's ID it was
+// logged with.
+type recordHandler struct{ keeper *storeKeeper }
+
+func (recordHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h recordHandler) Handle(ctx context.Context, record slog.Record) error {
+	h.keeper.mu.Lock()
+	defer h.keeper.mu.Unlock()
+	h.keeper.logged = append(h.keeper.logged, record.Message+" "+strconv.FormatBool(web.RequestID(ctx) != ""))
+
+	return nil
+}
+
+func (h recordHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h recordHandler) WithGroup(string) slog.Handler      { return h }
+
+var vaultFlag = feature.Define("vault-beta", func(context.Context, feature.Global) (bool, error) { return true, nil })
+
+func TestAPackagesStoresLogHandlerAndViewFunctions(t *testing.T) {
+	keeper := &storeKeeper{cache: cache.NewMemoryStore(), sessions: &writtenSessions{MemoryStore: session.NewMemoryStore(time.Hour)}, features: feature.NewMemoryStore()}
+	cfg := laraveltest.Config()
+	cfg.Cache.Store, cfg.Session.Driver, cfg.Features.Store = "vault", "vault", "vault"
+	client := laraveltest.New(t, laravel.Options{
+		Config:   cfg,
+		Packages: []laravel.Package{keeper},
+		Features: []feature.Definition{vaultFlag},
+		Views:    fstest.MapFS{"signed.html": {Data: []byte(`{{shout "hi"}} from {{signature}}`)}},
+		ViewFuncs: func(context.Context) template.FuncMap {
+			return template.FuncMap{"signature": func() string { return "the application's" }}
+		},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.Get("/visit", func(r *web.Request) *web.Response {
+				r.Session().Put("visited", true)
+				return web.View("signed", nil)
+			})
+		}},
+	})
+	ctx := client.Context()
+
+	client.Get("/visit").AssertOK().AssertSee("HI from the application's")
+	if keeper.sessions.writes.Load() == 0 {
+		t.Error("SESSION_DRIVER=vault didn't write the session to the package's store")
+	}
+	if err := cache.Put(ctx, "plan", "pro", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if value, _ := keeper.cache.Get(ctx, cfg.Cache.Prefix+"plan"); value == nil {
+		t.Error("CACHE_STORE=vault didn't keep the value in the package's store")
+	}
+	if active, err := feature.Active(ctx, vaultFlag); !active || err != nil {
+		t.Fatalf("the flag is %v (%v), want active", active, err)
+	}
+	if values, _ := keeper.features.Get(ctx, []string{"vault-beta"}, []string{feature.Global{}.FeatureScope()}); len(values) != 1 {
+		t.Error("FEATURE_STORE=vault didn't keep the flag's value in the package's store")
+	}
+
+	keeper.mu.Lock()
+	defer keeper.mu.Unlock()
+	if !slices.Contains(keeper.logged, "GET /visit 200 true") {
+		t.Errorf("the package's log handler received %q, want the request's line with its ID", keeper.logged)
+	}
+}
+
+func TestAMisspelledPackageStoreNamesThePackagesStores(t *testing.T) {
+	keeper := &storeKeeper{cache: cache.NewMemoryStore(), sessions: &writtenSessions{MemoryStore: session.NewMemoryStore(time.Hour)}, features: feature.NewMemoryStore()}
+	for setting, misspell := range map[string]func(cfg *config.Config){
+		"CACHE_STORE":    func(cfg *config.Config) { cfg.Cache.Store = "vaults" },
+		"SESSION_DRIVER": func(cfg *config.Config) { cfg.Session.Driver = "vaults" },
+		"FEATURE_STORE":  func(cfg *config.Config) { cfg.Features.Store = "vaults" },
+	} {
+		cfg := laraveltest.Config()
+		misspell(cfg)
+
+		_, err := laravel.New(laravel.Options{Config: cfg, Packages: []laravel.Package{keeper}})
+
+		if err == nil || !strings.Contains(err.Error(), setting+` is set to "vaults"`) || !strings.Contains(err.Error(), ", or vault, ") {
+			t.Errorf("%s: err = %v, want it to name the package's store vault", setting, err)
+		}
+	}
+}
+
+// orderedHandler records each message under its name, then passes the
+// record on.
+type orderedHandler struct {
+	name string
+	seen *[]string
+	mu   *sync.Mutex
+	next slog.Handler
+}
+
+func (h orderedHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h orderedHandler) Handle(ctx context.Context, record slog.Record) error {
+	h.mu.Lock()
+	*h.seen = append(*h.seen, h.name+": "+record.Message)
+	h.mu.Unlock()
+
+	return h.next.Handle(ctx, record)
+}
+
+func (h orderedHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h orderedHandler) WithGroup(string) slog.Handler      { return h }
+
+type orderedPackage struct {
+	seen *[]string
+	mu   *sync.Mutex
+}
+
+func (p orderedPackage) Register(app *laravel.Registrar) error {
+	app.LogHandler(func(next slog.Handler) slog.Handler {
+		return orderedHandler{"package", p.seen, p.mu, next}
+	})
+
+	return nil
+}
+
+func TestTheApplicationsLogHandlerReceivesRecordsBeforeThePackages(t *testing.T) {
+	var seen []string
+	var mu sync.Mutex
+	client := laraveltest.New(t, laravel.Options{
+		Config:   laraveltest.Config(),
+		Env:      config.NewEnv(map[string]string{"TRACKER_NAME": "tracker"}),
+		Packages: []laravel.Package{orderedPackage{&seen, &mu}},
+		LogHandler: func(next slog.Handler, env *config.Env) (slog.Handler, error) {
+			return orderedHandler{env.String("TRACKER_NAME", ""), &seen, &mu, next}, nil
+		},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.Get("/ping", func(*web.Request) *web.Response { return web.Text("pong") })
+		}},
+	})
+
+	client.Get("/ping").AssertOK()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"tracker: GET /ping 200", "package: GET /ping 200"}; !slices.Equal(seen, want) {
+		t.Errorf("the handlers received %q, want %q", seen, want)
+	}
+}
+
+func TestALogHandlerThatFailsStopsTheApplication(t *testing.T) {
+	_, err := laravel.New(laravel.Options{
+		Config: laraveltest.Config(),
+		Env:    config.NewEnv(nil),
+		LogHandler: func(slog.Handler, *config.Env) (slog.Handler, error) {
+			return nil, errors.New("the tracker's DSN isn't valid")
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "Options.LogHandler: the tracker's DSN isn't valid") {
+		t.Errorf("New returned %v, want the log handler's error", err)
 	}
 }

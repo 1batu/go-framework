@@ -44,7 +44,7 @@ func (c *Console) edit(ctx context.Context, file *os.File, p *prompt) (string, e
 
 	e := &editor{selected: -1}
 	e.suggest(p)
-	c.drawEditor(e, p, true)
+	c.drawEditor(e, p)
 	for {
 		read, err := readKey(ctx, file)
 		switch {
@@ -65,7 +65,7 @@ func (c *Console) edit(ctx context.Context, file *os.File, p *prompt) (string, e
 				return value, nil
 			}
 		}
-		c.drawEditor(e, p, false)
+		c.drawEditor(e, p)
 	}
 }
 
@@ -160,9 +160,9 @@ func (e *editor) suggest(p *prompt) {
 	}
 }
 
-// drawEditor draws the question, the answer so far, and the suggestions or
-// the review hint under it.
-func (c *Console) drawEditor(e *editor, p *prompt, first bool) {
+// drawEditor draws the question, the answer so far, and the hint, the
+// suggestions, or the review hint under it.
+func (c *Console) drawEditor(e *editor, p *prompt) {
 	colors := c.colors.stderr
 	marker := terminal.Accent
 	if e.invalid != "" {
@@ -179,7 +179,14 @@ func (c *Console) drawEditor(e *editor, p *prompt, first bool) {
 		lines[0] += " " + answer[0]
 	}
 	cursor := len(lines) - 1
+	column := visibleWidth(lines[cursor])
+	if len(e.answer) == 0 && p.placeholder != "" {
+		lines[cursor] += terminal.Muted.Paint(p.placeholder, colors)
+	}
 
+	if p.hint != "" {
+		lines = append(lines, terminal.Muted.Paint("  "+p.hint, colors))
+	}
 	if e.invalid != "" {
 		lines = append(lines, terminal.Warning.Paint("  "+e.invalid, colors))
 	}
@@ -197,28 +204,37 @@ func (c *Console) drawEditor(e *editor, p *prompt, first bool) {
 		}
 	}
 
+	e.rows = c.redraw(e.rows, lines, cursor, column)
+}
+
+// redraw replaces the drawn rows that a prompt last drew with lines, and
+// puts the cursor at column of the line at cursor. It returns the rows from
+// the first line to the cursor's, for the next redraw to clear.
+func (c *Console) redraw(drawn int, lines []string, cursor, column int) int {
 	var b strings.Builder
-	if !first {
-		c.clearEditor(&b, e)
+	if drawn > 0 {
+		clearRows(&b, drawn)
 	}
 	// The terminal is raw, so each line returns the cursor itself.
 	b.WriteString(strings.Join(lines, "\r\n"))
-	e.rows = c.rows(lines)
-	// Put the cursor back at the end of the answer.
-	if below := c.rows(lines[cursor+1:]); below > 0 {
-		b.WriteString(fmt.Sprintf("\x1b[%dA\r", below))
-		if column := visibleWidth(lines[cursor]) % c.width(); column > 0 {
-			fmt.Fprintf(&b, "\x1b[%dC", column)
-		}
+
+	below := c.rows(lines[cursor+1:])
+	if below > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", below)
 	}
-	e.rows -= c.rows(lines[cursor+1:])
+	b.WriteString("\r")
+	if column %= c.width(); column > 0 {
+		fmt.Fprintf(&b, "\x1b[%dC", column)
+	}
 	io.WriteString(c.stderr, b.String())
+
+	return c.rows(lines) - below
 }
 
 // finishEditor replaces the prompt with the question and its answer.
 func (c *Console) finishEditor(e *editor, p *prompt, answer string) {
 	var b strings.Builder
-	c.clearEditor(&b, e)
+	clearRows(&b, e.rows)
 	question := terminal.Accent.Paint("›", c.colors.stderr) + " " + p.question
 	if p.multiline && answer != "" {
 		fmt.Fprintf(&b, "%s\r\n  %s\r\n\r\n", question, strings.ReplaceAll(answer, "\n", "\r\n  "))
@@ -228,10 +244,11 @@ func (c *Console) finishEditor(e *editor, p *prompt, answer string) {
 	io.WriteString(c.stderr, b.String())
 }
 
-// clearEditor moves to the prompt's first row and clears everything below.
-func (c *Console) clearEditor(b *strings.Builder, e *editor) {
-	if e.rows > 1 {
-		fmt.Fprintf(b, "\x1b[%dA", e.rows-1)
+// clearRows moves to the first of the rows a prompt drew, from the last of
+// them, and clears everything below.
+func clearRows(b *strings.Builder, rows int) {
+	if rows > 1 {
+		fmt.Fprintf(b, "\x1b[%dA", rows-1)
 	}
 	b.WriteString("\r\x1b[J")
 }

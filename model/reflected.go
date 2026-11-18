@@ -38,8 +38,8 @@ func FindAll(ctx context.Context, t reflect.Type, keys []any) (reflect.Value, er
 }
 
 // WithoutRelations returns a copy of m, a model, with its relationship
-// fields and the counts that WithCount fills set to their zero values, as
-// a fresh read of its row holds it.
+// fields and the counts and aggregates that WithCount and the others fill
+// set to their zero values, as a fresh read of its row holds it.
 func WithoutRelations(m reflect.Value) reflect.Value {
 	copied := reflect.New(m.Type()).Elem()
 	copied.Set(m)
@@ -47,6 +47,9 @@ func WithoutRelations(m reflect.Value) reflect.Value {
 		copied.FieldByIndex(r.index).SetZero()
 		if r.count != nil {
 			copied.FieldByIndex(r.count).SetZero()
+		}
+		for _, a := range r.aggregates {
+			copied.FieldByIndex(a.index).SetZero()
 		}
 	}
 

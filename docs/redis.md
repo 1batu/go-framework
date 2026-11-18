@@ -2,6 +2,7 @@
 
 - [Introduction](#introduction)
 - [Configuration](#configuration)
+    - [Clusters](#clusters)
 - [Running commands](#running-commands)
     - [Commands and jobs](#commands-and-jobs)
 - [Pipelines and transactions](#pipelines-and-transactions)
@@ -9,6 +10,7 @@
 - [Pub / Sub](#pubsub)
 - [Blocking commands](#blocking-commands)
 - [Lost connections](#lost-connections)
+- [Adding connections at runtime](#adding-connections-at-runtime)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -53,6 +55,24 @@ func configure(cfg *config.Config, env *config.Env) {
 
 > [!WARNING]
 > Queue keys, such as `queues:{default}`, and the keys you store yourself have no application prefix. If your production and staging environments share a Redis server, give each its own databases with `REDIS_DB` and `REDIS_CACHE_DB`. Otherwise one environment's workers run the other's jobs.
+
+<a name="clusters"></a>
+### Clusters
+
+When one Redis server can't hold all your data, you may spread it across a [Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/). List some of the cluster's nodes in the connection's `Cluster` field, in place of its `URL`, and the client discovers the rest. This one keeps the cache in a cluster:
+
+```go
+// bootstrap/app.go
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Redis.Connections["cache"] = config.RedisConnection{
+		Cluster: []string{"redis://10.0.0.1:6379", "redis://10.0.0.2:6379"},
+	}
+}
+```
+
+The first node's credentials and query apply to every node. A cluster has only database 0, so a cluster connection with a `DB` fails. Commands that touch several keys, and transactions, must keep their keys in one hash slot, so give related keys a hash tag, such as `{user:42}:name` and `{user:42}:email`. Laravel's [queue](queues.md#redis) keys already have one. The [cache's](cache.md#the-redis-store) `Flush` empties every node.
+
+`redis.Connection` returns a `redis.Client`, which runs the same commands on a server and on a cluster. For a method that only a cluster has, such as `ForEachMaster`, assert the client to `*goredis.ClusterClient`.
 
 <a name="running-commands"></a>
 ## Running commands
@@ -262,6 +282,27 @@ The command waits past the client's read timeout for as long as you ask, and it 
 ## Lost connections
 
 When Redis restarts or fails over, the client opens new connections for the commands that follow, so you don't reconnect yourself. A command whose connection fails is retried up to three times, so a write that reached Redis just before the connection dropped may run twice. Prefer writes that are safe to repeat, such as `SET` over `INCR`, where a double count would matter.
+
+<a name="adding-connections-at-runtime"></a>
+## Adding connections at runtime
+
+Some connections aren't known until your application runs, such as one whose URL you load from your database. `redis.From` returns your application's connections, and `Add` adds a connection, or replaces the one of the same name:
+
+```go
+redis.From(ctx).Add("reports", config.RedisConnection{URL: team.RedisURL})
+
+count, err := redis.Connection(ctx, "reports").DBSize(ctx).Result()
+```
+
+Later calls to `redis.Connection` use the new settings. A client you received before keeps the old server until your application closes, and so do the cache and session stores, which Laravel connects when your application starts.
+
+Adding the settings a connection already has keeps its client, so you may add the connection each time you need it, such as in every request for a team, without opening a new pool of connections each time. A connection whose settings keep changing opens a new pool each time, so name each server's connection after what it belongs to, such as `"team:" + team.Slug`.
+
+A cluster may be added the same way, with its nodes in `Cluster`:
+
+```go
+redis.From(ctx).Add("warehouse:"+warehouse.Code, config.RedisConnection{Cluster: strings.Split(warehouse.RedisNodes, ",")})
+```
 
 <a name="testing"></a>
 ## Testing

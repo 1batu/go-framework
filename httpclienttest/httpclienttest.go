@@ -68,8 +68,15 @@ func New(t testing.TB) *Fake {
 }
 
 // Install makes the application that options describe send its requests
-// to f. laraveltest.New calls it.
-func (f *Fake) Install(_ testing.TB, options *laravel.Options) {
+// to f. laraveltest.New calls it. An application has one fake, so a test
+// that installs a second fails: give one fake a pattern for each API with
+// [Fake.Respond].
+func (f *Fake) Install(t testing.TB, options *laravel.Options) {
+	t.Helper()
+	if options.HTTPFake != nil && options.HTTPFake != f {
+		t.Errorf("httpclienttest: the application already has an HTTP fake, so this one would replace it and its patterns: give one fake every pattern with Respond, as in httpclienttest.New(t).Respond(\"api.github.com/*\", ...).Respond(\"api.stripe.com/*\", ...)")
+		return
+	}
 	options.HTTPFake = f
 }
 

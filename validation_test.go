@@ -10,6 +10,7 @@ import (
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/numeric"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
@@ -151,4 +152,39 @@ func TestARuleThatCantDecideIsAServerError(t *testing.T) {
 	client := laraveltest.New(t, laravel.Options{Routes: signUpRoutes()})
 
 	client.Post("/coupon", url.Values{"name": {"SAVE10"}}).AssertStatus(http.StatusInternalServerError)
+}
+
+type pricing struct {
+	Price numeric.Decimal  `json:"price"`
+	Tip   *numeric.Decimal `json:"tip"`
+}
+
+func (pricing) Rules() validation.Rules {
+	return validation.Rules{
+		"price": {rule.Required, rule.Min(1), rule.Max(100)},
+		"tip":   {rule.Max(10)},
+	}
+}
+
+func TestDecimalFieldsAreValidatedAsNumbers(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+		route.Post("/prices", func(r *web.Request) *web.Response {
+			var form pricing
+			if err := r.Validate(&form); err != nil {
+				return web.Fail(err)
+			}
+			return web.Text(form.Price.String())
+		})
+	}}})
+
+	client.PostJSON("/api/prices", map[string]any{"price": 19.99}).AssertOK().AssertSee("19.99")
+	client.Post("/api/prices", url.Values{"price": {"19.90"}}).AssertOK().AssertSee("19.90")
+
+	client.PostJSON("/api/prices", map[string]any{"price": "150", "tip": 12.5}).
+		AssertJSONPath("errors.price", []string{"The price field must not be greater than 100."}).
+		AssertJSONPath("errors.tip", []string{"The tip field must not be greater than 10."})
+	client.Post("/api/prices", url.Values{"price": {"0.5"}}).
+		AssertJSONPath("errors.price", []string{"The price field must be at least 1."})
+	client.Post("/api/prices", url.Values{"price": {"abc"}}).
+		AssertJSONPath("errors.price", []string{"The price field must be a number."})
 }

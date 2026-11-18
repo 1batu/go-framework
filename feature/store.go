@@ -6,9 +6,9 @@ import (
 	"maps"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/laravel/go-framework/db"
+	appscope "github.com/laravel/go-framework/internal/scope"
 )
 
 // A Pair names one stored value: a feature, for a scope.
@@ -175,7 +175,7 @@ func (d *DatabaseStore) Get(ctx context.Context, features, scopes []string) (map
 // read, a few times.
 func (d *DatabaseStore) Add(ctx context.Context, feature, scope string, value []byte) ([]byte, error) {
 	for range 3 {
-		now := time.Now()
+		now := appscope.Now(ctx)
 		row := db.Values{"name": feature, "scope": scope, "value": string(value), "created_at": now, "updated_at": now}
 		inserted, err := db.Table(d.table).On(d.conn).InsertOrIgnore(ctx, row)
 		if err != nil || inserted > 0 {
@@ -197,7 +197,7 @@ func (d *DatabaseStore) Add(ctx context.Context, feature, scope string, value []
 }
 
 func (d *DatabaseStore) Set(ctx context.Context, feature, scope string, value []byte) error {
-	now := time.Now()
+	now := appscope.Now(ctx)
 	row := db.Values{"name": feature, "scope": scope, "value": string(value), "created_at": now, "updated_at": now}
 	_, err := db.Table(d.table).On(d.conn).Upsert(ctx, []db.Values{row}, []string{"name", "scope"}, []string{"value", "updated_at"})
 
@@ -205,7 +205,7 @@ func (d *DatabaseStore) Set(ctx context.Context, feature, scope string, value []
 }
 
 func (d *DatabaseStore) UpdateAll(ctx context.Context, feature string, value []byte) error {
-	_, err := db.Table(d.table).On(d.conn).Where("name", "=", feature).Update(ctx, db.Values{"value": string(value), "updated_at": time.Now()})
+	_, err := db.Table(d.table).On(d.conn).Where("name", "=", feature).Update(ctx, db.Values{"value": string(value), "updated_at": appscope.Now(ctx)})
 
 	return err
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/cache"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
@@ -79,7 +80,7 @@ func SendResetLinkWith[U any](r *web.Request, email string, send func(ctx contex
 	if err != nil {
 		return err
 	}
-	if ok && time.Since(time.UnixMilli(entry.Created)) < resendWindow {
+	if ok && scope.Now(ctx).Sub(time.UnixMilli(entry.Created)) < resendWindow {
 		return nil
 	}
 
@@ -88,7 +89,7 @@ func SendResetLinkWith[U any](r *web.Request, email string, send func(ctx contex
 	if err != nil {
 		return err
 	}
-	if err := cache.Put(ctx, key, resetEntry{Signature: sign(g.keys[0], token+"\n"+email), Created: time.Now().UnixMilli()}, resetLifetime); err != nil {
+	if err := cache.Put(ctx, key, resetEntry{Signature: sign(g.keys[0], token+"\n"+email), Created: scope.Now(ctx).UnixMilli()}, resetLifetime); err != nil {
 		return err
 	}
 

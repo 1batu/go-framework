@@ -130,6 +130,9 @@ type Config struct {
 	// Logger receives each query at the debug level, with its SQL and how
 	// long it took, but not its values. Nil logs nothing.
 	Logger *slog.Logger
+	// Listener is called after each query that runs without an error. Nil
+	// calls nothing.
+	Listener Listener
 	// ReadHosts are read replicas, such as replica-1:5432. Selects outside a
 	// transaction go to one of them at random, and every other statement
 	// goes to URL's host. A replica connects with URL's credentials,
@@ -169,12 +172,13 @@ func cmpOr[T comparable](value, fallback T) T {
 type DB struct {
 	pool *sql.DB
 	// readers are the read replicas' pools, or none.
-	readers []*sql.DB
-	sticky  bool
-	dialect Dialect
-	driver  Driver
-	logger  *slog.Logger
-	err     error
+	readers  []*sql.DB
+	sticky   bool
+	dialect  Dialect
+	driver   Driver
+	logger   *slog.Logger
+	listener Listener
+	err      error
 
 	tx                  *sql.Tx
 	depth               int
@@ -216,7 +220,7 @@ func Open(cfg Config, drivers ...Driver) (*DB, error) {
 				return nil, err
 			}
 
-			return &DB{pool: pool, readers: readers, sticky: cfg.Sticky, dialect: dialect, driver: driver, logger: cfg.Logger, statementSavepoints: cfg.StatementSavepoints && dialect == Postgres}, nil
+			return &DB{pool: pool, readers: readers, sticky: cfg.Sticky, dialect: dialect, driver: driver, logger: cfg.Logger, listener: cfg.Listener, statementSavepoints: cfg.StatementSavepoints && dialect == Postgres}, nil
 		}
 		schemes = append(schemes, driver.Schemes()...)
 	}
@@ -292,6 +296,11 @@ func (d *DB) InTransaction() bool {
 
 // Exec runs a statement and returns its result.
 func (d *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	query, args, err := expand(query, args)
+	if err != nil {
+		return nil, err
+	}
+
 	return d.ExecContext(ctx, d.rebind(query), args...)
 }
 
@@ -301,6 +310,10 @@ func (d *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, e
 //	var titles []string
 //	err := conn.Select(ctx, &titles, "select title from posts where user_id = ?", id)
 func (d *DB) Select(ctx context.Context, dst any, query string, args ...any) error {
+	query, args, err := expand(query, args)
+	if err != nil {
+		return err
+	}
 	rows, err := d.rows(ctx, d.rebind(query), args...)
 	if err != nil {
 		return err
@@ -312,12 +325,53 @@ func (d *DB) Select(ctx context.Context, dst any, query string, args ...any) err
 // SelectOne scans the first row into dst, which points to a struct or a
 // single value. No row is a [*NotFoundError], which responds with a 404.
 func (d *DB) SelectOne(ctx context.Context, dst any, query string, args ...any) error {
+	query, args, err := expand(query, args)
+	if err != nil {
+		return err
+	}
 	rows, err := d.rows(ctx, d.rebind(query), args...)
 	if err != nil {
 		return err
 	}
 
 	return scanOne(rows, dst, source{})
+}
+
+// SelectSets runs a query that returns several result sets, such as a
+// call of a stored procedure, and scans each set's rows into the slice
+// that the element of dsts in its place points to:
+//
+//	var users []User
+//	var orders []Order
+//	err := conn.SelectSets(ctx, []any{&users, &orders}, "call customer_summary(?)", id)
+//
+// MySQL's and MariaDB's procedures return several sets. A query that
+// returns fewer sets than dsts is an error, and the sets after them are
+// left unread.
+func (d *DB) SelectSets(ctx context.Context, dsts []any, query string, args ...any) error {
+	query, args, err := expand(query, args)
+	if err != nil {
+		return err
+	}
+	rows, err := d.rows(ctx, d.rebind(query), args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for i, dst := range dsts {
+		if i > 0 && !rows.NextResultSet() {
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			return fmt.Errorf("db: the query returned %d result sets, but SelectSets was given %d slices to scan them into", i, len(dsts))
+		}
+		if err := scanSet(rows, dst, source{}); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // The four methods below are database/sql's own. They pass the query to the
@@ -329,7 +383,7 @@ func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 	if err := d.usable(); err != nil {
 		return nil, err
 	}
-	args, err := d.encrypt(args)
+	args, err := d.encrypt(clocked(ctx, args))
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +406,7 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 	if err := d.usable(); err != nil {
 		return nil, err
 	}
-	args, err := d.encrypt(args)
+	args, err := d.encrypt(clocked(ctx, args))
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +448,7 @@ func (r *rows) Err() error {
 // QueryRowContext runs a query that returns at most one row, as written.
 // The row's Scan returns any error.
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	args, err := d.encrypt(args)
+	args, err := d.encrypt(clocked(ctx, args))
 	if unusable := d.usable(); unusable != nil || err != nil {
 		pool := sql.OpenDB(failing{cmp.Or(unusable, err)})
 		defer pool.Close()
@@ -425,9 +479,12 @@ func (d *DB) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error
 	return d.pool.PrepareContext(ctx, query)
 }
 
-// finish logs and traces a query, and wraps its error.
+// finish logs, traces, and listens to a query, and wraps its error.
 func (d *DB) finish(ctx context.Context, query string, start time.Time, err error) error {
 	d.trace(ctx, query, start, err)
+	if err == nil {
+		d.listen(ctx, query, start)
+	}
 	if d.logger != nil && d.logger.Enabled(ctx, slog.LevelDebug) {
 		elapsed := float64(time.Since(start).Microseconds()) / 1000
 		d.logger.DebugContext(ctx, "query", "sql", query, "duration_ms", elapsed, "dialect", d.dialect.String())

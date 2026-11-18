@@ -4,16 +4,21 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+
+	"github.com/laravel/go-framework/internal/values"
 )
 
-// LogHandler returns a handler that adds the request's ID to every record
-// logged with the request's context, so one ID finds all of a request's
-// log lines. A record logged with a span's context, when the application
-// exports traces, also becomes one of the span's events:
+// LogHandler returns a handler that adds what the context knows to every
+// record logged with it: the request's ID, so one ID finds all of a
+// request's log lines, the command, job, or scheduled task the record was
+// written for, and the values added with package log. A record logged with
+// a span's context, when the application exports traces, also becomes one
+// of the span's events:
 //
 //	slog.InfoContext(r, "Order placed.", "order", order.ID)
 //
-// The ID stays at the top of the record when the logger has a group.
+// These attributes stay at the top of the record when the logger has a
+// group.
 func LogHandler(inner slog.Handler) slog.Handler {
 	return logHandler{Handler: inner, ungrouped: inner}
 }
@@ -29,23 +34,34 @@ type logHandler struct {
 
 func (h logHandler) Handle(ctx context.Context, record slog.Record) error {
 	addEvent(ctx, record)
-	id := RequestID(ctx)
+	attrs := contextAttrs(ctx)
 	switch {
-	case id == "":
+	case len(attrs) == 0:
 		return h.Handler.Handle(ctx, record)
 	case len(h.grouped) == 0:
 		record = record.Clone()
-		record.AddAttrs(slog.String("request_id", id))
+		record.AddAttrs(attrs...)
 
 		return h.Handler.Handle(ctx, record)
 	}
 
-	inner := h.ungrouped.WithAttrs([]slog.Attr{slog.String("request_id", id)})
+	inner := h.ungrouped.WithAttrs(attrs)
 	for _, apply := range h.grouped {
 		inner = apply(inner)
 	}
 
 	return inner.Handle(ctx, record)
+}
+
+// contextAttrs returns the attributes that ctx adds to each record: the
+// request's ID, the attributes of the work it runs for, and its values.
+func contextAttrs(ctx context.Context) []slog.Attr {
+	var attrs []slog.Attr
+	if id := RequestID(ctx); id != "" {
+		attrs = append(attrs, slog.String("request_id", id))
+	}
+
+	return slices.Concat(attrs, values.Entry(ctx), values.Logged(ctx))
 }
 
 func (h logHandler) WithAttrs(attrs []slog.Attr) slog.Handler {

@@ -2,6 +2,7 @@ package webtest
 
 import (
 	"encoding/json/v2"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -104,6 +105,28 @@ func (res *Response) AssertProp(path string, want any) *Response {
 	return res
 }
 
+// AssertInertiaMatches checks the Inertia page's props with the assertions
+// of a [JSON], as [Response.AssertJSONMatches] checks a JSON body:
+//
+//	client.Get("/users").AssertInertia("Users/Index").AssertInertiaMatches(func(props *webtest.JSON) {
+//		props.Count("users", 3).
+//			First("users", func(user *webtest.JSON) { user.Equals("name", "Taylor").Missing("password").Etc() })
+//	})
+//
+// The function may leave props unchecked, such as the errors prop and the
+// props every page shares, but each function given to [JSON.Scope],
+// [JSON.First], or [JSON.Each] must check every key of its value, or call
+// [JSON.Etc].
+func (res *Response) AssertInertiaMatches(assert func(props *JSON)) *Response {
+	res.t.Helper()
+
+	if page, ok := res.page(); ok {
+		res.matches(map[string]any(page.Props), "the Inertia page's props", assert, true)
+	}
+
+	return res
+}
+
 // AssertFlash checks the data that [inertia.Flash] flashed to the Inertia
 // page, at a dot path, such as toast. want may be any value that encodes to
 // JSON.
@@ -139,13 +162,41 @@ func (res *Response) assertAt(kind string, values map[string]any, path string, w
 func (res *Response) Prop(path string, dst any) {
 	res.t.Helper()
 
-	page, ok := res.page()
-	if !ok {
+	if page, ok := res.page(); ok {
+		res.decodeAt("prop", page.Props, path, dst)
+	} else {
 		res.t.FailNow()
 	}
-	value, found := dot.Get(page.Props, path)
+}
+
+// Flash decodes the data that [inertia.Flash] flashed to the Inertia page,
+// at a dot path, into the value that dst points to, as [Response.Prop]
+// decodes a prop. Use it for a value the test goes on to use, such as an
+// API token that the page shows once:
+//
+//	var token string
+//	client.Post("/profile/token", nil).Flash("token", &token)
+//
+// It stops the test when the page has no such flash data or it doesn't
+// decode into dst.
+func (res *Response) Flash(path string, dst any) {
+	res.t.Helper()
+
+	if page, ok := res.page(); ok {
+		res.decodeAt("flash data", page.Flash, path, dst)
+	} else {
+		res.t.FailNow()
+	}
+}
+
+// decodeAt decodes the value at a dot path in the page's props or flash
+// data into dst, and stops the test when there's none or it doesn't fit.
+func (res *Response) decodeAt(kind string, values map[string]any, path string, dst any) {
+	res.t.Helper()
+
+	value, found := dot.Get(values, path)
 	if !found {
-		res.fail("the Inertia page has no prop %q; its props are %v", path, page.Props)
+		res.fail("the Inertia page has no %s %q; it has %v", kind, path, values)
 		res.t.FailNow()
 	}
 
@@ -154,7 +205,7 @@ func (res *Response) Prop(path string, dst any) {
 		err = json.Unmarshal(encoded, dst)
 	}
 	if err != nil {
-		res.fail("Inertia prop %q doesn't decode into %T: %v", path, dst, err)
+		res.fail("Inertia %s %q doesn't decode into %T: %v", kind, path, dst, err)
 		res.t.FailNow()
 	}
 }
@@ -219,6 +270,62 @@ func (res *Response) ReloadExcept(props ...string) *Response {
 	return res.reload("X-Inertia-Partial-Except", props)
 }
 
+// Reload visits the response's Inertia page again, as the client does
+// when it reloads the whole page, and returns the new page's response:
+//
+//	client.Get("/dashboard").AssertProp("visits", 1).Reload().AssertProp("visits", 2)
+func (res *Response) Reload() *Response {
+	res.t.Helper()
+
+	return res.reload("", nil)
+}
+
+// LoadDeferredProps sends the partial reload that loads every prop the
+// response's Inertia page defers, as the client does after the page first
+// renders:
+//
+//	client.Get("/dashboard").AssertPropMissing("stats").
+//		LoadDeferredProps().AssertProp("stats.visits", 42)
+func (res *Response) LoadDeferredProps() *Response {
+	res.t.Helper()
+
+	page, ok := res.page()
+	if !ok {
+		res.t.FailNow()
+	}
+
+	return res.LoadDeferredGroups(slices.Sorted(maps.Keys(page.DeferredProps))...)
+}
+
+// LoadDeferredGroups sends the partial reload that loads the props of the
+// named deferred groups, as the client does for each group:
+//
+//	client.Get("/dashboard").LoadDeferredGroups("sidebar").AssertProp("teams.0.name", "Laravel")
+//
+// A group the page doesn't defer fails the test.
+func (res *Response) LoadDeferredGroups(groups ...string) *Response {
+	res.t.Helper()
+
+	page, ok := res.page()
+	if !ok {
+		res.t.FailNow()
+	}
+
+	var props []string
+	for _, group := range groups {
+		deferred, ok := page.DeferredProps[group]
+		if !ok {
+			res.fail("the Inertia page defers no group named %q; it defers %v", group, page.DeferredProps)
+			res.t.FailNow()
+		}
+		props = append(props, deferred...)
+	}
+
+	return res.reload("X-Inertia-Partial-Data", props)
+}
+
+// reload visits the response's Inertia page again. With a header and
+// props, it's the partial reload that asks for the props by that header.
 func (res *Response) reload(header string, props []string) *Response {
 	res.t.Helper()
 
@@ -230,8 +337,10 @@ func (res *Response) reload(header string, props []string) *Response {
 	request := httptest.NewRequest(http.MethodGet, page.URL, nil)
 	request.Header.Set("X-Inertia", "true")
 	request.Header.Set("X-Inertia-Version", page.Version)
-	request.Header.Set("X-Inertia-Partial-Component", page.Component)
-	request.Header.Set(header, strings.Join(props, ","))
+	if header != "" && len(props) > 0 {
+		request.Header.Set("X-Inertia-Partial-Component", page.Component)
+		request.Header.Set(header, strings.Join(props, ","))
+	}
 
 	return res.client.Do(request)
 }

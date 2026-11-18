@@ -353,10 +353,12 @@ A factory's definition receives a `*factory.Faker`, which makes random values th
 | `Number(1, 100)` | A whole number from 1 to 100 |
 | `Boolean(25)` | `true` 25% of the time |
 | `Pick("draft", "review", "live")` | One of the values |
-| `Past(30 * 24 * time.Hour)`, `Future(7 * 24 * time.Hour)` | A `time.Time` within the span before or after now |
+| `Past(30 * 24 * time.Hour)`, `Future(7 * 24 * time.Hour)` | A `time.Time` within the span before or after the application's time |
 | `Company()`, `City()`, `StreetAddress()`, `PhoneNumber()`, `URL()` | Address book data |
 | `UUID()`, `Alphanumeric(10)` | Identifiers |
 | `Password()` | A hash of `"password"` |
+
+`Past` and `Future` count from the application's clock, so in a test that [travels in time](testing.md#time-travel), a factory's `PublishedAt: fake.Past(7 * 24 * time.Hour)` is still a week before the test's time.
 
 <a name="unique-values"></a>
 ### Unique values

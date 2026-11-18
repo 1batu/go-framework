@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,9 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
+	"github.com/laravel/go-framework/internal/values"
 )
 
 // Run runs the tasks due in the current minute, and returns how many were
@@ -26,12 +30,16 @@ import (
 // for the tasks in progress, whose context carries on. report receives each
 // task that ran or failed, as it finishes.
 //
+// The current minute is the one on the clock of the application that ctx
+// carries, so a test that travels in time runs the tasks due then. Repeats
+// wait in real time for the rest of that minute.
+//
 // When a task fails, Run logs the error and still runs the other tasks. It
 // doesn't catch up on minutes it missed.
 func (s *Schedule) Run(ctx context.Context, report func(Result)) (due int, err error) {
-	now := time.Now()
+	now := scope.Now(ctx)
 	minute := now.Truncate(time.Minute)
-	end := minute.Add(time.Minute)
+	end := time.Now().Add(minute.Add(time.Minute).Sub(now))
 
 	var tasks []*Task
 	for _, task := range s.tasks {
@@ -138,10 +146,11 @@ func (r *run) start(ctx context.Context, task *Task) {
 // attempt runs the task once, if nothing stops it, and reports whether it
 // or a listener failed.
 func (r *run) attempt(ctx context.Context, task *Task) (failed bool) {
+	ctx = values.WithEntry(ctx, slog.String("task", task.name))
 	logger := r.schedule.config.Logger
 	info := task.info()
 	fail := func(result Result) bool {
-		logger.ErrorContext(ctx, result.Err.Error(), "scheduled_task", task.name)
+		logger.ErrorContext(ctx, result.Err.Error())
 		r.emit(ctx, TaskFailed{Result: result})
 		if r.report != nil {
 			r.report(result)
@@ -298,7 +307,7 @@ func (t *Task) execute(ctx context.Context, config Config) Result {
 			continue
 		}
 		if _, err := recovered(ctx, func(ctx context.Context) (struct{}, error) { return struct{}{}, h.run(ctx, result) }); err != nil {
-			config.Logger.ErrorContext(ctx, err.Error(), "scheduled_task", t.name)
+			config.Logger.ErrorContext(ctx, err.Error())
 			hookErrs = append(hookErrs, err)
 		}
 	}

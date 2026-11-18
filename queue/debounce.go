@@ -3,6 +3,8 @@ package queue
 import (
 	"context"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // minDebounceTTL keeps a debounce ID's latest dispatch long enough to
@@ -31,7 +33,7 @@ func (q *Queue) claimDebounce(ctx context.Context, p *payload, delay time.Durati
 
 	waited := false
 	if maxWait := d.options.MaxWait; maxWait > 0 {
-		now := time.Now().Unix()
+		now := scope.Now(ctx).Unix()
 		added, err := c.Add(ctx, waitingSince, now, max(ttl, maxWait+d.options.DebounceFor))
 		if err != nil {
 			return 0, nil, err

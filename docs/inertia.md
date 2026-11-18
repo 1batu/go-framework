@@ -13,6 +13,7 @@
     - [Redirects](#redirects)
 - [Error pages](#error-pages)
     - [Rendering an error as a page](#rendering-an-error-as-a-page)
+    - [Expired pages](#expired-pages)
 - [History encryption](#history-encryption)
 - [Live props](#live-props)
     - [Set up the client](#set-up-the-client)
@@ -105,6 +106,33 @@ The middleware renders the view that its `RootView` field names, or `app`. The r
 | `.Component` | The page component's name, such as `Users/Show`. |
 
 `.Head` and `.Body` are HTML that Laravel built and escaped, so they render as they are. The root view is a view like any other, so it may call every one of [Laravel's helpers](templates.md#laravels-helpers), such as `vite`, and it may use a layout. Outside [debug mode](errors.md#debug-mode), Laravel reads your Vite build once, so restart your application after you rebuild your assets.
+
+To pass the root view data for one response without sending that data to the page, call `inertia.ViewData` before you render. The root view reads it from `.Data`:
+
+```go
+func Dashboard(r *web.Request) *web.Response {
+	inertia.ViewData(r, "theme", "dark")
+
+	return inertia.Render("Dashboard", inertia.Props{})
+}
+```
+
+```html
+<html lang="en" class="{{.Data.theme}}">
+```
+
+An Inertia visit receives the page as JSON, without the root view, so only a full visit uses the data. A handler that changes what the root view shows, such as one that switches the theme, ends with [`inertia.Location`](#redirects), so the browser loads the next page in full:
+
+```go
+func ToggleTheme(r *web.Request) *web.Response {
+	theme := "dark"
+	if c, err := r.Cookie("theme"); err == nil && c.Value == "dark" {
+		theme = "light"
+	}
+
+	return inertia.Location(cmp.Or(r.Header.Get("Referer"), "/")).WithCookie(cookie.Forever("theme", theme))
+}
+```
 
 <a name="rendering-pages"></a>
 ## Rendering pages
@@ -206,7 +234,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-A prop's function takes a context and returns a value and an error, so a query's `Get` method is a prop function as it is. For other work, pass a function literal, as in `inertia.Defer(func(ctx context.Context) (int, error) { ... })`. A function prop runs after your handler returns, when the page renders, and receives the request's context. A partial reload that doesn't ask for the prop doesn't run it.
+A prop's function takes a context and returns a value and an error, so a query's `Get` method is a prop function as it is. Every prop type takes one, and so does `inertia.Props` itself, as in `"plans": inertia.Once(model.Query[models.Plan]().Get)`. For other work, pass a function literal, as in `inertia.Defer(func(ctx context.Context) (int, error) { ... })`. A function prop runs after your handler returns, when the page renders, and receives the request's context. A partial reload that doesn't ask for the prop doesn't run it.
 
 | Prop | Behavior |
 | --- | --- |
@@ -217,7 +245,22 @@ A prop's function takes a context and returns a value and an error, so a query's
 | `inertia.Merge(value)` | Appended to its value on the page, as in "load more" lists. `.Prepend()` puts the new items first, and `.MatchOn("id")` replaces the items the page already has. |
 | `inertia.DeepMerge(value)` | Merged into its value on the page at every depth. |
 | `inertia.Scroll(fn)` | A page of a [paginated](pagination.md#infinite-scroll) list for Inertia's `<InfiniteScroll>` component, which loads each next page into the list. |
-| `inertia.Once(value)` | Resolved once and kept by the page across visits. `.Until(t)` makes the page load it again after `t`. |
+| `inertia.Once(value)` | Resolved once and kept by the page across visits. `.Until(t)` makes the page load it again after `t`, and `.As("billing.plans")` keeps it under a key of its own, so pages that name the prop differently share it. |
+
+A merged prop doesn't have to be a list. To merge the list inside a value, such as the `data` of a [paginator](pagination.md), name its path with `AppendAt`, or `PrependAt` to put the new items first. The client appends the new page's users to the ones it has, and replaces the rest of the paginator, such as its links:
+
+```go
+func Index(r *web.Request) *web.Response {
+	users, err := model.Query[models.User]().OrderBy("id").Paginate(r, r.Page(15))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Users/Index", inertia.Props{
+		"users": inertia.Merge(users).AppendAt("data").MatchOn("data.id"),
+	})
+}
+```
 
 The methods combine, so `inertia.Defer(fn).Merge()` is a deferred prop that merges. When a function prop returns an error, the page fails as if your handler had passed the error to `web.Fail`. To keep a deferred prop that fails from failing the whole page, mark it `.Rescue()`. Laravel reports the error, the page receives the other props, and Inertia's client learns that this one failed:
 
@@ -305,6 +348,18 @@ func Billing(r *web.Request) *web.Response {
 }
 ```
 
+A browser doesn't send a URL's fragment to the server, so a redirect loses it. When a visitor follows a link to `/articles/old-slug#install` and your handler redirects to the article's new address, they land at the top of the page. To keep the fragment, call `inertia.PreserveFragment` before you redirect, and the client carries `#install` over to the redirect's URL, `/articles/new-slug#install`:
+
+```go
+func OldArticle(r *web.Request) *web.Response {
+	inertia.PreserveFragment(r)
+
+	return web.Redirect("/articles/new-slug")
+}
+```
+
+`PreserveFragment` needs the route to have a session, as `inertia.Flash` does.
+
 <a name="error-pages"></a>
 ## Error pages
 
@@ -337,6 +392,39 @@ func (e *CardDeclined) Error() string {
 func (e *CardDeclined) Respond(r *web.Request) *web.Response {
 	return inertia.Render("Billing/CardDeclined", inertia.Props{"code": e.Code}).
 		WithStatus(http.StatusPaymentRequired)
+}
+```
+
+<a name="expired-pages"></a>
+### Expired pages
+
+A request that fails [CSRF protection](csrf.md#how-laravel-protects-your-application) gets a `419 Page Expired`. Modern browsers on HTTPS pass its origin check, but a browser that doesn't, such as one on plain HTTP, gets a `419` when the visitor's session expires while a form is open. CSRF protection runs before the Inertia middleware, so the response is Laravel's error page rather than your `Error` component, and Inertia's client shows it in a modal over the form. A better experience sends the visitor back to the form with a message. Add a [`Respond` function](errors.md#adjusting-every-error-response) to your options' `Errors` in `bootstrap/app.go`:
+
+```go
+func finishError(r *web.Request, res *web.Response, err error) *web.Response {
+	if res.Status == 419 && r.Header.Get("X-Inertia") != "" {
+		return web.Back().
+			WithStatus(http.StatusSeeOther).
+			With("notice", "The page expired. Please try again.")
+	}
+
+	return res
+}
+```
+
+Keep both the `X-Inertia` check and the `303`:
+
+- The `X-Inertia` header limits the redirect to Inertia visits. A JSON client still gets the `419` with its message, and a form that another site submits still gets the error page, not a redirect back to that site.
+- The `303` makes the browser follow the redirect with a `GET`. The Inertia middleware turns a `302` into a `303` after a `PUT`, `PATCH`, or `DELETE` request, but it hasn't run yet. With a `302`, the browser repeats a `PATCH` against the previous page, and loops when the form's page is also its URL.
+
+The message is [session flash data](session.md#flash-data), not Inertia flash data, because `inertia.Flash` needs the Inertia middleware too. Share it from your middleware's `Share` function so the page can show it. Don't name it `status` or `message`, because your `Error` component receives shared props along with its own:
+
+```go
+func share(r *web.Request) (inertia.Props, error) {
+	return inertia.Props{
+		// The application's name and user...
+		"notice": r.Session().Get("notice"),
+	}, nil
 }
 ```
 
@@ -535,6 +623,7 @@ Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertPro
 | `AssertPropMissing(path)` | That the page doesn't have the prop. |
 | `AssertDeferred(props...)` | That the page loads each prop after it renders. |
 | `AssertFlash(path, want)` | The page's [flash data](#flash-data), such as `AssertFlash("toast", "User created!")`. |
+| `AssertInertiaMatches(check)` | The props, with the [fluent JSON assertions](testing.md#fluent-json-assertions). |
 | `AssertTitle(text)`, `AssertMeta(name, content)` | The page's [head metadata](head.md#testing-the-head). |
 
 To use a prop later in the test, such as a link to follow, decode it with `Prop`, which takes a pointer as `JSON` does:
@@ -546,15 +635,45 @@ client.Get("/events/7").AssertOK().Prop("inviteLink", &link)
 client.Get(link).AssertOK()
 ```
 
+`Flash` decodes [flash data](#flash-data) the same way, for a value the page shows once, such as a new API token:
+
+```go
+var token string
+client.Post("/profile/token", nil).Flash("token", &token)
+
+client.WithHeader("Authorization", "Bearer "+token).GetJSON("/api/me").AssertOK()
+```
+
+To check a list of props without leaking a field you didn't mean to send, use `AssertInertiaMatches`. Inside `Scope`, `First`, and `Each`, the function must check every key of the prop, or call `Etc`:
+
+```go
+client.Get("/users").AssertInertia("Users/Index").AssertInertiaMatches(func(props *webtest.JSON) {
+	props.Count("users", 3).
+		First("users", func(user *webtest.JSON) { user.Equals("name", "Taylor").Missing("password").Etc() })
+})
+```
+
+The top level may leave props unchecked, such as `errors` and the props that every page shares.
+
 <a name="testing-partial-reloads"></a>
 ### Testing partial reloads
 
-To test the props a [partial reload](#lazy-deferred-and-other-props) gets, reload the page you asserted on. `ReloadOnly` asks for only the given props, as `router.reload({ only: [...] })` does in the browser, and `ReloadExcept` asks for every prop except the given ones. To load a page's deferred props as the browser does after the first render, reload only them:
+To test the props a [partial reload](#lazy-deferred-and-other-props) gets, reload the page you asserted on. `ReloadOnly` asks for only the given props, as `router.reload({ only: [...] })` does in the browser. `ReloadExcept` asks for every prop except the given ones, and `Reload` reloads the whole page. Each reload sends the client's cookies and user, and returns the reloaded page's response:
 
 ```go
-page := client.Get("/dashboard").AssertDeferred("stats").AssertPropMissing("stats")
+page := client.Get("/dashboard").AssertPropMissing("stats")
 
 page.ReloadOnly("stats").AssertProp("stats.visits", 120)
 
 page.ReloadExcept("stats").AssertProp("user.name", "Taylor").AssertPropMissing("stats")
+```
+
+To load a page's [deferred props](#lazy-deferred-and-other-props) as the browser does after the first render, use `LoadDeferredProps`. To load the props of only some groups, use `LoadDeferredGroups`:
+
+```go
+page := client.Get("/dashboard").AssertDeferred("stats").AssertPropMissing("stats")
+
+page.LoadDeferredProps().AssertProp("stats.visits", 120)
+
+page.LoadDeferredGroups("sidebar").AssertProp("teams.0.name", "Laravel")
 ```

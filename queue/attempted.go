@@ -36,7 +36,7 @@ func (q *Queue) Attempt(ctx context.Context, job any, number int, batch BatchID)
 	if err != nil {
 		return Attempted{Outcome: Failed, Err: err}
 	}
-	p := newPayload(e)
+	p := newPayload(ctx, e)
 	p.DebounceID, p.Batch = "", batch
 	connection, queue := q.route(d)
 	res, a := q.run(ctx, p, place{connection: connection, queue: queue, number: max(number, 1)}, d.options.timeout())

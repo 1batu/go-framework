@@ -12,12 +12,17 @@
     - [Exit status](#exit-status)
 - [Registering commands](#registering-commands)
 - [Writing output](#writing-output)
+    - [Styled text](#styled-text)
     - [Quiet and verbose output](#quiet-and-verbose-output)
 - [Prompting for input](#prompting-for-input)
+    - [Menus](#menus)
     - [Suggestions and multiline answers](#suggestions-and-multiline-answers)
     - [Running unattended](#running-unattended)
 - [Showing progress](#showing-progress)
+    - [Processing collections](#processing-collections)
+    - [Several bars at once](#several-bars-at-once)
 - [Stopping a command](#stopping-a-command)
+    - [Handling signals](#handling-signals)
     - [Long-running commands](#long-running-commands)
 - [Background work](#background-work)
 - [Testing commands](#testing-commands)
@@ -110,6 +115,8 @@ go run . route:list
 
 | Option | What it does |
 | --- | --- |
+| `-v` | Shows each route's middleware under its handler. |
+| `-vv` | Also shows the full names of handlers and middleware, with their packages' import paths. |
 | `--path=admin` | Lists only routes whose URI contains `admin`. |
 | `--name=users` | Lists only routes whose name contains `users`. |
 | `--handler=users` | Lists only routes whose handler's name contains `users`. |
@@ -155,10 +162,9 @@ package commands
 import (
 	"context"
 	"flag"
-	"fmt"
-	"time"
 
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 )
 
@@ -175,7 +181,7 @@ func (p *PrunePosts) Flags(flags *flag.FlagSet) {
 }
 
 func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
-	cutoff := time.Now().AddDate(0, 0, -p.days)
+	cutoff := date.Now(ctx).AddDate(0, 0, -p.days)
 
 	deleted, err := db.Table("posts").WhereNull("published_at").Where("updated_at", "<", cutoff).Delete(ctx)
 	if err != nil {
@@ -209,10 +215,10 @@ package commands
 
 import (
 	"context"
-	"time"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 )
 
@@ -227,7 +233,7 @@ func (*PublishPosts) Arguments() []laravel.Argument {
 }
 
 func (*PublishPosts) Run(ctx context.Context, c *console.Console) error {
-	_, err := db.Table("posts").WhereIn("id", c.Args).Update(ctx, db.Values{"published_at": time.Now()})
+	_, err := db.Table("posts").WhereIn("id", c.Args).Update(ctx, db.Values{"published_at": date.Now(ctx)})
 
 	return err
 }
@@ -239,7 +245,7 @@ go run . posts:publish 3 7 12
 
 Without an `Arguments` method, a command takes no arguments, and Laravel rejects any it receives.
 
-Every command also accepts `-q`, `-v`, `-n`, and `-h`, which [output](#quiet-and-verbose-output), [prompts](#running-unattended), and `--help` read, so a command can't declare options with those names.
+Every command also accepts `-q`, `-v`, `-vv`, `-vvv`, `-n`, and `-h`, which [output](#quiet-and-verbose-output), [prompts](#running-unattended), and `--help` read, so a command can't declare options with those names.
 
 <a name="exit-status"></a>
 ### Exit status
@@ -298,10 +304,11 @@ c.Error("Could not read users.csv.")
 c.Success("Imported.")
 ```
 
-Results go to standard output. `Line` writes a line, and `Table` writes rows as aligned columns under their headers:
+Results go to standard output. `Line` writes a line, `NewLine` writes an empty one, and `Table` writes rows as aligned columns under their headers:
 
 ```go
 c.Line("Import complete.")
+c.NewLine()
 
 c.Table([]string{"Name", "Email"}, [][]string{
 	{"Taylor", "taylor@laravel.com"},
@@ -316,21 +323,71 @@ c.Successf("Imported %d users.", imported)
 c.Linef("%d rows skipped", skipped)
 ```
 
+To show a titled message on standard error, such as the next steps after an install, use `Note`. The title gets the `Info` marker, and the body goes under it:
+
+```go
+c.Note("Next steps", "Review your configuration, then run the import.")
+```
+
 For a library that writes to an `io.Writer`, such as an `encoding/csv` writer, pass it `c.Stdout()`.
+
+<a name="styled-text"></a>
+### Styled text
+
+To color part of a line, write it with `Markup`. A tag takes `fg` for the text's color, `bg` for its background, and `options`, separated by semicolons, and `</>` closes it:
+
+```go
+c.Markup("<fg=black;bg=cyan> Notice </> <fg=emerald-400;options=bold>Ready</>")
+
+name, err := c.Ask(ctx, "What is your name?")
+if err != nil {
+	return err
+}
+
+c.Markup("<fg=sky-400>Hello, " + console.Escape(name) + ".</>")
+```
+
+A color may be an ANSI name such as `red` or `bright-blue`, a Tailwind CSS shade such as `emerald-400`, or a hex value such as `#ff8800`. The options are `bold`, `underscore`, `blink`, `reverse`, and `conceal`. Wrap text you didn't write, such as the answer above, in `console.Escape`, so a `<` in it isn't read as a tag. Like `Line`, `Markup` writes to standard output, and shows the text without its styles when the output isn't a terminal.
 
 <a name="quiet-and-verbose-output"></a>
 ### Quiet and verbose output
 
-Every command accepts `-q`, or `--quiet`, which hides everything but `c.Error` and the command's failure, and `-v`, or `--verbose`, which also shows `c.Verbose` lines:
+Every command accepts `-q`, or `--quiet`, which hides everything but `c.Error` and the command's failure. It also accepts `-v`, or `--verbose`, for more detail, and `-vv` and `-vvv` for more still. `--verbose=2` and `--verbose=3` set the level directly, which helps when a script builds the command:
+
+```shell
+go run . users:import -v
+go run . users:import -vvv
+go run . users:import --quiet
+```
+
+Write detail lines with `Verbose`, `VeryVerbose`, and `Debug`, or their versions ending in `f`. Each one shows only at its level or higher:
 
 ```go
 c.Info("Importing users...")
 c.Verbose("Reading users.csv")
+c.VeryVerbose("Checking each user record")
+c.Debug("Using the CSV importer")
 ```
 
-```shell
-go run . users:import -v
-go run . users:import --quiet
+| Option | Shows |
+| --- | --- |
+| `-q`, `--quiet` | `c.Error` and command failures |
+| None | Results, messages, and progress |
+| `-v` | Also `Verbose` lines |
+| `-vv` | Also `VeryVerbose` lines |
+| `-vvv` | Also `Debug` lines |
+
+When a detail is expensive to work out, compare `c.Verbosity` with the level first, so the work only happens when the line shows:
+
+```go
+if c.Verbosity >= console.Verbose {
+	count, err := db.Table("users").Count(ctx)
+	if err != nil {
+		return err
+	}
+
+	c.Verbosef("%d users before the import", count)
+}
 ```
 
 <a name="prompting-for-input"></a>
@@ -374,13 +431,32 @@ email, err := c.Ask(ctx, "What is their email address?", console.Required(), con
 }))
 ```
 
-`Choice` asks for one of a list of choices and returns it. On a terminal, the choices are a menu to pick from with the arrow keys. Elsewhere, the person types a choice or its number:
+`console.Placeholder` shows an example in the empty answer on a terminal, without making it the answer, and `console.Hint` shows a line under the question, such as what the answer is for:
 
 ```go
-env, err := c.Choice(ctx, "Which environment?", []string{"production", "staging"}, console.Default("staging"))
+email, err := c.Ask(ctx, "What is their email address?",
+	console.Placeholder("you@example.com"),
+	console.Hint("We'll send the welcome email here."),
+)
 ```
 
 Each prompt takes the command's context, so Ctrl+C stops it and the command exits with status 130.
+
+<a name="menus"></a>
+### Menus
+
+`Choice` asks for one of a list of choices and returns it. On a terminal, the choices are a menu to pick from with the arrow keys. `MultiChoice` lets the person pick several, with the space bar, and returns them in the order of the choices. Elsewhere, the person types a choice or its number, and for `MultiChoice`, several separated by commas:
+
+```go
+env, err := c.Choice(ctx, "Which environment?", []string{"production", "staging"}, console.Default("staging"))
+if err != nil {
+	return err
+}
+
+roles, err := c.MultiChoice(ctx, "Which roles?", []string{"admin", "editor", "viewer"}, console.Defaults("editor"))
+```
+
+A default is one of the choices. `console.Defaults` gives `MultiChoice` the choices it starts with picked, and `console.Required()` makes it refuse an answer with none. For a long list, add `console.Searchable()`, and the person filters the menu by typing.
 
 <a name="suggestions-and-multiline-answers"></a>
 ### Suggestions and multiline answers
@@ -461,7 +537,61 @@ users, err := console.Spin(c, "Loading users...", func() ([]models.User, error) 
 
 To end a spinner yourself, start it with `c.Spinner("Loading users...")` and end it as you'd end a bar.
 
-Messages that the command writes while a bar or spinner is showing, such as `c.Warn`, appear above it. Ask your questions before you start one, and show one at a time. When the output isn't a terminal, such as in a log file or a test, a bar shows only the message it ends with, and `-q` hides everything but `Fail`.
+Messages that the command writes while a bar or spinner is showing, such as `c.Warn`, appear above it, and so do the lines your code [logs](logging.md) to the `stderr` channel. Ask your questions before you start one, and show one at a time. When the output isn't a terminal, such as in a log file or a test, a bar shows only the message it ends with, and `-q` hides everything but `Fail`.
+
+<a name="processing-collections"></a>
+### Processing collections
+
+`console.ProgressEach` runs a function for each item of a slice, under a bar that advances after each one. This loop does the same work as `posts:prune` above, and names each draft as it deletes it:
+
+```go
+err = console.ProgressEach(c, "Deleting drafts...", drafts, func(draft models.Post, bar *console.Progress) error {
+	bar.Message("Deleting " + draft.Title + "...")
+
+	return model.Delete(ctx, &draft)
+})
+```
+
+The first error stops the loop, fails the bar, and `ProgressEach` returns it. When the error is the context's, such as after Ctrl+C, the bar shows that it was cancelled.
+
+<a name="several-bars-at-once"></a>
+### Several bars at once
+
+When a command does several pieces of work at the same time, such as in goroutines of its own, show a bar or spinner for each under one heading with `c.ProgressGroup`. Start each one from the group, end each as you'd end any other bar, then end the group:
+
+```go
+group := c.ProgressGroup("Preparing the application...")
+assets := group.Spinner("Building assets...")
+records := group.Progress(len(rows), "Importing records...")
+
+var work errgroup.Group
+work.Go(func() error {
+	if err := buildAssets(ctx); err != nil {
+		assets.Fail("Couldn't build the assets.")
+		return err
+	}
+	assets.Finish("Assets built.")
+
+	return nil
+})
+work.Go(func() error {
+	for _, row := range rows {
+		if err := db.Table("records").Insert(ctx, row); err != nil {
+			records.Fail("Couldn't import the records.")
+			return err
+		}
+		records.Advance(1)
+	}
+	records.Finish("Records imported.")
+
+	return nil
+})
+
+err := work.Wait()
+group.Finish("Application ready.")
+```
+
+Here `buildAssets` stands for code of your own, `rows` holds a `db.Values` for each record, and `errgroup` is `golang.org/x/sync/errgroup`. A group whose bar or spinner failed ends failed, even when you call `Finish`, so the last line tells the truth about the work.
 
 <a name="stopping-a-command"></a>
 ## Stopping a command
@@ -496,6 +626,40 @@ func (i *ImportUsers) Run(ctx context.Context, c *console.Console) error {
 ```
 
 Here, `readUsers` is your application's own code, which returns a `db.Values` for each row of the file.
+
+<a name="handling-signals"></a>
+### Handling signals
+
+Ending the context stops a query in progress. When a command shouldn't stop mid-step, such as one that deletes drafts a page at a time in a transaction, trap the signal instead. List the signals in a `Signals` method, and Laravel sends them to `c.Signals` rather than ending the command's context. This command deletes drafts a hundred at a time, and finishes the page it's on before it stops:
+
+```go
+func (*PrunePosts) Signals() []os.Signal { return []os.Signal{os.Interrupt, syscall.SIGTERM} }
+
+func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
+	for {
+		var ids []int64
+		err := db.Table("posts").WhereNull("published_at").OrderBy("id").Limit(100).Pluck(ctx, "id", &ids)
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		if _, err := db.Table("posts").WhereIn("id", ids).Delete(ctx); err != nil {
+			return err
+		}
+
+		select {
+		case <-c.Signals:
+			c.Warn("Stopped. Run the command again to delete the rest.")
+
+			return console.Exit(130)
+		default:
+		}
+	}
+}
+```
+
+The command returns `console.Exit(130)` when it stops early, the status a shell gives a command that Ctrl+C stops, so a script that runs it can tell the drafts aren't all deleted. A command that traps `os.Interrupt` decides when to stop, so a second Ctrl+C doesn't end the process either. The one exception is a prompt: Ctrl+C or `SIGTERM` while a prompt waits for an answer stops the prompt, and the command exits with status 130, as it would without the trap. Other signals that arrive while a prompt waits are dropped.
+
+`os.Interrupt` is Ctrl+C on every platform. On Unix, you may also trap `syscall.SIGTERM`, `syscall.SIGHUP`, `syscall.SIGQUIT`, `syscall.SIGUSR1`, and `syscall.SIGUSR2`, such as `SIGUSR1` to print how far the work has come.
 
 <a name="long-running-commands"></a>
 ### Long-running commands
@@ -565,8 +729,8 @@ package feature_test
 
 import (
 	"testing"
-	"time"
 
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/laraveltest"
 
@@ -575,11 +739,12 @@ import (
 
 func TestPruningDeletesOnlyStaleDrafts(t *testing.T) {
 	client := tests.New(t, laraveltest.RefreshDatabase)
+	now := date.Now(client.Context())
 
 	err := db.Table("posts").Insert(client.Context(),
-		db.Values{"title": "Old draft", "updated_at": time.Now().AddDate(0, -2, 0)},
-		db.Values{"title": "Older draft", "updated_at": time.Now().AddDate(0, -3, 0)},
-		db.Values{"title": "New draft", "updated_at": time.Now()},
+		db.Values{"title": "Old draft", "updated_at": now.AddDate(0, -2, 0)},
+		db.Values{"title": "Older draft", "updated_at": now.AddDate(0, -3, 0)},
+		db.Values{"title": "New draft", "updated_at": now},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -594,7 +759,7 @@ func TestPruningDeletesOnlyStaleDrafts(t *testing.T) {
 }
 ```
 
-The command runs in the test's process, with the client's database, so it sees the rows the test created. `Line` and `Table` go to standard output, so check them with `AssertOutputContains`. Messages go to standard error, so check them with `AssertErrorOutputContains`. `AssertExitCode` and `AssertFailed` check the exit status. The line is split on spaces, and quotes group words. To pass exact arguments, use `client.CommandArgs([]string{"posts:publish", "42"})`.
+The command runs in the test's process, with the client's database, so it sees the rows the test created. `Line` and `Table` go to standard output, so check them with `AssertOutputContains`. Messages go to standard error, so check them with `AssertErrorOutputContains`. `AssertOutputMissing` and `AssertErrorOutputMissing` check that a stream doesn't contain some text, and `AssertNoOutput` checks that the command printed nothing. `AssertExitCode` and `AssertFailed` check the exit status. The line is split on spaces, and quotes group words. To pass exact arguments, use `client.CommandArgs([]string{"posts:publish", "42"})`.
 
 To answer prompts, pass `laraveltest.Answer` for each one, in the order the command asks them:
 
@@ -606,7 +771,15 @@ client.Command("user:create",
 ).AssertSuccessful()
 ```
 
-The test fails when the command asks a question the next answer isn't for, or doesn't ask one you answered. Without any answers, each prompt takes its default, as with `-n`. Answer a prompt with suggestions as you'd answer any other, and a multiline prompt with the lines joined by `\n`.
+The test fails when the command asks a question the next answer isn't for, or doesn't ask one you answered. Without any answers, each prompt takes its default, as with `-n`. Answer a prompt with suggestions as you'd answer any other, a multiline prompt with the lines joined by `\n`, and a `MultiChoice` with the choices separated by commas, such as `"admin, editor"`.
+
+To test a command that [handles signals](#handling-signals), send one with `laraveltest.Signal`. The command receives it as soon as it reads `c.Signals`, and the test fails when the command never reads it:
+
+```go
+client.Command("posts:prune", laraveltest.Signal(os.Interrupt)).
+	AssertExitCode(130).
+	AssertErrorOutputContains("Stopped.")
+```
 
 > [!WARNING]
 > Commands do their real work in tests. `key:generate` without `--show` writes your `.env` file, for example. `serve` doesn't return until its context ends, so test your routes with [HTTP tests](testing.md#making-requests) instead.

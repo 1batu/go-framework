@@ -38,7 +38,7 @@ The command also adds the migration to the `All` list in `database/migrations/mi
 <a name="migration-structure"></a>
 ## Migration structure
 
-A migration is a function that takes a context and a `*db.DB`, and Laravel calls it once on each database. `make:migration` names the function after the migration, so `create_posts_table` is `createPostsTable`. Here it is after you add a post's columns. The [schema builder](schema.md) writes the SQL for your database, so the same migration runs on PostgreSQL, MySQL, MariaDB, and SQLite:
+A migration is a function that takes a context and returns an error, and Laravel calls it once on each database. `make:migration` names the function after the migration, so `create_posts_table` is `createPostsTable`. Here it is after you add a post's columns. The [schema builder](schema.md) writes the SQL for your database, so the same migration runs on PostgreSQL, MySQL, MariaDB, and SQLite:
 
 ```go
 // database/migrations/2026_11_10_120000_create_posts_table.go

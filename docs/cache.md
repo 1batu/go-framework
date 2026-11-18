@@ -444,4 +444,12 @@ func TestTheUserCountIsCached(t *testing.T) {
 }
 ```
 
-The `memory` store's values expire on the clock, so to test what happens once a value expires, run the test in a [`synctest`](https://pkg.go.dev/testing/synctest) bubble rather than wait. [Rate limiting](rate-limiting.md#testing) shows how.
+Values expire on the application's clock, so to test what happens once a value expires, [travel in time](testing.md#time-travel) rather than wait. If the dashboard caches the count for an hour, this checks that the count is gone two hours later:
+
+```go
+client.Travel(2 * time.Hour)
+
+if cached, err := cache.Has(client.Context(), "users:count"); err != nil || cached {
+	t.Errorf("the user count is still cached (%v)", err)
+}
+```

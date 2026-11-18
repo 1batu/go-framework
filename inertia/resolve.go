@@ -1,10 +1,12 @@
 package inertia
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -230,16 +232,37 @@ func asProp(value any) Prop {
 	return Prop{value: value}
 }
 
+// asFunc returns value as a Func when it's a function that takes a context
+// and returns a value of any type and an error, such as a query's Get
+// method.
 func asFunc(value any) (Func, bool) {
 	switch value := value.(type) {
+	case nil:
+		return nil, false
 	case Func:
 		return value, true
 	case func(context.Context) (any, error):
 		return value, true
 	}
 
-	return nil, false
+	fn := reflect.ValueOf(value)
+	kind := fn.Type()
+	if kind.Kind() != reflect.Func || fn.IsNil() || kind.NumIn() != 1 || kind.In(0) != contextType || kind.NumOut() != 2 || kind.Out(1) != errorType || kind.IsVariadic() {
+		return nil, false
+	}
+
+	return func(ctx context.Context) (any, error) {
+		out := fn.Call([]reflect.Value{reflect.ValueOf(&ctx).Elem()})
+		err, _ := out[1].Interface().(error)
+
+		return out[0].Interface(), err
+	}, true
 }
+
+var (
+	contextType = reflect.TypeFor[context.Context]()
+	errorType   = reflect.TypeFor[error]()
+)
 
 func asMap(value any) (map[string]any, bool) {
 	switch value := value.(type) {
@@ -273,7 +296,7 @@ func (rs *resolver) skipsFullVisit(prop Prop, path string) bool {
 }
 
 func (rs *resolver) alreadyLoaded(prop Prop, path string) bool {
-	return prop.once && !prop.fresh && slices.Contains(rs.loaded, path)
+	return prop.once && !prop.fresh && slices.Contains(rs.loaded, cmp.Or(prop.onceKey, path))
 }
 
 // collect records how the client merges and keeps the prop. A partial
@@ -289,12 +312,19 @@ func (rs *resolver) collect(prop Prop, path string) {
 			rs.meta.PrependProps = append(rs.meta.PrependProps, path+".data")
 		case prop.scroll:
 			rs.meta.MergeProps = append(rs.meta.MergeProps, path+".data")
+		case prop.merge == deepMerge:
+			rs.meta.DeepMergeProps = append(rs.meta.DeepMergeProps, path)
+		case len(prop.appendsAt) > 0 || len(prop.prependsAt) > 0:
+			for _, at := range prop.appendsAt {
+				rs.meta.MergeProps = append(rs.meta.MergeProps, path+"."+at)
+			}
+			for _, at := range prop.prependsAt {
+				rs.meta.PrependProps = append(rs.meta.PrependProps, path+"."+at)
+			}
 		case prop.merge == appendItems:
 			rs.meta.MergeProps = append(rs.meta.MergeProps, path)
 		case prop.merge == prependItems:
 			rs.meta.PrependProps = append(rs.meta.PrependProps, path)
-		case prop.merge == deepMerge:
-			rs.meta.DeepMergeProps = append(rs.meta.DeepMergeProps, path)
 		}
 		for _, field := range prop.matchOn {
 			rs.meta.MatchPropsOn = append(rs.meta.MatchPropsOn, path+"."+field)
@@ -313,7 +343,7 @@ func (rs *resolver) collectOnce(prop Prop, path string) {
 		at := prop.expires.UnixMilli()
 		once.ExpiresAt = &at
 	}
-	rs.meta.OnceProps[path] = once
+	rs.meta.OnceProps[cmp.Or(prop.onceKey, path)] = once
 }
 
 // collectLive records a live prop's listeners. A partial reload describes

@@ -1,6 +1,6 @@
 # Laravel for Go documentation
 
-Welcome to Laravel for Go! It's a web framework built on Go's `net/http` package, with routing, middleware, validation, sessions, encrypted cookies, a database layer with models and migrations, a cache, authentication and authorization, file storage, mail, notifications, events, broadcasting, feature flags, queues, task scheduling, an HTTP client, processes, tracing, and a test client.
+Welcome to Laravel for Go! It's a web framework built on Go's `net/http` package, with routing, middleware, validation, sessions, encrypted cookies, a database layer with models and migrations, a cache, authentication and authorization, file storage, mail, notifications, text messages, Slack, events, broadcasting, feature flags, queues, task scheduling, an HTTP client, processes, tracing, and a test client.
 
 If you're new here, start with [Installation](installation.md), then read [Routing](routing.md).
 
@@ -37,7 +37,9 @@ import (
 | `vite` | Your Vite build: the tags that load it, and the URLs of its files. |
 | `pagination` | Paginators, and the page links in the `view` package. |
 | `console` | A command's output, progress bars, and prompts. |
-| `str`, `number`, `date` | Text, numbers, and dates formatted for people to read. |
+| `str`, `number`, `date` | Text, numbers, and dates: helpers, random strings and IDs, and formatting for people to read. |
+| `numeric` | Exact decimal numbers, for money and `NUMERIC` columns. |
+| `log` | Values that every log line, queued job, and error report of a unit of work carries. |
 | `inertia` | Inertia pages. |
 | `crypt` | Encryption. |
 | `auth`, `auth/social`, `hash` | Authentication, authorization, password resets, email verification, social login, and password hashing. |
@@ -52,6 +54,8 @@ import (
 | `queue`, `queuetest` | Jobs, workers, chains, batches, and the queue fake. |
 | `schedule` | Scheduled tasks, which `schedule:run` runs when they're due. |
 | `notification`, `notificationtest` | Notifications, their channels, and their test fake. |
+| `sms`, `smstest` | Text messages, their senders, and the test fake. |
+| `slack`, `slacktest` | Slack messages, interactions, and installs, and the test fake. |
 | `httpclient`, `httpclienttest` | Requests to other services' APIs, and the fake that answers them in tests. |
 | `process`, `processtest` | Running other programs, and the fake that answers them in tests. |
 | `tracing` | Spans of your own in the traces that Laravel exports with OpenTelemetry. |
@@ -67,6 +71,7 @@ Code reaches the application through its context. A handler passes `r`, which is
 - [Installation](installation.md)
 - [Configuration](configuration.md)
 - [Directory structure](structure.md)
+- [Deployment](deployment.md)
 
 ## Architecture concepts
 
@@ -101,6 +106,8 @@ Code reaches the application through its context. A handler passes `r`, which is
 - [HTTP client](http-client.md)
 - [Mail](mail.md)
 - [Notifications](notifications.md)
+- [SMS](sms.md)
+- [Slack](slack.md)
 - [Package development](packages.md)
 - [Processes](processes.md)
 - [Rate limiting](rate-limiting.md)
@@ -148,5 +155,5 @@ Code reaches the application through its context. A handler passes `r`, which is
 Laravel for Go is new, and these guides cover everything it has today. Some features aren't built yet:
 
 - Binding a model to a route parameter automatically. For now, load it with [`model.FromRoute`](routing.md#models-in-route-parameters).
-- Text message and Slack notifications. For now, write [a notification channel](notifications.md#channels-of-your-own) of your own.
 - Route parameter constraints and maintenance mode.
+- Workflows, which run multi-step work that waits days between steps.

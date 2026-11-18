@@ -244,6 +244,79 @@ func TestRetriesReturnTheLastError(t *testing.T) {
 	}
 }
 
+func TestRetryAfterSetsTheShortestWait(t *testing.T) {
+	tests := []struct {
+		name     string
+		status   int
+		header   string
+		client   func(c *httpclient.Client) *httpclient.Client
+		attempts int32
+		atLeast  time.Duration
+	}{
+		{"seconds within the timeout", 503, "1", func(c *httpclient.Client) *httpclient.Client { return c.Timeout(5 * time.Second) }, 2, time.Second},
+		{"seconds within the total timeout", 429, "1", func(c *httpclient.Client) *httpclient.Client {
+			return c.Timeout(200 * time.Millisecond).TotalTimeout(3 * time.Second)
+		}, 2, time.Second},
+		{"a date that has passed", 503, "Mon, 01 Jan 2001 00:00:00 GMT", func(c *httpclient.Client) *httpclient.Client { return c }, 2, 0},
+		{"another status", 500, "3600", func(c *httpclient.Client) *httpclient.Client { return c }, 2, 0},
+		{"longer than the timeout", 429, "3600", func(c *httpclient.Client) *httpclient.Client { return c.Timeout(5 * time.Second) }, 1, 0},
+		{"longer than the backoff without a timeout", 503, "1", func(c *httpclient.Client) *httpclient.Client { return c.Timeout(0) }, 1, 0},
+		{"longer than the total timeout", 503, "1", func(c *httpclient.Client) *httpclient.Client {
+			return c.Timeout(5 * time.Second).TotalTimeout(500 * time.Millisecond)
+		}, 1, 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var attempts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if attempts.Add(1) == 1 {
+					w.Header().Set("Retry-After", test.header)
+					w.WriteHeader(test.status)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			started := time.Now()
+			res, err := test.client(httpclient.New(httpclient.Options{}).Retry(2, 10*time.Millisecond)).Get(t.Context(), server.URL)
+			elapsed := time.Since(started)
+
+			var status *httpclient.StatusError
+			switch {
+			case attempts.Load() != test.attempts:
+				t.Errorf("made %d attempts, want %d", attempts.Load(), test.attempts)
+			case test.attempts == 2 && (err != nil || res.Status != 200):
+				t.Errorf("got %v, %v, want the second attempt's 200", res, err)
+			case test.attempts == 1 && (!errors.As(err, &status) || status.Response.Status != test.status):
+				t.Errorf("err = %v, want the first attempt's %d", err, test.status)
+			case elapsed < test.atLeast || test.atLeast == 0 && elapsed > 500*time.Millisecond:
+				t.Errorf("took %s, want at least %s and no long wait", elapsed, test.atLeast)
+			}
+		})
+	}
+}
+
+func TestTotalTimeoutCutsAnAttempt(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+
+	started := time.Now()
+	_, err := httpclient.New(httpclient.Options{}).Timeout(5*time.Second).Retry(3, 10*time.Millisecond).TotalTimeout(200*time.Millisecond).Get(t.Context(), server.URL)
+	elapsed := time.Since(started)
+
+	var failed *httpclient.ConnectionError
+	if !errors.As(err, &failed) || !failed.Timeout() {
+		t.Errorf("err = %v, want a timeout", err)
+	}
+	if attempts.Load() != 1 || elapsed < 200*time.Millisecond || elapsed > time.Second {
+		t.Errorf("made %d attempts in %s, want one cut at 200ms", attempts.Load(), elapsed)
+	}
+}
+
 func TestTimeoutsAreConnectionErrors(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

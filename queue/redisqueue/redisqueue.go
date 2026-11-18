@@ -25,6 +25,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/queue"
 )
 
@@ -159,7 +160,7 @@ func New(client redis.UniversalClient, blockFor time.Duration) *Driver {
 func (d *Driver) Push(ctx context.Context, queue string, payload []byte, delay time.Duration) error {
 	args := []any{rand.Text(), payload}
 	if delay > 0 {
-		args = append(args, unixMilli(delay))
+		args = append(args, unixMilli(ctx, delay))
 	}
 
 	return ran(push.Run(ctx, d.client, keysOf(queue), args...))
@@ -202,7 +203,7 @@ func (d *Driver) Reserve(ctx context.Context, queues []string) (queue.Reserved, 
 
 func (d *Driver) take(ctx context.Context, queues []string) (queue.Reserved, error) {
 	for _, name := range queues {
-		reserved, err := reserve.Run(ctx, d.client, keysOf(name), unixMilli(0), unixMilli(queue.Lease)).Slice()
+		reserved, err := reserve.Run(ctx, d.client, keysOf(name), unixMilli(ctx, 0), unixMilli(ctx, queue.Lease)).Slice()
 		if errors.Is(err, redis.Nil) {
 			continue
 		}
@@ -248,7 +249,7 @@ func (d *Driver) Clear(ctx context.Context, queue string) (int64, error) {
 }
 
 func (d *Driver) Sizes(ctx context.Context, name string) (queue.Sizes, error) {
-	counts, err := sizes.Run(ctx, d.client, keysOf(name), unixMilli(0)).Slice()
+	counts, err := sizes.Run(ctx, d.client, keysOf(name), unixMilli(ctx, 0)).Slice()
 	if err != nil {
 		return queue.Sizes{}, err
 	}
@@ -282,7 +283,7 @@ func (j *job) Payload() []byte { return j.payload }
 func (j *job) Attempts() int   { return j.attempts }
 
 func (j *job) Renew(ctx context.Context) (bool, error) {
-	return j.run(ctx, renew, unixMilli(queue.Lease))
+	return j.run(ctx, renew, unixMilli(ctx, queue.Lease))
 }
 
 func (j *job) Delete(ctx context.Context) (bool, error) {
@@ -291,7 +292,7 @@ func (j *job) Delete(ctx context.Context) (bool, error) {
 
 func (j *job) Release(ctx context.Context, delay time.Duration) (bool, error) {
 	if delay > 0 {
-		return j.run(ctx, release, unixMilli(delay))
+		return j.run(ctx, release, unixMilli(ctx, delay))
 	}
 
 	return j.run(ctx, release)
@@ -323,8 +324,9 @@ func key(queue, suffix string) string {
 	return "queues:{" + queue + "}" + suffix
 }
 
-// unixMilli is the Unix time in milliseconds d from now, rounding d up so
-// a job never runs early.
-func unixMilli(d time.Duration) string {
-	return strconv.FormatInt(time.Now().UnixMilli()+int64((d+time.Millisecond-1)/time.Millisecond), 10)
+// unixMilli is the Unix time in milliseconds d from now, on the clock of
+// the application that ctx carries, rounding d up so a job never runs
+// early.
+func unixMilli(ctx context.Context, d time.Duration) string {
+	return strconv.FormatInt(scope.Now(ctx).UnixMilli()+int64((d+time.Millisecond-1)/time.Millisecond), 10)
 }

@@ -277,6 +277,21 @@ func TestAssertFlashChecksThePagesFlashData(t *testing.T) {
 	}
 }
 
+func TestFlashDecodesFlashDataForTheTestToUse(t *testing.T) {
+	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<script type="application/json" data-page="app">{"component":"Profile","props":{"token":"prop"},"flash":{"token":"tok_123","counts":{"sent":2}}}</script>`)
+	})
+	res := webtest.New(t, page).Get("/profile")
+
+	var token string
+	res.Flash("token", &token)
+	var sent int
+	res.Flash("counts.sent", &sent)
+	if token != "tok_123" || sent != 2 {
+		t.Errorf("Flash decoded %q and %d, want tok_123 and 2", token, sent)
+	}
+}
+
 func TestPropDecodesAPropForTheTestToUse(t *testing.T) {
 	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `<script type="application/json" data-page="app">{"component":"Events/Show","props":{"inviteLink":"https://example.com/invitations/7?expires=1\u0026signature=ab","event":{"id":7,"tags":["go","php"]}}}</script>`)
@@ -363,5 +378,30 @@ func TestARedirectLoopStopsTheTest(t *testing.T) {
 
 	if len(failing.failures) != 1 || !strings.Contains(failing.failures[0], "followed 10 redirects without reaching a page") {
 		t.Errorf("a redirect loop failed with %q", failing.failures)
+	}
+}
+
+func TestNewBrowserKeepsCookiesOfItsOwn(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if name := r.URL.Query().Get("name"); name != "" {
+			http.SetCookie(w, &http.Cookie{Name: "visitor", Value: name})
+		}
+		visitor := "none"
+		if cookie, err := r.Cookie("visitor"); err == nil {
+			visitor = cookie.Value
+		}
+		fmt.Fprintf(w, "visitor=%s device=%s", visitor, r.Header.Get("X-Device"))
+	})
+	laptop := webtest.New(t, handler).WithHeader("X-Device", "laptop")
+	laptop.Get("/?name=ada").AssertOK()
+
+	phone := laptop.NewBrowser()
+	if body := phone.Get("/").Body; body != "visitor=none device=" {
+		t.Errorf("the new browser sent %q, want no cookie and no header", body)
+	}
+	phone.Get("/?name=bob").AssertOK()
+
+	if laptopBody, phoneBody := laptop.Get("/").Body, phone.Get("/").Body; laptopBody != "visitor=ada device=laptop" || phoneBody != "visitor=bob device=" {
+		t.Errorf("the laptop sent %q and the phone %q, want each its own cookie", laptopBody, phoneBody)
 	}
 }

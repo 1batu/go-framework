@@ -188,6 +188,21 @@ func (r *Fake) AssertChained[T any](next ...any) {
 	r.t.Errorf("queuetest: expected a %s with the chain %v, but it was dispatched with %v", name[T](), want, types(pushed[0].Chain))
 }
 
+// AssertPushedWithoutChain checks that a job of type T was dispatched
+// without a chain of jobs after it.
+func (r *Fake) AssertPushedWithoutChain[T any]() {
+	r.t.Helper()
+
+	pushed := r.Pushed[T]()
+	if len(pushed) == 0 {
+		r.t.Errorf("queuetest: expected a %s to be dispatched, but it wasn't. Dispatched: %s", name[T](), r.names())
+		return
+	}
+	if !slices.ContainsFunc(pushed, func(job Job[T]) bool { return len(job.Chain) == 0 }) {
+		r.t.Errorf("queuetest: expected a %s without a chain, but it was dispatched with %v", name[T](), types(pushed[0].Chain))
+	}
+}
+
 // Batches returns the recorded batches, in the order they were dispatched.
 func (r *Fake) Batches() []queue.Batched {
 	r.mu.Lock()
@@ -203,6 +218,15 @@ func (r *Fake) AssertBatched(match func(batch queue.Batched) bool) {
 	batches := r.Batches()
 	if !slices.ContainsFunc(batches, match) {
 		r.t.Errorf("queuetest: expected a batch that matches, but none of the %d dispatched matches", len(batches))
+	}
+}
+
+// AssertBatchCount checks that n batches were dispatched.
+func (r *Fake) AssertBatchCount(n int) {
+	r.t.Helper()
+
+	if batches := len(r.Batches()); batches != n {
+		r.t.Errorf("queuetest: expected %d batches to be dispatched, but %d were", n, batches)
 	}
 }
 
@@ -230,6 +254,9 @@ func (r *Fake) names() string {
 	names := make([]string, len(pushed))
 	for i, job := range pushed {
 		names[i] = fmt.Sprintf("%T", job.Job)
+		if named, ok := job.Job.(interface{ JobName() string }); ok {
+			names[i] = named.JobName()
+		}
 	}
 
 	return fmt.Sprint(names)

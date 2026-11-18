@@ -73,10 +73,11 @@ type contextKey struct{}
 
 // state is what the middleware shares with the pages of one request.
 type state struct {
-	view    string
-	shared  Props
-	version string
-	encrypt bool
+	view     string
+	shared   Props
+	version  string
+	encrypt  bool
+	viewData map[string]any
 }
 
 func from(r *web.Request) (*state, error) {
@@ -113,7 +114,7 @@ func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
 	shared[headProp] = Func(func(ctx context.Context) (any, error) {
 		return head.Tags(ctx)
 	})
-	st := &state{view: m.RootView, shared: shared, version: version, encrypt: m.EncryptHistory}
+	st := &state{view: m.RootView, shared: shared, version: version, encrypt: m.EncryptHistory, viewData: map[string]any{}}
 
 	r = r.WithContext(context.WithValue(r.Context(), contextKey{}, st))
 	res := next(r)

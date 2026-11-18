@@ -339,7 +339,19 @@ The interval counts from when the previous tick finishes, so ticks never overlap
 | `Jitter` | Waits up to this much longer or shorter than the interval, at random, so servers started together don't tick at once |
 | `RunOnShutdown` | Runs the tick once more when the server stops, after the requests and [background work](context.md#background-work) in progress finish, so what they buffered isn't lost |
 
-Only `serve` runs ticks. Other commands, the scheduler, and tests don't, so a test calls the tick's function itself.
+Only `serve` runs ticks. Other commands, the scheduler, and tests don't. To run one in a test, call the client's `Tick` with its name. It returns the tick's error, and with [`RefreshDatabase`](testing.md#refreshing-the-database) the tick's queries run in the client's transaction:
+
+```go
+func TestFlushingSavesViewCounts(t *testing.T) {
+	client := tests.New(t, laraveltest.RefreshDatabase)
+
+	if err := client.Tick("flush-view-counts"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Assert on what the tick saved...
+}
+```
 
 > [!NOTE]
 > Every server process runs every tick. For work that should run once across all your servers, or at a time of day, schedule a task instead.
@@ -347,14 +359,13 @@ Only `serve` runs ticks. Other commands, the scheduler, and tests don't, so a te
 <a name="testing"></a>
 ## Testing
 
-To test your schedule, run `schedule:run` with the [test client](console.md#testing-commands) at the minute a task should run. Go's `testing/synctest` package runs a test in a bubble whose clock starts at midnight UTC on January 1st, 2000, and `time.Sleep` moves it forward at once, so you can travel to any minute:
+To test your schedule, [travel](testing.md#time-travel) to the minute a task should run, then run `schedule:run` with the [test client](console.md#testing-commands). The scheduler runs the tasks due at your application's time:
 
 ```go
 package feature_test
 
 import (
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/laravel/go-framework/db"
@@ -364,19 +375,19 @@ import (
 )
 
 func TestRecentUsersArePrunedAtMidnight(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t, laraveltest.RefreshDatabase)
 
-		if err := db.Table("recent_users").Insert(client.Context(), db.Values{"name": "Taylor"}); err != nil {
-			t.Fatal(err)
-		}
+	if err := db.Table("recent_users").Insert(client.Context(), db.Values{"name": "Taylor"}); err != nil {
+		t.Fatal(err)
+	}
 
-		time.Sleep(time.Until(time.Date(2000, 1, 2, 0, 0, 0, 0, time.UTC)))
-		client.Command("schedule:run").AssertSuccessful()
+	client.TravelTo(time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC))
+	client.Command("schedule:run").AssertSuccessful()
 
-		client.AssertDatabaseCount("recent_users", 0)
-	})
+	client.AssertDatabaseCount("recent_users", 0)
 }
 ```
 
-Functions, jobs, and programs run as usual. Scheduled commands run in the test's own process instead of a new one, with the test's database. Sub-minute repeats wait in the bubble's time too, so a test of an `EveryTenSeconds` task returns at once.
+Functions, jobs, and programs run as usual. Scheduled commands run in the test's own process instead of a new one, with the test's database.
+
+Sub-minute repeats wait in real time for the rest of the minute, so a test of an `EveryTenSeconds` task would wait up to a minute. Run that test in a `testing/synctest` bubble instead, whose clock starts at midnight UTC on January 1st, 2000, and where `time.Sleep` moves time forward at once. Leave out `Travel` there, and sleep to the minute you want, as in `time.Sleep(time.Until(time.Date(2000, 1, 2, 0, 0, 0, 0, time.UTC)))`, so repeats return at once too.

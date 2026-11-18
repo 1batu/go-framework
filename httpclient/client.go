@@ -60,6 +60,7 @@ type Client struct {
 	transport     http.RoundTripper
 	checkRedirect func(req *http.Request, via []*http.Request) error
 	timeout       time.Duration
+	totalTimeout  time.Duration
 	beforeSending []func(req *http.Request) error
 	afterResponse []func(res *Response)
 
@@ -301,6 +302,18 @@ func (c *Client) Timeout(timeout time.Duration) *Client {
 	return c.with(func(c *Client) { c.timeout = timeout })
 }
 
+// TotalTimeout returns a client whose requests take at most this long in
+// all, across every [Client.Retry] attempt and the waits between them:
+//
+//	httpclient.Timeout(2*time.Second).Retry(5, 200*time.Millisecond).TotalTimeout(5*time.Second)
+//
+// Each attempt waits for the shorter of its [Client.Timeout] and the time
+// that's left, and the request stops retrying when the next wait wouldn't
+// end in time. Zero, the default, means no limit.
+func (c *Client) TotalTimeout(timeout time.Duration) *Client {
+	return c.with(func(c *Client) { c.totalTimeout = timeout })
+}
+
 // ConnectTimeout returns a client that waits this long to connect to a
 // server, in place of 10 seconds, with connections of its own. Zero means
 // no limit. It replaces a [Client.Transport].
@@ -336,6 +349,18 @@ func (c *Client) CheckRedirect(policy func(req *http.Request, via []*http.Reques
 // When every attempt fails, the request returns the last attempt's error,
 // as [Client.EnsureSuccessful] does. A request whose context ends, that
 // isn't valid, or that no fake answers, isn't retried.
+//
+// A 429 or 503 response's Retry-After header, in seconds or as an HTTP
+// date, sets the shortest wait before the next attempt. When it asks for
+// longer than the request's [Client.Timeout], or for longer than the wait
+// when there's no timeout, the request returns that response's error
+// without waiting. With a [Client.TotalTimeout], the request instead stops
+// retrying when the next wait wouldn't end before it. [Response.RetryAfter]
+// reads the header of the response that the error holds.
+//
+// Requests that a fake answers don't wait between attempts, but the waits
+// they skip count toward the total timeout, so they make as many attempts
+// as real ones would.
 func (c *Client) Retry(times int, waits ...time.Duration) *Client {
 	return c.with(func(c *Client) {
 		c.retry = retry{times: times, waits: waits}

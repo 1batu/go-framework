@@ -11,6 +11,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
 )
@@ -116,9 +117,9 @@ type cookiePayload struct {
 	Expires int64          `json:"expires"`
 }
 
-func (cookieDriver) load(_ *web.Request, value string) (*session.Session, error) {
+func (cookieDriver) load(r *web.Request, value string) (*session.Session, error) {
 	var payload cookiePayload
-	if json.Unmarshal([]byte(value), &payload) != nil || payload.Expires <= time.Now().Unix() {
+	if json.Unmarshal([]byte(value), &payload) != nil || payload.Expires <= scope.Now(r).Unix() {
 		return session.New("", nil), nil
 	}
 
@@ -129,7 +130,7 @@ func (cookieDriver) save(r *web.Request, s *session.Session) (string, error) {
 	payload, err := json.Marshal(cookiePayload{
 		ID:      s.ID(),
 		Session: s.Encode(),
-		Expires: time.Now().Add(config.From(r).Session.Lifetime).Unix(),
+		Expires: scope.Now(r).Add(config.From(r).Session.Lifetime).Unix(),
 	})
 
 	return string(payload), err

@@ -34,6 +34,13 @@ var migrations = []db.Migration{
 			table.String("status").Nullable()
 		})
 	}},
+	{Name: "2026_11_18_120000_create_laraveltest_events_table", Run: func(ctx context.Context) error {
+		return db.Schema(ctx).Create(ctx, "laraveltest_events", func(table *db.Blueprint) {
+			table.ID()
+			table.String("name")
+			table.Timestamps()
+		})
+	}},
 }
 
 // flights is an application that books flights, and books two at once in a
@@ -105,9 +112,28 @@ func TestRefreshDatabaseRollsBackEachClientsWrites(t *testing.T) {
 		// Another client has a transaction of its own, which doesn't see
 		// the first one's row.
 		second := laraveltest.New(t, flights(databaseURL), laraveltest.RefreshDatabase)
-		second.AssertDatabaseCount("laraveltest_flights", 0)
+		second.AssertDatabaseCount("laraveltest_flights", 0).AssertDatabaseEmpty("laraveltest_flights")
 		second.PostJSON("/api/flights", map[string]any{"name": "JFK"}).AssertNoContent()
 		first.AssertDatabaseMissing("laraveltest_flights", db.Values{"name": "JFK"})
+	})
+}
+
+func TestRefreshDatabaseCallsTheQueryListener(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, databaseURL string) {
+		var inserts atomic.Int64
+		options := flights(databaseURL)
+		options.QueryListener = func(_ context.Context, q db.ExecutedQuery) {
+			if strings.HasPrefix(q.SQL, "insert into") && strings.Contains(q.SQL, "laraveltest_flights") {
+				inserts.Add(1)
+			}
+		}
+		client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+
+		client.PostJSON("/api/flights", map[string]any{"name": "LAX"}).AssertNoContent()
+
+		if got := inserts.Load(); got != 1 {
+			t.Errorf("the query listener saw %d inserts, want 1", got)
+		}
 	})
 }
 
@@ -351,11 +377,13 @@ func TestAFailedDatabaseAssertionShowsTheTablesRows(t *testing.T) {
 	client.AssertDatabaseHas("laraveltest_flights", db.Values{"name": "JFK"})
 	client.AssertDatabaseMissing("laraveltest_flights", db.Values{"name": "LAX"})
 	client.AssertDatabaseCount("laraveltest_flights", 3)
+	client.AssertDatabaseEmpty("laraveltest_flights")
 
 	want := []string{
 		"no row in laraveltest_flights has name=JFK\nits first rows are:\n  id=1 name=LAX status=NULL",
 		"1 rows in laraveltest_flights have name=LAX, want none\nits first rows are:\n  id=1 name=LAX status=NULL",
 		"laraveltest_flights has 1 rows, want 3",
+		"laraveltest_flights has 1 rows, want none\nits first rows are:\n  id=1 name=LAX status=NULL",
 	}
 	if len(failing.failures) != len(want) {
 		t.Fatalf("the failures are %q, want %d", failing.failures, len(want))
@@ -535,4 +563,33 @@ func TestSeedRunsSeedersInTheClientsTransaction(t *testing.T) {
 	if len(failing.failures) != 1 || failing.failures[0] != want {
 		t.Errorf("the failures are %q, want %q", failing.failures, want)
 	}
+}
+
+func TestTickRunsATickInTheClientsTransaction(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, databaseURL string) {
+		options := flights(databaseURL)
+		options.Ticks = []laravel.Tick{{Name: "book-flight", Every: time.Minute, Run: func(ctx context.Context) error {
+			return db.Table("laraveltest_flights").Insert(ctx, db.Values{"name": "SFO"})
+		}}}
+		client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+
+		if err := client.Tick("book-flight"); err != nil {
+			t.Fatal(err)
+		}
+		client.AssertDatabaseHas("laraveltest_flights", db.Values{"name": "SFO"})
+		if err := client.Tick("book-flight"); err == nil {
+			t.Error("booking the same flight twice didn't fail")
+		}
+
+		failing := &recorder{TB: t}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			laraveltest.New(failing, options, laraveltest.RefreshDatabase).Tick("book-fligth")
+		}()
+		<-done
+		if len(failing.failures) != 1 || failing.failures[0] != `laraveltest: the application has no tick named "book-fligth"` {
+			t.Errorf("the failures are %q", failing.failures)
+		}
+	})
 }

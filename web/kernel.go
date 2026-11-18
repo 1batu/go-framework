@@ -39,6 +39,8 @@ import (
 	"github.com/laravel/go-framework/process"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/redis"
+	"github.com/laravel/go-framework/slack"
+	"github.com/laravel/go-framework/sms"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/vite"
@@ -119,6 +121,12 @@ type Kernel struct {
 	// Mailer is the application's mailer. Nil means one of the kernel's own
 	// that logs each email.
 	Mailer *mail.Mailer
+	// SMS is the application's texter. Nil means one of the kernel's own
+	// that logs each text message.
+	SMS *sms.Texter
+	// Slack is the application's Slack app. Nil means one of the
+	// kernel's own.
+	Slack *slack.Bot
 	// Queue is the application's queue. Nil means a queue whose jobs run
 	// as they're dispatched.
 	Queue *queue.Queue
@@ -136,6 +144,9 @@ type Kernel struct {
 	// Services are the services that the application's packages registered,
 	// then the application's own, which laravel.ServicesOf finds by type.
 	Services []any
+
+	// clock is the application's clock, which a test may stop.
+	clock scope.Clock
 
 	once         sync.Once
 	appEncrypter *crypt.Encrypter
@@ -188,6 +199,10 @@ type application struct {
 
 func (a application) Config() *config.Config {
 	return a.k.config()
+}
+
+func (a application) Clock() *scope.Clock {
+	return &a.k.clock
 }
 
 func (a application) Services() []any {
@@ -273,6 +288,18 @@ func (a application) Mailer() *mail.Mailer {
 	return a.k.Mailer
 }
 
+func (a application) Slack() *slack.Bot {
+	a.k.init()
+
+	return a.k.Slack
+}
+
+func (a application) SMS() *sms.Texter {
+	a.k.init()
+
+	return a.k.SMS
+}
+
 // requestApplication is the application in a request's context, whose URLs
 // start at root, the scheme and host the request arrived at.
 type requestApplication struct {
@@ -354,6 +381,7 @@ func (k *Kernel) init() {
 			PreviousKeys: app.PreviousKeys,
 			Ignore:       app.SignedURLIgnore,
 			Lookup:       k.Routes,
+			Now:          k.clock.Now,
 		}
 
 		k.assets = vite.New(cmp.Or(k.Public, "public"))
@@ -369,6 +397,12 @@ func (k *Kernel) init() {
 				ViewContext: k.Context,
 				Logger:      k.logger(),
 			})
+		}
+		if k.Slack == nil {
+			k.Slack, _ = slack.New(slack.Options{Logger: k.logger()})
+		}
+		if k.SMS == nil {
+			k.SMS, _ = sms.New(sms.Options{Logger: k.logger()})
 		}
 		if k.HTTP == nil {
 			k.HTTP = httpclient.New(httpclient.Options{BasePath: app.BasePath, Logger: k.logger()})

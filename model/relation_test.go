@@ -32,6 +32,26 @@ type User struct {
 	Articles      []Article `json:"articles,omitzero" model:"has_many"`
 	ArticlesCount int       `json:"articles_count" model:"count"`
 	Authored      []Article `json:"authored,omitzero" model:"has_many,foreign_key=author_email,local_key=email"`
+
+	PopularArticles      []Article `json:"popular_articles,omitzero" model:"has_many,scope=Popular"`
+	PopularArticlesCount int       `json:"popular_articles_count" model:"count"`
+	LatestArticle        *Article  `json:"latest_article,omitzero" model:"has_one,of_many=latest"`
+	LeastVoted           *Article  `json:"least_voted,omitzero" model:"has_one,of_many=min:votes"`
+	LatestUnpopular      *Article  `json:"latest_unpopular,omitzero" model:"has_one,of_many=latest,scope=Unpopular"`
+	LastEdited           *Article  `json:"last_edited,omitzero" model:"has_one,of_many=max:editor_id"`
+
+	ArticleComments        []Comment `json:"article_comments,omitzero" model:"has_many_through,through=articles.comments"`
+	ArticleCommentsCount   int       `json:"article_comments_count" model:"count"`
+	PopularArticleComments []Comment `json:"popular_article_comments,omitzero" model:"has_many_through,through=popular_articles.comments"`
+	LatestComment          *Comment  `json:"latest_comment,omitzero" model:"has_one_through,through=articles.comments,of_many=latest"`
+
+	ArticlesVotes       int64    `json:"articles_votes" model:"sum=articles.votes"`
+	ArticlesAvgVotes    *float64 `json:"articles_avg_votes" model:"avg=articles.votes"`
+	ArticlesMinVotes    *int64   `json:"articles_min_votes" model:"min=articles.votes"`
+	ArticlesMaxTitle    string   `json:"articles_max_title" model:"max=articles.title"`
+	HasArticles         bool     `json:"has_articles" model:"exists=articles"`
+	HasProfile          *bool    `json:"has_profile" model:"exists=profile"`
+	PopularArticlesVote int64    `json:"popular_articles_vote" model:"sum=popular_articles.votes"`
 }
 
 func (User) TableName() string { return "modeltest_users" }
@@ -61,9 +81,19 @@ type Article struct {
 	Labels        []Tag        `json:"labels,omitzero" model:"belongs_to_many,table=modeltest_labels,parent_column=post_id,related_column=label_id"`
 	Taggings      []ArticleTag `json:"taggings,omitzero" model:"belongs_to_many"`
 	Stamped       []StampedTag `json:"stamped,omitzero" model:"belongs_to_many"`
+	PinnedTags    []Tag        `json:"pinned_tags,omitzero" model:"belongs_to_many,scope=Pinned"`
+	HasPinned     bool         `json:"has_pinned,omitzero" model:"exists=pinned_tags"`
 }
 
 func (Article) TableName() string { return "modeltest_articles" }
+
+func (Article) Popular(q *model.Builder[Article]) *model.Builder[Article] {
+	return q.Where("votes", ">", 20)
+}
+
+func (Article) Unpopular(q *model.Builder[Article]) *model.Builder[Article] {
+	return q.Where("votes", "<=", 20)
+}
 
 type Comment struct {
 	ID        int64  `json:"id"`
@@ -85,6 +115,10 @@ type Tag struct {
 }
 
 func (Tag) TableName() string { return "modeltest_tags" }
+
+func (Tag) Pinned(q *model.Builder[Tag]) *model.Builder[Tag] {
+	return q.Where("article_tag.pinned", "=", true)
+}
 
 // StampedTag is a tag of an article, with the timestamps of its row of
 // article_tag.
@@ -481,14 +515,23 @@ func TestHasFiltersByRelatedModels(t *testing.T) {
 			query *model.Builder[User]
 			want  []string
 		}{
-			"has":              {model.Query[User]().Has("articles"), []string{"Abigail", "Taylor"}},
-			"doesn't have":     {model.Query[User]().DoesntHave("articles"), []string{"Nuno"}},
-			"has one":          {model.Query[User]().Has("profile"), []string{"Taylor"}},
-			"where has":        {model.Query[User]().WhereHas("articles", popular), []string{"Taylor"}},
-			"nested has":       {model.Query[User]().Has("articles.comments"), []string{"Abigail", "Taylor"}},
-			"nested where has": {model.Query[User]().WhereHas("articles.comments", unapproved), []string{"Taylor"}},
-			"has by email":     {model.Query[User]().Has("authored"), []string{"Abigail", "Taylor"}},
-			"with other where": {model.Query[User]().Has("articles").Where("name", "<>", "Taylor"), []string{"Abigail"}},
+			"has":                       {model.Query[User]().Has("articles"), []string{"Abigail", "Taylor"}},
+			"doesn't have":              {model.Query[User]().DoesntHave("articles"), []string{"Nuno"}},
+			"has one":                   {model.Query[User]().Has("profile"), []string{"Taylor"}},
+			"where has":                 {model.Query[User]().WhereHas("articles", popular), []string{"Taylor"}},
+			"nested has":                {model.Query[User]().Has("articles.comments"), []string{"Abigail", "Taylor"}},
+			"nested where has":          {model.Query[User]().WhereHas("articles.comments", unapproved), []string{"Taylor"}},
+			"has by email":              {model.Query[User]().Has("authored"), []string{"Abigail", "Taylor"}},
+			"with other where":          {model.Query[User]().Has("articles").Where("name", "<>", "Taylor"), []string{"Abigail"}},
+			"where doesn't have":        {model.Query[User]().WhereDoesntHave("articles", popular), []string{"Abigail", "Nuno"}},
+			"nested where doesn't have": {model.Query[User]().WhereDoesntHave("articles.comments", unapproved), []string{"Abigail", "Nuno"}},
+			"has two or more":           {model.Query[User]().HasCount("articles", ">=", 2), []string{"Taylor"}},
+			"has fewer than two":        {model.Query[User]().HasCount("articles", "<", 2), []string{"Abigail", "Nuno"}},
+			"has none":                  {model.Query[User]().HasCount("articles", "=", 0), []string{"Nuno"}},
+			"hasn't exactly one":        {model.Query[User]().HasCount("articles", "<>", 1), []string{"Nuno", "Taylor"}},
+			"where has one":             {model.Query[User]().WhereHasCount("articles", "=", 1, popular), []string{"Taylor"}},
+			"where has none":            {model.Query[User]().WhereHasCount("articles", "<=", 0, popular), []string{"Abigail", "Nuno"}},
+			"nested has three":          {model.Query[User]().HasCount("articles.comments", ">=", 3), []string{"Taylor"}},
 		} {
 			if diff := cmp.Diff(c.want, users(c.query)); diff != "" {
 				t.Errorf("%s: users differ (-want +got):\n%s", name, diff)
@@ -503,6 +546,8 @@ func TestHasFiltersByRelatedModels(t *testing.T) {
 			"doesn't have a null key":   {model.Query[Article]().DoesntHave("editor"), []string{"Guest", "Second"}},
 			"belongs to many":           {model.Query[Article]().Has("tags"), []string{"Guest", "Hello"}},
 			"doesn't belong to many":    {model.Query[Article]().DoesntHave("tags"), []string{"Second"}},
+			"belongs to two":            {model.Query[Article]().HasCount("tags", ">=", 2), []string{"Hello"}},
+			"no editor by count":        {model.Query[Article]().HasCount("editor", "=", 0), []string{"Guest", "Second"}},
 			"belongs to by email":       {model.Query[Article]().Has("author"), []string{"Hello", "Second"}},
 			"where has belongs to many": {model.Query[Article]().WhereHas("tags", func(q *model.Builder[Tag]) *model.Builder[Tag] { return q.Where("name", "=", "rust") }), []string{"Hello"}},
 		} {
@@ -513,6 +558,216 @@ func TestHasFiltersByRelatedModels(t *testing.T) {
 			if diff := cmp.Diff(c.want, names(found, articleTitle)); diff != "" {
 				t.Errorf("%s: articles differ (-want +got):\n%s", name, diff)
 			}
+		}
+	})
+}
+
+func TestFilteredRelationshipsHoldTheRowsTheirScopeKeeps(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		b := related(t, conn)
+
+		users, err := model.Query[User]().With("popular_articles").WithCount("popular_articles").OrderBy("id").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string][]string{}
+		for _, user := range users {
+			got[user.Name] = names(user.PopularArticles, articleTitle)
+		}
+		if diff := cmp.Diff(map[string][]string{"Taylor": {"Second"}, "Abigail": {}, "Nuno": {}}, got); diff != "" {
+			t.Errorf("popular articles differ (-want +got):\n%s", diff)
+		}
+		if users[0].PopularArticlesCount != 1 || users[1].PopularArticlesCount != 0 {
+			t.Errorf("popular article counts are %d and %d, want 1 and 0", users[0].PopularArticlesCount, users[1].PopularArticlesCount)
+		}
+
+		authors, err := model.Query[User]().Has("popular_articles").Get(ctx)
+		if diff := cmp.Diff([]string{"Taylor"}, names(authors, userName)); err != nil || diff != "" {
+			t.Errorf("users with a popular article differ (%v) (-want +got):\n%s", err, diff)
+		}
+		popular, err := model.Related[Article](&b.taylor, "popular_articles").Get(ctx)
+		if diff := cmp.Diff([]string{"Second"}, names(popular, articleTitle)); err != nil || diff != "" {
+			t.Errorf("Taylor's popular articles differ (%v) (-want +got):\n%s", err, diff)
+		}
+
+		// A belongs_to_many scope may compare the join table's columns, and
+		// the relationship's writes change only the join rows it holds.
+		if _, err := db.Table("article_tag").On(conn).Where("tag_id", "=", b.rust.ID).Update(ctx, db.Values{"pinned": true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Load(ctx, &b.hello, "pinned_tags"); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"rust"}, names(b.hello.PinnedTags, tagName)); diff != "" {
+			t.Errorf("Hello's pinned tags differ (-want +got):\n%s", diff)
+		}
+		if detached, err := model.Detach(ctx, &b.hello, "pinned_tags", b.golang.ID); err != nil || detached != 0 {
+			t.Errorf("detaching an unpinned tag from the pinned tags deleted %d rows (%v), want 0", detached, err)
+		}
+		changes, err := model.Sync(ctx, &b.hello, "pinned_tags", []int64{})
+		if err != nil || !slices.Equal(changes.Detached, []int64{b.rust.ID}) {
+			t.Errorf("syncing no pinned tags changed %+v (%v), want rust detached", changes, err)
+		}
+		if err := model.Load(ctx, &b.hello, "tags"); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"go"}, names(b.hello.Tags, tagName)); diff != "" {
+			t.Errorf("Hello's tags after syncing its pinned tags differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestOfManyPicksOneRelatedModel(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+
+		title := func(a *Article) string {
+			if a == nil {
+				return ""
+			}
+			return a.Title
+		}
+		// An article without an editor is never the last edited.
+		users, err := model.Query[User]().With("latest_article", "least_voted", "latest_unpopular", "last_edited").OrderBy("id").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string][4]string{}
+		for _, user := range users {
+			got[user.Name] = [4]string{title(user.LatestArticle), title(user.LeastVoted), title(user.LatestUnpopular), title(user.LastEdited)}
+		}
+		want := map[string][4]string{"Taylor": {"Second", "Hello", "Hello", "Hello"}, "Abigail": {"Guest", "Guest", "Guest", ""}, "Nuno": {}}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("the picked articles (latest, least voted, latest unpopular, last edited) differ (-want +got):\n%s", diff)
+		}
+
+		// Conditions apply to the article the relationship picked.
+		helloLatest, err := model.Query[User]().WhereHas("latest_article", func(q *model.Builder[Article]) *model.Builder[Article] {
+			return q.Where("title", "=", "Hello")
+		}).Get(ctx)
+		if err != nil || len(helloLatest) != 0 {
+			t.Errorf("users whose latest article is Hello are %v (%v), want none", names(helloLatest, userName), err)
+		}
+		users, err = model.Query[User]().
+			WithQuery("latest_article", func(q *model.Builder[Article]) *model.Builder[Article] { return q.Where("votes", "<", 20) }).
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if users[0].LatestArticle != nil || title(users[1].LatestArticle) != "Guest" {
+			t.Errorf("the latest articles with fewer than 20 votes are %q and %q, want none and Guest", title(users[0].LatestArticle), title(users[1].LatestArticle))
+		}
+
+		// A tie goes to the key in the same direction, so min:votes picks
+		// the smaller key.
+		if err := db.Table("modeltest_articles").On(conn).Insert(ctx, db.Values{"user_id": users[1].ID, "author_email": "", "title": "Tie", "votes": 5}); err != nil {
+			t.Fatal(err)
+		}
+		abigail, err := model.Query[User]().With("least_voted").Where("name", "=", "Abigail").First(ctx)
+		if err != nil || title(abigail.LeastVoted) != "Guest" {
+			t.Errorf("Abigail's least voted article is %q (%v), want Guest, which ties with Tie and has the smaller key", title(abigail.LeastVoted), err)
+		}
+	})
+}
+
+func TestThroughRelationshipsReachModelsThroughAnother(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		b := related(t, conn)
+
+		users, err := model.Query[User]().
+			With("article_comments", "popular_article_comments", "latest_comment").
+			WithCount("article_comments").
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string][]string{}
+		for _, user := range users {
+			latest := ""
+			if user.LatestComment != nil {
+				latest = user.LatestComment.Body
+			}
+			got[user.Name] = append(names(user.ArticleComments, commentBody), fmt.Sprint(user.ArticleCommentsCount), fmt.Sprint(len(user.PopularArticleComments)), latest)
+		}
+		want := map[string][]string{
+			"Taylor":  {"Nice", "Spam", "Thanks", "3", "0", "Thanks"},
+			"Abigail": {"Welcome", "1", "0", "Welcome"},
+			"Nuno":    {"0", "0", ""},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("comments on each user's articles, their count, those on popular articles, and the latest differ (-want +got):\n%s", diff)
+		}
+
+		unapproved := func(q *model.Builder[Comment]) *model.Builder[Comment] { return q.Where("approved", "=", false) }
+		spammed, err := model.Query[User]().WhereHas("article_comments", unapproved).Get(ctx)
+		if diff := cmp.Diff([]string{"Taylor"}, names(spammed, userName)); err != nil || diff != "" {
+			t.Errorf("users with an unapproved comment on an article differ (%v) (-want +got):\n%s", err, diff)
+		}
+		// The query joins the intermediate table, so it may filter by its
+		// columns.
+		onGuest, err := model.Related[Comment](&b.abigail, "article_comments").Where("modeltest_articles.title", "=", "Guest").Get(ctx)
+		if diff := cmp.Diff([]string{"Welcome"}, names(onGuest, commentBody)); err != nil || diff != "" {
+			t.Errorf("comments on Abigail's Guest differ (%v) (-want +got):\n%s", err, diff)
+		}
+	})
+}
+
+func TestRelationshipAggregatesFillTheirFields(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		b := related(t, conn)
+
+		users, err := model.Query[User]().
+			WithSum("articles", "votes").
+			WithAvg("articles", "votes").
+			WithMin("articles", "votes").
+			WithMax("articles", "title").
+			WithSum("popular_articles", "votes").
+			WithExists("articles", "profile").
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type aggregates struct {
+			Sum, Popular int64
+			Avg          *float64
+			Min          *int64
+			MaxTitle     string
+			Has          bool
+			Profile      *bool
+		}
+		got := map[string]aggregates{}
+		for _, u := range users {
+			got[u.Name] = aggregates{u.ArticlesVotes, u.PopularArticlesVote, u.ArticlesAvgVotes, u.ArticlesMinVotes, u.ArticlesMaxTitle, u.HasArticles, u.HasProfile}
+		}
+		yes, no := true, false
+		avg, five, ten := 30.0, int64(5), int64(10)
+		fiveF := 5.0
+		want := map[string]aggregates{
+			"Taylor":  {60, 50, &avg, &ten, "Second", true, &yes},
+			"Abigail": {5, 0, &fiveF, &five, "Guest", true, &no},
+			"Nuno":    {0, 0, nil, nil, "", false, &no},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("aggregates differ (-want +got):\n%s", diff)
+		}
+
+		// A join-row column aggregates too, and a model you have loads them.
+		if _, err := db.Table("article_tag").On(conn).Where("tag_id", "=", b.rust.ID).Update(ctx, db.Values{"pinned": true}); err != nil {
+			t.Fatal(err)
+		}
+		articles, err := model.Query[Article]().WithExists("pinned_tags").OrderBy("id").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !articles[0].HasPinned || articles[2].HasPinned {
+			t.Errorf("Hello and Guest have pinned tags %v and %v, want true and false", articles[0].HasPinned, articles[2].HasPinned)
 		}
 	})
 }
@@ -545,6 +800,104 @@ func TestLoadLoadsIntoModelsYouHave(t *testing.T) {
 		}
 		if err := model.LoadMany(ctx, []User{}, "articles"); err != nil {
 			t.Errorf("LoadMany of no users returned %v", err)
+		}
+
+		taylor := b.taylor
+		for _, err := range []error{
+			model.LoadCount(ctx, &taylor, "articles", "popular_articles"),
+			model.LoadExists(ctx, &taylor, "articles", "profile"),
+			model.LoadSum(ctx, &taylor, "articles", "votes"),
+			model.LoadAvg(ctx, &taylor, "articles", "votes"),
+			model.LoadMin(ctx, &taylor, "articles", "votes"),
+			model.LoadMax(ctx, &taylor, "articles", "title"),
+		} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if taylor.ArticlesCount != 2 || taylor.PopularArticlesCount != 1 || !taylor.HasArticles || taylor.HasProfile == nil || !*taylor.HasProfile ||
+			taylor.ArticlesVotes != 60 || taylor.ArticlesAvgVotes == nil || *taylor.ArticlesAvgVotes != 30 ||
+			taylor.ArticlesMinVotes == nil || *taylor.ArticlesMinVotes != 10 || taylor.ArticlesMaxTitle != "Second" {
+			t.Errorf("the Load aggregates gave Taylor %+v", taylor)
+		}
+		nuno := b.nuno
+		if err := model.LoadSum(ctx, &nuno, "articles", "votes"); err != nil || nuno.ArticlesVotes != 0 {
+			t.Errorf("LoadSum gave Nuno %d (%v), want 0 without articles", nuno.ArticlesVotes, err)
+		}
+	})
+}
+
+func TestSelectMakesAModelQueryASubquery(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+
+		popular := model.Query[Article]().Where("votes", ">", 20).Select("user_id")
+		users, err := model.Query[User]().WhereIn("id", popular).Get(ctx)
+		if err != nil || len(users) != 1 || users[0].Name != "Taylor" {
+			t.Errorf("the users with popular articles are %+v (%v), want Taylor", users, err)
+		}
+
+		var names []string
+		if err := db.Table("modeltest_users").On(conn).WhereNotIn("id", model.Query[Article]().Select("user_id")).Pluck(ctx, "name", &names); err != nil || !slices.Equal(names, []string{"Nuno"}) {
+			t.Errorf("the users without articles are %v (%v), want Nuno", names, err)
+		}
+	})
+}
+
+func TestChunkReadsPagesInTheQuerysOrder(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+
+		var pages [][]string
+		var loaded []int
+		for articles, err := range model.Query[Article]().With("comments").OrderByDesc("user_id").Chunk(ctx, 2) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			page := make([]string, len(articles))
+			for i, article := range articles {
+				page[i] = article.Title
+				loaded = append(loaded, len(article.Comments))
+			}
+			pages = append(pages, page)
+		}
+		if diff := cmp.Diff([][]string{{"Guest", "Hello"}, {"Second"}}, pages); diff != "" {
+			t.Errorf("pages differ (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]int{1, 3, 0}, loaded); diff != "" {
+			t.Errorf("each page's loaded comments differ (-want +got):\n%s", diff)
+		}
+
+		pages = nil
+		for articles, err := range model.Query[Article]().Chunk(ctx, 3) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages = append(pages, names(articles, articleTitle))
+		}
+		if len(pages) != 1 || len(pages[0]) != 3 {
+			t.Errorf("a query of three articles in pages of three read %v, want one page", pages)
+		}
+	})
+}
+
+func TestReplicateLeavesOutRelationshipsAndCounts(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+
+		hello, err := model.Query[Article]().With("user", "comments").WithCount("comments").Where("title", "=", "Hello").First(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copied := model.Replicate(hello)
+		if copied.User != nil || copied.Comments != nil || copied.CommentsCount != nil || copied.UserID != hello.UserID {
+			t.Errorf("the copy is %+v, want Hello's columns without its relationships and counts", copied)
+		}
+		if hello.User == nil || len(hello.Comments) != 3 {
+			t.Errorf("the original lost its relationships: %+v", hello)
 		}
 	})
 }
@@ -798,6 +1151,28 @@ type Broken struct {
 	Owner User `model:"belongs_to"`
 }
 
+type ScopeMissing struct {
+	ID    int64
+	Posts []Post `model:"has_many,scope=Featured"`
+}
+
+type OfManyBroken struct {
+	ID     int64
+	Latest *Article `model:"has_one,of_many=newest"`
+}
+
+type ThroughBroken struct {
+	ID       int64
+	Articles []Article `model:"has_many"`
+	Authors  []User    `model:"has_many_through,through=articles.user"`
+}
+
+type AvgBroken struct {
+	ID       int64
+	Articles []Article `model:"has_many"`
+	Average  string    `model:"avg=articles.votes"`
+}
+
 func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 	conn := db.Unavailable(nil)
 	article := Article{ID: 1}
@@ -808,7 +1183,7 @@ func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 	}{
 		"unknown": {
 			func() { model.Query[Article]().With("coments") },
-			`model: Article has no relationship "coments": its relationships are user, editor, author, comments, tags, labels, taggings, stamped`,
+			`model: Article has no relationship "coments": its relationships are user, editor, author, comments, tags, labels, taggings, stamped, pinned_tags`,
 		},
 		"unknown nested": {
 			func() { model.Query[Article]().With("comments.author") },
@@ -855,6 +1230,36 @@ func TestRelationshipMistakesPanicWithTheFix(t *testing.T) {
 		"create the wrong model": {
 			func() { _ = model.CreateRelated(conn.Context(t.Context()), &article, "comments", &Tag{}) },
 			"model: Article's comments are model_test.Comment models, but CreateRelated was given a model_test.Tag",
+		},
+		"create through a through relationship": {
+			func() {
+				_ = model.CreateRelated(conn.Context(t.Context()), &User{ID: 1}, "article_comments", &Comment{})
+			},
+			"model: CreateRelated writes through User's article_comments, but a through relationship only reads: write through Article's comments relationship instead",
+		},
+		"missing scope": {
+			func() { model.Query[ScopeMissing]().Has("posts") },
+			"model: ScopeMissing.Posts's tag has the option scope=Featured, so Post has the method func (Post) Featured(q *model.Builder[Post]) *model.Builder[Post]",
+		},
+		"of_many": {
+			func() { model.Query[OfManyBroken]() },
+			"model: OfManyBroken.Latest's tag has the option of_many=newest, but of_many is latest, oldest, max:column, or min:column",
+		},
+		"through a belongs_to": {
+			func() { model.Query[ThroughBroken]().Has("authors") },
+			"model: ThroughBroken.Authors reaches its models through Article's user, which is a belongs_to relationship, but a through relationship reaches them through has_one, has_many, morph_one, or morph_many relationships without of_many",
+		},
+		"no aggregate field": {
+			func() { model.Query[Article]().WithSum("comments", "id") },
+			`model: Article has no field for the sum of its comments: add a field tagged model:"sum=comments.id"`,
+		},
+		"aggregate field type": {
+			func() { model.Query[AvgBroken]() },
+			`model: AvgBroken.Average is tagged model:"avg=articles.votes", so it's a float or a pointer to one, but it's a string`,
+		},
+		"count operator": {
+			func() { model.Query[User]().HasCount("articles", "like", 2) },
+			`model: a count compares with =, <>, <, <=, >, or >=, not "like"`,
 		},
 		"wrong field type": {
 			func() { model.Query[Broken]() },

@@ -3,6 +3,8 @@
 - [Introduction](#introduction)
 - [Writing notifications](#writing-notifications)
     - [Mail messages](#mail-messages)
+    - [SMS messages](#sms-messages)
+    - [Slack messages](#slack-messages)
     - [Choosing channels for each notifiable](#choosing-channels)
 - [Notifiables](#notifiables)
 - [Sending notifications](#sending-notifications)
@@ -21,7 +23,7 @@
 
 Your application often needs to tell users that something happened. When a customer pays an invoice, you might email them and post the payment to their team's Discord server. A notification describes that event once, with one message for each channel, and Laravel delivers each message to each user or team you name.
 
-Laravel sends notifications by email, and through [channels you write](#channels-of-your-own) or that packages add, such as Discord. It has no database or broadcast channel yet, so it doesn't keep notifications for your users to read later.
+Laravel sends notifications by email, [text message](#sms-messages), and [Slack](#slack-messages), and through [channels you write](#channels-of-your-own) or that packages add, such as Discord. It has no database or broadcast channel yet, so it doesn't keep notifications for your users to read later.
 
 Keep notifications short and informational. To send one email with its own layout and attachments, such as an order receipt, send it with [mail](mail.md) directly.
 
@@ -96,6 +98,55 @@ func (m InvoicePaidEmail) Build() mail.Message {
 
 `mails/invoice-paid` is a view in `resources/views/mails`, as [Mail views](mail.md#mail-views) describes, and reads the mailable's fields, as in `{{.Name}}`. The notification returns the mailable as its `Mail`, as in `Mail: mails.InvoicePaidEmail{Name: user.Name, InvoiceID: n.Invoice.ID}`.
 
+<a name="sms-messages"></a>
+### SMS messages
+
+To text a notifiable too, add an `sms.Text` to the notification's `Channels`. Laravel sends it through the default [SMS sender](sms.md#configuration), to the number the notifiable's `SMSNumber` method returns:
+
+```go
+func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) {
+	return notification.Messages{
+		Mail:     mail.Message{Subject: fmt.Sprintf("Invoice #%d is paid", n.Invoice.ID)},
+		Channels: []any{sms.Text{Body: fmt.Sprintf("Invoice #%d is paid.", n.Invoice.ID)}},
+	}, nil
+}
+```
+
+Say your users table has a `phone` column, which holds a number in [E.164 form](sms.md#phone-numbers) or is empty. The `User` model returns it:
+
+```go
+// models/user.go
+func (u User) SMSNumber() string {
+	return u.Phone
+}
+```
+
+A notifiable whose `SMSNumber` returns `""` doesn't receive the text. A text with an empty `Body` fails the send before anything goes out. To send from another number than `SMS_FROM`, set the text's `From`. To send through a [sender of your own](sms.md#adding-senders), such as the `alerts` sender you keep for on-call pages, set its `Sender`, as in `sms.Text{Body: body, Sender: "alerts"}`. On demand, name the number under `"sms"`, as in `notification.Routes{"sms": "+15555550123"}`.
+
+A [queued notification](#queueing-notifications) sends its text from a worker, which retries it with the same idempotency key, so a retry doesn't text the user twice. The text goes to the connection and queue that `SMS_QUEUE_CONNECTION` and `SMS_QUEUE` name, as the notification's email goes to `MAIL_QUEUE`. In tests, `notificationtest.Message[sms.Text](sent)` returns the text a notifiable received, and `false` when it received none:
+
+```go
+sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
+	text, ok := notificationtest.Message[sms.Text](paid)
+	return ok && text.Body == "Invoice #1 is paid."
+})
+```
+
+<a name="slack-messages"></a>
+### Slack messages
+
+To post to Slack, add a `slack.Message` to the notification's `Channels`. Laravel posts it to the route the notifiable's `SlackRoute` method returns, such as a team's channel:
+
+```go
+func (n InvoicePaid) Messages(team *models.Team) (notification.Messages, error) {
+	return notification.Messages{
+		Channels: []any{slack.Message{Text: slack.Markdownf("Invoice #%d was paid by %s", n.Invoice.ID, n.Customer.Name)}},
+	}, nil
+}
+```
+
+[Slack](slack.md) covers setting up a Slack app, routes, Block Kit blocks, and escaping the text that your users wrote. On demand, name the route under `"slack"`, as in `notification.Routes{"slack": slack.Route{Channel: "C0123ABCDEF"}}`.
+
 <a name="choosing-channels"></a>
 ### Choosing channels for each notifiable
 
@@ -128,7 +179,7 @@ func (u User) MailAddress() mail.Address {
 }
 ```
 
-Give any other notifiable a `MailAddress` method of its own, such as a team that receives its invoices at a billing address. When `MailAddress` returns the zero `mail.Address`, the send skips email for that notifiable. Each [channel of your own](#channels-of-your-own) asks for a method of its own in the same way. If a notifiable lacks the method for a message its notification builds, such as `MailAddress` for an email, `Send` panics and names the method to add.
+Give any other notifiable a `MailAddress` method of its own, such as a team that receives its invoices at a billing address. To receive [text messages](#sms-messages), a notifiable has an `SMSNumber` method, and to receive [Slack messages](#slack-messages), a `SlackRoute` method. When `MailAddress` returns the zero `mail.Address`, the send skips email for that notifiable. Each [channel of your own](#channels-of-your-own) asks for a method of its own in the same way. If a notifiable lacks the method for a message its notification builds, such as `MailAddress` for an email, `Send` panics and names the method to add.
 
 <a name="sending-notifications"></a>
 ## Sending notifications
@@ -185,7 +236,7 @@ if err := notification.Queue(r, notifications.InvoicePaid{Invoice: invoice}, &cu
 
 `Queue` builds and renders every message now, as `Send` does, so a template error queues nothing. Then it queues one job for each notifiable and channel, and the worker delivers each one on its own. If Discord is down, the email still goes out, and only the Discord message retries. Each job tries three times, ten seconds and then a minute apart.
 
-A notification's email goes through [queued mail](mail.md#queueing-mail), to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name. A message on a [channel of your own](#channels-of-your-own) goes to the queue's default connection and queue. `notification.OnConnection`, `notification.OnQueue`, and `notification.Delay` change them for every message of one notification. Start with one, and chain the others before `Queue`:
+A notification's email goes through [queued mail](mail.md#queueing-mail), to the connection and queue that `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` name, and its text message to the ones that `SMS_QUEUE_CONNECTION` and `SMS_QUEUE` name. A message on a [channel of your own](#channels-of-your-own) goes to the queue's default connection and queue, unless the channel [names its own](#queueing-your-channels-messages). `notification.OnConnection`, `notification.OnQueue`, and `notification.Delay` change them for every message of one notification. Start with one, and chain the others before `Queue`:
 
 ```go
 err := notification.OnQueue("notifications").
@@ -333,6 +384,13 @@ List the channel in your application's options, in `bootstrap/app.go`:
 NotificationChannels: []notification.Channel{discord.Channel},
 ```
 
+<a name="queueing-your-channels-messages"></a>
+To send the channel's [queued messages](#queueing-notifications) through a queue of their own, such as one that a separate worker serves, name it with `OnQueue`, and the connection with `OnConnection`. A notification that names a queue with `notification.OnQueue` still sends its messages there:
+
+```go
+NotificationChannels: []notification.Channel{discord.Channel.OnQueue("discord")},
+```
+
 <a name="sending-through-your-channel"></a>
 ### Sending through your channel
 
@@ -411,7 +469,7 @@ func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
 
 The fake still builds, renders, and validates each message as a real send would, so a template error or a Discord message that's too long fails the test. It tells notifiables apart by their address and routes, so the test's own `customer` matches the user the handler loaded.
 
-The fake records one `notificationtest.Sent` for each notifiable. Its `Notification` field is the notification, `Mail` is the rendered email, or `nil` when the notifiable received none, and `notificationtest.Message[discord.Message](sent)` returns the message on a channel of your own.
+The fake records one `notificationtest.Sent` for each notifiable. Its `Notification` field is the notification, `Mail` is the rendered email, or `nil` when the notifiable received none, and `notificationtest.Message[discord.Message](sent)` returns the message on a channel of your own, with `false` when the notifiable received none.
 
 | Method | Checks |
 | --- | --- |

@@ -2,8 +2,10 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,11 +26,17 @@ type Field struct {
 // nor is a field with a model tag, which holds a relationship or a count
 // that the model package loads. An embedded struct or pointer to a struct
 // adds its fields, as encoding/json does.
+//
+// A struct field tagged db:",embed" holds a value over several columns,
+// such as a price's amount and currency. Its columns are its fields', each
+// after the field's own column and _, so Total Money reads total_amount
+// and total_currency, and db:"price,embed" reads price_amount and
+// price_currency.
 func Fields(t reflect.Type) []Field {
 	var out []Field
 	for i := range t.NumField() {
 		f := t.Field(i)
-		tag, _, _ := strings.Cut(f.Tag.Get("db"), ",")
+		tag, options, _ := strings.Cut(f.Tag.Get("db"), ",")
 		if _, relationship := f.Tag.Lookup("model"); tag == "-" || relationship {
 			continue
 		}
@@ -52,6 +60,15 @@ func Fields(t reflect.Type) []Field {
 		column := tag
 		if column == "" {
 			column = ColumnName(f.Name)
+		}
+		if slices.Contains(strings.Split(options, ","), "embed") {
+			if f.Type.Kind() != reflect.Struct || f.Type == timeType {
+				panic(fmt.Sprintf("db: %s.%s is tagged db:\",embed\", so it's a struct whose fields are columns, but it's a %s", t.Name(), f.Name, f.Type))
+			}
+			for _, inner := range Fields(f.Type) {
+				out = append(out, Field{Column: column + "_" + inner.Column, Index: append([]int{i}, inner.Index...)})
+			}
+			continue
 		}
 		out = append(out, Field{Column: column, Index: []int{i}})
 	}
@@ -79,6 +96,12 @@ type source struct {
 func scanAll(rows *rows, dst any, from source) error {
 	defer rows.Close()
 
+	return scanSet(rows, dst, from)
+}
+
+// scanSet scans every row of the current result set into dst, a pointer to
+// a slice, and leaves rows open for the next set.
+func scanSet(rows *rows, dst any, from source) error {
 	slice := reflect.ValueOf(dst)
 	if slice.Kind() != reflect.Pointer || slice.Elem().Kind() != reflect.Slice {
 		panic(fmt.Sprintf("db: scanning rows needs a pointer to a slice, but it was given %T", dst))
@@ -203,4 +226,65 @@ func field(v reflect.Value, index []int) reflect.Value {
 	}
 
 	return v
+}
+
+// sqliteTime scans a time, or a pointer to one, on SQLite. The driver reads
+// a column declared as a date or time as a time, but an expression, such as
+// max(published_at), has no declared type, so it reads the text that SQLite
+// stores.
+type sqliteTime struct {
+	field reflect.Value
+}
+
+func (s sqliteTime) Scan(src any) error {
+	var t time.Time
+	var err error
+	switch src := src.(type) {
+	case nil:
+		if s.field.Kind() != reflect.Pointer {
+			return errors.New("db: the column is NULL, which a time.Time can't hold: declare the field as a *time.Time")
+		}
+		s.field.SetZero()
+		return nil
+	case time.Time:
+		t = src
+	case string:
+		t, err = parseSQLiteTime(src)
+	case []byte:
+		t, err = parseSQLiteTime(string(src))
+	default:
+		return fmt.Errorf("db: a time column holds a time or text, but this one holds a %T", src)
+	}
+	if err != nil {
+		return err
+	}
+	if s.field.Kind() == reflect.Pointer {
+		s.field.Set(reflect.ValueOf(&t))
+	} else {
+		s.field.Set(reflect.ValueOf(t))
+	}
+
+	return nil
+}
+
+// sqliteTimeLayouts are the formats SQLite's date and time functions and
+// the driver write.
+var sqliteTimeLayouts = []string{
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04",
+	"2006-01-02T15:04",
+	time.DateOnly,
+}
+
+func parseSQLiteTime(text string) (time.Time, error) {
+	for _, layout := range sqliteTimeLayouts {
+		if t, err := time.ParseInLocation(layout, text, time.UTC); err == nil {
+			return t, nil
+		}
+	}
+
+	return time.Time{}, fmt.Errorf("db: %q isn't a time that SQLite writes", text)
 }

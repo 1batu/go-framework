@@ -18,13 +18,13 @@ import (
 // connection's REDIS_CACHE_DB does. Locks live elsewhere, so a flush
 // doesn't release them.
 type CacheStore struct {
-	values *goredis.Client
-	locks  *goredis.Client
+	values Client
+	locks  Client
 }
 
 // NewCacheStore returns a store that keeps values through values and locks
 // through locks, which may be the same client.
-func NewCacheStore(values, locks *Client) *CacheStore {
+func NewCacheStore(values, locks Client) *CacheStore {
 	return &CacheStore{values: values, locks: locks}
 }
 
@@ -101,8 +101,14 @@ func (s *CacheStore) Forget(ctx context.Context, key string) error {
 	return s.values.Del(ctx, key).Err()
 }
 
-// Flush empties the values' database.
+// Flush empties the values' database, on every node of a cluster.
 func (s *CacheStore) Flush(ctx context.Context) error {
+	if cluster, ok := s.values.(*goredis.ClusterClient); ok {
+		return cluster.ForEachMaster(ctx, func(ctx context.Context, node *goredis.Client) error {
+			return node.FlushDB(ctx).Err()
+		})
+	}
+
 	return s.values.FlushDB(ctx).Err()
 }
 

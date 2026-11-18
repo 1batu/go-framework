@@ -5,6 +5,8 @@
     - [Databases and migrations](#databases-and-migrations)
     - [Running the application](#running-the-application)
 - [Running in production](#running-in-production)
+    - [Health checks](#health-checks)
+- [Deploying to Laravel Cloud](#deploying-to-laravel-cloud)
 - [Next steps](#next-steps)
 
 <a name="meet-laravel"></a>
@@ -94,9 +96,39 @@ The binary holds your code, your [views](views.md), and the files you embed in i
 > [!WARNING]
 > Before you deploy, check that `APP_ENV` is `production` and `APP_DEBUG` is `false`. With debug mode on, a server error's page shows the error's message, and a panic's stack, to anyone who visits it.
 
-By default, the server listens on `127.0.0.1`, which only your own machine can reach. Set `SERVER_HOST=0.0.0.0` when a load balancer or a container's network must reach it, and [tell Laravel which proxies to trust](middleware.md#trusting-proxies).
+By default, the server listens on `127.0.0.1`, which only your own machine can reach. Set `SERVER_HOST=0.0.0.0` when a load balancer or a container's network must reach it, and [tell Laravel which proxies to trust](middleware.md#trusting-proxies). When you deploy a new version and the old process is told to stop, it gives requests in progress [20 seconds to finish](lifecycle.md#shutting-down).
 
-The skeleton includes a [health route](routing.md#the-health-route) at `/up` for your load balancer. When you deploy a new version and the old process is told to stop, it gives requests in progress [20 seconds to finish](lifecycle.md#shutting-down).
+When you're ready to put your application on a server, the [deployment guide](deployment.md) walks you through building, configuring, and running it in production.
+
+<a name="health-checks"></a>
+### Health checks
+
+Load balancers and uptime monitors often need a way to tell whether your application is running. Your application answers these health checks at `/up`, which responds with a `200` once your application has started. The skeleton names the route in `bootstrap/app.go`, where you may change its path:
+
+```go
+Routes: laravel.Routes{
+	Web:      routes.Web,
+	API:      routes.API,
+	Channels: routes.Channels,
+	Health:   "/up",
+},
+```
+
+Point your load balancer or monitoring service at this URL. The [routing guide](routing.md#the-health-route) covers how the health route answers.
+
+<a name="deploying-to-laravel-cloud"></a>
+## Deploying to Laravel Cloud
+
+When you're ready to put your Laravel Go application in front of real users, [Laravel Cloud](https://laravel.com/cloud) is the best place to run it. Laravel Cloud is a fully managed deployment platform from the team behind Laravel. It deploys your application each time you push to Git and includes:
+
+- [Autoscaling](https://laravel.com/cloud/docs/compute#autoscaling) that follows your traffic, and [scale-to-zero](https://laravel.com/cloud/docs/compute#scale-to-zero) when your application is idle, so you only pay for what you use
+- [Preview environments](https://laravel.com/cloud/docs/preview-environments) for every pull request
+- Managed [MySQL](https://laravel.com/cloud/docs/resources/databases/laravel-mysql) and [Postgres](https://laravel.com/cloud/docs/resources/databases/postgres) databases, and [Valkey](https://laravel.com/cloud/docs/resources/caches/valkey) caches
+- [Managed queues](https://laravel.com/cloud/docs/queues) whose workers scale with the jobs waiting
+- [Object storage](https://laravel.com/cloud/docs/resources/object-storage) for your application's files
+- Managed [WebSocket servers](https://laravel.com/cloud/docs/resources/websockets)
+
+Your application already knows how to run on Cloud: it listens where Cloud expects and trusts Cloud's proxies, with nothing to configure. The [deployment guide](deployment.md#deploying-to-laravel-cloud) lists the build and deploy commands to give your environment. To deploy your application, [get started with Laravel Cloud](https://laravel.com/cloud).
 
 <a name="next-steps"></a>
 ## Next steps

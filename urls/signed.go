@@ -42,7 +42,15 @@ func (g *Generator) SignedRoute(name string, params ...any) (string, error) {
 //
 //	link, err := g.TemporarySignedRoute("invitations.accept", 7*24*time.Hour, "event", event.ID)
 func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, params ...any) (string, error) {
-	return g.signedRoute(name, params, Params{"expires": g.time().Add(lifetime).Unix()})
+	return g.TemporarySignedRouteUntil(name, g.time().Add(lifetime), params...)
+}
+
+// TemporarySignedRouteUntil returns a signed URL that stops working at
+// expires, such as when an invoice falls due:
+//
+//	link, err := g.TemporarySignedRouteUntil("invoices.pay", invoice.DueAt, "invoice", invoice.ID)
+func (g *Generator) TemporarySignedRouteUntil(name string, expires time.Time, params ...any) (string, error) {
+	return g.signedRoute(name, params, Params{"expires": expires.Unix()})
 }
 
 // TemporarySignedURL returns the URL to path, with query, signed so that it
@@ -53,6 +61,13 @@ func (g *Generator) TemporarySignedRoute(name string, lifetime time.Duration, pa
 // It fails when query has a signature or expires parameter, which a signed
 // URL keeps for itself, and with [crypt.ErrMissingKey] when there is no Key.
 func (g *Generator) TemporarySignedURL(path string, lifetime time.Duration, query url.Values) (string, error) {
+	return g.TemporarySignedURLUntil(path, g.time().Add(lifetime), query)
+}
+
+// TemporarySignedURLUntil returns the URL to path, with query, signed so
+// that it stops working at expires, as [Generator.TemporarySignedURL]
+// does.
+func (g *Generator) TemporarySignedURLUntil(path string, expires time.Time, query url.Values) (string, error) {
 	if g.Key == "" {
 		return "", crypt.ErrMissingKey
 	}
@@ -63,7 +78,7 @@ func (g *Generator) TemporarySignedURL(path string, lifetime time.Duration, quer
 		}
 		values[name] = value
 	}
-	values.Set("expires", strconv.FormatInt(g.time().Add(lifetime).Unix(), 10))
+	values.Set("expires", strconv.FormatInt(expires.Unix(), 10))
 
 	link := join(g.Root, "/"+strings.TrimLeft(path, "/")) + "?" + values.Encode()
 
@@ -162,8 +177,8 @@ func (g *Generator) Verify(link *url.URL, ignore ...string) error {
 }
 
 func (g *Generator) time() time.Time {
-	if g.now != nil {
-		return g.now()
+	if g.Now != nil {
+		return g.Now()
 	}
 
 	return time.Now()

@@ -364,6 +364,8 @@ func finishError(r *web.Request, res *web.Response, err error) *web.Response {
 }
 ```
 
+`Respond` may also return a new response, such as a redirect. When that response fails to finish, such as a redirect to a URL that isn't valid, the error's own response is sent instead. An Inertia application may use `Respond` to send visitors whose page expired back to the form with a message, instead of showing the `419` page. See [Expired pages](inertia.md#expired-pages).
+
 <a name="keeping-input-out-of-old-input"></a>
 ### Keeping input out of old input
 
@@ -428,7 +430,13 @@ func TestADeclinedCardIsAPaymentError(t *testing.T) {
 }
 ```
 
-To check an error's type, read the response's `Cause` field with `errors.AsType`. The `Reported` field holds every error the request reported.
+To check an error's type and fields, use `AssertErrorWhere`, which finds the error as `errors.AsType` does. If the handler wraps the declined card in a `*store.DeclinedError` with a `Reason` field, this test checks the reason. `AssertReportedWhere` checks the type and fields of an error the request reported in the same way. `AssertNotReported` checks that the request didn't report a matching error, such as one your application handles as an expected outcome. The response's `Cause` field holds the error, and its `Reported` field holds every error the request reported:
+
+```go
+client.Post("/checkout", url.Values{"card": {"4000000000000002"}}).
+	AssertErrorWhere(func(err *store.DeclinedError) bool { return err.Reason == "insufficient funds" }).
+	AssertNotReported(store.ErrCardDeclined)
+```
 
 To test what visitors see in production, turn debug mode off in the test's [configuration](configuration.md#configuration-in-tests):
 

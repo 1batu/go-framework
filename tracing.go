@@ -62,7 +62,7 @@ func (a *App) startCommandSpan(ctx context.Context, command Command) (context.Co
 		return ctx, nil
 	}
 	ctx = telemetry.WithTracer(ctx, a.tracer)
-	if long, ok := command.(interface{ LongRunning() bool }); ok && long.LongRunning() {
+	if isLongRunning(command) {
 		return ctx, nil
 	}
 
