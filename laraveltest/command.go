@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"testing"
 
@@ -33,10 +34,25 @@ func Answer(question, answer string) CommandOption {
 
 type scripted struct{ question, answer string }
 
+// Signal sends sig to the command, as though the process received it, for
+// a command whose Signals method traps it. The command receives it from
+// [console.Console.Signals] as soon as it reads, and the test fails when the
+// command never reads it:
+//
+//	client.Command("posts:prune", laraveltest.Signal(os.Interrupt)).AssertSuccessful()
+//
+// Signals that the command doesn't trap don't end its context in a test.
+func Signal(sig os.Signal) CommandOption {
+	return func(run *commandRun) {
+		run.signals = append(run.signals, sig)
+	}
+}
+
 // commandRun answers a command's prompts from the test's script.
 type commandRun struct {
 	t       testing.TB
 	answers []scripted
+	signals []os.Signal
 }
 
 // Answer returns the next scripted answer, which the console asks for in
@@ -105,10 +121,20 @@ func (c *Client) CommandArgs(args []string, options ...CommandOption) *CommandRe
 	if input != nil {
 		cons.Input = input
 	}
+	signals := make(chan os.Signal, len(run.signals))
+	for _, sig := range run.signals {
+		signals <- sig
+	}
+	if len(run.signals) > 0 {
+		cons.Signals = signals
+	}
 
 	err := c.app.Call(c.t.Context(), cons, args...)
 	for _, left := range run.answers {
 		c.t.Errorf("the command didn't ask %q, which the test answers", left.question)
+	}
+	for range len(signals) {
+		c.t.Errorf("the command didn't receive the signal %v, which the test sends", <-signals)
 	}
 
 	code := 0
@@ -184,6 +210,42 @@ func (r *CommandResult) AssertErrorOutputContains(text string) *CommandResult {
 
 	if !strings.Contains(r.Stderr, text) {
 		r.t.Errorf("the command's messages don't contain %q\n%s", text, r.output())
+	}
+
+	return r
+}
+
+// AssertOutputMissing asserts that the command's standard output doesn't
+// contain text.
+func (r *CommandResult) AssertOutputMissing(text string) *CommandResult {
+	r.t.Helper()
+
+	if strings.Contains(r.Stdout, text) {
+		r.t.Errorf("the command's output contains %q\n%s", text, r.output())
+	}
+
+	return r
+}
+
+// AssertErrorOutputMissing asserts that the command's messages, on standard
+// error, don't contain text.
+func (r *CommandResult) AssertErrorOutputMissing(text string) *CommandResult {
+	r.t.Helper()
+
+	if strings.Contains(r.Stderr, text) {
+		r.t.Errorf("the command's messages contain %q\n%s", text, r.output())
+	}
+
+	return r
+}
+
+// AssertNoOutput asserts that the command printed nothing, to either
+// stream.
+func (r *CommandResult) AssertNoOutput() *CommandResult {
+	r.t.Helper()
+
+	if r.Stdout != "" || r.Stderr != "" {
+		r.t.Errorf("the command printed output, want none\n%s", r.output())
 	}
 
 	return r

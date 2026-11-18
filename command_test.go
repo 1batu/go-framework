@@ -340,7 +340,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		}
 		stdout, _, err := runCommand(t, app, args...)
 		if err != nil || !strings.HasPrefix(stdout, "Laravel for Go\n\nUsage: app [OPTIONS] <COMMAND>\n") ||
-			!strings.Contains(stdout, "\nOptions:\n  -q, --quiet           Print only errors\n  -v, --verbose         Print more detail\n  -n, --no-interaction  Answer every prompt with its default\n  -h, --help            Print help\n") ||
+			!strings.Contains(stdout, "\nOptions:\n  -q, --quiet           Print only errors\n  -v, --verbose         Print more detail, or more still with -vv and -vvv\n  -n, --no-interaction  Answer every prompt with its default\n  -h, --help            Print help\n") ||
 			!strings.Contains(stdout, "\n  serve                 Serve the application\n\n cache\n  cache:clear           Clear the application cache\n\n db\n  db:seed               Seed the database with rows\n\n feature\n  feature:purge         Purge features from storage\n\n key\n  key:generate          Generate an application key\n\n make\n  make:command          Create a command\n  make:factory          Create a model factory\n  make:job              Create a queued job\n  make:migration        Create a migration\n\n migrate\n  migrate:fresh         Drop all tables and run every migration\n  migrate:status        Show whether each migration has run\n\n queue\n  queue:clear           Delete the jobs waiting on a queue\n  queue:continue        Let the workers take a paused queue's jobs again\n  queue:failed          List the failed jobs\n  queue:flush           Delete the failed jobs\n  queue:forget          Delete a failed job\n  queue:pause           Stop the workers from taking a queue's jobs\n  queue:prune-batches   Delete old batches from the batches tables\n  queue:restart         Tell the workers to exit once their running jobs finish\n  queue:retry           Put failed jobs back on their queues\n  queue:retry-batch     Retry the failed jobs of a batch\n  queue:work            Run the jobs on a queue connection as they become available\n\n route\n  route:list            List registered routes\n") {
 			t.Errorf("%v printed %q with error %v", args, stdout, err)
 		}
@@ -352,11 +352,11 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"      --handler <TEXT>\n          Only include handlers containing this text\n\n" +
 		"      --json\n          Print the routes as JSON\n\n" +
 		"      --method <METHOD>\n          Only include routes that answer this method\n\n" +
-		"      --middleware\n          Show each route's middleware under its handler\n\n" +
+		"      --middleware\n          Show each route's middleware under its handler, as -v does\n\n" +
 		"      --name <TEXT>\n          Only include names containing this text\n\n" +
 		"      --path <TEXT>\n          Only include URIs containing this text\n\n" +
 		"  -q, --quiet\n          Print only errors\n\n" +
-		"  -v, --verbose\n          Print more detail\n\n" +
+		"  -v, --verbose\n          Print more detail, or more still with -vv and -vvv\n\n" +
 		"  -n, --no-interaction\n          Answer every prompt with its default\n\n" +
 		"  -h, --help\n          Print help\n"
 	for _, args := range [][]string{{"route:list", "--help"}, {"route:list", "-help"}, {"route:list", "-h"}, {"help", "route:list"}} {
@@ -1202,5 +1202,129 @@ func TestACommandsLogLinesNameIt(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
 	if len(lines) != 2 || !strings.HasSuffix(lines[0], `msg=Pruned. command=posts:prune`) || strings.Contains(lines[1], "command=") {
 		t.Errorf("the commands logged:\n%s\nwant only posts:prune's line to name it", logs.String())
+	}
+}
+
+func TestRouteListShowsMoreAtEachVerbosity(t *testing.T) {
+	app := application(t, t.TempDir(), nil)
+
+	stdout, _, err := runCommand(t, app, "route:list", "-v", "--name=users")
+	want := "" +
+		"Method    URI            Name        Handler\n" +
+		"GET|HEAD  /users/{user}  users.show  go-framework.show\n" +
+		"                                     ⇂ middleware.EncryptCookies\n" +
+		"                                     ⇂ middleware.StartSession\n" +
+		"                                     ⇂ middleware.ValidateCSRFToken\n"
+	if err != nil || stdout != want {
+		t.Errorf("route:list -v printed:\n%s\nwith error %v, want:\n%s", stdout, err, want)
+	}
+
+	stdout, _, err = runCommand(t, app, "route:list", "-vv", "--name=users")
+	want = "" +
+		"Method    URI            Name        Handler\n" +
+		"GET|HEAD  /users/{user}  users.show  github.com/laravel/go-framework.show\n" +
+		"                                     ⇂ github.com/laravel/go-framework/middleware.EncryptCookies\n" +
+		"                                     ⇂ github.com/laravel/go-framework/middleware.StartSession\n" +
+		"                                     ⇂ github.com/laravel/go-framework/middleware.ValidateCSRFToken\n"
+	if err != nil || stdout != want {
+		t.Errorf("route:list -vv printed:\n%s\nwith error %v, want:\n%s", stdout, err, want)
+	}
+}
+
+// levelCommand prints the verbosity it runs at.
+type levelCommand struct{}
+
+func (levelCommand) Name() string        { return "level" }
+func (levelCommand) Description() string { return "Print the verbosity" }
+
+func (levelCommand) Run(_ context.Context, c *console.Console) error {
+	c.Linef("%d", c.Verbosity)
+	return nil
+}
+
+func TestVerboseOptionsCount(t *testing.T) {
+	app, err := packagedApp(t, levelCommand{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		args []string
+		want console.Verbosity
+	}{
+		{nil, console.Normal},
+		{[]string{"-v"}, console.Verbose},
+		{[]string{"--verbose", "-v"}, console.VeryVerbose},
+		{[]string{"-vv"}, console.VeryVerbose},
+		{[]string{"-vvv"}, console.Debug},
+		{[]string{"-vv", "-vv"}, console.Debug},
+	} {
+		stdout, _, err := runCommand(t, app, append([]string{"level"}, test.args...)...)
+		if err != nil || stdout != fmt.Sprintf("%d\n", test.want) {
+			t.Errorf("level %v printed %q with error %v, want %d", test.args, stdout, err, test.want)
+		}
+	}
+}
+
+// pruneCommand deletes pages of drafts until it's told to stop, and traps
+// SIGINT and SIGHUP to finish the page at hand first.
+type pruneCommand struct {
+	pages chan<- struct{}
+}
+
+func (*pruneCommand) Name() string         { return "posts:prune" }
+func (*pruneCommand) Description() string  { return "Delete drafts" }
+func (*pruneCommand) Signals() []os.Signal { return []os.Signal{os.Interrupt, syscall.SIGHUP} }
+
+func (p *pruneCommand) Run(ctx context.Context, c *console.Console) error {
+	for {
+		p.pages <- struct{}{}
+		select {
+		case sig := <-c.Signals:
+			c.Infof("Stopped on %v.", sig)
+			return ctx.Err()
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func TestATrappedSignalReachesTheCommandInPlaceOfEndingItsContext(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP} {
+		t.Run(sig.String(), func(t *testing.T) {
+			pages := make(chan struct{})
+			app, err := packagedApp(t, &pruneCommand{pages: pages})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			type ran struct {
+				stderr string
+				err    error
+			}
+			done := make(chan ran, 1)
+			go func() {
+				_, stderr, err := runCommand(t, app, "posts:prune")
+				done <- ran{stderr, err}
+			}()
+			<-pages
+			if err := syscall.Kill(os.Getpid(), sig); err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				for range pages {
+				}
+			}()
+
+			select {
+			case r := <-done:
+				if r.err != nil || r.stderr != fmt.Sprintf("Stopped on %v.\n", sig) {
+					t.Errorf("the command printed %q and returned %v, want it to stop on its own", r.stderr, r.err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the command didn't receive the signal")
+			}
+		})
 	}
 }
