@@ -104,6 +104,28 @@ func (res *Response) AssertProp(path string, want any) *Response {
 	return res
 }
 
+// AssertInertiaMatches checks the Inertia page's props with the assertions
+// of a [JSON], as [Response.AssertJSONMatches] checks a JSON body:
+//
+//	client.Get("/users").AssertInertia("Users/Index").AssertInertiaMatches(func(props *webtest.JSON) {
+//		props.Count("users", 3).
+//			First("users", func(user *webtest.JSON) { user.Equals("name", "Taylor").Missing("password").Etc() })
+//	})
+//
+// The function may leave props unchecked, such as the errors prop and the
+// props every page shares, but each function given to [JSON.Scope],
+// [JSON.First], or [JSON.Each] must check every key of its value, or call
+// [JSON.Etc].
+func (res *Response) AssertInertiaMatches(assert func(props *JSON)) *Response {
+	res.t.Helper()
+
+	if page, ok := res.page(); ok {
+		res.matches(map[string]any(page.Props), "the Inertia page's props", assert, true)
+	}
+
+	return res
+}
+
 // AssertFlash checks the data that [inertia.Flash] flashed to the Inertia
 // page, at a dot path, such as toast. want may be any value that encodes to
 // JSON.

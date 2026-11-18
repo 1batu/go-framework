@@ -638,8 +638,11 @@ func TestUsersCanLogIn(t *testing.T) {
 	client.Create(factories.User, func(u *models.User) { u.Email = "taylor@laravel.com" })
 
 	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"password"}}).
-		AssertRedirect("/dashboard")
+		AssertRedirect("/dashboard").
+		AssertAuthenticated()
 
 	client.Get("/dashboard").AssertOK()
 }
 ```
+
+`AssertAuthenticated` checks that the session has a logged-in user once the request has finished, `AssertAuthenticatedAs(&user)` checks which user, by ID, and `AssertGuest` checks that it has none, such as after logging out or a failed login. They read the session, so a request from `ActingAs`, which logs its user in without the session, counts as a guest unless the handler logs a user in.

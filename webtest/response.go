@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"mime"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,8 +17,8 @@ import (
 
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
-	"github.com/laravel/go-framework/internal/dot"
 	"github.com/laravel/go-framework/internal/scope"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -42,6 +44,10 @@ type Response struct {
 	// test sent.
 	Redirects []*Response
 
+	// url is the URL of the request the client sent, and referer the page
+	// it said it came from.
+	url     *url.URL
+	referer string
 	cookies []*http.Cookie
 	client  *Client
 	t       testing.TB
@@ -201,6 +207,171 @@ func (res *Response) AssertNotFound() *Response {
 	return res.AssertStatus(http.StatusNotFound)
 }
 
+// AssertAccepted checks for a 202.
+func (res *Response) AssertAccepted() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusAccepted)
+}
+
+// AssertMovedPermanently checks for a 301.
+func (res *Response) AssertMovedPermanently() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusMovedPermanently)
+}
+
+// AssertFound checks for a 302, the status of web.Redirect.
+func (res *Response) AssertFound() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusFound)
+}
+
+// AssertNotModified checks for a 304.
+func (res *Response) AssertNotModified() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusNotModified)
+}
+
+// AssertTemporaryRedirect checks for a 307.
+func (res *Response) AssertTemporaryRedirect() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusTemporaryRedirect)
+}
+
+// AssertPermanentRedirect checks for a 308.
+func (res *Response) AssertPermanentRedirect() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusPermanentRedirect)
+}
+
+// AssertBadRequest checks for a 400.
+func (res *Response) AssertBadRequest() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusBadRequest)
+}
+
+// AssertPaymentRequired checks for a 402.
+func (res *Response) AssertPaymentRequired() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusPaymentRequired)
+}
+
+// AssertMethodNotAllowed checks for a 405.
+func (res *Response) AssertMethodNotAllowed() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusMethodNotAllowed)
+}
+
+// AssertNotAcceptable checks for a 406.
+func (res *Response) AssertNotAcceptable() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusNotAcceptable)
+}
+
+// AssertRequestTimeout checks for a 408.
+func (res *Response) AssertRequestTimeout() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusRequestTimeout)
+}
+
+// AssertConflict checks for a 409.
+func (res *Response) AssertConflict() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusConflict)
+}
+
+// AssertGone checks for a 410.
+func (res *Response) AssertGone() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusGone)
+}
+
+// AssertUnsupportedMediaType checks for a 415.
+func (res *Response) AssertUnsupportedMediaType() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusUnsupportedMediaType)
+}
+
+// AssertUnprocessable checks for a 422.
+func (res *Response) AssertUnprocessable() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusUnprocessableEntity)
+}
+
+// AssertFailedDependency checks for a 424.
+func (res *Response) AssertFailedDependency() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusFailedDependency)
+}
+
+// AssertTooManyRequests checks for a 429.
+func (res *Response) AssertTooManyRequests() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusTooManyRequests)
+}
+
+// AssertInternalServerError checks for a 500.
+func (res *Response) AssertInternalServerError() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusInternalServerError)
+}
+
+// AssertServiceUnavailable checks for a 503.
+func (res *Response) AssertServiceUnavailable() *Response {
+	res.t.Helper()
+
+	return res.AssertStatus(http.StatusServiceUnavailable)
+}
+
+// AssertSuccessful checks for a successful status: any 2xx.
+func (res *Response) AssertSuccessful() *Response {
+	res.t.Helper()
+
+	return res.assertStatusClass(2, "a successful status, 2xx")
+}
+
+// AssertClientError checks for a client error: any 4xx.
+func (res *Response) AssertClientError() *Response {
+	res.t.Helper()
+
+	return res.assertStatusClass(4, "a client error, 4xx")
+}
+
+// AssertServerError checks for a server error: any 5xx. For a 500 only,
+// use [Response.AssertInternalServerError].
+func (res *Response) AssertServerError() *Response {
+	res.t.Helper()
+
+	return res.assertStatusClass(5, "a server error, 5xx")
+}
+
+func (res *Response) assertStatusClass(class int, want string) *Response {
+	res.t.Helper()
+
+	if res.Status/100 != class {
+		res.fail("want %s", want)
+	}
+
+	return res
+}
+
 // AssertRedirect checks that the request the test sent redirected to
 // location: a path such as /dashboard, or a whole URL. A path matches a
 // redirect to that path on any host. The response is the page the redirect
@@ -215,6 +386,144 @@ func (res *Response) AssertRedirect(location string) *Response {
 	}
 
 	return res
+}
+
+// AssertRedirectContains checks that the request the test sent redirected
+// to a location that contains text, such as a query parameter.
+func (res *Response) AssertRedirectContains(text string) *Response {
+	res.t.Helper()
+
+	if sent := res.sent(); !sent.isRedirect() || !strings.Contains(sent.Header.Get("Location"), text) {
+		res.fail("want a redirect to a location that contains %q", text)
+	}
+
+	return res
+}
+
+// AssertRedirectToRoute checks that the request the test sent redirected to
+// the URL of the named route, filled in with params as urls.Route fills
+// them:
+//
+//	client.Post("/posts", form).AssertRedirectToRoute("posts.show", "post", 1)
+func (res *Response) AssertRedirectToRoute(name string, params ...any) *Response {
+	res.t.Helper()
+
+	want, ok := res.routeURL(name, params)
+	if ok && !res.redirectsTo(want) {
+		res.fail("want a redirect to %s, the route %q", want, name)
+	}
+
+	return res
+}
+
+// AssertRedirectToSignedRoute checks that the request the test sent
+// redirected to a signed URL of the named route, filled in with params, as
+// urls.SignedRoute and urls.TemporarySignedRoute make them. The signature
+// must be valid, and a temporary URL must not have expired.
+func (res *Response) AssertRedirectToSignedRoute(name string, params ...any) *Response {
+	res.t.Helper()
+
+	want, ok := res.routeURL(name, params)
+	if !ok {
+		return res
+	}
+	sent := res.sent()
+	location, err := url.Parse(res.resolve(sent.Header.Get("Location")))
+	if !sent.isRedirect() || err != nil {
+		res.fail("want a redirect to a signed URL of the route %q", name)
+		return res
+	}
+	if err := urls.Verify(sent.Request, location); err != nil {
+		res.fail("want a redirect to a signed URL of the route %q, but its signature fails: %v", name, err)
+		return res
+	}
+
+	var kept []string
+	for pair := range strings.SplitSeq(location.RawQuery, "&") {
+		if key, _, _ := strings.Cut(pair, "="); pair != "" && key != "expires" && key != "signature" {
+			kept = append(kept, pair)
+		}
+	}
+	location.RawQuery = strings.Join(kept, "&")
+	if location.String() != res.resolve(want) {
+		res.fail("want a redirect to a signed URL of %s, the route %q", want, name)
+	}
+
+	return res
+}
+
+// routeURL returns the URL of the named route, as the request the test sent
+// would build it.
+func (res *Response) routeURL(name string, params []any) (string, bool) {
+	res.t.Helper()
+
+	sent := res.sent()
+	if sent.Request == nil {
+		res.fail("the handler isn't an application, so it has no route %q", name)
+		return "", false
+	}
+	link, err := urls.Route(sent.Request, name, params...)
+	if err != nil {
+		res.fail("the URL of the route %q can't be built: %v", name, err)
+		return "", false
+	}
+
+	return link, true
+}
+
+// AssertRedirectBack checks that the request the test sent redirected back
+// to the page it came from, as web.Back does. Send the request
+// [Client.From] that page, so the test knows it:
+//
+//	client.From("/profile/edit").Post("/profile", form).AssertRedirectBack()
+func (res *Response) AssertRedirectBack() *Response {
+	res.t.Helper()
+
+	switch from := res.sent().referer; {
+	case from == "":
+		res.fail(`the request didn't say which page it came from: send it from the page, as in client.From("/profile/edit").Post("/profile", form)`)
+	case !res.redirectsTo(from):
+		res.fail("want a redirect back to %s", from)
+	}
+
+	return res
+}
+
+// AssertRedirectBackWithErrors checks that the request the test sent
+// redirected back, as [Response.AssertRedirectBack] does, with a validation
+// error for each of the fields, as [Response.AssertInvalid] checks them.
+func (res *Response) AssertRedirectBackWithErrors(fields ...string) *Response {
+	res.t.Helper()
+
+	return res.AssertRedirectBack().AssertInvalid(fields...)
+}
+
+// AssertRedirectBackWithoutErrors checks that the request the test sent
+// redirected back, as [Response.AssertRedirectBack] does, without
+// validation errors.
+func (res *Response) AssertRedirectBackWithoutErrors() *Response {
+	res.t.Helper()
+
+	return res.AssertRedirectBack().AssertValid()
+}
+
+// redirectsTo reports whether the request the test sent redirected to
+// location, comparing them as URLs that the request's own URL resolves.
+func (res *Response) redirectsTo(location string) bool {
+	sent := res.sent()
+
+	return sent.isRedirect() && res.resolve(sent.Header.Get("Location")) == res.resolve(location)
+}
+
+// resolve returns location as a whole URL, resolved against the URL of the
+// request the test sent, as a browser resolves a redirect.
+func (res *Response) resolve(location string) string {
+	parsed, err := url.Parse(location)
+	if err != nil {
+		return location
+	}
+
+	return res.sent().url.ResolveReference(parsed).String()
 }
 
 func pathOf(location string) string {
@@ -378,6 +687,49 @@ func (res *Response) AssertHeaderMissing(key string) *Response {
 	return res
 }
 
+// AssertHeaderPresent checks that the response has the header, with any
+// value.
+func (res *Response) AssertHeaderPresent(key string) *Response {
+	res.t.Helper()
+
+	if len(res.Header.Values(key)) == 0 {
+		res.fail("want the header %s", key)
+	}
+
+	return res
+}
+
+// AssertHeaderContains checks that a header's value contains text, such as
+// charset=utf-8 in a Content-Type.
+func (res *Response) AssertHeaderContains(key, text string) *Response {
+	res.t.Helper()
+
+	if got := res.Header.Get(key); !strings.Contains(got, text) {
+		res.fail("header %s is %q, want it to contain %q", key, got, text)
+	}
+
+	return res
+}
+
+// AssertDownload checks that the response is a download of a file named
+// name, as web.Download and web.StreamDownload send one.
+func (res *Response) AssertDownload(name string) *Response {
+	res.t.Helper()
+
+	disposition := res.Header.Get("Content-Disposition")
+	kind, params, err := mime.ParseMediaType(disposition)
+	switch {
+	case disposition == "":
+		res.fail("want a download of %q, but the response has no Content-Disposition header", name)
+	case err != nil || kind != "attachment":
+		res.fail("want a download of %q, but the Content-Disposition is %q", name, disposition)
+	case params["filename"] != name:
+		res.fail("want a download of %q, but it downloads %q", name, params["filename"])
+	}
+
+	return res
+}
+
 // AssertError checks that the response, or a redirect the client followed
 // to reach it, was rendered from an error that matches target, as
 // [errors.Is] matches it:
@@ -404,6 +756,44 @@ func (res *Response) AssertReported(target error) *Response {
 	reported := res.reported()
 	if !slices.ContainsFunc(reported, func(err error) bool { return errors.Is(err, target) }) {
 		res.fail("the request reported %s, want %v among them", describeErrors(reported), target)
+	}
+
+	return res
+}
+
+// AssertErrorWhere checks that the response, or a redirect the client
+// followed to reach it, was rendered from an error that is, or wraps, an E
+// that passes check, as [errors.AsType] finds it:
+//
+//	res.AssertErrorWhere(func(err *billing.DeclinedError) bool { return err.Reason == "insufficient funds" })
+func (res *Response) AssertErrorWhere[E error](check func(E) bool) *Response {
+	res.t.Helper()
+
+	var found []E
+	for _, hop := range res.chain() {
+		if err, ok := errors.AsType[E](hop.Cause); ok {
+			found = append(found, err)
+		}
+	}
+	switch {
+	case len(found) == 0:
+		res.fail("the response was rendered from %s, want a %s", describeError(res.sent().Cause), reflect.TypeFor[E]())
+	case !slices.ContainsFunc(found, check):
+		res.fail("the response was rendered from %s, which fails the check", describeError(found[0]))
+	}
+
+	return res
+}
+
+// AssertNotReported checks that neither the request nor a redirect the
+// client followed reported an error that matches target, as [errors.Is]
+// matches it, such as an error the application handles as an expected
+// outcome. Errors of other kinds may have been reported.
+func (res *Response) AssertNotReported(target error) *Response {
+	res.t.Helper()
+
+	if i := slices.IndexFunc(res.reported(), func(err error) bool { return errors.Is(err, target) }); i >= 0 {
+		res.fail("the request reported %s, want no %v", describeError(res.reported()[i]), target)
 	}
 
 	return res
@@ -530,81 +920,59 @@ func (res *Response) AssertDontSee(text string) *Response {
 	return res
 }
 
+// AssertSeeInOrder checks that the body contains the texts in order, such
+// as a list sorted by date. Each text matches as written or as
+// html/template escapes it, as with [Response.AssertSee].
+func (res *Response) AssertSeeInOrder(texts ...string) *Response {
+	res.t.Helper()
+
+	rest := res.Body
+	for _, text := range texts {
+		end := -1
+		for _, form := range []string{text, escaper.Replace(text)} {
+			if at := strings.Index(rest, form); at >= 0 && (end < 0 || at+len(form) < end) {
+				end = at + len(form)
+			}
+		}
+		if end < 0 {
+			res.fail("body doesn't contain %q in order: %q isn't after those before it", texts, text)
+			return res
+		}
+		rest = rest[end:]
+	}
+
+	return res
+}
+
+// AssertSeeHTML checks that the body contains markup exactly as written.
+func (res *Response) AssertSeeHTML(markup string) *Response {
+	res.t.Helper()
+
+	if !strings.Contains(res.Body, markup) {
+		res.fail("body doesn't contain %q", markup)
+	}
+
+	return res
+}
+
+// AssertDontSeeHTML checks that the body doesn't contain markup exactly as
+// written.
+func (res *Response) AssertDontSeeHTML(markup string) *Response {
+	res.t.Helper()
+
+	if strings.Contains(res.Body, markup) {
+		res.fail("body contains %q", markup)
+	}
+
+	return res
+}
+
 // escaper escapes text as html/template does in a page's text and quoted
 // attributes.
 var escaper = strings.NewReplacer(`"`, "&#34;", "&", "&amp;", "'", "&#39;", "+", "&#43;", "<", "&lt;", ">", "&gt;")
 
 func (res *Response) contains(text string) bool {
 	return strings.Contains(res.Body, text) || strings.Contains(res.Body, escaper.Replace(text))
-}
-
-// AssertJSON checks that the body is JSON equal to want, which may be any
-// value that encodes to JSON, such as a struct or a map. Key order and
-// number formatting don't matter.
-func (res *Response) AssertJSON(want any) *Response {
-	res.t.Helper()
-
-	got, ok := res.decoded()
-	if !ok {
-		return res
-	}
-	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
-		res.fail("JSON body differs (-want +got):\n%s", diff)
-	}
-
-	return res
-}
-
-// AssertJSONPath checks the value at a dot path in the JSON body, such as
-// data.0.name.
-func (res *Response) AssertJSONPath(path string, want any) *Response {
-	res.t.Helper()
-
-	body, ok := res.decoded()
-	if !ok {
-		return res
-	}
-
-	got, found := dot.Get(body, path)
-	if !found {
-		res.fail("the JSON body has nothing at %q", path)
-		return res
-	}
-	if diff := cmp.Diff(normalize(res.t, want), got); diff != "" {
-		res.fail("JSON at %q differs (-want +got):\n%s", path, diff)
-	}
-
-	return res
-}
-
-func (res *Response) decoded() (any, bool) {
-	res.t.Helper()
-
-	var body any
-	if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
-		res.fail("body isn't JSON: %v", err)
-		return nil, false
-	}
-
-	return body, true
-}
-
-// normalize turns a value into what decoding its JSON gives, so a struct
-// compares equal to the body it encodes to.
-func normalize(t testing.TB, value any) any {
-	t.Helper()
-
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		t.Fatalf("webtest: the expected value doesn't encode to JSON: %v", err)
-	}
-
-	var normalized any
-	if err := json.Unmarshal(encoded, &normalized); err != nil {
-		t.Fatalf("webtest: %v", err)
-	}
-
-	return normalized
 }
 
 // AssertCookie checks the value of a cookie the response sets, as the
@@ -634,6 +1002,21 @@ func (res *Response) AssertCookieExpired(name string) *Response {
 		res.fail("the response doesn't mention the cookie %q, want it removed", name)
 	case !removes(set):
 		res.fail("the response sets the cookie %q, want it removed", name)
+	}
+
+	return res
+}
+
+// AssertCookiePresent checks that the response sets the cookie, with any
+// value, and doesn't remove it.
+func (res *Response) AssertCookiePresent(name string) *Response {
+	res.t.Helper()
+
+	switch set := res.Cookie(name); {
+	case set == nil:
+		res.fail("the response doesn't set the cookie %q", name)
+	case removes(set):
+		res.fail("the response removes the cookie %q, want it set", name)
 	}
 
 	return res
@@ -679,6 +1062,81 @@ func (res *Response) AssertSessionMissing(key string) *Response {
 
 	if session := res.sent().Request; res.hasSession() && session.Session().Exists(key) {
 		res.fail("the session has %v at %q, want nothing", session.Session().Get(key), key)
+	}
+
+	return res
+}
+
+// AssertSessionPresent checks that the session has a value at key, other
+// than nil, once the request the test sent has finished. Flash data for the
+// next request counts.
+func (res *Response) AssertSessionPresent(key string) *Response {
+	res.t.Helper()
+
+	if res.hasSession() && res.sent().Request.Session().Get(key) == nil {
+		res.fail("the session has nothing at %q; it holds %v", key, res.sent().Request.Session().All())
+	}
+
+	return res
+}
+
+// AssertSessionWhere checks that the value at key in the session decodes
+// into a T that passes check, as the next request would read it back:
+//
+//	res.AssertSessionWhere("cart.items", func(items []int) bool { return slices.Contains(items, 7) })
+func (res *Response) AssertSessionWhere[T any](key string, check func(T) bool) *Response {
+	res.t.Helper()
+
+	if !res.hasSession() {
+		return res
+	}
+	session := res.sent().Request.Session()
+	if !session.Exists(key) {
+		res.fail("the session has nothing at %q; it holds %v", key, session.All())
+		return res
+	}
+	if problem := passes(normalize(res.t, session.Get(key)), check); problem != "" {
+		res.fail("the session value at %q %s", key, problem)
+	}
+
+	return res
+}
+
+// AssertSessionHasInput checks the old input that the request the test
+// sent flashed for the next page's form, at a dot path, as a failed
+// validation and Session.FlashInput flash it:
+//
+//	client.Post("/sign-up", form).
+//		AssertSessionHasInput("email", "taylor@laravel.com").
+//		AssertSessionMissingInput("password")
+func (res *Response) AssertSessionHasInput(key string, want any) *Response {
+	res.t.Helper()
+
+	if !res.hasSession() {
+		return res
+	}
+	got, ok := res.sent().Request.Session().OldInput(key)
+	if !ok {
+		res.fail("the request flashed no old input at %q", key)
+		return res
+	}
+	if diff := cmp.Diff(normalize(res.t, want), normalize(res.t, got)); diff != "" {
+		res.fail("old input at %q differs (-want +got):\n%s", key, diff)
+	}
+
+	return res
+}
+
+// AssertSessionMissingInput checks that the request the test sent flashed
+// no old input at a dot path, such as for a password field.
+func (res *Response) AssertSessionMissingInput(key string) *Response {
+	res.t.Helper()
+
+	if !res.hasSession() {
+		return res
+	}
+	if got, ok := res.sent().Request.Session().OldInput(key); ok {
+		res.fail("the request flashed %v as old input at %q, want nothing", got, key)
 	}
 
 	return res

@@ -535,6 +535,7 @@ Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertPro
 | `AssertPropMissing(path)` | That the page doesn't have the prop. |
 | `AssertDeferred(props...)` | That the page loads each prop after it renders. |
 | `AssertFlash(path, want)` | The page's [flash data](#flash-data), such as `AssertFlash("toast", "User created!")`. |
+| `AssertInertiaMatches(check)` | The props, with the [fluent JSON assertions](testing.md#fluent-json-assertions). |
 | `AssertTitle(text)`, `AssertMeta(name, content)` | The page's [head metadata](head.md#testing-the-head). |
 
 To use a prop later in the test, such as a link to follow, decode it with `Prop`, which takes a pointer as `JSON` does:
@@ -545,6 +546,17 @@ client.Get("/events/7").AssertOK().Prop("inviteLink", &link)
 
 client.Get(link).AssertOK()
 ```
+
+To check a list of props without leaking a field you didn't mean to send, use `AssertInertiaMatches`. Inside `Scope`, `First`, and `Each`, the function must check every key of the prop, or call `Etc`:
+
+```go
+client.Get("/users").AssertInertia("Users/Index").AssertInertiaMatches(func(props *webtest.JSON) {
+	props.Count("users", 3).
+		First("users", func(user *webtest.JSON) { user.Equals("name", "Taylor").Missing("password").Etc() })
+})
+```
+
+The top level may leave props unchecked, such as `errors` and the props that every page shares.
 
 <a name="testing-partial-reloads"></a>
 ### Testing partial reloads
