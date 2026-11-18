@@ -348,7 +348,7 @@ func Store(r *web.Request) *web.Response {
 
 A job, a command, or a test calls `store.PlaceOrder` the same way, with its own `ctx`. A few conventions keep this working:
 
-- Pass in the user and any request data as arguments. A job or a command has no request, so a function that read them from one would work only in a handler.
+- Pass in the user and any request data as arguments. A job or a command has no request and no logged-in user, so a function that read them from one would work only in a handler. To check what the user may do, call the [ability](authorization.md#checking-types-other-than-users) with them, as in `policies.UpdatePost(&post)(&user)`. It returns the same denial that `auth.Authorize` returns in a handler, which responds with a `403` and its message.
 - Reach the database, the cache, and your [services](handlers.md#handlers-with-dependencies) through `ctx`. Use a struct with methods only for code that keeps state between calls.
 - Name the package for the business, such as `store` or `billing`, not for its handlers. Here the handlers are in `orders`, so a domain package also named `orders` would need an import alias in the handler.
 - Keep the jobs a package dispatches in that package. `FulfillOrder` lives in `store`, beside `PlaceOrder`. In the `jobs` package it would import `store` for its work while `store` imports `jobs` to dispatch it, and Go doesn't allow that cycle. List it in `jobs.All` as `store.FulfillOrder{}`.

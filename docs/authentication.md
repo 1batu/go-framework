@@ -345,15 +345,13 @@ Pass it the request in a handler, as in `models.CurrentUser(r)`, or the `ctx` of
 
 The dashboard's handler calls `greeting(r)`. A [listener](events.md) reads the user who dispatched its event.
 
-A [queued job](queues.md), a command, and a scheduled task have no logged-in user, so `auth.User` panics there. When one of them runs code that reads the user or [checks an ability](authorization.md), log the user in for that code with `auth.WithUser`. It returns a copy of the context in which the user is logged in, so `auth.User`, `auth.Check`, and `auth.Authorize` work as they do in a request. For example, this job publishes a post for its author through the same `posts.Publish` function that the post's handler calls, which checks that the author may publish it:
+A [queued job](queues.md), a command, and a scheduled task have no logged-in user, so `auth.User` panics there. Code that they share with your handlers takes the user as an argument instead, as [Business logic](structure.md#business-logic) shows, so its signature says whose behalf it acts on. For example, this job publishes a post through the same `posts.Publish` function that the post's handler calls:
 
 ```go
 package jobs
 
 import (
 	"context"
-
-	"github.com/laravel/go-framework/auth"
 
 	"app/models"
 	"app/posts"
@@ -365,11 +363,21 @@ type PublishPost struct {
 }
 
 func (j PublishPost) Handle(ctx context.Context) error {
-	return posts.Publish(auth.WithUser(ctx, &j.Author), &j.Post)
+	return posts.Publish(ctx, &j.Author, &j.Post)
 }
 ```
 
-Here `app/posts` stands for a package of your own. A function that only needs the user's data, such as their name for an email, should take the user as an argument instead, so its signature shows what it uses.
+Here `app/posts` stands for a package of your own. `posts.Publish` checks that the author may publish the post by calling the [ability](authorization.md#checking-types-other-than-users) with them, so the check works the same in the handler and in the job.
+
+Some code reads the logged-in user from the context rather than taking one, such as a [listener](events.md) that records who published a post in an activity log. When a job or a command runs code like that, log the user in with `auth.WithUser`. It returns a copy of the context in which the user is logged in, so `auth.User`, `auth.Check`, and `auth.Authorize` work as they do in a request:
+
+```go
+func (j PublishPost) Handle(ctx context.Context) error {
+	ctx = auth.WithUser(ctx, &j.Author)
+
+	return posts.Publish(ctx, &j.Author, &j.Post)
+}
+```
 
 In a [view](templates.md), `user` returns the logged-in user, or nothing for a guest, so a layout can show the user without each handler passing it in. `auth` and `guest` report which one the visitor is:
 

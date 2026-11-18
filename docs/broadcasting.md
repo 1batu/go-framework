@@ -43,6 +43,8 @@ Laravel publishes events to a [Reverb](https://reverb.laravel.com) server, which
 | `log` | Nowhere. It writes each broadcast's event name, channels, and payload to the log, which suits local development. |
 | `discard` | Nowhere, and logs nothing. A missing `BROADCAST_CONNECTION` selects it. |
 
+The `log` and `discard` connections have no server to sign a subscription for, so `/broadcasting/auth` answers every private and presence channel with a `403`, even one your callback allows. To try private channels in the browser, run Reverb locally and switch to the `reverb` connection.
+
 To publish to Reverb, you need a running Reverb server. [Reverb's documentation](https://laravel.com/docs/reverb) describes how to run one. Then set the same application credentials that your Reverb server uses:
 
 ```ini

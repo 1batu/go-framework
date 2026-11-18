@@ -279,7 +279,17 @@ func CreateProject() auth.Ability[models.Team] {
 allowed, err := auth.Allows(&team, policies.CreateProject())
 ```
 
-`Allows` also checks a user other than the logged-in one, such as each member of a team. Since an ability is a function, you may also call it yourself, as in `policies.CreateProject()(&team)`, and get its error.
+`Allows` also checks a user other than the logged-in one, such as each member of a team. Since an ability is a function, you may also call it yourself, as in `policies.CreateProject()(&team)`, and get its denial, which responds with a `403` and its message. Your [business logic](structure.md#business-logic) checks the user it receives as an argument this way, so the check works the same in a job or a command as in a handler:
+
+```go
+func Publish(ctx context.Context, author *models.User, post *models.Post) error {
+	if err := policies.UpdatePost(post)(author); err != nil {
+		return err
+	}
+
+	return model.Update(ctx, post, db.Values{"published_at": date.Now(ctx)})
+}
+```
 
 <a name="sharing-abilities-with-the-frontend"></a>
 ## Sharing abilities with the frontend
