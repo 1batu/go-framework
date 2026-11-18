@@ -273,6 +273,11 @@ func TestTheFakesRecordSlackMessages(t *testing.T) {
 	if err := notification.Send(client.Context(), deployed{slack.Message{}}, ops); err == nil {
 		t.Error("the fake posted a message without text, want the send to fail as a real one would")
 	}
+	both := team{slack.Route{Channel: "C0123", Webhook: "https://hooks.slack.com/services/T0/B0/XXXX"}}
+	if err := notification.Send(client.Context(), deployed{slack.Message{Text: "forge was deployed"}}, both); err == nil || !strings.Contains(err.Error(), "a channel and a webhook") {
+		t.Errorf("the fake posted to a route with a channel and a webhook: %v, want the send to fail as a real one would", err)
+	}
+	posts.AssertSentTimes(1)
 
 	client = app(t, notifications)
 	if err := notification.Send(client.Context(), deployed{slack.Message{Text: "forge was deployed"}}, ops); err != nil {
