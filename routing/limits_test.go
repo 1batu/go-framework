@@ -1,6 +1,7 @@
 package routing_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -70,7 +71,7 @@ func TestARouteThatTakesTooLongIsA503(t *testing.T) {
 	}
 	var reported []string
 	k := kernel(handler, router)
-	k.Errors.Report = func(_ *web.Request, err error) { reported = append(reported, err.Error()) }
+	k.Errors.Report = func(_ context.Context, err error) { reported = append(reported, err.Error()) }
 	client := webtest.New(t, k)
 
 	client.Get("/quick").AssertStatus(http.StatusServiceUnavailable).AssertSee("Service Unavailable")

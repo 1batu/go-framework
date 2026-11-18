@@ -212,7 +212,7 @@ A [scheduled task's](scheduling.md) lines carry `task`, its name, and a [tick's]
 
 You don't log an error that a handler passes to `web.Fail`. Laravel [reports](errors.md#reporting-errors) each server error at the `error` level, except a status you chose with `web.Abort`, with the error's message and the request's method and path. A panic is reported the same way, and its log line has a `stack` field that shows where it happened.
 
-Log an error yourself only when you handle it and carry on. [`r.Report`](errors.md#reporting-and-carrying-on) does that and also passes the error to your error tracker.
+Log an error yourself only when you handle it and carry on. [`r.Report`](errors.md#reporting-and-carrying-on) in a handler, and `laravel.Report(ctx, err)` everywhere else, do that and also pass the error to your error tracker.
 
 Log an error or return it, and not both. An error that is logged at every level it passes through appears in your logs several times, and each copy looks like a separate failure.
 
@@ -321,24 +321,28 @@ func errorTracking(next slog.Handler, env *config.Env) (slog.Handler, error) {
 
 A `SENTRY_DSN` that isn't valid stops your application from starting. The sync transport sends each error before the report returns, so an error isn't lost when a deploy stops the server right after it.
 
-Jobs and scheduled tasks don't call the report hook below, so their failures reach Sentry through this handler. `next` is your application's own handler, which keeps writing every line to your channels. Wrapping Sentry's handler with `web.LogHandler` gives each of its lines the job, its ID, and the [values you added](#adding-context), such as `tenant`. Start Sentry in `LogHandler`, as here, rather than in `services.New`: Sentry's handler sends through the client that exists when the handler is made, and Laravel makes your logger before it builds your services.
+A job or a scheduled task that fails doesn't call the report hook below, so its failure reaches Sentry through this handler. `next` is your application's own handler, which keeps writing every line to your channels. Wrapping Sentry's handler with `web.LogHandler` gives each of its lines the job, its ID, and the [values you added](#adding-context), such as `tenant`. Start Sentry in `LogHandler`, as here, rather than in `services.New`: Sentry's handler sends through the client that exists when the handler is made, and Laravel makes your logger before it builds your services.
 
-Laravel calls your [report hook](errors.md#reporting-errors) with each server error a request reports. Send the error to Sentry there, tagged with the request's ID and the [values you added](#adding-context) to its context:
+Laravel calls your [report hook](errors.md#reporting-errors) with each server error that a request, `r.Report`, or `laravel.Report` reports. Send the error to Sentry there, tagged with the request's ID and the [values you added](#adding-context) to its context:
 
 ```go
 package bootstrap
 
 import (
+	"context"
+
 	"github.com/getsentry/sentry-go"
 
 	"github.com/laravel/go-framework/log"
 	"github.com/laravel/go-framework/web"
 )
 
-func reportError(r *web.Request, err error) {
+func reportError(ctx context.Context, err error) {
 	sentry.WithScope(func(scope *sentry.Scope) {
-		scope.SetTag("request_id", r.ID())
-		for _, attr := range log.Attrs(r) {
+		if id := web.RequestID(ctx); id != "" {
+			scope.SetTag("request_id", id)
+		}
+		for _, attr := range log.Attrs(ctx) {
 			scope.SetTag(attr.Key, attr.Value.String())
 		}
 
@@ -347,7 +351,7 @@ func reportError(r *web.Request, err error) {
 }
 ```
 
-Name it in `bootstrap/app.go` with `Errors: web.Errors{Report: reportError}`. Each request error then reaches Sentry twice: as an issue from the report hook, with its stack, and as a log line from the handler. To export traces to Sentry too, see [Tracing](tracing.md#sentry).
+Name it in `bootstrap/app.go` with `Errors: web.Errors{Report: reportError}`. Each reported error then reaches Sentry twice: as an issue from the report hook, with its stack, and as a log line from the handler. To export traces to Sentry too, see [Tracing](tracing.md#sentry).
 
 <a name="testing"></a>
 ## Testing

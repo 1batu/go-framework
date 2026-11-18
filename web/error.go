@@ -211,8 +211,10 @@ type Errors struct {
 	// reported once, as a 503.
 	Ignore func(err error) bool
 	// Report is called with each reported error, after it is logged. Send it
-	// to your error tracker here.
-	Report func(r *Request, err error)
+	// to your error tracker here. ctx is the context the error was reported
+	// with. During a request, it is the *Request, so the hook may read the
+	// route with a type assertion.
+	Report func(ctx context.Context, err error)
 	// Render returns the response for err, or nil to use the default. When
 	// its response fails to render, such as JSON that doesn't encode, the
 	// default is used.
@@ -329,24 +331,30 @@ func (r *Request) Report(err error) {
 	}
 }
 
-func (k *Kernel) report(r *Request, err error) {
+// report logs err and passes it to the report hook. ctx is a *Request
+// during a request, which adds the request's method and path to the log
+// line and records err for a test.
+func (k *Kernel) report(ctx context.Context, err error) {
 	if k.Errors.Ignore != nil && k.Errors.Ignore(err) {
 		return
 	}
-	r.state.captured.record(func() { r.state.captured.Reported = append(r.state.captured.Reported, err) })
 
-	attrs := []any{"method", r.Method, "path", r.URL.Path}
-	if r.state.failedAt != "" {
-		attrs = append(attrs, "location", r.state.failedAt)
-		r.state.failedAt = ""
+	var attrs []any
+	if r, ok := ctx.(*Request); ok {
+		r.state.captured.record(func() { r.state.captured.Reported = append(r.state.captured.Reported, err) })
+		attrs = append(attrs, "method", r.Method, "path", r.URL.Path)
+		if r.state.failedAt != "" {
+			attrs = append(attrs, "location", r.state.failedAt)
+			r.state.failedAt = ""
+		}
 	}
 	var panicked *PanicError
 	if errors.As(err, &panicked) {
 		attrs = append(attrs, "stack", string(panicked.Stack))
 	}
-	k.logger().ErrorContext(r.Context(), err.Error(), attrs...)
+	k.logger().ErrorContext(ctx, err.Error(), attrs...)
 	if k.Errors.Report != nil {
-		k.Errors.Report(r, err)
+		k.Errors.Report(ctx, err)
 	}
 }
 

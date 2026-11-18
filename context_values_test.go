@@ -106,7 +106,7 @@ func TestAReportedErrorCarriesTheValuesThatMiddlewareAdded(t *testing.T) {
 	})
 	client := laraveltest.New(t, laravel.Options{
 		Logger: slog.New(web.LogHandler(slog.NewTextHandler(&logs, nil))),
-		Errors: web.Errors{Report: func(r *web.Request, err error) { reported = log.Attrs(r) }},
+		Errors: web.Errors{Report: func(ctx context.Context, err error) { reported = log.Attrs(ctx) }},
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Middleware(identify).Get("/invoices", func(r *web.Request) *web.Response {
 				return web.Fail(errors.New("the invoice store is down"))

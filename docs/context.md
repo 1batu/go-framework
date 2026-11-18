@@ -55,6 +55,7 @@ The context carries your application. Each of Laravel's packages reads what it n
 - `services.From(ctx)` returns your application's own [services](structure.md#the-services-directory).
 - `model.Find[models.Post](ctx, id)` and the other [model](models.md) and [query](queries.md) functions run on the application's database. Inside [`db.Transaction`](database.md#transactions), they run in the transaction.
 - `auth.User[models.User](ctx)` returns the [logged-in user](authentication.md#retrieving-the-logged-in-user), during a request.
+- `laravel.Report(ctx, err)` [reports an error](errors.md#reporting-and-carrying-on) to your report hook and carries on, as `r.Report` does in a handler.
 - `queue.Dispatch(ctx, job)`, `cache.Remember(ctx, ...)`, and `mail.To(user).Send(ctx, message)` use the application's queue, cache, and mailer. Every other part of the framework works the same way.
 
 Write your own functions the same way, with a `ctx context.Context` first. This function builds the path where an invoice is stored, under the application's `storage` directory:

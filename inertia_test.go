@@ -622,7 +622,7 @@ func TestServerSideRenderingFillsTheRootView(t *testing.T) {
 	}))
 	t.Cleanup(warming.Close)
 	var reported error
-	hooks := web.Errors{Report: func(_ *web.Request, err error) { reported = err }}
+	hooks := web.Errors{Report: func(_ context.Context, err error) { reported = err }}
 	inertiaApp(t, inertiaOptions{cfg: enable(warming.URL), routes: routes, errors: hooks}).Get("/").AssertOK().
 		AssertInertia("Welcome")
 	if reported != nil {
@@ -635,7 +635,7 @@ func TestServerSideRenderingFillsTheRootView(t *testing.T) {
 	down.Close()
 	for _, url := range []string{down.URL, "127.0.0.1:13714"} {
 		var reported error
-		hooks := web.Errors{Report: func(_ *web.Request, err error) { reported = err }}
+		hooks := web.Errors{Report: func(_ context.Context, err error) { reported = err }}
 		inertiaApp(t, inertiaOptions{cfg: enable(url), routes: routes, errors: hooks}).Get("/").AssertOK().
 			AssertSee(`<script data-page="app" type="application/json">{"component":"Welcome"`).
 			AssertInertia("Welcome")
