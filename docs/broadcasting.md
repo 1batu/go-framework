@@ -239,6 +239,8 @@ func Channels(channel *routing.Channels) {
 
 A private channel's callback returns `true` to let the user subscribe. Patterns leave out the `private-` or `presence-` prefix, and each `{parameter}` matches one dot-separated part of the channel's name, which the callback reads with `r.PathValue`, as a handler reads a route's. An error that would respond with a `404`, such as a missing order, refuses the subscription with a `403`, and any other error fails the request as it would fail a handler.
 
+The browser learns only that it was refused, so your log says why. When no channel matches the name, or the broadcast connection can't sign subscriptions, Laravel logs a warning that names the channel. When a callback refuses the user, it logs the refusal at the `info` level.
+
 A browser can't subscribe to a private or presence channel that no pattern matches. A [package](packages.md) authorizes its own channels from its `Register` method with `app.Channels`, which takes the same kind of function.
 
 > [!WARNING]
