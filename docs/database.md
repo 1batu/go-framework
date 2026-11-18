@@ -436,6 +436,18 @@ func AddShipping(ctx context.Context, id int64) error {
 
 Parse decimals from text with `numeric.Parse`, never from a float, so they keep every digit. `Add`, `Sub`, and `Mul` are exact, and `Div` and `Round` round half away from zero to the places you give them. Compare with `Cmp` or `Equal` rather than `==`, since `1.5` and `1.50` are the same number. A `Decimal` encodes to JSON as a string, such as `"149.99"`, so a JavaScript client keeps every digit, and it decodes from a JSON string or number, or from a form field. A nullable column scans into a `*numeric.Decimal`.
 
+A form's `Decimal` field is a number to [validation](validation.md#sizes-and-numbers), so `rule.Min(0)` and `rule.Max(100)` compare its value, and `rule.Decimal(0, 2)` limits its places. Text that isn't a number fails with "The price field must be a number." A JSON number reaches the form as a `float64`, which holds about 15 digits, so a client that sends larger amounts sends them as strings:
+
+```go
+type StoreProduct struct {
+	Price numeric.Decimal `json:"price"`
+}
+
+func (StoreProduct) Rules() validation.Rules {
+	return validation.Rules{"price": {rule.Required, rule.Decimal(0, 2), rule.Min(0)}}
+}
+```
+
 SQLite has no exact decimal type and keeps a `decimal` column's fractions as floats, which hold about 15 digits. That's enough for prices, but store larger decimals in a text column on SQLite.
 
 <a name="handling-errors"></a>
