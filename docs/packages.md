@@ -545,7 +545,7 @@ func (t *Tracker) Register(app *laravel.Registrar) error {
 }
 ```
 
-Here, `t.Handler` returns the package's own `slog.Handler`, which sends the records of a level to the tracker. It receives each record with the context it was logged with, so `web.RequestID(ctx)` returns the request's ID. The handler wraps the application's logger in tests too. See the [logging guide](logging.md) for the records that Laravel logs.
+Here, `t.Handler` returns the package's own `slog.Handler`, which sends the records of a level to the tracker. It receives each record with the context it was logged with, so `web.RequestID(ctx)` returns the request's ID. The handler wraps the application's logger in tests too, so it receives the records that Laravel logs, such as each request's line and the errors a request reports. The application's own calls to `slog`, such as `slog.WarnContext(r, ...)`, go to the default logger, which only a running application points at its own, so a package's test that checks what its handler received makes a request rather than logging a line itself. [Testing](logging.md#testing) describes the default logger in tests. See the [logging guide](logging.md) for the records that Laravel logs.
 
 <a name="checks-at-startup"></a>
 ## Checks at startup

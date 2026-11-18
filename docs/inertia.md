@@ -121,7 +121,18 @@ func Dashboard(r *web.Request) *web.Response {
 <html lang="en" class="{{.Data.theme}}">
 ```
 
-An Inertia visit receives the page as JSON, without the root view, so only a full visit uses the data.
+An Inertia visit receives the page as JSON, without the root view, so only a full visit uses the data. A handler that changes what the root view shows, such as one that switches the theme, ends with [`inertia.Location`](#redirects), so the browser loads the next page in full:
+
+```go
+func ToggleTheme(r *web.Request) *web.Response {
+	theme := "dark"
+	if c, err := r.Cookie("theme"); err == nil && c.Value == "dark" {
+		theme = "light"
+	}
+
+	return inertia.Location(cmp.Or(r.Header.Get("Referer"), "/")).WithCookie(cookie.Forever("theme", theme))
+}
+```
 
 <a name="rendering-pages"></a>
 ## Rendering pages
