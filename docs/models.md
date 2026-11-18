@@ -611,11 +611,20 @@ err := model.Save(r, &post)
 <a name="incrementing-a-column"></a>
 ### Incrementing a column
 
-A counter such as a post's votes goes up with every reader's vote, and two votes can arrive at the same time. Set the column with `db.Raw`, which runs in the database as `votes = votes + 1`, so two requests that increment at once don't overwrite each other. The model then holds the count the database stored:
+A counter such as a post's votes goes up with every reader's vote, and two votes can arrive at the same time. `model.Increment` adds to the column in the database, as `votes = votes + 1`, so two requests that increment at once don't overwrite each other. The model then holds the count the database stored:
 
 ```go
-err := model.Update(r, &post, db.Values{"votes": db.Raw("votes + ?", 1)})
+err := model.Increment(r, &post, "votes", 1)
+err = model.Decrement(r, &post, "votes", 1)
 ```
+
+Both write `updated_at` too, and run [hooks](#hooks) and [events](#events) as `model.Update` does. A query has `Increment` and `Decrement` as well, which change every matching row and return how many they changed:
+
+```go
+changed, err := model.Query[models.Post]().Where("user_id", "=", user.ID).Increment(r, "votes", 1)
+```
+
+They add whole numbers. For another change that SQL computes, such as a float, set the column with `db.Raw`, as in `db.Values{"rating": db.Raw("rating * ?", 1.1)}`.
 
 <a name="reloading-from-the-database"></a>
 ### Reloading from the database

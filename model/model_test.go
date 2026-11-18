@@ -494,6 +494,39 @@ func TestUpdateWritesTheNamedColumnsAndReadsThemBack(t *testing.T) {
 	})
 }
 
+func TestIncrementAddsInTheDatabase(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		post := find(t, conn, "hello")
+		stale := post
+
+		if err := model.Increment(ctx, &post, "votes", 5); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Decrement(ctx, &stale, "votes", 2); err != nil {
+			t.Fatal(err)
+		}
+		if post.Votes != 17 || stale.Votes != 15 || stale.UpdatedAt == nil {
+			t.Errorf("the posts hold %d and %d votes (updated %v), want 17 and 15, and updated_at set", post.Votes, stale.Votes, stale.UpdatedAt)
+		}
+
+		changed, err := model.Query[Post]().Scope(Published).Increment(ctx, "votes", 10)
+		if err != nil || changed != 2 {
+			t.Fatalf("Increment changed %d rows (%v), want 2", changed, err)
+		}
+		if _, err := model.Query[Post]().Where("slug", "=", "draft").Decrement(ctx, "votes", 100); err != nil {
+			t.Fatal(err)
+		}
+		votes, err := model.Query[Post]().OrderBy("id").Pluck[int64](ctx, "votes")
+		if diff := cmp.Diff([]int64{25, 109, 400}, votes); err != nil || diff != "" {
+			t.Errorf("votes differ (%v) (-want +got):\n%s", err, diff)
+		}
+		if refreshed := find(t, conn, "draft"); refreshed.UpdatedAt == nil {
+			t.Error("a query's Decrement left updated_at unset")
+		}
+	})
+}
+
 func TestSaveWritesEveryColumn(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())

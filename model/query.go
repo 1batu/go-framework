@@ -612,6 +612,22 @@ func (b *Builder[T]) Update(ctx context.Context, values db.Values) (int64, error
 	return b.query.Update(b.context(ctx), values)
 }
 
+// Increment adds by to the column of every matching row, in the database,
+// without reading them as models, and returns how many rows it changed:
+//
+//	model.Query[Post]().Where("user_id", "=", user.ID).Increment(ctx, "votes", 1)
+//
+// It sets updated_at too, as Update does.
+func (b *Builder[T]) Increment(ctx context.Context, column string, by int64) (int64, error) {
+	return b.Update(ctx, db.Values{column: adding(b.context(ctx), column, by)})
+}
+
+// Decrement subtracts by from the column of every matching row, as
+// Increment adds to it.
+func (b *Builder[T]) Decrement(ctx context.Context, column string, by int64) (int64, error) {
+	return b.Update(ctx, db.Values{column: adding(b.context(ctx), column, -by)})
+}
+
 // Delete deletes every matching row, without reading them as models, and
 // returns how many it deleted.
 func (b *Builder[T]) Delete(ctx context.Context) (int64, error) {

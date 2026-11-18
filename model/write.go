@@ -316,6 +316,31 @@ func Update[T any](ctx context.Context, m *T, values db.Values) error {
 	return updating(ctx, m, values, true, &before)
 }
 
+// Increment adds by to the column of the model's row, in the database, as
+// in votes = votes + 1, so two requests that increment at once don't
+// overwrite each other. It then sets the field to the value the database
+// stored:
+//
+//	err := model.Increment(ctx, &post, "views", 1)
+//
+// It writes updated_at too, and runs hooks and dispatches an [Updated]
+// event, as [Update] does.
+func Increment[T any](ctx context.Context, m *T, column string, by int64) error {
+	return Update(ctx, m, db.Values{column: adding(ctx, column, by)})
+}
+
+// Decrement subtracts by from the column of the model's row, as
+// [Increment] adds to it.
+func Decrement[T any](ctx context.Context, m *T, column string, by int64) error {
+	return Update(ctx, m, db.Values{column: adding(ctx, column, -by)})
+}
+
+// adding returns the expression that adds by to column on ctx's
+// connection.
+func adding(ctx context.Context, column string, by int64) db.Expr {
+	return db.Raw(quote(db.From(ctx), column)+" + ?", by)
+}
+
 // updating writes values to the model's row, after its Updating hook when
 // it has one, in a transaction with the update. With named, it reads back
 // only the columns it writes, and otherwise every column. With before, the
