@@ -62,6 +62,59 @@ func (b *Builder[T]) WithExists(relations ...string) *Builder[T] {
 	return c
 }
 
+// LoadCount counts the related models of a model you already have into its
+// count fields, as [Builder.WithCount] does in a query, such as a user from
+// a route parameter:
+//
+//	user, err := model.Find[User](ctx, r.PathValue("user"))
+//	// ...
+//	err = model.LoadCount(ctx, &user, "posts")
+//
+// To count the related models of every model a query reads, use
+// [Builder.WithCount] on the query instead.
+func LoadCount[T any](ctx context.Context, m *T, relations ...string) error {
+	return query[T]().WithCount(relations...).load(ctx, values(m))
+}
+
+// LoadExists sets a model's fields tagged model:"exists=relation", as
+// [Builder.WithExists] does in a query.
+func LoadExists[T any](ctx context.Context, m *T, relations ...string) error {
+	return query[T]().WithExists(relations...).load(ctx, values(m))
+}
+
+// LoadSum adds up a model's related models' column into its field tagged
+// model:"sum=relation.column", as [Builder.WithSum] does in a query:
+//
+//	err := model.LoadSum(ctx, &user, "posts", "votes")
+func LoadSum[T any](ctx context.Context, m *T, relation, column string) error {
+	return query[T]().WithSum(relation, column).load(ctx, values(m))
+}
+
+// LoadAvg averages a model's related models' column into its field tagged
+// model:"avg=relation.column", as [Builder.WithAvg] does in a query.
+func LoadAvg[T any](ctx context.Context, m *T, relation, column string) error {
+	return query[T]().WithAvg(relation, column).load(ctx, values(m))
+}
+
+// LoadMin reads the smallest value of a model's related models' column into
+// its field tagged model:"min=relation.column", as [Builder.WithMin] does
+// in a query.
+func LoadMin[T any](ctx context.Context, m *T, relation, column string) error {
+	return query[T]().WithMin(relation, column).load(ctx, values(m))
+}
+
+// LoadMax reads the largest value of a model's related models' column into
+// its field tagged model:"max=relation.column", as [Builder.WithMax] does
+// in a query.
+func LoadMax[T any](ctx context.Context, m *T, relation, column string) error {
+	return query[T]().WithMax(relation, column).load(ctx, values(m))
+}
+
+// values returns m as the one model to load into.
+func values[T any](m *T) []reflect.Value {
+	return []reflect.Value{reflect.ValueOf(m).Elem()}
+}
+
 func (b *Builder[T]) withAggregate(relation, fn, column string) *Builder[T] {
 	r, _ := b.schema.aggregated(relation, fn, column)
 	if column != "" {

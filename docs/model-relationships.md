@@ -544,6 +544,28 @@ func withAuthors(ctx context.Context, posts []models.Post) error {
 }
 ```
 
+`model.LoadCount` counts a model's related models, as `WithCount` does in a query. `model.LoadSum`, `LoadAvg`, `LoadMin`, `LoadMax`, and `LoadExists` fill the [aggregate fields](#sums-extremes-averages-and-existence) the same way. This handler shows a user from the route with their number of posts and the posts' total votes:
+
+```go
+func Show(r *web.Request) *web.Response {
+	user, err := model.FromRoute[models.User](r, "user")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := model.LoadCount(r, &user, "posts"); err != nil {
+		return web.Fail(err)
+	}
+	if err := model.LoadSum(r, &user, "posts", "votes"); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(user)
+}
+```
+
+They load into one model. When you read many models, add `WithCount` and the other aggregates to the query instead, which counts them all in one query.
+
 A relationship field that isn't nil holds its relationship. A loaded `belongs_to` or `has_one` relationship without a model is nil too, so these functions query for it again.
 
 <a name="querying-related-models"></a>

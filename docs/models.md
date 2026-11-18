@@ -8,6 +8,7 @@
     - [Database defaults](#database-defaults)
     - [Values over several columns](#values-over-several-columns)
 - [Retrieving models](#retrieving-models)
+    - [Subqueries](#subqueries)
     - [Column names are checked](#column-names-are-checked)
     - [Comparing models](#comparing-models)
     - [Ordering results](#ordering-results)
@@ -226,7 +227,7 @@ votes, err := model.Query[models.Post]().Where("user_id", "=", user.ID).Sum[int6
 
 The average, smallest, and largest value of no posts is NULL. When no post may match, ask for a pointer, such as `Avg[*float64]`, which is then `nil`.
 
-A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to total rows by group, or to map them into another type, start with [`db.Table`](queries.md) instead.
+A model query reads every column, so its rows fill the whole struct. To read some of the columns, to total rows by group, or to map them into another type, start with [`db.Table`](queries.md) instead. To filter by another model's rows, use its query as a [subquery](#subqueries).
 
 A model query with a `Union` orders all of its models together, so name the order after the union. Its columns then name the model's own, without a table. A union compares whole rows, and so does `Distinct`, which PostgreSQL can't do for a `json` column, so give a model that's read this way [`table.JSONB`](schema.md#column-types) columns:
 
@@ -239,6 +240,19 @@ posts, err := model.Query[models.Post]().
 ```
 
 Like the query builder's queries, a model query is a value. Each clause returns a new query, so you may keep one and build several queries from it.
+
+<a name="subqueries"></a>
+### Subqueries
+
+A filter sometimes depends on another model's rows, such as the posts by users who are banned. `Select` turns a model query into a subquery that reads the columns you name, which `WhereIn`, `WhereExists`, and the other [subquery clauses](queries.md#subqueries-and-exists) of a model query or a `db.Table` query take:
+
+```go
+banned := model.Query[models.User]().Where("banned", "=", true).Select("id")
+
+posts, err := model.Query[models.Post]().WhereIn("user_id", banned).Get(r)
+```
+
+The subquery runs inside the outer query, as part of one statement, so the users never load into your application. `Select` checks its columns against the model's fields, as clauses do.
 
 <a name="column-names-are-checked"></a>
 ### Column names are checked

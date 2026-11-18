@@ -422,18 +422,12 @@ func (q *Query) Sole(ctx context.Context, dst any) error {
 // [*NotFoundError]. Pass a pointer to a pointer for a column that may be
 // null.
 func (q *Query) Value(ctx context.Context, column string, dst any) error {
-	c := q.clone()
-	c.columns = nil
-
-	return c.Select(column).First(ctx, dst)
+	return q.Reselect(column).First(ctx, dst)
 }
 
 // Pluck scans one column of every row into dst, a pointer to a slice.
 func (q *Query) Pluck(ctx context.Context, column string, dst any) error {
-	c := q.clone()
-	c.columns = nil
-
-	return c.Select(column).Get(ctx, dst)
+	return q.Reselect(column).Get(ctx, dst)
 }
 
 // Exists reports whether any row matches.

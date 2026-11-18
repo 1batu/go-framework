@@ -801,6 +801,47 @@ func TestLoadLoadsIntoModelsYouHave(t *testing.T) {
 		if err := model.LoadMany(ctx, []User{}, "articles"); err != nil {
 			t.Errorf("LoadMany of no users returned %v", err)
 		}
+
+		taylor := b.taylor
+		for _, err := range []error{
+			model.LoadCount(ctx, &taylor, "articles", "popular_articles"),
+			model.LoadExists(ctx, &taylor, "articles", "profile"),
+			model.LoadSum(ctx, &taylor, "articles", "votes"),
+			model.LoadAvg(ctx, &taylor, "articles", "votes"),
+			model.LoadMin(ctx, &taylor, "articles", "votes"),
+			model.LoadMax(ctx, &taylor, "articles", "title"),
+		} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if taylor.ArticlesCount != 2 || taylor.PopularArticlesCount != 1 || !taylor.HasArticles || taylor.HasProfile == nil || !*taylor.HasProfile ||
+			taylor.ArticlesVotes != 60 || taylor.ArticlesAvgVotes == nil || *taylor.ArticlesAvgVotes != 30 ||
+			taylor.ArticlesMinVotes == nil || *taylor.ArticlesMinVotes != 10 || taylor.ArticlesMaxTitle != "Second" {
+			t.Errorf("the Load aggregates gave Taylor %+v", taylor)
+		}
+		nuno := b.nuno
+		if err := model.LoadSum(ctx, &nuno, "articles", "votes"); err != nil || nuno.ArticlesVotes != 0 {
+			t.Errorf("LoadSum gave Nuno %d (%v), want 0 without articles", nuno.ArticlesVotes, err)
+		}
+	})
+}
+
+func TestSelectMakesAModelQueryASubquery(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+
+		popular := model.Query[Article]().Where("votes", ">", 20).Select("user_id")
+		users, err := model.Query[User]().WhereIn("id", popular).Get(ctx)
+		if err != nil || len(users) != 1 || users[0].Name != "Taylor" {
+			t.Errorf("the users with popular articles are %+v (%v), want Taylor", users, err)
+		}
+
+		var names []string
+		if err := db.Table("modeltest_users").On(conn).WhereNotIn("id", model.Query[Article]().Select("user_id")).Pluck(ctx, "name", &names); err != nil || !slices.Equal(names, []string{"Nuno"}) {
+			t.Errorf("the users without articles are %v (%v), want Nuno", names, err)
+		}
 	})
 }
 

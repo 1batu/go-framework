@@ -20,8 +20,9 @@ import (
 // other table's columns with the table, as in users.name: a column without
 // one is T's.
 //
-// A model query reads every column of T's table. To read some columns, or
-// to group rows, start a query with [db.Table] instead.
+// A model query reads every column of T's table. To read some columns, as
+// a subquery does, use [Builder.Select]. To group rows, start a query with
+// [db.Table] instead.
 //
 // The query runs on the connection of the ctx that runs it, as db.From
 // finds it, so it joins the transaction that ctx is in.
@@ -417,6 +418,23 @@ func (b *Builder[T]) When(condition bool, fn func(*Builder[T]) *Builder[T]) *Bui
 //	posts, err := model.Query[Post]().Scope(Popular).Get(ctx)
 func (b *Builder[T]) Scope(scope func(*Builder[T]) *Builder[T]) *Builder[T] {
 	return scope(b)
+}
+
+// Select returns the query of the matching models' columns, which reads
+// the columns rather than the models, for a [db.Query] or another model
+// query to use as a subquery:
+//
+//	banned := model.Query[User]().Where("banned", "=", true).Select("id")
+//	posts, err := model.Query[Post]().WhereIn("user_id", banned).Get(ctx)
+//
+// The columns are checked against T's fields, as a clause's are.
+func (b *Builder[T]) Select(columns ...string) *db.Query {
+	qualified := make([]string, len(columns))
+	for i, column := range columns {
+		qualified[i] = b.schema.column(column)
+	}
+
+	return b.query.Reselect(qualified...)
 }
 
 // ToSQL returns the select statement the query runs with ctx, and its

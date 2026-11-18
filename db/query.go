@@ -177,6 +177,15 @@ func (q *Query) Select(columns ...string) *Query {
 	return c
 }
 
+// Reselect replaces the columns the query reads with columns, as [Query.Select]
+// names them, such as to read one column of a query that reads them all.
+func (q *Query) Reselect(columns ...string) *Query {
+	c := q.clone()
+	c.columns = nil
+
+	return c.Select(columns...)
+}
+
 // SelectRaw adds a raw column, such as "count(*) as total".
 func (q *Query) SelectRaw(sql string, args ...any) *Query {
 	c := q.clone()

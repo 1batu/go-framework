@@ -137,7 +137,7 @@ func (s *schema) counted(name string) *relation {
 //	// ...
 //	err = model.Load(ctx, &post, "comments.user")
 func Load[T any](ctx context.Context, m *T, relations ...string) error {
-	return query[T]().With(relations...).load(ctx, []reflect.Value{reflect.ValueOf(m).Elem()})
+	return query[T]().With(relations...).load(ctx, values(m))
 }
 
 // LoadMany loads relationships into each of the models, as [Load] does,
@@ -161,7 +161,7 @@ func LoadMany[T any](ctx context.Context, models []T, relations ...string) error
 func LoadMissing[T any](ctx context.Context, m *T, relations ...string) error {
 	b := query[T]().With(relations...)
 
-	return b.schema.loadMissing(ctx, []reflect.Value{reflect.ValueOf(m).Elem()}, b.loading.loads)
+	return b.schema.loadMissing(ctx, values(m), b.loading.loads)
 }
 
 // LoadManyMissing loads the relationships that each of the models doesn't
