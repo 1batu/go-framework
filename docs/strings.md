@@ -255,7 +255,7 @@ A list of posts or notifications reads best with relative times. `date.ForHumans
 
 ```go
 date.ForHumans(r, post.CreatedAt)               // 3 minutes ago
-date.ForHumans(r, time.Now().AddDate(0, 0, 15)) // in 2 weeks
+date.ForHumans(r, date.Now(r).AddDate(0, 0, 15)) // in 2 weeks
 ```
 
 To describe a length of time instead, such as how long an outage lasted, pass a `time.Duration` to `date.DurationForHumans`:
@@ -299,13 +299,13 @@ A `date` column, such as an invoice's due date, holds a day rather than a moment
 due := date.ShiftTimezone(invoice.DueOn, chicago)
 
 dueTomorrow := date.IsTomorrow(r, due)
-daysLeft := date.DiffInDays(date.StartOfDay(date.Now(r).In(chicago)), due)
+daysLeft := date.DiffInDays(date.TodayIn(r, chicago), due)
 ```
 
-`date.Today` is midnight on the server's clock, which is usually UTC. Converting it with `In` gives the evening before in Chicago, so a form that defaults to `date.Today(r).In(chicago)` shows yesterday's date all morning. Convert the current time first, then take the start of its day, as `daysLeft` does above:
+`date.Today` is midnight on the server's clock, which is usually UTC. Converting it with `In` gives the evening before in Chicago, so a form that defaults to `date.Today(r).In(chicago)` shows yesterday's date all morning. For a user's day, use `date.TodayIn`, which starts the day in their location, as `daysLeft` does above:
 
 ```go
-today := date.StartOfDay(date.Now(r).In(chicago))
+today := date.TodayIn(r, chicago)
 ```
 
 The checks between times need no context:
@@ -330,7 +330,7 @@ To count the orders placed today or this month, query between the start and the 
 | `date.LastOfMonth(t)` | February 29, 23:59:59.999999999 |
 
 ```go
-now := time.Now()
+now := date.Now(r)
 
 count, err := model.Query[models.Order]().
 	Where("placed_at", ">=", date.StartOfDay(now)).
@@ -346,10 +346,10 @@ To show how many days a trial has left, count the whole days until it ends with 
 ```go
 trialEndsAt := user.CreatedAt.AddDate(0, 0, 30)
 
-daysLeft := date.DiffInDays(time.Now(), trialEndsAt)
+daysLeft := date.DiffInDays(date.Now(r), trialEndsAt)
 ```
 
-Both follow the calendar, not a count of hours. A day ends at the same time on the next date, so a 23-hour day across a daylight saving change counts as one. A month ends on the same day of the next month, so January 31 to February 29 is no whole month. For an exact length of time, subtract: `trialEndsAt.Sub(time.Now())`.
+Both follow the calendar, not a count of hours. A day ends at the same time on the next date, so a 23-hour day across a daylight saving change counts as one. A month ends on the same day of the next month, so January 31 to February 29 is no whole month. For an exact length of time, subtract: `trialEndsAt.Sub(date.Now(r))`.
 
 <a name="testing-dates"></a>
 ### Testing dates

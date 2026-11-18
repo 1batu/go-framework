@@ -442,7 +442,7 @@ Reports often filter by part of a timestamp, such as the orders placed on one da
 
 ```go
 db.Table("orders").WhereDate("created_at", "=", "2026-10-31")
-db.Table("orders").WhereDate("created_at", "=", time.Now())
+db.Table("orders").WhereDate("created_at", "=", date.Now(ctx))
 db.Table("orders").WhereTime("created_at", ">=", "17:00:00")
 db.Table("orders").WhereYear("created_at", "=", 2026)
 db.Table("orders").WhereMonth("created_at", "=", 10)
@@ -471,8 +471,7 @@ if err != nil {
 	return err
 }
 
-now := time.Now().In(chicago)
-start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, chicago)
+start := date.TodayIn(ctx, chicago)
 
 db.Table("orders").Where("created_at", ">=", start).Where("created_at", "<", start.AddDate(0, 0, 1))
 ```
@@ -892,7 +891,7 @@ The query builder doesn't set timestamp columns such as `created_at` for you, so
 
 ```go
 func Store(r *web.Request) *web.Response {
-	now := time.Now()
+	now := date.Now(r)
 
 	id, err := db.Table("posts").InsertGetID(r, db.Values{
 		"title":      r.String("title"),
@@ -1063,7 +1062,7 @@ func ClaimExport(ctx context.Context, worker string) error {
 			return err // a *db.NotFoundError when every export is taken
 		}
 
-		_, err = db.Table("exports").Where("id", "=", id).Update(ctx, db.Values{"started_at": time.Now(), "worker": worker})
+		_, err = db.Table("exports").Where("id", "=", id).Update(ctx, db.Values{"started_at": date.Now(ctx), "worker": worker})
 
 		return err
 	})

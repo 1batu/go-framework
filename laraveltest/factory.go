@@ -128,7 +128,7 @@ func (c *Client) Faker() *factory.Faker {
 	fake, loaded := fakers.LoadOrStore(c.t, &factory.Faker{
 		Hasher: hash.Hasher{Rounds: config.From(ctx).Hashing.Rounds},
 		Seed:   name.Sum64(),
-		Now:    func() time.Time { return date.Now(ctx) },
+		Clock:  func() time.Time { return date.Now(ctx) },
 	})
 	if !loaded {
 		c.t.Cleanup(func() { fakers.Delete(c.t) })

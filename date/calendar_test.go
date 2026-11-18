@@ -55,6 +55,19 @@ func TestDayChecksUseTheTimesLocationAtMidnightUTC(t *testing.T) {
 	}
 }
 
+func TestTodayInStartsTheDayInTheLocation(t *testing.T) {
+	chicago := chicago(t)
+	ctx := at(t, time.Date(2000, 1, 1, 3, 0, 0, 0, time.UTC))
+
+	// At 03:00 UTC, it's still the evening of December 31 in Chicago.
+	if got, want := date.TodayIn(ctx, chicago), time.Date(1999, 12, 31, 0, 0, 0, 0, chicago); !got.Equal(want) || got.Location() != chicago {
+		t.Errorf("TodayIn(Chicago) = %s, want %s", got, want)
+	}
+	if got, want := date.TodayIn(ctx, time.UTC), time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("TodayIn(UTC) = %s, want %s", got, want)
+	}
+}
+
 func TestWeekends(t *testing.T) {
 	saturday := time.Date(2000, 1, 1, 12, 0, 0, 0, time.UTC)
 	monday := time.Date(2000, 1, 3, 12, 0, 0, 0, time.UTC)

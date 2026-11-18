@@ -686,7 +686,7 @@ To update many rows without loading them, run `Update` on a query. It sets `upda
 ```go
 published, err := model.Query[models.Post]().
 	WhereNull("published_at").
-	Update(r, db.Values{"published_at": time.Now()})
+	Update(r, db.Values{"published_at": date.Now(r)})
 ```
 
 <a name="saving-every-column"></a>
@@ -695,7 +695,7 @@ published, err := model.Query[models.Post]().
 When your code has changed several fields of a model, `model.Save` writes every column but the ID and `created_at`, sets `updated_at`, and reads the stored row back:
 
 ```go
-published := time.Now()
+published := date.Now(r)
 post.Title = "Laravel for Go"
 post.PublishedAt = &published
 

@@ -125,7 +125,7 @@ text := slack.Markdownf(
 	"%s deployed %s at %s",
 	slack.Mention("U0123ABCDEF"),
 	slack.Link("https://forge.test", "forge.test"),
-	slack.Date(time.Now()),
+	slack.Date(date.Now(ctx)),
 )
 ```
 
@@ -223,8 +223,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
 
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/slack"
@@ -248,7 +248,7 @@ func (a Refund) Handle(ctx context.Context, interaction *slack.Interaction) erro
 		return interaction.Reply(ctx, slack.Message{Text: "Only admins can refund invoices."})
 	}
 
-	if _, err := db.Table("invoices").Where("id", "=", a.InvoiceID).Update(ctx, db.Values{"refunded_at": time.Now()}); err != nil {
+	if _, err := db.Table("invoices").Where("id", "=", a.InvoiceID).Update(ctx, db.Values{"refunded_at": date.Now(ctx)}); err != nil {
 		return err
 	}
 

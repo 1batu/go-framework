@@ -258,7 +258,7 @@ Each `?` binds one value, in the order you pass them. A value may be a string, a
 ```go
 var nickname *string // nil, so the column becomes NULL
 
-_, err := db.Exec(ctx, "update users set nickname = ?, updated_at = ? where id = ?", nickname, time.Now(), 42)
+_, err := db.Exec(ctx, "update users set nickname = ?, updated_at = ? where id = ?", nickname, date.Now(ctx), 42)
 ```
 
 Laravel writes and reads every time in UTC, whatever its location.
@@ -616,8 +616,8 @@ Some writes must stay even when the transaction rolls back, such as a record of 
 ```go
 import (
 	"context"
-	"time"
 
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 
 	"app/store"
@@ -625,7 +625,7 @@ import (
 
 func Pay(ctx context.Context, orderID int64) error {
 	return db.Transaction(ctx, func(ctx context.Context) error {
-		attempt := db.Values{"order_id": orderID, "attempted_at": time.Now()}
+		attempt := db.Values{"order_id": orderID, "attempted_at": date.Now(ctx)}
 		if err := db.Table("payment_attempts").Insert(db.Outside(ctx), attempt); err != nil {
 			return err
 		}

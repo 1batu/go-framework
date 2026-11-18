@@ -168,7 +168,7 @@ s.Command("emails:send").Daily().Environments("staging", "production")
 
 ```go
 s.Command("emails:send").Daily().Skip(func(ctx context.Context) (bool, error) {
-	_, month, day := time.Now().Date()
+	_, month, day := date.Now(ctx).Date()
 
 	return month == time.December && day == 25, nil
 })
