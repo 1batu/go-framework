@@ -125,6 +125,9 @@ type Options struct {
 	// Drivers are the database drivers the application may connect with,
 	// such as postgres.Driver. DATABASE_URL's scheme picks one.
 	Drivers []db.Driver
+	// QueryListener is called after each query that runs without an
+	// error, on every database connection, such as to log slow queries.
+	QueryListener db.Listener
 	// Cache is the store the cache keeps its values in, such as a store of
 	// your own. Nil uses the store that CACHE_STORE names.
 	Cache cache.Store
@@ -310,12 +313,12 @@ func New(options Options) (*App, error) {
 
 	conn, dbErr := options.DB, error(nil)
 	if conn == nil && cfg.Database.URL != "" {
-		if conn, dbErr = openDatabase(cfg, logger, options.Drivers); dbErr != nil {
+		if conn, dbErr = openDatabase(cfg, logger, options.Drivers, options.QueryListener); dbErr != nil {
 			conn = db.Unavailable(dbErr)
 		}
 	}
 
-	connections, connectionsErr := openConnections(cfg, logger, options.Drivers)
+	connections, connectionsErr := openConnections(cfg, logger, options.Drivers, options.QueryListener)
 
 	cacheConn, cacheConnErr := storeConnection(conn, connections, "DB_CACHE_CONNECTION", cfg.Cache.Connection)
 	redisConnections := redis.New(cfg.Redis)
@@ -578,7 +581,7 @@ func ServicesOf[T any](ctx context.Context) T {
 var errNoDatabase = errors.New("laravel: the application has no database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel")
 
 // openDatabase opens the database DATABASE_URL names.
-func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) (*db.DB, error) {
+func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver, listener db.Listener) (*db.DB, error) {
 	return db.Open(db.Config{
 		URL:            cfg.Database.URL,
 		BasePath:       cfg.App.BasePath,
@@ -586,13 +589,14 @@ func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) 
 		ReadHosts:      cfg.Database.ReadHosts,
 		Sticky:         cfg.Database.Sticky,
 		Logger:         logger,
+		Listener:       listener,
 	}, drivers...)
 }
 
 // openConnections opens the named connections in config.Database.Connections.
 // Like the default database, a connection doesn't connect until its first
 // query.
-func openConnections(cfg *config.Config, logger *slog.Logger, drivers []db.Driver) (map[string]*db.DB, error) {
+func openConnections(cfg *config.Config, logger *slog.Logger, drivers []db.Driver, listener db.Listener) (map[string]*db.DB, error) {
 	connections := map[string]*db.DB{}
 	var errs []error
 	for name, connection := range cfg.Database.Connections {
@@ -608,6 +612,7 @@ func openConnections(cfg *config.Config, logger *slog.Logger, drivers []db.Drive
 			ReadHosts:      connection.ReadHosts,
 			Sticky:         connection.Sticky,
 			Logger:         logger,
+			Listener:       listener,
 		}, drivers...)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("the database connection %s: %w", name, err))
@@ -678,8 +683,24 @@ func prepare(options Options, root string) (*config.Config, *config.Env, *Regist
 	if env != nil {
 		envErr = env.Err()
 	}
+	defaultErr := useDefaultConnection(&own.Database)
 
-	return &own, env, packages, errors.Join(envErr, packagesErr)
+	return &own, env, packages, errors.Join(envErr, packagesErr, defaultErr)
+}
+
+// useDefaultConnection makes the connection that DB_CONNECTION names the
+// default database, in place of DATABASE_URL's.
+func useDefaultConnection(database *config.Database) error {
+	if database.Default == "" {
+		return nil
+	}
+	connection, ok := database.Connections[database.Default]
+	if !ok {
+		return fmt.Errorf("laravel: DB_CONNECTION is set to %q, which isn't a connection in config.Database.Connections", database.Default)
+	}
+	database.URL, database.MaxConnections, database.ReadHosts, database.Sticky = connection.URL, connection.MaxConnections, connection.ReadHosts, connection.Sticky
+
+	return nil
 }
 
 // Middleware is the middleware an application runs, apart from what its
