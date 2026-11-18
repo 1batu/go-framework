@@ -582,10 +582,21 @@ Laravel parses every view when the application starts, so a view that doesn't pa
 <a name="dumping-values"></a>
 ### Dumping values
 
-When a view doesn't show what you expect, look at the data it has. `dump` renders a value in Go syntax, inside a `<pre>`. It shows what a pointer points to, so a nullable column reads `&"Pays by ACH"` and the logged-in user from `{{dump user}}` shows its fields:
+When a view doesn't show what you expect, look at the data it has. `dump` renders a value in Go syntax, inside a `<pre>`, with each field on a line of its own. It shows what a pointer points to, so a nullable column reads `&"Pays by ACH"` and the logged-in user from `{{dump user}}` shows its fields:
 
 ```html
-{{dump .}}
+{{dump .Invoice.LineItems}}
+```
+
+```text
+[]models.LineItem{
+  models.LineItem{
+    ID: 8,
+    Description: "Design sprint",
+    Notes: &"Workshop with the founders",
+    Quantity: numeric.MustParse("1.50"),
+  },
+}
 ```
 
 `dump` renders only in [debug mode](errors.md#debug-mode), so one you forget in a view never shows in production.

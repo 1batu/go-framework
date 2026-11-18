@@ -132,7 +132,7 @@ func dump(ctx context.Context, value any) template.HTML {
 	}
 
 	var out strings.Builder
-	goSyntax(&out, reflect.ValueOf(value), map[uintptr]bool{})
+	goSyntax(&out, reflect.ValueOf(value), map[uintptr]bool{}, 0)
 
 	return template.HTML(`<pre class="dump">` + template.HTMLEscapeString(out.String()) + `</pre>`)
 }
@@ -142,10 +142,24 @@ var goStringer = reflect.TypeFor[fmt.GoStringer]()
 // goSyntax writes v as %#v does, but writes what a pointer points to, as
 // in &"text", so a model's nullable columns and a list of pointers show
 // their values. A pointer back to a value it's inside shows its address.
-func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool) {
+// Like gofmt, it puts each field, element, and map entry on a line of its
+// own, indented by depth.
+func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool, depth int) {
 	if v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface && v.IsValid() && v.Type().Implements(goStringer) && v.CanInterface() {
 		out.WriteString(v.Interface().(fmt.GoStringer).GoString())
 		return
+	}
+
+	// item starts the next field, element, or entry on a line of its own.
+	item := func() {
+		out.WriteString("\n" + strings.Repeat("  ", depth+1))
+	}
+	// end closes a composite literal that holds n items.
+	end := func(n int) {
+		if n > 0 {
+			out.WriteString(",\n" + strings.Repeat("  ", depth))
+		}
+		out.WriteString("}")
 	}
 
 	switch v.Kind() {
@@ -161,23 +175,24 @@ func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool) {
 		inside[v.Pointer()] = true
 		defer delete(inside, v.Pointer())
 		out.WriteString("&")
-		goSyntax(out, v.Elem(), inside)
+		goSyntax(out, v.Elem(), inside, depth)
 		return
 	case reflect.Interface:
 		if !v.IsNil() {
-			goSyntax(out, v.Elem(), inside)
+			goSyntax(out, v.Elem(), inside, depth)
 			return
 		}
 	case reflect.Struct:
 		out.WriteString(v.Type().String() + "{")
 		for i := range v.NumField() {
 			if i > 0 {
-				out.WriteString(", ")
+				out.WriteString(",")
 			}
-			out.WriteString(v.Type().Field(i).Name + ":")
-			goSyntax(out, v.Field(i), inside)
+			item()
+			out.WriteString(v.Type().Field(i).Name + ": ")
+			goSyntax(out, v.Field(i), inside, depth+1)
 		}
-		out.WriteString("}")
+		end(v.NumField())
 		return
 	case reflect.Slice, reflect.Array:
 		if v.Kind() == reflect.Slice && v.IsNil() {
@@ -186,11 +201,12 @@ func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool) {
 		out.WriteString(v.Type().String() + "{")
 		for i := range v.Len() {
 			if i > 0 {
-				out.WriteString(", ")
+				out.WriteString(",")
 			}
-			goSyntax(out, v.Index(i), inside)
+			item()
+			goSyntax(out, v.Index(i), inside, depth+1)
 		}
-		out.WriteString("}")
+		end(v.Len())
 		return
 	case reflect.Map:
 		if v.IsNil() {
@@ -203,13 +219,14 @@ func goSyntax(out *strings.Builder, v reflect.Value, inside map[uintptr]bool) {
 		out.WriteString(v.Type().String() + "{")
 		for i, key := range keys {
 			if i > 0 {
-				out.WriteString(", ")
+				out.WriteString(",")
 			}
-			goSyntax(out, key, inside)
-			out.WriteString(":")
-			goSyntax(out, v.MapIndex(key), inside)
+			item()
+			goSyntax(out, key, inside, depth+1)
+			out.WriteString(": ")
+			goSyntax(out, v.MapIndex(key), inside, depth+1)
 		}
-		out.WriteString("}")
+		end(len(keys))
 		return
 	}
 

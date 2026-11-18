@@ -1,6 +1,7 @@
 package view_test
 
 import (
+	"html"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -199,7 +200,7 @@ func TestDumpShowsOnlyInDebugMode(t *testing.T) {
 	data := author{Name: `<b>Ada</b>`}
 
 	got, err := render(t, true, `{{dump .}}`, data)
-	if want := `<pre class="dump">view_test.author{Name:&#34;&lt;b&gt;Ada&lt;/b&gt;&#34;}</pre>`; err != nil || got != want {
+	if want := "<pre class=\"dump\">view_test.author{\n  Name: &#34;&lt;b&gt;Ada&lt;/b&gt;&#34;,\n}</pre>"; err != nil || got != want {
 		t.Errorf("in debug mode, dump rendered %q, %v, want %q", got, err, want)
 	}
 
@@ -217,9 +218,18 @@ func TestDumpShowsOnlyInDebugMode(t *testing.T) {
 	ada := &client{Name: "Ada", Notes: &notes, PaidAt: &paidAt, Balance: numeric.MustParse("12.50"), Tags: map[string]*string{"vip": &notes}}
 	ada.Next = ada
 	got, err = render(t, true, `{{dump .}}`, []*client{ada})
-	want := `[]*view_test.client{&amp;view_test.client{Name:&#34;Ada&#34;, Notes:&amp;&#34;Pays by ACH&#34;, Phone:(*string)(nil), ` +
-		`PaidAt:&amp;time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC), Balance:numeric.MustParse(&#34;12.50&#34;), ` +
-		`Tags:map[string]*string{&#34;vip&#34;:&amp;&#34;Pays by ACH&#34;}, Next:(*view_test.client)(0x`
+	got = html.UnescapeString(got)
+	want := `<pre class="dump">[]*view_test.client{
+  &view_test.client{
+    Name: "Ada",
+    Notes: &"Pays by ACH",
+    Phone: (*string)(nil),
+    PaidAt: &time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC),
+    Balance: numeric.MustParse("12.50"),
+    Tags: map[string]*string{
+      "vip": &"Pays by ACH",
+    },
+    Next: (*view_test.client)(0x`
 	if err != nil || !strings.Contains(got, want) {
 		t.Errorf("dump of pointers rendered %q, %v, want it to contain %q", got, err, want)
 	}
