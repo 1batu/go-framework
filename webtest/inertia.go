@@ -161,13 +161,41 @@ func (res *Response) assertAt(kind string, values map[string]any, path string, w
 func (res *Response) Prop(path string, dst any) {
 	res.t.Helper()
 
-	page, ok := res.page()
-	if !ok {
+	if page, ok := res.page(); ok {
+		res.decodeAt("prop", page.Props, path, dst)
+	} else {
 		res.t.FailNow()
 	}
-	value, found := dot.Get(page.Props, path)
+}
+
+// Flash decodes the data that [inertia.Flash] flashed to the Inertia page,
+// at a dot path, into the value that dst points to, as [Response.Prop]
+// decodes a prop. Use it for a value the test goes on to use, such as an
+// API token that the page shows once:
+//
+//	var token string
+//	client.Post("/profile/token", nil).Flash("token", &token)
+//
+// It stops the test when the page has no such flash data or it doesn't
+// decode into dst.
+func (res *Response) Flash(path string, dst any) {
+	res.t.Helper()
+
+	if page, ok := res.page(); ok {
+		res.decodeAt("flash data", page.Flash, path, dst)
+	} else {
+		res.t.FailNow()
+	}
+}
+
+// decodeAt decodes the value at a dot path in the page's props or flash
+// data into dst, and stops the test when there's none or it doesn't fit.
+func (res *Response) decodeAt(kind string, values map[string]any, path string, dst any) {
+	res.t.Helper()
+
+	value, found := dot.Get(values, path)
 	if !found {
-		res.fail("the Inertia page has no prop %q; its props are %v", path, page.Props)
+		res.fail("the Inertia page has no %s %q; it has %v", kind, path, values)
 		res.t.FailNow()
 	}
 
@@ -176,7 +204,7 @@ func (res *Response) Prop(path string, dst any) {
 		err = json.Unmarshal(encoded, dst)
 	}
 	if err != nil {
-		res.fail("Inertia prop %q doesn't decode into %T: %v", path, dst, err)
+		res.fail("Inertia %s %q doesn't decode into %T: %v", kind, path, dst, err)
 		res.t.FailNow()
 	}
 }

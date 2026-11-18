@@ -350,7 +350,7 @@ func TestSignUpsNeedAValidEmail(t *testing.T) {
 
 The assertions with a `check` take a function whose argument's type is the one to read the value as, such as `func(items []int) bool`.
 
-To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, `AssertDeferred`, `AssertFlash`, and `AssertInertiaMatches`, which checks the props as [fluent JSON assertions](#fluent-json-assertions) do. `Prop` decodes a prop for the test to use, as `JSON` decodes the body. To check a page's title, description, and social tags, use `AssertTitle`, `AssertMeta`, `AssertMetaMissing`, and `AssertLink`, which [Testing the head](head.md#testing-the-head) describes.
+To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, `AssertDeferred`, `AssertFlash`, and `AssertInertiaMatches`, which checks the props as [fluent JSON assertions](#fluent-json-assertions) do. `Prop` decodes a prop for the test to use, as `JSON` decodes the body, and `Flash` decodes the page's flash data. To check a page's title, description, and social tags, use `AssertTitle`, `AssertMeta`, `AssertMetaMissing`, and `AssertLink`, which [Testing the head](head.md#testing-the-head) describes.
 
 The response also carries the request as your application saw it, in its `Request` field. Use it to check what no assertion covers, such as which route answered:
 

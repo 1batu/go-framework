@@ -624,6 +624,15 @@ client.Get("/events/7").AssertOK().Prop("inviteLink", &link)
 client.Get(link).AssertOK()
 ```
 
+`Flash` decodes [flash data](#flash-data) the same way, for a value the page shows once, such as a new API token:
+
+```go
+var token string
+client.Post("/profile/token", nil).Flash("token", &token)
+
+client.WithHeader("Authorization", "Bearer "+token).GetJSON("/api/me").AssertOK()
+```
+
 To check a list of props without leaking a field you didn't mean to send, use `AssertInertiaMatches`. Inside `Scope`, `First`, and `Each`, the function must check every key of the prop, or call `Etc`:
 
 ```go

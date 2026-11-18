@@ -277,6 +277,21 @@ func TestAssertFlashChecksThePagesFlashData(t *testing.T) {
 	}
 }
 
+func TestFlashDecodesFlashDataForTheTestToUse(t *testing.T) {
+	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<script type="application/json" data-page="app">{"component":"Profile","props":{"token":"prop"},"flash":{"token":"tok_123","counts":{"sent":2}}}</script>`)
+	})
+	res := webtest.New(t, page).Get("/profile")
+
+	var token string
+	res.Flash("token", &token)
+	var sent int
+	res.Flash("counts.sent", &sent)
+	if token != "tok_123" || sent != 2 {
+		t.Errorf("Flash decoded %q and %d, want tok_123 and 2", token, sent)
+	}
+}
+
 func TestPropDecodesAPropForTheTestToUse(t *testing.T) {
 	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `<script type="application/json" data-page="app">{"component":"Events/Show","props":{"inviteLink":"https://example.com/invitations/7?expires=1\u0026signature=ab","event":{"id":7,"tags":["go","php"]}}}</script>`)
