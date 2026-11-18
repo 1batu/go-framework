@@ -98,6 +98,18 @@ The routes in `routes/web.go` are the pages that browsers visit. They run the `w
 
 The routes in `routes/api.go` are stateless. Laravel puts them under the `/api` prefix, so `route.Get("/version", ...)` in that file answers at `/api/version`. They run the `api` middleware group, which is empty by default, and their [errors](errors.md) are always JSON. Leave `API` out of the options when your application has no API.
 
+To put them under another prefix, such as one with a version, set `APIPrefix` beside them in `bootstrap/app.go`:
+
+```go
+Routes: laravel.Routes{
+	Web:       routes.Web,
+	API:       routes.API,
+	APIPrefix: "/api/v1",
+},
+```
+
+The [CORS](#cors) middleware opens `/api/*` either way, so a prefix that starts elsewhere needs its paths listed there too.
+
 Each route function receives your application's [configuration](configuration.md), so you may register some routes only in some environments, such as a page that previews your emails while you work on them:
 
 ```go
@@ -323,7 +335,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-[Finding a model from a route](models.md#finding-a-model-from-a-route) covers finding a post by another column, such as its slug, and scopes, such as finding only a published post.
+A parameter's braces hold only its name, so a route can't say which column to look in, as `{post:slug}` would. Find the model in the handler instead. [Finding a model from a route](models.md#finding-a-model-from-a-route) shows how to find a post by another column, such as its slug, or with a scope, such as only a published post. It also shows how to find a model through its parent in a nested route, such as `/users/{user}/posts/{post}`, so one user's post doesn't show under another user's URL.
 
 <a name="how-routes-are-matched"></a>
 ### How routes are matched

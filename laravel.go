@@ -42,6 +42,7 @@ import (
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/internal/scope"
+	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/mail"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/notification"
@@ -250,6 +251,9 @@ type Options struct {
 	// ProcessFake answers the application's processes in place of running
 	// them, as processtest.Fake does in tests.
 	ProcessFake process.Fake
+	// Lottery decides the application's lottery draws in place of chance,
+	// such as lottery.AlwaysWin in tests. laraveltest.Lottery sets it.
+	Lottery lottery.Results
 
 	// Ticks run at an interval inside each server process, alongside the
 	// ticks that packages add. Only the serve command runs them.
@@ -274,11 +278,14 @@ type Routes struct {
 	// receives the application's configuration, so some routes may be
 	// registered only in some environments.
 	Web func(route *routing.Router, cfg *config.Config)
-	// API registers the stateless routes, under /api. They run the API
-	// middleware and answer errors as JSON. A path under /api that matches
-	// no route answers with a JSON 404. It receives the configuration as
-	// Web does.
+	// API registers the stateless routes, under APIPrefix. They run the
+	// API middleware and answer errors as JSON. A path under the prefix
+	// that matches no route answers with a JSON 404. It receives the
+	// configuration as Web does.
 	API func(route *routing.Router, cfg *config.Config)
+	// APIPrefix is the path the API routes are under, such as /api/v1.
+	// Empty means /api.
+	APIPrefix string
 	// Health is the path of the health check, such as /up. It answers GET
 	// requests with a 200 before any middleware runs, on any host, and logs
 	// them at the debug level. A GET route at the same path could never run,
@@ -397,11 +404,12 @@ func New(options Options) (*App, error) {
 		}
 	}
 	if len(apiRoutes) > 0 {
-		api := router.Prefix("/api").Middleware(m.API...).JSON()
+		prefix := "/" + strings.Trim(cmp.Or(options.Routes.APIPrefix, "/api"), "/")
+		api := router.Prefix(prefix).Middleware(m.API...).JSON()
 		for _, routes := range apiRoutes {
 			routes(api, cfg)
 		}
-		// A path under /api that matches no route is a JSON 404, as the
+		// A path under the prefix that matches no route is a JSON 404, as the
 		// errors of matched API routes are. A fallback of the app's own
 		// comes first.
 		api.Fallback(notFound)
@@ -486,6 +494,7 @@ func New(options Options) (*App, error) {
 			Events:      events,
 			Redis:       redisConnections,
 			Cache:       appCache,
+			NamedCache:  namedCaches(cfg, cacheConn, redisConnections, packages.cacheStores, appCache),
 
 			Features:  appFeatures,
 			Broadcast: broadcaster,
@@ -497,6 +506,7 @@ func New(options Options) (*App, error) {
 			Notifier:  notifier,
 			HTTP:      httpClient,
 			Process:   process.New(process.Options{BasePath: cfg.App.BasePath, Logger: logger, Fake: options.ProcessFake}),
+			Lottery:   options.Lottery,
 
 			Services: packages.services,
 
@@ -861,6 +871,40 @@ func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connect
 	}
 
 	return cache.New(cache.NewFailoverStore(stores...), cfg.Cache.Prefix), nil
+}
+
+// namedCaches returns the function behind cache.Named. It opens each store
+// once, the first time it's named, and gives appCache for the store that
+// CACHE_STORE names, so both reach the same values.
+func namedCaches(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]cache.Store, appCache *cache.Cache) func(name string) (*cache.Cache, error) {
+	var mu sync.Mutex
+	opened := map[string]*cache.Cache{cfg.Cache.Store: appCache}
+
+	return func(name string) (*cache.Cache, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if c, ok := opened[name]; ok {
+			return c, nil
+		}
+		var c *cache.Cache
+		if name == "failover" {
+			failover := *cfg
+			failover.Cache.Store = name
+			var err error
+			if c, err = cacheStore(&failover, conn, redisConnections, packages, nil); err != nil {
+				return nil, err
+			}
+		} else {
+			store, err := namedCacheStore(cfg, conn, redisConnections, packages, name, "cache.Named is given")
+			if err != nil {
+				return nil, err
+			}
+			c = cache.New(store, cfg.Cache.Prefix)
+		}
+		opened[name] = c
+
+		return c, nil
+	}
 }
 
 // namedCacheStore returns the store called name. Setting says where the

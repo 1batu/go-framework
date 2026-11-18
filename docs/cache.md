@@ -5,6 +5,7 @@
     - [The database store](#the-database-store)
     - [The Redis store](#the-redis-store)
     - [The failover store](#the-failover-store)
+    - [Using several stores](#using-several-stores)
 - [Using the cache](#using-the-cache)
     - [Retrieving items](#retrieving-items)
     - [Retrieve and store](#retrieve-and-store)
@@ -139,6 +140,21 @@ CACHE_FAILOVER_STORES=redis,database
 
 Locks stay in the first store and don't fail over, so taking a lock fails while the first store is down. A lock in the second store couldn't stop another process from taking the same lock in the first store once it recovers.
 
+<a name="using-several-stores"></a>
+### Using several stores
+
+`CACHE_STORE` chooses the store that the `cache` package's functions use. To reach another store as well, such as to keep reports in the database while everything else is in Redis, name it with `cache.Named`. It returns a `*cache.Cache`, whose methods are the functions this page describes:
+
+```go
+reports := cache.Named(r, "database")
+
+total, err := reports.Remember[int](r, "reports:total", time.Hour, func(ctx context.Context) (int, error) {
+	return db.Table("orders").Count(ctx)
+})
+```
+
+`cache.Named` takes the name of any store in the table above, or of a store a [package](packages.md) added. Each store opens the first time you name it, and keeps its values for as long as the application runs, so a `memory` store named twice is the same store. The store that `CACHE_STORE` names is the application's cache itself. Naming a store that doesn't exist, or the `database` store in an application without a database, panics with what to fix.
+
 <a name="using-the-cache"></a>
 ## Using the cache
 
@@ -153,6 +169,12 @@ The `cache` package's functions use the cache of the application that their cont
 name, ok, err := cache.Get[string](r, "user:42:name")
 
 has, err := cache.Has(r, "user:42:name")
+```
+
+`Many` reads several keys at once, and returns the values it found by key. A key without a value isn't in the map:
+
+```go
+names, err := cache.Many[string](r, "user:1:name", "user:2:name")
 ```
 
 `Pull` retrieves a value and removes it, which suits a value you use once:
@@ -204,6 +226,14 @@ err := cache.Put(r, "user:42:name", "Taylor", 10*time.Minute)
 
 err = cache.Put(r, "settings", map[string]string{"theme": "dark"}, 24*time.Hour)
 ```
+
+`PutMany` stores several values with one lifetime:
+
+```go
+err = cache.PutMany(r, map[string]any{"user:1:name": "Taylor", "user:2:name": "Abigail"}, 10*time.Minute)
+```
+
+The Redis store reads and writes the keys of `Many` and `PutMany` in one round trip. The other stores take one key at a time.
 
 `Add` stores a value only if the key doesn't have one, and tells you whether it stored the value. The check and the write happen in one step, so when several requests race, exactly one of them wins:
 
@@ -400,7 +430,7 @@ type Store interface {
 }
 ```
 
-Each method's Go doc comment says what it must do. `CompareAndSwap` must check and write in one step, because `Add` and [rate limiting](rate-limiting.md) depend on it.
+Each method's Go doc comment says what it must do. `CompareAndSwap` must check and write in one step, because `Add` and [rate limiting](rate-limiting.md) depend on it. A store that can read and write several keys in one round trip may also implement `cache.ManyStore`'s `GetMany` and `PutMany`, which `Many` and `PutMany` then use.
 
 Give the store to your application in the `Cache` option of `bootstrap/app.go`. Laravel adds the prefix, and the `cache` package's functions reach the store as before. In this example, `stores` is a package of your own that holds the Memcached store:
 

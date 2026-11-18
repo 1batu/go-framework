@@ -12,6 +12,7 @@ import (
 
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/internal/querylog"
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/terminal"
 	"github.com/laravel/go-framework/queue"
@@ -111,7 +112,7 @@ func (w *queueWorkCommand) Run(ctx context.Context, c *console.Console) error {
 	if w.maxTime > 0 {
 		deadline = time.Now().Add(time.Duration(w.maxTime) * time.Second)
 	}
-	signals := newWorkerSignals(ctx, w.app.kernel.Cache, connection, queues)
+	signals := newWorkerSignals(querylog.Quiet(ctx), w.app.kernel.Cache, connection, queues)
 	sleep := time.Duration(w.sleep) * time.Second
 	slots := make(chan struct{}, w.concurrency)
 	var running sync.WaitGroup
@@ -138,7 +139,7 @@ loop:
 			continue
 		}
 
-		restart, unpaused := signals.check(ctx, c, &printing)
+		restart, unpaused := signals.check(querylog.Quiet(ctx), c, &printing)
 		if restart {
 			<-slots
 			printing.Lock()

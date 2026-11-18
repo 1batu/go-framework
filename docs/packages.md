@@ -496,7 +496,7 @@ A package may give the application another place to keep its data, such as a cac
 
 | Method | Adds | Picked by |
 | --- | --- | --- |
-| `app.CacheStore(name, store)` | A [`cache.Store`](cache.md#cache-stores-of-your-own) | `CACHE_STORE`, or `CACHE_FAILOVER_STORES` |
+| `app.CacheStore(name, store)` | A [`cache.Store`](cache.md#cache-stores-of-your-own) | `CACHE_STORE`, `CACHE_FAILOVER_STORES`, or [`cache.Named`](cache.md#using-several-stores) |
 | `app.SessionStore(name, store)` | A [`session.Store`](session.md#session-stores-of-your-own) | `SESSION_DRIVER` |
 | `app.FeatureStore(name, store)` | A [`feature.Store`](feature-flags.md#feature-stores-of-your-own) | `FEATURE_STORE` |
 | `app.Mailer(name, transport)` | A [`mail.Transport`](mail.md#writing-a-transport) | `MAIL_MAILER` |

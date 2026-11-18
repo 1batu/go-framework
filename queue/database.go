@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/querylog"
 	"github.com/laravel/go-framework/internal/scope"
 )
 
@@ -79,8 +80,10 @@ func (d *DatabaseDriver) Reserve(ctx context.Context, queues []string) (Reserved
 				ID       int64
 				Attempts int
 			}
+			// Workers look every few seconds, so the debug log shows the
+			// queries that claim a job, not every look.
 			err := db.Table(d.table).On(d.conn).Select("id", "attempts").Where("queue", "=", queue).WhereGroup(available(now)).
-				OrderBy("id").Limit(candidates).Get(ctx, &found)
+				OrderBy("id").Limit(candidates).Get(querylog.Quiet(ctx), &found)
 			if err != nil {
 				return nil, err
 			}

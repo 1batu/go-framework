@@ -184,6 +184,14 @@ name := r.Input("user.name")
 first := r.Input("tags.0")
 ```
 
+Numbered fields, such as `items[0][description]` and `items[1][description]`, arrive as a list, the same as a JSON array, so a form's rows read as a `[]any`:
+
+```go
+items, _ := r.Input("items").([]any)
+```
+
+The numbers must run from 0 with no gaps. When they don't, such as after a script removes row 1, the rows stay a `map[string]any` keyed `"0"` and `"2"`, so an error still names the row that the form sent.
+
 `r.Only` and `r.Except` return part of the input, which suits passing it on:
 
 ```go

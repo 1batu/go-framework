@@ -7,7 +7,7 @@
 // function again:
 //
 //	var NewAPI = feature.Define("new_api", func(ctx context.Context, user *models.User) (bool, error) {
-//		return user.IsStaff || rand.N(100) == 0, nil
+//		return user.IsStaff || lottery.Odds(1, 100).Draw(ctx), nil
 //	})
 //
 // [For] checks a feature for a scope, with the context of a request, job,

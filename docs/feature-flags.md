@@ -90,15 +90,15 @@ package features
 
 import (
 	"context"
-	"math/rand/v2"
 
 	"github.com/laravel/go-framework/feature"
+	"github.com/laravel/go-framework/lottery"
 
 	"app/models"
 )
 
 var NewAPI = feature.Define("new_api", func(ctx context.Context, user *models.User) (bool, error) {
-	return user.IsStaff || rand.N(100) == 0, nil
+	return user.IsStaff || lottery.Odds(1, 100).Draw(ctx), nil
 })
 ```
 
@@ -260,7 +260,7 @@ A team feature's function takes a `*models.Team`. This one gives the new billing
 
 ```go
 var BillingV2 = feature.Define("billing_v2", func(ctx context.Context, team *models.Team) (bool, error) {
-	return team.Seats >= 50 || rand.N(100) == 0, nil
+	return team.Seats >= 50 || lottery.Odds(1, 100).Draw(ctx), nil
 })
 ```
 
@@ -400,7 +400,7 @@ While `CHECKOUT_PAUSED` is `true` in your `.env` file, only staff see the new ch
 ```go
 // features/features.go
 var NewCheckout = feature.Define("new_checkout", func(ctx context.Context, user *models.User) (bool, error) {
-	return rand.N(10) == 0, nil
+	return lottery.Odds(1, 10).Draw(ctx), nil
 }).Before(func(ctx context.Context, user *models.User) (bool, bool) {
 	if os.Getenv("CHECKOUT_PAUSED") != "true" {
 		return false, false

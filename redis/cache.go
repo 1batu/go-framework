@@ -22,6 +22,8 @@ type CacheStore struct {
 	locks  Client
 }
 
+var _ cache.ManyStore = (*CacheStore)(nil)
+
 // NewCacheStore returns a store that keeps values through values and locks
 // through locks, which may be the same client.
 func NewCacheStore(values, locks Client) *CacheStore {
@@ -73,6 +75,47 @@ func (s *CacheStore) Get(ctx context.Context, key string) ([]byte, error) {
 
 func (s *CacheStore) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	return s.values.Set(ctx, key, value, lifetime(ttl)).Err()
+}
+
+// GetMany reads the keys in one pipeline, which a cluster splits by node,
+// so it works where MGET would fail on keys in different slots.
+func (s *CacheStore) GetMany(ctx context.Context, keys []string) ([][]byte, error) {
+	commands := make([]*goredis.StringCmd, len(keys))
+	_, err := s.values.Pipelined(ctx, func(pipe goredis.Pipeliner) error {
+		for i, key := range keys {
+			commands[i] = pipe.Get(ctx, key)
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, goredis.Nil) {
+		return nil, err
+	}
+
+	values := make([][]byte, len(keys))
+	for i, command := range commands {
+		value, err := command.Bytes()
+		switch {
+		case errors.Is(err, goredis.Nil):
+		case err != nil:
+			return nil, err
+		default:
+			values[i] = value
+		}
+	}
+
+	return values, nil
+}
+
+// PutMany writes the values in one pipeline.
+func (s *CacheStore) PutMany(ctx context.Context, values map[string][]byte, ttl time.Duration) error {
+	_, err := s.values.Pipelined(ctx, func(pipe goredis.Pipeliner) error {
+		for key, value := range values {
+			pipe.Set(ctx, key, value, lifetime(ttl))
+		}
+		return nil
+	})
+
+	return err
 }
 
 func (s *CacheStore) CompareAndSwap(ctx context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {

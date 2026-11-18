@@ -9,7 +9,9 @@ import (
 	"html/template"
 	"maps"
 	"net/http"
+	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 
 	"github.com/laravel/go-framework/config"
@@ -61,24 +63,42 @@ type Error struct {
 // the response. When a route's timeout or the server's shutdown deadline
 // ended the context, the response is a 503.
 //
+// A reported error's log line has the file and line that called Fail, as
+// its location.
+//
 // A test that calls a handler itself gets the response before it is
 // rendered: its Status is [StatusOf] err, and [Response.Cause] returns err.
 func Fail(err error) *Response {
+	return fail(err, callerOf())
+}
+
+func fail(err error, location string) *Response {
 	if err == nil {
 		err = errors.New("web: Fail needs an error, but it was given nil")
 	}
 
 	res := newResponse("", nil)
-	res.Status, res.err = StatusOf(err), err
+	res.Status, res.err, res.location = StatusOf(err), err, location
 
 	return res
+}
+
+// callerOf returns the file and line that called the exported function
+// that calls it, such as a handler's call to Fail.
+func callerOf() string {
+	_, file, line, ok := runtime.Caller(2)
+	if !ok {
+		return ""
+	}
+
+	return file + ":" + strconv.Itoa(line)
 }
 
 // Abort returns the error response for the given status, such as a 404:
 //
 //	return web.Abort(http.StatusNotFound)
 func Abort(status int) *Response {
-	return Fail(&Error{Status: status})
+	return fail(&Error{Status: status}, callerOf())
 }
 
 // Abortf returns the error response for the given status, with a formatted
@@ -87,7 +107,7 @@ func Abort(status int) *Response {
 func Abortf(status int, format string, args ...any) *Response {
 	err := fmt.Errorf(format, args...)
 
-	return Fail(&Error{Status: status, Message: err.Error(), Err: errors.Unwrap(err)})
+	return fail(&Error{Status: status, Message: err.Error(), Err: errors.Unwrap(err)}, callerOf())
 }
 
 // Error returns Message, or else the status's text and the cause, as in
@@ -316,6 +336,10 @@ func (k *Kernel) report(r *Request, err error) {
 	r.state.captured.record(func() { r.state.captured.Reported = append(r.state.captured.Reported, err) })
 
 	attrs := []any{"method", r.Method, "path", r.URL.Path}
+	if r.state.failedAt != "" {
+		attrs = append(attrs, "location", r.state.failedAt)
+		r.state.failedAt = ""
+	}
 	var panicked *PanicError
 	if errors.As(err, &panicked) {
 		attrs = append(attrs, "stack", string(panicked.Stack))

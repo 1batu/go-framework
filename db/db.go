@@ -43,6 +43,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/internal/querylog"
 )
 
 // A Dialect is the SQL a database speaks. The query builder writes each
@@ -485,7 +486,7 @@ func (d *DB) finish(ctx context.Context, query string, start time.Time, err erro
 	if err == nil {
 		d.listen(ctx, query, start)
 	}
-	if d.logger != nil && d.logger.Enabled(ctx, slog.LevelDebug) {
+	if d.logger != nil && !querylog.IsQuiet(ctx) && d.logger.Enabled(ctx, slog.LevelDebug) {
 		elapsed := float64(time.Since(start).Microseconds()) / 1000
 		d.logger.DebugContext(ctx, "query", "sql", query, "duration_ms", elapsed, "dialect", d.dialect.String())
 	}

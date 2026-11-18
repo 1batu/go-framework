@@ -57,6 +57,9 @@ type state struct {
 	captured     *Captured
 	cancel       context.CancelFunc
 	cleanup      *cleanup
+	// failedAt is the location of the Fail whose error is being rendered,
+	// for its report.
+	failedAt string
 }
 
 // cleanup is what runs once the response has been sent. A handler that

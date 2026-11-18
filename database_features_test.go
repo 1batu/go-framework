@@ -18,6 +18,7 @@ import (
 	"github.com/laravel/go-framework/db/postgres"
 	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/routing"
@@ -231,6 +232,38 @@ func TestTheDatabaseSessionDriverKeepsSessionsInTheTable(t *testing.T) {
 	})
 }
 
+func TestTheSessionLotteryDecidesWhenExpiredSessionsAreRemoved(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		cfg.Session.Driver = "database"
+		stale := time.Now().Add(-cfg.Session.Lifetime - time.Minute).Unix()
+		insert := "insert into apptest_sessions (id, payload, last_activity) values ('" + strings.Repeat("s", 40) + "', '{}', ?)"
+		if _, err := conn.Exec(t.Context(), insert, stale); err != nil {
+			t.Fatal(err)
+		}
+		visit := func(results lottery.Results) {
+			options := laravel.Options{Config: cfg, Drivers: databaseDrivers, Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+				route.Get("/", func(r *web.Request) *web.Response { return web.Text("ok") })
+			}}}
+			// The first visit starts a session, and the second, which has
+			// one, draws for the cleanup.
+			client := laraveltest.New(t, options, laraveltest.Lottery(results))
+			client.Get("/").AssertOK()
+			client.Get("/").AssertOK()
+		}
+
+		visit(lottery.AlwaysLose)
+		var count int64
+		if err := conn.SelectOne(t.Context(), &count, "select count(*) from apptest_sessions where last_activity = ?", stale); err != nil || count != 1 {
+			t.Fatalf("after a lost draw, %d expired sessions remain (%v), want 1", count, err)
+		}
+
+		visit(lottery.AlwaysWin)
+		if err := conn.SelectOne(t.Context(), &count, "select count(*) from apptest_sessions where last_activity = ?", stale); err != nil || count != 0 {
+			t.Errorf("after a won draw, %d expired sessions remain (%v), want 0", count, err)
+		}
+	})
+}
+
 func TestTheDatabaseCacheStoreIsSharedByApplications(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
 		cfg.Cache.Store = "database"
@@ -253,6 +286,42 @@ func TestTheDatabaseCacheStoreIsSharedByApplications(t *testing.T) {
 		if err := conn.SelectOne(t.Context(), &value, "select value from apptest_cache where "+conn.Dialect().Quote("key")+" = ?", "laravel_cache_visits"); err != nil || value != "2" {
 			t.Errorf("the cache table holds %q (%v) under the prefixed key, want 2", value, err)
 		}
+	})
+}
+
+func TestNamedReachesAnotherCacheStoreBesideTheDefault(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		cfg.Cache.Store = "memory"
+		ctx := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: databaseDrivers}).Context()
+
+		if err := cache.Named(ctx, "database").Put(ctx, "report", "ready", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		var value string
+		if err := conn.SelectOne(t.Context(), &value, "select value from apptest_cache where "+conn.Dialect().Quote("key")+" = ?", "laravel_cache_report"); err != nil || value != `"ready"` {
+			t.Errorf("the cache table holds %q (%v) under the prefixed key, want \"ready\"", value, err)
+		}
+		if has, _ := cache.Has(ctx, "report"); has {
+			t.Error("the default memory store has the value written to the database store")
+		}
+
+		if err := cache.Put(ctx, "theme", "dark", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok, _ := cache.Named(ctx, "memory").Get[string](ctx, "theme"); got != "dark" || !ok {
+			t.Errorf("Named(memory) read %q, %t, want the default store's dark", got, ok)
+		}
+		if got, ok, _ := cache.Named(ctx, "database").Get[string](ctx, "report"); got != "ready" || !ok {
+			t.Errorf("a second Named(database) read %q, %t, want ready", got, ok)
+		}
+
+		defer func() {
+			want := `laravel: cache.Named is given "memcached", which isn't a cache store: use memory, database, redis, failover, or discard`
+			if message, _ := recover().(string); !strings.HasPrefix(message, want) {
+				t.Errorf("Named(memcached) panicked with %q, want %q", message, want)
+			}
+		}()
+		cache.Named(ctx, "memcached")
 	})
 }
 

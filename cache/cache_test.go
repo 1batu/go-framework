@@ -327,6 +327,36 @@ func TestPullReturnsAValueAndRemovesIt(t *testing.T) {
 	})
 }
 
+func TestManyReadsAndPutManyWritesSeveralKeys(t *testing.T) {
+	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
+		ctx := t.Context()
+		err := c.PutMany(ctx, map[string]any{"user:1": profile{"Taylor", 3}, "user:2": profile{"Abigail", 0}}, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Put(ctx, "user:3:name", "Nuno", time.Minute); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := c.Many[profile](ctx, "user:2", "missing", "user:1")
+		want := map[string]profile{"user:1": {"Taylor", 3}, "user:2": {"Abigail", 0}}
+		if err != nil || len(got) != len(want) || got["user:1"] != want["user:1"] || got["user:2"] != want["user:2"] {
+			t.Errorf("Many returned %v, %v, want %v", got, err, want)
+		}
+		if got, ok, _ := c.Get[profile](ctx, "user:1"); !ok || got.Name != "Taylor" {
+			t.Errorf("Get read %v, %t after PutMany, want Taylor under the same prefixed key", got, ok)
+		}
+		if _, err := c.Many[profile](ctx, "user:1", "user:3:name"); err == nil || !strings.Contains(err.Error(), "user:3:name") {
+			t.Errorf("Many of a string as a profile returned %v, want an error that names user:3:name", err)
+		}
+
+		expire()
+		if got, err := c.Many[profile](ctx, "user:1", "user:2"); len(got) != 0 || err != nil {
+			t.Errorf("Many after expiry returned %v, %v, want nothing", got, err)
+		}
+	})
+}
+
 func TestTouchKeepsTheValueAndOnlyAnExistingOne(t *testing.T) {
 	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
 		ctx := t.Context()

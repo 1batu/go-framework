@@ -133,6 +133,7 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"round":     round,
 		"dump":      func(value any) template.HTML { return dump(ctx, value) },
 
+		"list":    func(items ...any) []any { return items },
 		"join":    join,
 		"first":   first,
 		"last":    last,
