@@ -466,6 +466,28 @@ func TestDeployingNotifiesTheTeam(t *testing.T) {
 
 A message over [Slack's limits](#slacks-limits) fails the test, as it would fail a real send. Besides `AssertSent`, the fake has `AssertSentTimes(count)`, `AssertNothingSent()`, and `Sent()`, which returns each post in order.
 
+The fake records the responses of [actions](#replying-to-the-user) too, in place of sending them to Slack. A response's `Response` is `slack.Replied`, `slack.Updated`, or `slack.Deleted`, and its route's `Channel` is the channel of the message that was clicked. So you may test an action without a click, by calling its `Handle` with an `Interaction` of your own. This test checks that the [`Refund`](#writing-actions) action turns away a user who isn't an admin:
+
+```go
+func TestOnlyAdminsCanRefundInvoices(t *testing.T) {
+	posts := slacktest.New(t)
+	client := tests.New(t, laraveltest.RefreshDatabase, posts)
+
+	// Create a user who isn't an admin, with the Slack ID U0123ABCDEF...
+
+	interaction := &slack.Interaction{UserID: "U0123ABCDEF", ChannelID: "C0123ABCDEF", MessageTS: "1700000000.000100"}
+	if err := (actions.Refund{InvoiceID: 42}).Handle(client.Context(), interaction); err != nil {
+		t.Fatal(err)
+	}
+
+	posts.AssertSent(func(post slack.Post) bool {
+		return post.Response == slack.Replied && post.Message.Text == "Only admins can refund invoices."
+	})
+}
+```
+
+To test the route that receives clicks, send it the request that Slack sends: a form whose `payload` field holds the [`block_actions` payload](https://docs.slack.dev/reference/interaction-payloads/block_actions-payload) as JSON. Read the element's `action_id` and `value` from the message's JSON, as the HTTP client fake records it. Sign the request as Slack does: set `X-Slack-Request-Timestamp` to the time in Unix seconds, and `X-Slack-Signature` to `v0=` and the hex HMAC-SHA256 of `v0:`, the timestamp, `:`, and the body, keyed with your signing secret. Build it with `httptest.NewRequest`, and send it with [`client.Do`](testing.md#making-requests). Tests run actions on the `sync` queue, so the action has run by the time the response arrives.
+
 The [notification fake](notifications.md#testing) records Slack messages with the rest of each notification too, and `notificationtest.Message[slack.Message](sent)` returns the message that was built. To check the JSON that Slack receives, fake the [HTTP client](http-client.md#testing) instead, and read the body of the request to `slack.com/api/chat.postMessage`.
 
 To test your callback without a real workspace, fake Slack's answer to `slack.com/api/oauth.v2.access` with the [HTTP client fake](http-client.md#testing). Then sign in, store a state in the session with [`WithSession`](session.md#testing), and visit the callback with the same state:

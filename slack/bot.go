@@ -32,19 +32,41 @@ import (
 )
 
 // A Recorder receives what the application would post to Slack, in place
-// of Slack, such as slacktest.Fake.
+// of Slack, such as slacktest.Fake: notifications' messages, and the
+// responses of actions.
 type Recorder interface {
 	// Record receives one post. Requests may record at the same time.
 	Record(post Post)
 }
 
-// A Post is a message on its way to Slack, as a [Recorder] receives it.
+// A Post is a message on its way to Slack, as a [Recorder] receives it:
+// a notification's message, or an action's response to the click that ran
+// it.
 type Post struct {
-	// Route is where a notification's message goes.
+	// Route is where a notification's message goes. For a response, its
+	// Channel is the channel of the message that was clicked.
 	Route Route
-	// Message is the message, checked against Slack's limits.
+	// Message is the message, checked against Slack's limits. A response
+	// that deletes the message has none.
 	Message Message
+	// Response is how an action answered its click, or empty for a
+	// notification's message.
+	Response Response
 }
+
+// A Response is how an action answered the click that ran it, as a [Post]
+// records it.
+type Response string
+
+const (
+	// Replied is a message that only the person who clicked sees, from
+	// [Interaction.Reply].
+	Replied Response = "reply"
+	// Updated replaced the clicked message, with [Interaction.Update].
+	Updated Response = "update"
+	// Deleted deleted the clicked message, with [Interaction.Delete].
+	Deleted Response = "delete"
+)
 
 // Options describe a [Bot].
 type Options struct {
@@ -56,8 +78,8 @@ type Options struct {
 	// Queue pushes the actions that [Interactions] queues. laravel.New
 	// sets it.
 	Queue QueueFunc
-	// Recorder receives every post in place of Slack, as a test's fake
-	// does. Nil posts to Slack.
+	// Recorder receives every post and every action's response in place
+	// of Slack, as a test's fake does. Nil posts to Slack.
 	Recorder Recorder
 	// Logger receives a debug line for each message posted. Nil means
 	// [slog.Default].

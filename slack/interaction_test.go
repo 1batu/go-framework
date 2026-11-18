@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 	"github.com/laravel/go-framework/queuetest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/slack"
+	"github.com/laravel/go-framework/slacktest"
 )
 
 const secret = "shh-secret"
@@ -167,6 +169,41 @@ func TestButtonsAndMenusRunTheirActionsWithTheInteraction(t *testing.T) {
 	if diff := cmp.Diff(want, replies); diff != "" {
 		t.Errorf("replies mismatch (-want +got):\n%s", diff)
 	}
+}
+
+func TestTheFakeRecordsAnActionsResponsesInPlaceOfPostingThem(t *testing.T) {
+	posts := slacktest.New(t)
+	api := httpclienttest.New(t)
+	client := interactive(t, posts, api)
+	interaction := &slack.Interaction{UserID: "U777", ChannelID: "C0123", MessageTS: "1.2"}
+
+	if err := (refund{Invoice: 42}).Handle(client.Context(), interaction); err != nil {
+		t.Fatal(err)
+	}
+	if err := (setPriority{Level: 2}).Handle(client.Context(), interaction); err != nil {
+		t.Fatal(err)
+	}
+	if err := interaction.Delete(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := interaction.Reply(client.Context(), slack.Message{}); err == nil {
+		t.Error("the fake recorded a reply without text, want it to fail as a real reply would")
+	}
+
+	var got []string
+	for _, post := range posts.Sent() {
+		got = append(got, fmt.Sprintf("%s %s %s", post.Response, post.Route.Channel, post.Message.Text))
+	}
+	want := []string{
+		"update C0123 Invoice #42 refunded by <@U777>",
+		"reply C0123 Priority 2 for 1.2 in C0123",
+		"delete C0123 ",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("recorded responses mismatch (-want +got):\n%s", diff)
+	}
+	posts.AssertSent(func(post slack.Post) bool { return post.Response == slack.Updated })
+	api.AssertNothingSent()
 }
 
 func TestInteractionsSlackDidntSignJustNowAreRefused(t *testing.T) {

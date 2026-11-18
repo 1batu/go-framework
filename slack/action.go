@@ -83,22 +83,29 @@ type Interaction struct {
 // when the message breaks Slack's limits, or Slack refuses the reply, such
 // as after 30 minutes.
 func (i *Interaction) Reply(ctx context.Context, message Message) error {
-	return i.respond(ctx, message, `{"response_type":"ephemeral","replace_original":false,`)
+	return i.respond(ctx, Replied, message, `{"response_type":"ephemeral","replace_original":false,`)
 }
 
 // Update replaces the message that holds the button or menu.
 func (i *Interaction) Update(ctx context.Context, message Message) error {
-	return i.respond(ctx, message, `{"replace_original":true,`)
+	return i.respond(ctx, Updated, message, `{"replace_original":true,`)
 }
 
 // Delete deletes the message that holds the button or menu.
 func (i *Interaction) Delete(ctx context.Context) error {
+	if i.record(ctx, Deleted, Message{}) {
+		return nil
+	}
+
 	return i.post(ctx, []byte(`{"delete_original":true}`))
 }
 
-func (i *Interaction) respond(ctx context.Context, message Message, options string) error {
+func (i *Interaction) respond(ctx context.Context, kind Response, message Message, options string) error {
 	if err := message.Validate(); err != nil {
 		return err
+	}
+	if i.record(ctx, kind, message) {
+		return nil
 	}
 	body, err := json.Marshal(message)
 	if err != nil {
@@ -106,6 +113,20 @@ func (i *Interaction) respond(ctx context.Context, message Message, options stri
 	}
 
 	return i.post(ctx, append([]byte(options), body[1:]...))
+}
+
+// record gives the response to the application's recorder, such as a
+// test's fake, and reports whether there was one. A test may then call an
+// action's Handle with an Interaction of its own, which has no response
+// URL.
+func (i *Interaction) record(ctx context.Context, kind Response, message Message) bool {
+	recorder := from(ctx, "slack.Interaction").recorder
+	if recorder == nil {
+		return false
+	}
+	recorder.Record(Post{Route: Route{Channel: i.ChannelID}, Message: message, Response: kind})
+
+	return true
 }
 
 // post posts to the response URL, which is a secret, so no error holds the
