@@ -1,11 +1,11 @@
 // Package httpclienttest answers an application's outgoing HTTP requests
-// with fakes, and records them, so a test never reaches the network. Give a
-// [Fake] to laraveltest.New:
+// with fakes, and records them, so a test never reaches the network. Install
+// a [Fake] on the test's client with [New]:
 //
 //	func TestShowsAGitHubProfile(t *testing.T) {
-//		github := httpclienttest.New(t).
+//		client := laraveltest.New(t, bootstrap.Options())
+//		github := httpclienttest.New(client).
 //			Respond("api.github.com/users/*", httpclienttest.JSON(map[string]any{"login": "taylorotwell"}))
-//		client := laraveltest.New(t, bootstrap.Options(), github)
 //
 //		client.Get("/profile").AssertOK().AssertSee("taylorotwell")
 //
@@ -20,6 +20,7 @@ package httpclienttest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -33,8 +34,8 @@ import (
 	"sync"
 	"testing"
 
-	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/internal/fake"
 )
 
 // A Fake answers an application's requests in place of the network, and
@@ -63,26 +64,20 @@ type pattern struct {
 }
 
 // New returns a fake that fails t when an assertion fails.
-func New(t testing.TB) *Fake {
-	return &Fake{t: t}
-}
+func New(client interface{ Context() context.Context }) *Fake {
+	f := &Fake{}
+	f.t = fake.Install(client, "httpclienttest.New", "give that fake a pattern for each API with Respond, as in httpclienttest.New(client).Respond(\"api.github.com/*\", ...).Respond(\"api.stripe.com/*\", ...)", func(app interface{ HTTP() *httpclient.Client }) bool {
+		return app.HTTP().Fake(f)
+	})
 
-// Install makes the application that options describe send its requests
-// to f. laraveltest.New calls it. An application has one fake, so a test
-// that installs a second fails: give one fake a pattern for each API with
-// [Fake.Respond].
-func (f *Fake) Install(t testing.TB, options *laravel.Options) {
-	t.Helper()
-	if options.HTTPFake != nil && options.HTTPFake != f {
-		t.Errorf("httpclienttest: the application already has an HTTP fake, so this one would replace it and its patterns: give one fake every pattern with Respond, as in httpclienttest.New(t).Respond(\"api.github.com/*\", ...).Respond(\"api.stripe.com/*\", ...)")
-		return
-	}
-	options.HTTPFake = f
+	return f
 }
 
 // Respond answers requests whose URL matches pattern with answer. A
 // pattern may match anywhere in the URL, and * matches anything, so
-// github.com/* matches https://api.github.com/user. The first pattern that
+// github.com/* matches https://api.github.com/user. A pattern matches the
+// URL as sent or with its escapes decoded, so customers/vip@example.com
+// matches a request to customers/vip%40example.com. The first pattern that
 // matches a request answers it:
 //
 //	fake.Respond("api.github.com/users/*", httpclienttest.JSON(user)).
@@ -296,12 +291,21 @@ func compile(urlPattern string) *regexp.Regexp {
 	return regexp.MustCompile("^.*" + strings.Join(parts, ".*") + "$")
 }
 
-// matches reports whether pattern matches rawURL, with or without a
-// trailing slash.
+// matches reports whether pattern matches rawURL, as sent or with its
+// escapes decoded, with or without a trailing slash.
 func matches(pattern *regexp.Regexp, rawURL string) bool {
-	trimmed, slash := strings.CutSuffix(rawURL, "/")
+	urls := []string{rawURL}
+	if decoded, err := url.PathUnescape(rawURL); err == nil && decoded != rawURL {
+		urls = append(urls, decoded)
+	}
+	for _, u := range urls {
+		trimmed, slash := strings.CutSuffix(u, "/")
+		if pattern.MatchString(u) || slash && pattern.MatchString(trimmed) {
+			return true
+		}
+	}
 
-	return pattern.MatchString(rawURL) || slash && pattern.MatchString(trimmed)
+	return false
 }
 
 // A Request is a request as the application sent it: its final URL,

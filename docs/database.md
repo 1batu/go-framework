@@ -835,7 +835,7 @@ These methods send the SQL to the driver as written, so a query uses the driver'
 <a name="testing"></a>
 ## Testing
 
-Tests that touch the database need a database of their own, so a test run can't change the rows you develop with. Pass [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database) to `tests.New`, and the test gets a database beside yours, such as `laravel_test_1`, that your [migrations](migrations.md) built. The test runs in a transaction that's rolled back when it ends, and its requests and `client.Context()` run in that transaction:
+Tests that touch the database need a database of their own, so a test run can't change the rows you develop with. The skeleton's `tests.New` passes [`laraveltest.RefreshDatabase`](testing.md#refreshing-the-database), so each test gets a database beside yours, such as `laravel_test_1`, that your [migrations](migrations.md) built. The test runs in a transaction that's rolled back when it ends, and its requests and `client.Context()` run in that transaction:
 
 ```go
 // tests/feature/posts_test.go
@@ -845,13 +845,12 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/laraveltest"
 
 	"app/tests"
 )
 
 func TestPostsAreListed(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 
 	if err := db.Table("posts").Insert(client.Context(), db.Values{"title": "Hello"}); err != nil {
 		t.Fatal(err)

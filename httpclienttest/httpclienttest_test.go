@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -62,18 +63,18 @@ func (j syncProfile) Handle(ctx context.Context) error {
 	return err
 }
 
-func app(t *testing.T, fakes ...laraveltest.Option) *laraveltest.Client {
-	return laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Jobs: []any{syncProfile{}}, Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+func app(t testing.TB) *laraveltest.Client {
+	return laraveltest.New(t, laravel.Options{Jobs: []any{syncProfile{}}, Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Get("/profile", profile)
-	}}}, fakes...)
+	}}})
 }
 
 func TestEachApplicationHasItsOwnFake(t *testing.T) {
 	for _, name := range []string{"Taylor Otwell", "Abigail Otwell", "Jess Archer"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			github := httpclienttest.New(t).Respond("api.github.com/users/*", httpclienttest.JSON(map[string]string{"name": name}))
-			client := app(t, github)
+			client := app(t)
+			github := httpclienttest.New(client).Respond("api.github.com/users/*", httpclienttest.JSON(map[string]string{"name": name}))
 
 			for range 5 {
 				client.Get("/profile?login=x").AssertOK().AssertSee(name)
@@ -88,12 +89,12 @@ func TestEachApplicationHasItsOwnFake(t *testing.T) {
 }
 
 func TestTheFirstMatchingPatternAnswers(t *testing.T) {
-	fake := httpclienttest.New(t).
+	client := app(t)
+	fake := httpclienttest.New(client).
 		Respond("api.stripe.com/*", httpclienttest.JSON(map[string]string{"error": "card_declined"}).WithStatus(402).WithHeader("X-Request-Id", "abc")).
 		Respond("example.com/health", httpclienttest.Status(503)).
 		Respond("example.com/users/*/posts", httpclienttest.Text("posts")).
 		Respond("*", httpclienttest.Text("Hello World"))
-	client := httpclient.New(httpclient.Options{Fake: fake})
 
 	tests := []struct {
 		url    string
@@ -106,7 +107,7 @@ func TestTheFirstMatchingPatternAnswers(t *testing.T) {
 		{"https://example.com/users/1/posts/2", 200, "Hello World"},
 	}
 	for _, test := range tests {
-		res, err := client.Get(t.Context(), test.url)
+		res, err := httpclient.Get(client.Context(), test.url)
 		if err != nil || res.Status != test.status || res.Text() != test.body {
 			t.Errorf("%s: got %v %q, %v; want %d %q", test.url, res.Status, res.Text(), err, test.status, test.body)
 		}
@@ -118,14 +119,30 @@ func TestTheFirstMatchingPatternAnswers(t *testing.T) {
 	}
 }
 
+func TestPatternsMatchTheURLWithItsEscapesDecoded(t *testing.T) {
+	client := app(t)
+	httpclienttest.New(client).
+		Respond("example.com/customers/vip@example.com", httpclienttest.Text("vip")).
+		Respond("example.com/customers/*", httpclienttest.Status(404))
+
+	res, err := httpclient.URLParameters("email", "vip@example.com").Get(client.Context(), "https://example.com/customers/{email}")
+
+	if err != nil || res.Status != 200 || res.Text() != "vip" {
+		t.Errorf("got %v %q, %v; want 200 \"vip\"", res.Status, res.Text(), err)
+	}
+}
+
 func TestUnmatchedRequestsGetAnEmptyOKUnlessPrevented(t *testing.T) {
-	res, err := httpclient.New(httpclient.Options{Fake: httpclienttest.New(t)}).Get(t.Context(), "https://example.com")
+	client := app(t)
+	httpclienttest.New(client)
+	res, err := httpclient.Get(client.Context(), "https://example.com")
 	if err != nil || res.Status != 200 || len(res.Body) != 0 {
 		t.Errorf("got %v, %v, want an empty 200", res, err)
 	}
 
-	prevented := httpclienttest.New(t).PreventStrayRequests()
-	_, err = httpclient.New(httpclient.Options{Fake: prevented}).Retry(3).Post(t.Context(), "https://example.com/users")
+	other := app(t)
+	prevented := httpclienttest.New(other).PreventStrayRequests()
+	_, err = httpclient.Retry(3).Post(other.Context(), "https://example.com/users")
 
 	if !errors.Is(err, httpclient.ErrNotFaked) || !strings.Contains(err.Error(), "no fake matches POST https://example.com/users") {
 		t.Errorf("err = %v, want a stray request error", err)
@@ -139,9 +156,10 @@ func TestAllowedStrayRequestsReachTheNetwork(t *testing.T) {
 		w.Write(append([]byte("real "), body...))
 	}))
 	t.Cleanup(server.Close)
-	fake := httpclienttest.New(t).PreventStrayRequests().AllowStrayRequests(server.URL + "/*")
+	client := app(t)
+	fake := httpclienttest.New(client).PreventStrayRequests().AllowStrayRequests(server.URL + "/*")
 
-	res, err := httpclient.New(httpclient.Options{Fake: fake}).JSON("hi").Post(t.Context(), server.URL+"/echo")
+	res, err := httpclient.JSON("hi").Post(client.Context(), server.URL+"/echo")
 
 	if err != nil || res.Text() != `real "hi"` {
 		t.Errorf("got %q, %v", res.Text(), err)
@@ -150,15 +168,15 @@ func TestAllowedStrayRequestsReachTheNetwork(t *testing.T) {
 }
 
 func TestSequencesAnswerInTurnAndRetriesDontWait(t *testing.T) {
-	fake := httpclienttest.New(t).Respond("api.github.com/*", httpclienttest.NewSequence(
+	client := app(t)
+	fake := httpclienttest.New(client).Respond("api.github.com/*", httpclienttest.NewSequence(
 		httpclienttest.FailedConnection(),
 		httpclienttest.Status(503),
 		httpclienttest.JSON(map[string]string{"login": "taylorotwell"}),
 	))
-	client := httpclient.New(httpclient.Options{Fake: fake})
 
 	started := time.Now()
-	res, err := client.Retry(3, time.Minute).Get(t.Context(), "https://api.github.com/user")
+	res, err := httpclient.Retry(3, time.Minute).Get(client.Context(), "https://api.github.com/user")
 	if err != nil || res.Text() != `{"login":"taylorotwell"}` {
 		t.Fatalf("got %v, %v", res, err)
 	}
@@ -170,19 +188,19 @@ func TestSequencesAnswerInTurnAndRetriesDontWait(t *testing.T) {
 		t.Errorf("recorded %+v", records)
 	}
 
-	_, err = client.Get(t.Context(), "https://api.github.com/user")
+	_, err = httpclient.Get(client.Context(), "https://api.github.com/user")
 	if !errors.Is(err, httpclient.ErrNotFaked) || !strings.Contains(err.Error(), "has no answers left") {
 		t.Errorf("err = %v, want the sequence to run out", err)
 	}
 }
 
 func TestEmptySequencesMayKeepAnswering(t *testing.T) {
-	fake := httpclienttest.New(t).Respond("*", httpclienttest.NewSequence(httpclienttest.Text("first")).WhenEmpty(httpclienttest.Status(404)))
-	client := httpclient.New(httpclient.Options{Fake: fake})
+	client := app(t)
+	httpclienttest.New(client).Respond("*", httpclienttest.NewSequence(httpclienttest.Text("first")).WhenEmpty(httpclienttest.Status(404)))
 
 	var statuses []int
 	for range 3 {
-		res, err := client.Get(t.Context(), "https://example.com")
+		res, err := httpclient.Get(client.Context(), "https://example.com")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -195,9 +213,10 @@ func TestEmptySequencesMayKeepAnswering(t *testing.T) {
 }
 
 func TestFailedConnectionsAreConnectionErrors(t *testing.T) {
-	fake := httpclienttest.New(t).Respond("api.github.com/*", httpclienttest.FailedConnection())
+	client := app(t)
+	httpclienttest.New(client).Respond("api.github.com/*", httpclienttest.FailedConnection())
 
-	_, err := httpclient.New(httpclient.Options{Fake: fake}).Get(t.Context(), "https://api.github.com/user")
+	_, err := httpclient.Get(client.Context(), "https://api.github.com/user")
 
 	var failed *httpclient.ConnectionError
 	if !errors.As(err, &failed) || failed.URL != "https://api.github.com/user" {
@@ -206,16 +225,16 @@ func TestFailedConnectionsAreConnectionErrors(t *testing.T) {
 }
 
 func TestAnswerFuncsSeeTheRequest(t *testing.T) {
-	fake := httpclienttest.New(t).Respond("api.example.com/*", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
+	client := app(t)
+	httpclienttest.New(client).Respond("api.example.com/*", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
 		if req.HasHeader("Authorization", "Bearer secret") {
 			return httpclienttest.Status(200)
 		}
 		return httpclienttest.Status(401)
 	}))
-	client := httpclient.New(httpclient.Options{Fake: fake})
 
-	allowed, _ := client.Token("secret").Get(t.Context(), "https://api.example.com/user")
-	refused, _ := client.Get(t.Context(), "https://api.example.com/user")
+	allowed, _ := httpclient.Token("secret").Get(client.Context(), "https://api.example.com/user")
+	refused, _ := httpclient.Get(client.Context(), "https://api.example.com/user")
 
 	if allowed.Status != 200 || refused.Status != 401 {
 		t.Errorf("statuses = %d, %d, want 200, 401", allowed.Status, refused.Status)
@@ -223,12 +242,14 @@ func TestAnswerFuncsSeeTheRequest(t *testing.T) {
 }
 
 func TestRequestsShowTheirData(t *testing.T) {
-	fake := httpclienttest.New(t)
-	client := httpclient.New(httpclient.Options{Fake: fake}).BaseURL("https://example.com/v1")
+	app := app(t)
+	fake := httpclienttest.New(app)
+	ctx := app.Context()
+	client := httpclient.BaseURL("https://example.com/v1")
 
-	client.JSON(map[string]any{"name": "Taylor", "age": 40}).Post(t.Context(), "/users")
-	client.Form(url.Values{"name": {"Sara"}}).Query(url.Values{"page": {"2"}}).Post(t.Context(), "/users")
-	client.Attach("report", httpclient.AttachData([]byte("%PDF"), "q3.pdf")).Form(url.Values{"quarter": {"Q3"}}).Post(t.Context(), "/reports")
+	client.JSON(map[string]any{"name": "Taylor", "age": 40}).Post(ctx, "/users")
+	client.Form(url.Values{"name": {"Sara"}}).Query(url.Values{"page": {"2"}}).Post(ctx, "/users")
+	client.Attach("report", httpclient.AttachData([]byte("%PDF"), "q3.pdf")).Form(url.Values{"quarter": {"Q3"}}).Post(ctx, "/reports")
 
 	sent := fake.Sent()
 	var decoded struct {
@@ -247,10 +268,10 @@ func TestRequestsShowTheirData(t *testing.T) {
 
 func TestFailedAssertionsListTheRequests(t *testing.T) {
 	failing := &recorder{TB: t}
-	fake := httpclienttest.New(failing)
-	client := httpclient.New(httpclient.Options{Fake: fake})
-	client.Get(t.Context(), "https://example.com/users")
-	client.Delete(t.Context(), "https://example.com/users/1")
+	client := app(failing)
+	fake := httpclienttest.New(client)
+	httpclient.Get(client.Context(), "https://example.com/users")
+	httpclient.Delete(client.Context(), "https://example.com/users/1")
 
 	fake.AssertSent(func(req *httpclienttest.Request) bool { return req.Method == http.MethodPost })
 	fake.AssertNotSent(func(req *httpclienttest.Request) bool { return req.Method == http.MethodDelete })
@@ -270,7 +291,6 @@ func TestFailedAssertionsListTheRequests(t *testing.T) {
 }
 
 func TestTheApplicationsClientMayBeConfigured(t *testing.T) {
-	fake := httpclienttest.New(t).Respond("*", httpclienttest.JSON(map[string]string{"name": "Taylor Otwell"}))
 	var statuses []int
 	client := laraveltest.New(t, laravel.Options{
 		Config: laraveltest.Config(),
@@ -278,7 +298,8 @@ func TestTheApplicationsClientMayBeConfigured(t *testing.T) {
 			return client.UserAgent("Acme/1.0").AfterResponse(func(res *httpclient.Response) { statuses = append(statuses, res.Status) })
 		},
 		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) { route.Get("/profile", profile) }},
-	}, fake)
+	})
+	fake := httpclienttest.New(client).Respond("*", httpclienttest.JSON(map[string]string{"name": "Taylor Otwell"}))
 
 	client.Get("/profile?login=taylor").AssertOK()
 
@@ -289,10 +310,10 @@ func TestTheApplicationsClientMayBeConfigured(t *testing.T) {
 }
 
 func TestJobsAndTestsSendWithTheApplicationsFake(t *testing.T) {
-	github := httpclienttest.New(t).
+	client := app(t)
+	github := httpclienttest.New(client).
 		Respond("api.github.com/users/taylorotwell", httpclienttest.JSON(map[string]any{"login": "taylorotwell"})).
 		Respond("api.github.com/users/missing", httpclienttest.Status(404))
-	client := app(t, github)
 
 	client.Attempt(syncProfile{Login: "taylorotwell"}).AssertSucceeded()
 	client.Attempt(syncProfile{Login: "missing"}).AssertFailed()
@@ -318,9 +339,10 @@ func TestSendingWithoutTheApplicationsContextPanics(t *testing.T) {
 }
 
 func TestStreamedFakesCarryEvents(t *testing.T) {
-	fake := httpclienttest.New(t).Respond("api.openai.com/*", httpclienttest.Text("data: Hel\n\ndata: lo!\n\ndata: [DONE]\n\n").WithHeader("Content-Type", "text/event-stream"))
+	client := app(t)
+	httpclienttest.New(client).Respond("api.openai.com/*", httpclienttest.Text("data: Hel\n\ndata: lo!\n\ndata: [DONE]\n\n").WithHeader("Content-Type", "text/event-stream"))
 
-	res, err := httpclient.New(httpclient.Options{Fake: fake}).Stream(t.Context(), http.MethodPost, "https://api.openai.com/v1/chat/completions")
+	res, err := httpclient.Stream(client.Context(), http.MethodPost, "https://api.openai.com/v1/chat/completions")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,10 +361,10 @@ func TestStreamedFakesCarryEvents(t *testing.T) {
 }
 
 func TestFakedRetriesStopAtTheTotalTimeoutAsRealOnesDo(t *testing.T) {
-	fake := httpclienttest.New(t).Respond("*", httpclienttest.Status(503).WithHeader("Retry-After", "2"))
-	client := httpclient.New(httpclient.Options{Fake: fake})
+	client := app(t)
+	fake := httpclienttest.New(client).Respond("*", httpclienttest.Status(503).WithHeader("Retry-After", "2"))
 
-	_, err := client.EnsureSuccessful().Retry(5, 100*time.Millisecond).TotalTimeout(3*time.Second).Get(t.Context(), "https://example.com")
+	_, err := httpclient.EnsureSuccessful().Retry(5, 100*time.Millisecond).TotalTimeout(3*time.Second).Get(client.Context(), "https://example.com")
 
 	if err == nil {
 		t.Fatal("the request succeeded, want the 503")
@@ -352,8 +374,8 @@ func TestFakedRetriesStopAtTheTotalTimeoutAsRealOnesDo(t *testing.T) {
 }
 
 func TestRetryAfterReadsADateAgainstTheApplicationsClock(t *testing.T) {
-	fake := httpclienttest.New(t)
-	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}, fake).Travel(48 * time.Hour).FreezeSecond()
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}).Travel(48 * time.Hour).FreezeSecond()
+	fake := httpclienttest.New(client)
 	ctx := client.Context()
 	later := date.Now(ctx).Add(time.Hour).UTC().Format(http.TimeFormat)
 	fake.Respond("example.com/date", httpclienttest.Status(503).WithHeader("Retry-After", later)).
@@ -378,22 +400,36 @@ func TestRetryAfterReadsADateAgainstTheApplicationsClock(t *testing.T) {
 	}
 }
 
+// fatalRecorder is a testing.TB whose Fatalf records the failure and
+// stops the goroutine, as a real test's does.
+type fatalRecorder struct {
+	testing.TB
+	fatal string
+}
+
+func (r *fatalRecorder) Fatalf(format string, args ...any) {
+	r.fatal = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
 func TestASecondFakeFailsTheTestRatherThanReplacingTheFirst(t *testing.T) {
-	github, stripe := httpclienttest.New(t), httpclienttest.New(t)
-	options := laravel.Options{}
-	rec := &recorder{TB: t}
+	rec := &fatalRecorder{TB: t}
+	client := app(rec)
+	github := httpclienttest.New(client).Respond("api.github.com/*", httpclienttest.Text("github"))
 
-	github.Install(rec, &options)
-	github.Install(rec, &options)
-	if len(rec.failures) != 0 {
-		t.Fatalf("installing the same fake again failed: %v", rec.failures)
-	}
-	stripe.Install(rec, &options)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		httpclienttest.New(client).Respond("*", httpclienttest.Text("stripe"))
+	}()
+	<-done
 
-	if len(rec.failures) != 1 || !strings.Contains(rec.failures[0], "already has an HTTP fake") {
-		t.Errorf("failures = %v, want one about the first fake", rec.failures)
+	if !strings.Contains(rec.fatal, "httpclienttest.New: the application under test has this kind of fake already") || !strings.Contains(rec.fatal, "Respond") {
+		t.Errorf("the second fake failed with %q, want it to say to give the first a pattern for each API", rec.fatal)
 	}
-	if options.HTTPFake != github {
-		t.Error("the second fake replaced the first")
+	res, err := httpclient.Get(client.Context(), "https://api.github.com/user")
+	if err != nil || res.Text() != "github" {
+		t.Errorf("got %v, %v, want the first fake's answer", res, err)
 	}
+	github.AssertSentCount(1)
 }

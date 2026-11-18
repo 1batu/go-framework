@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -41,7 +42,7 @@ func (u user) MailAddress() mail.Address {
 	return mail.Address{Name: u.name, Email: u.email}
 }
 
-func options(t *testing.T, fake *mailtest.Fake) laravel.Options {
+func options(t *testing.T) laravel.Options {
 	t.Helper()
 	cfg := laraveltest.Config()
 	cfg.App.Name = "Acme"
@@ -63,35 +64,54 @@ func options(t *testing.T, fake *mailtest.Fake) laravel.Options {
 			route.Get("/orders/{order}", func(r *web.Request) *web.Response { return web.HTML("") }).Name("orders.show")
 		}},
 	}
-	if fake != nil {
-		options.Mail = fake
-	}
-
 	return options
 }
 
-// appContext returns a context that carries an application, whose mailers
-// change may replace.
-func appContext(t *testing.T, change func(*laravel.Options)) context.Context {
+// outbox is a mailer's transport that keeps what it sends, for a test that
+// gives the application mailers of its own.
+type outbox struct {
+	mu     sync.Mutex
+	emails []*mail.Email
+}
+
+func (o *outbox) Send(_ context.Context, email *mail.Email) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.emails = append(o.emails, email)
+
+	return nil
+}
+
+func (o *outbox) sent() []*mail.Email {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	return o.emails
+}
+
+// app returns a client of an application, whose options change may
+// change.
+func app(t *testing.T, change func(*laravel.Options)) *laraveltest.Client {
 	t.Helper()
-	o := options(t, nil)
-	o.Env = config.NewEnv(nil)
-	o.Logger = slog.New(slog.NewTextHandler(t.Output(), nil))
+	o := options(t)
 	if change != nil {
 		change(&o)
 	}
-	app, err := laravel.New(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = app.Close() })
 
-	return app.Context(t.Context())
+	return laraveltest.New(t, o)
+}
+
+// appContext returns a context that carries an application, whose options
+// change may change.
+func appContext(t *testing.T, change func(*laravel.Options)) context.Context {
+	t.Helper()
+
+	return app(t, change).Context()
 }
 
 func TestAMailableRendersItsViewAndATextVersion(t *testing.T) {
-	fake := mailtest.New(t)
-	client := laraveltest.New(t, options(t, nil), fake)
+	client := laraveltest.New(t, options(t))
+	fake := mailtest.New(client)
 
 	client.Post("/orders/42/ship", nil).AssertRedirect("/orders/42")
 
@@ -178,8 +198,9 @@ func TestInternationalDomainsSendInTheirASCIIForm(t *testing.T) {
 }
 
 func TestAnInvalidEmailFailsBeforeReachingTheTransport(t *testing.T) {
-	fake := mailtest.New(t)
-	ctx := appContext(t, func(o *laravel.Options) { o.Mail = fake })
+	client := app(t, nil)
+	fake := mailtest.New(client)
+	ctx := client.Context()
 	to := mail.Address{Email: "taylor@laravel.com"}
 
 	cases := map[string]struct {
@@ -212,7 +233,7 @@ func TestAnInvalidEmailFailsBeforeReachingTheTransport(t *testing.T) {
 }
 
 func TestUseSendsThroughAnotherMailer(t *testing.T) {
-	postmark, ses := mailtest.New(t), mailtest.New(t)
+	postmark, ses := &outbox{}, &outbox{}
 	ctx := appContext(t, func(o *laravel.Options) {
 		o.Config.Mail.Mailer = "postmark"
 		o.Mailers = map[string]mail.Transport{"postmark": postmark, "ses": ses}
@@ -221,8 +242,9 @@ func TestUseSendsThroughAnotherMailer(t *testing.T) {
 	if err := mail.Use("ses").To(mail.Address{Email: "taylor@laravel.com"}).Send(ctx, mail.Message{Text: "Hi"}); err != nil {
 		t.Fatal(err)
 	}
-	ses.AssertSentTimes[mail.Message](1)
-	postmark.AssertNothingSent()
+	if len(ses.sent()) != 1 || len(postmark.sent()) != 0 {
+		t.Errorf("ses sent %d and postmark %d, want ses alone to send one", len(ses.sent()), len(postmark.sent()))
+	}
 
 	defer func() {
 		if r := recover(); r == nil || !strings.Contains(r.(string), `no mailer named "sse"`) {
@@ -240,7 +262,7 @@ func (p postmarkPackage) Register(app *laravel.Registrar) error {
 }
 
 func TestAPackageAddsAMailer(t *testing.T) {
-	fromPackage, own := mailtest.New(t), mailtest.New(t)
+	fromPackage, own := &outbox{}, &outbox{}
 	to := mail.Address{Email: "taylor@laravel.com"}
 	ctx := appContext(t, func(o *laravel.Options) {
 		o.Config.Mail.Mailer = "postmark"
@@ -249,7 +271,9 @@ func TestAPackageAddsAMailer(t *testing.T) {
 	if err := mail.To(to).Send(ctx, mail.Message{Text: "Hi"}); err != nil {
 		t.Fatal(err)
 	}
-	fromPackage.AssertSentTimes[mail.Message](1)
+	if len(fromPackage.sent()) != 1 {
+		t.Errorf("the package's mailer sent %d, want 1", len(fromPackage.sent()))
+	}
 
 	ctx = appContext(t, func(o *laravel.Options) {
 		o.Config.Mail.Mailer = "postmark"
@@ -259,8 +283,9 @@ func TestAPackageAddsAMailer(t *testing.T) {
 	if err := mail.To(to).Send(ctx, mail.Message{Text: "Hi"}); err != nil {
 		t.Fatal(err)
 	}
-	own.AssertSentTimes[mail.Message](1)
-	fromPackage.AssertSentTimes[mail.Message](1)
+	if len(own.sent()) != 1 || len(fromPackage.sent()) != 1 {
+		t.Errorf("the application's mailer sent %d and the package's %d, want one more from the application's", len(own.sent()), len(fromPackage.sent()))
+	}
 }
 
 type failing struct{}
@@ -268,7 +293,7 @@ type failing struct{}
 func (failing) Send(context.Context, *mail.Email) error { return errors.New("Resend is down") }
 
 func TestTheFailoverMailerTriesEachMailerInTurn(t *testing.T) {
-	backup := mailtest.New(t)
+	backup := &outbox{}
 	var logs strings.Builder
 	ctx := appContext(t, func(o *laravel.Options) {
 		o.Config.Mail.Mailer = "failover"
@@ -281,7 +306,9 @@ func TestTheFailoverMailerTriesEachMailerInTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backup.AssertSent[mail.Message]()
+	if len(backup.sent()) != 1 {
+		t.Errorf("the backup sent %d, want 1", len(backup.sent()))
+	}
 	if !strings.Contains(logs.String(), "The resend mailer failed") || !strings.Contains(logs.String(), "Resend is down") {
 		t.Errorf("logs lack the failover warning:\n%s", logs.String())
 	}

@@ -435,7 +435,7 @@ The application fails to start when two channels share a name or a message type.
 <a name="testing"></a>
 ## Testing
 
-Most tests should check that your code sent a notification, not that a provider delivered it. A `notificationtest.Fake` records notifications instead of sending them. Make one with `notificationtest.New`, and give it to `tests.New`:
+Most tests should check that your code sent a notification, not that a provider delivered it. A `notificationtest.Fake` records notifications instead of sending them. Build the client, then pass it to `notificationtest.New`, which installs the fake in the client's application:
 
 ```go
 package feature_test
@@ -443,7 +443,6 @@ package feature_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/notificationtest"
 
 	"app/models"
@@ -452,8 +451,8 @@ import (
 )
 
 func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
-	sent := notificationtest.New(t)
-	client := tests.New(t, laraveltest.RefreshDatabase, sent)
+	client := tests.New(t)
+	sent := notificationtest.New(client)
 	customer := &models.User{Name: "Taylor", Email: "taylor@laravel.com"}
 
 	// Create the customer and their invoice...

@@ -4,8 +4,8 @@
 // A [Fake] records the jobs an application dispatches, without pushing or
 // running them:
 //
-//	queue := queuetest.New(t)
-//	client := laraveltest.New(t, bootstrap.Options(), queue)
+//	client := laraveltest.New(t, bootstrap.Options())
+//	queue := queuetest.New(client)
 //
 //	client.Post("/podcasts", form).AssertRedirect()
 //
@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/queue"
 )
 
@@ -60,19 +60,16 @@ func Except(jobs ...any) Option {
 // transaction, a job is recorded once the transaction commits. Each job is
 // stored and read back, as the queue would, so a job the queue can't store
 // fails the test. Every batch is recorded, and its jobs don't run.
-func New(t testing.TB, with ...Option) *Fake {
-	r := &Fake{t: t}
+func New(client interface{ Context() context.Context }, with ...Option) *Fake {
+	r := &Fake{}
 	for _, option := range with {
 		option(r)
 	}
+	r.t = fake.Install(client, "queuetest.New", "keep the fake that call returned, and assert on it", func(app interface{ Queue() *queue.Queue }) bool {
+		return app.Queue().Fake(r)
+	})
 
 	return r
-}
-
-// Install makes the application that options describe record its jobs in
-// r. laraveltest.New calls it.
-func (r *Fake) Install(_ testing.TB, options *laravel.Options) {
-	options.QueueFake = r
 }
 
 // Records reports whether the fake takes the job.

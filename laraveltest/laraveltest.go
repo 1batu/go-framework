@@ -15,7 +15,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"reflect"
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
@@ -49,10 +48,14 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 		options.Env = config.NewEnv(nil)
 	}
 	seeds := seedingOf(t, options, with)
-	seededOnce := false
+	seededOnce, refreshed := false, false
 	for _, option := range with {
 		if _, ok := option.(refreshDatabase); ok {
-			seededOnce = refresh(t, &options, seeds)
+			// tests.New may pass RefreshDatabase for every test, and a test
+			// may pass it again.
+			if !refreshed {
+				seededOnce, refreshed = refresh(t, &options, seeds), true
+			}
 			continue
 		}
 		option.Install(t, &options)
@@ -128,34 +131,6 @@ func Queue(name string) OptionFunc {
 		cfg := *options.Config
 		cfg.Queue.Default = name
 		options.Config = &cfg
-	}
-}
-
-// Services changes the application's own services once options.Services
-// has built them, before the application starts, to replace one with a
-// fake:
-//
-//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Services(func(s *services.Services) {
-//		s.Billing = fakeBilling{}
-//	}))
-//
-// The test fails when the application builds no services of type S.
-func Services[S any](change func(s *S)) OptionFunc {
-	return func(t testing.TB, options *laravel.Options) {
-		build := options.Services
-		if build == nil {
-			t.Fatalf("laraveltest: Services changes a %s, but the application's options build no services", reflect.TypeFor[S]())
-		}
-		options.Services = func(env *config.Env, app *laravel.App) any {
-			built := build(env, app)
-			s, ok := built.(*S)
-			if !ok {
-				t.Fatalf("laraveltest: Services changes a %s, but the application's services are a %T", reflect.TypeFor[S](), built)
-			}
-			change(s)
-
-			return s
-		}
 	}
 }
 

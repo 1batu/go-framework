@@ -34,6 +34,7 @@ import (
 
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/fake"
 )
 
 // Config describes the queue that [New] builds. The laravel package builds
@@ -64,8 +65,6 @@ type Config struct {
 	// queue:"model" read their rows from, by name, with "" for the default
 	// database.
 	Databases map[string]*db.DB
-	// Fake records dispatched jobs in place of pushing them, for tests.
-	Fake Recorder
 	// Logger receives the errors of failed jobs and of the worker. Nil
 	// means [slog.Default].
 	Logger *slog.Logger
@@ -116,6 +115,7 @@ type settings struct {
 
 type shared struct {
 	cfg     Config
+	fake    fake.Slot[Recorder]
 	byName  map[string]*definition
 	byType  map[reflect.Type]*definition
 	cache   *cache.Cache

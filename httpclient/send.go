@@ -44,8 +44,9 @@ func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool
 	}
 
 	transport := c.transport
-	if c.fake != nil {
-		transport = c.fake.Transport(transport)
+	fake, faked := c.fake.Get()
+	if faked {
+		transport = fake.Transport(transport)
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: c.checkRedirect}
 	ctx, span := startSpan(ctx, method, u)
@@ -64,7 +65,7 @@ func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool
 		// A fake answers at once, so a test doesn't wait for its retries,
 		// but the skipped wait still counts toward the total timeout, so a
 		// faked request stops retrying where a real one would.
-		if c.fake != nil {
+		if faked {
 			if !deadline.IsZero() {
 				deadline = deadline.Add(-wait)
 			}

@@ -38,6 +38,7 @@ import (
 	"uuid"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/viewrequest"
 )
@@ -113,6 +114,7 @@ type Mailer struct {
 // app is what every mailer of an application shares.
 type app struct {
 	transports map[string]Transport
+	fake       fake.Slot[Transport]
 	from       Address
 	config     *config.Config
 	views      Views
@@ -120,6 +122,25 @@ type app struct {
 	disks      func(name string) (fs.FS, error)
 	queue      QueueFunc
 	logger     *slog.Logger
+}
+
+// Fake makes transport send every email, in place of every mailer, from
+// now on, once the mailer has rendered it. A transport that is a
+// [QueueRecorder] records queued email in place of queueing it. It reports
+// false, and changes nothing, when the mailer has a fake already.
+// mailtest.New calls it.
+func (m *Mailer) Fake(transport Transport) bool {
+	return m.app.fake.Set(transport)
+}
+
+// transport returns the transport that sends m's email: the fake, or the
+// mailer m names.
+func (m *Mailer) transport() Transport {
+	if fake, ok := m.app.fake.Get(); ok {
+		return fake
+	}
+
+	return m.app.transports[m.name]
 }
 
 // New returns a mailer that sends through the default mailer that
@@ -413,7 +434,7 @@ func (m *Mailer) SendEmail(ctx context.Context, email *Email) error {
 	}
 	email = &bound
 
-	if err := m.app.transports[m.name].Send(ctx, email); err != nil {
+	if err := m.transport().Send(ctx, email); err != nil {
 		return fmt.Errorf("mail: the %s mailer didn't send the email: %w", m.name, err)
 	}
 	m.app.logger.DebugContext(ctx, "Mail sent", "mailer", m.name, "id", email.ID, "mailable", email.MailableName)

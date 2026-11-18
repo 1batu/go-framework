@@ -106,7 +106,7 @@ func (m *Mailer) QueueEmail(ctx context.Context, email *Email) error {
 		Delay:      m.placement.delay,
 	}
 
-	if recorder, ok := recorderOf(m.app.transports[m.name]); ok {
+	if recorder, ok := m.transport().(QueueRecorder); ok {
 		return db.AfterCommit(ctx, func(ctx context.Context) error { return recorder.RecordQueued(ctx, queued) })
 	}
 	if m.app.queue == nil {
@@ -114,24 +114,6 @@ func (m *Mailer) QueueEmail(ctx context.Context, email *Email) error {
 	}
 
 	return m.app.queue(ctx, queued, encoded)
-}
-
-// recorderOf returns the transport's recorder, or that of the first
-// mailer of a failover mailer that has one, as when a test sends every
-// mailer through a fake.
-func recorderOf(transport Transport) (QueueRecorder, bool) {
-	if f, ok := transport.(failover); ok {
-		for _, mailer := range f.mailers {
-			if recorder, ok := recorderOf(mailer.transport); ok {
-				return recorder, true
-			}
-		}
-
-		return nil, false
-	}
-	recorder, ok := transport.(QueueRecorder)
-
-	return recorder, ok
 }
 
 // A RejectedError is a provider's refusal of an email, with the HTTP

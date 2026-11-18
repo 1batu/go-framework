@@ -1076,7 +1076,7 @@ Tests run every job on the `sync` connection, even a job, chain, or batch that n
 <a name="faking-the-queue"></a>
 ### Faking the queue
 
-`queuetest.New` returns a fake queue that records dispatched jobs without pushing or running them. Give it to `tests.New` when you build the client, then make assertions on the fake:
+`queuetest.New` installs a fake queue in your test's application that records dispatched jobs without pushing or running them. Build the client, pass it to `queuetest.New`, then make assertions on the fake:
 
 ```go
 package feature_test
@@ -1085,7 +1085,6 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/queuetest"
 
@@ -1095,8 +1094,8 @@ import (
 )
 
 func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
-	queued := queuetest.New(t)
-	client := tests.New(t, laraveltest.RefreshDatabase, queued)
+	client := tests.New(t)
+	queued := queuetest.New(client)
 
 	client.Post("/podcasts", url.Values{"title": {"Episode 1"}}).AssertRedirect("/podcasts")
 
@@ -1123,7 +1122,7 @@ To test a job's `Handle`, run one attempt on the application under test with `cl
 
 ```go
 func TestUploadingPodcastsAreReleased(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 	podcast := models.Podcast{Title: "Episode 1"}
 	if err := model.Create(client.Context(), &podcast); err != nil {
 		t.Fatal(err)
@@ -1137,9 +1136,8 @@ func TestUploadingPodcastsAreReleased(t *testing.T) {
 The job runs through its [middleware](#job-middleware), as a worker would run it, and reaches the test application's [services](#services-in-jobs). To test a job that charges an invoice without charging anyone, replace the billing client with one that talks to a fake provider, as [Replacing dependencies](testing.md#replacing-dependencies) shows:
 
 ```go
-client := tests.New(t, laraveltest.Services(func(s *services.Services) {
-	s.Billing = fakeBilling
-}))
+client := tests.New(t)
+services.From(client.Context()).Billing = fakeBilling
 
 client.Attempt(jobs.ChargeInvoice{InvoiceID: 42}).AssertSucceeded()
 ```
@@ -1176,7 +1174,7 @@ To test jobs end to end, run your migrations in the test database, and send jobs
 
 ```go
 func TestImportedPodcastsAreProcessed(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase, laraveltest.Queue("database"))
+	client := tests.New(t, laraveltest.Queue("database"))
 
 	if _, err := queue.Dispatch(client.Context(), jobs.ProcessPodcast{PodcastID: 42}); err != nil {
 		t.Fatal(err)

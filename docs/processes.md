@@ -322,7 +322,7 @@ Each process logs a `debug` line once it finishes, with its program, `exit_code`
 <a name="testing"></a>
 ## Testing
 
-A test shouldn't depend on `ffmpeg` being installed or change your Git checkout. `processtest.New` returns a fake that records your application's processes instead of running them, and you give it to `tests.New`. By default, every process gets an empty, successful result:
+A test shouldn't depend on `ffmpeg` being installed or change your Git checkout. `processtest.New` installs a fake in your test's application that records its processes instead of running them. By default, every process gets an empty, successful result:
 
 ```go
 package feature_test
@@ -336,8 +336,8 @@ import (
 )
 
 func TestImportingRunsTheScript(t *testing.T) {
-	processes := processtest.New(t)
-	client := tests.New(t, processes)
+	client := tests.New(t)
+	processes := processtest.New(client)
 
 	client.Post("/imports", nil).AssertOK()
 
@@ -356,7 +356,7 @@ Each application has its own fake, so tests that run in parallel never share one
 To fake the commands that match a pattern, pass the pattern to `Respond`, where `*` matches anything. A pattern matches the whole command line, such as `git status` for `Run(ctx, "git", "status")`, and the first matching pattern answers. A `processtest.Result` is the result to give, `processtest.NewSequence` gives results in turn for successive runs, and `processtest.AnswerFunc` receives the command and returns an answer:
 
 ```go
-processes := processtest.New(t).
+processes := processtest.New(client).
 	Respond("git rev-parse *", processtest.Result{Output: "a1b2c3\n"}).
 	Respond("bash import.sh", processtest.Result{Output: "Importing...\n", ErrorOutput: "No such file\n", ExitCode: 1}).
 	Respond("ls *", processtest.NewSequence(processtest.Result{Output: "first\n"}, processtest.Result{Output: "second\n"})).
@@ -373,7 +373,7 @@ A faked failure behaves like a real one: the result's `Failed()` is `true`, and 
 To test a process that fails to run, use `processtest.TimedOut` or `processtest.FailedToStart`. `TimedOut` makes the run fail with a `*process.TimeoutError` whose result holds the output you give it. `FailedToStart` makes it fail with a `*process.StartError` that wraps the error you give it, such as `exec.ErrNotFound` for a program that isn't installed:
 
 ```go
-processes := processtest.New(t).
+processes := processtest.New(client).
 	Respond("ffmpeg *", processtest.TimedOut(processtest.Result{Output: "frame=120\n"})).
 	Respond("convert *", processtest.FailedToStart(exec.ErrNotFound)).
 	Respond("rsync *", processtest.NewSequence(processtest.TimedOut(processtest.Result{}), processtest.Result{}))
@@ -387,7 +387,7 @@ A sequence, as with `rsync` above, lets you test code that retries.
 A process that no pattern matches gets an empty, successful result. To make sure your test fakes every process it expects, call `PreventStrayProcesses`. A process that no pattern matches then fails with `process.ErrNotFaked`, in an error that names its command:
 
 ```go
-processes := processtest.New(t).
+processes := processtest.New(client).
 	Respond("git *", processtest.Result{}).
 	PreventStrayProcesses()
 ```

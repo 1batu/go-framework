@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/mail"
 )
 
@@ -72,7 +73,7 @@ type Notifier struct {
 	mailer   *mail.Mailer
 	channels map[string]Channel
 	byType   map[reflect.Type]Channel
-	recorder Recorder
+	recorder *fake.Slot[Recorder]
 	queue    QueueFunc
 
 	connection, onQueue string
@@ -85,9 +86,6 @@ type Options struct {
 	Mailer *mail.Mailer
 	// Channels are the channels that packages add, such as Discord.
 	Channels []Channel
-	// Recorder receives every notification in place of its channels, as
-	// a test's fake does. Nil sends them.
-	Recorder Recorder
 	// Queue pushes a message on a package channel that [Notifier.Queue]
 	// queues. laravel.New sets it. Nil means Queue fails for package
 	// channels.
@@ -101,7 +99,7 @@ func New(options Options) (*Notifier, error) {
 		mailer:   options.Mailer,
 		channels: map[string]Channel{},
 		byType:   map[reflect.Type]Channel{},
-		recorder: options.Recorder,
+		recorder: &fake.Slot[Recorder]{},
 		queue:    options.Queue,
 	}
 	n.channels[mailChannel] = n.newMailChannel()
@@ -124,6 +122,14 @@ func New(options Options) (*Notifier, error) {
 	return n, errors.Join(errs...)
 }
 
+// Fake makes r receive every notification in place of its channels, from
+// now on, once the notifier has built and rendered its messages. It
+// reports false, and changes nothing, when the notifier has a fake
+// already. notificationtest.New calls it.
+func (n *Notifier) Fake(r Recorder) bool {
+	return n.recorder.Set(r)
+}
+
 // Send delivers notification to each notifiable:
 //
 //	err := notifier.Send(ctx, notifications.InvoicePaid{Invoice: invoice}, customer)
@@ -143,9 +149,9 @@ func (n *Notifier) Send[N any](ctx context.Context, notification Notification[N]
 		return err
 	}
 
-	if n.recorder != nil {
+	if recorder, ok := n.recorder.Get(); ok {
 		for _, sent := range outgoing {
-			n.recorder.Record(sent)
+			recorder.Record(sent)
 		}
 
 		return nil
@@ -187,11 +193,11 @@ func (n *Notifier) Queue[N any](ctx context.Context, notification Notification[N
 		return err
 	}
 
-	if n.recorder != nil {
+	if recorder, ok := n.recorder.Get(); ok {
 		return db.AfterCommit(ctx, func(context.Context) error {
 			for _, sent := range outgoing {
 				sent.Queued = true
-				n.recorder.Record(sent)
+				recorder.Record(sent)
 			}
 
 			return nil

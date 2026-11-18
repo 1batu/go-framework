@@ -583,7 +583,7 @@ When you [export traces](tracing.md#traces-across-services), each request and it
 <a name="faking-responses"></a>
 ### Faking responses
 
-Your tests shouldn't wait on another service, or charge a real card. `httpclienttest.New` returns a fake that answers your application's requests and records each one for your assertions, and you give it to `tests.New`. By default, every request gets an empty `200`:
+Your tests shouldn't wait on another service, or charge a real card. `httpclienttest.New` installs a fake in your test's application that answers your application's requests and records each one for your assertions. By default, every request gets an empty `200`:
 
 ```go
 package feature_test
@@ -597,8 +597,8 @@ import (
 )
 
 func TestShowsAGitHubProfile(t *testing.T) {
-	github := httpclienttest.New(t)
-	client := tests.New(t, github)
+	client := tests.New(t)
+	github := httpclienttest.New(client)
 
 	client.Get("/profile").AssertOK()
 
@@ -606,12 +606,12 @@ func TestShowsAGitHubProfile(t *testing.T) {
 }
 ```
 
-Each application has its own fake, so tests that run in parallel never share one. An application takes one fake, so when your test calls several APIs, give one fake a pattern for each, as below. Passing `tests.New` a second fake fails the test. The fake also answers requests that your test sends itself with `client.Context()`, such as by calling a job's `Handle` or a function of your own.
+Each application has its own fake, so tests that run in parallel never share one. An application takes one fake, so when your test calls several APIs, give one fake a pattern for each, as below. A second call to `httpclienttest.New` for the same client fails the test. The fake also answers requests that your test sends itself with `client.Context()`, such as by calling a job's `Handle` or a function of your own.
 
 To fake specific URLs, pass URL patterns to `Respond`. A pattern may match anywhere in the URL, and `*` matches anything. Each request gets the answer of the first pattern that matches it. `httpclienttest.Status`, `Text`, and `JSON` make a response, and `WithStatus`, `WithHeader`, and `WithBody` change it:
 
 ```go
-github := httpclienttest.New(t).
+github := httpclienttest.New(client).
 	Respond("api.github.com/users/*", httpclienttest.JSON(map[string]string{"login": "taylorotwell", "name": "Taylor Otwell"})).
 	Respond("api.stripe.com/*", httpclienttest.JSON(map[string]string{"error": "card_declined"}).WithStatus(402)).
 	Respond("example.com/health", httpclienttest.Status(503)).
@@ -621,15 +621,15 @@ github := httpclienttest.New(t).
 To test what happens when a host can't be reached, use `httpclienttest.FailedConnection()`. Requests that match its pattern fail with a `*httpclient.ConnectionError`:
 
 ```go
-github := httpclienttest.New(t).Respond("api.github.com/*", httpclienttest.FailedConnection())
+github := httpclienttest.New(client).Respond("api.github.com/*", httpclienttest.FailedConnection())
 ```
 
 Faked requests go through the client's hooks and retries as real requests do, but don't wait between retries. A wait they skip still counts toward a [`TotalTimeout`](#retries), so a faked request makes as many attempts as a real one would, and a test of a `Retry-After` that's too long for the total time sees the request give up. A `Retry-After` date is read against your application's clock, so build it from `date.Now(client.Context())` after you [freeze the time](testing.md#time-travel) with `FreezeSecond`, since an HTTP date holds whole seconds. Say your `/api/stock/{sku}` route asks a warehouse for stock with `Retry` and a `TotalTimeout` of a few seconds, and fails when the warehouse doesn't answer:
 
 ```go
 func TestStockGivesUpWhenTheWarehouseIsDownForADay(t *testing.T) {
-	warehouse := httpclienttest.New(t)
-	client := tests.New(t, warehouse).FreezeSecond()
+	client := tests.New(t).FreezeSecond()
+	warehouse := httpclienttest.New(client)
 	tomorrow := date.Now(client.Context()).Add(24 * time.Hour).UTC().Format(http.TimeFormat)
 	warehouse.Respond("warehouse.example.com/*", httpclienttest.Status(503).WithHeader("Retry-After", tomorrow))
 
@@ -648,7 +648,7 @@ func TestStockGivesUpWhenTheWarehouseIsDownForADay(t *testing.T) {
 To give a URL different answers in turn, such as failing twice and then succeeding, use `httpclienttest.NewSequence`. Each request gets the next answer:
 
 ```go
-github := httpclienttest.New(t).Respond("api.github.com/*", httpclienttest.NewSequence(
+github := httpclienttest.New(client).Respond("api.github.com/*", httpclienttest.NewSequence(
 	httpclienttest.FailedConnection(),
 	httpclienttest.Status(503),
 	httpclienttest.JSON(map[string]string{"login": "taylorotwell"}),
@@ -663,7 +663,7 @@ Once a sequence runs out, its requests fail with `httpclient.ErrNotFaked`. To ke
 When the answer depends on the request, use `httpclienttest.AnswerFunc`. Its function receives the request and returns any answer:
 
 ```go
-api := httpclienttest.New(t).Respond("api.example.com/*", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
+api := httpclienttest.New(client).Respond("api.example.com/*", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
 	if req.HasHeader("Authorization", "Bearer secret") {
 		return httpclienttest.Status(200)
 	}
@@ -678,12 +678,12 @@ api := httpclienttest.New(t).Respond("api.example.com/*", httpclienttest.AnswerF
 A fake answers `Stream` as it answers other requests, with the whole body. To fake a stream of server-sent events, give the response a body in the event stream format. This fakes OpenAI's reply for the [chat handler](#server-sent-events):
 
 ```go
-openai := httpclienttest.New(t).Respond("api.openai.com/*", httpclienttest.Text(
+client := tests.New(t)
+httpclienttest.New(client).Respond("api.openai.com/*", httpclienttest.Text(
 	"data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n"+
 		"data: {\"choices\":[{\"delta\":{\"content\":\"lo!\"}}]}\n\n"+
 		"data: [DONE]\n\n",
 ).WithHeader("Content-Type", "text/event-stream"))
-client := tests.New(t, openai)
 
 client.Get("/chat").AssertOK().AssertSee("Hello!")
 ```
@@ -729,7 +729,7 @@ if recorded[0].Response.Status != 500 {
 A request that no pattern matches gets an empty `200`. To make sure your test fakes every request it expects, call `PreventStrayRequests`. A request that no pattern matches then fails with `httpclient.ErrNotFaked`, in an error that names its method and URL:
 
 ```go
-github := httpclienttest.New(t).
+github := httpclienttest.New(client).
 	Respond("api.github.com/*", httpclienttest.JSON(map[string]string{"login": "taylorotwell"})).
 	PreventStrayRequests()
 ```
@@ -740,7 +740,7 @@ To let some requests through to the network, such as requests to a server your t
 server := httptest.NewServer(handler)
 t.Cleanup(server.Close)
 
-github := httpclienttest.New(t).
+github := httpclienttest.New(client).
 	Respond("api.github.com/*", httpclienttest.JSON(map[string]string{"login": "taylorotwell"})).
 	AllowStrayRequests(server.URL + "/*")
 ```

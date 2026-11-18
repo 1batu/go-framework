@@ -214,9 +214,7 @@ func (e OrderShipped) BroadcastOn() []broadcast.Channel {
 }
 
 func TestAFakeRecordsTheBroadcastsOfARequest(t *testing.T) {
-	broadcasts := broadcasttest.New(t)
 	client := laraveltest.New(t, laravel.Options{
-		Broadcast: broadcasts,
 		Routes: laravel.Routes{API: func(route *routing.Router, cfg *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
 				ctx := broadcast.ToOthers(r.Context())
@@ -231,6 +229,7 @@ func TestAFakeRecordsTheBroadcastsOfARequest(t *testing.T) {
 			})
 		}},
 	})
+	broadcasts := broadcasttest.New(client)
 
 	client.WithHeader("X-Socket-ID", "111.222").PostJSON("/api/ship", nil).AssertNoContent()
 
@@ -278,10 +277,9 @@ var errReverbDown = errors.New("reverb is down")
 func (failing) Publish(context.Context, broadcast.Message) error { return errReverbDown }
 
 func TestADispatchedEventBroadcastsBeforeItsListenersRun(t *testing.T) {
-	broadcasts := broadcasttest.New(t)
 	var seen []int
+	var broadcasts *broadcasttest.Fake
 	client := laraveltest.New(t, laravel.Options{
-		Broadcast: broadcasts,
 		Listeners: []laravel.Listener{
 			laravel.Listen(func(_ context.Context, e OrderShipped) error {
 				seen = append(seen, len(broadcasts.Broadcasts()))
@@ -297,6 +295,7 @@ func TestADispatchedEventBroadcastsBeforeItsListenersRun(t *testing.T) {
 			})
 		}},
 	})
+	broadcasts = broadcasttest.New(client)
 
 	client.WithHeader("X-Socket-ID", "111.222").PostJSON("/api/ship", nil).AssertNoContent()
 
@@ -310,9 +309,8 @@ func TestAFailedBroadcastDoesntStopTheListeners(t *testing.T) {
 	errWarehouse := errors.New("the warehouse is closed")
 	ran := 0
 	options := laravel.Options{
-		Broadcast: failing{},
-		Drivers:   []db.Driver{sqlite.Driver},
-		Config:    laraveltest.Config(),
+		Drivers: []db.Driver{sqlite.Driver},
+		Config:  laraveltest.Config(),
 		Listeners: []laravel.Listener{
 			laravel.Listen(func(_ context.Context, e OrderShipped) error {
 				ran++
@@ -339,6 +337,7 @@ func TestAFailedBroadcastDoesntStopTheListeners(t *testing.T) {
 	}
 	options.Config.Database.URL = "sqlite::memory:"
 	client := laraveltest.New(t, options)
+	broadcast.From(client.Context()).Fake(failing{})
 
 	client.PostJSON("/api/ship", nil).AssertOK().AssertJSON(map[string]bool{"broadcast": true, "listener": true, "after the commit": true}).
 		AssertReported(errReverbDown)
@@ -348,12 +347,11 @@ func TestAFailedBroadcastDoesntStopTheListeners(t *testing.T) {
 }
 
 func TestAnEventDispatchedInATransactionBroadcastsAtTheCommit(t *testing.T) {
-	broadcasts := broadcasttest.New(t)
+	var broadcasts *broadcasttest.Fake
 	var during []int
 	options := laravel.Options{
-		Broadcast: broadcasts,
-		Drivers:   []db.Driver{sqlite.Driver},
-		Config:    laraveltest.Config(),
+		Drivers: []db.Driver{sqlite.Driver},
+		Config:  laraveltest.Config(),
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
 				before := len(broadcasts.Broadcasts())
@@ -376,6 +374,7 @@ func TestAnEventDispatchedInATransactionBroadcastsAtTheCommit(t *testing.T) {
 	}
 	options.Config.Database.URL = "sqlite::memory:"
 	client := laraveltest.New(t, options)
+	broadcasts = broadcasttest.New(client)
 
 	client.PostJSON("/api/ship", map[string]any{"id": 42}).AssertNoContent()
 	client.PostJSON("/api/ship", map[string]any{"id": 7, "roll_back": true}).AssertStatus(http.StatusConflict)
@@ -389,18 +388,15 @@ func TestAnEventDispatchedInATransactionBroadcastsAtTheCommit(t *testing.T) {
 }
 
 func TestAFakedEventDoesntBroadcast(t *testing.T) {
-	broadcasts := broadcasttest.New(t)
-	options := laravel.Options{
-		Broadcast: broadcasts,
+	client := laraveltest.New(t, laravel.Options{
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
 				return web.Fail(event.Dispatch(r, OrderShipped{OrderID: 42}))
 			})
 		}},
-	}
-	events := eventtest.New(t)
-	events.Install(t, &options)
-	client := laraveltest.New(t, options)
+	})
+	broadcasts := broadcasttest.New(client)
+	events := eventtest.New(client)
 
 	client.PostJSON("/api/ship", nil)
 
@@ -409,13 +405,12 @@ func TestAFakedEventDoesntBroadcast(t *testing.T) {
 }
 
 func TestBroadcastFunctionsReachTheApplicationOfTheirContext(t *testing.T) {
-	broadcasts := broadcasttest.New(t)
 	client := laraveltest.New(t, laravel.Options{
-		Broadcast: broadcasts,
 		Commands: []laravel.Command{dispatchCommand(func(ctx context.Context) error {
 			return broadcast.SendNow(ctx, broadcast.Private("exports.1"), "export.done", map[string]int{"percent": 100})
 		})},
 	})
+	broadcasts := broadcasttest.New(client)
 	ctx := client.Context()
 
 	client.Command("dispatch:check").AssertSuccessful()
@@ -454,12 +449,10 @@ func (InvoicePaid) BroadcastOn() []broadcast.Channel {
 func (InvoicePaid) BroadcastQueue() (string, string) { return "", "invoices" }
 
 func TestABroadcastQueuesUnlessItPublishesNow(t *testing.T) {
-	broadcasts := broadcasttest.New(t)
 	cfg := laraveltest.Config()
 	cfg.Broadcasting.QueueConnection, cfg.Broadcasting.Queue = "sync", "broadcasts"
 	client := laraveltest.New(t, laravel.Options{
-		Config:    cfg,
-		Broadcast: broadcasts,
+		Config: cfg,
 		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
 			route.Post("/ship", func(r *web.Request) *web.Response {
 				ctx := r.Context()
@@ -479,6 +472,7 @@ func TestABroadcastQueuesUnlessItPublishesNow(t *testing.T) {
 			})
 		}},
 	})
+	broadcasts := broadcasttest.New(client)
 
 	client.PostJSON("/api/ship", nil).AssertNoContent()
 
@@ -534,9 +528,8 @@ func TestAWorkerPublishesAQueuedBroadcastAndRetriesIt(t *testing.T) {
 		cfg.Queue.Failed.Table = "apptest_failed_jobs"
 		cfg.Queue.Batches = config.JobBatches{Table: "apptest_job_batches", JobsTable: "apptest_job_batch_jobs"}
 		reverb := &flaky{failures: 1}
-		options := queueOptions(cfg)
-		options.Broadcast = reverb
-		client := laraveltest.New(t, options)
+		client := laraveltest.New(t, queueOptions(cfg))
+		broadcast.From(client.Context()).Fake(reverb)
 
 		ctx := broadcast.ExceptSocket(client.Context(), "111.222")
 		if err := event.Dispatch(ctx, OrderShipped{OrderID: 42, Note: "fragile"}); err != nil {

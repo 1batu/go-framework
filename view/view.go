@@ -341,6 +341,16 @@ func headTags(ctx context.Context, title []string) (template.HTML, error) {
 	return template.HTML(tags), err
 }
 
+// logger returns the logger of ctx's application, which logs to the test in
+// a test, or the default logger outside an application.
+func logger(ctx context.Context) *slog.Logger {
+	if app, ok := scope.Find[interface{ Logger() *slog.Logger }](ctx); ok {
+		return app.Logger()
+	}
+
+	return slog.Default()
+}
+
 // viteTags renders the tags that load Vite entry points. Without a build, it
 // renders a comment and logs a warning, so pages still render, as in tests.
 // While the development server runs in debug mode, the page also reloads
@@ -349,7 +359,7 @@ func viteTags(ctx context.Context, entries []string) (template.HTML, error) {
 	assets := vite.From(ctx)
 	tags, err := assets.Tags(entries...)
 	if errors.Is(err, vite.ErrNoManifest) {
-		slog.WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
+		logger(ctx).WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
 		tags = "<!-- Vite manifest not found -->"
 	} else if err != nil {
 		return "", err
@@ -367,7 +377,7 @@ func viteTags(ctx context.Context, entries []string) (template.HTML, error) {
 func viteAsset(ctx context.Context, path string) (string, error) {
 	url, err := vite.From(ctx).Asset(path)
 	if errors.Is(err, vite.ErrNoManifest) {
-		slog.WarnContext(ctx, "Vite has no build, so the asset has no URL: run npm run build, or npm run dev", "asset", path, "error", err)
+		logger(ctx).WarnContext(ctx, "Vite has no build, so the asset has no URL: run npm run build, or npm run dev", "asset", path, "error", err)
 
 		return "", nil
 	}

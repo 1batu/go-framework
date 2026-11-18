@@ -136,8 +136,8 @@ func TestAQueuedEmailFailsForGoodOnlyWhenTheProviderRejectsItForGood(t *testing.
 func TestTheMailFakeRecordsQueuedEmailWithWhereItWent(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Mail.Queue = "mail"
-	fake := mailtest.New(t)
-	client := laraveltest.New(t, laravel.Options{Config: cfg, Mail: fake})
+	client := laraveltest.New(t, laravel.Options{Config: cfg})
+	fake := mailtest.New(client)
 	ctx := client.Context()
 	mailer := mail.To(mail.Address{Email: "taylor@laravel.com"})
 
@@ -172,8 +172,8 @@ func TestTheMailFakeRecordsQueuedEmailThroughTheFailoverMailer(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Mail.Mailer = "failover"
 	cfg.Mail.Failover = []string{"resend", "ses"}
-	fake := mailtest.New(t)
-	client := laraveltest.New(t, laravel.Options{Config: cfg, Mail: fake})
+	client := laraveltest.New(t, laravel.Options{Config: cfg})
+	fake := mailtest.New(client)
 
 	if err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Queue(client.Context(), orderShipped{Order: 42}); err != nil {
 		t.Fatal(err)
@@ -190,8 +190,8 @@ func (j welcomeJob) Handle(ctx context.Context) error {
 }
 
 func TestMailIsSentFromAJobAndATestsContext(t *testing.T) {
-	fake := mailtest.New(t)
-	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Jobs: []any{welcomeJob{}}}, fake)
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config(), Jobs: []any{welcomeJob{}}})
+	fake := mailtest.New(client)
 
 	client.Attempt(welcomeJob{Email: "taylor@laravel.com"}).AssertSucceeded()
 	if err := mail.To(mail.Address{Email: "abigail@laravel.com"}).Queue(client.Context(), orderShipped{Order: 8}); err != nil {

@@ -26,6 +26,7 @@ import (
 	"sync"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/internal/scope"
 )
 
@@ -88,7 +89,7 @@ func (l Listener) receives(t reflect.Type) bool {
 }
 
 // A Fake takes the place of the listeners of the events it records, in
-// tests. eventtest.Fake returns one.
+// tests. eventtest.New installs one with [Dispatcher.Fake].
 type Fake interface {
 	// Records reports whether the fake records events of this one's type.
 	// Events it doesn't record run their listeners.
@@ -105,16 +106,22 @@ type Dispatcher struct {
 
 type listeners struct {
 	all  []Listener
-	fake Fake
+	fake fake.Slot[Fake]
 	// byType holds each event type's listeners, in registration order,
 	// once an event of the type has been dispatched.
 	byType sync.Map
 }
 
-// New returns a dispatcher with these listeners. A non-nil fake records
-// the events it selects in place of running their listeners.
-func New(all []Listener, fake Fake) *Dispatcher {
-	return &Dispatcher{listeners: &listeners{all: all, fake: fake}}
+// New returns a dispatcher with these listeners.
+func New(all []Listener) *Dispatcher {
+	return &Dispatcher{listeners: &listeners{all: all}}
+}
+
+// Fake makes f record the events it selects, in place of running their
+// listeners, from now on. It reports false, and changes nothing, when the
+// dispatcher has a fake already. eventtest.New calls it.
+func (d *Dispatcher) Fake(f Fake) bool {
+	return d.fake.Set(f)
 }
 
 // Dispatch dispatches event to the listeners of the application that ctx
@@ -172,9 +179,9 @@ func (d *Dispatcher) Dispatch(ctx context.Context, event any) error {
 		panic("event: Dispatch needs an event, such as OrderPlaced{OrderID: 42}, but got nil")
 	}
 
-	if d.fake != nil && d.fake.Records(event) {
+	if f, ok := d.fake.Get(); ok && f.Records(event) {
 		return db.AfterCommit(ctx, func(context.Context) error {
-			d.fake.Record(event)
+			f.Record(event)
 			return nil
 		})
 	}
@@ -211,7 +218,9 @@ func (d *Dispatcher) HasListeners(ctx context.Context, event any) bool {
 		return false
 	}
 
-	return (d.fake != nil && d.fake.Records(event)) || len(d.of(reflect.TypeOf(event))) > 0
+	f, ok := d.fake.Get()
+
+	return (ok && f.Records(event)) || len(d.of(reflect.TypeOf(event))) > 0
 }
 
 func (d *Dispatcher) run(ctx context.Context, listeners []Listener, event any) error {

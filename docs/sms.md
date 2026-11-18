@@ -140,12 +140,12 @@ The job holds the message encrypted with your application key, so you may queue 
 <a name="testing"></a>
 ## Testing
 
-You don't want your test suite texting real phones. An `smstest.Fake` records messages instead of sending them, and checks each one as a real send would, so an invalid number still fails the test. Make one with `smstest.New`, and give it to `tests.New`:
+You don't want your test suite texting real phones. An `smstest.Fake` records messages instead of sending them, and checks each one as a real send would, so an invalid number still fails the test. Build the client, then pass it to `smstest.New`, which installs the fake in the client's application:
 
 ```go
 func TestCustomersHearWhenTheirOrderShips(t *testing.T) {
-	texts := smstest.New(t)
-	client := tests.New(t, laraveltest.RefreshDatabase, texts)
+	client := tests.New(t)
+	texts := smstest.New(client)
 
 	// Create the customer and their order...
 

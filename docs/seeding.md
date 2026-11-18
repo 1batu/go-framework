@@ -254,13 +254,11 @@ package feature_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
-
 	"app/tests"
 )
 
 func TestTheCatalogListsTheProducts(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 
 	client.Seed("products").Get("/products").AssertOK()
 	client.AssertDatabaseCount("products", 50)

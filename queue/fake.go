@@ -14,6 +14,13 @@ type Recorder interface {
 	RecordBatch(batch Batched)
 }
 
+// Fake makes r record the jobs it selects, and every batch, in place of
+// pushing them, from now on. It reports false, and changes nothing, when
+// the queue has a fake already. queuetest.New calls it.
+func (q *Queue) Fake(r Recorder) bool {
+	return q.shared.fake.Set(r)
+}
+
 // Pushed is a job that a [Recorder] recorded.
 type Pushed struct {
 	ID JobID
@@ -46,8 +53,8 @@ type Batched struct {
 // recorded hands the job to the fake, and reports whether the fake took
 // it.
 func (q *Queue) recorded(p *payload, value any, connection, queue string, delay time.Duration) bool {
-	fake := q.shared.cfg.Fake
-	if fake == nil || !fake.Records(value) {
+	fake, ok := q.shared.fake.Get()
+	if !ok || !fake.Records(value) {
 		return false
 	}
 	job, err := q.readBack(p.Job, p.Data, value)

@@ -13,12 +13,12 @@ import (
 	"github.com/laravel/go-framework/slack"
 )
 
-func distributed(t *testing.T, with ...laraveltest.Option) *laraveltest.Client {
+func distributed(t *testing.T) *laraveltest.Client {
 	cfg := laraveltest.Config()
 	cfg.Slack.ClientID = "123.456"
 	cfg.Slack.ClientSecret = "client-secret"
 
-	return laraveltest.New(t, laravel.Options{Config: cfg}, with...)
+	return laraveltest.New(t, laravel.Options{Config: cfg})
 }
 
 func TestTheAuthorizeURLAsksForTheBotScopesWithTheState(t *testing.T) {
@@ -36,7 +36,8 @@ func TestTheAuthorizeURLAsksForTheBotScopesWithTheState(t *testing.T) {
 }
 
 func TestInstallTradesTheCodeForTheWorkspacesBotToken(t *testing.T) {
-	api := httpclienttest.New(t).Respond("slack.com/api/oauth.v2.access", httpclienttest.JSON(map[string]any{
+	client := distributed(t)
+	api := httpclienttest.New(client).Respond("slack.com/api/oauth.v2.access", httpclienttest.JSON(map[string]any{
 		"ok":           true,
 		"access_token": "xoxb-installed",
 		"scope":        "chat:write,incoming-webhook",
@@ -46,7 +47,6 @@ func TestInstallTradesTheCodeForTheWorkspacesBotToken(t *testing.T) {
 			"channel_id": "C0123", "channel": "#deploys", "url": "https://hooks.slack.com/services/T0/B0/X",
 		},
 	}))
-	client := distributed(t, api)
 
 	installation, err := slack.Install(client.Context(), "code-1")
 	if err != nil {
@@ -79,7 +79,8 @@ func TestInstallReportsSlacksRefusal(t *testing.T) {
 		{httpclienttest.JSON(map[string]any{"ok": false, "error": "invalid_code"}), "invalid_code"},
 		{httpclienttest.Status(503), ""},
 	} {
-		client := distributed(t, httpclienttest.New(t).Respond("slack.com/*", c.answer))
+		client := distributed(t)
+		httpclienttest.New(client).Respond("slack.com/*", c.answer)
 
 		installation, err := slack.Install(client.Context(), "used")
 
@@ -91,8 +92,8 @@ func TestInstallReportsSlacksRefusal(t *testing.T) {
 }
 
 func TestInstallNeedsTheAppsCredentials(t *testing.T) {
-	api := httpclienttest.New(t)
-	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}, api)
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()})
+	api := httpclienttest.New(client)
 
 	if _, err := slack.Install(client.Context(), "code-1"); err == nil {
 		t.Error("Install succeeded without SLACK_CLIENT_ID and SLACK_CLIENT_SECRET")

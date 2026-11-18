@@ -414,7 +414,7 @@ func SendWelcomeEmail(ctx context.Context, e model.Created[models.User]) error {
 <a name="testing-events"></a>
 ## Testing events
 
-When you test code that dispatches an event, you usually want to check that it dispatched the right event, and test the listeners on their own. `eventtest.New` returns a fake that records the application's events instead of running their listeners. Give it to `tests.New` when you build the client, then make assertions on the fake. This test places an order through your `/orders` route:
+When you test code that dispatches an event, you usually want to check that it dispatched the right event, and test the listeners on their own. `eventtest.New` installs a fake in your test's application that records its events instead of running their listeners. Build the client, pass it to `eventtest.New`, then make assertions on the fake. This test places an order through your `/orders` route:
 
 ```go
 package feature_test
@@ -423,15 +423,14 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/eventtest"
-	"github.com/laravel/go-framework/laraveltest"
 
 	"app/events"
 	"app/tests"
 )
 
 func TestPlacingAnOrderDispatchesAnEvent(t *testing.T) {
-	dispatched := eventtest.New(t)
-	client := tests.New(t, laraveltest.RefreshDatabase, dispatched)
+	client := tests.New(t)
+	dispatched := eventtest.New(client)
 
 	client.PostJSON("/api/orders", map[string]any{"email": "taylor@example.com", "total": 2500}).AssertStatus(201)
 
@@ -447,16 +446,28 @@ func TestPlacingAnOrderDispatchesAnEvent(t *testing.T) {
 
 The fake records model events too, so `dispatched.AssertDispatched[model.Created[models.User]]()` checks that a user was created. Inside a transaction, the fake records an event once the transaction commits, so an event that rolled back isn't recorded.
 
+The fake also records the `model.Created` events of the rows your test creates with a [factory](factories.md). If you'd rather assert only on what the request dispatched, such as with `AssertNothingDispatched`, create the rows before you install the fake:
+
+```go
+client := tests.New(t)
+user := client.Create(factories.User)
+dispatched := eventtest.New(client)
+
+client.ActingAs(&user).Post("/orders", url.Values{"total": {"0"}}).AssertInvalid("total")
+
+dispatched.AssertNothingDispatched()
+```
+
 <a name="faking-selected-events"></a>
 ### Faking selected events
 
 To fake only some events, name them with `eventtest.Only`. Other events run their listeners, and the fake doesn't record them:
 
 ```go
-dispatched := eventtest.New(t, eventtest.Only(events.OrderPlaced{}, events.OrderCancelled{}))
+dispatched := eventtest.New(client, eventtest.Only(events.OrderPlaced{}, events.OrderCancelled{}))
 ```
 
-To fake every event except some, use `eventtest.Except`, as in `eventtest.New(t, eventtest.Except(events.OrderShipped{}))`.
+To fake every event except some, use `eventtest.Except`, as in `eventtest.New(client, eventtest.Except(events.OrderShipped{}))`.
 
 <a name="testing-a-listener"></a>
 ### Testing a listener
@@ -465,7 +476,7 @@ A listener is a function, so a test calls it with an event. Pass it `client.Cont
 
 ```go
 func TestReservingStock(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 
 	if err := listeners.ReserveStock(client.Context(), events.OrderPlaced{OrderID: 42}); err != nil {
 		t.Fatal(err)
@@ -484,8 +495,8 @@ A queued listener pushes a job, so check it with the [queue fake](queues.md#faki
 
 ```go
 func TestPlacingAnOrderQueuesTheReceipt(t *testing.T) {
-	queued := queuetest.New(t)
-	client := tests.New(t, laraveltest.RefreshDatabase, queued)
+	client := tests.New(t)
+	queued := queuetest.New(client)
 
 	client.PostJSON("/api/orders", map[string]any{"email": "taylor@example.com", "total": 2500}).AssertStatus(201)
 

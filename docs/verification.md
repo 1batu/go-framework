@@ -186,7 +186,6 @@ import (
 	"testing"
 
 	"github.com/laravel/go-framework/auth"
-	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/mailtest"
 
 	"app/database/factories"
@@ -194,7 +193,7 @@ import (
 )
 
 func TestOnlyVerifiedUsersSeeBilling(t *testing.T) {
-	client := tests.New(t, laraveltest.RefreshDatabase)
+	client := tests.New(t)
 	verified := client.Create(factories.User)
 	unverified := client.Create(factories.User, factories.Unverified)
 
@@ -203,8 +202,8 @@ func TestOnlyVerifiedUsersSeeBilling(t *testing.T) {
 }
 
 func TestUsersVerifyTheirEmailFromTheLink(t *testing.T) {
-	emails := mailtest.New(t)
-	client := tests.New(t, laraveltest.RefreshDatabase, emails)
+	client := tests.New(t)
+	emails := mailtest.New(client)
 	user := client.Create(factories.User, factories.Unverified)
 
 	client.ActingAs(&user).Post("/email/verification-notification", nil)

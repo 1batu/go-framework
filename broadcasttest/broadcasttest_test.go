@@ -5,8 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/broadcast"
 	"github.com/laravel/go-framework/broadcasttest"
+	"github.com/laravel/go-framework/laraveltest"
 )
 
 // recorder keeps a test's failures instead of failing it.
@@ -37,9 +39,9 @@ func (OrderCancelled) BroadcastOn() []broadcast.Channel {
 
 func TestAssertionsPassForWhatWasBroadcastAndFailOtherwise(t *testing.T) {
 	r := &recorder{TB: t}
-	broadcasts := broadcasttest.New(r)
-	b := &broadcast.Broadcaster{Default: "reverb", Connections: map[string]broadcast.Connection{"reverb": broadcast.Discard{}}, Fake: broadcasts}
-	if err := b.Event(t.Context(), OrderShipped{OrderID: 42}); err != nil {
+	client := laraveltest.New(r, laravel.Options{})
+	broadcasts := broadcasttest.New(client)
+	if err := broadcast.From(client.Context()).Event(client.Context(), OrderShipped{OrderID: 42}); err != nil {
 		t.Fatal(err)
 	}
 
