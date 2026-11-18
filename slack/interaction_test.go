@@ -206,6 +206,35 @@ func TestTheFakeRecordsAnActionsResponsesInPlaceOfPostingThem(t *testing.T) {
 	api.AssertNothingSent()
 }
 
+// refunds is a package whose messages have a Refund button.
+type refunds struct{}
+
+func (refunds) Register(app *laravel.Registrar) error {
+	app.SlackActions(refund{})
+
+	return nil
+}
+
+func TestAPackagesActionsRunWhenClicked(t *testing.T) {
+	api := httpclienttest.New(t).Respond("hooks.slack.com/actions/*", slackAccepts)
+	cfg := laraveltest.Config()
+	cfg.Slack.SigningSecret = secret
+	client := laraveltest.New(t, laravel.Options{
+		Config:   cfg,
+		Packages: []laravel.Package{refunds{}},
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Handle("POST /slack/interactions", slack.Interactions)
+		}},
+	}, api)
+	button := map[string]any{"type": "button", "action_id": "github.com/laravel/go-framework/slack_test.refund#0"}
+
+	client.Do(signed(clicked(button, map[string]any{"value": `{"invoice":7}`}), 0, secret)).AssertOK()
+
+	api.AssertSent(func(req *httpclienttest.Request) bool {
+		return req.Data()["text"] == "Invoice #7 refunded by <@U777>"
+	})
+}
+
 func TestInteractionsSlackDidntSignJustNowAreRefused(t *testing.T) {
 	api := httpclienttest.New(t).PreventStrayRequests()
 	client := interactive(t, api)

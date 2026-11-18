@@ -264,6 +264,8 @@ List a value of each action type in your application's options, in `bootstrap/ap
 SlackActions: []slack.Action{actions.Refund{}},
 ```
 
+A [package](packages.md) adds its actions with `app.SlackActions` in its `Register` method.
+
 Put the action in a button, and Slack sends it back with each click:
 
 ```go
