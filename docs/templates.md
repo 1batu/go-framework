@@ -574,6 +574,12 @@ ViewFuncs: func(ctx context.Context) template.FuncMap {
 
 A function of yours with the same name as one of Laravel's replaces it in your views.
 
+Templates pass a value to a function as it is, without converting it. A function that takes a `string` fails on a named string type, such as a `Status` of `type Status string`, with "wrong type for value; expected string". Take `any` and format the value with `fmt.Sprint`, or take your own type:
+
+```go
+"title": func(value any) string { return str.Headline(fmt.Sprint(value)) },
+```
+
 <a name="catching-mistakes"></a>
 ## Catching mistakes
 
