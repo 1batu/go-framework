@@ -208,7 +208,7 @@ Some messages ask for a response, such as a payment alert with a **Refund** butt
 
 `slack.Interactions` is a standard `http.Handler`, so it reads the request's body itself and checks its signature against the exact bytes Slack sent. It answers a request that Slack didn't sign, or whose timestamp is more than five minutes from the server's clock, with a `401`, and answers every request with a `500` until `SLACK_SIGNING_SECRET` is set.
 
-Slack waits only three seconds for an answer, so `slack.Interactions` queues each action and answers straight away. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development, which runs each action during the request.
+Slack waits only three seconds for an answer, so `slack.Interactions` queues each action and answers straight away. Each click becomes a `laravel.slack.action` job on the queue's default connection and queue, encrypted with your application key, since it holds the URL that answers the click. [Run a queue worker](queues.md#running-the-worker) that works that queue, or set `QUEUE_CONNECTION=sync` in development, which runs each action during the request.
 
 <a name="writing-actions"></a>
 ### Writing actions
@@ -488,7 +488,7 @@ func TestOnlyAdminsCanRefundInvoices(t *testing.T) {
 }
 ```
 
-To test the route that receives clicks, send it the request that Slack sends: a form whose `payload` field holds the [`block_actions` payload](https://docs.slack.dev/reference/interaction-payloads/block_actions-payload) as JSON. Read the element's `action_id` and `value` from the message's JSON, as the HTTP client fake records it. Sign the request as Slack does: set `X-Slack-Request-Timestamp` to the time in Unix seconds, and `X-Slack-Signature` to `v0=` and the hex HMAC-SHA256 of `v0:`, the timestamp, `:`, and the body, keyed with your signing secret. Build it with `httptest.NewRequest`, and send it with [`client.Do`](testing.md#making-requests). Tests run actions on the `sync` queue, so the action has run by the time the response arrives.
+To test the route that receives clicks, send it the request that Slack sends: a form whose `payload` field holds the [`block_actions` payload](https://docs.slack.dev/reference/interaction-payloads/block_actions-payload) as JSON. Read the element's `action_id` and `value` from the message's JSON, as the HTTP client fake records it. Sign the request as Slack does: set `X-Slack-Request-Timestamp` to the time in Unix seconds, and `X-Slack-Signature` to `v0=` and the hex HMAC-SHA256 of `v0:`, the timestamp, `:`, and the body, keyed with your signing secret. Build it with `httptest.NewRequest`, and send it with [`client.Do`](testing.md#making-requests). Tests run actions on the `sync` queue, so the action has run by the time the response arrives. The [queue fake](queues.md#testing) records the click's job without running it, so your action doesn't run. To test what an action does alongside the queue fake, call its `Handle`.
 
 The [notification fake](notifications.md#testing) records Slack messages with the rest of each notification too, and `notificationtest.Message[slack.Message](sent)` returns the message that was built, with `false` when the notifiable received none. To check the JSON that Slack receives, fake the [HTTP client](http-client.md#testing) instead, and read the body of the request to `slack.com/api/chat.postMessage`.
 
