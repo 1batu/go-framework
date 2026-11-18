@@ -1284,11 +1284,19 @@ func TestVerboseOptionsCount(t *testing.T) {
 		{[]string{"-vv"}, console.VeryVerbose},
 		{[]string{"-vvv"}, console.Debug},
 		{[]string{"-vv", "-vv"}, console.Debug},
+		{[]string{"--verbose=2"}, console.VeryVerbose},
+		{[]string{"-v=3"}, console.Debug},
+		{[]string{"--verbose=0"}, console.Normal},
 	} {
 		stdout, _, err := runCommand(t, app, append([]string{"level"}, test.args...)...)
 		if err != nil || stdout != fmt.Sprintf("%d\n", test.want) {
 			t.Errorf("level %v printed %q with error %v, want %d", test.args, stdout, err, test.want)
 		}
+	}
+
+	_, _, err = runCommand(t, app, "level", "--verbose=5")
+	if err == nil || !strings.Contains(err.Error(), "a level from 0 to 3") {
+		t.Errorf("level --verbose=5 failed with %v, want an error naming the levels", err)
 	}
 }
 

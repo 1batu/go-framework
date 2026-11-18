@@ -352,7 +352,7 @@ A color may be an ANSI name such as `red` or `bright-blue`, a Tailwind CSS shade
 <a name="quiet-and-verbose-output"></a>
 ### Quiet and verbose output
 
-Every command accepts `-q`, or `--quiet`, which hides everything but `c.Error` and the command's failure. It also accepts `-v`, or `--verbose`, for more detail, and `-vv` and `-vvv` for more still:
+Every command accepts `-q`, or `--quiet`, which hides everything but `c.Error` and the command's failure. It also accepts `-v`, or `--verbose`, for more detail, and `-vv` and `-vvv` for more still. `--verbose=2` and `--verbose=3` set the level directly, which helps when a script builds the command:
 
 ```shell
 go run . users:import -v

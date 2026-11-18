@@ -321,13 +321,23 @@ type counterFlag struct {
 func (f counterFlag) String() string   { return "" }
 func (f counterFlag) IsBoolFlag() bool { return true }
 
+// Set counts a bare or true option by the flag's step, and takes a number,
+// as in --verbose=2, as the level itself.
 func (f counterFlag) Set(value string) error {
-	given, err := strconv.ParseBool(value)
-	if given {
-		*f.n += counter(f.step)
-	}
+	if given, err := strconv.ParseBool(value); err == nil {
+		if given {
+			*f.n += counter(f.step)
+		}
 
-	return err
+		return nil
+	}
+	level, err := strconv.Atoi(value)
+	if err != nil || level < 0 || level > 3 {
+		return errors.New("give no value, or a level from 0 to 3")
+	}
+	*f.n = counter(level)
+
+	return nil
 }
 
 // global are the names of the options every command accepts, which help
