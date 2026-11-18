@@ -2,9 +2,10 @@
 // messages it shows while it works, and the questions it asks.
 //
 // A command writes its results with [Console.Line] and [Console.Table],
-// which go to standard output, so they stay clean when you pipe them to
-// another program. Messages such as [Console.Info] and [Console.Warn] go to
-// standard error, each with a colored marker:
+// and messages such as [Console.Info] and [Console.Success], each with a
+// colored marker, to standard output. Warnings and errors, from
+// [Console.Warn] and [Console.Error], go to standard error, so a script
+// that runs the command sees problems apart from its output:
 //
 //	func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
 //		c.Info("Deleting stale drafts...")
@@ -72,17 +73,18 @@ type Console struct {
 	stdout, stderr io.Writer
 	// colors are the colors each stream shows.
 	colors struct{ stdout, stderr terminal.Colors }
-	// marks says whether messages show their markers. A terminal shows
-	// them under NO_COLOR too, uncolored.
-	marks bool
+	// marks says whether messages on each stream show their markers. A
+	// terminal shows them under NO_COLOR too, uncolored.
+	marks struct{ stdout, stderr bool }
 	// lines reads Input a line at a time.
 	lines *bufio.Reader
 	// board is the display that's redrawing in place, if any.
 	board atomic.Pointer[board]
 }
 
-// New returns a console that writes results to stdout and messages to
-// stderr, and reads answers to its prompts from stdin.
+// New returns a console that writes results and messages to stdout,
+// warnings, errors, and prompts to stderr, and reads answers to its
+// prompts from stdin.
 //
 // A stdin that is a file but not a terminal, such as a pipe from a deploy
 // script, leaves Input nil, so nobody is asked. When stdin has a method
@@ -93,8 +95,9 @@ func New(stdin io.Reader, stdout, stderr io.Writer) *Console {
 		Input:  stdin,
 		stdout: stdout,
 		stderr: stderr,
-		marks:  terminal.IsTerminal(stderr) && os.Getenv("TERM") != "dumb",
 	}
+	c.marks.stdout = terminal.IsTerminal(stdout) && os.Getenv("TERM") != "dumb"
+	c.marks.stderr = terminal.IsTerminal(stderr) && os.Getenv("TERM") != "dumb"
 	if file, ok := stdin.(*os.File); ok && !answerable(file) {
 		c.Input = nil
 	}
@@ -120,7 +123,7 @@ func answerable(f *os.File) bool {
 	return err != nil || !os.SameFile(info, null)
 }
 
-// Stdout returns the stream that results go to, for code that writes to an
+// Stdout returns the stream that results and messages go to, for code that writes to an
 // [io.Writer], such as an encoding/csv writer. Under -q it discards what it
 // receives.
 func (c *Console) Stdout() io.Writer {
@@ -131,7 +134,7 @@ func (c *Console) Stdout() io.Writer {
 	return c.stdout
 }
 
-// Stderr returns the stream that messages go to. Under -q it discards what
+// Stderr returns the stream that warnings go to. Under -q it discards what
 // it receives.
 func (c *Console) Stderr() io.Writer {
 	if c.Verbosity == Quiet {
@@ -164,43 +167,45 @@ func (c *Console) Table(headers []string, rows [][]string) {
 	c.above(func() { io.WriteString(c.Stdout(), terminal.Table(columns, rows, c.colors.stdout)) })
 }
 
-// Info writes a neutral message to standard error, marked with ●.
+// Info writes a neutral message to standard output, marked with ●.
 func (c *Console) Info(message string) { c.message("●", terminal.Info, message) }
 
-// Success writes that the work is done to standard error, marked with ◆.
+// Success writes that the work is done to standard output, marked with ◆.
 func (c *Console) Success(message string) { c.message("◆", terminal.Success, message) }
 
-// Step writes that a step is under way to standard error, marked with ◇.
+// Step writes that a step is under way to standard output, marked with ◇.
 func (c *Console) Step(message string) { c.message("◇", terminal.Success, message) }
 
 // Warn writes a warning to standard error, marked with ▲.
-func (c *Console) Warn(message string) { c.message("▲", terminal.Warning, message) }
+func (c *Console) Warn(message string) {
+	c.write(c.Stderr(), c.colors.stderr, c.marks.stderr, "▲", terminal.Warning, message)
+}
 
 // Error writes a failure to standard error, marked with ■. Unlike the other
 // messages, it shows under -q.
 func (c *Console) Error(message string) {
-	c.write(c.stderr, "■", terminal.Error, message)
+	c.write(c.stderr, c.colors.stderr, c.marks.stderr, "■", terminal.Error, message)
 }
 
-// Note writes a titled message to standard error: the title, marked with
+// Note writes a titled message to standard output: the title, marked with
 // ● as [Console.Info] marks it, and the body under it, such as the next
 // steps after an install.
 func (c *Console) Note(title, body string) { c.Info(title + "\n" + body) }
 
-// Verbose writes a detail to standard error that only -v and higher show,
+// Verbose writes a detail to standard output that only -v and higher show,
 // such as each file an import reads.
 func (c *Console) Verbose(message string) { c.detail(Verbose, message) }
 
-// VeryVerbose writes a detail to standard error that only -vv and higher
+// VeryVerbose writes a detail to standard output that only -vv and higher
 // show.
 func (c *Console) VeryVerbose(message string) { c.detail(VeryVerbose, message) }
 
-// Debug writes a detail to standard error that only -vvv shows.
+// Debug writes a detail to standard output that only -vvv shows.
 func (c *Console) Debug(message string) { c.detail(Debug, message) }
 
 func (c *Console) detail(level Verbosity, message string) {
 	if c.Verbosity >= level {
-		c.above(func() { io.WriteString(c.stderr, terminal.Muted.Paint(message, c.colors.stderr)+"\n") })
+		c.above(func() { io.WriteString(c.stdout, terminal.Muted.Paint(message, c.colors.stdout)+"\n") })
 	}
 }
 
@@ -239,14 +244,15 @@ func (c *Console) VeryVerbosef(format string, args ...any) {
 func (c *Console) Debugf(format string, args ...any) { c.Debug(fmt.Sprintf(format, args...)) }
 
 func (c *Console) message(marker string, tone terminal.Tone, message string) {
-	c.write(c.Stderr(), marker, tone, message)
+	c.write(c.Stdout(), c.colors.stdout, c.marks.stdout, marker, tone, message)
 }
 
-// write writes a message. On a terminal, the marker comes first and the
-// message's later lines are indented under its first.
-func (c *Console) write(w io.Writer, marker string, tone terminal.Tone, message string) {
-	if c.marks {
-		message = terminal.Marked(tone.Paint(marker, c.colors.stderr), message)
+// write writes a message to w, which shows colors and marks. On a
+// terminal, the marker comes first and the message's later lines are
+// indented under its first.
+func (c *Console) write(w io.Writer, colors terminal.Colors, marks bool, marker string, tone terminal.Tone, message string) {
+	if marks {
+		message = terminal.Marked(tone.Paint(marker, colors), message)
 	}
 
 	c.above(func() { io.WriteString(w, message+"\n") })

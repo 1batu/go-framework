@@ -64,9 +64,9 @@ func TestDBSeedRunsTheSeedersInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, stderr, err := runCommand(t, app, "db:seed")
-	if want := "Seeding `admins`...\nSeeding `members`...\nDatabase seeded.\n"; err != nil || stderr != want {
-		t.Errorf("db:seed printed %q with error %v, want %q", stderr, err, want)
+	stdout, _, err := runCommand(t, app, "db:seed")
+	if want := "Seeding `admins`...\nSeeding `members`...\nDatabase seeded.\n"; err != nil || stdout != want {
+		t.Errorf("db:seed printed %q with error %v, want %q", stdout, err, want)
 	}
 	if names := userNames(t, app.Context(t.Context())); strings.Join(names, ",") != "Taylor,Abigail" {
 		t.Errorf("db:seed wrote the users %v, want Taylor then Abigail", names)
@@ -122,8 +122,8 @@ func TestASeederRunsInTheApplicationsContext(t *testing.T) {
 func TestMigrateSeedsAfterMigrating(t *testing.T) {
 	app := seedingApp(t, t.TempDir(), config.Local, []Seeder{{Name: "admins", Run: insertUser("Taylor")}})
 
-	if _, stderr, err := runCommand(t, app, "migrate", "--seed"); err != nil || !strings.HasSuffix(stderr, "1 migration ran.\nSeeding `admins`...\nDatabase seeded.\n") {
-		t.Errorf("migrate --seed printed %q with error %v", stderr, err)
+	if stdout, _, err := runCommand(t, app, "migrate", "--seed"); err != nil || !strings.HasSuffix(stdout, "1 migration ran.\nSeeding `admins`...\nDatabase seeded.\n") {
+		t.Errorf("migrate --seed printed %q with error %v", stdout, err)
 	}
 	// migrate:fresh drops the seeded rows, and --seed writes them again.
 	if _, _, err := runCommand(t, app, "migrate:fresh", "--seed"); err != nil {
@@ -177,9 +177,9 @@ func TestDBSeedRunsAPackagesSeedersFirstUnlessTheApplicationReplacesThem(t *test
 		t.Fatal(err)
 	}
 
-	_, stderr, err := runCommand(t, app, "db:seed")
-	if want := "Seeding `plans`...\nSeeding `admins`...\nDatabase seeded.\n"; err != nil || stderr != want {
-		t.Errorf("db:seed printed %q with error %v, want %q", stderr, err, want)
+	stdout, _, err := runCommand(t, app, "db:seed")
+	if want := "Seeding `plans`...\nSeeding `admins`...\nDatabase seeded.\n"; err != nil || stdout != want {
+		t.Errorf("db:seed printed %q with error %v, want %q", stdout, err, want)
 	}
 	if names := userNames(t, app.Context(t.Context())); strings.Join(names, ",") != "Plan seeder,Taylor" {
 		t.Errorf("db:seed wrote the users %v, want the package's plans, then the application's admins", names)
@@ -207,9 +207,9 @@ func TestACalledSeederRunsOnceInEachRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, stderr, err := runCommand(t, app, "db:seed", "members")
-	if want := "Seeding `members`...\nSeeding `admins`...\nDatabase seeded.\n"; err != nil || stderr != want {
-		t.Errorf("db:seed members printed %q with error %v, want %q", stderr, err, want)
+	stdout, _, err := runCommand(t, app, "db:seed", "members")
+	if want := "Seeding `members`...\nSeeding `admins`...\nDatabase seeded.\n"; err != nil || stdout != want {
+		t.Errorf("db:seed members printed %q with error %v, want %q", stdout, err, want)
 	}
 	if names := userNames(t, app.Context(t.Context())); strings.Join(names, ",") != "Taylor,Abigail" {
 		t.Errorf("db:seed members wrote the users %v, want Taylor then Abigail", names)

@@ -108,18 +108,17 @@ func (s *scheduleRunCommand) Run(ctx context.Context, c *console.Console) error 
 // one's outcome. quietWhenIdle says nothing when no task is due, as
 // schedule:work runs it every minute.
 func (a *App) runSchedule(ctx context.Context, c *console.Console, quietWhenIdle bool) error {
-	colors := terminal.Detect(c.Stderr())
 	printing := make(chan struct{}, 1)
 	// Each run is a unit of work of its own, with fresh features.
 	due, err := a.schedule.Run(a.Context(ctx), func(result schedule.Result) {
 		printing <- struct{}{}
 		defer func() { <-printing }()
 
-		elapsed := terminal.Muted.Paint(terminal.Elapsed(result.Duration), colors)
+		elapsed := terminal.Elapsed(result.Duration)
 		if result.Succeeded() {
-			c.Successf("%s  %s", result.Task.Name, elapsed)
+			c.Successf("%s  %s", result.Task.Name, terminal.Muted.Paint(elapsed, terminal.Detect(c.Stdout())))
 		} else {
-			c.Errorf("%s failed  %s\n%s", result.Task.Name, elapsed, result.Err)
+			c.Errorf("%s failed  %s\n%s", result.Task.Name, terminal.Muted.Paint(elapsed, terminal.Detect(c.Stderr())), result.Err)
 		}
 	})
 	if due == 0 && !quietWhenIdle {

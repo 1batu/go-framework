@@ -85,7 +85,7 @@ func (r *commandRun) Read([]byte) (int, error) {
 // Command runs a command line, as you'd type it after go run ., in the
 // client's application, and returns what it printed and its exit status:
 //
-//	client.Command("posts:prune --days=90").AssertSuccessful().AssertErrorOutputContains("Deleted 2 drafts.")
+//	client.Command("posts:prune --days=90").AssertSuccessful().AssertOutputContains("Deleted 2 drafts.")
 //
 // The command runs in the test's process, with the client's database, so a
 // command that writes rows writes them to the test's transaction. The line
@@ -150,9 +150,10 @@ func (c *Client) CommandArgs(args []string, options ...CommandOption) *CommandRe
 
 // A CommandResult is what a command printed and how it exited.
 type CommandResult struct {
-	// Stdout is what the command printed with Line and Table.
+	// Stdout is what the command printed with Line and Table, and its
+	// messages, such as Info and Success.
 	Stdout string
-	// Stderr is the command's messages, such as Info and Success.
+	// Stderr is the command's warnings and errors, from Warn and Error.
 	Stderr string
 	// Err is the error the command returned, or nil.
 	Err error
@@ -199,7 +200,7 @@ func (r *CommandResult) AssertOutputContains(text string) *CommandResult {
 	if !strings.Contains(r.Stdout, text) {
 		hint := ""
 		if strings.Contains(r.Stderr, text) {
-			hint = "\nthe text is in its messages, on standard error: check them with AssertErrorOutputContains"
+			hint = "\nthe text is in its warnings and errors, on standard error: check them with AssertErrorOutputContains"
 		}
 		r.t.Errorf("the command's output doesn't contain %q%s\n%s", text, hint, r.output())
 	}
@@ -207,8 +208,8 @@ func (r *CommandResult) AssertOutputContains(text string) *CommandResult {
 	return r
 }
 
-// AssertErrorOutputContains asserts that the command's messages, on
-// standard error, contain text.
+// AssertErrorOutputContains asserts that the command's warnings and
+// errors, on standard error, contain text.
 func (r *CommandResult) AssertErrorOutputContains(text string) *CommandResult {
 	r.t.Helper()
 
@@ -217,7 +218,7 @@ func (r *CommandResult) AssertErrorOutputContains(text string) *CommandResult {
 		if strings.Contains(r.Stdout, text) {
 			hint = "\nthe text is in its output, on standard output: check it with AssertOutputContains"
 		}
-		r.t.Errorf("the command's messages don't contain %q%s\n%s", text, hint, r.output())
+		r.t.Errorf("the command's warnings and errors don't contain %q%s\n%s", text, hint, r.output())
 	}
 
 	return r
@@ -235,13 +236,13 @@ func (r *CommandResult) AssertOutputMissing(text string) *CommandResult {
 	return r
 }
 
-// AssertErrorOutputMissing asserts that the command's messages, on standard
-// error, don't contain text.
+// AssertErrorOutputMissing asserts that the command's warnings and errors,
+// on standard error, don't contain text.
 func (r *CommandResult) AssertErrorOutputMissing(text string) *CommandResult {
 	r.t.Helper()
 
 	if strings.Contains(r.Stderr, text) {
-		r.t.Errorf("the command's messages contain %q\n%s", text, r.output())
+		r.t.Errorf("the command's warnings and errors contain %q\n%s", text, r.output())
 	}
 
 	return r

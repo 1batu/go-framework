@@ -58,12 +58,12 @@ var User = factory.New(func(fake *factory.Faker) models.User {
 })
 
 // Unverified makes the user's email address unverified.
-func Unverified(user *models.User) {
+func Unverified(_ *factory.Faker, user *models.User) {
 	user.EmailVerifiedAt = nil
 }
 ```
 
-`factory.New` takes a definition: a function that receives a `*factory.Faker` for [fake data](#fake-data) and returns the model with a value in each column. It returns a `*factory.Factory[models.User]`. `Unverified` is a [state](#factory-states): a plain function that changes a model the factory built. You don't register factories or states anywhere.
+`factory.New` takes a definition: a function that receives a `*factory.Faker` for [fake data](#fake-data) and returns the model with a value in each column. It returns a `*factory.Factory[models.User]`. `Unverified` is a [state](#factory-states): a plain function that receives the faker and changes a model the factory built. You don't register factories or states anywhere.
 
 Factories insert their models with [`model.Create`](models.md#creating-models), so [hooks](models.md#hooks), [events](models.md#events), timestamps, and database defaults work as they do in a handler. Each call is one transaction, so a model, its parents, and its children go in together, and an error rolls all of them back.
 
@@ -97,8 +97,6 @@ A post belongs to a user, so a post's factory needs a user to create it with. He
 package factories
 
 import (
-	"time"
-
 	"github.com/laravel/go-framework/factory"
 
 	"app/models"
@@ -109,9 +107,9 @@ var Post = factory.New(func(fake *factory.Faker) models.Post {
 	return models.Post{Title: fake.Sentence()}
 }).For("user", User)
 
-// Published publishes the post now.
-func Published(post *models.Post) {
-	post.PublishedAt = new(time.Now())
+// Published makes the post published a day ago.
+func Published(fake *factory.Faker, post *models.Post) {
+	post.PublishedAt = new(fake.Now().AddDate(0, 0, -1))
 }
 ```
 
@@ -122,14 +120,25 @@ A [`morph_to`](model-relationships.md#polymorphic-relationships) relationship ta
 <a name="factory-states"></a>
 ### Factory states
 
-A state is a change to a model that tests can combine, such as a post that's published or a user who hasn't verified their email address. Write each state as a function that takes a pointer to the model and sets the columns it changes, as `Published` and the skeleton's `Unverified` do.
+A state is a change to a model that tests can combine, such as a post that's published or a user who hasn't verified their email address. Write each state as a function that takes the faker and a pointer to the model, and sets the columns it changes, as `Published` and the skeleton's `Unverified` do.
 
-Pass states after the factory. They apply in order, after the definition, so a later state's value for a column replaces an earlier one's:
+To apply states, pass them to the factory's `State`. They apply in order, after the definition, so a later state's value for a column replaces an earlier one's:
 
 ```go
-user := client.Create(factories.User, factories.Unverified)
-post := client.Create(factories.Post, factories.Published)
+user := client.Create(factories.User.State(factories.Unverified))
+post := client.Create(factories.Post.State(factories.Published))
 ```
+
+A state that sets a time should read it from `fake.Now()`, the application's time, rather than `time.Now()`. In a test that [travels in time](testing.md#time-travel), `Published` then sets a time a day before the test's time. For example, say your `/posts/recent` page lists the posts published in the last week. This test travels to a day in 2030 before it creates the post, and the post still shows, because it was published the day before:
+
+```go
+client := tests.New(t).TravelTo(time.Date(2030, time.March, 4, 9, 0, 0, 0, time.UTC))
+client.Create(factories.Post.State(factories.Published), func(p *models.Post) { p.Title = "Hello" })
+
+client.Get("/posts/recent").AssertSee("Hello")
+```
+
+As the example shows, you may also pass a function literal after a factory with states, to [override columns](#overriding-columns) for that call.
 
 A factory's methods return a new factory and leave the one you call them on unchanged. To name a variation that several tests use, call `State` and keep the result in a variable:
 
@@ -145,7 +154,7 @@ In a test, create models with the test client's `Create` and `CreateMany`. Each 
 
 ```go
 user := client.Create(factories.User)
-users := client.CreateMany(3, factories.User, factories.Unverified)
+users := client.CreateMany(3, factories.User.State(factories.Unverified))
 ```
 
 `Create` returns the model as the database stored it, with its ID, timestamps, and defaults. `CreateMany` creates several models in one transaction, so when one insert fails, none of them stay.
@@ -153,7 +162,7 @@ users := client.CreateMany(3, factories.User, factories.Unverified)
 <a name="overriding-columns"></a>
 ### Overriding columns
 
-To set a column of your own, pass a function literal as a state. It sets any field, and the compiler checks the field's name and type:
+To set a column of your own for one call, pass a function literal after the factory. It takes only the model, sets any field, and the compiler checks the field's name and type:
 
 ```go
 taylor := client.Create(factories.User, func(u *models.User) {
@@ -162,7 +171,7 @@ taylor := client.Create(factories.User, func(u *models.User) {
 })
 ```
 
-When tests need the same change in several places, make it a named state in `database/factories`.
+When tests need the same change in several places, make it a named state in `database/factories`, and apply it with `State`.
 
 <a name="making-models-without-saving-them"></a>
 ### Making models without saving them
@@ -170,18 +179,18 @@ When tests need the same change in several places, make it a named state in `dat
 Some code takes a model but never reads the database, such as a [policy](authorization.md) or a function that formats a user's name. `Make` builds the model the same way without inserting it, so its ID is zero. It creates no parents, so the post below has no user unless you give it one that exists:
 
 ```go
-post := client.Make(factories.Post, factories.Published)
+post := client.Make(factories.Post.State(factories.Published))
 ```
 
 <a name="sequences"></a>
 ### Sequences
 
-Sometimes each model of a call needs a different value, such as a list where every other post is published. `Sequence` returns a factory that passes each model its index in the call, counting from 0:
+Sometimes each model of a call needs a different value, such as a list where every other post is published. `Sequence` returns a factory that passes the faker and each model its index in the call, counting from 0:
 
 ```go
-posts := client.CreateMany(10, factories.Post.Sequence(func(post *models.Post, i int) {
+posts := client.CreateMany(10, factories.Post.Sequence(func(fake *factory.Faker, post *models.Post, i int) {
 	if i%2 == 0 {
-		factories.Published(post)
+		factories.Published(fake, post)
 	}
 }))
 ```

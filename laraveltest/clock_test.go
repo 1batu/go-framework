@@ -217,3 +217,18 @@ func TestTheFakersNowPastAndFutureCountFromTheTravelledTime(t *testing.T) {
 		t.Errorf("the context's faker returned %v, want a time in the hour before %v", past, at)
 	}
 }
+
+func TestAFactoryStateCountsFromTheTravelledTime(t *testing.T) {
+	type post struct{ PublishedAt time.Time }
+	published := factory.New(func(*factory.Faker) post { return post{} }).
+		State(func(fake *factory.Faker, p *post) { p.PublishedAt = fake.Now().AddDate(0, 0, -1) })
+	client := laraveltest.New(t, clockPage())
+	at := time.Date(2030, time.March, 4, 15, 30, 0, 0, time.UTC)
+
+	if got := client.TravelTo(at).Make(published).PublishedAt; !got.Equal(at.AddDate(0, 0, -1)) {
+		t.Errorf("after TravelTo, the state published the post at %v, want a day before %v", got, at)
+	}
+	if got := client.Travel(48 * time.Hour).Make(published).PublishedAt; !got.Equal(at.AddDate(0, 0, 1)) {
+		t.Errorf("after Travel, the state published the post at %v, want a day after %v", got, at)
+	}
+}

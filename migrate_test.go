@@ -74,17 +74,17 @@ func TestMigrateRunsThePendingMigrationsAndStatusListsThem(t *testing.T) {
 	databaseURL := "sqlite:" + filepath.Join(dir, "database.sqlite")
 	app := migratingApp(t, dir, databaseURL, config.Local, commandMigrations[:1])
 
-	_, stderr, err := runCommand(t, app, "migrate")
-	if err != nil || stderr != "Migrating `2026_11_10_120000_create_users_table`...\n1 migration ran.\n" {
-		t.Errorf("migrate printed %q with error %v", stderr, err)
+	stdout, _, err := runCommand(t, app, "migrate")
+	if err != nil || stdout != "Migrating `2026_11_10_120000_create_users_table`...\n1 migration ran.\n" {
+		t.Errorf("migrate printed %q with error %v", stdout, err)
 	}
 
 	app = migratingApp(t, dir, databaseURL, config.Local, commandMigrations)
-	if _, stderr, err := runCommand(t, app, "migrate"); err != nil || !strings.HasSuffix(stderr, "1 migration ran.\n") {
-		t.Errorf("the second migrate printed %q with error %v", stderr, err)
+	if stdout, _, err := runCommand(t, app, "migrate"); err != nil || !strings.HasSuffix(stdout, "1 migration ran.\n") {
+		t.Errorf("the second migrate printed %q with error %v", stdout, err)
 	}
-	if _, stderr, err := runCommand(t, app, "migrate"); err != nil || stderr != "No pending migrations found.\n" {
-		t.Errorf("the third migrate printed %q with error %v", stderr, err)
+	if stdout, _, err := runCommand(t, app, "migrate"); err != nil || stdout != "No pending migrations found.\n" {
+		t.Errorf("the third migrate printed %q with error %v", stdout, err)
 	}
 
 	// An older migration added later is out of order, and one whose file
@@ -122,10 +122,10 @@ func TestMigrateFreshDropsTheTablesAndMigratesAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, stderr, err := runCommand(t, app, "migrate:fresh")
+	stdout, _, err := runCommand(t, app, "migrate:fresh")
 	want := "Dropping all tables...\nMigrating `2026_11_10_120000_create_users_table`...\nMigrating `2026_11_10_130000_create_posts_table`...\n2 migrations ran.\n"
-	if err != nil || stderr != want {
-		t.Errorf("migrate:fresh printed %q with error %v", stderr, err)
+	if err != nil || stdout != want {
+		t.Errorf("migrate:fresh printed %q with error %v", stdout, err)
 	}
 	if count, err := db.Table("users").Count(app.Context(t.Context())); err != nil || count != 0 {
 		t.Errorf("%d users (%v) after migrate:fresh, want 0", count, err)
@@ -146,8 +146,8 @@ func TestMigrateRunsOnTheConnectionThatDatabaseNames(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = app.Close() })
 
-	if _, stderr, err := runCommand(t, app, "migrate", "--database", "reporting"); err != nil || !strings.HasSuffix(stderr, "2 migrations ran.\n") {
-		t.Errorf("migrate --database reporting printed %q with error %v", stderr, err)
+	if stdout, _, err := runCommand(t, app, "migrate", "--database", "reporting"); err != nil || !strings.HasSuffix(stdout, "2 migrations ran.\n") {
+		t.Errorf("migrate --database reporting printed %q with error %v", stdout, err)
 	}
 	if has, err := db.From(db.Connection(app.Context(t.Context()), "reporting")).Schema().HasTable(t.Context(), "users"); err != nil || !has {
 		t.Errorf("the reporting database has a users table: %t (%v), want true", has, err)
@@ -160,8 +160,8 @@ func TestMigrateRunsOnTheConnectionThatDatabaseNames(t *testing.T) {
 	if err != nil || !strings.Contains(stdout, "2026_11_10_130000_create_posts_table  1      Ran") {
 		t.Errorf("migrate:status --database reporting printed:\n%s\nwith error %v", stdout, err)
 	}
-	if _, stderr, err := runCommand(t, app, "migrate:fresh", "--database", "reporting"); err != nil || !strings.HasSuffix(stderr, "2 migrations ran.\n") {
-		t.Errorf("migrate:fresh --database reporting printed %q with error %v", stderr, err)
+	if stdout, _, err := runCommand(t, app, "migrate:fresh", "--database", "reporting"); err != nil || !strings.HasSuffix(stdout, "2 migrations ran.\n") {
+		t.Errorf("migrate:fresh --database reporting printed %q with error %v", stdout, err)
 	}
 
 	_, _, err = runCommand(t, app, "migrate", "--database", "reports")
@@ -175,17 +175,17 @@ func TestMigrateAsksBeforeChangingAProductionDatabase(t *testing.T) {
 	app := migratingApp(t, dir, "sqlite:"+filepath.Join(dir, "database.sqlite"), config.Production, commandMigrations)
 
 	for _, input := range []string{"", "n\n"} {
-		_, stderr, err := answering(t, app, input, "migrate")
-		if !errors.Is(err, errCancelled) || !strings.HasPrefix(stderr, "The application is in production.\n") || !strings.HasSuffix(stderr, "Command cancelled.\n") {
-			t.Errorf("with input %q, migrate printed %q and returned %v", input, stderr, err)
+		stdout, stderr, err := answering(t, app, input, "migrate")
+		if !errors.Is(err, errCancelled) || !strings.HasPrefix(stderr, "The application is in production.\n") || stdout != "Command cancelled.\n" {
+			t.Errorf("with input %q, migrate printed %q and %q and returned %v", input, stdout, stderr, err)
 		}
 	}
 	if has, err := db.From(app.Context(t.Context())).Schema().HasTable(t.Context(), "users"); err != nil || has {
 		t.Fatalf("HasTable(users) = %t (%v) after cancelling", has, err)
 	}
 
-	if _, stderr, err := answering(t, app, "yes\n", "migrate"); err != nil || !strings.HasSuffix(stderr, "2 migrations ran.\n") {
-		t.Errorf("migrate after yes printed %q with error %v", stderr, err)
+	if stdout, _, err := answering(t, app, "yes\n", "migrate"); err != nil || !strings.HasSuffix(stdout, "2 migrations ran.\n") {
+		t.Errorf("migrate after yes printed %q with error %v", stdout, err)
 	}
 	if _, stderr, err := runCommand(t, app, "migrate:fresh", "--force"); err != nil || strings.Contains(stderr, "production") {
 		t.Errorf("migrate:fresh --force printed %q with error %v", stderr, err)
@@ -223,9 +223,9 @@ func TestMigrateCreatesAMissingDatabase(t *testing.T) {
 		t.Errorf("declining printed %q and returned %v", stderr, err)
 	}
 
-	_, stderr, err := answering(t, app, "\n", "migrate")
-	if err != nil || !strings.Contains(stderr, "Database `"+name+"` created.\n") || !strings.HasSuffix(stderr, "2 migrations ran.\n") {
-		t.Errorf("accepting the default printed %q with error %v", stderr, err)
+	stdout, _, err := answering(t, app, "\n", "migrate")
+	if err != nil || !strings.HasPrefix(stdout, "Database `"+name+"` created.\n") || !strings.HasSuffix(stdout, "2 migrations ran.\n") {
+		t.Errorf("accepting the default printed %q with error %v", stdout, err)
 	}
 }
 
@@ -233,9 +233,9 @@ func TestMakeMigrationWritesTheFileAndListsIt(t *testing.T) {
 	dir := t.TempDir()
 	app := migratingApp(t, dir, "", config.Local, nil)
 
-	_, stderr, err := runCommand(t, app, "make:migration", "create_flights_table")
-	if err != nil || !regexp.MustCompile("^Migration created at `database/migrations/\\d{4}_\\d{2}_\\d{2}_\\d{6}_create_flights_table.go`.\n$").MatchString(stderr) {
-		t.Fatalf("make:migration printed %q with error %v", stderr, err)
+	stdout, _, err := runCommand(t, app, "make:migration", "create_flights_table")
+	if err != nil || !regexp.MustCompile("^Migration created at `database/migrations/\\d{4}_\\d{2}_\\d{2}_\\d{6}_create_flights_table.go`.\n$").MatchString(stdout) {
+		t.Fatalf("make:migration printed %q with error %v", stdout, err)
 	}
 	if _, _, err := runCommand(t, app, "make:migration", "AddStatusToFlightsTable"); err != nil {
 		t.Fatal(err)

@@ -213,7 +213,13 @@ func (w *queueWorkCommand) process(ctx context.Context, worker *queue.Worker, jo
 	if processed.Outcome != queue.Succeeded {
 		line += " " + processed.Outcome.String()
 	}
-	line += "  " + terminal.Muted.Paint(terminal.Elapsed(processed.Duration), terminal.Detect(c.Stderr()))
+	// A job that succeeded prints to standard output, and the others to
+	// standard error, as warnings and errors.
+	stream := c.Stderr()
+	if processed.Outcome == queue.Succeeded {
+		stream = c.Stdout()
+	}
+	line += "  " + terminal.Muted.Paint(terminal.Elapsed(processed.Duration), terminal.Detect(stream))
 	if processed.Err != nil {
 		line += "\n" + processed.Err.Error()
 	}

@@ -36,16 +36,16 @@ func TestVerbosityLevelsShowTheirDetail(t *testing.T) {
 		{console.VeryVerbose, "v\nvv 2\n"},
 		{console.Debug, "v\nvv 2\ndebug 3\n"},
 	} {
-		var stderr bytes.Buffer
-		c := console.New(nil, &bytes.Buffer{}, &stderr)
+		var stdout bytes.Buffer
+		c := console.New(nil, &stdout, &bytes.Buffer{})
 		c.Verbosity = test.level
 
 		c.Verbose("v")
 		c.VeryVerbosef("vv %d", 2)
 		c.Debugf("debug %d", 3)
 
-		if stderr.String() != test.want {
-			t.Errorf("at level %d the details were %q, want %q", test.level, stderr.String(), test.want)
+		if stdout.String() != test.want {
+			t.Errorf("at level %d the details were %q, want %q", test.level, stdout.String(), test.want)
 		}
 	}
 }
@@ -59,11 +59,8 @@ func TestNoteAndNewLine(t *testing.T) {
 	c.Line("Next steps...")
 	c.Note("Next steps", "Review your configuration.")
 
-	if want := "Import complete.\n\nNext steps...\n"; stdout.String() != want {
-		t.Errorf("printed %q, want %q", stdout.String(), want)
-	}
-	if want := "Next steps\nReview your configuration.\n"; stderr.String() != want {
-		t.Errorf("the note was %q, want %q", stderr.String(), want)
+	if want := "Import complete.\n\nNext steps...\nNext steps\nReview your configuration.\n"; stdout.String() != want || stderr.Len() != 0 {
+		t.Errorf("printed %q and %q, want %q", stdout.String(), stderr.String(), want)
 	}
 }
 
@@ -120,7 +117,7 @@ func TestAHintShowsWithTheQuestion(t *testing.T) {
 }
 
 func TestProgressEachRunsEachItemAndStopsAtAnError(t *testing.T) {
-	c, _, stderr := answering("")
+	c, stdout, stderr := answering("")
 	var seen []string
 	err := console.ProgressEach(c, "Importing users...", []string{"Taylor", "Abigail"}, func(name string, bar *console.Progress) error {
 		bar.Message("Importing " + name + "...")
@@ -147,13 +144,15 @@ func TestProgressEachRunsEachItemAndStopsAtAnError(t *testing.T) {
 		t.Errorf("ProgressEach returned %v, want the context's error", err)
 	}
 
-	if want := "Importing users...\nImporting row 2...\nWaiting...\n"; stderr.String() != want {
-		t.Errorf("ProgressEach printed %q, want %q", stderr.String(), want)
+	// A finished run's message is output; a failed or cancelled one's is
+	// a problem, on standard error.
+	if stdout.String() != "Importing users...\n" || stderr.String() != "Importing row 2...\nWaiting...\n" {
+		t.Errorf("ProgressEach printed %q and %q", stdout.String(), stderr.String())
 	}
 }
 
 func TestAProgressGroupOffATerminalShowsEachEnd(t *testing.T) {
-	c, _, stderr := answering("")
+	c, stdout, stderr := answering("")
 	group := c.ProgressGroup("Preparing...")
 	assets := group.Spinner("Building assets...")
 	records := group.Progress(2, "Importing records...")
@@ -163,7 +162,7 @@ func TestAProgressGroupOffATerminalShowsEachEnd(t *testing.T) {
 	group.Finish("Ready.")
 	group.Spinner("Too late.").Finish("Not shown.")
 
-	if want := "Records imported.\nAssets skipped.\nReady.\n"; stderr.String() != want {
-		t.Errorf("the group printed %q, want %q", stderr.String(), want)
+	if stdout.String() != "Records imported.\n" || stderr.String() != "Assets skipped.\nReady.\n" {
+		t.Errorf("the group printed %q and %q", stdout.String(), stderr.String())
 	}
 }

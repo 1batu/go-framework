@@ -126,11 +126,8 @@ func TestVerboseShowsDetail(t *testing.T) {
 	c.Verbose("shown")
 	c.Table([]string{"Name", "Email"}, [][]string{{"Taylor", "taylor@laravel.com"}})
 
-	if stderr.String() != "shown\n" {
-		t.Errorf("Verbose printed %q", stderr.String())
-	}
-	if want := "Name    Email\nTaylor  taylor@laravel.com\n"; stdout.String() != want {
-		t.Errorf("Table printed %q, want %q", stdout.String(), want)
+	if want := "shown\nName    Email\nTaylor  taylor@laravel.com\n"; stdout.String() != want || stderr.Len() != 0 {
+		t.Errorf("Verbose and Table printed %q and %q, want %q", stdout.String(), stderr.String(), want)
 	}
 }
 
@@ -147,12 +144,11 @@ func TestFormattedMessages(t *testing.T) {
 	c.Errorf("row %d failed", 7)
 	c.Verbosef("read %d bytes", 120)
 
-	if want := "3 users\n"; stdout.String() != want {
-		t.Errorf("Linef printed %q, want %q", stdout.String(), want)
+	if want := "3 users\nImporting users.csv.\nImported 3 users.\nStep 2\nread 120 bytes\n"; stdout.String() != want {
+		t.Errorf("the output was %q, want %q", stdout.String(), want)
 	}
-	want := "Importing users.csv.\nImported 3 users.\nStep 2\nSkipped \"bad row\".\nrow 7 failed\nread 120 bytes\n"
-	if stderr.String() != want {
-		t.Errorf("the messages were %q, want %q", stderr.String(), want)
+	if want := "Skipped \"bad row\".\nrow 7 failed\n"; stderr.String() != want {
+		t.Errorf("the warnings and errors were %q, want %q", stderr.String(), want)
 	}
 }
 
@@ -180,8 +176,8 @@ func TestProgressOffATerminalShowsOnlyItsLastMessage(t *testing.T) {
 		t.Errorf("Spin returned %v, %v", users, err)
 	}
 
-	if want := "Drafts deleted.\nLoading users...\n"; stderr.String() != want || stdout.Len() != 0 {
-		t.Errorf("progress printed %q to stderr and %q to stdout, want %q", stderr, stdout, want)
+	if want := "Drafts deleted.\nLoading users...\n"; stdout.String() != want || stderr.Len() != 0 {
+		t.Errorf("progress printed %q to stdout and %q to stderr, want %q", stdout, stderr, want)
 	}
 }
 

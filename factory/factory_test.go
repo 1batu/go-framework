@@ -326,7 +326,7 @@ func TestAfterCreatingSeesTheChildrenAndRollsBackOnError(t *testing.T) {
 
 func TestAFailedChildRollsBackTheWholeCreate(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
-		sameName := tags.State(func(tag *Tag) { tag.Name = "go" })
+		sameName := tags.State(func(_ *factory.Faker, tag *Tag) { tag.Name = "go" })
 
 		_, err := posts.Has("tags", 2, sameName).Create(factory.WithFaker(conn.Context(t.Context()), fake))
 		if !db.IsUniqueViolation(err) {
@@ -370,7 +370,7 @@ func TestInsertManyWritesRowsWithParentsThatExist(t *testing.T) {
 
 func TestSequenceCountsFromZeroInEachCall(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB, fake *factory.Faker) {
-		numbered := users.Sequence(func(user *User, i int) { user.Name = []string{"Taylor", "Abigail", "Nuno"}[i%3] })
+		numbered := users.Sequence(func(_ *factory.Faker, user *User, i int) { user.Name = []string{"Taylor", "Abigail", "Nuno"}[i%3] })
 
 		for range 2 {
 			created, err := numbered.CreateMany(factory.WithFaker(conn.Context(t.Context()), fake), 2)

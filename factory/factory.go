@@ -2,18 +2,19 @@
 //
 // A factory wraps a definition, a plain function that returns a model with
 // a value in each column. A state is a plain function that changes one.
-// The skeleton keeps them in database/factories:
+// Both receive the [Faker], whose Now is the application's time. The
+// skeleton keeps them in database/factories:
 //
 //	var User = factory.New(func(fake *factory.Faker) models.User {
 //		return models.User{
 //			Name:            fake.Name(),
 //			Email:           fake.Unique().Email(),
-//			EmailVerifiedAt: new(time.Now()),
+//			EmailVerifiedAt: new(fake.Now()),
 //			Password:        fake.Password(),
 //		}
 //	})
 //
-//	func Unverified(user *models.User) {
+//	func Unverified(_ *factory.Faker, user *models.User) {
 //		user.EmailVerifiedAt = nil
 //	}
 //
@@ -28,7 +29,7 @@
 // hooks, events, and timestamps work as they do in a handler, and the
 // models join the transaction that ctx is in, such as a seeder's:
 //
-//	users, err := factories.User.CreateMany(ctx, 50, factories.Unverified)
+//	users, err := factories.User.State(factories.Unverified).CreateMany(ctx, 50)
 //
 // The definition's values come from the [Faker] that ctx carries: the
 // test's, in a test, and one per run in db:seed. A test creates models
@@ -52,8 +53,8 @@ import (
 // in a package variable is safe to share between tests.
 type Factory[M any] struct {
 	definition func(fake *Faker) M
-	states     []func(m *M)
-	sequences  []func(m *M, i int)
+	states     []func(fake *Faker, m *M)
+	sequences  []func(fake *Faker, m *M, i int)
 	parents    []parent
 	children   []child[M]
 	making     []func(m *M)
@@ -91,24 +92,30 @@ func New[M any](definition func(fake *Faker) M) *Factory[M] {
 }
 
 // State returns a factory that applies states, in order, after the
-// definition and the states it already has:
+// definition and the states it already has. Each state receives the faker
+// that the definition does, so a state reads the application's time with
+// fake.Now, and moves with a test that travels in time:
 //
-//	var Admin = User.State(func(user *models.User) { user.IsAdmin = true })
-func (f *Factory[M]) State(states ...func(m *M)) *Factory[M] {
+//	func Published(fake *factory.Faker, post *models.Post) {
+//		post.PublishedAt = new(fake.Now().AddDate(0, 0, -1))
+//	}
+//
+//	post := client.Create(factories.Post.State(factories.Published))
+func (f *Factory[M]) State(states ...func(fake *Faker, m *M)) *Factory[M] {
 	g := f.clone()
 	g.states = append(g.states, states...)
 
 	return g
 }
 
-// Sequence returns a factory that calls state with each model and its
-// index in the call that makes it, counting from 0, so the models of one
-// CreateMany can differ:
+// Sequence returns a factory that calls state with the faker, each model,
+// and its index in the call that makes it, counting from 0, so the models
+// of one CreateMany can differ:
 //
-//	users, err := factories.User.Sequence(func(user *models.User, i int) {
+//	users, err := factories.User.Sequence(func(_ *factory.Faker, user *models.User, i int) {
 //		user.IsAdmin = i%2 == 0
 //	}).CreateMany(ctx, 10)
-func (f *Factory[M]) Sequence(state func(m *M, i int)) *Factory[M] {
+func (f *Factory[M]) Sequence(state func(fake *Faker, m *M, i int)) *Factory[M] {
 	g := f.clone()
 	g.sequences = append(g.sequences, state)
 
@@ -410,10 +417,10 @@ const (
 func (f *Factory[M]) build(ctx context.Context, fake *Faker, s scope, i int, states []func(m *M), before func(m *M) error, how mode) (M, error) {
 	m := f.definition(fake)
 	for _, state := range f.states {
-		state(&m)
+		state(fake, &m)
 	}
 	for _, state := range f.sequences {
-		state(&m, i)
+		state(fake, &m, i)
 	}
 	for _, state := range states {
 		state(&m)

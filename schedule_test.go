@@ -100,8 +100,8 @@ func TestScheduleRunRunsTheDueTasks(t *testing.T) {
 		}
 
 		for _, line := range []string{"reports:generate", "emails:send Taylor 'Abigail Otwell'", "laravel.digestJob"} {
-			if !strings.Contains(stderr, line) {
-				t.Errorf("schedule:run didn't report %q:\n%s", line, stderr)
+			if !strings.Contains(stdout, line) {
+				t.Errorf("schedule:run didn't report %q:\n%s", line, stdout)
 			}
 		}
 		if week, _ := os.ReadFile(filepath.Join(app.Config().App.BasePath, "digest")); string(week) != "41" {
@@ -184,18 +184,18 @@ func TestScheduleClearCacheReleasesOverlapLocks(t *testing.T) {
 	<-running
 
 	stdout, _, _ := callCommand(t, app, "schedule:list")
-	_, stderr, err := callCommand(t, app, "schedule:clear-cache")
+	cleared, _, err := callCommand(t, app, "schedule:clear-cache")
 	close(release)
 	<-done
 
 	if !strings.Contains(stdout, "import [locked]") {
 		t.Errorf("schedule:list didn't show the held lock:\n%s", stdout)
 	}
-	if err != nil || !strings.Contains(stderr, "Released the overlap lock of `import`.") {
-		t.Errorf("schedule:clear-cache returned %v and printed:\n%s", err, stderr)
+	if err != nil || !strings.Contains(cleared, "Released the overlap lock of `import`.") {
+		t.Errorf("schedule:clear-cache returned %v and printed:\n%s", err, cleared)
 	}
-	if _, stderr, _ := callCommand(t, app, "schedule:clear-cache"); !strings.Contains(stderr, "No overlap locks found.") {
-		t.Errorf("a second schedule:clear-cache printed:\n%s", stderr)
+	if again, _, _ := callCommand(t, app, "schedule:clear-cache"); !strings.Contains(again, "No overlap locks found.") {
+		t.Errorf("a second schedule:clear-cache printed:\n%s", again)
 	}
 }
 

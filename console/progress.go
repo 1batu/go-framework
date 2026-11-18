@@ -277,7 +277,7 @@ func (b *board) show(animate bool) {
 // animates reports whether displays redraw in place: on a terminal, unless
 // the command is quiet.
 func (c *Console) animates() bool {
-	return c.marks && c.Verbosity != Quiet
+	return c.marks.stderr && c.Verbosity != Quiet
 }
 
 func (b *board) spin() {

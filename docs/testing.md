@@ -719,7 +719,7 @@ A nil value matches NULL. When `AssertDatabaseHas` fails, it shows the table's f
 ```go
 client := tests.New(t)
 
-client.Command("posts:prune --days=30").AssertSuccessful().AssertErrorOutputContains("Deleted")
+client.Command("posts:prune --days=30").AssertSuccessful().AssertOutputContains("Deleted")
 ```
 
 To answer a command's prompts, pass a `laraveltest.Answer` for each one. [Testing commands](console.md#testing-commands) shows the rest.
