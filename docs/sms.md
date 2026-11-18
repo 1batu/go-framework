@@ -71,6 +71,8 @@ To send through the `alerts` sender, name it with `sms.Use`. It works with `Send
 err := sms.Use("alerts").To("+15555550123").Send(ctx, "The deploy finished.")
 ```
 
+A [notification's](notifications.md#sms-messages) text names it in its `Sender`, as in `sms.Text{Body: body, Sender: "alerts"}`. Sending through a sender that doesn't exist panics, since a misspelled name is a mistake in the program.
+
 <a name="sending-messages"></a>
 ## Sending messages
 

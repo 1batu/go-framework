@@ -62,6 +62,12 @@ func TestTheMessagesNumberWinsOverTheSendersAndTheSendersOverSMSFrom(t *testing.
 		func() error { return sms.To("+15555550123").Send(ctx, "default") },
 		func() error { return sms.Use("alerts").To("+15555550123").Send(ctx, "alerts") },
 		func() error { return sms.Use("alerts").To("+15555550123").From("Acme").Send(ctx, "own") },
+		func() error {
+			return notification.Send(ctx, page{sms.Text{Body: "notified", Sender: "alerts"}}, customer{Phone: "+15555550123"})
+		},
+		func() error {
+			return notification.Queue(ctx, page{sms.Text{Body: "queued", Sender: "alerts", From: "Acme"}}, customer{Phone: "+15555550123"})
+		},
 	} {
 		if err := send(); err != nil {
 			t.Fatal(err)
@@ -77,6 +83,8 @@ func TestTheMessagesNumberWinsOverTheSendersAndTheSendersOverSMSFrom(t *testing.
 		"default +15555550100 <nil> Bearer KEY_TEST",
 		"alerts +15555550150 profile-alerts Bearer KEY_ALERTS",
 		"own Acme profile-alerts Bearer KEY_ALERTS",
+		"notified +15555550150 profile-alerts Bearer KEY_ALERTS",
+		"queued Acme profile-alerts Bearer KEY_ALERTS",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("Telnyx got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -181,6 +189,14 @@ type customer struct {
 }
 
 func (c customer) SMSNumber() string { return c.Phone }
+
+type page struct {
+	text sms.Text
+}
+
+func (n page) Messages(customer) (notification.Messages, error) {
+	return notification.Messages{Channels: []any{n.text}}, nil
+}
 
 type orderShipped struct {
 	Order int
