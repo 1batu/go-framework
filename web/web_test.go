@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -602,6 +603,23 @@ func TestInputMergesTheQueryWithTheBody(t *testing.T) {
 
 	c.Post("/?page=2", url.Values{"user[name]": {"Taylor"}, "tags[]": {"go", "php"}}).
 		AssertJSON(map[string]any{"page": "2", "user": map[string]any{"name": "Taylor"}, "tags": []string{"go", "php"}})
+
+	// Rows 0 to n-1 are a list in index order, even past row 9 and at any
+	// depth. Rows with a gap keep their keys, so errors name the rows sent.
+	rows := url.Values{"lines[0][tags][0]": {"a"}, "lines[0][tags][1]": {"b"}, "gaps[0]": {"x"}, "gaps[2]": {"z"}, "named[a]": {"1"}}
+	for i := range 11 {
+		rows.Set(fmt.Sprintf("items[%d][qty]", i), strconv.Itoa(i))
+	}
+	items := make([]any, 11)
+	for i := range items {
+		items[i] = map[string]any{"qty": strconv.Itoa(i)}
+	}
+	c.Post("/", rows).AssertExactJSON(map[string]any{
+		"items": items,
+		"lines": []any{map[string]any{"tags": []string{"a", "b"}}},
+		"gaps":  map[string]any{"0": "x", "2": "z"},
+		"named": map[string]any{"a": "1"},
+	})
 }
 
 func TestJSONIntegersPast2To53StayExact(t *testing.T) {

@@ -72,7 +72,8 @@ func (r *Request) data() map[string]any {
 }
 
 // nest turns form values into nested input: user[name] becomes the name key
-// of the user map, and tags[] appends to the tags list.
+// of the user map, tags[] appends to the tags list, and items[0] and
+// items[1] become a list too.
 func nest(values url.Values) map[string]any {
 	data := map[string]any{}
 	for _, key := range slices.Sorted(maps.Keys(values)) {
@@ -80,8 +81,39 @@ func nest(values url.Values) map[string]any {
 			data = assign(data, segments(key), value).(map[string]any)
 		}
 	}
+	for key, value := range data {
+		data[key] = indexed(value)
+	}
 
 	return data
+}
+
+// indexed turns each map under value whose keys are exactly 0 to n-1 into a
+// list in index order. A map with any other keys, such as rows 0 and 2 of a
+// form, stays a map, so an error on items.2 still names the field it sent.
+func indexed(value any) any {
+	switch value := value.(type) {
+	case []any:
+		for i, item := range value {
+			value[i] = indexed(item)
+		}
+		return value
+	case map[string]any:
+		for key, item := range value {
+			value[key] = indexed(item)
+		}
+		list := make([]any, len(value))
+		for i := range list {
+			item, ok := value[strconv.Itoa(i)]
+			if !ok {
+				return value
+			}
+			list[i] = item
+		}
+		return list
+	}
+
+	return value
 }
 
 // segments splits a form field's name into its path: user[name] is user and
