@@ -197,7 +197,11 @@ func (r *CommandResult) AssertOutputContains(text string) *CommandResult {
 	r.t.Helper()
 
 	if !strings.Contains(r.Stdout, text) {
-		r.t.Errorf("the command's output doesn't contain %q\n%s", text, r.output())
+		hint := ""
+		if strings.Contains(r.Stderr, text) {
+			hint = "\nthe text is in its messages, on standard error: check them with AssertErrorOutputContains"
+		}
+		r.t.Errorf("the command's output doesn't contain %q%s\n%s", text, hint, r.output())
 	}
 
 	return r
@@ -209,7 +213,11 @@ func (r *CommandResult) AssertErrorOutputContains(text string) *CommandResult {
 	r.t.Helper()
 
 	if !strings.Contains(r.Stderr, text) {
-		r.t.Errorf("the command's messages don't contain %q\n%s", text, r.output())
+		hint := ""
+		if strings.Contains(r.Stdout, text) {
+			hint = "\nthe text is in its output, on standard output: check it with AssertOutputContains"
+		}
+		r.t.Errorf("the command's messages don't contain %q%s\n%s", text, hint, r.output())
 	}
 
 	return r
