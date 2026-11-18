@@ -17,6 +17,7 @@
     - [The `storage` directory](#the-storage-directory)
     - [The `tests` directory](#the-tests-directory)
 - [Adding your own packages](#adding-your-own-packages)
+    - [Business logic](#business-logic)
 
 <a name="introduction"></a>
 ## Introduction
@@ -174,6 +175,8 @@ The skeleton's `welcome` package renders the `Welcome` page component with `iner
 
 `jobs` holds your [queued jobs](queues.md#creating-jobs) and `jobs.go`, which lists a value of each job type in `All`. A worker runs only the job types the list names. The skeleton starts with an empty list. `go run . make:job ProcessPodcast` writes a new job and adds it to the list.
 
+A job that a package of your own dispatches may live in that package instead, and `All` lists it from there. [Business logic](#business-logic) shows why.
+
 <a name="the-listeners-directory"></a>
 ### The `listeners` directory
 
@@ -266,3 +269,86 @@ Name a package for what it provides, not for the kind of code it holds. A packag
 - Put middleware you write in the package it belongs to, such as `billing.Subscribed` in `app/billing`. A package of your own named `middleware` would share its name with Laravel's, and every file that used both would need an import alias.
 
 Code in your packages reaches the application through the context it receives, as a handler does. A function that takes `ctx` [runs queries](database.md#running-queries), reads `config.From(ctx)`, and reaches [`services.From(ctx)`](handlers.md#handlers-with-dependencies), so the same function works when a handler, a job, a command, or a test calls it.
+
+<a name="business-logic"></a>
+### Business logic
+
+When a handler's work grows past reading input and returning a response, such as placing an order, move the work into a function of its own in a package named for the part of the business it belongs to. Write it as a plain function that takes `ctx` first, and pass it everything else it needs as arguments:
+
+```go
+// store/orders.go
+package store
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/queue"
+
+	"app/models"
+)
+
+func PlaceOrder(ctx context.Context, customer models.User, productID, quantity int) (models.Order, error) {
+	order := models.Order{UserID: customer.ID, ProductID: productID, Quantity: quantity}
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		if err := model.Create(ctx, &order); err != nil {
+			return err
+		}
+		_, err := queue.Dispatch(ctx, FulfillOrder{OrderID: order.ID})
+
+		return err
+	})
+
+	return order, err
+}
+```
+
+The job it dispatches lives beside it:
+
+```go
+// store/fulfill_order.go
+package store
+
+import "context"
+
+type FulfillOrder struct {
+	OrderID int64
+}
+
+func (j FulfillOrder) Handle(ctx context.Context) error {
+	// Pack and ship the order...
+
+	return nil
+}
+```
+
+The handler reads the request and passes on what the function needs:
+
+```go
+// handlers/orders/orders.go
+package orders
+
+import (
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+	"app/store"
+)
+
+func Store(r *web.Request) *web.Response {
+	order, err := store.PlaceOrder(r, *r.User[models.User](), r.Int("product"), r.Int("quantity"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Created(order)
+}
+```
+
+A job, a command, or a test calls `store.PlaceOrder` the same way, with its own `ctx`. A few conventions keep this working:
+
+- Pass in the user and any request data as arguments. A job or a command has no request, so a function that read them from one would work only in a handler.
+- Reach the database, the cache, and your [services](handlers.md#handlers-with-dependencies) through `ctx`. Use a struct with methods only for code that keeps state between calls.
+- Name the package for the business, such as `store` or `billing`, not for its handlers. Here the handlers are in `orders`, so a domain package also named `orders` would need an import alias in the handler.
+- Keep the jobs a package dispatches in that package. `FulfillOrder` lives in `store`, beside `PlaceOrder`. In the `jobs` package it would import `store` for its work while `store` imports `jobs` to dispatch it, and Go doesn't allow that cycle. List it in `jobs.All` as `store.FulfillOrder{}`.
