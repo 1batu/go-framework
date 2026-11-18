@@ -24,7 +24,7 @@ func generator() *Generator {
 			route, ok := routes[name]
 			return route, ok
 		},
-		now: func() time.Time { return time.Unix(1_900_000_000, 0) },
+		Now: func() time.Time { return time.Unix(1_900_000_000, 0) },
 	}
 }
 

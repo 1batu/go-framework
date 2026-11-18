@@ -393,7 +393,7 @@ func (b *Builder[T]) LazyByID(ctx context.Context, size int) iter.Seq2[T, error]
 // models, and returns how many rows it changed. It sets updated_at too,
 // when T has an UpdatedAt field and values doesn't.
 func (b *Builder[T]) Update(ctx context.Context, values db.Values) (int64, error) {
-	values, err := b.schema.encrypting(b.schema.touched(values))
+	values, err := b.schema.encrypting(b.schema.touched(ctx, values))
 	if err != nil {
 		return 0, err
 	}
@@ -409,7 +409,7 @@ func (b *Builder[T]) Delete(ctx context.Context) (int64, error) {
 
 // touched checks the columns of values and returns them with updated_at
 // set, when the model has it and values doesn't.
-func (s *schema) touched(values db.Values) db.Values {
+func (s *schema) touched(ctx context.Context, values db.Values) db.Values {
 	for column := range values {
 		s.check(column)
 	}
@@ -424,7 +424,7 @@ func (s *schema) touched(values db.Values) db.Values {
 	if touched == nil {
 		touched = db.Values{}
 	}
-	touched[s.updatedAt.Column] = now()
+	touched[s.updatedAt.Column] = now(ctx)
 
 	return touched
 }

@@ -59,8 +59,9 @@ type Generator struct {
 	Ignore []string
 	// Lookup finds a route by its name.
 	Lookup func(name string) (NamedRoute, bool)
-
-	now func() time.Time
+	// Now returns the current time, which temporary signed URLs expire
+	// from. Nil means time.Now.
+	Now func() time.Time
 }
 
 // WithRoot returns a copy of g whose URLs start with root.

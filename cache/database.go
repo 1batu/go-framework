@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // DatabaseStore keeps values in a database table that every server shares,
@@ -44,7 +45,7 @@ func (d *DatabaseStore) Get(ctx context.Context, key string) ([]byte, error) {
 		Expiration int64
 	}
 	err := db.Table(d.table).On(d.conn).Select("value", "expiration").Where("key", "=", key).Get(ctx, &rows)
-	if err != nil || len(rows) == 0 || rows[0].Expiration <= time.Now().Unix() {
+	if err != nil || len(rows) == 0 || rows[0].Expiration <= scope.Now(ctx).Unix() {
 		return nil, err
 	}
 
@@ -52,7 +53,7 @@ func (d *DatabaseStore) Get(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (d *DatabaseStore) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
-	now := time.Now()
+	now := scope.Now(ctx)
 	row := db.Values{"key": key, "value": string(value), "expiration": expiration(now, ttl)}
 	if _, err := db.Table(d.table).On(d.conn).Upsert(ctx, []db.Values{row}, []string{"key"}, nil); err != nil {
 		return err
@@ -63,7 +64,7 @@ func (d *DatabaseStore) Put(ctx context.Context, key string, value []byte, ttl t
 }
 
 func (d *DatabaseStore) CompareAndSwap(ctx context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {
-	now := time.Now()
+	now := scope.Now(ctx)
 	expires := expiration(now, ttl)
 	values := db.Values{"value": string(value), "expiration": expires}
 
@@ -102,7 +103,7 @@ func (d *DatabaseStore) Increment(ctx context.Context, key string, by int64) (in
 	var found bool
 	err := db.Transaction(d.conn.Context(ctx), func(ctx context.Context) error {
 		var rows []string
-		err := db.Table(d.table).Where("key", "=", key).Where("expiration", ">", time.Now().Unix()).LockForUpdate().Pluck(ctx, "value", &rows)
+		err := db.Table(d.table).Where("key", "=", key).Where("expiration", ">", scope.Now(ctx).Unix()).LockForUpdate().Pluck(ctx, "value", &rows)
 		if err != nil || len(rows) == 0 {
 			return err
 		}
@@ -135,7 +136,7 @@ func (d *DatabaseStore) Flush(ctx context.Context) error {
 // AcquireLock inserts the lock's row, or takes over a row whose lock has
 // expired or that owner already holds.
 func (d *DatabaseStore) AcquireLock(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
-	now := time.Now()
+	now := scope.Now(ctx)
 	expires := expiration(now, ttl)
 
 	inserted, err := db.Table(d.lockTable).On(d.conn).InsertOrIgnore(ctx, db.Values{"key": name, "owner": owner, "expiration": expires})
@@ -158,7 +159,7 @@ func (d *DatabaseStore) AcquireLock(ctx context.Context, name, owner string, ttl
 }
 
 func (d *DatabaseStore) ReleaseLock(ctx context.Context, name, owner string) (bool, error) {
-	q := db.Table(d.lockTable).On(d.conn).Where("key", "=", name).Where("expiration", ">", time.Now().Unix())
+	q := db.Table(d.lockTable).On(d.conn).Where("key", "=", name).Where("expiration", ">", scope.Now(ctx).Unix())
 	if owner != "" {
 		q = q.Where("owner", "=", owner)
 	}

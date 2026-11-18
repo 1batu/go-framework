@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // A Store keeps encoded values by key. The framework's stores are
@@ -269,7 +270,7 @@ func (c *Cache) Flexible[T any](ctx context.Context, key string, fresh, stale ti
 		}
 		var value T
 		if raw != nil && json.Unmarshal(raw, &value) == nil {
-			if time.Now().Before(time.UnixMilli(created).Add(fresh)) {
+			if scope.Now(ctx).Before(time.UnixMilli(created).Add(fresh)) {
 				return value, nil
 			}
 
@@ -321,7 +322,7 @@ func (c *Cache) putFlexible(ctx context.Context, key string, value any, stale ti
 		return err
 	}
 
-	return c.Put(ctx, flexibleCreated(key), time.Now().UnixMilli(), stale)
+	return c.Put(ctx, flexibleCreated(key), scope.Now(ctx).UnixMilli(), stale)
 }
 
 // flexibleCreated returns the key that holds when [Cache.Flexible] computed

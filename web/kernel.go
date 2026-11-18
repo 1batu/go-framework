@@ -361,6 +361,7 @@ func (k *Kernel) init() {
 			PreviousKeys: app.PreviousKeys,
 			Ignore:       app.SignedURLIgnore,
 			Lookup:       k.Routes,
+			Now:          k.clock.Now,
 		}
 
 		k.assets = vite.New(cmp.Or(k.Public, "public"))

@@ -96,6 +96,10 @@ type TooManyAttempts struct {
 	Limit int
 	// RetryAfter is how long until the next attempt is allowed.
 	RetryAfter time.Duration
+
+	// refused is when the limit refused the attempt, on the application's
+	// clock, or zero for time.Now.
+	refused time.Time
 }
 
 func (e *TooManyAttempts) Error() string {
@@ -130,7 +134,11 @@ func (e *TooManyAttempts) seconds() int64 {
 // X-RateLimit-Reset, the Unix time when the next attempt is allowed.
 func (e *TooManyAttempts) Header() http.Header {
 	seconds := e.seconds()
-	reset := time.Now().Unix() + seconds
+	refused := e.refused
+	if refused.IsZero() {
+		refused = time.Now()
+	}
+	reset := refused.Unix() + seconds
 
 	return http.Header{
 		"Retry-After":           {strconv.FormatInt(seconds, 10)},
@@ -238,7 +246,7 @@ func newBucket(key string, limit Limit) bucket {
 
 func (b bucket) take(ctx context.Context, c *cache.Cache, take take) (Quota, error) {
 	for lost := range tries {
-		now := time.Now().UnixNano()
+		now := scope.Now(ctx).UnixNano()
 		stored, found, err := c.Get[int64](ctx, b.key)
 		if err != nil {
 			return Quota{}, err
@@ -275,7 +283,7 @@ func (b bucket) take(ctx context.Context, c *cache.Cache, take take) (Quota, err
 // giveBack returns one attempt, for an attempt that a later limit refused.
 func (b bucket) giveBack(ctx context.Context, c *cache.Cache) error {
 	for lost := range tries {
-		now := time.Now().UnixNano()
+		now := scope.Now(ctx).UnixNano()
 		stored, found, err := c.Get[int64](ctx, b.key)
 		if err != nil || !found {
 			return err
@@ -308,7 +316,7 @@ func (b bucket) decide(stored, now int64) (full int64, wait time.Duration) {
 
 func (b bucket) result(stored, now int64, wait time.Duration) (Quota, error) {
 	if wait > 0 {
-		return Quota{}, &TooManyAttempts{Limit: b.limit.max, RetryAfter: wait}
+		return Quota{}, &TooManyAttempts{Limit: b.limit.max, RetryAfter: wait, refused: time.Unix(0, now)}
 	}
 
 	used := max(stored-now, 0)

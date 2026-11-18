@@ -334,37 +334,32 @@ A job that releases itself often needs a `RetryFor` rather than a number of trie
 <a name="testing"></a>
 ## Testing
 
-Each test application has its own memory cache, so counts don't carry over between tests. To test what happens later, run the test in a [`synctest`](https://pkg.go.dev/testing/synctest) bubble, where `time.Sleep` moves the clock forward at once rather than wait:
+Each test application has its own memory cache, so counts don't carry over between tests. To test what happens later, [travel in time](testing.md#time-travel) rather than wait:
 
 ```go
 package feature_test
 
 import (
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"app/tests"
 )
 
 func TestMessagesAreThrottled(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		client := tests.New(t)
+	client := tests.New(t)
 
-		for range 60 {
-			client.PostJSON("/api/messages", map[string]any{"body": "Hello"}).AssertOK()
-		}
-
-		client.PostJSON("/api/messages", map[string]any{"body": "Hello"}).
-			AssertStatus(429).
-			AssertHeader("X-RateLimit-Remaining", "0")
-
-		time.Sleep(2 * time.Minute)
+	for range 60 {
 		client.PostJSON("/api/messages", map[string]any{"body": "Hello"}).AssertOK()
-	})
+	}
+
+	client.PostJSON("/api/messages", map[string]any{"body": "Hello"}).
+		AssertTooManyRequests().
+		AssertHeader("X-RateLimit-Remaining", "0")
+
+	client.Travel(2 * time.Minute)
+	client.PostJSON("/api/messages", map[string]any{"body": "Hello"}).AssertOK()
 }
 ```
 
-Keep tests that use a bubble on the `memory` store, which tests use by default. A database connection that a bubble opens can't outlive it.
-
-Requests from a test come from `192.0.2.1`, the address `httptest` gives them. To send a request from another client, build it with `httptest.NewRequest`, set its `RemoteAddr`, and send it with `client.Do`. To send requests as a logged-in user, whose requests a throttle counts together, use `client.ActingAs(&user)`.
+Requests from a test come from `192.0.2.1`, the address `httptest` gives them. To send requests from another client, use `client.WithIP("203.0.113.7")`. To send requests as a logged-in user, whose requests a throttle counts together, use `client.ActingAs(&user)`.

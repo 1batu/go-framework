@@ -237,7 +237,7 @@ func writeSchema[T any](operation string) *schema {
 
 // create sets the timestamps of the model that v holds and inserts it.
 func (s *schema) create(ctx context.Context, v reflect.Value) error {
-	at := now()
+	at := now(ctx)
 	stamp(v, s.createdAt, at, true)
 	stamp(v, s.updatedAt, at, true)
 
@@ -265,7 +265,7 @@ func Save[T any](ctx context.Context, m *T) error {
 	if err := s.requireID(v, "Save"); err != nil {
 		return err
 	}
-	stamp(v, s.updatedAt, now(), false)
+	stamp(v, s.updatedAt, now(ctx), false)
 
 	values := db.Values{}
 	for _, f := range s.fields {
@@ -307,7 +307,7 @@ func Update[T any](ctx context.Context, m *T, values db.Values) error {
 	if err := s.requireID(v, "Update"); err != nil {
 		return err
 	}
-	values = s.touched(values)
+	values = s.touched(ctx, values)
 	if len(values) == 0 {
 		return nil
 	}
@@ -447,7 +447,7 @@ func firstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m 
 		row = db.Values{}
 	}
 	maps.Copy(row, values)
-	at := now()
+	at := now(ctx)
 	for _, f := range []*field{s.createdAt, s.updatedAt} {
 		if f == nil {
 			continue
@@ -507,7 +507,7 @@ func Upsert[T any](ctx context.Context, models []T, unique []string, update ...s
 		return 0, nil
 	}
 
-	columns, rows := rowsOf(s, models)
+	columns, rows := rowsOf(ctx, s, models)
 	if len(update) == 0 {
 		update = []string{}
 		for _, f := range columns {
@@ -539,7 +539,7 @@ func InsertMany[T any](ctx context.Context, models []T) error {
 		return nil
 	}
 
-	columns, rows := rowsOf(s, models)
+	columns, rows := rowsOf(ctx, s, models)
 	size := max(1, maxBindings/max(1, len(columns)))
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
@@ -560,8 +560,8 @@ const maxBindings = 30_000
 // rowsOf returns the rows that insert the models, with their timestamps
 // set unless they're set, and the columns that every row has. The ID and
 // the db:",default" fields are left out when they're zero in every model.
-func rowsOf[T any](s *schema, models []T) ([]field, []db.Values) {
-	at := now()
+func rowsOf[T any](ctx context.Context, s *schema, models []T) ([]field, []db.Values) {
+	at := now(ctx)
 	stamped := make([]reflect.Value, len(models))
 	for i := range models {
 		v := reflect.New(reflect.TypeFor[T]()).Elem()

@@ -80,6 +80,7 @@
 package model
 
 import (
+	"context"
 	"encoding"
 	"fmt"
 	"reflect"
@@ -89,6 +90,7 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // schema is what the package knows about a model type, or about an element
@@ -321,10 +323,11 @@ func (s *schema) keyOf(v reflect.Value) any {
 	return s.key.Value(v).Interface()
 }
 
-// now is the time a write stamps: UTC, to the second, as the columns that
-// the schema builder's Timestamps creates store it.
-func now() time.Time {
-	return time.Now().UTC().Truncate(time.Second)
+// now is the time a write stamps, on the clock of the application that
+// ctx carries: UTC, to the second, as the columns that the schema
+// builder's Timestamps creates store it.
+func now(ctx context.Context) time.Time {
+	return scope.Now(ctx).UTC().Truncate(time.Second)
 }
 
 // stamp sets a timestamp field to at. With onlyZero, it keeps a time the

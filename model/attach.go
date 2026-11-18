@@ -260,7 +260,7 @@ func (r *relation) joinFor(parent, related *schema, key any) join {
 // values isn't nil. Rows with the same columns share one statement.
 func (j join) insert[K any](ctx context.Context, keys []K, values func(K) db.Values) error {
 	var rows []db.Values
-	at := now()
+	at := now(ctx)
 	for _, key := range keys {
 		row := db.Values{}
 		if values != nil {
@@ -298,7 +298,7 @@ func (j join) insert[K any](ctx context.Context, keys []K, values func(K) db.Val
 func (j join) update(ctx context.Context, key any, values db.Values) error {
 	if _, set := values[j.updatedAt]; j.updatedAt != "" && !set {
 		values = maps.Clone(values)
-		values[j.updatedAt] = now()
+		values[j.updatedAt] = now(ctx)
 	}
 	_, err := j.rows().Where(j.relatedColumn, "=", key).Update(ctx, values)
 

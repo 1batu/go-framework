@@ -6,6 +6,8 @@ import (
 	"maps"
 	"sync"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // MemoryStore keeps values in the process's memory, for as long as the
@@ -33,33 +35,33 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{values: map[string]entry{}, locks: map[string]entry{}, swept: time.Now()}
 }
 
-func (m *MemoryStore) Get(_ context.Context, key string) ([]byte, error) {
+func (m *MemoryStore) Get(ctx context.Context, key string) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if e, ok := m.values[key]; ok && e.live(time.Now()) {
+	if e, ok := m.values[key]; ok && e.live(scope.Now(ctx)) {
 		return e.value, nil
 	}
 
 	return nil, nil
 }
 
-func (m *MemoryStore) Put(_ context.Context, key string, value []byte, ttl time.Duration) error {
+func (m *MemoryStore) Put(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	now := time.Now()
+	now := scope.Now(ctx)
 	m.sweep(now)
 	m.values[key] = entry{value: bytes.Clone(value), expires: now.Add(ttl)}
 
 	return nil
 }
 
-func (m *MemoryStore) CompareAndSwap(_ context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {
+func (m *MemoryStore) CompareAndSwap(ctx context.Context, key string, old, value []byte, ttl time.Duration) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	now := time.Now()
+	now := scope.Now(ctx)
 	current, ok := m.values[key]
 	ok = ok && current.live(now)
 	if old == nil && ok || old != nil && (!ok || !bytes.Equal(current.value, old)) {
@@ -71,12 +73,12 @@ func (m *MemoryStore) CompareAndSwap(_ context.Context, key string, old, value [
 	return true, nil
 }
 
-func (m *MemoryStore) Increment(_ context.Context, key string, by int64) (int64, bool, error) {
+func (m *MemoryStore) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	current, ok := m.values[key]
-	if !ok || !current.live(time.Now()) {
+	if !ok || !current.live(scope.Now(ctx)) {
 		return 0, false, nil
 	}
 	value, n, err := incremented(current.value, by)
@@ -106,11 +108,11 @@ func (m *MemoryStore) Flush(context.Context) error {
 	return nil
 }
 
-func (m *MemoryStore) AcquireLock(_ context.Context, name, owner string, ttl time.Duration) (bool, error) {
+func (m *MemoryStore) AcquireLock(ctx context.Context, name, owner string, ttl time.Duration) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	now := time.Now()
+	now := scope.Now(ctx)
 	if held, ok := m.locks[name]; ok && held.live(now) && string(held.value) != owner {
 		return false, nil
 	}
@@ -120,12 +122,12 @@ func (m *MemoryStore) AcquireLock(_ context.Context, name, owner string, ttl tim
 	return true, nil
 }
 
-func (m *MemoryStore) ReleaseLock(_ context.Context, name, owner string) (bool, error) {
+func (m *MemoryStore) ReleaseLock(ctx context.Context, name, owner string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	held, ok := m.locks[name]
-	if !ok || !held.live(time.Now()) || owner != "" && string(held.value) != owner {
+	if !ok || !held.live(scope.Now(ctx)) || owner != "" && string(held.value) != owner {
 		return false, nil
 	}
 	delete(m.locks, name)

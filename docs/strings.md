@@ -138,7 +138,7 @@ To describe a length of time instead, such as how long an outage lasted, pass a 
 date.DurationForHumans(incident.ResolvedAt.Sub(incident.StartedAt)) // 4 minutes
 ```
 
-`ForHumans` measures from `time.Now`. To test a page that shows it, run the test in a [`synctest`](https://pkg.go.dev/testing/synctest) bubble, where the clock starts at a fixed time and `time.Sleep` moves it forward at once. [Rate limiting](rate-limiting.md#testing) shows a test in a bubble.
+`ForHumans` measures from `time.Now`. To test a page that shows it, run the test in a [`synctest`](https://pkg.go.dev/testing/synctest) bubble, where the clock starts at a fixed time and `time.Sleep` moves it forward at once. [Scheduling](scheduling.md#testing) shows a test in a bubble.
 
 <a name="in-views"></a>
 ## In views
