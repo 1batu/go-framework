@@ -320,6 +320,16 @@ func (e *DeclinedError) StatusCode() int { return http.StatusPaymentRequired }
 
 var errRateLimited = errors.New("the provider limited the rate")
 
+// ProviderError is an error a payment provider returned, for
+// AssertReportedWhere.
+type ProviderError struct {
+	Code string
+	Err  error
+}
+
+func (e *ProviderError) Error() string { return "the provider answered " + e.Code }
+func (e *ProviderError) Unwrap() error { return e.Err }
+
 // shop returns a client for an application with a form, logins, views, and
 // signed links.
 func shop(t testing.TB) *laraveltest.Client {
@@ -373,7 +383,7 @@ func shop(t testing.TB) *laraveltest.Client {
 				}{"Taylor", []string{"Hello", "Again"}})
 			})
 			route.Post("/checkout", func(r *web.Request) *web.Response {
-				r.Report(fmt.Errorf("charging the card: %w", errRateLimited))
+				r.Report(fmt.Errorf("charging the card: %w", &ProviderError{Code: "rate_limited", Err: errRateLimited}))
 				return web.Fail(fmt.Errorf("checking out: %w", &DeclinedError{Reason: "insufficient funds"}))
 			})
 		}},
@@ -498,16 +508,21 @@ func TestTheErrorAssertionsMatchTheErrorsType(t *testing.T) {
 		AssertPaymentRequired().
 		AssertErrorWhere(func(err *DeclinedError) bool { return err.Reason == "insufficient funds" }).
 		AssertReported(errRateLimited).
+		AssertReportedWhere(func(err *ProviderError) bool { return err.Code == "rate_limited" }).
 		AssertNotReported(http.ErrHandlerTimeout)
 
 	wantFailures(t, func(t testing.TB) {
 		shop(t).Post("/checkout", nil).
 			AssertErrorWhere(func(err *DeclinedError) bool { return err.Reason == "expired" }).
 			AssertErrorWhere(func(err *url.Error) bool { return true }).
-			AssertNotReported(errRateLimited)
+			AssertNotReported(errRateLimited).
+			AssertReportedWhere(func(err *ProviderError) bool { return err.Code == "card_declined" }).
+			AssertReportedWhere(func(err *DeclinedError) bool { return true })
 	},
 		"which fails the check",
 		"want a *url.Error",
 		"want no the provider limited the rate",
+		"the request reported *webtest_test.ProviderError \"the provider answered rate_limited\", which fails the check",
+		"want a reported *webtest_test.DeclinedError",
 	)
 }

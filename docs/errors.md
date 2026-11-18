@@ -430,7 +430,7 @@ func TestADeclinedCardIsAPaymentError(t *testing.T) {
 }
 ```
 
-To check an error's type and fields, use `AssertErrorWhere`, which finds the error as `errors.AsType` does. If the handler wraps the declined card in a `*store.DeclinedError` with a `Reason` field, this test checks the reason. `AssertNotReported` checks that the request didn't report a matching error, such as one your application handles as an expected outcome. The response's `Cause` field holds the error, and its `Reported` field holds every error the request reported:
+To check an error's type and fields, use `AssertErrorWhere`, which finds the error as `errors.AsType` does. If the handler wraps the declined card in a `*store.DeclinedError` with a `Reason` field, this test checks the reason. `AssertReportedWhere` checks the type and fields of an error the request reported in the same way. `AssertNotReported` checks that the request didn't report a matching error, such as one your application handles as an expected outcome. The response's `Cause` field holds the error, and its `Reported` field holds every error the request reported:
 
 ```go
 client.Post("/checkout", url.Values{"card": {"4000000000000002"}}).

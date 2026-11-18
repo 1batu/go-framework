@@ -372,7 +372,7 @@ func TestSignUpsNeedAValidEmail(t *testing.T) {
 | `AssertSessionHasInput(key, want)`, `AssertSessionMissingInput(key)` | The [old input](#redirecting-back) flashed for the next page. |
 | `AssertAuthenticated()`, `AssertAuthenticatedAs(&user)`, `AssertGuest()` | Who the session has [logged in](authentication.md#testing). |
 | `AssertError(target)`, `AssertErrorWhere(check)` | The [error](#testing-errors) the response was rendered from. |
-| `AssertReported(target)`, `AssertNotReported(target)`, `AssertNothingReported()` | The errors the request reported. |
+| `AssertReported(target)`, `AssertReportedWhere(check)`, `AssertNotReported(target)`, `AssertNothingReported()` | The errors the request reported. |
 
 The assertions with a `check` take a function whose argument's type is the one to read the value as, such as `func(items []int) bool`.
 
