@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/format"
+	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/laravel/go-framework/console"
@@ -28,7 +32,7 @@ func (*makeJobCommand) Description() string { return "Create a queued job" }
 func (*makeJobCommand) Arguments() []Argument {
 	return []Argument{{
 		Name:        "NAME",
-		Description: "The job's type, such as ProcessPodcast",
+		Description: "The job's type, such as ProcessPodcast, or orders.Fulfill for a job in the orders package",
 		Required:    true,
 	}}
 }
@@ -37,10 +41,18 @@ func (m *makeJobCommand) Run(_ context.Context, c *console.Console) error {
 	return m.app.makeJob(c, c.Args[0])
 }
 
-// makeJob writes a job to the jobs directory and adds it to the All list in
-// its jobs.go.
+// makeJob writes a job to the jobs directory, or to the package that name
+// starts with, as in orders.Fulfill, and adds it to the All list in
+// jobs/jobs.go.
 func (a *App) makeJob(c *console.Console, name string) error {
-	typeName := str.UpperFirst(strings.TrimSpace(name))
+	pkgDir, typeName := jobsDir, strings.TrimSpace(name)
+	if before, after, ok := strings.Cut(typeName, "."); ok {
+		pkgDir, typeName = before, after
+		if !regexp.MustCompile(`^[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)*$`).MatchString(pkgDir) || token.IsKeyword(filepath.Base(pkgDir)) {
+			return fmt.Errorf("package `%s` needs a lowercase path, such as `orders`", before)
+		}
+	}
+	typeName = str.UpperFirst(typeName)
 	if strings.ContainsAny(typeName, "-_ ") {
 		typeName = str.Studly(typeName)
 	}
@@ -53,27 +65,48 @@ func (a *App) makeJob(c *console.Console, name string) error {
 		return fmt.Errorf("job name `%s` can't end in `test`, since Go builds a file whose name ends in `_test.go` only for tests", name)
 	}
 
-	dir := filepath.Join(a.Config().App.BasePath, jobsDir)
-	display := func(file string) string { return filepath.ToSlash(filepath.Join(jobsDir, file)) }
-	_, statErr := os.Stat(filepath.Join(dir, "jobs.go"))
+	base := a.Config().App.BasePath
+	listDir := filepath.Join(base, jobsDir)
+	display := func(dir, file string) string { return filepath.ToSlash(filepath.Join(dir, file)) }
+	_, statErr := os.Stat(filepath.Join(listDir, "jobs.go"))
 	newList := errors.Is(statErr, fs.ErrNotExist)
-	list, err := addToAll(filepath.Join(dir, "jobs.go"), display("jobs.go"), typeName+"{},", jobsFile)
+
+	// A job in another package is listed by its package's name, and
+	// jobs.go imports the package.
+	pkg, entry, importPath := "", typeName+"{},", ""
+	if pkgDir != jobsDir {
+		module, err := modulePath(base)
+		if err != nil {
+			return err
+		}
+		pkg = packageName(filepath.Join(base, pkgDir))
+		entry, importPath = pkg+"."+entry, module+"/"+pkgDir
+	}
+	list, err := addToAll(filepath.Join(listDir, "jobs.go"), display(jobsDir, "jobs.go"), entry, jobsFile)
 	if err != nil {
 		return err
 	}
+	if importPath != "" {
+		if list.contents, err = addImport(list.contents, importPath); err != nil {
+			return fmt.Errorf("`%s` can't import %s: %w", display(jobsDir, "jobs.go"), importPath, err)
+		}
+	} else {
+		pkg = list.pkg
+	}
 
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir := filepath.Join(base, pkgDir)
+	if err := errors.Join(os.MkdirAll(dir, 0o755), os.MkdirAll(listDir, 0o755)); err != nil {
 		return err
 	}
 	path := filepath.Join(dir, file+".go")
 	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("a job already exists in `%s`", display(file+".go"))
+		return fmt.Errorf("a job already exists in `%s`", display(pkgDir, file+".go"))
 	}
 	if err != nil {
 		return err
 	}
-	_, err = out.Write(jobStub(list.pkg, typeName))
+	_, err = out.Write(jobStub(pkg, typeName))
 	if err := errors.Join(err, out.Close()); err != nil {
 		return err
 	}
@@ -81,7 +114,7 @@ func (a *App) makeJob(c *console.Console, name string) error {
 		return err
 	}
 
-	c.Success("Job created at `" + display(file+".go") + "`.")
+	c.Success("Job created at `" + display(pkgDir, file+".go") + "`.")
 	if newList {
 		c.Info("Register your jobs with `Jobs: jobs.All` in `bootstrap/app.go`.")
 	}
@@ -120,4 +153,55 @@ func (j %[2]s) Handle(ctx context.Context) error {
 	}
 
 	return formatted
+}
+
+// packageName returns the name that the Go files in dir declare for their
+// package, or else the directory's own name.
+func packageName(dir string) string {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		if parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.PackageClauseOnly); err == nil {
+			return parsed.Name.Name
+		}
+	}
+
+	return filepath.Base(dir)
+}
+
+// addImport returns source with path imported, unless it imports path
+// already.
+func addImport(source []byte, path string) ([]byte, error) {
+	parsed, err := parser.ParseFile(token.NewFileSet(), "", source, parser.ImportsOnly)
+	if err != nil {
+		return nil, err
+	}
+	quoted := strconv.Quote(path)
+	for _, spec := range parsed.Imports {
+		if spec.Path.Value == quoted {
+			return source, nil
+		}
+	}
+
+	offset := func(pos token.Pos) int { return int(pos - parsed.FileStart) }
+	var decl *ast.GenDecl
+	if len(parsed.Decls) > 0 {
+		decl, _ = parsed.Decls[0].(*ast.GenDecl)
+	}
+	var edited []byte
+	switch {
+	case decl == nil || decl.Tok != token.IMPORT:
+		at := offset(parsed.Name.End())
+		edited = slices.Concat(source[:at], []byte("\n\nimport "+quoted+"\n"), source[at:])
+	case decl.Lparen.IsValid():
+		at := offset(decl.Rparen)
+		edited = slices.Concat(source[:at], []byte("\t"+quoted+"\n"), source[at:])
+	default:
+		spec := source[offset(decl.Specs[0].Pos()):offset(decl.Specs[0].End())]
+		edited = slices.Concat(source[:offset(decl.Pos())], []byte("import (\n\t"+string(spec)+"\n\t"+quoted+"\n)"), source[offset(decl.End()):])
+	}
+
+	return format.Source(edited)
 }

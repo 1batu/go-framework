@@ -1156,6 +1156,41 @@ func TestMakeJobWritesTheJobAndListsIt(t *testing.T) {
 	if list := read("jobs.go"); !strings.Contains(list, "var All = []any{\n\tProcessPodcast{},\n\tChargeInvoice{},\n}\n") {
 		t.Errorf("jobs.go is:\n%s", list)
 	}
+
+	// A job that a domain package dispatches lives in that package, which
+	// jobs.go imports to list it. The package keeps the name its files
+	// declare.
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "billing", "invoices"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "billing", "invoices", "invoices.go"), []byte("package invoicing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for line, created := range map[string]string{"orders.Fulfill": "orders/fulfill.go", "orders.Refund": "orders/refund.go", "billing/invoices.Send": "billing/invoices/send.go"} {
+		if _, stderr, err := runCommand(t, app, "make:job", line); err != nil || stderr != "Job created at `"+created+"`.\n" {
+			t.Fatalf("make:job %s printed %q with error %v", line, stderr, err)
+		}
+	}
+	list := read("jobs.go")
+	for _, want := range []string{"\t\"app/billing/invoices\"\n\t\"app/orders\"\n", "\torders.Fulfill{},\n", "\torders.Refund{},\n", "\tinvoicing.Send{},\n"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("jobs.go is:\n%s\nwant it to contain %q", list, want)
+		}
+	}
+	if strings.Count(list, "\"app/orders\"") != 1 {
+		t.Errorf("jobs.go imports app/orders more than once:\n%s", list)
+	}
+	for path, pkg := range map[string]string{"orders/fulfill.go": "package orders\n", "billing/invoices/send.go": "package invoicing\n"} {
+		if source, err := os.ReadFile(filepath.Join(dir, path)); err != nil || !strings.HasPrefix(string(source), pkg) {
+			t.Errorf("%s is %q (%v), want it to start with %q", path, source, err, pkg)
+		}
+	}
+	if _, _, err := runCommand(t, app, "make:job", "Orders.Fulfill"); err == nil {
+		t.Error("make:job accepted a package with a capital letter")
+	}
 	source := read("charge_invoice.go")
 	for _, want := range []string{
 		"package jobs\n",
@@ -1164,6 +1199,29 @@ func TestMakeJobWritesTheJobAndListsIt(t *testing.T) {
 		if !strings.Contains(source, want) {
 			t.Errorf("charge_invoice.go is:\n%s\nwant it to contain %s", source, want)
 		}
+	}
+}
+
+func TestMakeJobInAPackageStartsTheJobsList(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.App.Key = crypt.GenerateKey(cfg.App.Cipher)
+	cfg.App.BasePath = dir
+	app, err := New(Options{Config: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := runCommand(t, app, "make:job", "orders.Fulfill"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := os.ReadFile(filepath.Join(dir, "jobs", "jobs.go"))
+	if err != nil || !strings.Contains(string(list), "import \"app/orders\"\n") || !strings.Contains(string(list), "\torders.Fulfill{},\n") {
+		t.Errorf("jobs.go is %q (%v), want it to import app/orders and list orders.Fulfill", list, err)
 	}
 }
 

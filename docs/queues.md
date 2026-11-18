@@ -265,7 +265,7 @@ var All = []any{
 }
 ```
 
-A job may also live in the package of your own that dispatches it, such as a `FulfillOrder` job beside the `store.PlaceOrder` function that queues it. `jobs.All` lists it from there, as `store.FulfillOrder{}`. [Business logic](structure.md#business-logic) explains why such a job can't live in `jobs`.
+A job may also live in the package of your own that dispatches it, such as a `FulfillOrder` job beside the `store.PlaceOrder` function that queues it. `jobs.All` lists it from there, as `store.FulfillOrder{}`. [Business logic](structure.md#business-logic) explains why such a job can't live in `jobs`. To write one there, name its package before the type, as in `go run . make:job store.FulfillOrder`, which writes `store/fulfill_order.go` and adds the job to `jobs.All`.
 
 The queue stores the job's exported fields as JSON until a worker runs it, so a job carries plain data and [models](#models-in-jobs), not database connections or open files. Here, the job carries the podcast's ID and reads the podcast when it runs, so it sees the row as it is then, not as it was when you dispatched the job. A `json` tag renames a field, and `json:"-"` leaves one out.
 
