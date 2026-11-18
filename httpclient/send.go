@@ -51,41 +51,76 @@ func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool
 	ctx, span := startSpan(ctx, method, u)
 	defer func() { endSpan(span, result, err) }()
 
+	var deadline time.Time
+	if c.totalTimeout > 0 {
+		deadline = time.Now().Add(c.totalTimeout)
+	}
 	for attempt := 1; ; attempt++ {
-		result, err = c.attempt(ctx, client, method, u, body, streaming)
-		if !c.retries(ctx, err, attempt) {
+		result, err = c.attempt(ctx, client, method, u, body, streaming, c.attemptTimeout(deadline))
+		wait, again := c.retryWait(ctx, err, attempt, deadline)
+		if !again {
 			return result, err
 		}
 		// A fake answers at once, so a test doesn't wait for its retries...
 		if c.fake != nil {
 			continue
 		}
-		wait := time.NewTimer(c.retry.wait(attempt))
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
-			wait.Stop()
+			timer.Stop()
 			return sent{}, &ConnectionError{URL: redact(u.String()), Err: context.Cause(ctx)}
-		case <-wait.C:
+		case <-timer.C:
 		}
 	}
 }
 
-// retries reports whether a request that failed with err on this attempt
-// is tried again.
-func (c *Client) retries(ctx context.Context, err error, attempt int) bool {
+// attemptTimeout returns how long an attempt that starts now may take: its
+// timeout, cut to what's left before deadline, if any.
+func (c *Client) attemptTimeout(deadline time.Time) time.Duration {
+	if deadline.IsZero() {
+		return c.timeout
+	}
+	left := max(time.Until(deadline), time.Nanosecond)
+	if c.timeout == 0 {
+		return left
+	}
+
+	return min(left, c.timeout)
+}
+
+// retryWait returns how long to wait before trying a request again after
+// it failed with err on this attempt, and false when it isn't tried again.
+// A Retry-After header can lengthen the wait.
+func (c *Client) retryWait(ctx context.Context, err error, attempt int, deadline time.Time) (time.Duration, bool) {
 	var connection *ConnectionError
 	var status *StatusError
 	if attempt >= c.retry.times || ctx.Err() != nil || !errors.As(err, &connection) && !errors.As(err, &status) {
-		return false
+		return 0, false
+	}
+	if c.retryWhen != nil && !c.retryWhen(err, attempt) {
+		return 0, false
 	}
 
-	return c.retryWhen == nil || c.retryWhen(err, attempt)
+	backoff := c.retry.wait(attempt)
+	asked, ok := retryAfter(ctx, status)
+	wait := backoff
+	if ok {
+		wait = max(backoff, asked)
+	}
+	switch {
+	case !deadline.IsZero():
+		return wait, wait < time.Until(deadline)
+	case !ok:
+		return wait, true
+	}
+	return wait, asked <= backoff || c.timeout > 0 && asked <= c.timeout
 }
 
-// attempt sends a request once.
-func (c *Client) attempt(ctx context.Context, client *http.Client, method string, u *url.URL, body *outgoing, streaming bool) (sent, error) {
+// attempt sends a request once, waiting up to timeout for its response.
+func (c *Client) attempt(ctx context.Context, client *http.Client, method string, u *url.URL, body *outgoing, streaming bool, timeout time.Duration) (sent, error) {
 	attemptCtx, cancel := context.WithCancelCause(ctx)
-	watch := watch(c.timeout, cancel)
+	watch := watch(timeout, cancel)
 	done := func() {
 		watch.stop()
 		cancel(nil)
