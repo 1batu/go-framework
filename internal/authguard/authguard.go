@@ -15,7 +15,7 @@ type Guard interface {
 // key is the context key of the guard that a middleware made.
 type key struct{}
 
-// actingKey is the context key of the guard that ActingAs made.
+// actingKey is the context key of the guard that auth.WithUser made.
 type actingKey struct{}
 
 // With returns ctx carrying the guard that a middleware made.
@@ -23,7 +23,7 @@ func With(ctx context.Context, g Guard) context.Context {
 	return context.WithValue(ctx, key{}, g)
 }
 
-// WithActing returns ctx carrying the guard that ActingAs made.
+// WithActing returns ctx carrying the guard that auth.WithUser made.
 func WithActing(ctx context.Context, g Guard) context.Context {
 	return context.WithValue(ctx, actingKey{}, g)
 }
@@ -41,7 +41,7 @@ func Middleware(ctx context.Context) Guard {
 	return g
 }
 
-// Acting returns the guard that ActingAs made, or nil.
+// Acting returns the guard that auth.WithUser made, or nil.
 func Acting(ctx context.Context) Guard {
 	g, _ := ctx.Value(actingKey{}).(Guard)
 
@@ -49,7 +49,7 @@ func Acting(ctx context.Context) Guard {
 }
 
 // Find returns the request's guard: the one a middleware made, or else the
-// one ActingAs made, or nil.
+// one auth.WithUser made, or nil.
 func Find(ctx context.Context) Guard {
 	if g := Middleware(ctx); g != nil {
 		return g

@@ -20,7 +20,7 @@ import (
 //	err := billing.ChargeCart(client.ActingAs(&user).Context())
 func (c *Client) ActingAs[U any](user *U) *Client {
 	return c.withContext(func(ctx context.Context) context.Context {
-		return auth.ActingAs(ctx, user)
+		return auth.WithUser(ctx, user)
 	})
 }
 

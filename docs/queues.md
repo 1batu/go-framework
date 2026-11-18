@@ -343,7 +343,7 @@ func (j ChargeInvoice) Handle(ctx context.Context) error {
 
 A job's `Failed` method, its middleware, and a batch's callbacks reach the services from their `ctx` too. In tests, jobs run with the test's application, so a test that [replaces a service](#testing-a-job) gives its jobs the replacement.
 
-A job runs without the user who dispatched it, so pass the user's ID in a field when the job needs it.
+A job runs without the user who dispatched it, so give the job the user in a model field when it needs them. To run code that reads the logged-in user or checks an ability, log the user in with [`auth.WithUser`](authentication.md#retrieving-the-logged-in-user).
 
 <a name="job-names"></a>
 ### Job names

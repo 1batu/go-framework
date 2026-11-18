@@ -92,7 +92,7 @@ Every place Laravel runs your code gives it a context that carries the applicati
 | A model's [hook](models.md#hooks) | The context of the write that runs it. |
 | A test | [`client.Context()`](testing.md#calling-your-code-directly). |
 
-A queued job, a command, a scheduled task, and a seeder have no logged-in user, so give a job the user's ID in its fields.
+A queued job, a command, a scheduled task, and a seeder have no logged-in user. Give a job the user in a [model field](queues.md#models-in-jobs), and log them in with [`auth.WithUser`](authentication.md#retrieving-the-logged-in-user) for code that reads the user or checks an ability.
 
 A context that doesn't carry the application, such as `context.Background()` or `t.Context()`, makes Laravel's functions panic with a message that says which context to pass instead. In code that holds the application but runs outside all of these, such as a `main` of your own, `app.Context(ctx)` returns a context that carries it.
 

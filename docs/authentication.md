@@ -333,7 +333,33 @@ func greeting(ctx context.Context) string {
 }
 ```
 
-The dashboard's handler calls `greeting(r)`. A [listener](events.md) reads the user who dispatched its event. A [queued job](queues.md), a command, and a scheduled task have no logged-in user, so `auth.User` panics there. Give a job the user's ID in one of its fields instead.
+The dashboard's handler calls `greeting(r)`. A [listener](events.md) reads the user who dispatched its event.
+
+A [queued job](queues.md), a command, and a scheduled task have no logged-in user, so `auth.User` panics there. When one of them runs code that reads the user or [checks an ability](authorization.md), log the user in for that code with `auth.WithUser`. It returns a copy of the context in which the user is logged in, so `auth.User`, `auth.Check`, and `auth.Authorize` work as they do in a request. For example, this job publishes a post for its author through the same `posts.Publish` function that the post's handler calls, which checks that the author may publish it:
+
+```go
+package jobs
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/auth"
+
+	"app/models"
+	"app/posts"
+)
+
+type PublishPost struct {
+	Author models.User `queue:"model"`
+	Post   models.Post `queue:"model"`
+}
+
+func (j PublishPost) Handle(ctx context.Context) error {
+	return posts.Publish(auth.WithUser(ctx, &j.Author), &j.Post)
+}
+```
+
+Here `app/posts` stands for a package of your own. A function that only needs the user's data, such as their name for an email, should take the user as an argument instead, so its signature shows what it uses.
 
 In a [view](templates.md), `user` returns the logged-in user, or nothing for a guest, so a layout can show the user without each handler passing it in. `auth` and `guest` report which one the visitor is:
 
@@ -347,7 +373,7 @@ In a [view](templates.md), `user` returns the logged-in user, or nothing for a g
 
 [Users and abilities](templates.md#users-and-abilities) shows the rest.
 
-`auth.Check` reports whether a user is logged in, and `auth.ID` returns the user's ID as text, or `""` for a guest and for a job. Both take the context too, so they work in [middleware](middleware.md), in your Inertia middleware's `Share` function, and in the code they call.
+`auth.Check` reports whether a user is logged in, and `auth.ID` returns the user's ID as text, or `""` for a guest and for a job that hasn't called `auth.WithUser`. Both take the context too, so they work in [middleware](middleware.md), in your Inertia middleware's `Share` function, and in the code they call.
 
 <a name="protecting-routes"></a>
 ## Protecting routes
