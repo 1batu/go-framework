@@ -156,9 +156,6 @@ func TestListenersOfEventsDispatchedInATransactionWaitForTheCommit(t *testing.T)
 					}
 					return nil
 				})
-				if _, ok := errors.AsType[*db.AfterCommitError](err); ok {
-					return web.JSON(map[string]string{"committed": "but the email failed"})
-				}
 				if err != nil {
 					return web.Abort(402)
 				}
@@ -171,7 +168,7 @@ func TestListenersOfEventsDispatchedInATransactionWaitForTheCommit(t *testing.T)
 
 	client.PostJSON("/api/orders", map[string]string{"name": "Taylor"}).AssertNoContent()
 	client.PostJSON("/api/orders", map[string]string{"name": "Rolled back"}).AssertStatus(402)
-	client.PostJSON("/api/orders", map[string]string{"name": "Unlucky"}).AssertOK().AssertJSON(map[string]string{"committed": "but the email failed"})
+	client.PostJSON("/api/orders", map[string]string{"name": "Unlucky"}).AssertNoContent().AssertReported(errListener)
 	client.AssertDatabaseHas("eventtest_orders", db.Values{"name": "Unlucky"})
 	client.AssertDatabaseMissing("eventtest_orders", db.Values{"name": "Rolled back"})
 

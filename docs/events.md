@@ -263,13 +263,11 @@ func Place(ctx context.Context, email string, total int64) (models.Order, error)
 }
 ```
 
-Inside the transaction, `Dispatch` returns `nil` right away and holds the event until the commit. When a held listener fails, `Transaction` returns its error in a `*db.AfterCommitError`, and the data stays committed. Don't run the transaction again, because the order already exists. A handler that calls `orders.Place` may report the error and answer as if the order succeeded:
+Inside the transaction, `Dispatch` returns `nil` right away and holds the event until the commit. When a held listener fails, the order already exists, so `Transaction` [reports](errors.md#reporting-and-carrying-on) the listener's error and returns `nil`. A handler that calls `orders.Place` handles its error as it handles any other:
 
 ```go
 order, err := orders.Place(r, form.Email, form.Total)
-if _, ok := errors.AsType[*db.AfterCommitError](err); ok {
-	r.Report(err)
-} else if err != nil {
+if err != nil {
 	return web.Fail(err)
 }
 

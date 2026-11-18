@@ -487,7 +487,7 @@ err := db.Transaction(r, func(ctx context.Context) error {
 })
 ```
 
-`Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too. `DispatchSync` doesn't wait, and runs the job straight away, inside the transaction. If the push fails after the commit, `Transaction` returns the error in a `*db.AfterCommitError`, and your data stays committed, as with other [work after the commit](database.md#after-commit-work).
+`Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too. `DispatchSync` doesn't wait, and runs the job straight away, inside the transaction. If the push fails after the commit, your data stays committed, and `Transaction` reports the error rather than returning it, as with other [work after the commit](database.md#after-commit-work).
 
 <a name="job-options"></a>
 ## Retries and timeouts

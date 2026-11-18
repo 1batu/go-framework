@@ -261,7 +261,7 @@ err = db.Transaction(r, func(ctx context.Context) error {
 })
 ```
 
-If the send fails, `Transaction` returns its error in a `*db.AfterCommitError`, and the invoice stays paid.
+If the send fails, the invoice stays paid. `Transaction` [reports](errors.md#reporting-and-carrying-on) the error to your report hook and returns `nil`.
 
 <a name="sending-in-the-background"></a>
 <a name="sending-after-the-response"></a>

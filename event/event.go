@@ -161,8 +161,9 @@ func muted(ctx context.Context) bool {
 // When ctx is in a transaction, as inside db.Transaction, Dispatch runs
 // the listeners from [ListenAtDispatch] in it, and holds the others until
 // the outermost transaction commits, as db.AfterCommit does. A rollback
-// discards them. The held listeners' error returns from the transaction as
-// a *db.AfterCommitError, and the data stays committed.
+// discards them. When a held listener fails, the data stays committed, and
+// the transaction reports the error as a *db.AfterCommitError rather than
+// returning it.
 func (d *Dispatcher) Dispatch(ctx context.Context, event any) error {
 	if d == nil || muted(ctx) {
 		return nil
