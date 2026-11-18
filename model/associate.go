@@ -85,6 +85,7 @@ func Relate[T, R any](m *T, relation string, related *R) error {
 	if r.kind == belongsTo || r.kind == morphTo {
 		panic(fmt.Sprintf("model: Relate sets a foreign key that refers to the %s, but %s's %s is the %s's own foreign key: use Associate", s.name, s.name, relation, s.name))
 	}
+	r.readOnly(s, "Relate")
 	target := schemaFor(r.related)
 	if reflect.TypeFor[R]() != target.model {
 		panic(fmt.Sprintf("model: %s's %s are %s models, but Relate was given a %s", s.name, relation, target.model, reflect.TypeFor[R]()))

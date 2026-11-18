@@ -1,0 +1,156 @@
+package model
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+
+	"github.com/laravel/go-framework/db"
+)
+
+// An aggregateLoad is an aggregate of a relationship's rows to load into
+// the field tagged for it.
+type aggregateLoad struct {
+	relation, fn, column string
+}
+
+// WithSum adds up the related models' column for each model, without
+// loading them, into the field tagged model:"sum=relation.column":
+//
+//	type User struct {
+//		// ...
+//		Posts      []Post `json:"posts,omitzero" model:"has_many"`
+//		PostsVotes int64  `json:"posts_votes" model:"sum=posts.votes"`
+//	}
+//
+//	users, err := model.Query[User]().WithSum("posts", "votes").Get(ctx)
+//
+// A model without related models sums to 0.
+func (b *Builder[T]) WithSum(relation, column string) *Builder[T] {
+	return b.withAggregate(relation, "sum", column)
+}
+
+// WithAvg averages the related models' column for each model into the
+// field tagged model:"avg=relation.column", a float or a pointer to one,
+// which stays nil for a model without related models.
+func (b *Builder[T]) WithAvg(relation, column string) *Builder[T] {
+	return b.withAggregate(relation, "avg", column)
+}
+
+// WithMin reads the smallest value of the related models' column for each
+// model into the field tagged model:"min=relation.column". Make the field
+// a pointer when a model may have no related models, so it stays nil.
+func (b *Builder[T]) WithMin(relation, column string) *Builder[T] {
+	return b.withAggregate(relation, "min", column)
+}
+
+// WithMax reads the largest value of the related models' column for each
+// model into the field tagged model:"max=relation.column", as WithMin
+// does.
+func (b *Builder[T]) WithMax(relation, column string) *Builder[T] {
+	return b.withAggregate(relation, "max", column)
+}
+
+// WithExists sets the bool field tagged model:"exists=relation" of each
+// model to whether it has any related models, without loading them.
+func (b *Builder[T]) WithExists(relations ...string) *Builder[T] {
+	c := b
+	for _, relation := range relations {
+		c = c.withAggregate(relation, "exists", "")
+	}
+
+	return c
+}
+
+func (b *Builder[T]) withAggregate(relation, fn, column string) *Builder[T] {
+	r, _ := b.schema.aggregated(relation, fn, column)
+	if column != "" {
+		schemaFor(r.related).column(column)
+	}
+
+	return b.withLoading(loading{aggregates: []aggregateLoad{{relation, fn, column}}})
+}
+
+// aggregated returns the relationship called name, and its field tagged
+// with the aggregate fn of column. It panics when it has no such field.
+func (s *schema) aggregated(name, fn, column string) (*relation, aggregateField) {
+	r := s.relation(name)
+	for _, a := range r.aggregates {
+		if a.fn == fn && a.column == column {
+			return r, a
+		}
+	}
+	tag := fn + "=" + name
+	if column != "" {
+		tag += "." + column
+	}
+	panic(fmt.Sprintf("model: %s has no field for the %s of its %s: add a field tagged model:%q", s.name, fn, name, tag))
+}
+
+// loadAggregate reads the aggregate of every model's related rows in one
+// query, and sets each model's field for it. A model without related rows
+// holds the field's zero value.
+func (s *schema) loadAggregate(ctx context.Context, models []reflect.Value, a aggregateLoad) error {
+	r, f := s.aggregated(a.relation, a.fn, a.column)
+	related := schemaFor(r.related)
+	k := r.keys(s, related)
+	local := s.keyField(k.local, r)
+	fieldType := models[0].FieldByIndex(f.index).Type()
+	valueType := fieldType
+	if valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	scanType := valueType
+	if a.fn == "exists" {
+		scanType = reflect.TypeFor[int64]()
+	}
+
+	values := map[string]reflect.Value{}
+	if keys := keysOf(models, local); len(keys) > 0 {
+		expr := "count(*)"
+		if a.fn != "exists" {
+			expr = a.fn + "(" + db.From(ctx).Dialect().Quote(related.column(a.column)) + ")"
+		}
+		rows := reflect.New(reflect.SliceOf(reflect.StructOf([]reflect.StructField{
+			{Name: "LaravelParent", Type: reflect.TypeFor[any](), Tag: `db:"laravel_parent"`},
+			{Name: "LaravelValue", Type: reflect.PointerTo(scanType), Tag: `db:"laravel_value"`},
+		}))).Elem()
+		q := r.rows(s, related, keys).
+			WhereIn(k.remote, keys).
+			Select(k.remote + " as laravel_parent").
+			SelectRaw(expr + " as laravel_value").
+			GroupBy(k.remote)
+		if err := q.Get(ctx, rows.Addr().Interface()); err != nil {
+			return err
+		}
+		for i := range rows.Len() {
+			row := rows.Index(i)
+			if value := row.Field(1); !value.IsNil() {
+				values[keyString(row.Field(0).Interface())] = value.Elem()
+			}
+		}
+	}
+
+	for _, m := range models {
+		target := m.FieldByIndex(f.index)
+		target.SetZero()
+		key, ok := keyValue(local.Value(m))
+		if !ok {
+			continue
+		}
+		value, ok := values[keyString(key)]
+		if a.fn == "exists" {
+			value, ok = reflect.ValueOf(ok && value.Int() > 0).Convert(valueType), true
+		}
+		switch {
+		case !ok:
+		case target.Kind() == reflect.Pointer:
+			target.Set(reflect.New(fieldType.Elem()))
+			target.Elem().Set(value)
+		default:
+			target.Set(value)
+		}
+	}
+
+	return nil
+}

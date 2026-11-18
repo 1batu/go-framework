@@ -148,6 +148,7 @@ func creator[T, R any](m *T, relation, operation string) (func(context.Context, 
 	if r.kind == morphTo {
 		panic(fmt.Sprintf("model: %s creates a model whose row refers to the %s, but %s's %s is the %s's own type and key columns: create the parent with model.Create, then set it with model.Associate", operation, s.name, s.name, relation, s.name))
 	}
+	r.readOnly(s, operation)
 	related := schemaFor(r.related)
 	if reflect.TypeFor[R]() != related.model {
 		panic(fmt.Sprintf("model: %s's %s are %s models, but %s was given a %s", s.name, relation, related.model, operation, reflect.TypeFor[R]()))
@@ -237,7 +238,7 @@ func writeSchema[T any](operation string) *schema {
 
 // create sets the timestamps of the model that v holds and inserts it.
 func (s *schema) create(ctx context.Context, v reflect.Value) error {
-	at := now()
+	at := stampTime(ctx)
 	stamp(v, s.createdAt, at, true)
 	stamp(v, s.updatedAt, at, true)
 
@@ -265,7 +266,7 @@ func Save[T any](ctx context.Context, m *T) error {
 	if err := s.requireID(v, "Save"); err != nil {
 		return err
 	}
-	stamp(v, s.updatedAt, now(), false)
+	stamp(v, s.updatedAt, stampTime(ctx), false)
 
 	values := db.Values{}
 	for _, f := range s.fields {
@@ -307,13 +308,38 @@ func Update[T any](ctx context.Context, m *T, values db.Values) error {
 	if err := s.requireID(v, "Update"); err != nil {
 		return err
 	}
-	values = s.touched(values)
+	values = s.touched(ctx, values)
 	if len(values) == 0 {
 		return nil
 	}
 	before := *m
 
 	return updating(ctx, m, values, true, &before)
+}
+
+// Increment adds by to the column of the model's row, in the database, as
+// in votes = votes + 1, so two requests that increment at once don't
+// overwrite each other. It then sets the field to the value the database
+// stored:
+//
+//	err := model.Increment(ctx, &post, "views", 1)
+//
+// It writes updated_at too, and runs hooks and dispatches an [Updated]
+// event, as [Update] does.
+func Increment[T any](ctx context.Context, m *T, column string, by int64) error {
+	return Update(ctx, m, db.Values{column: adding(ctx, column, by)})
+}
+
+// Decrement subtracts by from the column of the model's row, as
+// [Increment] adds to it.
+func Decrement[T any](ctx context.Context, m *T, column string, by int64) error {
+	return Update(ctx, m, db.Values{column: adding(ctx, column, -by)})
+}
+
+// adding returns the expression that adds by to column on ctx's
+// connection.
+func adding(ctx context.Context, column string, by int64) db.Expr {
+	return db.Raw(quote(db.From(ctx), column)+" + ?", by)
 }
 
 // updating writes values to the model's row, after its Updating hook when
@@ -348,6 +374,7 @@ func updating[T any](ctx context.Context, m *T, values db.Values, named bool, be
 		if err := hook.Updating(ctx, values); err != nil {
 			return err
 		}
+		values = s.expand(values)
 		for column := range values {
 			s.check(column)
 		}
@@ -386,6 +413,67 @@ func Delete[T any](ctx context.Context, m *T) error {
 
 		return remove(ctx)
 	})
+}
+
+// Is reports whether a and b are the same row: each has an ID, and the IDs
+// are equal. It ignores their other fields, so a model you changed is
+// still the row you read. A model doesn't know the connection it was read
+// from, so compare models of one database:
+//
+//	fromAuthor := model.Is(comment.User, post.User)
+//
+// A nil model is no row, so it is no other model either.
+func Is[T any](a, b *T) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	s := schemaOf[T]()
+	ka, okA := keyValue(s.key.Value(reflect.ValueOf(a).Elem()))
+	kb, okB := keyValue(s.key.Value(reflect.ValueOf(b).Elem()))
+
+	return okA && okB && !reflect.ValueOf(ka).IsZero() && keyString(ka) == keyString(kb)
+}
+
+// Replicate returns a copy of m to create as a new row, such as a billing
+// address that matches the shipping address. The copy has a zero ID and
+// zero timestamps, so [Create] gives it its own, and holds none of m's
+// relationships or counts, which belong to m's row:
+//
+//	billing := model.Replicate(shipping)
+//	billing.Kind = "billing"
+//	err := model.Create(ctx, &billing)
+//
+// To leave a column out of the copy, set its field to the zero value, and
+// the new row takes the column's default or NULL.
+func Replicate[T any](m T) T {
+	s := writeSchema[T]("Replicate")
+	v := WithoutRelations(reflect.ValueOf(m))
+	for _, f := range []*field{&s.key, s.createdAt, s.updatedAt} {
+		if f != nil {
+			unshared(v, f.Index).SetZero()
+		}
+	}
+
+	return v.Interface().(T)
+}
+
+// unshared returns the field of v at index, after pointing each embedded
+// pointer on the way to it at a copy, so setting the field leaves the
+// struct that v shares the pointer with as it was.
+func unshared(v reflect.Value, index []int) reflect.Value {
+	for i, x := range index {
+		if i > 0 && v.Kind() == reflect.Pointer {
+			copied := reflect.New(v.Type().Elem())
+			if !v.IsNil() {
+				copied.Elem().Set(v.Elem())
+			}
+			v.Set(copied)
+			v = copied.Elem()
+		}
+		v = v.Field(x)
+	}
+
+	return v
 }
 
 // Refresh reads the model's row again, such as after a query changed it.
@@ -433,6 +521,7 @@ func firstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m 
 	for _, column := range slices.Sorted(maps.Keys(attributes)) {
 		query = query.Where(column, "=", attributes[column])
 	}
+	values = s.expand(values)
 	for column := range values {
 		s.check(column)
 	}
@@ -442,12 +531,12 @@ func firstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m 
 		return m, false, err
 	}
 
-	row := maps.Clone(attributes)
+	row := maps.Clone(s.expand(attributes))
 	if row == nil {
 		row = db.Values{}
 	}
 	maps.Copy(row, values)
-	at := now()
+	at := stampTime(ctx)
 	for _, f := range []*field{s.createdAt, s.updatedAt} {
 		if f == nil {
 			continue
@@ -507,7 +596,7 @@ func Upsert[T any](ctx context.Context, models []T, unique []string, update ...s
 		return 0, nil
 	}
 
-	columns, rows := rowsOf(s, models)
+	columns, rows := rowsOf(ctx, s, models)
 	if len(update) == 0 {
 		update = []string{}
 		for _, f := range columns {
@@ -539,7 +628,7 @@ func InsertMany[T any](ctx context.Context, models []T) error {
 		return nil
 	}
 
-	columns, rows := rowsOf(s, models)
+	columns, rows := rowsOf(ctx, s, models)
 	size := max(1, maxBindings/max(1, len(columns)))
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
@@ -560,8 +649,8 @@ const maxBindings = 30_000
 // rowsOf returns the rows that insert the models, with their timestamps
 // set unless they're set, and the columns that every row has. The ID and
 // the db:",default" fields are left out when they're zero in every model.
-func rowsOf[T any](s *schema, models []T) ([]field, []db.Values) {
-	at := now()
+func rowsOf[T any](ctx context.Context, s *schema, models []T) ([]field, []db.Values) {
+	at := stampTime(ctx)
 	stamped := make([]reflect.Value, len(models))
 	for i := range models {
 		v := reflect.New(reflect.TypeFor[T]()).Elem()

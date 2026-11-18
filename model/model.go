@@ -77,9 +77,21 @@
 //   - morph_one and morph_many: name, local_key
 //   - morph_to_many: name, table, related_column
 //   - morphed_by_many: name, table, parent_column
+//
+// A has_one_through or has_many_through field reaches its models through
+// another model, by the relationships its through option names, as in
+// model:"has_many_through,through=environments.deployments".
+//
+// Every kind but morph_to takes scope, which names a method of the related
+// model that keeps the rows the relationship holds, as in
+// model:"has_many,scope=Published" with func (Post) Published(q
+// *Builder[Post]) *Builder[Post]. A has_one, morph_one, or has_one_through
+// field takes of_many, which picks one of many related rows: latest,
+// oldest, max:column, or min:column, as in model:"has_one,of_many=latest".
 package model
 
 import (
+	"context"
 	"encoding"
 	"fmt"
 	"reflect"
@@ -103,6 +115,8 @@ type schema struct {
 	// createdAt and updatedAt are the timestamp fields, or nil.
 	createdAt, updatedAt *field
 	relations            []*relation
+	// embeds are the fields tagged db:",embed", which span several columns.
+	embeds []embed
 	// model is the model's type: the type itself, or the model an element
 	// type embeds.
 	model reflect.Type
@@ -154,6 +168,7 @@ func schemaFor(t reflect.Type) *schema {
 		s.table = named.TableName()
 	}
 
+	s.embeds = embedsOf(t)
 	id, hasID := t.FieldByName("ID")
 	for _, f := range db.Fields(t) {
 		structField := t.FieldByIndex(f.Index)
@@ -184,6 +199,11 @@ func schemaFor(t reflect.Type) *schema {
 		promoted.index = slices.Concat(embedded.Index, r.index)
 		if r.count != nil {
 			promoted.count = slices.Concat(embedded.Index, r.count)
+		}
+		promoted.aggregates = nil
+		for _, a := range r.aggregates {
+			a.index = slices.Concat(embedded.Index, a.index)
+			promoted.aggregates = append(promoted.aggregates, a)
 		}
 		s.relations = append(s.relations, &promoted)
 	}
@@ -276,17 +296,22 @@ func (s *schema) check(column string) {
 
 // column checks a column a read names and qualifies it with the table, so
 // it stays unambiguous after a join. A column of another table, such as
-// users.name, is left as it is.
+// users.name, is left as it is. A JSON path, as in options->language, is
+// checked by its column.
 func (s *schema) column(column string) string {
-	table, name, qualified := strings.Cut(column, ".")
+	column, path, json := strings.Cut(column, "->")
+	if json {
+		path = "->" + path
+	}
+	table, name, qualified := strings.Cut(strings.TrimSpace(column), ".")
 	if !qualified {
 		name = table
 	} else if table != s.table {
-		return column
+		return column + path
 	}
 	s.check(name)
 
-	return s.table + "." + name
+	return s.table + "." + name + path
 }
 
 // parseKey converts a key from a URL to the type of the ID field. It
@@ -321,10 +346,15 @@ func (s *schema) keyOf(v reflect.Value) any {
 	return s.key.Value(v).Interface()
 }
 
-// now is the time a write stamps: UTC, to the second, as the columns that
-// the schema builder's Timestamps creates store it.
-func now() time.Time {
-	return time.Now().UTC().Truncate(time.Second)
+// now returns the current time.
+func now(context.Context) time.Time {
+	return time.Now()
+}
+
+// stampTime is the time a write stamps: now, in UTC, to the second, as the
+// columns that the schema builder's Timestamps creates store it.
+func stampTime(ctx context.Context) time.Time {
+	return now(ctx).UTC().Truncate(time.Second)
 }
 
 // stamp sets a timestamp field to at. With onlyZero, it keeps a time the

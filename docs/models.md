@@ -6,8 +6,10 @@
     - [Primary keys](#primary-keys)
     - [Timestamps](#timestamps)
     - [Database defaults](#database-defaults)
+    - [Values over several columns](#values-over-several-columns)
 - [Retrieving models](#retrieving-models)
     - [Column names are checked](#column-names-are-checked)
+    - [Comparing models](#comparing-models)
     - [Ordering results](#ordering-results)
     - [Scopes](#scopes)
     - [Chunking and streaming](#chunking-and-streaming)
@@ -17,6 +19,7 @@
     - [Creating many models](#creating-many-models)
     - [Finding or creating models](#finding-or-creating-models)
     - [Upserts](#upserts)
+    - [Replicating models](#replicating-models)
 - [Updating models](#updating-models)
     - [Saving every column](#saving-every-column)
     - [Incrementing a column](#incrementing-a-column)
@@ -149,6 +152,41 @@ A create that sets the field, such as `Order{Status: "paid"}`, writes it. The ta
 
 A create can't tell a zero value you chose from a field you left unset, so it never writes `false` or `""` to a field tagged `db:",default"`. When you need to write the zero value, such as an inactive account when the `active` column defaults to true, make the field a pointer. A nil `Active *bool` takes the default, and a pointer to `false` writes `false`.
 
+<a name="values-over-several-columns"></a>
+### Values over several columns
+
+Some values need more than one column. A price is an amount and a currency, and storing them apart lets the database sum the amounts and index the currency. Declare a struct whose fields are those columns, and tag the model's field that holds it `db:",embed"`:
+
+```go
+// models/order.go
+type Money struct {
+	Amount   int64  `json:"amount"`
+	Currency string `json:"currency"`
+}
+
+type Order struct {
+	ID       int64 `json:"id"`
+	Total    Money `json:"total" db:",embed"`
+	Refunded Money `json:"refunded" db:"refund,embed"`
+}
+```
+
+The columns take the field's column as a prefix, so `Total` reads and writes `total_amount` and `total_currency`, and `Refunded`, whose tag names the column `refund`, reads and writes `refund_amount` and `refund_currency`. To use the struct's columns without a prefix, embed it in the model as an anonymous field, as in `struct { ID int64; Money }`.
+
+One value sets every column, in `model.Create` and in the values of an update, where the field's column names it, and a condition compares every column with `=`:
+
+```go
+order := models.Order{Total: models.Money{Amount: 1500, Currency: "USD"}}
+err := model.Create(r, &order)
+
+err = model.Update(r, &order, db.Values{"refund": models.Money{Amount: 500, Currency: "USD"}})
+
+paid, err := model.Query[models.Order]().Where("total", "=", order.Total).Get(r)
+large, err := model.Query[models.Order]().Where("total_amount", ">", 1000).Get(r)
+```
+
+Name a single column, such as `total_amount`, to filter, order, or pluck by it. A model returned as JSON holds the value as an object, such as `"total": {"amount": 1500, "currency": "USD"}`. The `db:",embed"` tag works in [`db.Table`](queries.md) queries too, which scan rows into the same structs.
+
 <a name="retrieving-models"></a>
 ## Retrieving models
 
@@ -161,8 +199,12 @@ Once you've declared a model and created its table, you may retrieve its rows. S
 | `Find(ctx, key)` | `Post` whose ID is `key`, or a `*db.NotFoundError` |
 | `Sole(ctx)` | `Post`, or an error unless exactly one post matches |
 | `Count(ctx)` | `int` |
+| `CountDistinct(ctx, column)` | `int`, the number of different values in the column |
 | `Exists(ctx)` | `bool` |
 | `Pluck[V](ctx, column)` | `[]V`, one column of each post |
+| `Value[V](ctx, column)` | `V`, one column of the first post, or a `*db.NotFoundError` |
+| `Sum[V](ctx, column)` | `V`, the column's total, which is 0 when no post matches |
+| `Avg[V](ctx, column)`, `Min[V]`, `Max[V]` | `V`, the column's average, smallest, or largest value |
 
 A `*db.NotFoundError` responds with a 404, so a handler passes it to `web.Fail` like any other error and needs no check of its own:
 
@@ -179,9 +221,22 @@ To handle a missing row yourself, such as in code that skips a post someone dele
 
 ```go
 titles, err := model.Query[models.Post]().OrderBy("title").Pluck[string](r, "title")
+votes, err := model.Query[models.Post]().Where("user_id", "=", user.ID).Sum[int64](r, "votes")
 ```
 
-A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to group rows, or to map them into another type, start with [`db.Table`](queries.md) instead.
+The average, smallest, and largest value of no posts is NULL. When no post may match, ask for a pointer, such as `Avg[*float64]`, which is then `nil`.
+
+A model query reads every column, so its rows fill the whole struct, and it has no `Select`. To read some of the columns, to total rows by group, or to map them into another type, start with [`db.Table`](queries.md) instead.
+
+A model query with a `Union` orders all of its models together, so name the order after the union. Its columns then name the model's own, without a table:
+
+```go
+posts, err := model.Query[models.Post]().
+	Where("votes", ">", 100).
+	Union(model.Query[models.Post]().WhereNull("published_at")).
+	Latest("id").
+	Get(r)
+```
 
 Like the query builder's queries, a model query is a value. Each clause returns a new query, so you may keep one and build several queries from it.
 
@@ -206,6 +261,25 @@ posts, err := model.Query[models.Post]().
 ```
 
 The check skips raw SQL, such as `WhereRaw("extract(dow from created_at) = 1")`.
+
+<a name="comparing-models"></a>
+### Comparing models
+
+Sometimes you hold two models and need to know whether they're the same row, such as whether a comment's author also wrote the post. `model.Is` takes two pointers to models, so a loaded `belongs_to` or `has_one` [relationship](model-relationships.md) works as it is:
+
+```go
+post, err := model.Query[models.Post]().With("user", "comments.user").Find(r, r.PathValue("post"))
+if err != nil {
+	return web.Fail(err)
+}
+
+for _, comment := range post.Comments {
+	fromAuthor := model.Is(comment.User, post.User)
+	// ...
+}
+```
+
+`Is` compares the models' IDs and ignores their other fields, so a model you changed is still the row you read. A model without an ID, or a nil pointer, isn't any row. A model doesn't know which connection it came from, so compare models of the same database. To check a model's values, as a test does, compare the structs with `==` or `cmp.Diff` instead.
 
 <a name="ordering-results"></a>
 ### Ordering results
@@ -298,6 +372,8 @@ func DeleteUnvotedPosts(ctx context.Context) error {
 ```
 
 `LazyByID` reads the same pages and yields one model at a time, as in `for post, err := range unvoted.LazyByID(ctx, 100)`.
+
+`Chunk` reads pages in the query's own order, such as the most popular posts first. Each page skips the posts of the pages before it, so a loop that deletes posts, or changes the columns the query filters or orders by, would skip some. Use `ChunkByID` for those. Each of these loads the query's [relationships](model-relationships.md#eager-loading) into every page.
 
 <a name="finding-a-model-from-a-route"></a>
 ## Finding a model from a route
@@ -531,6 +607,27 @@ func ImportProducts(ctx context.Context) error {
 
 `Upsert` writes the rows without reading them back, so the models you pass keep a zero ID.
 
+<a name="replicating-models"></a>
+### Replicating models
+
+Sometimes a new row shares most of its columns with a row you already have, such as a billing address that matches the shipping address. `model.Replicate` returns a copy of a model to create, with a zero ID and zero timestamps. Change the fields that differ, then create it:
+
+```go
+billing := model.Replicate(shipping)
+billing.Kind = "billing"
+
+if err := model.Create(r, &billing); err != nil {
+	return web.Fail(err)
+}
+```
+
+The copy gets its own ID and timestamps when you create it. It holds none of the relationships or counts that `shipping` loaded, since a relationship such as the address's orders belongs to the original row. To leave a column out of the copy, set its field to the zero value, and the new row takes NULL or, for a field tagged `db:",default"`, the column's default:
+
+```go
+copied := model.Replicate(flight)
+copied.LastFlownAt = nil
+```
+
 <a name="updating-models"></a>
 ## Updating models
 
@@ -594,11 +691,20 @@ err := model.Save(r, &post)
 <a name="incrementing-a-column"></a>
 ### Incrementing a column
 
-A counter such as a post's votes goes up with every reader's vote, and two votes can arrive at the same time. Set the column with `db.Raw`, which runs in the database as `votes = votes + 1`, so two requests that increment at once don't overwrite each other. The model then holds the count the database stored:
+A counter such as a post's votes goes up with every reader's vote, and two votes can arrive at the same time. `model.Increment` adds to the column in the database, as `votes = votes + 1`, so two requests that increment at once don't overwrite each other. The model then holds the count the database stored:
 
 ```go
-err := model.Update(r, &post, db.Values{"votes": db.Raw("votes + ?", 1)})
+err := model.Increment(r, &post, "votes", 1)
+err = model.Decrement(r, &post, "votes", 1)
 ```
+
+Both write `updated_at` too, and run [hooks](#hooks) and [events](#events) as `model.Update` does. A query has `Increment` and `Decrement` as well, which change every matching row and return how many they changed:
+
+```go
+changed, err := model.Query[models.Post]().Where("user_id", "=", user.ID).Increment(r, "votes", 1)
+```
+
+They add whole numbers. For another change that SQL computes, such as a float, set the column with `db.Raw`, as in `db.Values{"rating": db.Raw("rating * ?", 1.1)}`.
 
 <a name="reloading-from-the-database"></a>
 ### Reloading from the database

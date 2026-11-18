@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +185,150 @@ func TestQueriesReturnModels(t *testing.T) {
 	})
 }
 
+func TestModelQueriesHaveTheQueryBuildersClauses(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		if _, err := db.Table("modeltest_posts").On(conn).Where("title", "=", "Popular").Update(ctx, db.Values{"published_at": published.AddDate(-1, 0, 0)}); err != nil {
+			t.Fatal(err)
+		}
+
+		for name, test := range map[string]struct {
+			query *model.Builder[Post]
+			want  []string
+		}{
+			"WhereYear":  {model.Query[Post]().WhereYear("published_at", "=", 2026), []string{"Hello"}},
+			"WhereMonth": {model.Query[Post]().WhereMonth("published_at", "=", 11), []string{"Hello", "Popular"}},
+			"WhereDay":   {model.Query[Post]().WhereDay("published_at", "<>", 11), []string{"Hello", "Popular"}},
+			"WhereDate":  {model.Query[Post]().WhereDate("published_at", "<", "2026-01-01"), []string{"Popular"}},
+			"WhereTime":  {model.Query[Post]().WhereTime("published_at", "=", "12:00:00"), []string{"Hello", "Popular"}},
+			"Union": {
+				model.Query[Post]().Where("votes", ">", 400).Union(model.Query[Post]().Where("title", "=", "Hello")).OrderBy("title"),
+				[]string{"Draft", "Hello"},
+			},
+			"UnionAll": {
+				model.Query[Post]().Where("votes", ">", 400).UnionAll(model.Query[Post]().Where("votes", ">", 400)),
+				[]string{"Draft", "Draft"},
+			},
+			"LimitPer": {
+				model.Query[Post]().OrderByDesc("votes").Limit(1).LimitPer("status"),
+				[]string{"Draft"},
+			},
+			"Distinct": {
+				model.Query[Post]().Join("modeltest_posts as others", "others.votes", ">=", "votes").Distinct().OrderBy("title"),
+				[]string{"Draft", "Hello", "Popular"},
+			},
+			"GroupBy": {
+				model.Query[Post]().
+					Join("modeltest_posts as others", "others.votes", ">=", "votes").
+					GroupBy("id", "title", "slug", "body", "votes", "status", "published_at", "created_at", "updated_at").
+					HavingRaw("count(*) >= ?", 2).
+					OrderBy("title"),
+				[]string{"Hello", "Popular"},
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				posts, err := test.query.Get(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := titles(posts)
+				if name != "Union" && name != "Distinct" && name != "GroupBy" {
+					slices.Sort(got)
+				}
+				if diff := cmp.Diff(test.want, got); diff != "" {
+					t.Errorf("titles differ (-want +got):\n%s", diff)
+				}
+			})
+		}
+	})
+}
+
+func TestModelQueriesAggregateAColumn(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := model.Query[Post]()
+
+		if sum, err := posts.Sum[int64](ctx, "votes"); err != nil || sum != 611 {
+			t.Errorf("the sum is %d (%v), want 611", sum, err)
+		}
+		if sum, err := posts.Where("votes", ">", 1000).Sum[int64](ctx, "votes"); err != nil || sum != 0 {
+			t.Errorf("the sum of no posts is %d (%v), want 0", sum, err)
+		}
+		if avg, err := posts.Scope(Published).Avg[float64](ctx, "votes"); err != nil || avg != 55.5 {
+			t.Errorf("the average is %v (%v), want 55.5", avg, err)
+		}
+		if avg, err := posts.Where("votes", ">", 1000).Avg[*float64](ctx, "votes"); err != nil || avg != nil {
+			t.Errorf("the average of no posts is %v (%v), want nil", avg, err)
+		}
+		if lowest, err := posts.Min[int64](ctx, "votes"); err != nil || lowest != 12 {
+			t.Errorf("the smallest is %d (%v), want 12", lowest, err)
+		}
+		if highest, err := posts.Scope(Published).Max[int64](ctx, "votes"); err != nil || highest != 99 {
+			t.Errorf("the largest published is %d (%v), want 99", highest, err)
+		}
+		if latest, err := posts.Max[*time.Time](ctx, "published_at"); err != nil || latest == nil || !latest.Equal(published) {
+			t.Errorf("the latest publication is %v (%v), want %v", latest, err, published)
+		}
+		if title, err := posts.Latest("votes").Value[string](ctx, "title"); err != nil || title != "Draft" {
+			t.Errorf("the most-voted title is %q (%v), want Draft", title, err)
+		}
+		if _, err := posts.Where("votes", ">", 1000).Value[string](ctx, "title"); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("the value of no post returned %v, want a not-found error", err)
+		}
+		if statuses, err := posts.CountDistinct(ctx, "status"); err != nil || statuses != 1 {
+			t.Errorf("the posts have %d statuses (%v), want 1", statuses, err)
+		}
+	})
+}
+
+func TestModelQueryClausesCheckAndQualifyTheirColumns(t *testing.T) {
+	conn, err := db.Open(db.Config{URL: "postgres://127.0.0.1:1/omega"}, postgres.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := conn.Context(t.Context())
+	search := db.FullText{Columns: []string{"title", "body"}, Terms: "laravel"}
+
+	for name, test := range map[string]struct {
+		query *model.Builder[Post]
+		want  string
+	}{
+		"WhereJSONContains":      {model.Query[Post]().WhereJSONContains("body->tags", "go"), `"modeltest_posts"."body"`},
+		"WhereJSONLength":        {model.Query[Post]().WhereJSONLength("body->tags", ">", 1), `jsonb_array_length(("modeltest_posts"."body"::jsonb->'tags')) > $1`},
+		"WhereJSONDoesntContain": {model.Query[Post]().WhereJSONDoesntContain("body", "go"), `"modeltest_posts"."body"`},
+		"OrderByJSONPath":        {model.Query[Post]().OrderBy("body->rank"), `order by ("modeltest_posts"."body"::jsonb->'rank') asc`},
+		"WhereFullText":          {model.Query[Post]().WhereFullText(search).OrderByRelevance(search), `"modeltest_posts"."title"`},
+		"OrderByVectorDistance":  {model.Query[Post]().OrderByVectorDistance("body", db.Vector{1, 0}), `"modeltest_posts"."body"`},
+		"GroupBy":                {model.Query[Post]().GroupBy("id"), `group by "modeltest_posts"."id"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sql, _, err := test.query.ToSQL(ctx)
+			if !strings.Contains(sql, test.want) {
+				t.Errorf("the query is %s (%v), want it to contain %s", sql, err, test.want)
+			}
+		})
+	}
+
+	want := `model: Post has no column "titel": its columns are id, title, slug, body, votes, status, published_at, created_at, updated_at`
+	for name, use := range map[string]func(){
+		"WhereJSONContains": func() { model.Query[Post]().WhereJSONContains("titel->tags", "go") },
+		"WhereFullText":     func() { model.Query[Post]().WhereFullText(db.FullText{Columns: []string{"titel"}}) },
+		"WhereDate":         func() { model.Query[Post]().WhereDate("titel", "=", "2026-01-01") },
+		"LimitPer":          func() { model.Query[Post]().LimitPer("titel") },
+		"GroupBy":           func() { model.Query[Post]().GroupBy("id", "titel") },
+		"WhereVector":       func() { model.Query[Post]().WhereVectorSimilarTo("titel", db.Vector{1}, 0.5) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if got := fmt.Sprint(recover()); got != want {
+					t.Errorf("panicked with %q, want %q", got, want)
+				}
+			}()
+			use()
+		})
+	}
+}
+
 func TestMissingAndAmbiguousModelsAreErrors(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
@@ -347,6 +492,172 @@ func TestUpdateWritesTheNamedColumnsAndReadsThemBack(t *testing.T) {
 			t.Errorf("after Refresh the post is %+v, want title Hi, 14 votes, and no body", post)
 		}
 	})
+}
+
+func TestIncrementAddsInTheDatabase(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		post := find(t, conn, "hello")
+		stale := post
+
+		if err := model.Increment(ctx, &post, "votes", 5); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Decrement(ctx, &stale, "votes", 2); err != nil {
+			t.Fatal(err)
+		}
+		if post.Votes != 17 || stale.Votes != 15 || stale.UpdatedAt == nil {
+			t.Errorf("the posts hold %d and %d votes (updated %v), want 17 and 15, and updated_at set", post.Votes, stale.Votes, stale.UpdatedAt)
+		}
+
+		changed, err := model.Query[Post]().Scope(Published).Increment(ctx, "votes", 10)
+		if err != nil || changed != 2 {
+			t.Fatalf("Increment changed %d rows (%v), want 2", changed, err)
+		}
+		if _, err := model.Query[Post]().Where("slug", "=", "draft").Decrement(ctx, "votes", 100); err != nil {
+			t.Fatal(err)
+		}
+		votes, err := model.Query[Post]().OrderBy("id").Pluck[int64](ctx, "votes")
+		if diff := cmp.Diff([]int64{25, 109, 400}, votes); err != nil || diff != "" {
+			t.Errorf("votes differ (%v) (-want +got):\n%s", err, diff)
+		}
+		if refreshed := find(t, conn, "draft"); refreshed.UpdatedAt == nil {
+			t.Error("a query's Decrement left updated_at unset")
+		}
+	})
+}
+
+func TestIsComparesTheModelsKeys(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		hello, again, draft := find(t, conn, "hello"), find(t, conn, "hello"), find(t, conn, "draft")
+		again.Title = "Changed"
+
+		for name, test := range map[string]struct {
+			a, b *Post
+			want bool
+		}{
+			"the same row":          {&hello, &again, true},
+			"another row":           {&hello, &draft, false},
+			"a model without an ID": {&Post{}, &Post{}, false},
+			"nil":                   {&hello, nil, false},
+		} {
+			if got := model.Is(test.a, test.b); got != test.want {
+				t.Errorf("Is for %s returned %v, want %v", name, got, test.want)
+			}
+		}
+	})
+}
+
+func TestReplicateCopiesTheColumnsIntoANewModel(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		original := find(t, conn, "hello")
+
+		copied := model.Replicate(original)
+		if copied.ID != 0 || !copied.CreatedAt.IsZero() || copied.UpdatedAt != nil || copied.Title != "Hello" || copied.Votes != 12 {
+			t.Errorf("the copy is %+v, want Hello's columns without its ID and timestamps", copied)
+		}
+		copied.Slug = "hello-again"
+		if err := model.Create(ctx, &copied); err != nil {
+			t.Fatal(err)
+		}
+		if copied.ID == original.ID || original.ID == 0 || !copied.PublishedAt.Equal(published) {
+			t.Errorf("the copy is %+v and the original %+v, want two rows with Hello's publication", copied, original)
+		}
+	})
+
+	keyed := KeyedTicket{Key: &Key{ID: 7}, Priority: 1}
+	if copied := model.Replicate(keyed); copied.Key.ID != 0 || keyed.Key.ID != 7 {
+		t.Errorf("the copy's ID is %d and the original's %d, want 0 and 7", copied.Key.ID, keyed.Key.ID)
+	}
+}
+
+type Money struct {
+	Amount   int64  `json:"amount"`
+	Currency string `json:"currency"`
+}
+
+type Order struct {
+	ID       int64 `json:"id"`
+	Total    Money `json:"total" db:",embed"`
+	Refunded Money `json:"refunded" db:"refund,embed"`
+}
+
+func (Order) TableName() string { return "modeltest_orders" }
+
+func TestEmbeddedValuesSpanSeveralColumns(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		for _, statement := range []string{
+			"drop table if exists modeltest_orders",
+			"create table modeltest_orders (id integer primary key, total_amount integer not null, total_currency varchar(3) not null, refund_amount integer not null, refund_currency varchar(3) not null)",
+		} {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+		usd := func(amount int64) Money { return Money{amount, "USD"} }
+
+		order := Order{ID: 1, Total: usd(1500), Refunded: usd(0)}
+		if err := model.Create(ctx, &order); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Create(ctx, &Order{ID: 2, Total: Money{1500, "EUR"}, Refunded: usd(0)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := model.Update(ctx, &order, db.Values{"refund": usd(500)}); err != nil {
+			t.Fatal(err)
+		}
+		if want := (Order{ID: 1, Total: usd(1500), Refunded: usd(500)}); order != want {
+			t.Errorf("the updated order is %+v, want %+v", order, want)
+		}
+
+		found, err := model.Query[Order]().Where("total", "=", usd(1500)).Sole(ctx)
+		if err != nil || found != order {
+			t.Errorf("the order with a total of 15 dollars is %+v (%v), want %+v", found, err, order)
+		}
+		euros, err := model.Query[Order]().Where("total_currency", "=", "EUR").OrWhere("refund", "=", usd(500)).OrderBy("id").Pluck[int64](ctx, "id")
+		if diff := cmp.Diff([]int64{1, 2}, euros); err != nil || diff != "" {
+			t.Errorf("orders in euros or refunded 5 dollars differ (%v) (-want +got):\n%s", err, diff)
+		}
+		if _, err := model.Query[Order]().Where("id", "=", 2).Update(ctx, db.Values{"refund": Money{100, "EUR"}}); err != nil {
+			t.Fatal(err)
+		}
+
+		var rows []Order
+		if err := db.Table("modeltest_orders").On(conn).OrderBy("id").Get(ctx, &rows); err != nil {
+			t.Fatal(err)
+		}
+		if want := []Order{order, {ID: 2, Total: Money{1500, "EUR"}, Refunded: Money{100, "EUR"}}}; !slices.Equal(rows, want) {
+			t.Errorf("the rows read as %+v, want %+v", rows, want)
+		}
+		if encoded, _ := json.Marshal(order); string(encoded) != `{"id":1,"total":{"amount":1500,"currency":"USD"},"refunded":{"amount":500,"currency":"USD"}}` {
+			t.Errorf("the order encoded as %s", encoded)
+		}
+	})
+
+	for name, test := range map[string]struct {
+		use  func()
+		want string
+	}{
+		"an operator other than =": {
+			func() { model.Query[Order]().Where("total", ">", Money{}) },
+			"model: Order's total spans several columns, so a condition on it compares with =, not >: compare one of its columns, such as total_amount",
+		},
+		"a value of another type": {
+			func() { model.Query[Order]().Where("total", "=", 1500) },
+			"model: Order's total is a model_test.Money, which spans the columns total_*, but it was given a int",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if got := fmt.Sprint(recover()); got != test.want {
+					t.Errorf("panicked with %q, want %q", got, test.want)
+				}
+			}()
+			test.use()
+		})
+	}
 }
 
 func TestSaveWritesEveryColumn(t *testing.T) {
