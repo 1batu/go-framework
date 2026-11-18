@@ -183,6 +183,11 @@ type Options struct {
 	// Slack records every Slack message in place of posting it, as
 	// slacktest.Fake does in tests. Nil posts them.
 	Slack slack.Recorder
+	// SlackActions are a value of each action type that the application's
+	// Slack buttons and menus run, such as actions.Refund{}, so
+	// slack.Interactions and the queue worker can find an action by its
+	// name. See [slack.Action].
+	SlackActions []slack.Action
 	// Jobs are a value of each job and callback type the application
 	// dispatches, such as jobs.ProcessPodcast{}, so a worker can find a
 	// job's type by its name. The skeleton lists them in jobs.All.
@@ -404,13 +409,13 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
 	namespaces := viewNamespaces(packages.views)
 	appViews, viewsErr := newViews(cfg, namespaces, options)
 	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)
 	texter, smsErr := newTexter(cfg, logger, app, options)
-	bot, slackErr := slack.New(slack.Options{Recorder: options.Slack, Logger: logger})
+	bot, slackErr := slack.New(slack.Options{Recorder: options.Slack, Actions: options.SlackActions, Queue: app.queueSlackAction, Logger: logger})
 	notifier, notifierErr := notification.New(notification.Options{
 		Mailer:   mailer,
 		Channels: slices.Concat([]notification.Channel{sms.Channel, slack.Channel}, packages.notificationChannels, options.NotificationChannels),

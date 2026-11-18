@@ -1,6 +1,7 @@
 package slack
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strconv"
@@ -94,12 +95,59 @@ func (c *check) element(element Element) {
 		c.button(e)
 	case Image:
 		c.elementImage(e)
+	case Select:
+		c.choices("a menu", e.Placeholder, e.Options, 100)
+	case Overflow:
+		c.choices("an overflow menu", "", e.Options, 5)
+	case UsersSelect:
+		c.picker(e.Placeholder, e.Action)
+	case ConversationsSelect:
+		c.picker(e.Placeholder, e.Action)
+	case nil:
+		c.fail("has a nil element")
 	}
+}
+
+func (c *check) choices(what, placeholder string, options []Option, most int) {
+	c.length("a menu's placeholder", placeholder, 150)
+	c.count(what+"'s options", len(options), 1, most)
+	name := ""
+	for _, option := range options {
+		c.length("an option's label", option.Label, 75)
+		action := encode(option.Action)
+		c.action("an option's action", action, action.json, 150)
+		if name != "" && action.name != "" && action.name != name {
+			c.fail(fmt.Sprintf("has options with the actions %s and %s; a menu's options run one type of action", name, action.name))
+		}
+		name = cmp.Or(name, action.name)
+	}
+}
+
+func (c *check) picker(placeholder string, action Action) {
+	c.length("a menu's placeholder", placeholder, 150)
+	encoded := encode(action)
+	c.action("a menu's action", encoded, encoded.name+"#"+encoded.json, 255)
+}
+
+// action checks an action, which serializes into what the element carries.
+func (c *check) action(what string, action encoded, carried string, most int) {
+	if action.err != nil {
+		c.fail(fmt.Sprintf("has an action %s that couldn't be encoded: %v", cmp.Or(action.name, "(nil)"), action.err))
+		return
+	}
+	c.limit(what, carried, most, ", so keep an action's fields to IDs")
 }
 
 func (c *check) button(b Button) {
 	c.length("a button's label", b.Label, 75)
 	c.length("a button's URL", b.URL, 3000)
+	switch {
+	case b.URL != "" && b.Action != nil:
+		c.fail("has a button with a URL and an action; give it one")
+	case b.Action != nil:
+		action := encode(b.Action)
+		c.action("a button's action", action, action.json, 2000)
+	}
 	if b.Confirm != nil {
 		c.confirm(b.Confirm)
 	}

@@ -1,5 +1,5 @@
-// Package slack builds Slack messages with Block Kit, and posts them as
-// notifications.
+// Package slack builds Slack messages with Block Kit, posts them as
+// notifications, and runs the actions behind their buttons and menus.
 //
 // Many teams watch Slack for deploys, payments, and alerts, so a
 // notification can post there through [Channel]. A [Message] holds blocks,
@@ -16,13 +16,17 @@
 //
 // Text from your users goes through [Escape] or [Markdownf], so it can't
 // mention a whole channel or add links. [Mention], [Link], and [Date]
-// build markup.
+// build markup. A [Button] or menu may run an [Action] when someone uses
+// it, which [Interactions] receives from Slack.
 package slack
 
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"reflect"
 
 	"github.com/laravel/go-framework/internal/scope"
 )
@@ -44,6 +48,14 @@ type Post struct {
 
 // Options describe a [Bot].
 type Options struct {
+	// Actions are a value of each action type that the application's
+	// buttons and menus run, such as actions.Refund{}, so the
+	// interactions handler and the queue worker can find an action's type
+	// by its name.
+	Actions []Action
+	// Queue pushes the actions that [Interactions] queues. laravel.New
+	// sets it.
+	Queue QueueFunc
 	// Recorder receives every post in place of Slack, as a test's fake
 	// does. Nil posts to Slack.
 	Recorder Recorder
@@ -58,11 +70,35 @@ type Options struct {
 type Bot struct {
 	recorder Recorder
 	logger   *slog.Logger
+	actions  map[string]reflect.Type
+	queue    QueueFunc
 }
 
-// New returns the bot that options describe.
+// New returns the bot that options describe. It fails when an action is
+// nil or two action types share a name, and the bot it returns then leaves
+// those actions out.
 func New(options Options) (*Bot, error) {
-	return &Bot{recorder: options.Recorder, logger: cmp.Or(options.Logger, slog.Default())}, nil
+	b := &Bot{
+		recorder: options.Recorder,
+		logger:   cmp.Or(options.Logger, slog.Default()),
+		actions:  map[string]reflect.Type{},
+		queue:    options.Queue,
+	}
+	var errs []error
+	for _, action := range options.Actions {
+		if action == nil {
+			errs = append(errs, errors.New("slack: an action is nil: list a value of each action type, such as actions.Refund{}"))
+			continue
+		}
+		name, typ := actionName(action), reflect.TypeOf(action)
+		if other, ok := b.actions[name]; ok && other != typ {
+			errs = append(errs, fmt.Errorf("slack: %s and %s are both named %s: give one an ActionName method", other, typ, name))
+			continue
+		}
+		b.actions[name] = typ
+	}
+
+	return b, errors.Join(errs...)
 }
 
 // from returns the bot of the application that ctx carries. function names

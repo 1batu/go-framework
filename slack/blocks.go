@@ -1,5 +1,10 @@
 package slack
 
+import (
+	"cmp"
+	"strings"
+)
+
 // A Block is one block of a [Message]: a [Header], [Section], [Divider],
 // [Image], [Context], or [Actions] block, or a [JSONBlock] for a block that
 // has no type here.
@@ -10,8 +15,9 @@ type Block interface {
 }
 
 // An Element is a button, menu, or image, in an [Actions] block or beside
-// a section's text as its accessory: a [Button], or an [Image] in a
-// section only.
+// a section's text as its accessory: a [Button], [Select], [Overflow],
+// [UsersSelect], or [ConversationsSelect], or an [Image] in a section
+// only.
 type Element interface {
 	element() any
 }
@@ -216,27 +222,147 @@ const (
 	Danger Style = "danger"
 )
 
-// A Button opens a URL when someone clicks it:
+// A Button opens a URL, or runs an [Action] when someone clicks it:
 //
 //	slack.Button{Label: "View invoice", URL: "https://example.com/invoices/42", Style: slack.Primary}
+//	slack.Button{Label: "Refund", Action: actions.Refund{InvoiceID: 42}, Style: slack.Danger, Confirm: &slack.Confirm{Text: "Refund $1,200?"}}
+//
+// A button has a URL or an Action, not both.
 type Button struct {
 	// Label is the button's plain text, up to 75 characters.
 	Label string
 	// URL is the page the button opens in the browser.
-	URL   string
-	Style Style
+	URL string
+	// Action runs when someone clicks the button. Its fields travel in
+	// the message, up to 2,000 characters of JSON.
+	Action Action
+	Style  Style
 	// Confirm asks for confirmation before the click counts.
 	Confirm *Confirm
 }
 
 func (b Button) element() any {
+	button := struct {
+		Type     string `json:"type"`
+		Text     *text  `json:"text"`
+		URL      string `json:"url,omitzero"`
+		ActionID string `json:"action_id,omitzero"`
+		Value    string `json:"value,omitzero"`
+		Style    Style  `json:"style,omitzero"`
+		Confirm  any    `json:"confirm,omitzero"`
+	}{Type: "button", Text: plain(b.Label), URL: b.URL, Style: b.Style, Confirm: b.Confirm.wire()}
+	if b.Action != nil {
+		action := encode(b.Action)
+		button.ActionID = actionID(action.name, "button", action.json)
+		button.Value = action.json
+	}
+
+	return button
+}
+
+// A Select is a menu of options, each running its action when someone
+// picks it. Every option's action has the same type:
+//
+//	slack.Select{Placeholder: "Set priority", Options: []slack.Option{
+//		{Label: "Low", Action: actions.SetPriority{IncidentID: 7, Level: "low"}},
+//		{Label: "High", Action: actions.SetPriority{IncidentID: 7, Level: "high"}},
+//	}}
+type Select struct {
+	// Placeholder shows until someone picks an option.
+	Placeholder string
+	// Options are the menu's options, up to 100.
+	Options []Option
+}
+
+// An Overflow is the "⋯" menu: a button that opens up to five options,
+// each running its action when someone picks it. Every option's action has
+// the same type.
+type Overflow struct {
+	Options []Option
+}
+
+// An Option is one option of a [Select] or an [Overflow] menu.
+type Option struct {
+	// Label is the option's plain text, up to 75 characters.
+	Label string
+	// Action runs when someone picks the option. Its fields travel in the
+	// message, up to 150 characters of JSON.
+	Action Action
+}
+
+func (s Select) element() any {
+	return choices("static_select", s.Placeholder, s.Options)
+}
+
+func (o Overflow) element() any {
+	return choices("overflow", "", o.Options)
+}
+
+// choices is a menu of options in Slack's JSON. Its action ID differs
+// between menus with different options, as Slack requires in one block.
+func choices(kind, placeholder string, options []Option) any {
+	type option struct {
+		Text  *text  `json:"text"`
+		Value string `json:"value"`
+	}
+	menu := struct {
+		Type        string   `json:"type"`
+		ActionID    string   `json:"action_id"`
+		Options     []option `json:"options"`
+		Placeholder *text    `json:"placeholder,omitzero"`
+	}{Type: kind}
+	if placeholder != "" {
+		menu.Placeholder = plain(placeholder)
+	}
+	name := ""
+	values := make([]string, len(options))
+	for i, o := range options {
+		action := encode(o.Action)
+		name, values[i] = cmp.Or(name, action.name), action.json
+		menu.Options = append(menu.Options, option{Text: plain(o.Label), Value: action.json})
+	}
+	menu.ActionID = actionID(name, kind, strings.Join(values, "\n"))
+
+	return menu
+}
+
+// A UsersSelect is a menu of the workspace's users. Picking one runs the
+// action, and [Interaction.SelectedUser] holds who was picked.
+type UsersSelect struct {
+	Placeholder string
+	Action      Action
+}
+
+// A ConversationsSelect is a menu of the workspace's channels and
+// conversations. Picking one runs the action, and
+// [Interaction.SelectedConversation] holds which.
+type ConversationsSelect struct {
+	Placeholder string
+	Action      Action
+}
+
+func (s UsersSelect) element() any {
+	return picker("users_select", s.Placeholder, s.Action)
+}
+
+func (s ConversationsSelect) element() any {
+	return picker("conversations_select", s.Placeholder, s.Action)
+}
+
+// picker is a menu of the workspace's users or conversations in Slack's
+// JSON. It has no value of its own, so its action ID holds the action.
+func picker(kind, placeholder string, action Action) any {
 	return struct {
-		Type    string `json:"type"`
-		Text    *text  `json:"text"`
-		URL     string `json:"url,omitzero"`
-		Style   Style  `json:"style,omitzero"`
-		Confirm any    `json:"confirm,omitzero"`
-	}{"button", plain(b.Label), b.URL, b.Style, b.Confirm.wire()}
+		Type        string `json:"type"`
+		ActionID    string `json:"action_id"`
+		Placeholder *text  `json:"placeholder"`
+	}{kind, pickerID(action), plain(placeholder)}
+}
+
+func pickerID(action Action) string {
+	encoded := encode(action)
+
+	return encoded.name + "#" + encoded.json
 }
 
 // A Confirm is the dialog a [Button] shows before its click counts. Empty
