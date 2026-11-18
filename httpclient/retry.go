@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // retry is how often a client tries a request, and how long it waits
@@ -48,5 +50,5 @@ func retryAfter(ctx context.Context, failed *StatusError) (time.Duration, bool) 
 
 // now returns the current time of the application that ctx carries.
 func now(ctx context.Context) time.Time {
-	return time.Now()
+	return scope.Now(ctx)
 }
