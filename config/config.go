@@ -58,7 +58,7 @@ type Config struct {
 // Cache holds the cache's settings.
 type Cache struct {
 	// Store is where cached values are kept, from CACHE_STORE: memory,
-	// database, redis, failover, or discard.
+	// database, redis, failover, discard, or a store that a package added.
 	Store string
 	// Connection names the database store's connection in
 	// [Database.Connections], from DB_CACHE_CONNECTION. Empty means the
@@ -166,7 +166,7 @@ type Server struct {
 // Path, Domain, Secure, and SameSite.
 type Session struct {
 	// Driver is where session data is kept, from SESSION_DRIVER: cookie,
-	// file, database, redis, or memory.
+	// file, database, redis, memory, or a store that a package added.
 	Driver string
 	// Connection names the database driver's connection in
 	// [Database.Connections], or the redis driver's in

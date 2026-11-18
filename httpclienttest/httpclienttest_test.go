@@ -16,6 +16,7 @@ import (
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/httpclient"
 	"github.com/laravel/go-framework/httpclienttest"
 	"github.com/laravel/go-framework/laraveltest"
@@ -334,5 +335,65 @@ func TestStreamedFakesCarryEvents(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"Hel", "lo!", "[DONE]"}, data); diff != "" || res.Header.Get("Content-Type") != "text/event-stream" {
 		t.Errorf("events (-want +got):\n%s", diff)
+	}
+}
+
+func TestFakedRetriesStopAtTheTotalTimeoutAsRealOnesDo(t *testing.T) {
+	fake := httpclienttest.New(t).Respond("*", httpclienttest.Status(503).WithHeader("Retry-After", "2"))
+	client := httpclient.New(httpclient.Options{Fake: fake})
+
+	_, err := client.EnsureSuccessful().Retry(5, 100*time.Millisecond).TotalTimeout(3*time.Second).Get(t.Context(), "https://example.com")
+
+	if err == nil {
+		t.Fatal("the request succeeded, want the 503")
+	}
+	// The first 2-second wait fits in 3 seconds, and a second one doesn't.
+	fake.AssertSentCount(2)
+}
+
+func TestRetryAfterReadsADateAgainstTheApplicationsClock(t *testing.T) {
+	fake := httpclienttest.New(t)
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()}, fake).Travel(48 * time.Hour).FreezeSecond()
+	ctx := client.Context()
+	later := date.Now(ctx).Add(time.Hour).UTC().Format(http.TimeFormat)
+	fake.Respond("example.com/date", httpclienttest.Status(503).WithHeader("Retry-After", later)).
+		Respond("example.com/seconds", httpclienttest.Status(429).WithHeader("Retry-After", "120")).
+		Respond("example.com/error", httpclienttest.Status(500).WithHeader("Retry-After", "120"))
+
+	for path, want := range map[string]time.Duration{"date": time.Hour, "seconds": 2 * time.Minute} {
+		res, err := httpclient.Get(ctx, "https://example.com/"+path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wait, ok := res.RetryAfter(ctx); !ok || wait != want {
+			t.Errorf("%s: RetryAfter = %s, %v; want %s", path, wait, ok, want)
+		}
+	}
+	res, err := httpclient.Get(ctx, "https://example.com/error")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wait, ok := res.RetryAfter(ctx); ok {
+		t.Errorf("a 500's RetryAfter = %s, want none", wait)
+	}
+}
+
+func TestASecondFakeFailsTheTestRatherThanReplacingTheFirst(t *testing.T) {
+	github, stripe := httpclienttest.New(t), httpclienttest.New(t)
+	options := laravel.Options{}
+	rec := &recorder{TB: t}
+
+	github.Install(rec, &options)
+	github.Install(rec, &options)
+	if len(rec.failures) != 0 {
+		t.Fatalf("installing the same fake again failed: %v", rec.failures)
+	}
+	stripe.Install(rec, &options)
+
+	if len(rec.failures) != 1 || !strings.Contains(rec.failures[0], "already has an HTTP fake") {
+		t.Errorf("failures = %v, want one about the first fake", rec.failures)
+	}
+	if options.HTTPFake != github {
+		t.Error("the second fake replaced the first")
 	}
 }

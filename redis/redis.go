@@ -88,16 +88,25 @@ func (c *Connections) Client(name string) (Client, error) {
 // Later calls for name return a client for the new server. A client that
 // was returned before keeps its server until the application closes, and
 // so do the stores that Laravel made with it when the application
-// started, such as the cache's and the sessions'.
+// started, such as the cache's and the sessions'. Adding the settings that
+// name already has keeps its client, so code that adds the connection it
+// needs on each request opens one pool, not one for each request.
 func (c *Connections) Add(name string, server config.RedisConnection) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if current, ok := c.servers[name]; ok && sameServer(current, server) {
+		return
+	}
 	if client, ok := c.clients[name]; ok {
 		c.replaced = append(c.replaced, client)
 		delete(c.clients, name)
 	}
 	c.servers[name] = server
+}
+
+func sameServer(a, b config.RedisConnection) bool {
+	return a.URL == b.URL && a.DB == b.DB && slices.Equal(a.Cluster, b.Cluster)
 }
 
 // application is what package redis reads from the application that a

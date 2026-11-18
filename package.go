@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -290,6 +291,18 @@ func addStore[S any](r *Registrar, kind string, stores map[string]S, name string
 	}
 
 	return stores
+}
+
+// storeNames lists Laravel's store names, then the stores packages added,
+// for an error about a setting that names none of them, such as "memory,
+// database, or vault".
+func storeNames[S any](laravel []string, packages map[string]S) string {
+	names := slices.Concat(laravel, slices.Sorted(maps.Keys(packages)))
+	if len(names) == 1 {
+		return names[0]
+	}
+
+	return strings.Join(names[:len(names)-1], ", ") + ", or " + names[len(names)-1]
 }
 
 // LogHandler sends the application's log records through a handler of the

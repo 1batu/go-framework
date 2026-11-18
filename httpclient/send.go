@@ -61,8 +61,13 @@ func (c *Client) send(ctx context.Context, method, rawURL string, streaming bool
 		if !again {
 			return result, err
 		}
-		// A fake answers at once, so a test doesn't wait for its retries...
+		// A fake answers at once, so a test doesn't wait for its retries,
+		// but the skipped wait still counts toward the total timeout, so a
+		// faked request stops retrying where a real one would.
 		if c.fake != nil {
+			if !deadline.IsZero() {
+				deadline = deadline.Add(-wait)
+			}
 			continue
 		}
 		timer := time.NewTimer(wait)
@@ -103,7 +108,11 @@ func (c *Client) retryWait(ctx context.Context, err error, attempt int, deadline
 	}
 
 	backoff := c.retry.wait(attempt)
-	asked, ok := retryAfter(ctx, status)
+	var asked time.Duration
+	var ok bool
+	if status != nil {
+		asked, ok = status.Response.RetryAfter(ctx)
+	}
 	wait := backoff
 	if ok {
 		wait = max(backoff, asked)

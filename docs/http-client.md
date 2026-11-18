@@ -296,7 +296,30 @@ res, err = httpclient.Retry(5, 100*time.Millisecond, 200*time.Millisecond, 400*t
 
 When every attempt fails, the request returns the last attempt's error.
 
-A rate-limited or overloaded service often says when to come back. When a `429` or `503` response has a `Retry-After` header, the client waits at least that long before the next attempt, whether the header gives a number of seconds or a date. The client waits only when the wait fits: within the request's [timeout](#timeouts), or, with a `TotalTimeout`, before the total time runs out. Otherwise it stops retrying and returns that response's error, so you may read the header and try again later, such as from a queued job. A request without a timeout never waits longer than its own wait would.
+A rate-limited or overloaded service often says when to come back. When a `429` or `503` response has a `Retry-After` header, the client waits at least that long before the next attempt, whether the header gives a number of seconds or a date. The client waits only when the wait fits: within the request's [timeout](#timeouts), or, with a `TotalTimeout`, before the total time runs out. Otherwise it stops retrying and returns that response's error, so you may try again later, such as from a queued job. A request without a timeout never waits longer than its own wait would.
+
+The response's `RetryAfter` method reads the header for you, whether it holds seconds or a date, and reads a date against your application's clock. A [queued job](queues.md#releasing-deleting-and-failing) may then release itself for as long as the service asked:
+
+```go
+type ReserveStock struct {
+	SKU      string `json:"sku"`
+	Quantity int    `json:"quantity"`
+}
+
+func (j ReserveStock) Handle(ctx context.Context) error {
+	_, err := httpclient.JSON(j).Retry(3, time.Second).TotalTimeout(10*time.Second).
+		Post(ctx, "https://warehouse.example.com/reservations")
+	if status, ok := errors.AsType[*httpclient.StatusError](err); ok {
+		if wait, ok := status.Response.RetryAfter(ctx); ok {
+			return queue.Release(wait)
+		}
+	}
+
+	return err
+}
+```
+
+`RetryAfter` reports `false` for a status other than `429` or `503`, and for a header that's missing or doesn't parse.
 
 Each attempt has its own [timeout](#timeouts), so five attempts that each take up to 30 seconds, plus the waits between them, can keep a page waiting for minutes. To limit the attempts and the waits together, use `TotalTimeout`. Each attempt then gets the time that's left when that's shorter than its timeout, and the request stops retrying when the next wait wouldn't end in time:
 
@@ -583,7 +606,7 @@ func TestShowsAGitHubProfile(t *testing.T) {
 }
 ```
 
-Each application has its own fake, so tests that run in parallel never share one. The fake also answers requests that your test sends itself with `client.Context()`, such as by calling a job's `Handle` or a function of your own.
+Each application has its own fake, so tests that run in parallel never share one. An application takes one fake, so when your test calls several APIs, give one fake a pattern for each, as below. Passing `tests.New` a second fake fails the test. The fake also answers requests that your test sends itself with `client.Context()`, such as by calling a job's `Handle` or a function of your own.
 
 To fake specific URLs, pass URL patterns to `Respond`. A pattern may match anywhere in the URL, and `*` matches anything. Each request gets the answer of the first pattern that matches it. `httpclienttest.Status`, `Text`, and `JSON` make a response, and `WithStatus`, `WithHeader`, and `WithBody` change it:
 
@@ -601,7 +624,20 @@ To test what happens when a host can't be reached, use `httpclienttest.FailedCon
 github := httpclienttest.New(t).Respond("api.github.com/*", httpclienttest.FailedConnection())
 ```
 
-Faked requests go through the client's hooks and retries as real requests do, but don't wait between retries.
+Faked requests go through the client's hooks and retries as real requests do, but don't wait between retries. A wait they skip still counts toward a [`TotalTimeout`](#retries), so a faked request makes as many attempts as a real one would, and a test of a `Retry-After` that's too long for the total time sees the request give up. A `Retry-After` date is read against your application's clock, so build it from `date.Now(client.Context())` after you [freeze the time](testing.md#time-travel) with `FreezeSecond`, since an HTTP date holds whole seconds. Say your `/api/stock/{sku}` route asks a warehouse for stock with `Retry` and a `TotalTimeout` of a few seconds, and fails when the warehouse doesn't answer:
+
+```go
+func TestStockGivesUpWhenTheWarehouseIsDownForADay(t *testing.T) {
+	warehouse := httpclienttest.New(t)
+	client := tests.New(t, warehouse).FreezeSecond()
+	tomorrow := date.Now(client.Context()).Add(24 * time.Hour).UTC().Format(http.TimeFormat)
+	warehouse.Respond("warehouse.example.com/*", httpclienttest.Status(503).WithHeader("Retry-After", tomorrow))
+
+	client.GetJSON("/api/stock/SKU-001").AssertStatus(500)
+
+	warehouse.AssertSentCount(1)
+}
+```
 
 > [!NOTE]
 > The fake answers requests sent with Laravel's HTTP client. It doesn't fake libraries that make their own requests, such as an SDK with its own `http.Client`. Point those at a server your test starts with `httptest.NewServer`, as [Replacing dependencies](testing.md#replacing-dependencies) shows.

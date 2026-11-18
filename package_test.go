@@ -440,3 +440,21 @@ func TestAPackagesStoresLogHandlerAndViewFunctions(t *testing.T) {
 		t.Errorf("the package's log handler received %q, want the request's line with its ID", keeper.logged)
 	}
 }
+
+func TestAMisspelledPackageStoreNamesThePackagesStores(t *testing.T) {
+	keeper := &storeKeeper{cache: cache.NewMemoryStore(), sessions: &writtenSessions{MemoryStore: session.NewMemoryStore(time.Hour)}, features: feature.NewMemoryStore()}
+	for setting, misspell := range map[string]func(cfg *config.Config){
+		"CACHE_STORE":    func(cfg *config.Config) { cfg.Cache.Store = "vaults" },
+		"SESSION_DRIVER": func(cfg *config.Config) { cfg.Session.Driver = "vaults" },
+		"FEATURE_STORE":  func(cfg *config.Config) { cfg.Features.Store = "vaults" },
+	} {
+		cfg := laraveltest.Config()
+		misspell(cfg)
+
+		_, err := laravel.New(laravel.Options{Config: cfg, Packages: []laravel.Package{keeper}})
+
+		if err == nil || !strings.Contains(err.Error(), setting+` is set to "vaults"`) || !strings.Contains(err.Error(), ", or vault, ") {
+			t.Errorf("%s: err = %v, want it to name the package's store vault", setting, err)
+		}
+	}
+}

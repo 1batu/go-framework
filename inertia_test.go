@@ -707,3 +707,31 @@ func TestALivePropTheClientCantFollowFailsThePage(t *testing.T) {
 		}
 	}
 }
+
+func TestPropsTakeFunctionsThatReturnAnyType(t *testing.T) {
+	var runs atomic.Int32
+	plans := func(context.Context) ([]string, error) {
+		runs.Add(1)
+		return []string{"pro"}, nil
+	}
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
+		route.Get("/billing", func(r *web.Request) *web.Response {
+			return inertia.Render("Billing", inertia.Props{
+				"plans":    inertia.Once(plans).As("billing.plans"),
+				"invoices": inertia.Merge(func(context.Context) ([]int, error) { return []int{7}, nil }),
+				"total":    func(context.Context) (int, error) { return 42, nil },
+			})
+		})
+	}})
+
+	client.Get("/billing").AssertOK().
+		AssertProp("plans", []string{"pro"}).
+		AssertProp("invoices", []int{7}).
+		AssertProp("total", 42)
+
+	// A client that keeps the plans doesn't make the function run.
+	visit(client).WithHeader("X-Inertia-Except-Once-Props", "billing.plans").Get("/billing").AssertPropMissing("plans")
+	if got := runs.Load(); got != 1 {
+		t.Errorf("the plans function ran %d times, want once", got)
+	}
+}

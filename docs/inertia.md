@@ -121,7 +121,18 @@ func Dashboard(r *web.Request) *web.Response {
 <html lang="en" class="{{.Data.theme}}">
 ```
 
-An Inertia visit receives the page as JSON, without the root view, so only a full visit uses the data.
+An Inertia visit receives the page as JSON, without the root view, so only a full visit uses the data. A handler that changes what the root view shows, such as one that switches the theme, ends with [`inertia.Location`](#redirects), so the browser loads the next page in full:
+
+```go
+func ToggleTheme(r *web.Request) *web.Response {
+	theme := "dark"
+	if c, err := r.Cookie("theme"); err == nil && c.Value == "dark" {
+		theme = "light"
+	}
+
+	return inertia.Location(cmp.Or(r.Header.Get("Referer"), "/")).WithCookie(cookie.Forever("theme", theme))
+}
+```
 
 <a name="rendering-pages"></a>
 ## Rendering pages
@@ -223,7 +234,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-A prop's function takes a context and returns a value and an error, so a query's `Get` method is a prop function as it is. For other work, pass a function literal, as in `inertia.Defer(func(ctx context.Context) (int, error) { ... })`. A function prop runs after your handler returns, when the page renders, and receives the request's context. A partial reload that doesn't ask for the prop doesn't run it.
+A prop's function takes a context and returns a value and an error, so a query's `Get` method is a prop function as it is. Every prop type takes one, and so does `inertia.Props` itself, as in `"plans": inertia.Once(model.Query[models.Plan]().Get)`. For other work, pass a function literal, as in `inertia.Defer(func(ctx context.Context) (int, error) { ... })`. A function prop runs after your handler returns, when the page renders, and receives the request's context. A partial reload that doesn't ask for the prop doesn't run it.
 
 | Prop | Behavior |
 | --- | --- |

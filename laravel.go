@@ -863,7 +863,7 @@ func namedCacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Co
 	case name == "discard":
 		return cache.DiscardStore{}, nil
 	default:
-		return nil, fmt.Errorf("laravel: %s %q, which isn't a cache store: use memory, database, redis, failover, or discard, or set Options.Cache to a store of your own", setting, name)
+		return nil, fmt.Errorf("laravel: %s %q, which isn't a cache store: use %s, or set Options.Cache to a store of your own", setting, name, storeNames([]string{"memory", "database", "redis", "failover", "discard"}, packages))
 	}
 }
 
@@ -882,7 +882,7 @@ func newFeatures(cfg *config.Config, conn *db.DB, flags []feature.Definition, pa
 	case name == "database" || name == "":
 		store = feature.NewDatabaseStore(conn, cfg.Features.Table)
 	default:
-		return nil, fmt.Errorf("laravel: FEATURE_STORE is set to %q, which isn't a feature store: use database or memory, or set Options.FeatureStore to a store of your own", name)
+		return nil, fmt.Errorf("laravel: FEATURE_STORE is set to %q, which isn't a feature store: use %s, or set Options.FeatureStore to a store of your own", name, storeNames([]string{"database", "memory"}, packages))
 	}
 
 	return feature.New(store, flags...)
@@ -918,7 +918,7 @@ func sessionStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Conne
 
 		return redis.NewSessionStore(client, cfg.Cache.Prefix, cfg.Session.Lifetime), nil
 	default:
-		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use cookie, file, database, redis, or memory, or replace the StartSession middleware with one that has your store", driver)
+		return nil, fmt.Errorf("laravel: SESSION_DRIVER is set to %q, which isn't a session driver: use %s, or replace the StartSession middleware with one that has your store", driver, storeNames([]string{"cookie", "file", "database", "redis", "memory"}, packages))
 	}
 }
 
