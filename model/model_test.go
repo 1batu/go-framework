@@ -217,6 +217,19 @@ func TestModelQueriesHaveTheQueryBuildersClauses(t *testing.T) {
 				model.Query[Post]().Join("modeltest_posts as others", "others.votes", ">=", "votes").Distinct().OrderBy("title"),
 				[]string{"Draft", "Hello", "Popular"},
 			},
+			"WherePast":         {model.Query[Post]().WherePast("published_at"), []string{"Hello", "Popular"}},
+			"WhereLike":         {model.Query[Post]().WhereLike("title", "%o%", false), []string{"Hello", "Popular"}},
+			"ForPage":           {model.Query[Post]().OrderBy("votes").ForPage(2, 1), []string{"Popular"}},
+			"Reorder":           {model.Query[Post]().OrderBy("title").Reorder().OrderByDesc("votes").Limit(1), []string{"Draft"}},
+			"WhereDistinctFrom": {model.Query[Post]().WhereDistinctFrom("published_at", nil), []string{"Hello", "Popular"}},
+			"WhereExists": {
+				model.Query[Post]().WhereExists(db.Table("modeltest_posts as others").WhereColumn("others.votes", ">", "modeltest_posts.votes")),
+				[]string{"Hello", "Popular"},
+			},
+			"InOrderOf": {
+				model.Query[Post]().InOrderOf("title", "Popular", "Draft", "Hello"),
+				[]string{"Popular", "Draft", "Hello"},
+			},
 			"GroupBy": {
 				model.Query[Post]().
 					Join("modeltest_posts as others", "others.votes", ">=", "votes").
@@ -232,7 +245,7 @@ func TestModelQueriesHaveTheQueryBuildersClauses(t *testing.T) {
 					t.Fatal(err)
 				}
 				got := titles(posts)
-				if name != "Union" && name != "Distinct" && name != "GroupBy" {
+				if name != "Union" && name != "Distinct" && name != "GroupBy" && name != "InOrderOf" {
 					slices.Sort(got)
 				}
 				if diff := cmp.Diff(test.want, got); diff != "" {
@@ -1277,6 +1290,45 @@ func TestCreateManyCreatesEveryModelOrNone(t *testing.T) {
 		stories := []Story{{Title: "First Story"}, {Title: "Second Story"}}
 		if err := model.CreateMany(ctx, stories); err != nil || stories[0].Slug != "first-story" || stories[1].Slug != "second-story" {
 			t.Errorf("CreateMany of stories returned %v and %+v, want each slug set by its Creating hook", err, stories)
+		}
+	})
+}
+
+func TestModelQueriesReadBackwardsAndByCursor(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+
+		var pages [][]string
+		for posts, err := range model.Query[Post]().ChunkByIDDesc(ctx, 2) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages = append(pages, titles(posts))
+		}
+		if diff := cmp.Diff([][]string{{"Draft", "Popular"}, {"Hello"}}, pages); diff != "" {
+			t.Errorf("ChunkByIDDesc pages differ (-want +got):\n%s", diff)
+		}
+
+		var lazy []string
+		for post, err := range model.Query[Post]().LazyByIDDesc(ctx, 2) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			lazy = append(lazy, post.Title)
+		}
+		if diff := cmp.Diff([]string{"Draft", "Popular", "Hello"}, lazy); diff != "" {
+			t.Errorf("LazyByIDDesc differs (-want +got):\n%s", diff)
+		}
+
+		var cursor []string
+		for post, err := range model.Query[Post]().OrderBy("votes").Cursor(ctx) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			cursor = append(cursor, post.Title)
+		}
+		if diff := cmp.Diff([]string{"Hello", "Popular", "Draft"}, cursor); diff != "" {
+			t.Errorf("Cursor differs (-want +got):\n%s", diff)
 		}
 	})
 }
