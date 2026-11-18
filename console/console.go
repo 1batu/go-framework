@@ -40,15 +40,31 @@ const (
 	// Verbose also shows the messages of [Console.Verbose]. The -v option
 	// sets it.
 	Verbose
+	// VeryVerbose also shows the messages of [Console.VeryVerbose]. The -vv
+	// option sets it.
+	VeryVerbose
+	// Debug also shows the messages of [Console.Debug]. The -vvv option
+	// sets it.
+	Debug
 )
 
 // A Console is a command's terminal. Laravel gives each command one, with
-// the options every command accepts already applied: -q, -v, and -n.
+// the options every command accepts already applied: -q, -v, -vv, -vvv,
+// and -n.
 type Console struct {
 	// Args are the command's arguments, after its options.
 	Args []string
-	// Verbosity says which output shows.
+	// Verbosity says which output shows. Compare it to check a level
+	// before working out an expensive detail:
+	//
+	//	if c.Verbosity >= console.Verbose {
+	//		c.Verbosef("%d users before the import", count(ctx))
+	//	}
 	Verbosity Verbosity
+	// Signals receives the signals that the command traps, which its
+	// Signals method lists, in place of ending its context. It is nil for
+	// a command that traps none.
+	Signals <-chan os.Signal
 	// Input is where prompts read their answers. Nil means nobody can
 	// answer, so each prompt takes its default, as with -n.
 	Input io.Reader
@@ -61,8 +77,8 @@ type Console struct {
 	marks bool
 	// lines reads Input a line at a time.
 	lines *bufio.Reader
-	// progress is the display that's redrawing in place, if any.
-	progress atomic.Pointer[Progress]
+	// board is the display that's redrawing in place, if any.
+	board atomic.Pointer[board]
 }
 
 // New returns a console that writes results to stdout and messages to
@@ -130,6 +146,9 @@ func (c *Console) Line(text string) {
 	c.above(func() { io.WriteString(c.Stdout(), text+"\n") })
 }
 
+// NewLine writes an empty line to standard output.
+func (c *Console) NewLine() { c.Line("") }
+
 // Linef writes text formatted as fmt.Sprintf formats it, and a newline, to
 // standard output.
 func (c *Console) Linef(format string, args ...any) { c.Line(fmt.Sprintf(format, args...)) }
@@ -163,10 +182,24 @@ func (c *Console) Error(message string) {
 	c.write(c.stderr, "■", terminal.Error, message)
 }
 
-// Verbose writes a detail to standard error that only -v shows, such as
-// each file an import reads.
-func (c *Console) Verbose(message string) {
-	if c.Verbosity >= Verbose {
+// Note writes a titled message to standard error: the title, marked with
+// ● as [Console.Info] marks it, and the body under it, such as the next
+// steps after an install.
+func (c *Console) Note(title, body string) { c.Info(title + "\n" + body) }
+
+// Verbose writes a detail to standard error that only -v and higher show,
+// such as each file an import reads.
+func (c *Console) Verbose(message string) { c.detail(Verbose, message) }
+
+// VeryVerbose writes a detail to standard error that only -vv and higher
+// show.
+func (c *Console) VeryVerbose(message string) { c.detail(VeryVerbose, message) }
+
+// Debug writes a detail to standard error that only -vvv shows.
+func (c *Console) Debug(message string) { c.detail(Debug, message) }
+
+func (c *Console) detail(level Verbosity, message string) {
+	if c.Verbosity >= level {
 		c.above(func() { io.WriteString(c.stderr, terminal.Muted.Paint(message, c.colors.stderr)+"\n") })
 	}
 }
@@ -191,9 +224,19 @@ func (c *Console) Warnf(format string, args ...any) { c.Warn(fmt.Sprintf(format,
 // Errorf writes a formatted failure, as [Console.Error] does.
 func (c *Console) Errorf(format string, args ...any) { c.Error(fmt.Sprintf(format, args...)) }
 
-// Verbosef writes a formatted detail that only -v shows, as
+// Verbosef writes a formatted detail that only -v and higher show, as
 // [Console.Verbose] does.
 func (c *Console) Verbosef(format string, args ...any) { c.Verbose(fmt.Sprintf(format, args...)) }
+
+// VeryVerbosef writes a formatted detail that only -vv and higher show, as
+// [Console.VeryVerbose] does.
+func (c *Console) VeryVerbosef(format string, args ...any) {
+	c.VeryVerbose(fmt.Sprintf(format, args...))
+}
+
+// Debugf writes a formatted detail that only -vvv shows, as [Console.Debug]
+// does.
+func (c *Console) Debugf(format string, args ...any) { c.Debug(fmt.Sprintf(format, args...)) }
 
 func (c *Console) message(marker string, tone terminal.Tone, message string) {
 	c.write(c.Stderr(), marker, tone, message)

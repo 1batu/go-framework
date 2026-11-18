@@ -173,3 +173,89 @@ func TestSpinFailsWithItsMessageOnATerminal(t *testing.T) {
 		t.Errorf("the terminal shows %q, want the spinner turning, then the failure", out)
 	}
 }
+
+func TestMenusOnATerminal(t *testing.T) {
+	roles := []string{"admin", "editor", "viewer", "billing"}
+	for _, tt := range []struct {
+		name    string
+		keys    []string
+		ask     func(ctx context.Context, c *console.Console) (string, error)
+		want    string
+		showing string
+	}{
+		{"a choice with the arrow keys", []string{"\x1b[B", "\x1b[B", "\r"}, func(ctx context.Context, c *console.Console) (string, error) {
+			return c.Choice(ctx, "Which role?", roles, console.Hint("Pick one."))
+		}, "viewer", "  Pick one.\r\n"},
+		{"a search that filters the choices", []string{"bil", "\r"}, func(ctx context.Context, c *console.Console) (string, error) {
+			return c.Choice(ctx, "Which role?", roles, console.Searchable(), console.Placeholder("Type to search"))
+		}, "billing", "› Which role? Type to search"},
+		{"several choices with the space bar", []string{" ", "\x1b[B", "\x1b[B", " ", "\r"}, func(ctx context.Context, c *console.Console) (string, error) {
+			picked, err := c.MultiChoice(ctx, "Which roles?", roles, console.Defaults("editor"))
+			return strings.Join(picked, ", "), err
+		}, "admin, editor, viewer", "◼ editor"},
+		{"a required choice", []string{"\r", " ", "\r"}, func(ctx context.Context, c *console.Console) (string, error) {
+			picked, err := c.MultiChoice(ctx, "Which roles?", roles, console.Required())
+			return strings.Join(picked, ", "), err
+		}, "admin", "Choose at least one option."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openScreen(t)
+			c := console.New(s.tty, &bytes.Buffer{}, s.tty)
+			go s.typeKeys(tt.keys...)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			answer, err := tt.ask(ctx, c)
+			if err != nil || answer != tt.want {
+				t.Errorf("the menu returned %q, %v; want %q", answer, err, tt.want)
+			}
+			out := s.output()
+			if !strings.Contains(out, tt.showing) || !strings.HasSuffix(out, " "+tt.want+"\r\n\r\n") {
+				t.Errorf("the terminal shows %q, want %q and then the answer", out, tt.showing)
+			}
+		})
+	}
+}
+
+func TestAPlaceholderShowsInTheEmptyAnswer(t *testing.T) {
+	s := openScreen(t)
+	c := console.New(s.tty, &bytes.Buffer{}, s.tty)
+	go s.typeKeys("taylor@laravel.com", "\r")
+
+	answer, err := c.Ask(t.Context(), "Email?", console.Placeholder("you@example.com"), console.Hint("We never share it."))
+	if err != nil || answer != "taylor@laravel.com" {
+		t.Errorf("Ask returned %q, %v", answer, err)
+	}
+	out := s.output()
+	if !strings.Contains(out, "› Email? you@example.com\r\n  We never share it.") || !strings.Contains(out, "› Email? taylor@laravel.com\r\n\r\n") {
+		t.Errorf("the terminal shows %q", out)
+	}
+}
+
+func TestAProgressGroupDrawsItsBarsTogether(t *testing.T) {
+	s := openScreen(t)
+	c := console.New(nil, &bytes.Buffer{}, s.tty)
+
+	group := c.ProgressGroup("Preparing...")
+	assets := group.Spinner("Building assets...")
+	records := group.Progress(2, "Importing records...")
+	records.Advance(2)
+	records.Finish("Records imported.")
+	assets.Fail("The build failed.")
+	group.Finish("Ready.")
+
+	out := s.output()
+	for _, want := range []string{
+		" Preparing...\r\n  ◓ Building assets...\r\n  ◓ Importing records...",
+		"Importing records...  " + strings.Repeat("━", 24) + "  2/2",
+		"◆ Records imported.",
+		"■ The build failed.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the terminal shows %q, want it to contain %q", out, want)
+		}
+	}
+	if !strings.HasSuffix(out, "■ Ready.\r\n") {
+		t.Errorf("the terminal ends with %q, want the group to end failed", out)
+	}
+}
