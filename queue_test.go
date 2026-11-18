@@ -226,7 +226,17 @@ func (c batchNotes) Finally(ctx context.Context, batch *queue.Batch) error {
 	return nil
 }
 
-var testJobs = []any{noteJob{}, retriedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}}
+// pollJob checks for a result every minute, for at most an hour.
+type pollJob struct{ Key string }
+
+func (pollJob) JobOptions() queue.Options { return queue.Options{RetryFor: time.Hour} }
+
+func (j pollJob) Handle(ctx context.Context) error {
+	note(j.Key, "polled")
+	return queue.Release(time.Minute)
+}
+
+var testJobs = []any{noteJob{}, retriedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, pollJob{}}
 
 func queueOptions(cfg *config.Config) laravel.Options {
 	return laravel.Options{Config: cfg, Jobs: testJobs, Drivers: databaseDrivers}
@@ -480,6 +490,29 @@ func TestTheWorkerRunsTheJobsOnADatabaseQueue(t *testing.T) {
 			t.Errorf("the worker ran %q, want a, b, and c in order", got)
 		}
 		client.AssertDatabaseCount("apptest_jobs", 0)
+	})
+}
+
+func TestRetryForCountsOnTheApplicationsClock(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		key := t.Name()
+		client.TravelTo(time.Date(2030, time.March, 4, 9, 0, 0, 0, time.UTC))
+		if _, err := queue.Dispatch(client.Context(), pollJob{Key: key}); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		client.Travel(30 * time.Minute)
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		client.AssertDatabaseCount("apptest_failed_jobs", 0)
+
+		client.Travel(31 * time.Minute)
+		client.Command("queue:work --stop-when-empty").AssertSuccessful().AssertErrorOutputContains("has run past its RetryFor")
+
+		if got := noted(key); len(got) != 2 {
+			t.Errorf("the job polled %d times, want 2 within its hour", len(got))
+		}
+		client.AssertDatabaseCount("apptest_failed_jobs", 1)
 	})
 }
 

@@ -252,8 +252,8 @@ func (q *Queue) DeduplicationID(id string) *Queue {
 
 // payload stores the job e, in the message group and with the
 // deduplication ID that q gives it.
-func (q *Queue) payload(e encoded) *payload {
-	p := newPayload(e)
+func (q *Queue) payload(ctx context.Context, e encoded) *payload {
+	p := newPayload(ctx, e)
 	p.Group, p.DeduplicationID = q.group, q.deduplicationID
 
 	return p
@@ -311,7 +311,7 @@ func (q *Queue) Dispatch(ctx context.Context, job any) (JobID, error) {
 	if err != nil {
 		return "", err
 	}
-	p := q.payload(e)
+	p := q.payload(ctx, e)
 	connection, queue := q.route(d)
 
 	return p.ID, db.AfterCommit(ctx, func(ctx context.Context) error {
@@ -326,7 +326,7 @@ func (q *Queue) DispatchSync(ctx context.Context, job any) error {
 	if err != nil {
 		return err
 	}
-	p := newPayload(e)
+	p := newPayload(ctx, e)
 	p.DebounceID = ""
 	queue := cmpOr(q.queue, d.options.Queue, "default")
 	if q.recorded(p, e.value, "sync", queue, 0) {
@@ -349,7 +349,7 @@ func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
 			return nil, err
 		}
 		connection, queue := q.route(d)
-		all[i] = pending{q.payload(e), e.value, connection, queue}
+		all[i] = pending{q.payload(ctx, e), e.value, connection, queue}
 		ids[i] = e.ID
 	}
 
