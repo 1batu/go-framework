@@ -137,11 +137,18 @@ func (c *Client) CommandArgs(args []string, options ...CommandOption) *CommandRe
 		c.t.Errorf("the command didn't receive the signal %v, which the test sends", <-signals)
 	}
 
+	// The error ends the command as it ends the process: Laravel prints it on
+	// standard error, or an ExitError's Err when there is one, and exits
+	// with status 1 or the ExitError's code.
 	code := 0
 	if err != nil {
+		printed := err
 		code = 1
 		if exit, ok := errors.AsType[*console.ExitError](err); ok {
-			code = exit.Code
+			code, printed = exit.Code, exit.Err
+		}
+		if printed != nil {
+			cons.Error(printed.Error())
 		}
 	}
 
@@ -153,7 +160,9 @@ type CommandResult struct {
 	// Stdout is what the command printed with Line and Table, and its
 	// messages, such as Info and Success.
 	Stdout string
-	// Stderr is the command's warnings and errors, from Warn and Error.
+	// Stderr is the command's warnings and errors, from Warn and Error,
+	// and the error it returned, which Laravel prints as it does when the
+	// command runs.
 	Stderr string
 	// Err is the error the command returned, or nil.
 	Err error
@@ -261,12 +270,7 @@ func (r *CommandResult) AssertNoOutput() *CommandResult {
 }
 
 func (r *CommandResult) output() string {
-	text := fmt.Sprintf("stdout:\n%s\nstderr:\n%s", r.Stdout, r.Stderr)
-	if r.Err != nil {
-		text += "\nerror: " + r.Err.Error()
-	}
-
-	return text
+	return fmt.Sprintf("stdout:\n%s\nstderr:\n%s", r.Stdout, r.Stderr)
 }
 
 // splitLine splits a command line into its words, as a shell would without

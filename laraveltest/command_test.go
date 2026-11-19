@@ -2,6 +2,7 @@ package laraveltest_test
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -108,6 +109,35 @@ func TestACommandWithoutAnswersTakesThePromptsDefaults(t *testing.T) {
 func TestAMistakeOnTheCommandLineExitsWithStatus2(t *testing.T) {
 	commandClient(t).Command("user:create --admn").AssertExitCode(2)
 	commandClient(t).CommandArgs([]string{"user:create", "--admin=maybe"}).AssertExitCode(2)
+}
+
+// sendDigest fails with an error, as a command whose mail server refuses
+// the digest would.
+type sendDigest struct{}
+
+func (sendDigest) Name() string        { return "digest:send" }
+func (sendDigest) Description() string { return "Send the weekly digest" }
+
+func (sendDigest) Run(ctx context.Context, c *console.Console) error {
+	c.Info("Sending the digest...")
+
+	return errors.New("the mail server refused the digest")
+}
+
+func TestACommandsErrorIsPrintedOnStandardErrorAsItIsWhenItRuns(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Commands: []laravel.Command{sendDigest{}, &createUser{}}})
+
+	client.Command("digest:send").
+		AssertExitCode(1).
+		AssertOutputContains("Sending the digest...").
+		AssertOutputMissing("the mail server refused the digest").
+		AssertErrorOutputContains("the mail server refused the digest")
+
+	cancelled := client.Command("user:create", laraveltest.Answer("What is the user's name?", "Taylor"), laraveltest.Answer("Create the user?", "no")).
+		AssertExitCode(3)
+	if got := strings.TrimSpace(cancelled.Stderr); !strings.HasSuffix(got, "Cancelled.") {
+		t.Errorf("a command that exits with console.Exit printed %q on standard error, want only its own warning", cancelled.Stderr)
+	}
 }
 
 // recording is a test that records its failures instead of failing.
