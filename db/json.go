@@ -97,7 +97,11 @@ func (d Dialect) jsonText(p jsonPath) string {
 		return "json_extract(" + d.Quote(p.column) + ", " + pathLiteral(p.steps) + ")"
 	}
 
-	return "json_unquote(json_extract(" + d.Quote(p.column) + ", " + pathLiteral(p.steps) + "))"
+	// json_unquote reads a JSON null as the text null, where PostgreSQL's ->>
+	// and SQLite's json_extract read NULL.
+	value := "json_extract(" + d.Quote(p.column) + ", " + pathLiteral(p.steps) + ")"
+
+	return "(case when json_type(" + value + ") = 'NULL' then null else json_unquote(" + value + ") end)"
 }
 
 // jsonb reads a PostgreSQL column's path as jsonb, to compare it with a

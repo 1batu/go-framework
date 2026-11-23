@@ -265,6 +265,52 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 	})
 }
 
+func TestJSONNullReadsAsNullOnEveryDatabase(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		create(t, conn, "dbtest_json_nulls", func(table *db.Blueprint) {
+			table.ID()
+			table.String("name")
+			table.JSON("options")
+		})
+		settings := db.Table("dbtest_json_nulls").On(conn)
+		err := settings.Insert(ctx,
+			db.Values{"name": "null", "options": `{"theme": null}`},
+			db.Values{"name": "text", "options": `{"theme": "null"}`},
+			db.Values{"name": "missing", "options": `{}`},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		names := func(q *db.Query) []string {
+			t.Helper()
+			var got []string
+			if err := q.OrderBy("id").Pluck(ctx, "name", &got); err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		if diff := cmp.Diff([]string{"null", "missing"}, names(settings.WhereNull("options->theme"))); diff != "" {
+			t.Errorf("WhereNull differs (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"text"}, names(settings.WhereNotNull("options->theme"))); diff != "" {
+			t.Errorf("WhereNotNull differs (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff([]string{"null", "missing"}, names(settings.Where("options->theme", "=", nil))); diff != "" {
+			t.Errorf("Where = nil differs (-want +got):\n%s", diff)
+		}
+
+		var themes []*string
+		if err := settings.OrderBy("id").Pluck(ctx, "options->theme", &themes); err != nil {
+			t.Fatal(err)
+		}
+		if len(themes) != 3 || themes[0] != nil || themes[1] == nil || *themes[1] != "null" || themes[2] != nil {
+			t.Errorf("themes are %v, want nil, null, and nil", themes)
+		}
+	})
+}
+
 func TestFullTextSearchesFindAndRankWords(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
