@@ -266,11 +266,15 @@ func (q *Query) jsonContains(column string, value any, negated bool) *Query {
 		var conditions []string
 		var args []any
 		for _, element := range elements {
+			if _, ok := element.(map[string]any); ok {
+				return Expr{}, fmt.Errorf("db: SQLite can't check that a JSON document at %s contains an object: compare its keys with Where instead", column)
+			}
 			conditions = append(conditions, "exists (select 1 from json_each("+d.document(path)+") where \"json_each\".\"value\" is ?)")
 			args = append(args, eachValue(element))
 		}
 		if len(conditions) == 0 {
-			conditions = []string{"1 = 1"}
+			// Every array contains no values, as on the other databases.
+			conditions = []string{"json_type(" + d.document(path) + ") is 'array'"}
 		}
 
 		return Expr{SQL: not + "(" + strings.Join(conditions, " and ") + ")", Args: args}, nil

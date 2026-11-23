@@ -214,6 +214,8 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 			{"contains", settings.WhereJSONContains("options->languages", "de"), []string{"taylor"}},
 			{"contains each", settings.WhereJSONContains("options->languages", []string{"de", "en"}), []string{"taylor"}},
 			{"contains some", settings.WhereJSONContains("options->languages", []string{"de", "fr"}), nil},
+			{"an array contains no values", settings.WhereJSONContains("options->languages", []string{}), []string{"taylor", "abigail"}},
+			{"a missing path contains no values", settings.WhereJSONContains("options->missing", []string{}), nil},
 			{"doesn't contain", settings.WhereJSONDoesntContain("options->languages", "de"), []string{"abigail"}},
 			{"a missing path doesn't contain", settings.WhereJSONDoesntContain("options->missing", "de"), []string{"taylor", "abigail"}},
 			{"length", settings.WhereJSONLength("options->languages", ">", 1), []string{"taylor"}},
@@ -233,6 +235,17 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 			if diff := cmp.Diff(c.want, names(c.query)); diff != "" {
 				t.Errorf("%s: names differ (-want +got):\n%s", c.name, diff)
 			}
+		}
+
+		// SQLite has no containment, so it can't tell that one object holds
+		// another's keys.
+		mentioned, err := settings.WhereJSONContains("options->notifications", map[string]any{"mentions": true}).Count(ctx)
+		if conn.Dialect() == db.SQLite {
+			if err == nil || !strings.Contains(err.Error(), "SQLite") {
+				t.Errorf("an object's containment on SQLite counted %d (%v), want an error that names SQLite", mentioned, err)
+			}
+		} else if err != nil || mentioned != 1 {
+			t.Errorf("an object's containment counted %d (%v), want 1", mentioned, err)
 		}
 
 		// MariaDB keeps JSON as text, so it sorts 12 before 3.
