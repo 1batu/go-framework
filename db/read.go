@@ -36,7 +36,7 @@ func (q *Query) compileSelect(conn *DB) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	order, args, err := orderSQL(conn, q.orders, args)
+	order, args, err := orderSQL(conn, q.orders, q.groups, args)
 
 	return sql + order + q.limitSQL(d) + q.lockSQL(d), args, err
 }
@@ -73,14 +73,14 @@ func (q *Query) compileUnion(conn *DB) (string, []any, error) {
 		sql += open + member + ")"
 		args = append(args, memberArgs...)
 	}
-	order, args, err := orderSQL(conn, q.orders, args)
+	order, args, err := orderSQL(conn, q.orders, nil, args)
 
 	return sql + order + q.limitSQL(d), args, err
 }
 
 // orderSQL returns the order by clause, and args with its values added.
-func orderSQL(conn *DB, orders []order, args []any) (string, []any, error) {
-	exprs, err := compiledOrders(conn, orders)
+func orderSQL(conn *DB, orders []order, groups []string, args []any) (string, []any, error) {
+	exprs, err := compiledOrders(conn, orders, groups)
 	var sb strings.Builder
 	for i, order := range exprs {
 		if i == 0 {
@@ -95,11 +95,24 @@ func orderSQL(conn *DB, orders []order, args []any) (string, []any, error) {
 	return sb.String(), args, err
 }
 
-func compiledOrders(conn *DB, orders []order) ([]Expr, error) {
+// compiledOrders writes each order. A JSON path that the query groups by
+// sorts by the grouped expression, the path's text, since PostgreSQL and
+// MySQL refuse to sort a group by its JSON value.
+func compiledOrders(conn *DB, orders []order, groups []string) ([]Expr, error) {
 	exprs := make([]Expr, len(orders))
 	for i, o := range orders {
+		sql := o.sql
+		if strings.Contains(o.column, "->") && slices.Contains(groups, o.column) {
+			sql = func(conn *DB) (Expr, error) {
+				column, err := conn.dialect.column(o.column)
+				if o.desc {
+					return Expr{SQL: column + " desc"}, err
+				}
+				return Expr{SQL: column + " asc"}, err
+			}
+		}
 		var err error
-		if exprs[i], err = o.sql(conn); err != nil {
+		if exprs[i], err = sql(conn); err != nil {
 			return nil, err
 		}
 	}
@@ -128,10 +141,6 @@ func (q *Query) compileBody(conn *DB) (string, []any, error) {
 		return "", nil, err
 	}
 	joins, err := compile(conn, q.joins)
-	if err != nil {
-		return "", nil, err
-	}
-	groups, err := compile(conn, q.groups)
 	if err != nil {
 		return "", nil, err
 	}
@@ -175,13 +184,17 @@ func (q *Query) compileBody(conn *DB) (string, []any, error) {
 		sb.WriteString(" where " + sql)
 		args = append(args, whereArgs...)
 	}
-	for i, group := range groups {
+	for i, column := range q.groups {
+		group, err := d.column(column)
+		if err != nil {
+			return "", nil, err
+		}
 		if i == 0 {
 			sb.WriteString(" group by ")
 		} else {
 			sb.WriteString(", ")
 		}
-		sb.WriteString(group.SQL)
+		sb.WriteString(group)
 	}
 	if len(q.havings) > 0 {
 		sql, havingArgs, err := conditionSQL(conn, q.havings)
@@ -203,7 +216,7 @@ func (q *Query) compileLimitPer(conn *DB) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	orders, err := compiledOrders(conn, q.orders)
+	orders, err := compiledOrders(conn, q.orders, q.groups)
 	if err != nil {
 		return "", nil, err
 	}

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -323,6 +324,51 @@ func TestJSONNullReadsAsNullOnEveryDatabase(t *testing.T) {
 		}
 		if len(themes) != 3 || themes[0] != nil || themes[1] == nil || *themes[1] != "null" || themes[2] != nil {
 			t.Errorf("themes are %v, want nil, null, and nil", themes)
+		}
+	})
+}
+
+func TestGroupingAndOrderingByTheSameJSONPath(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		create(t, conn, "dbtest_json_groups", func(table *db.Blueprint) {
+			table.ID()
+			table.JSON("options")
+		})
+		settings := db.Table("dbtest_json_groups").On(conn)
+		err := settings.Insert(ctx,
+			db.Values{"options": `{"language": "fr", "size": 12}`},
+			db.Values{"options": `{"language": "en", "size": 3}`},
+			db.Values{"options": `{"language": "fr", "size": 12}`},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var languages []struct {
+			Language string
+			Total    int64
+		}
+		err = settings.Select("options->language as language").SelectRaw("count(*) as total").
+			GroupBy("options->language").OrderBy("options->language").Get(ctx, &languages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]struct {
+			Language string
+			Total    int64
+		}{{"en", 1}, {"fr", 2}}, languages); diff != "" {
+			t.Errorf("groups differ (-want +got):\n%s", diff)
+		}
+
+		// Without a group, a number still sorts as a number, except on
+		// MariaDB, which sorts the JSON's text.
+		var sizes []int64
+		if err := settings.Select("id").OrderByDesc("options->size").OrderBy("id").Pluck(ctx, "id", &sizes); err != nil {
+			t.Fatal(err)
+		}
+		if want := []int64{1, 3, 2}; conn.Dialect() != db.MariaDB && !slices.Equal(sizes, want) {
+			t.Errorf("ids by size are %v, want %v", sizes, want)
 		}
 	})
 }

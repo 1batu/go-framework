@@ -42,9 +42,10 @@ type Query struct {
 	columns  []fragment
 	joins    []fragment
 	wheres   []condition
-	groups   []fragment
-	havings  []condition
-	orders   []order
+	// groups are the columns that GroupBy groups by.
+	groups  []string
+	havings []condition
+	orders  []order
 	// limit is the most rows to read, or nil for every row.
 	limit  *int
 	offset int
@@ -923,13 +924,7 @@ func (q *Query) OrWhereRaw(sql string, args ...any) *Query {
 // GroupBy groups the rows by the columns.
 func (q *Query) GroupBy(columns ...string) *Query {
 	c := q.clone()
-	for _, column := range columns {
-		c.groups = append(c.groups, func(conn *DB) (Expr, error) {
-			d := conn.dialect
-			sql, err := d.column(column)
-			return Expr{SQL: sql}, err
-		})
-	}
+	c.groups = append(c.groups, columns...)
 
 	return c
 }
