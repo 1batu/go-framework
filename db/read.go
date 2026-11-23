@@ -73,9 +73,31 @@ func (q *Query) compileUnion(conn *DB) (string, []any, error) {
 		sql += open + member + ")"
 		args = append(args, memberArgs...)
 	}
-	order, args, err := orderSQL(conn, q.orders, nil, args)
+	order, args, err := orderSQL(conn, unionOrders(q.orders), nil, args)
 
 	return sql + order + q.limitSQL(d), args, err
+}
+
+// unionOrders returns orders with each column named without its table,
+// since a union's rows have no table to sort by.
+func unionOrders(orders []order) []order {
+	orders = slices.Clone(orders)
+	for i, o := range orders {
+		column := withoutTable(o.column)
+		if column == o.column {
+			continue
+		}
+		direction := " asc"
+		if o.desc {
+			direction = " desc"
+		}
+		orders[i].sql = func(conn *DB) (Expr, error) {
+			sql, err := conn.dialect.ordered(column)
+			return Expr{SQL: sql + direction}, err
+		}
+	}
+
+	return orders
 }
 
 // orderSQL returns the order by clause, and args with its values added.

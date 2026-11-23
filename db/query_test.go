@@ -63,6 +63,10 @@ func TestUnionsCombineRowsUnderTheFirstQuerysOrderAndLimit(t *testing.T) {
 		if err := few.Union(many).OrderBy("votes").Limit(1).Get(ctx, &got); err != nil || len(got) != 1 || got[0].Title != "Hello" {
 			t.Errorf("Limit on a union read %+v (%v), want Hello alone", got, err)
 		}
+		// The union's rows have no table, so MySQL refuses a table in its order.
+		if err := few.Union(many).OrderByDesc("dbtest_posts.votes").Get(ctx, &got); err != nil || len(got) != 2 || got[0].Title != "Draft" {
+			t.Errorf("a union ordered by a qualified column read %+v (%v), want Draft first", got, err)
+		}
 
 		all := db.Table("dbtest_posts").On(conn).Select("title")
 		if count, err := all.Union(all).Count(ctx); err != nil || count != 3 {
