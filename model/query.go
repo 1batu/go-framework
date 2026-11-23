@@ -433,8 +433,17 @@ func (b *Builder[T]) Select(columns ...string) *db.Query {
 	for i, column := range columns {
 		qualified[i] = b.schema.column(column)
 	}
+	if !b.unioned {
+		return b.query.Reselect(qualified...)
+	}
 
-	return b.query.Reselect(qualified...)
+	// Each query of a union reads every column, so the columns come from
+	// the union's rows, which name them without the table.
+	for i, column := range qualified {
+		qualified[i] = strings.TrimPrefix(column, b.schema.table+".")
+	}
+
+	return db.TableSub(b.query, "laravel_union").Select(qualified...)
 }
 
 // ToSQL returns the select statement the query runs with ctx, and its
