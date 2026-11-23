@@ -1371,6 +1371,7 @@ func TestAScopesConditionsStayInParentheses(t *testing.T) {
 		}{
 			{"a condition after the scope", model.Query[Post]().Scope(extreme).Scope(Published), []string{"Hello"}},
 			{"a condition before the scope", model.Query[Post]().Where("votes", ">", 50).Scope(extreme), []string{"Draft"}},
+			{"an or before the scope", model.Query[Post]().Where("votes", ">", 400).OrWhere("votes", "<", 20).Scope(Published), []string{"Hello"}},
 		} {
 			posts, err := c.query.OrderBy("title").Get(ctx)
 			if err != nil {

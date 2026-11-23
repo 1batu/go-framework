@@ -456,16 +456,22 @@ func (q *Query) WhereGroupOn(group func(conn *DB, q *Query) *Query) *Query {
 
 // Scoped applies scope, which adds clauses to q, and puts the conditions it
 // adds in parentheses, so an OrWhere among them can't match rows that the
-// conditions before or after them leave out. Package model runs a
-// relationship's constraints this way.
+// conditions before or after them leave out. When q's own conditions have
+// an or, they're in parentheses too, so the scope's narrow all of them, as
+// Laravel's callScope does. Package model runs a relationship's
+// constraints this way.
 func (q *Query) Scoped(scope func(q *Query) *Query) *Query {
 	scoped := scope(q)
 	if scoped.err != nil || len(scoped.wheres) <= len(q.wheres) {
 		return scoped
 	}
 
+	before := slices.Clone(q.wheres)
+	if slices.ContainsFunc(before[min(1, len(before)):], func(c condition) bool { return c.boolean == "or" }) {
+		before = []condition{{"and", parenthesized(before)}}
+	}
 	c := scoped.clone()
-	c.wheres = append(slices.Clone(q.wheres), condition{"and", parenthesized(scoped.wheres[len(q.wheres):])})
+	c.wheres = append(before, condition{"and", parenthesized(scoped.wheres[len(q.wheres):])})
 
 	return c
 }
