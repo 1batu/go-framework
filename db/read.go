@@ -558,7 +558,8 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 // The query must read the key column. On a query with joins, a key without
 // a table is the first table's, and a key such as "posts.id" names
 // another. The pages are ordered by the key in place of any order the
-// query has. Reading stops when the loop ends, so a
+// query has. The query's own limit and offset still apply, to the rows of
+// every page together. Reading stops when the loop ends, so a
 // break or return runs no more queries.
 func (q *Query) ChunkByID[T any](ctx context.Context, size int, key string) iter.Seq2[[]T, error] {
 	return q.ChunkByIDFunc(ctx, size, key, getRows[T])
@@ -590,13 +591,25 @@ func (q *Query) chunkByID[T any](ctx context.Context, size int, key string, desc
 		if desc {
 			after = "<"
 		}
+		var remaining *int
+		if q.limit != nil {
+			remaining = new(*q.limit)
+		}
 		var last any
 		for {
+			n := size
+			if remaining != nil {
+				n = min(n, *remaining)
+			}
+			if n == 0 {
+				return
+			}
 			page := base.clone()
 			page.orders = nil
-			page = page.Limit(size).orderBy(q.qualify(key), desc)
+			page = page.Limit(n).orderBy(q.qualify(key), desc)
 			if last != nil {
-				page = page.Where(q.qualify(key), after, last)
+				// The key condition already skips the rows before this page.
+				page = page.Offset(0).Where(q.qualify(key), after, last)
 			}
 
 			rows, err := get(ctx, page)
@@ -613,8 +626,11 @@ func (q *Query) chunkByID[T any](ctx context.Context, size int, key string, desc
 				yield(nil, err)
 				return
 			}
-			if !yield(rows, nil) || len(rows) < size {
+			if !yield(rows, nil) || len(rows) < n {
 				return
+			}
+			if remaining != nil {
+				*remaining -= n
 			}
 			last = next
 		}

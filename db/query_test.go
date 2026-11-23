@@ -791,6 +791,33 @@ func TestChunkingInTheQuerysOrderAndBackwards(t *testing.T) {
 			t.Errorf("ChunkByIDDesc pages differ (-want +got):\n%s", diff)
 		}
 
+		// The query's limit counts every page's rows, and its offset skips
+		// rows before the first page only.
+		for _, c := range []struct {
+			name  string
+			query *db.Query
+			want  [][]string
+		}{
+			{"a limit", posts.Limit(2), [][]string{{"Hello"}, {"Popular"}}},
+			{"an offset", posts.Offset(1), [][]string{{"Popular"}, {"Draft"}}},
+			{"both", posts.Offset(1).Limit(1), [][]string{{"Popular"}}},
+		} {
+			var pages [][]string
+			for page, err := range c.query.ChunkByID[Post](ctx, 1, "id") {
+				if err != nil {
+					t.Fatal(err)
+				}
+				var names []string
+				for _, post := range page {
+					names = append(names, post.Title)
+				}
+				pages = append(pages, names)
+			}
+			if diff := cmp.Diff(c.want, pages); diff != "" {
+				t.Errorf("ChunkByID with %s differs (-want +got):\n%s", c.name, diff)
+			}
+		}
+
 		var lazy []string
 		for post, err := range posts.LazyByIDDesc[Post](ctx, 1, "id") {
 			if err != nil {
