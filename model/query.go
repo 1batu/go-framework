@@ -416,8 +416,17 @@ func (b *Builder[T]) When(condition bool, fn func(*Builder[T]) *Builder[T]) *Bui
 //	}
 //
 //	posts, err := model.Query[Post]().Scope(Popular).Get(ctx)
+//
+// The conditions the scope adds are in parentheses, so an OrWhere among
+// them can't match models that the conditions around them leave out.
 func (b *Builder[T]) Scope(scope func(*Builder[T]) *Builder[T]) *Builder[T] {
-	return scope(b)
+	var scoped *Builder[T]
+	q := b.query.Scoped(func(q *db.Query) *db.Query {
+		scoped = scope(b.with(q))
+		return scoped.query
+	})
+
+	return scoped.with(q)
 }
 
 // Select returns the query of the matching models' columns, which reads

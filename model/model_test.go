@@ -1356,3 +1356,29 @@ func TestSelectOfAUnionIsASubquery(t *testing.T) {
 		}
 	})
 }
+
+func TestAScopesConditionsStayInParentheses(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		extreme := func(q *model.Builder[Post]) *model.Builder[Post] {
+			return q.Where("votes", ">", 400).OrWhere("votes", "<", 20)
+		}
+
+		for _, c := range []struct {
+			name  string
+			query *model.Builder[Post]
+			want  []string
+		}{
+			{"a condition after the scope", model.Query[Post]().Scope(extreme).Scope(Published), []string{"Hello"}},
+			{"a condition before the scope", model.Query[Post]().Where("votes", ">", 50).Scope(extreme), []string{"Draft"}},
+		} {
+			posts, err := c.query.OrderBy("title").Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(c.want, titles(posts)); diff != "" {
+				t.Errorf("%s (-want +got):\n%s", c.name, diff)
+			}
+		}
+	})
+}
