@@ -454,6 +454,22 @@ func (q *Query) WhereGroupOn(group func(conn *DB, q *Query) *Query) *Query {
 	})
 }
 
+// Scoped applies scope, which adds clauses to q, and puts the conditions it
+// adds in parentheses, so an OrWhere among them can't match rows that the
+// conditions before or after them leave out. Package model runs a
+// relationship's constraints this way.
+func (q *Query) Scoped(scope func(q *Query) *Query) *Query {
+	scoped := scope(q)
+	if scoped.err != nil || len(scoped.wheres) <= len(q.wheres) {
+		return scoped
+	}
+
+	c := scoped.clone()
+	c.wheres = append(slices.Clone(q.wheres), condition{"and", parenthesized(scoped.wheres[len(q.wheres):])})
+
+	return c
+}
+
 // parenthesized returns the conditions as one, in parentheses.
 func parenthesized(conditions []condition) fragment {
 	return func(conn *DB) (Expr, error) {

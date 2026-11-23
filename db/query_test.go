@@ -25,6 +25,22 @@ func titles(t *testing.T, q *db.Query) []string {
 	return got
 }
 
+func TestScopedKeepsAnOrAmongTheConditionsItAdds(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		posts := db.Table("dbtest_posts").On(conn)
+		draftOrPopular := func(q *db.Query) *db.Query {
+			return q.Where("title", "=", "Draft").OrWhere("votes", "=", 99)
+		}
+
+		if got := titles(t, posts.Scoped(draftOrPopular).WhereNotNull("published_at")); !slices.Equal(got, []string{"Popular"}) {
+			t.Errorf("a condition after the scope kept %v, want Popular", got)
+		}
+		if got := titles(t, posts.Where("votes", "<", 100).Scoped(draftOrPopular)); !slices.Equal(got, []string{"Popular"}) {
+			t.Errorf("a condition before the scope kept %v, want Popular", got)
+		}
+	})
+}
+
 func TestUnionsCombineRowsUnderTheFirstQuerysOrderAndLimit(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
