@@ -384,7 +384,7 @@ func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Re
 	if err := d.usable(); err != nil {
 		return nil, err
 	}
-	args, err := d.encrypt(clocked(ctx, args))
+	args, err := d.bound(ctx, args)
 	if err != nil {
 		return nil, err
 	}
@@ -407,7 +407,7 @@ func (d *DB) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 	if err := d.usable(); err != nil {
 		return nil, err
 	}
-	args, err := d.encrypt(clocked(ctx, args))
+	args, err := d.bound(ctx, args)
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +449,7 @@ func (r *rows) Err() error {
 // QueryRowContext runs a query that returns at most one row, as written.
 // The row's Scan returns any error.
 func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
-	args, err := d.encrypt(clocked(ctx, args))
+	args, err := d.bound(ctx, args)
 	if unusable := d.usable(); unusable != nil || err != nil {
 		pool := sql.OpenDB(failing{cmp.Or(unusable, err)})
 		defer pool.Close()
