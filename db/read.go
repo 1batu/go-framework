@@ -435,12 +435,37 @@ func (q *Query) Sole(ctx context.Context, dst any) error {
 // [*NotFoundError]. Pass a pointer to a pointer for a column that may be
 // null.
 func (q *Query) Value(ctx context.Context, column string, dst any) error {
-	return q.Reselect(column).First(ctx, dst)
+	return q.only(column).First(ctx, dst)
 }
 
 // Pluck scans one column of every row into dst, a pointer to a slice.
 func (q *Query) Pluck(ctx context.Context, column string, dst any) error {
-	return q.Reselect(column).Get(ctx, dst)
+	return q.only(column).Get(ctx, dst)
+}
+
+// only returns the query that reads column of q's rows. Each query of a
+// union reads the columns it selects, so a union's column is read from
+// its rows, which name it without a table, and the union's order and
+// limit move outside them.
+func (q *Query) only(column string) *Query {
+	if len(q.unions) == 0 {
+		return q.Reselect(column)
+	}
+
+	inner := q.clone()
+	inner.orders, inner.limit, inner.offset = nil, nil, 0
+	outer := TableSub(inner, "laravel_union").Select(withoutTable(column))
+	outer.db = q.db
+	for _, o := range q.orders {
+		if o.column == "" {
+			outer = outer.order(o)
+		} else {
+			outer = outer.orderBy(withoutTable(o.column), o.desc)
+		}
+	}
+	outer.limit, outer.offset = q.limit, q.offset
+
+	return outer
 }
 
 // Exists reports whether any row matches.

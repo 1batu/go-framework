@@ -1003,3 +1003,39 @@ func TestAggregatesOfASubqueryNameColumnsWithATable(t *testing.T) {
 		}
 	})
 }
+
+func TestPluckAndValueReadOneColumnOfAUnion(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn)
+		union := posts.Where("votes", "<", 50).Union(posts.Where("votes", ">", 400))
+
+		for _, c := range []struct {
+			name  string
+			query *db.Query
+			want  []string
+		}{
+			{"qualified order", union.OrderBy("dbtest_posts.votes"), []string{"Hello", "Draft"}},
+			{"limit", union.OrderByDesc("dbtest_posts.votes").Limit(1), []string{"Draft"}},
+			{"offset", union.OrderBy("votes").Offset(1).Limit(5), []string{"Draft"}},
+			{"raw order binds after the union", union.OrderByRaw("case when title = ? then 0 else 1 end", "Draft"), []string{"Draft", "Hello"}},
+		} {
+			var titles []string
+			if err := c.query.Pluck(ctx, "dbtest_posts.title", &titles); err != nil {
+				t.Errorf("%s: %v", c.name, err)
+				continue
+			}
+			if diff := cmp.Diff(c.want, titles); diff != "" {
+				t.Errorf("%s (-want +got):\n%s", c.name, diff)
+			}
+		}
+
+		var title string
+		if err := union.OrderByDesc("dbtest_posts.votes").Value(ctx, "title", &title); err != nil || title != "Draft" {
+			t.Errorf("Value of a union = %q (%v), want Draft", title, err)
+		}
+		if err := posts.Where("votes", "<", 0).Union(posts.Where("votes", ">", 1000)).Value(ctx, "title", &title); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("Value of an empty union: %v, want no rows", err)
+		}
+	})
+}
