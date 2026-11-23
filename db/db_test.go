@@ -920,6 +920,30 @@ func TestTimesInAnyLocationRoundTrip(t *testing.T) {
 	})
 }
 
+func TestTimesCompareWithTimesThatSQLWrote(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		// Hand-written SQL and a column's CURRENT_TIMESTAMP default write a
+		// time without a zone.
+		if _, err := conn.Exec(ctx, "update dbtest_posts set published_at = '2026-11-10 15:00:00' where title = 'Draft'"); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Date(2026, 11, 10, 15, 0, 0, 0, time.UTC)
+		posts := db.Table("dbtest_posts").On(conn)
+
+		var equal, before []string
+		if err := posts.Where("published_at", "=", at).Pluck(ctx, "title", &equal); err != nil {
+			t.Fatal(err)
+		}
+		if err := posts.Where("published_at", "<", at).Where("title", "=", "Draft").Pluck(ctx, "title", &before); err != nil {
+			t.Fatal(err)
+		}
+		if !cmp.Equal(equal, []string{"Draft"}) || len(before) != 0 {
+			t.Errorf("published_at = %v matched %v and < matched %v, want [Draft] and none", at, equal, before)
+		}
+	})
+}
+
 func TestChunkingByIDReplacesTheQuerysOrder(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		var titles []string
