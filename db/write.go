@@ -238,6 +238,7 @@ func (q *Query) updateSQL(conn *DB, values Values) (string, []any, error) {
 		if err != nil {
 			return "", nil, err
 		}
+		path.column = unqualified(path.column)
 		paths[column] = path
 		writes[path.column] = append(writes[path.column], jsonWrite{path.steps, value})
 	}
@@ -258,7 +259,7 @@ func (q *Query) updateSQL(conn *DB, values Values) (string, []any, error) {
 		} else {
 			var operand Expr
 			operand, err = conn.operand(values[column])
-			sql, more = conn.quote(column)+" = "+operand.SQL, operand.Args
+			sql, more = conn.quote(unqualified(column))+" = "+operand.SQL, operand.Args
 		}
 		if err != nil {
 			return "", nil, err
@@ -268,6 +269,13 @@ func (q *Query) updateSQL(conn *DB, values Values) (string, []any, error) {
 	}
 
 	return q.writeSQL(conn, "update "+conn.quote(q.table)+" set "+strings.Join(sets, ", "), args)
+}
+
+// unqualified returns a column without its table, as in votes for
+// users.votes. PostgreSQL and SQLite refuse a table in an update's set
+// clause, which names columns of the one table the update changes.
+func unqualified(column string) string {
+	return column[strings.LastIndex(column, ".")+1:]
 }
 
 // Increment adds by to the column of every matching row, in the database,

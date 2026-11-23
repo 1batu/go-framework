@@ -470,6 +470,52 @@ func TestTheBuilderWrites(t *testing.T) {
 	})
 }
 
+func TestUpdatesSetColumnsNamedWithTheirTable(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn)
+		if _, err := posts.Where("dbtest_posts.title", "=", "Hello").Update(ctx, db.Values{"dbtest_posts.votes": 1}); err != nil {
+			t.Fatal(err)
+		}
+		aliased := db.Table("dbtest_posts as p").On(conn).Where("p.title", "=", "Popular")
+		if _, err := aliased.Increment(ctx, "p.votes", 1); err != nil {
+			t.Fatal(err)
+		}
+		var votes []int64
+		if err := posts.OrderBy("id").Pluck(ctx, "votes", &votes); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]int64{1, 100, 500}, votes); diff != "" {
+			t.Errorf("votes differ (-want +got):\n%s", diff)
+		}
+
+		create(t, conn, "dbtest_options", func(table *db.Blueprint) {
+			table.ID()
+			table.JSON("options")
+		})
+		options := db.Table("dbtest_options as o").On(conn)
+		if err := options.Insert(ctx, db.Values{"options": `{"theme": "dark", "size": 3}`}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := options.Update(ctx, db.Values{"o.options->size": 4, "options->theme": "light"}); err != nil {
+			t.Fatal(err)
+		}
+		var got []struct {
+			Theme string
+			Size  int64
+		}
+		if err := options.Select("options->theme as theme", "options->size as size").Get(ctx, &got); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]struct {
+			Theme string
+			Size  int64
+		}{{"light", 4}}, got); diff != "" {
+			t.Errorf("options differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
 func TestChunkingByIDSurvivesDeletingTheRowsItReads(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
