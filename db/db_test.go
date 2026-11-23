@@ -580,8 +580,8 @@ func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 			}
 			return failed
 		})
-		if !errors.Is(err, failed) {
-			t.Errorf("the transaction returned %v, want its callback's error", err)
+		if err != failed {
+			t.Errorf("the transaction returned %#v, want its callback's error itself", err)
 		}
 
 		func() {
