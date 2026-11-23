@@ -182,7 +182,8 @@ func (q *Query) into(conn *DB) string {
 }
 
 // InsertUsing inserts the rows another query reads, into the columns,
-// in the order the query selects them, and returns how many it inserted:
+// in the order the query selects them, or into every column of the table
+// when columns is empty, and returns how many it inserted:
 //
 //	inactive := db.Table("users").Select("id", "email").Where("active", "=", false)
 //	n, err := db.Table("archived_users").InsertUsing(ctx, []string{"user_id", "email"}, inactive)
@@ -196,7 +197,12 @@ func (q *Query) InsertUsing(ctx context.Context, columns []string, query *Query)
 		return 0, err
 	}
 
-	result, err := conn.ExecContext(ctx, conn.rebind("insert into "+q.into(conn)+" ("+conn.quoteAll(columns)+") "+sql), args...)
+	into := q.into(conn)
+	if len(columns) > 0 {
+		into += " (" + conn.quoteAll(columns) + ")"
+	}
+
+	result, err := conn.ExecContext(ctx, conn.rebind("insert into "+into+" "+sql), args...)
 	if err != nil {
 		return 0, err
 	}

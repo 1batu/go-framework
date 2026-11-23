@@ -114,6 +114,14 @@ func TestCountDistinctAndInsertUsing(t *testing.T) {
 		if diff := cmp.Diff([]string{"Draft", "Draft", "Popular", "Popular"}, titles(t, posts.Where("votes", ">", 90).OrderBy("title"))); diff != "" {
 			t.Errorf("titles differ (-want +got):\n%s", diff)
 		}
+
+		every := posts.SelectRaw("id + 100, user_id, title, body, votes, published_at").Where("title", "=", "Hello")
+		if n, err := posts.InsertUsing(ctx, nil, every); err != nil || n != 1 {
+			t.Fatalf("InsertUsing without columns inserted %d (%v), want 1", n, err)
+		}
+		if count, err := posts.Where("title", "=", "Hello").Count(ctx); err != nil || count != 2 {
+			t.Errorf("there are %d posts titled Hello (%v), want 2", count, err)
+		}
 	})
 }
 
