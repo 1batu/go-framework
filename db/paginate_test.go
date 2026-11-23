@@ -133,6 +133,58 @@ func TestCursorPaginateWalksTiedRowsForwardAndBack(t *testing.T) {
 	})
 }
 
+func TestCursorPaginateFiltersEveryQueryOfAUnion(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn).Select("id", "title")
+		for _, test := range []struct {
+			union         *db.Query
+			forward, back [][]string
+		}{
+			{
+				union:   posts.Where("title", "=", "Popular").Union(posts.Where("title", "<>", "Popular")).OrderBy("id"),
+				forward: [][]string{{"Hello"}, {"Popular"}, {"Draft"}},
+				back:    [][]string{{"Popular"}, {"Hello"}},
+			},
+			{
+				// The limit picks the two posts with the fewest votes before
+				// the cursor leaves out the ones before it.
+				union:   posts.Where("title", "=", "Popular").Union(posts.OrderBy("votes").Limit(2)).OrderBy("id"),
+				forward: [][]string{{"Hello"}, {"Popular"}},
+				back:    [][]string{{"Hello"}},
+			},
+		} {
+			var forward, back [][]string
+			page, err := test.union.CursorPaginate[Post](ctx, pagination.Page{Size: 1})
+			for range 5 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				forward = append(forward, postTitles(page.Items()))
+				if !page.HasMorePages() {
+					break
+				}
+				page, err = test.union.CursorPaginate[Post](ctx, pagination.Page{Size: 1, Cursor: page.NextCursor()})
+			}
+			for range 5 {
+				if page.OnFirstPage() {
+					break
+				}
+				if page, err = test.union.CursorPaginate[Post](ctx, pagination.Page{Size: 1, Cursor: page.PreviousCursor()}); err != nil {
+					t.Fatal(err)
+				}
+				back = append(back, postTitles(page.Items()))
+			}
+			if diff := cmp.Diff(test.forward, forward); diff != "" {
+				t.Errorf("pages forward differ (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(test.back, back); diff != "" {
+				t.Errorf("pages back differ (-want +got):\n%s", diff)
+			}
+		}
+	})
+}
+
 func TestCursorPaginateReadsTheFirstPageForAValueTheColumnRefuses(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
@@ -220,6 +272,41 @@ func TestCursorPaginateNeedsColumnsWithoutNull(t *testing.T) {
 		next, err := posts.Select("title").OrderBy("title").CursorPaginate[string](ctx, pagination.Page{Size: 2, Cursor: titles.NextCursor()})
 		if err != nil || !cmp.Equal(next.Items(), []string{"Popular"}) {
 			t.Errorf("single values page as %v then %v (%v)", titles.Items(), next.Items(), err)
+		}
+	})
+}
+
+func TestCursorPaginateAppliesAUnionQuerysOwnLimitFirst(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn).Select("id", "title")
+		union := posts.Where("votes", "<", 100).Union(posts.Where("votes", ">", 50)).OrderBy("id")
+
+		type row struct {
+			ID    int64
+			Title string
+		}
+		first, err := union.CursorPaginate[row](ctx, pagination.Page{Size: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := union.CursorPaginate[row](ctx, pagination.Page{Size: 2, Cursor: first.NextCursor()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := []row{{3, "Draft"}}; !cmp.Equal(second.Items(), got) || second.HasMorePages() {
+			t.Errorf("page 2 holds %v, more: %v, want %v alone", second.Items(), second.HasMorePages(), got)
+		}
+
+		back, err := union.CursorPaginate[row](ctx, pagination.Page{Size: 2, Cursor: second.PreviousCursor()})
+		if got := []row{{1, "Hello"}, {2, "Popular"}}; err != nil || !cmp.Equal(back.Items(), got) {
+			t.Errorf("the page before page 2 holds %v (%v), want %v", back.Items(), err, got)
+		}
+
+		nested := posts.Where("votes", ">", 400).Union(posts.Where("votes", "=", 99).Union(posts.Where("votes", "=", 12))).OrderBy("id")
+		page, err := nested.CursorPaginate[row](ctx, pagination.Page{Size: 2, Cursor: first.NextCursor()})
+		if got := []row{{3, "Draft"}}; err != nil || !cmp.Equal(page.Items(), got) {
+			t.Errorf("page 2 of a nested union holds %v (%v), want %v", page.Items(), err, got)
 		}
 	})
 }
