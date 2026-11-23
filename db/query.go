@@ -510,11 +510,18 @@ func (q *Query) whereIn(column, operator string, values any) *Query {
 		if err != nil {
 			return Expr{}, err
 		}
+		list := make([]string, len(args))
+		var bound []any
 		for i, arg := range args {
-			args[i] = bind(arg)
+			operand, err := conn.operand(bind(arg))
+			if err != nil {
+				return Expr{}, err
+			}
+			list[i] = operand.SQL
+			bound = append(bound, operand.Args...)
 		}
 
-		return Expr{SQL: left + " " + operator + " (" + placeholders(len(args)) + ")", Args: args}, nil
+		return Expr{SQL: left + " " + operator + " (" + strings.Join(list, ", ") + ")", Args: bound}, nil
 	})
 }
 
@@ -547,7 +554,16 @@ func (q *Query) WhereBetween(column string, low, high any) *Query {
 	return q.add("and", func(conn *DB) (Expr, error) {
 		d := conn.dialect
 		left, bind, err := d.compared(column, low, high)
-		return Expr{SQL: left + " between ? and ?", Args: []any{bind(low), bind(high)}}, err
+		if err != nil {
+			return Expr{}, err
+		}
+		from, err := conn.operand(bind(low))
+		if err != nil {
+			return Expr{}, err
+		}
+		to, err := conn.operand(bind(high))
+
+		return Expr{SQL: left + " between " + from.SQL + " and " + to.SQL, Args: append(slices.Clone(from.Args), to.Args...)}, err
 	})
 }
 

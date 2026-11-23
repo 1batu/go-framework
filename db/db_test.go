@@ -299,6 +299,8 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			"empty in":       posts.WhereIn("title", []string{}),
 			"empty not in":   posts.WhereNotIn("title", []string{}),
 			"between":        posts.WhereBetween("votes", 12, 99),
+			"raw between":    posts.WhereBetween("votes", db.Raw("? + 2", 10), db.Raw("?", 99)),
+			"raw in":         posts.WhereIn("votes", []any{db.Raw("? * 4", 3), 500}),
 			"subquery":       posts.WhereIn("user_id", db.Table("dbtest_users").On(conn).Select("id").Where("name", "=", "Taylor")),
 			"offset only":    posts.OrderBy("id").Offset(1),
 			"limit, offset":  posts.OrderBy("id").Limit(2).Offset(2),
@@ -306,7 +308,7 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			"limit negative": posts.Limit(-1),
 			"limit, grouped": posts.Select("user_id").GroupBy("user_id"),
 		}
-		want := map[string]int{"published": 2, "drafts": 1, "in": 2, "empty in": 0, "empty not in": 3, "between": 2, "subquery": 3, "offset only": 2, "limit, offset": 1, "limit zero": 0, "limit negative": 0, "limit, grouped": 1}
+		want := map[string]int{"published": 2, "drafts": 1, "in": 2, "empty in": 0, "empty not in": 3, "between": 2, "raw between": 2, "raw in": 2, "subquery": 3, "offset only": 2, "limit, offset": 1, "limit zero": 0, "limit negative": 0, "limit, grouped": 1}
 		for name, q := range counts {
 			count, err := q.Count(ctx)
 			if err != nil {
