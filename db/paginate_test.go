@@ -310,3 +310,23 @@ func TestCursorPaginateAppliesAUnionQuerysOwnLimitFirst(t *testing.T) {
 		}
 	})
 }
+
+func TestPaginateCountsALockedQuery(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			page, err := db.Table("dbtest_posts").On(db.From(ctx)).Select("title").OrderBy("id").LockForUpdate().
+				Paginate[string](ctx, pagination.Page{Number: 1, Size: 2})
+			if err != nil {
+				return err
+			}
+			if page.Total() != 3 || !cmp.Equal(page.Items(), []string{"Hello", "Popular"}) {
+				t.Errorf("a locked page read %v of %d, want [Hello Popular] of 3", page.Items(), page.Total())
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+}

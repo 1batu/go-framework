@@ -567,6 +567,8 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 	conn := q.conn(ctx)
 	c := q.clone()
 	c.orders = nil
+	// PostgreSQL refuses to lock the rows of an aggregate.
+	c.lock, c.wait = "", ""
 
 	fn, columnSQL := format, ""
 	if column != "" {
