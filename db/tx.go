@@ -63,7 +63,10 @@ func (d *DB) transaction(ctx context.Context, fn func(tx *DB) error) (err error)
 	}()
 
 	if err := fn(tx); err != nil {
-		return errors.Join(err, tx.Rollback(ctx))
+		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
+			return errors.Join(err, rollbackErr)
+		}
+		return err
 	}
 
 	err = tx.Commit(ctx)

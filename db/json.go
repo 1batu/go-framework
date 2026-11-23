@@ -97,7 +97,11 @@ func (d Dialect) jsonText(p jsonPath) string {
 		return "json_extract(" + d.Quote(p.column) + ", " + pathLiteral(p.steps) + ")"
 	}
 
-	return "json_unquote(json_extract(" + d.Quote(p.column) + ", " + pathLiteral(p.steps) + "))"
+	// json_unquote reads a JSON null as the text null, where PostgreSQL's ->>
+	// and SQLite's json_extract read NULL.
+	value := "json_extract(" + d.Quote(p.column) + ", " + pathLiteral(p.steps) + ")"
+
+	return "(case when json_type(" + value + ") = 'NULL' then null else json_unquote(" + value + ") end)"
 }
 
 // jsonb reads a PostgreSQL column's path as jsonb, to compare it with a
@@ -262,11 +266,15 @@ func (q *Query) jsonContains(column string, value any, negated bool) *Query {
 		var conditions []string
 		var args []any
 		for _, element := range elements {
+			if _, ok := element.(map[string]any); ok {
+				return Expr{}, fmt.Errorf("db: SQLite can't check that a JSON document at %s contains an object: compare its keys with Where instead", column)
+			}
 			conditions = append(conditions, "exists (select 1 from json_each("+d.document(path)+") where \"json_each\".\"value\" is ?)")
 			args = append(args, eachValue(element))
 		}
 		if len(conditions) == 0 {
-			conditions = []string{"1 = 1"}
+			// Every array contains no values, as on the other databases.
+			conditions = []string{"json_type(" + d.document(path) + ") is 'array'"}
 		}
 
 		return Expr{SQL: not + "(" + strings.Join(conditions, " and ") + ")", Args: args}, nil

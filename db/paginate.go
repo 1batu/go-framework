@@ -242,9 +242,7 @@ func cursorRows[T any](ctx context.Context, q *Query, orders []order, cursor pag
 func (q *Query) cursorPage(orders []order, cursor pagination.Cursor, backwards bool, size int) *Query {
 	page := q.grouped().clone()
 	if !cursor.IsZero() {
-		page = page.WhereGroup(func(g *Query) *Query {
-			return past(g, orders, cursor.Values, backwards)
-		})
+		page = everyQuery(q, func(g *Query) *Query { return past(g, orders, cursor.Values, backwards) })
 	}
 
 	page.orders = make([]order, len(orders))
@@ -258,6 +256,24 @@ func (q *Query) cursorPage(orders []order, cursor pagination.Cursor, backwards b
 	page.offset = 0
 
 	return page.Limit(size + 1)
+}
+
+// everyQuery returns q with the conditions that add adds, in parentheses,
+// on q and on each query of its unions, nested ones too, since the order
+// a cursor follows applies to every row of a union. A query's own limit
+// picks its rows before the cursor leaves some out, so such a query is read
+// as a subquery.
+func everyQuery(q *Query, add func(g *Query) *Query) *Query {
+	c := q.grouped().WhereGroup(add)
+	for i, u := range c.unions {
+		member := u.query
+		if member.limit != nil || member.offset > 0 {
+			member = TableSub(member, "laravel_cursor")
+		}
+		c.unions[i].query = everyQuery(member, add)
+	}
+
+	return c
 }
 
 // past adds the condition that a row comes past values in the order: past

@@ -618,6 +618,40 @@ func TestFilteredRelationshipsHoldTheRowsTheirScopeKeeps(t *testing.T) {
 	})
 }
 
+// Guest has 5 votes, so it isn't a popular article, and an or in a
+// constraint must not reach it past the relationship's own conditions.
+func TestAnOrInAConstraintStaysInsideTheRelationship(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		related(t, conn)
+		guest := func(q *model.Builder[Article]) *model.Builder[Article] {
+			return q.Where("votes", ">", 1000).OrWhere("title", "=", "Guest")
+		}
+
+		having, err := model.Query[User]().WhereHas("popular_articles", guest).Get(ctx)
+		if err != nil || len(having) != 0 {
+			t.Errorf("WhereHas found %v (%v), want no users", names(having, userName), err)
+		}
+		counted, err := model.Query[User]().WhereHasCount("popular_articles", ">=", 1, guest).Get(ctx)
+		if err != nil || len(counted) != 0 {
+			t.Errorf("WhereHasCount found %v (%v), want no users", names(counted, userName), err)
+		}
+		users, err := model.Query[User]().
+			WithQuery("popular_articles", guest).
+			WithCountQuery("popular_articles", guest).
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, user := range users {
+			if len(user.PopularArticles) != 0 || user.PopularArticlesCount != 0 {
+				t.Errorf("%s loaded popular articles %v and counted %d, want none", user.Name, names(user.PopularArticles, articleTitle), user.PopularArticlesCount)
+			}
+		}
+	})
+}
+
 func TestOfManyPicksOneRelatedModel(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())

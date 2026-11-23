@@ -299,6 +299,8 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			"empty in":       posts.WhereIn("title", []string{}),
 			"empty not in":   posts.WhereNotIn("title", []string{}),
 			"between":        posts.WhereBetween("votes", 12, 99),
+			"raw between":    posts.WhereBetween("votes", db.Raw("? + 2", 10), db.Raw("?", 99)),
+			"raw in":         posts.WhereIn("votes", []any{db.Raw("? * 4", 3), 500}),
 			"subquery":       posts.WhereIn("user_id", db.Table("dbtest_users").On(conn).Select("id").Where("name", "=", "Taylor")),
 			"offset only":    posts.OrderBy("id").Offset(1),
 			"limit, offset":  posts.OrderBy("id").Limit(2).Offset(2),
@@ -306,7 +308,7 @@ func TestTheBuilderFiltersOrdersAndAggregates(t *testing.T) {
 			"limit negative": posts.Limit(-1),
 			"limit, grouped": posts.Select("user_id").GroupBy("user_id"),
 		}
-		want := map[string]int{"published": 2, "drafts": 1, "in": 2, "empty in": 0, "empty not in": 3, "between": 2, "subquery": 3, "offset only": 2, "limit, offset": 1, "limit zero": 0, "limit negative": 0, "limit, grouped": 1}
+		want := map[string]int{"published": 2, "drafts": 1, "in": 2, "empty in": 0, "empty not in": 3, "between": 2, "raw between": 2, "raw in": 2, "subquery": 3, "offset only": 2, "limit, offset": 1, "limit zero": 0, "limit negative": 0, "limit, grouped": 1}
 		for name, q := range counts {
 			count, err := q.Count(ctx)
 			if err != nil {
@@ -470,6 +472,52 @@ func TestTheBuilderWrites(t *testing.T) {
 	})
 }
 
+func TestUpdatesSetColumnsNamedWithTheirTable(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn)
+		if _, err := posts.Where("dbtest_posts.title", "=", "Hello").Update(ctx, db.Values{"dbtest_posts.votes": 1}); err != nil {
+			t.Fatal(err)
+		}
+		aliased := db.Table("dbtest_posts as p").On(conn).Where("p.title", "=", "Popular")
+		if _, err := aliased.Increment(ctx, "p.votes", 1); err != nil {
+			t.Fatal(err)
+		}
+		var votes []int64
+		if err := posts.OrderBy("id").Pluck(ctx, "votes", &votes); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]int64{1, 100, 500}, votes); diff != "" {
+			t.Errorf("votes differ (-want +got):\n%s", diff)
+		}
+
+		create(t, conn, "dbtest_options", func(table *db.Blueprint) {
+			table.ID()
+			table.JSON("options")
+		})
+		options := db.Table("dbtest_options as o").On(conn)
+		if err := options.Insert(ctx, db.Values{"options": `{"theme": "dark", "size": 3}`}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := options.Update(ctx, db.Values{"o.options->size": 4, "options->theme": "light"}); err != nil {
+			t.Fatal(err)
+		}
+		var got []struct {
+			Theme string
+			Size  int64
+		}
+		if err := options.Select("options->theme as theme", "options->size as size").Get(ctx, &got); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]struct {
+			Theme string
+			Size  int64
+		}{{"light", 4}}, got); diff != "" {
+			t.Errorf("options differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
 func TestChunkingByIDSurvivesDeletingTheRowsItReads(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
@@ -580,8 +628,8 @@ func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 			}
 			return failed
 		})
-		if !errors.Is(err, failed) {
-			t.Errorf("the transaction returned %v, want its callback's error", err)
+		if err != failed {
+			t.Errorf("the transaction returned %#v, want its callback's error itself", err)
 		}
 
 		func() {

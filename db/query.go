@@ -42,9 +42,10 @@ type Query struct {
 	columns  []fragment
 	joins    []fragment
 	wheres   []condition
-	groups   []fragment
-	havings  []condition
-	orders   []order
+	// groups are the columns that GroupBy groups by.
+	groups  []string
+	havings []condition
+	orders  []order
 	// limit is the most rows to read, or nil for every row.
 	limit  *int
 	offset int
@@ -453,6 +454,28 @@ func (q *Query) WhereGroupOn(group func(conn *DB, q *Query) *Query) *Query {
 	})
 }
 
+// Scoped applies scope, which adds clauses to q, and puts the conditions it
+// adds in parentheses, so an OrWhere among them can't match rows that the
+// conditions before or after them leave out. When q's own conditions have
+// an or, they're in parentheses too, so the scope's narrow all of them, as
+// Laravel's callScope does. Package model runs a relationship's
+// constraints this way.
+func (q *Query) Scoped(scope func(q *Query) *Query) *Query {
+	scoped := scope(q)
+	if scoped.err != nil || len(scoped.wheres) <= len(q.wheres) {
+		return scoped
+	}
+
+	before := slices.Clone(q.wheres)
+	if slices.ContainsFunc(before[min(1, len(before)):], func(c condition) bool { return c.boolean == "or" }) {
+		before = []condition{{"and", parenthesized(before)}}
+	}
+	c := scoped.clone()
+	c.wheres = append(before, condition{"and", parenthesized(scoped.wheres[len(q.wheres):])})
+
+	return c
+}
+
 // parenthesized returns the conditions as one, in parentheses.
 func parenthesized(conditions []condition) fragment {
 	return func(conn *DB) (Expr, error) {
@@ -510,11 +533,18 @@ func (q *Query) whereIn(column, operator string, values any) *Query {
 		if err != nil {
 			return Expr{}, err
 		}
+		list := make([]string, len(args))
+		var bound []any
 		for i, arg := range args {
-			args[i] = bind(arg)
+			operand, err := conn.operand(bind(arg))
+			if err != nil {
+				return Expr{}, err
+			}
+			list[i] = operand.SQL
+			bound = append(bound, operand.Args...)
 		}
 
-		return Expr{SQL: left + " " + operator + " (" + placeholders(len(args)) + ")", Args: args}, nil
+		return Expr{SQL: left + " " + operator + " (" + strings.Join(list, ", ") + ")", Args: bound}, nil
 	})
 }
 
@@ -547,7 +577,16 @@ func (q *Query) WhereBetween(column string, low, high any) *Query {
 	return q.add("and", func(conn *DB) (Expr, error) {
 		d := conn.dialect
 		left, bind, err := d.compared(column, low, high)
-		return Expr{SQL: left + " between ? and ?", Args: []any{bind(low), bind(high)}}, err
+		if err != nil {
+			return Expr{}, err
+		}
+		from, err := conn.operand(bind(low))
+		if err != nil {
+			return Expr{}, err
+		}
+		to, err := conn.operand(bind(high))
+
+		return Expr{SQL: left + " between " + from.SQL + " and " + to.SQL, Args: append(slices.Clone(from.Args), to.Args...)}, err
 	})
 }
 
@@ -719,6 +758,9 @@ func (q *Query) like(column, pattern string, caseSensitive, negated bool) *Query
 			return Expr{SQL: left + not + " glob ?", Args: []any{globPattern(pattern)}}, nil
 		case caseSensitive:
 			return Expr{SQL: left + not + " like ? collate utf8mb4_bin", Args: []any{pattern}}, nil
+		case (d == MySQL || d == MariaDB) && strings.Contains(column, "->"):
+			// JSON text has a binary collation, which would respect case.
+			return Expr{SQL: "lower(" + left + ")" + not + " like lower(?)", Args: []any{pattern}}, nil
 		}
 
 		return Expr{SQL: left + not + " like ?", Args: []any{pattern}}, nil
@@ -904,13 +946,7 @@ func (q *Query) OrWhereRaw(sql string, args ...any) *Query {
 // GroupBy groups the rows by the columns.
 func (q *Query) GroupBy(columns ...string) *Query {
 	c := q.clone()
-	for _, column := range columns {
-		c.groups = append(c.groups, func(conn *DB) (Expr, error) {
-			d := conn.dialect
-			sql, err := d.column(column)
-			return Expr{SQL: sql}, err
-		})
-	}
+	c.groups = append(c.groups, columns...)
 
 	return c
 }

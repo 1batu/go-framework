@@ -166,13 +166,24 @@ func (q *Query) insertSQL(conn *DB, verb string, rows []Values) (string, []any, 
 		tuples = append(tuples, "("+strings.Join(marks, ", ")+")")
 	}
 
-	sql := verb + " " + conn.quote(q.table) + " (" + conn.quoteAll(columns) + ") values " + strings.Join(tuples, ", ")
+	sql := verb + " " + q.into(conn) + " (" + conn.quoteAll(columns) + ") values " + strings.Join(tuples, ", ")
 
 	return sql, args, nil
 }
 
+// into returns the table an insert writes to. MySQL and MariaDB refuse an
+// alias there, so they leave out the alias of a table such as "users as u".
+func (q *Query) into(conn *DB) string {
+	if name, _, ok := cutAlias(q.table); ok && (conn.dialect == MySQL || conn.dialect == MariaDB) {
+		return conn.quote(name)
+	}
+
+	return conn.quote(q.table)
+}
+
 // InsertUsing inserts the rows another query reads, into the columns,
-// in the order the query selects them, and returns how many it inserted:
+// in the order the query selects them, or into every column of the table
+// when columns is empty, and returns how many it inserted:
 //
 //	inactive := db.Table("users").Select("id", "email").Where("active", "=", false)
 //	n, err := db.Table("archived_users").InsertUsing(ctx, []string{"user_id", "email"}, inactive)
@@ -186,7 +197,12 @@ func (q *Query) InsertUsing(ctx context.Context, columns []string, query *Query)
 		return 0, err
 	}
 
-	result, err := conn.ExecContext(ctx, conn.rebind("insert into "+conn.quote(q.table)+" ("+conn.quoteAll(columns)+") "+sql), args...)
+	into := q.into(conn)
+	if len(columns) > 0 {
+		into += " (" + conn.quoteAll(columns) + ")"
+	}
+
+	result, err := conn.ExecContext(ctx, conn.rebind("insert into "+into+" "+sql), args...)
 	if err != nil {
 		return 0, err
 	}
@@ -228,6 +244,7 @@ func (q *Query) updateSQL(conn *DB, values Values) (string, []any, error) {
 		if err != nil {
 			return "", nil, err
 		}
+		path.column = unqualified(path.column)
 		paths[column] = path
 		writes[path.column] = append(writes[path.column], jsonWrite{path.steps, value})
 	}
@@ -248,7 +265,7 @@ func (q *Query) updateSQL(conn *DB, values Values) (string, []any, error) {
 		} else {
 			var operand Expr
 			operand, err = conn.operand(values[column])
-			sql, more = conn.quote(column)+" = "+operand.SQL, operand.Args
+			sql, more = conn.quote(unqualified(column))+" = "+operand.SQL, operand.Args
 		}
 		if err != nil {
 			return "", nil, err
@@ -258,6 +275,13 @@ func (q *Query) updateSQL(conn *DB, values Values) (string, []any, error) {
 	}
 
 	return q.writeSQL(conn, "update "+conn.quote(q.table)+" set "+strings.Join(sets, ", "), args)
+}
+
+// unqualified returns a column without its table, as in votes for
+// users.votes. PostgreSQL and SQLite refuse a table in an update's set
+// clause, which names columns of the one table the update changes.
+func unqualified(column string) string {
+	return column[strings.LastIndex(column, ".")+1:]
 }
 
 // Increment adds by to the column of every matching row, in the database,
@@ -293,18 +317,22 @@ func (q *Query) Truncate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	table := q.table
+	if name, _, ok := cutAlias(table); ok {
+		table = name
+	}
 	switch conn.dialect {
 	case Postgres:
-		_, err = conn.ExecContext(ctx, "truncate table "+conn.quote(q.table)+" restart identity")
+		_, err = conn.ExecContext(ctx, "truncate table "+conn.quote(table)+" restart identity")
 	case SQLite:
-		_, err = conn.ExecContext(ctx, "delete from "+conn.quote(q.table))
+		_, err = conn.ExecContext(ctx, "delete from "+conn.quote(table))
 		if err == nil {
 			// sqlite_sequence exists only once a table has an autoincrement
 			// column, so its absence isn't an error.
-			_, _ = conn.ExecContext(ctx, "delete from sqlite_sequence where name = ?", q.table)
+			_, _ = conn.ExecContext(ctx, "delete from sqlite_sequence where name = ?", table)
 		}
 	default:
-		_, err = conn.ExecContext(ctx, "truncate table "+conn.quote(q.table))
+		_, err = conn.ExecContext(ctx, "truncate table "+conn.quote(table))
 	}
 
 	return err

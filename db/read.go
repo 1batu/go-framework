@@ -36,7 +36,7 @@ func (q *Query) compileSelect(conn *DB) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	order, args, err := orderSQL(conn, q.orders, args)
+	order, args, err := orderSQL(conn, q.orders, q.groups, args)
 
 	return sql + order + q.limitSQL(d) + q.lockSQL(d), args, err
 }
@@ -73,14 +73,36 @@ func (q *Query) compileUnion(conn *DB) (string, []any, error) {
 		sql += open + member + ")"
 		args = append(args, memberArgs...)
 	}
-	order, args, err := orderSQL(conn, q.orders, args)
+	order, args, err := orderSQL(conn, unionOrders(q.orders), nil, args)
 
 	return sql + order + q.limitSQL(d), args, err
 }
 
+// unionOrders returns orders with each column named without its table,
+// since a union's rows have no table to sort by.
+func unionOrders(orders []order) []order {
+	orders = slices.Clone(orders)
+	for i, o := range orders {
+		column := withoutTable(o.column)
+		if column == o.column {
+			continue
+		}
+		direction := " asc"
+		if o.desc {
+			direction = " desc"
+		}
+		orders[i].sql = func(conn *DB) (Expr, error) {
+			sql, err := conn.dialect.ordered(column)
+			return Expr{SQL: sql + direction}, err
+		}
+	}
+
+	return orders
+}
+
 // orderSQL returns the order by clause, and args with its values added.
-func orderSQL(conn *DB, orders []order, args []any) (string, []any, error) {
-	exprs, err := compiledOrders(conn, orders)
+func orderSQL(conn *DB, orders []order, groups []string, args []any) (string, []any, error) {
+	exprs, err := compiledOrders(conn, orders, groups)
 	var sb strings.Builder
 	for i, order := range exprs {
 		if i == 0 {
@@ -95,11 +117,24 @@ func orderSQL(conn *DB, orders []order, args []any) (string, []any, error) {
 	return sb.String(), args, err
 }
 
-func compiledOrders(conn *DB, orders []order) ([]Expr, error) {
+// compiledOrders writes each order. A JSON path that the query groups by
+// sorts by the grouped expression, the path's text, since PostgreSQL and
+// MySQL refuse to sort a group by its JSON value.
+func compiledOrders(conn *DB, orders []order, groups []string) ([]Expr, error) {
 	exprs := make([]Expr, len(orders))
 	for i, o := range orders {
+		sql := o.sql
+		if strings.Contains(o.column, "->") && slices.Contains(groups, o.column) {
+			sql = func(conn *DB) (Expr, error) {
+				column, err := conn.dialect.column(o.column)
+				if o.desc {
+					return Expr{SQL: column + " desc"}, err
+				}
+				return Expr{SQL: column + " asc"}, err
+			}
+		}
 		var err error
-		if exprs[i], err = o.sql(conn); err != nil {
+		if exprs[i], err = sql(conn); err != nil {
 			return nil, err
 		}
 	}
@@ -128,10 +163,6 @@ func (q *Query) compileBody(conn *DB) (string, []any, error) {
 		return "", nil, err
 	}
 	joins, err := compile(conn, q.joins)
-	if err != nil {
-		return "", nil, err
-	}
-	groups, err := compile(conn, q.groups)
 	if err != nil {
 		return "", nil, err
 	}
@@ -175,13 +206,17 @@ func (q *Query) compileBody(conn *DB) (string, []any, error) {
 		sb.WriteString(" where " + sql)
 		args = append(args, whereArgs...)
 	}
-	for i, group := range groups {
+	for i, column := range q.groups {
+		group, err := d.column(column)
+		if err != nil {
+			return "", nil, err
+		}
 		if i == 0 {
 			sb.WriteString(" group by ")
 		} else {
 			sb.WriteString(", ")
 		}
-		sb.WriteString(group.SQL)
+		sb.WriteString(group)
 	}
 	if len(q.havings) > 0 {
 		sql, havingArgs, err := conditionSQL(conn, q.havings)
@@ -203,7 +238,7 @@ func (q *Query) compileLimitPer(conn *DB) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	orders, err := compiledOrders(conn, q.orders)
+	orders, err := compiledOrders(conn, q.orders, q.groups)
 	if err != nil {
 		return "", nil, err
 	}
@@ -422,12 +457,37 @@ func (q *Query) Sole(ctx context.Context, dst any) error {
 // [*NotFoundError]. Pass a pointer to a pointer for a column that may be
 // null.
 func (q *Query) Value(ctx context.Context, column string, dst any) error {
-	return q.Reselect(column).First(ctx, dst)
+	return q.only(column).First(ctx, dst)
 }
 
 // Pluck scans one column of every row into dst, a pointer to a slice.
 func (q *Query) Pluck(ctx context.Context, column string, dst any) error {
-	return q.Reselect(column).Get(ctx, dst)
+	return q.only(column).Get(ctx, dst)
+}
+
+// only returns the query that reads column of q's rows. Each query of a
+// union reads the columns it selects, so a union's column is read from
+// its rows, which name it without a table, and the union's order and
+// limit move outside them.
+func (q *Query) only(column string) *Query {
+	if len(q.unions) == 0 {
+		return q.Reselect(column)
+	}
+
+	inner := q.clone()
+	inner.orders, inner.limit, inner.offset = nil, nil, 0
+	outer := TableSub(inner, "laravel_union").Select(withoutTable(column))
+	outer.db = q.db
+	for _, o := range q.orders {
+		if o.column == "" {
+			outer = outer.order(o)
+		} else {
+			outer = outer.orderBy(withoutTable(o.column), o.desc)
+		}
+	}
+	outer.limit, outer.offset = q.limit, q.offset
+
+	return outer
 }
 
 // Exists reports whether any row matches.
@@ -507,14 +567,16 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 	conn := q.conn(ctx)
 	c := q.clone()
 	c.orders = nil
+	// PostgreSQL refuses to lock the rows of an aggregate.
+	c.lock, c.wait = "", ""
 
-	fn := format
+	fn, columnSQL := format, ""
 	if column != "" {
-		sql, err := conn.dialect.column(column)
-		if err != nil {
+		var err error
+		if columnSQL, err = conn.dialect.column(column); err != nil {
 			return err
 		}
-		fn = fmt.Sprintf(format, sql)
+		fn = fmt.Sprintf(format, columnSQL)
 	}
 
 	var sql string
@@ -522,8 +584,31 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 	var err error
 	if len(q.groups) > 0 || q.distinct || q.limit != nil || q.offset > 0 || len(q.unions) > 0 {
 		c.orders = q.orders
+		if column == "" && len(q.columns) == 0 && len(q.havings) == 0 && !q.distinct && len(q.unions) == 0 {
+			// A row or group counts once whatever it reads, and reading
+			// every column fails on a grouped query and, on MySQL, on a join
+			// whose tables share a column name.
+			c.columns = []fragment{fixed("1")}
+		}
+		outer := fn
+		switch {
+		case column == "":
+		case len(q.columns) == 0 && len(q.groups) == 0 && len(q.havings) == 0 && !q.distinct && len(q.unions) == 0:
+			// Reading every column fails on MySQL for a join whose tables
+			// share a column name.
+			c.columns = []fragment{fixed(columnSQL + " as laravel_value")}
+			outer = fmt.Sprintf(format, "laravel_value")
+		default:
+			// The subquery's rows name the column without a table, which
+			// may be any table of the query, its joins, or its unions.
+			unqualified, err := conn.dialect.column(withoutTable(column))
+			if err != nil {
+				return err
+			}
+			outer = fmt.Sprintf(format, unqualified)
+		}
 		inner, innerArgs, innerErr := c.compileSelect(conn)
-		sql, args, err = "select "+fn+" from ("+inner+") as laravel_aggregate", innerArgs, innerErr
+		sql, args, err = "select "+outer+" from ("+inner+") as laravel_aggregate", innerArgs, innerErr
 		if fn == "count(*)" {
 			sql = "select count(*) from (" + inner + ") as laravel_aggregate"
 		}
@@ -543,6 +628,17 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 	return scanOne(rows, dst, source{table: q.table})
 }
 
+// withoutTable returns column without its table, as votes for posts.votes,
+// keeping a JSON path, as in options->language.
+func withoutTable(column string) string {
+	name, path := column, ""
+	if i := strings.Index(column, "->"); i >= 0 {
+		name, path = column[:i], column[i:]
+	}
+
+	return name[strings.LastIndex(name, ".")+1:] + path
+}
+
 // ChunkByID reads the matching rows in pages of size, ordered by the
 // integer column key. Each page starts after the last key of the page
 // before, so the loop may change or delete the rows it reads:
@@ -558,7 +654,8 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 // The query must read the key column. On a query with joins, a key without
 // a table is the first table's, and a key such as "posts.id" names
 // another. The pages are ordered by the key in place of any order the
-// query has. Reading stops when the loop ends, so a
+// query has. The query's own limit and offset still apply, to the rows of
+// every page together. Reading stops when the loop ends, so a
 // break or return runs no more queries.
 func (q *Query) ChunkByID[T any](ctx context.Context, size int, key string) iter.Seq2[[]T, error] {
 	return q.ChunkByIDFunc(ctx, size, key, getRows[T])
@@ -590,13 +687,25 @@ func (q *Query) chunkByID[T any](ctx context.Context, size int, key string, desc
 		if desc {
 			after = "<"
 		}
+		var remaining *int
+		if q.limit != nil {
+			remaining = new(*q.limit)
+		}
 		var last any
 		for {
+			n := size
+			if remaining != nil {
+				n = min(n, *remaining)
+			}
+			if n == 0 {
+				return
+			}
 			page := base.clone()
 			page.orders = nil
-			page = page.Limit(size).orderBy(q.qualify(key), desc)
+			page = page.Limit(n).orderBy(q.qualify(key), desc)
 			if last != nil {
-				page = page.Where(q.qualify(key), after, last)
+				// The key condition already skips the rows before this page.
+				page = page.Offset(0).Where(q.qualify(key), after, last)
 			}
 
 			rows, err := get(ctx, page)
@@ -613,8 +722,11 @@ func (q *Query) chunkByID[T any](ctx context.Context, size int, key string, desc
 				yield(nil, err)
 				return
 			}
-			if !yield(rows, nil) || len(rows) < size {
+			if !yield(rows, nil) || len(rows) < n {
 				return
+			}
+			if remaining != nil {
+				*remaining -= n
 			}
 			last = next
 		}

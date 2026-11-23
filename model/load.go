@@ -33,8 +33,13 @@ type constraint func(q *db.Query) (*db.Query, loading)
 
 func constrain[R any](query func(*Builder[R]) *Builder[R]) constraint {
 	return func(q *db.Query) (*db.Query, loading) {
-		b := query(&Builder[R]{schema: schemaOf[R](), query: q})
-		return b.query, b.loading
+		var l loading
+		q = q.Scoped(func(q *db.Query) *db.Query {
+			b := query(&Builder[R]{schema: schemaOf[R](), query: q})
+			l = b.loading
+			return b.query
+		})
+		return q, l
 	}
 }
 

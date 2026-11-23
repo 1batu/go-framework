@@ -1332,3 +1332,54 @@ func TestModelQueriesReadBackwardsAndByCursor(t *testing.T) {
 		}
 	})
 }
+
+func TestSelectOfAUnionIsASubquery(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		either := model.Query[Post]().Scope(Published).Where("votes", "<", 50).
+			Union(model.Query[Post]().Where("votes", ">", 400))
+
+		posts, err := model.Query[Post]().WhereIn("id", either.Select("id")).OrderBy("title").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Draft", "Hello"}, titles(posts)); diff != "" {
+			t.Errorf("posts in the union differ (-want +got):\n%s", diff)
+		}
+
+		var slugs []string
+		if err := db.Table("modeltest_posts").WhereNotIn("id", either.Select("id")).Pluck(ctx, "slug", &slugs); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"popular"}, slugs); diff != "" {
+			t.Errorf("posts outside the union differ (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestAScopesConditionsStayInParentheses(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		extreme := func(q *model.Builder[Post]) *model.Builder[Post] {
+			return q.Where("votes", ">", 400).OrWhere("votes", "<", 20)
+		}
+
+		for _, c := range []struct {
+			name  string
+			query *model.Builder[Post]
+			want  []string
+		}{
+			{"a condition after the scope", model.Query[Post]().Scope(extreme).Scope(Published), []string{"Hello"}},
+			{"a condition before the scope", model.Query[Post]().Where("votes", ">", 50).Scope(extreme), []string{"Draft"}},
+			{"an or before the scope", model.Query[Post]().Where("votes", ">", 400).OrWhere("votes", "<", 20).Scope(Published), []string{"Hello"}},
+		} {
+			posts, err := c.query.OrderBy("title").Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(c.want, titles(posts)); diff != "" {
+				t.Errorf("%s (-want +got):\n%s", c.name, diff)
+			}
+		}
+	})
+}
