@@ -930,3 +930,19 @@ func TestCursorYieldsEveryRowOfOneQuery(t *testing.T) {
 		}
 	})
 }
+
+func TestCountReadsNoColumnsItDoesntNeed(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn)
+
+		// Both tables have an id, which MySQL refuses twice in a subquery.
+		joined := posts.Join("dbtest_users", "dbtest_users.id", "=", "dbtest_posts.user_id")
+		if count, err := joined.OrderBy("dbtest_posts.id").Limit(2).Count(ctx); err != nil || count != 2 {
+			t.Errorf("Count of a limited join = %d (%v), want 2", count, err)
+		}
+		if count, err := posts.GroupBy("user_id").Count(ctx); err != nil || count != 1 {
+			t.Errorf("Count of a grouped query without a select = %d (%v), want 1 group", count, err)
+		}
+	})
+}

@@ -535,6 +535,12 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 	var err error
 	if len(q.groups) > 0 || q.distinct || q.limit != nil || q.offset > 0 || len(q.unions) > 0 {
 		c.orders = q.orders
+		if column == "" && len(q.columns) == 0 && len(q.havings) == 0 && !q.distinct && len(q.unions) == 0 {
+			// A row or group counts once whatever it reads, and reading
+			// every column fails on a grouped query and, on MySQL, on a join
+			// whose tables share a column name.
+			c.columns = []fragment{fixed("1")}
+		}
 		inner, innerArgs, innerErr := c.compileSelect(conn)
 		sql, args, err = "select "+fn+" from ("+inner+") as laravel_aggregate", innerArgs, innerErr
 		if fn == "count(*)" {
