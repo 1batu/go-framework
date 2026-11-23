@@ -521,13 +521,13 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 	c := q.clone()
 	c.orders = nil
 
-	fn := format
+	fn, columnSQL := format, ""
 	if column != "" {
-		sql, err := conn.dialect.column(column)
-		if err != nil {
+		var err error
+		if columnSQL, err = conn.dialect.column(column); err != nil {
 			return err
 		}
-		fn = fmt.Sprintf(format, sql)
+		fn = fmt.Sprintf(format, columnSQL)
 	}
 
 	var sql string
@@ -541,8 +541,25 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 			// whose tables share a column name.
 			c.columns = []fragment{fixed("1")}
 		}
+		outer := fn
+		switch {
+		case column == "":
+		case len(q.columns) == 0 && len(q.groups) == 0 && len(q.havings) == 0 && !q.distinct && len(q.unions) == 0:
+			// Reading every column fails on MySQL for a join whose tables
+			// share a column name.
+			c.columns = []fragment{fixed(columnSQL + " as laravel_value")}
+			outer = fmt.Sprintf(format, "laravel_value")
+		default:
+			// The subquery's rows name the column without a table, which
+			// may be any table of the query, its joins, or its unions.
+			unqualified, err := conn.dialect.column(withoutTable(column))
+			if err != nil {
+				return err
+			}
+			outer = fmt.Sprintf(format, unqualified)
+		}
 		inner, innerArgs, innerErr := c.compileSelect(conn)
-		sql, args, err = "select "+fn+" from ("+inner+") as laravel_aggregate", innerArgs, innerErr
+		sql, args, err = "select "+outer+" from ("+inner+") as laravel_aggregate", innerArgs, innerErr
 		if fn == "count(*)" {
 			sql = "select count(*) from (" + inner + ") as laravel_aggregate"
 		}
@@ -560,6 +577,17 @@ func (q *Query) aggregate(ctx context.Context, format, column string, dst any) e
 	}
 
 	return scanOne(rows, dst, source{table: q.table})
+}
+
+// withoutTable returns column without its table, as votes for posts.votes,
+// keeping a JSON path, as in options->language.
+func withoutTable(column string) string {
+	name, path := column, ""
+	if i := strings.Index(column, "->"); i >= 0 {
+		name, path = column[:i], column[i:]
+	}
+
+	return name[strings.LastIndex(name, ".")+1:] + path
 }
 
 // ChunkByID reads the matching rows in pages of size, ordered by the

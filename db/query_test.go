@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -959,6 +960,46 @@ func TestCountReadsNoColumnsItDoesntNeed(t *testing.T) {
 		}
 		if count, err := posts.GroupBy("user_id").Count(ctx); err != nil || count != 1 {
 			t.Errorf("Count of a grouped query without a select = %d (%v), want 1 group", count, err)
+		}
+	})
+}
+
+func TestAggregatesOfASubqueryNameColumnsWithATable(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		posts := db.Table("dbtest_posts").On(conn)
+		joined := posts.Join("dbtest_users", "dbtest_users.id", "=", "dbtest_posts.user_id")
+		aliased := db.Table("dbtest_posts as p").On(conn)
+
+		for _, c := range []struct {
+			name   string
+			query  *db.Query
+			fn     func(*db.Query, context.Context, string, any) error
+			column string
+			expect int64
+		}{
+			{"limited", posts.OrderBy("dbtest_posts.id").Limit(2), (*db.Query).Sum, "dbtest_posts.votes", 111},
+			// Both tables have an id, which MySQL refuses twice in a subquery.
+			{"limited join", joined.OrderBy("dbtest_posts.id").Limit(2), (*db.Query).Sum, "dbtest_posts.votes", 111},
+			{"offset join max", joined.OrderBy("dbtest_posts.id").Offset(1), (*db.Query).Max, "dbtest_posts.votes", 500},
+			{"distinct select", posts.Select("dbtest_posts.title", "dbtest_posts.votes").Distinct(), (*db.Query).Sum, "dbtest_posts.votes", 611},
+			{"grouped", posts.Select("dbtest_posts.user_id").SelectRaw("sum(votes) as votes").GroupBy("dbtest_posts.user_id"), (*db.Query).Sum, "dbtest_posts.votes", 611},
+			{"union, the first query's table", posts.Select("dbtest_posts.votes").Where("votes", "<", 50).Union(aliased.Select("p.votes").Where("p.votes", ">", 400)), (*db.Query).Sum, "dbtest_posts.votes", 512},
+			{"union, the second query's table", posts.Select("dbtest_posts.votes").Where("votes", "<", 50).Union(aliased.Select("p.votes").Where("p.votes", ">", 400)), (*db.Query).Max, "p.votes", 500},
+			{"union, a joined table", joined.Select("dbtest_posts.votes").Where("votes", "<", 50).Union(posts.Select("votes").Where("votes", ">", 400)), (*db.Query).Min, "dbtest_posts.votes", 12},
+		} {
+			var got int64
+			if err := c.fn(c.query, ctx, c.column, &got); err != nil || got != c.expect {
+				t.Errorf("%s = %d (%v), want %d", c.name, got, err, c.expect)
+			}
+		}
+
+		if n, err := joined.OrderBy("dbtest_posts.id").Limit(2).CountDistinct(ctx, "dbtest_posts.user_id"); err != nil || n != 1 {
+			t.Errorf("CountDistinct of a limited join = %d (%v), want 1", n, err)
+		}
+		var avg *float64
+		if err := posts.Where("votes", ">", 1000).Limit(1).Avg(ctx, "dbtest_posts.votes", &avg); err != nil || avg != nil {
+			t.Errorf("Avg of no rows = %v (%v), want nil", avg, err)
 		}
 	})
 }
