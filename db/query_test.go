@@ -117,6 +117,48 @@ func TestCountDistinctAndInsertUsing(t *testing.T) {
 	})
 }
 
+func TestInsertsAndTruncatesOnAnAliasedTable(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		users := db.Table("dbtest_users as u").On(conn)
+
+		if err := users.Insert(ctx, db.Values{"name": "Abigail", "email": "abigail@laravel.com"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := users.InsertGetID(ctx, db.Values{"name": "Jess", "email": "jess@laravel.com"}); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := users.InsertOrIgnore(ctx, db.Values{"name": "Again", "email": "jess@laravel.com"}); err != nil || n != 0 {
+			t.Errorf("InsertOrIgnore inserted %d (%v), want 0", n, err)
+		}
+		_, err := users.Upsert(ctx, []db.Values{{"name": "Taylor Otwell", "email": "taylor@laravel.com"}}, []string{"email"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nuno := db.Table("dbtest_users").On(conn).SelectRaw("'Nuno', 'nuno@laravel.com'").Limit(1)
+		if _, err := users.InsertUsing(ctx, []string{"name", "email"}, nuno); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		if err := users.OrderBy("u.name").Pluck(ctx, "u.name", &names); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Abigail", "Jess", "Nuno", "Taylor Otwell"}, names); diff != "" {
+			t.Errorf("names differ (-want +got):\n%s", diff)
+		}
+
+		posts := db.Table("dbtest_posts as p").On(conn)
+		if err := posts.Truncate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		insert(t, conn, "dbtest_posts", db.Values{"user_id": 1, "title": "First again"})
+		var id int64
+		if err := posts.Value(ctx, "p.id", &id); err != nil || id != 1 {
+			t.Errorf("after the truncate, the first post's id is %d (%v), want 1", id, err)
+		}
+	})
+}
+
 type Setting struct {
 	ID      int64
 	Name    string
