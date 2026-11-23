@@ -225,6 +225,9 @@ func TestJSONPathsReadCompareAndWriteDocuments(t *testing.T) {
 			{"doesn't have a key", settings.WhereJSONDoesntContainKey("options->theme"), []string{"abigail"}},
 			{"doesn't have an element", settings.WhereJSONDoesntContainKey("options->languages[1]"), []string{"abigail"}},
 			{"ordered by a key", settings.OrderByDesc("options->language"), []string{"abigail", "taylor"}},
+			// MySQL's JSON functions return text in a binary collation.
+			{"like on a key ignores case", settings.WhereLike("options->theme", "DARK", false), []string{"taylor"}},
+			{"not like on a key ignores case", settings.WhereNotLike("options->language", "EN", false), []string{"abigail"}},
 		}
 		for _, c := range cases {
 			if diff := cmp.Diff(c.want, names(c.query)); diff != "" {

@@ -719,6 +719,9 @@ func (q *Query) like(column, pattern string, caseSensitive, negated bool) *Query
 			return Expr{SQL: left + not + " glob ?", Args: []any{globPattern(pattern)}}, nil
 		case caseSensitive:
 			return Expr{SQL: left + not + " like ? collate utf8mb4_bin", Args: []any{pattern}}, nil
+		case (d == MySQL || d == MariaDB) && strings.Contains(column, "->"):
+			// JSON text has a binary collation, which would respect case.
+			return Expr{SQL: "lower(" + left + ")" + not + " like lower(?)", Args: []any{pattern}}, nil
 		}
 
 		return Expr{SQL: left + not + " like ?", Args: []any{pattern}}, nil
