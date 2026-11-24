@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -168,6 +169,24 @@ func (d *DatabaseStore) ReleaseLock(ctx context.Context, name, owner string) (bo
 	return deleted > 0, err
 }
 
+func (d *DatabaseStore) LockOwner(ctx context.Context, name string) (string, error) {
+	var owners []string
+	err := db.Table(d.lockTable).On(d.conn).Where("key", "=", name).Where("expiration", ">", scope.Now(ctx).Unix()).Pluck(ctx, "owner", &owners)
+	if err != nil || len(owners) == 0 {
+		return "", err
+	}
+
+	return owners[0], nil
+}
+
+// Prune deletes every expired value and lock now.
+func (d *DatabaseStore) Prune(ctx context.Context) error {
+	now := scope.Now(ctx)
+	d.pruned.Store(now.Unix())
+
+	return d.deleteExpired(ctx, now)
+}
+
 // prune deletes expired values and locks when an hour has passed since it
 // last did. Of several writes that find the hour has passed, one prunes.
 // Pruning is housekeeping that the write it follows doesn't depend on, so
@@ -178,6 +197,12 @@ func (d *DatabaseStore) prune(ctx context.Context, now time.Time) {
 		return
 	}
 
-	_, _ = db.Table(d.table).On(d.conn).Where("expiration", "<=", now.Unix()).Delete(ctx)
-	_, _ = db.Table(d.lockTable).On(d.conn).Where("expiration", "<=", now.Unix()).Delete(ctx)
+	_ = d.deleteExpired(ctx, now)
+}
+
+func (d *DatabaseStore) deleteExpired(ctx context.Context, now time.Time) error {
+	_, valuesErr := db.Table(d.table).On(d.conn).Where("expiration", "<=", now.Unix()).Delete(ctx)
+	_, locksErr := db.Table(d.lockTable).On(d.conn).Where("expiration", "<=", now.Unix()).Delete(ctx)
+
+	return errors.Join(valuesErr, locksErr)
 }

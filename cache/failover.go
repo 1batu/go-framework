@@ -164,3 +164,19 @@ func (f *FailoverStore) AcquireLock(ctx context.Context, name, owner string, ttl
 func (f *FailoverStore) ReleaseLock(ctx context.Context, name, owner string) (bool, error) {
 	return f.members[0].store.ReleaseLock(ctx, name, owner)
 }
+
+func (f *FailoverStore) LockOwner(ctx context.Context, name string) (string, error) {
+	return f.members[0].store.LockOwner(ctx, name)
+}
+
+// Prune prunes each of its stores that's a [PruningStore].
+func (f *FailoverStore) Prune(ctx context.Context) error {
+	var errs []error
+	for _, member := range f.members {
+		if pruning, ok := member.store.(PruningStore); ok {
+			errs = append(errs, pruning.Prune(ctx))
+		}
+	}
+
+	return errors.Join(errs...)
+}
