@@ -182,7 +182,7 @@ By default, visitors see your application's [error page](errors.md) for a `503`.
 ./app down --render=maintenance --retry=60
 ```
 
-If you'd rather send every visitor to one page, such as a status page, use `--redirect` with its path. To answer with another status than `503`, pass `--status`:
+If you'd rather send every visitor to one page, such as a status page, use `--redirect` with its path. The page you redirect to is down too, so it answers with the maintenance page. To show the page itself, list its path in the middleware's `Except` field, as in `Except: []string{"status"}`. To answer with another status than `503`, pass `--status`:
 
 ```shell
 ./app down --redirect=/status
