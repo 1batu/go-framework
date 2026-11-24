@@ -3,26 +3,36 @@ package rule
 import (
 	"encoding/base64"
 	"encoding/json/jsontext"
+	"errors"
+	"io"
 	"net"
-	"net/mail"
 	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 	"uuid"
+
+	"golang.org/x/net/idna"
 
 	"github.com/laravel/go-framework/validation"
 )
 
 var (
-	// Email passes an email address, such as taylor@example.com.
+	// Email passes one email address, such as taylor@example.com. Its local
+	// part may hold letters from any language, or be quoted, as in
+	// "first last"@example.com, and its domain may be international. It
+	// fails a display name, a comment, a domain literal such as
+	// [127.0.0.1], a local part over 64 bytes, and an address over 254.
 	Email validation.Rule = check{name: "email", passes: func(f validation.Field) bool {
-		text := f.String()
-		address, err := mail.ParseAddress(text)
-		return err == nil && address.Address == text
+		text, ok := f.Value.(string)
+		return ok && validEmail(text)
 	}}
-	// URL passes an http or https URL with a host.
+	// URL passes an http or https URL with a host. Text that a browser
+	// would have to repair, such as a space or a port past 65535, fails.
 	URL validation.Rule = URLSchemes("http", "https")
 	// UUID passes a UUID in its hyphenated form.
 	UUID validation.Rule = check{name: "uuid", passes: func(f validation.Field) bool {
@@ -43,17 +53,25 @@ var (
 		return err == nil && len(address) == 6
 	}}
 	// HexColor passes a color such as #1e90ff or #fff.
-	HexColor validation.Rule = matching("hex_color", regexp.MustCompile(`(?i)^#(?:(?:[0-9a-f]{3}){1,2}|(?:[0-9a-f]{4}){1,2})$`))
-	// JSON passes text that holds JSON.
+	HexColor validation.Rule = matching("hex_color", regexp.MustCompile(`(?i)^#(?:(?:[0-9a-f]{3}){1,2}|(?:[0-9a-f]{4}){1,2})\n?$`))
+	// JSON passes text that holds JSON, nested at most 511 levels deep. A
+	// number and true pass too, as a form would send them as text.
 	JSON validation.Rule = check{name: "json", passes: func(f validation.Field) bool {
-		text, ok := f.Value.(string)
-		return ok && jsontext.Value(text).IsValid()
+		switch value := f.Value.(type) {
+		case float64, int64:
+			return true
+		case bool:
+			return value
+		case string:
+			return validJSON(value)
+		}
+		return false
 	}}
 	// Base64 passes padded Base64 text.
 	Base64 validation.Rule = check{name: "base64", passes: func(f validation.Field) bool {
 		text, ok := f.Value.(string)
 		_, err := base64.StdEncoding.Strict().DecodeString(text)
-		return ok && err == nil
+		return ok && err == nil && !strings.ContainsAny(text, "\r\n")
 	}}
 )
 
@@ -61,11 +79,113 @@ var (
 // URLSchemes("https", "wss").
 func URLSchemes(schemes ...string) validation.Rule {
 	return check{name: "url", passes: func(f validation.Field) bool {
-		link, err := url.Parse(f.String())
-		return err == nil && link.Host != "" && slices.ContainsFunc(schemes, func(scheme string) bool {
-			return strings.EqualFold(scheme, link.Scheme)
-		})
+		text, ok := f.Value.(string)
+		return ok && validURL(text, schemes)
 	}}
+}
+
+// domains checks an email address's domain as DNS would have it.
+var domains = idna.New(idna.MapForLookup(), idna.StrictDomainName(true), idna.ValidateLabels(true), idna.VerifyDNSLength(true), idna.BidiRule())
+
+func validEmail(text string) bool {
+	if strings.ContainsFunc(text, unicode.IsControl) {
+		return false
+	}
+	at := strings.LastIndexByte(text, '@')
+	if at < 0 {
+		return false
+	}
+	local, domain := text[:at], text[at+1:]
+	quoted := len(local) >= 2 && local[0] == '"' && local[len(local)-1] == '"'
+	if local == "" || len(local) > 64 || !quoted && strings.ContainsFunc(local, func(r rune) bool { return unicode.IsSpace(r) || r == '(' || r == ')' }) {
+		return false
+	}
+	ascii, err := domains.ToASCII(domain)
+	if err != nil || ascii == "" || strings.HasSuffix(ascii, ".") || len(local)+1+len(ascii) > 254 {
+		return false
+	}
+	if quoted {
+		return validQuoted(local[1 : len(local)-1])
+	}
+
+	return validAtoms(local)
+}
+
+// validAtoms reports whether a local part is words of letters, digits, and
+// the symbols an address allows, joined by single dots.
+func validAtoms(local string) bool {
+	for word := range strings.SplitSeq(local, ".") {
+		if word == "" || strings.ContainsFunc(word, func(r rune) bool {
+			return r < utf8.RuneSelf && !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || strings.ContainsRune("!#$%&'*+-/=?^_`{|}~", r))
+		}) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// validQuoted reports whether the text between a local part's quotes
+// escapes every quote and backslash.
+func validQuoted(text string) bool {
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '\\':
+			i++
+			if i == len(text) {
+				return false
+			}
+		case '"':
+			return false
+		}
+	}
+
+	return true
+}
+
+func validURL(text string, schemes []string) bool {
+	if strings.ContainsFunc(text, func(r rune) bool {
+		return r < utf8.RuneSelf && !('a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || strings.ContainsRune("!$&'()*+,-./:;=?@_~%#[]", r)) ||
+			unicode.IsControl(r) || unicode.IsSpace(r)
+	}) {
+		return false
+	}
+	scheme, rest, ok := strings.Cut(text, "://")
+	authority, _, _ := strings.Cut(rest, "/")
+	authority, _, _ = strings.Cut(authority, "?")
+	authority, _, _ = strings.Cut(authority, "#")
+	if !ok || authority == "" || !slices.ContainsFunc(schemes, func(allowed string) bool { return strings.EqualFold(allowed, scheme) }) {
+		return false
+	}
+
+	link, err := url.Parse(text)
+	if err != nil || link.Host == "" {
+		return false
+	}
+	if port := link.Port(); port != "" {
+		if number, err := strconv.Atoi(port); err != nil || number > 65535 {
+			return false
+		}
+	}
+
+	return validHost(link.Hostname(), strings.HasPrefix(link.Host, "["))
+}
+
+// validHost reports whether a URL's host is an IP address or a domain. A
+// host whose last label is a number must be an IPv4 address.
+func validHost(host string, bracketed bool) bool {
+	if bracketed {
+		address, err := netip.ParseAddr(host)
+		return err == nil && address.Is6()
+	}
+	labels := strings.Split(host, ".")
+	if last := labels[len(labels)-1]; last != "" && strings.Trim(last, "0123456789") == "" {
+		address, err := netip.ParseAddr(host)
+		return err == nil && address.Is4()
+	}
+	_, err := idna.Lookup.ToASCII(host)
+
+	return err == nil
 }
 
 // UUIDVersion passes a UUID of the given version, such as 7.
@@ -97,6 +217,21 @@ func NotRegex(pattern string) validation.Rule {
 		text, ok := textOf(f)
 		return ok && !compiled.MatchString(text)
 	}}
+}
+
+// validJSON reports whether text is one JSON value. An object may repeat a
+// name, and the value may nest at most 511 levels deep, as Laravel allows.
+func validJSON(text string) bool {
+	dec := jsontext.NewDecoder(strings.NewReader(text), jsontext.AllowDuplicateNames(true))
+	for {
+		if _, err := dec.ReadToken(); err != nil || dec.StackDepth() > 511 {
+			return false
+		}
+		if dec.StackDepth() == 0 {
+			_, err := dec.ReadToken()
+			return errors.Is(err, io.EOF)
+		}
+	}
 }
 
 func parseUUID(text string) (uuid.UUID, bool) {
