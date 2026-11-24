@@ -233,13 +233,79 @@ If you'd rather choose the store in code, such as a [store you wrote](#writing-a
 <a name="defining-workflows"></a>
 ## Defining workflows
 
-Like a [job](queues.md#creating-jobs), a workflow is a struct whose fields are its input. Its `Handle` method does the work. Place each workflow in its own file in the `workflows` directory. `Handle` receives the `*workflow.Run`, whose methods are the workflow's durable operations: steps, sleeps, and waits.
+Like a [job](queues.md#creating-jobs), a workflow is a struct whose fields are its input. Its `Handle` method does the work. Place each workflow in its own file in the `workflows` directory, and register a value of it in `workflows.All`.
 
-`Handle` returns an error, or a value and an error. A returned value is the run's output, which [`workflow.Find`](#inspecting-and-cancelling-runs) and `workflow:show` show. A returned error fails the run.
+`Handle` receives the `*workflow.Run`, whose methods are the workflow's durable operations: steps, sleeps, and waits. It returns an error, or a value and an error. A returned value is the run's output, which [`workflow.Find`](#inspecting-and-cancelling-runs) and `workflow:show` show. A returned error fails the run.
 
-Laravel encodes the workflow's fields as JSON when the run starts and decodes them on every advance, so give the fields `json` tags and keep them to plain data, such as IDs. A workflow reaches your services and database through the run, which is a `context.Context`, so `services.From(run)` returns your services as it does in a job.
+Laravel encodes the workflow's fields as JSON when the run starts and decodes them on every advance, so give the fields `json` tags and keep them to plain data, such as IDs. Inside a step, read your services and database through the step's `ctx`, as in `services.From(ctx)`. For example, here is a complete workflow file that charges an order, emails the receipt, and returns the receipt as the run's output:
 
-Laravel names a workflow after its package path and type, such as `app/workflows.OnboardUser`, and stores that name with each run. Renaming or moving the type would leave its runs with a name that nothing answers to, so give a workflow you might move a `WorkflowName` method. To send a workflow's jobs to a queue of their own, add a `WorkflowOptions` method too:
+```go
+// workflows/checkout.go
+package workflows
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/mail"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/workflow"
+
+	"app/mails"
+	"app/models"
+	"app/services"
+)
+
+type Receipt struct {
+	ChargeID string `json:"charge_id"`
+}
+
+type Checkout struct {
+	OrderID int64 `json:"order_id"`
+}
+
+func (c Checkout) Handle(run *workflow.Run) (Receipt, error) {
+	receipt, err := run.Step("charge card", c.chargeCard)
+	if err != nil {
+		return Receipt{}, err
+	}
+
+	if err := run.Do("send receipt", c.sendReceipt(receipt)); err != nil {
+		return Receipt{}, err
+	}
+
+	return receipt, nil
+}
+
+func (c Checkout) chargeCard(ctx context.Context) (Receipt, error) {
+	order, err := model.Find[models.Order](ctx, c.OrderID)
+	if err != nil {
+		return Receipt{}, err
+	}
+
+	chargeID, err := services.From(ctx).Billing.Charge(ctx, order)
+	if err != nil {
+		return Receipt{}, err
+	}
+
+	return Receipt{ChargeID: chargeID}, nil
+}
+
+func (c Checkout) sendReceipt(receipt Receipt) func(context.Context) error {
+	return func(ctx context.Context) error {
+		order, err := model.Find[models.Order](ctx, c.OrderID)
+		if err != nil {
+			return err
+		}
+
+		return mail.To(mail.Address{Email: order.Email}).Send(ctx, mails.OrderReceipt{
+			Order:    order,
+			ChargeID: receipt.ChargeID,
+		})
+	}
+}
+```
+
+Laravel names a workflow after its package path and type, such as `app/workflows.Checkout`, and stores that name with each run. Renaming or moving the type would leave its runs with a name that nothing answers to, so give a workflow you might move a `WorkflowName` method. To send a workflow's jobs to a queue of their own, add a `WorkflowOptions` method too:
 
 ```go
 func (Checkout) WorkflowName() string {
@@ -382,7 +448,7 @@ total, err := run.Step("total the order", func(ctx context.Context) (int64, erro
 The value goes through JSON on every advance, the first one included, so return a type that survives encoding to JSON and back, such as a struct with `json` tags. For a step that returns nothing but an error, use `run.Do`:
 
 ```go
-if err := run.Do("send receipt", c.sendReceipt); err != nil {
+if err := run.Do("send receipt", c.sendReceipt(receipt)); err != nil {
 	return err
 }
 ```
