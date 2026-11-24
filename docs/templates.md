@@ -566,7 +566,7 @@ ViewFuncs: func(ctx context.Context) template.FuncMap {
 <td>{{cents .TotalCents "USD"}}</td>
 ```
 
-To find the other functions you may add, such as `str.Excerpt` and `number.FileSize`, check out the [strings, numbers, and dates guide](strings.md).
+To find the other functions you may add, such as `str.Excerpt`, `number.FileSize`, and `date.ForHumans`, check out the [strings and numbers guide](strings.md) and the [dates and time guide](time.md).
 
 <a name="functions-of-your-own"></a>
 ## Functions of your own

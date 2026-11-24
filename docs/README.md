@@ -36,7 +36,7 @@ When an example imports a package you haven't met yet, this table tells you what
 | `feature` | Feature flags. |
 | `lottery` | Odds that decide whether code runs, such as on 1 request in 100. |
 | `view` | Rendering views, which are `html/template` files, and the functions Laravel gives them. |
-| `head` | Head metadata, such as titles, descriptions, and social tags. |
+| `head`, `head/jsonld` | Head metadata, such as titles, descriptions, social tags, and JSON-LD structured data. |
 | `vite` | The tags that load your Vite build, and the URLs of its files. |
 | `pagination` | Paginators, and the page links in the `view` package. |
 | `console` | A command's output, progress bars, and prompts. |
@@ -57,6 +57,7 @@ When an example imports a package you haven't met yet, this table tells you what
 | `webtest`, `laraveltest` | The test client. |
 | `broadcast`, `broadcasttest` | Broadcasting events to browsers, and a fake that records broadcasts in tests. |
 | `queue`, `queuetest` | Jobs, workers, chains, batches, and the queue fake. |
+| `workflow`, `workflowtest` | Durable multi-step workflows, their stores, and their test helpers. |
 | `schedule` | Scheduled tasks, which `schedule:run` runs when they're due. |
 | `notification`, `notificationtest` | Notifications, their channels, and their test fake. |
 | `sms`, `smstest` | Text messages, their senders, and the test fake. |
@@ -161,8 +162,6 @@ Your code reaches the application through a `context.Context`. A handler passes 
 <a name="whats-next"></a>
 ## What's next
 
-Laravel for Go is new, and these guides cover everything it has today. A few features aren't built yet:
+Laravel for Go is new, and these guides cover everything it has today. One feature isn't built yet:
 
-- Binding a model to a route parameter automatically. Until then, your handler loads the model with [`model.FromRoute`](routing.md#models-in-route-parameters).
-- Constraints on route parameters, such as a parameter that must be a number.
-- Maintenance mode.
+- Binding a model to a route parameter automatically in a handler's signature. Until then, your handler loads the model with [`model.FromRoute`](routing.md#models-in-route-parameters).

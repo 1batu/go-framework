@@ -181,6 +181,13 @@ func (r *Request) Route() Route {
 	return r.state.route
 }
 
+// RouteField returns the field named after a colon in the matched route's
+// parameter, such as "slug" for /posts/{post:slug}, or "" when the parameter
+// names none.
+func (r *Request) RouteField(param string) string {
+	return r.state.route.Fields[param]
+}
+
 // SetRoute records the route that matched. The router calls it.
 func (r *Request) SetRoute(route Route, api bool) {
 	r.state.route, r.state.api = route, api

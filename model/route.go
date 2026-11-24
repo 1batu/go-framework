@@ -46,13 +46,20 @@ func FromRouteBy[T any](r Request, param, column string) (T, error) {
 }
 
 // FromRoute returns the matching model that the route parameter named
-// param refers to, by the model's route key, as [FromRoute] does. The
-// builder's clauses apply, so a route may find only published posts, and a
-// nested route may find only the parent's own child through a
-// relationship, which responds with a 404 for another user's post:
+// param refers to, by the field the route named (such as {post:slug}) or the
+// model's route key, as [FromRoute] does. The builder's clauses apply, so a
+// route may find only published posts, and a nested route may find only the
+// parent's own child through a relationship, which responds with a 404 for
+// another user's post:
 //
 //	post, err := model.Related[models.Post](&user, "posts").FromRoute(r, "post")
 func (b *Builder[T]) FromRoute(r Request, param string) (T, error) {
+	if fielded, ok := r.(interface{ RouteField(string) string }); ok {
+		if column := fielded.RouteField(param); column != "" {
+			return b.FromRouteBy(r, param, column)
+		}
+	}
+
 	return b.findBy(r, b.schema.routeKey(), r.PathValue(param))
 }
 

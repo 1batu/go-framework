@@ -80,9 +80,12 @@ Laravel records a span for each kind of work in the table below. It names each s
 | Each request | The method and route, such as `GET /users/{user}` |
 | Each [console command](console.md), except [long-running commands](console.md#long-running-commands) | The command's name, such as `reports:generate` |
 | Each attempt of a [queued job](queues.md) | The job's name |
+| Each [workflow](workflows.md) advance and step | `workflow NAME` and `step NAME` |
 | Each [outgoing request](http-client.md) | The method, such as `GET` |
 | Each [database](database.md) query | The statement, such as `SELECT` |
 | Each [cache](cache.md) operation | The operation, such as `cache.get` |
+| Each [email](mail.md) render and send | `mail.render` and `mail.send` |
+| Each [SMS](sms.md) send | `sms.send` |
 
 Laravel marks a span as failed when its request responds with a `5xx` status, its command or job attempt fails, its query fails, or its outgoing request gets a `4xx` or `5xx` response or none. Spans never include a query's bound parameters or the data you store in the cache.
 

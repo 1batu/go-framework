@@ -7,6 +7,7 @@
 - [Running the server](#running-the-server)
     - [Behind a load balancer](#behind-a-load-balancer)
     - [Health checks](#health-checks)
+    - [Limiting connections](#limiting-connections)
 - [Running migrations](#running-migrations)
 - [Maintenance mode](#maintenance-mode)
 - [Queue workers and the scheduler](#queue-workers-and-the-scheduler)
@@ -105,6 +106,19 @@ Not sure what to put in that list? The [trusting proxies](middleware.md#trusting
 ### Health checks
 
 Load balancers and uptime monitors often need a way to tell whether your application is running. Your application answers at `/up`, which responds with a `200` once your application has started. Point your load balancer's health check at this URL. If `/up` clashes with one of your routes, or your load balancer expects another path, the [routing guide](routing.md#the-health-route) shows you how to change it.
+
+<a name="limiting-connections"></a>
+### Limiting connections
+
+By default, Laravel accepts up to 8,192 concurrent TCP connections (including idle keep-alive connections and open [event streams](responses.md#event-streams)) so a sudden traffic spike or flood of slow clients can't exhaust your server's memory. Once the server reaches that limit, new connections wait until an open one closes.
+
+Adjust the limit with `SERVER_MAX_CONNECTIONS`:
+
+```ini
+SERVER_MAX_CONNECTIONS=2048
+```
+
+Lower the limit on memory-constrained servers, such as a 512 MB container, or raise it if your application holds thousands of long-lived connections open at once. Set `SERVER_MAX_CONNECTIONS=0` to disable the limit.
 
 <a name="running-migrations"></a>
 ## Running migrations

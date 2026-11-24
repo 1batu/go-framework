@@ -488,7 +488,14 @@ To link to the post, pass `model.RouteKey`, which returns the value of the colum
 return web.RedirectRoute("posts.show", "post", model.RouteKey(&post)) // /posts/hello-world
 ```
 
-Sometimes only one route finds the model by another column, such as a public blog page that finds posts by slug while the admin pages keep using the ID. Pass the column to `model.FromRouteBy`, which parses the parameter to the type of that column's field:
+Sometimes only one route finds the model by another column, such as a public blog page that finds posts by slug while the admin pages keep using the ID. Name the column after a colon in the route's path, and `model.FromRoute` finds the model by that column automatically:
+
+```go
+// routes/web.go
+route.Get("/blog/{post:slug}", posts.Show).Name("blog.show")
+```
+
+You may also pass the column directly to `model.FromRouteBy`, which parses the parameter to the type of that column's field:
 
 ```go
 post, err := model.FromRouteBy[models.Post](r, "post", "slug")

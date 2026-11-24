@@ -161,6 +161,9 @@ type Server struct {
 	// MaxInputVars is how many fields one request may send, from
 	// SERVER_MAX_INPUT_VARS.
 	MaxInputVars int
+	// MaxConnections is how many concurrent TCP connections the server
+	// accepts at once, from SERVER_MAX_CONNECTIONS. Zero disables the limit.
+	MaxConnections int
 }
 
 // Session holds the session's settings. Cookies the application sets copy
@@ -325,6 +328,7 @@ func serverFromEnv(env *Env, cloud bool) Server {
 		ShutdownTimeout: time.Duration(Value(env, "SERVER_SHUTDOWN_TIMEOUT", 20, parseCount)) * time.Second,
 		MaxFileUploads:  Value(env, "SERVER_MAX_FILE_UPLOADS", 20, parseCount),
 		MaxInputVars:    Value(env, "SERVER_MAX_INPUT_VARS", 1000, parseCount),
+		MaxConnections:  Value(env, "SERVER_MAX_CONNECTIONS", 8192, parseCount),
 	}
 }
 

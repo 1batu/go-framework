@@ -498,7 +498,7 @@ Parse decimals from text with `numeric.Parse`, never from a float, so they keep 
 
 A `Decimal` encodes to JSON as a string, such as `"149.99"`, so a JavaScript client keeps every digit. It decodes from a JSON string, a JSON number, or a form field.
 
-When a form has a `Decimal` field, [validation](validation.md#sizes-and-numbers) treats the field as a number. `rule.Min(0)` and `rule.Max(100)` compare its value, and `rule.Decimal(0, 2)` limits how many decimal places it may have. Text that isn't a number fails with "The price field must be a number." A JSON number reaches the form as a `float64`, which holds about 15 digits, so a client that sends larger amounts should send them as strings:
+When a form has a `Decimal` field, [validation](validation.md#sizes-and-numbers) treats the field as a number. `rule.Min(0)` and `rule.Max(100)` compare its value, and `rule.DecimalBetween(0, 2)` limits how many decimal places it may have. Text that isn't a number fails with "The price field must be a number." A JSON number reaches the form as a `float64`, which holds about 15 digits, so a client that sends larger amounts should send them as strings:
 
 ```go
 import (
@@ -512,7 +512,7 @@ type StoreProduct struct {
 }
 
 func (StoreProduct) Rules() validation.Rules {
-	return validation.Rules{"price": {rule.Required, rule.Decimal(0, 2), rule.Min(0)}}
+	return validation.Rules{"price": {rule.Required, rule.DecimalBetween(0, 2), rule.Min(0)}}
 }
 ```
 

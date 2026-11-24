@@ -370,7 +370,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-You may also find a post by another column, such as its slug, or only among published posts, by querying for the post in your handler. In a nested route such as `/users/{user}/posts/{post}`, find the post through its user, so one user's post never shows under another user's URL. To learn more, check out the models guide's section on [finding a model from a route](models.md#finding-a-model-from-a-route).
+To find a model by another column on one route, such as a post's slug, name the column after a colon in the route's path (`/blog/{post:slug}`), and `model.FromRoute` looks up by that column automatically. In a nested route such as `/users/{user}/posts/{post}`, find the post through its user, so one user's post never shows under another user's URL. To learn more, check out the models guide's section on [finding a model from a route](models.md#finding-a-model-from-a-route).
 
 <a name="how-routes-are-matched"></a>
 ### How routes are matched
