@@ -113,6 +113,28 @@ func LastOfMonth(t time.Time) time.Time {
 	return EndOfDay(time.Date(year, month+1, 0, 0, 0, 0, 0, t.Location()))
 }
 
+// AddMonths returns t moved by months calendar months, keeping its time of
+// day and location, or moved back for a negative count. A day that the
+// month doesn't have becomes its last day, so a month after January 31 is
+// February 28, or the 29th in a leap year, where t.AddDate(0, 1, 0) would
+// overflow into March:
+//
+//	renewsAt := date.AddMonths(subscription.StartedAt, 1)
+func AddMonths(t time.Time, months int) time.Time {
+	year, month, day := t.Date()
+	hour, minute, second := t.Clock()
+	first := time.Date(year, month+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
+	last := time.Date(first.Year(), first.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+
+	return time.Date(first.Year(), first.Month(), min(day, last), hour, minute, second, t.Nanosecond(), t.Location())
+}
+
+// AddYears returns t moved by years calendar years, as [AddMonths] moves
+// it, so a year after February 29 is February 28.
+func AddYears(t time.Time, years int) time.Time {
+	return AddMonths(t, 12*years)
+}
+
 // DiffInDays returns the whole days from a to b, negative when b is
 // earlier. Days follow the calendar in a's location, so a day ends at the
 // same time on the next date, and a 23-hour day across a daylight saving

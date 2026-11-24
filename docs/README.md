@@ -98,7 +98,8 @@ Your code reaches the application through a `context.Context`. A handler passes 
 - [Error handling](errors.md)
 - [Logging](logging.md)
 - [Tracing](tracing.md)
-- [Strings, numbers, and dates](strings.md)
+- [Strings and numbers](strings.md)
+- [Dates and time](time.md)
 
 ## Digging deeper
 

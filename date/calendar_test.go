@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 	"time"
-	_ "time/tzdata"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/date"
