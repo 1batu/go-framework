@@ -53,6 +53,7 @@ type Config struct {
 	Queue       Queue
 	Redis       Redis
 	Tracing     Tracing
+	Workflow    Workflow
 }
 
 // Cache holds the cache's settings.
@@ -301,6 +302,7 @@ func FromEnv(env *Env) *Config {
 		Queue:       queueFromEnv(env),
 		Redis:       redisFromEnv(env),
 		Tracing:     tracingFromEnv(env),
+		Workflow:    workflowFromEnv(env),
 	}
 }
 

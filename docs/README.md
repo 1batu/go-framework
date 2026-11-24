@@ -121,6 +121,7 @@ Your code reaches the application through a `context.Context`. A handler passes 
 - [Rate limiting](rate-limiting.md)
 - [Queues](queues.md)
 - [Task scheduling](scheduling.md)
+- [Workflows](workflows.md)
 
 ## Frontend
 
@@ -165,4 +166,3 @@ Laravel for Go is new, and these guides cover everything it has today. A few fea
 - Binding a model to a route parameter automatically. Until then, your handler loads the model with [`model.FromRoute`](routing.md#models-in-route-parameters).
 - Constraints on route parameters, such as a parameter that must be a number.
 - Maintenance mode.
-- Workflows, which run multi-step work that waits days between steps.
