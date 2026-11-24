@@ -515,3 +515,53 @@ func TestSlackBotTokenWinsOverTheClassicVariable(t *testing.T) {
 		t.Errorf("the bot token is %q, want SLACK_BOT_TOKEN's xoxb-new", cfg.Slack.BotToken)
 	}
 }
+
+func TestLaravelCloudBucketsBecomeDisks(t *testing.T) {
+	env := config.NewEnv(map[string]string{
+		"FILESYSTEM_DISK": "local",
+		"AWS_BUCKET":      "acme-uploads",
+		"LARAVEL_CLOUD_DISK_CONFIG": `[{"disk":"s3","access_key_id":"key-1","access_key_secret":"secret-1","bucket":"fls-private",
+			"url":null,"endpoint":"https://account.r2.cloudflarestorage.com","is_default":true},
+			{"disk":"avatars","access_key_id":"key-2","access_key_secret":"secret-2","bucket":"fls-public",
+			"url":"https://fls-public.laravel.cloud","endpoint":"https://account.r2.cloudflarestorage.com",
+			"region":"eu","is_default":false,"credentials":null}]`,
+	})
+
+	got := config.FromEnv(env).Filesystems
+	want := config.Filesystems{Default: "s3", Disks: map[string]config.Disk{
+		"local":  config.LocalDisk{Root: "storage/app/private", Mount: "/storage/private/local"},
+		"public": config.LocalDisk{Root: "storage/app/public", Mount: "/storage", Public: true},
+		"s3": config.CloudDisk{
+			Bucket:      "fls-private",
+			Endpoint:    "https://account.r2.cloudflarestorage.com",
+			Credentials: config.AWSCredentials{AccessKeyID: "key-1", SecretAccessKey: "secret-1"},
+		},
+		"avatars": config.CloudDisk{
+			Bucket:      "fls-public",
+			Endpoint:    "https://account.r2.cloudflarestorage.com",
+			Region:      "eu",
+			Credentials: config.AWSCredentials{AccessKeyID: "key-2", SecretAccessKey: "secret-2"},
+			URL:         "https://fls-public.laravel.cloud",
+		},
+	}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Filesystems (-want +got):\n%s", diff)
+	}
+	if err := env.Err(); err != nil {
+		t.Errorf("Err = %v", err)
+	}
+}
+
+func TestInvalidLaravelCloudBucketsAddNoDisks(t *testing.T) {
+	for _, described := range []string{`[{"disk":"s3"}]`, `{"disk":"s3"}`} {
+		env := config.NewEnv(map[string]string{"AWS_BUCKET": "acme-uploads", "LARAVEL_CLOUD_DISK_CONFIG": described})
+
+		got := config.FromEnv(env).Filesystems
+		if _, ok := got.Disks["s3"].(config.S3Disk); !ok || got.Default != "local" {
+			t.Errorf("with %s, the s3 disk is %#v and the default %q, want the S3 disk and local", described, got.Disks["s3"], got.Default)
+		}
+		if err := env.Err(); err == nil || !strings.Contains(err.Error(), "LARAVEL_CLOUD_DISK_CONFIG") || strings.Contains(err.Error(), described) {
+			t.Errorf("with %s, Err = %v, want a problem naming the variable without quoting it", described, err)
+		}
+	}
+}
