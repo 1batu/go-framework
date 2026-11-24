@@ -3,7 +3,6 @@ package laravel
 import (
 	"cmp"
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/internal/telemetry"
 )
 
@@ -75,12 +73,7 @@ func endCommandSpan(span trace.Span, err error) {
 	if span == nil {
 		return
 	}
-	code := 0
-	if exit, ok := errors.AsType[*console.ExitError](err); ok {
-		code = exit.Code
-	} else if err != nil {
-		code = 1
-	}
+	code := exitCode(err)
 	span.SetAttributes(attribute.Int("process.exit.code", code))
 	if code != 0 {
 		span.SetStatus(codes.Error, err.Error())

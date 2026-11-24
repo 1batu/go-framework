@@ -1420,3 +1420,121 @@ func TestATrappedSignalReachesTheCommandInPlaceOfEndingItsContext(t *testing.T) 
 		})
 	}
 }
+
+func TestACommandsFailureIsReportedButNotLoggedTwiceOnTheTerminal(t *testing.T) {
+	cfg := config.Default()
+	cfg.App.Env = config.Testing
+	cfg.App.BasePath = t.TempDir()
+	cfg.Log.Level = slog.LevelDebug
+	cfg.Log.Channels = []config.LogChannel{{Name: "stdout"}, {Name: "daily"}}
+
+	// The stdout channel writes to the os.Stdout of the moment New runs.
+	terminal, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = terminal
+	t.Cleanup(func() { os.Stdout = stdout })
+
+	var reported []error
+	fail := func(err error) func(context.Context, *console.Console) error {
+		return func(context.Context, *console.Console) error { return err }
+	}
+	app, err := New(Options{
+		Config: cfg,
+		Errors: web.Errors{Report: func(ctx context.Context, err error) { reported = append(reported, err) }},
+		Commands: []Command{
+			&testCommand{name: "feeds:fail", run: fail(errors.New("the feed is down"))},
+			&testCommand{name: "feeds:exit", run: fail(console.Exit(3))},
+			&testCommand{name: "feeds:panic", run: func(context.Context, *console.Console) error { panic("the disk is full") }},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = stdout
+	t.Cleanup(func() { _ = app.Close() })
+
+	if _, _, err := runCommand(t, app, "feeds:fail"); err == nil || err.Error() != "the feed is down" {
+		t.Errorf("feeds:fail returned %v, want its error", err)
+	}
+	if _, _, err := runCommand(t, app, "feeds:exit"); exitCode(err) != 3 {
+		t.Errorf("feeds:exit returned %v, want console.Exit(3)", err)
+	}
+	_, _, err = runCommand(t, app, "feeds:panic")
+	if panicked, ok := errors.AsType[*web.PanicError](err); !ok || panicked.Value != "the disk is full" || len(panicked.Stack) == 0 {
+		t.Errorf("feeds:panic returned %#v, want a *web.PanicError with its stack", err)
+	}
+
+	if len(reported) != 2 || reported[0].Error() != "the feed is down" || reported[1] != err {
+		t.Errorf("the report hook got %v, want the failure and the panic, but not the exit status", reported)
+	}
+
+	_ = app.Close()
+	daily, _ := filepath.Glob(filepath.Join(cfg.App.BasePath, "storage", "logs", "*.log"))
+	if len(daily) != 1 {
+		t.Fatalf("the daily channel wrote %v, want one file", daily)
+	}
+	file, _ := os.ReadFile(daily[0])
+	for _, want := range []string{
+		`level=ERROR msg="the feed is down" command=feeds:fail`,
+		`level=ERROR msg="panic: the disk is full" stack=`,
+		`level=DEBUG msg="command finished" exit_code=1 duration_ms=`,
+		`level=DEBUG msg="command finished" exit_code=3 duration_ms=`,
+	} {
+		if !strings.Contains(string(file), want) {
+			t.Errorf("the daily file has no line with %s:\n%s", want, file)
+		}
+	}
+
+	printed, _ := os.ReadFile(terminal.Name())
+	if strings.Contains(string(printed), "level=ERROR") || !strings.Contains(string(printed), `msg="command finished"`) {
+		t.Errorf("the stdout channel wrote:\n%s\nwant the finished lines but not the errors the console prints", printed)
+	}
+}
+
+// aliasedCommand runs by its aliases too.
+type aliasedCommand struct {
+	testCommand
+	aliases []string
+}
+
+func (a *aliasedCommand) Aliases() []string { return a.aliases }
+
+func TestACommandRunsByItsAliases(t *testing.T) {
+	publish := &aliasedCommand{testCommand{name: "posts:publish", description: "Publish a post", run: func(_ context.Context, c *console.Console) error {
+		c.Line("published")
+		return nil
+	}}, []string{"publish", "p"}}
+	app, err := packagedApp(t, publish)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"posts:publish", "publish", "p"} {
+		if printed, _, err := runCommand(t, app, name); err != nil || printed != "published\n" {
+			t.Errorf("%s printed %q with error %v", name, printed, err)
+		}
+	}
+	if help, _, err := runCommand(t, app, "help", "publish"); err != nil || !strings.Contains(help, "Usage: app posts:publish [OPTIONS]\n\nAliases: publish, p\n") {
+		t.Errorf("help publish printed %q with error %v", help, err)
+	}
+
+	_, err = packagedApp(t,
+		&aliasedCommand{testCommand{name: "posts:prune"}, []string{"migrate"}},
+		&aliasedCommand{testCommand{name: "posts:archive"}, []string{"archive"}},
+		&aliasedCommand{testCommand{name: "posts:store"}, []string{"archive", "inspire:list"}},
+		&testCommand{name: "archive"},
+	)
+	for _, want := range []string{
+		`the command posts:prune with the alias "migrate", which isn't a name of its own`,
+		`the command posts:store with the alias "archive", which isn't a name of its own`,
+		`the command posts:store with the alias "inspire:list", which isn't a name of its own`,
+		"a command named archive, which is another command's alias",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("New returned %v, want an error containing %q", err, want)
+		}
+	}
+}

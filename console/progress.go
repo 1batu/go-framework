@@ -32,6 +32,7 @@ type Progress struct {
 	// These change under b.mu.
 	done    int
 	message string
+	hint    string
 	ended   bool
 }
 
@@ -346,6 +347,18 @@ func (p *Progress) Message(message string) {
 	}
 }
 
+// Hint shows dimmed text under the display, such as the file at hand while
+// the label names the step. An empty hint removes it.
+func (p *Progress) Hint(text string) {
+	p.b.mu.Lock()
+	defer p.b.mu.Unlock()
+
+	p.hint = text
+	if p.b.shown() && !p.ended {
+		p.b.draw()
+	}
+}
+
 func (p *Progress) label() string {
 	p.b.mu.Lock()
 	defer p.b.mu.Unlock()
@@ -416,6 +429,9 @@ func (b *board) draw() {
 	}
 	for _, p := range b.bars {
 		lines = append(lines, indent+p.line(frame, colors))
+		if p.hint != "" {
+			lines = append(lines, indent+"  "+terminal.Muted.Paint(oneLine(p.hint), colors))
+		}
 	}
 
 	var out strings.Builder

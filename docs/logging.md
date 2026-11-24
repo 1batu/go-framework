@@ -213,6 +213,8 @@ level=INFO msg="Generating the monthly report." command=reports:generate
 level=ERROR msg="the invoice couldn't be sent" attempt=3 job=app/jobs.SendInvoice job_id=019a7c41-6f0e-7b2a-9d1e-3c5b8f2a4e60 tenant=acme
 ```
 
+When a command finishes, Laravel logs a `debug` line with the command's exit code and how long it took in milliseconds, such as `msg="command finished" exit_code=0 duration_ms=812.4 command=reports:generate`. When a command fails, Laravel reports its error at the `error` level, as it reports a request's.
+
 Lines from a [scheduled task](scheduling.md) carry the task's name as `task`, and lines from a [tick](scheduling.md#ticks) carry `tick`. [Long-running commands](console.md#long-running-commands), such as `serve`, `queue:work`, and `schedule:work`, don't add their own name, so each line names only the request, job, or task that wrote it.
 
 <a name="errors-and-panics"></a>
