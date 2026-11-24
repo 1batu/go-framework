@@ -184,6 +184,11 @@ const (
 	StartedOnCommit
 )
 
+// String names the outcome, as in "existing", for logs.
+func (o StartOutcome) String() string {
+	return [...]string{"", "new", "existing", "on commit"}[o]
+}
+
 func (p *PendingStart) start(ctx context.Context, key string, workflow any) (Started, error) {
 	w := from(ctx, "workflow.Start")
 	run, err := w.newRun(ctx, workflow, p)
@@ -319,6 +324,11 @@ const (
 	// commit.
 	ResumeOnCommit
 )
+
+// String names the outcome, as in "kept", for logs.
+func (r Resumed) String() string {
+	return [...]string{"", "delivered", "kept", "on commit"}[r]
+}
 
 func (w *Workflows) resume(ctx context.Context, token, value string) (Resumed, error) {
 	resumed := ResumeOnCommit

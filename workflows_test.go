@@ -200,7 +200,7 @@ func TestAResumedWaitReturnsItsValue(t *testing.T) {
 	}
 
 	again, err := workflow.Resume(ctx, decisionToken(7), "rejected")
-	if err != nil || again != workflow.ResumeKept {
+	if err != nil || again != workflow.ResumeKept || again.String() != "kept" {
 		t.Errorf("a second Resume returned %v, %v, want ResumeKept", again, err)
 	}
 }
@@ -453,6 +453,9 @@ func TestStartOnceStartsOneRunPerKeyUntilItEnds(t *testing.T) {
 	second, err := workflow.StartOnce(ctx, "users.1", signupFlow{})
 	if err != nil || second.Outcome != workflow.StartedExisting || second.ID != first.ID {
 		t.Fatalf("the second StartOnce returned %+v, %v, want the first run", second, err)
+	}
+	if got := fmt.Sprint(second.Outcome); got != "existing" {
+		t.Errorf("the outcome prints as %q, want existing", got)
 	}
 	other, err := workflow.StartOnce(ctx, "users.2", signupFlow{})
 	if err != nil || other.Outcome != workflow.StartedNew || other.ID == first.ID {
