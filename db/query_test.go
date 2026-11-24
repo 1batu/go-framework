@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/numeric"
 )
 
 func titles(t *testing.T, q *db.Query) []string {
@@ -1042,4 +1043,199 @@ func TestPluckAndValueReadOneColumnOfAUnion(t *testing.T) {
 			t.Errorf("Value of an empty union: %v, want no rows", err)
 		}
 	})
+}
+
+func TestUpsertSetComputesValuesFromTheIncomingAndCurrentRow(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		create(t, conn, "dbtest_page_views", func(table *db.Blueprint) {
+			table.ID()
+			table.String("path").Unique()
+			table.Integer("views")
+		})
+		views := db.Table("dbtest_page_views")
+		count := func(path string, n int) {
+			t.Helper()
+			_, err := views.UpsertSet(ctx,
+				[]db.Values{{"path": path, "views": n}},
+				[]string{"path"},
+				db.Values{"views": db.Raw("dbtest_page_views.views + ?", db.Excluded("views"))},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		count("/", 1)
+		count("/", 2)
+		count("/about", 5)
+		count("/", 4)
+
+		var got []struct {
+			Path  string
+			Views int64
+		}
+		if err := views.Select("path", "views").OrderBy("path").Get(ctx, &got); err != nil {
+			t.Fatal(err)
+		}
+		want := []struct {
+			Path  string
+			Views int64
+		}{{"/", 7}, {"/about", 5}}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("views differ (-want +got):\n%s", diff)
+		}
+
+		if _, err := views.UpsertSet(ctx, []db.Values{{"path": "/", "views": 100}}, []string{"path"}, db.Values{}); err != nil {
+			t.Fatal(err)
+		}
+		var root int64
+		if err := views.Where("path", "=", "/").Value(ctx, "views", &root); err != nil || root != 7 {
+			t.Errorf("an empty set changed / to %d (%v), want it left at 7", root, err)
+		}
+
+		if _, err := views.Where("path", "=", db.Excluded("path")).Count(ctx); err == nil || !strings.Contains(err.Error(), "only for Query.UpsertSet") {
+			t.Errorf("Excluded outside an upsert failed with %v, want an error naming UpsertSet", err)
+		}
+	})
+}
+
+func TestIncrementTakesIntegersFloatsAndDecimals(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		create(t, conn, "dbtest_accounts", func(table *db.Blueprint) {
+			table.ID()
+			table.Decimal("balance", 12, 2)
+			table.Double("score")
+			table.Integer("logins")
+		})
+		accounts := db.Table("dbtest_accounts")
+		if err := accounts.Insert(ctx, db.Values{"balance": numeric.MustParse("10.10"), "score": 1.5, "logins": 0}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := accounts.Increment(ctx, "balance", numeric.MustParse("0.25")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := accounts.Decrement(ctx, "balance", numeric.MustParse("5.05")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := accounts.Increment(ctx, "score", 0.25); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := accounts.Increment(ctx, "logins", int32(3)); err != nil {
+			t.Fatal(err)
+		}
+
+		var got struct {
+			Balance numeric.Decimal
+			Score   float64
+			Logins  int64
+		}
+		if err := accounts.Select("balance", "score", "logins").First(ctx, &got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.Balance.Equal(numeric.MustParse("5.30")) || got.Score != 1.75 || got.Logins != 3 {
+			t.Errorf("read %v, %v, %v, want 5.30, 1.75, 3", got.Balance, got.Score, got.Logins)
+		}
+	})
+}
+
+func TestRawCursorYieldsRowsUntilTheLoopStops(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		var seen []string
+		for post, err := range db.Cursor[Post](ctx, "select * from dbtest_posts where votes > ? order by votes desc", 10) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen = append(seen, post.Title)
+			if len(seen) == 2 {
+				break
+			}
+		}
+		if !slices.Equal(seen, []string{"Draft", "Popular"}) {
+			t.Errorf("the cursor yielded %v, want Draft then Popular", seen)
+		}
+
+		// The break released the connection, so the query after it runs.
+		if _, err := db.Table("dbtest_posts").Count(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for _, err := range db.Cursor[string](ctx, "select title from dbtest_posts where id in (?)", db.In([]int{})) {
+			if err == nil || !strings.Contains(err.Error(), "empty slice") {
+				t.Errorf("an empty list yielded %v, want the In error", err)
+			}
+		}
+	})
+}
+
+func TestOrderBySubSortsBySubqueryValue(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		insert(t, conn, "dbtest_users", db.Values{"name": "Abigail", "email": "abigail@laravel.com"})
+		jess := insert(t, conn, "dbtest_users", db.Values{"name": "Jess", "email": "jess@laravel.com"})
+		insert(t, conn, "dbtest_posts", db.Values{"user_id": jess, "title": "Viral", "votes": 1000})
+
+		mostVotes := db.Table("dbtest_posts").SelectRaw("max(votes)").WhereColumn("dbtest_posts.user_id", "=", "dbtest_users.id")
+		var desc, asc []string
+		users := db.Table("dbtest_users").On(conn)
+		if err := users.OrderBySub(mostVotes, db.Desc).OrderBy("name").Pluck(ctx, "name", &desc); err != nil {
+			t.Fatal(err)
+		}
+		if err := users.WhereNotNull("id").OrderBySub(mostVotes.Where("votes", ">", 0), db.Asc).Limit(2).Pluck(ctx, "name", &asc); err != nil {
+			t.Fatal(err)
+		}
+		// NULL sorts first ascending on SQLite and MySQL, and last on
+		// PostgreSQL, so compare the users who have posts.
+		if i, j := slices.Index(desc, "Jess"), slices.Index(desc, "Taylor"); i < 0 || j < 0 || i > j {
+			t.Errorf("descending by most votes read %v, want Jess before Taylor", desc)
+		}
+		if len(asc) != 2 {
+			t.Errorf("ascending with a limit read %v, want 2 names", asc)
+		}
+	})
+}
+
+func TestFailuresClassifyCheckViolations(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		create(t, conn, "dbtest_prices", func(table *db.Blueprint) {
+			table.ID()
+			table.Integer("price")
+			table.Check("dbtest_prices_price_check", "price >= 0")
+		})
+		err := db.Table("dbtest_prices").Insert(ctx, db.Values{"price": -1})
+		if got := db.FailureOf(err); got != db.CheckViolation {
+			t.Errorf("a negative price failed as %v (%v), want CheckViolation", got, err)
+		}
+		err = db.Table("dbtest_prices").Insert(ctx, db.Values{"price": 1, "id": 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := db.FailureOf(db.Table("dbtest_prices").Insert(ctx, db.Values{"price": 1, "id": 1})); got != db.UniqueViolation {
+			t.Errorf("a duplicate key failed as %v, want UniqueViolation", got)
+		}
+	})
+}
+
+func TestListenersSeeTheConnectionsName(t *testing.T) {
+	var names []string
+	conn, err := db.Open(db.Config{URL: "sqlite::memory:", Name: "reporting", Listener: func(_ context.Context, q db.ExecutedQuery) {
+		names = append(names, q.Connection)
+	}}, drivers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	ctx := conn.Context(t.Context())
+	err = db.Transaction(ctx, func(ctx context.Context) error {
+		_, err := db.Exec(ctx, "select 1")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 2 || names[0] != "reporting" || names[1] != "reporting" {
+		t.Errorf("the listener saw connections %v, want reporting for the query and the commit", names)
+	}
 }

@@ -26,6 +26,9 @@ type Blueprint struct {
 	dialect  Dialect
 	creating bool
 	commands []*schemaCommand
+	// timePrecision is the fractional digits of seconds that the
+	// connection's time columns keep unless a column says otherwise.
+	timePrecision int
 
 	temporary                  bool
 	engine, charset, collation string
@@ -48,6 +51,10 @@ type schemaCommand struct {
 	name, to string
 	// condition is a new check's SQL.
 	condition string
+	// instant and lock are how MySQL and MariaDB may drop columns, as
+	// [DroppedColumns] sets them.
+	instant bool
+	lock    TableLock
 }
 
 type commandKind int
@@ -112,6 +119,10 @@ func (b *Blueprint) Comment(comment string) {
 
 func (b *Blueprint) column(kind columnKind, name string) *Column {
 	c := &Column{blueprint: b, kind: kind, name: name}
+	switch kind {
+	case timeColumn, timeTZColumn, dateTimeColumn, dateTimeTZColumn, timestampColumn, timestampTZColumn:
+		c.precision = b.timePrecision
+	}
 	b.add(&schemaCommand{kind: addColumn, column: c})
 
 	return c
@@ -252,8 +263,9 @@ func (b *Blueprint) DateTime(name string) *Column { return b.column(dateTimeColu
 // PostgreSQL.
 func (b *Blueprint) DateTimeTZ(name string) *Column { return b.column(dateTimeTZColumn, name) }
 
-// Timestamp adds a timestamp column. It keeps whole seconds unless
-// [Column.Precision] says otherwise.
+// Timestamp adds a timestamp column. It keeps the fractional seconds of the
+// connection's [Config.TimePrecision], microseconds unless the connection
+// says otherwise, or those of [Column.Precision].
 func (b *Blueprint) Timestamp(name string) *Column { return b.column(timestampColumn, name) }
 
 // TimestampTZ adds a timestamp column, which keeps its time zone on
@@ -265,6 +277,28 @@ func (b *Blueprint) Year(name string) *Column { return b.column(yearColumn, name
 
 // Binary adds a column for binary data.
 func (b *Blueprint) Binary(name string) *Column { return b.column(binaryColumn, name) }
+
+// After adds the columns that add defines after column, each after the one
+// before it, on MySQL and MariaDB. Other databases add them at the end:
+//
+//	table.After("password", func(table *db.Blueprint) {
+//		table.String("address_line1")
+//		table.String("address_line2").Nullable()
+//		table.String("city")
+//	})
+func (b *Blueprint) After(column string, add func(table *Blueprint)) {
+	start := len(b.commands)
+	add(b)
+	for _, command := range b.commands[start:] {
+		if command.kind != addColumn {
+			continue
+		}
+		if command.column.after == "" && !command.column.first {
+			command.column.after = column
+		}
+		column = command.column.name
+	}
+}
 
 // UUID adds a column for a UUID.
 func (b *Blueprint) UUID(name string) *Column { return b.column(uuidColumn, name) }
@@ -495,8 +529,36 @@ func (b *Blueprint) RenameColumn(from, to string) {
 }
 
 // DropColumn drops the columns, and the indexes on them.
-func (b *Blueprint) DropColumn(columns ...string) {
-	b.add(&schemaCommand{kind: dropColumn, columns: columns})
+func (b *Blueprint) DropColumn(columns ...string) *DroppedColumns {
+	command := &schemaCommand{kind: dropColumn, columns: columns}
+	b.add(command)
+
+	return &DroppedColumns{command}
+}
+
+// DroppedColumns are the columns that [Blueprint.DropColumn] drops. Their
+// methods change how MySQL and MariaDB drop them, for a large table that
+// must stay available.
+type DroppedColumns struct {
+	command *schemaCommand
+}
+
+// Instant drops the columns on MySQL and MariaDB by changing only the
+// table's metadata, without copying its rows. When the database can't, the
+// statement fails rather than copying the table. Other databases ignore
+// it.
+func (d *DroppedColumns) Instant() *DroppedColumns {
+	d.command.instant = true
+
+	return d
+}
+
+// Lock sets the strongest lock that MySQL and MariaDB may take on the table
+// while they drop the columns, as [Column.Lock] does.
+func (d *DroppedColumns) Lock(lock TableLock) *DroppedColumns {
+	d.command.lock = lock
+
+	return d
 }
 
 // DropTimestamps drops the columns that [Blueprint.Timestamps] adds.
@@ -597,6 +659,12 @@ func (b *Blueprint) finish() error {
 		case c.indexed:
 			b.index(plainIndex, []string{c.name})
 		}
+		if c.fullText {
+			b.index(fullTextIndex, []string{c.name})
+		}
+		if c.spatialIndex {
+			b.index(spatialIndex, []string{c.name})
+		}
 	}
 
 	for _, command := range b.commands {
@@ -631,6 +699,9 @@ type Column struct {
 	storedAs, virtualAs               string
 	using                             string
 	primary, unique, indexed          bool
+	fullText, spatialIndex            bool
+	fixed, instant                    bool
+	lock                              TableLock
 	change                            bool
 }
 
@@ -747,8 +818,11 @@ func (c *Column) Length(length int) *Column {
 	return c
 }
 
-// Precision sets the fractional digits of seconds a time column keeps, or
-// the bits of precision of a Float.
+// Precision sets the fractional digits of seconds a time column keeps, in
+// place of the connection's [Config.TimePrecision], or the bits of
+// precision of a Float. Give a time column at least the connection's
+// precision, since the database rounds a time that has more digits than
+// its column keeps.
 func (c *Column) Precision(precision int) *Column {
 	c.precision = precision
 
@@ -838,6 +912,87 @@ func (c *Column) Index() *Column {
 	return c
 }
 
+// FullText adds a full-text index on the column, for [Query.WhereFullText],
+// on PostgreSQL, MySQL, and MariaDB.
+func (c *Column) FullText() *Column {
+	c.fullText = true
+
+	return c
+}
+
+// SpatialIndex adds a spatial index on a Geometry or Geography column,
+// except on SQLite.
+func (c *Column) SpatialIndex() *Column {
+	c.spatialIndex = true
+
+	return c
+}
+
+// Fixed makes a Binary column one of exactly its [Column.Length] bytes on
+// MySQL and MariaDB, such as 16 for a UUID's bytes. Other databases ignore
+// it.
+func (c *Column) Fixed() *Column {
+	if c.kind != binaryColumn {
+		c.blueprint.fail(fmt.Errorf("db: Fixed is for Binary columns, but `%s` isn't one", c.name))
+	}
+	c.fixed = true
+
+	return c
+}
+
+// Instant adds or changes the column on MySQL and MariaDB by changing only
+// the table's metadata, without copying its rows, so a large table stays
+// available. When the database can't, the statement fails rather than
+// copying the table. Other databases ignore it.
+func (c *Column) Instant() *Column {
+	c.instant = true
+
+	return c
+}
+
+// Lock sets the strongest lock that MySQL and MariaDB may take on the table
+// while they add or change the column. When the change needs a stronger
+// one, the statement fails rather than block reads or writes. Other
+// databases ignore it:
+//
+//	table.String("coupon").Nullable().Lock(db.LockNone)
+func (c *Column) Lock(lock TableLock) *Column {
+	c.lock = lock
+
+	return c
+}
+
+// A TableLock is the strongest lock that MySQL and MariaDB may take on a
+// table while they change it, for [Column.Lock], [Index.Lock], and
+// [ForeignKey.Lock].
+type TableLock int
+
+const (
+	// LockNone lets reads and writes go on during the change, as lock=none.
+	LockNone TableLock = iota + 1
+	// LockShared lets reads go on while writes wait, as lock=shared.
+	LockShared
+	// LockExclusive makes reads and writes wait, as lock=exclusive.
+	LockExclusive
+)
+
+// algorithmSQL returns MySQL's options for how it may change a table, with
+// a comma before each, or "".
+func algorithmSQL(dialect Dialect, instant bool, lock TableLock) string {
+	if dialect != MySQL && dialect != MariaDB {
+		return ""
+	}
+	var sql string
+	if instant {
+		sql += ", algorithm=instant"
+	}
+	if lock != 0 {
+		sql += ", lock=" + [...]string{LockNone: "none", LockShared: "shared", LockExclusive: "exclusive"}[lock]
+	}
+
+	return sql
+}
+
 // Change makes the column replace the existing column of its name, in
 // [SchemaBuilder.Alter]. List every modifier the column should keep: a nullable
 // column that isn't marked Nullable again becomes not null.
@@ -884,6 +1039,7 @@ type Index struct {
 	algorithm string
 	online    bool
 	language  string
+	lock      TableLock
 }
 
 type indexKind int
@@ -935,6 +1091,16 @@ func (i *Index) Online() *Index {
 	return i
 }
 
+// Lock sets the strongest lock that MySQL and MariaDB may take on the table
+// while they build the index, as [Column.Lock] does:
+//
+//	table.Index("coupon").Lock(db.LockNone)
+func (i *Index) Lock(lock TableLock) *Index {
+	i.lock = lock
+
+	return i
+}
+
 // A ForeignKey is a foreign key that a [Blueprint] adds. Its methods choose
 // what happens to a row when the row it references is deleted or its key
 // changes.
@@ -946,6 +1112,7 @@ type ForeignKey struct {
 	onUpdate   string
 	name       string
 	deferrable bool
+	lock       TableLock
 }
 
 // References points the foreign key at the columns of table, or at its id.
@@ -997,6 +1164,14 @@ func (f *ForeignKey) NoActionOnUpdate() *ForeignKey { return f.setOnUpdate("no a
 // MySQL and MariaDB ignore it.
 func (f *ForeignKey) Deferrable() *ForeignKey {
 	f.deferrable = true
+
+	return f
+}
+
+// Lock sets the strongest lock that MySQL and MariaDB may take on the table
+// while they add the foreign key, as [Column.Lock] does.
+func (f *ForeignKey) Lock(lock TableLock) *ForeignKey {
+	f.lock = lock
 
 	return f
 }

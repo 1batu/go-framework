@@ -19,7 +19,7 @@ func TestEveryBuilderMethodHasAFunction(t *testing.T) {
 	functions := map[string]any{
 		"Create": schema.Create, "Alter": schema.Alter, "Rename": schema.Rename,
 		"Drop": schema.Drop, "DropIfExists": schema.DropIfExists, "DropAllTables": schema.DropAllTables,
-		"HasTable": schema.HasTable, "HasColumn": schema.HasColumn, "HasIndex": schema.HasIndex, "HasUnique": schema.HasUnique,
+		"HasTable": schema.HasTable, "HasColumn": schema.HasColumn, "HasColumns": schema.HasColumns, "HasView": schema.HasView, "HasIndex": schema.HasIndex, "HasUnique": schema.HasUnique,
 		"Tables": schema.Tables, "Views": schema.Views, "Types": schema.Types,
 		"Columns": schema.Columns, "Indexes": schema.Indexes, "ForeignKeys": schema.ForeignKeys,
 		"EnsureVectorExtension": schema.EnsureVectorExtension, "WithoutForeignKeyConstraints": schema.WithoutForeignKeyConstraints,

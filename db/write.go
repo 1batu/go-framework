@@ -2,12 +2,15 @@ package db
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/laravel/go-framework/numeric"
 )
 
 // Insert inserts rows. Every row must have the same columns. Each value is
@@ -65,7 +68,59 @@ func (q *Query) InsertGetID(ctx context.Context, values Values) (int64, error) {
 // updates every column that isn't in unique, and an empty update leaves the
 // rows that exist as they are. It returns the rows affected as the database
 // counts them, which on MySQL and MariaDB is two for each row it updates.
+// To compute the new values instead, such as to add to a count, use
+// [Query.UpsertSet].
 func (q *Query) Upsert(ctx context.Context, rows []Values, unique, update []string) (int64, error) {
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	if update == nil {
+		for _, column := range slices.Sorted(maps.Keys(rows[0])) {
+			if !slices.Contains(unique, column) {
+				update = append(update, column)
+			}
+		}
+	}
+	sets := make([]upsertSet, len(update))
+	for i, column := range update {
+		sets[i] = upsertSet{column, Excluded(column)}
+	}
+
+	return q.upsert(ctx, rows, unique, sets)
+}
+
+// UpsertSet inserts rows, and sets the columns of set on the rows that
+// already exist instead, as [Query.Upsert] does. A value of set may be an
+// [Expr] that refers to the row's current columns, and to the incoming
+// row's with [Excluded]. For example, this upsert counts a page's views,
+// adding the incoming count to the stored one:
+//
+//	_, err := db.Table("page_views").UpsertSet(ctx,
+//		[]db.Values{{"path": "/", "views": 1}},
+//		[]string{"path"},
+//		db.Values{"views": db.Raw("page_views.views + ?", db.Excluded("views"))},
+//	)
+//
+// Qualify the current row's columns with the table's name, as the example
+// does, since PostgreSQL can't tell an unqualified column from the incoming
+// one. An empty set leaves the rows that exist as they are.
+func (q *Query) UpsertSet(ctx context.Context, rows []Values, unique []string, set Values) (int64, error) {
+	sets := make([]upsertSet, 0, len(set))
+	for _, column := range slices.Sorted(maps.Keys(set)) {
+		sets = append(sets, upsertSet{column, set[column]})
+	}
+
+	return q.upsert(ctx, rows, unique, sets)
+}
+
+// An upsertSet is a column an upsert sets on a row that exists, and its
+// value.
+type upsertSet struct {
+	column string
+	value  any
+}
+
+func (q *Query) upsert(ctx context.Context, rows []Values, unique []string, update []upsertSet) (int64, error) {
 	conn := q.conn(ctx)
 	if len(rows) == 0 {
 		return 0, nil
@@ -74,38 +129,34 @@ func (q *Query) Upsert(ctx context.Context, rows []Values, unique, update []stri
 	if err != nil {
 		return 0, err
 	}
-	columns := slices.Sorted(maps.Keys(rows[0]))
-	if update == nil {
-		for _, column := range columns {
-			if !slices.Contains(unique, column) {
-				update = append(update, column)
-			}
-		}
-	}
 
 	sets := make([]string, len(update))
+	for i, set := range update {
+		value, err := conn.operand(set.value)
+		if err != nil {
+			return 0, err
+		}
+		value, err = conn.resolveExcluded(value)
+		if err != nil {
+			return 0, err
+		}
+		sets[i] = conn.quote(set.column) + " = " + value.SQL
+		args = append(args, value.Args...)
+	}
+
 	switch {
 	case len(update) == 0 && (conn.dialect == MySQL || conn.dialect == MariaDB):
 		// MySQL can't do nothing on a duplicate, but setting a column to
 		// itself changes nothing.
-		noop := conn.quote(columns[0])
+		noop := conn.quote(slices.Sorted(maps.Keys(rows[0]))[0])
 		sql += " on duplicate key update " + noop + " = " + noop
 	case len(update) == 0:
 		sql += " on conflict (" + conn.quoteAll(unique) + ") do nothing"
 	case conn.dialect == MySQL:
-		for i, column := range update {
-			sets[i] = conn.quote(column) + " = " + conn.quote("laravel_upsert."+column)
-		}
-		sql += " as " + conn.quote("laravel_upsert") + " on duplicate key update " + strings.Join(sets, ", ")
+		sql += " as " + conn.quote(mysqlUpsertAlias) + " on duplicate key update " + strings.Join(sets, ", ")
 	case conn.dialect == MariaDB:
-		for i, column := range update {
-			sets[i] = conn.quote(column) + " = values(" + conn.quote(column) + ")"
-		}
 		sql += " on duplicate key update " + strings.Join(sets, ", ")
 	default:
-		for i, column := range update {
-			sets[i] = conn.quote(column) + " = " + conn.quote("excluded."+column)
-		}
 		sql += " on conflict (" + conn.quoteAll(unique) + ") do update set " + strings.Join(sets, ", ")
 	}
 
@@ -115,6 +166,51 @@ func (q *Query) Upsert(ctx context.Context, rows []Values, unique, update []stri
 	}
 
 	return result.RowsAffected()
+}
+
+// mysqlUpsertAlias names the incoming row of a MySQL upsert, which MySQL
+// reads in place of the deprecated values() function.
+const mysqlUpsertAlias = "laravel_upsert"
+
+// Excluded returns the value that an upsert's incoming row holds for
+// column, for a value of [Query.UpsertSet]'s set. It's excluded.column on
+// PostgreSQL and SQLite, and the incoming row's column on MySQL and
+// MariaDB. Any other query that binds it fails.
+func Excluded(column string) Expr {
+	return Expr{SQL: "?", Args: []any{excluded(column)}}
+}
+
+// excluded stands for an upsert's incoming column until the upsert writes
+// its SQL.
+type excluded string
+
+func (e excluded) Value() (driver.Value, error) {
+	return nil, fmt.Errorf("db: db.Excluded(%q) names an upsert's incoming column, so it's only for Query.UpsertSet", string(e))
+}
+
+// resolveExcluded writes the SQL of each [Excluded] column in expr.
+func (d *DB) resolveExcluded(expr Expr) (Expr, error) {
+	if !slices.ContainsFunc(expr.Args, func(arg any) bool { _, ok := arg.(excluded); return ok }) {
+		return expr, nil
+	}
+	args := slices.Clone(expr.Args)
+	for i, arg := range args {
+		column, ok := arg.(excluded)
+		if !ok {
+			continue
+		}
+		switch d.dialect {
+		case MySQL:
+			args[i] = Expr{SQL: d.quote(mysqlUpsertAlias + "." + string(column))}
+		case MariaDB:
+			args[i] = Expr{SQL: "values(" + d.quote(string(column)) + ")"}
+		default:
+			args[i] = Expr{SQL: d.quote("excluded." + string(column))}
+		}
+	}
+	sql, args, err := expand(expr.SQL, args)
+
+	return Expr{SQL: sql, Args: args}, err
 }
 
 func (q *Query) insert(ctx context.Context, verb, suffix string, rows []Values) (int64, error) {
@@ -286,16 +382,26 @@ func unqualified(column string) string {
 
 // Increment adds by to the column of every matching row, in the database,
 // so two requests that increment at once don't overwrite each other. It
-// returns how many rows matched.
-func (q *Query) Increment(ctx context.Context, column string, by int64) (int64, error) {
+// returns how many rows matched. by may be any integer or float, or a
+// [numeric.Decimal] for an exact amount, such as a balance:
+//
+//	_, err := db.Table("accounts").Where("id", "=", id).Increment(ctx, "balance", numeric.MustParse("25.00"))
+func (q *Query) Increment[N Number](ctx context.Context, column string, by N) (int64, error) {
 	conn := q.conn(ctx)
 	return q.On(conn).Update(ctx, Values{column: Raw(conn.quote(column)+" + ?", by)})
 }
 
-// Decrement subtracts by from the column of every matching row.
-func (q *Query) Decrement(ctx context.Context, column string, by int64) (int64, error) {
+// Decrement subtracts by from the column of every matching row, as
+// [Query.Increment] adds to it.
+func (q *Query) Decrement[N Number](ctx context.Context, column string, by N) (int64, error) {
 	conn := q.conn(ctx)
 	return q.On(conn).Update(ctx, Values{column: Raw(conn.quote(column)+" - ?", by)})
+}
+
+// Number is an amount that [Query.Increment] and [Query.Decrement] add or
+// subtract: an integer, a float, or an exact [numeric.Decimal].
+type Number interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 | ~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~float32 | ~float64 | numeric.Decimal
 }
 
 // Delete deletes every matching row and returns how many it deleted.

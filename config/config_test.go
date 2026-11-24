@@ -43,7 +43,7 @@ func TestDefault(t *testing.T) {
 			HTTPOnly: true,
 			SameSite: http.SameSiteLaxMode,
 		},
-		Database: config.Database{MaxConnections: 10},
+		Database: config.Database{MaxConnections: 10, TimePrecision: time.Microsecond},
 		Cache: config.Cache{
 			Store: "memory", Prefix: "laravel_cache_", Table: "cache", LockTable: "cache_locks",
 			RedisConnection: "cache", RedisLockConnection: "default", FailoverStores: []string{"database", "memory"},
@@ -127,6 +127,7 @@ func TestFromEnv(t *testing.T) {
 		"SESSION_SAME_SITE":            "Strict",
 		"DATABASE_URL":                 "postgres://orders@db.internal/orders",
 		"DB_MAX_CONNECTIONS":           "25",
+		"DB_TIME_PRECISION":            "3",
 		"CACHE_STORE":                  "Database",
 		"DB_CACHE_CONNECTION":          "cache",
 		"DB_CACHE_TABLE":               "app_cache",
@@ -246,7 +247,7 @@ func TestFromEnv(t *testing.T) {
 			Secure:        config.SecureNever,
 			SameSite:      http.SameSiteStrictMode,
 		},
-		Database: config.Database{URL: "postgres://orders@db.internal/orders", MaxConnections: 25},
+		Database: config.Database{URL: "postgres://orders@db.internal/orders", MaxConnections: 25, TimePrecision: time.Millisecond},
 		Cache: config.Cache{
 			Store: "database", Connection: "cache", Prefix: "caf_orders_eu_cache_", Table: "app_cache", LockTable: "app_cache_locks",
 			RedisConnection: "values", RedisLockConnection: "locks", FailoverStores: []string{"redis", "database"},
@@ -355,6 +356,7 @@ func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 		"LOG_LEVEL":         "verbose",
 		"LOG_CHANNEL":       "stderr,slack",
 		"BCRYPT_ROUNDS":     "40",
+		"DB_TIME_PRECISION": "9",
 	})
 
 	cfg := config.FromEnv(env)
@@ -368,6 +370,7 @@ func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 	}
 	for _, want := range []string{
 		`config: APP_DEBUG is set to "maybe", which isn't true or false`,
+		`config: DB_TIME_PRECISION is set to "9", which isn't a number of fractional digits from 0 to 6`,
 		`config: APP_CIPHER is set to "des-ede3", which isn't a supported cipher`,
 		`config: SERVER_PORT is set to "70000", which isn't a port from 1 to 65535`,
 		`config: SESSION_LIFETIME is set to "-5", which isn't a whole number of zero or more`,

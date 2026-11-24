@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"iter"
 
 	"github.com/laravel/go-framework/internal/scope"
 )
@@ -139,6 +140,35 @@ func SelectOne(ctx context.Context, dst any, query string, args ...any) error {
 // the element of dsts in its place points to, as [DB.SelectSets] does.
 func SelectSets(ctx context.Context, dsts []any, query string, args ...any) error {
 	return connection(ctx, "db.SelectSets").SelectSets(ctx, dsts, query, args...)
+}
+
+// Cursor runs a query on ctx's connection, as [From] finds it, and yields
+// its rows one at a time as the database sends them, each scanned into T as
+// [Select] scans a row, so a large result never sits in memory at once:
+//
+//	for subscriber, err := range db.Cursor[Subscriber](ctx, "select id, email from subscribers order by id") {
+//		if err != nil {
+//			return err
+//		}
+//		// Send the newsletter...
+//	}
+//
+// It holds a connection until the loop ends, so keep slow work out of the
+// loop. Inside a transaction, the loop can't run other queries, since the
+// rows hold the transaction's connection.
+func Cursor[T any](ctx context.Context, query string, args ...any) iter.Seq2[T, error] {
+	conn := connection(ctx, "db.Cursor")
+
+	return func(yield func(T, error) bool) {
+		query, args, err := expand(query, args)
+		if err != nil {
+			var zero T
+			yield(zero, err)
+			return
+		}
+		rows, err := conn.rows(ctx, conn.rebind(query), args...)
+		yieldRows(rows, source{}, err, yield)
+	}
 }
 
 // Table starts a query on the table name, such as "users", or "users as u"

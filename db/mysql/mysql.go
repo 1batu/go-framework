@@ -12,11 +12,14 @@ package mysql
 
 import (
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	driverpkg "github.com/go-sql-driver/mysql"
@@ -90,6 +93,9 @@ func (driver) Failure(err error) db.Failure {
 	}
 	mysqlErr, ok := errors.AsType[*driverpkg.MySQLError](err)
 	if !ok {
+		if errors.Is(err, driverpkg.ErrInvalidConn) || errors.Is(err, sqldriver.ErrBadConn) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+			return db.LostConnection
+		}
 		return db.OtherFailure
 	}
 
@@ -108,6 +114,12 @@ func (driver) Failure(err error) db.Failure {
 		return db.ConnectionFailure
 	case 1264, 1292, 1366: // a number out of range, or a value its column's type can't read
 		return db.InvalidValue
+	case 3819, 4025: // MySQL's and MariaDB's check constraint violations
+		return db.CheckViolation
+	// The server went away or lost the connection, is shutting down, or
+	// is a replica now and refuses writes under --read-only.
+	case 2006, 2013, 1053, 1290, 1836, 1927:
+		return db.LostConnection
 	}
 
 	return db.OtherFailure

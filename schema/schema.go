@@ -25,6 +25,22 @@ import (
 // [Create] and [Alter].
 type Blueprint = db.Blueprint
 
+// A Lock is the strongest lock that MySQL and MariaDB may take on a table
+// while a migration changes it, for a large table that must stay
+// available. Other databases ignore it:
+//
+//	table.Index("coupon").Lock(schema.LockNone)
+type Lock = db.TableLock
+
+const (
+	// LockNone lets reads and writes go on during the change.
+	LockNone = db.LockNone
+	// LockShared lets reads go on while writes wait.
+	LockShared = db.LockShared
+	// LockExclusive makes reads and writes wait.
+	LockExclusive = db.LockExclusive
+)
+
 // Create creates a table with the columns, indexes, and foreign keys that
 // define adds to its blueprint, as [db.SchemaBuilder.Create] does.
 func Create(ctx context.Context, table string, define func(table *Blueprint)) error {
@@ -70,6 +86,16 @@ func HasTable(ctx context.Context, table string) (bool, error) {
 // HasColumn reports whether the table has the column.
 func HasColumn(ctx context.Context, table, column string) (bool, error) {
 	return db.Schema(ctx).HasColumn(ctx, table, column)
+}
+
+// HasColumns reports whether the table has every one of the columns.
+func HasColumns(ctx context.Context, table string, columns ...string) (bool, error) {
+	return db.Schema(ctx).HasColumns(ctx, table, columns...)
+}
+
+// HasView reports whether the database has the view.
+func HasView(ctx context.Context, view string) (bool, error) {
+	return db.Schema(ctx).HasView(ctx, view)
 }
 
 // HasIndex reports whether the table has an index with the name, or on the

@@ -226,6 +226,12 @@ To rebuild your development database and seed it in one step, pass `--seed` to `
 go run . migrate:fresh --seed
 ```
 
+To run one seeder instead of every seeder in `All`, such as the seeder that fills your posts, pass its name to `--seeder`. Laravel checks the name before it migrates, so a misspelled seeder doesn't leave you with an empty database:
+
+```shell
+go run . migrate:fresh --seeder posts
+```
+
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 

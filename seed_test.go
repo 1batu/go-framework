@@ -81,6 +81,27 @@ func TestDBSeedRunsTheSeedersInOrder(t *testing.T) {
 	}
 }
 
+func TestMigrateSeederRunsOneSeederAfterMigrating(t *testing.T) {
+	seeders := []Seeder{{Name: "admins", Run: insertUser("Taylor")}, {Name: "members", Run: insertUser("Abigail")}}
+	app := seedingApp(t, t.TempDir(), config.Local, seeders)
+
+	_, _, err := runCommand(t, app, "migrate", "--seeder", "guests")
+	if err == nil || !strings.Contains(err.Error(), "no seeder named `guests`") {
+		t.Errorf("migrate --seeder guests failed with %v, want the missing seeder", err)
+	}
+	if has, err := db.Schema(app.Context(t.Context())).HasTable(t.Context(), "users"); err != nil || has {
+		t.Errorf("a misspelled seeder migrated anyway: users exists = %t (%v)", has, err)
+	}
+
+	stdout, _, err := runCommand(t, app, "migrate:fresh", "--seeder", "members")
+	if err != nil || !strings.HasSuffix(stdout, "Seeding `members`...\nDatabase seeded.\n") {
+		t.Errorf("migrate:fresh --seeder members printed %q (%v)", stdout, err)
+	}
+	if names := userNames(t, app.Context(t.Context())); strings.Join(names, ",") != "Abigail" {
+		t.Errorf("--seeder members wrote the users %v, want Abigail alone", names)
+	}
+}
+
 func TestASeederThatFailsKeepsNothingTheRunWrote(t *testing.T) {
 	failed := errors.New("the import feed is down")
 	seeders := []Seeder{
