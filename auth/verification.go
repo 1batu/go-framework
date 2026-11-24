@@ -18,6 +18,12 @@ import (
 // verificationLifetime is how long an email verification link works.
 const verificationLifetime = time.Hour
 
+// ErrInvalidVerificationLink is the 403 that [VerifyEmail] fails with when
+// a link is intact but isn't the logged-in user's, or was sent to an
+// address they no longer have. Match it with errors.Is to render a page
+// that offers a new link.
+var ErrInvalidVerificationLink error = &web.Error{Status: http.StatusForbidden, Message: "This verification link is invalid."}
+
 // VerificationLink returns a signed link to the route named
 // verification.verify, which works for 60 minutes. The route takes {id} and
 // {hash} parameters: the user's ID, and a hash of their email address, so
@@ -85,9 +91,12 @@ type linkEmail struct {
 
 // VerifyEmail verifies the logged-in user's email from the link that
 // [VerificationLink] made, and returns the user. Call it in the handler of
-// the route named verification.verify. A guest gets [ErrUnauthenticated],
-// and a link that has expired, was changed, or is another user's gets a
-// 403. A user who verified already is returned as they are.
+// the route named verification.verify. A guest gets [ErrUnauthenticated].
+// A link that has expired or was changed gets a 403 that wraps
+// [urls.ErrExpired] or [urls.ErrInvalidSignature], and a link that is
+// another user's, or for an address they no longer have, gets
+// [ErrInvalidVerificationLink]. A user who verified already is returned as
+// they are.
 //
 // The [Session]'s Users stores the verification, so it must be an
 // [EmailVerifier], as ModelUsers is.
@@ -116,7 +125,7 @@ func VerifyEmail[U any](r *web.Request) (*U, error) {
 		return subtle.ConstantTimeCompare([]byte(r.PathValue(name)), []byte(expected))
 	}
 	if matches("id", f.id())&matches("hash", emailHash(f.email())) != 1 {
-		return nil, &web.Error{Status: http.StatusForbidden, Message: "This verification link is invalid."}
+		return nil, ErrInvalidVerificationLink
 	}
 	if f.emailVerified() {
 		return user, nil
