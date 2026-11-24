@@ -627,6 +627,21 @@ func TestARateLimitedJobWaitsForTheLimitUntilItsRetryForEnds(t *testing.T) {
 	})
 }
 
+func TestAnAttemptOverItsRateLimitIsReleasedAsTheWorkerReleasesIt(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Jobs: testJobs})
+	job := limitedJob{Key: t.Name()}
+
+	client.Attempt(job).AssertSucceeded()
+	limited := client.Attempt(job).AssertReleased()
+	if limited.Delay <= 0 || limited.Delay > time.Minute {
+		t.Errorf("the job was released for %s, want the rate limit's wait of up to a minute", limited.Delay)
+	}
+
+	brief := briefLimitedJob{limitedJob{Key: t.Name() + "-brief"}}
+	client.Attempt(brief).AssertSucceeded()
+	client.Attempt(brief).AssertFailed()
+}
+
 func TestTheDatabaseDriverKeepsTheDriverContract(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
 		createQueueTables(t, conn)

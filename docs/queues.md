@@ -1219,7 +1219,7 @@ services.From(client.Context()).Billing = fakeBilling
 client.Attempt(jobs.ChargeInvoice{InvoiceID: 42}).AssertSucceeded()
 ```
 
-To test how a job behaves on a later try, such as a job that gives up on its third run, pass `queuetest.Number(3)` to set the run's number. The result that `client.Attempt` returns has `AssertSucceeded`, `AssertReleased`, `AssertReleasedAfter`, `AssertDeleted`, and `AssertFailed`, and `AssertFailedWith(target)` checks the error with `errors.Is`. An attempt doesn't retry the job or run its `Failed` method.
+To test how a job behaves on a later try, such as a job that gives up on its third run, pass `queuetest.Number(3)` to set the run's number. The result that `client.Attempt` returns has `AssertSucceeded`, `AssertReleased`, `AssertReleasedAfter`, `AssertDeleted`, and `AssertFailed`, and `AssertFailedWith(target)` checks the error with `errors.Is`. A job that a [rate limit](#job-middleware) refuses releases until the limit allows it, as on a worker, unless its `RetryFor` ends first. An attempt doesn't retry the job or run its `Failed` method.
 
 <a name="testing-chains-and-batches"></a>
 ### Testing chains and batches
