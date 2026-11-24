@@ -16,7 +16,7 @@ import (
 )
 
 // eachDatabase runs test on a SQLite file, and on PostgreSQL and MySQL when
-// OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL are set. Unlike each, it
+// LARAVEL_TEST_POSTGRES_URL and LARAVEL_TEST_MYSQL_URL are set. Unlike each, it
 // creates no tables, so a test makes its own with names no other test uses.
 func eachDatabase(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 	t.Helper()
@@ -56,9 +56,9 @@ func eachIsolatedDatabase(t *testing.T, test func(t *testing.T, conn *db.DB, url
 func databaseURLs(t *testing.T) []struct{ name, url string } {
 	return []struct{ name, url string }{
 		{"sqlite", "sqlite:" + t.TempDir() + "/database.sqlite"},
-		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
-		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
-		{"mariadb", os.Getenv("OMEGA_TEST_MARIADB_URL")},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
+		{"mariadb", os.Getenv("LARAVEL_TEST_MARIADB_URL")},
 	}
 }
 

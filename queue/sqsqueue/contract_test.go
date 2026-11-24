@@ -74,9 +74,9 @@ func (c *creating) Sizes(ctx context.Context, name string) (queue.Sizes, error) 
 }
 
 func TestTheDriverKeepsTheDriverContract(t *testing.T) {
-	endpoint := os.Getenv("OMEGA_TEST_SQS_URL")
+	endpoint := os.Getenv("LARAVEL_TEST_SQS_URL")
 	if endpoint == "" {
-		t.Skip("OMEGA_TEST_SQS_URL isn't set")
+		t.Skip("LARAVEL_TEST_SQS_URL isn't set")
 	}
 	d := sqsqueue.New(config.SQS{
 		Endpoint:    endpoint,
@@ -134,9 +134,9 @@ func (j failingJob) Failed(ctx context.Context, err error) error {
 // keeps its jobs on the emulator, in a queue of its own that exists.
 func emulatorConfig(t *testing.T, connection string) *config.Config {
 	t.Helper()
-	endpoint := os.Getenv("OMEGA_TEST_SQS_URL")
+	endpoint := os.Getenv("LARAVEL_TEST_SQS_URL")
 	if endpoint == "" {
-		t.Skip("OMEGA_TEST_SQS_URL isn't set")
+		t.Skip("LARAVEL_TEST_SQS_URL isn't set")
 	}
 	cfg := laraveltest.Config()
 	sqs := config.SQS{

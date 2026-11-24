@@ -24,7 +24,7 @@ Before you create your first Laravel application, install Go 1.27 or later, Node
 New applications start from the [`laravel/go`](https://github.com/laravel/go) repository. Your new application comes set up with [Inertia](inertia.md), React, TypeScript, Tailwind, and [Vite Plus](https://viteplus.dev/). It also has a welcome page, an API route, a few tests, and migrations that create the tables for your users, feature flags, and queued jobs.
 
 > [!NOTE]
-> Until Laravel for Go has a tagged release, new applications build against a local copy of the framework through a `replace` line in `go.mod`. Follow the [workspace setup](https://github.com/laravel/omega-workspace#setup) to clone both repositories side by side, and work in its `go/` directory.
+> Until Laravel for Go has a tagged release, new applications build against a local copy of the framework through a `replace` line in `go.mod`. Clone [`laravel/go-framework`](https://github.com/laravel/go-framework) and `laravel/go` side by side, and work in the `go/` directory.
 
 From your application's directory, generate an encryption key:
 

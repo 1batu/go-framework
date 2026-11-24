@@ -507,10 +507,10 @@ func TestPathsResolveBeneathTheBasePath(t *testing.T) {
 }
 
 func TestTelnyxKeyWinsOverTelnyxAPIKey(t *testing.T) {
-	cfg := config.FromEnv(config.NewEnv(map[string]string{"TELNYX_KEY": "KEY_OMEGA", "TELNYX_API_KEY": "KEY_SDK"}))
+	cfg := config.FromEnv(config.NewEnv(map[string]string{"TELNYX_KEY": "KEY_LARAVEL", "TELNYX_API_KEY": "KEY_SDK"}))
 
-	if cfg.SMS.Telnyx.Key != "KEY_OMEGA" {
-		t.Errorf("the Telnyx key is %q, want TELNYX_KEY's KEY_OMEGA", cfg.SMS.Telnyx.Key)
+	if cfg.SMS.Telnyx.Key != "KEY_LARAVEL" {
+		t.Errorf("the Telnyx key is %q, want TELNYX_KEY's KEY_LARAVEL", cfg.SMS.Telnyx.Key)
 	}
 }
 

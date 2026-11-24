@@ -78,13 +78,13 @@ var (
 )
 
 // each runs test on SQLite in memory, and on PostgreSQL and MySQL when
-// OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL are set, with empty
+// LARAVEL_TEST_POSTGRES_URL and LARAVEL_TEST_MYSQL_URL are set, with empty
 // tables for the blog's models.
 func each(t *testing.T, test func(t *testing.T, conn *db.DB, fake *factory.Faker)) {
 	for _, u := range []struct{ name, url string }{
 		{"sqlite", "sqlite::memory:"},
-		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
-		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
 	} {
 		t.Run(u.name, func(t *testing.T) {
 			if u.url == "" {

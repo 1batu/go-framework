@@ -38,16 +38,16 @@ type Post struct {
 func (Post) TableName() string { return "modeltest_posts" }
 
 // each runs test on SQLite in memory, and on PostgreSQL, MySQL, and
-// MariaDB's dialect when OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL are
+// MariaDB's dialect when LARAVEL_TEST_POSTGRES_URL and LARAVEL_TEST_MYSQL_URL are
 // set. The MariaDB run uses the MySQL server. Each run starts with three
 // posts: Hello (12 votes), Popular (99), and Draft (500, unpublished).
 func each(t *testing.T, test func(t *testing.T, conn *db.DB)) {
 	t.Helper()
 
-	mysqlURL := os.Getenv("OMEGA_TEST_MYSQL_URL")
+	mysqlURL := os.Getenv("LARAVEL_TEST_MYSQL_URL")
 	urls := []struct{ name, url string }{
 		{"sqlite", "sqlite::memory:"},
-		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
 		{"mysql", mysqlURL},
 		{"mariadb", strings.Replace(mysqlURL, "mysql://", "mariadb://", 1)},
 	}
@@ -295,7 +295,7 @@ func TestModelQueriesAggregateAColumn(t *testing.T) {
 }
 
 func TestModelQueryClausesCheckAndQualifyTheirColumns(t *testing.T) {
-	conn, err := db.Open(db.Config{URL: "postgres://127.0.0.1:1/omega"}, postgres.Driver)
+	conn, err := db.Open(db.Config{URL: "postgres://127.0.0.1:1/laravel"}, postgres.Driver)
 	if err != nil {
 		t.Fatal(err)
 	}

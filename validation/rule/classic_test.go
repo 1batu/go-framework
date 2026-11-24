@@ -55,7 +55,7 @@ func (f fixture) nullable() bool {
 }
 
 func (f fixture) expected() map[string][]string {
-	errors, ok := f["omega_errors"].(map[string]any)
+	errors, ok := f["expected_errors"].(map[string]any)
 	if !ok {
 		errors, _ = f["errors"].(map[string]any)
 	}

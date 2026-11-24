@@ -30,13 +30,13 @@ import (
 const defaultDB, cacheDB = 10, 11
 
 // testConfig returns a test application's configuration with its Redis
-// connections on the server in OMEGA_TEST_REDIS_URL, and skips the test
+// connections on the server in LARAVEL_TEST_REDIS_URL, and skips the test
 // when it isn't set.
 func testConfig(t *testing.T) *config.Config {
 	t.Helper()
-	url := os.Getenv("OMEGA_TEST_REDIS_URL")
+	url := os.Getenv("LARAVEL_TEST_REDIS_URL")
 	if url == "" {
-		t.Skip("OMEGA_TEST_REDIS_URL isn't set")
+		t.Skip("LARAVEL_TEST_REDIS_URL isn't set")
 	}
 	cfg := laraveltest.Config()
 	cfg.Redis.Connections["default"] = config.RedisConnection{URL: url, DB: defaultDB}
@@ -313,9 +313,9 @@ func TestAddingAConnectionAtRuntime(t *testing.T) {
 }
 
 func TestAClusterConnectionFindsItsNodes(t *testing.T) {
-	url := os.Getenv("OMEGA_TEST_REDIS_CLUSTER_URL")
+	url := os.Getenv("LARAVEL_TEST_REDIS_CLUSTER_URL")
 	if url == "" {
-		t.Skip("OMEGA_TEST_REDIS_CLUSTER_URL isn't set")
+		t.Skip("LARAVEL_TEST_REDIS_CLUSTER_URL isn't set")
 	}
 	cfg := laraveltest.Config()
 	cfg.Redis.Connections["cache"] = config.RedisConnection{Cluster: []string{url, url}}

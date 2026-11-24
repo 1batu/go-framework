@@ -770,7 +770,7 @@ func TestReturningWritesScanTheRowsTheyWrote(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
 		mariadb := conn.Dialect() == db.MariaDB
-		if mariadb && os.Getenv("OMEGA_TEST_MARIADB_URL") == "" {
+		if mariadb && os.Getenv("LARAVEL_TEST_MARIADB_URL") == "" {
 			t.Skip("the MariaDB run uses a MySQL server, which has no returning clause")
 		}
 		users := db.Table("dbtest_users").On(conn)

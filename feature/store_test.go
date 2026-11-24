@@ -17,8 +17,8 @@ import (
 )
 
 // eachStore runs test on a memory store, and on a database store on SQLite,
-// and on PostgreSQL and MySQL when OMEGA_TEST_POSTGRES_URL and
-// OMEGA_TEST_MYSQL_URL are set. The table is the one the guide's migration
+// and on PostgreSQL and MySQL when LARAVEL_TEST_POSTGRES_URL and
+// LARAVEL_TEST_MYSQL_URL are set. The table is the one the guide's migration
 // creates.
 func eachStore(t *testing.T, test func(t *testing.T, store feature.Store)) {
 	t.Helper()
@@ -27,8 +27,8 @@ func eachStore(t *testing.T, test func(t *testing.T, store feature.Store)) {
 
 	for _, u := range []struct{ name, url string }{
 		{"sqlite", "sqlite://" + t.TempDir() + "/features.sqlite"},
-		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
-		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
 	} {
 		t.Run(u.name, func(t *testing.T) {
 			if u.url == "" {

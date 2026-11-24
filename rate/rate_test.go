@@ -204,8 +204,8 @@ func TestAttemptsThatRaceAllowExactlyTheLimit(t *testing.T) {
 	stores := map[string]func(t *testing.T) cache.Store{
 		"memory":   func(*testing.T) cache.Store { return cache.NewMemoryStore() },
 		"sqlite":   func(t *testing.T) cache.Store { return databaseStore(t, "sqlite::memory:") },
-		"postgres": func(t *testing.T) cache.Store { return databaseStore(t, os.Getenv("OMEGA_TEST_POSTGRES_URL")) },
-		"mysql":    func(t *testing.T) cache.Store { return databaseStore(t, os.Getenv("OMEGA_TEST_MYSQL_URL")) },
+		"postgres": func(t *testing.T) cache.Store { return databaseStore(t, os.Getenv("LARAVEL_TEST_POSTGRES_URL")) },
+		"mysql":    func(t *testing.T) cache.Store { return databaseStore(t, os.Getenv("LARAVEL_TEST_MYSQL_URL")) },
 	}
 	for _, name := range []string{"memory", "sqlite", "postgres", "mysql"} {
 		t.Run(name, func(t *testing.T) {

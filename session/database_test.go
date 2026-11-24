@@ -13,12 +13,12 @@ import (
 )
 
 // eachDatabase runs test with a sessions table on SQLite, and on PostgreSQL
-// and MySQL when OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL are set.
+// and MySQL when LARAVEL_TEST_POSTGRES_URL and LARAVEL_TEST_MYSQL_URL are set.
 func eachDatabase(t *testing.T, test func(t *testing.T, conn *db.DB, store *session.DatabaseStore)) {
 	for _, u := range []struct{ name, url string }{
 		{"sqlite", "sqlite::memory:"},
-		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
-		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
 	} {
 		t.Run(u.name, func(t *testing.T) {
 			if u.url == "" {

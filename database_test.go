@@ -192,8 +192,8 @@ func TestAnApplicationWithoutTheURLsDriverDoesntStart(t *testing.T) {
 func TestHandlersQueryNamedConnections(t *testing.T) {
 	urls := map[string]string{
 		"sqlite":   "sqlite::memory:",
-		"postgres": os.Getenv("OMEGA_TEST_POSTGRES_URL"),
-		"mysql":    os.Getenv("OMEGA_TEST_MYSQL_URL"),
+		"postgres": os.Getenv("LARAVEL_TEST_POSTGRES_URL"),
+		"mysql":    os.Getenv("LARAVEL_TEST_MYSQL_URL"),
 	}
 	for name, url := range urls {
 		t.Run(name, func(t *testing.T) {
@@ -364,9 +364,9 @@ func TestAStoreOnAConnectionThatIsntConfiguredDoesntStart(t *testing.T) {
 }
 
 func TestStickyConnectionsReadTheirOwnWritesForTheRestOfTheRequest(t *testing.T) {
-	writerURL, replicaURL := os.Getenv("OMEGA_TEST_MYSQL_URL"), os.Getenv("OMEGA_TEST_MARIADB_URL")
+	writerURL, replicaURL := os.Getenv("LARAVEL_TEST_MYSQL_URL"), os.Getenv("LARAVEL_TEST_MARIADB_URL")
 	if writerURL == "" || replicaURL == "" {
-		t.Skip("OMEGA_TEST_MYSQL_URL and OMEGA_TEST_MARIADB_URL name the writer and the replica")
+		t.Skip("LARAVEL_TEST_MYSQL_URL and LARAVEL_TEST_MARIADB_URL name the writer and the replica")
 	}
 	replica, err := url.Parse(replicaURL)
 	if err != nil {

@@ -30,15 +30,15 @@ import (
 )
 
 // eachDatabase runs test with a configuration for a SQLite file, and for
-// PostgreSQL and MySQL when OMEGA_TEST_POSTGRES_URL and OMEGA_TEST_MYSQL_URL
+// PostgreSQL and MySQL when LARAVEL_TEST_POSTGRES_URL and LARAVEL_TEST_MYSQL_URL
 // are set, and a connection on which the tables already exist.
 func eachDatabase(t *testing.T, test func(t *testing.T, cfg *config.Config, conn *db.DB)) {
 	t.Helper()
 
 	for _, u := range []struct{ name, url string }{
 		{"sqlite", "sqlite://" + filepath.Join(t.TempDir(), "database.sqlite")},
-		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
-		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
 	} {
 		t.Run(u.name, func(t *testing.T) {
 			if u.url == "" {

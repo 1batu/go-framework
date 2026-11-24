@@ -88,8 +88,8 @@ func flights(databaseURL string) laravel.Options {
 func eachDatabase(t *testing.T, test func(t *testing.T, databaseURL string)) {
 	for _, u := range []struct{ name, url string }{
 		{"sqlite", "sqlite::memory:"},
-		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
-		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
 	} {
 		t.Run(u.name, func(t *testing.T) {
 			if u.url == "" {
@@ -172,8 +172,8 @@ func TestATestCarriesOnAfterAStatementFails(t *testing.T) {
 // named name on it.
 func servers(t *testing.T, name string, test func(t *testing.T, serverURL, databaseURL string)) {
 	for _, server := range []struct{ name, url string }{
-		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
-		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
 	} {
 		t.Run(server.name, func(t *testing.T) {
 			if server.url == "" {

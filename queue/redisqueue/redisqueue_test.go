@@ -12,13 +12,13 @@ import (
 	"github.com/laravel/go-framework/queuetest"
 )
 
-// server returns the URL of the Redis server in OMEGA_TEST_REDIS_URL, and
+// server returns the URL of the Redis server in LARAVEL_TEST_REDIS_URL, and
 // skips the test when it isn't set.
 func server(t *testing.T) string {
 	t.Helper()
-	url := os.Getenv("OMEGA_TEST_REDIS_URL")
+	url := os.Getenv("LARAVEL_TEST_REDIS_URL")
 	if url == "" {
-		t.Skip("OMEGA_TEST_REDIS_URL isn't set")
+		t.Skip("LARAVEL_TEST_REDIS_URL isn't set")
 	}
 
 	return url

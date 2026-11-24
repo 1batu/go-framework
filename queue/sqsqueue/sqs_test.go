@@ -22,13 +22,13 @@ import (
 	"github.com/laravel/go-framework/queue"
 )
 
-// emulator returns a driver for the SQS emulator in OMEGA_TEST_SQS_URL,
+// emulator returns a driver for the SQS emulator in LARAVEL_TEST_SQS_URL,
 // such as ElasticMQ, and skips the test when it isn't set.
 func emulator(t *testing.T, cfg config.SQS, options Options) *Driver {
 	t.Helper()
-	endpoint := os.Getenv("OMEGA_TEST_SQS_URL")
+	endpoint := os.Getenv("LARAVEL_TEST_SQS_URL")
 	if endpoint == "" {
-		t.Skip("OMEGA_TEST_SQS_URL isn't set")
+		t.Skip("LARAVEL_TEST_SQS_URL isn't set")
 	}
 	cfg.Endpoint = endpoint
 	cfg.Prefix = strings.TrimRight(endpoint, "/") + "/000000000000"

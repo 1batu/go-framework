@@ -137,7 +137,7 @@ func TestPluralWithACount(t *testing.T) {
 
 func TestSplitUpper(t *testing.T) {
 	tests := map[string][]string{
-		"laravelOmega":              {"laravel", "Omega"},
+		"laravelFramework":          {"laravel", "Framework"},
 		"LaravelPHPFramework":       {"Laravel", "P", "H", "P", "Framework"},
 		"ÖffentlicheÜberraschungen": {"Öffentliche", "Überraschungen"},
 		"Laravel_p_h_p_framework":   {"Laravel_p_h_p_framework"},

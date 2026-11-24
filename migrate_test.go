@@ -193,7 +193,7 @@ func TestMigrateAsksBeforeChangingAProductionDatabase(t *testing.T) {
 }
 
 func TestMigrateCreatesAMissingDatabase(t *testing.T) {
-	serverURL := os.Getenv("OMEGA_TEST_POSTGRES_URL")
+	serverURL := os.Getenv("LARAVEL_TEST_POSTGRES_URL")
 	if serverURL == "" {
 		t.Skip("no database URL is set")
 	}

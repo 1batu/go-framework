@@ -23,15 +23,15 @@ import (
 	"github.com/laravel/go-framework/storage"
 )
 
-// s3Config returns the S3 disk that OMEGA_TEST_S3_URL names, such as
-// http://minio:password@127.0.0.1:9000/omega for MinIO's omega bucket, or
+// s3Config returns the S3 disk that LARAVEL_TEST_S3_URL names, such as
+// http://minio:password@127.0.0.1:9000/laravel for MinIO's laravel bucket, or
 // skips the test without it.
 func s3Config(t *testing.T) config.S3Disk {
 	t.Helper()
 
-	raw := os.Getenv("OMEGA_TEST_S3_URL")
+	raw := os.Getenv("LARAVEL_TEST_S3_URL")
 	if raw == "" {
-		t.Skip("set OMEGA_TEST_S3_URL to test S3, such as http://minio:password@127.0.0.1:9000/omega")
+		t.Skip("set LARAVEL_TEST_S3_URL to test S3, such as http://minio:password@127.0.0.1:9000/laravel")
 	}
 	link, err := url.Parse(raw)
 	if err != nil {
@@ -52,19 +52,19 @@ func s3Config(t *testing.T) config.S3Disk {
 	return cfg
 }
 
-// cloudConfig returns the Laravel Cloud bucket that OMEGA_TEST_CLOUD_BUCKET,
-// OMEGA_TEST_CLOUD_ENDPOINT, OMEGA_TEST_CLOUD_KEY, and
-// OMEGA_TEST_CLOUD_SECRET describe, or skips the test without them.
+// cloudConfig returns the Laravel Cloud bucket that LARAVEL_TEST_CLOUD_BUCKET,
+// LARAVEL_TEST_CLOUD_ENDPOINT, LARAVEL_TEST_CLOUD_KEY, and
+// LARAVEL_TEST_CLOUD_SECRET describe, or skips the test without them.
 func cloudConfig(t *testing.T) config.CloudDisk {
 	t.Helper()
 
 	cfg := config.CloudDisk{
-		Bucket:      os.Getenv("OMEGA_TEST_CLOUD_BUCKET"),
-		Endpoint:    os.Getenv("OMEGA_TEST_CLOUD_ENDPOINT"),
-		Credentials: config.AWSCredentials{AccessKeyID: os.Getenv("OMEGA_TEST_CLOUD_KEY"), SecretAccessKey: os.Getenv("OMEGA_TEST_CLOUD_SECRET")},
+		Bucket:      os.Getenv("LARAVEL_TEST_CLOUD_BUCKET"),
+		Endpoint:    os.Getenv("LARAVEL_TEST_CLOUD_ENDPOINT"),
+		Credentials: config.AWSCredentials{AccessKeyID: os.Getenv("LARAVEL_TEST_CLOUD_KEY"), SecretAccessKey: os.Getenv("LARAVEL_TEST_CLOUD_SECRET")},
 	}
 	if cfg.Bucket == "" || cfg.Endpoint == "" || cfg.Credentials.AccessKeyID == "" || cfg.Credentials.SecretAccessKey == "" {
-		t.Skip("set OMEGA_TEST_CLOUD_BUCKET, OMEGA_TEST_CLOUD_ENDPOINT, OMEGA_TEST_CLOUD_KEY, and OMEGA_TEST_CLOUD_SECRET to test a disposable Laravel Cloud bucket")
+		t.Skip("set LARAVEL_TEST_CLOUD_BUCKET, LARAVEL_TEST_CLOUD_ENDPOINT, LARAVEL_TEST_CLOUD_KEY, and LARAVEL_TEST_CLOUD_SECRET to test a disposable Laravel Cloud bucket")
 	}
 
 	return cfg
@@ -81,7 +81,7 @@ func open(t *testing.T, disks map[string]config.Disk) *storage.Disk {
 	return disk
 }
 
-// eachDisk runs test on a local disk, and on S3 when OMEGA_TEST_S3_URL is
+// eachDisk runs test on a local disk, and on S3 when LARAVEL_TEST_S3_URL is
 // set, with a directory of its own to work in.
 func eachDisk(t *testing.T, test func(t *testing.T, disk *storage.Disk, dir string)) {
 	t.Run("local", func(t *testing.T) {
@@ -91,7 +91,7 @@ func eachDisk(t *testing.T, test func(t *testing.T, disk *storage.Disk, dir stri
 		test(t, open(t, map[string]config.Disk{"main": s3Config(t)}), "run-"+rand.Text())
 	})
 	t.Run("cloud", func(t *testing.T) {
-		disk, dir := open(t, map[string]config.Disk{"main": cloudConfig(t)}), "omega-"+strings.ToLower(rand.Text())
+		disk, dir := open(t, map[string]config.Disk{"main": cloudConfig(t)}), "laravel-"+strings.ToLower(rand.Text())
 		t.Cleanup(func() {
 			if err := disk.DeleteDirectory(context.Background(), dir); err != nil {
 				t.Errorf("deleting the test's files from the bucket: %v", err)
@@ -550,7 +550,7 @@ func TestCloudBucketsWithoutTheNetwork(t *testing.T) {
 func TestCloudTemporaryURLs(t *testing.T) {
 	disk := open(t, map[string]config.Disk{"main": cloudConfig(t)})
 	ctx := t.Context()
-	dir := "omega-" + strings.ToLower(rand.Text())
+	dir := "laravel-" + strings.ToLower(rand.Text())
 	t.Cleanup(func() { must(t, disk.DeleteDirectory(context.Background(), dir)) })
 	path := dir + "/invoices/1 2.pdf"
 	must(t, disk.Put(ctx, path, []byte("%PDF")))

@@ -318,7 +318,8 @@ func TestCreateDatabaseCreatesAMissingDatabase(t *testing.T) {
 				t.Skip("no database URL is set")
 			}
 			url := createDatabase(t, u.url)
-			missing := strings.Replace(url, "/omega_", "/omega_missing_", 1)
+			slash := strings.LastIndex(url, "/")
+			missing := url[:slash+1] + "missing_" + url[slash+1:]
 			t.Cleanup(func() {
 				server := open(t, u.url)
 				name := missing[strings.LastIndex(missing, "/")+1:]

@@ -15,9 +15,9 @@ import (
 func replicated(t *testing.T, sticky bool) *db.DB {
 	t.Helper()
 
-	writerURL, readerURL := os.Getenv("OMEGA_TEST_MYSQL_URL"), os.Getenv("OMEGA_TEST_MARIADB_URL")
+	writerURL, readerURL := os.Getenv("LARAVEL_TEST_MYSQL_URL"), os.Getenv("LARAVEL_TEST_MARIADB_URL")
 	if writerURL == "" || readerURL == "" {
-		t.Skip("OMEGA_TEST_MYSQL_URL and OMEGA_TEST_MARIADB_URL name the writer and the replica")
+		t.Skip("LARAVEL_TEST_MYSQL_URL and LARAVEL_TEST_MARIADB_URL name the writer and the replica")
 	}
 	reader, err := url.Parse(readerURL)
 	if err != nil {

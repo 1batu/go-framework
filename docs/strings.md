@@ -51,7 +51,7 @@ Case functions move a name from one convention to another, such as a type's name
 | `str.Studly("blog_post")` | `BlogPost` |
 | `str.Camel("blog_post")` | `blogPost` |
 | `str.LowerFirst("Taylor")` | `taylor` |
-| `str.SplitUpper("laravelOmega")` | `["laravel" "Omega"]` |
+| `str.SplitUpper("laravelFramework")` | `["laravel" "Framework"]` |
 | `str.Slug("Hello World!")` | `hello-world` |
 | `str.SlugWith("Hello World!", "_")` | `hello_world` |
 | `str.ASCII("Ünïcödé Straße")` | `Unicode Strasse` |

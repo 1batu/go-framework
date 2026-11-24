@@ -27,9 +27,9 @@ import (
 )
 
 // each runs test on a memory store, and on a database store on SQLite, and
-// on PostgreSQL and MySQL when OMEGA_TEST_POSTGRES_URL and
-// OMEGA_TEST_MYSQL_URL are set, and on a Redis store when
-// OMEGA_TEST_REDIS_URL is set. expire makes every value and lock expire,
+// on PostgreSQL and MySQL when LARAVEL_TEST_POSTGRES_URL and
+// LARAVEL_TEST_MYSQL_URL are set, and on a Redis store when
+// LARAVEL_TEST_REDIS_URL is set. expire makes every value and lock expire,
 // as time passing would.
 func each(t *testing.T, test func(t *testing.T, c *cache.Cache, expire func())) {
 	t.Helper()
@@ -42,8 +42,8 @@ func each(t *testing.T, test func(t *testing.T, c *cache.Cache, expire func())) 
 
 	for _, u := range []struct{ name, url string }{
 		{"sqlite", "sqlite::memory:"},
-		{"postgres", os.Getenv("OMEGA_TEST_POSTGRES_URL")},
-		{"mysql", os.Getenv("OMEGA_TEST_MYSQL_URL")},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
 	} {
 		t.Run(u.name, func(t *testing.T) {
 			if u.url == "" {
@@ -63,9 +63,9 @@ func each(t *testing.T, test func(t *testing.T, c *cache.Cache, expire func())) 
 	}
 
 	t.Run("redis", func(t *testing.T) {
-		url := os.Getenv("OMEGA_TEST_REDIS_URL")
+		url := os.Getenv("LARAVEL_TEST_REDIS_URL")
 		if url == "" {
-			t.Skip("OMEGA_TEST_REDIS_URL isn't set")
+			t.Skip("LARAVEL_TEST_REDIS_URL isn't set")
 		}
 		// Databases 12 and 13 are this package's alone, since other
 		// packages' tests run at the same time.

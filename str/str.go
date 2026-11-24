@@ -104,8 +104,8 @@ func LowerFirst(s string) string {
 	return s
 }
 
-// SplitUpper splits s before each capital letter: "laravelOmega" is
-// "laravel" and "Omega", and "LaravelPHP" is "Laravel", "P", "H", and "P".
+// SplitUpper splits s before each capital letter: "laravelFramework" is
+// "laravel" and "Framework", and "LaravelPHP" is "Laravel", "P", "H", and "P".
 func SplitUpper(s string) []string {
 	var pieces []string
 	start := 0
