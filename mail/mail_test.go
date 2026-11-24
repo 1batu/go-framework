@@ -11,6 +11,10 @@ import (
 	"testing/fstest"
 
 	"github.com/google/go-cmp/cmp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
@@ -312,6 +316,90 @@ func TestTheFailoverMailerTriesEachMailerInTurn(t *testing.T) {
 	if !strings.Contains(logs.String(), "The resend mailer failed") || !strings.Contains(logs.String(), "Resend is down") {
 		t.Errorf("logs lack the failover warning:\n%s", logs.String())
 	}
+}
+
+func TestAnEmailIsTracedFromItsRenderToItsSend(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	postmark := &outbox{}
+	client := app(t, func(o *laravel.Options) {
+		o.TracerProvider = sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+		o.Config.Mail.Mailer = "postmark"
+		o.Mailers = map[string]mail.Transport{"postmark": postmark, "resend": failing{}}
+	})
+
+	client.Post("/orders/42/ship", nil).AssertRedirect("/orders/42")
+	client.Get("/orders/42").AssertOK()
+
+	spans := exporter.GetSpans()
+	byName := map[string]tracetest.SpanStub{}
+	for _, span := range spans {
+		byName[span.Name] = span
+	}
+	request, render, send := byName["POST /orders/{order}/ship"], byName["mail.render"], byName["mail.send"]
+	if !render.SpanContext.IsValid() || !send.SpanContext.IsValid() {
+		t.Fatalf("spans %v lack mail.render or mail.send", names(spans))
+	}
+	for _, child := range []tracetest.SpanStub{render, send} {
+		if child.Parent.SpanID() != request.SpanContext.SpanID() {
+			t.Errorf("%s isn't a child of the request's span", child.Name)
+		}
+	}
+	id := postmark.sent()[0].ID
+	want := map[string]map[attribute.Key]attribute.Value{
+		"mail.render": {"mail.mailable": attribute.StringValue("mail_test.orderShipped"), "mail.message.id": attribute.StringValue(id)},
+		"mail.send": {
+			"mail.mailer":     attribute.StringValue("postmark"),
+			"mail.transport":  attribute.StringValue("mail_test"),
+			"mail.message.id": attribute.StringValue(id),
+			"mail.recipients": attribute.IntValue(1),
+		},
+	}
+	for name, attrs := range want {
+		got := map[attribute.Key]attribute.Value{}
+		for _, kv := range byName[name].Attributes {
+			got[kv.Key] = kv.Value
+		}
+		if diff := cmp.Diff(attrs, got, cmp.AllowUnexported(attribute.Value{})); diff != "" {
+			t.Errorf("%s attributes (-want +got):\n%s", name, diff)
+		}
+	}
+	for _, span := range spans {
+		for _, kv := range span.Attributes {
+			if strings.Contains(kv.Value.String(), "taylor@laravel.com") || strings.Contains(kv.Value.String(), "shipped") {
+				t.Errorf("the span %s holds %s=%s, an address or subject", span.Name, kv.Key, kv.Value.String())
+			}
+		}
+	}
+}
+
+func TestAFailedSendMarksItsSpanAsFailed(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	client := app(t, func(o *laravel.Options) {
+		o.TracerProvider = sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+		o.Config.Mail.Mailer = "resend"
+		o.Mailers = map[string]mail.Transport{"resend": failing{}}
+	})
+
+	client.Post("/orders/42/ship", nil).AssertStatus(500)
+
+	for _, span := range exporter.GetSpans() {
+		if span.Name == "mail.send" {
+			if span.Status.Code != codes.Error || span.Status.Description != "Resend is down" {
+				t.Errorf("the failed send's span has status %v, want an error with the transport's message", span.Status)
+			}
+			return
+		}
+	}
+	t.Error("the failed send started no mail.send span")
+}
+
+func names(spans tracetest.SpanStubs) []string {
+	var names []string
+	for _, span := range spans {
+		names = append(names, span.Name)
+	}
+
+	return names
 }
 
 func TestAnUnknownMailerFailsTheApplication(t *testing.T) {

@@ -23,6 +23,7 @@
     - [Sending after a commit](#sending-after-a-commit)
 - [Attachments](#attachments)
     - [Inline images](#inline-images)
+- [Tracing and logging](#tracing-and-logging)
 - [Writing a transport](#writing-a-transport)
 - [Testing](#testing)
 
@@ -580,6 +581,11 @@ The view then shows the image with a `cid:` URL and the same content ID:
 ```html
 <img src="cid:logo" alt="Acme">
 ```
+
+<a name="tracing-and-logging"></a>
+## Tracing and logging
+
+When your application [exports traces](tracing.md), Laravel traces each email in a `mail.render` span and a `mail.send` span, inside the span of the request, command, or job that sends it. The spans carry the mailable's type, the mailer, the transport, the email's ID, and how many recipients it has, but never addresses, subjects, or bodies. A `mail.send` span that fails holds the transport's error. Each successful send also writes a `debug` line, `Mail sent`, with the mailer, the email's ID, and the mailable's type.
 
 <a name="writing-a-transport"></a>
 ## Writing a transport

@@ -320,13 +320,17 @@ func (m *Mailer) Send(ctx context.Context, mailable Mailable) error {
 // sending it, such as to preview a mail view in the browser or to check a
 // mailable in a test. The email's recipients are the mailer's and the
 // message's own.
-func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) {
+func (m *Mailer) Render(ctx context.Context, mailable Mailable) (email *Email, err error) {
 	m = m.bind(ctx, "mail.Mailer.Render")
+	id, name := uuid.NewV7().String(), fmt.Sprintf("%T", mailable)
+	ctx, span := startRender(ctx, id, name)
+	defer func() { endSpan(span, err) }()
+
 	message := mailable.Build()
-	email := &Email{
-		ID:           uuid.NewV7().String(),
+	email = &Email{
+		ID:           id,
 		Mailable:     mailable,
-		MailableName: fmt.Sprintf("%T", mailable),
+		MailableName: name,
 		From:         message.From,
 		ReplyTo:      slices.Clone(message.ReplyTo),
 		To:           slices.Concat(message.To, m.to),
@@ -434,7 +438,11 @@ func (m *Mailer) SendEmail(ctx context.Context, email *Email) error {
 	}
 	email = &bound
 
-	if err := m.transport().Send(ctx, email); err != nil {
+	transport := m.transport()
+	ctx, span := startSend(ctx, m.name, transport, email)
+	err := transport.Send(ctx, email)
+	endSpan(span, err)
+	if err != nil {
 		return fmt.Errorf("mail: the %s mailer didn't send the email: %w", m.name, err)
 	}
 	m.app.logger.DebugContext(ctx, "Mail sent", "mailer", m.name, "id", email.ID, "mailable", email.MailableName)
