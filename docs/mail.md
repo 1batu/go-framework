@@ -142,22 +142,22 @@ For a provider's SMTP relay, also set `MAIL_USERNAME` and `MAIL_PASSWORD`. The m
 <a name="failing-over"></a>
 ### Failing over
 
-When your provider has an outage, a failover mailer sends through a backup. List the mailers it tries, in order, in the [`Configure` function](configuration.md#changing-laravels-configuration) of your options in `bootstrap/app.go`:
-
-```go
-// bootstrap/app.go
-func configure(cfg *config.Config, env *config.Env) {
-	cfg.Mail.Failover = []string{"resend", "ses"}
-}
-```
-
-Then select it as your mailer:
+When your provider has an outage, a failover mailer sends through a backup. The `failover` mailer tries `resend`, then `ses`, and logs a warning each time a mailer fails before it moves on to the next. To use it, select it as your mailer:
 
 ```ini
 MAIL_MAILER=failover
 ```
 
-The failover mailer logs a warning each time a mailer fails, and moves on to the next mailer in the list. When every mailer fails, `Send` returns all of their errors together.
+To fail over in a different order, or between other mailers, list the mailers it tries, in order, in the [`Configure` function](configuration.md#changing-laravels-configuration) of your options in `bootstrap/app.go`:
+
+```go
+// bootstrap/app.go
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Mail.Failover = []string{"ses", "smtp"}
+}
+```
+
+When every mailer fails, `Send` returns all of their errors together.
 
 <a name="writing-mailables"></a>
 ## Writing mailables

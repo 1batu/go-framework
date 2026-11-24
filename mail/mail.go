@@ -161,9 +161,13 @@ func New(options Options) (*Mailer, error) {
 	}
 
 	var errs []error
-	if len(cfg.Mail.Failover) > 0 {
+	order := cfg.Mail.Failover
+	if _, ok := transports["failover"]; !ok && len(order) == 0 && hasAll(transports, defaultFailover) {
+		order = defaultFailover
+	}
+	if len(order) > 0 {
 		failover := failover{logger: logger}
-		for _, name := range cfg.Mail.Failover {
+		for _, name := range order {
 			transport, ok := transports[name]
 			if !ok || name == "failover" {
 				errs = append(errs, fmt.Errorf("mail: the failover mailer names %q, which isn't a mailer: use one of %s", name, names(transports)))
@@ -193,6 +197,20 @@ func New(options Options) (*Mailer, error) {
 		},
 		name: cfg.Mail.Mailer,
 	}, nil
+}
+
+// defaultFailover is the order the failover mailer tries when
+// config.Mail.Failover is empty: Resend, then Amazon SES.
+var defaultFailover = []string{"resend", "ses"}
+
+func hasAll(transports map[string]Transport, names []string) bool {
+	for _, name := range names {
+		if _, ok := transports[name]; !ok {
+			return false
+		}
+	}
+
+	return true
 }
 
 func names(transports map[string]Transport) string {

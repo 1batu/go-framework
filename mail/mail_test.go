@@ -299,9 +299,10 @@ func (failing) Send(context.Context, *mail.Email) error { return errors.New("Res
 func TestTheFailoverMailerTriesEachMailerInTurn(t *testing.T) {
 	backup := &outbox{}
 	var logs strings.Builder
+	// Without config.Mail.Failover, the failover mailer tries resend, then
+	// ses.
 	ctx := appContext(t, func(o *laravel.Options) {
 		o.Config.Mail.Mailer = "failover"
-		o.Config.Mail.Failover = []string{"resend", "ses"}
 		o.Mailers = map[string]mail.Transport{"resend": failing{}, "ses": backup}
 		o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	})
@@ -315,6 +316,22 @@ func TestTheFailoverMailerTriesEachMailerInTurn(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "The resend mailer failed") || !strings.Contains(logs.String(), "Resend is down") {
 		t.Errorf("logs lack the failover warning:\n%s", logs.String())
+	}
+}
+
+func TestTheFailoverMailerTriesTheMailersThatTheConfigurationLists(t *testing.T) {
+	resend := &outbox{}
+	ctx := appContext(t, func(o *laravel.Options) {
+		o.Config.Mail.Mailer = "failover"
+		o.Config.Mail.Failover = []string{"ses", "resend"}
+		o.Mailers = map[string]mail.Transport{"resend": resend, "ses": failing{}}
+	})
+
+	if err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Send(ctx, mail.Message{Text: "Hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(resend.sent()) != 1 {
+		t.Errorf("resend sent %d after ses failed, want 1", len(resend.sent()))
 	}
 }
 
