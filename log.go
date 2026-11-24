@@ -67,6 +67,9 @@ func newLogger(cfg *config.Config) (*slog.Logger, *dailyFiles, error) {
 		case cfg.App.Env == config.Local && channel.Name != "daily":
 			handler = requestLines{handler, w, terminal.Detect(w)}
 		}
+		if channel.Name != "daily" {
+			handler = consoleChannel{handler}
+		}
 		handlers = append(handlers, handler)
 	}
 	return slog.New(web.LogHandler(slog.NewMultiHandler(handlers...))), files, errors.Join(errs...)
@@ -183,4 +186,25 @@ func (h requestLines) WithAttrs(attrs []slog.Attr) slog.Handler {
 // attributes would be in it.
 func (h requestLines) WithGroup(name string) slog.Handler {
 	return h.Handler.WithGroup(name)
+}
+
+// consoleChannel leaves out the report of a command's failure, whose error
+// the console prints on the same terminal, and passes every other record to
+// the handler it wraps. The daily files keep the report.
+type consoleChannel struct{ slog.Handler }
+
+func (h consoleChannel) Handle(ctx context.Context, record slog.Record) error {
+	if record.Level >= slog.LevelError && ctx.Value(printedKey{}) != nil {
+		return nil
+	}
+
+	return h.Handler.Handle(ctx, record)
+}
+
+func (h consoleChannel) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return consoleChannel{h.Handler.WithAttrs(attrs)}
+}
+
+func (h consoleChannel) WithGroup(name string) slog.Handler {
+	return consoleChannel{h.Handler.WithGroup(name)}
 }

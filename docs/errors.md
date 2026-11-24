@@ -366,7 +366,7 @@ The sections below define each function in the `bootstrap` package.
 
 Laravel reports server errors, which are those with a status of `500` or above, and doesn't report client errors such as a `404`. Laravel also skips an [HTTP error](#http-errors) without a cause, because the handler chose that status on purpose, and an error caused by the visitor leaving, such as a query that [stopped with the request](context.md#when-a-request-ends).
 
-To report an error, Laravel logs it at the `error` level, then calls your `Report` function with the error and the context it was reported in. Your `Report` function is where you send the error to an error tracker. During a request, the context is the `*web.Request` itself, so you may read the request's route. An error that `laravel.Report` reports from a job or a command has no request:
+To report an error, Laravel logs it at the `error` level, then calls your `Report` function with the error and the context it was reported in. Your `Report` function is where you send the error to an error tracker. During a request, the context is the `*web.Request` itself, so you may read the request's route. An error that `laravel.Report` reports from a job or a command has no request, and neither does the error that a [command](console.md#exit-status) fails with, which Laravel reports too:
 
 ```go
 func reportError(ctx context.Context, err error) {

@@ -23,6 +23,7 @@ import (
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/terminal"
 	"github.com/laravel/go-framework/internal/values"
+	"github.com/laravel/go-framework/web"
 )
 
 // Run builds the application that options describe and runs the command
@@ -54,6 +55,9 @@ func Run(options Options) {
 	}
 	if err != nil {
 		console.New(nil, os.Stdout, os.Stderr).Error(err.Error())
+	}
+	if panicked, ok := errors.AsType[*web.PanicError](err); ok {
+		_, _ = os.Stderr.Write(panicked.Stack)
 	}
 	os.Exit(code)
 }
@@ -176,27 +180,63 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 	}
 	c.Args = rest
 
+	parent := ctx
 	if listen {
-		parent := ctx
 		signalled, stop := a.listen(parent, command, c)
 		defer stop()
-		defer func() {
-			if errors.Is(err, context.Canceled) && signalled.Err() != nil && parent.Err() == nil {
-				err = errInterrupted
-			}
-		}()
 		ctx = signalled
 	}
 
 	if !isLongRunning(command) {
 		ctx = values.WithEntry(ctx, slog.String("command", command.Name()))
 	}
+	started := time.Now()
 	ctx, span := a.startCommandSpan(ctx, command)
-	err = command.Run(ctx, c)
+	// A panic becomes a *web.PanicError, so it's reported and exits with
+	// status 1, as a returned error does.
+	err = runRecovered(ctx, func(ctx context.Context) error { return command.Run(ctx, c) })
+	if listen && errors.Is(err, context.Canceled) && ctx.Err() != nil && parent.Err() == nil {
+		err = errInterrupted
+	}
 	a.waitForBackground(ctx, c.Warnf)
 	endCommandSpan(span, err)
+	a.finishCommand(ctx, err, started)
 
 	return err
+}
+
+// printedKey marks the context of a command's failure report, whose error
+// the console prints too, so the stderr and stdout log channels leave out
+// the report's log line.
+type printedKey struct{}
+
+// finishCommand reports the command's failure and logs that the command
+// finished, with its exit code and duration. A command that chose its exit
+// status with a [console.ExitError], or that stopped because its context
+// ended, didn't fail, so it isn't reported.
+func (a *App) finishCommand(ctx context.Context, err error, started time.Time) {
+	_, chose := errors.AsType[*console.ExitError](err)
+	stopped := ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+	if err != nil && !chose && !stopped {
+		Report(context.WithValue(ctx, printedKey{}, true), err)
+	}
+
+	a.kernel.Logger.DebugContext(ctx, "command finished",
+		"exit_code", exitCode(err),
+		"duration_ms", float64(time.Since(started).Microseconds())/1000,
+	)
+}
+
+// exitCode returns the status a command that returned err exits with.
+func exitCode(err error) int {
+	if exit, ok := errors.AsType[*console.ExitError](err); ok {
+		return exit.Code
+	}
+	if err != nil {
+		return 1
+	}
+
+	return 0
 }
 
 // A Command is a command that the application runs by name, as it runs
@@ -242,6 +282,10 @@ func (a *App) call(ctx context.Context, program string, args []string, c *consol
 // a method LongRunning() bool that returns true. Laravel then runs it
 // without a span, so its work isn't one trace that lasts as long as the
 // process. See package tracing.
+//
+// A command that runs by other names too, such as publish for
+// posts:publish, also has a method Aliases() []string, which lists them.
+// Its help shows them.
 //
 // A command that is a pointer to a struct runs as a copy of the struct, so
 // the options of one run don't stay for the next.
@@ -426,15 +470,33 @@ func checkCommands(packages, application []Command, builtIn []Command) ([]Comman
 		}
 
 		name := c.Name()
-		switch at := slices.IndexFunc(commands, func(other Command) bool { return other.Name() == name }); {
-		case name == "" || strings.ContainsAny(name, " \t") || strings.HasPrefix(name, "-"):
+		at := slices.IndexFunc(commands, func(other Command) bool { return other.Name() == name })
+		// aliasesTaken reports each alias that names another command.
+		aliasesTaken := func() bool {
+			taken := false
+			for _, alias := range aliases(c) {
+				if other := find(slices.Concat(builtIn, commands), alias); alias == name || badName(alias) || other != nil && (at < 0 || other != commands[at]) {
+					errs = append(errs, fmt.Errorf("laravel: %s has the command %s with the alias %q, which isn't a name of its own: give it another alias", from, name, alias))
+					taken = true
+				}
+			}
+
+			return taken
+		}
+		switch {
+		case badName(name):
 			errs = append(errs, fmt.Errorf("laravel: %s has a command named %q: give it a name without spaces, such as posts:prune", from, name))
 		case find(builtIn, name) != nil:
 			errs = append(errs, fmt.Errorf("laravel: %s has a command named %s, which is one of Laravel's: give it another name", from, name))
 		case at >= 0 && replace:
-			commands[at] = c
+			if !aliasesTaken() {
+				commands[at] = c
+			}
 		case at >= 0:
 			errs = append(errs, fmt.Errorf("laravel: %s has a command named %s, which another command already has", from, name))
+		case find(commands, name) != nil:
+			errs = append(errs, fmt.Errorf("laravel: %s has a command named %s, which is another command's alias", from, name))
+		case aliasesTaken():
 		default:
 			if err := checkFlags(c, from); err != nil {
 				errs = append(errs, err)
@@ -459,11 +521,27 @@ func checkCommands(packages, application []Command, builtIn []Command) ([]Comman
 	return commands, errors.Join(errs...)
 }
 
+// badName reports whether name can't be typed as a command, such as one
+// with a space.
+func badName(name string) bool {
+	return name == "" || strings.ContainsAny(name, " \t") || strings.HasPrefix(name, "-")
+}
+
+// find returns the command that name or one of its aliases names.
 func find(commands []Command, name string) Command {
 	for _, command := range commands {
-		if command.Name() == name {
+		if command.Name() == name || slices.Contains(aliases(command), name) {
 			return command
 		}
+	}
+
+	return nil
+}
+
+// aliases returns the other names the command runs by.
+func aliases(c Command) []string {
+	if aliased, ok := c.(interface{ Aliases() []string }); ok {
+		return aliased.Aliases()
 	}
 
 	return nil
@@ -622,6 +700,9 @@ func commandHelp(program string, c Command, flags *flag.FlagSet, colors terminal
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n\n%s %s\n\n", c.Description(), heading("Usage:"), usageLine(program, c, colors))
+	if names := aliases(c); len(names) > 0 {
+		fmt.Fprintf(&b, "%s %s\n\n", heading("Aliases:"), strings.Join(names, ", "))
+	}
 
 	if described := arguments(c); len(described) > 0 {
 		b.WriteString(heading("Arguments:") + "\n")
