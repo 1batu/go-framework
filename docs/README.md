@@ -42,6 +42,7 @@ When an example imports a package you haven't met yet, this table tells you what
 | `console` | A command's output, progress bars, and prompts. |
 | `str`, `number`, `date` | Helpers for text, numbers, and dates, random strings and IDs, and formatting for people to read. |
 | `numeric` | Exact decimal numbers, for money and `NUMERIC` columns. |
+| `task` | Running work concurrently, with a time limit, or in a goroutine whose result you collect later. |
 | `log` | Values that every log line, queued job, and error report of a unit of work carries. |
 | `inertia` | Inertia pages. |
 | `crypt` | Encryption. |
@@ -103,6 +104,7 @@ Your code reaches the application through a `context.Context`. A handler passes 
 
 - [Broadcasting](broadcasting.md)
 - [Cache](cache.md)
+- [Concurrency and tasks](tasks.md)
 - [Console](console.md)
 - [Events](events.md)
 - [Feature flags](feature-flags.md)
