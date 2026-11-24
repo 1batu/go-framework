@@ -755,14 +755,17 @@ func TestFirstOrCreateFindsOrCreates(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())
 
-		existing, err := model.FirstOrCreate[Post](ctx, db.Values{"slug": "hello"}, db.Values{"title": "Ignored"})
-		if err != nil || existing.Title != "Hello" {
-			t.Errorf("FirstOrCreate found %q (%v), want Hello", existing.Title, err)
+		existing, found, err := model.FirstOrCreate[Post](ctx, db.Values{"slug": "hello"}, db.Values{"title": "Ignored"})
+		if err != nil || existing.Title != "Hello" || found {
+			t.Errorf("FirstOrCreate found %q, created %v (%v), want Hello, not created", existing.Title, found, err)
 		}
 
-		created, err := model.FirstOrCreate[Post](ctx, db.Values{"slug": "fresh"}, db.Values{"title": "Fresh"})
+		created, isNew, err := model.FirstOrCreate[Post](ctx, db.Values{"slug": "fresh"}, db.Values{"title": "Fresh"})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !isNew {
+			t.Error("FirstOrCreate reported created false for a new post")
 		}
 		if created.ID == 0 || created.Title != "Fresh" || created.Status != "draft" || created.CreatedAt.IsZero() {
 			t.Errorf("FirstOrCreate created %+v", created)
@@ -771,8 +774,8 @@ func TestFirstOrCreateFindsOrCreates(t *testing.T) {
 			t.Errorf("the created post differs from its row (-row +created):\n%s", diff)
 		}
 
-		updated, err := model.UpdateOrCreate[Post](ctx, db.Values{"slug": "fresh"}, db.Values{"title": "Updated"})
-		if err != nil || updated.ID != created.ID || updated.Title != "Updated" || find(t, conn, "fresh").Title != "Updated" {
+		updated, isNew, err := model.UpdateOrCreate[Post](ctx, db.Values{"slug": "fresh"}, db.Values{"title": "Updated"})
+		if err != nil || isNew || updated.ID != created.ID || updated.Title != "Updated" || find(t, conn, "fresh").Title != "Updated" {
 			t.Errorf("UpdateOrCreate returned %+v (%v), want the fresh post with the title Updated", updated, err)
 		}
 	})
@@ -784,7 +787,7 @@ func TestFirstOrCreateKeepsTheTransactionUsableAfterAUniqueViolation(t *testing.
 
 		err := db.Transaction(ctx, func(ctx context.Context) error {
 			// No post has this title, but the slug is taken.
-			_, err := model.FirstOrCreate[Post](ctx, db.Values{"title": "Other"}, db.Values{"slug": "hello"})
+			_, _, err := model.FirstOrCreate[Post](ctx, db.Values{"title": "Other"}, db.Values{"slug": "hello"})
 			if !db.IsUniqueViolation(err) {
 				t.Errorf("FirstOrCreate returned %v, want the unique violation", err)
 			}
@@ -817,7 +820,7 @@ func TestFirstOrCreateInATransactionReturnsARowAnotherRequestCommitted(t *testin
 				return err
 			}
 
-			post, err := model.FirstOrCreate[Post](ctx, db.Values{"slug": "raced"}, db.Values{"title": "Mine"})
+			post, _, err := model.FirstOrCreate[Post](ctx, db.Values{"slug": "raced"}, db.Values{"title": "Mine"})
 			if err != nil || post.ID != theirs.ID || post.Title != "Theirs" {
 				t.Errorf("FirstOrCreate returned %+v (%v), want the other request's post %+v", post, err, theirs)
 			}
@@ -1095,11 +1098,11 @@ func TestHooksRunInTheWritesTransaction(t *testing.T) {
 
 		// FirstOrCreate runs Creating on the row it inserts, and UpdateOrCreate
 		// runs Updating on the row it finds.
-		created, err := model.FirstOrCreate[Story](ctx, db.Values{"title": "Found Or Made"}, nil)
+		created, _, err := model.FirstOrCreate[Story](ctx, db.Values{"title": "Found Or Made"}, nil)
 		if err != nil || created.Slug != "found-or-made" || tickets() != 2 {
 			t.Errorf("FirstOrCreate made %+v (%v) with %d tickets, want the slug found-or-made and 2 tickets", created, err, tickets())
 		}
-		updated, err := model.UpdateOrCreate[Story](ctx, db.Values{"slug": "found-or-made"}, db.Values{"title": "Remade"})
+		updated, _, err := model.UpdateOrCreate[Story](ctx, db.Values{"slug": "found-or-made"}, db.Values{"title": "Remade"})
 		if err != nil || updated.Slug != "remade" {
 			t.Errorf("UpdateOrCreate made %+v (%v), want the slug remade", updated, err)
 		}
@@ -1179,13 +1182,13 @@ func TestWritesOfOneModelDispatchModelEvents(t *testing.T) {
 		if err := model.Delete(ctx, &post); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := model.FirstOrCreate[Post](ctx, db.Values{"slug": "hello"}, db.Values{"title": "Not created"}); err != nil {
+		if _, _, err := model.FirstOrCreate[Post](ctx, db.Values{"slug": "hello"}, db.Values{"title": "Not created"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := model.UpdateOrCreate[Post](ctx, db.Values{"slug": "new"}, db.Values{"title": "New"}); err != nil {
+		if _, _, err := model.UpdateOrCreate[Post](ctx, db.Values{"slug": "new"}, db.Values{"title": "New"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := model.UpdateOrCreate[Post](ctx, db.Values{"slug": "new"}, db.Values{"title": "Renamed"}); err != nil {
+		if _, _, err := model.UpdateOrCreate[Post](ctx, db.Values{"slug": "new"}, db.Values{"title": "Renamed"}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := db.Table("modeltest_posts").On(conn).Where("slug", "=", "hello").Update(ctx, db.Values{"votes": 1}); err != nil {

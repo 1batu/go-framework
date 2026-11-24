@@ -1,7 +1,9 @@
 package model
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/laravel/go-framework/db"
 )
@@ -58,7 +60,7 @@ type Deleted[T any] struct {
 func (s *schema) changes(before, after reflect.Value, values db.Values) []Change {
 	var changes []Change
 	for _, f := range s.fields {
-		if _, written := values[f.Column]; !written {
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(values)), func(c string) bool { return jsonColumn(c) == f.Column }) {
 			continue
 		}
 		old, value := f.Value(before).Interface(), f.Value(after).Interface()
