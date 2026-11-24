@@ -14,6 +14,7 @@
     - [Customizing the defaults](#customizing-the-defaults)
     - [Trusting proxies](#trusting-proxies)
     - [Trusting hosts](#trusting-hosts)
+    - [Security headers](#security-headers)
 - [Rate limiting](#rate-limiting)
 - [Cache headers](#cache-headers)
 - [Standard middleware](#standard-middleware)
@@ -280,8 +281,10 @@ A new Laravel application comes with several middleware already registered. Some
 | Middleware | Where | What it does |
 | --- | --- | --- |
 | Trusted proxies | Before all others | Removes `X-Forwarded-*` headers unless the request came through a [trusted proxy](#trusting-proxies). |
+| `SecurityHeaders` | Global | Adds [security headers](#security-headers) to every response. |
 | `TrustHosts` | Global | Rejects requests for [hosts your application doesn't serve](#trusting-hosts). |
 | `HandleCORS` | Global | Answers [cross-origin requests](routing.md#cors) to your API. |
+| `PreventRequestsDuringMaintenance` | Global | Answers with a `503` while your application is [down for maintenance](deployment.md#maintenance-mode). |
 | `SpoofMethods` | Global | Lets [HTML forms](routing.md#form-method-spoofing) send `PUT`, `PATCH`, and `DELETE` requests. |
 | `TrimStrings` | Global | Trims whitespace from string input, except passwords. |
 | `ConvertEmptyStrings` | Global | Turns empty string input into `nil`, so a blank field reads as missing. |
@@ -347,6 +350,35 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 	})
 },
 ```
+
+<a name="security-headers"></a>
+### Security headers
+
+Laravel adds two security headers to every response, including error pages and the files in your `public` directory, to protect your visitors against clickjacking and content sniffing:
+
+| Header | What it does |
+| --- | --- |
+| `X-Frame-Options: SAMEORIGIN` | Stops other sites from showing your pages in an `<iframe>`, while your own pages still may. |
+| `X-Content-Type-Options: nosniff` | Tells browsers to use the `Content-Type` you send instead of guessing a response's type from its content. |
+
+If a response already sets either header, Laravel keeps your value. If your load balancer or CDN already adds these headers, you may remove the middleware with `m.Remove(middleware.SecurityHeaders{})`.
+
+Sometimes one page needs to appear on other sites, such as a widget that your customers embed. `SecurityHeaders` is global middleware, so a route can't skip it with `Without`. Instead, move `SecurityHeaders` into the `web` group in `bootstrap/app.go`:
+
+```go
+Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+	m.Remove(middleware.SecurityHeaders{})
+	m.Web.Prepend(middleware.SecurityHeaders{})
+},
+```
+
+Then exclude `SecurityHeaders` from the widget's route in `routes/web.go`:
+
+```go
+route.Get("/widget", widget.Show).Without(middleware.SecurityHeaders{})
+```
+
+Once `SecurityHeaders` runs in the `web` group, the files in `public` and the `404` pages for paths that match no route no longer carry these headers.
 
 <a name="rate-limiting"></a>
 ## Rate limiting

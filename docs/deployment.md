@@ -8,6 +8,7 @@
     - [Behind a load balancer](#behind-a-load-balancer)
     - [Health checks](#health-checks)
 - [Running migrations](#running-migrations)
+- [Maintenance mode](#maintenance-mode)
 - [Queue workers and the scheduler](#queue-workers-and-the-scheduler)
 - [Deploying to Laravel Cloud](#deploying-to-laravel-cloud)
 
@@ -115,6 +116,65 @@ Run your [migrations](migrations.md) as part of each deploy, before the new vers
 ```
 
 If you deploy to several servers, run `migrate` from only one of them. On [Laravel Cloud](#deploying-to-laravel-cloud), you don't need to arrange this yourself: put `./app migrate --force` in your deploy commands, and Cloud runs them once for each deploy, however many instances you have.
+
+<a name="maintenance-mode"></a>
+## Maintenance mode
+
+Some deploys can't run while visitors use your application, such as a migration that rewrites a large table. While your application is in maintenance mode, every request gets a `503 Service Unavailable` page, and your handlers don't run. To put your application into maintenance mode, run `down`:
+
+```shell
+./app down
+```
+
+The `down` command writes the file `storage/framework/down`, and every server that shares the `storage` directory answers with the `503` until you run `up`:
+
+```shell
+./app up
+```
+
+Your [health route](routing.md#the-health-route) keeps answering while your application is down, so your load balancer doesn't take the server out of service.
+
+You may tell browsers and crawlers when to try again. `--retry` sets the response's `Retry-After` header, and `--refresh` asks the browser to reload the page after that many seconds:
+
+```shell
+./app down --retry=60 --refresh=15
+```
+
+<a name="bypassing-maintenance-mode"></a>
+### Bypassing maintenance mode
+
+While your application is down, you'll often want to check the new version yourself before your visitors see it. Give `down` a secret, or let it generate one with `--with-secret`:
+
+```shell
+./app down --secret="1630542a-246b-4b66-afa1-dd72a4c43515"
+```
+
+Visit the secret's path, such as `https://example.com/1630542a-246b-4b66-afa1-dd72a4c43515`, and Laravel sets a cookie that lets your browser through for 12 hours, then redirects you to the home page. `down` prints the path for you.
+
+Some routes should keep working while your application is down, such as a payment provider's webhooks. List their paths in the middleware's `Except` field in `bootstrap/app.go`, where `*` stands for any text:
+
+```go
+Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+	m.Replace(middleware.PreventRequestsDuringMaintenance{Except: []string{"webhooks/*"}})
+},
+```
+
+<a name="the-maintenance-page"></a>
+### The maintenance page
+
+By default, visitors see your application's [error page](errors.md) for a `503`. To show a page of your own, pass a [view](views.md) to `--render`. Laravel renders the view when you run `down`, so the page still works while your application's database is unavailable. The view receives the `--retry` value as `.RetryAfter`:
+
+```shell
+./app down --render=maintenance --retry=60
+```
+
+If you'd rather send every visitor to one page, such as a status page, use `--redirect` with its path. To answer with another status than `503`, pass `--status`:
+
+```shell
+./app down --redirect=/status
+```
+
+To check whether your application is down from your own code, such as a [scheduled task](scheduling.md) that should wait until the deploy is done, call `laravel.IsDownForMaintenance` with the task's `ctx`.
 
 <a name="queue-workers-and-the-scheduler"></a>
 ## Queue workers and the scheduler

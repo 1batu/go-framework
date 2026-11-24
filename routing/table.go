@@ -125,6 +125,9 @@ func (d *dispatcher) add(route *Route) error {
 	if err := checkDestination(route.redirect, params); err != nil {
 		return err
 	}
+	if err := route.checkWheres(params); err != nil {
+		return err
+	}
 
 	// A pattern without a method answers them all.
 	methods := route.methods
@@ -245,7 +248,7 @@ func (route *Route) pipeline() web.Handler {
 
 		return route.handler(r)
 	})
-	handler = route.within(handler.Through(route.stack()...))
+	handler = route.constrained(route.within(handler.Through(route.stack()...)))
 	info := route.info()
 
 	return func(r *web.Request) *web.Response {
