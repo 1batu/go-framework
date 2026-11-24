@@ -171,6 +171,12 @@ func muted(ctx context.Context) bool {
 // discards them. When a held listener fails, the data stays committed, and
 // the transaction reports the error as a *db.AfterCommitError rather than
 // returning it.
+//
+// An event whose AtDispatch method returns true runs all of its listeners
+// in the transaction, as if each were from [ListenAtDispatch], and a fake
+// records it at once:
+//
+//	func (OrderPlaced) AtDispatch() bool { return true }
 func (d *Dispatcher) Dispatch(ctx context.Context, event any) error {
 	if d == nil || muted(ctx) {
 		return nil
@@ -179,7 +185,12 @@ func (d *Dispatcher) Dispatch(ctx context.Context, event any) error {
 		panic("event: Dispatch needs an event, such as OrderPlaced{OrderID: 42}, but got nil")
 	}
 
+	now := !db.InTransaction(ctx) || runsAtDispatch(event)
 	if f, ok := d.fake.Get(); ok && f.Records(event) {
+		if now {
+			f.Record(event)
+			return nil
+		}
 		return db.AfterCommit(ctx, func(context.Context) error {
 			f.Record(event)
 			return nil
@@ -187,7 +198,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, event any) error {
 	}
 
 	listeners := d.of(reflect.TypeOf(event))
-	if !db.InTransaction(ctx) {
+	if now {
 		return d.run(ctx, listeners, event)
 	}
 
@@ -209,6 +220,14 @@ func (d *Dispatcher) Dispatch(ctx context.Context, event any) error {
 	return db.AfterCommit(ctx, func(ctx context.Context) error {
 		return d.run(ctx, afterCommit, event)
 	})
+}
+
+// runsAtDispatch reports whether the event runs all of its listeners when
+// it's dispatched, as its AtDispatch method says.
+func runsAtDispatch(event any) bool {
+	e, ok := event.(interface{ AtDispatch() bool })
+
+	return ok && e.AtDispatch()
 }
 
 // HasListeners reports whether dispatching event with ctx would reach a

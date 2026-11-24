@@ -23,6 +23,7 @@
     - [Sending after a commit](#sending-after-a-commit)
 - [Attachments](#attachments)
     - [Inline images](#inline-images)
+- [Tracing and logging](#tracing-and-logging)
 - [Writing a transport](#writing-a-transport)
 - [Testing](#testing)
 
@@ -141,22 +142,22 @@ For a provider's SMTP relay, also set `MAIL_USERNAME` and `MAIL_PASSWORD`. The m
 <a name="failing-over"></a>
 ### Failing over
 
-When your provider has an outage, a failover mailer sends through a backup. List the mailers it tries, in order, in the [`Configure` function](configuration.md#changing-laravels-configuration) of your options in `bootstrap/app.go`:
-
-```go
-// bootstrap/app.go
-func configure(cfg *config.Config, env *config.Env) {
-	cfg.Mail.Failover = []string{"resend", "ses"}
-}
-```
-
-Then select it as your mailer:
+When your provider has an outage, a failover mailer sends through a backup. The `failover` mailer tries `resend`, then `ses`, and logs a warning each time a mailer fails before it moves on to the next. To use it, select it as your mailer:
 
 ```ini
 MAIL_MAILER=failover
 ```
 
-The failover mailer logs a warning each time a mailer fails, and moves on to the next mailer in the list. When every mailer fails, `Send` returns all of their errors together.
+To fail over in a different order, or between other mailers, list the mailers it tries, in order, in the [`Configure` function](configuration.md#changing-laravels-configuration) of your options in `bootstrap/app.go`:
+
+```go
+// bootstrap/app.go
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Mail.Failover = []string{"ses", "smtp"}
+}
+```
+
+When every mailer fails, `Send` returns all of their errors together.
 
 <a name="writing-mailables"></a>
 ## Writing mailables
@@ -434,6 +435,30 @@ func Ship(r *web.Request) *web.Response {
 
 A [queued job](queues.md), a [command](console.md), or a function deeper in your application sends email as the handler does. It passes the `ctx` it received in place of `r`.
 
+Some mailables name their own recipients in their message's `To`, `CC`, or `BCC`, such as an invoice email that always goes to the user it's about. To send one of those, call `mail.Send` without `To`:
+
+```go
+type InvoiceReceipt struct {
+	User   models.User
+	Number int
+}
+
+func (m InvoiceReceipt) Build() mail.Message {
+	return mail.Message{
+		To:      []mail.Address{m.User.MailAddress()},
+		Subject: fmt.Sprintf("Receipt for invoice #%d", m.Number),
+		View:    "mails.invoice-receipt",
+		Data:    m,
+	}
+}
+```
+
+```go
+err := mail.Send(r, mails.InvoiceReceipt{User: user, Number: 42})
+```
+
+`mail.Queue` [queues](#queueing-mail) such a mailable in the same way.
+
 <a name="recipients"></a>
 ### Recipients
 
@@ -580,6 +605,11 @@ The view then shows the image with a `cid:` URL and the same content ID:
 ```html
 <img src="cid:logo" alt="Acme">
 ```
+
+<a name="tracing-and-logging"></a>
+## Tracing and logging
+
+When your application [exports traces](tracing.md), Laravel traces each email in a `mail.render` span and a `mail.send` span, inside the span of the request, command, or job that sends it. The spans carry the mailable's type, the mailer, the transport, the email's ID, and how many recipients it has, but never addresses, subjects, or bodies. A `mail.send` span that fails holds the transport's error. Each successful send also writes a `debug` line, `Mail sent`, with the mailer, the email's ID, and the mailable's type.
 
 <a name="writing-a-transport"></a>
 ## Writing a transport

@@ -473,7 +473,7 @@ func TestPayingAnInvoiceNotifiesTheCustomer(t *testing.T) {
 
 The fake still builds, renders, and validates each message as a real send would, so a template error or a Discord message that's too long fails the test. The fake tells notifiables apart by their address and routes, so the test's own `customer` matches the user that the handler loaded.
 
-The fake records one `notificationtest.Sent` for each notifiable. Its `Notification` field is the notification, and its `Mail` field is the rendered email, or `nil` when the notifiable received no email. For any other channel, `notificationtest.Message` returns the message the notifiable received, and `false` when it received none. For example, this assertion checks the text message from the [SMS example](#sms-messages):
+The fake records one `notificationtest.Sent` for each notifiable. Its `Notification` field is the notification, and its `Mail` field is the rendered email, or `nil` when the notifiable received no email. The email's `Mailable` field holds the mailable that built it, so you may check its fields, as in `paid.Mail.Mailable.(mails.InvoicePaidEmail)`. For any other channel, `notificationtest.Message` returns the message the notifiable received, and `false` when it received none. For example, this assertion checks the text message from the [SMS example](#sms-messages):
 
 ```go
 sent.AssertSentToWhere(customer, func(paid notificationtest.Sent[notifications.InvoicePaid]) bool {
