@@ -21,6 +21,8 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/pagination"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
@@ -738,4 +740,151 @@ func TestPropsTakeFunctionsThatReturnAnyType(t *testing.T) {
 	if got := runs.Load(); got != 1 {
 		t.Errorf("the plans function ran %d times, want once", got)
 	}
+}
+
+type slugged struct {
+	Slug string `json:"slug"`
+}
+
+func (slugged) Rules() validation.Rules {
+	return validation.Rules{"slug": {rule.Min(5), rule.StartsWith("post-")}}
+}
+
+func TestAllErrorsSendsEveryMessageOfAField(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		client := inertiaApp(t, inertiaOptions{
+			middleware: inertia.Middleware{AllErrors: all},
+			routes: func(route *routing.Router, _ *config.Config) {
+				route.Inertia("/posts/create", "Posts/Create")
+				route.Post("/posts", func(r *web.Request) *web.Response {
+					var form slugged
+					if err := r.Validate(&form); err != nil {
+						return web.Fail(err)
+					}
+					return web.Redirect("/posts")
+				})
+			},
+		}).WithoutRedirects()
+
+		visit(client).WithHeader("Referer", "http://example.com/posts/create").
+			Post("/posts", url.Values{"slug": {"go"}}).AssertRedirect("/posts/create")
+
+		min, prefix := "The slug field must be at least 5 characters.", "The slug field must start with one of the following: post-."
+		want := map[string]any{"slug": min}
+		if all {
+			want = map[string]any{"slug": []string{min, prefix}}
+		}
+		visit(client).Get("/posts/create").AssertProp("errors", want)
+	}
+}
+
+func TestPreservedBigIntegersReachTheClientAsBigIntMarkers(t *testing.T) {
+	props := func(r *web.Request) *web.Response {
+		inertia.Flash(r, "created", uint64(18446744073709551615))
+		return inertia.Render("Orders/Show", inertia.Props{
+			"order": map[string]any{
+				"id":     int64(9007199254740993),
+				"safe":   int64(9007199254740991),
+				"lowest": int64(-9007199254740992),
+				"total":  1e300,
+				"label":  "12345678901234567890",
+			},
+		})
+	}
+	routes := func(route *routing.Router, _ *config.Config) {
+		route.Get("/orders", props)
+		route.Get("/one", func(r *web.Request) *web.Response {
+			inertia.PreserveBigIntegers(r)
+			return inertia.Render("One", inertia.Props{"id": int64(9007199254740993)})
+		})
+	}
+
+	res := visit(inertiaApp(t, inertiaOptions{middleware: inertia.Middleware{PreserveBigIntegers: true}, routes: routes})).
+		Get("/orders").AssertOK().
+		AssertJSONPath("preserveBigIntegers", true).
+		AssertJSONPath("props.order", map[string]any{
+			"id":     map[string]any{"$bigint": "9007199254740993"},
+			"safe":   9007199254740991,
+			"lowest": map[string]any{"$bigint": "-9007199254740992"},
+			"total":  1e300,
+			"label":  "12345678901234567890",
+		}).
+		AssertJSONPath("flash.created", map[string]any{"$bigint": "18446744073709551615"})
+	if strings.Contains(res.Body, `"version":{"$bigint"`) {
+		t.Errorf("the page's metadata was rewritten: %s", res.Body)
+	}
+
+	// A full visit embeds the markers in the root view's script.
+	inertiaApp(t, inertiaOptions{middleware: inertia.Middleware{PreserveBigIntegers: true}, routes: routes}).Get("/orders").AssertOK().
+		AssertSee(`"id":{"$bigint":"9007199254740993"}`)
+
+	plain := visit(inertiaApp(t, inertiaOptions{routes: routes}))
+	plain.Get("/orders").AssertOK().AssertDontSee("preserveBigIntegers").AssertDontSee("$bigint")
+	plain.Get("/one").AssertOK().AssertJSONPath("props.id", map[string]any{"$bigint": "9007199254740993"})
+}
+
+func TestTheRootViewReceivesThePageAndMountsInTheRootID(t *testing.T) {
+	ssr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"head":[],"body":"<div id=\"root\" data-server-rendered=\"true\">Hi</div>"}`))
+	}))
+	t.Cleanup(ssr.Close)
+
+	routes := func(route *routing.Router, _ *config.Config) {
+		route.Get("/users/{user}", func(r *web.Request) *web.Response {
+			return inertia.Render("Users/Show", inertia.Props{"user": map[string]any{"name": "Taylor"}})
+		})
+		route.Get("/map", func(r *web.Request) *web.Response {
+			inertia.WithoutSSR(r)
+			return inertia.Render("Map", nil)
+		})
+	}
+
+	client := inertiaApp(t, inertiaOptions{middleware: inertia.Middleware{RootView: "described", RootID: "root"}, routes: routes})
+	client.Get("/users/7?tab=posts").AssertOK().
+		AssertSee(`<p>Users/Show at /users/7?tab=posts, version v1, for Taylor, rendered on the server: false</p>`).
+		AssertSee(`<script data-page="root" type="application/json">{"component":"Users/Show"`).
+		AssertSee(`<div id="root"></div>`)
+
+	ssrClient := inertiaApp(t, inertiaOptions{
+		cfg: func(cfg *config.Config) {
+			cfg.Inertia.SSR = true
+			cfg.Inertia.SSRURL = ssr.URL
+		},
+		middleware: inertia.Middleware{RootView: "described", RootID: "root"},
+		routes:     routes,
+	})
+	ssrClient.Get("/users/7").AssertOK().
+		AssertSee(`rendered on the server: true</p>`).
+		AssertSee(`<div id="root" data-server-rendered="true">Hi</div>`)
+
+	// A page that opts out of server-side rendering renders in the browser.
+	ssrClient.Get("/map").AssertOK().
+		AssertSee(`rendered on the server: false</p>`).
+		AssertSee(`<script data-page="root" type="application/json">{"component":"Map"`)
+}
+
+func TestAScrollPropMergesTheItemsAtItsWrapper(t *testing.T) {
+	client := inertiaApp(t, inertiaOptions{routes: func(route *routing.Router, _ *config.Config) {
+		route.Get("/users", func(r *web.Request) *web.Response {
+			return inertia.Render("Users/Index", inertia.Props{
+				"users": inertia.Scroll(feed{Items: []string{"Taylor"}}).Wrapper("items"),
+			})
+		})
+	}})
+
+	visit(client).Get("/users").AssertOK().
+		AssertProp("users.items", []string{"Taylor"}).
+		AssertJSONPath("mergeProps", []string{"users.items"})
+	visit(client).WithHeader("X-Inertia-Infinite-Scroll-Merge-Intent", "prepend").Get("/users").
+		AssertJSONPath("prependProps", []string{"users.items"})
+}
+
+// feed is a page of items that keeps them under items rather than data.
+type feed struct {
+	Items []string `json:"items"`
+}
+
+func (feed) ScrollMetadata() pagination.ScrollMetadata {
+	return pagination.ScrollMetadata{PageName: "cursor", NextPage: "abc"}
 }

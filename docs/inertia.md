@@ -6,7 +6,10 @@
 - [Rendering pages](#rendering-pages)
     - [Props](#props)
     - [Lazy, deferred, and other props](#lazy-deferred-and-other-props)
+    - [Load when visible](#load-when-visible)
+    - [Large integers](#large-integers)
 - [Shared data](#shared-data)
+- [Prefetching](#prefetching)
 - [Forms](#forms)
     - [Validation errors](#validation-errors)
     - [Flash data](#flash-data)
@@ -76,7 +79,7 @@ func share(r *web.Request) (inertia.Props, error) {
 }
 ```
 
-Every field is optional. `RootView` names [the root view](#the-root-view), the HTML document around each page, and defaults to `app`. `Share` returns the [props every page receives](#shared-data), `ErrorPage` names the [error page](#error-pages) component, `Version` returns the [asset version](#asset-versioning), and `EncryptHistory` turns on [history encryption](#history-encryption) for every page.
+Every field is optional. `RootView` names [the root view](#the-root-view), the HTML document around each page, and defaults to `app`. `Share` returns the [props every page receives](#shared-data), `ErrorPage` names the [error page](#error-pages) component, `Version` returns the [asset version](#asset-versioning), and `EncryptHistory` turns on [history encryption](#history-encryption) for every page. `AllErrors` sends [every validation message](#validation-errors) of a field, and `PreserveBigIntegers` keeps [large integers](#large-integers) exact. If your `createInertiaApp` call mounts the page in an element other than `app`, set `RootID` to the same `id`.
 
 Inertia works only on routes that run `inertia.Middleware`, so a route in `routes/api.go` can't render a page.
 
@@ -100,13 +103,17 @@ A visitor's first request to your application gets a full HTML document called t
 </html>
 ```
 
-`inertia.Middleware` renders the view that its `RootView` field names, or `app` when the field is empty. The root view receives three fields:
+`inertia.Middleware` renders the view that its `RootView` field names, or `app` when the field is empty. The root view receives these fields:
 
 | Field | What it holds |
 | --- | --- |
 | `.Body` | The page itself. |
 | `.Head` | The page's [head metadata](head.md#in-inertia-pages), such as its title, then the other head tags that [server-side rendering](#server-side-rendering) returns. |
 | `.Component` | The page component's name, such as `Users/Show`. |
+| `.Props` | The page's props, as the page receives them, such as `{{.Props.auth.user.name}}`. |
+| `.URL`, `.Version` | The page's URL and the [asset version](#asset-versioning). |
+| `.SSR` | Whether the [SSR server](#server-side-rendering) rendered `.Body`. |
+| `.Data` | The data your handler passed with `inertia.ViewData`, as the end of this section shows. |
 
 `.Head` and `.Body` are HTML that Laravel built and escaped, so they render as they are. The root view is an ordinary view, so it may call any of [Laravel's helpers](templates.md#laravels-helpers), such as `vite`, and it may use a layout. Outside [debug mode](errors.md#debug-mode), Laravel reads your Vite build once, so restart your application after you rebuild your assets.
 
@@ -275,7 +282,7 @@ These are the prop types you may use:
 | `inertia.Always(value)` | Sent with every response, even partial reloads that didn't ask for it. |
 | `inertia.Merge(value)` | Appended to its value on the page, as in "load more" lists. `.Prepend()` puts the new items first, and `.MatchOn("id")` replaces the items the page already has. |
 | `inertia.DeepMerge(value)` | Merged into its value on the page at every depth. |
-| `inertia.Scroll(fn)` | A page of a [paginated](pagination.md#infinite-scroll) list for Inertia's `<InfiniteScroll>` component, which loads each next page into the list. |
+| `inertia.Scroll(fn)` | A page of a [paginated](pagination.md#infinite-scroll) list for Inertia's `<InfiniteScroll>` component, which loads each next page into the list. If your page type keeps its items under a key other than `data`, name it with `.Wrapper("items")`. |
 | `inertia.Once(value)` | Resolved once and kept by the page across visits. `.Until(t)` makes the page load it again after `t`, and `.As("billing.plans")` keeps it under a key of its own, so pages that name the prop differently share it. |
 
 A merged prop doesn't have to be a list. For example, a [paginator](pagination.md) keeps its items in `data` next to its links. To merge only the list inside a value, name the list's path with `AppendAt`, or with `PrependAt` to put the new items first. In this example, the client appends each new page's users to the ones it has, and replaces the rest of the paginator, such as its links:
@@ -298,6 +305,66 @@ You may combine the methods, so `inertia.Defer(fn).Merge()` is a deferred prop t
 ```go
 "posts": inertia.Defer(model.Query[models.Post]().Latest("created_at").Get).Rescue(),
 ```
+
+<a name="load-when-visible"></a>
+### Load when visible
+
+Some sections sit far down a page, such as a post's comments, and many visitors never scroll that far. Rather than load the comments with every visit, make them an `inertia.Optional` prop, which the page receives only when it asks for it:
+
+```go
+func Show(r *web.Request) *web.Response {
+	post, err := model.FromRoute[models.Post](r, "post")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Posts/Show", inertia.Props{
+		"post":     post,
+		"comments": inertia.Optional(model.Query[models.Comment]().Where("post_id", "=", post.ID).Get),
+	})
+}
+```
+
+On the page, wrap the comments in Inertia's `<WhenVisible>` component. When the component scrolls into view, it asks for the `comments` prop in a partial reload, and shows its `fallback` until the comments arrive:
+
+```tsx
+import { WhenVisible } from '@inertiajs/react';
+
+type Comment = { id: number; body: string };
+
+export default function Show({ post, comments }: { post: { title: string }; comments?: Comment[] }) {
+    return (
+        <article>
+            <h1>{post.title}</h1>
+
+            <WhenVisible data="comments" fallback={<p>Loading comments...</p>}>
+                <ul>
+                    {comments?.map((comment) => (
+                        <li key={comment.id}>{comment.body}</li>
+                    ))}
+                </ul>
+            </WhenVisible>
+        </article>
+    );
+}
+```
+
+To start loading before the visitor reaches the comments, give `<WhenVisible>` a `buffer` in pixels, such as `buffer={500}`.
+
+<a name="large-integers"></a>
+### Large integers
+
+JavaScript holds integers exactly only up to `9007199254740991`, so the browser rounds a larger one, such as a 64-bit ID from another system. A page that shows `9007199254740993` would show `9007199254740992`, and a link built from it would point at the wrong record. To keep such integers exact, set `PreserveBigIntegers` on `inertia.Middleware`:
+
+```go
+m.Web.Append(inertia.Middleware{
+	Share:               share,
+	ErrorPage:           "Error",
+	PreserveBigIntegers: true,
+})
+```
+
+Laravel then sends each integer beyond that range in the props and flash data in a form that Inertia's client turns into a [`BigInt`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt), so type the prop as `bigint` in your component. Other integers stay numbers. To keep the integers of one page exact, call `inertia.PreserveBigIntegers(r)` in its handler instead.
 
 <a name="shared-data"></a>
 ## Shared data
@@ -335,6 +402,35 @@ func share(r *web.Request) (inertia.Props, error) {
 
 Because `Share` runs before your handler, redirect after a login or logout, so the next page shares the new user.
 
+<a name="prefetching"></a>
+## Prefetching
+
+Inertia's `<Link>` component can load the next page's data before the visitor clicks, so the page appears at once. Add `prefetch` to a link, and the client loads the page when the visitor hovers over the link, then keeps the response for a short time:
+
+```tsx
+import { Link } from '@inertiajs/react';
+
+<Link href="/dashboard" prefetch>
+    Dashboard
+</Link>
+```
+
+A visitor may hover over a link without ever following it, so a prefetch shouldn't count as a visit. If your handler does something on each visit, such as counting the page's views, skip it when `r.IsPrefetch()` reports that the request is a prefetch:
+
+```go
+func Show(r *web.Request) *web.Response {
+	// Load the post...
+
+	if !r.IsPrefetch() {
+		// Count the view...
+	}
+
+	return inertia.Render("Posts/Show", inertia.Props{"post": post})
+}
+```
+
+To learn more about prefetching on mount and how long the client keeps a prefetched page, check out the [Inertia prefetching documentation](https://inertiajs.com/docs/v3/data-props/prefetching).
+
 <a name="forms"></a>
 ## Forms
 
@@ -365,6 +461,8 @@ To learn more about file uploads, resetting fields, and other options on the cli
 ### Validation errors
 
 Validate a form with [`r.Validate`](validation.md). When validation fails, Laravel redirects the visitor back, and the errors arrive in the page's `errors` prop, where Inertia's form helpers read them. Each field has its first message, such as `{"title": "The title field is required."}`.
+
+If your form shows every problem with a field at once, such as each rule a new password breaks, set `AllErrors` on `inertia.Middleware`. Each field then has a list of its messages, such as `{"password": ["The password field must be at least 12 characters.", "The password field must contain at least one number."]}`, so type `errors` as lists of strings on the page.
 
 Sometimes your handler finds an error that the rules didn't catch, such as a name that's already taken. Return [`web.Invalid`](validation.md#adding-errors-after-validation) with the field and its message, and Laravel redirects back with that error in the `errors` prop:
 
@@ -676,6 +774,16 @@ INERTIA_SSR=true
 While `npm run dev` runs, Vite renders your pages. In production, build the SSR bundle with `npm run build:ssr`, and run the SSR server alongside your application with `node bootstrap/ssr/app.js`. Laravel sends each page to the SSR server at `http://127.0.0.1:13714`. If your SSR server runs elsewhere, set `INERTIA_SSR_URL` to its address.
 
 If the SSR server is down or fails to render a page, Laravel logs the failure and the page renders in the browser instead.
+
+Some pages can't render on the server, such as a map that reads the browser's `window` as it renders. To render one page in the browser alone, call `inertia.WithoutSSR(r)` in its handler:
+
+```go
+func Map(r *web.Request) *web.Response {
+	inertia.WithoutSSR(r)
+
+	return inertia.Render("Stores/Map", inertia.Props{})
+}
+```
 
 > [!NOTE]
 > If you deploy to [Laravel Cloud](https://laravel.com/cloud), Cloud can build and run your SSR server for you.

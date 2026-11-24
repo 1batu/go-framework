@@ -16,6 +16,7 @@
 package inertia
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -67,6 +68,18 @@ type Middleware struct {
 	ErrorPage string
 	// EncryptHistory encrypts every page's state in the browser's history.
 	EncryptHistory bool
+	// RootID is the id of the element that the page mounts in, which must
+	// match the id option of the client's createInertiaApp. Empty means
+	// app.
+	RootID string
+	// AllErrors sends each field's validation messages as a list, in
+	// place of its first message alone.
+	AllErrors bool
+	// PreserveBigIntegers sends each integer in the props and flash data
+	// that JavaScript can't hold exactly, beyond 2^53-1 either way, as
+	// {"$bigint": "digits"}, which the client turns into a BigInt.
+	// Without it, the browser rounds such an integer, such as a large ID.
+	PreserveBigIntegers bool
 }
 
 type contextKey struct{}
@@ -74,9 +87,12 @@ type contextKey struct{}
 // state is what the middleware shares with the pages of one request.
 type state struct {
 	view     string
+	rootID   string
 	shared   Props
 	version  string
 	encrypt  bool
+	bigInts  bool
+	noSSR    bool
 	viewData map[string]any
 }
 
@@ -98,7 +114,7 @@ func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
 		return versionChanged(r, version)
 	}
 
-	shared := Props{"errors": Always(validationErrors(r))}
+	shared := Props{"errors": Always(validationErrors(r, m.AllErrors))}
 	if m.Share != nil {
 		props, err := m.Share(r)
 		if err != nil {
@@ -114,7 +130,15 @@ func (m Middleware) Handle(r *web.Request, next web.Next) *web.Response {
 	shared[headProp] = Func(func(ctx context.Context) (any, error) {
 		return head.Tags(ctx)
 	})
-	st := &state{view: m.RootView, shared: shared, version: version, encrypt: m.EncryptHistory, viewData: map[string]any{}}
+	st := &state{
+		view:     m.RootView,
+		rootID:   cmp.Or(m.RootID, "app"),
+		shared:   shared,
+		version:  version,
+		encrypt:  m.EncryptHistory,
+		bigInts:  m.PreserveBigIntegers,
+		viewData: map[string]any{},
+	}
 
 	r = r.WithContext(context.WithValue(r.Context(), contextKey{}, st))
 	res := next(r)
@@ -225,20 +249,25 @@ func isRedirect(status int) bool {
 	return status >= 300 && status < 400
 }
 
-// validationErrors returns the errors the previous request flashed, one
-// message for each field, as Inertia's form helpers read them.
-func validationErrors(r *web.Request) Func {
+// validationErrors returns the errors the previous request flashed, as
+// Inertia's form helpers read them: each field's first message, or all its
+// messages when all is set.
+func validationErrors(r *web.Request, all bool) Func {
 	return func(context.Context) (any, error) {
 		errors := map[string]any{}
 		if !r.HasSession() {
 			return errors, nil
 		}
 
-		bags := map[string]map[string]string{}
+		bags := map[string]map[string]any{}
 		for name, fields := range r.Session().ErrorBags() {
-			bag := map[string]string{}
+			bag := map[string]any{}
 			for field, messages := range fields.All() {
-				if len(messages) > 0 {
+				switch {
+				case len(messages) == 0:
+				case all:
+					bag[field] = messages
+				default:
 					bag[field] = messages[0]
 				}
 			}
