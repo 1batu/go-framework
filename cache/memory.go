@@ -135,6 +135,17 @@ func (m *MemoryStore) ReleaseLock(ctx context.Context, name, owner string) (bool
 	return true, nil
 }
 
+func (m *MemoryStore) LockOwner(ctx context.Context, name string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if held, ok := m.locks[name]; ok && held.live(scope.Now(ctx)) {
+		return string(held.value), nil
+	}
+
+	return "", nil
+}
+
 // sweep removes expired entries once a minute, so keys that are written
 // once, such as a rate limit for each visitor's address, don't pile up.
 func (m *MemoryStore) sweep(now time.Time) {
@@ -173,3 +184,7 @@ func (DiscardStore) AcquireLock(context.Context, string, string, time.Duration) 
 }
 
 func (DiscardStore) ReleaseLock(context.Context, string, string) (bool, error) { return true, nil }
+
+// LockOwner reports that nobody holds the lock, because the store keeps no
+// locks.
+func (DiscardStore) LockOwner(context.Context, string) (string, error) { return "", nil }

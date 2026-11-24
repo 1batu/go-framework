@@ -13,6 +13,7 @@
     - [Storing items](#storing-items)
     - [Counters](#counters)
     - [Removing items](#removing-items)
+    - [Memoizing reads](#memoizing-reads)
 - [Atomic locks](#atomic-locks)
     - [Managing locks](#managing-locks)
     - [Waiting for a lock](#waiting-for-a-lock)
@@ -113,7 +114,14 @@ func createCacheTable(ctx context.Context) error {
 }
 ```
 
-If you'd like other table names, set `DB_CACHE_TABLE` and `DB_CACHE_LOCK_TABLE`. To keep the cache on another database, add the database to [`cfg.Database.Connections`](database.md#using-more-than-one-database) and name it in `DB_CACHE_CONNECTION`. The store deletes expired rows about once an hour, so you don't need to schedule a cleanup.
+If you'd like other table names, set `DB_CACHE_TABLE` and `DB_CACHE_LOCK_TABLE`. To keep the cache on another database, add the database to [`cfg.Database.Connections`](database.md#using-more-than-one-database) and name it in `DB_CACHE_CONNECTION`.
+
+The store deletes expired rows about once an hour, so you don't need to schedule a cleanup. If you'd like the expired rows gone at once, such as before you check the table's size, run `cache:prune`. Pass a store's name to prune that store instead of the store that `CACHE_STORE` names:
+
+```shell
+go run . cache:prune
+go run . cache:prune database
+```
 
 <a name="the-redis-store"></a>
 ### The Redis store
@@ -286,16 +294,33 @@ err := cache.Forget(r, "user:42:name")
 err = cache.Flush(r)
 ```
 
-To flush the cache from the command line, such as after a deploy, run [`cache:clear`](console.md#clearing-the-cache):
+To flush the cache from the command line, such as after a deploy, run [`cache:clear`](console.md#clearing-the-cache). Pass a store's name to flush that store instead of the store that `CACHE_STORE` names:
 
 ```shell
 go run . cache:clear
+go run . cache:clear database
 ```
 
 Each process has a `memory` store of its own, so `cache:clear` can't empty the `memory` store of a server that's already running. Restart the server instead.
 
 > [!WARNING]
 > Flushing ignores `CACHE_PREFIX`. Flushing a `database` store empties its whole table, including values that other applications keep in the table.
+
+<a name="memoizing-reads"></a>
+### Memoizing reads
+
+Sometimes one request reads the same key several times, such as a settings value that the layout, a middleware, and the handler each need. Each read is a round trip to the database or Redis. `cache.Memo` returns the cache with a memo, which remembers each value it reads for the rest of the request, so only the first read reaches the store:
+
+```go
+settings := cache.Memo(r)
+
+theme, ok, err := settings.Get[string](r, "settings:theme") // Reads the store...
+theme, ok, err = settings.Get[string](r, "settings:theme")  // Returns the remembered value...
+```
+
+Every `cache.Memo` in one request shares the same memo, so a middleware and a handler that each call `cache.Memo(r)` read the store once between them. The memo remembers a missing key too. When the request writes or forgets a key through the cache, or flushes the cache, the memo forgets what it remembered, so the request always reads its own writes. The next request starts with an empty memo, so it sees what other processes wrote meanwhile. A job attempt and a command run have a memo of their own too.
+
+To memoize another store, call `Memo` on it, as in `cache.Named(r, "database").Memo()`.
 
 <a name="atomic-locks"></a>
 ## Atomic locks
@@ -391,6 +416,14 @@ If a lock gets stuck, such as when the encoding service never calls back, you ma
 err := cache.RestoreLock(r, "processing", "").ForceRelease(r)
 ```
 
+To find out whether the encoding is still running, such as to show its status on a page, ask the lock. `IsLocked` reports whether anyone holds the lock, and `IsOwned` reports whether the lock's owner token holds it:
+
+```go
+processing, err := cache.Lock(r, "processing", 2*time.Minute).IsLocked(r)
+
+stillOurs, err := cache.RestoreLock(r, "processing", r.String("lock_owner")).IsOwned(r)
+```
+
 <a name="refreshing-locks"></a>
 ### Refreshing locks
 
@@ -423,6 +456,12 @@ for month := 1; month <= 12; month++ {
 
 When the lock has expired and nobody else has taken it, `Refresh` takes it again and returns `true`. Another process could have done some of the work while the lock was free, so refresh before each step, not after it, and choose a lifetime longer than one step takes.
 
+A restored lock doesn't know the lifetime it was taken with, so `Refresh` fails for it. Pass the lifetime to `RefreshFor` instead. For example, an encoding service's progress webhook might keep the lock for another two minutes:
+
+```go
+refreshed, err := cache.RestoreLock(r, "processing", r.String("lock_owner")).RefreshFor(r, 2*time.Minute)
+```
+
 <a name="cache-stores-of-your-own"></a>
 ## Cache stores of your own
 
@@ -438,10 +477,11 @@ type Store interface {
 	Flush(ctx context.Context) error
 	AcquireLock(ctx context.Context, name, owner string, ttl time.Duration) (bool, error)
 	ReleaseLock(ctx context.Context, name, owner string) (bool, error)
+	LockOwner(ctx context.Context, name string) (string, error)
 }
 ```
 
-Each method's Go doc comment says what the method must do. `CompareAndSwap` must check and write in one step, because `Add` and [rate limiting](rate-limiting.md) depend on it. If your backend can read and write several keys in one round trip, you may also implement the `GetMany` and `PutMany` methods of `cache.ManyStore`, and the cache's `Many` and `PutMany` functions will use them.
+Each method's Go doc comment says what the method must do. `CompareAndSwap` must check and write in one step, because `Add` and [rate limiting](rate-limiting.md) depend on it. If your backend can read and write several keys in one round trip, you may also implement the `GetMany` and `PutMany` methods of `cache.ManyStore`, and the cache's `Many` and `PutMany` functions will use them. If your backend keeps expired values until something deletes them, implement the `Prune` method of `cache.PruningStore`, and `cache:prune` will call it.
 
 Give the store to your application in the `Cache` option of `bootstrap/app.go`. Laravel adds `CACHE_PREFIX` in front of every key, and the `cache` package's functions use your store. In this example, `stores` is a package of your own that holds the Memcached store:
 

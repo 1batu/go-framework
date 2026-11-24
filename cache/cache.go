@@ -22,7 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -61,6 +63,9 @@ type Store interface {
 	// ReleaseLock releases the named lock when owner holds it, or whoever
 	// holds it when owner is "", and reports whether it released it.
 	ReleaseLock(ctx context.Context, name, owner string) (bool, error)
+	// LockOwner returns the owner that holds the named lock, or "" when
+	// nobody holds it.
+	LockOwner(ctx context.Context, name string) (string, error)
 }
 
 // A ManyStore is a [Store] that reads and writes several keys at once, as
@@ -76,18 +81,53 @@ type ManyStore interface {
 	PutMany(ctx context.Context, values map[string][]byte, ttl time.Duration) error
 }
 
+// A PruningStore is a [Store] that removes its expired values and locks
+// when it's asked to, as [DatabaseStore] does. [Cache.Prune] and the
+// cache:prune command use it. A store that expires values on its own, such
+// as Redis, doesn't need it.
+type PruningStore interface {
+	Store
+	// Prune removes every value and lock whose lifetime has passed.
+	Prune(ctx context.Context) error
+}
+
 // A Cache reads and writes JSON values in a [Store], with a prefix in front
 // of every key, so applications that share a store don't read each other's
 // values. Its methods are safe for concurrent use.
 type Cache struct {
 	store  Store
 	prefix string
+	// root is the cache that [Cache.Memo] was called on, or the cache
+	// itself, which names the cache's values in a unit of work's [Memos].
+	root *Cache
+	memo bool
 }
 
 // New returns a cache that keeps its values in store, with prefix in front
 // of every key and lock name.
 func New(store Store, prefix string) *Cache {
-	return &Cache{store: store, prefix: prefix}
+	c := &Cache{store: store, prefix: prefix}
+	c.root = c
+
+	return c
+}
+
+// Memo returns the cache with a memo, which remembers the values it reads
+// for the rest of the request, job attempt, command, or test context that
+// a call's ctx carries. Reading a key again returns the remembered value
+// without asking the store, and a key without a value stays missing:
+//
+//	settings := cache.Memo(r)
+//	theme, ok, err := settings.Get[string](r, "settings:theme") // Reads the store...
+//	theme, ok, err = settings.Get[string](r, "settings:theme")  // Returns the remembered value...
+//
+// Writing or forgetting a key through c, or through any memo of c, forgets
+// the remembered value, so a request always reads its own writes, and
+// [Cache.Flush] forgets every value. Another process's writes reach the
+// next request. Reading through the memo panics when ctx doesn't carry an
+// application, as the package's functions do.
+func (c *Cache) Memo() *Cache {
+	return &Cache{store: c.store, prefix: c.prefix, root: c.root, memo: true}
 }
 
 // Store returns the store the cache keeps its values in.
@@ -99,7 +139,7 @@ func (c *Cache) Store() Store {
 // value. A value that doesn't decode as a T is an error.
 func (c *Cache) Get[T any](ctx context.Context, key string) (T, bool, error) {
 	var value T
-	raw, err := c.ops().Get(ctx, c.prefix+key)
+	raw, err := c.read(ctx, key)
 	if err != nil || raw == nil {
 		return value, false, err
 	}
@@ -117,24 +157,9 @@ func (c *Cache) Get[T any](ctx context.Context, key string) (T, bool, error) {
 //
 // A value that doesn't decode as a T is an error.
 func (c *Cache) Many[T any](ctx context.Context, keys ...string) (map[string]T, error) {
-	prefixed := make([]string, len(keys))
-	for i, key := range keys {
-		prefixed[i] = c.prefix + key
-	}
-	raws := make([][]byte, len(keys))
-	if many, ok := c.store.(ManyStore); ok {
-		var err error
-		if raws, err = many.GetMany(ctx, prefixed); err != nil {
-			return nil, err
-		}
-	} else {
-		for i, key := range prefixed {
-			raw, err := c.ops().Get(ctx, key)
-			if err != nil {
-				return nil, err
-			}
-			raws[i] = raw
-		}
+	raws, err := c.readMany(ctx, keys)
+	if err != nil {
+		return nil, err
 	}
 
 	values := make(map[string]T, len(keys))
@@ -152,9 +177,63 @@ func (c *Cache) Many[T any](ctx context.Context, keys ...string) (map[string]T, 
 	return values, nil
 }
 
+// readMany returns the keys' values in the order of keys, with nil for
+// each key without one, from the memo when c has one, and in one round
+// trip when the store is a [ManyStore].
+func (c *Cache) readMany(ctx context.Context, keys []string) ([][]byte, error) {
+	raws := make([][]byte, len(keys))
+	var memos *Memos
+	missing := make([]int, 0, len(keys))
+	for i, key := range keys {
+		if c.memo {
+			if memos == nil {
+				memos = memosOf(ctx)
+			}
+			if raw, ok := memos.get(c.root, key); ok {
+				raws[i] = raw
+				continue
+			}
+		}
+		missing = append(missing, i)
+	}
+	if len(missing) == 0 {
+		return raws, nil
+	}
+
+	if many, ok := c.store.(ManyStore); ok {
+		prefixed := make([]string, len(missing))
+		for j, i := range missing {
+			prefixed[j] = c.prefix + keys[i]
+		}
+		read, err := many.GetMany(ctx, prefixed)
+		if err != nil {
+			return nil, err
+		}
+		for j, i := range missing {
+			raws[i] = read[j]
+		}
+	} else {
+		for _, i := range missing {
+			raw, err := c.ops().Get(ctx, c.prefix+keys[i])
+			if err != nil {
+				return nil, err
+			}
+			raws[i] = raw
+		}
+	}
+	if memos != nil {
+		for _, i := range missing {
+			memos.put(c.root, keys[i], raws[i])
+		}
+	}
+
+	return raws, nil
+}
+
 // PutMany stores each value under its key for ttl. A ttl of zero or less
 // removes the keys.
 func (c *Cache) PutMany(ctx context.Context, values map[string]any, ttl time.Duration) error {
+	defer c.forgetMemo(ctx, slices.Collect(maps.Keys(values))...)
 	raws := make(map[string][]byte, len(values))
 	for key, value := range values {
 		if ttl <= 0 {
@@ -197,7 +276,7 @@ func (c *Cache) Pull[T any](ctx context.Context, key string) (T, bool, error) {
 
 // Has reports whether the key has a value.
 func (c *Cache) Has(ctx context.Context, key string) (bool, error) {
-	raw, err := c.ops().Get(ctx, c.prefix+key)
+	raw, err := c.read(ctx, key)
 
 	return raw != nil, err
 }
@@ -211,6 +290,7 @@ func (c *Cache) Put(ctx context.Context, key string, value any, ttl time.Duratio
 	if err != nil {
 		return err
 	}
+	defer c.forgetMemo(ctx, key)
 
 	return c.ops().Put(ctx, c.prefix+key, raw, ttl)
 }
@@ -240,6 +320,7 @@ func (c *Cache) CompareAndSwap(ctx context.Context, key string, old, value any, 
 	if err != nil {
 		return false, err
 	}
+	defer c.forgetMemo(ctx, key)
 
 	return c.ops().CompareAndSwap(ctx, c.prefix+key, oldRaw, raw, ttl)
 }
@@ -257,6 +338,7 @@ func (c *Cache) Touch(ctx context.Context, key string, ttl time.Duration) (bool,
 		return true, c.Forget(ctx, key)
 	}
 
+	defer c.forgetMemo(ctx, key)
 	for {
 		raw, err := c.ops().Get(ctx, c.prefix+key)
 		if err != nil || raw == nil {
@@ -278,6 +360,8 @@ func (c *Cache) Touch(ctx context.Context, key string, ttl time.Duration) (bool,
 // returns the new value. Pass a negative by to subtract. It reports false,
 // and changes nothing, when the key has no value.
 func (c *Cache) Increment(ctx context.Context, key string, by int64) (int64, bool, error) {
+	defer c.forgetMemo(ctx, key)
+
 	return c.ops().Increment(ctx, c.prefix+key, by)
 }
 
@@ -310,7 +394,7 @@ func (c *Cache) IncrementOrAdd(ctx context.Context, key string, by int64, ttl ti
 // When several requests miss at once, each of them calls fn. When the work
 // must happen once, take a [Cache.Lock].
 func (c *Cache) Remember[T any](ctx context.Context, key string, ttl time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
-	raw, err := c.ops().Get(ctx, c.prefix+key)
+	raw, err := c.read(ctx, key)
 	if err != nil {
 		var zero T
 		return zero, err
@@ -350,7 +434,7 @@ func (c *Cache) Flexible[T any](ctx context.Context, key string, fresh, stale ti
 	}
 
 	if found {
-		raw, err := c.ops().Get(ctx, c.prefix+key)
+		raw, err := c.read(ctx, key)
 		if err != nil {
 			var zero T
 			return zero, err
@@ -420,12 +504,28 @@ func flexibleCreated(key string) string {
 
 // Forget removes the key.
 func (c *Cache) Forget(ctx context.Context, key string) error {
+	defer c.forgetMemo(ctx, key)
+
 	return c.ops().Forget(ctx, c.prefix+key)
 }
 
 // Flush removes every value in the store, whatever its prefix.
 func (c *Cache) Flush(ctx context.Context) error {
+	defer c.forgetMemo(ctx)
+
 	return c.ops().Flush(ctx)
+}
+
+// Prune removes the store's expired values and locks now, when the store
+// is a [PruningStore]. The database store also prunes on its own about once
+// an hour, and other stores expire values as they go, so Prune is for when
+// you want the rows gone at once, as cache:prune does.
+func (c *Cache) Prune(ctx context.Context) error {
+	if pruning, ok := c.store.(PruningStore); ok {
+		return pruning.Prune(ctx)
+	}
+
+	return nil
 }
 
 func encode(key string, value any) ([]byte, error) {
@@ -519,9 +619,38 @@ func (l *AtomicLock) Block(ctx context.Context, wait time.Duration) error {
 //	}
 //
 // A restored lock has no lifetime, so Refresh fails for it, as
-// [AtomicLock.Acquire] does.
+// [AtomicLock.Acquire] does. Refresh a restored lock with
+// [AtomicLock.RefreshFor].
 func (l *AtomicLock) Refresh(ctx context.Context) (bool, error) {
 	return l.Acquire(ctx)
+}
+
+// RefreshFor extends the lock to ttl from now, as [AtomicLock.Refresh]
+// extends it by its own lifetime. A restored lock refreshes with it:
+//
+//	refreshed, err := cache.RestoreLock(ctx, "processing", owner).RefreshFor(ctx, time.Minute)
+//
+// RefreshFor panics when ttl isn't positive, as [Cache.Lock] does.
+func (l *AtomicLock) RefreshFor(ctx context.Context, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		panic(fmt.Sprintf("cache: the lock %s needs a positive lifetime, but it was given %s", l.name, ttl))
+	}
+
+	return l.cache.store.AcquireLock(ctx, l.cache.prefix+l.name, l.owner, ttl)
+}
+
+// IsLocked reports whether anyone holds the lock.
+func (l *AtomicLock) IsLocked(ctx context.Context) (bool, error) {
+	owner, err := l.cache.store.LockOwner(ctx, l.cache.prefix+l.name)
+
+	return owner != "", err
+}
+
+// IsOwned reports whether this owner holds the lock.
+func (l *AtomicLock) IsOwned(ctx context.Context) (bool, error) {
+	owner, err := l.cache.store.LockOwner(ctx, l.cache.prefix+l.name)
+
+	return owner != "" && owner == l.owner, err
 }
 
 // Release releases the lock when this owner holds it, and reports whether

@@ -34,6 +34,7 @@ func (a *App) commands(program string) []Command {
 		&routeListCommand{app: a},
 		&keyGenerateCommand{app: a},
 		&cacheClearCommand{app: a},
+		&cachePruneCommand{app: a},
 		&migrateCommand{app: a},
 		&migrateCommand{app: a, fresh: true},
 		&migrateStatusCommand{app: a},
@@ -179,8 +180,27 @@ type cacheClearCommand struct{ app *App }
 func (*cacheClearCommand) Name() string        { return "cache:clear" }
 func (*cacheClearCommand) Description() string { return "Clear the application cache" }
 
+func (*cacheClearCommand) Arguments() []Argument {
+	return []Argument{{Name: "STORE", Description: "The cache store to clear; omit it to clear the CACHE_STORE store"}}
+}
+
 func (cmd *cacheClearCommand) Run(ctx context.Context, c *console.Console) error {
 	return cmd.app.clearCache(ctx, c)
+}
+
+type cachePruneCommand struct{ app *App }
+
+func (*cachePruneCommand) Name() string { return "cache:prune" }
+func (*cachePruneCommand) Description() string {
+	return "Remove expired values and locks from the cache"
+}
+
+func (*cachePruneCommand) Arguments() []Argument {
+	return []Argument{{Name: "STORE", Description: "The cache store to prune; omit it to prune the CACHE_STORE store"}}
+}
+
+func (cmd *cachePruneCommand) Run(ctx context.Context, c *console.Console) error {
+	return cmd.app.pruneCache(ctx, c)
 }
 
 // routeFilter is what route:list's options keep. Empty fields keep every
@@ -386,14 +406,49 @@ func (a *App) generateKey(c *console.Console, show, force bool) error {
 }
 
 func (a *App) clearCache(ctx context.Context, c *console.Console) error {
-	if err := a.kernel.Cache.Flush(ctx); err != nil {
+	store, err := a.commandCache(c.Args)
+	if err != nil {
+		return err
+	}
+	if err := store.Flush(ctx); err != nil {
 		return err
 	}
 
-	if _, ok := a.kernel.Cache.Store().(*cache.MemoryStore); ok {
+	if _, ok := store.Store().(*cache.MemoryStore); ok {
 		c.Warn("The `memory` cache store only reaches this process, so other processes keep their entries.")
 	}
-	c.Success("Cache cleared.")
+	if len(c.Args) == 0 {
+		c.Success("Cache cleared.")
+	} else {
+		c.Success("Cache store `" + c.Args[0] + "` cleared.")
+	}
 
 	return nil
+}
+
+func (a *App) pruneCache(ctx context.Context, c *console.Console) error {
+	store, err := a.commandCache(c.Args)
+	if err != nil {
+		return err
+	}
+	if _, ok := store.Store().(cache.PruningStore); !ok {
+		c.Info("The cache store expires its values itself, so there's nothing to prune.")
+		return nil
+	}
+	if err := store.Prune(ctx); err != nil {
+		return err
+	}
+	c.Success("Expired cache values pruned.")
+
+	return nil
+}
+
+// commandCache returns the cache store that a cache command's arguments
+// name, or the application's cache without one.
+func (a *App) commandCache(args []string) (*cache.Cache, error) {
+	if len(args) == 0 {
+		return a.kernel.Cache, nil
+	}
+
+	return a.kernel.NamedCache(args[0])
 }
