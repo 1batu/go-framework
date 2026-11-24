@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 
@@ -380,22 +381,29 @@ func parameter(part string) (string, kind) {
 		return "", literal
 	}
 
-	name := part[1 : len(part)-1]
-	if name, ok := strings.CutSuffix(name, "?"); ok {
-		return name, optional
+	name, k := part[1:len(part)-1], required
+	if trimmed, ok := strings.CutSuffix(name, "?"); ok {
+		name, k = trimmed, optional
+	} else if trimmed, ok := strings.CutSuffix(name, "..."); ok {
+		name, k = trimmed, wildcard
 	}
-	if name, ok := strings.CutSuffix(name, "..."); ok {
-		return name, wildcard
-	}
+	// A field, as slug in {post:slug}, doesn't change the parameter's name.
+	name, _, _ = strings.Cut(name, ":")
 
-	return name, required
+	return name, k
 }
 
 func hasParameter(pattern, name string) bool {
-	return strings.Contains(pattern, "{"+name+"}") ||
-		strings.Contains(pattern, "{"+name+"?}") ||
-		strings.Contains(pattern, "{"+name+"...}")
+	for _, part := range placeholders.FindAllString(pattern, -1) {
+		if found, _ := parameter(part); found == name {
+			return true
+		}
+	}
+
+	return false
 }
+
+var placeholders = regexp.MustCompile(`\{[^{}]*\}`)
 
 // addQuery adds a value to the query string, repeating a slice's items
 // under key[]. A slice type with a String method, such as net.IP, is one

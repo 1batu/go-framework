@@ -619,3 +619,134 @@ func TestEveryProblemIsReportedWhenTheHandlerIsBuilt(t *testing.T) {
 		}
 	}
 }
+
+func TestConstraintsAnswerValuesThatDontFitWithA404(t *testing.T) {
+	ran := 0
+	counted := web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		ran++
+
+		return next(r)
+	})
+	client := serve(t, func(route *routing.Router) {
+		route.Middleware(counted).Get("/users/{user}", say("user", "user")).Where("user", routing.Number)
+		route.Get("/categories/{category}", say("category", "category")).Where("category", routing.In("movies", "songs"))
+		route.Get("/posts/{slug}", say("post", "slug")).Where("slug", routing.Matches(`[a-z0-9-]+`))
+		route.Get("/archive/{year?}", say("archive", "year")).Where("year", routing.Number)
+		route.Get("/orders/{order}", say("order", "order")).Where("order", routing.UUID)
+		route.Get("/jobs/{job}", say("job", "job")).Where("job", routing.ULID)
+		route.Get("/names/{name}", say("name", "name")).Where("name", routing.Alpha)
+		route.Get("/codes/{code}", say("code", "code")).Where("code", routing.AlphaNumeric)
+
+		ids := route.Where("id", routing.Number)
+		ids.Get("/teams/{id}", say("team", "id"))
+		ids.Get("/teams/{id}/members/{member}", say("member", "id", "member"))
+		ids.Get("/tags/{id}", say("tag", "id")).Where("id", routing.Alpha)
+		route.Domain("{account}.example.com").Where("account", routing.Alpha).Get("/", say("account", "account"))
+	})
+
+	client.Get("/users/42").AssertOK().AssertSee("user user=42")
+	client.Get("/users/taylor").AssertNotFound()
+	if ran != 1 {
+		t.Errorf("the route's middleware ran %d times, want 1: a value that doesn't fit stops before it", ran)
+	}
+
+	client.Get("/categories/songs").AssertSee("category category=songs")
+	client.Get("/categories/podcasts").AssertNotFound()
+	client.Get("/posts/hello-world").AssertSee("post slug=hello-world")
+	client.Get("/posts/Hello").AssertNotFound()
+	client.Get("/posts/a-b%0A").AssertNotFound()
+	client.Get("/archive").AssertSee("archive year=")
+	client.Get("/archive/2026").AssertSee("archive year=2026")
+	client.Get("/archive/last").AssertNotFound()
+	client.Get("/orders/9B1DEB4D-3b7d-4bad-9bdd-2b0d7b3dcb6d").AssertOK()
+	client.Get("/orders/9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d").AssertNotFound()
+	client.Get("/jobs/01ARZ3NDEKTSV4RRFFQ69G5FAV").AssertOK()
+	client.Get("/jobs/81ARZ3NDEKTSV4RRFFQ69G5FAV").AssertNotFound()
+	client.Get("/jobs/01ARZ3NDEKTSV4RRFFQ69G5FAU").AssertNotFound()
+	client.Get("/names/taylor").AssertOK()
+	client.Get("/names/taylor2").AssertNotFound()
+	client.Get("/codes/abc123").AssertOK()
+	client.Get("/codes/abc-123").AssertNotFound()
+
+	client.Get("/teams/7").AssertSee("team id=7")
+	client.Get("/teams/seven").AssertNotFound()
+	client.Get("/teams/7/members/taylor").AssertSee("member id=7 member=taylor")
+	client.Get("/tags/go").AssertSee("tag id=go")
+	client.Get("/tags/7").AssertNotFound()
+
+	on := func(host string) *webtest.Response {
+		request, _ := http.NewRequest(http.MethodGet, "http://"+host+"/", nil)
+
+		return client.Do(request)
+	}
+	on("acme.example.com").AssertSee("account account=acme")
+	on("acme1.example.com").AssertNotFound()
+}
+
+func TestAConstraintOnAMissingParameterStopsTheApplication(t *testing.T) {
+	router := routing.New()
+	router.Get("/users/{user}", say("user")).Where("id", routing.Number)
+	router.Where("team", routing.Number).Get("/fine", say("fine"))
+
+	_, err := router.Handler()
+	if err == nil || !strings.Contains(err.Error(), `GET /users/{user}: it restricts the parameter "id", but the route has no such parameter`) {
+		t.Fatalf("Handler() = %v, want the missing parameter named", err)
+	}
+	if strings.Contains(err.Error(), "/fine") {
+		t.Errorf("a router's constraint on a parameter a route lacks is an error: %v", err)
+	}
+}
+
+func TestMatchesPanicsOnAnExpressionThatDoesntCompile(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("Matches(`[`) didn't panic")
+		}
+	}()
+
+	routing.Matches(`[`)
+}
+
+func TestAParameterMayNameTheFieldItFindsItsModelBy(t *testing.T) {
+	var seen web.Route
+	router := routing.New()
+	router.Get("/posts/{post:slug}/comments/{comment}", func(r *web.Request) *web.Response {
+		seen = r.Route()
+
+		return web.Text("post=" + r.PathValue("post") + " comment=" + r.PathValue("comment"))
+	}).Name("posts.comments.show").Where("post", routing.Matches(`[a-z-]+`))
+	router.Redirect("/p/{post:slug}", "/posts/{post}/comments/1")
+	handler, err := router.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := webtest.New(t, kernel(handler, router))
+
+	client.Get("/posts/hello-world/comments/7").AssertSee("post=hello-world comment=7")
+	if diff := cmp.Diff(map[string]string{"post": "slug"}, seen.Fields); diff != "" {
+		t.Errorf("Route().Fields (-want +got):\n%s", diff)
+	}
+	if seen.URI != "/posts/{post:slug}/comments/{comment}" {
+		t.Errorf("Route().URI = %q", seen.URI)
+	}
+	client.Get("/posts/Hello/comments/7").AssertNotFound()
+	client.WithoutRedirects().Get("/p/hello").AssertHeader("Location", "/posts/hello/comments/1")
+
+	generator := &urls.Generator{Root: "http://example.com", Lookup: router.Lookup}
+	link, err := generator.Route("posts.comments.show", "post", "hello-world", "comment", 7, "sort", "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "http://example.com/posts/hello-world/comments/7?sort=new"; link != want {
+		t.Errorf("Route = %q, want %q", link, want)
+	}
+}
+
+func TestAFieldOnAWildcardIsAnError(t *testing.T) {
+	router := routing.New()
+	router.Get("/files/{path:name...}", say("file"))
+
+	if _, err := router.Handler(); err == nil || !strings.Contains(err.Error(), "{name:field}") {
+		t.Errorf("Handler() = %v, want the parameter syntax explained", err)
+	}
+}

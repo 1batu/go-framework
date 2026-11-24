@@ -75,6 +75,7 @@ type scope struct {
 	heads      []head.Head
 	limits     web.Limits
 	timeout    time.Duration
+	wheres     map[string]Constraint
 }
 
 // New returns a router with no routes.
@@ -344,6 +345,9 @@ type Route struct {
 	raw      bool
 	redirect string
 	at       string
+	// own names the parameters that [Route.Where] restricted, which the
+	// route must have.
+	own []string
 }
 
 // Name names the route, after its router's name prefix, so URLs can be
@@ -417,6 +421,7 @@ func (route *Route) info() web.Route {
 		Handler:    route.action,
 		Middleware: route.stack().Names(),
 		Standard:   route.raw,
+		Fields:     fields(route.uri),
 	}
 }
 

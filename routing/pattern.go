@@ -32,6 +32,13 @@ func expand(uri string) (paths, params []string, err error) {
 			return nil, nil, err
 		}
 
+		switch kind {
+		case parameter:
+			segments[i] = "{" + name + "}"
+		case wildcard:
+			segments[i] = "{" + name + "...}"
+		}
+
 		switch {
 		case kind == optional:
 			required = min(required, i)
@@ -86,12 +93,29 @@ func parseSegment(segment string) (name string, k kind, err error) {
 	} else if trimmed, ok := strings.CutSuffix(name, "..."); ok {
 		name, k = trimmed, wildcard
 	}
-	if !identifier.MatchString(name) {
-		return "", literal, fmt.Errorf("%q isn't a parameter: write {name}, {name?}, or {name...}, where name has letters, digits, and underscores", segment)
+	name, field, hasField := strings.Cut(name, ":")
+	if !identifier.MatchString(name) || hasField && (k == wildcard || !identifier.MatchString(field)) {
+		return "", literal, fmt.Errorf("%q isn't a parameter: write {name}, {name?}, {name...}, or {name:field}, where name and field have letters, digits, and underscores", segment)
 	}
 
 	return name, k, nil
 }
+
+// fields returns the field each parameter of uri names after a colon, as
+// slug in {post:slug}, or nil when none does.
+func fields(uri string) map[string]string {
+	var named map[string]string
+	for _, groups := range fieldPlaceholder.FindAllStringSubmatch(uri, -1) {
+		if named == nil {
+			named = map[string]string{}
+		}
+		named[groups[1]] = groups[2]
+	}
+
+	return named
+}
+
+var fieldPlaceholder = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*):([A-Za-z_][A-Za-z0-9_]*)\??\}`)
 
 // A domain is a host pattern, such as {account}.example.com.
 type domain struct {
@@ -162,7 +186,7 @@ func isHostLabel(label string) bool {
 	return true
 }
 
-var placeholder = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(\?|\.\.\.)?\}`)
+var placeholder = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)(?::[A-Za-z_][A-Za-z0-9_]*)?(\?|\.\.\.)?\}`)
 
 // destination fills a redirect's destination with the request's parameters.
 // An optional parameter the request left out takes its segment's slash with

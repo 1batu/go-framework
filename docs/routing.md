@@ -303,31 +303,47 @@ A request for `/files/reports/2026/summary.pdf` reaches this route, and `r.PathV
 <a name="restricting-parameter-values"></a>
 ### Restricting parameter values
 
-A parameter matches any text in its segment, so your handler decides which values it accepts. For example, a store may sell only movies, songs, and paintings. Answer any other category with a `404`, as you would for a missing page:
+A parameter matches any text in its segment, but many routes only make sense for some values. For example, a user's ID is a number, so `/users/taylor` should be a `404` rather than reach your handler. Chain `Where` onto the route with the parameter's name and a constraint from the `routing` package:
 
 ```go
-package categories
+import "github.com/laravel/go-framework/routing"
 
-import (
-	"net/http"
-	"slices"
-
-	"github.com/laravel/go-framework/web"
-)
-
-var known = []string{"movies", "songs", "paintings"}
-
-func Show(r *web.Request) *web.Response {
-	category := r.PathValue("category")
-	if !slices.Contains(known, category) {
-		return web.Abort(http.StatusNotFound)
-	}
-
-	// ...
-}
+route.Get("/users/{user}", users.Show).Where("user", routing.Number)
 ```
 
-With this handler on `/categories/{category}`, `/categories/songs` reaches the store's songs and `/categories/podcasts` is a `404`. You rarely need a check like this for numbers or models, because `r.PathInt` and `model.FromRoute` already respond with a `404` when the value doesn't fit.
+A request whose parameter doesn't fit gets a `404`, before the route's middleware and handler run. An optional parameter that the request leaves out isn't checked. These are the constraints the `routing` package provides:
+
+| Constraint | Accepts |
+| --- | --- |
+| `routing.Number` | Digits, such as `42` |
+| `routing.Alpha` | Letters, such as `taylor` |
+| `routing.AlphaNumeric` | Letters and digits, such as `abc123` |
+| `routing.UUID` | A UUID, such as `9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d` |
+| `routing.ULID` | A ULID, such as `01ARZ3NDEKTSV4RRFFQ69G5FAV` |
+| `routing.In(values...)` | Only the values you list |
+| `routing.Matches(pattern)` | Text that the regular expression matches as a whole |
+
+For example, a store may sell only movies, songs, and paintings, and its posts may have slugs of lowercase letters, digits, and dashes:
+
+```go
+route.Get("/categories/{category}", categories.Show).
+	Where("category", routing.In("movies", "songs", "paintings"))
+
+route.Get("/posts/{slug}", posts.Show).Where("slug", routing.Matches(`[a-z0-9-]+`))
+```
+
+With these routes, `/categories/songs` reaches the store's songs and `/categories/podcasts` is a `404`. A constraint is a `func(string) bool`, so you may also pass a function of your own.
+
+If many routes share a parameter, such as an `id` in every admin route, call `Where` on the router instead. The routes you register on the router it returns restrict the parameter, and routes without the parameter are unaffected. A route's own `Where` replaces the router's for the same parameter:
+
+```go
+admin := route.Prefix("/admin").Where("id", routing.Number)
+
+admin.Get("/users/{id}", adminusers.Show)
+admin.Get("/teams/{id}", adminteams.Show)
+```
+
+`Where` restricts a [domain](#domain-routing) parameter too, such as the `{account}` in `{account}.example.com`. If a route restricts a parameter it doesn't have, such as after you rename `{user}` to `{member}`, your application refuses to start and names the route.
 
 <a name="models-in-route-parameters"></a>
 ### Models in route parameters
