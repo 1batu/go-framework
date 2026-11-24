@@ -337,6 +337,7 @@ func New(options Options) (*App, error) {
 	cacheConn, cacheConnErr := storeConnection(conn, connections, "DB_CACHE_CONNECTION", cfg.Cache.Connection)
 	redisConnections := redis.New(cfg.Redis)
 	appCache, cacheErr := cacheStore(cfg, cacheConn, redisConnections, packages.cacheStores, options.Cache)
+	namedCache := namedCaches(cfg, cacheConn, redisConnections, packages.cacheStores, appCache)
 	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
 	m, sessionsErr := newMiddleware(cfg, sessionConn, redisConnections, packages.sessionStores, packages.middleware, options.Middleware)
 	featureConn, featureConnErr := storeConnection(conn, connections, "DB_FEATURE_CONNECTION", cfg.Features.Connection)
@@ -413,7 +414,7 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, namedCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
 	namespaces := viewNamespaces(packages.views)
 	appViews, viewsErr := newViews(cfg, namespaces, packages.viewFuncs, options)
@@ -462,7 +463,7 @@ func New(options Options) (*App, error) {
 			Events:      events,
 			Redis:       redisConnections,
 			Cache:       appCache,
-			NamedCache:  namedCaches(cfg, cacheConn, redisConnections, packages.cacheStores, appCache),
+			NamedCache:  namedCache,
 
 			Features:  appFeatures,
 			Broadcast: broadcaster,

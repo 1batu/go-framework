@@ -98,19 +98,22 @@ func (o Options) backoff(attempt int) time.Duration {
 // [Delete], or [Fail] in place of running it:
 //
 //	func MailRateLimit(ctx context.Context, next func(ctx context.Context) error) error {
-//		_, err := rate.Attempt(ctx, "mail", rate.PerSecond(14))
-//		if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
-//			return queue.Release(tooMany.RetryAfter)
-//		}
-//		if err != nil {
+//		if _, err := rate.Attempt(ctx, "mail", rate.PerSecond(14)); err != nil {
 //			return err
 //		}
 //
 //		return next(ctx)
 //	}
 //
-// A job lists its middleware in a method Middleware() []queue.Middleware.
-// They run in that order, the first outermost.
+// A job lists its middleware in a method Middleware() []queue.Middleware,
+// which the worker calls on the job it read from the queue. They run in
+// that order, the first outermost.
+//
+// When a job or its middleware returns a *rate.TooManyAttempts, or another
+// error that responds with 429 Too Many Requests and a Retry-After header,
+// the worker releases the job until the limit allows it, as [Release]
+// would. It fails the job for good when that wait runs past the job's
+// RetryFor.
 type Middleware func(ctx context.Context, next func(ctx context.Context) error) error
 
 // A definition is a job or callback type that the queue may store: how to

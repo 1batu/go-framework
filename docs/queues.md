@@ -164,7 +164,7 @@ If your application runs on AWS, you may keep jobs in [Amazon SQS](https://aws.a
 | `SQS_SUFFIX` | Appended to every queue's name, such as `-production` | None |
 | `SQS_QUEUE` | The connection's default queue | `default` |
 | `AWS_ENDPOINT_URL_SQS` | Another SQS endpoint, such as a local emulator's | AWS's endpoint for the region |
-| `SQS_OVERFLOW_ENABLED` | Whether [payloads too large for SQS](#large-payloads) go into your cache | Off |
+| `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE` | Whether [payloads too large for SQS](#large-payloads) go into your cache, and the cache store they go into | Off, in your default cache store |
 
 Each queue name is an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Laravel doesn't create SQS queues, so create them in AWS first. To have an idle worker wait for jobs on a long poll, set each queue's receive message wait time in AWS, up to 20 seconds.
 
@@ -206,14 +206,14 @@ A FIFO queue can't delay a job, so dispatch delayed jobs to a standard queue. Ot
 <a name="large-payloads"></a>
 #### Large payloads
 
-An SQS message holds at most 1 MiB, and dispatching a larger job fails. To dispatch larger jobs, set `SQS_OVERFLOW_ENABLED=true`. Laravel then keeps each payload that's too large for SQS in your application's [cache](cache.md), and the worker reads the payload from there. Use a cache store that every process shares, such as `database`.
+An SQS message holds at most 1 MiB, and dispatching a larger job fails. To dispatch larger jobs, set `SQS_OVERFLOW_ENABLED=true`. Laravel then keeps each payload that's too large for SQS in your application's [cache](cache.md), and the worker reads the payload from there. Use a cache store that every process shares, such as `database`. If your default cache store is one that only one process sees, such as `memory`, set `SQS_OVERFLOW_STORE` to the name of a shared store, such as `SQS_OVERFLOW_STORE=redis`.
 
 <a name="laravel-cloud"></a>
 ### Laravel Cloud
 
 On [Laravel Cloud](https://cloud.laravel.com), managed queues give you queues that scale with your jobs, without SQS queues or credentials of your own to set up. An application with managed queues gets a `cloud` connection with no configuration. Set `QUEUE_CONNECTION=cloud` to use it for every job.
 
-Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). The Laravel Cloud dashboard shows each job's progress. It also keeps the jobs that fail for good, in place of your `failed_jobs` table, so you retry and delete those jobs from the dashboard.
+Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). You may turn on large payloads in Laravel Cloud's queue settings, or with `CLOUD_QUEUE_OVERFLOW_ENABLED=true`, and choose their cache store with `CLOUD_QUEUE_OVERFLOW_STORE`. The Laravel Cloud dashboard shows each job's progress. It also keeps the jobs that fail for good, in place of your `failed_jobs` table, so you retry and delete those jobs from the dashboard.
 
 <a name="creating-jobs"></a>
 ## Creating jobs
@@ -594,7 +594,7 @@ func (j ProcessPodcast) Handle(ctx context.Context) error {
 - `queue.Delete()` removes the job without running it again.
 - `queue.Fail(err)` fails the job for good with `err`, without retrying it.
 
-Any other error fails the run, and the worker retries the job if its options allow.
+Any other error fails the run, and the worker retries the job if its options allow. The one exception is a [rate limit](rate-limiting.md#outside-a-request)'s `*rate.TooManyAttempts`: the worker puts the job back on its queue until the limit allows another attempt, as `queue.Release` would. If the wait would run past the job's `RetryFor`, the job fails for good instead.
 
 <a name="handling-failures"></a>
 ### Handling failures
@@ -617,7 +617,7 @@ func (j ProcessPodcast) Failed(ctx context.Context, err error) error {
 
 Some checks apply to many jobs, such as staying within your mail provider's sending limit, or skipping work for a user who never verified their email address. Rather than repeat the check in each `Handle`, you may write it once as job middleware, which wraps code around a job's `Handle`.
 
-A `queue.Middleware` is a function that takes the run's context and a `next` function, which runs the rest of the job. For example, this middleware [rate limits](rate-limiting.md#outside-a-request) the jobs that send mail to 14 a second across every worker. A job over the limit goes back on the queue until the limit allows it:
+A `queue.Middleware` is a function that takes the run's context and a `next` function, which runs the rest of the job. For example, this middleware [rate limits](rate-limiting.md#outside-a-request) the jobs that send mail to 14 a second across every worker. When a job is over the limit, `rate.Attempt` returns a `*rate.TooManyAttempts`, and the worker puts the job back on its queue until the limit allows it:
 
 ```go
 // jobs/middleware.go
@@ -625,18 +625,12 @@ package jobs
 
 import (
 	"context"
-	"errors"
 
-	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/rate"
 )
 
 func MailRateLimit(ctx context.Context, next func(ctx context.Context) error) error {
-	_, err := rate.Attempt(ctx, "mail", rate.PerSecond(14))
-	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
-		return queue.Release(tooMany.RetryAfter)
-	}
-	if err != nil {
+	if _, err := rate.Attempt(ctx, "mail", rate.PerSecond(14)); err != nil {
 		return err
 	}
 
@@ -644,21 +638,57 @@ func MailRateLimit(ctx context.Context, next func(ctx context.Context) error) er
 }
 ```
 
-To give a job middleware, add a `Middleware` method that lists the middleware. In this example, `SkipUnverifiedUsers` is another middleware of your own, which skips the newsletter for a user who hasn't verified their email address:
+Each release counts toward the job's `Tries`, so give a rate-limited job a `RetryFor` instead, as [Limiting errors](#limiting-errors) shows.
+
+Sometimes a middleware needs data from the job it wraps, such as the ID of the user that a newsletter goes to. Write a function that takes the data and returns a `queue.Middleware`. For example, `SkipUnverifiedUsers` deletes the job when the user hasn't verified their email address:
+
+```go
+func SkipUnverifiedUsers(userID int64) queue.Middleware {
+	return func(ctx context.Context, next func(ctx context.Context) error) error {
+		user, err := model.Find[models.User](ctx, userID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return queue.Delete()
+		case err != nil:
+			return err
+		case user.EmailVerifiedAt == nil:
+			return queue.Delete()
+		}
+
+		return next(ctx)
+	}
+}
+```
+
+To give a job middleware, add a `Middleware` method that lists the middleware. The worker calls the method on the job it read from the queue, so the method may pass the job's fields to the middleware:
 
 ```go
 type SendNewsletter struct {
 	UserID int64
 }
 
-func (SendNewsletter) Middleware() []queue.Middleware {
-	return []queue.Middleware{SkipUnverifiedUsers, MailRateLimit}
+func (j SendNewsletter) Middleware() []queue.Middleware {
+	return []queue.Middleware{SkipUnverifiedUsers(j.UserID), MailRateLimit}
 }
 ```
 
-The middleware run in the order you list them, so `SkipUnverifiedUsers` runs first and wraps `MailRateLimit`, which wraps `Handle`. The job's `Timeout` covers its middleware and `Handle` together.
+The middleware run in the order you list them, so `SkipUnverifiedUsers` runs first and wraps `MailRateLimit`, which wraps `Handle`. The job's `Timeout` covers its middleware and `Handle` together, and the middleware run wherever the job runs, including on the `sync` connection, with `DispatchSync`, and in [tests](#testing-a-job).
 
-Each middleware runs with the job's `ctx`, so a middleware reaches the application as `Handle` does. A middleware may also return `queue.Delete()` or `queue.Fail(err)` instead of calling `next`, and it may handle the error that `next` returns, such as by releasing the job instead of failing it.
+Each middleware runs with the job's `ctx`, so a middleware reaches the application as `Handle` does. A middleware may also handle the error that `next` returns. For example, this middleware puts a job back on its queue for a minute when its `Handle` fails, in place of failing the run:
+
+```go
+func ReleaseOnError(ctx context.Context, next func(ctx context.Context) error) error {
+	if err := next(ctx); err != nil {
+		slog.WarnContext(ctx, "Releasing the job after an error.", "error", err)
+
+		return queue.Release(time.Minute)
+	}
+
+	return nil
+}
+```
+
+Because `Middleware` returns a slice, you may build the list as you would any other slice. To add a middleware only for some jobs, append it in an `if`. To share a list among several jobs, return it from a function of your own, such as `func Mail() []queue.Middleware { return []queue.Middleware{MailRateLimit, ReleaseOnError} }`, and call that function from each job's `Middleware` method.
 
 <a name="job-chains"></a>
 ## Job chains
@@ -686,7 +716,18 @@ func Publish(r *web.Request) *web.Response {
 }
 ```
 
-When you only know a chain's jobs at runtime, you may build the chain in steps, because the chain's `Then` method adds jobs to its end. Each job uses its own [options](#job-options), so the worker retries a failed job as its options allow before the chain continues.
+When you only know a chain's jobs at runtime, you may build the chain in steps. The chain's `Then` method returns a copy of the chain with more jobs at its end. For example, this handler adds a transcript step only when the form asks for one:
+
+```go
+chain := queue.NewChain(jobs.ProcessPodcast{PodcastID: id})
+if r.Bool("transcribe") {
+	chain = chain.Then(jobs.TranscribePodcast{PodcastID: id})
+}
+
+_, err := chain.Then(jobs.ReleasePodcast{PodcastID: id}).Dispatch(r)
+```
+
+Each job uses its own [options](#job-options), so the worker retries a failed job as its options allow before the chain continues. A job that [releases itself](#releasing-deleting-and-failing) holds the chain back until it succeeds, and a job that deletes itself lets the chain continue. A job deleted because [a model's row is gone](#models-in-jobs) ends the chain.
 
 To choose where the chain goes, start it with `queue.OnConnection` or `queue.OnQueue`, as in `queue.OnQueue("podcasts").Chain(...)`. The connection and queue apply to every job in the chain, and a `Delay` applies to the first job.
 
@@ -1064,6 +1105,15 @@ func ReportFailedJob(ctx context.Context, e queue.JobFailed) error {
 ```
 
 Register the listener in `listeners.All` with `laravel.Listen(ReportFailedJob)`. Nothing waits for these listeners, so the worker logs their errors. Jobs on the `sync` connection run without a worker, so they dispatch neither event.
+
+You may check `e.Err` with `errors.As` to tell why a job failed. These are the queue's own errors, alongside the errors that your jobs return:
+
+| Error | Why the job failed |
+| --- | --- |
+| `*queue.TimeoutError` | A run took longer than the job's `Timeout` |
+| `*queue.MissingModelsError` | The row of a [model field](#models-in-jobs) was gone when the job ran |
+| `*queue.PanicError` | The job panicked |
+| `*rate.TooManyAttempts` | A [rate limit](rate-limiting.md#outside-a-request) didn't allow the job before its `RetryFor` ended |
 
 <a name="writing-a-driver"></a>
 ## Writing a driver

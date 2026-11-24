@@ -86,6 +86,10 @@ type SQS struct {
 	// OverflowAlways keeps every payload in the cache, not only those too
 	// large for SQS.
 	OverflowAlways bool
+	// OverflowStore names the cache store that keeps the payloads, from
+	// SQS_OVERFLOW_STORE, or CLOUD_QUEUE_OVERFLOW_STORE on the cloud
+	// connection. Empty means the application's cache.
+	OverflowStore string
 }
 
 // Cloud describes Laravel Cloud's agent and event socket, which a cloud
@@ -162,6 +166,7 @@ func queueFromEnv(env *Env) Queue {
 			if !cloud.SQS.Overflow && env.Bool("CLOUD_QUEUE_OVERFLOW_ENABLED", false) {
 				cloud.SQS.Overflow = true
 				cloud.SQS.OverflowAlways = env.Bool("CLOUD_QUEUE_OVERFLOW_ALWAYS", false)
+				cloud.SQS.OverflowStore = env.String("CLOUD_QUEUE_OVERFLOW_STORE", "")
 			}
 			queue.Connections["cloud"] = cloud
 		}
@@ -181,7 +186,8 @@ func sqsFromEnv(env *Env) SQS {
 			SecretAccessKey: env.String("AWS_SECRET_ACCESS_KEY", ""),
 			SessionToken:    env.String("AWS_SESSION_TOKEN", ""),
 		},
-		Overflow: env.Bool("SQS_OVERFLOW_ENABLED", false),
+		Overflow:      env.Bool("SQS_OVERFLOW_ENABLED", false),
+		OverflowStore: env.String("SQS_OVERFLOW_STORE", ""),
 	}
 }
 
@@ -198,8 +204,9 @@ func cloudFromJSON(managed string) (QueueConnection, error) {
 			Secret   string `json:"secret"`
 			Token    string `json:"token"`
 			Overflow struct {
-				Enabled bool `json:"enabled"`
-				Always  bool `json:"always"`
+				Enabled bool   `json:"enabled"`
+				Always  bool   `json:"always"`
+				Store   string `json:"store"`
 			} `json:"overflow"`
 		} `json:"connection"`
 		Agent struct {
@@ -220,6 +227,7 @@ func cloudFromJSON(managed string) (QueueConnection, error) {
 			Suffix:         c.Suffix,
 			Overflow:       c.Overflow.Enabled,
 			OverflowAlways: c.Overflow.Enabled && c.Overflow.Always,
+			OverflowStore:  c.Overflow.Store,
 		},
 		Cloud: Cloud{Events: "unix:///tmp/cloud-init.sock"},
 	}
