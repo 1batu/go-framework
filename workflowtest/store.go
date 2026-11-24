@@ -141,6 +141,7 @@ func (c contract) leasesAndJournal() {
 	_, ok = c.wait(id, "late", 3)
 	c.expect(!ok, "the third value hasn't arrived")
 	c.expect(slices.Equal(c.must(store.Resume(ctx, "late", "4")), []workflow.RunID{id}), "a resume returns the run that waits for its number")
+	c.expect(len(c.must(store.Resume(ctx, "late", "4b"))) == 0, "a resume after the one that answered a wait doesn't return its run again")
 	_, ok = c.wait(id, "timeout", 1)
 	c.expect(!ok, "no value has arrived for timeout")
 	c.check(store.StopWaiting(ctx, id, "timeout"))

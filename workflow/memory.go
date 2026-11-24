@@ -192,10 +192,12 @@ func (s *MemoryStore) Resume(_ context.Context, token, value string) ([]RunID, e
 	defer s.mu.Unlock()
 
 	s.values[token] = append(s.values[token], arrived{value, time.Now()})
+	// A wait's number is always past the values that had arrived when it
+	// began, so this value answers only the waits for its own number.
 	count := len(s.values[token])
 	var resumed []RunID
 	for id, number := range s.waits[token] {
-		if number > 0 && number <= count {
+		if number == count {
 			resumed = append(resumed, id)
 		}
 	}

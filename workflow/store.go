@@ -56,7 +56,10 @@ type Store interface {
 	// wait timed out.
 	StopWaiting(ctx context.Context, id RunID, token string) error
 	// Resume adds value to the end of the token's list, numbered one past
-	// the last, and returns the runs that wait for a number up to it. The
+	// the last, and returns the runs that wait for that number, which the
+	// value answers. A run that an earlier value answered isn't returned
+	// again, so a second resume reports [ResumeKept]. A wait's number is
+	// always past the values that had arrived when it began. The
 	// store keeps the value while a run that has waited for the token
 	// remembers the token, and otherwise until PruneResumes deletes it.
 	Resume(ctx context.Context, token, value string) ([]RunID, error)

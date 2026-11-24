@@ -387,12 +387,13 @@ func (s *DatabaseStore) StopWaiting(ctx context.Context, id RunID, token string)
 
 func (s *DatabaseStore) Resume(ctx context.Context, token, value string) ([]RunID, error) {
 	numbered := false
+	var next int64
 	for range numberTries {
 		var last *int64
 		if err := s.values(token).Max(ctx, "number", &last); err != nil {
 			return nil, err
 		}
-		next := int64(1)
+		next = 1
 		if last != nil {
 			next = *last + 1
 		}
@@ -409,12 +410,11 @@ func (s *DatabaseStore) Resume(ctx context.Context, token, value string) ([]RunI
 		return nil, fmt.Errorf("workflow: the token `%s` got too many resumes at once to number its value", token)
 	}
 
-	arrived, err := s.values(token).Count(ctx)
-	if err != nil {
-		return nil, err
-	}
+	// A wait's number is always past the values that had arrived when it
+	// began, so this value answers only the waits for its own number. A
+	// wait that an earlier value answered isn't answered again.
 	answered := func() *db.Query {
-		return s.table(waitsTable).Where("token", "=", token).WhereNotNull("number").Where("number", "<=", arrived)
+		return s.table(waitsTable).Where("token", "=", token).Where("number", "=", next)
 	}
 	if _, err := answered().Update(ctx, db.Values{"resumed_at": time.Now().UnixMilli()}); err != nil {
 		return nil, err
