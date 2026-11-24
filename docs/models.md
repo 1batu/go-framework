@@ -6,6 +6,7 @@
     - [Primary keys](#primary-keys)
     - [Timestamps](#timestamps)
     - [Database defaults](#database-defaults)
+    - [JSON columns](#json-columns)
     - [Values over several columns](#values-over-several-columns)
 - [Retrieving models](#retrieving-models)
     - [Subqueries](#subqueries)
@@ -15,6 +16,8 @@
     - [Scopes](#scopes)
     - [Chunking and streaming](#chunking-and-streaming)
 - [Finding a model from a route](#finding-a-model-from-a-route)
+    - [Customizing the key](#customizing-the-key)
+    - [Nested models](#nested-models)
 - [Creating models](#creating-models)
     - [Taking values from a form](#taking-values-from-a-form)
     - [Creating many models](#creating-many-models)
@@ -27,10 +30,12 @@
     - [Reloading from the database](#reloading-from-the-database)
 - [Deleting models](#deleting-models)
 - [Models in transactions](#models-in-transactions)
+- [Serializing models](#serializing-models)
 - [Hooks](#hooks)
 - [Events](#events)
     - [Muting events](#muting-events)
     - [Which writes run hooks and events](#which-writes-run-hooks)
+- [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
@@ -151,6 +156,41 @@ When you set the field, such as `Order{Status: "paid"}`, `model.Create` writes y
 
 `model.Create` can't tell a zero value you chose from a field you left unset, so it never writes `false` or `""` to a field tagged `db:",default"`. When you need to write the zero value, such as an inactive account when the `active` column defaults to true, make the field a pointer. A nil `Active *bool` takes the default, and a pointer to `false` writes `false`.
 
+<a name="json-columns"></a>
+### JSON columns
+
+Some columns hold structured data, such as a user's preferences. Declare a struct for the shape, and give the model a [`db.JSON`](database.md#json-columns-and-types-of-your-own) field of that struct. Back the column with `table.JSON` in your migration:
+
+```go
+// models/user.go
+type Preferences struct {
+	Theme         string `json:"theme"`
+	Notifications bool   `json:"notifications"`
+}
+
+type User struct {
+	ID          int64                `json:"id"`
+	Name        string               `json:"name"`
+	Preferences db.JSON[Preferences] `json:"preferences"`
+}
+```
+
+`model.Create` writes the whole value as JSON, and reading the model decodes it into `user.Preferences.V`. To change one key without replacing the rest of the document, name the key after the column with `->` in [`model.Update`](#updating-models). The update sets the key in SQL, then reads the column back, so `user.Preferences.V.Theme` holds `dark` and `Notifications` keeps its value:
+
+```go
+err := model.Update(r, &user, db.Values{"preferences->theme": "dark"})
+```
+
+A query's `Update` writes the key on every matching row, and `Where` filters by a key in the same notation:
+
+```go
+_, err := model.Query[models.User]().Update(r, db.Values{"preferences->notifications": false})
+
+dark, err := model.Query[models.User]().Where("preferences->theme", "=", "dark").Get(r)
+```
+
+To learn more about filtering by JSON, such as `WhereJSONContains` and `WhereJSONLength`, check out the query builder's section on [JSON columns](queries.md#json-columns).
+
 <a name="values-over-several-columns"></a>
 ### Values over several columns
 
@@ -215,6 +255,20 @@ if err != nil {
 ```
 
 To handle a missing row yourself, such as in code that skips a post someone deleted, check `errors.Is(err, sql.ErrNoRows)`, which matches a `*db.NotFoundError`.
+
+To read several models by their IDs in one query, such as the posts a user picked in a form, pass the IDs to `FindMany`. It returns the models it finds, in the query's order, and skips an ID with no row:
+
+```go
+posts, err := model.Query[models.Post]().OrderBy("title").FindMany(r, form.PostIDs)
+```
+
+When you already hold some models and need their IDs, such as to find the posts of a page of users, pass the models to `model.Keys`, which returns the IDs in order:
+
+```go
+users, err := model.Query[models.User]().OrderBy("name").Limit(10).Get(r)
+// ...
+posts, err := model.Query[models.Post]().WhereIn("user_id", model.Keys(users)).Get(r)
+```
 
 `Pluck`, `Value`, and the aggregates take the type of the column's values as a type argument, because Go can't infer the type from the column's name:
 
@@ -392,7 +446,7 @@ func DeleteUnvotedPosts(ctx context.Context) error {
 <a name="finding-a-model-from-a-route"></a>
 ## Finding a model from a route
 
-A route that shows or changes one model usually takes its ID in the URL, such as `/posts/42`. `model.FromRoute` finds the model whose ID the route parameter holds:
+A route that shows or changes one model usually takes its key in the URL, such as `/posts/42`. `model.FromRoute` finds the model that the route parameter refers to:
 
 ```go
 // routes/web.go
@@ -410,13 +464,7 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-`FromRoute` parses the parameter to the type of the model's `ID` field. An ID with no row responds with a 404, and so does a parameter that doesn't parse, such as `/posts/hello`.
-
-Sometimes the route should only find some of the posts, such as a public page that shows only published posts. Pass the parameter to a query's `Find` method, which parses the parameter as `FromRoute` does and responds with a 404 when no published post has the ID:
-
-```go
-post, err := model.Query[models.Post]().Scope(models.Published).Find(r, r.PathValue("post"))
-```
+`FromRoute` parses the parameter to the type of the model's `ID` field. A key with no row responds with a 404, and so does a parameter that doesn't parse, such as `/posts/hello`.
 
 When you already have the ID, such as a post's `UserID`, pass the ID to `model.Find`:
 
@@ -424,13 +472,38 @@ When you already have the ID, such as a post's `UserID`, pass the ID to `model.F
 author, err := model.Find[models.User](r, post.UserID)
 ```
 
-A blog may link to its posts by slug, such as `/blog/hello-world`, while its admin pages keep using the ID. When `Post` has a `Slug` field, query its column and call `First`, which responds with a 404 when no post has the slug:
+<a name="customizing-the-key"></a>
+### Customizing the key
+
+A blog may link to its posts by slug, such as `/blog/hello-world`, rather than by ID. If every route should find posts by slug, give the model a `RouteKeyName` method that names the column. `FromRoute` then finds the post whose `slug` holds the parameter:
 
 ```go
-post, err := model.Query[models.Post]().Where("slug", "=", r.PathValue("post")).First(r)
+// models/post.go
+func (Post) RouteKeyName() string { return "slug" }
 ```
 
-In a nested route such as `/users/{user}/posts/{post}`, find the post through the user's [relationship](model-relationships.md#querying-related-models). A request for another user's post then gets a 404, as a missing post does, so your application never shows one user's post under another user's URL:
+To link to the post, pass `model.RouteKey`, which returns the value of the column that `RouteKeyName` names, or the ID for a model without the method:
+
+```go
+return web.RedirectRoute("posts.show", "post", model.RouteKey(&post)) // /posts/hello-world
+```
+
+Sometimes only one route finds the model by another column, such as a public blog page that finds posts by slug while the admin pages keep using the ID. Pass the column to `model.FromRouteBy`, which parses the parameter to the type of that column's field:
+
+```go
+post, err := model.FromRouteBy[models.Post](r, "post", "slug")
+```
+
+Some routes should only find some of the posts, such as a public page that shows only published posts. A query has `FromRoute` and `FromRouteBy` methods too, so the query's clauses apply, and a draft responds with a 404:
+
+```go
+post, err := model.Query[models.Post]().Scope(models.Published).FromRoute(r, "post")
+```
+
+<a name="nested-models"></a>
+### Nested models
+
+In a nested route such as `/users/{user}/posts/{post}`, find the post through the user's [relationship](model-relationships.md#querying-related-models). A request for another user's post then gets a 404, as a missing post does, so your application never shows one user's post under another user's URL, and two users may each own a post with the slug `hello-world`:
 
 ```go
 func Show(r *web.Request) *web.Response {
@@ -439,7 +512,7 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	post, err := model.Related[models.Post](&user, "posts").Find(r, r.PathValue("post"))
+	post, err := model.Related[models.Post](&user, "posts").FromRoute(r, "post")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -447,6 +520,8 @@ func Show(r *web.Request) *web.Response {
 	return web.JSON(post)
 }
 ```
+
+Through a `belongs_to_many` relationship, such as `/teams/{team}/members/{user}`, the same call finds only the team's own members.
 
 <a name="creating-models"></a>
 ## Creating models
@@ -566,7 +641,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	tag, err := model.FirstOrCreate[models.Tag](r,
+	tag, _, err := model.FirstOrCreate[models.Tag](r,
 		db.Values{"slug": form.Slug},
 		db.Values{"name": form.Name},
 	)
@@ -583,10 +658,26 @@ The slug finds an existing tag, and a new tag gets both the slug and the name. W
 `model.UpdateOrCreate` takes the same arguments. When it finds the row, `UpdateOrCreate` writes the second set of values to the row, as [`model.Update`](#updating-models) does, instead of returning the row unchanged:
 
 ```go
-tag, err := model.UpdateOrCreate[models.Tag](r,
+tag, _, err := model.UpdateOrCreate[models.Tag](r,
 	db.Values{"slug": form.Slug},
 	db.Values{"name": form.Name},
 )
+```
+
+Both functions also return whether they created the model. For example, a sign-in with a social account might find the user by email, and send a welcome email only to a user it just created:
+
+```go
+user, created, err := model.FirstOrCreate[models.User](r,
+	db.Values{"email": profile.Email},
+	db.Values{"name": profile.Name},
+)
+if err != nil {
+	return web.Fail(err)
+}
+
+if created {
+	// Queue the welcome email to user.Email...
+}
 ```
 
 Give the columns that find the row a unique index, such as on `slug`. When two requests add the same tag at once, the index makes the second insert fail, and the second call returns the tag that the first call created. Without the index, you get two tags.
@@ -732,12 +823,18 @@ changed, err := model.Query[models.Post]().Where("user_id", "=", user.ID).Increm
 <a name="reloading-from-the-database"></a>
 ### Reloading from the database
 
-When a query update or another request changes a row, the model you hold still has the old values. `model.Refresh` reads the model's row again and replaces the struct's fields with the stored values:
+When a query update or another request changes a row, the model you hold still has the old values. `model.Refresh` reads the model's row again and replaces the struct's fields with the stored values. It also reloads each relationship the model holds, so a post that holds its comments holds the comments the database has now:
 
 ```go
 if err := model.Refresh(r, &post); err != nil {
 	return web.Fail(err)
 }
+```
+
+If you'd rather keep the model you hold and read the stored row beside it, such as to compare the two, use `model.Fresh`, which returns a new model without relationships. When the row is gone, both functions return a `*db.NotFoundError`:
+
+```go
+stored, err := model.Fresh(r, &post)
 ```
 
 <a name="deleting-models"></a>
@@ -758,6 +855,12 @@ func Destroy(r *web.Request) *web.Response {
 
 	return web.RedirectRoute("posts.index")
 }
+```
+
+Sometimes you know the IDs of the posts to delete, such as the posts a user checks in a bulk action. Pass the IDs to `model.Destroy`. It reads each post and deletes it as `model.Delete` does, in one transaction, so each post runs its [`Deleting` hook](#hooks) and dispatches its [`Deleted` event](#events). It returns how many posts it deleted, and skips an ID with no row:
+
+```go
+deleted, err := model.Destroy[models.Post](r, form.PostIDs...)
 ```
 
 To delete many rows without loading them, such as every draft, call `Delete` on a query. The query's `Delete` returns how many rows it deleted:
@@ -795,6 +898,46 @@ func Vote(r *web.Request) *web.Response {
 ```
 
 A write that receives `r` instead of `ctx` runs outside the transaction and doesn't roll back with the transaction. Your own functions join the transaction too, when you pass them `ctx`.
+
+<a name="serializing-models"></a>
+## Serializing models
+
+You may return a model from a handler with `web.JSON`, or pass it to an [Inertia](inertia.md) page, and every field encodes under its `json` tag. A [relationship](model-relationships.md#relationships-in-json) encodes only when you load it, as long as its tag has `omitzero`.
+
+To keep a column on the server, such as a password hash, a remember token, or an internal note, tag its field `json:"-"`. A [`crypt.Encrypted`](encryption.md#encrypting-model-columns) field without that tag makes the model fail to encode, so an encrypted secret can't reach the browser by accident:
+
+```go
+// models/user.go
+type User struct {
+	ID            int64     `json:"id"`
+	Name          string    `json:"name"`
+	Email         string    `json:"email"`
+	Password      string    `json:"-"`
+	RememberToken *string   `json:"-"`
+	InternalNotes *string   `json:"-"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+```
+
+The standard `json` tag options work as they do on any Go struct, such as `omitzero` to leave out an empty value, or a name in camel case such as `json:"createdAt"`.
+
+When a page needs a different shape than the model, such as a public profile that shows only a user's name, declare a struct for the response and copy the fields into it:
+
+```go
+type PublicProfile struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+func Show(r *web.Request) *web.Response {
+	user, err := model.FromRoute[models.User](r, "user")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(PublicProfile{ID: user.ID, Name: user.Name})
+}
+```
 
 <a name="hooks"></a>
 ## Hooks
@@ -961,5 +1104,25 @@ Hooks and events run for the writes of one model. Query writes, `model.Upsert`, 
 | `model.FirstOrCreate` | `Creating` when it inserts | `Created` when it inserts |
 | `model.UpdateOrCreate` | `Creating` when it inserts, or `Updating` when it finds the row | `Created` or `Updated` |
 | `model.Update` and `model.Save` | `Updating` | `Updated` |
-| `model.Delete` | `Deleting` | `Deleted` |
+| `model.Delete` and `model.Destroy` | `Deleting` | `Deleted` for each model |
 | `model.Upsert`, `model.InsertMany`, and `Update` and `Delete` on a query | None | None |
+
+<a name="testing"></a>
+## Testing
+
+In your tests, create rows with [factories](factories.md), send a request, and check the database with `AssertModelExists` and `AssertModelMissing`. Your application's `tests.New` [refreshes the database](testing.md#refreshing-the-database), so each test starts with empty tables:
+
+```go
+// tests/feature/posts_test.go
+func TestUsersCanDeleteTheirPosts(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	post := client.Create(factories.Post.For("user", user))
+
+	client.ActingAs(&user).Delete(fmt.Sprintf("/posts/%d", post.ID)).AssertRedirect("/posts")
+
+	client.AssertModelMissing(&post)
+}
+```
+
+Each test's IDs depend on the rows it creates, so compare with the IDs of the models a factory returned, such as `post.ID`, rather than with a number such as `1`. To learn more about database assertions, check out the testing guide's section on [database assertions](testing.md#database-assertions).

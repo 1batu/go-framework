@@ -714,7 +714,7 @@ func (b *Builder[T]) Delete(ctx context.Context) (int64, error) {
 func (s *schema) touched(ctx context.Context, values db.Values) db.Values {
 	values = s.expand(values)
 	for column := range values {
-		s.check(column)
+		s.check(jsonColumn(column))
 	}
 	if s.updatedAt == nil {
 		return values

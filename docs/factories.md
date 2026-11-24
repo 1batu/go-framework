@@ -302,7 +302,7 @@ Sometimes a created model needs work beyond its columns and related models, such
 ```go
 // database/factories/user.go
 var Admin = User.AfterCreating(func(ctx context.Context, user *models.User) error {
-	role, err := model.FirstOrCreate[models.Role](ctx, db.Values{"name": "admin"}, nil)
+	role, _, err := model.FirstOrCreate[models.Role](ctx, db.Values{"name": "admin"}, nil)
 	if err != nil {
 		return err
 	}

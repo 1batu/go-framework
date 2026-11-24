@@ -170,7 +170,7 @@ func TestWritesTakeThePlainValueOfAnEncryptedColumn(t *testing.T) {
 			t.Errorf("after Save, the token decrypts to %q and the model holds %q", token, vault.Token.Value)
 		}
 
-		created, err := model.FirstOrCreate[Vault](ctx, db.Values{"id": vault.ID + 100}, db.Values{"token": "ghp_created"})
+		created, _, err := model.FirstOrCreate[Vault](ctx, db.Values{"id": vault.ID + 100}, db.Values{"token": "ghp_created"})
 		if err != nil {
 			t.Fatal(err)
 		}

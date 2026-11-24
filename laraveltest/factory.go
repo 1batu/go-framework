@@ -93,8 +93,7 @@ func (c *Client) AssertModelMissing[M any](m *M) *Client {
 func (c *Client) modelExists[M any](m *M) bool {
 	c.t.Helper()
 
-	found := *m
-	err := model.Refresh(c.Context(), &found)
+	_, err := model.Fresh(c.Context(), m)
 	if notFound := (*db.NotFoundError)(nil); errors.As(err, &notFound) {
 		return false
 	}
