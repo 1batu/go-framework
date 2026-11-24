@@ -14,7 +14,8 @@
 //
 // To format a time, use its Format method with a layout, as in
 // post.CreatedAt.Format("January 2, 2006"). For arithmetic, use its Add
-// and AddDate methods.
+// and AddDate methods, or [AddMonths] and [AddYears] for months and years
+// that stop at the end of a shorter month.
 package date
 
 import (
@@ -29,23 +30,55 @@ func now(ctx context.Context) time.Time {
 }
 
 // ForHumans returns how long ago a time was, or how long until it comes,
-// measured from now: "just now", "3 minutes ago", "in 2 hours", "1 year
-// ago".
+// measured from now, in its largest whole unit: "just now", "3 minutes
+// ago", "in 2 hours", "1 year ago". Days, weeks, months, and years follow
+// the calendar in t's location, as [DiffInDays] and [DiffInMonths] count
+// them, so 30 days from October 5 is "in 4 weeks", and February 1 to
+// March 1 is a month.
 func ForHumans(ctx context.Context, t time.Time) string {
-	d := t.Sub(now(ctx))
-	future := d > 0
-	if !future {
-		d = -d
+	earlier, later := t, now(ctx).In(t.Location())
+	future := earlier.After(later)
+	if future {
+		earlier, later = later, earlier
 	}
-	if d < time.Second {
+
+	amount, unit := calendarUnit(earlier, later)
+	if amount == 0 {
 		return "just now"
 	}
-
+	if amount != 1 {
+		unit += "s"
+	}
 	if future {
-		return "in " + DurationForHumans(d)
+		return fmt.Sprintf("in %d %s", amount, unit)
 	}
 
-	return DurationForHumans(d) + " ago"
+	return fmt.Sprintf("%d %s ago", amount, unit)
+}
+
+// calendarUnit returns the time from earlier to later in its largest whole
+// unit, or zero when it's under a second.
+func calendarUnit(earlier, later time.Time) (int, string) {
+	if months := DiffInMonths(earlier, later); months >= 12 {
+		return months / 12, "year"
+	} else if months > 0 {
+		return months, "month"
+	}
+	if days := DiffInDays(earlier, later); days >= 7 {
+		return days / 7, "week"
+	} else if days > 0 {
+		return days, "day"
+	}
+
+	d := later.Sub(earlier)
+	switch {
+	case d >= time.Hour:
+		return int(d / time.Hour), "hour"
+	case d >= time.Minute:
+		return int(d / time.Minute), "minute"
+	}
+
+	return int(d / time.Second), "second"
 }
 
 // DurationForHumans describes a length of time in its largest whole unit:

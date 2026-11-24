@@ -1,4 +1,4 @@
-# Strings, numbers, and dates
+# Strings and numbers
 
 - [Introduction](#introduction)
 - [Strings](#strings)
@@ -10,32 +10,25 @@
     - [Random strings and IDs](#random-strings-and-ids)
 - [Numbers](#numbers)
     - [Money](#money)
-- [Dates](#dates)
-    - [Comparing dates](#comparing-dates)
-    - [Start and end of a period](#start-and-end-of-a-period)
-    - [The time between dates](#the-time-between-dates)
-    - [Testing dates](#testing-dates)
 - [In views](#in-views)
 
 <a name="introduction"></a>
 ## Introduction
 
-While building your application, you'll often reshape a value before you store or show it. A post's title becomes the slug in its URL, a column's name becomes a heading, a long post becomes a one-line preview, and an order's total in cents becomes `$1,999.50`. The `str`, `number`, and `date` packages hold functions for this work, and you may call them anywhere, such as in handlers, views, mail, and commands. For example, given a `models.Post` loaded from your database:
+While building your application, you'll often reshape a value before you store or show it. A post's title becomes the slug in its URL, a column's name becomes a heading, a long post becomes a one-line preview, and an order's total in cents becomes `$1,999.50`. The `str` and `number` packages hold functions for this work, and you may call them anywhere, such as in handlers, views, mail, and commands. For example, given a `models.Post` loaded from your database:
 
 ```go
 import (
-	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/number"
 	"github.com/laravel/go-framework/str"
 )
 
-slug := str.Slug(post.Title)                // my-first-post
-preview := str.Limit(post.Body, 80)         // the first 80 characters, then ...
-views := number.Abbreviate(post.Views)      // 1.3M
-posted := date.ForHumans(r, post.CreatedAt) // 3 minutes ago
+slug := str.Slug(post.Title)           // my-first-post
+preview := str.Limit(post.Body, 80)    // the first 80 characters, then ...
+views := number.Abbreviate(post.Views) // 1.3M
 ```
 
-For upper and lower case, use the standard library's `strings.ToUpper` and `strings.ToLower`, and to remove a prefix or a suffix once, `strings.TrimPrefix` and `strings.TrimSuffix`. To format a date, use its `Format` method with a layout, as in `post.CreatedAt.Format("January 2, 2006")`.
+For upper and lower case, use the standard library's `strings.ToUpper` and `strings.ToLower`, and to remove a prefix or a suffix once, `strings.TrimPrefix` and `strings.TrimSuffix`. To format a date or describe it relative to now, such as "3 minutes ago", check out the [dates and time guide](time.md).
 
 <a name="strings"></a>
 ## Strings
@@ -248,118 +241,6 @@ To show a `numeric.Decimal`, round it to the currency's decimals first, which is
 
 ```go
 number.Currency(invoice.Total.Round(2).Float64(), "USD") // $1,883.55
-```
-
-<a name="dates"></a>
-## Dates
-
-A list of posts or notifications reads best with relative times. `date.ForHumans` describes how long ago a time was, or how long until it comes. It reads the current time from the context you pass, which in a handler is `r`:
-
-```go
-date.ForHumans(r, post.CreatedAt)               // 3 minutes ago
-date.ForHumans(r, date.Now(r).AddDate(0, 0, 15)) // in 2 weeks
-```
-
-To describe a length of time instead, such as how long an outage lasted, pass a `time.Duration` to `date.DurationForHumans`:
-
-```go
-date.DurationForHumans(incident.ResolvedAt.Sub(incident.StartedAt)) // 4 minutes
-```
-
-For arithmetic, use `time.Time`'s own methods: `t.Add(2 * time.Hour)`, and `t.AddDate(0, 1, 0)` for a month later.
-
-<a name="comparing-dates"></a>
-### Comparing dates
-
-To check whether a date has passed, use `date.IsPast`, or `date.IsFuture` for one that hasn't come yet. Both compare with the current time from the context. For example, this handler sends users to the billing page once their 30-day trial is over:
-
-```go
-func Show(r *web.Request) *web.Response {
-	user := r.User[models.User]()
-	if date.IsPast(r, user.CreatedAt.AddDate(0, 0, 30)) {
-		return web.Redirect("/billing")
-	}
-
-	return web.View("dashboard", user)
-}
-```
-
-`date.IsToday`, `date.IsTomorrow`, and `date.IsYesterday` take a context too. They answer in the time's own location. Just after midnight UTC it's still yesterday in Chicago, so convert a time before you ask about a user's day:
-
-```go
-chicago, err := time.LoadLocation("America/Chicago")
-if err != nil {
-	return web.Fail(err)
-}
-
-placedToday := date.IsToday(r, order.PlacedAt.In(chicago))
-```
-
-A `date` column, such as an invoice's due date, holds a day rather than a moment, and reads as midnight UTC. Converting it with `In` would move November 20 to the evening of November 19 in Chicago. `date.ShiftTimezone` keeps the day and gives it the user's location, so the checks answer for their calendar:
-
-```go
-due := date.ShiftTimezone(invoice.DueOn, chicago)
-
-dueTomorrow := date.IsTomorrow(r, due)
-daysLeft := date.DiffInDays(date.TodayIn(r, chicago), due)
-```
-
-`date.Today` is midnight on the server's clock, which is usually UTC. Converting it with `In` gives the evening before in Chicago, so a form that defaults to `date.Today(r).In(chicago)` shows yesterday's date all morning. For a user's day, use `date.TodayIn`, which starts the day in their location, as `daysLeft` does above:
-
-```go
-today := date.TodayIn(r, chicago)
-```
-
-The checks that compare times with each other, rather than with the current time, need no context:
-
-| Function | Reports whether |
-| --- | --- |
-| `date.IsWeekend(t)`, `date.IsWeekday(t)` | `t` is on a Saturday or a Sunday, or on a day from Monday to Friday. |
-| `date.IsSameDay(a, b)` | `a` and `b` are on the same date, in `a`'s location. |
-| `date.IsBetween(t, start, end)` | `t` is from `start` to `end`, including both. |
-
-<a name="start-and-end-of-a-period"></a>
-### Start and end of a period
-
-To count the orders placed today or this month, query between the start and the end of the period. Each function keeps the time's location:
-
-| Function | Result for Wednesday, February 14, 2024, 3:04 PM |
-| --- | --- |
-| `date.StartOfDay(t)` | February 14, 00:00:00 |
-| `date.EndOfDay(t)` | February 14, 23:59:59.999999999 |
-| `date.StartOfWeek(t)` | Monday, February 12, 00:00:00 |
-| `date.FirstOfMonth(t)` | February 1, 00:00:00 |
-| `date.LastOfMonth(t)` | February 29, 23:59:59.999999999 |
-
-```go
-now := date.Now(r)
-
-count, err := model.Query[models.Order]().
-	Where("placed_at", ">=", date.StartOfDay(now)).
-	Where("placed_at", "<=", date.EndOfDay(now)).
-	Count(r)
-```
-
-<a name="the-time-between-dates"></a>
-### The time between dates
-
-To show how many days a trial has left, count the whole days until it ends with `date.DiffInDays`, or the whole months with `date.DiffInMonths`. The result is negative when the second time is earlier:
-
-```go
-trialEndsAt := user.CreatedAt.AddDate(0, 0, 30)
-
-daysLeft := date.DiffInDays(date.Now(r), trialEndsAt)
-```
-
-Both follow the calendar, not a count of hours. A day ends at the same time on the next date, so a 23-hour day across a daylight saving change counts as one. A month ends on the same day of the next month, so January 31 to February 29 is no whole month. For an exact length of time, subtract: `trialEndsAt.Sub(date.Now(r))`.
-
-<a name="testing-dates"></a>
-### Testing dates
-
-`date.Now`, `date.ForHumans`, and the checks against the current time read the application's clock. To test what your pages show a day later, move the clock forward with the client's [time travel](testing.md#time-travel):
-
-```go
-client := tests.New(t).Travel(25 * time.Hour)
 ```
 
 <a name="in-views"></a>
