@@ -6,8 +6,11 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"html"
 	"html/template"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -30,15 +33,18 @@ const (
 
 // page is the page object the client renders.
 type page struct {
-	Component        string         `json:"component"`
-	Props            map[string]any `json:"props"`
-	URL              string         `json:"url"`
-	Version          string         `json:"version"`
-	metadata         `json:",inline"`
-	ClearHistory     bool           `json:"clearHistory,omitzero"`
-	EncryptHistory   bool           `json:"encryptHistory,omitzero"`
-	PreserveFragment bool           `json:"preserveFragment,omitzero"`
-	Flash            map[string]any `json:"flash,omitempty"`
+	Component string `json:"component"`
+	// Props and Flash are maps, or the JSON of one when the page preserves
+	// big integers.
+	Props               any    `json:"props"`
+	URL                 string `json:"url"`
+	Version             string `json:"version"`
+	metadata            `json:",inline"`
+	PreserveBigIntegers bool `json:"preserveBigIntegers,omitzero"`
+	ClearHistory        bool `json:"clearHistory,omitzero"`
+	EncryptHistory      bool `json:"encryptHistory,omitzero"`
+	PreserveFragment    bool `json:"preserveFragment,omitzero"`
+	Flash               any  `json:"flash,omitempty"`
 }
 
 // Render returns the response for a page component, such as Users/Show,
@@ -67,6 +73,17 @@ func render(r *web.Request, res *web.Response, component string, props Props) er
 	if err != nil {
 		return err
 	}
+	resolved, _ := p.Props.(map[string]any)
+	if st.bigInts {
+		if p.Props, err = bigIntegers(p.Props); err != nil {
+			return fmt.Errorf("inertia: encoding the props of %s: %w", component, err)
+		}
+		if p.Flash != nil {
+			if p.Flash, err = bigIntegers(p.Flash); err != nil {
+				return fmt.Errorf("inertia: encoding the flash data of %s: %w", component, err)
+			}
+		}
+	}
 
 	// Escaping HTML lets the root view hold the page in a script element.
 	encoded, err := json.Marshal(p, json.Deterministic(true), jsontext.EscapeForHTML(true))
@@ -82,7 +99,7 @@ func render(r *web.Request, res *web.Response, component string, props Props) er
 		return nil
 	}
 
-	res.Body, err = st.rootView(r, component, encoded)
+	res.Body, err = st.rootView(r, p, resolved, encoded)
 
 	return err
 }
@@ -95,12 +112,13 @@ func (st *state) page(r *web.Request, component string, props Props) (*page, err
 	}
 
 	p := &page{
-		Component:      component,
-		Props:          resolved,
-		URL:            cmp.Or(r.RequestURI, r.URL.RequestURI()),
-		Version:        st.version,
-		metadata:       rs.meta,
-		EncryptHistory: st.encrypt,
+		Component:           component,
+		Props:               resolved,
+		URL:                 cmp.Or(r.RequestURI, r.URL.RequestURI()),
+		Version:             st.version,
+		metadata:            rs.meta,
+		PreserveBigIntegers: st.bigInts,
+		EncryptHistory:      st.encrypt,
 	}
 	if r.HasSession() {
 		s := r.Session()
@@ -110,9 +128,13 @@ func (st *state) page(r *web.Request, component string, props Props) (*page, err
 		if s.Pull(preserveFragmentKey) != nil {
 			p.PreserveFragment = true
 		}
-		if flashed, ok := session.Value[map[string]any](s, flashKey); ok && len(flashed) > 0 {
+		if flashed, ok := session.Value[map[string]string](s, flashKey); ok && len(flashed) > 0 {
 			s.Forget(flashKey)
-			p.Flash = flashed
+			values := make(map[string]jsontext.Value, len(flashed))
+			for key, value := range flashed {
+				values[key] = jsontext.Value(value)
+			}
+			p.Flash = values
 		}
 	}
 
@@ -135,6 +157,12 @@ func (st *state) page(r *web.Request, component string, props Props) (*page, err
 type Root struct {
 	// Component is the page component, such as Users/Show.
 	Component string
+	// Props are the page's props, as the page receives them.
+	Props map[string]any
+	// URL is the page's URL, such as /users/1?tab=posts.
+	URL string
+	// Version is the asset version.
+	Version string
 	// Head is the page's head metadata, such as its title and description,
 	// which handlers set with head.Merge. With server-side rendering, the
 	// tags it returned that the metadata doesn't hold follow.
@@ -142,6 +170,8 @@ type Root struct {
 	// Body is the element that Inertia's client renders the page in, with
 	// the page's data.
 	Body template.HTML
+	// SSR reports whether the SSR server rendered Body.
+	SSR bool
 	// Data is the data that the handler passed to [ViewData], for this
 	// response's root view only, such as {{.Data.theme}}. The page doesn't
 	// receive it.
@@ -149,19 +179,34 @@ type Root struct {
 }
 
 // rootView renders the root view around the encoded page.
-func (st *state) rootView(r *web.Request, component string, encoded []byte) ([]byte, error) {
+func (st *state) rootView(r *web.Request, p *page, props map[string]any, encoded []byte) ([]byte, error) {
 	tags, err := head.Tags(r.Context())
 	if err != nil {
 		return nil, err
 	}
 
-	rendered, body, ok := serverRender(r, encoded)
-	if !ok {
-		body = `<script data-page="app" type="application/json">` + string(encoded) + `</script><div id="app"></div>`
+	var rendered []string
+	var body string
+	ssr := false
+	if !st.noSSR {
+		rendered, body, ssr = serverRender(r, encoded)
+	}
+	if !ssr {
+		id := html.EscapeString(st.rootID)
+		body = `<script data-page="` + id + `" type="application/json">` + string(encoded) + `</script><div id="` + id + `"></div>`
 	}
 	tags = append(tags, foreign(tags, rendered)...)
 
-	return view.Render(r, cmp.Or(st.view, "app"), Root{Component: component, Head: template.HTML(strings.Join(tags, "\n")), Body: template.HTML(body), Data: st.viewData})
+	return view.Render(r, cmp.Or(st.view, "app"), Root{
+		Component: p.Component,
+		Props:     props,
+		URL:       p.URL,
+		Version:   p.Version,
+		Head:      template.HTML(strings.Join(tags, "\n")),
+		Body:      template.HTML(body),
+		SSR:       ssr,
+		Data:      st.viewData,
+	})
 }
 
 // inertiaKey matches the data-inertia attribute in an element's opening tag.
@@ -212,13 +257,22 @@ func Location(url string) *web.Response {
 // lasts until a page shows it, even across another redirect, and it doesn't
 // come back when the visitor returns to the page through their history. It
 // needs the route to have a session.
+//
+// It panics when value can't encode as JSON.
 func Flash(r *web.Request, key string, value any) {
-	s := r.Session()
-	flashed, _ := session.Value[map[string]any](s, flashKey)
-	if flashed == nil {
-		flashed = map[string]any{}
+	// The session keeps each value's JSON, so a number reaches the page
+	// exactly as it encoded, rather than as a float64.
+	encoded, err := json.Marshal(value, json.Deterministic(true))
+	if err != nil {
+		panic(fmt.Sprintf("inertia.Flash: the %T flashed as %q can't encode as JSON: %v", value, key, err))
 	}
-	flashed[key] = value
+
+	s := r.Session()
+	flashed, _ := session.Value[map[string]string](s, flashKey)
+	if flashed == nil {
+		flashed = map[string]string{}
+	}
+	flashed[key] = string(encoded)
 
 	s.Flash(flashKey, flashed)
 }
@@ -249,6 +303,30 @@ func ViewData(r *web.Request, key string, value any) {
 		panic(err)
 	}
 	st.viewData[key] = value
+}
+
+// WithoutSSR renders the page this request renders in the browser alone,
+// even when server-side rendering is on, such as for a page that reads
+// the browser's window as it renders. It panics on a route without the
+// [Middleware].
+func WithoutSSR(r *web.Request) {
+	st, err := from(r)
+	if err != nil {
+		panic(err)
+	}
+	st.noSSR = true
+}
+
+// PreserveBigIntegers sends the integers of the page this request renders
+// that JavaScript can't hold exactly as BigInt values, as the
+// [Middleware]'s PreserveBigIntegers does for every page. It panics on a
+// route without the Middleware.
+func PreserveBigIntegers(r *web.Request) {
+	st, err := from(r)
+	if err != nil {
+		panic(err)
+	}
+	st.bigInts = true
 }
 
 // PreserveFragment makes the client carry the fragment of the URL the
@@ -325,4 +403,55 @@ func postPage(ctx context.Context, url string, encoded []byte) (*ssrPage, error)
 	err = json.UnmarshalRead(reply.Body, &rendered)
 
 	return rendered, err
+}
+
+// maxSafeInteger is the largest integer that JavaScript holds exactly,
+// 2^53-1, as digits.
+const maxSafeInteger = "9007199254740991"
+
+// bigIntegers returns value as JSON in which each integer beyond
+// JavaScript's safe range is {"$bigint": "digits"}, the marker that the
+// client turns into a BigInt.
+func bigIntegers(value any) (jsontext.Value, error) {
+	encoded, err := json.Marshal(value, json.Deterministic(true))
+	if err != nil {
+		return nil, err
+	}
+
+	var out bytes.Buffer
+	dec := jsontext.NewDecoder(bytes.NewReader(encoded))
+	enc := jsontext.NewEncoder(&out)
+	for {
+		tok, err := dec.ReadToken()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if tok.Kind() == '0' && unsafeInteger(tok.String()) {
+			for _, t := range []jsontext.Token{jsontext.BeginObject, jsontext.String("$bigint"), jsontext.String(tok.String()), jsontext.EndObject} {
+				if err := enc.WriteToken(t); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		if err := enc.WriteToken(tok); err != nil {
+			return nil, err
+		}
+	}
+
+	return bytes.TrimSpace(out.Bytes()), nil
+}
+
+// unsafeInteger reports whether a JSON number is an integer beyond
+// JavaScript's safe range.
+func unsafeInteger(number string) bool {
+	digits := strings.TrimPrefix(number, "-")
+	if strings.ContainsFunc(digits, func(c rune) bool { return c < '0' || c > '9' }) {
+		return false
+	}
+
+	return len(digits) > len(maxSafeInteger) || len(digits) == len(maxSafeInteger) && digits > maxSafeInteger
 }

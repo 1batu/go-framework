@@ -309,9 +309,9 @@ func (rs *resolver) collect(prop Prop, path string) {
 	if (prop.merge != noMerge || prop.scroll) && !slices.Contains(rs.reset, path) {
 		switch {
 		case prop.scroll && rs.r.Header.Get(headerScrollIntent) == "prepend":
-			rs.meta.PrependProps = append(rs.meta.PrependProps, path+".data")
+			rs.meta.PrependProps = append(rs.meta.PrependProps, path+"."+cmp.Or(prop.wrapper, "data"))
 		case prop.scroll:
-			rs.meta.MergeProps = append(rs.meta.MergeProps, path+".data")
+			rs.meta.MergeProps = append(rs.meta.MergeProps, path+"."+cmp.Or(prop.wrapper, "data"))
 		case prop.merge == deepMerge:
 			rs.meta.DeepMergeProps = append(rs.meta.DeepMergeProps, path)
 		case len(prop.appendsAt) > 0 || len(prop.prependsAt) > 0:
