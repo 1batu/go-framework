@@ -307,6 +307,20 @@ var All = []laravel.Listener{
 
 Run the listener's queries with its `ctx`, so that its writes commit or roll back with the order. Its error fails `Dispatch`, and returning that error from the transaction rolls the transaction back. The event's other listeners still wait for the commit. Keep these listeners fast, because the transaction holds its row locks while they run. Outside a transaction, the listener runs when you dispatch the event, as a listener registered with `laravel.Listen` does.
 
+Some events belong inside the transaction as a whole, such as a `StockReserved` event whose every listener writes rows that must roll back with the order. Rather than register each of its listeners with `ListenAtDispatch`, give the event an `AtDispatch` method that returns `true`:
+
+```go
+type StockReserved struct {
+	OrderID int64
+}
+
+func (StockReserved) AtDispatch() bool {
+	return true
+}
+```
+
+Every listener of `StockReserved` then runs when you dispatch the event, inside the transaction, including the listeners registered with `laravel.Listen`. An [event fake](#testing-events) records the event at once too, so a test sees it even when the transaction rolls back.
+
 <a name="queued-listeners"></a>
 ## Queued listeners
 

@@ -53,6 +53,7 @@ type Prop struct {
 	prependsAt []string
 	matchOn    []string
 	scroll     bool
+	wrapper    string
 
 	once    bool
 	onceKey string
@@ -277,6 +278,16 @@ func (p *Prop) DeepMerge() *Prop {
 // so the client replaces an item it has instead of adding it again.
 func (p *Prop) MatchOn(fields ...string) *Prop {
 	p.matchOn = append(p.matchOn, fields...)
+
+	return p
+}
+
+// Wrapper names the key that holds a scroll prop's items, which the client
+// appends or prepends, for a page whose items aren't in data:
+//
+//	"posts": inertia.Scroll(loadPosts).Wrapper("items"),
+func (p *Prop) Wrapper(key string) *Prop {
+	p.wrapper = key
 
 	return p
 }

@@ -113,6 +113,10 @@ type Route struct {
 	// as one the router's Handle mounts. The handler reads the body
 	// itself, so [Request.ParseInput] leaves it unread.
 	Standard bool
+	// Fields names the field each parameter finds its model by, as the
+	// route's path writes it after a colon: {post:slug} maps post to slug.
+	// A parameter without one isn't listed.
+	Fields map[string]string
 }
 
 // Limits bound what a request may send. A limit below zero means no limit.
@@ -175,6 +179,13 @@ func (r *Request) Value(key any) any {
 // and when none matched.
 func (r *Request) Route() Route {
 	return r.state.route
+}
+
+// RouteField returns the field named after a colon in the matched route's
+// parameter, such as "slug" for /posts/{post:slug}, or "" when the parameter
+// names none.
+func (r *Request) RouteField(param string) string {
+	return r.state.route.Fields[param]
 }
 
 // SetRoute records the route that matched. The router calls it.

@@ -123,6 +123,9 @@ type schema struct {
 	model reflect.Type
 	// join is an element type's join row, or nil for a model.
 	join *joinRow
+	// routeColumn is the column a RouteKeyName method names, or "" for the
+	// ID.
+	routeColumn string
 }
 
 // A joinRow is the field of an element type, tagged model:"join", that
@@ -191,6 +194,7 @@ func schemaFor(t reflect.Type) *schema {
 	if s.key.Index == nil {
 		panic(fmt.Sprintf("model: a model's key is its ID field, but %s has no ID column", t))
 	}
+	s.routeColumn = routeColumn(t, s)
 	if !isElement {
 		s.relations = relationsOf(t)
 		return s
@@ -315,10 +319,24 @@ func (s *schema) column(column string) string {
 	return s.table + "." + name + path
 }
 
+// jsonColumn returns the column that a write names: the JSON column of a
+// path to one of its keys, as in options->theme, or column itself.
+func jsonColumn(column string) string {
+	column, _, _ = strings.Cut(column, "->")
+
+	return column
+}
+
 // parseKey converts a key from a URL to the type of the ID field. It
 // reports false when the key doesn't parse, so it can match no row.
 func (s *schema) parseKey(key string) (any, bool) {
-	ptr := reflect.New(s.key.typ)
+	return parse(s.key.typ, key)
+}
+
+// parse converts text from a URL to a value of type t, as a column's field
+// holds it. It reports false when the text doesn't parse.
+func parse(t reflect.Type, key string) (any, bool) {
+	ptr := reflect.New(t)
 	if text, ok := ptr.Interface().(encoding.TextUnmarshaler); ok {
 		err := text.UnmarshalText([]byte(key))
 		return ptr.Elem().Interface(), err == nil

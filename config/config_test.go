@@ -32,6 +32,7 @@ func TestDefault(t *testing.T) {
 			ShutdownTimeout: 20 * time.Second,
 			MaxFileUploads:  20,
 			MaxInputVars:    1000,
+			MaxConnections:  8192,
 		},
 		Session: config.Session{
 			Driver:   "cookie",
@@ -43,7 +44,7 @@ func TestDefault(t *testing.T) {
 			HTTPOnly: true,
 			SameSite: http.SameSiteLaxMode,
 		},
-		Database: config.Database{MaxConnections: 10},
+		Database: config.Database{MaxConnections: 10, TimePrecision: time.Microsecond},
 		Cache: config.Cache{
 			Store: "memory", Prefix: "laravel_cache_", Table: "cache", LockTable: "cache_locks",
 			RedisConnection: "cache", RedisLockConnection: "default", FailoverStores: []string{"database", "memory"},
@@ -114,6 +115,7 @@ func TestFromEnv(t *testing.T) {
 		"SERVER_SHUTDOWN_TIMEOUT":      "5",
 		"SERVER_MAX_FILE_UPLOADS":      "3",
 		"SERVER_MAX_INPUT_VARS":        "50",
+		"SERVER_MAX_CONNECTIONS":       "2048",
 		"SESSION_DRIVER":               "File",
 		"SESSION_CONNECTION":           "sessions",
 		"SESSION_TABLE":                "web_sessions",
@@ -127,6 +129,7 @@ func TestFromEnv(t *testing.T) {
 		"SESSION_SAME_SITE":            "Strict",
 		"DATABASE_URL":                 "postgres://orders@db.internal/orders",
 		"DB_MAX_CONNECTIONS":           "25",
+		"DB_TIME_PRECISION":            "3",
 		"CACHE_STORE":                  "Database",
 		"DB_CACHE_CONNECTION":          "cache",
 		"DB_CACHE_TABLE":               "app_cache",
@@ -232,6 +235,7 @@ func TestFromEnv(t *testing.T) {
 			ShutdownTimeout: 5 * time.Second,
 			MaxFileUploads:  3,
 			MaxInputVars:    50,
+			MaxConnections:  2048,
 		},
 		Session: config.Session{
 			Driver:        "file",
@@ -246,7 +250,7 @@ func TestFromEnv(t *testing.T) {
 			Secure:        config.SecureNever,
 			SameSite:      http.SameSiteStrictMode,
 		},
-		Database: config.Database{URL: "postgres://orders@db.internal/orders", MaxConnections: 25},
+		Database: config.Database{URL: "postgres://orders@db.internal/orders", MaxConnections: 25, TimePrecision: time.Millisecond},
 		Cache: config.Cache{
 			Store: "database", Connection: "cache", Prefix: "caf_orders_eu_cache_", Table: "app_cache", LockTable: "app_cache_locks",
 			RedisConnection: "values", RedisLockConnection: "locks", FailoverStores: []string{"redis", "database"},
@@ -355,6 +359,7 @@ func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 		"LOG_LEVEL":         "verbose",
 		"LOG_CHANNEL":       "stderr,slack",
 		"BCRYPT_ROUNDS":     "40",
+		"DB_TIME_PRECISION": "9",
 	})
 
 	cfg := config.FromEnv(env)
@@ -368,6 +373,7 @@ func TestInvalidSettingsKeepTheirDefaultsAndAreAllReported(t *testing.T) {
 	}
 	for _, want := range []string{
 		`config: APP_DEBUG is set to "maybe", which isn't true or false`,
+		`config: DB_TIME_PRECISION is set to "9", which isn't a number of fractional digits from 0 to 6`,
 		`config: APP_CIPHER is set to "des-ede3", which isn't a supported cipher`,
 		`config: SERVER_PORT is set to "70000", which isn't a port from 1 to 65535`,
 		`config: SESSION_LIFETIME is set to "-5", which isn't a whole number of zero or more`,
@@ -513,5 +519,55 @@ func TestSlackBotTokenWinsOverTheClassicVariable(t *testing.T) {
 
 	if cfg.Slack.BotToken != "xoxb-new" {
 		t.Errorf("the bot token is %q, want SLACK_BOT_TOKEN's xoxb-new", cfg.Slack.BotToken)
+	}
+}
+
+func TestLaravelCloudBucketsBecomeDisks(t *testing.T) {
+	env := config.NewEnv(map[string]string{
+		"FILESYSTEM_DISK": "local",
+		"AWS_BUCKET":      "acme-uploads",
+		"LARAVEL_CLOUD_DISK_CONFIG": `[{"disk":"s3","access_key_id":"key-1","access_key_secret":"secret-1","bucket":"fls-private",
+			"url":null,"endpoint":"https://account.r2.cloudflarestorage.com","is_default":true},
+			{"disk":"avatars","access_key_id":"key-2","access_key_secret":"secret-2","bucket":"fls-public",
+			"url":"https://fls-public.laravel.cloud","endpoint":"https://account.r2.cloudflarestorage.com",
+			"region":"eu","is_default":false,"credentials":null}]`,
+	})
+
+	got := config.FromEnv(env).Filesystems
+	want := config.Filesystems{Default: "s3", Disks: map[string]config.Disk{
+		"local":  config.LocalDisk{Root: "storage/app/private", Mount: "/storage/private/local"},
+		"public": config.LocalDisk{Root: "storage/app/public", Mount: "/storage", Public: true},
+		"s3": config.CloudDisk{
+			Bucket:      "fls-private",
+			Endpoint:    "https://account.r2.cloudflarestorage.com",
+			Credentials: config.AWSCredentials{AccessKeyID: "key-1", SecretAccessKey: "secret-1"},
+		},
+		"avatars": config.CloudDisk{
+			Bucket:      "fls-public",
+			Endpoint:    "https://account.r2.cloudflarestorage.com",
+			Region:      "eu",
+			Credentials: config.AWSCredentials{AccessKeyID: "key-2", SecretAccessKey: "secret-2"},
+			URL:         "https://fls-public.laravel.cloud",
+		},
+	}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Filesystems (-want +got):\n%s", diff)
+	}
+	if err := env.Err(); err != nil {
+		t.Errorf("Err = %v", err)
+	}
+}
+
+func TestInvalidLaravelCloudBucketsAddNoDisks(t *testing.T) {
+	for _, described := range []string{`[{"disk":"s3"}]`, `{"disk":"s3"}`} {
+		env := config.NewEnv(map[string]string{"AWS_BUCKET": "acme-uploads", "LARAVEL_CLOUD_DISK_CONFIG": described})
+
+		got := config.FromEnv(env).Filesystems
+		if _, ok := got.Disks["s3"].(config.S3Disk); !ok || got.Default != "local" {
+			t.Errorf("with %s, the s3 disk is %#v and the default %q, want the S3 disk and local", described, got.Disks["s3"], got.Default)
+		}
+		if err := env.Err(); err == nil || !strings.Contains(err.Error(), "LARAVEL_CLOUD_DISK_CONFIG") || strings.Contains(err.Error(), described) {
+			t.Errorf("with %s, Err = %v, want a problem naming the variable without quoting it", described, err)
+		}
 	}
 }

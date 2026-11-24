@@ -355,7 +355,12 @@ func updating[T any](ctx context.Context, m *T, values db.Values, named bool, be
 		}
 		var returned []string
 		if named {
-			returned = slices.Sorted(maps.Keys(values))
+			for column := range values {
+				if column := jsonColumn(column); !slices.Contains(returned, column) {
+					returned = append(returned, column)
+				}
+			}
+			slices.Sort(returned)
 		}
 		if err := s.update(ctx, v, values, returned); err != nil || before == nil {
 			return err
@@ -376,7 +381,7 @@ func updating[T any](ctx context.Context, m *T, values db.Values, named bool, be
 		}
 		values = s.expand(values)
 		for column := range values {
-			s.check(column)
+			s.check(jsonColumn(column))
 		}
 
 		return write(ctx, values)
@@ -476,10 +481,20 @@ func unshared(v reflect.Value, index []int) reflect.Value {
 	return v
 }
 
-// Refresh reads the model's row again, such as after a query changed it.
+// Refresh reads the model's row again, such as after a query changed it,
+// and reloads the relationships the model holds, so a post that holds its
+// comments holds the comments the database has now. A row that's gone is a
+// [*db.NotFoundError], and leaves the model as it was.
 func Refresh[T any](ctx context.Context, m *T) error {
 	s := writeSchema[T]("Refresh")
-	fresh, err := Query[T]().Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).First(ctx)
+	var held []string
+	v := reflect.ValueOf(m).Elem()
+	for _, r := range s.relations {
+		if field := v.FieldByIndex(r.index); !field.IsNil() {
+			held = append(held, r.name)
+		}
+	}
+	fresh, err := Query[T]().With(held...).Where(s.key.Column, "=", s.keyOf(v)).First(ctx)
 	if err == nil {
 		*m = fresh
 	}
@@ -487,32 +502,93 @@ func Refresh[T any](ctx context.Context, m *T) error {
 	return err
 }
 
+// Fresh reads the model's row again into a new model, and leaves m as it
+// is, such as to compare a model with the row that another request
+// changed. It loads no relationships. A row that's gone is a
+// [*db.NotFoundError].
+func Fresh[T any](ctx context.Context, m *T) (T, error) {
+	s := writeSchema[T]("Fresh")
+
+	return Query[T]().Where(s.key.Column, "=", s.keyOf(reflect.ValueOf(m).Elem())).First(ctx)
+}
+
+// Destroy deletes the models whose IDs are keys, such as the posts that a
+// bulk action selects, and returns how many it deleted:
+//
+//	deleted, err := model.Destroy[Post](ctx, form.PostIDs...)
+//
+// It reads each model and deletes it with [Delete], in one transaction, so
+// each runs its Deleting hook and dispatches its [Deleted] event. A key
+// with no row is skipped. To delete rows without reading them, call
+// Delete on a query.
+func Destroy[T any, K any](ctx context.Context, keys ...K) (int64, error) {
+	s := writeSchema[T]("Destroy")
+	if len(keys) == 0 {
+		return 0, nil
+	}
+
+	var deleted int64
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		models, err := Query[T]().WhereIn(s.key.Column, keys).Get(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range models {
+			if err := Delete(ctx, &models[i]); err != nil {
+				return err
+			}
+			deleted++
+		}
+
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return deleted, nil
+}
+
+// Keys returns the IDs of the models, in order, such as to find the posts
+// of a page of users:
+//
+//	posts, err := model.Query[Post]().WhereIn("user_id", model.Keys(users)).Get(ctx)
+func Keys[T any](models []T) []any {
+	s := schemaOf[T]()
+	keys := make([]any, len(models))
+	for i := range models {
+		keys[i] = s.keyOf(reflect.ValueOf(&models[i]).Elem())
+	}
+
+	return keys
+}
+
 // FirstOrCreate returns the first model whose columns equal attributes, or
 // creates one from attributes and values when none does, and dispatches a
-// [Created] event for it:
+// [Created] event for it. created reports whether it created the model,
+// such as to send a welcome email only to a new user:
 //
-//	user, err := model.FirstOrCreate[User](ctx, db.Values{"email": email}, db.Values{"name": name})
+//	user, created, err := model.FirstOrCreate[User](ctx, db.Values{"email": email}, db.Values{"name": name})
 //
 // The new row gets the timestamps and the database's defaults. Give the
 // attributes' columns a unique index: when two requests both find no row,
 // the second insert fails on the index, and FirstOrCreate returns the row
-// the first one inserted.
-func FirstOrCreate[T any](ctx context.Context, attributes, values db.Values) (T, error) {
-	m, _, err := firstOrCreate[T](ctx, attributes, values)
-
-	return m, err
+// the first one inserted, with created false.
+func FirstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m T, created bool, err error) {
+	return firstOrCreate[T](ctx, attributes, values)
 }
 
 // UpdateOrCreate updates the first model whose columns equal attributes
 // with values, as [Update] does, or creates one from attributes and values
-// when none does, as [FirstOrCreate] does.
-func UpdateOrCreate[T any](ctx context.Context, attributes, values db.Values) (T, error) {
-	m, created, err := firstOrCreate[T](ctx, attributes, values)
+// when none does, as [FirstOrCreate] does. created reports whether it
+// created the model.
+func UpdateOrCreate[T any](ctx context.Context, attributes, values db.Values) (m T, created bool, err error) {
+	m, created, err = firstOrCreate[T](ctx, attributes, values)
 	if err != nil || created || len(values) == 0 {
-		return m, err
+		return m, created, err
 	}
 
-	return m, Update(ctx, &m, values)
+	return m, false, Update(ctx, &m, values)
 }
 
 func firstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m T, created bool, err error) {
@@ -737,6 +813,25 @@ func (s *schema) update(ctx context.Context, v reflect.Value, values db.Values, 
 		return err
 	}
 
+	key := s.keyOf(v)
+	if slices.ContainsFunc(slices.Collect(maps.Keys(values)), func(c string) bool { return c != jsonColumn(c) }) {
+		// A write to a key of a JSON column, as in options->theme, sets the
+		// key in SQL, as a query's update does, so the row is read back.
+		changed, err := db.Table(s.table).Where(s.key.Column, "=", key).Update(ctx, values)
+		if err == nil && changed == 0 {
+			return &db.NotFoundError{Table: s.table}
+		}
+		if err != nil {
+			return err
+		}
+		query := db.Table(s.table).Where(s.key.Column, "=", key)
+		if returned != nil {
+			query = query.Select(returned...)
+		}
+
+		return query.First(ctx, v.Addr().Interface())
+	}
+
 	columns := slices.Sorted(maps.Keys(values))
 	sets := make([]string, len(columns))
 	var args []any
@@ -745,7 +840,6 @@ func (s *schema) update(ctx context.Context, v reflect.Value, values db.Values, 
 		mark, args = operand(values[column], args)
 		sets[i] = quote(conn, column) + " = " + mark
 	}
-	key := s.keyOf(v)
 	statement := "update " + quote(conn, s.table) + " set " + strings.Join(sets, ", ") + " where " + quote(conn, s.key.Column) + " = ?"
 	args = append(args, key)
 

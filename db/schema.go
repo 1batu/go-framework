@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -96,7 +97,7 @@ func (s *SchemaBuilder) blueprint(table string, creating bool, define func(table
 		return nil, s.db.err
 	}
 
-	b := &Blueprint{table: table, dialect: s.db.dialect, creating: creating}
+	b := &Blueprint{table: table, dialect: s.db.dialect, creating: creating, timePrecision: s.db.digits}
 	define(b)
 
 	return b, b.finish()
@@ -155,6 +156,29 @@ func (s *SchemaBuilder) HasColumn(ctx context.Context, table, column string) (bo
 	}[s.dialect()]
 
 	return s.exists(ctx, query, table, column)
+}
+
+// HasColumns reports whether the table has every one of the columns,
+// ignoring case.
+func (s *SchemaBuilder) HasColumns(ctx context.Context, table string, columns ...string) (bool, error) {
+	existing, err := s.Columns(ctx, table)
+	if err != nil {
+		return false, err
+	}
+
+	return !slices.ContainsFunc(columns, func(column string) bool {
+		return !slices.ContainsFunc(existing, func(c ColumnInfo) bool { return strings.EqualFold(c.Name, column) })
+	}), nil
+}
+
+// HasView reports whether the database has the view, ignoring case.
+func (s *SchemaBuilder) HasView(ctx context.Context, view string) (bool, error) {
+	views, err := s.Views(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	return slices.ContainsFunc(views, func(v ViewInfo) bool { return strings.EqualFold(v.Name, view) }), nil
 }
 
 // EnsureVectorExtension installs the pgvector extension on PostgreSQL if

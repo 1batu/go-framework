@@ -5,6 +5,7 @@
     - [Drivers](#drivers)
     - [SQLite](#sqlite)
     - [The connection pool](#the-connection-pool)
+    - [Time precision](#time-precision)
     - [Driver options](#driver-options)
 - [Running queries](#running-queries)
     - [Running a select query](#running-a-select-query)
@@ -119,6 +120,19 @@ DB_MAX_CONNECTIONS=25
 
 Laravel opens a connection the first time a query needs one, so a database that's down doesn't stop your application from starting.
 
+<a name="time-precision"></a>
+### Time precision
+
+Laravel keeps times to the microsecond, the finest that PostgreSQL and MySQL store. Before a query writes a `time.Time`, Laravel truncates it to that precision instead of letting the database round it, and the [schema builder's](schema.md#column-types) time columns keep the same number of digits. That way, a row written at `date.Now(ctx)` is never stored a moment in the future, so a query for the rows up to now always finds it.
+
+To keep whole seconds instead, or any number of fractional digits from `0` to `6`, set `DB_TIME_PRECISION`:
+
+```ini
+DB_TIME_PRECISION=0
+```
+
+For a [named connection](#using-more-than-one-database), set the `TimePrecision` field of its `config.Connection`, such as `time.Second`. If you change the precision after your migrations have run, write a migration that changes your time columns with `.Precision(n).Change()`, because a column with fewer digits than its connection rounds the times it receives.
+
 <a name="driver-options"></a>
 ### Driver options
 
@@ -230,7 +244,19 @@ err = db.SelectOne(ctx, &count, "select count(*) from users")
 
 When no row matches, `Select` leaves the slice empty, and `SelectOne` returns a `*db.NotFoundError`, which responds with a `404`, as [Handling errors](#handling-errors) describes.
 
-`Select` loads every row into memory, which is too much when you send a newsletter to every subscriber. To work through a large table, use the query builder's [`LazyByID`](queries.md#chunking-and-streaming), which reads a page of rows at a time, or its `Cursor`, which reads the rows of one query as the database sends them.
+`Select` loads every row into memory, which is too much when you send a newsletter to every user. `db.Cursor` yields the rows one at a time as the database sends them, each scanned into the type you name, and you range over it with a `for` loop:
+
+```go
+for user, err := range db.Cursor[models.User](ctx, "select * from users order by id") {
+	if err != nil {
+		return err
+	}
+
+	// Send the newsletter...
+}
+```
+
+The cursor holds a connection until the loop ends, so keep slow work out of the loop. Inside a transaction, the loop can't run other queries, because the cursor holds the transaction's connection. To update the rows as you go, use the query builder's [`LazyByID`](queries.md#chunking-and-streaming), which reads a page of rows at a time.
 
 A stored procedure on MySQL or MariaDB may return several result sets, such as a customer's details and then their orders. `db.SelectSets` scans each result set into the slice at the same position in its list:
 
@@ -472,7 +498,7 @@ Parse decimals from text with `numeric.Parse`, never from a float, so they keep 
 
 A `Decimal` encodes to JSON as a string, such as `"149.99"`, so a JavaScript client keeps every digit. It decodes from a JSON string, a JSON number, or a form field.
 
-When a form has a `Decimal` field, [validation](validation.md#sizes-and-numbers) treats the field as a number. `rule.Min(0)` and `rule.Max(100)` compare its value, and `rule.Decimal(0, 2)` limits how many decimal places it may have. Text that isn't a number fails with "The price field must be a number." A JSON number reaches the form as a `float64`, which holds about 15 digits, so a client that sends larger amounts should send them as strings:
+When a form has a `Decimal` field, [validation](validation.md#sizes-and-numbers) treats the field as a number. `rule.Min(0)` and `rule.Max(100)` compare its value, and `rule.DecimalBetween(0, 2)` limits how many decimal places it may have. Text that isn't a number fails with "The price field must be a number." A JSON number reaches the form as a `float64`, which holds about 15 digits, so a client that sends larger amounts should send them as strings:
 
 ```go
 import (
@@ -486,7 +512,7 @@ type StoreProduct struct {
 }
 
 func (StoreProduct) Rules() validation.Rules {
-	return validation.Rules{"price": {rule.Required, rule.Decimal(0, 2), rule.Min(0)}}
+	return validation.Rules{"price": {rule.Required, rule.DecimalBetween(0, 2), rule.Min(0)}}
 }
 ```
 
@@ -541,7 +567,17 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-For other failures, `db.FailureOf(err)` returns the kind, such as `db.ForeignKeyViolation` for a row whose foreign key matches nothing, or `db.ConnectionFailure` for a database that's down.
+For other failures, `db.FailureOf(err)` returns the kind:
+
+| Failure | Matches |
+| --- | --- |
+| `db.UniqueViolation` | A row that a unique index or primary key already has |
+| `db.ForeignKeyViolation` | A row whose foreign key matches nothing, or a delete of a row that others refer to |
+| `db.CheckViolation` | A row that a [check constraint](schema.md#check-constraints) refuses |
+| `db.Deadlock`, `db.LockTimeout` | A transaction the database cancelled, or a statement that gave up waiting for a lock |
+| `db.ConnectionFailure`, `db.MissingDatabase` | A connection that couldn't open, or a database that doesn't exist |
+| `db.LostConnection` | A connection that broke while in use, or a failed-over primary that now refuses writes |
+| `db.InvalidValue` | A value that a column's type can't hold |
 
 <a name="transactions"></a>
 ## Transactions
@@ -858,7 +894,7 @@ func Options() laravel.Options {
 }
 ```
 
-The listener sees the SQL with its placeholders but not the bound values, so passwords and tokens stay out of what it logs. The listener runs before the query returns, so keep it fast. For a connection you open yourself with `db.Open`, set the `Listener` field of its `db.Config`.
+The listener sees the SQL with its placeholders but not the bound values, so passwords and tokens stay out of what it logs. `q.Connection` names the connection that ran the query, such as `default` or `reporting`. The listener runs before the query returns, so keep it fast. For a connection you open yourself with `db.Open`, set the `Listener` field of its `db.Config`.
 
 <a name="using-databasesql-directly"></a>
 ## Using database/sql directly

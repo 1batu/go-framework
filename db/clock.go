@@ -47,15 +47,51 @@ func clocked(ctx context.Context, args []any) []any {
 }
 
 // bound returns the values a statement binds, with each clock replaced by
-// its time, each encrypted value encrypted, and, on SQLite, each time
-// written as text.
+// its time, each time truncated to the connection's precision, each
+// encrypted value encrypted, and, on SQLite, each time written as text.
 func (d *DB) bound(ctx context.Context, args []any) ([]any, error) {
-	args = clocked(ctx, args)
+	args = truncated(clocked(ctx, args), d.precision)
 	if d.dialect == SQLite {
 		args = sqliteTimes(args)
 	}
 
 	return d.encrypt(args)
+}
+
+// truncated returns args with each time truncated to precision, so the
+// database stores it as written rather than rounding it, which could move
+// a time written now into the future.
+func truncated(args []any, precision time.Duration) []any {
+	if precision <= time.Nanosecond {
+		return args
+	}
+	var out []any
+	for i, arg := range args {
+		var t any
+		switch v := arg.(type) {
+		case time.Time:
+			t = v.Truncate(precision)
+		case *time.Time:
+			if v == nil {
+				continue
+			}
+			t = v.Truncate(precision)
+		case sql.NullTime:
+			v.Time = v.Time.Truncate(precision)
+			t = v
+		default:
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(args)
+		}
+		out[i] = t
+	}
+	if out == nil {
+		return args
+	}
+
+	return out
 }
 
 // sqliteTimes returns args with each time written in UTC without a zone, as

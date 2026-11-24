@@ -177,8 +177,8 @@ func (l *scheduleListCommand) Run(ctx context.Context, c *console.Console) error
 		return err
 	}
 	locks := slices.ContainsFunc(tasks, func(task schedule.Listed) bool { return task.OnOneRunner || task.WithoutOverlapping })
-	if _, ok := l.app.kernel.Cache.Store().(*cache.MemoryStore); ok && locks {
-		c.Warn("The `memory` cache store keeps its locks in one process, so `WithoutOverlapping` and `OnOneRunner` can't see the other runs of the scheduler. Set `CACHE_STORE=database`.")
+	if _, ok := l.app.schedule.Cache().Store().(*cache.MemoryStore); ok && locks {
+		c.Warn("The `memory` cache store keeps its locks in one process, so `WithoutOverlapping` and `OnOneRunner` can't see the other runs of the scheduler. Set `CACHE_STORE=database`, or call `UseCache` with a shared store.")
 	}
 
 	program := filepath.Base(os.Args[0])

@@ -24,6 +24,7 @@ import (
 	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/slack"
+	"github.com/laravel/go-framework/workflow"
 )
 
 // A Package adds routes, middleware, assets, migrations, and commands to
@@ -79,6 +80,9 @@ type Registrar struct {
 	featureStores map[string]feature.Store
 	logHandlers   []func(next slog.Handler) slog.Handler
 	viewFuncs     []func(ctx context.Context) template.FuncMap
+
+	workflows      []any
+	workflowStores map[string]workflow.Store
 
 	// problems are the mistakes found while the current package
 	// registers, such as a namespace another package has.

@@ -190,11 +190,11 @@ func (k *Kernel) URLs() *urls.Generator {
 // Context returns a copy of ctx that carries the kernel's application, so
 // the framework's packages find it, as in config.From(ctx). Each request's
 // context carries it already. The copy starts a unit of work, with fresh
-// features that remember the values they read.
+// features and cache memos that remember the values they read.
 func (k *Kernel) Context(ctx context.Context) context.Context {
 	k.init()
 
-	return scope.With(ctx, application{k: k, features: k.Features.Fresh()})
+	return scope.With(ctx, application{k: k, features: k.Features.Fresh(), memos: &cache.Memos{}})
 }
 
 // application is what a context carries for the framework's packages to
@@ -202,6 +202,7 @@ func (k *Kernel) Context(ctx context.Context) context.Context {
 type application struct {
 	k        *Kernel
 	features *feature.Features
+	memos    *cache.Memos
 }
 
 func (a application) Config() *config.Config {
@@ -218,6 +219,10 @@ func (a application) Services() []any {
 
 func (a application) Cache() *cache.Cache {
 	return a.k.Cache
+}
+
+func (a application) CacheMemos() *cache.Memos {
+	return a.memos
 }
 
 func (a application) NamedCache(name string) (*cache.Cache, error) {
@@ -606,7 +611,7 @@ func (k *Kernel) request(hr *http.Request) *Request {
 		scheme = "https"
 	}
 	r := &Request{}
-	hr = hr.WithContext(scope.With(hr.Context(), requestApplication{application{k: k, features: k.Features.Fresh()}, scheme + "://" + hr.Host, r}))
+	hr = hr.WithContext(scope.With(hr.Context(), requestApplication{application{k: k, features: k.Features.Fresh(), memos: &cache.Memos{}}, scheme + "://" + hr.Host, r}))
 	hr = hr.WithContext(head.NewContext(hr.Context(), k.Head, head.Page{Name: cfg.App.Name, Root: scheme + "://" + hr.Host, URL: hr.URL}))
 	if socket := hr.Header.Get(broadcast.SocketHeader); socket != "" {
 		hr = hr.WithContext(broadcast.WithRequestSocket(hr.Context(), socket))

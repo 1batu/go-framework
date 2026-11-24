@@ -240,3 +240,60 @@ func TestTheEventFakeRecordsWhatCommandsAndTestsDispatch(t *testing.T) {
 		t.Errorf("the fake let the listener hear %q", got)
 	}
 }
+
+type stockReserved struct{ Name string }
+
+func (stockReserved) AtDispatch() bool { return true }
+
+func TestAnEventThatRunsAtDispatchRunsEveryListenerInTheTransaction(t *testing.T) {
+	h := &heard{}
+	options := laravel.Options{
+		Drivers: []db.Driver{sqlite.Driver},
+		Config:  laraveltest.Config(),
+		Migrations: []db.Migration{{Name: "2026_11_24_000000_create_eventtest_reservations_table", Run: func(ctx context.Context) error {
+			return db.Schema(ctx).Create(ctx, "eventtest_reservations", func(table *db.Blueprint) {
+				table.ID()
+				table.String("name")
+			})
+		}}},
+		Listeners: []laravel.Listener{
+			laravel.Listen(func(ctx context.Context, e stockReserved) error {
+				h.add("reserved " + e.Name)
+				return db.Table("eventtest_reservations").Insert(ctx, db.Values{"name": e.Name})
+			}),
+		},
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	reserve := func(ctx context.Context, name string, rollBack bool) error {
+		return db.Transaction(ctx, func(ctx context.Context) error {
+			if err := event.Dispatch(ctx, stockReserved{Name: name}); err != nil {
+				return err
+			}
+			h.add("dispatched " + name)
+			if rollBack {
+				return errors.New("payment declined")
+			}
+			return nil
+		})
+	}
+
+	if err := reserve(client.Context(), "Taylor", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := reserve(client.Context(), "Rolled back", true); err == nil {
+		t.Fatal("the rolled-back transaction returned no error")
+	}
+
+	if diff := cmp.Diff([]string{"reserved Taylor", "dispatched Taylor", "reserved Rolled back", "dispatched Rolled back"}, h.all()); diff != "" {
+		t.Errorf("heard (-want +got):\n%s", diff)
+	}
+	client.AssertDatabaseHas("eventtest_reservations", db.Values{"name": "Taylor"})
+	client.AssertDatabaseMissing("eventtest_reservations", db.Values{"name": "Rolled back"})
+
+	events := eventtest.New(client)
+	if err := reserve(client.Context(), "Faked", true); err == nil {
+		t.Fatal("the rolled-back transaction returned no error")
+	}
+	events.AssertDispatched(func(e stockReserved) bool { return e.Name == "Faked" })
+}

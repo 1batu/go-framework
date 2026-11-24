@@ -29,6 +29,7 @@
 - ## Digging Deeper
     - [Broadcasting](broadcasting.md)
     - [Cache](cache.md)
+    - [Concurrency and Tasks](tasks.md)
     - [Console](console.md)
     - [Events](events.md)
     - [Feature Flags](feature-flags.md)
@@ -39,6 +40,7 @@
     - [Queues](queues.md)
     - [Rate Limiting](rate-limiting.md)
     - [Task Scheduling](scheduling.md)
+    - [Workflows](workflows.md)
 - ## Database
     - [Getting Started](database.md)
     - [Query Builder](queries.md)
@@ -65,7 +67,8 @@
     - [Slack](slack.md)
     - [SMS](sms.md)
 - ## Utilities
+    - [Dates and Time](time.md)
     - [Lottery](lottery.md)
-    - [Strings, Numbers, and Dates](strings.md)
+    - [Strings and Numbers](strings.md)
 - ## Testing
     - [Testing](testing.md)

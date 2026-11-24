@@ -31,9 +31,12 @@ type s3 struct {
 	endpoint string
 	// base returns the bucket's URL, without a trailing slash, once the
 	// region is known.
-	base        func() *url.URL
-	region      func() string
-	public      string
+	base   func() *url.URL
+	region func() string
+	public string
+	// private is set for a private Laravel Cloud bucket, which has no
+	// public URLs.
+	private     bool
 	credentials aws.Provider
 	client      *http.Client
 }
@@ -80,6 +83,32 @@ func newS3(cfg config.S3Disk) (driver, error) {
 		credentials: aws.CredentialsFor(aws.Credentials{AccessKeyID: keys.AccessKeyID, SecretAccessKey: keys.SecretAccessKey, SessionToken: keys.SessionToken}),
 		client:      &http.Client{},
 	}, nil
+}
+
+// newCloud returns the Laravel Cloud bucket that cfg describes, through
+// its S3-compatible API. A disk without its bucket, endpoint, or keys, such
+// as one whose variables aren't set on this machine, fails each operation
+// with an error that says so.
+func newCloud(cfg config.CloudDisk) (driver, error) {
+	keys := cfg.Credentials
+	if cfg.Bucket == "" || cfg.Endpoint == "" || keys.AccessKeyID == "" || keys.SecretAccessKey == "" {
+		return unavailable{errors.New("storage: the Laravel Cloud disk needs its bucket, endpoint, and access key: copy them from the Laravel Cloud dashboard")}, nil
+	}
+	opened, err := newS3(config.S3Disk{
+		Bucket:      cfg.Bucket,
+		Region:      cmp.Or(cfg.Region, "auto"),
+		Endpoint:    cfg.Endpoint,
+		PathStyle:   true,
+		URL:         cfg.URL,
+		Credentials: keys,
+	})
+	if err != nil {
+		return nil, err
+	}
+	bucket := opened.(*s3)
+	bucket.private = cfg.URL == ""
+
+	return bucket, nil
 }
 
 func (s *s3) publicURL() string {

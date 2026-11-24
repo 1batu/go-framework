@@ -55,6 +55,7 @@ import (
 	"github.com/laravel/go-framework/sms"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/workflow"
 )
 
 // Version is the framework's version.
@@ -191,6 +192,13 @@ type Options struct {
 	// dispatches, such as jobs.ProcessPodcast{}, so a worker can find a
 	// job's type by its name. The skeleton lists them in jobs.All.
 	Jobs []any
+	// Workflows are a value of each workflow type the application starts,
+	// such as workflows.OnboardUser{}, so a worker can find a run's
+	// workflow by its name. See package workflow.
+	Workflows []any
+	// WorkflowStore is the store that workflow runs are kept in, such as a
+	// store of your own. Nil uses the store that WORKFLOW_STORE names.
+	WorkflowStore workflow.Store
 	// Services builds the application's own services, such as the clients
 	// of the APIs it calls. [New] calls it once, after the application's
 	// own services exist, with the application's environment. A service
@@ -337,6 +345,7 @@ func New(options Options) (*App, error) {
 	cacheConn, cacheConnErr := storeConnection(conn, connections, "DB_CACHE_CONNECTION", cfg.Cache.Connection)
 	redisConnections := redis.New(cfg.Redis)
 	appCache, cacheErr := cacheStore(cfg, cacheConn, redisConnections, packages.cacheStores, options.Cache)
+	namedCache := namedCaches(cfg, cacheConn, redisConnections, packages.cacheStores, appCache)
 	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
 	m, sessionsErr := newMiddleware(cfg, sessionConn, redisConnections, packages.sessionStores, packages.middleware, options.Middleware)
 	featureConn, featureConnErr := storeConnection(conn, connections, "DB_FEATURE_CONNECTION", cfg.Features.Connection)
@@ -396,6 +405,9 @@ func New(options Options) (*App, error) {
 		router.Middleware(m.Web...).Post("/broadcasting/auth", channels.Authorize)
 	}
 	mountDisks(router, cfg.Filesystems)
+	if len(packages.workflows)+len(options.Workflows) > 0 {
+		workflow.Routes(router)
+	}
 
 	public := cfg.App.PublicPath()
 	router.Static(public)
@@ -413,8 +425,9 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, namedCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, workflow.Jobs(), packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
+	workflows, workflowsErr := newWorkflows(cfg, conn, connections, jobQueue, packages, options, logger)
 	namespaces := viewNamespaces(packages.views)
 	appViews, viewsErr := newViews(cfg, namespaces, packages.viewFuncs, options)
 	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)
@@ -431,7 +444,7 @@ func New(options Options) (*App, error) {
 	}
 	ticks := slices.Concat(packages.ticks, options.Ticks)
 	ticksErr := checkTicks(ticks)
-	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, workflowsErr, checkQueueConnections(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -462,7 +475,7 @@ func New(options Options) (*App, error) {
 			Events:      events,
 			Redis:       redisConnections,
 			Cache:       appCache,
-			NamedCache:  namedCaches(cfg, cacheConn, redisConnections, packages.cacheStores, appCache),
+			NamedCache:  namedCache,
 
 			Features:  appFeatures,
 			Broadcast: broadcaster,
@@ -476,7 +489,7 @@ func New(options Options) (*App, error) {
 			Process:   process.New(process.Options{BasePath: cfg.App.BasePath, Logger: logger}),
 			Lottery:   options.Lottery,
 
-			Services: packages.services,
+			Services: slices.Concat(packages.services, []any{workflows}),
 
 			Background: app.background.start,
 		},
@@ -608,6 +621,9 @@ func openDatabase(cfg *config.Config, logger *slog.Logger, drivers []db.Driver, 
 		MaxConnections: cfg.Database.MaxConnections,
 		ReadHosts:      cfg.Database.ReadHosts,
 		Sticky:         cfg.Database.Sticky,
+		TimePrecision:  cfg.Database.TimePrecision,
+		MaxLifetime:    cfg.Database.MaxLifetime,
+		Name:           cmp.Or(cfg.Database.Default, "default"),
 		Logger:         logger,
 		Listener:       listener,
 	}, drivers...)
@@ -631,6 +647,9 @@ func openConnections(cfg *config.Config, logger *slog.Logger, drivers []db.Drive
 			MaxConnections: connection.MaxConnections,
 			ReadHosts:      connection.ReadHosts,
 			Sticky:         connection.Sticky,
+			TimePrecision:  connection.TimePrecision,
+			MaxLifetime:    connection.MaxLifetime,
+			Name:           name,
 			Logger:         logger,
 			Listener:       listener,
 		}, drivers...)
@@ -719,6 +738,7 @@ func useDefaultConnection(database *config.Database) error {
 		return fmt.Errorf("laravel: DB_CONNECTION is set to %q, which isn't a connection in config.Database.Connections", database.Default)
 	}
 	database.URL, database.MaxConnections, database.ReadHosts, database.Sticky = connection.URL, connection.MaxConnections, connection.ReadHosts, connection.Sticky
+	database.TimePrecision, database.MaxLifetime = connection.TimePrecision, connection.MaxLifetime
 
 	return nil
 }
@@ -767,8 +787,10 @@ func newMiddleware(cfg *config.Config, conn *db.DB, redisConnections *redis.Conn
 	store, err := sessionStore(cfg, conn, redisConnections, sessionStores)
 	m := &Middleware{
 		Global: web.Stack{
+			middleware.SecurityHeaders{},
 			middleware.TrustHosts{},
 			middleware.HandleCORS{},
+			middleware.PreventRequestsDuringMaintenance{},
 			middleware.SpoofMethods{},
 			middleware.TrimStrings{},
 			middleware.ConvertEmptyStrings{},

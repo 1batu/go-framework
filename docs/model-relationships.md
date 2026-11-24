@@ -16,6 +16,7 @@
     - [Loading into models you already have](#loading-into-models-you-already-have)
 - [Querying related models](#querying-related-models)
 - [Filtering by related models](#filtering-by-related-models)
+    - [Filtering by a parent you already have](#filtering-by-a-parent)
     - [Filtering by the number of related models](#filtering-by-the-number-of-related-models)
 - [Creating related models](#creating-related-models)
 - [Attaching and syncing join rows](#attaching-and-syncing-join-rows)
@@ -647,6 +648,28 @@ popular, err := model.Query[models.User]().
 
 A dotted name looks through each relationship in turn. For example, `Has("posts.comments")` keeps the users who have a post with at least one comment.
 
+Each of these methods joins its condition to the ones before it with `and`. To join it with `or` instead, use `OrHas`, `OrDoesntHave`, `OrWhereHas`, or `OrWhereDoesntHave`. For example, this query finds the users who have written a popular post or who have a `laravel.com` address:
+
+```go
+users, err := model.Query[models.User]().
+	WhereLike("email", "%@laravel.com", false).
+	OrWhereHas("posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+		return q.Where("votes", ">", 100)
+	}).
+	Get(r)
+```
+
+<a name="filtering-by-a-parent"></a>
+### Filtering by a parent you already have
+
+Sometimes you hold a parent model and want the models that belong to it, such as the posts of the user from the route, in a query that starts from the posts. Pass the `belongs_to` relationship and the parent to `WhereBelongsTo`, which compares the post's `user_id` with the user's ID, or with the column the relationship's `owner_key` names:
+
+```go
+posts, err := model.Query[models.Post]().WhereBelongsTo("user", &user).Latest("created_at").Get(r)
+```
+
+`OrWhereBelongsTo` joins the condition with `or`, such as for the posts of either of two users. When you only need one parent's models, `model.Related[models.Post](&user, "posts")` reads the same rows from the user's side.
+
 <a name="filtering-by-the-number-of-related-models"></a>
 ### Filtering by the number of related models
 
@@ -1152,7 +1175,13 @@ aboutGo, err := model.Query[models.Comment]().
 	Get(r)
 ```
 
-To find the comments on one model you already have, query from the parent's side with `model.Related[models.Comment](&post, "comments")`. To filter by the kind of parent without a model in hand, compare the type column with the morph name that `model.MorphName` returns. This query finds every comment on a video:
+To find the comments on one model you already have, query from the parent's side with `model.Related[models.Comment](&post, "comments")`, or pass the parent to `WhereBelongsTo`, which compares both the type column and the key column, so a video with the post's ID doesn't match:
+
+```go
+comments, err := model.Query[models.Comment]().WhereBelongsTo("commentable", &post).Get(r)
+```
+
+To filter by the kind of parent without a model in hand, compare the type column with the morph name that `model.MorphName` returns. This query finds every comment on a video:
 
 ```go
 onVideos, err := model.Query[models.Comment]().

@@ -42,6 +42,19 @@ func Named(ctx context.Context, name string) *Cache {
 	return c
 }
 
+// Memo returns the application's cache with a memo, which remembers the
+// values it reads for the rest of the request, job attempt, command, or
+// test context, as [Cache.Memo] does:
+//
+//	settings := cache.Memo(r)
+//	theme, ok, err := settings.Get[string](r, "settings:theme")
+//
+// To memoize another store, call Memo on it, as in
+// cache.Named(r, "database").Memo().
+func Memo(ctx context.Context) *Cache {
+	return from(ctx, "cache.Memo").Memo()
+}
+
 // Get returns the key's value in the application's cache as a T, as
 // [Cache.Get] does. It reports false when the key has no value:
 //

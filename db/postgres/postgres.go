@@ -12,7 +12,9 @@ import (
 	sqldriver "database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"syscall"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -133,6 +135,12 @@ func (e lastAttempt) Unwrap() error {
 	return e.ConnectError
 }
 
+// lostConnection reports whether err is a connection that broke while in
+// use, rather than an error the server sent.
+func lostConnection(err error) bool {
+	return errors.Is(err, sqldriver.ErrBadConn) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+}
+
 func (driver) Failure(err error) db.Failure {
 	var code string
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
@@ -156,6 +164,15 @@ func (driver) Failure(err error) db.Failure {
 		return db.LockTimeout
 	case "22P02", "22007", "22008", "22003": // invalid text, date, time, or number
 		return db.InvalidValue
+	case "23514":
+		return db.CheckViolation
+	// An administrator or a crash ended the session, the server is
+	// starting or stopping, or a demoted primary refuses writes.
+	case "57P01", "57P02", "57P03", "25006", "08000", "08003", "08006":
+		return db.LostConnection
+	}
+	if code == "" && lostConnection(err) {
+		return db.LostConnection
 	}
 
 	return db.OtherFailure

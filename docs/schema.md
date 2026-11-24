@@ -20,6 +20,7 @@
     - [Turning foreign key checks off](#turning-foreign-key-checks-off)
 - [Check constraints](#check-constraints)
 - [Vector columns](#vector-columns)
+- [Changing large tables](#changing-large-tables)
 - [Inspecting the schema](#inspecting-the-schema)
 
 <a name="introduction"></a>
@@ -198,12 +199,27 @@ return schema.Alter(ctx, "users", func(table *schema.Blueprint) {
 | `.AutoIncrement()` | Makes an integer auto-incrementing, which also makes it the primary key |
 | `.StartingValue(1000)` | Sets the first value of an auto-incrementing column on PostgreSQL, MySQL, and MariaDB |
 | `.Length(n)` | Sets the length of a `String`, `Char`, or `Binary` column |
-| `.Precision(n)` | Sets the fractional digits of seconds a time column keeps, or the bits of a `Float` |
+| `.Precision(n)` | Sets the fractional digits of seconds a time column keeps, in place of the connection's [time precision](database.md#time-precision), or the bits of a `Float` |
+| `.Fixed()` | Makes a `Binary` column hold exactly its `.Length(n)` bytes on MySQL and MariaDB |
 | `.Comment(text)` | Adds a comment on PostgreSQL, MySQL, and MariaDB |
 | `.Charset(name)`, `.Collation(name)` | Sets a text column's character set on MySQL and MariaDB, or its collation |
 | `.After(column)`, `.First()` | Places a new column on MySQL and MariaDB |
 | `.Invisible()` | Leaves the column out of `select *` on MySQL and MariaDB |
-| `.Primary()`, `.Unique()`, `.Index()` | Adds an index on the column. See [Indexes](#indexes) |
+| `.Instant()`, `.Lock(schema.LockNone)` | On MySQL and MariaDB, changes a [large table](#changing-large-tables) without copying its rows or blocking writes |
+| `.Primary()`, `.Unique()`, `.Index()`, `.FullText()`, `.SpatialIndex()` | Adds an index on the column. See [Indexes](#indexes) |
+
+When you add several columns to the middle of a MySQL or MariaDB table, such as the lines of an address after `password`, put them inside `table.After`. Each column goes after the one before it, so the columns keep the order you write them in. Other databases add the columns at the end of the table:
+
+```go
+return schema.Alter(ctx, "users", func(table *schema.Blueprint) {
+	table.After("password", func(table *schema.Blueprint) {
+		table.String("address_line1")
+		table.String("address_line2").Nullable()
+		table.String("city")
+	})
+})
+```
+
 
 <a name="defaults"></a>
 ### Defaults
@@ -435,6 +451,21 @@ func createDocumentsTable(ctx context.Context) error {
 
 Calling `.Index()` on a vector column adds a cosine-distance index, so similarity searches don't read every row. To index a vector column that already exists, call `table.VectorIndex("embedding")` in `Alter`.
 
+<a name="changing-large-tables"></a>
+## Changing large tables
+
+A change that finishes at once on a new table can block a busy production table for minutes, while the database copies its rows or holds a lock on it. On PostgreSQL, build indexes with [`.Online()`](#creating-indexes).
+
+On MySQL and MariaDB, `.Instant()` adds, changes, or drops a column by changing only the table's metadata, without copying its rows. `.Lock(...)` on a column, an index, or a foreign key sets the strongest lock the database may take while it makes the change: `schema.LockNone` lets reads and writes go on, and `schema.LockShared` lets reads go on while writes wait. If the database can't make the change within those limits, the statement fails rather than copy or lock the table, so you find out before a deploy stalls. Other databases ignore both:
+
+```go
+return schema.Alter(ctx, "orders", func(table *schema.Blueprint) {
+	table.String("coupon").Nullable().Instant()
+	table.Index("coupon").Lock(schema.LockNone)
+	table.DropColumn("legacy_notes").Instant()
+})
+```
+
 <a name="inspecting-the-schema"></a>
 ## Inspecting the schema
 
@@ -459,7 +490,8 @@ The `schema` package has these functions for reading the database's schema:
 | Function | Returns |
 | --- | --- |
 | `HasTable(ctx, table)` | Whether the table exists |
-| `HasColumn(ctx, table, column)` | Whether the table has the column |
+| `HasColumn(ctx, table, column)`, `HasColumns(ctx, table, columns...)` | Whether the table has the column, or every one of the columns |
+| `HasView(ctx, view)` | Whether the view exists |
 | `HasIndex(ctx, table, nameOrColumns...)`, `HasUnique(...)` | Whether the table has an index, or a unique index, with that name or on those columns in order |
 | `Tables(ctx)`, `Views(ctx)` | The database's tables and views |
 | `Columns(ctx, table)`, `Indexes(ctx, table)`, `ForeignKeys(ctx, table)` | The table's columns, indexes, and foreign keys |

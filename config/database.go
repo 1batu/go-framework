@@ -1,5 +1,11 @@
 package config
 
+import (
+	"errors"
+	"strconv"
+	"time"
+)
+
 // Database holds the database connection's settings.
 type Database struct {
 	// URL names the database, from DATABASE_URL, such as
@@ -19,6 +25,15 @@ type Database struct {
 	// written, from DB_STICKY, so it reads its own writes while the
 	// replicas catch up.
 	Sticky bool
+	// TimePrecision is how finely the database keeps times, from
+	// DB_TIME_PRECISION's fractional digits of seconds, from 0 to 6, such
+	// as 0 for time.Second. Queries truncate the times they write to it,
+	// and the schema builder's time columns keep as many digits. Zero means
+	// time.Microsecond.
+	TimePrecision time.Duration
+	// MaxLifetime is how long a connection stays open before the pool
+	// replaces it. Zero keeps connections open while they're in use.
+	MaxLifetime time.Duration
 	// Default names the connection in Connections that is the default
 	// database, from DB_CONNECTION, in place of URL and the settings
 	// beside it. Empty means URL's database.
@@ -41,9 +56,12 @@ type Connection struct {
 	// MaxConnections is the most connections the pool opens at once. Zero
 	// means 10.
 	MaxConnections int
-	// ReadHosts and Sticky are as they are for [Database].
-	ReadHosts []string
-	Sticky    bool
+	// ReadHosts, Sticky, TimePrecision, and MaxLifetime are as they are
+	// for [Database].
+	ReadHosts     []string
+	Sticky        bool
+	TimePrecision time.Duration
+	MaxLifetime   time.Duration
 }
 
 func databaseFromEnv(env *Env) Database {
@@ -53,5 +71,21 @@ func databaseFromEnv(env *Env) Database {
 		MaxConnections: Value(env, "DB_MAX_CONNECTIONS", 10, parseCount),
 		ReadHosts:      env.List("DB_READ_HOSTS"),
 		Sticky:         env.Bool("DB_STICKY", false),
+		TimePrecision:  Value(env, "DB_TIME_PRECISION", time.Microsecond, parseTimePrecision),
 	}
+}
+
+// parseTimePrecision reads fractional digits of seconds, such as 3 for
+// time.Millisecond.
+func parseTimePrecision(value string) (time.Duration, error) {
+	digits, err := strconv.Atoi(value)
+	if err != nil || digits < 0 || digits > 6 {
+		return 0, errors.New("isn't a number of fractional digits from 0 to 6")
+	}
+	precision := time.Second
+	for range digits {
+		precision /= 10
+	}
+
+	return precision, nil
 }

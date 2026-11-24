@@ -531,6 +531,11 @@ func TestBlueprintMistakesFailBeforeAnySQL(t *testing.T) {
 	if has, _ := conn.Schema().HasTable(t.Context(), "schematest_mistakes"); has {
 		t.Error("the table was created anyway")
 	}
+
+	err = conn.Schema().Create(t.Context(), "schematest_mistakes", func(table *db.Blueprint) { table.String("token").Fixed() })
+	if err == nil || !strings.Contains(err.Error(), "Fixed is for Binary columns") {
+		t.Errorf("Fixed on a string column failed with %v, want an error", err)
+	}
 }
 
 func TestChecksRefuseRowsThatBreakThemUntilDropped(t *testing.T) {
@@ -641,6 +646,19 @@ func TestSchemaInspectionReadsTablesColumnsIndexesAndForeignKeys(t *testing.T) {
 		views, err := schema.Views(ctx)
 		if err != nil || len(views) != 1 || views[0].Name != "member_emails" || !strings.Contains(strings.ToLower(views[0].Definition), "email") {
 			t.Errorf("Views = %+v (%v), want member_emails", views, err)
+		}
+		for view, want := range map[string]bool{"member_emails": true, "MEMBER_EMAILS": true, "members": false} {
+			if got, err := schema.HasView(ctx, view); err != nil || got != want {
+				t.Errorf("HasView(%q) = %t (%v), want %t", view, got, err, want)
+			}
+		}
+		for _, c := range []struct {
+			columns []string
+			want    bool
+		}{{[]string{"email", "TEAM_ID"}, true}, {[]string{"email", "missing"}, false}, {nil, true}} {
+			if got, err := schema.HasColumns(ctx, "members", c.columns...); err != nil || got != c.want {
+				t.Errorf("HasColumns(%v) = %t (%v), want %t", c.columns, got, err, c.want)
+			}
 		}
 
 		columns, err := schema.Columns(ctx, "members")
@@ -775,6 +793,129 @@ func TestSetAndSpatialColumns(t *testing.T) {
 		}
 		if has, err := conn.Schema().HasIndex(ctx, "dbtest_places", "dbtest_places_location_spatialindex"); err != nil || !has {
 			t.Errorf("the spatial index exists = %t (%v)", has, err)
+		}
+	})
+}
+
+func TestTimeColumnsKeepTheConnectionsPrecisionAndTruncate(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		precision time.Duration
+		want      time.Time
+	}{
+		// Rounding would read 12:00:00.123457, and with whole seconds,
+		// 12:00:01, a moment after the time was written.
+		{"microseconds", 0, time.Date(2026, 11, 10, 12, 0, 0, 123_456_000, time.UTC)},
+		{"milliseconds", time.Millisecond, time.Date(2026, 11, 10, 12, 0, 0, 123_000_000, time.UTC)},
+		{"whole seconds", time.Second, time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, u := range databaseURLs(t) {
+				t.Run(u.name, func(t *testing.T) {
+					if u.url == "" {
+						t.Skip("no database URL is set")
+					}
+					conn, err := db.Open(db.Config{URL: u.url, TimePrecision: c.precision}, drivers...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = conn.Close() })
+					testTimePrecision(t, conn, c.want)
+				})
+			}
+		})
+	}
+
+	if _, err := db.Open(db.Config{URL: "sqlite::memory:", TimePrecision: 5 * time.Millisecond}, drivers...); err == nil || !strings.Contains(err.Error(), "power of ten") {
+		t.Errorf("a precision of 5ms opened with %v, want an error that asks for a power of ten", err)
+	}
+}
+
+func testTimePrecision(t *testing.T, conn *db.DB, want time.Time) {
+	ctx := conn.Context(t.Context())
+	create(t, conn, "dbtest_moments", func(table *db.Blueprint) {
+		table.ID()
+		table.Timestamp("at")
+		table.DateTimeTZ("zoned")
+	})
+
+	written := time.Date(2026, 11, 10, 12, 0, 0, 999_999_999, time.UTC).Add(-876_543_210)
+	if err := db.Table("dbtest_moments").Insert(ctx, db.Values{"at": written, "zoned": &written}); err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ At, Zoned time.Time }
+	if err := db.Table("dbtest_moments").Select("at", "zoned").First(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.At.Equal(want) || !got.Zoned.Equal(want) {
+		t.Errorf("wrote %v and read %v and %v, want %v", written, got.At, got.Zoned, want)
+	}
+	if found, err := db.Table("dbtest_moments").Where("at", "<=", written).Exists(ctx); err != nil || !found {
+		t.Errorf("the row isn't at or before the time it was written at (%v)", err)
+	}
+}
+
+func TestColumnIndexModifiersPlacementAndLargeTableOptions(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		schema := conn.Schema()
+		create(t, conn, "dbtest_articles", func(table *db.Blueprint) {
+			table.ID()
+			table.String("title")
+			table.Text("body")
+			table.Binary("digest").Length(16).Fixed()
+		})
+
+		err := schema.Alter(ctx, "dbtest_articles", func(table *db.Blueprint) {
+			table.After("id", func(table *db.Blueprint) {
+				table.String("slug").Nullable().Instant()
+				table.String("subtitle").Nullable().Lock(db.LockNone)
+			})
+			table.Index("title").Lock(db.LockShared)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		columns, err := schema.Columns(ctx, "dbtest_articles")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, column := range columns {
+			names = append(names, column.Name)
+		}
+		want := []string{"id", "title", "body", "digest", "slug", "subtitle"}
+		if conn.Dialect() == db.MySQL || conn.Dialect() == db.MariaDB {
+			want = []string{"id", "slug", "subtitle", "title", "body", "digest"}
+			if digest := columns[5]; digest.Type != "binary(16)" {
+				t.Errorf("a fixed binary column is %s, want binary(16)", digest.Type)
+			}
+		}
+		if diff := cmp.Diff(want, names); diff != "" {
+			t.Errorf("columns differ (-want +got):\n%s", diff)
+		}
+		if has, err := schema.HasIndex(ctx, "dbtest_articles", "title"); err != nil || !has {
+			t.Errorf("the index built under a lock exists = %t (%v)", has, err)
+		}
+
+		if err := schema.Alter(ctx, "dbtest_articles", func(table *db.Blueprint) { table.DropColumn("subtitle").Instant() }); err != nil {
+			t.Fatal(err)
+		}
+		if has, err := schema.HasColumn(ctx, "dbtest_articles", "subtitle"); err != nil || has {
+			t.Errorf("after an instant drop, subtitle exists = %t (%v)", has, err)
+		}
+
+		if conn.Dialect() == db.SQLite {
+			return
+		}
+		err = schema.Alter(ctx, "dbtest_articles", func(table *db.Blueprint) {
+			table.Text("summary").Nullable().FullText()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has, err := schema.HasIndex(ctx, "dbtest_articles", "dbtest_articles_summary_fulltext"); err != nil || !has {
+			t.Errorf("the column's full-text index exists = %t (%v)", has, err)
 		}
 	})
 }

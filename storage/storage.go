@@ -155,6 +155,8 @@ func (set *disks) open(disk config.Disk, named func(name string) (driver, error)
 		return &local{root: root, mount: disk.Mount, public: disk.Public}, nil
 	case config.S3Disk:
 		return newS3(disk)
+	case config.CloudDisk:
+		return newCloud(disk)
 	case config.ReadThroughDisk:
 		primary, err := named(disk.Primary)
 		if err != nil {
@@ -444,9 +446,11 @@ func (d *Disk) DeleteDirectory(ctx context.Context, path string) error {
 }
 
 // URL returns a file's public URL. A public local disk's URL is under its
-// mount, and an S3 disk's under config.S3Disk.URL or its bucket's URL. A
-// read-through disk uses the disk that has the file. Other disks fail with
-// an error that matches [errors.ErrUnsupported].
+// mount, an S3 disk's under config.S3Disk.URL or its bucket's URL, and a
+// public Laravel Cloud bucket's under config.CloudDisk.URL. A read-through
+// disk uses the disk that has the file. Other disks, such as a private
+// Laravel Cloud bucket, fail with an error that matches
+// [errors.ErrUnsupported].
 func (d *Disk) URL(ctx context.Context, path string) (string, error) {
 	d = d.in(ctx)
 	path, err := clean("url", path, false)
@@ -466,6 +470,10 @@ func (d *Disk) URL(ctx context.Context, path string) (string, error) {
 
 		return d.urls.To(store.mount + "/" + escapePath(path)), nil
 	case *s3:
+		if store.private {
+			return "", fmt.Errorf("storage: the %s disk is a private bucket, so its files have only temporary URLs: %w", d.label(), errors.ErrUnsupported)
+		}
+
 		return store.publicURL() + "/" + escapePath(path), nil
 	case unavailable:
 		return "", store.err

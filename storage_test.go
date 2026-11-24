@@ -2,6 +2,7 @@ package laravel_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -237,4 +238,31 @@ func TestDisksAreReachedFromAJobAndATestsContext(t *testing.T) {
 	if err != nil || link != "http://localhost/storage/avatars/1.png" {
 		t.Errorf("URL outside a request = %q, %v, want the file at APP_URL", link, err)
 	}
+}
+
+// A faked Laravel Cloud bucket keeps its bucket's visibility: a private
+// bucket's files have only temporary URLs.
+func TestFakeCloudBuckets(t *testing.T) {
+	cfg := laraveltest.Config()
+	cfg.Filesystems.Disks["private"] = config.CloudDisk{Bucket: "fls-private"}
+	cfg.Filesystems.Disks["avatars"] = config.CloudDisk{Bucket: "fls-public", URL: "https://fls-public.laravel.cloud"}
+
+	client := laraveltest.New(t, laravel.Options{Config: cfg}, laraveltest.FakeDisk("private", "avatars"))
+	ctx := client.Context()
+	private, avatars := client.Disk("private"), client.Disk("avatars")
+	must(t, private.Put(ctx, "invoices/1.pdf", []byte("%PDF")))
+	must(t, avatars.Put(ctx, "1.png", []byte("png")))
+
+	if _, err := private.URL(ctx, "invoices/1.pdf"); !errors.Is(err, errors.ErrUnsupported) {
+		t.Errorf("URL on a faked private bucket = %v, want errors.ErrUnsupported", err)
+	}
+	client.Get("/private/invoices/1.pdf").AssertNotFound()
+	link, err := private.TemporaryURL(ctx, "invoices/1.pdf", time.Minute)
+	must(t, err)
+	client.Get(link).AssertOK().AssertSee("%PDF")
+
+	if link, err := avatars.URL(ctx, "1.png"); err != nil || link != "http://localhost/avatars/1.png" {
+		t.Errorf("URL on a faked public bucket = %q, %v", link, err)
+	}
+	client.Get("/avatars/1.png").AssertOK().AssertSee("png")
 }

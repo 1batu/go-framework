@@ -1,0 +1,941 @@
+package laravel_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/eventtest"
+	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/workflow"
+	"github.com/laravel/go-framework/workflowtest"
+)
+
+// receipt is what checkoutFlow's charge step returns.
+type receipt struct {
+	ID     string `json:"id"`
+	Amount int    `json:"amount"`
+}
+
+// checkoutFlow charges, sleeps a day, and ships, noting every step it runs
+// under Key. Its charge fails FailCharge times first.
+type checkoutFlow struct {
+	Key        string `json:"key"`
+	FailCharge int    `json:"fail_charge"`
+	Fatal      bool   `json:"fatal"`
+}
+
+func (c checkoutFlow) Handle(run *workflow.Run) (string, error) {
+	note(c.Key, "handle")
+	charged, err := run.Step("charge", func(ctx context.Context) (receipt, error) {
+		if n := note(c.Key, "charge"); n <= c.FailCharge {
+			if c.Fatal {
+				return receipt{}, workflow.Fatal(errors.New("the card was declined"))
+			}
+
+			return receipt{}, fmt.Errorf("the gateway timed out on try %d", n)
+		}
+
+		return receipt{ID: "re_1", Amount: 4200}, nil
+	}, workflow.Tries(3), workflow.Backoff(time.Minute, 5*time.Minute))
+	if err != nil {
+		if errors.As(err, new(*workflow.StepFailedError)) {
+			if err := run.Do("release stock", func(context.Context) error {
+				note(c.Key, "release")
+				return nil
+			}); err != nil {
+				return "", err
+			}
+		}
+
+		return "", err
+	}
+	if err := run.Sleep(24 * time.Hour); err != nil {
+		return "", err
+	}
+	if err := run.Do("ship", func(context.Context) error {
+		note(c.Key, "ship")
+		return nil
+	}); err != nil {
+		return "", err
+	}
+
+	return charged.ID, nil
+}
+
+func workflowClient(t *testing.T, workflows ...any) *laraveltest.Client {
+	t.Helper()
+
+	return laraveltest.New(t, laravel.Options{
+		Workflows: workflows,
+	})
+}
+
+func TestAWorkflowReplaysItsJournalAndRunsEachStepOnce(t *testing.T) {
+	client := workflowClient(t, checkoutFlow{})
+	key := t.Name()
+
+	run := workflowtest.Start(client, checkoutFlow{Key: key})
+	run.AssertSleeping().AssertStepRan("charge").AssertStepNotRan("ship")
+
+	run.Advance().AssertSleeping()
+	client.Travel(24*time.Hour + time.Second)
+	run.Advance().AssertCompletedWith("re_1").AssertStepRan("ship").AssertStepTries("charge", 1)
+
+	got := strings.Join(noted(key), ",")
+	if want := "handle,charge,handle,handle,ship"; got != want {
+		t.Errorf("the run did %s, want %s", got, want)
+	}
+}
+
+func TestAFailedStepWaitsForItsBackoffBeforeItsNextTry(t *testing.T) {
+	client := workflowClient(t, checkoutFlow{})
+	key := t.Name()
+
+	run := workflowtest.Start(client, checkoutFlow{Key: key, FailCharge: 2})
+	run.AssertRetrying("charge")
+
+	run.Advance().AssertRetrying("charge").AssertStepTries("charge", 1)
+	client.Travel(time.Minute + time.Second)
+	run.Advance().AssertRetrying("charge").AssertStepTries("charge", 2)
+	client.Travel(time.Minute + time.Second)
+	run.Advance().AssertRetrying("charge").AssertStepTries("charge", 2)
+	client.Travel(4 * time.Minute)
+	run.Advance().AssertSleeping().AssertStepTries("charge", 3)
+}
+
+func TestAStepThatRunsOutOfTriesFailsSoTheWorkflowCanCompensate(t *testing.T) {
+	client := workflowClient(t, checkoutFlow{})
+	key := t.Name()
+
+	run := workflowtest.Start(client, checkoutFlow{Key: key, FailCharge: 1, Fatal: true})
+	run.AssertFailedWith("the card was declined").AssertStepRan("release stock").AssertStepTries("charge", 1)
+
+	step, _ := run.Info().Step(workflow.KindStep, "charge")
+	if step.Status != workflow.Failed || step.Error != "the card was declined" {
+		t.Errorf("the charge step is %s with %q", step.Status, step.Error)
+	}
+}
+
+func TestWithStepReplacesAStepsOutput(t *testing.T) {
+	client := workflowClient(t, checkoutFlow{})
+	key := t.Name()
+
+	run := workflowtest.Start(client, checkoutFlow{Key: key}, workflowtest.WithStep("charge", receipt{ID: "re_test"}))
+	client.Travel(25 * time.Hour)
+	run.Advance().AssertCompletedWith("re_test").AssertStepTries("charge", 0)
+
+	if got := noted(key); len(got) == 0 || strings.Contains(strings.Join(got, ","), "charge") {
+		t.Errorf("the charge step ran: %v", got)
+	}
+}
+
+// decision is what an approver decides on an expense.
+type decision string
+
+func decisionToken(expense int) workflow.Token[decision] {
+	return workflow.Token[decision](fmt.Sprintf("expenses.%d.decision", expense))
+}
+
+// approvalFlow waits up to three days for a decision on its expense, then
+// notes it.
+type approvalFlow struct {
+	Key     string `json:"key"`
+	Expense int    `json:"expense"`
+}
+
+func (a approvalFlow) Handle(run *workflow.Run) (decision, error) {
+	run.SetAttribute("expense", fmt.Sprint(a.Expense))
+	if err := run.Do("notify approver", func(context.Context) error {
+		note(a.Key, "notify")
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	d, decided, err := run.WaitWithin(decisionToken(a.Expense), 72*time.Hour)
+	if err != nil {
+		return "", err
+	}
+	if !decided {
+		return "expired", nil
+	}
+
+	return d, nil
+}
+
+func TestAResumedWaitReturnsItsValue(t *testing.T) {
+	client := workflowClient(t, approvalFlow{})
+	ctx := client.Context()
+
+	id, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, _, _ := workflow.Find(ctx, id)
+	if info.Status != workflow.Waiting || info.Attributes["expense"] != "7" {
+		t.Fatalf("the run is %s with %v, want waiting with its expense", info.Status, info.Attributes)
+	}
+	waiting, err := workflow.WaitingFor(ctx, decisionToken(7))
+	if err != nil || len(waiting) != 1 || waiting[0].ID != id {
+		t.Fatalf("WaitingFor returned %v, %v", waiting, err)
+	}
+
+	resumed, err := workflow.Resume(ctx, decisionToken(7), "approved")
+	if err != nil || resumed != workflow.ResumeDelivered {
+		t.Fatalf("Resume returned %v, %v", resumed, err)
+	}
+	info, _, _ = workflow.Find(ctx, id)
+	if info.Status != workflow.Completed || string(info.Output) != `"approved"` {
+		t.Fatalf("the run is %s with %s, want completed with approved", info.Status, info.Output)
+	}
+
+	again, err := workflow.Resume(ctx, decisionToken(7), "rejected")
+	if err != nil || again != workflow.ResumeKept || again.String() != "kept" {
+		t.Errorf("a second Resume returned %v, %v, want ResumeKept", again, err)
+	}
+}
+
+func TestAWaitTimesOutAfterItsTimeout(t *testing.T) {
+	client := workflowClient(t, approvalFlow{})
+
+	run := workflowtest.Start(client, approvalFlow{Key: t.Name(), Expense: 8})
+	run.AssertWaitingFor(decisionToken(8))
+	client.Travel(71 * time.Hour)
+	run.Advance().AssertWaitingFor(decisionToken(8))
+	client.Travel(2 * time.Hour)
+	run.Advance().AssertCompletedWith("expired")
+
+	step, _ := run.Info().Step(workflow.KindWait, string(decisionToken(8)))
+	if !step.TimedOut {
+		t.Errorf("the wait didn't record its timeout: %+v", step)
+	}
+}
+
+func TestAResumeBeforeTheWaitIsKeptForIt(t *testing.T) {
+	client := workflowClient(t, approvalFlow{})
+	ctx := client.Context()
+
+	kept, err := workflow.Resume(ctx, decisionToken(9), "approved")
+	if err != nil || kept != workflow.ResumeKept {
+		t.Fatalf("Resume returned %v, %v, want ResumeKept", kept, err)
+	}
+	workflowtest.Start(client, approvalFlow{Key: t.Name(), Expense: 9}).AssertCompletedWith("approved")
+}
+
+// ballotFlow counts votes from its inbox until three arrive or a day
+// passes without one.
+type ballotFlow struct {
+	Expense int `json:"expense"`
+}
+
+func votes(expense int) workflow.Token[int] {
+	return workflow.Token[int](fmt.Sprintf("expenses.%d.votes", expense))
+}
+
+func (b ballotFlow) Handle(run *workflow.Run) (int, error) {
+	inbox := run.Inbox(votes(b.Expense))
+	total := 0
+	for range 3 {
+		vote, ok, err := inbox.NextWithin(24 * time.Hour)
+		if err != nil || !ok {
+			return total, err
+		}
+		total += vote
+	}
+
+	return total, nil
+}
+
+func TestAnInboxReadsEveryValueInOrder(t *testing.T) {
+	client := workflowClient(t, ballotFlow{})
+	ctx := client.Context()
+
+	if _, err := workflow.Resume(ctx, votes(1), 1); err != nil {
+		t.Fatal(err)
+	}
+	run := workflowtest.Start(client, ballotFlow{Expense: 1}).AssertWaitingFor(votes(1))
+	run.Resume(votes(1), 10).AssertWaitingFor(votes(1))
+	run.Resume(votes(1), 100).AssertCompletedWith(111)
+
+	timedOut := workflowtest.Start(client, ballotFlow{Expense: 2})
+	timedOut.Resume(votes(2), 5)
+	client.Travel(25 * time.Hour)
+	timedOut.Advance().AssertCompletedWith(5)
+}
+
+// fanOutFlow runs two steps at the same time, and fails the second
+// FailSecond times first.
+type fanOutFlow struct {
+	Key        string `json:"key"`
+	FailSecond int    `json:"fail_second"`
+}
+
+func (f fanOutFlow) Handle(run *workflow.Run) (int, error) {
+	started := make(chan struct{})
+	first := run.Go("first", func(ctx context.Context) (int, error) {
+		note(f.Key, "first")
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			return 0, errors.New("the second step didn't run at the same time")
+		}
+		return 1, nil
+	})
+	second := run.Go("second", func(ctx context.Context) (int, error) {
+		if note(f.Key, "second") <= f.FailSecond {
+			close(started)
+			return 0, errors.New("not yet")
+		}
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		return 2, nil
+	}, workflow.Backoff(time.Minute))
+	a, err := first.Wait()
+	if err != nil {
+		return 0, err
+	}
+	b, err := second.Wait()
+	if err != nil {
+		return 0, err
+	}
+
+	return a + b, nil
+}
+
+func TestParallelStepsRunAtTheSameTimeAndKeepTheirResultsAcrossARetry(t *testing.T) {
+	client := workflowClient(t, fanOutFlow{})
+	key := t.Name()
+
+	workflowtest.Start(client, fanOutFlow{Key: key + "ok"}).AssertCompletedWith(3)
+
+	run := workflowtest.Start(client, fanOutFlow{Key: key, FailSecond: 1})
+	run.AssertRetrying("second").AssertStepRan("first")
+	client.Travel(2 * time.Minute)
+	run.Advance().AssertCompletedWith(3).AssertStepTries("first", 1).AssertStepTries("second", 2)
+
+	if got := strings.Join(noted(key), ","); got != "first,second,second" && got != "second,first,second" {
+		t.Errorf("the steps ran as %s", got)
+	}
+}
+
+// brokenFlow breaks a rule the runtime checks.
+type brokenFlow struct {
+	Rule string `json:"rule"`
+}
+
+func (b brokenFlow) Handle(run *workflow.Run) error {
+	switch b.Rule {
+	case "twice":
+		for range 2 {
+			if err := run.Do("send", func(context.Context) error { return nil }); err != nil {
+				return err
+			}
+		}
+	case "unnamed sleep":
+		task := run.Go("work", func(context.Context) (int, error) { return 1, nil })
+		if err := run.Sleep(time.Hour); err != nil {
+			return err
+		}
+		_, err := task.Wait()
+		return err
+	}
+
+	return nil
+}
+
+func TestAWorkflowThatBreaksAReplayRuleFails(t *testing.T) {
+	client := workflowClient(t, brokenFlow{})
+
+	workflowtest.Start(client, brokenFlow{Rule: "twice"}).AssertFailedWith("the step `send` runs twice")
+	workflowtest.Start(client, brokenFlow{Rule: "unnamed sleep"}).AssertFailedWith("sleeps without a name while a task is outstanding")
+}
+
+var errAccountNotCreated = errors.New("the account couldn't be created")
+
+// signupFlow fails when Fail is set, and notes its Failed method's error.
+type signupFlow struct {
+	Key  string `json:"key"`
+	Fail bool   `json:"fail"`
+}
+
+func (s signupFlow) WorkflowName() string { return "signup" }
+
+func (s signupFlow) Handle(run *workflow.Run) error {
+	if s.Fail {
+		return errAccountNotCreated
+	}
+
+	return run.Sleep(time.Hour, workflow.Named("grace period"))
+}
+
+func (s signupFlow) Failed(ctx context.Context, err error) error {
+	note(s.Key, "failed: "+err.Error())
+
+	return nil
+}
+
+func TestAFailedRunCallsFailedReportsAndDispatchesRunFailed(t *testing.T) {
+	client := workflowClient(t, signupFlow{})
+	dispatched := eventtest.New(client)
+	key := t.Name()
+
+	workflowtest.Start(client, signupFlow{Key: key, Fail: true}).AssertFailedWith("the account couldn't be created")
+
+	if got := strings.Join(noted(key), ","); got != "failed: the account couldn't be created" {
+		t.Errorf("Failed noted %q", got)
+	}
+	dispatched.AssertDispatched(func(e workflow.RunFailed) bool {
+		return e.Workflow == "signup" && e.Err.Error() == "the account couldn't be created"
+	})
+	client.AssertReported(errAccountNotCreated)
+}
+
+func TestACompletedRunDispatchesRunCompleted(t *testing.T) {
+	client := workflowClient(t, signupFlow{})
+	dispatched := eventtest.New(client)
+
+	run := workflowtest.Start(client, signupFlow{}).AssertSleeping()
+	step, _ := run.Info().Step(workflow.KindSleep, "grace period")
+	if step.Status != workflow.Pending {
+		t.Fatalf("the named sleep is %s", step.Status)
+	}
+	dispatched.AssertNothingDispatched()
+	client.Travel(time.Hour)
+	run.Advance().AssertCompleted()
+	dispatched.AssertDispatched(func(e workflow.RunCompleted) bool { return e.RunID == run.ID() && e.Workflow == "signup" })
+}
+
+func TestCancellingARunStopsItAndDispatchesRunCancelled(t *testing.T) {
+	client := workflowClient(t, signupFlow{})
+	dispatched := eventtest.New(client)
+	ctx := client.Context()
+
+	run := workflowtest.Start(client, signupFlow{}).AssertSleeping()
+	cancelled, err := workflow.Cancel(ctx, run.ID(), "the customer left")
+	if err != nil || !cancelled {
+		t.Fatalf("Cancel returned %v, %v", cancelled, err)
+	}
+	client.Travel(2 * time.Hour)
+	run.Advance().AssertCancelled()
+	if run.Info().Error != "the customer left" {
+		t.Errorf("the run's reason is %q", run.Info().Error)
+	}
+	dispatched.AssertDispatched(func(e workflow.RunCancelled) bool { return e.RunID == run.ID() && e.Reason == "the customer left" })
+	dispatched.AssertNotDispatched[workflow.RunCompleted]()
+
+	again, err := workflow.Cancel(ctx, run.ID(), "")
+	if err != nil || again {
+		t.Errorf("a second Cancel returned %v, %v, want false", again, err)
+	}
+}
+
+func TestStartOnceStartsOneRunPerKeyUntilItEnds(t *testing.T) {
+	client := workflowClient(t, signupFlow{})
+	ctx := client.Context()
+
+	first, err := workflow.StartOnce(ctx, "users.1", signupFlow{})
+	if err != nil || first.Outcome != workflow.StartedNew {
+		t.Fatalf("the first StartOnce returned %+v, %v", first, err)
+	}
+	second, err := workflow.StartOnce(ctx, "users.1", signupFlow{})
+	if err != nil || second.Outcome != workflow.StartedExisting || second.ID != first.ID {
+		t.Fatalf("the second StartOnce returned %+v, %v, want the first run", second, err)
+	}
+	if got := fmt.Sprint(second.Outcome); got != "existing" {
+		t.Errorf("the outcome prints as %q, want existing", got)
+	}
+	other, err := workflow.StartOnce(ctx, "users.2", signupFlow{})
+	if err != nil || other.Outcome != workflow.StartedNew || other.ID == first.ID {
+		t.Fatalf("another key's StartOnce returned %+v, %v", other, err)
+	}
+
+	if _, err := workflow.Cancel(ctx, first.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	third, err := workflow.StartOnce(ctx, "users.1", signupFlow{})
+	if err != nil || third.Outcome != workflow.StartedNew || third.ID == first.ID {
+		t.Errorf("StartOnce after the run ended returned %+v, %v, want a new run", third, err)
+	}
+}
+
+func TestStartAttributesSelectRunsAndPurgeDeletesTheirData(t *testing.T) {
+	client := workflowClient(t, signupFlow{})
+	ctx := client.Context()
+
+	kept, err := workflow.Attribute("team", "7").Start(ctx, signupFlow{Key: "kept"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	purged, err := workflow.Attribute("team", "8").PurgeWhenFinished().Start(ctx, signupFlow{Key: "secret", Fail: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runs, err := workflow.From(ctx).Store().List(ctx, workflow.Filter{Attributes: map[string]string{"team": "7"}})
+	if err != nil || len(runs) != 1 || runs[0].ID != kept {
+		t.Fatalf("List returned %v, %v, want the team's run", runs, err)
+	}
+	failed, err := workflow.From(ctx).Store().List(ctx, workflow.Filter{Status: workflow.Failed, Workflow: "signup"})
+	if err != nil || len(failed) != 1 || failed[0].ID != purged {
+		t.Fatalf("List returned %v, %v, want the failed run", failed, err)
+	}
+
+	info, _, _ := workflow.Find(ctx, purged)
+	record, _, _ := workflow.From(ctx).Store().Find(ctx, purged)
+	if !info.Purged || strings.Contains(record.Input, "secret") || strings.Contains(record.Context, "secret") {
+		t.Errorf("the purged run kept its input: %+v", record)
+	}
+	if info.Attributes["team"] != "8" {
+		t.Errorf("the purged run lost its attributes: %v", info.Attributes)
+	}
+}
+
+func TestADelayedStartWaitsForRecover(t *testing.T) {
+	client := workflowClient(t, signupFlow{})
+	ctx := client.Context()
+
+	id, err := workflow.Delay(time.Hour).Start(ctx, signupFlow{Fail: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, _, _ := workflow.Find(ctx, id)
+	if info.Status != workflow.Pending {
+		t.Fatalf("the delayed run is %s, want pending", info.Status)
+	}
+	client.Command("workflow:recover").AssertSuccessful().AssertOutputContains("No overdue workflow runs found.")
+
+	client.Travel(time.Hour + time.Second)
+	client.Command("workflow:recover").AssertSuccessful().AssertOutputContains("1 workflow run woken.")
+	info, _, _ = workflow.Find(ctx, id)
+	if info.Status != workflow.Failed {
+		t.Errorf("the recovered run is %s, want failed", info.Status)
+	}
+}
+
+func TestAResumeURLResumesItsRunOnce(t *testing.T) {
+	client := workflowClient(t, approvalFlow{})
+	ctx := client.Context()
+
+	id, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 11})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := workflow.ResumeURL(ctx, decisionToken(11), "approved", workflow.Expires(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := link
+
+	client.Head(path).AssertStatus(http.StatusMethodNotAllowed)
+	client.Get(strings.Replace(path, "approved", "rejected", 1)).AssertStatus(http.StatusForbidden)
+	info, _, _ := workflow.Find(ctx, id)
+	if info.Status != workflow.Waiting {
+		t.Fatalf("a rejected request resumed the run: %s", info.Status)
+	}
+
+	client.Get(path).AssertStatus(http.StatusAccepted)
+	info, _, _ = workflow.Find(ctx, id)
+	if info.Status != workflow.Completed || string(info.Output) != `"approved"` {
+		t.Fatalf("the run is %s with %s, want completed with approved", info.Status, info.Output)
+	}
+	client.Get(path).AssertStatus(http.StatusAccepted)
+
+	client.Travel(2 * time.Hour)
+	client.Get(path).AssertStatus(http.StatusForbidden)
+}
+
+func TestAWebhookURLResumesItsRunWithTheBody(t *testing.T) {
+	client := workflowClient(t, approvalFlow{})
+	ctx := client.Context()
+
+	id, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := workflow.WebhookURL(ctx, decisionToken(12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := link
+
+	client.Do(httptest.NewRequest(http.MethodPost, path, strings.NewReader("{not json"))).AssertStatus(http.StatusBadRequest)
+	client.PostJSON(path, "rejected").AssertStatus(http.StatusAccepted)
+	info, _, _ := workflow.Find(ctx, id)
+	if info.Status != workflow.Completed || string(info.Output) != `"rejected"` {
+		t.Errorf("the run is %s with %s, want completed with rejected", info.Status, info.Output)
+	}
+}
+
+func TestAResumeURLThroughARouteOfYourOwnAnswersWithItsHandler(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Workflows: []any{approvalFlow{}},
+		Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+			route.Get("/expenses/{expense}/decided", func(r *web.Request) *web.Response {
+				resume, err := workflow.Accept[decision](r)
+				if err != nil {
+					return web.Fail(err)
+				}
+				if resume.Outcome == workflow.ResumeKept {
+					return web.Text("already decided")
+				}
+
+				return web.Text(fmt.Sprintf("expense %s %s", r.PathValue("expense"), resume.Value))
+			}).Name("expenses.decided")
+		}},
+	})
+	ctx := client.Context()
+
+	if _, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 13}); err != nil {
+		t.Fatal(err)
+	}
+	link, err := workflow.ResumeURL(ctx, decisionToken(13), "approved", workflow.Through("expenses.decided", "expense", 13))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := link
+	if !strings.Contains(path, "/expenses/13/decided?") {
+		t.Fatalf("the URL is %s", path)
+	}
+
+	client.Get(path).AssertOK().AssertSee("expense 13 approved")
+	client.Get(path).AssertOK().AssertSee("already decided")
+}
+
+func TestTheWorkflowCommandsListShowCancelRetryAndPruneRuns(t *testing.T) {
+	client := workflowClient(t, signupFlow{}, approvalFlow{})
+	ctx := client.Context()
+
+	sleeping, err := workflow.Attribute("team", "7").Start(ctx, signupFlow{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := workflow.Start(ctx, signupFlow{Fail: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("workflow:list").AssertSuccessful().
+		AssertOutputContains(string(sleeping)).AssertOutputContains(string(failed)).AssertOutputContains(string(waiting))
+	client.Command("workflow:list --status failed --json").AssertSuccessful().
+		AssertOutputContains(`"id":"` + string(failed) + `"`).AssertOutputMissing(string(sleeping))
+	client.Command("workflow:list --attribute team=7").AssertSuccessful().
+		AssertOutputContains(string(sleeping)).AssertOutputMissing(string(failed))
+	client.Command("workflow:list --status sleeping").AssertFailed()
+	client.Command("workflow:list --name nothing").AssertSuccessful().AssertOutputContains("No workflow runs found.")
+
+	client.Command("workflow:show " + string(sleeping)).AssertSuccessful().
+		AssertOutputContains("Status    waiting").AssertOutputContains("Attribute team=7").AssertOutputContains("grace period")
+	client.Command("workflow:show " + string(failed)).AssertSuccessful().AssertOutputContains("Error     the account couldn't be created")
+	client.Command("workflow:show " + string(waiting) + " --json").AssertSuccessful().AssertOutputContains(`"kind":"wait"`)
+	client.Command("workflow:show 0190a0a0-0000-7000-8000-000000000000").AssertFailed().
+		AssertErrorOutputContains("no workflow run has the ID")
+
+	client.Command("workflow:cancel --status waiting").AssertFailed()
+	client.Command("workflow:cancel --name signup --force --reason closed").AssertSuccessful().
+		AssertOutputContains("Workflow run `" + string(sleeping) + "` cancelled.").AssertOutputMissing(string(failed))
+	client.Command("workflow:show " + string(sleeping)).AssertOutputContains("Reason    closed")
+	client.Command("workflow:cancel " + string(sleeping)).AssertFailed().AssertErrorOutputContains("has already ended")
+	client.Command("workflow:cancel " + string(waiting)).AssertSuccessful()
+
+	client.Command("workflow:retry " + string(sleeping)).AssertFailed().AssertErrorOutputContains("hasn't failed")
+	client.Command("workflow:retry " + string(failed)).AssertSuccessful().AssertOutputContains("retried.")
+	info, _, _ := workflow.Find(ctx, failed)
+	if info.Status != workflow.Failed {
+		t.Errorf("the retried run is %s, want failed again", info.Status)
+	}
+
+	client.Command("workflow:prune").AssertSuccessful().AssertOutputContains("No finished workflow runs found.")
+	client.Travel(25 * time.Hour)
+	client.Command("workflow:prune").AssertSuccessful().AssertOutputContains("3 workflow runs deleted.")
+	client.Command("workflow:list").AssertSuccessful().AssertOutputContains("No workflow runs found.")
+
+	if _, err := workflow.Resume(ctx, decisionToken(99), "approved"); err != nil {
+		t.Fatal(err)
+	}
+	client.Travel(2 * time.Hour)
+	client.Command("workflow:prune --resumes 1").AssertSuccessful().AssertOutputContains("1 unclaimed resume deleted.")
+}
+
+func TestTheFakeRecordsStartsInPlaceOfRunningThem(t *testing.T) {
+	client := workflowClient(t, signupFlow{}, approvalFlow{})
+	ctx := client.Context()
+	started := workflowtest.New(client, workflowtest.Only(signupFlow{}))
+
+	if _, err := workflow.OnQueue("onboarding").Start(ctx, signupFlow{Key: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 30}); err != nil {
+		t.Fatal(err)
+	}
+
+	started.AssertStarted(func(w signupFlow) bool { return w.Key == "a" })
+	started.AssertStartedTimes[signupFlow](1)
+	started.AssertNotStarted[approvalFlow]()
+	if starts := started.Starts(); len(starts) != 1 || starts[0].Queue != "onboarding" || starts[0].Name != "signup" {
+		t.Errorf("the fake recorded %+v", starts)
+	}
+	if waiting, _ := workflow.WaitingFor(ctx, decisionToken(30)); len(waiting) != 1 {
+		t.Errorf("the run the fake doesn't record didn't start: %v", waiting)
+	}
+}
+
+// createWorkflowTables creates the workflow store's tables, with the
+// migration the guide shows, under prefix.
+func createWorkflowTables(t *testing.T, conn *db.DB, prefix string) {
+	t.Helper()
+	ctx := t.Context()
+	schema := conn.Schema()
+	names := []string{"workflow_runs", "workflow_steps", "workflow_waits", "workflow_resumes", "workflow_attributes"}
+	for _, name := range names {
+		if err := schema.DropIfExists(ctx, prefix+name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tables := []func(table *db.Blueprint){
+		func(table *db.Blueprint) {
+			table.String("id").Length(36).Primary()
+			table.String("workflow")
+			table.LongText("input")
+			table.LongText("context")
+			table.String("connection")
+			table.String("queue")
+			table.String("status").Length(16)
+			table.LongText("output").Nullable()
+			table.Text("error").Nullable()
+			table.BigInteger("wake_at").Nullable()
+			table.BigInteger("leased_until").Nullable()
+			table.BigInteger("created_at")
+			table.BigInteger("finished_at").Nullable()
+			table.String("unique_key").Nullable().Unique()
+			table.Boolean("purge_data").Default(false)
+			table.Index("workflow", "id")
+			table.Index("status", "wake_at")
+			table.Index("finished_at")
+		},
+		func(table *db.Blueprint) {
+			table.ID()
+			table.String("run_id").Length(36)
+			table.String("kind").Length(8)
+			table.String("name")
+			table.String("status").Length(16)
+			table.Integer("tries")
+			table.LongText("output").Nullable()
+			table.Text("error").Nullable()
+			table.BigInteger("wake_at").Nullable()
+			table.BigInteger("started_at")
+			table.BigInteger("finished_at").Nullable()
+			table.Unique("run_id", "kind", "name")
+		},
+		func(table *db.Blueprint) {
+			table.String("token")
+			table.String("run_id").Length(36)
+			table.Integer("number").Nullable()
+			table.BigInteger("resumed_at").Nullable()
+			table.Primary("token", "run_id")
+			table.Index("run_id")
+		},
+		func(table *db.Blueprint) {
+			table.String("token")
+			table.BigInteger("number")
+			table.LongText("value")
+			table.BigInteger("created_at")
+			table.Primary("token", "number")
+		},
+		func(table *db.Blueprint) {
+			table.String("run_id").Length(36)
+			table.String("name")
+			table.String("value")
+			table.Primary("run_id", "name")
+			table.Index("name", "value")
+		},
+	}
+	for i, define := range tables {
+		if err := schema.Create(ctx, prefix+names[i], define); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTheMemoryStoreKeepsTheStoreContract(t *testing.T) {
+	workflowtest.StoreContract(t, t.Context(), workflow.NewMemoryStore())
+}
+
+func TestTheDatabaseStoreKeepsTheStoreContract(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		createWorkflowTables(t, conn, "apptest_")
+		ctx := laraveltest.New(t, laravel.Options{Config: cfg, Drivers: databaseDrivers}).Context()
+
+		workflowtest.StoreContract(t, ctx, workflow.NewDatabaseStore(conn).WithPrefix("apptest_"))
+	})
+}
+
+func TestARunInTheDatabaseStoreSurvivesANewApplication(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		createWorkflowTables(t, conn, "apptest_")
+		cfg.Queue.Default = "sync"
+		options := func() laravel.Options {
+			return laravel.Options{
+				Config:        cfg,
+				Drivers:       databaseDrivers,
+				Workflows:     []any{checkoutFlow{}, approvalFlow{}},
+				WorkflowStore: workflow.NewDatabaseStore(conn).WithPrefix("apptest_"),
+			}
+		}
+		key := t.Name()
+		client := laraveltest.New(t, options())
+		ctx := client.Context()
+
+		id, err := workflow.Attribute("order", "5").Start(ctx, checkoutFlow{Key: key, FailCharge: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waiting, err := workflow.Start(ctx, approvalFlow{Key: key, Expense: 40})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		later := laraveltest.New(t, options())
+		later.TravelTo(client.Now().Add(time.Hour))
+		later.Command("workflow:recover").AssertSuccessful().AssertOutputContains("1 workflow run woken.")
+		later.Command("workflow:show " + string(id)).AssertSuccessful().
+			AssertOutputContains("Status    waiting").AssertOutputContains("Attribute order=5").AssertOutputContains("sleep 1")
+		if _, err := workflow.Resume(later.Context(), decisionToken(40), "approved"); err != nil {
+			t.Fatal(err)
+		}
+		later.Travel(25 * time.Hour)
+		later.Command("workflow:recover").AssertSuccessful()
+
+		ctx = later.Context()
+		info, _, err := workflow.Find(ctx, id)
+		if err != nil || info.Status != workflow.Completed || string(info.Output) != `"re_1"` {
+			t.Errorf("the checkout is %s with %s, %v, want completed with re_1", info.Status, info.Output, err)
+		}
+		if step, _ := info.Step(workflow.KindStep, "charge"); step.Tries != 2 {
+			t.Errorf("the charge was tried %d times, want 2", step.Tries)
+		}
+		decided, _, err := workflow.Find(ctx, waiting)
+		if err != nil || decided.Status != workflow.Completed || string(decided.Output) != `"approved"` {
+			t.Errorf("the approval is %s with %s, %v, want completed with approved", decided.Status, decided.Output, err)
+		}
+		if got := strings.Count(strings.Join(noted(key), ","), "ship"); got != 1 {
+			t.Errorf("the checkout shipped %d times", got)
+		}
+	})
+}
+
+func TestAStartInATransactionWaitsForTheCommit(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		createWorkflowTables(t, conn, "apptest_")
+		cfg.Queue.Default = "sync"
+		client := laraveltest.New(t, laravel.Options{
+			Config:        cfg,
+			Drivers:       databaseDrivers,
+			Workflows:     []any{signupFlow{}},
+			WorkflowStore: workflow.NewDatabaseStore(conn).WithPrefix("apptest_"),
+		})
+		ctx := client.Context()
+
+		rollback := errors.New("roll back")
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			started, err := workflow.StartOnce(ctx, "users.1", signupFlow{})
+			if err != nil || started.Outcome != workflow.StartedOnCommit {
+				t.Errorf("StartOnce in a transaction returned %+v, %v, want StartedOnCommit", started, err)
+			}
+			return rollback
+		})
+		if !errors.Is(err, rollback) {
+			t.Fatal(err)
+		}
+		client.Command("workflow:list").AssertOutputContains("No workflow runs found.")
+
+		var id workflow.RunID
+		if err := db.Transaction(ctx, func(ctx context.Context) error {
+			started, err := workflow.StartOnce(ctx, "users.1", signupFlow{})
+			id = started.ID
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		info, found, err := workflow.Find(ctx, id)
+		if err != nil || !found || info.Status != workflow.Waiting {
+			t.Errorf("the committed run is %+v, %v, %v, want waiting", info, found, err)
+		}
+	})
+}
+
+func TestAWorkerAdvancesARunThroughTheDatabaseQueue(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		useQueueTables(t, cfg, conn)
+		createWorkflowTables(t, conn, "apptest_")
+		client := laraveltest.New(t, laravel.Options{
+			Config:        cfg,
+			Drivers:       databaseDrivers,
+			Workflows:     []any{checkoutFlow{}},
+			WorkflowStore: workflow.NewDatabaseStore(conn).WithPrefix("apptest_"),
+		})
+		ctx := client.Context()
+		key := t.Name()
+
+		id, err := workflow.Start(ctx, checkoutFlow{Key: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.AssertDatabaseCount("apptest_jobs", 1)
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		info, _, _ := workflow.Find(ctx, id)
+		if info.Status != workflow.Waiting {
+			t.Fatalf("the run is %s after its first advance, want waiting", info.Status)
+		}
+		client.AssertDatabaseCount("apptest_jobs", 1)
+
+		client.Travel(24*time.Hour + time.Minute)
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		info, _, _ = workflow.Find(ctx, id)
+		if info.Status != workflow.Completed {
+			t.Errorf("the run is %s after its sleep, want completed", info.Status)
+		}
+		client.AssertDatabaseCount("apptest_jobs", 0)
+	})
+}
+
+// slowFlow runs a step that outlives its timeout, and notes the try it ran
+// as.
+type slowFlow struct {
+	Key string `json:"key"`
+}
+
+func (s slowFlow) Handle(run *workflow.Run) error {
+	return run.Do("call the slow API", func(ctx context.Context) error {
+		attempt := workflow.CurrentStep(ctx)
+		note(s.Key, fmt.Sprintf("%s try %d", attempt.Key[len(run.ID())+1:], attempt.Number))
+		<-ctx.Done()
+
+		return ctx.Err()
+	}, workflow.Tries(1), workflow.Timeout(20*time.Millisecond))
+}
+
+func TestAStepFailsWhenItOutlivesItsTimeout(t *testing.T) {
+	client := workflowClient(t, slowFlow{})
+
+	workflowtest.Start(client, slowFlow{Key: t.Name()}).AssertFailedWith("the step ran longer than its timeout of 20ms")
+	if got := strings.Join(noted(t.Name()), ","); got != "call the slow API try 1" {
+		t.Errorf("the step noted %q", got)
+	}
+}
