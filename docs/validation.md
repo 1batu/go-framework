@@ -611,12 +611,13 @@ Size rules measure a field by its Go type: characters for a `string`, the value 
 | `Size(2)` | A size of exactly 2 |
 | `GT("minimum")`, `GTE("minimum")` | Greater than another field, or greater than or equal |
 | `LT("price")`, `LTE("price")` | Less than another field, or less than or equal |
-| `Decimal(2, 2)` | A number with exactly 2 decimal places. `Decimal(2, 4)` allows 2 to 4 |
+| `Decimal(2)` | A number with exactly 2 decimal places |
+| `DecimalBetween(2, 4)` | A number with 2 to 4 decimal places |
 | `MultipleOf(5)` | A multiple of 5 |
 | `Numeric`, `Integer`, `Boolean` | A number, a whole number, or a boolean, for a field of type `any` or `string` |
 | `List` | A list whose keys run 0, 1, 2, and so on |
 | `Distinct` | A list item that no other item repeats, as in `"tags.*": {rule.Distinct}` |
-| `Contains("editor")` | A list that includes every one of the given items |
+| `Contains("editor")` | A list that includes every one of the given items. Items compare exactly, so `Contains("1")` doesn't pass the JSON number `1` |
 | `DoesntContain("admin")` | A list that includes none of the given items |
 | `AllowedKeys("theme", "locale")` | A map or object whose keys are all among these |
 | `RequiredKeys("theme")` | A map or object that has every one of these keys |
@@ -639,6 +640,24 @@ func (UpdatePreferences) Rules() validation.Rules {
 }
 ```
 
+`Decimal` counts the decimal places the user wrote. With `rule.Decimal(2)`, `"12.50"` passes, while `"12"`, `"12.5"`, and `"12.500"` fail. `MultipleOf` divides exactly, without a float's rounding, so `rule.MultipleOf(0.01)` passes `"19.99"`. For example, this form accepts a price in whole cents that can't be negative, and a quantity sold by the dozen:
+
+```go
+type StoreProduct struct {
+	Price    numeric.Decimal `json:"price"`
+	Quantity int             `json:"quantity"`
+}
+
+func (StoreProduct) Rules() validation.Rules {
+	return validation.Rules{
+		"price":    {rule.Required, rule.Decimal(2), rule.Min(0)},
+		"quantity": {rule.Required, rule.MultipleOf(12)},
+	}
+}
+```
+
+For money and other exact amounts, declare the field as a `numeric.Decimal` from `github.com/laravel/go-framework/numeric` rather than a `float64`. A `float64` field receives an approximate value.
+
 `{"preferences": {"theme": "dark"}}` passes. An `admin` key fails `AllowedKeys`, and sending only `locale` fails `RequiredKeys`. A custom message for `allowed_keys` may name the keys it rejected with `:unexpected`.
 
 <a name="dates-and-times"></a>
@@ -649,12 +668,34 @@ When a form asks for a date, such as a booking's arrival and departure, you'll w
 | Rule | Passes |
 | --- | --- |
 | `Date` | A real calendar date, such as `2026-02-28` |
-| `DateTime` | A timestamp with a UTC offset, such as `2026-02-28T09:30:00Z`, which a `time.Time` field reads |
-| `DateFormat("02/01/2006")` | Text in one of the layouts, written as for `time.Parse` |
+| `DateTime` | A timestamp with seconds and a UTC offset, such as `2026-02-28T09:30:00Z`, which a `time.Time` field reads |
+| `DateFormat("02/01/2006")` | Text in exactly one of the layouts, written as for `time.Parse` |
 | `Timezone` | A time zone name, such as `America/Chicago` |
 | `After("starts_on")`, `AfterOrEqual("starts_on")` | After another field's date or time, or on or after it |
 | `Before("ends_on")`, `BeforeOrEqual("ends_on")` | Before another field's date or time, or on or before it |
 | `DateEquals("starts_on")` | The same as another field's date or time |
+| `AfterToday`, `TodayOrAfter` | A date after today, or today or later |
+| `BeforeToday`, `TodayOrBefore` | A date before today, or today or earlier |
+
+For example, a guest may book a stay that starts today or later, and ends on or after the day it starts:
+
+```go
+type StoreBooking struct {
+	StartsOn string `json:"starts_on"`
+	EndsOn   string `json:"ends_on"`
+}
+
+func (StoreBooking) Rules() validation.Rules {
+	return validation.Rules{
+		"starts_on": {rule.Required, rule.Date, rule.TodayOrAfter},
+		"ends_on":   {rule.Required, rule.Date, rule.AfterOrEqual("starts_on")},
+	}
+}
+```
+
+Laravel compares dates with today's date in UTC, from the application's clock, so a test may move today with the test client's `TravelTo`. For a user in another part of the world, today may already be tomorrow.
+
+A comparison such as `After` compares two dates, or two timestamps. When both fields hold timestamps, the rule compares the moments they describe, not the clock times as written, so `2026-02-28T09:30:00-05:00` is after `2026-02-28T10:00:00Z`. A field that isn't a date or a timestamp fails with "The ends on field must be a valid date.", and a comparison of a date with a timestamp fails, as does a comparison with a field that's missing.
 
 A browser's `datetime-local` input sends local time without a UTC offset, such as `2026-02-28T09:30`, which a `time.Time` field can't read. Declare that field as a `string` with `rule.DateFormat("2006-01-02T15:04")`, and parse the text in the handler with `time.ParseInLocation`.
 
@@ -677,6 +718,8 @@ Many fields hold text in a well-known format, such as a contact's email address 
 | `Base64` | Padded Base64 text |
 | `Regex("^[A-Z]{3}$")` | Text that matches the pattern |
 | `NotRegex("(?i)admin")` | Text that doesn't match the pattern |
+
+`Email` accepts one address, with letters from any language in its name and its domain, such as `josé@exämple.com`. It rejects a display name such as `Taylor <taylor@example.com>`, a comment, and a domain in brackets such as `user@[127.0.0.1]`. `URL` requires a scheme and a host, as in `https://example.com`, and rejects text that a browser would have to repair first, such as a space in the path or a port past 65535.
 
 `Regex` and `NotRegex` patterns use Go's `regexp` syntax, which has no lookarounds or backreferences.
 

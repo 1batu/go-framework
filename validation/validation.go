@@ -314,14 +314,17 @@ func (r *run) message(field Field, failure *Failure) string {
 	maps.Copy(values, failure.Replace)
 
 	// The longest placeholder goes first, so :values isn't read as :value.
+	// One pass replaces them all, so a value that holds a placeholder, such
+	// as a key named :values, stays as it is.
 	names := slices.SortedFunc(maps.Keys(values), func(a, b string) int {
 		return cmp.Or(len(b)-len(a), strings.Compare(a, b))
 	})
+	pairs := make([]string, 0, 2*len(names))
 	for _, name := range names {
-		text = strings.ReplaceAll(text, ":"+name, values[name])
+		pairs = append(pairs, ":"+name, values[name])
 	}
 
-	return text
+	return strings.NewReplacer(pairs...).Replace(text)
 }
 
 func defaultMessage(rule string, kind Kind) string {

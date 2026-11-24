@@ -2,6 +2,8 @@ package rule
 
 import (
 	"math"
+	"math/big"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -115,14 +117,18 @@ func LTE(other string) validation.Rule {
 
 var decimalPlaces = regexp.MustCompile(`^[+-]?\d*\.?(\d*)$`)
 
-// Decimal passes a number with from min to max decimal places, so
-// Decimal(2, 2) passes 9.99 and fails 9.9.
-func Decimal(min, max int) validation.Rule {
-	places := strconv.Itoa(min)
-	if max != min {
-		places += "-" + strconv.Itoa(max)
-	}
+// Decimal passes a number with exactly places decimal places, as the
+// request wrote it, so Decimal(2) passes "9.99" and fails "9.9" and "9".
+func Decimal(places int) validation.Rule {
+	return decimal(strconv.Itoa(places), places, places)
+}
 
+// DecimalBetween passes a number with from min to max decimal places.
+func DecimalBetween(min, max int) validation.Rule {
+	return decimal(strconv.Itoa(min)+"-"+strconv.Itoa(max), min, max)
+}
+
+func decimal(places string, min, max int) validation.Rule {
 	return check{
 		name: "decimal",
 		passes: func(f validation.Field) bool {
@@ -136,30 +142,34 @@ func Decimal(min, max int) validation.Rule {
 	}
 }
 
-// MultipleOf passes a number that is a multiple of n.
+// MultipleOf passes a number that is a multiple of n, computed exactly,
+// so 0.3 is a multiple of 0.1 and 9007199254740993 isn't a multiple of 2.
 func MultipleOf[T Number](n T) validation.Rule {
-	step := float64(n)
+	step, _ := new(big.Rat).SetString(format(float64(n)))
 
 	return check{
 		name: "multiple_of",
 		passes: func(f validation.Field) bool {
 			value, ok := f.Number()
-			if !ok || step == 0 {
+			if !ok || step.Sign() == 0 {
 				return false
 			}
-			quotient := value / step
-			return math.Abs(quotient-math.Round(quotient)) < 1e-9*math.Max(1, math.Abs(quotient))
+			return new(big.Rat).Quo(exact(f, value), step).IsInt()
 		},
-		replace: fixed(map[string]string{"value": format(step)}),
+		replace: fixed(map[string]string{"value": format(float64(n))}),
 	}
 }
 
 // Contains passes a list that includes every one of the values.
+//
+// Items compare as the request sent them, so a list of text values doesn't
+// pass the number 1 for "1". A form sends only text, so for a form write
+// Contains("1").
 func Contains[T Scalar](values ...T) validation.Rule {
 	wanted := texts(values)
 
 	return check{name: "contains", passes: func(f validation.Field) bool {
-		items := itemTexts(f)
+		items := itemTexts[T](f)
 		return items != nil && !slices.ContainsFunc(wanted, func(value string) bool { return !slices.Contains(items, value) })
 	}, replace: fixed(map[string]string{"values": joined(wanted)})}
 }
@@ -169,7 +179,7 @@ func DoesntContain[T Scalar](values ...T) validation.Rule {
 	forbidden := texts(values)
 
 	return check{name: "doesnt_contain", passes: func(f validation.Field) bool {
-		items := itemTexts(f)
+		items := itemTexts[T](f)
 		return items != nil && !slices.ContainsFunc(forbidden, func(value string) bool { return slices.Contains(items, value) })
 	}, replace: fixed(map[string]string{"values": joined(forbidden)})}
 }
@@ -242,11 +252,24 @@ func compared(name, other string, passes func(size, limit float64) bool) validat
 			o := f.Other(other)
 			size, ok := f.Size()
 			limit, otherOK := o.Size()
-			return ok && otherOK && o.Kind() == f.Kind() && passes(size, limit)
+			if !ok || !otherOK || o.Kind() != f.Kind() {
+				return false
+			}
+			if f.Kind() == validation.Number {
+				// Two numbers compare exactly, so 9007199254740993 sent
+				// as text is greater than 9007199254740992.
+				a, b := exact(f, size), exact(o, limit)
+				return passes(float64(a.Cmp(b)), 0)
+			}
+			return passes(size, limit)
 		},
 		replace: func(f validation.Field) map[string]string {
 			o := f.Other(other)
 			if limit, ok := o.Size(); ok {
+				// A number reads as the request sent it, such as 1e3.
+				if o.Kind() == validation.Number {
+					return map[string]string{"value": strings.TrimSpace(o.String())}
+				}
 				return map[string]string{"value": format(limit)}
 			}
 			return map[string]string{"value": o.Label()}
@@ -254,15 +277,41 @@ func compared(name, other string, passes func(size, limit float64) bool) validat
 	}
 }
 
-func itemTexts(f validation.Field) []string {
+// exact returns a number field's value exactly, from its text when the
+// request sent text, or else from number, its float64 value.
+func exact(f validation.Field, number float64) *big.Rat {
+	switch value := f.Value.(type) {
+	case int64:
+		return new(big.Rat).SetInt64(value)
+	case string:
+		if exact, ok := new(big.Rat).SetString(strings.TrimSpace(value)); ok {
+			return exact
+		}
+	}
+
+	exact, _ := new(big.Rat).SetString(format(number))
+
+	return exact
+}
+
+// itemTexts returns the items of a list field as [texts] writes values of
+// T. When T is text, a number item has no text, so it matches no value.
+func itemTexts[T Scalar](f validation.Field) []string {
 	switch f.Value.(type) {
 	case []any, map[string]any:
 	default:
 		return nil
 	}
 
+	text := reflect.TypeFor[T]().Kind() == reflect.String
 	items := []string{}
 	for _, item := range f.Items() {
+		switch item.Value.(type) {
+		case float64, int64:
+			if text {
+				continue
+			}
+		}
 		items = append(items, display(item))
 	}
 
