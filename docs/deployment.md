@@ -165,7 +165,7 @@ While your application is down, you'll often want to check the new version yours
 
 Visit the secret's path, such as `https://example.com/1630542a-246b-4b66-afa1-dd72a4c43515`, and Laravel sets a cookie that lets your browser through for 12 hours, then redirects you to the home page. `down` prints the path for you.
 
-Some routes should keep working while your application is down, such as a payment provider's webhooks. List their paths in the middleware's `Except` field in `bootstrap/app.go`, where `*` stands for any text:
+Some routes should keep working while your application is down, such as a payment provider's webhooks. List their paths in `PreventRequestsDuringMaintenance`'s `Except` field in `bootstrap/app.go`, where `*` stands for any text:
 
 ```go
 Middleware: func(m *laravel.Middleware, cfg *config.Config) {
@@ -182,7 +182,7 @@ By default, visitors see your application's [error page](errors.md) for a `503`.
 ./app down --render=maintenance --retry=60
 ```
 
-If you'd rather send every visitor to one page, such as a status page, use `--redirect` with its path. The page you redirect to is down too, so it answers with the maintenance page. To show the page itself, list its path in the middleware's `Except` field, as in `Except: []string{"status"}`. To answer with another status than `503`, pass `--status`:
+If you'd rather send every visitor to one page, such as a status page, use `--redirect` with its path. The page you redirect to is down too, so it answers with the maintenance page. To show the page itself, list its path in `PreventRequestsDuringMaintenance`'s `Except` field, as in `Except: []string{"status"}`. To answer with another status than `503`, pass `--status`:
 
 ```shell
 ./app down --redirect=/status
