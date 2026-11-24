@@ -767,8 +767,10 @@ func newMiddleware(cfg *config.Config, conn *db.DB, redisConnections *redis.Conn
 	store, err := sessionStore(cfg, conn, redisConnections, sessionStores)
 	m := &Middleware{
 		Global: web.Stack{
+			middleware.SecurityHeaders{},
 			middleware.TrustHosts{},
 			middleware.HandleCORS{},
+			middleware.PreventRequestsDuringMaintenance{},
 			middleware.SpoofMethods{},
 			middleware.TrimStrings{},
 			middleware.ConvertEmptyStrings{},
