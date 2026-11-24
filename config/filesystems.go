@@ -1,19 +1,25 @@
 package config
 
+import (
+	"encoding/json/v2"
+	"errors"
+)
+
 // Filesystems holds file storage's settings: the disks that files are kept
 // on, by name.
 type Filesystems struct {
 	// Default names the disk that storage.From returns, from FILESYSTEM_DISK.
 	Default string
 	// Disks are the application's disks, by name. FromEnv defines local and
-	// public, and s3 when AWS_BUCKET is set. Add disks of your own:
+	// public, s3 when AWS_BUCKET is set, and on Laravel Cloud, a disk for
+	// each bucket attached to the environment. Add disks of your own:
 	//
 	//	cfg.Filesystems.Disks["documents"] = config.LocalDisk{Root: "storage/app/documents"}
 	Disks map[string]Disk
 }
 
 // A Disk is where a named disk keeps its files: a [LocalDisk], an [S3Disk],
-// or a [ReadThroughDisk].
+// a [CloudDisk], or a [ReadThroughDisk].
 type Disk interface {
 	disk()
 }
@@ -78,6 +84,29 @@ type AWSCredentials struct {
 	SessionToken string
 }
 
+// A CloudDisk keeps its files in a Laravel Cloud Object Storage bucket.
+// On Laravel Cloud, FromEnv adds one for each bucket attached to the
+// environment, under the disk name chosen in the dashboard, so you only
+// add one yourself to reach a bucket from elsewhere, such as your own
+// machine. The disk talks to the bucket's S3-compatible API with path-style
+// URLs, and never changes a file's permissions, because a bucket's
+// visibility applies to all of its files.
+type CloudDisk struct {
+	// Bucket is the bucket's name.
+	Bucket string
+	// Endpoint is the bucket's S3-compatible endpoint, without the bucket's
+	// name, such as https://<account>.r2.cloudflarestorage.com.
+	Endpoint string
+	// Region is the region that requests are signed for. Empty means auto.
+	Region string
+	// Credentials are the bucket's access key, from the dashboard.
+	Credentials AWSCredentials
+	// URL is the start of a public bucket's file URLs, such as
+	// https://avatars.laravel.cloud. Empty means a private bucket, whose
+	// files are only reached through temporary URLs.
+	URL string
+}
+
 // A ReadThroughDisk reads from a fallback disk while you move files to a
 // primary disk. Reads try the primary first, writes go to the primary, and
 // deletes remove a file from both.
@@ -107,6 +136,7 @@ const (
 
 func (LocalDisk) disk()       {}
 func (S3Disk) disk()          {}
+func (CloudDisk) disk()       {}
 func (ReadThroughDisk) disk() {}
 
 func filesystemsFromEnv(env *Env) Filesystems {
@@ -129,5 +159,55 @@ func filesystemsFromEnv(env *Env) Filesystems {
 		}
 	}
 
-	return Filesystems{Default: env.String("FILESYSTEM_DISK", "local"), Disks: disks}
+	filesystems := Filesystems{Default: env.String("FILESYSTEM_DISK", "local"), Disks: disks}
+	if described := env.String("LARAVEL_CLOUD_DISK_CONFIG", ""); described != "" {
+		// The description holds credentials, so the problem doesn't quote it.
+		buckets, err := cloudDisksFromJSON(described)
+		if err != nil {
+			env.record("LARAVEL_CLOUD_DISK_CONFIG", errors.New("config: LARAVEL_CLOUD_DISK_CONFIG isn't Laravel Cloud's JSON description of the environment's buckets"))
+		}
+		for _, bucket := range buckets {
+			if bucket.IsDefault {
+				filesystems.Default = bucket.Disk
+			}
+			disks[bucket.Disk] = CloudDisk{
+				Bucket:      bucket.Bucket,
+				Endpoint:    bucket.Endpoint,
+				Region:      bucket.Region,
+				Credentials: AWSCredentials{AccessKeyID: bucket.AccessKeyID, SecretAccessKey: bucket.AccessKeySecret},
+				URL:         bucket.URL,
+			}
+		}
+	}
+
+	return filesystems
+}
+
+// cloudBucket is one bucket in LARAVEL_CLOUD_DISK_CONFIG.
+type cloudBucket struct {
+	Disk            string `json:"disk"`
+	Bucket          string `json:"bucket"`
+	Endpoint        string `json:"endpoint"`
+	Region          string `json:"region"`
+	AccessKeyID     string `json:"access_key_id"`
+	AccessKeySecret string `json:"access_key_secret"`
+	URL             string `json:"url"`
+	IsDefault       bool   `json:"is_default"`
+}
+
+// cloudDisksFromJSON reads Laravel Cloud's description of the buckets
+// attached to an environment. A description that's missing a bucket's
+// name, endpoint, or keys adds no disks.
+func cloudDisksFromJSON(described string) ([]cloudBucket, error) {
+	var buckets []cloudBucket
+	if err := json.Unmarshal([]byte(described), &buckets); err != nil {
+		return nil, err
+	}
+	for _, bucket := range buckets {
+		if bucket.Disk == "" || bucket.Bucket == "" || bucket.Endpoint == "" || bucket.AccessKeyID == "" || bucket.AccessKeySecret == "" {
+			return nil, errors.New("a bucket is missing its disk, bucket, endpoint, or keys")
+		}
+	}
+
+	return buckets, nil
 }

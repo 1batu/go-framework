@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"os"
 	"os/exec"
@@ -117,35 +118,51 @@ func (r *Running) Signal(sig os.Signal) error {
 	return signal(r.process, sig)
 }
 
-// WaitUntil passes each chunk of output to match until it returns true,
-// such as for the chunk where a server says it's ready, and reports
-// whether one did. It returns false when the output ends first, or when
-// ctx ends.
+// Chunks returns an iterator over the process's output, one chunk at a
+// time as it's read, such as to show an import's progress as it runs. It
+// ends when the process closes its output, or when ctx ends.
 //
-// It sees the output from both streams since the process started, in the
-// order it was read, except chunks that an earlier WaitUntil read. A chunk
-// is whatever the process wrote at once, so it may hold part of a line or
-// several lines, and text split across two chunks doesn't match. Chunks
-// that WaitUntil hasn't read stay in memory until the process is
-// discarded.
-func (r *Running) WaitUntil(ctx context.Context, match func(chunk string) bool) bool {
-	for {
-		chunk, ok, arrived := r.output.next()
-		switch {
-		case ok:
-			if match(chunk) {
-				return true
-			}
-		case arrived == nil:
-			return false
-		default:
-			select {
-			case <-arrived:
-			case <-ctx.Done():
-				return false
+// It yields the output from both streams since the process started, in
+// the order it was read, except chunks that an earlier Chunks or
+// [Running.WaitUntil] read, so stopping early and ranging again picks up
+// where the first loop stopped. A chunk is whatever the process wrote at
+// once, so it may hold part of a line or several lines. Chunks that
+// nothing has read stay in memory until the process is discarded.
+func (r *Running) Chunks(ctx context.Context) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for {
+			chunk, ok, arrived := r.output.next()
+			switch {
+			case ok:
+				if !yield(chunk) {
+					return
+				}
+			case arrived == nil:
+				return
+			default:
+				select {
+				case <-arrived:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	}
+}
+
+// WaitUntil passes each chunk of output to match until it returns true,
+// such as for the chunk where a server says it's ready, and reports
+// whether one did. It returns false when the output ends first, or when
+// ctx ends. It reads the chunks that [Running.Chunks] yields, so text split
+// across two chunks doesn't match.
+func (r *Running) WaitUntil(ctx context.Context, match func(chunk string) bool) bool {
+	for chunk := range r.Chunks(ctx) {
+		if match(chunk) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (r *Runner) start(ctx context.Context, cmd *Command, waitable bool) (*Running, error) {

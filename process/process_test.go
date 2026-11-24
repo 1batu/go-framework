@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -358,4 +359,29 @@ func zombie(pid int) bool {
 	_, after, _ := strings.Cut(string(stat), ") ")
 
 	return strings.HasPrefix(after, "Z")
+}
+
+// Chunks yields both streams as they arrive, and a second loop picks up
+// where an earlier one stopped rather than starting over.
+func TestChunksYieldOutputAsItArrives(t *testing.T) {
+	running, err := runner(t).StartShell(t.Context(), "echo first; sleep 0.2; echo second >&2; sleep 0.2; echo third")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	for chunk := range running.Chunks(t.Context()) {
+		got = append(got, chunk)
+		break
+	}
+	for chunk := range running.Chunks(t.Context()) {
+		got = append(got, chunk)
+	}
+
+	if want := []string{"first\n", "second\n", "third\n"}; !slices.Equal(got, want) {
+		t.Errorf("chunks = %q, want %q", got, want)
+	}
+	if res, err := running.Wait(); err != nil || res.Output != "first\nthird\n" || res.ErrorOutput != "second\n" {
+		t.Errorf("Wait = %+v, %v", res, err)
+	}
 }
