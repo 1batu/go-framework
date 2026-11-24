@@ -55,6 +55,7 @@ import (
 	"github.com/laravel/go-framework/sms"
 	"github.com/laravel/go-framework/storage"
 	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/workflow"
 )
 
 // Version is the framework's version.
@@ -191,6 +192,13 @@ type Options struct {
 	// dispatches, such as jobs.ProcessPodcast{}, so a worker can find a
 	// job's type by its name. The skeleton lists them in jobs.All.
 	Jobs []any
+	// Workflows are a value of each workflow type the application starts,
+	// such as workflows.OnboardUser{}, so a worker can find a run's
+	// workflow by its name. See package workflow.
+	Workflows []any
+	// WorkflowStore is the store that workflow runs are kept in, such as a
+	// store of your own. Nil uses the store that WORKFLOW_STORE names.
+	WorkflowStore workflow.Store
 	// Services builds the application's own services, such as the clients
 	// of the APIs it calls. [New] calls it once, after the application's
 	// own services exist, with the application's environment. A service
@@ -396,6 +404,9 @@ func New(options Options) (*App, error) {
 		router.Middleware(m.Web...).Post("/broadcasting/auth", channels.Authorize)
 	}
 	mountDisks(router, cfg.Filesystems)
+	if len(packages.workflows)+len(options.Workflows) > 0 {
+		workflow.Routes(router)
+	}
 
 	public := cfg.App.PublicPath()
 	router.Static(public)
@@ -413,8 +424,9 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, workflow.Jobs(), packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
+	workflows, workflowsErr := newWorkflows(cfg, conn, connections, jobQueue, packages, options, logger)
 	namespaces := viewNamespaces(packages.views)
 	appViews, viewsErr := newViews(cfg, namespaces, packages.viewFuncs, options)
 	mailer, mailErr := newMailer(cfg, logger, disks, app, packages.mailers, appViews, options)
@@ -431,7 +443,7 @@ func New(options Options) (*App, error) {
 	}
 	ticks := slices.Concat(packages.ticks, options.Ticks)
 	ticksErr := checkTicks(ticks)
-	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, workflowsErr, checkQueueConnections(cfg, jobQueue)); err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -476,7 +488,7 @@ func New(options Options) (*App, error) {
 			Process:   process.New(process.Options{BasePath: cfg.App.BasePath, Logger: logger}),
 			Lottery:   options.Lottery,
 
-			Services: packages.services,
+			Services: slices.Concat(packages.services, []any{workflows}),
 
 			Background: app.background.start,
 		},
