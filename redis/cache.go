@@ -171,6 +171,15 @@ func (s *CacheStore) ReleaseLock(ctx context.Context, name, owner string) (bool,
 	return released == 1, err
 }
 
+func (s *CacheStore) LockOwner(ctx context.Context, name string) (string, error) {
+	owner, err := s.locks.Get(ctx, name).Result()
+	if errors.Is(err, goredis.Nil) {
+		return "", nil
+	}
+
+	return owner, err
+}
+
 // lifetime returns ttl, at least the millisecond that Redis counts in, so
 // a positive ttl never means no expiry.
 func lifetime(ttl time.Duration) time.Duration {

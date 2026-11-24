@@ -82,6 +82,22 @@ func New(config Config) *Schedule {
 	return &Schedule{config: config}
 }
 
+// UseCache keeps the locks of [Task.WithoutOverlapping] and
+// [Task.OnOneRunner] in c, in place of the application's cache, such as when
+// CACHE_STORE names a store that only one process sees:
+//
+//	s.UseCache(cache.Named(ctx, "database"))
+//
+// It applies to every task of the schedule, whichever order you call it in.
+func (s *Schedule) UseCache(c *cache.Cache) {
+	s.config.Cache = c
+}
+
+// Cache returns the cache that holds the tasks' locks.
+func (s *Schedule) Cache() *cache.Cache {
+	return s.config.Cache
+}
+
 // Call schedules a function, named name in schedule:list, events, and the
 // log:
 //

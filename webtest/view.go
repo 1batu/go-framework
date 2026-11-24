@@ -63,6 +63,16 @@ func (res *Response) AssertViewWhere[T any](path string, check func(T) bool) *Re
 	return res
 }
 
+// AssertViewPresent checks that the view's data has a value at a dot path,
+// as [Response.AssertViewHas] reads it, whatever the value is.
+func (res *Response) AssertViewPresent(path string) *Response {
+	res.t.Helper()
+
+	res.viewValue(path)
+
+	return res
+}
+
 // AssertViewMissing checks that the view's data has nothing at a dot path,
 // as [Response.AssertViewHas] reads it.
 func (res *Response) AssertViewMissing(path string) *Response {

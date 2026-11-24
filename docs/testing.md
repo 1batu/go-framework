@@ -8,11 +8,15 @@
     - [Customizing request headers](#customizing-request-headers)
     - [Sending input](#sending-input)
     - [Cookies and sessions](#cookies-and-sessions)
+    - [Acting as a user](#acting-as-a-user)
     - [Following redirects](#following-redirects)
     - [Redirecting back](#redirecting-back)
 - [Available assertions](#available-assertions)
 - [Testing JSON APIs](#testing-json-apis)
     - [Fluent JSON assertions](#fluent-json-assertions)
+- [Testing Inertia pages](#testing-inertia-pages)
+- [Testing views](#testing-views)
+- [Testing head metadata](#testing-head-metadata)
 - [Testing errors](#testing-errors)
 - [Testing the database](#testing-the-database)
     - [Refreshing the database](#refreshing-the-database)
@@ -286,6 +290,42 @@ func TestChangingThePasswordLogsOutOtherDevices(t *testing.T) {
 
 Calling `tests.New` a second time doesn't give you a second browser. It builds a separate application, with its own encryption key, database transaction, and clock.
 
+<a name="acting-as-a-user"></a>
+### Acting as a user
+
+Most pages of an application are for logged-in users, such as a dashboard. To send a request as a user, create one with a [factory](#refreshing-the-database) and pass it to `ActingAs`, which returns a client whose requests are that user's:
+
+```go
+package feature_test
+
+import (
+	"testing"
+
+	"app/database/factories"
+	"app/tests"
+)
+
+func TestUsersSeeTheirDashboard(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+
+	client.ActingAs(&user).Get("/dashboard").AssertOK()
+}
+```
+
+To check who is logged in after a request, such as after your login form, use `AssertAuthenticated`, `AssertAuthenticatedAs(&user)`, or `AssertGuest`. They read the session that the request left, so a request sent with `ActingAs` counts as a guest's unless your handler logs the user in:
+
+```go
+client.Post("/login", url.Values{"email": {user.Email}, "password": {"password"}}).
+	AssertRedirect("/dashboard").
+	AssertAuthenticatedAs(&user)
+
+client.NewBrowser().Post("/login", url.Values{"email": {user.Email}, "password": {"wrong"}}).
+	AssertGuest()
+```
+
+To learn more, check out the authentication guide's section on [testing](authentication.md#testing).
+
 <a name="following-redirects"></a>
 ### Following redirects
 
@@ -365,7 +405,8 @@ func TestSignUpsNeedAValidEmail(t *testing.T) {
 | `AssertSeeHTML(markup)`, `AssertDontSeeHTML(markup)` | That the body contains the markup exactly as written, or doesn't. |
 | `AssertRenders(name, data)` | That the body is the view with that data, rendered with the response's request, as [Testing views](views.md#testing-views) describes. |
 | `AssertViewIs(name)`, `AssertViewHas(path, want)` | The [view](views.md#testing-views) the response rendered, and its data. |
-| `AssertViewWhere(path, check)`, `AssertViewMissing(path)` | That a value of the view's data passes your check, or that the data has nothing at the path. |
+| `AssertViewWhere(path, check)` | That a value of the view's data passes your check. |
+| `AssertViewPresent(path)`, `AssertViewMissing(path)` | That the view's data has a value at the path, or has nothing there. |
 | `AssertJSON(want)` and the other JSON assertions | The JSON body, as [Testing JSON APIs](#testing-json-apis) describes. |
 | `AssertCookie(name, value)` | The value of a cookie that the response sets. |
 | `AssertCookiePresent(name)` | That the response sets the cookie, with any value. |
@@ -380,7 +421,7 @@ func TestSignUpsNeedAValidEmail(t *testing.T) {
 
 The assertions with a `check` take a function, and Laravel reads the value as that function's argument type, such as `func(items []int) bool`.
 
-To check an [Inertia page](inertia.md#testing-pages) and its props, use `AssertInertia`, `AssertProp`, `AssertPropMissing`, `AssertDeferred`, `AssertFlash`, and `AssertInertiaMatches`, which checks the props as [fluent JSON assertions](#fluent-json-assertions) do. `Prop` decodes a prop for the test to use, as `JSON` decodes the body, and `Flash` decodes the page's flash data. To check a page's title, description, and social tags, use `AssertTitle`, `AssertMeta`, `AssertMetaMissing`, and `AssertLink`, which [Testing the head](head.md#testing-the-head) describes.
+To check an Inertia page, a view's data, or a page's head metadata, use the assertions in [Testing Inertia pages](#testing-inertia-pages), [Testing views](#testing-views), and [Testing head metadata](#testing-head-metadata).
 
 The response also carries the request as your application saw it, in its `Request` field. Use it to check what no assertion covers, such as which route answered:
 
@@ -543,6 +584,50 @@ client.GetJSON("/api/users").AssertJSONMatches(func(j *webtest.JSON) {
 | `Etc()` | Nothing. It allows the keys the function doesn't check. |
 
 `AssertInertiaMatches` checks an [Inertia page's](inertia.md#testing-pages) props with the same methods.
+
+<a name="testing-inertia-pages"></a>
+## Testing Inertia pages
+
+To test an [Inertia](inertia.md) page, call `AssertInertia` with the page's component, then check its props by their dot paths with `AssertProp` and `AssertPropMissing`:
+
+```go
+client.Get(fmt.Sprintf("/users/%d", user.ID)).
+	AssertOK().
+	AssertInertia("Users/Show").
+	AssertProp("user.name", "Taylor").
+	AssertPropMissing("user.password")
+```
+
+For deferred props, flash data, partial reloads, and checking every prop with `AssertInertiaMatches`, check out the Inertia guide's section on [testing pages](inertia.md#testing-pages).
+
+<a name="testing-views"></a>
+## Testing views
+
+A response that rendered a [view](views.md) keeps the view's name and the data your handler passed it, so you may check them without matching the HTML. `AssertViewIs` checks the name, and `AssertViewHas` checks a value at a dot path, such as `Posts.0.Title`:
+
+```go
+client.Get("/posts").
+	AssertOK().
+	AssertViewIs("posts.index").
+	AssertViewHas("Posts.0.Title", "Hello")
+```
+
+To compare the whole page with a view rendered from the data you expect, use `AssertRenders`, which the views guide's section on [testing views](views.md#testing-views) describes.
+
+<a name="testing-head-metadata"></a>
+## Testing head metadata
+
+To check a page's [head metadata](head.md), such as its title and social tags, use `AssertTitle`, `AssertMeta`, and `AssertMetaMissing`. They read the `<head>` of an HTML page or the `head` prop of an Inertia page, so one test works for both:
+
+```go
+client.Get("/posts/1").
+	AssertOK().
+	AssertTitle("Hello World · Laravel").
+	AssertMeta("og:title", "Hello World · Laravel").
+	AssertMetaMissing("robots")
+```
+
+To learn about checking links, such as a canonical URL, check out the head guide's section on [testing the head](head.md#testing-the-head).
 
 <a name="testing-errors"></a>
 ## Testing errors
@@ -712,6 +797,12 @@ client.AssertDatabaseCount("posts", 1)
 | `AssertModelMissing(&model)` | That the model's row doesn't exist |
 
 A nil value matches NULL. When `AssertDatabaseHas` fails, it shows the table's first rows, so you can see what the application wrote instead.
+
+The assertions read your default database. If your application writes to a [named connection](database.md#using-more-than-one-database), such as audit rows in a `reporting` database, call `OnConnection` with the connection's name first:
+
+```go
+client.OnConnection("reporting").AssertDatabaseHas("audits", db.Values{"action": "login"})
+```
 
 <a name="testing-commands"></a>
 ## Testing commands
@@ -908,7 +999,7 @@ func TestInvitationsExpireAfterADay(t *testing.T) {
 - `FreezeSecond()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
 - `TravelBack()` returns to the present.
 
-Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), [password reset links](passwords.md), delayed jobs and their [`RetryFor`](queues.md#job-options), model timestamps, and the minute that [`schedule:run`](scheduling.md#testing) runs the tasks of. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with `date.Now(ctx)`, not `time.Now()`, so tests can move it. `date.Today(ctx)` returns the start of the current day, and `date.TodayIn(ctx, loc)` returns the start of the day in a user's location. In a factory's definition, `fake.Now()` reads the same clock:
+Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), [password reset links](passwords.md), delayed jobs and their [`RetryFor`](queues.md#job-options), model timestamps, and the minute that [`schedule:run`](scheduling.md#testing) runs the tasks of. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with [`date.Now(ctx)`](time.md#the-current-time), not `time.Now()`, so tests can move it. `date.Today(ctx)` returns the start of the current day, and `date.TodayIn(ctx, loc)` returns the start of the day in a user's location. In a factory's definition, `fake.Now()` reads the same clock:
 
 ```go
 import "github.com/laravel/go-framework/date"

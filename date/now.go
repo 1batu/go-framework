@@ -3,6 +3,9 @@ package date
 import (
 	"context"
 	"time"
+	// Locations such as America/Chicago load on servers without a zoneinfo
+	// database, such as a container built from scratch.
+	_ "time/tzdata"
 
 	"github.com/laravel/go-framework/internal/scope"
 )

@@ -835,37 +835,43 @@ func (q *Query) ChunkFunc[T any](ctx context.Context, size int, get func(context
 // rows hold the transaction's connection.
 func (q *Query) Cursor[T any](ctx context.Context) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
-		var zero T
 		rows, source, err := q.query(ctx)
-		if err != nil {
-			yield(zero, err)
-			return
-		}
-		defer rows.Close()
+		yieldRows(rows, source, err, yield)
+	}
+}
 
-		columns, err := rows.Columns()
-		if err != nil {
+// yieldRows scans each of rows into a T and yields it, until yield returns
+// false. It yields err alone when the query failed.
+func yieldRows[T any](rows *rows, source source, err error, yield func(T, error) bool) {
+	var zero T
+	if err != nil {
+		yield(zero, err)
+		return
+	}
+	defer rows.Close()
+
+	columns, err := rows.Columns()
+	if err != nil {
+		yield(zero, err)
+		return
+	}
+	fields, err := columnFields(reflect.TypeFor[T](), columns, source)
+	if err != nil {
+		yield(zero, err)
+		return
+	}
+	for rows.Next() {
+		var row T
+		if err := scanRow(rows, fields, reflect.ValueOf(&row)); err != nil {
 			yield(zero, err)
 			return
 		}
-		fields, err := columnFields(reflect.TypeFor[T](), columns, source)
-		if err != nil {
-			yield(zero, err)
+		if !yield(row, nil) {
 			return
 		}
-		for rows.Next() {
-			var row T
-			if err := scanRow(rows, fields, reflect.ValueOf(&row)); err != nil {
-				yield(zero, err)
-				return
-			}
-			if !yield(row, nil) {
-				return
-			}
-		}
-		if err := rows.Err(); err != nil {
-			yield(zero, err)
-		}
+	}
+	if err := rows.Err(); err != nil {
+		yield(zero, err)
 	}
 }
 

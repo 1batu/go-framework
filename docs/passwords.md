@@ -4,6 +4,7 @@
 - [Preparing your application](#preparing-your-application)
 - [Routing](#routing)
 - [Sending reset links](#sending-reset-links)
+    - [Changing Laravel's email](#changing-laravels-email)
     - [Sending your own email](#sending-your-own-email)
 - [Resetting the password](#resetting-the-password)
     - [Logging the user in after a reset](#logging-the-user-in-after-a-reset)
@@ -107,6 +108,30 @@ The link opens your `password.reset` route. The reset token arrives in the route
 When no user has the email, `SendResetLink` sends nothing and returns `nil`, so the response doesn't tell anyone who has an account. Keep your status message the same whether or not the account exists, as the handler above does. If the user asks again within a minute of their last link, `SendResetLink` sends nothing. Otherwise, the new link replaces their previous one.
 
 Anyone with the reset link can change the user's password, so keep reset links out of your logs.
+
+<a name="changing-laravels-email"></a>
+### Changing Laravel's email
+
+You may want the reset email to sound like the rest of your application, such as a line that tells the user who to contact if they didn't ask for a reset. Laravel renders the email from its `auth::reset-password` view, and your application may replace that view with its own. Run `vendor:publish` with the `auth` namespace and the view's name to copy Laravel's view into your application:
+
+```shell
+go run . vendor:publish auth reset-password
+```
+
+The command writes `resources/views/vendor/auth/reset-password.html`. Edit that file, and Laravel renders your copy whenever it sends a reset email. The view receives the reset link as `.URL` and how many minutes the link works as `.Minutes`:
+
+```html
+{{template "mail::layout" .}}
+
+{{define "content"}}
+<h1>Reset your password</h1>
+<p>Someone asked to reset the password for your {{config.App.Name}} account.</p>
+{{template "mail::button" (dict "Label" "Choose a new password" "URL" .URL)}}
+<p>This link expires in {{.Minutes}} minutes. If you didn't ask for it, write to security@example.com.</p>
+{{end}}
+```
+
+The email keeps the subject "Reset your password". To change the subject too, or to send the email through another mailable, send [your own email](#sending-your-own-email) instead. To change the buttons and layout that every email shares, check out the mail guide's section on [customizing the layout](mail.md#customizing-the-layout).
 
 <a name="sending-your-own-email"></a>
 ### Sending your own email

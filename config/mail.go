@@ -17,9 +17,7 @@ type Mail struct {
 	// MAIL_LOGO_URL. Empty shows APP_NAME instead.
 	LogoURL string
 	// Failover names the mailers that the failover mailer tries in order.
-	// FromEnv leaves it empty, so the application sets it:
-	//
-	//	cfg.Mail.Failover = []string{"resend", "ses"}
+	// When empty, the failover mailer tries resend and then ses.
 	Failover []string
 	// Resend holds the resend mailer's settings.
 	Resend Resend

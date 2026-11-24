@@ -12,6 +12,7 @@
     - [How layers combine](#how-layers-combine)
 - [Open Graph and Twitter](#open-graph-and-twitter)
 - [Other tags](#other-tags)
+- [Structured data](#structured-data)
 - [Testing the head](#testing-the-head)
 
 <a name="introduction"></a>
@@ -297,6 +298,62 @@ head.Merge(r, head.Head{
 ```
 
 Tags that are the same on every page, such as your icons, theme color, and font preloads, belong in your layout or root view as plain HTML, as `resources/views/app.html` does for its favicon in new applications.
+
+<a name="structured-data"></a>
+## Structured data
+
+Search engines read JSON-LD structured data to show rich results, such as a product's price and stock next to its search listing, or a page's breadcrumbs in place of its URL. Add the data to a page's `Schemas`, and each schema renders as a `<script type="application/ld+json">` tag in the head. The `head/jsonld` package has types for `Article`, `BlogPosting`, `Product`, `Offer`, `Brand`, `Breadcrumbs`, `FAQ`, `Organization`, `Person`, `WebPage`, and `WebSite`:
+
+```go
+package products
+
+import (
+	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/head/jsonld"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Show(r *web.Request) *web.Response {
+	product, err := model.FromRoute[models.Product](r, "product")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	head.Merge(r, head.Head{
+		Title: product.Name,
+		Schemas: []head.Schema{
+			jsonld.Product{
+				Name:   product.Name,
+				Offers: &jsonld.Offer{Price: product.Price.String(), Currency: "USD", Availability: jsonld.InStock},
+			},
+			jsonld.Breadcrumbs{
+				{Name: "Home", URL: "https://example.com"},
+				{Name: "Shop", URL: "https://example.com/shop"},
+			},
+		},
+	})
+
+	return web.View("products.show", product)
+}
+```
+
+A layer's schemas add to the lower layers' schemas, so you may describe your site once with a `jsonld.WebSite` in the [defaults](#setting-defaults), and each page adds its own.
+
+For another schema.org type, use a `jsonld.Thing` with the type under `@type`, such as `jsonld.Thing{"@type": "Recipe", "name": "Pancakes"}`. If you use a type in several places, give a struct of your own a `SchemaType` method instead:
+
+```go
+type JobPosting struct {
+	Title    string `json:"title"`
+	Location string `json:"jobLocation,omitzero"`
+}
+
+func (JobPosting) SchemaType() string { return "JobPosting" }
+```
+
+Leave empty fields out with `omitzero`, as `Location` does, rather than sending an empty string. A schema with an empty or null value fails the page with a `500` that names the value's path, so a product without a price doesn't reach search engines as a broken listing.
 
 <a name="testing-the-head"></a>
 ## Testing the head

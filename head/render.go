@@ -1,8 +1,13 @@
 package head
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"html"
 	"maps"
@@ -148,6 +153,14 @@ func (st *state) tags(above []Head) ([]tag, error) {
 	for _, link := range h.Links {
 		b.link(link, "link:"+link.Rel+":"+link.Hreflang)
 	}
+	for _, schema := range h.Schemas {
+		document, err := jsonLD(schema)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(document)
+		b.add(tag{"schema:" + hex.EncodeToString(sum[:8]), "script", ` type="application/ld+json">` + string(document) + "</script>"})
+	}
 
 	return b.tags, nil
 }
@@ -262,4 +275,82 @@ func attributes(pairs ...string) string {
 	}
 
 	return b.String()
+}
+
+// jsonLD returns schema's JSON-LD document, with its @context and @type
+// first, escaped to sit inside a <script> element.
+func jsonLD(schema Schema) ([]byte, error) {
+	kind := schema.SchemaType()
+	if strings.TrimSpace(kind) == "" {
+		return nil, fmt.Errorf("head: a %T schema has an empty @type", schema)
+	}
+
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		return nil, fmt.Errorf("head: the %s schema can't encode as JSON: %w", kind, err)
+	}
+	var properties map[string]jsontext.Value
+	if err := json.Unmarshal(encoded, &properties); err != nil || properties == nil {
+		return nil, fmt.Errorf("head: the %s schema doesn't encode as a JSON object", kind)
+	}
+	delete(properties, "@context")
+	delete(properties, "@type")
+
+	var document any
+	if err := json.Unmarshal(encoded, &document); err != nil {
+		return nil, err
+	}
+	if path, problem := empty(document, ""); problem != "" {
+		return nil, fmt.Errorf("head: the %s schema has %s at %s: leave the field out instead", kind, problem, path)
+	}
+
+	// Deterministic sorts the keys, which puts @context and @type first.
+	properties["@context"] = jsontext.Value(`"https://schema.org"`)
+	properties["@type"], _ = json.Marshal(kind)
+	out, err := json.Marshal(properties, json.Deterministic(true), jsontext.EscapeForHTML(true))
+	if err != nil {
+		return nil, err
+	}
+
+	return bytes.TrimSpace(out), nil
+}
+
+// empty returns the path of the first null or empty value in a decoded
+// JSON document, depth first, and what it holds.
+func empty(value any, path string) (string, string) {
+	at := func(segment string) string {
+		if path == "" {
+			return segment
+		}
+		return path + "." + segment
+	}
+
+	switch value := value.(type) {
+	case nil:
+		return path, "a null value"
+	case string:
+		if value == "" {
+			return path, "an empty string"
+		}
+	case []any:
+		if len(value) == 0 {
+			return path, "an empty list"
+		}
+		for i, item := range value {
+			if p, problem := empty(item, path+"["+strconv.Itoa(i)+"]"); problem != "" {
+				return p, problem
+			}
+		}
+	case map[string]any:
+		if len(value) == 0 {
+			return path, "an empty object"
+		}
+		for _, key := range slices.Sorted(maps.Keys(value)) {
+			if p, problem := empty(value[key], at(key)); problem != "" {
+				return p, problem
+			}
+		}
+	}
+
+	return "", ""
 }

@@ -129,6 +129,44 @@ func TestAModelIsFoundFromItsRouteParameter(t *testing.T) {
 	client.Get("/api/posts/hello").AssertNotFound()
 }
 
+func TestAModelIsFoundByItsRouteParameterField(t *testing.T) {
+	type Post struct {
+		ID    int64  `json:"id"`
+		Slug  string `json:"slug"`
+		Title string `json:"title"`
+	}
+	options := laravel.Options{
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Get("/posts/{post:slug}", func(r *web.Request) *web.Response {
+				post, err := model.FromRoute[Post](r, "post")
+				if err != nil {
+					return web.Fail(err)
+				}
+
+				return web.JSON(post)
+			})
+		}},
+		Drivers: []db.Driver{sqlite.Driver},
+		Config:  laraveltest.Config(),
+		Migrations: []db.Migration{{Name: "2026_11_12_000000_create_posts_table", Run: func(ctx context.Context) error {
+			return db.Schema(ctx).Create(ctx, "posts", func(table *db.Blueprint) {
+				table.ID()
+				table.String("slug")
+				table.String("title")
+			})
+		}}},
+	}
+	options.Config.Database.URL = "sqlite::memory:"
+	client := laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	post := Post{Slug: "hello-world", Title: "Hello"}
+	if err := model.Create(client.Context(), &post); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Get("/api/posts/hello-world").AssertOK().AssertJSON(map[string]any{"id": post.ID, "slug": "hello-world", "title": "Hello"})
+	client.Get("/api/posts/missing").AssertNotFound()
+}
+
 func TestDatabaseStoresWithoutADatabaseURLDontStart(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Session.Driver = "database"

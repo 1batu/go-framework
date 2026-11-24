@@ -4,12 +4,14 @@ import (
 	"context"
 	"io/fs"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/fstest"
 
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
+	"github.com/laravel/go-framework/head/jsonld"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/internal/testviews"
 	"github.com/laravel/go-framework/laraveltest"
@@ -143,4 +145,61 @@ func TestInertiaPagesCarryTheirHead(t *testing.T) {
 
 	// A page prop can't replace the head.
 	client.Get("/clash").AssertStatus(http.StatusInternalServerError)
+}
+
+type jobPosting struct {
+	Title    string `json:"title"`
+	Location string `json:"jobLocation,omitzero"`
+}
+
+func (jobPosting) SchemaType() string { return "JobPosting" }
+
+func TestSchemasRenderAsJSONLD(t *testing.T) {
+	schemaApp := func(schemas ...head.Schema) *webtest.Client {
+		cfg := laraveltest.Config()
+		cfg.App.Debug = false
+
+		return laraveltest.New(t, laravel.Options{
+			Config: cfg,
+			Head:   head.Config{Defaults: head.Head{Schemas: []head.Schema{jsonld.WebSite{Name: "Laravel", URL: "https://example.com"}}}},
+			Views:  errorViews(),
+			Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
+				route.Get("/page", func(r *web.Request) *web.Response {
+					head.Merge(r, head.Head{Schemas: schemas})
+					return web.View("page", "")
+				})
+			}},
+		}).Client
+	}
+
+	product := jsonld.Product{
+		Name:   "Shoes </script>",
+		Brand:  &jsonld.Brand{Name: "Acme"},
+		Offers: &jsonld.Offer{Price: "49.99", Currency: "USD", Availability: jsonld.InStock},
+	}
+	res := schemaApp(
+		product,
+		jsonld.Breadcrumbs{{Name: "Home", URL: "https://example.com"}, {Name: "Shop", URL: "https://example.com/shop"}},
+		jsonld.Thing{"@type": "Recipe", "name": "Pancakes", "recipeYield": 4},
+		jobPosting{Title: "Go developer"},
+		// The same schema twice renders once.
+		jobPosting{Title: "Go developer"},
+	).Get("/page").AssertOK()
+
+	res.AssertSee(`<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"Laravel","url":"https://example.com"}</script>`).
+		AssertSee(`{"@context":"https://schema.org","@type":"Product","brand":{"@type":"Brand","name":"Acme"},"name":"Shoes \u003c/script\u003e","offers":{"@type":"Offer","availability":"https://schema.org/InStock","price":"49.99","priceCurrency":"USD"}}`).
+		AssertSee(`{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://example.com"},{"@type":"ListItem","position":2,"name":"Shop","item":"https://example.com/shop"}]}`).
+		AssertSee(`{"@context":"https://schema.org","@type":"Recipe","name":"Pancakes","recipeYield":4}`).
+		AssertDontSee("Shoes </script>")
+	if n := strings.Count(res.Body, `"@type":"JobPosting"`); n != 1 {
+		t.Errorf("the job posting rendered %d times: %s", n, res.Body)
+	}
+
+	// An empty value, or an empty type, fails the render.
+	for _, schema := range []head.Schema{
+		jsonld.Thing{"@type": "Recipe", "ingredients": []string{"eggs", ""}},
+		jsonld.Thing{"name": "Untyped"},
+	} {
+		schemaApp(schema).Get("/page").AssertStatus(http.StatusInternalServerError)
+	}
 }

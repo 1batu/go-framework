@@ -1,97 +1,220 @@
 package rule
 
 import (
+	"context"
+	"strings"
 	"time"
 	_ "time/tzdata" // Timezone works on servers without a zoneinfo database.
 
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/validation"
 )
 
 var (
-	// Date passes a real calendar date, such as 2026-02-28.
+	// Date passes a real calendar date with a four-digit year, such as
+	// 2026-02-28.
 	Date validation.Rule = check{name: "date", passes: func(f validation.Field) bool {
-		_, err := time.Parse(time.DateOnly, f.String())
-		return err == nil
+		_, ok := calendar(f.Value)
+		return ok
 	}}
-	// DateTime passes a timestamp with a UTC offset, such as
+	// DateTime passes a timestamp with seconds and a UTC offset, such as
 	// 2026-02-28T09:30:00Z, which is how a time.Time field reads JSON.
 	DateTime validation.Rule = check{name: "date", passes: func(f validation.Field) bool {
-		_, err := time.Parse(time.RFC3339, f.String())
-		return err == nil
+		_, ok := instant(f.Value)
+		return ok
 	}}
 	// Timezone passes a time zone name, such as America/Chicago.
 	Timezone validation.Rule = check{name: "timezone", passes: func(f validation.Field) bool {
-		name := f.String()
-		if name == "" || name == "Local" {
+		name, ok := f.Value.(string)
+		if !ok || name == "" || name == "Local" {
 			return false
 		}
 		_, err := time.LoadLocation(name)
 		return err == nil
 	}}
+
+	// AfterToday passes a date after today. Today is the date of
+	// [date.Now], which is UTC unless the application set another clock,
+	// and a timestamp compares by its date in UTC.
+	AfterToday validation.Rule = today("after_today", func(order int) bool { return order > 0 })
+	// TodayOrAfter passes today's date or a later one.
+	TodayOrAfter validation.Rule = today("today_or_after", func(order int) bool { return order >= 0 })
+	// BeforeToday passes a date before today.
+	BeforeToday validation.Rule = today("before_today", func(order int) bool { return order < 0 })
+	// TodayOrBefore passes today's date or an earlier one.
+	TodayOrBefore validation.Rule = today("today_or_before", func(order int) bool { return order <= 0 })
 )
 
-// DateFormat passes text in one of the layouts, written as for
-// [time.Parse], such as "02/01/2006".
+// DateFormat passes text in exactly one of the layouts, written as for
+// [time.Parse], such as "02/01/2006", which passes 29/02/2024 and fails
+// 29/02/2023 and 1/02/2024.
 func DateFormat(layouts ...string) validation.Rule {
 	return check{
 		name: "date_format",
 		passes: func(f validation.Field) bool {
-			_, ok := parseTime(f.String(), layouts)
-			return ok
+			text, ok := f.Value.(string)
+			for _, layout := range layouts {
+				if t, err := time.Parse(layout, text); ok && err == nil && t.Format(layout) == text {
+					return true
+				}
+			}
+			return false
 		},
-		replace: fixed(map[string]string{"format": layouts[0]}),
+		replace: fixed(map[string]string{"format": strings.Join(layouts, ", ")}),
 	}
 }
 
-// After passes a date or time after another field's.
+// After passes a date or time after another field's. Both must be dates,
+// as [Date] reads them, or both timestamps, as [DateTime] reads them, and
+// timestamps compare the moments they describe.
 func After(other string) validation.Rule {
-	return dated("after", other, func(t, limit time.Time) bool { return t.After(limit) })
+	return dated("after", other, func(order int) bool { return order > 0 })
 }
 
 // AfterOrEqual passes a date or time on or after another field's.
 func AfterOrEqual(other string) validation.Rule {
-	return dated("after_or_equal", other, func(t, limit time.Time) bool { return !t.Before(limit) })
+	return dated("after_or_equal", other, func(order int) bool { return order >= 0 })
 }
 
 // Before passes a date or time before another field's.
 func Before(other string) validation.Rule {
-	return dated("before", other, func(t, limit time.Time) bool { return t.Before(limit) })
+	return dated("before", other, func(order int) bool { return order < 0 })
 }
 
 // BeforeOrEqual passes a date or time on or before another field's.
 func BeforeOrEqual(other string) validation.Rule {
-	return dated("before_or_equal", other, func(t, limit time.Time) bool { return !t.After(limit) })
+	return dated("before_or_equal", other, func(order int) bool { return order <= 0 })
 }
 
 // DateEquals passes the same date or time as another field's.
 func DateEquals(other string) validation.Rule {
-	return dated("date_equals", other, func(t, limit time.Time) bool { return t.Equal(limit) })
+	return dated("date_equals", other, func(order int) bool { return order == 0 })
 }
 
-// The layouts that date comparisons read: a timestamp, a date, and what a
-// datetime-local input sends.
-var timeLayouts = []string{time.RFC3339Nano, time.DateOnly, "2006-01-02T15:04", "2006-01-02T15:04:05", time.DateTime}
+// A moment is a field's date or timestamp.
+type moment struct {
+	t       time.Time
+	instant bool
+}
 
-func dated(name, other string, passes func(t, limit time.Time) bool) validation.Rule {
-	return check{
-		name: name,
-		passes: func(f validation.Field) bool {
-			t, ok := parseTime(f.String(), timeLayouts)
-			limit, limitOK := parseTime(f.Other(other).String(), timeLayouts)
-			return ok && limitOK && passes(t, limit)
-		},
-		replace: func(f validation.Field) map[string]string {
-			return map[string]string{"date": f.Other(other).Label()}
-		},
+func parseMoment(value any) (moment, bool) {
+	if t, ok := calendar(value); ok {
+		return moment{t: t}, true
 	}
+	t, ok := instant(value)
+
+	return moment{t: t, instant: true}, ok
 }
 
-func parseTime(text string, layouts []string) (time.Time, bool) {
-	for _, layout := range layouts {
-		if t, err := time.Parse(layout, text); err == nil {
-			return t, true
+// dated returns a rule that compares a field's moment with another
+// field's. A field that isn't a date or a timestamp fails with the date
+// message.
+func dated(name, other string, passes func(order int) bool) validation.Rule {
+	return dateComparison{name: name, other: other, passes: passes}
+}
+
+type dateComparison struct {
+	name, other string
+	passes      func(order int) bool
+}
+
+func (d dateComparison) Validate(_ context.Context, f validation.Field) error {
+	value, ok := parseMoment(f.Value)
+	if !ok {
+		return &validation.Failure{Rule: "date"}
+	}
+	o := f.Other(d.other)
+	limit, ok := parseMoment(o.Value)
+	if ok && limit.instant == value.instant && d.passes(value.t.Compare(limit.t)) {
+		return nil
+	}
+
+	return &validation.Failure{Rule: d.name, Replace: map[string]string{"date": o.Label(), "other": o.Label()}}
+}
+
+// today returns a rule that compares a field's date with today's.
+func today(name string, passes func(order int) bool) validation.Rule {
+	return todayComparison{name: name, passes: passes}
+}
+
+type todayComparison struct {
+	name   string
+	passes func(order int) bool
+}
+
+func (c todayComparison) Validate(ctx context.Context, f validation.Field) error {
+	value, ok := parseMoment(f.Value)
+	if !ok {
+		return &validation.Failure{Rule: "date"}
+	}
+	year, month, day := value.t.UTC().Date()
+	now := date.Now(ctx).UTC()
+	if !value.instant {
+		year, month, day = value.t.Date()
+	}
+	ty, tm, td := now.Date()
+	if c.passes(time.Date(year, month, day, 0, 0, 0, 0, time.UTC).Compare(time.Date(ty, tm, td, 0, 0, 0, 0, time.UTC))) {
+		return nil
+	}
+
+	return &validation.Failure{Rule: c.name}
+}
+
+// calendar reads a date such as 2026-02-28, with a year from 0001.
+func calendar(value any) (time.Time, bool) {
+	text, ok := value.(string)
+	if !ok || len(text) != 10 || text[4] != '-' || text[7] != '-' || text[:4] == "0000" || !digitsAt(text, 0, 4, 5, 7, 8, 10) {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.DateOnly, text)
+
+	return t, err == nil
+}
+
+// The latest timestamp that every UTC offset can show with a four-digit
+// year.
+var latestInstant = time.Date(9999, 12, 30, 22, 0, 0, 999999999, time.UTC)
+
+// instant reads an RFC 3339 timestamp with seconds and an offset, such as
+// 2026-02-28T09:30:00Z or 2026-02-28T09:30:00.5-05:00.
+func instant(value any) (time.Time, bool) {
+	text, ok := value.(string)
+	if !ok || len(text) < 20 || text[4] != '-' || text[7] != '-' || text[10] != 'T' && text[10] != 't' || text[13] != ':' || text[16] != ':' ||
+		!digitsAt(text, 0, 4, 5, 7, 8, 10, 11, 13, 14, 16, 17, 19) || text[11:13] >= "24" || text[14:16] >= "60" || text[17:19] >= "60" {
+		return time.Time{}, false
+	}
+	end := 19
+	if text[end] == '.' {
+		start := end + 1
+		end = start
+		for end < len(text) && '0' <= text[end] && text[end] <= '9' {
+			end++
+		}
+		if end-start < 1 || end-start > 9 {
+			return time.Time{}, false
+		}
+	}
+	switch offset := text[end:]; {
+	case offset == "Z" || offset == "z":
+	case len(offset) == 6 && (offset[0] == '+' || offset[0] == '-') && offset[3] == ':' && digitsAt(offset, 1, 3, 4, 6) && offset[1:3] < "24" && offset[4:6] < "60":
+	default:
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, strings.ToUpper(text))
+
+	return t, err == nil && !t.After(latestInstant)
+}
+
+// digitsAt reports whether text holds only ASCII digits in each range of
+// bounds, given as start and end pairs.
+func digitsAt(text string, bounds ...int) bool {
+	for i := 0; i < len(bounds); i += 2 {
+		for _, c := range []byte(text[bounds[i]:bounds[i+1]]) {
+			if c < '0' || c > '9' {
+				return false
+			}
 		}
 	}
 
-	return time.Time{}, false
+	return true
 }

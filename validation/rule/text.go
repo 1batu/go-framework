@@ -37,17 +37,17 @@ var (
 	AlphaDash validation.Rule = matching("alpha_dash", regexp.MustCompile(`^[\pL\pM\pN_-]+$`))
 	// ASCII passes text of ASCII characters only.
 	ASCII validation.Rule = check{name: "ascii", passes: func(f validation.Field) bool {
-		text, ok := textOf(f)
+		text, ok := f.Value.(string)
 		return ok && !strings.ContainsFunc(text, func(r rune) bool { return r >= utf8.RuneSelf })
 	}}
 	// Lowercase passes text that is already lowercase.
 	Lowercase validation.Rule = check{name: "lowercase", passes: func(f validation.Field) bool {
-		text, ok := textOf(f)
+		text, ok := f.Value.(string)
 		return ok && strings.ToLower(text) == text
 	}}
 	// Uppercase passes text that is already uppercase.
 	Uppercase validation.Rule = check{name: "uppercase", passes: func(f validation.Field) bool {
-		text, ok := textOf(f)
+		text, ok := f.Value.(string)
 		return ok && strings.ToUpper(text) == text
 	}}
 	// Confirmed passes a field equal to its confirmation, the field whose
@@ -68,7 +68,7 @@ func In[T Scalar](values ...T) validation.Rule {
 	allowed := texts(values)
 
 	return check{name: "in", passes: func(f validation.Field) bool {
-		return everyItem(f, func(item validation.Field) bool { return slices.Contains(allowed, display(item)) })
+		return !f.Empty() && everyItem(f, func(item validation.Field) bool { return chosen(allowed, item) })
 	}}
 }
 
@@ -78,7 +78,7 @@ func NotIn[T Scalar](values ...T) validation.Rule {
 	forbidden := texts(values)
 
 	return check{name: "not_in", passes: func(f validation.Field) bool {
-		return everyItem(f, func(item validation.Field) bool { return !slices.Contains(forbidden, display(item)) })
+		return everyItem(f, func(item validation.Field) bool { return !chosen(forbidden, item) })
 	}}
 }
 
@@ -158,7 +158,7 @@ func affix(name string, affixes []string, has func(s, affix string) bool, want b
 		name: name,
 		passes: func(f validation.Field) bool {
 			text, ok := textOf(f)
-			return ok && slices.ContainsFunc(affixes, func(affix string) bool { return has(text, affix) }) == want
+			return ok && slices.ContainsFunc(affixes, func(affix string) bool { return affix != "" && has(text, affix) }) == want
 		},
 		replace: fixed(map[string]string{"values": strings.Join(affixes, ", ")}),
 	}
@@ -191,6 +191,16 @@ func textOf(f validation.Field) (string, bool) {
 // differ.
 func equal(a, b any) bool {
 	return reflect.DeepEqual(a, b)
+}
+
+// chosen reports whether a field's value is one of values. A bool is also
+// one of "1" and "" for true and false, as a form's checkbox would send it.
+func chosen(values []string, f validation.Field) bool {
+	if truth, ok := f.Value.(bool); ok && slices.Contains(values, map[bool]string{true: "1", false: ""}[truth]) {
+		return true
+	}
+
+	return slices.Contains(values, display(f))
 }
 
 func everyItem(f validation.Field, passes func(validation.Field) bool) bool {

@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 )
@@ -73,7 +75,15 @@ type order struct {
 func validate(t *testing.T, rules validation.Rules, data map[string]any) map[string][]string {
 	t.Helper()
 
-	failed, err := validation.Validator{Rules: rules}.Validate(t.Context(), validation.Input{Data: data, Type: reflect.TypeFor[order]()})
+	return validateAs(t, reflect.TypeFor[order](), rules, data)
+}
+
+// validateAs validates data that binds to typ, or to any keys when typ is
+// nil.
+func validateAs(t *testing.T, typ reflect.Type, rules validation.Rules, data map[string]any) map[string][]string {
+	t.Helper()
+
+	failed, err := validation.Validator{Rules: rules}.Validate(t.Context(), validation.Input{Data: data, Type: typ})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +274,7 @@ func TestRules(t *testing.T) {
 		},
 		{
 			name:  "decimal counts places",
-			rules: validation.Rules{"anything": {rule.Decimal(2, 2)}},
+			rules: validation.Rules{"anything": {rule.Decimal(2)}},
 			data:  map[string]any{"anything": "9.9"},
 			want:  map[string][]string{"anything": {"The anything field must have 2 decimal places."}},
 		},
@@ -496,5 +506,101 @@ func TestDistinctChecksALongListQuickly(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Distinct took over 10 seconds for 20,000 items")
+	}
+}
+
+func TestTodayRulesCompareWithTheApplicationsDateInUTC(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{})
+	// 23:30 in Chicago is already the 16th in UTC.
+	client.TravelTo(time.Date(2026, 3, 15, 23, 30, 0, 0, time.FixedZone("CST", -6*60*60)))
+
+	rules := validation.Rules{
+		"later":    {rule.AfterToday},
+		"from":     {rule.TodayOrAfter},
+		"earlier":  {rule.BeforeToday},
+		"until":    {rule.TodayOrBefore},
+		"until_at": {rule.TodayOrBefore},
+		"text":     {rule.AfterToday},
+	}
+	data := map[string]any{
+		"later":    "2026-03-16",
+		"from":     "2026-03-16",
+		"earlier":  "2026-03-16",
+		"until":    "2026-03-17",
+		"until_at": "2026-03-16T01:00:00+02:00",
+		"text":     "tomorrow",
+	}
+	failed, err := validation.Validator{Rules: rules}.Validate(client.Context(), validation.Input{Data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for field, messages := range failed.All() {
+		got[field] = messages
+	}
+	want := map[string][]string{
+		"later":   {"The later field must be a date after today."},
+		"earlier": {"The earlier field must be a date before today."},
+		"until":   {"The until field must be a date before or equal to today."},
+		"text":    {"The text field must be a valid date."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+
+	data = map[string]any{"later": "2026-03-17", "from": "2026-03-15", "earlier": "2026-03-15", "until": "2026-03-16"}
+	failed, _ = validation.Validator{Rules: rules}.Validate(client.Context(), validation.Input{Data: data})
+	if want := []string{"The from field must be a date after or equal to today."}; !slices.Equal(failed.Messages("from"), want) || len(failed) != 1 {
+		t.Errorf("errors = %v, want only from to fail", failed)
+	}
+}
+
+func TestDateComparisonsNeedTwoValuesOfOneKind(t *testing.T) {
+	got := validateAs(t, nil, validation.Rules{
+		"ends_on":  {rule.After("starts_on")},
+		"ends_at":  {rule.AfterOrEqual("starts_on")},
+		"local_at": {rule.After("starts_at")},
+		"bad":      {rule.Before("starts_on")},
+	}, map[string]any{
+		"starts_on": "2026-03-01",
+		"starts_at": "2026-03-01T09:00:00-05:00",
+		"ends_on":   "2026-03-02",
+		"ends_at":   "2026-03-02T00:00:00Z",
+		"local_at":  "2026-03-01T14:30:00Z",
+		"bad":       20260228.0,
+	})
+	want := map[string][]string{
+		"ends_at": {"The ends at field must be a date after or equal to starts on."},
+		"bad":     {"The bad field must be a valid date."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
+
+func TestDecimalAndMultipleOfReadTheNumberExactly(t *testing.T) {
+	got := validateAs(t, nil, validation.Rules{
+		"exact":    {rule.Decimal(2)},
+		"range":    {rule.DecimalBetween(1, 3)},
+		"tenths":   {rule.MultipleOf(0.1)},
+		"pairs":    {rule.MultipleOf(2)},
+		"tiny":     {rule.MultipleOf(0.3)},
+		"floating": {rule.MultipleOf(0.3)},
+	}, map[string]any{
+		"exact":    "12.5",
+		"range":    "12.5000",
+		"tenths":   "0.3",
+		"pairs":    "9007199254740993.00",
+		"tiny":     "1e-100",
+		"floating": 0.9,
+	})
+	want := map[string][]string{
+		"exact": {"The exact field must have 2 decimal places."},
+		"range": {"The range field must have 1-3 decimal places."},
+		"pairs": {"The pairs field must be a multiple of 2."},
+		"tiny":  {"The tiny field must be a multiple of 0.3."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
 	}
 }

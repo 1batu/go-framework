@@ -51,6 +51,11 @@ func (q *Queue) Attempt(ctx context.Context, job any, number int, batch BatchID)
 		out.Outcome = Deleted
 	case ranFailed:
 		out.Outcome = Failed
+		// A rate limit's refusal waits for the limit, as the worker's
+		// settle does.
+		if delay, limited := rateLimited(res.err); limited && res.retry && !expiresWithin(ctx, p, d.options, delay) {
+			out.Outcome, out.Delay, out.Err = Released, delay, nil
+		}
 	}
 	if a != nil {
 		a.mu.Lock()

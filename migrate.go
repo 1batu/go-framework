@@ -41,9 +41,9 @@ type migrateCommand struct {
 	app *App
 
 	// fresh drops every table first, as migrate:fresh.
-	fresh       bool
-	force, seed bool
-	database    string
+	fresh            bool
+	force, seed      bool
+	database, seeder string
 }
 
 func (m *migrateCommand) Name() string {
@@ -66,10 +66,11 @@ func (m *migrateCommand) Flags(flags *flag.FlagSet) {
 	flags.BoolVar(&m.force, "force", false, "Run without asking in production, and create a missing database")
 	flags.StringVar(&m.database, "database", "", "Migrate the connection with this `name`, instead of the default database")
 	flags.BoolVar(&m.seed, "seed", false, "Run the seeders after migrating")
+	flags.StringVar(&m.seeder, "seeder", "", "Run the seeder with this `name` after migrating")
 }
 
 func (m *migrateCommand) Run(ctx context.Context, c *console.Console) error {
-	return m.app.migrate(ctx, c, m.database, m.force, m.fresh, m.seed)
+	return m.app.migrate(ctx, c, m.database, m.force, m.fresh, m.seed, m.seeder)
 }
 
 type migrateStatusCommand struct {
@@ -144,11 +145,21 @@ func (a *App) migrationTarget(name string) (migrationTarget, error) {
 
 // migrate runs the pending migrations, or with fresh, drops every table and
 // runs every migration, on the connection called database, or the default
-// database when it's empty.
-func (a *App) migrate(ctx context.Context, c *console.Console, database string, force, fresh, seed bool) error {
+// database when it's empty. Then seed runs every seeder, or seeder runs the
+// seeder of that name.
+func (a *App) migrate(ctx context.Context, c *console.Console, database string, force, fresh, seed bool, seeder string) error {
 	target, err := a.migrationTarget(database)
 	if err != nil {
 		return err
+	}
+	seeders := a.seeders
+	if seeder != "" {
+		// Check the name before migrating, so a typo doesn't leave the
+		// database migrated but unseeded.
+		if seeders, err = a.seeder(seeder); err != nil {
+			return err
+		}
+		seed = true
 	}
 	if err := a.confirmInProduction(ctx, c, force); err != nil {
 		return err
@@ -182,7 +193,7 @@ func (a *App) migrate(ctx context.Context, c *console.Console, database string, 
 		c.Success(strconv.Itoa(ran) + " migrations ran.")
 	}
 	if seed {
-		return a.runSeeders(ctx, c, target.conn, a.seeders)
+		return a.runSeeders(ctx, c, target.conn, seeders)
 	}
 
 	return nil

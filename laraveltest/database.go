@@ -639,6 +639,24 @@ func (c *Client) AssertDatabaseEmpty(table string) *Client {
 	return c
 }
 
+// OnConnection returns a client whose database assertions and [Client.Context]
+// use the application's database connection named name, one of
+// config.Database.Connections, in place of the default:
+//
+//	client.OnConnection("reporting").AssertDatabaseCount("audits", 1)
+//
+// Its requests are the client's own, so handlers still query the
+// connections they choose. [RefreshDatabase] runs only the default
+// connection in the test's transaction.
+func (c *Client) OnConnection(name string) *Client {
+	clone := *c
+	clone.contexts = append(slices.Clip(c.contexts), func(ctx context.Context) context.Context {
+		return db.Connection(ctx, name)
+	})
+
+	return &clone
+}
+
 // Seed runs the application's seeders called names, or every seeder when
 // names is empty, as db:seed does, in the client's transaction, so their
 // rows disappear when the test ends:

@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [Configuration](#configuration)
     - [The public disk](#the-public-disk)
+    - [Laravel Cloud Object Storage](#laravel-cloud-object-storage)
     - [S3-compatible disks](#s3-compatible-disks)
         - [AWS credentials](#aws-credentials)
     - [Read-through disks](#read-through-disks)
@@ -63,6 +64,29 @@ With this configuration, anyone may download a file stored at `banners/hero.png`
 
 A mount serves files only to requests that match none of your routes, so if one of your routes uses the same path as a file, the route wins. `route:list` shows each mount as a route named after its disk, such as `storage.public`.
 
+<a name="laravel-cloud-object-storage"></a>
+### Laravel Cloud Object Storage
+
+When you deploy to [Laravel Cloud](https://laravel.com/cloud), keep uploaded and generated files in [Laravel Cloud Object Storage](https://laravel.com/cloud/docs/resources/object-storage) buckets rather than on the server's disk, because each deploy starts with a fresh disk and your instances don't share one. Laravel talks to the buckets without an AWS SDK, so there's nothing to install.
+
+When you attach a bucket to an environment in the Laravel Cloud dashboard, Laravel adds a disk for the bucket under the disk name you chose there. That disk replaces any disk with the same name, such as `local` or `public`, so your application may use local disks in development and Cloud buckets in production without changing your code. If you mark a bucket as the environment's default disk, the `storage` package's functions use that bucket.
+
+A bucket's visibility applies to all of its files. A public bucket's files have [public URLs](#file-urls) on the bucket's public domain, and a private bucket's files download only through [temporary URLs](#temporary-urls), for up to a week. If your application keeps both public and private files, attach a private bucket as the default disk, and a public bucket named `public`.
+
+To reach a bucket from somewhere else, such as your own machine, add a `config.CloudDisk` in your options' [`configure` function](configuration.md#changing-laravels-configuration). Copy the bucket's name, endpoint, and access key from the dashboard, and leave out `URL` for a private bucket:
+
+```go
+cfg.Filesystems.Disks["avatars"] = config.CloudDisk{
+	Bucket:   "avatars",
+	Endpoint: env.String("CLOUD_BUCKET_ENDPOINT", ""),
+	URL:      "https://avatars.laravel.cloud",
+	Credentials: config.AWSCredentials{
+		AccessKeyID:     env.String("CLOUD_BUCKET_KEY", ""),
+		SecretAccessKey: env.String("CLOUD_BUCKET_SECRET", ""),
+	},
+}
+```
+
 <a name="s3-compatible-disks"></a>
 ### S3-compatible disks
 
@@ -79,7 +103,7 @@ AWS_BUCKET=your-bucket
 
 Laravel talks to S3 over its HTTP API and signs each request itself, so you don't need an AWS SDK. On a server that runs with an IAM role, such as an EC2 instance, an ECS task, or an EKS pod, leave out the keys, and Laravel finds the role's credentials, as [AWS credentials](#aws-credentials) describes.
 
-The `s3` disk also works with other S3-compatible services, such as [Laravel Cloud Object Storage](https://laravel.com/cloud/docs/resources/object-storage), Cloudflare R2, DigitalOcean Spaces, and MinIO. Set `AWS_ENDPOINT` to the service's endpoint. MinIO and some other services also need `AWS_USE_PATH_STYLE_ENDPOINT`:
+The `s3` disk also works with other S3-compatible services, such as Cloudflare R2, DigitalOcean Spaces, and MinIO. Set `AWS_ENDPOINT` to the service's endpoint. MinIO and some other services also need `AWS_USE_PATH_STYLE_ENDPOINT`:
 
 ```ini
 AWS_ENDPOINT=https://objects.example.com
@@ -268,13 +292,13 @@ Because every download goes through your handler, you may check the user's permi
 <a name="file-urls"></a>
 ### File URLs
 
-When anyone may download a file, such as a user's avatar, you may link to the file directly. `URL` returns a file's public URL on the `public` disk, on other local disks with `Public` set, and on S3 disks:
+When anyone may download a file, such as a user's avatar, you may link to the file directly. `URL` returns a file's public URL on the `public` disk, on other local disks with `Public` set, on public Laravel Cloud buckets, and on S3 disks:
 
 ```go
 link, err := storage.Use("public").URL(r, "avatars/1.png")
 ```
 
-On the `public` disk, this URL is `https://example.com/storage/avatars/1.png`, on the host the request arrived at. On an S3 disk, the URL starts with `AWS_URL` when you set it, and with the bucket's own URL otherwise. A disk without public URLs fails with an error that matches `errors.ErrUnsupported`.
+On the `public` disk, this URL is `https://example.com/storage/avatars/1.png`, on the host the request arrived at. On a public Laravel Cloud bucket, the URL is on the bucket's public domain. On an S3 disk, the URL starts with `AWS_URL` when you set it, and with the bucket's own URL otherwise. A disk without public URLs, such as a private Laravel Cloud bucket, fails with an error that matches `errors.ErrUnsupported`.
 
 <a name="temporary-urls"></a>
 ### Temporary URLs
@@ -285,9 +309,9 @@ To share a private file for a short time, create a temporary URL. Anyone with th
 link, err := storage.TemporaryURL(r, "invoices/1.pdf", 5*time.Minute)
 ```
 
-On a local disk, Laravel signs the URL with your application key and serves the file from the disk's mount, so a local disk needs a [mount](#the-public-disk) for temporary URLs. On S3, the URL takes the browser straight to your bucket, for up to a week.
+On a local disk, Laravel signs the URL with your application key and serves the file from the disk's mount, so a local disk needs a [mount](#the-public-disk) for temporary URLs. On S3 and Laravel Cloud, the URL takes the browser straight to your bucket, for up to a week.
 
-A browser may also upload a file straight to a disk. On S3, this keeps large files, such as videos, from passing through your application. `TemporaryUploadURL` returns the URL, along with the method and headers that the browser must send unchanged:
+A browser may also upload a file straight to a disk. On S3 and Laravel Cloud, this keeps large files, such as videos, from passing through your application. `TemporaryUploadURL` returns the URL, along with the method and headers that the browser must send unchanged:
 
 ```go
 upload, err := storage.TemporaryUploadURL(r, "incoming/video.mp4", 5*time.Minute)

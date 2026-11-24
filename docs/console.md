@@ -214,9 +214,11 @@ Every command also accepts `-q`, `-v`, `-vv`, and `-vvv` for its [output](#quiet
 <a name="exit-status"></a>
 ### Exit status
 
-A command whose `Run` returns `nil` exits with status 0. When `Run` returns an error, Laravel prints the error and exits with status 1. A mistake on the command line, such as an option the command doesn't have, exits with status 2 and shows the command's usage.
+A command whose `Run` returns `nil` exits with status 0. When `Run` returns an error, Laravel prints the error, [reports](errors.md#reporting-errors) it to your report hook and your daily log files, and exits with status 1. A command that panics is reported the same way, with the panic's stack. A mistake on the command line, such as an option the command doesn't have, exits with status 2 and shows the command's usage.
 
-Sometimes a script that runs your command needs a status of its own, such as a check that exits with 3 when it finds problems. Return `console.Exit` with the status, and Laravel exits with that status without printing anything more:
+For example, if a nightly import can't reach the server it reads from, the error reaches your error tracker as well as the cron log. You don't need to report the error yourself before you return it. The terminal shows the error once, because the `stderr` and `stdout` log channels leave out the report's log line.
+
+Sometimes a script that runs your command needs a status of its own, such as a check that exits with 3 when it finds problems. Return `console.Exit` with the status, and Laravel exits with that status without printing or reporting anything more:
 
 ```go
 if len(problems) > 0 {
@@ -252,6 +254,18 @@ func Options() laravel.Options {
 ```
 
 When you write a command by hand, add it to `All` yourself. The `list` command shows your commands beside Laravel's. A colon in the name, as in `posts:prune`, groups the command with the other commands whose names start with `posts`.
+
+If you run a command often, you may give it a shorter name to type as well. Add an `Aliases` method that lists the other names, and the command runs by each of them. The command's help lists its aliases:
+
+```go
+func (*PublishPosts) Aliases() []string { return []string{"publish"} }
+```
+
+```shell
+go run . publish 3 7 12
+```
+
+An alias can't be the name or alias of another command, so the application refuses to start when two commands claim the same name.
 
 [Packages](packages.md#commands) may add commands too. If one of your commands has the same name as a package's command, your command replaces the package's. If it has the same name as one of Laravel's commands, or as another of your own, the application refuses to start, and the error names the duplicate command.
 
@@ -490,7 +504,12 @@ func (p *PrunePosts) Run(ctx context.Context, c *console.Console) error {
 }
 ```
 
-End every bar with `Finish`, `Cancel`, or `Fail`, which replace the bar with a message. These methods only change what the terminal shows, so return an error from `Run` to fail the command as well. While the bar runs, `Message` changes its label, such as to name the draft being deleted. You may call `Advance` from several goroutines at once.
+End every bar with `Finish`, `Cancel`, or `Fail`, which replace the bar with a message. These methods only change what the terminal shows, so return an error from `Run` to fail the command as well. While the bar runs, `Message` changes its label, such as to name the draft being deleted, and `Hint` shows dimmed text under the bar, such as the draft's author. An empty hint removes the line. You may call `Advance` from several goroutines at once:
+
+```go
+bar.Message("Deleting " + draft.Title + "...")
+bar.Hint("Last edited by " + draft.Author)
+```
 
 When you can't count the work, such as a single slow query, show a spinner instead. `console.Spin` shows a spinner while a function runs, and returns what the function returns. If the function fails, the spinner shows the failure, and `Spin` returns the error:
 

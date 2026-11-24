@@ -159,6 +159,27 @@ func TestProgressDrawsABarAndEndsWithItsMessage(t *testing.T) {
 	}
 }
 
+func TestAProgressHintShowsUnderTheBar(t *testing.T) {
+	s := openScreen(t)
+	c := console.New(nil, s.tty, s.tty)
+
+	bar := c.Progress(2, "Importing users...")
+	bar.Hint("users.csv")
+	bar.Advance(1)
+	bar.Hint("")
+	bar.Advance(1)
+	bar.Finish("Imported.")
+
+	out := s.output()
+	if want := "  0/2\r\n  users.csv"; !strings.Contains(out, want) {
+		t.Errorf("the terminal shows %q, want the hint under the bar, %q", out, want)
+	}
+	last := out[strings.LastIndex(out, "2/2"):]
+	if strings.Contains(last, "users.csv") || !strings.HasSuffix(out, "◆ Imported.\r\n") {
+		t.Errorf("after the hint was removed, the terminal shows %q", last)
+	}
+}
+
 func TestSpinFailsWithItsMessageOnATerminal(t *testing.T) {
 	s := openScreen(t)
 	c := console.New(nil, s.tty, s.tty)

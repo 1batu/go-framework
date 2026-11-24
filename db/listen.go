@@ -17,6 +17,10 @@ type ExecutedQuery struct {
 	Duration time.Duration
 	// Dialect is the SQL the connection speaks.
 	Dialect Dialect
+	// Connection is the name of the connection that ran the query, such as
+	// "default" for the application's default database or "reporting" for
+	// a named one. It's empty for a connection whose [Config] has no Name.
+	Connection string
 }
 
 // A Listener is called after each query that runs without an error, with
@@ -35,6 +39,6 @@ type Listener func(ctx context.Context, q ExecutedQuery)
 // start.
 func (d *DB) listen(ctx context.Context, query string, start time.Time) {
 	if d.listener != nil {
-		d.listener(ctx, ExecutedQuery{SQL: query, Duration: time.Since(start), Dialect: d.dialect})
+		d.listener(ctx, ExecutedQuery{SQL: query, Duration: time.Since(start), Dialect: d.dialect, Connection: d.name})
 	}
 }

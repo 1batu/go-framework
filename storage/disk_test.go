@@ -2,6 +2,7 @@ package storage_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -51,6 +52,24 @@ func s3Config(t *testing.T) config.S3Disk {
 	return cfg
 }
 
+// cloudConfig returns the Laravel Cloud bucket that OMEGA_TEST_CLOUD_BUCKET,
+// OMEGA_TEST_CLOUD_ENDPOINT, OMEGA_TEST_CLOUD_KEY, and
+// OMEGA_TEST_CLOUD_SECRET describe, or skips the test without them.
+func cloudConfig(t *testing.T) config.CloudDisk {
+	t.Helper()
+
+	cfg := config.CloudDisk{
+		Bucket:      os.Getenv("OMEGA_TEST_CLOUD_BUCKET"),
+		Endpoint:    os.Getenv("OMEGA_TEST_CLOUD_ENDPOINT"),
+		Credentials: config.AWSCredentials{AccessKeyID: os.Getenv("OMEGA_TEST_CLOUD_KEY"), SecretAccessKey: os.Getenv("OMEGA_TEST_CLOUD_SECRET")},
+	}
+	if cfg.Bucket == "" || cfg.Endpoint == "" || cfg.Credentials.AccessKeyID == "" || cfg.Credentials.SecretAccessKey == "" {
+		t.Skip("set OMEGA_TEST_CLOUD_BUCKET, OMEGA_TEST_CLOUD_ENDPOINT, OMEGA_TEST_CLOUD_KEY, and OMEGA_TEST_CLOUD_SECRET to test a disposable Laravel Cloud bucket")
+	}
+
+	return cfg
+}
+
 func open(t *testing.T, disks map[string]config.Disk) *storage.Disk {
 	t.Helper()
 
@@ -70,6 +89,15 @@ func eachDisk(t *testing.T, test func(t *testing.T, disk *storage.Disk, dir stri
 	})
 	t.Run("s3", func(t *testing.T) {
 		test(t, open(t, map[string]config.Disk{"main": s3Config(t)}), "run-"+rand.Text())
+	})
+	t.Run("cloud", func(t *testing.T) {
+		disk, dir := open(t, map[string]config.Disk{"main": cloudConfig(t)}), "omega-"+strings.ToLower(rand.Text())
+		t.Cleanup(func() {
+			if err := disk.DeleteDirectory(context.Background(), dir); err != nil {
+				t.Errorf("deleting the test's files from the bucket: %v", err)
+			}
+		})
+		test(t, disk, dir)
 	})
 }
 
@@ -482,5 +510,79 @@ func TestS3DisksWithoutARegionUseTheOneAWSFinds(t *testing.T) {
 	temporary, err := disk.TemporaryURL(t.Context(), "invoices/1.pdf", time.Minute)
 	if err != nil || !strings.Contains(temporary, "%2Fap-south-1%2Fs3%2Faws4_request") {
 		t.Errorf("TemporaryURL = %s, %v", temporary, err)
+	}
+}
+
+// A Laravel Cloud bucket's visibility applies to all of its files, so only
+// a public bucket has public URLs, and a disk missing its keys fails each
+// operation rather than stopping the application.
+func TestCloudBucketsWithoutTheNetwork(t *testing.T) {
+	keys := config.AWSCredentials{AccessKeyID: "key", SecretAccessKey: "secret"}
+	endpoint := "https://account.r2.cloudflarestorage.com"
+	disk := open(t, map[string]config.Disk{
+		"main":    config.CloudDisk{Bucket: "fls-private", Endpoint: endpoint, Credentials: keys},
+		"avatars": config.CloudDisk{Bucket: "fls-public", Endpoint: endpoint, Credentials: keys, URL: "https://fls-public.laravel.cloud/"},
+		"unset":   config.CloudDisk{Bucket: "fls-unset", Endpoint: endpoint},
+	})
+	ctx := t.Context()
+
+	if link, err := disk.URL(ctx, "invoices/1.pdf"); !errors.Is(err, errors.ErrUnsupported) || !strings.Contains(err.Error(), "private bucket") {
+		t.Errorf("URL on a private bucket = %q, %v, want errors.ErrUnsupported", link, err)
+	}
+	if link, err := disk.Disk("avatars").URL(ctx, "avatars/1 2.png"); err != nil || link != "https://fls-public.laravel.cloud/avatars/1%202.png" {
+		t.Errorf("URL on a public bucket = %q, %v", link, err)
+	}
+
+	temporary, err := disk.TemporaryURL(ctx, "invoices/1.pdf", 5*time.Minute)
+	must(t, err)
+	if !strings.HasPrefix(temporary, endpoint+"/fls-private/invoices/1.pdf?") || !strings.Contains(temporary, "%2Fauto%2Fs3%2Faws4_request") {
+		t.Errorf("TemporaryURL = %s, want a path-style URL signed for the auto region", temporary)
+	}
+	if _, err := disk.TemporaryURL(ctx, "invoices/1.pdf", 8*24*time.Hour); err == nil {
+		t.Error("TemporaryURL for 8 days succeeded, but buckets sign for a week at most")
+	}
+
+	if err := disk.Disk("unset").Put(ctx, "a.txt", []byte("a")); err == nil || !strings.Contains(err.Error(), "Laravel Cloud dashboard") {
+		t.Errorf("Put on a bucket without keys = %v", err)
+	}
+}
+
+func TestCloudTemporaryURLs(t *testing.T) {
+	disk := open(t, map[string]config.Disk{"main": cloudConfig(t)})
+	ctx := t.Context()
+	dir := "omega-" + strings.ToLower(rand.Text())
+	t.Cleanup(func() { must(t, disk.DeleteDirectory(context.Background(), dir)) })
+	path := dir + "/invoices/1 2.pdf"
+	must(t, disk.Put(ctx, path, []byte("%PDF")))
+
+	if _, err := disk.URL(ctx, path); !errors.Is(err, errors.ErrUnsupported) {
+		t.Errorf("URL on a private bucket = %v, want errors.ErrUnsupported", err)
+	}
+
+	temporary, err := disk.TemporaryURL(ctx, path, 5*time.Minute)
+	must(t, err)
+	res, err := http.Get(temporary)
+	must(t, err)
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || string(body) != "%PDF" {
+		t.Errorf("GET of the temporary URL = %d %q", res.StatusCode, body)
+	}
+	unsigned, _, _ := strings.Cut(temporary, "?")
+	if res, err := http.Get(unsigned); err != nil || res.StatusCode < 400 {
+		t.Errorf("GET without the signature = %v, %v, want a refusal", res.StatusCode, err)
+	} else {
+		res.Body.Close()
+	}
+
+	upload, err := disk.TemporaryUploadURL(ctx, dir+"/direct upload.txt", 5*time.Minute)
+	must(t, err)
+	req, _ := http.NewRequestWithContext(ctx, upload.Method, upload.URL, strings.NewReader("uploaded"))
+	req.Header = upload.Header
+	res, err = http.DefaultClient.Do(req)
+	must(t, err)
+	res.Body.Close()
+	if got, err := disk.Get(ctx, dir+"/direct upload.txt"); res.StatusCode != http.StatusOK || err != nil || string(got) != "uploaded" {
+		t.Errorf("PUT to the temporary upload URL = %d, then Get = %q, %v", res.StatusCode, got, err)
 	}
 }

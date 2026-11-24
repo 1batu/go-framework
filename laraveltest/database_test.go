@@ -395,6 +395,34 @@ func TestAFailedDatabaseAssertionShowsTheTablesRows(t *testing.T) {
 	}
 }
 
+func TestOnConnectionAssertsOnANamedConnection(t *testing.T) {
+	options := flights("sqlite::memory:")
+	reporting := "sqlite:" + t.TempDir() + "/reporting.db"
+	options.Config.Database.Connections = map[string]config.Connection{"reporting": {URL: reporting}}
+	failing := &recorder{TB: t}
+	client := laraveltest.New(failing, options, laraveltest.RefreshDatabase)
+	client.PostJSON("/api/flights", map[string]any{"name": "LAX"})
+
+	ctx := db.Connection(client.Context(), "reporting")
+	if _, err := db.Exec(ctx, "create table audits (action text)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, "insert into audits (action) values ('login')"); err != nil {
+		t.Fatal(err)
+	}
+
+	client.OnConnection("reporting").
+		AssertDatabaseHas("audits", db.Values{"action": "login"}).
+		AssertDatabaseCount("audits", 1).
+		AssertDatabaseEmpty("audits")
+	client.AssertDatabaseCount("laraveltest_flights", 1)
+
+	want := "audits has 1 rows, want none\nits first rows are:\n  action=login"
+	if len(failing.failures) != 1 || failing.failures[0] != want {
+		t.Errorf("the failures are %q, want only %q", failing.failures, want)
+	}
+}
+
 // TestHelperClaimsACopyInABubble is a test binary whose first claim on a
 // copy of the test database happens in a synctest bubble, for
 // TestRefreshDatabaseClaimsACopyInABubble.

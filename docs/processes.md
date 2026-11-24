@@ -11,6 +11,7 @@
     - [Input](#input)
 - [Reading output while a process runs](#process-output)
 - [Starting processes](#starting-processes)
+    - [Reading output as it arrives](#reading-output-as-it-arrives)
     - [Waiting for output](#waiting-for-output)
     - [Signals and stopping](#signals-and-stopping)
 - [Concurrent processes](#concurrent-processes)
@@ -256,6 +257,26 @@ res, err := importing.Wait()
 
 The process stops when the context you give `Start` ends, so a process that a handler starts stops when the request ends. `PID` returns the operating system's process ID. `Done` returns a channel that Laravel closes once the process has finished, so you may wait for the process in a `select`. To start a [shell command](#shell-commands) instead, use `StartShell`.
 
+<a name="reading-output-as-it-arrives"></a>
+### Reading output as it arrives
+
+Sometimes you want to act on each piece of a started process's output while your code keeps control, such as to record an import's progress in your database as each line arrives. `Chunks` returns an iterator over the output, which you range over. The loop ends when the process closes its output, or when the context you give `Chunks` ends:
+
+```go
+importing, err := process.Timeout(0).Start(ctx, "bash", "import.sh")
+if err != nil {
+	return err
+}
+
+for chunk := range importing.Chunks(ctx) {
+	// Record the progress in chunk...
+}
+
+res, err := importing.Wait()
+```
+
+`Chunks` yields what the process wrote to standard output and standard error since it started. If you break out of the loop and range over `Chunks` again, the second loop picks up where the first one stopped. A chunk is whatever the process wrote at once, and may hold part of a line or several lines, so split the text on line breaks yourself when you need whole lines.
+
 <a name="waiting-for-output"></a>
 ### Waiting for output
 
@@ -277,7 +298,7 @@ if !server.WaitUntil(ready, func(chunk string) bool { return strings.Contains(ch
 }
 ```
 
-`WaitUntil` sees the output from the moment the process started, so a server that says it's listening before you call `WaitUntil` still matches. A chunk is whatever the process wrote at once, and may hold part of a line or several lines. Match on short text, because text split across two chunks doesn't match.
+`WaitUntil` reads the same chunks as [`Chunks`](#reading-output-as-it-arrives), from the moment the process started, so a server that says it's listening before you call `WaitUntil` still matches. A chunk is whatever the process wrote at once, and may hold part of a line or several lines. Match on short text, because text split across two chunks doesn't match.
 
 <a name="signals-and-stopping"></a>
 ### Signals and stopping
@@ -377,7 +398,7 @@ processes := processtest.New(client).
 	}))
 ```
 
-A faked failure behaves like a real failure. The faked result's `Failed()` is `true`, and `EnsureSuccessful` returns a `*process.ExitError`. Once a sequence runs out, the next run fails with `process.ErrNotFaked`, unless you give the sequence an answer with `WhenEmpty`. Faked output reaches the `Stdout` and `Stderr` writers and `WaitUntil` one line at a time, so your tests see the same chunks every time.
+A faked failure behaves like a real failure. The faked result's `Failed()` is `true`, and `EnsureSuccessful` returns a `*process.ExitError`. Once a sequence runs out, the next run fails with `process.ErrNotFaked`, unless you give the sequence an answer with `WhenEmpty`. Faked output reaches the `Stdout` and `Stderr` writers, `Chunks`, and `WaitUntil` one line at a time, so your tests see the same chunks every time.
 
 <a name="faking-failures"></a>
 ### Faking failures

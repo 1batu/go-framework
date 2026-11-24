@@ -161,9 +161,13 @@ func New(options Options) (*Mailer, error) {
 	}
 
 	var errs []error
-	if len(cfg.Mail.Failover) > 0 {
+	order := cfg.Mail.Failover
+	if _, ok := transports["failover"]; !ok && len(order) == 0 && hasAll(transports, defaultFailover) {
+		order = defaultFailover
+	}
+	if len(order) > 0 {
 		failover := failover{logger: logger}
-		for _, name := range cfg.Mail.Failover {
+		for _, name := range order {
 			transport, ok := transports[name]
 			if !ok || name == "failover" {
 				errs = append(errs, fmt.Errorf("mail: the failover mailer names %q, which isn't a mailer: use one of %s", name, names(transports)))
@@ -195,6 +199,20 @@ func New(options Options) (*Mailer, error) {
 	}, nil
 }
 
+// defaultFailover is the order the failover mailer tries when
+// config.Mail.Failover is empty: Resend, then Amazon SES.
+var defaultFailover = []string{"resend", "ses"}
+
+func hasAll(transports map[string]Transport, names []string) bool {
+	for _, name := range names {
+		if _, ok := transports[name]; !ok {
+			return false
+		}
+	}
+
+	return true
+}
+
 func names(transports map[string]Transport) string {
 	return strings.Join(slices.Sorted(maps.Keys(transports)), ", ")
 }
@@ -213,6 +231,21 @@ func To(recipients ...Recipient) *Mailer {
 //	err := mail.Use("ses").To(customer).Send(ctx, mails.OrderShipped{Order: order})
 func Use(name string) *Mailer {
 	return new(Mailer).Use(name)
+}
+
+// Send sends a mailable that names its own recipients, in its message's
+// To, CC, or BCC, through the application's default mailer, as
+// [Mailer.Send] does:
+//
+//	err := mail.Send(ctx, mails.InvoicePaid{User: user, Number: 42})
+func Send(ctx context.Context, mailable Mailable) error {
+	return new(Mailer).bind(ctx, "mail.Send").Send(ctx, mailable)
+}
+
+// Queue queues a mailable that names its own recipients, through the
+// application's default mailer, as [Mailer.Queue] does.
+func Queue(ctx context.Context, mailable Mailable) error {
+	return new(Mailer).bind(ctx, "mail.Queue").Queue(ctx, mailable)
 }
 
 // Render returns the email that sending the mailable would hand the
@@ -320,13 +353,17 @@ func (m *Mailer) Send(ctx context.Context, mailable Mailable) error {
 // sending it, such as to preview a mail view in the browser or to check a
 // mailable in a test. The email's recipients are the mailer's and the
 // message's own.
-func (m *Mailer) Render(ctx context.Context, mailable Mailable) (*Email, error) {
+func (m *Mailer) Render(ctx context.Context, mailable Mailable) (email *Email, err error) {
 	m = m.bind(ctx, "mail.Mailer.Render")
+	id, name := uuid.NewV7().String(), fmt.Sprintf("%T", mailable)
+	ctx, span := startRender(ctx, id, name)
+	defer func() { endSpan(span, err) }()
+
 	message := mailable.Build()
-	email := &Email{
-		ID:           uuid.NewV7().String(),
+	email = &Email{
+		ID:           id,
 		Mailable:     mailable,
-		MailableName: fmt.Sprintf("%T", mailable),
+		MailableName: name,
 		From:         message.From,
 		ReplyTo:      slices.Clone(message.ReplyTo),
 		To:           slices.Concat(message.To, m.to),
@@ -434,7 +471,11 @@ func (m *Mailer) SendEmail(ctx context.Context, email *Email) error {
 	}
 	email = &bound
 
-	if err := m.transport().Send(ctx, email); err != nil {
+	transport := m.transport()
+	ctx, span := startSend(ctx, m.name, transport, email)
+	err := transport.Send(ctx, email)
+	endSpan(span, err)
+	if err != nil {
 		return fmt.Errorf("mail: the %s mailer didn't send the email: %w", m.name, err)
 	}
 	m.app.logger.DebugContext(ctx, "Mail sent", "mailer", m.name, "id", email.ID, "mailable", email.MailableName)

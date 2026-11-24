@@ -18,6 +18,7 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/queue"
 	"github.com/laravel/go-framework/queuetest"
+	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
@@ -237,7 +238,33 @@ func (j pollJob) Handle(ctx context.Context) error {
 	return queue.Release(time.Minute)
 }
 
-var testJobs = []any{noteJob{}, retriedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, pollJob{}}
+// limitedJob runs once a minute per Key, behind a rate limit, for at most
+// an hour.
+type limitedJob struct{ Key string }
+
+func (limitedJob) JobOptions() queue.Options { return queue.Options{RetryFor: time.Hour} }
+
+func (j limitedJob) Middleware() []queue.Middleware {
+	return []queue.Middleware{func(ctx context.Context, next func(ctx context.Context) error) error {
+		if _, err := rate.Attempt(ctx, j.Key, rate.PerMinute(1)); err != nil {
+			return err
+		}
+		return next(ctx)
+	}}
+}
+
+func (j limitedJob) Handle(ctx context.Context) error {
+	note(j.Key, "ran")
+	return nil
+}
+
+// briefLimitedJob is a limitedJob that may only run for 30 seconds, less
+// than its rate limit waits.
+type briefLimitedJob struct{ limitedJob }
+
+func (briefLimitedJob) JobOptions() queue.Options { return queue.Options{RetryFor: 30 * time.Second} }
+
+var testJobs = []any{noteJob{}, retriedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
 
 func queueOptions(cfg *config.Config) laravel.Options {
 	return laravel.Options{Config: cfg, Jobs: testJobs, Drivers: databaseDrivers}
@@ -365,6 +392,7 @@ func TestQueueConfigurationMistakesStopTheApplication(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Queue.Default = "database"
 	cfg.Queue.Connections["beanstalkd"] = config.QueueConnection{Driver: "beanstalkd"}
+	cfg.Queue.Connections["exports"] = config.QueueConnection{Driver: "sqs", Queue: "exports", SQS: config.SQS{Overflow: true, OverflowStore: "dynamo"}}
 
 	_, err := laravel.New(laravel.Options{Config: cfg, Jobs: []any{noteJob{}, struct{ Name string }{}, contextMiddlewareJob{}}})
 	for _, want := range []string{
@@ -372,10 +400,34 @@ func TestQueueConfigurationMistakesStopTheApplication(t *testing.T) {
 		`the queue connection beanstalkd has the driver "beanstalkd"`,
 		"isn't a job or a callback",
 		"the method laravel_test.contextMiddlewareJob.Middleware has the wrong signature: it takes no arguments",
+		`the exports queue connection's OverflowStore can't be used: laravel: cache.Named is given "dynamo", which isn't a cache store`,
 	} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("New returned %v, want an error containing %q", err, want)
 		}
+	}
+}
+
+func TestTheSQSConnectionsReadTheirOverflowStoreFromTheEnvironment(t *testing.T) {
+	queues := config.FromEnv(config.NewEnv(map[string]string{
+		"SQS_OVERFLOW_ENABLED":                "true",
+		"SQS_OVERFLOW_STORE":                  "redis",
+		"CLOUD_QUEUE_OVERFLOW_ENABLED":        "true",
+		"CLOUD_QUEUE_OVERFLOW_STORE":          "database",
+		"LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG": `{"connection":{"region":"us-east-2","queue":"default"}}`,
+	})).Queue.Connections
+	if got := queues["sqs"].SQS; !got.Overflow || got.OverflowStore != "redis" {
+		t.Errorf("the sqs connection's overflow is %t in %q, want true in redis", got.Overflow, got.OverflowStore)
+	}
+	if got := queues["cloud"].SQS; !got.Overflow || got.OverflowStore != "database" {
+		t.Errorf("the cloud connection's overflow is %t in %q, want true in database", got.Overflow, got.OverflowStore)
+	}
+
+	described := config.FromEnv(config.NewEnv(map[string]string{
+		"LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG": `{"connection":{"overflow":{"enabled":true,"store":"redis"}}}`,
+	})).Queue.Connections["cloud"].SQS
+	if !described.Overflow || described.OverflowStore != "redis" {
+		t.Errorf("Laravel Cloud's description gave an overflow of %t in %q, want true in redis", described.Overflow, described.OverflowStore)
 	}
 }
 
@@ -540,6 +592,54 @@ func TestRetryForCountsOnTheApplicationsClock(t *testing.T) {
 		}
 		client.AssertDatabaseCount("apptest_failed_jobs", 1)
 	})
+}
+
+func TestARateLimitedJobWaitsForTheLimitUntilItsRetryForEnds(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		key := t.Name()
+		q := queue.From(client.Context())
+		if _, err := queue.Bulk(client.Context(), limitedJob{Key: key}, limitedJob{Key: key}); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful().
+			AssertOutputContains("limitedJob released").
+			AssertErrorOutputMissing("Too Many Attempts")
+
+		if got := noted(key); len(got) != 1 {
+			t.Errorf("the jobs ran %d times, want once within the limit", len(got))
+		}
+		client.AssertDatabaseCount("apptest_failed_jobs", 0)
+		sizes, ok, err := q.Sizes(t.Context(), "database", "default")
+		if err != nil || !ok || sizes != (queue.Sizes{Delayed: 1}) {
+			t.Errorf("Sizes returned %+v, %t, %v, want the limited job waiting for the limit", sizes, ok, err)
+		}
+
+		brief := key + "-brief"
+		if _, err := queue.Bulk(client.Context(), briefLimitedJob{limitedJob{Key: brief}}, briefLimitedJob{limitedJob{Key: brief}}); err != nil {
+			t.Fatal(err)
+		}
+		client.Command("queue:work --stop-when-empty").AssertSuccessful().AssertErrorOutputContains("briefLimitedJob failed")
+		client.AssertDatabaseHas("apptest_failed_jobs", db.Values{"error": "Too Many Attempts."})
+		if got := noted(brief); len(got) != 1 {
+			t.Errorf("the brief jobs ran %d times, want once", len(got))
+		}
+	})
+}
+
+func TestAnAttemptOverItsRateLimitIsReleasedAsTheWorkerReleasesIt(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Jobs: testJobs})
+	job := limitedJob{Key: t.Name()}
+
+	client.Attempt(job).AssertSucceeded()
+	limited := client.Attempt(job).AssertReleased()
+	if limited.Delay <= 0 || limited.Delay > time.Minute {
+		t.Errorf("the job was released for %s, want the rate limit's wait of up to a minute", limited.Delay)
+	}
+
+	brief := briefLimitedJob{limitedJob{Key: t.Name() + "-brief"}}
+	client.Attempt(brief).AssertSucceeded()
+	client.Attempt(brief).AssertFailed()
 }
 
 func TestTheDatabaseDriverKeepsTheDriverContract(t *testing.T) {

@@ -120,6 +120,8 @@ err := sms.To("+15555550123").From("+15555550199").Send(r, "Your order shipped."
 
 Laravel checks the message before it sends anything, so an invalid number or an empty text returns an error from `Send` before the request reaches Telnyx. Laravel doesn't shorten or split the text. Instead, Telnyx splits a long message into parts and charges for each part. A message of up to 160 characters fits in one part, or up to 70 characters when it contains emoji or other characters outside the GSM alphabet, so keep sign-in codes and alerts short.
 
+When your application [exports traces](tracing.md), each send is an `sms.send` span inside the span of the request, command, or job that sends it. The span names the sender and the message's ID, but never the number or the text, so sign-in codes stay out of your traces.
+
 <a name="phone-numbers"></a>
 ### Phone numbers
 

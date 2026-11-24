@@ -72,6 +72,29 @@ type Head struct {
 	// the next page of a list. A higher layer's link with the same Rel and
 	// Hreflang replaces a lower one's.
 	Links []Link
+	// Schemas are JSON-LD structured data, such as the jsonld package's
+	// Product, which each render as a <script type="application/ld+json">.
+	// A layer's schemas add to the lower layers', and a schema that encodes
+	// the same as a lower one renders once.
+	Schemas []Schema
+}
+
+// A Schema is JSON-LD structured data of a schema.org type. It encodes as
+// a JSON object of the type's properties, and the head adds its @context
+// and @type. The jsonld package has common types, and a struct of your
+// own becomes one with a SchemaType method:
+//
+//	type JobPosting struct {
+//		Title string `json:"title"`
+//	}
+//
+//	func (JobPosting) SchemaType() string { return "JobPosting" }
+//
+// A schema with an empty @type, or with a null or empty value at any
+// depth, fails the head's render with the path of the value, so leave
+// empty fields out with omitzero.
+type Schema interface {
+	SchemaType() string
 }
 
 // An Image is an Open Graph image. A path, such as /images/hero.jpg,
@@ -206,6 +229,10 @@ func overlay(low, high Head) Head {
 			merged.Meta = map[string]string{}
 		}
 		maps.Copy(merged.Meta, high.Meta)
+	}
+
+	if len(high.Schemas) > 0 {
+		merged.Schemas = append(slices.Clone(low.Schemas), high.Schemas...)
 	}
 
 	merged.Links = slices.Clone(low.Links)

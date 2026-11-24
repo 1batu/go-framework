@@ -119,7 +119,7 @@ func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
 		return Processed{}, err
 	}
 	processed := Processed{Name: p.Job, Outcome: outcome, Duration: time.Since(started)}
-	if res.kind == ranFailed {
+	if res.kind == ranFailed && outcome != Released {
 		processed.Err = res.err
 	}
 	w.q.emit(ctx, JobProcessed{Job: info(p, pl), Outcome: outcome, Duration: processed.Duration})
@@ -153,7 +153,12 @@ func (w *Worker) exhausted(ctx context.Context, job Reserved, p *payload, option
 // expired reports whether the job has run past its RetryFor, on the clock
 // of the application that ctx carries.
 func expired(ctx context.Context, p *payload, options Options) bool {
-	return options.RetryFor > 0 && p.DispatchedAt+int64(options.RetryFor/time.Second) <= scope.Now(ctx).Unix()
+	return expiresWithin(ctx, p, options, 0)
+}
+
+// expiresWithin reports whether the job's RetryFor ends within d.
+func expiresWithin(ctx context.Context, p *payload, options Options, d time.Duration) bool {
+	return options.RetryFor > 0 && p.DispatchedAt+int64(options.RetryFor/time.Second) <= scope.Now(ctx).Add(d).Unix()
 }
 
 // heartbeat renews the job's reservation every [Heartbeat] until stop is
@@ -203,7 +208,14 @@ func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place,
 		_, err := job.Release(ctx, res.delay)
 		return Released, err
 	case ranFailed:
-		if res.retry && !w.outOfRetries(ctx, job, p, options, counted) {
+		// A rate limit's refusal waits for the limit, as a release would,
+		// unless the wait runs past the job's RetryFor.
+		if delay, limited := rateLimited(res.err); limited && res.retry {
+			if !expiresWithin(ctx, p, options, delay) {
+				_, err := job.Release(ctx, delay)
+				return Released, err
+			}
+		} else if res.retry && !w.outOfRetries(ctx, job, p, options, counted) {
 			w.q.shared.logger.ErrorContext(ctx, res.err.Error(), "attempt", pl.number)
 			_, err := job.Release(ctx, options.backoff(job.Attempts()))
 			return Retrying, err

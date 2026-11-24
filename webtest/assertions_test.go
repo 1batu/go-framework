@@ -485,6 +485,7 @@ func TestTheViewAssertionsReadTheViewsData(t *testing.T) {
 		AssertViewHas("Name", "Taylor").
 		AssertViewHas("Posts.1", "Again").
 		AssertViewWhere("Posts", func(posts []string) bool { return len(posts) == 2 }).
+		AssertViewPresent("Posts.0").
 		AssertViewMissing("Email").
 		AssertViewMissing("Posts.2")
 
@@ -494,12 +495,14 @@ func TestTheViewAssertionsReadTheViewsData(t *testing.T) {
 			AssertViewIs("welcome").
 			AssertViewHas("Name", "Abigail").
 			AssertViewWhere("Name", func(n int) bool { return true }).
+			AssertViewPresent("Email").
 			AssertViewMissing("Posts")
 		client.Get("/").AssertViewIs("greeting")
 	},
 		`rendered the view "greeting", want "welcome"`,
 		`the view's data at "Name" differs`,
 		`the view's data at "Name" is a string, not a int`,
+		`the view's data has nothing at "Email"`,
 		`the view's data has [Hello Again] at "Posts"`,
 		"the response rendered no view",
 	)

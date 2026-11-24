@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"runtime/debug"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -247,4 +249,24 @@ func ended(err error) result {
 	}
 
 	return failure(err, true)
+}
+
+// rateLimited reports how long a job must wait when err is a rate limit's
+// refusal, such as a *rate.TooManyAttempts: an error that responds with 429
+// Too Many Requests and a Retry-After header in seconds.
+func rateLimited(err error) (time.Duration, bool) {
+	limited, ok := errors.AsType[interface {
+		error
+		StatusCode() int
+		Header() http.Header
+	}](err)
+	if !ok || limited.StatusCode() != http.StatusTooManyRequests {
+		return 0, false
+	}
+	seconds, parseErr := strconv.Atoi(limited.Header().Get("Retry-After"))
+	if parseErr != nil || seconds < 0 {
+		return 0, false
+	}
+
+	return time.Duration(seconds) * time.Second, true
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	laravel "github.com/laravel/go-framework"
@@ -220,7 +221,10 @@ func routes() func(route *routing.Router, cfg *config.Config) {
 			route.Middleware(auth.EnsureEmailIsVerified{}).Get("/billing", func(*web.Request) *web.Response { return web.Text("billing") })
 			route.Get("/email/verify", func(*web.Request) *web.Response { return web.Text("verify your email") }).Name("verification.notice")
 			route.Get("/email/verify/{id}/{hash}", func(r *web.Request) *web.Response {
-				if _, err := auth.VerifyEmail[User](r); err != nil {
+				switch _, err := auth.VerifyEmail[User](r); {
+				case errors.Is(err, auth.ErrInvalidVerificationLink):
+					return web.Text("This link isn't yours. Ask for a new one.").WithStatus(http.StatusForbidden)
+				case err != nil:
 					return web.Fail(err)
 				}
 
@@ -659,11 +663,42 @@ func TestUsersVerifyTheirEmailFromTheLink(t *testing.T) {
 
 	client.Get(strings.Replace(link.RequestURI(), "signature=", "signature=0", 1)).AssertForbidden()
 	other := createUser(t, client, "Abigail", "abigail@laravel.com", "secret")
-	client.ActingAs(&other).Get(link.RequestURI()).AssertForbidden()
+	client.ActingAs(&other).Get(link.RequestURI()).AssertForbidden().AssertSee("This link isn't yours.")
+	if err := model.Update(client.Context(), &user, db.Values{"email": "otwell@laravel.com"}); err != nil {
+		t.Fatal(err)
+	}
+	client.Get(link.RequestURI()).AssertForbidden().AssertSee("This link isn't yours.")
+	if err := model.Update(client.Context(), &user, db.Values{"email": "taylor@laravel.com"}); err != nil {
+		t.Fatal(err)
+	}
 
 	client.Get(link.RequestURI()).AssertRedirect("/billing")
 	client.Get("/billing").AssertOK()
 	client.AssertDatabaseMissing("users", db.Values{"id": user.ID, "email_verified_at": nil})
+}
+
+func TestApplicationsReplaceTheBuiltInEmailsWithTheirOwnViews(t *testing.T) {
+	opts := options()
+	opts.Views = fstest.MapFS{
+		"vendor/auth/reset-password.html": {Data: []byte(`{{template "mail::layout" .}}{{define "content"}}<p>Hi! <a href="{{.URL}}">Pick a new password</a> within {{.Minutes}} minutes.</p>{{end}}`)},
+	}
+	client := laraveltest.New(t, opts, laraveltest.RefreshDatabase)
+	fake := mailtest.New(client)
+	createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+
+	client.Post("/forgot-password", url.Values{"email": {"taylor@laravel.com"}})
+
+	sent := fake.Queued[auth.ResetPasswordEmail]()
+	if len(sent) != 1 {
+		t.Fatalf("queued %d reset emails, want one", len(sent))
+	}
+	link := strings.ReplaceAll(sent[0].Mailable.URL, "&", "&amp;")
+	if html := sent[0].Email.HTML; !strings.Contains(html, `<a href="`+link+`">Pick a new password</a> within 60 minutes.`) || strings.Contains(html, "Reset password") {
+		t.Errorf("the reset email doesn't use the application's view:\n%s", html)
+	}
+	if sent[0].Email.Subject != "Reset your password" {
+		t.Errorf("the subject is %q", sent[0].Email.Subject)
+	}
 }
 
 // assertEmail checks that a built-in email went to Taylor, with its button

@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [Setting up verification](#setting-up-verification)
 - [Sending verification links](#sending-verification-links)
+    - [Changing Laravel's email](#changing-laravels-email)
     - [Sending your own email](#sending-your-own-email)
 - [Verifying the email](#verifying-the-email)
 - [Requiring a verified email](#requiring-a-verified-email)
@@ -35,18 +36,21 @@ import (
 
 route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 	route.Get("/email/verify", verification.Notice).Name("verification.notice")
-	route.Get("/email/verify/{id}/{hash}", verification.Verify).Name("verification.verify")
+
+	route.Get("/email/verify/{id}/{hash}", verification.Verify).Name("verification.verify").
+		Middleware(middleware.Throttle{Limit: rate.PerMinute(6), Bucket: "verification-verify"})
+
 	route.Post("/email/verification-notification", verification.Send).
-		Middleware(middleware.Throttle{Limit: rate.PerMinute(6)})
+		Middleware(middleware.Throttle{Limit: rate.PerMinute(6), Bucket: "verification-resend"})
 })
 ```
 
-Each link carries the user's ID and a hash of their email address, so the `verification.verify` route needs the `{id}` and `{hash}` parameters. The throttle on the resend route keeps one user from sending themselves thousands of emails.
+Each link carries the user's ID and a hash of their email address, so the `verification.verify` route needs the `{id}` and `{hash}` parameters. The throttle on the resend route keeps one user from sending themselves thousands of emails, and the throttle on the link's route stops someone from guessing links. Each throttle has a [bucket](rate-limiting.md#throttling-routes) of its own, so a user who has asked for six new links may still open the latest one.
 
 <a name="sending-verification-links"></a>
 ## Sending verification links
 
-Send the first link right after a user signs up. Emails get lost and links expire, so let the user ask for another link from the notice page too. `auth.SendVerificationLink` emails the user a signed link, unless they have verified already. These handlers render the notice page and send a new link when the user asks for one:
+Send the first link right after a user signs up. Emails get lost and links expire, so let the user ask for another link from the notice page too. `auth.SendVerificationLink` emails the user a signed link, unless they have verified already. These handlers render the notice page and send a new link when the user asks for one. A user who has verified since the page loaded, such as in another tab, has nothing left to do here, so both handlers send them on to the page they wanted:
 
 ```go
 package verification
@@ -60,11 +64,20 @@ import (
 )
 
 func Notice(r *web.Request) *web.Response {
-	return inertia.Render("auth/VerifyEmail", nil)
+	user := r.User[models.User]()
+	if user.EmailVerifiedAt != nil {
+		return auth.RedirectIntended("/dashboard")
+	}
+
+	return inertia.Render("auth/VerifyEmail", inertia.Props{"email": user.Email})
 }
 
 func Send(r *web.Request) *web.Response {
 	user := r.User[models.User]()
+	if user.EmailVerifiedAt != nil {
+		return auth.RedirectIntended("/dashboard")
+	}
+
 	if err := auth.SendVerificationLink(r, user); err != nil {
 		return web.Fail(err)
 	}
@@ -80,6 +93,30 @@ Inertia pages receive flashed messages in their `flash` field, as [Flash data](i
 `SendVerificationLink` sends Laravel's verification email through your [mailer](mail.md). The email has your application's name, a **Verify email address** button, and the link for mail clients where the button doesn't work. It goes to the address that your `User` model's `MailAddress` method returns. The `User` model in new applications already has this method. `SendVerificationLink` [queues](queues.md) the email, so the request doesn't wait for your mail provider, and a worker sends it.
 
 The link works for 60 minutes, and stops working if the user changes their email address.
+
+<a name="changing-laravels-email"></a>
+### Changing Laravel's email
+
+You may want the verification email to match your brand's wording, such as a friendlier greeting or a line about what verifying unlocks. Laravel renders the email from its `auth::verify-email` view, and your application may replace that view with its own. Run `vendor:publish` with the `auth` namespace and the view's name to copy Laravel's view into your application:
+
+```shell
+go run . vendor:publish auth verify-email
+```
+
+The command writes `resources/views/vendor/auth/verify-email.html`. Edit that file, and Laravel renders your copy whenever it sends a verification email. The view receives the signed link as `.URL` and how many minutes the link works as `.Minutes`:
+
+```html
+{{template "mail::layout" .}}
+
+{{define "content"}}
+<h1>Welcome to {{config.App.Name}}!</h1>
+<p>Confirm your email address to start your free trial.</p>
+{{template "mail::button" (dict "Label" "Confirm my email" "URL" .URL)}}
+<p>This link expires in {{.Minutes}} minutes.</p>
+{{end}}
+```
+
+The email keeps the subject "Verify your email address". To change the subject too, or to send the email through another mailable, send [your own email](#sending-your-own-email) instead. To change the buttons and layout that every email shares, check out the mail guide's section on [customizing the layout](mail.md#customizing-the-layout).
 
 <a name="sending-your-own-email"></a>
 ### Sending your own email
@@ -109,7 +146,40 @@ func Verify(r *web.Request) *web.Response {
 }
 ```
 
-A link that has expired, was changed, or was sent to another user gets a `403`. A guest who opens the link goes to the login page first, and [`RedirectIntended`](authentication.md#attempting-a-login) brings them back to the link once they log in.
+A user who opens the same link twice gets the same redirect, since `VerifyEmail` returns a user who has verified already as they are. `VerifyEmail` turns other requests away:
+
+- A guest who opens the link goes to the login page first, and [`RedirectIntended`](authentication.md#attempting-a-login) brings them back to the link once they log in.
+- A link that has expired, or that someone changed, gets a `403` that wraps [`urls.ErrExpired` or `urls.ErrInvalidSignature`](urls.md#responding-to-invalid-signed-routes).
+- A link that Laravel sent to another user, or to an address the user no longer has, gets `auth.ErrInvalidVerificationLink`, a `403` with "This verification link is invalid."
+
+A bare `403` page leaves a user with an old link stuck. To offer them a new link instead, check the error with `errors.Is` and send them to your notice page:
+
+```go
+import (
+	"errors"
+
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/urls"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Verify(r *web.Request) *web.Response {
+	_, err := auth.VerifyEmail[models.User](r)
+	switch {
+	case errors.Is(err, urls.ErrExpired), errors.Is(err, auth.ErrInvalidVerificationLink):
+		inertia.Flash(r, "status", "That link no longer works. We can send you a new one.")
+
+		return web.RedirectRoute("verification.notice")
+	case err != nil:
+		return web.Fail(err)
+	}
+
+	return auth.RedirectIntended("/dashboard")
+}
+```
 
 <a name="requiring-a-verified-email"></a>
 ## Requiring a verified email

@@ -8,15 +8,20 @@ import (
 	"testing"
 	"time"
 
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/httpclienttest"
+	"github.com/laravel/go-framework/internal/telemetry"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/notification"
 	"github.com/laravel/go-framework/notificationtest"
 	"github.com/laravel/go-framework/queuetest"
 	"github.com/laravel/go-framework/sms"
 	"github.com/laravel/go-framework/smstest"
+	"github.com/laravel/go-framework/tracing"
 )
 
 func TestNumbersNormalizeToE164AndNationalOrMalformedNumbersFail(t *testing.T) {
@@ -133,6 +138,35 @@ func TestTheLogSenderLogsTheTextOnlyAtDebug(t *testing.T) {
 		if shown := strings.Contains(logged, "913642"); shown != (level == slog.LevelDebug) {
 			t.Errorf("at %s, the log shows the text: %v, want %v:\n%s", level, shown, level == slog.LevelDebug, logged)
 		}
+	}
+}
+
+func TestASendIsASpanWithTheMessagesIDButNotItsNumberOrText(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tracer := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)).Tracer("test")
+	client := laraveltest.New(t, laravel.Options{Config: laraveltest.Config()})
+	ctx, parent := tracing.Start(telemetry.WithTracer(client.Context(), tracer), "SignIn")
+
+	if err := sms.To("+15555550123").Send(ctx, "Your code is 913642"); err != nil {
+		t.Fatal(err)
+	}
+	parent.End()
+
+	var send tracetest.SpanStub
+	for _, span := range exporter.GetSpans() {
+		if span.Name == "sms.send" {
+			send = span
+		}
+	}
+	if send.Parent.SpanID() != parent.SpanContext().SpanID() {
+		t.Fatalf("spans %v lack an sms.send span inside SignIn", exporter.GetSpans())
+	}
+	got := map[string]string{}
+	for _, kv := range send.Attributes {
+		got[string(kv.Key)] = kv.Value.String()
+	}
+	if got["sms.sender"] != "log" || got["sms.driver"] != "log" || len(got["sms.message.id"]) != 36 || len(got) != 3 {
+		t.Errorf("sms.send has attributes %v, want the sender, its driver, and the message's ID alone", got)
 	}
 }
 
