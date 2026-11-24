@@ -273,6 +273,29 @@ func TestOnOneRunnerRunsOnTheFirstServerOnly(t *testing.T) {
 	})
 }
 
+func TestUseCacheSharesTheLocksOfServersWithCachesOfTheirOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		shared := cache.New(cache.NewMemoryStore(), "")
+		var ran recorder
+		server := func(name string) *Schedule {
+			s := newSchedule(nil, nil, nil)
+			s.Call("report", func(context.Context) error { ran.add(name); return nil }).OnOneRunner()
+			s.UseCache(shared)
+
+			return s
+		}
+		a, b := server("a"), server("b")
+
+		toMinute(t, "2026-10-06 12:00")
+		a.Run(t.Context(), nil)
+		b.Run(t.Context(), nil)
+
+		if ran.String() != "a" {
+			t.Errorf("ran %q, want only the first server's run", ran.String())
+		}
+	})
+}
+
 func TestChecksAndHooksRunAroundTheTask(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var ran recorder
