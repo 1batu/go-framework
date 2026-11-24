@@ -197,6 +197,12 @@ To fill the new tables with rows to work with, pass `--seed`, which runs your [s
 go run . migrate:fresh --seed
 ```
 
+To run one seeder instead of all of them, such as the seeder that fills your posts, pass its name to `--seeder`:
+
+```shell
+go run . migrate:fresh --seeder posts
+```
+
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 

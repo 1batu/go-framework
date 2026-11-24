@@ -616,6 +616,14 @@ To sort rows by a list of values in an order you choose, such as ticket statuses
 db.Table("tickets").InOrderOf("status", "escalated", "open", "pending").OrderBy("id")
 ```
 
+Sometimes the value to sort by lives in another table, such as the time each user last logged in. `OrderBySub` sorts by a subquery that reads one value for each row, in the direction you give it. For example, this query lists the users who logged in most recently first:
+
+```go
+lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
+
+err := db.Table("users").OrderBySub(lastLogin, db.Desc).Get(ctx, &users)
+```
+
 `InRandomOrder` sorts rows in a random order, such as to show a random quote. When you reuse a query that already has an order, such as a shared feed query, `Reorder` removes every order, so the `OrderBy` calls after it start a new one:
 
 ```go
@@ -943,6 +951,18 @@ _, err := db.Table("flights").Upsert(ctx,
 
 The identifying columns need a unique index. Pass `nil` as the last argument to update every column that isn't one of them, or an empty list to leave the rows that exist as they are.
 
+Sometimes the new value depends on the row that's already there, such as a page's view count that each upsert adds to. `UpsertSet` takes the values to set on an existing row instead of a list of columns. `db.Excluded` reads a column of the incoming row, and a `db.Raw` expression may combine it with the stored row's columns. Qualify the stored row's columns with the table's name, because PostgreSQL can't tell an unqualified column from the incoming one:
+
+```go
+_, err := db.Table("page_views").UpsertSet(ctx,
+	[]db.Values{{"path": "/pricing", "views": 1}},
+	[]string{"path"},
+	db.Values{"views": db.Raw("page_views.views + ?", db.Excluded("views"))},
+)
+```
+
+The first upsert for `/pricing` inserts a row with 1 view, and each one after it adds 1 to the stored count.
+
 <a name="updates"></a>
 ## Updates
 
@@ -966,6 +986,12 @@ _, err := db.Table("users").
 
 ```go
 _, err := db.Table("posts").Where("id", "=", 1).Increment(ctx, "votes", 1)
+```
+
+The amount may be any integer or float. For money and other exact amounts, such as an account's balance, pass a `numeric.Decimal`, so the amount keeps every digit:
+
+```go
+_, err := db.Table("accounts").Where("id", "=", 42).Decrement(ctx, "balance", numeric.MustParse("25.00"))
 ```
 
 `UpdateOrInsert` takes two sets of values. It updates the rows that match the first set with the second, or inserts a row that holds both when no row matches. It checks first and writes second, so two requests at the same moment can both insert. When that matters, use [`Upsert`](#upserts) and a unique index:

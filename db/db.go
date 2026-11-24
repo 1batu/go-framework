@@ -111,6 +111,14 @@ const (
 	// "abc" for a PostgreSQL uuid or date column, or a number past its
 	// range.
 	InvalidValue
+	// CheckViolation is a row that a check constraint refuses, such as a
+	// negative price where [Blueprint.Check] requires price >= 0.
+	CheckViolation
+	// LostConnection is a connection that broke while a query used it,
+	// such as when the server restarted, or one that reached a server that
+	// can no longer write, such as a primary that a failover demoted to a
+	// replica. Running the query again on a new connection may succeed.
+	LostConnection
 )
 
 // Config describes a connection.
@@ -128,6 +136,22 @@ type Config struct {
 	// IdleTimeout is how long an unused connection stays open. Zero means
 	// five minutes.
 	IdleTimeout time.Duration
+	// MaxLifetime is how long a connection stays open before the pool
+	// replaces it, such as to spread connections across a database's
+	// replicas after a failover. Zero keeps connections open while they're
+	// in use.
+	MaxLifetime time.Duration
+	// TimePrecision is how finely the connection keeps times: a power of ten
+	// from [time.Microsecond] to [time.Second]. Each time a query binds is
+	// truncated to it, rather than rounded by the database, so a row
+	// written now is never stored a moment in the future, and the schema
+	// builder's time columns keep as many fractional digits. Zero means
+	// time.Microsecond, the finest PostgreSQL and MySQL keep.
+	TimePrecision time.Duration
+	// Name is the connection's name, such as "reporting", which
+	// [ExecutedQuery] reports to a listener. The application names its
+	// connections, and its default database is "default".
+	Name string
 	// Logger receives each query at the debug level, with its SQL and how
 	// long it took, but not its values. Nil logs nothing.
 	Logger *slog.Logger
@@ -156,6 +180,20 @@ func (cfg Config) Apply(pool *sql.DB) {
 	pool.SetMaxOpenConns(connections)
 	pool.SetMaxIdleConns(connections)
 	pool.SetConnMaxIdleTime(cmpOr(cfg.IdleTimeout, 5*time.Minute))
+	pool.SetConnMaxLifetime(cfg.MaxLifetime)
+}
+
+// fractionalDigits returns how many fractional digits of seconds a time
+// precision keeps.
+func fractionalDigits(precision time.Duration) (int, error) {
+	precision = cmpOr(precision, time.Microsecond)
+	for digits, unit := 0, time.Second; unit >= time.Microsecond; digits, unit = digits+1, unit/10 {
+		if precision == unit {
+			return digits, nil
+		}
+	}
+
+	return 0, fmt.Errorf("db: the time precision %v isn't a power of ten from 1µs to 1s, such as time.Millisecond", precision)
 }
 
 func cmpOr[T comparable](value, fallback T) T {
@@ -179,7 +217,12 @@ type DB struct {
 	driver   Driver
 	logger   *slog.Logger
 	listener Listener
-	err      error
+	name     string
+	// precision is how finely the connection keeps times, and digits is
+	// how many fractional digits of seconds that is.
+	precision time.Duration
+	digits    int
+	err       error
 
 	tx                  *sql.Tx
 	depth               int
@@ -208,6 +251,11 @@ func Open(cfg Config, drivers ...Driver) (*DB, error) {
 	}
 	scheme = strings.ToLower(scheme)
 
+	digits, err := fractionalDigits(cfg.TimePrecision)
+	if err != nil {
+		return nil, err
+	}
+
 	var schemes []string
 	for _, driver := range drivers {
 		if slices.Contains(driver.Schemes(), scheme) {
@@ -221,7 +269,19 @@ func Open(cfg Config, drivers ...Driver) (*DB, error) {
 				return nil, err
 			}
 
-			return &DB{pool: pool, readers: readers, sticky: cfg.Sticky, dialect: dialect, driver: driver, logger: cfg.Logger, listener: cfg.Listener, statementSavepoints: cfg.StatementSavepoints && dialect == Postgres}, nil
+			return &DB{
+				pool:                pool,
+				readers:             readers,
+				sticky:              cfg.Sticky,
+				dialect:             dialect,
+				driver:              driver,
+				logger:              cfg.Logger,
+				listener:            cfg.Listener,
+				name:                cfg.Name,
+				precision:           cmpOr(cfg.TimePrecision, time.Microsecond),
+				digits:              digits,
+				statementSavepoints: cfg.StatementSavepoints && dialect == Postgres,
+			}, nil
 		}
 		schemes = append(schemes, driver.Schemes()...)
 	}

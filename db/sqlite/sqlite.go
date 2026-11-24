@@ -88,6 +88,8 @@ func (driver) Failure(err error) db.Failure {
 		return db.UniqueViolation
 	case 787: // SQLITE_CONSTRAINT_FOREIGNKEY
 		return db.ForeignKeyViolation
+	case 275: // SQLITE_CONSTRAINT_CHECK
+		return db.CheckViolation
 	case 5, 6, 517: // SQLITE_BUSY, SQLITE_LOCKED, SQLITE_BUSY_SNAPSHOT
 		return db.LockTimeout
 	}

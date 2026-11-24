@@ -140,7 +140,9 @@ func (b *Blueprint) alterSQL(command *schemaCommand) ([]string, error) {
 			add = "alter table " + table + " add "
 		}
 
-		return append([]string{add + definition}, b.columnExtras(command.column)...), nil
+		add += definition + algorithmSQL(b.dialect, command.column.instant, command.column.lock)
+
+		return append([]string{add}, b.columnExtras(command.column)...), nil
 	case changeColumn:
 		return b.changeSQL(command.column)
 	case renameColumn:
@@ -155,11 +157,11 @@ func (b *Blueprint) alterSQL(command *schemaCommand) ([]string, error) {
 			parts[i] = drop + b.quote(column)
 		}
 
-		return []string{"alter table " + table + " " + strings.Join(parts, ", ")}, nil
+		return []string{"alter table " + table + " " + strings.Join(parts, ", ") + algorithmSQL(b.dialect, command.instant, command.lock)}, nil
 	case addIndex:
 		return b.indexSQL(command.index)
 	case addForeign:
-		return []string{"alter table " + table + " add " + b.foreignKeySQL(command.foreign)}, nil
+		return []string{"alter table " + table + " add " + b.foreignKeySQL(command.foreign) + algorithmSQL(b.dialect, false, command.foreign.lock)}, nil
 	case dropPrimary:
 		if b.mysql() {
 			return []string{"alter table " + table + " drop primary key"}, nil
@@ -240,7 +242,7 @@ func (b *Blueprint) changeSQL(c *Column) ([]string, error) {
 			return nil, err
 		}
 
-		return []string{"alter table " + table + " modify " + definition}, nil
+		return []string{"alter table " + table + " modify " + definition + algorithmSQL(b.dialect, c.instant, c.lock)}, nil
 	}
 
 	if c.generated() {
@@ -298,6 +300,7 @@ func (b *Blueprint) indexSQL(index *Index) ([]string, error) {
 		if index.kind == vectorIndex {
 			sql += " distance=cosine"
 		}
+		sql += algorithmSQL(b.dialect, false, index.lock)
 
 		return []string{sql}, nil
 	}
@@ -722,6 +725,8 @@ func (b *Blueprint) columnType(c *Column) string {
 		switch {
 		case pg:
 			return "bytea"
+		case mysql && c.length > 0 && c.fixed:
+			return "binary(" + strconv.Itoa(c.length) + ")"
 		case mysql && c.length > 0:
 			return "varbinary(" + strconv.Itoa(c.length) + ")"
 		}

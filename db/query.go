@@ -1164,6 +1164,18 @@ func (q *Query) Reorder() *Query {
 	return c
 }
 
+// OrderBySub sorts the rows by a subquery's value, which reads one column
+// of one row, such as each user's most recent login, newest first:
+//
+//	lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
+//	err := db.Table("users").OrderBySub(lastLogin, db.Desc).Get(ctx, &users)
+func (q *Query) OrderBySub(sub *Query, direction Direction) *Query {
+	return q.order(order{desc: direction == Desc, sql: func(conn *DB) (Expr, error) {
+		sql, args, err := sub.compileSelect(conn)
+		return Expr{SQL: "(" + sql + ") " + direction.String(), Args: args}, err
+	}})
+}
+
 // OrderByRaw sorts the rows by raw SQL.
 func (q *Query) OrderByRaw(sql string, args ...any) *Query {
 	return q.order(order{sql: fixed(sql, args...)})
