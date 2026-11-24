@@ -435,6 +435,30 @@ func Ship(r *web.Request) *web.Response {
 
 A [queued job](queues.md), a [command](console.md), or a function deeper in your application sends email as the handler does. It passes the `ctx` it received in place of `r`.
 
+Some mailables name their own recipients in their message's `To`, `CC`, or `BCC`, such as an invoice email that always goes to the user it's about. To send one of those, call `mail.Send` without `To`:
+
+```go
+type InvoiceReceipt struct {
+	User   models.User
+	Number int
+}
+
+func (m InvoiceReceipt) Build() mail.Message {
+	return mail.Message{
+		To:      []mail.Address{m.User.MailAddress()},
+		Subject: fmt.Sprintf("Receipt for invoice #%d", m.Number),
+		View:    "mails.invoice-receipt",
+		Data:    m,
+	}
+}
+```
+
+```go
+err := mail.Send(r, mails.InvoiceReceipt{User: user, Number: 42})
+```
+
+`mail.Queue` [queues](#queueing-mail) such a mailable in the same way.
+
 <a name="recipients"></a>
 ### Recipients
 

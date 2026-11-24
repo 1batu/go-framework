@@ -335,6 +335,26 @@ func TestTheFailoverMailerTriesTheMailersThatTheConfigurationLists(t *testing.T)
 	}
 }
 
+func TestAMailableThatNamesItsRecipientsSendsAndQueuesWithoutTo(t *testing.T) {
+	client := app(t, nil)
+	fake := mailtest.New(client)
+	ctx := client.Context()
+	message := mail.Message{To: []mail.Address{{Email: "taylor@laravel.com"}}, Subject: "Invoice paid", Text: "Thanks."}
+
+	if err := mail.Send(ctx, message); err != nil {
+		t.Fatal(err)
+	}
+	if err := mail.Queue(ctx, message); err != nil {
+		t.Fatal(err)
+	}
+	if err := mail.Send(ctx, mail.Message{Text: "Nobody"}); err == nil || !strings.Contains(err.Error(), "no recipients") {
+		t.Errorf("sending without recipients returned %v, want an error naming the missing recipients", err)
+	}
+
+	fake.AssertSent(func(_ mail.Message, email *mail.Email) bool { return email.HasTo("taylor@laravel.com") })
+	fake.AssertQueued(func(_ mail.Message, email mail.QueuedEmail) bool { return email.HasTo("taylor@laravel.com") })
+}
+
 func TestAnEmailIsTracedFromItsRenderToItsSend(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	postmark := &outbox{}

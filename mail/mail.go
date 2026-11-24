@@ -233,6 +233,21 @@ func Use(name string) *Mailer {
 	return new(Mailer).Use(name)
 }
 
+// Send sends a mailable that names its own recipients, in its message's
+// To, CC, or BCC, through the application's default mailer, as
+// [Mailer.Send] does:
+//
+//	err := mail.Send(ctx, mails.InvoicePaid{User: user, Number: 42})
+func Send(ctx context.Context, mailable Mailable) error {
+	return new(Mailer).bind(ctx, "mail.Send").Send(ctx, mailable)
+}
+
+// Queue queues a mailable that names its own recipients, through the
+// application's default mailer, as [Mailer.Queue] does.
+func Queue(ctx context.Context, mailable Mailable) error {
+	return new(Mailer).bind(ctx, "mail.Queue").Queue(ctx, mailable)
+}
+
 // Render returns the email that sending the mailable would hand the
 // transport, as [Mailer.Render] does, through the application that ctx
 // carries, such as to preview a mail view in the browser.
