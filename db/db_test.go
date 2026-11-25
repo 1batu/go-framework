@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"uuid"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -1296,6 +1298,72 @@ func TestDecimalsKeepEveryDigitInColumnsAndSums(t *testing.T) {
 		}
 		if err := orders.Sum(ctx, "total", &all); err != nil || !all.Equal(numeric.MustParse("10000000000.29")) {
 			t.Errorf("Sum = %s (%v), want 10000000000.29", all, err)
+		}
+	})
+}
+
+func TestTypesWithTextMethodsBindAndScanAsText(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx := conn.Context(t.Context())
+		if err := db.Schema(ctx).DropIfExists(ctx, "dbtest_logins"); err != nil {
+			t.Fatal(err)
+		}
+		err := db.Schema(ctx).Create(ctx, "dbtest_logins", func(table *db.Blueprint) {
+			table.UUID("id")
+			table.IPAddress("ip_address")
+			table.IPAddress("forwarded_for").Nullable()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		id := uuid.MustParse("019a6c1e-7b2d-7c3e-8f4a-5b6c7d8e9f01")
+		ip := netip.MustParseAddr("203.0.113.7")
+		if _, err := db.Exec(ctx, "insert into dbtest_logins (id, ip_address, forwarded_for) values (?, ?, ?)", id, ip, (*netip.Addr)(nil)); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Table("dbtest_logins").Insert(ctx, db.Values{"id": uuid.Nil(), "ip_address": netip.MustParseAddr("2001:db8::1"), "forwarded_for": &ip}); err != nil {
+			t.Fatal(err)
+		}
+
+		var stored string
+		if err := db.SelectOne(ctx, &stored, "select ip_address from dbtest_logins where id = ?", id); err != nil || stored != "203.0.113.7" {
+			t.Errorf("the address was stored as %q, %v, want its text", stored, err)
+		}
+
+		type Login struct {
+			ID           uuid.UUID
+			IPAddress    netip.Addr
+			ForwardedFor *netip.Addr
+		}
+		var logins []Login
+		if err := db.Table("dbtest_logins").OrderBy("id").Get(ctx, &logins); err != nil {
+			t.Fatal(err)
+		}
+		want := []Login{
+			{ID: uuid.Nil(), IPAddress: netip.MustParseAddr("2001:db8::1"), ForwardedFor: &ip},
+			{ID: id, IPAddress: ip},
+		}
+		if diff := cmp.Diff(want, logins, cmp.Comparer(func(a, b netip.Addr) bool { return a == b })); diff != "" {
+			t.Errorf("the logins differ (-want +got):\n%s", diff)
+		}
+
+		var ids []uuid.UUID
+		if err := db.Select(ctx, &ids, "select id from dbtest_logins order by id"); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]uuid.UUID{uuid.Nil(), id}, ids); diff != "" {
+			t.Errorf("the IDs differ (-want +got):\n%s", diff)
+		}
+
+		var address netip.Addr
+		if err := db.SelectOne(ctx, &address, "select ip_address from dbtest_logins where id = ?", id); err != nil || address != ip {
+			t.Errorf("a single address scanned as %v, %v, want %v", address, err, ip)
+		}
+
+		var bad uuid.UUID
+		if err := db.SelectOne(ctx, &bad, "select ip_address from dbtest_logins where id = ?", id); err == nil {
+			t.Errorf("an address scanned into a UUID as %v, want an error", bad)
 		}
 	})
 }

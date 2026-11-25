@@ -14,6 +14,7 @@
     - [Mapping rows to structs](#mapping-rows-to-structs)
     - [Returning inserted IDs](#returning-inserted-ids)
     - [JSON columns and types of your own](#json-columns-and-types-of-your-own)
+    - [Enums, UUIDs, and IP addresses](#enums-uuids-and-ip-addresses)
     - [Dates, times, and decimals](#dates-times-and-decimals)
     - [Handling errors](#handling-errors)
 - [Transactions](#transactions)
@@ -459,6 +460,48 @@ func (c *Color) Scan(src any) error {
 ```
 
 `Scan` accepts both a string and bytes, because some drivers return a text column as a string and others as bytes.
+
+<a name="enums-uuids-and-ip-addresses"></a>
+### Enums, UUIDs, and IP addresses
+
+Many columns hold one of a few fixed values, such as a post's status. In Go, you'd declare a string type and a constant for each value. A string type binds and scans as the string it holds, so it needs no methods of its own:
+
+```go
+type Status string
+
+const (
+	Draft     Status = "draft"
+	Published Status = "published"
+)
+
+_, err := db.Exec(ctx, "update posts set status = ? where id = ?", Published, 42)
+```
+
+For a UUID, use the standard library's `uuid.UUID`, and for an IP address, `netip.Addr` from `net/netip`. Laravel writes each one as its text, such as `203.0.113.7`, and reads the text back into the type, on every database. The schema builder's [`UUID` and `IPAddress` columns](schema.md#column-types) hold that text:
+
+```go
+import (
+	"context"
+	"net/netip"
+	"uuid"
+
+	"github.com/laravel/go-framework/db"
+)
+
+type Login struct {
+	ID        uuid.UUID  `json:"id"`
+	UserID    int64      `json:"user_id"`
+	IPAddress netip.Addr `json:"ip_address"`
+}
+
+func RecordLogin(ctx context.Context, userID int64, ip netip.Addr) error {
+	_, err := db.Exec(ctx, "insert into logins (id, user_id, ip_address) values (?, ?, ?)", uuid.NewV7(), userID, ip)
+
+	return err
+}
+```
+
+Any type of your own works the same way when it has both a `MarshalText` and an `UnmarshalText` method, unless it's a string, a number, or a bool, or it has `Value` and `Scan` methods. Laravel then writes the type's text, and a field of the type reads the column's text, so `UnmarshalText` may refuse a value it doesn't recognize. A `NULL` column needs a pointer field, such as `*netip.Addr`.
 
 <a name="dates-times-and-decimals"></a>
 ### Dates, times, and decimals

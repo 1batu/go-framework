@@ -165,10 +165,12 @@ Each column reads into the same Go type on every database, whether you scan it i
 | --- | --- |
 | `ID`, `ForeignID`, and the integers | `int64`, or a smaller integer such as `int32` |
 | `Float`, `Double` | `float64` |
-| `Decimal` | `string`, so no digits are lost |
+| `Decimal` | [`numeric.Decimal`](database.md#dates-times-and-decimals), so no digits are lost |
 | `Boolean` | `bool` |
-| `Char`, `String`, the text types, `Enum`, `Set`, `UUID`, `ULID`, `IPAddress`, and `MACAddress` | `string` |
-| `JSON`, `JSONB` | `string` or `[]byte` |
+| `Char`, `String`, the text types, `Enum`, `Set`, `ULID`, and `MACAddress` | `string` |
+| `UUID`, `ForeignUUID` | `uuid.UUID`, from the standard library's `uuid` package |
+| `IPAddress` | `netip.Addr`, from `net/netip` |
+| `JSON`, `JSONB` | Your own type in [`db.JSON`](database.md#json-columns-and-types-of-your-own), or `string` or `[]byte` |
 | `Date`, `DateTime`, `Timestamp`, and their `TZ` forms, and the columns of `Timestamps()` and `SoftDeletes()` | `time.Time` |
 | `Time`, `TimeTZ` | `string` |
 | `Year` | `int64` |
