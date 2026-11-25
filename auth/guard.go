@@ -82,18 +82,19 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 			g.sent = &remembered
 		}
 	}
-	if user, ok := actingAs[U](r.Context()); ok {
-		g.preset, g.loaded, g.user = user, true, user
+	user, acting := actingAs[U](r.Context())
+	if !acting {
+		// The user loads before the handler runs, so a failed query fails
+		// the request here and reading the user later can't fail.
+		if user, err = g.load(r.Context()); err != nil {
+			return web.Fail(err)
+		}
 	}
-	// The user loads before the handler runs, so a failed query fails the
-	// request here and reading the user later can't fail.
-	if _, err := g.currentUser(r.Context()); err != nil {
-		return web.Fail(err)
-	}
+	g.set(user)
 
 	res := next(r.WithContext(authguard.With(r.Context(), g)))
 
-	for _, c := range g.takeCookies() {
+	if c := g.queuedCookie(); c != nil {
 		res.WithCookie(c)
 	}
 
@@ -119,45 +120,31 @@ type guard[U any] struct {
 	keys [][]byte
 	// sent is the remember cookie the browser sent, or nil.
 	sent *remembered
-	// preset is the user that WithUser or a request guard logged in.
-	preset *U
 
-	mu     sync.Mutex
-	loaded bool
-	user   *U
+	mu   sync.Mutex
+	user *U
 	// token is the remember token this request's cookie holds, or "".
-	token   string
-	cookies []*http.Cookie
+	token string
+	// queued is the remember cookie this request sets or forgets, or nil.
+	queued *http.Cookie
 }
 
 // currentUser returns a copy of the logged-in user, or nil for a guest.
-func (g *guard[U]) currentUser(ctx context.Context) (*U, error) {
+func (g *guard[U]) currentUser() *U {
 	g.mu.Lock()
-	loaded, user := g.loaded, g.user
-	g.mu.Unlock()
+	defer g.mu.Unlock()
 
-	if !loaded {
-		var err error
-		if user, err = g.load(ctx); err != nil {
-			return nil, err
-		}
-		g.set(user)
+	if g.user == nil {
+		return nil
 	}
-	if user == nil {
-		return nil, nil
-	}
-	copied := *user
+	copied := *g.user
 
-	return &copied, nil
+	return &copied
 }
 
 // load finds the user whose ID the session holds, or else the one the
 // remember cookie names.
 func (g *guard[U]) load(ctx context.Context) (*U, error) {
-	if g.session == nil {
-		return nil, nil
-	}
-
 	if id, ok := session.Value[string](g.session, session.UserIDKey); ok {
 		fingerprint, _ := session.Value[string](g.session, fingerprintKey)
 		user, err := g.users.Find(ctx, id)
@@ -208,22 +195,14 @@ func (g *guard[U]) rememberedBy(user *U, sent *remembered) bool {
 // User returns a copy of the logged-in user, as a *U, for Request.User. The
 // Session middleware loaded it before the handler ran.
 func (g *guard[U]) User() any {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	if g.user == nil {
-		return (*U)(nil)
-	}
-	copied := *g.user
-
-	return &copied
+	return g.currentUser()
 }
 
 func (g *guard[U]) set(user *U) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	g.loaded, g.user = true, user
+	g.user = user
 }
 
 // userID returns the logged-in user's ID as text, or "" for a guest.
@@ -311,14 +290,9 @@ func (g *guard[U]) logout(ctx context.Context) error {
 	if err := g.requireSession("Logout"); err != nil {
 		return err
 	}
-	user, err := g.currentUser(ctx)
-	if err != nil {
-		return err
-	}
-
 	// A new remember token logs out the user's remember cookies on every
 	// device.
-	if user != nil {
+	if user := g.currentUser(); user != nil {
 		if err := g.users.UpdateRememberToken(ctx, user, newToken()); err != nil {
 			return err
 		}
@@ -327,29 +301,23 @@ func (g *guard[U]) logout(ctx context.Context) error {
 	g.session.Invalidate()
 
 	g.mu.Lock()
-	g.loaded, g.user, g.token = true, nil, ""
+	g.user, g.token = nil, ""
 	g.mu.Unlock()
 
 	return nil
 }
 
-func (g *guard[U]) checkPassword(ctx context.Context, password string) (bool, error) {
-	user, err := g.currentUser(ctx)
-	if user == nil {
-		return false, err
-	}
+func (g *guard[U]) checkPassword(password string) bool {
+	user := g.currentUser()
 
-	return hash.Check(password, fieldsOf(user).password()), nil
+	return user != nil && hash.Check(password, fieldsOf(user).password())
 }
 
 func (g *guard[U]) updatePassword(ctx context.Context, password string) error {
 	if err := g.requireSession("UpdatePassword"); err != nil {
 		return err
 	}
-	user, err := g.currentUser(ctx)
-	if err != nil {
-		return err
-	}
+	user := g.currentUser()
 	if user == nil {
 		return ErrUnauthenticated
 	}
@@ -380,13 +348,13 @@ func (g *guard[U]) updatePassword(ctx context.Context, password string) error {
 	return nil
 }
 
-func (g *guard[U]) emailVerified(ctx context.Context) (verified, loggedIn bool, err error) {
-	user, err := g.currentUser(ctx)
+func (g *guard[U]) emailVerified() (verified, loggedIn bool) {
+	user := g.currentUser()
 	if user == nil {
-		return false, false, err
+		return false, false
 	}
 
-	return fieldsOf(user).emailVerified(), true, nil
+	return fieldsOf(user).emailVerified(), true
 }
 
 // startSession gives the session a new ID, so one an attacker planted stops
@@ -422,7 +390,7 @@ func (g *guard[U]) queueRememberCookie(user *U, token string) {
 	defer g.mu.Unlock()
 
 	g.token = token
-	g.cookies = append(g.cookies, cookie.Forever(rememberCookie, string(value)))
+	g.queued = cookie.Forever(rememberCookie, string(value))
 }
 
 func (g *guard[U]) forgetRememberCookie() {
@@ -430,21 +398,15 @@ func (g *guard[U]) forgetRememberCookie() {
 	defer g.mu.Unlock()
 
 	if g.sent != nil || g.token != "" {
-		g.cookies = append(g.cookies, cookie.Forget(rememberCookie))
+		g.queued = cookie.Forget(rememberCookie)
 	}
 }
 
-// takeCookies returns the cookies this request sets, the last one for each
-// name.
-func (g *guard[U]) takeCookies() []*http.Cookie {
+func (g *guard[U]) queuedCookie() *http.Cookie {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	if len(g.cookies) == 0 {
-		return nil
-	}
-
-	return g.cookies[len(g.cookies)-1:]
+	return g.queued
 }
 
 func (g *guard[U]) requireSession(operation string) error {
@@ -527,8 +489,8 @@ func Logout(r *web.Request) error {
 
 // CheckPassword reports whether password is the logged-in user's. It's
 // false for a guest.
-func CheckPassword(r *web.Request, password string) (bool, error) {
-	return currentOf(r.Context()).checkPassword(r.Context(), password)
+func CheckPassword(r *web.Request, password string) bool {
+	return currentOf(r.Context()).checkPassword(password)
 }
 
 // UpdatePassword hashes password and stores it as the logged-in user's.

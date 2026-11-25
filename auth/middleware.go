@@ -55,10 +55,8 @@ func (RedirectIfAuthenticated) Handle(r *web.Request, next web.Next) *web.Respon
 type EnsureEmailIsVerified struct{}
 
 func (EnsureEmailIsVerified) Handle(r *web.Request, next web.Next) *web.Response {
-	verified, loggedIn, err := currentOf(r.Context()).emailVerified(r.Context())
+	verified, loggedIn := currentOf(r.Context()).emailVerified()
 	switch {
-	case err != nil:
-		return web.Fail(err)
 	case !loggedIn:
 		return web.Fail(ErrUnauthenticated)
 	case verified:
@@ -103,13 +101,12 @@ func (m via[U]) Handle(r *web.Request, next web.Next) *web.Response {
 
 	// On a route with a session, the session's guard holds the user.
 	if g, ok := authguard.Middleware(r.Context()).(*guard[U]); ok {
-		g.preset = user
 		g.set(user)
 
 		return next(r)
 	}
 
-	g := &guard[U]{preset: user, loaded: true, user: user}
+	g := &guard[U]{user: user}
 
 	return next(r.WithContext(authguard.With(r.Context(), g)))
 }

@@ -45,8 +45,8 @@ type current interface {
 	attempt(ctx context.Context, login, password string, remember bool) error
 	logout(ctx context.Context) error
 	updatePassword(ctx context.Context, password string) error
-	checkPassword(ctx context.Context, password string) (bool, error)
-	emailVerified(ctx context.Context) (verified, loggedIn bool, err error)
+	checkPassword(password string) bool
+	emailVerified() (verified, loggedIn bool)
 }
 
 // User returns the logged-in user, or nil for a guest, from the context of
@@ -174,7 +174,7 @@ func find(ctx context.Context) (current, bool) {
 // user. No client can set a request's context, so this doesn't open a way
 // in.
 func WithUser[U any](ctx context.Context, user *U) context.Context {
-	return authguard.WithActing(ctx, &guard[U]{preset: user, loaded: true, user: user})
+	return authguard.WithActing(ctx, &guard[U]{user: user})
 }
 
 // actingAs returns the user WithUser logged in, when it's a U.
@@ -184,7 +184,7 @@ func actingAs[U any](ctx context.Context) (*U, bool) {
 		return nil, false
 	}
 
-	return g.preset, true
+	return g.currentUser(), true
 }
 
 func typeName[U any]() string {

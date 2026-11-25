@@ -104,10 +104,7 @@ type linkEmail struct {
 func VerifyEmail[U any](r *web.Request) (*U, error) {
 	ctx := r.Context()
 	g := guardOf[U](ctx)
-	user, err := g.currentUser(ctx)
-	if err != nil {
-		return nil, err
-	}
+	user := g.currentUser()
 	if user == nil {
 		return nil, ErrUnauthenticated
 	}

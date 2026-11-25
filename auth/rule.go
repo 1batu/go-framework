@@ -20,9 +20,8 @@ var CurrentPassword validation.Rule = currentPassword{}
 type currentPassword struct{}
 
 func (currentPassword) Validate(ctx context.Context, f validation.Field) error {
-	matches, err := currentOf(ctx).checkPassword(ctx, f.String())
-	if err != nil || matches {
-		return err
+	if currentOf(ctx).checkPassword(f.String()) {
+		return nil
 	}
 
 	return &validation.Failure{Rule: "current_password"}
