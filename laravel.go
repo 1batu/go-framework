@@ -312,9 +312,8 @@ type App struct {
 	// background is the work that Background and r.Background start.
 	background group
 
-	// tracer starts the spans of commands, or is nil when the application
-	// exports no traces. stopTracing exports the spans still waiting.
-	tracer      trace.Tracer
+	// stopTracing exports the spans still waiting, or is nil when the
+	// tracer provider has no Shutdown.
 	stopTracing func(ctx context.Context) error
 }
 

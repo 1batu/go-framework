@@ -43,8 +43,7 @@ func (a *App) startTracing(cfg *config.Config, logger *slog.Logger, own trace.Tr
 		return nil
 	}
 
-	a.tracer = provider.Tracer(tracerScope)
-	a.kernel.Tracer = a.tracer
+	a.kernel.Tracer = provider.Tracer(tracerScope)
 	if shutdown, ok := provider.(interface{ Shutdown(context.Context) error }); ok {
 		a.stopTracing = shutdown.Shutdown
 	}
@@ -56,15 +55,16 @@ func (a *App) startTracing(cfg *config.Config, logger *slog.Logger, own trace.Tr
 // and starts the command's span, unless the command is long-running. It
 // returns a nil span without a tracer or for a long-running command.
 func (a *App) startCommandSpan(ctx context.Context, command Command) (context.Context, trace.Span) {
-	if a.tracer == nil {
+	tracer := a.kernel.Tracer
+	if tracer == nil {
 		return ctx, nil
 	}
-	ctx = telemetry.WithTracer(ctx, a.tracer)
+	ctx = telemetry.WithTracer(ctx, tracer)
 	if isLongRunning(command) {
 		return ctx, nil
 	}
 
-	return a.tracer.Start(ctx, command.Name())
+	return tracer.Start(ctx, command.Name())
 }
 
 // endCommandSpan ends the command's span with its exit code. A nonzero code
