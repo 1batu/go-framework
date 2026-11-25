@@ -92,6 +92,7 @@ Your package calls every registrar method it needs from that one `Register` meth
 | `Commands` | [Commands](#commands) that the application runs by name |
 | `Jobs`, `Listeners`, `Schedule` | [Queued jobs, event listeners, and scheduled tasks](#jobs-listeners-and-scheduled-tasks) |
 | `Features` | [Feature flags](#feature-flags) |
+| `Errors` | How the application reports and renders [errors](#errors) |
 | `Mailer`, `NotificationChannels`, `QueueConnection`, `Ticks` | A [mailer](mail.md#writing-a-transport), [notification channels](notifications.md#channels-of-your-own), a [queue connection](queues.md#writing-a-driver), or [ticks](scheduling.md#ticks), which work as the application's own do |
 | `SlackActions` | The [actions](slack.md#writing-actions) behind the package's Slack buttons and menus |
 
@@ -532,6 +533,28 @@ func (CardDeclined) Error() string { return "The card was declined." }
 
 func (CardDeclined) StatusCode() int { return http.StatusPaymentRequired }
 ```
+
+A package may also change how the application reports and renders errors, as the application's own [`Errors` option](errors.md#customizing-the-error-handler) does. Pass a `web.Errors` to `app.Errors` in `Register`. For example, a billing package might keep card numbers out of [old input](validation.md#errors-and-old-input), and answer an API client whose card was declined with JSON that says why:
+
+```go
+func (b *Billing) Register(app *laravel.Registrar) error {
+	app.Errors(web.Errors{
+		DontFlash: []string{"card.number", "card.cvc"},
+		Render: func(r *web.Request, err error) *web.Response {
+			if !errors.Is(err, CardDeclined{}) || !r.WantsJSON() {
+				return nil
+			}
+
+			return web.JSON(map[string]string{"error": "card_declined", "message": err.Error()}).
+				WithStatus(http.StatusPaymentRequired)
+		},
+	})
+
+	return nil
+}
+```
+
+The application's own `Errors` apply after every package's, so the application keeps the last word. Its `Render` runs first, and when it returns `nil`, each package's `Render` gets a turn. Its `Respond` receives the response that the packages' `Respond` functions returned. Every package's `Report` runs, an error that any package's `Ignore` matches isn't reported, and Laravel keeps every package's `DontFlash` fields out of old input.
 
 <a name="logging"></a>
 ## Logging
