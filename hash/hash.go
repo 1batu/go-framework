@@ -89,6 +89,12 @@ func NeedsRehash(ctx context.Context, hashed string) bool {
 	return hasher(ctx, "hash.NeedsRehash").NeedsRehash(hashed)
 }
 
+// From returns the hasher of the application that ctx carries, with its
+// BCRYPT_ROUNDS. It panics when ctx doesn't carry the application.
+func From(ctx context.Context) Hasher {
+	return hasher(ctx, "hash.From")
+}
+
 // hasher returns the hasher of the application that ctx carries. function
 // names the exported function that needed it, for the panic.
 func hasher(ctx context.Context, function string) Hasher {

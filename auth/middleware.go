@@ -55,10 +55,8 @@ func (RedirectIfAuthenticated) Handle(r *web.Request, next web.Next) *web.Respon
 type EnsureEmailIsVerified struct{}
 
 func (EnsureEmailIsVerified) Handle(r *web.Request, next web.Next) *web.Response {
-	verified, loggedIn, err := currentOf(r.Context()).emailVerified(r.Context())
+	verified, loggedIn := currentOf(r.Context()).emailVerified()
 	switch {
-	case err != nil:
-		return web.Fail(err)
 	case !loggedIn:
 		return web.Fail(ErrUnauthenticated)
 	case verified:
@@ -80,7 +78,8 @@ func (EnsureEmailIsVerified) Handle(r *web.Request, next web.Next) *web.Response
 //
 // Request.User, [Can], and the other functions then return the guard's
 // user. The route needs no session, so it works on API routes, but
-// [Attempt], [Login], [Logout], and [UpdatePassword] fail there.
+// [Attempt], [Login], [Logout], and [UpdatePassword] fail there. Password
+// resets and [VerifyEmail] work there, and find users with [ModelUsers].
 func Via[U any](user func(r *web.Request) (*U, error)) web.Middleware {
 	return via[U]{user}
 }
@@ -102,14 +101,13 @@ func (m via[U]) Handle(r *web.Request, next web.Next) *web.Response {
 	}
 
 	// On a route with a session, the session's guard holds the user.
-	if g, ok := authguard.Middleware(r.Context()).(*guard[U]); ok {
-		g.preset = user
+	if g, ok := authguard.Find(r.Context()).(*guard[U]); ok && g.session != nil {
 		g.set(user)
 
 		return next(r)
 	}
 
-	g := &guard[U]{preset: user, loaded: true, user: user}
+	g := &guard[U]{user: user}
 
 	return next(r.WithContext(authguard.With(r.Context(), g)))
 }

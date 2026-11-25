@@ -2,8 +2,6 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"time"
 
 	"github.com/laravel/go-framework/cache"
@@ -69,8 +67,11 @@ func SendResetLink[U any, P interface {
 // fails, the token is forgotten.
 func SendResetLinkWith[U any](r *web.Request, email string, send func(ctx context.Context, user *U, link string) error) error {
 	ctx := r.Context()
-	g := guardOf[U](ctx)
-	user, err := g.users.FindForLogin(ctx, email)
+	a, err := accountsOf[U](r)
+	if err != nil {
+		return err
+	}
+	user, err := a.users.FindForLogin(ctx, email)
 	if err != nil || user == nil {
 		return err
 	}
@@ -84,12 +85,12 @@ func SendResetLinkWith[U any](r *web.Request, email string, send func(ctx contex
 		return nil
 	}
 
-	token := resetToken()
+	token := newToken()
 	link, err := urls.Route(r, "password.reset", "token", token, "email", email)
 	if err != nil {
 		return err
 	}
-	if err := cache.Put(ctx, key, resetEntry{Signature: sign(g.keys[0], token+"\n"+email), Created: scope.Now(ctx).UnixMilli()}, resetLifetime); err != nil {
+	if err := cache.Put(ctx, key, resetEntry{Signature: a.signer.sign(token + "\n" + email), Created: scope.Now(ctx).UnixMilli()}, resetLifetime); err != nil {
 		return err
 	}
 
@@ -122,7 +123,11 @@ func (m ResetPasswordEmail) Build() mail.Message {
 // leaves the token working, so the reset page can tell the user that a link
 // has expired before they type a new password.
 func ValidateResetToken[U any](r *web.Request, email, token string) (*U, error) {
-	user, _, err := validReset[U](r, email, token)
+	a, err := accountsOf[U](r)
+	if err != nil {
+		return nil, err
+	}
+	user, _, err := a.validReset(r.Context(), email, token)
 
 	return user, err
 }
@@ -134,15 +139,18 @@ func ValidateResetToken[U any](r *web.Request, email, token string) (*U, error) 
 // device. It doesn't log them in: pass the user to [Login] to do that.
 func ResetPassword[U any](r *web.Request, email, token, password string) (*U, error) {
 	ctx := r.Context()
-	g := guardOf[U](ctx)
-	user, entry, err := validReset[U](r, email, token)
+	a, err := accountsOf[U](r)
+	if err != nil {
+		return nil, err
+	}
+	user, entry, err := a.validReset(ctx, email, token)
 	if err != nil {
 		return nil, err
 	}
 	if user == nil {
 		return nil, invalidResetError()
 	}
-	hashed, err := g.hasher.Make(password)
+	hashed, err := a.hasher.Make(password)
 	if err != nil {
 		return nil, err
 	}
@@ -157,10 +165,10 @@ func ResetPassword[U any](r *web.Request, email, token, password string) (*U, er
 		return nil, invalidResetError()
 	}
 
-	if err := g.users.UpdatePassword(ctx, user, hashed); err != nil {
+	if err := a.users.UpdatePassword(ctx, user, hashed); err != nil {
 		return nil, err
 	}
-	fresh, err := g.users.Find(ctx, fieldsOf(user).id())
+	fresh, err := a.users.Find(ctx, fieldsOf(user).id())
 	if err != nil {
 		return nil, err
 	}
@@ -176,10 +184,8 @@ func ResetPassword[U any](r *web.Request, email, token, password string) (*U, er
 
 // validReset returns the user the email and token belong to, with the
 // cache's entry for the token, or nil.
-func validReset[U any](r *web.Request, email, token string) (*U, resetEntry, error) {
-	ctx := r.Context()
-	g := guardOf[U](ctx)
-	user, err := g.users.FindForLogin(ctx, email)
+func (a accounts[U]) validReset(ctx context.Context, email, token string) (*U, resetEntry, error) {
+	user, err := a.users.FindForLogin(ctx, email)
 	if err != nil || user == nil {
 		return nil, resetEntry{}, err
 	}
@@ -188,24 +194,15 @@ func validReset[U any](r *web.Request, email, token string) (*U, resetEntry, err
 		return nil, resetEntry{}, err
 	}
 
-	for _, key := range g.keys {
-		if sign(key, token+"\n"+email) == entry.Signature {
-			return user, entry, nil
-		}
+	if !a.signer.verify(token+"\n"+email, entry.Signature) {
+		return nil, resetEntry{}, nil
 	}
 
-	return nil, resetEntry{}, nil
+	return user, entry, nil
 }
 
 func resetKey[U any](user *U) string {
 	return "password_reset:web:" + fieldsOf(user).id()
-}
-
-func resetToken() string {
-	bytes := make([]byte, 32)
-	rand.Read(bytes)
-
-	return base64.RawURLEncoding.EncodeToString(bytes)
 }
 
 func invalidResetError() error {

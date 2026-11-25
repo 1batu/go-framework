@@ -222,3 +222,35 @@ func TestStoresExpireIdleSessions(t *testing.T) {
 		})
 	})
 }
+
+// A request that started with the session may save it while another
+// request, such as a sign-out, destroys it. Whichever runs first, the
+// session stays destroyed.
+func TestStoresKeepASessionDestroyedWhileAnotherRequestSavesIt(t *testing.T) {
+	stores := map[string]func(t *testing.T) session.Store{
+		"memory": func(*testing.T) session.Store { return session.NewMemoryStore(time.Hour) },
+		"file":   func(t *testing.T) session.Store { return session.NewFileStore(t.TempDir(), time.Hour) },
+	}
+
+	for name, store := range stores {
+		t.Run(name, func(t *testing.T) {
+			ctx, store := context.Background(), store(t)
+
+			for range 2000 {
+				id := session.NewID()
+				if err := store.Write(ctx, id, []byte("{}"), session.Write{}); err != nil {
+					t.Fatal(err)
+				}
+
+				var wg sync.WaitGroup
+				wg.Go(func() { store.Write(ctx, id, []byte(`{"saved":true}`), session.Write{Existing: true}) })
+				wg.Go(func() { store.Destroy(ctx, id) })
+				wg.Wait()
+
+				if payload, _ := store.Read(ctx, id); payload != nil {
+					t.Fatalf("Read after a save and a destroy that overlapped = %q, want nil", payload)
+				}
+			}
+		})
+	}
+}

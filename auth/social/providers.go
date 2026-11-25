@@ -15,10 +15,14 @@ import (
 	"time"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
-// An endpoint is where a provider authorizes users and issues tokens.
-type endpoint struct {
+// A provider is what social login knows about one [Provider]: its client in
+// the configuration, and where it authorizes users and issues tokens.
+type provider struct {
+	label        string
+	client       func(social config.Social) *config.OAuthClient
 	authorizeURL func(social config.Social) string
 	tokenURL     func(social config.Social) string
 	// scopes are asked for on every login.
@@ -35,18 +39,24 @@ func microsoftURL(path string) func(config.Social) string {
 	}
 }
 
-var endpoints = map[Provider]endpoint{
+var providers = map[Provider]provider{
 	Google: {
+		label:        "Google",
+		client:       func(social config.Social) *config.OAuthClient { return social.Google },
 		authorizeURL: fixed("https://accounts.google.com/o/oauth2/v2/auth"),
 		tokenURL:     fixed("https://oauth2.googleapis.com/token"),
 		scopes:       []string{"openid", "email", "profile"},
 	},
 	GitHub: {
+		label:        "GitHub",
+		client:       func(social config.Social) *config.OAuthClient { return social.GitHub },
 		authorizeURL: fixed("https://github.com/login/oauth/authorize"),
 		tokenURL:     fixed("https://github.com/login/oauth/access_token"),
 		scopes:       []string{"read:user", "user:email"},
 	},
 	Microsoft: {
+		label:        "Microsoft",
+		client:       func(social config.Social) *config.OAuthClient { return social.Microsoft },
 		authorizeURL: microsoftURL("/oauth2/v2.0/authorize"),
 		tokenURL:     microsoftURL("/oauth2/v2.0/token"),
 		scopes:       []string{"openid", "email", "profile"},
@@ -61,14 +71,7 @@ const microsoftConsumers = "9188040d-6c67-4c5b-b112-36a304b66dad"
 const maxResponse = 1 << 20
 
 func (p Provider) label() string {
-	switch p {
-	case GitHub:
-		return "GitHub"
-	case Microsoft:
-		return "Microsoft"
-	}
-
-	return "Google"
+	return providers[p].label
 }
 
 // transportKey is the context key of a transport that replaces the
@@ -92,6 +95,9 @@ type tokens struct {
 	ExpiresIn    int64  `json:"expires_in"`
 	Scope        string `json:"scope"`
 	IDToken      string `json:"id_token"`
+	// issued is when the token endpoint issued the tokens, on the
+	// application's clock.
+	issued time.Time
 }
 
 func (t *tokens) token() Token {
@@ -101,7 +107,7 @@ func (t *tokens) token() Token {
 		Scopes:  strings.FieldsFunc(t.Scope, func(c rune) bool { return c == ' ' || c == ',' }),
 	}
 	if t.ExpiresIn > 0 {
-		token.ExpiresAt = time.Now().Add(time.Duration(t.ExpiresIn) * time.Second)
+		token.ExpiresAt = t.issued.Add(time.Duration(t.ExpiresIn) * time.Second)
 	}
 
 	return token
@@ -117,7 +123,7 @@ func exchange(ctx context.Context, provider Provider, social config.Social, clie
 		"client_secret": {client.ClientSecret},
 		"code_verifier": {login.Verifier},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoints[provider].tokenURL(social), strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, providers[provider].tokenURL(social), strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
@@ -147,6 +153,7 @@ func exchange(ctx context.Context, provider Provider, social config.Social, clie
 	if err := json.Unmarshal(body, &issued); err != nil || issued.AccessToken == "" {
 		return nil, providerError(provider, "%s's token response is invalid: %s", provider.label(), body)
 	}
+	issued.issued = scope.Now(ctx)
 
 	return &issued, nil
 }

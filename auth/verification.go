@@ -100,14 +100,12 @@ type linkEmail struct {
 // they are.
 //
 // The [Session]'s Users stores the verification, so it must be an
-// [EmailVerifier], as ModelUsers is.
+// [EmailVerifier], as ModelUsers is. On a route without auth.Session, such
+// as one that [Via] authenticates, ModelUsers stores it.
 func VerifyEmail[U any](r *web.Request) (*U, error) {
 	ctx := r.Context()
 	g := guardOf[U](ctx)
-	user, err := g.currentUser(ctx)
-	if err != nil {
-		return nil, err
-	}
+	user := g.currentUser()
 	if user == nil {
 		return nil, ErrUnauthenticated
 	}
@@ -132,14 +130,18 @@ func VerifyEmail[U any](r *web.Request) (*U, error) {
 		return user, nil
 	}
 
-	verifier, ok := g.users.(EmailVerifier[U])
+	a, err := accountsOf[U](r)
+	if err != nil {
+		return nil, err
+	}
+	verifier, ok := a.users.(EmailVerifier[U])
 	if !ok {
-		return nil, fmt.Errorf("auth: VerifyEmail stores the verification with the Session's Users, but %T has no MarkEmailAsVerified method: add one, or embed auth.ModelUsers", g.users)
+		return nil, fmt.Errorf("auth: VerifyEmail stores the verification with the Session's Users, but %T has no MarkEmailAsVerified method: add one, or embed auth.ModelUsers", a.users)
 	}
 	if err := verifier.MarkEmailAsVerified(ctx, user); err != nil {
 		return nil, err
 	}
-	fresh, err := g.users.Find(ctx, f.id())
+	fresh, err := a.users.Find(ctx, f.id())
 	if err != nil {
 		return nil, err
 	}
