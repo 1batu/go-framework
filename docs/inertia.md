@@ -3,45 +3,91 @@
 - [Introduction](#introduction)
 - [The Inertia middleware](#the-inertia-middleware)
 - [The root view](#the-root-view)
+    - [Using another root view](#using-another-root-view)
 - [Rendering pages](#rendering-pages)
     - [Props](#props)
-    - [Lazy, deferred, and other props](#lazy-deferred-and-other-props)
+    - [Deferred props](#deferred-props)
     - [Load when visible](#load-when-visible)
-    - [Large integers](#large-integers)
+    - [Lazy and other props](#lazy-deferred-and-other-props)
 - [Shared data](#shared-data)
-- [Prefetching](#prefetching)
+- [Links and prefetching](#links-and-prefetching)
+    - [Prefetching](#prefetching)
 - [Forms](#forms)
     - [Validation errors](#validation-errors)
     - [Flash data](#flash-data)
     - [Redirects](#redirects)
+- [Polling](#polling)
+- [Live props](#live-props)
+    - [Set up the client](#set-up-the-client)
+    - [Listen on one channel](#listen-on-one-channel)
+    - [Throttle refreshes](#throttle-refreshes)
+    - [Broadcast new values](#broadcast-new-values)
 - [Error pages](#error-pages)
     - [Rendering an error as a page](#rendering-an-error-as-a-page)
     - [Expired pages](#expired-pages)
 - [History encryption](#history-encryption)
-- [Live props](#live-props)
-    - [Set up the client](#set-up-the-client)
-    - [Listen on one channel](#listen-on-one-channel)
-    - [Throttle reloads](#throttle-reloads)
-    - [Broadcast new values](#broadcast-new-values)
 - [Asset versioning](#asset-versioning)
 - [Server-side rendering](#server-side-rendering)
 - [Testing pages](#testing-pages)
+    - [Scoping assertions](#scoping-assertions)
     - [Testing partial reloads](#testing-partial-reloads)
 
 <a name="introduction"></a>
 ## Introduction
 
-Building a single-page application usually means building two applications: a JSON API on the server, and a client in the browser that routes and loads data from it. Every change to one then needs a matching change to the other. [Inertia](https://inertiajs.com) lets you skip the API. You write routes and handlers as you would for a server-rendered [view](views.md), and each handler renders a React, Vue, or Svelte page component with the props it needs.
+Building a single-page application usually means maintaining two separate applications: a JSON API on the server and a frontend client that manages routing and data fetching. [Inertia](https://inertiajs.com) lets you skip the API. You define routes and handlers as you would for server-rendered [views](views.md), and each handler renders a React, Vue, or Svelte page component with the props it needs.
 
-Inertia support is built into Laravel, in the `inertia` package. [New applications](installation.md) come set up with React, TypeScript, Tailwind, and [Vite](vite.md), and add the Inertia middleware for you, so you may start by [rendering a page](#rendering-pages).
+For example, a handler in `handlers/posts/posts.go` loads a post and passes it to the `Posts/Show` component:
+
+```go
+package posts
+
+import (
+	"github.com/laravel/go-framework/inertia"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Show(r *web.Request) *web.Response {
+	post, err := model.FromRoute[models.Post](r, "post")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Posts/Show", inertia.Props{"post": post})
+}
+```
+
+Your React component in `resources/js/pages/Posts/Show.tsx` receives `post` directly as a prop:
+
+```tsx
+type Post = {
+    id: number;
+    title: string;
+    body: string;
+};
+
+export default function Show({ post }: { post: Post }) {
+    return (
+        <article>
+            <h1>{post.title}</h1>
+            <p>{post.body}</p>
+        </article>
+    );
+}
+```
+
+Inertia support is built into Laravel, in the `inertia` package. [New applications](installation.md) come set up with React, TypeScript, Tailwind, and [Vite](vite.md), and add the Inertia middleware for you, so you can start [rendering pages](#rendering-pages) right away.
 
 > [!NOTE]
-> This guide covers how Inertia works with Laravel. For client-side features such as links, prefetching, persistent layouts, and polling, check out the [Inertia documentation](https://inertiajs.com/docs/v3).
+> This guide covers how Inertia integrates with Laravel and its most common features. For complete details on client-side features such as persistent layouts, manual visits, scroll management, and Vue or Svelte adapters, check out the [Inertia documentation](https://inertiajs.com/docs/v3).
 
 <a name="the-inertia-middleware"></a>
 ## The Inertia middleware
 
-Inertia pages need `inertia.Middleware` on their routes. New applications add `inertia.Middleware` to the `web` [middleware group](middleware.md) in `bootstrap/app.go`, after the [authentication](authentication.md) middleware. The middleware shares the application's name and the logged-in user with every page, and renders errors with the `Error` page component:
+You configure Inertia with the fields of `inertia.Middleware`, which new applications append to the `web` [middleware group](middleware.md) in `bootstrap/app.go`, after the [authentication](authentication.md) middleware. Every field is optional, so you only set what you need. By default, new applications share the application's name and the logged-in user with every page, and render errors using the `Error` page component:
 
 ```go
 package bootstrap
@@ -79,14 +125,14 @@ func share(r *web.Request) (inertia.Props, error) {
 }
 ```
 
-Every field is optional. `RootView` names [the root view](#the-root-view), the HTML document around each page, and defaults to `app`. `Share` returns the [props every page receives](#shared-data), `ErrorPage` names the [error page](#error-pages) component, `Version` returns the [asset version](#asset-versioning), and `EncryptHistory` turns on [history encryption](#history-encryption) for every page. `AllErrors` sends [every validation message](#validation-errors) of a field, and `PreserveBigIntegers` keeps [large integers](#large-integers) exact. If your `createInertiaApp` call mounts the page in an element other than `app`, set `RootID` to the same `id`.
+The other fields of `inertia.Middleware` customize the [root view](#using-another-root-view) and [asset version](#asset-versioning), and turn on [history encryption](#history-encryption) for every page. `AllErrors` sends [every validation message](#validation-errors) of a field rather than only the first. If your `createInertiaApp` call mounts the page in an element other than `app`, set `RootID` to the same `id`.
 
-Inertia works only on routes that run `inertia.Middleware`, so a route in `routes/api.go` can't render a page.
+Inertia works only on routes that run `inertia.Middleware`. Calling `inertia.Render` on a route outside the `web` group, such as a route in `routes/api.go`, returns a server error.
 
 <a name="the-root-view"></a>
 ## The root view
 
-A visitor's first request to your application gets a full HTML document called the root view, with the page inside it. Later visits fetch only the next page's data. The root view is a [view](views.md) whose data is an `inertia.Root`. In new applications, the root view is `resources/views/app.html`:
+A user's first visit to your application receives a full HTML document called the root view, which bootstraps your frontend and mounts the page. Subsequent visits fetch only the next page's JSON data. By default, the root view is `resources/views/app.html`:
 
 ```html
 <!DOCTYPE html>
@@ -103,21 +149,17 @@ A visitor's first request to your application gets a full HTML document called t
 </html>
 ```
 
-`inertia.Middleware` renders the view that its `RootView` field names, or `app` when the field is empty. The root view receives these fields:
+The root view's data is an `inertia.Root`, which holds these fields:
 
-| Field | What it holds |
+| In the root view | What it renders |
 | --- | --- |
-| `.Body` | The page itself. |
-| `.Head` | The page's [head metadata](head.md#in-inertia-pages), such as its title, then the other head tags that [server-side rendering](#server-side-rendering) returns. |
-| `.Component` | The page component's name, such as `Users/Show`. |
-| `.Props` | The page's props, as the page receives them, such as `{{.Props.auth.user.name}}`. |
-| `.URL`, `.Version` | The page's URL and the [asset version](#asset-versioning). |
-| `.SSR` | Whether the [SSR server](#server-side-rendering) rendered `.Body`. |
-| `.Data` | The data your handler passed with `inertia.ViewData`, as the end of this section shows. |
+| `{{.Body}}` | The root element where Inertia mounts the page. |
+| `{{.Head}}` | The page's [head metadata](head.md#in-inertia-pages), followed by any other head tags that [server-side rendering](#server-side-rendering) returns. |
+| `{{.Component}}` | The page component's name, such as `Users/Show`. |
+| `{{.Props}}`, `{{.URL}}`, `{{.Version}}` | The page's props, URL, and [asset version](#asset-versioning). |
+| `{{.Data}}` | The data your handler passed with `inertia.ViewData`, as shown below. |
 
-`.Head` and `.Body` are HTML that Laravel built and escaped, so they render as they are. The root view is an ordinary view, so it may call any of [Laravel's helpers](templates.md#laravels-helpers), such as `vite`, and it may use a layout. Outside [debug mode](errors.md#debug-mode), Laravel reads your Vite build once, so restart your application after you rebuild your assets.
-
-Sometimes the root view needs a value that the page component doesn't, such as a class on the `<html>` element for a dark theme. To pass the root view data for one response without sending that data to the page, call `inertia.ViewData` before you render. The root view reads the value from `.Data`:
+The root view is a standard [view](views.md), so it may call any of [Laravel's helpers](templates.md#laravels-helpers), such as `vite`, and it may use a layout. Sometimes the root view needs a value that the page component doesn't, such as a class on the `<html>` element for a dark theme. To pass data only to the root view for a single response without sending it as an Inertia prop, call `inertia.ViewData` before you render:
 
 ```go
 func Dashboard(r *web.Request) *web.Response {
@@ -127,27 +169,27 @@ func Dashboard(r *web.Request) *web.Response {
 }
 ```
 
-```html
-<html lang="en" class="{{.Data.theme}}">
-```
+The root view reads the value from `.Data`, as in `<html lang="en" class="{{.Data.theme}}">`. An Inertia visit receives the page as JSON without the root view, so only a full page load uses `.Data`.
 
-An Inertia visit receives the page as JSON, without the root view, so only a full page load uses `.Data`. If a handler changes what the root view shows, such as a handler that switches the theme, end it with [`inertia.Location`](#redirects), so the browser loads the next page in full:
+Outside [debug mode](errors.md#debug-mode), Laravel reads your Vite build once on startup, so restart your application after rebuilding your frontend assets.
+
+<a name="using-another-root-view"></a>
+### Using another root view
+
+To render a different template as your root view, set the `RootView` field of `inertia.Middleware` to the view's name:
 
 ```go
-func ToggleTheme(r *web.Request) *web.Response {
-	theme := "dark"
-	if c, err := r.Cookie("theme"); err == nil && c.Value == "dark" {
-		theme = "light"
-	}
-
-	return inertia.Location(cmp.Or(r.Header.Get("Referer"), "/")).WithCookie(cookie.Forever("theme", theme))
-}
+m.Web.Append(inertia.Middleware{
+	RootView:  "layouts.inertia",
+	Share:     share,
+	ErrorPage: "Error",
+})
 ```
 
 <a name="rendering-pages"></a>
 ## Rendering pages
 
-To render a page, return `inertia.Render` from a handler with a page component's name and its props:
+To render an Inertia page from a handler, return `inertia.Render` with the page component's name and its props:
 
 ```go
 package users
@@ -170,20 +212,9 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-Page components live in `resources/js/pages`, so `Users/Show` renders `resources/js/pages/Users/Show.tsx`. The component receives each prop by name:
+Page components live in `resources/js/pages`, so `Users/Show` renders `resources/js/pages/Users/Show.tsx`.
 
-```tsx
-export default function Show({ user }: { user: { name: string; email: string } }) {
-    return (
-        <div>
-            <h1>{user.name}</h1>
-            <p>{user.email}</p>
-        </div>
-    );
-}
-```
-
-If a page needs no props besides your [shared data](#shared-data), you don't need to write a handler at all. Register the route with [`route.Inertia`](routing.md#view-and-inertia-routes) in `routes/web.go`, and give it the URI and the component's name:
+If a page needs no props beyond your [shared data](#shared-data), you don't need to write a handler at all. Register it directly in `routes/web.go` with [`route.Inertia`](routing.md#view-and-inertia-routes), giving it the URI and the component's name:
 
 ```go
 route.Inertia("/about", "About")
@@ -192,16 +223,19 @@ route.Inertia("/about", "About")
 <a name="props"></a>
 ### Props
 
-`inertia.Props` is a map from each prop's name to its value. A value may be anything that encodes to JSON, such as a model. To set a nested prop, write its key with dots, so `"auth.permissions"` becomes `permissions` inside `auth`:
+`inertia.Props` is a map from each prop's name to its value, and a value may be anything that encodes to JSON, such as a model. To set a nested prop, write its key with dots, so `"auth.permissions"` becomes `permissions` inside `auth`:
 
 ```go
 return inertia.Render("Users/Show", inertia.Props{
 	"user":             user,
+	"canEdit":          true,
 	"auth.permissions": []string{"users.edit"},
 })
 ```
 
-Each key is the name the page reads, so name props the way your components expect, which is usually camelCase. To send a prop only sometimes, add it to the map in an `if` before you render. A prop you don't add isn't sent at all, while a nil pointer reaches the page as `null`:
+Keys keep the exact casing you write, and they're the names your components read, so name props the way your frontend expects, which is usually camelCase.
+
+To include a prop only sometimes, add it to the map in an `if` before you render:
 
 ```go
 props := inertia.Props{"user": user}
@@ -212,15 +246,16 @@ if user.EmailVerifiedAt == nil {
 return inertia.Render("Users/Show", props)
 ```
 
-> [!WARNING]
-> The browser receives every prop, and anyone using the page can read each one. Send only what the page shows, and leave a struct's private fields out of its JSON with `json:"-"`, as the `User` model in new applications does for its password.
+A prop you don't add is omitted completely rather than sent as `null`, unlike a nil pointer, which the page receives as `null`.
 
-<a name="lazy-deferred-and-other-props"></a>
-### Lazy, deferred, and other props
+Every prop is sent to the browser and visible to anyone inspecting the page. Send only what the page needs, and leave a struct's private fields out of its JSON with `json:"-"`, as the `User` model in new applications does for its password and remember token.
 
-Sometimes a page needs data that's slow to load, such as a user's posts, and you don't want the query to hold up the first render. Other props matter only to some visits. Inertia's client may ask for only some of a page's props in a partial reload, such as `router.reload({ only: ['posts'] })` after the user changes a filter. Inertia's prop types control when each prop loads and how the client combines the new value with what the page already has.
+JavaScript holds integers exactly only up to `9007199254740991`, so the browser rounds a larger one, such as a 64-bit ID from another system, and a link built from it would point at the wrong record. If your props hold such integers, set `PreserveBigIntegers: true` on `inertia.Middleware`, or call `inertia.PreserveBigIntegers(r)` in a single page's handler. Inertia's client then receives each of those integers as a [`BigInt`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt), so type the prop as `bigint` in your component.
 
-For example, this handler defers the user's posts, so the page renders first and fetches the posts right after:
+<a name="deferred-props"></a>
+### Deferred props
+
+When a page includes expensive data that shouldn't delay the initial page render, such as a user's posts or dashboard analytics, wrap it in `inertia.Defer`. Inertia omits the prop from the first response and fetches it automatically in a background request right after the page mounts:
 
 ```go
 package users
@@ -239,28 +274,31 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	posts := model.Query[models.Post]().Where("user_id", "=", user.ID).Latest("created_at")
+
 	return inertia.Render("Users/Show", inertia.Props{
-		"user": user,
-		"posts": inertia.Defer(model.Query[models.Post]().Where("user_id", "=", user.ID).Latest("created_at").Get),
+		"user":  user,
+		"posts": inertia.Defer(posts.Get),
 	})
 }
 ```
 
-A prop function takes a context and returns a value and an error, so you may pass a query's `Get` method as it is. Every prop type accepts a function, and so does a plain value in `inertia.Props`. For other work, pass a function literal, as in `inertia.Defer(func(ctx context.Context) (int, error) { ... })`. Laravel runs a prop function after your handler returns, when the page renders, and passes it the request's context. A partial reload that doesn't ask for the prop doesn't run its function.
+A prop function takes a `context.Context` and returns a value and an error, so you may pass a query's `Get` method as it is. For other work, pass a function literal, as in `inertia.Defer(func(ctx context.Context) (int, error) { ... })`. Laravel runs prop functions after your handler returns, when the page renders, and passes them the request's context.
 
-On the page, wrap the deferred content in Inertia's `<Deferred>` component, with a `fallback` to show while the posts load:
+On the frontend, wrap the deferred content in Inertia's `<Deferred>` component and pass a `fallback` element to display while the prop is loading:
 
 ```tsx
 import { Deferred } from '@inertiajs/react';
 
+type User = { id: number; name: string };
 type Post = { id: number; title: string };
 
-export default function Show({ user, posts }: { user: { name: string }; posts?: Post[] }) {
+export default function Show({ user, posts }: { user: User; posts?: Post[] }) {
     return (
         <div>
             <h1>{user.name}</h1>
 
-            <Deferred data="posts" fallback={<p>Loading posts...</p>}>
+            <Deferred data="posts" fallback={<div>Loading posts...</div>}>
                 <ul>
                     {posts?.map((post) => (
                         <li key={post.id}>{post.title}</li>
@@ -272,44 +310,16 @@ export default function Show({ user, posts }: { user: { name: string }; posts?: 
 }
 ```
 
-These are the prop types you may use:
-
-| Prop | Behavior |
-| --- | --- |
-| `inertia.Lazy(fn)` | Computed only when the response includes the prop. |
-| `inertia.Optional(fn)` | Sent only when a partial reload asks for it. |
-| `inertia.Defer(fn)` | Left out of the first render. The page fetches it right after, along with the other deferred props. `inertia.Defer(fn, "sidebar")` fetches it in a separate request, together with the other props in the `sidebar` group. |
-| `inertia.Always(value)` | Sent with every response, even partial reloads that didn't ask for it. |
-| `inertia.Merge(value)` | Appended to its value on the page, as in "load more" lists. `.Prepend()` puts the new items first, and `.MatchOn("id")` replaces the items the page already has. |
-| `inertia.DeepMerge(value)` | Merged into its value on the page at every depth. |
-| `inertia.Scroll(fn)` | A page of a [paginated](pagination.md#infinite-scroll) list for Inertia's `<InfiniteScroll>` component, which loads each next page into the list. If your page type keeps its items under a key other than `data`, name it with `.Wrapper("items")`. |
-| `inertia.Once(value)` | Resolved once and kept by the page across visits. `.Until(t)` makes the page load it again after `t`, and `.As("billing.plans")` keeps it under a key of its own, so pages that name the prop differently share it. |
-
-A merged prop doesn't have to be a list. For example, a [paginator](pagination.md) keeps its items in `data` next to its links. To merge only the list inside a value, name the list's path with `AppendAt`, or with `PrependAt` to put the new items first. In this example, the client appends each new page's users to the ones it has, and replaces the rest of the paginator, such as its links:
+By default, all deferred props on a page are fetched together in a single follow-up request. To fetch slower props in a separate parallel request, pass a group name as the second argument to `inertia.Defer`. If a prop function returns an error, the page fails as if your handler had passed the error to `web.Fail`. You may chain `.Rescue()` so a failing prop is reported and left out, and the other props in the request still load:
 
 ```go
-func Index(r *web.Request) *web.Response {
-	users, err := model.Query[models.User]().OrderBy("id").Paginate(r, r.Page(15))
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	return inertia.Render("Users/Index", inertia.Props{
-		"users": inertia.Merge(users).AppendAt("data").MatchOn("data.id"),
-	})
-}
-```
-
-You may combine the methods, so `inertia.Defer(fn).Merge()` is a deferred prop that merges. If a prop function returns an error, the page fails as if your handler had passed the error to `web.Fail`. To keep one failing deferred prop from failing the whole page, call `.Rescue()` on it. Laravel then reports the error, the page receives the other props, and Inertia's client learns which prop failed:
-
-```go
-"posts": inertia.Defer(model.Query[models.Post]().Latest("created_at").Get).Rescue(),
+"posts": inertia.Defer(posts.Get, "posts").Rescue(),
 ```
 
 <a name="load-when-visible"></a>
 ### Load when visible
 
-Some sections sit far down a page, such as a post's comments, and many visitors never scroll that far. Rather than load the comments with every visit, make them an `inertia.Optional` prop, which the page receives only when it asks for it:
+Sometimes a section further down the page, such as comments or related items, doesn't need to be loaded unless the user actually scrolls to it. Pair `inertia.Optional` on the server with Inertia's `<WhenVisible>` component on the frontend:
 
 ```go
 func Show(r *web.Request) *web.Response {
@@ -318,26 +328,27 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	comments := model.Query[models.Comment]().Where("post_id", "=", post.ID)
+
 	return inertia.Render("Posts/Show", inertia.Props{
 		"post":     post,
-		"comments": inertia.Optional(model.Query[models.Comment]().Where("post_id", "=", post.ID).Get),
+		"comments": inertia.Optional(comments.Get),
 	})
 }
 ```
 
-On the page, wrap the comments in Inertia's `<WhenVisible>` component. When the component scrolls into view, it asks for the `comments` prop in a partial reload, and shows its `fallback` until the comments arrive:
+On the frontend, `<WhenVisible>` watches the element with an `IntersectionObserver` and requests the `comments` prop in a partial reload once it enters the viewport:
 
 ```tsx
 import { WhenVisible } from '@inertiajs/react';
 
-type Comment = { id: number; body: string };
-
-export default function Show({ post, comments }: { post: { title: string }; comments?: Comment[] }) {
+export default function Show({ post, comments }: { post: Post; comments?: Comment[] }) {
     return (
         <article>
             <h1>{post.title}</h1>
+            <p>{post.body}</p>
 
-            <WhenVisible data="comments" fallback={<p>Loading comments...</p>}>
+            <WhenVisible data="comments" fallback={<div>Loading comments...</div>}>
                 <ul>
                     {comments?.map((comment) => (
                         <li key={comment.id}>{comment.body}</li>
@@ -349,29 +360,41 @@ export default function Show({ post, comments }: { post: { title: string }; comm
 }
 ```
 
-To start loading before the visitor reaches the comments, give `<WhenVisible>` a `buffer` in pixels, such as `buffer={500}`.
+You may pass a pixel `buffer` prop, such as `buffer={500}`, to start loading the data before the user scrolls all the way to the element.
 
-<a name="large-integers"></a>
-### Large integers
+<a name="lazy-deferred-and-other-props"></a>
+### Lazy and other props
 
-JavaScript holds integers exactly only up to `9007199254740991`, so the browser rounds a larger one, such as a 64-bit ID from another system. A page that shows `9007199254740993` would show `9007199254740992`, and a link built from it would point at the wrong record. To keep such integers exact, set `PreserveBigIntegers` on `inertia.Middleware`:
+Beyond deferred props, Inertia provides prop types that control when each prop is evaluated and how the client updates it during partial reloads, such as `router.reload({ only: ['posts'] })` when a user changes a filter:
 
-```go
-m.Web.Append(inertia.Middleware{
-	Share:               share,
-	ErrorPage:           "Error",
-	PreserveBigIntegers: true,
-})
-```
+| Prop | Behavior |
+| --- | --- |
+| `inertia.Lazy(fn)` | Evaluated only when the response includes the prop. A plain function in `inertia.Props` is lazy, too. |
+| `inertia.Optional(fn)` | Sent only when a partial reload explicitly requests it. |
+| `inertia.Always(value)` | Included in every response, even partial reloads that didn't ask for it. |
+| `inertia.Merge(value)` | Appended to the existing prop value on the client, such as in "load more" lists. Chain `.Prepend()` to put new items first, `.MatchOn("id")` to replace items the page already has, or `.AppendAt("data")` to merge only the list inside a [paginator](pagination.md). `inertia.DeepMerge(value)` merges at every depth. |
+| `inertia.Once(value)` | Resolved once and cached on the client. Chain `.Until(t)` to expire it at a `time.Time`. |
+| `inertia.Scroll(fn)` | Wraps a [paginator](pagination.md#infinite-scroll) for Inertia's `<InfiniteScroll>` component. |
 
-Laravel then sends each integer beyond that range in the props and flash data in a form that Inertia's client turns into a [`BigInt`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt), so type the prop as `bigint` in your component. Other integers stay numbers. To keep the integers of one page exact, call `inertia.PreserveBigIntegers(r)` in its handler instead.
+You may combine these with method calls, so `inertia.Defer(fn).Merge()` is a deferred prop that merges.
 
 <a name="shared-data"></a>
 ## Shared data
 
-Some data belongs on every page, such as the logged-in user in your navigation bar. Instead of passing it from every handler, return it from the `Share` function of `inertia.Middleware`, and every page receives it along with its own props. In new applications, the `share` function in [`bootstrap/app.go`](#the-inertia-middleware) shares the application's name and the [logged-in user](authentication.md#retrieving-the-logged-in-user), which is `null` for a guest. A page's own prop replaces a shared prop of the same name. If `Share` returns an error, the request fails, as it would for an error from your handler.
+Some data belongs on every page, such as the logged-in user shown in your navigation bar. Rather than passing it from every handler, return it from the `Share` function of `inertia.Middleware` so every page receives it alongside its own props. `Share` returns an error as well as the props, so it may query the database, and an error it returns fails the request as an error from your handler would. A page's own prop replaces a shared prop of the same name. Keep shared data lean, since every Inertia response carries it.
 
-Every response carries the shared props, so share only what most pages use. `Share` runs on every request, before your handler. If your handler changes a shared value, such as the number of items in a cart kept in the session, or the value is expensive to compute, make the prop a function. Laravel runs the function when the page renders, after your handler returns:
+To share the logged-in user, call [`models.CurrentUser`](authentication.md#retrieving-the-logged-in-user), as the `share` function in [`bootstrap/app.go`](#the-inertia-middleware) does. Pages receive `null` for guests:
+
+```go
+func share(r *web.Request) (inertia.Props, error) {
+	return inertia.Props{
+		"name":      config.From(r).App.Name,
+		"auth.user": models.CurrentUser(r),
+	}, nil
+}
+```
+
+`Share` runs on every request before your handler. If a shared prop is expensive to compute or may be modified by your handler, such as a shopping cart count stored in the session, wrap it in [`inertia.Lazy`](#lazy-deferred-and-other-props) so Inertia evaluates it when the page renders, after your handler returns:
 
 ```go
 package bootstrap
@@ -381,7 +404,6 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/inertia"
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/web"
 
 	"app/models"
@@ -400,12 +422,35 @@ func share(r *web.Request) (inertia.Props, error) {
 }
 ```
 
-Because `Share` runs before your handler, redirect after a login or logout, so the next page shares the new user.
+Because `Share` reads the authenticated user before your handler runs, always redirect after logging a user in or out so the next page receives the updated user.
+
+<a name="links-and-prefetching"></a>
+## Links and prefetching
+
+To navigate between pages without triggering a full browser reload, use Inertia's `<Link>` component in place of standard `<a>` tags:
+
+```tsx
+import { Link } from '@inertiajs/react';
+
+export default function Navigation() {
+    return (
+        <nav>
+            <Link href="/dashboard">Dashboard</Link>
+            <Link href="/posts">Posts</Link>
+            <Link href="/logout" method="post" as="button">
+                Log out
+            </Link>
+        </nav>
+    );
+}
+```
+
+When a link uses a method other than `GET`, such as `POST` or `DELETE`, pass `as="button"` so Inertia renders a `<button>` element instead of an anchor tag.
 
 <a name="prefetching"></a>
-## Prefetching
+### Prefetching
 
-Inertia's `<Link>` component can load the next page's data before the visitor clicks, so the page appears at once. Add `prefetch` to a link, and the client loads the page when the visitor hovers over the link, then keeps the response for a short time:
+To make navigation feel instantaneous, add the `prefetch` prop to any `<Link>`. By default, Inertia prefetches the destination page's data when the user hovers over the link for more than 75 milliseconds, and caches the response briefly so clicking the link renders immediately:
 
 ```tsx
 import { Link } from '@inertiajs/react';
@@ -415,39 +460,50 @@ import { Link } from '@inertiajs/react';
 </Link>
 ```
 
-A visitor may hover over a link without ever following it, so a prefetch shouldn't count as a visit. If your handler does something on each visit, such as counting the page's views, skip it when `r.IsPrefetch()` reports that the request is a prefetch:
+To prefetch a page as soon as the link mounts rather than waiting for hover, pass `prefetch="mount"`. You may also customize how long the prefetched response is cached with `cacheFor`:
 
-```go
-func Show(r *web.Request) *web.Response {
-	// Load the post...
-
-	if !r.IsPrefetch() {
-		// Count the view...
-	}
-
-	return inertia.Render("Posts/Show", inertia.Props{"post": post})
-}
+```tsx
+<Link href="/dashboard" prefetch="mount" cacheFor="1m">
+    Dashboard
+</Link>
 ```
 
-To learn more about prefetching on mount and how long the client keeps a prefetched page, check out the [Inertia prefetching documentation](https://inertiajs.com/docs/v3/data-props/prefetching).
+Because a user might hover over a link without clicking it, you can check [`r.IsPrefetch()`](requests.md#content-negotiation) in your handler to skip side effects such as incrementing a page view counter:
+
+```go
+if !r.IsPrefetch() {
+	// Count the view...
+}
+```
 
 <a name="forms"></a>
 ## Forms
 
-Inertia's `<Form>` component and `useForm` hook submit to your handlers as ordinary HTTP requests. Your handler validates the input, saves it, and redirects, and Inertia's client shows the next page without a full page load. For example, this page posts a new post to `/posts`, and shows each field's error next to it:
+Inertia's `<Form>` component and `useForm` hook submit standard HTTP requests to your Laravel handlers without triggering a full browser reload. Your handler validates the input, saves the data, and returns a redirect, and Inertia updates the page or displays the validation errors.
+
+For most forms, Inertia's `<Form>` component works like a standard HTML `<form>` while exposing `errors`, `processing`, and other state through a render prop:
 
 ```tsx
 import { Form } from '@inertiajs/react';
 
-export default function Create() {
+export default function CreatePost() {
     return (
         <Form action="/posts" method="post">
             {({ errors, processing }) => (
                 <>
-                    <input name="title" />
-                    {errors.title && <p>{errors.title}</p>}
+                    <div>
+                        <input type="text" name="title" placeholder="Title" />
+                        {errors.title && <p>{errors.title}</p>}
+                    </div>
 
-                    <button type="submit" disabled={processing}>Publish</button>
+                    <div>
+                        <textarea name="body" placeholder="Write your post..." />
+                        {errors.body && <p>{errors.body}</p>}
+                    </div>
+
+                    <button type="submit" disabled={processing}>
+                        {processing ? "Publishing..." : "Publish"}
+                    </button>
                 </>
             )}
         </Form>
@@ -455,27 +511,117 @@ export default function Create() {
 }
 ```
 
-To learn more about file uploads, resetting fields, and other options on the client, check out the [Inertia forms documentation](https://inertiajs.com/docs/v3/the-basics/forms).
+When you need programmatic control over form state, such as modifying fields dynamically or resetting values after submission, use the `useForm` hook instead:
+
+```tsx
+import { useForm } from '@inertiajs/react';
+
+export default function CreatePost() {
+    const { data, setData, post, processing, errors } = useForm({
+        title: "",
+        body: "",
+    });
+
+    function submit(event: React.FormEvent) {
+        event.preventDefault();
+        post("/posts");
+    }
+
+    return (
+        <form onSubmit={submit}>
+            <div>
+                <input
+                    type="text"
+                    value={data.title}
+                    onChange={(event) => setData("title", event.target.value)}
+                />
+                {errors.title && <p>{errors.title}</p>}
+            </div>
+
+            <div>
+                <textarea
+                    value={data.body}
+                    onChange={(event) => setData("body", event.target.value)}
+                />
+                {errors.body && <p>{errors.body}</p>}
+            </div>
+
+            <button type="submit" disabled={processing}>
+                Publish
+            </button>
+        </form>
+    );
+}
+```
+
+On the server, your handler validates the submission with `r.Validate`, saves the record, and returns a redirect:
+
+```go
+package posts
+
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+type StorePost struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+func (StorePost) Authorize(r *web.Request) error {
+	return auth.Authenticated(r)
+}
+
+func (StorePost) Rules() validation.Rules {
+	return validation.Rules{
+		"title": {rule.Required, rule.Max(255)},
+		"body":  {rule.Required},
+	}
+}
+
+func Store(r *web.Request) *web.Response {
+	var form StorePost
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	post := models.Post{UserID: models.CurrentUser(r).ID, Title: form.Title, Body: form.Body}
+	if err := model.Create(r, &post); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.RedirectRoute("posts.show", "post", post.ID)
+}
+```
+
+If validation fails, Laravel redirects back and populates `errors` on the page, so `<Form>` and `useForm` display each field's error right away while keeping the user's input intact.
+
+> [!NOTE]
+> To learn more about file uploads, resetting fields, dirty state, and other client-side form options, check out the [Inertia forms documentation](https://inertiajs.com/docs/v3/the-basics/forms).
 
 <a name="validation-errors"></a>
 ### Validation errors
 
-Validate a form with [`r.Validate`](validation.md). When validation fails, Laravel redirects the visitor back, and the errors arrive in the page's `errors` prop, where Inertia's form helpers read them. Each field has its first message, such as `{"title": "The title field is required."}`.
+Validate form submissions with [`r.Validate`](validation.md), and pass its error to `web.Fail`. When validation fails, Laravel redirects back and populates the page's `errors` prop with each field's first message, such as `{"title": "The title field is required."}`, so Inertia's form helpers display each field's error.
 
-If your form shows every problem with a field at once, such as each rule a new password breaks, set `AllErrors` on `inertia.Middleware`. Each field then has a list of its messages, such as `{"password": ["The password field must be at least 12 characters.", "The password field must contain at least one number."]}`, so type `errors` as lists of strings on the page.
+If your form shows every problem with a field at once, such as each rule a new password breaks, set `AllErrors: true` on `inertia.Middleware`. Each field then holds a list of its messages, so type `errors` as lists of strings on the page.
 
-Sometimes your handler finds an error that the rules didn't catch, such as a name that's already taken. Return [`web.Invalid`](validation.md#adding-errors-after-validation) with the field and its message, and Laravel redirects back with that error in the `errors` prop:
+If your handler detects an error that validation rules didn't catch, such as a name that is already taken, return [`web.Invalid`](validation.md#adding-errors-after-validation) with the field and its message. Laravel redirects back and populates the `errors` prop:
 
 ```go
 return web.Invalid("name", "This name is already in use.")
 ```
 
-If a page has several forms, you may validate one into a named bag with `r.ValidateIn("login", &form)`. Its errors then arrive under that name, such as `errors.login.email`. A form that sets Inertia's `errorBag` option gets its errors under that name, too.
-
 <a name="flash-data"></a>
 ### Flash data
 
-After a form saves, you'll often want to tell the visitor that the save worked, such as with a toast or a banner. Flash the message with `inertia.Flash`, which works like [session flash data](session.md#flash-data). The next page receives the message in its `flash` field rather than its props, so the message doesn't come back when the visitor returns to the page through their browser history:
+After saving a form, you'll often want to show a toast or confirmation banner on the next page. Call `inertia.Flash`, which works like [session flash data](session.md#flash-data) but delivers the value in the page's `flash` field rather than its props, so the message doesn't reappear when the user navigates with their browser's back button:
 
 ```go
 func Store(r *web.Request) *web.Response {
@@ -487,7 +633,15 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-The value may be anything that encodes to JSON. To flash data to the page you're rendering rather than the next one, call `inertia.Flash` before `inertia.Render`. On the page, read the value from `usePage().flash`:
+The flashed value may be anything that encodes to JSON. To flash data onto a page you are rendering directly, call `inertia.Flash` before `inertia.Render`:
+
+```go
+inertia.Flash(r, "toast", "Welcome back!")
+
+return inertia.Render("Users/Index", inertia.Props{"users": users})
+```
+
+On the frontend, read flashed values from `usePage().flash`:
 
 ```tsx
 import { usePage } from '@inertiajs/react';
@@ -507,9 +661,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 <a name="redirects"></a>
 ### Redirects
 
-Redirect with [`web.Redirect`](responses.md#redirects), as you would from any handler. After a `PUT`, `PATCH`, or `DELETE` request, `inertia.Middleware` turns a `302` into a `303`, so the browser follows the redirect with a `GET` request.
+Redirect from Inertia handlers using [`web.Redirect`](responses.md#redirects) as usual. After a `PUT`, `PATCH`, or `DELETE` request, `inertia.Middleware` converts `302` redirects into `303` so the browser follows the redirect with a `GET` request.
 
-An Inertia visit can't follow a redirect to another site, though. To send the visitor to an external URL, such as a payment page, or to force a full page load, return `inertia.Location` from your handler:
+Because an Inertia visit can't follow a redirect to another domain, return `inertia.Location` when redirecting to an external URL, such as a Stripe checkout page, or when you want to force a full page reload:
 
 ```go
 func Billing(r *web.Request) *web.Response {
@@ -517,119 +671,48 @@ func Billing(r *web.Request) *web.Response {
 }
 ```
 
-A browser doesn't send a URL's fragment to the server, so a redirect loses it. When a visitor follows a link to `/articles/old-slug#install` and your handler redirects to the article's new address, they land at the top of the page. To keep the fragment, call `inertia.PreserveFragment` before you redirect, and the client carries `#install` over to the redirect's URL, `/articles/new-slug#install`:
+<a name="polling"></a>
+## Polling
 
-```go
-func OldArticle(r *web.Request) *web.Response {
-	inertia.PreserveFragment(r)
+When a page needs to stay up to date on a regular interval without setting up WebSockets, use Inertia's `usePoll` hook. Pass the polling interval in milliseconds, and Inertia reloads the page on that schedule and stops polling when the component unmounts:
 
-	return web.Redirect("/articles/new-slug")
+```tsx
+import { usePoll } from '@inertiajs/react';
+
+export default function Dashboard({ stats }: { stats: Stats }) {
+    usePoll(5000);
+
+    return <div>Active users: {stats.activeUsers}</div>;
 }
 ```
 
-Like `inertia.Flash`, `inertia.PreserveFragment` needs a session, so call it only on routes in the `web` middleware group.
+To refresh only specific props on each poll, pass partial reload options as the second argument. You may also destructure `start` and `stop` to control polling manually:
 
-<a name="error-pages"></a>
-## Error pages
+```tsx
+import { usePoll } from '@inertiajs/react';
 
-When a page fails, or a visitor follows a link to a page that doesn't exist, you want the error page to keep your application's layout. Name a page component in the `ErrorPage` field of `inertia.Middleware`, as new applications do with `ErrorPage: "Error"` in [`bootstrap/app.go`](#the-inertia-middleware). Errors then render as that Inertia page, from `resources/js/pages/Error.tsx`.
+export default function Notifications({ notifications }: { notifications: Notification[] }) {
+    const { start, stop } = usePoll(
+        5000,
+        { only: ["notifications"] },
+        { autoStart: false },
+    );
 
-The `Error` component receives an `exception` prop that holds the error's `status` and its `message` for the visitor, such as `{"status": 404, "message": "Not Found"}`, along with your shared props. Requests that expect JSON still get JSON, and server errors in [debug mode](errors.md#debug-mode) still show the debug page.
-
-On routes that run `inertia.Middleware`, the error page replaces your [error views](views.md#error-pages). A URL that matches no route doesn't run any route middleware, so new applications end `routes/web.go` with a [fallback route](routing.md#fallback-routes) that returns a `404`. "Not found" pages then render as the error page too:
-
-```go
-route.Fallback(func(*web.Request) *web.Response {
-	return web.Abort(http.StatusNotFound)
-})
-```
-
-<a name="rendering-an-error-as-a-page"></a>
-### Rendering an error as a page
-
-Sometimes one kind of error deserves a page of its own, such as a declined card with a link to update the card. Give the error type a [`Respond` method](errors.md#errors-that-build-their-own-response) that renders the page. Laravel sends the response that `Respond` builds instead of your `Error` component:
-
-```go
-type CardDeclined struct {
-	Code string
-}
-
-func (e *CardDeclined) Error() string {
-	return "Your card was declined."
-}
-
-func (e *CardDeclined) Respond(r *web.Request) *web.Response {
-	return inertia.Render("Billing/CardDeclined", inertia.Props{"code": e.Code}).
-		WithStatus(http.StatusPaymentRequired)
+    return (
+        <div>
+            <button onClick={start}>Start polling</button>
+            <button onClick={stop}>Stop polling</button>
+        </div>
+    );
 }
 ```
-
-<a name="expired-pages"></a>
-### Expired pages
-
-A request that fails [CSRF protection](csrf.md#how-laravel-protects-your-application) gets a `419 Page Expired` response. Modern browsers on HTTPS pass its origin check, but on plain HTTP, a visitor whose session expires while a form is open gets a `419`. CSRF protection runs before `inertia.Middleware`, so the response is Laravel's error page rather than your `Error` component, and Inertia's client shows it in a modal over the form.
-
-For a better experience, send the visitor back to the form with a message. Write a function like `finishError` below, and set it as the [`Respond` function](errors.md#adjusting-every-error-response) of the `Errors` option in `bootstrap/app.go`, as in `Errors: web.Errors{Respond: finishError}`:
-
-```go
-func finishError(r *web.Request, res *web.Response, err error) *web.Response {
-	if res.Status == 419 && r.Header.Get("X-Inertia") != "" {
-		return web.Back().
-			WithStatus(http.StatusSeeOther).
-			With("status", "The page expired. Please try again.")
-	}
-
-	return res
-}
-```
-
-Keep both the `X-Inertia` check and the `303`:
-
-- Checking the `X-Inertia` header limits the redirect to Inertia visits. A JSON client still gets the `419` with its message, and a form that another site submits still gets the error page rather than a redirect back to that site.
-- The `303` makes the browser follow the redirect with a `GET` request. `inertia.Middleware` turns a `302` into a `303` after a `PUT`, `PATCH`, or `DELETE` request, but CSRF protection runs before `inertia.Middleware` does. With a `302`, the browser would repeat a `PATCH` against the previous page.
-
-The message is [session flash data](session.md#flash-data) rather than Inertia flash data, because `inertia.Flash` also needs `inertia.Middleware` to have run. Share the message from your `share` function so the page can show it:
-
-```go
-func share(r *web.Request) (inertia.Props, error) {
-	return inertia.Props{
-		// The application's name and user...
-		"status": r.Session().Get("status"),
-	}, nil
-}
-```
-
-<a name="history-encryption"></a>
-## History encryption
-
-Inertia keeps each page's props in the browser's history, so the back button can show a page without a request. After a visitor logs out, though, someone pressing the back button could still see the private pages they visited. To prevent that, turn on history encryption in `inertia.Middleware` in `bootstrap/app.go`:
-
-```go
-m.Web.Append(inertia.Middleware{
-	Share:          share,
-	ErrorPage:      "Error",
-	EncryptHistory: true,
-})
-```
-
-Then call `inertia.ClearHistory(r)` in the handler that [logs the visitor out](authentication.md#logging-out). The next page tells the client to discard its encryption key, so the back button can no longer restore the encrypted pages.
-
-If you'd rather encrypt only some pages, such as billing pages, leave `EncryptHistory` off and call `inertia.EncryptHistory(r)` in those pages' handlers:
-
-```go
-inertia.EncryptHistory(r)
-
-return inertia.Render("Billing/Invoices", inertia.Props{"invoices": invoices})
-```
-
-The client encrypts with the browser's Web Crypto API, which works only on HTTPS sites and `localhost`.
 
 <a name="live-props"></a>
 ## Live props
 
-Some pages show values that change while the user looks at them, such as an order's status or an unread notification count. A live prop reloads when the page receives one of its [broadcast events](broadcasting.md). The client reloads the prop with a partial reload, so the page gets whatever your handler returns at that moment.
+Some pages display values that change while the user is viewing them, such as an order's status or an unread notification count. A live prop refreshes whenever the page receives a matching [broadcast event](broadcasting.md). By default, Inertia's client triggers a partial reload for that prop so it receives the latest value from your handler.
 
-To make a prop live, pass the event to its `Live` method. The prop listens for the event on each channel the event's `BroadcastOn` returns:
+To make a prop live, pass the event to its `Live` method. The prop listens on every channel that the event's `BroadcastOn` returns:
 
 ```go
 package orders
@@ -668,18 +751,18 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-In your application, `OrderUpdated` would live in your `app/events` package with your other events. `Live` only reads the event's channels and its name, and doesn't broadcast the event. To reload a prop on several events, pass each event to `Live`. Every prop type has the `Live` method, as in `inertia.Defer(fn).Live(event)`, and `inertia.Live(value, event)` makes a plain value live. A prop that merges can't be live.
+In your application, `OrderUpdated` would live in your `events` package with your other events, as the later examples on this page assume. `Live` only reads the event's channels and name, and doesn't broadcast the event. To refresh a prop in response to several events, pass each event to `Live`. Live props may also be `Defer`, `Optional`, `Once`, or `Always`, and `inertia.Live(value, event)` makes a plain value live, though merging props can't be live.
 
 <a name="set-up-the-client"></a>
 ### Set up the client
 
-Live props need Inertia's client 3.11 or later, and a transport passed to the `live` option of `createInertiaApp`. First, update the client:
+Live props require Inertia's frontend client `3.11` or later and a transport passed to the `live` option of `createInertiaApp`. If your application uses an earlier client, update it first:
 
 ```shell
 npm install @inertiajs/react@^3.11.0 @inertiajs/vite@^3.11.0
 ```
 
-For Reverb, [install and configure Echo](broadcasting.md#installing-echo), then pass the `echo()` transport in `resources/js/app.tsx`:
+When using Reverb with React, [install and configure Echo](broadcasting.md#installing-echo), then pass the `echo()` transport in `resources/js/app.tsx`:
 
 ```js
 import { createInertiaApp } from '@inertiajs/react';
@@ -697,22 +780,22 @@ createInertiaApp({
 });
 ```
 
-The client subscribes and unsubscribes as the user navigates between pages. Private and presence channels need authorization. To learn more, check out the broadcasting guide's section on [authorizing subscriptions](broadcasting.md#authorizing-subscriptions).
+Inertia subscribes and unsubscribes as users navigate between pages. Private and presence channels require channel authorization. To learn more, check out the broadcasting guide's section on [authorizing subscriptions](broadcasting.md#authorizing-subscriptions).
 
 <a name="listen-on-one-channel"></a>
 ### Listen on one channel
 
-A live prop listens on every channel that its event broadcasts on. If `OrderUpdated` broadcasts on both `orders.42` and `orders`, the prop reloads when any order changes. To listen on one channel, pass the channel and the event to `LiveOn`. The event's zero value is enough, because `LiveOn` only reads the event's name:
+By default, a live prop listens on every channel its event broadcasts on. If `OrderUpdated` broadcasts on both `orders.42` and `orders`, the prop would refresh whenever any order changes. To listen on a single specific channel, pass the channel and the event to `LiveOn`. The event's zero value is enough, because `LiveOn` only reads the event's name:
 
 ```go
 "orders": inertia.Defer(model.Query[models.Order]().Latest("id").Get).
 	LiveOn(broadcast.Private("orders"), events.OrderUpdated{}),
 ```
 
-<a name="throttle-reloads"></a>
-### Throttle reloads
+<a name="throttle-refreshes"></a>
+### Throttle refreshes
 
-By default, the client reloads each live prop at most once a second. To change the interval for one prop, pass a length of time to `Throttle`. The client then reloads the prop once for all the events it receives in that time:
+By default, Inertia's client refreshes each live prop at most once per second. To change that interval for a specific prop, chain `.Throttle(...)` with a duration. The client coalesces the events it receives during the interval into a single refresh:
 
 ```go
 "orders": inertia.Defer(model.Query[models.Order]().Latest("id").Get).
@@ -723,7 +806,7 @@ By default, the client reloads each live prop at most once a second. To change t
 <a name="broadcast-new-values"></a>
 ### Broadcast new values
 
-By default, every page that listens for an event asks your server for the new value, so a dashboard open in a thousand tabs turns one event into a thousand requests. To avoid those requests, send the new values with the event. Give the event a `BroadcastProps` method that returns the new values by prop name:
+By default, every open tab listening for an event sends a partial reload request back to your server, which can create a spike of traffic if a dashboard is open in thousands of browsers at once. To push updated prop values directly inside the broadcast payload instead, give the event a `BroadcastProps` method that returns the new values, keyed by prop name:
 
 ```go
 type OrderUpdated struct {
@@ -740,19 +823,121 @@ func (e OrderUpdated) BroadcastProps() any {
 }
 ```
 
-The client writes each value into the page without a request, and replaces the prop's whole value. Key each value by the live prop's path, such as `order`, or `order.status` for a live prop nested under `order`. If the event carries no value for a listening prop, that prop reloads as usual. To learn more about the event's payload, check out the broadcasting guide's section on [Inertia live props](broadcasting.md#inertia-live-props).
+Inertia's client updates those props directly in the browser without making an extra HTTP request. A listening prop that the event carries no value for refreshes with a partial reload as usual. To learn more about the event's payload, check out the broadcasting guide's section on [Inertia live props](broadcasting.md#inertia-live-props).
 
-Inertia's client sends the page's socket ID with each of its requests. So when your handler broadcasts the event with [`broadcast.ToOthers`](broadcasting.md#only-to-others), the page that made the change doesn't reload.
+Inertia's client sends the page's socket ID on every request, so broadcasting the event with a context from [`broadcast.ToOthers`](broadcasting.md#only-to-others) skips refreshing the tab that triggered the change.
 
 > [!WARNING]
-> Every subscriber to a channel receives the same values. Broadcast only values that every subscriber may see, and let values that depend on the user reload with a request.
+> Every subscriber on a channel receives the exact same broadcast payload. Only broadcast prop values that every subscriber is allowed to see, and let per-user data refresh with a normal partial reload.
+
+<a name="error-pages"></a>
+## Error pages
+
+When an error occurs or a visitor requests a missing URL, you usually want the error page to match your application's layout. Name a page component in the `ErrorPage` field of `inertia.Middleware` to render errors with that Inertia component, as new applications do with `ErrorPage: "Error"` in [`bootstrap/app.go`](#the-inertia-middleware):
+
+```go
+m.Web.Append(inertia.Middleware{
+	Share:     share,
+	ErrorPage: "Error",
+})
+```
+
+Your `Error` component in `resources/js/pages/Error.tsx` receives an `exception` prop holding the error's `status` and `message`, such as `{"status": 404, "message": "Not Found"}`, along with your shared props. Requests that expect JSON still receive JSON, and server errors in [debug mode](errors.md#debug-mode) still display the debug page.
+
+On routes that run `inertia.Middleware`, this component replaces your HTML [error views](views.md#error-pages). Because an unmatched URL doesn't run route middleware, new applications end `routes/web.go` with a [fallback route](routing.md#fallback-routes) so `404` pages render through your Inertia `Error` component as well:
+
+```go
+route.Fallback(func(*web.Request) *web.Response {
+	return web.Abort(http.StatusNotFound)
+})
+```
+
+<a name="rendering-an-error-as-a-page"></a>
+### Rendering an error as a page
+
+To render a specific error type with a dedicated Inertia page, such as a declined-card page with a link to update billing details, give the error type a [`Respond` method](errors.md#errors-that-build-their-own-response) that renders the page. Laravel sends the response that `Respond` builds instead of rendering your `Error` component:
+
+```go
+type CardDeclined struct {
+	Code string
+}
+
+func (e *CardDeclined) Error() string {
+	return "Your card was declined."
+}
+
+func (e *CardDeclined) Respond(r *web.Request) *web.Response {
+	return inertia.Render("Billing/CardDeclined", inertia.Props{"code": e.Code}).
+		WithStatus(http.StatusPaymentRequired)
+}
+```
+
+<a name="expired-pages"></a>
+### Expired pages
+
+A request that fails [CSRF protection](csrf.md#how-laravel-protects-your-application) receives a `419 Page Expired` response. Modern browsers on HTTPS pass origin verification, but on plain HTTP or older browsers, a user whose session expired while a form was open gets a `419`. Because CSRF protection runs before `inertia.Middleware`, Laravel renders the built-in `419` page and Inertia's client displays it in a modal over the form.
+
+For a smoother experience, redirect the user back to their form with a notice. Write a function like `finishError` below, and set it as the [`Respond` function](errors.md#adjusting-every-error-response) of the `Errors` option in `bootstrap/app.go`, as in `Errors: web.Errors{Respond: finishError}`:
+
+```go
+func finishError(r *web.Request, res *web.Response, err error) *web.Response {
+	if res.Status == 419 && r.Header.Get("X-Inertia") != "" {
+		return web.Back().
+			WithStatus(http.StatusSeeOther).
+			With("status", "The page expired. Please try again.")
+	}
+
+	return res
+}
+```
+
+Keep both the `X-Inertia` header check and the `303` status code:
+
+- Checking `X-Inertia` limits the redirect to Inertia visits, so JSON clients still receive a `419` JSON response and cross-site form submissions still receive an error page.
+- Returning `303` instructs the browser to follow the redirect with a `GET` request. Because `inertia.Middleware` hasn't run yet, Laravel hasn't converted `302` to `303` for `PUT`, `PATCH`, or `DELETE` requests, and a `302` would repeat the original request method.
+
+Notice that the redirect uses [session flash data](session.md#flash-data) (`With`) rather than `inertia.Flash`, because `inertia.Middleware` hasn't run yet. Share that key from your `share` function so your frontend can display it:
+
+```go
+func share(r *web.Request) (inertia.Props, error) {
+	return inertia.Props{
+		// The application's name and user...
+		"status": r.Session().Get("status"),
+	}, nil
+}
+```
+
+<a name="history-encryption"></a>
+## History encryption
+
+Inertia caches each page's props in the browser's history state so the back button can restore previous pages instantly without a server request. After a user logs out, however, someone pressing the back button could still see private pages from their session. To prevent this, set `EncryptHistory` on `inertia.Middleware` in `bootstrap/app.go`:
+
+```go
+m.Web.Append(inertia.Middleware{
+	Share:          share,
+	ErrorPage:      "Error",
+	EncryptHistory: true,
+})
+```
+
+Then call `inertia.ClearHistory(r)` in the handler that [logs the user out](authentication.md#logging-out). Inertia discards its encryption key so the browser's back button can no longer decrypt previously visited pages.
+
+If you only want to encrypt specific pages, such as billing pages, leave `EncryptHistory` off and call `inertia.EncryptHistory(r)` in those pages' handlers:
+
+```go
+inertia.EncryptHistory(r)
+
+return inertia.Render("Billing/Invoices", inertia.Props{"invoices": invoices})
+```
+
+History encryption relies on the browser's Web Crypto API, which is available only over HTTPS and on `localhost`.
 
 <a name="asset-versioning"></a>
 ## Asset versioning
 
-When you deploy new assets, visitors who already have your application open are still running the old JavaScript. Inertia notices the new asset version on their next visit and reloads the page, so they pick up the new assets. By default, the asset version is a hash of your Vite build's manifest, so each build gets a new version, and most applications don't need to change it.
+When you deploy new frontend assets, users with your application already open are still running older JavaScript. Inertia detects a version mismatch on their next visit and performs a full page reload so they pick up the new assets.
 
-If you'd like to use a version of your own, such as your release's Git commit, return it from the `Version` function of `inertia.Middleware`:
+By default, Laravel computes the asset version by hashing your Vite build manifest, so most applications don't need to change it. If you'd like to supply your own asset version, such as your release's Git commit, return it from the `Version` function of `inertia.Middleware`:
 
 ```go
 m.Web.Append(inertia.Middleware{
@@ -765,45 +950,25 @@ m.Web.Append(inertia.Middleware{
 <a name="server-side-rendering"></a>
 ## Server-side rendering
 
-Without server-side rendering, a first visit gets an empty page until the browser has downloaded and run your JavaScript. Server-side rendering (SSR) renders the first visit on the server, so browsers and search engines receive the complete HTML. SSR is off by default. To turn it on, set `INERTIA_SSR` in your `.env` file:
+Without server-side rendering, a visitor's initial page load receives an empty root container until the browser downloads and executes your JavaScript bundle. Server-side rendering (SSR) renders that initial HTML on the server so browsers and search engines receive the complete markup immediately.
+
+SSR is disabled by default. Enable it in `.env`:
 
 ```ini
 INERTIA_SSR=true
 ```
 
-While `npm run dev` runs, Vite renders your pages. In production, build the SSR bundle with `npm run build:ssr`, and run the SSR server alongside your application with `node bootstrap/ssr/app.js`. Laravel sends each page to the SSR server at `http://127.0.0.1:13714`. If your SSR server runs elsewhere, set `INERTIA_SSR_URL` to its address.
+During local development, Vite renders your pages on demand while `npm run dev` runs. In production, build the SSR bundle with `npm run build:ssr` and run the SSR server alongside your application with `node bootstrap/ssr/app.js`. Laravel sends each page to the SSR server at `http://127.0.0.1:13714`. If your SSR server runs elsewhere, set `INERTIA_SSR_URL` to its address.
 
-The SSR server's port is part of the bundle, so `node bootstrap/ssr/app.js` doesn't read a `--port` flag or a `PORT` variable. To run it on another port, such as for a second application on the same machine, give the Inertia plugin the port in `vite.config.ts` and build the bundle again:
-
-```ts
-inertia({ ssr: { port: 13715 } }),
-```
-
-Then set `INERTIA_SSR_URL` to the same port:
-
-```ini
-INERTIA_SSR_URL=http://127.0.0.1:13715
-```
-
-If the SSR server is down or fails to render a page, Laravel logs the failure and the page renders in the browser instead.
-
-Some pages can't render on the server, such as a map that reads the browser's `window` as it renders. To render one page in the browser alone, call `inertia.WithoutSSR(r)` in its handler:
-
-```go
-func Map(r *web.Request) *web.Response {
-	inertia.WithoutSSR(r)
-
-	return inertia.Render("Stores/Map", inertia.Props{})
-}
-```
+If the SSR server is unreachable or a page fails to render, Laravel logs the failure and falls back to normal client-side rendering.
 
 > [!NOTE]
-> If you deploy to [Laravel Cloud](https://laravel.com/cloud), Cloud can build and run your SSR server for you.
+> If you deploy to [Laravel Cloud](https://laravel.com/cloud), Cloud can build and run your Inertia SSR server for you with no extra server management.
 
 <a name="testing-pages"></a>
 ## Testing pages
 
-In your [HTTP tests](testing.md), use `AssertInertia` to check which page a response rendered, and `AssertProp` to check its props:
+In your [HTTP tests](testing.md), call `AssertInertia` on a test response to assert against the rendered page component, and `AssertProp` to assert against its props:
 
 ```go
 package feature_test
@@ -830,21 +995,18 @@ func TestTheUserPageShowsTheUser(t *testing.T) {
 }
 ```
 
-Prop paths use "dot" notation, such as `user.name` or `users.0.name`. `AssertProp` compares the prop with the JSON that your expected value encodes to, so you may pass a struct, a map, or a slice. `AssertInertia` also checks that the component has a file in `resources/js/pages`, such as `Users/Show.tsx`, so a misspelled component name fails the test.
+Prop paths support "dot" notation, such as `user.name` or `users.0.name`. `AssertProp` compares the prop with the JSON your expected value encodes to, so you may pass a struct, a map, or a slice. `AssertInertia` also verifies that a matching page file exists in `resources/js/pages`, so a misspelled component name fails the test.
 
-These are the assertions you'll use most:
-
-| Assertion | What it checks |
+| Assertion | Asserts |
 | --- | --- |
 | `AssertInertia(component)` | The page's component. |
-| `AssertProp(path, want)` | A prop's value. |
-| `AssertPropMissing(path)` | That the page doesn't have the prop. |
+| `AssertProp(path, want)`, `AssertPropMissing(path)` | A prop's value, or that the page doesn't have the prop. |
 | `AssertDeferred(props...)` | That the page loads each prop after it renders. |
-| `AssertFlash(path, want)` | The page's [flash data](#flash-data), such as `AssertFlash("toast", "User created!")`. |
-| `AssertInertiaMatches(check)` | The props, with the [fluent JSON assertions](testing.md#fluent-json-assertions). |
+| `AssertFlash(path, want)` | The page's [flash data](#flash-data). |
+| `AssertInertiaMatches(check)` | The props, with the [fluent JSON assertions](testing.md#fluent-json-assertions), as [Scoping assertions](#scoping-assertions) shows below. |
 | `AssertTitle(text)`, `AssertMeta(name, content)` | The page's [head metadata](head.md#testing-the-head). |
 
-Sometimes a test needs a prop's value for its next step, such as an invite link to follow. Decode the prop into a variable with `Prop`, which takes a pointer as `json.Unmarshal` does:
+Sometimes a test needs a prop's value for its next step, such as an invite link to follow. Decode the prop into a variable with `Prop`, which takes a pointer as `json.Unmarshal` does. `Flash` decodes the page's [flash data](#flash-data) into a variable as `Prop` does for props, such as a new API token that the page shows only once:
 
 ```go
 var link string
@@ -853,40 +1015,39 @@ client.Get("/events/7").AssertOK().Prop("inviteLink", &link)
 client.Get(link).AssertOK()
 ```
 
-`Flash` decodes the page's [flash data](#flash-data) into a variable, as `Prop` does for props. You'll use it for a value that the page shows only once, such as a new API token:
+<a name="scoping-assertions"></a>
+### Scoping assertions
+
+To assert on nested props, pass a function to `AssertInertiaMatches`, and scope into a nested object with `Scope`. Paths inside the function are relative to the scoped prop. Use `First` to scope into the first item of a list, and `Each` to assert on every item in a list:
 
 ```go
-var token string
-client.Post("/profile/token", nil).Flash("token", &token)
-
-client.WithHeader("Authorization", "Bearer "+token).GetJSON("/api/me").AssertOK()
-```
-
-A test can also catch a field you didn't mean to send, such as a user's email address on a public list. `AssertInertiaMatches` runs the [fluent JSON assertions](testing.md#fluent-json-assertions) on the props. Inside `Scope`, `First`, and `Each`, your function must check every key of the scoped prop, or call `Etc` to allow the rest:
-
-```go
-client.Get("/users").AssertInertia("Users/Index").AssertInertiaMatches(func(props *webtest.JSON) {
-	props.Count("users", 3).
-		First("users", func(user *webtest.JSON) { user.Equals("name", "Taylor").Missing("password").Etc() })
+client.Get("/posts").AssertInertia("Posts/Index").AssertInertiaMatches(func(props *webtest.JSON) {
+	props.Count("posts", 2).
+		First("posts", func(post *webtest.JSON) {
+			post.Equals("title", "Hello").
+				Where("views", func(views int) bool { return views > 10 }).
+				Scope("author", func(author *webtest.JSON) { author.Equals("name", "Taylor").Etc() })
+		}).
+		Each("posts", func(post *webtest.JSON) { post.Has("id").Missing("author.email").Etc() })
 })
 ```
 
-At the top level, you may leave props unchecked, such as `errors` and the props that every page shares.
+A scoped function fails if any prop inside the scoped object goes unasserted, catching unexpected props that slip onto a page, such as a user's email address on a public list. Call `Etc` at the end of a scope when you want to allow remaining props without asserting on each of them. At the top level, you may leave props unchecked, such as `errors` and the props that every page shares.
 
 <a name="testing-partial-reloads"></a>
 ### Testing partial reloads
 
-To test the props that a [partial reload](#lazy-deferred-and-other-props) receives, reload the page you asserted on. `ReloadOnly` asks for only the given props, as `router.reload({ only: [...] })` does in the browser. `ReloadExcept` asks for every prop except the given ones, and `Reload` reloads the whole page. Each reload sends the test client's cookies and logged-in user, and returns the reloaded page's response:
+To test how a page behaves during a [partial reload](#lazy-deferred-and-other-props), reload the asserted page directly. `ReloadOnly` requests only the specified props, matching `router.reload({ only: [...] })`, `ReloadExcept` requests every prop except the listed ones, and `Reload` reloads the entire page. Each reload sends the test client's cookies and logged-in user:
 
 ```go
-page := client.Get("/dashboard").AssertPropMissing("stats")
+page := client.Get("/posts/1").AssertPropMissing("reviews")
 
-page.ReloadOnly("stats").AssertProp("stats.visits", 120)
+page.ReloadOnly("reviews").AssertProp("reviews.0.rating", 5)
 
-page.ReloadExcept("stats").AssertProp("user.name", "Taylor").AssertPropMissing("stats")
+page.ReloadExcept("reviews").AssertProp("post.id", 1).AssertPropMissing("reviews")
 ```
 
-To load a page's [deferred props](#lazy-deferred-and-other-props) as the browser does after the first render, call `LoadDeferredProps`. To load only the props in some groups, call `LoadDeferredGroups` with the groups' names:
+To simulate the browser fetching [deferred props](#deferred-props) after the initial render, call `LoadDeferredProps`, or call `LoadDeferredGroups` to load only specific deferred groups:
 
 ```go
 page := client.Get("/dashboard").AssertDeferred("stats").AssertPropMissing("stats")
