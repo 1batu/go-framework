@@ -138,10 +138,10 @@ func signURL(ctx context.Context, token, value string, options []URLOption) (str
 // [Accept] returns.
 type Accepted[T any] struct {
 	// Value is the URL's value, or the webhook's body.
-	Value T
+	Value T `json:"value"`
 	// Outcome is what the resume did: [ResumeKept] when no run was waiting,
 	// such as when someone clicks a link a second time.
-	Outcome Resumed
+	Outcome Resumed `json:"outcome"`
 }
 
 // Accept resumes the runs that wait for a resume URL's token, in the
