@@ -118,14 +118,19 @@ func (e *StatusError) Error() string {
 	return message
 }
 
-// Permanent reports whether sending the request again can't succeed: a 4xx
-// status other than 408, 409, and 429, which mean a timeout, a conflict,
-// and a rate limit. A queued email, text message, or notification whose
-// sending fails with it isn't tried again, such as a custom channel's post
-// to a webhook that no longer exists.
+// Permanent reports whether sending the request again can't succeed, as
+// [PermanentStatus] decides from the response's status. A queued email,
+// text message, or notification whose sending fails with it isn't tried
+// again, such as a custom channel's post to a webhook that no longer
+// exists.
 func (e *StatusError) Permanent() bool {
-	status := e.Response.Status
+	return PermanentStatus(e.Response.Status)
+}
 
+// PermanentStatus reports whether a request that got this status can't
+// succeed when it's sent again: a 4xx status other than 408, 409, and 429,
+// which mean a timeout, a conflict, and a rate limit.
+func PermanentStatus(status int) bool {
 	return status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusConflict && status != http.StatusTooManyRequests
 }
 
