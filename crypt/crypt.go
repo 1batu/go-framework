@@ -274,6 +274,13 @@ func Decrypt(ctx context.Context, payload string, dst any) error {
 	return e.Decrypt(payload, dst)
 }
 
+// From returns the encrypter of the application that ctx carries. It fails
+// with [ErrMissingKey] when the application has no APP_KEY, and panics when
+// ctx doesn't carry the application.
+func From(ctx context.Context) (*Encrypter, error) {
+	return encrypter(ctx, "crypt.From")
+}
+
 // encrypter returns the encrypter of the application that ctx carries.
 // function names the exported function that needed it, for the panic.
 func encrypter(ctx context.Context, function string) (*Encrypter, error) {
