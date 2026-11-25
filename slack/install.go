@@ -61,7 +61,7 @@ func AuthorizeURL(ctx context.Context, state string, scopes ...string) string {
 // Install trades the code that Slack's consent screen sent back for the
 // workspace's bot token, with Slack's oauth.v2.access. It fails when
 // SLACK_CLIENT_ID or SLACK_CLIENT_SECRET isn't set, or when Slack refuses
-// the code, such as one already used, with a [*RefusedError].
+// the code, such as one already used, with a [*RejectedError].
 func Install(ctx context.Context, code string) (*Installation, error) {
 	cfg := config.From(ctx).Slack
 	if cfg.ClientID == "" || cfg.ClientSecret == "" {
@@ -90,13 +90,13 @@ func Install(ctx context.Context, code string) (*Installation, error) {
 		} `json:"incoming_webhook"`
 	}
 	if !res.Successful() {
-		return nil, &RefusedError{Status: res.Status, Err: fmt.Errorf("slack: Slack refused the installation with HTTP %d", res.Status)}
+		return nil, &RejectedError{Status: res.Status, Err: fmt.Errorf("slack: Slack refused the installation with HTTP %d", res.Status)}
 	}
 	if err := res.JSON(&answer); err != nil {
 		return nil, fmt.Errorf("slack: Slack's answer doesn't decode: %w", err)
 	}
 	if !answer.OK {
-		return nil, &RefusedError{Status: res.Status, Code: answer.Error, Err: fmt.Errorf("slack: Slack refused the installation: %s", answer.Error)}
+		return nil, &RejectedError{Status: res.Status, Code: answer.Error, Err: fmt.Errorf("slack: Slack refused the installation: %s", answer.Error)}
 	}
 
 	installation := &Installation{

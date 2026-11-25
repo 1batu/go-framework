@@ -207,7 +207,7 @@ func TestOnlyLastingRefusalsArePermanent(t *testing.T) {
 
 		err := notification.Send(client.Context(), deployed{slack.Message{Text: "Hi"}}, team{c.route})
 
-		refused, ok := errors.AsType[*slack.RefusedError](err)
+		refused, ok := errors.AsType[*slack.RejectedError](err)
 		if !ok || refused.Permanent() != c.permanent {
 			t.Errorf("%v: Send returned %v, want a refusal whose Permanent is %v", c.route, err, c.permanent)
 		}

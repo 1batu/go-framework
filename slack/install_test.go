@@ -84,7 +84,7 @@ func TestInstallReportsSlacksRefusal(t *testing.T) {
 
 		installation, err := slack.Install(client.Context(), "used")
 
-		var refused *slack.RefusedError
+		var refused *slack.RejectedError
 		if installation != nil || !errors.As(err, &refused) || refused.Code != c.code {
 			t.Errorf("got %v, %v; want a refusal with code %q", installation, err, c.code)
 		}

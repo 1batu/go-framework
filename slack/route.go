@@ -106,7 +106,7 @@ func postMessage(ctx context.Context, route Route, body []byte) error {
 		return fmt.Errorf("slack: couldn't send the message to Slack: %w", err)
 	}
 	if !res.Successful() {
-		return &RefusedError{Status: res.Status, Err: fmt.Errorf("slack: Slack refused the message with HTTP %d", res.Status)}
+		return &RejectedError{Status: res.Status, Err: fmt.Errorf("slack: Slack refused the message with HTTP %d", res.Status)}
 	}
 	var reply struct {
 		OK    bool   `json:"ok"`
@@ -116,7 +116,7 @@ func postMessage(ctx context.Context, route Route, body []byte) error {
 		return fmt.Errorf("slack: Slack's answer doesn't decode: %w", err)
 	}
 	if !reply.OK {
-		return &RefusedError{Status: res.Status, Code: reply.Error, Err: fmt.Errorf("slack: Slack refused the message: %s", reply.Error)}
+		return &RejectedError{Status: res.Status, Code: reply.Error, Err: fmt.Errorf("slack: Slack refused the message: %s", reply.Error)}
 	}
 
 	return nil
@@ -130,7 +130,7 @@ func postWebhook(ctx context.Context, url string, body []byte) error {
 		return errors.New("slack: couldn't send the message to Slack's webhook: no response arrived")
 	}
 	if !res.Successful() {
-		return &RefusedError{Status: res.Status, Err: fmt.Errorf("slack: Slack's webhook refused the message with HTTP %d: %s", res.Status, res.Text())}
+		return &RejectedError{Status: res.Status, Err: fmt.Errorf("slack: Slack's webhook refused the message with HTTP %d: %s", res.Status, res.Text())}
 	}
 
 	return nil
@@ -141,9 +141,9 @@ func client(cfg config.Slack) *httpclient.Client {
 	return httpclient.Timeout(cmp.Or(cfg.Timeout, 10*time.Second))
 }
 
-// A RefusedError is Slack's refusal of a request, such as a message or an
+// A RejectedError is Slack's refusal of a request, such as a message or an
 // installation.
-type RefusedError struct {
+type RejectedError struct {
 	// Status is the HTTP status Slack answered.
 	Status int
 	// Code is Slack's error in an answer with ok: false, such as
@@ -152,11 +152,11 @@ type RefusedError struct {
 	Err  error
 }
 
-func (e *RefusedError) Error() string {
+func (e *RejectedError) Error() string {
 	return e.Err.Error()
 }
 
-func (e *RefusedError) Unwrap() error {
+func (e *RejectedError) Unwrap() error {
 	return e.Err
 }
 
@@ -164,7 +164,7 @@ func (e *RefusedError) Unwrap() error {
 // notification fails without another try: any error code other than a
 // rate limit or an outage at Slack, and a 4xx status other than 408 and
 // 429.
-func (e *RefusedError) Permanent() bool {
+func (e *RejectedError) Permanent() bool {
 	if e.Code != "" {
 		switch e.Code {
 		case "ratelimited", "rate_limited", "internal_error", "fatal_error", "service_unavailable", "request_timeout":
