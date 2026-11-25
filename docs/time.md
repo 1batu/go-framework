@@ -243,6 +243,12 @@ invoice.DueOn.Format("January 2, 2006") // November 20, 2026
 invoice.DueOn.Weekday()                 // Friday
 ```
 
+To describe a date relative to today, such as in a list of invoices, call its `ForHumans` method with the context:
+
+```go
+invoice.DueOn.ForHumans(r) // in 3 days, today, or 2 weeks ago
+```
+
 To get a date from a time, call `date.Of`, which takes the date in the time's own location, so pass `t.In(chicago)` for the date in Chicago. To go the other way, `d.In(chicago)` returns midnight at the start of the date in Chicago, such as to query the orders placed on a day.
 
 <a name="lengths-of-time"></a>

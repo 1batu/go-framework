@@ -118,3 +118,21 @@ func TestDatesReadAndWriteDateColumns(t *testing.T) {
 		})
 	}
 }
+
+func TestDateForHumansCountsWholeDays(t *testing.T) {
+	ctx := at(t, time.Date(2026, time.November, 18, 23, 0, 0, 0, time.UTC))
+	today := date.Today(ctx)
+	tests := map[date.Date]string{
+		today:               "today",
+		today.AddDays(1):    "in 1 day",
+		today.AddDays(-3):   "3 days ago",
+		today.AddDays(15):   "in 2 weeks",
+		today.AddMonths(-2): "2 months ago",
+		today.AddYears(1):   "in 1 year",
+	}
+	for d, want := range tests {
+		if got := d.ForHumans(ctx); got != want {
+			t.Errorf("%s.ForHumans() = %q, want %q", d, got, want)
+		}
+	}
+}
