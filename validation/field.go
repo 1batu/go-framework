@@ -56,8 +56,11 @@ type Field struct {
 
 	pattern string
 	stars   []string
-	typ     reflect.Type
-	run     *run
+	// scope is the pattern of the struct whose rules check the field, such
+	// as items.* for an OrderItem's rules, or "" for the form's own.
+	scope string
+	typ   reflect.Type
+	run   *run
 }
 
 // Kind returns what the field holds. It comes from the Go type the field
@@ -199,7 +202,7 @@ func (f Field) Items() []Field {
 	items := make([]Field, len(keys))
 	for i, key := range keys {
 		value, _ := childOf(f.Value, key)
-		items[i] = Field{Path: f.Path + "." + key, Value: value, Present: true, pattern: f.pattern + ".*", stars: append(f.stars[:len(f.stars):len(f.stars)], key), run: f.run}
+		items[i] = Field{Path: f.Path + "." + key, Value: value, Present: true, pattern: f.pattern + ".*", stars: append(f.stars[:len(f.stars):len(f.stars)], key), scope: f.scope, run: f.run}
 		if f.typ != nil {
 			place, _ := walk(f.typ, "*")
 			items[i].typ = place.typ
@@ -209,20 +212,26 @@ func (f Field) Items() []Field {
 	return items
 }
 
-// Other returns another field of the input, such as the one a rule compares
-// with. A * in path stands for the same item as in this field's path, so
-// from items.2.price, items.*.cost is items.2.cost.
+// Other returns another field of the struct whose Rules method checks this
+// field, such as the one a rule compares with. A * in path stands for the
+// same item as in this field's path, so from items.2.price, items.*.cost
+// is items.2.cost. A rule of an OrderItem's own Rules method names its
+// fields, so from items.2.price, cost is items.2.cost.
 func (f Field) Other(path string) Field {
+	prefix, stars := "", f.stars
+	if f.scope != "" {
+		prefix = strings.Join(strings.Split(f.Path, ".")[:strings.Count(f.scope, ".")+1], ".")
+		stars = stars[min(strings.Count(f.scope, "*"), len(stars)):]
+	}
 	segments := strings.Split(path, ".")
-	stars := f.stars
 	for i, segment := range segments {
 		if segment == "*" && len(stars) > 0 {
 			segments[i], stars = stars[0], stars[1:]
 		}
 	}
-	concrete := strings.Join(segments, ".")
+	concrete := join(prefix, strings.Join(segments, "."))
 
-	other := Field{Path: concrete, pattern: path, stars: f.stars, run: f.run}
+	other := Field{Path: concrete, pattern: join(f.scope, path), stars: f.stars, scope: f.scope, run: f.run}
 	if f.run != nil {
 		other.Value, other.Present = lookup(f.run.data, concrete)
 		place, _ := walk(f.run.root, concrete)
@@ -230,6 +239,18 @@ func (f Field) Other(path string) Field {
 	}
 
 	return other
+}
+
+// Name returns the field's path from the struct whose Rules method checks
+// it, as [Field.Other] names fields: quantity for an OrderItem's rule at
+// items.2.quantity, and items.2.quantity for a rule that the form's own
+// Rules method gives items.*.quantity.
+func (f Field) Name() string {
+	if f.scope == "" {
+		return f.Path
+	}
+
+	return strings.Join(strings.Split(f.Path, ".")[strings.Count(f.scope, ".")+1:], ".")
 }
 
 // Repeated reports whether another field that the same rule key names holds

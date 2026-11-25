@@ -177,16 +177,39 @@ type Validator struct {
 // the struct's fields, with their messages. It returns an error when a rule
 // returns one that isn't a [Failure].
 //
+// Each struct inside in.Type that has a Rules method of its own, such as an
+// Address for a shipping field or an OrderItem for each item of a list,
+// checks its fields with those rules too, and its Labels and Messages
+// methods apply to them. Its rules name its fields, and [Field.Other] reads
+// fields of the same struct. A struct behind a pointer is checked only when
+// the input sends it. The zero Validator checks only that the input fits
+// in.Type, as the request's Bind method does, so it leaves these rules out.
+//
 // Validate panics when a rule's key names no field of in.Type, such as a
 // misspelled field, because the rules can never pass as written.
 func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
-	run := &run{validator: v, data: withFiles(in), root: in.Type, counts: map[string]map[string]int{}}
+	p := plan{rules: map[string][]group{}, labels: Labels{}, messages: Messages{}}
+	for pattern, rules := range v.Rules {
+		p.rules[pattern] = []group{{rules: rules}}
+	}
+	if in.Type != nil && (v.Rules != nil || v.Labels != nil || v.Messages != nil) {
+		p.gather(in.Type, "", nil, false, map[reflect.Type]bool{})
+	}
+	maps.Copy(p.labels, v.Labels)
+	maps.Copy(p.messages, v.Messages)
+
+	run := &run{
+		validator: Validator{Messages: p.messages, Labels: p.labels},
+		data:      withFiles(in),
+		root:      in.Type,
+		counts:    map[string]map[string]int{},
+	}
 	failed := map[string][]string{}
 	for path, failure := range in.Invalid {
 		failed[path] = []string{run.message(run.field(path), &failure)}
 	}
 
-	for _, pattern := range slices.Sorted(maps.Keys(v.Rules)) {
+	for _, pattern := range slices.Sorted(maps.Keys(p.rules)) {
 		place, ok := walk(in.Type, pattern)
 		if !ok {
 			panic(fmt.Sprintf("validation: the rules name %q, which isn't a field of %s: rule keys are the fields' json names", pattern, in.Type))
@@ -198,7 +221,7 @@ func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 			}
 
 			field := Field{Path: found.path, Value: found.value, Present: found.present, pattern: pattern, stars: found.stars, typ: place.typ, run: run}
-			messages, err := run.check(ctx, field, v.Rules[pattern])
+			messages, err := run.check(ctx, field, p.rules[pattern])
 			if err != nil {
 				return nil, err
 			}
@@ -209,6 +232,119 @@ func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 	}
 
 	return run.ordered(failed), nil
+}
+
+// A plan is every rule that one call to Validate runs: the form's own, and
+// those of the structs inside it, with their labels and messages.
+type plan struct {
+	rules    map[string][]group
+	labels   Labels
+	messages Messages
+}
+
+// A group is the rules that one struct's Rules method gives a pattern.
+type group struct {
+	// scope is the pattern of the struct whose rules these are, such as
+	// items.*, or "" for the form's own.
+	scope string
+	// optional holds the number of segments that lead to each pointer to
+	// a struct on the way to scope, so the rules don't run when the input
+	// leaves one out or sends null.
+	optional []int
+	rules    []Rule
+}
+
+var rulesType = reflect.TypeFor[interface{ Rules() Rules }]()
+
+// gather adds the rules of the structs inside t, which input fills at
+// prefix, to the plan. The form at the top keeps its own rules, labels, and
+// messages, which Validate adds, so only the structs below it are gathered.
+func (p *plan) gather(t reflect.Type, prefix string, optional []int, embedded bool, seen map[reflect.Type]bool) {
+	depth := 0
+	if prefix != "" {
+		depth = strings.Count(prefix, ".") + 1
+	}
+	for {
+		if t.Kind() == reflect.Pointer {
+			t = t.Elem()
+			if prefix != "" && !embedded && t.Kind() == reflect.Struct {
+				optional = append(slices.Clip(optional), depth)
+			}
+			continue
+		}
+		if dot.Sometimes(t) {
+			t = t.Field(0).Type
+			continue
+		}
+		break
+	}
+
+	switch t.Kind() {
+	case reflect.Slice, reflect.Array:
+		p.gather(t.Elem(), join(prefix, "*"), optional, false, seen)
+	case reflect.Map:
+		if t.Key().Kind() == reflect.String {
+			p.gather(t.Elem(), join(prefix, "*"), optional, false, seen)
+		}
+	case reflect.Struct:
+		if seen[t] {
+			return
+		}
+		seen[t] = true
+		defer delete(seen, t)
+
+		if prefix != "" && !embedded && reflect.PointerTo(t).Implements(rulesType) {
+			p.add(t, prefix, optional)
+		}
+		for i := range t.NumField() {
+			field := t.Field(i)
+			if name, ok := dot.Name(field); ok {
+				p.gather(field.Type, join(prefix, name), optional, name == "", seen)
+			}
+		}
+	}
+}
+
+// add adds the rules, labels, and messages of the struct t, which input
+// fills at prefix.
+func (p *plan) add(t reflect.Type, prefix string, optional []int) {
+	form := reflect.New(t).Interface()
+	rules := form.(interface{ Rules() Rules }).Rules()
+	for key, list := range rules {
+		if _, ok := walk(t, key); !ok {
+			panic(fmt.Sprintf("validation: the rules of %s name %q, which isn't a field of it: rule keys are the fields' json names", t, key))
+		}
+		pattern := prefix + "." + key
+		p.rules[pattern] = append(p.rules[pattern], group{scope: prefix, optional: optional, rules: list})
+	}
+	if form, ok := form.(interface{ Labels() Labels }); ok {
+		for key, label := range form.Labels() {
+			p.labels[prefix+"."+key] = label
+		}
+	}
+	if form, ok := form.(interface{ Messages() Messages }); ok {
+		for key, message := range form.Messages() {
+			if strings.Contains(key, ".") {
+				p.messages[prefix+"."+key] = message
+				continue
+			}
+			// A rule's name alone applies to every field of the struct
+			// that a message for the field and rule doesn't replace.
+			for field := range rules {
+				if _, ok := p.messages[prefix+"."+field+"."+key]; !ok {
+					p.messages[prefix+"."+field+"."+key] = message
+				}
+			}
+		}
+	}
+}
+
+func join(prefix, name string) string {
+	if prefix == "" || name == "" {
+		return prefix + name
+	}
+
+	return prefix + "." + name
 }
 
 // run is one call to Validate.
@@ -243,36 +379,57 @@ func (r *run) leftOut(path string, sometimes []int) bool {
 	return false
 }
 
-func (r *run) check(ctx context.Context, field Field, rules []Rule) ([]string, error) {
-	bail := slices.ContainsFunc(rules, isBail)
+func (r *run) check(ctx context.Context, field Field, groups []group) ([]string, error) {
+	bail := slices.ContainsFunc(groups, func(g group) bool { return slices.ContainsFunc(g.rules, isBail) })
 
 	var messages []string
-	for _, rule := range rules {
-		if isBail(rule) {
+	for _, g := range groups {
+		if r.absent(field.Path, g.optional) {
 			continue
 		}
+		field.scope = g.scope
 
-		implicit := isImplicit(rule)
-		if !implicit && isBlank(field.Value) {
-			continue
-		}
+		for _, rule := range g.rules {
+			if isBail(rule) {
+				continue
+			}
 
-		err := rule.Validate(ctx, field)
-		if err == nil {
-			continue
-		}
-		var failure *Failure
-		if !errors.As(err, &failure) {
-			return nil, fmt.Errorf("validation: %s: %w", field.Path, err)
-		}
+			implicit := isImplicit(rule)
+			if !implicit && isBlank(field.Value) {
+				continue
+			}
 
-		messages = append(messages, r.message(field, failure))
-		if bail || implicit {
-			break
+			err := rule.Validate(ctx, field)
+			if err == nil {
+				continue
+			}
+			var failure *Failure
+			if !errors.As(err, &failure) {
+				return nil, fmt.Errorf("validation: %s: %w", field.Path, err)
+			}
+
+			messages = append(messages, r.message(field, failure))
+			if bail || implicit {
+				return messages, nil
+			}
 		}
 	}
 
 	return messages, nil
+}
+
+// absent reports whether the input leaves out, or sends null for, a
+// pointer to a struct that holds the field at path, optional being the
+// number of segments that lead to each.
+func (r *run) absent(path string, optional []int) bool {
+	segments := strings.Split(path, ".")
+	for _, depth := range optional {
+		if value, _ := lookup(r.data, strings.Join(segments[:depth], ".")); value == nil {
+			return true
+		}
+	}
+
+	return false
 }
 
 func isImplicit(rule Rule) bool {

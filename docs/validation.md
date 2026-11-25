@@ -25,6 +25,7 @@
     - [Current password](#current-password)
 - [Conditional rules](#conditional-rules)
 - [Nested objects and lists](#nested-objects-and-lists)
+    - [Rules on a nested struct](#rules-on-a-nested-struct)
 - [Custom messages and labels](#custom-messages-and-labels)
 - [Custom rules](#custom-rules)
     - [Validating data without a request](#validating-data-without-a-request)
@@ -966,6 +967,56 @@ Laravel keys each error by the path the request sent, such as `items.2.quantity`
 
 When a rule compares an item's field with another field of the same item, use a `*` in the other field's path too. Laravel matches the two `*`s to the same item, so `"items.*.price": {rule.GT("items.*.cost")}` compares each item's price with that item's own cost.
 
+<a name="rules-on-a-nested-struct"></a>
+### Rules on a nested struct
+
+Sometimes several forms share a struct, such as an `Address` that a checkout form sends for shipping and billing, and a profile form sends for the user's home. Rather than repeat the address's rules in every form, give the `Address` struct a `Rules` method of its own. Its keys name the address's own fields, and Laravel checks every `Address` inside a validated form with those rules:
+
+```go
+type Checkout struct {
+	Shipping Address     `json:"shipping"`
+	Billing  *Address    `json:"billing"`
+	Items    []OrderItem `json:"items"`
+}
+
+func (Checkout) Rules() validation.Rules {
+	return validation.Rules{
+		"items": {rule.Required, rule.Max(50)},
+	}
+}
+
+type Address struct {
+	Street  string `json:"street"`
+	Country string `json:"country"`
+	State   string `json:"state"`
+}
+
+func (Address) Rules() validation.Rules {
+	return validation.Rules{
+		"street":  {rule.Required, rule.Max(255)},
+		"country": {rule.Required, rule.Size(2)},
+		"state":   {rule.RequiredIf("country", "US")},
+	}
+}
+
+type OrderItem struct {
+	Quantity int     `json:"quantity"`
+	Price    float64 `json:"price"`
+	Cost     float64 `json:"cost"`
+}
+
+func (OrderItem) Rules() validation.Rules {
+	return validation.Rules{
+		"quantity": {rule.Required, rule.Between(1, 99)},
+		"price":    {rule.GT("cost")},
+	}
+}
+```
+
+If the shipping address is missing its street, Laravel reports the error under `shipping.street`, so your form can show it next to the right input. A rule that names another field, such as `RequiredIf("country", "US")` or `GT("cost")`, reads that field from the same struct, so each item's price compares with that item's own cost. `Billing` is a pointer, so a customer may leave out the billing address, such as to be billed at the shipping address. When the request sends a billing address, Laravel checks it with the same `Address` rules.
+
+A nested struct's `Labels` and `Messages` methods apply to its own fields, so the `Address` struct may name `state` "state or province" in every form that holds an address. The form's own rules still run first, so `"shipping.street": {rule.Max(100)}` in `Checkout` adds to the address's rules rather than replacing them.
+
 <a name="custom-messages-and-labels"></a>
 ## Custom messages and labels
 
@@ -1051,7 +1102,7 @@ For a check that only one form needs, you may write the check inline instead. `r
 
 Like the built-in rules, a custom rule doesn't run on a field that's missing or empty. To check missing and empty fields too, give the rule an `Implicit() bool` method that returns `true`.
 
-A number from an HTML form arrives as text, so read the field's value with `field.String`, `field.Number`, or `field.File` rather than by its Go type. To read another field of the same form, such as a start date, call `field.Other("starts_on")`.
+A number from an HTML form arrives as text, so read the field's value with `field.String`, `field.Number`, or `field.File` rather than by its Go type. To read another field of the same struct, such as a start date, call `field.Other("starts_on")`. In a [nested struct's rules](#rules-on-a-nested-struct), `field.Other("country")` reads the same address's country.
 
 If you'd like forms to be able to replace your rule's message, return a `*validation.Failure` with the rule's name in `Rule`. A form's `Messages` method then finds the message by that name, as it does for a built-in rule, such as `"coupon.coupon"` or `"coupon"`. `Replace` fills in placeholders of your own:
 

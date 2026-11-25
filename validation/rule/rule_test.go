@@ -604,3 +604,107 @@ func TestDecimalAndMultipleOfReadTheNumberExactly(t *testing.T) {
 		t.Errorf("errors differ (-want +got):\n%s", diff)
 	}
 }
+
+type shipment struct {
+	Shipping address   `json:"shipping"`
+	Billing  *address  `json:"billing"`
+	Lines    []line    `json:"lines"`
+	Account  account   `json:"account"`
+	Note     string    `json:"note"`
+	Country  string    `json:"country"`
+	Gifts    []*line   `json:"gifts"`
+	Extra    *shipment `json:"extra"`
+}
+
+func (shipment) Rules() validation.Rules {
+	return validation.Rules{
+		"note":            {rule.Required},
+		"shipping.street": {rule.Max(5)},
+	}
+}
+
+type address struct {
+	Street     string `json:"street"`
+	Country    string `json:"country"`
+	PostalCode string `json:"postal_code"`
+}
+
+func (address) Rules() validation.Rules {
+	return validation.Rules{
+		"street":      {rule.Required, rule.Alpha},
+		"postal_code": {rule.RequiredIf("country", "US")},
+	}
+}
+
+func (address) Labels() validation.Labels {
+	return validation.Labels{"postal_code": "ZIP code"}
+}
+
+type line struct {
+	Quantity int     `json:"quantity"`
+	Price    float64 `json:"price"`
+	Cost     float64 `json:"cost"`
+}
+
+func (line) Rules() validation.Rules {
+	return validation.Rules{
+		"quantity": {rule.Between(1, 99)},
+		"price":    {rule.GT("cost")},
+	}
+}
+
+func (line) Messages() validation.Messages {
+	return validation.Messages{"quantity.between": "Order from :min to :max."}
+}
+
+type account struct {
+	Password     string `json:"password"`
+	Confirmation string `json:"password_confirmation"`
+}
+
+func (*account) Rules() validation.Rules {
+	return validation.Rules{"password": {rule.Confirmed}}
+}
+
+func (*account) Messages() validation.Messages {
+	return validation.Messages{"confirmed": "The passwords don't match."}
+}
+
+func TestNestedStructsCheckTheirFieldsWithTheirOwnRules(t *testing.T) {
+	got := validateAs(t, reflect.TypeFor[shipment](), shipment{}.Rules(), map[string]any{
+		"country":  "US",
+		"shipping": map[string]any{"country": "CA", "street": "Long Street"},
+		"lines": []any{
+			map[string]any{"quantity": 0.0, "price": 5.0, "cost": 8.0},
+			map[string]any{"quantity": 2.0, "price": 9.0, "cost": 3.0},
+		},
+		"account": map[string]any{"password": "secret", "password_confirmation": "secret"},
+		"gifts":   []any{nil, map[string]any{"quantity": 100.0}},
+	})
+	want := map[string][]string{
+		"shipping.street":  {"The shipping.street field must not be greater than 5 characters.", "The shipping.street field must only contain letters."},
+		"lines.0.quantity": {"Order from 1 to 99."},
+		"lines.0.price":    {"The lines.0.price field must be greater than 8."},
+		"note":             {"The note field is required."},
+		"gifts.1.quantity": {"Order from 1 to 99."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+
+	got = validateAs(t, reflect.TypeFor[shipment](), shipment{}.Rules(), map[string]any{
+		"note":     "Leave at the door.",
+		"shipping": map[string]any{"country": "US"},
+		"billing":  map[string]any{"street": "Main", "country": "US"},
+		"account":  map[string]any{"password": "secret"},
+	})
+	want = map[string][]string{
+		"shipping.street":      {"The shipping.street field is required."},
+		"shipping.postal_code": {"The ZIP code field is required when shipping.country is US."},
+		"billing.postal_code":  {"The ZIP code field is required when billing.country is US."},
+		"account.password":     {"The passwords don't match."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
