@@ -279,7 +279,7 @@ The queue stores the job under its type's name, such as `app/listeners.SendRecei
 <a name="job-methods"></a>
 ### Job methods
 
-When a queued listener needs more than `Handle`, give its job any of these optional methods:
+When a queued listener needs more than `Handle`, give its job any of the optional methods below `Handle` in this table:
 
 | Method | Purpose |
 | --- | --- |
