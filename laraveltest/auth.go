@@ -6,6 +6,7 @@ import (
 
 	"github.com/laravel/go-framework/auth"
 	"github.com/laravel/go-framework/auth/social"
+	"github.com/laravel/go-framework/webtest"
 )
 
 // ActingAs returns a client whose requests are sent as user, logged in
@@ -48,12 +49,48 @@ func (c *Client) FakeSocialDenied(provider social.Provider) *Client {
 	})
 }
 
+// WithHeader returns a client that sends the header with every request, as
+// webtest.Client.WithHeader does, and keeps c's application, so the chain
+// may go on to ActingAs or Travel. It shares its cookies with c.
+func (c *Client) WithHeader(key, value string) *Client {
+	return c.with(c.Client.WithHeader(key, value))
+}
+
+// WithToken returns a client that sends token as a bearer token, as
+// webtest.Client.WithToken does. It shares its cookies with c.
+func (c *Client) WithToken(token string) *Client {
+	return c.with(c.Client.WithToken(token))
+}
+
+// From returns a client whose requests came from page, as
+// webtest.Client.From does. It shares its cookies with c.
+func (c *Client) From(page string) *Client {
+	return c.with(c.Client.From(page))
+}
+
+// WithIP returns a client whose requests come from ip, as
+// webtest.Client.WithIP does. It shares its cookies with c.
+func (c *Client) WithIP(ip string) *Client {
+	return c.with(c.Client.WithIP(ip))
+}
+
+// WithCookie returns a client that sends the cookie with every request, as
+// webtest.Client.WithCookie does. It shares its cookies with c.
+func (c *Client) WithCookie(name, value string) *Client {
+	return c.with(c.Client.WithCookie(name, value))
+}
+
 // WithoutRedirects returns a client that returns a redirect as it is,
 // rather than following it, as webtest.Client.WithoutRedirects does. It
 // shares its cookies with c.
 func (c *Client) WithoutRedirects() *Client {
+	return c.with(c.Client.WithoutRedirects())
+}
+
+// with returns a copy of c that sends its requests with client.
+func (c *Client) with(client *webtest.Client) *Client {
 	clone := *c
-	clone.Client = c.Client.WithoutRedirects()
+	clone.Client = client
 
 	return &clone
 }

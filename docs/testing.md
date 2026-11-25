@@ -160,15 +160,21 @@ client.Delete("/users/1")
 `WithHeader` returns a client that sends a header with every request:
 
 ```go
-client := tests.New(t).WithHeader("Authorization", "Bearer test-token")
+client.WithHeader("Accept-Language", "fr").Get("/").AssertSee("Bienvenue")
+```
+
+To send an API request with a bearer token, call `WithToken`, which sets the `Authorization` header:
+
+```go
+client := tests.New(t).WithToken("test-token")
 
 client.GetJSON("/api/user").AssertOK()
 ```
 
-The new client shares its cookies with the client it came from, so you may add a header for a single request without losing the session:
+The client that `WithHeader` or `WithToken` returns shares its cookies with the client it came from, so you may add a header for a single request without losing the session. It's a client of the same application, so you may chain `ActingAs` or `Travel` after it too:
 
 ```go
-client.WithHeader("X-Requested-With", "XMLHttpRequest").Get("/notifications").AssertOK()
+client.WithHeader("X-Requested-With", "XMLHttpRequest").ActingAs(&user).Get("/notifications").AssertOK()
 ```
 
 The client sends `Sec-Fetch-Site: same-origin` with each request, as a browser does for your own pages, so its requests pass [CSRF protection](csrf.md#testing) without a token.
