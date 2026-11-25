@@ -100,7 +100,7 @@ func (m via[U]) Handle(r *web.Request, next web.Next) *web.Response {
 	}
 
 	// On a route with a session, the session's guard holds the user.
-	if g, ok := authguard.Middleware(r.Context()).(*guard[U]); ok {
+	if g, ok := authguard.Find(r.Context()).(*guard[U]); ok && g.session != nil {
 		g.set(user)
 
 		return next(r)

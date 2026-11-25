@@ -153,8 +153,7 @@ func currentOf(ctx context.Context) current {
 // authentication.
 const noUserOutsideRequests = "a queued job, a command, and a scheduled task have no logged-in user, so pass one with auth.WithUser(ctx, &user)"
 
-// find returns the request's guard: the one the middleware made, or else the
-// one WithUser made.
+// find returns the guard of the innermost middleware or WithUser call.
 func find(ctx context.Context) (current, bool) {
 	c, ok := authguard.Find(ctx).(current)
 
@@ -170,17 +169,18 @@ func find(ctx context.Context) (current, bool) {
 //		return posts.Publish(auth.WithUser(ctx, &j.Author), &j.Post)
 //	}
 //
-// laraveltest's ActingAs uses it too, so a test can send a request as a
-// user. No client can set a request's context, so this doesn't open a way
-// in.
+// A handler may use it too, to run code as a user other than the one
+// logged in. laraveltest's ActingAs uses it, so a test can send a request
+// as a user. No client can set a request's context, so this doesn't open a
+// way in.
 func WithUser[U any](ctx context.Context, user *U) context.Context {
-	return authguard.WithActing(ctx, &guard[U]{user: user})
+	return authguard.With(ctx, &guard[U]{user: user, acting: true})
 }
 
 // actingAs returns the user WithUser logged in, when it's a U.
 func actingAs[U any](ctx context.Context) (*U, bool) {
-	g, ok := authguard.Acting(ctx).(*guard[U])
-	if !ok {
+	g, ok := authguard.Find(ctx).(*guard[U])
+	if !ok || !g.acting {
 		return nil, false
 	}
 

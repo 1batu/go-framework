@@ -91,6 +91,7 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 			return web.Fail(err)
 		}
 	}
+	g.acting = acting
 	g.set(user)
 
 	res := next(r.WithContext(authguard.With(r.Context(), g)))
@@ -121,6 +122,9 @@ type guard[U any] struct {
 	signer signer
 	// sent is the remember cookie the browser sent, or nil.
 	sent *remembered
+	// acting reports whether WithUser logged the user in, rather than the
+	// session or a request guard.
+	acting bool
 
 	mu   sync.Mutex
 	user *U
