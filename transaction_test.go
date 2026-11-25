@@ -77,7 +77,7 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 			}
 		}
 
-		key := t.Name()
+		key := noteKey(t)
 		cfg.Queue.Default = "sync"
 		options := laravel.Options{
 			Config:  cfg,
