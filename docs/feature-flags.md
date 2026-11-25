@@ -372,7 +372,37 @@ func share(r *web.Request) (inertia.Props, error) {
 }
 ```
 
-The map from `feature.For(user).All` leaves out application-wide features. If your pages need those too, add the map that `feature.All(r)` returns. For a [view](views.md), pass the feature values the view needs in its data, as you pass any other data.
+The map from `feature.For(user).All` leaves out application-wide features. If your pages need those too, add the map that `feature.All(r)` returns.
+
+If your pages are [views](views.md), a layout may need a feature on every page, such as to show a link to the new API in the navigation. Rather than pass the feature's value to every view, give your views a `feature` function in the `ViewFuncs` option of `bootstrap/app.go`. The function finds the feature by its name and checks it for the logged-in user that `auth.User` returns:
+
+```go
+// bootstrap/app.go
+ViewFuncs: func(ctx context.Context) template.FuncMap {
+	return template.FuncMap{
+		"feature": func(name string) (any, error) {
+			flag, ok := feature.Find(ctx, name)
+			if !ok {
+				return nil, fmt.Errorf("there is no feature named %s", name)
+			}
+
+			return feature.For(auth.User[models.User](ctx)).ValueOf(ctx, flag)
+		},
+	}
+},
+```
+
+Any view may then check a feature by its name. An inactive feature is `false`, and a rich value is the value itself:
+
+```html
+{{if feature "new_api"}}
+	<a href="/api/docs">Try the new API</a>
+{{end}}
+
+{{if eq (feature "purchase-button") "tart-orange"}}
+	<button class="bg-orange-500">Buy now</button>
+{{end}}
+```
 
 > [!WARNING]
 > Hiding a link doesn't protect the page behind it. Check the feature in that page's handler too, or give its route [`EnsureFeatureIsActive`](#middleware).
