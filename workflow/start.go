@@ -165,29 +165,25 @@ func StartOnce(ctx context.Context, key string, workflow any) (Started, error) {
 type Started struct {
 	// ID is the new run's, the ID of the run that holds the key, or the ID
 	// of the run that starts when the transaction commits.
-	ID      RunID
-	Outcome StartOutcome
+	ID      RunID        `json:"id"`
+	Outcome StartOutcome `json:"outcome"`
 }
 
-// A StartOutcome is what [StartOnce] did.
-type StartOutcome int
+// A StartOutcome is what [StartOnce] did. Its value is its name, as in
+// existing, so logs and JSON show it by name.
+type StartOutcome string
 
 const (
 	// StartedNew means the start saved a new run and queued its first
 	// advance.
-	StartedNew StartOutcome = iota + 1
+	StartedNew StartOutcome = "new"
 	// StartedExisting means an unfinished run already held the key, so the
 	// start saved nothing.
-	StartedExisting
+	StartedExisting StartOutcome = "existing"
 	// StartedOnCommit means the start waits for ctx's transaction to
 	// commit.
-	StartedOnCommit
+	StartedOnCommit StartOutcome = "on_commit"
 )
-
-// String names the outcome, as in "existing", for logs.
-func (o StartOutcome) String() string {
-	return [...]string{"", "new", "existing", "on commit"}[o]
-}
 
 func (p *PendingStart) start(ctx context.Context, key string, workflow any) (Started, error) {
 	w := from(ctx, "workflow.Start")
@@ -304,31 +300,27 @@ func (w *Workflows) Save(ctx context.Context, workflow any) (RunID, error) {
 func Resume[T any](ctx context.Context, token Token[T], value T) (Resumed, error) {
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return 0, fmt.Errorf("workflow: the value for the token `%s` couldn't be encoded: %w", token, err)
+		return "", fmt.Errorf("workflow: the value for the token `%s` couldn't be encoded: %w", token, err)
 	}
 
 	return from(ctx, "workflow.Resume").resume(ctx, string(token), string(encoded))
 }
 
-// A Resumed is what [Resume] did with its value.
-type Resumed int
+// A Resumed is what [Resume] did with its value. Its value is its name, as
+// in kept, so logs and JSON show it by name.
+type Resumed string
 
 const (
 	// ResumeDelivered means a run waiting for the token took the value, and
 	// its next advance is queued.
-	ResumeDelivered Resumed = iota + 1
+	ResumeDelivered Resumed = "delivered"
 	// ResumeKept means no run waits for the token, so the store keeps the
 	// value for the first run that waits.
-	ResumeKept
+	ResumeKept Resumed = "kept"
 	// ResumeOnCommit means the resume waits for ctx's transaction to
 	// commit.
-	ResumeOnCommit
+	ResumeOnCommit Resumed = "on_commit"
 )
-
-// String names the outcome, as in "kept", for logs.
-func (r Resumed) String() string {
-	return [...]string{"", "delivered", "kept", "on commit"}[r]
-}
 
 func (w *Workflows) resume(ctx context.Context, token, value string) (Resumed, error) {
 	resumed := ResumeOnCommit
