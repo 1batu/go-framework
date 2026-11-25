@@ -224,10 +224,8 @@ type Run struct {
 	client       interface{ Context() context.Context }
 	id           workflow.RunID
 	replacements map[string]string
-
-	mu    sync.Mutex
-	info  workflow.RunInfo
-	found bool
+	info         workflow.RunInfo
+	found        bool
 }
 
 // Start saves a run of workflow, one of the application's workflows, and
@@ -257,9 +255,6 @@ func (r *Run) ID() workflow.RunID {
 
 // Info returns the run as it was after its last advance.
 func (r *Run) Info() workflow.RunInfo {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	return r.info
 }
 
@@ -277,9 +272,7 @@ func (r *Run) Advance() *Run {
 	if err != nil {
 		r.t.Fatalf("workflowtest: the run couldn't be read: %v", err)
 	}
-	r.mu.Lock()
 	r.info, r.found = info, found
-	r.mu.Unlock()
 
 	return r
 }
@@ -305,23 +298,18 @@ func (r *Run) Resume[T any](token workflow.Token[T], value T) *Run {
 func (r *Run) read() workflow.RunInfo {
 	r.t.Helper()
 
-	r.mu.Lock()
-	info, found := r.info, r.found
-	r.mu.Unlock()
-	if !found {
+	if !r.found {
 		r.t.Fatalf("workflowtest: the run %s is gone from its store", r.id)
 	}
 
-	return info
+	return r.info
 }
 
 // String describes the run, its status and its steps, as the assertions'
 // failures show it.
 func (r *Run) String() string {
-	r.mu.Lock()
-	info, found := r.info, r.found
-	r.mu.Unlock()
-	if !found {
+	info := r.info
+	if !r.found {
 		return fmt.Sprintf("run %s is gone from its store", r.id)
 	}
 
