@@ -445,7 +445,9 @@ func (c *Cache) Flexible[T any](ctx context.Context, key string, fresh, stale ti
 				return value, nil
 			}
 
-			go c.refreshFlexible(db.Outside(context.WithoutCancel(ctx)), key, created, stale, fn)
+			// The refresh reads past the memo, which may still remember
+			// the creation time another caller's refresh replaced.
+			go c.root.refreshFlexible(db.Outside(context.WithoutCancel(ctx)), key, created, stale, fn)
 
 			return value, nil
 		}
