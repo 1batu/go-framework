@@ -71,6 +71,10 @@ type Config struct {
 	RunCommand func(ctx context.Context, args []string, output io.Writer) (int, error)
 	// Dispatch pushes a job onto the application's queue.
 	Dispatch func(ctx context.Context, job any) error
+	// Unit starts a unit of work for one run of a task, such as with fresh
+	// feature values and values that laravel.Once remembers. Nil runs
+	// every task in the run's ctx.
+	Unit func(ctx context.Context) context.Context
 }
 
 // New returns an empty schedule whose tasks run with config.

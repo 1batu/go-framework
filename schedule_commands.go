@@ -39,6 +39,7 @@ func (a *App) buildSchedule(define ...func(ctx context.Context, s *schedule.Sche
 		BasePath:    a.Config().App.BasePath,
 		Commands:    names,
 		RunCommand:  a.runScheduledCommand,
+		Unit:        a.Context,
 		Dispatch: func(ctx context.Context, job any) error {
 			_, err := a.kernel.Queue.Dispatch(ctx, job)
 
@@ -109,7 +110,7 @@ func (s *scheduleRunCommand) Run(ctx context.Context, c *console.Console) error 
 // schedule:work runs it every minute.
 func (a *App) runSchedule(ctx context.Context, c *console.Console, quietWhenIdle bool) error {
 	printing := make(chan struct{}, 1)
-	// Each run is a unit of work of its own, with fresh features.
+	// Each task's run is a unit of work of its own, as Config.Unit starts.
 	due, err := a.schedule.Run(a.Context(ctx), func(result schedule.Result) {
 		printing <- struct{}{}
 		defer func() { <-printing }()

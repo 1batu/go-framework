@@ -146,6 +146,9 @@ func (r *run) start(ctx context.Context, task *Task) {
 // attempt runs the task once, if nothing stops it, and reports whether it
 // or a listener failed.
 func (r *run) attempt(ctx context.Context, task *Task) (failed bool) {
+	if unit := r.schedule.config.Unit; unit != nil {
+		ctx = unit(ctx)
+	}
 	ctx = values.WithEntry(ctx, slog.String("task", task.name))
 	logger := r.schedule.config.Logger
 	info := task.info()

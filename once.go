@@ -17,7 +17,7 @@ type onceKey[K comparable] struct {
 }
 
 // Once returns a function that calls fn once per unit of work: once per
-// request, job attempt, command, run of the scheduler, or client.Context()
+// request, job attempt, command, scheduled task, or client.Context()
 // in a test. Later calls in the same unit of work get the first call's value and
 // error, and calls at the same time wait for the first, so a handler and
 // the middleware before it may both ask for a value that one query loads:

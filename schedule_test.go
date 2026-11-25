@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -109,6 +110,30 @@ func TestScheduleRunRunsTheDueTasks(t *testing.T) {
 		}
 		if written, _ := os.ReadFile(filepath.Join(app.Config().App.BasePath, "emails.log")); string(written) != "sent to Taylor and Abigail Otwell\n" {
 			t.Errorf("the command's output file holds %q", written)
+		}
+	})
+}
+
+func TestEachScheduledTaskIsAUnitOfWorkOfItsOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int64
+		count := Once(func(context.Context) (int64, error) { return calls.Add(1), nil })
+		app := scheduledApp(t, func(_ context.Context, s *schedule.Schedule) {
+			for _, name := range []string{"first", "second"} {
+				s.Call(name, func(ctx context.Context) error {
+					_, _ = count(ctx)
+					_, err := count(ctx)
+					return err
+				}).DailyAt("06:00").Blocking()
+			}
+		})
+
+		time.Sleep(time.Until(time.Date(2026, 10, 6, 6, 0, 0, 0, time.UTC)))
+		if stdout, stderr, err := callCommand(t, app, "schedule:run"); err != nil {
+			t.Fatalf("schedule:run returned %v:\n%s%s", err, stdout, stderr)
+		}
+		if calls.Load() != 2 {
+			t.Errorf("Once ran %d times for two tasks, want once for each task", calls.Load())
 		}
 	})
 }
