@@ -16,12 +16,16 @@
 
 Laravel for Go is a full-stack web application framework. It includes the routing, middleware, sessions, database tools, queues, and testing helpers that every web application needs, so you can spend your time on what your application does.
 
-Laravel is built on Go's `net/http` package. Your application is an `http.Handler`, and each request embeds the standard `*http.Request`. A request is also a `context.Context`, which carries your application to every function you pass it to. You may use the handlers and middleware that other Go libraries provide, too, through [two small adapters](middleware.md#standard-middleware).
+Laravel is built on Go's standard `net/http` package, which gives it a solid foundation: each request runs in its own goroutine, so a request waiting on the database or another service never holds up the rest. Your application is an `http.Handler`, each request embeds the standard `*http.Request`, and you may use the handlers and middleware that other Go libraries provide through [two small adapters](middleware.md#standard-middleware). On that foundation, Laravel adds a variety of full-stack features for building ambitious applications, from authentication and validation to queues, mail, notifications, and broadcasting.
 
 <a name="creating-an-application"></a>
 ## Creating an application
 
-Before you create your first Laravel application, install Go 1.27 or later, Node.js 22.18 or later, and PostgreSQL on your machine. You may download Go from the [Go website](https://go.dev/dl/), and the LTS release of Node.js from the [Node.js website](https://nodejs.org/en/download). You'll also need Git, which most machines already have. If yours doesn't, download it from the [Git website](https://git-scm.com/downloads).
+Before you create your first Laravel application, install Go, Node.js, and Git on your machine.
+
+Laravel needs Go 1.27 or later. If you don't have Go yet, download the installer for your operating system from the [Go website](https://go.dev/dl/). If you already have Go, run `go version` to check which release you have.
+
+Your application's frontend is built with Node.js. Download the LTS release from the [Node.js website](https://nodejs.org/en/download), which offers graphical installers for macOS and Windows. Most machines already have Git. If yours doesn't, download it from the [Git website](https://git-scm.com/downloads).
 
 <a name="installing-the-laravel-cli"></a>
 ### Installing the Laravel CLI
@@ -53,14 +57,14 @@ laravel new example-app
 cd example-app
 ```
 
-The CLI downloads a new application into the `example-app` directory, creates its `.env` file, installs its frontend dependencies, and compiles it, so your first command starts right away. Your new application comes set up with [Inertia](inertia.md), React, TypeScript, Tailwind, and [Vite Plus](https://viteplus.dev/). It also has a welcome page, an API route, a few tests, and migrations that create the tables for your users, feature flags, and queued jobs.
+The CLI downloads a new application into the `example-app` directory, creates its `.env` file, installs its frontend dependencies, and compiles it, so your first command starts right away. Your new application comes set up with [Inertia](inertia.md), React, TypeScript, Tailwind, and [Vite Plus](https://viteplus.dev/).
 
 The CLI also generates your application's encryption key and sets it as `APP_KEY` in `.env`. This key encrypts your cookies and sessions, so keep it secret. To change it later, follow the [key rotation guide](encryption.md#rotating-your-encryption-key).
 
-Your `.env` file holds the settings that change between your machine and your servers, such as your database's address and your API keys. Since it holds your secrets, don't commit it to source control. The [configuration guide](configuration.md) covers `.env` and the settings Laravel reads from it.
+Your `.env` file holds the settings that change between your machine and your servers, such as database URLs and API keys. Since it holds your secrets, don't commit it to source control. To learn more about `.env` and the settings Laravel reads from it, check out the [configuration guide](configuration.md).
 
 > [!NOTE]
-> Your application's Go module is always named `app`, whatever you call your project, so your imports start with `app/`. To rename the module, change the `module` line in `go.mod` and every import that starts with `app/`.
+> Your application's Go module is always named `app`, whatever you call your project, so imports of your own packages start with `app/`, such as `app/models`.
 
 <a name="databases-and-migrations"></a>
 ### Databases and migrations
@@ -71,59 +75,68 @@ Your application stores its users, queued jobs, and other data in a database, so
 DATABASE_URL=postgres://postgres@127.0.0.1/laravel
 ```
 
-You may change the URL to match your PostgreSQL server. Then run your [migrations](migrations.md) from your application's directory to create the `users`, `features`, and `jobs` tables:
+If your PostgreSQL server uses another user, password, or port, change this URL to match. To learn more about this setting, check out the database guide's section on [configuration](database.md#configuration). Then run your [migrations](migrations.md) from your application's directory to create the `users`, `sessions`, feature flag, and queue tables:
 
 ```shell
 laravel migrate
 ```
 
-If the `laravel` database doesn't exist yet, `migrate` offers to create it. To use MySQL, MariaDB, or SQLite instead, check out the database guide's section on [configuration](database.md#configuration).
+If the database doesn't exist yet, `migrate` offers to create it.
+
+You may use SQLite, MySQL, or MariaDB instead. In `bootstrap/app.go`, replace `postgres.Driver` in the `Drivers` list with `sqlite.Driver` or `mysql.Driver`, and import that driver's package, `github.com/laravel/go-framework/db/sqlite` or `github.com/laravel/go-framework/db/mysql`, in place of `db/postgres`. Your new application's `go.sum` only lists the PostgreSQL driver's dependencies, so run `go mod tidy` to add the new driver's:
+
+```shell
+go mod tidy
+```
+
+Then point `.env` at your database:
+
+```ini
+DATABASE_URL=sqlite:storage/database.sqlite
+```
+
+Laravel creates the SQLite file the first time your application connects. Your application's migrations work on every supported database.
 
 <a name="running-the-application"></a>
 ### Running the application
 
-Next, start everything your application needs while you work on it with `laravel dev`:
+Next, start your application with `laravel dev`, which starts your application, a [queue worker](queues.md#running-the-worker), the [scheduler](scheduling.md#running-the-scheduler-locally), and Vite Plus all at once:
 
 ```shell
 laravel dev
 ```
 
-Once the application starts, visit `http://127.0.0.1:8000` in your browser to see its welcome page. `laravel dev` runs four processes side by side: your application's server, a [queue worker](queues.md#running-the-worker), the [scheduler](scheduling.md#running-the-scheduler-locally), and Vite. When you change a `.go` file or your `.env` file, the first three restart. While Vite runs, your edits to the files in `resources/js` appear in the browser right away, and the page reloads when you save a [view](views.md#reloading-and-deploying-views).
+Once the application starts, visit `http://127.0.0.1:8000` in your browser to see its welcome page. When you change a `.go` file or your `.env` file, your application rebuilds and restarts, and the page in your browser refreshes once the server is back.
 
-Your application has console commands of its own, such as `route:list`, which [lists your routes](routing.md#listing-your-routes), and `make:migration`. Run them through `laravel` from your application's directory or any directory inside it. The CLI compiles your application first, and only shows the compiler's output when the build fails. To see every command, run `laravel list`.
+While Vite runs, your frontend edits appear in the browser through hot reloading, and the page refreshes when you edit a [view](views.md#reloading-and-deploying-views) in `resources/views/`.
 
-Sometimes you only need the server, such as when you're working on an API. Run `laravel serve` to start it without Vite, and your pages load the assets from your last `npm run build`. To listen on another address or port, pass `--host` or `--port`:
-
-```shell
-laravel serve --port 8080
-```
-
-Your tests run with Go's own test runner, as the [testing guide](testing.md) describes:
+Your application has console commands of its own, such as `route:list`, which [lists your routes](routing.md#listing-your-routes). Run them through `laravel` from your application's directory or any directory inside it. The CLI compiles your application first, and only shows the compiler's output when the build fails:
 
 ```shell
-go test ./...
+laravel route:list
 ```
+
+To see every command your application has, run `laravel list`.
+
+To check your frontend's formatting, lint rules, and types, run `npm run check`. To apply the fixes it can make, run `npm run check:fix`.
 
 <a name="running-in-production"></a>
 ## Running in production
 
-When you're ready to see how your application runs in production, stop `laravel dev`, build your frontend assets, and build your application into one binary. Then run your migrations with the binary, and start it:
+When you're ready to see how your application runs in production, stop `laravel dev`, build your frontend assets, and build your application into a single binary. Then run the binary:
 
 ```shell
 npm run build
 go build -o app .
-./app migrate --force
 ./app
 ```
 
-The binary holds your code and your [views](views.md). Your `.env` file and the `public` and `storage` directories stay on disk beside it, and `npm run build` writes your assets to `public/build`.
-
 If you use Inertia [server-side rendering](inertia.md#server-side-rendering), set `INERTIA_SSR=true` and build with `npm run build:ssr` instead. Then run `node bootstrap/ssr/app.js` alongside your application.
 
-When you're ready to put your application on a server, the [deployment guide](deployment.md) walks you through building, configuring, and running it in production, along with its queue workers and scheduler.
+When you're ready to put your application on a server, the [deployment guide](deployment.md) walks you through building, configuring, and running it in production.
 
 > [!WARNING]
-> Before you deploy, check that `APP_ENV` is `production` and `APP_DEBUG` is `false`. With debug mode on, a server error's page shows the error's message, and a panic's stack, to anyone who visits it.
+> Before you deploy, check that `APP_ENV` is `production` and `APP_DEBUG` is `false`. With debug mode on, a server error's page shows the error's message and a panic's stack trace, for anyone to see.
 
 <a name="health-checks"></a>
 ### Health checks
@@ -139,7 +152,7 @@ Routes: laravel.Routes{
 },
 ```
 
-Point your load balancer or monitoring service at this URL. To learn more, check out the routing guide's section on [the health route](routing.md#the-health-route).
+Point your load balancer or monitoring service at this URL. To learn more about how the health route answers, check out the routing guide's section on [the health route](routing.md#the-health-route).
 
 <a name="deploying-to-laravel-cloud"></a>
 ## Deploying to Laravel Cloud
@@ -153,7 +166,7 @@ When you're ready to put your Laravel Go application in front of real users, [La
 - [Object storage](https://laravel.com/cloud/docs/resources/object-storage) for your application's files
 - Managed [WebSocket servers](https://laravel.com/cloud/docs/resources/websockets)
 
-On Cloud, your application listens on the address and port that Cloud gives it and trusts Cloud's proxies, so you have nothing to configure. The deployment guide's section on [Laravel Cloud](deployment.md#deploying-to-laravel-cloud) lists the build and deploy commands to give your environment. To deploy your application, [get started with Laravel Cloud](https://laravel.com/cloud).
+To deploy your application, [get started with Laravel Cloud](https://laravel.com/cloud).
 
 <a name="next-steps"></a>
 ## Next steps
