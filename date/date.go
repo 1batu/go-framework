@@ -27,11 +27,6 @@ import (
 	"time"
 )
 
-// now returns the current time on the application's clock.
-func now(ctx context.Context) time.Time {
-	return Now(ctx)
-}
-
 // ForHumans returns how long ago a time was, or how long until it comes,
 // measured from now, in its largest whole unit: "just now", "3 minutes
 // ago", "in 2 hours", "1 year ago". Days, weeks, months, and years follow
@@ -39,17 +34,23 @@ func now(ctx context.Context) time.Time {
 // them, so 30 days from October 5 is "in 4 weeks", and February 1 to
 // March 1 is a month.
 func ForHumans(ctx context.Context, t time.Time) string {
-	earlier, later := t, now(ctx).In(t.Location())
+	return relative(t, Now(ctx).In(t.Location()), "just now")
+}
+
+// relative returns how long before or after now t is, as "3 minutes ago" or
+// "in 2 hours", or same when that's under a second.
+func relative(t, now time.Time, same string) string {
+	earlier, later := t, now
 	future := earlier.After(later)
 	if future {
 		earlier, later = later, earlier
 	}
 
 	amount, unit := calendarUnit(earlier, later)
-	if amount == 0 {
-		return "just now"
-	}
-	if amount != 1 {
+	switch {
+	case amount == 0:
+		return same
+	case amount != 1:
 		unit += "s"
 	}
 	if future {
