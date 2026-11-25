@@ -374,16 +374,10 @@ func (s *schema) keyOf(v reflect.Value) any {
 	return s.key.Value(v).Interface()
 }
 
-// now returns the current time on the clock of the application that ctx
-// carries.
-func now(ctx context.Context) time.Time {
-	return scope.Now(ctx)
-}
-
 // stampTime is the time a write stamps: now, in UTC, to the second, as the
 // columns that the schema builder's Timestamps creates store it.
 func stampTime(ctx context.Context) time.Time {
-	return now(ctx).UTC().Truncate(time.Second)
+	return scope.Now(ctx).UTC().Truncate(time.Second)
 }
 
 // stamp sets a timestamp field to at. With onlyZero, it keeps a time the
@@ -400,21 +394,5 @@ func stamp(v reflect.Value, f *field, at time.Time, onlyZero bool) {
 		target.Set(reflect.ValueOf(at))
 	} else {
 		target.Set(reflect.ValueOf(&at))
-	}
-}
-
-// checkHooks panics when a pointer to t has a method named as a hook whose
-// signature isn't the hook's, which would otherwise never run.
-func checkHooks(t reflect.Type) {
-	ptr := reflect.PointerTo(t)
-	for name, hook := range map[string]reflect.Type{
-		"Creating": reflect.TypeFor[CreatingHook](),
-		"Updating": reflect.TypeFor[UpdatingHook](),
-		"Deleting": reflect.TypeFor[DeletingHook](),
-	} {
-		if m, ok := ptr.MethodByName(name); ok && !ptr.Implements(hook) {
-			want, _ := hook.MethodByName(name)
-			panic(fmt.Sprintf("model: %s's %s method is %s, but a hook is %s, so it would never run", t, name, m.Type, want.Type))
-		}
 	}
 }

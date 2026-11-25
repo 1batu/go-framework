@@ -147,13 +147,8 @@ func LoadMissing[T any](ctx context.Context, m *T, relations ...string) error {
 // models that need it.
 func LoadManyMissing[T any](ctx context.Context, models []T, relations ...string) error {
 	b := query[T]().With(relations...)
-	list := reflect.ValueOf(models)
-	values := make([]reflect.Value, len(models))
-	for i := range values {
-		values[i] = list.Index(i)
-	}
 
-	return b.schema.loadMissing(ctx, values, b.loading.loads)
+	return b.schema.loadMissing(ctx, elems(reflect.ValueOf(models)), b.loading.loads)
 }
 
 // loadMissing loads each relationship into the models whose field for it
@@ -194,13 +189,18 @@ func (s *schema) loadMissing(ctx context.Context, models []reflect.Value, loads 
 
 // loadAll loads the builder's relationships and counts into models.
 func (b *Builder[T]) loadAll(ctx context.Context, models []T) error {
-	list := reflect.ValueOf(models)
-	values := make([]reflect.Value, len(models))
+	return b.load(ctx, elems(reflect.ValueOf(models)))
+}
+
+// elems returns the elements of list, a slice, as addressable values to
+// load into.
+func elems(list reflect.Value) []reflect.Value {
+	values := make([]reflect.Value, list.Len())
 	for i := range values {
 		values[i] = list.Index(i)
 	}
 
-	return b.load(ctx, values)
+	return values
 }
 
 func (b *Builder[T]) load(ctx context.Context, models []reflect.Value) error {

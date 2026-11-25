@@ -389,7 +389,7 @@ func joinOf[T any](m *T, relation, operation string) (join, error) {
 	s := schemaOf[T]()
 	r := s.relation(relation)
 	if !r.kind.joined() {
-		panic(fmt.Sprintf("model: %s writes a join table, but %s's %s is a %s relationship, not %s", operation, s.name, relation, r.kind, joinedKinds()))
+		panic(fmt.Sprintf("model: %s writes a join table, but %s's %s is a %s relationship, not belongs_to_many, morph_to_many, or morphed_by_many", operation, s.name, relation, r.kind))
 	}
 	v := reflect.ValueOf(m).Elem()
 	if err := s.requireID(v, operation); err != nil {
