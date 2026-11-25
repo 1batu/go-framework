@@ -220,8 +220,19 @@ func Timeout(timeout time.Duration) StepOption {
 // [*StepFailedError], on that advance and on every later one, so code that
 // branches on it takes the same branch in each replay.
 func (r *Run) Step[T any](name string, work func(ctx context.Context) (T, error), options ...StepOption) (T, error) {
+	recorded, found, err := r.reach(KindStep, name)
+	if err != nil {
+		var value T
+		return value, err
+	}
+
+	return runStep(r, name, recorded, found, work, options)
+}
+
+// runStep runs a step that the run has reached, and decodes its value.
+func runStep[T any](r *Run, name string, recorded Entry, found bool, work func(ctx context.Context) (T, error), options []StepOption) (T, error) {
 	var value T
-	output, err := r.step(name, func(ctx context.Context) (any, error) { return work(ctx) }, options)
+	output, err := r.step(name, recorded, found, func(ctx context.Context) (any, error) { return work(ctx) }, options)
 	if err != nil {
 		return value, err
 	}
@@ -239,22 +250,23 @@ func (r *Run) Step[T any](name string, work func(ctx context.Context) (T, error)
 //		return err
 //	}
 func (r *Run) Do(name string, work func(ctx context.Context) error, options ...StepOption) error {
-	_, err := r.step(name, func(ctx context.Context) (any, error) { return nil, work(ctx) }, options)
+	recorded, found, err := r.reach(KindStep, name)
+	if err != nil {
+		return err
+	}
+	_, err = r.step(name, recorded, found, func(ctx context.Context) (any, error) { return nil, work(ctx) }, options)
 
 	return err
 }
 
-// step runs a step and returns its value, as JSON.
-func (r *Run) step(name string, work func(ctx context.Context) (any, error), options []StepOption) (string, error) {
+// step runs a step that the run has reached, with what the journal holds
+// for it, and returns its value, as JSON.
+func (r *Run) step(name string, recorded Entry, found bool, work func(ctx context.Context) (any, error), options []StepOption) (string, error) {
 	o := stepOptions{tries: defaultTries, backoff: defaultBackoff}
 	for _, option := range options {
 		option(&o)
 	}
 
-	recorded, found, err := r.reach(KindStep, name)
-	if err != nil {
-		return "", err
-	}
 	tried := 0
 	if found {
 		switch recorded.Status {
@@ -524,9 +536,17 @@ type Task[T any] struct {
 // generated token, while a task is outstanding fails the run.
 func (r *Run) Go[T any](name string, work func(ctx context.Context) (T, error), options ...StepOption) *Task[T] {
 	task := &Task[T]{run: r, done: make(chan struct{})}
+	// Reach the step before its goroutine starts, so a sibling that
+	// suspends the run first doesn't stop it from running.
+	recorded, found, err := r.reach(KindStep, name)
 	r.mu.Lock()
 	r.outstanding++
 	r.mu.Unlock()
+	if err != nil {
+		task.err = err
+		close(task.done)
+		return task
+	}
 
 	r.tasks.Add(1)
 	go func() {
@@ -536,7 +556,7 @@ func (r *Run) Go[T any](name string, work func(ctx context.Context) (T, error), 
 			task.suspended = !finished
 			close(task.done)
 		}()
-		task.value, task.err = r.Step(name, work, options...)
+		task.value, task.err = runStep(r, name, recorded, found, work, options)
 		finished = true
 	}()
 
