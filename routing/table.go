@@ -335,7 +335,7 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 		}
 		if len(methods) > 0 {
 			allowed = append(allowed, methods...)
-			asJSON = asJSON || answersJSON(host.mux, r.Request, methods[0])
+			asJSON = asJSON || answersJSON(host.mux, r.Request, methods)
 		}
 	}
 
@@ -362,14 +362,16 @@ func (d *dispatcher) dispatch(r *web.Request) *web.Response {
 	return web.Abort(http.StatusNotFound)
 }
 
-// answersJSON reports whether the route that answers r's path with another
-// method answers its errors as JSON, so the 405 can be JSON too.
-func answersJSON(mux *http.ServeMux, r *http.Request, method string) bool {
-	other := r.WithContext(r.Context())
-	other.Method = method
-	matched, _ := find(mux, other)
+// answersJSON reports whether any route that answers r's path with one of
+// the other methods answers its errors as JSON, so the 405 can be JSON too.
+func answersJSON(mux *http.ServeMux, r *http.Request, methods []string) bool {
+	return slices.ContainsFunc(methods, func(method string) bool {
+		other := r.WithContext(r.Context())
+		other.Method = method
+		matched, _ := find(mux, other)
 
-	return matched != nil && matched.route.json
+		return matched != nil && matched.route.json
+	})
 }
 
 // methodNotAllowed answers a path that has routes, but none for the
