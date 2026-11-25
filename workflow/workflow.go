@@ -35,7 +35,6 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
-	"slices"
 
 	"github.com/laravel/go-framework/internal/fake"
 	"github.com/laravel/go-framework/internal/scope"
@@ -50,25 +49,6 @@ type RunID string
 // newRunID returns a new run ID.
 func newRunID() RunID {
 	return RunID(str.UUID7())
-}
-
-// Valid reports whether the ID is a UUID, as every run's ID is.
-func (id RunID) Valid() bool {
-	if len(id) != 36 {
-		return false
-	}
-	for i, c := range id {
-		switch {
-		case i == 8 || i == 13 || i == 18 || i == 23:
-			if c != '-' {
-				return false
-			}
-		case !('0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'):
-			return false
-		}
-	}
-
-	return true
 }
 
 // A Status is how far a run, or one of its entries, has come.
@@ -221,17 +201,6 @@ func from(ctx context.Context, function string) *Workflows {
 // Store returns the store that keeps the runs.
 func (w *Workflows) Store() Store {
 	return w.store
-}
-
-// Names returns the registered names of the workflows, sorted.
-func (w *Workflows) Names() []string {
-	names := make([]string, 0, len(w.byName))
-	for name := range w.byName {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-
-	return names
 }
 
 // Jobs returns a value of each job type that runs workflows, which the

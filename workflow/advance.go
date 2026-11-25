@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -30,26 +31,17 @@ const (
 
 // An advanced is how one advance of a run ended.
 type advanced struct {
-	state advancedState
-	// wakeAt is when a waiting run next has something to do, and schedule
-	// whether the advance must queue that wake-up, since no earlier one is
-	// queued for it.
-	wakeAt   time.Time
-	schedule bool
-	record   RunRecord
-	err      error
+	// held reports that another advance holds the run, so this one did
+	// nothing.
+	held bool
+	// wakeAt is when the run's next advance must be queued, on the queue
+	// of record, or the zero time when none must be: the run ended, waits
+	// only for a resume, or has its wake-up queued already.
+	wakeAt time.Time
+	record RunRecord
+	// failure is the error the run failed with for good, or nil.
+	failure error
 }
-
-type advancedState int
-
-const (
-	advanceHeld advancedState = iota + 1
-	advanceEnded
-	advanceWaiting
-	advanceCompleted
-	advanceFailed
-	advanceCancelled
-)
 
 // Advance advances the run once in this process, as a worker's wake-up
 // does, without queueing its next wake-up. Replacements are the outputs of
@@ -69,9 +61,9 @@ func (w *Workflows) advance(ctx context.Context, id RunID, replacements map[stri
 	}
 	switch claim.State {
 	case Held:
-		return advanced{state: advanceHeld}, nil
+		return advanced{held: true}, nil
 	case Ended:
-		return advanced{state: advanceEnded}, nil
+		return advanced{}, nil
 	}
 	record := claim.Run
 
@@ -83,13 +75,7 @@ func (w *Workflows) advance(ctx context.Context, id RunID, replacements map[stri
 			attribute.String("workflow.run", string(id)),
 			attribute.String("workflow.name", record.Workflow),
 		))
-		defer func() {
-			failed := err
-			if failed == nil && result.state == advanceFailed {
-				failed = result.err
-			}
-			telemetry.End(span, failed)
-		}()
+		defer func() { telemetry.End(span, cmp.Or(err, result.failure)) }()
 	}
 
 	return w.advanceClaimed(ctx, record, claim.Entries, replacements)
@@ -128,19 +114,21 @@ func (w *Workflows) advanceClaimed(ctx context.Context, record RunRecord, entrie
 		_, _ = w.store.Release(ctx, record.ID, Outcome{Status: Waiting, WakeAt: now}, now)
 		return advanced{}, ending.err
 	case ending != nil && ending.kind == cancelled:
-		return advanced{state: advanceCancelled}, nil
+		return advanced{}, nil
 	case ending != nil:
 		return w.fail(ctx, record, d, ending.err)
 	case suspended:
 		released, err := w.store.Release(ctx, record.ID, Outcome{Status: Waiting, WakeAt: wakeAt}, now)
 		if err != nil || !released {
-			return advanced{state: advanceCancelled}, err
+			return advanced{}, err
 		}
 		// A wake-up is already queued when an earlier advance suspended
 		// until the same time.
-		queued := !record.WakeAt.IsZero() && record.WakeAt.Equal(wakeAt) && record.WakeAt.After(now)
+		if record.WakeAt.Equal(wakeAt) && record.WakeAt.After(now) {
+			return advanced{}, nil
+		}
 
-		return advanced{state: advanceWaiting, wakeAt: wakeAt, schedule: !wakeAt.IsZero() && !queued, record: record}, nil
+		return advanced{wakeAt: wakeAt, record: record}, nil
 	case !returned:
 		return w.fail(ctx, record, d, fmt.Errorf("the Handle of the workflow %s exited without returning, such as with runtime.Goexit", record.Workflow))
 	case handled != nil:
@@ -149,11 +137,11 @@ func (w *Workflows) advanceClaimed(ctx context.Context, record RunRecord, entrie
 
 	released, err := w.store.Release(ctx, record.ID, Outcome{Status: Completed, Output: output}, now)
 	if err != nil || !released {
-		return advanced{state: advanceCancelled}, err
+		return advanced{}, err
 	}
 	emit(ctx, RunCompleted{RunID: record.ID, Workflow: record.Workflow})
 
-	return advanced{state: advanceCompleted, record: record}, nil
+	return advanced{}, nil
 }
 
 // drive calls the workflow's Handle in a goroutine of its own, so an
@@ -216,7 +204,7 @@ func (w *Workflows) renewing(ctx context.Context, id RunID) (stop func()) {
 func (w *Workflows) fail(ctx context.Context, record RunRecord, d *definition, err error) (advanced, error) {
 	released, releaseErr := w.store.Release(ctx, record.ID, Outcome{Status: Failed, Error: err.Error()}, scope.Now(ctx))
 	if releaseErr != nil || !released {
-		return advanced{state: advanceCancelled}, releaseErr
+		return advanced{}, releaseErr
 	}
 
 	report(ctx, err)
@@ -227,7 +215,7 @@ func (w *Workflows) fail(ctx context.Context, record RunRecord, d *definition, e
 	}
 	emit(ctx, RunFailed{RunID: record.ID, Workflow: record.Workflow, Err: err})
 
-	return advanced{state: advanceFailed, record: record, err: err}, nil
+	return advanced{failure: err}, nil
 }
 
 // decode returns the workflow value that input holds.
@@ -258,21 +246,6 @@ func (d *definition) callFailed(ctx context.Context, input string, cause error) 
 	}
 
 	return nil
-}
-
-// Cancel cancels the run, as [Cancel] does.
-func (w *Workflows) Cancel(ctx context.Context, id RunID, reason string) (bool, error) {
-	cancelled, err := w.store.Cancel(ctx, id, reason, scope.Now(ctx))
-	if err != nil || !cancelled {
-		return false, err
-	}
-	record, _, err := w.store.Find(ctx, id)
-	if err != nil {
-		return true, err
-	}
-	emit(ctx, RunCancelled{RunID: id, Workflow: record.Workflow, Reason: reason})
-
-	return true, nil
 }
 
 // Retry continues a failed run from the step that failed, keeping the steps
@@ -333,17 +306,15 @@ func (w *Workflows) wake(ctx context.Context, id RunID) error {
 	if err != nil {
 		return err
 	}
-	switch result.state {
-	case advanceWaiting:
-		if result.schedule {
-			return w.schedule(ctx, id, result.record.Connection, result.record.Queue, result.wakeAt)
-		}
-	case advanceHeld:
+	switch {
+	case result.held:
 		record, found, err := w.store.Find(ctx, id)
 		if err != nil || !found {
 			return err
 		}
 		return w.schedule(ctx, id, record.Connection, record.Queue, scope.Now(ctx).Add(heldRetry))
+	case !result.wakeAt.IsZero():
+		return w.schedule(ctx, id, result.record.Connection, result.record.Queue, result.wakeAt)
 	}
 
 	// A failed run reported its failure, and workflow:retry retries it, so

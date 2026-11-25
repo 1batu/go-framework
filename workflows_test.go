@@ -285,6 +285,41 @@ func TestAnInboxReadsEveryValueInOrder(t *testing.T) {
 	timedOut.Advance().AssertCompletedWith(5)
 }
 
+// tallyFlow waits for a decision on its expense, then for one vote.
+type tallyFlow struct {
+	Expense int `json:"expense"`
+}
+
+func (f tallyFlow) Handle(run *workflow.Run) (string, error) {
+	d, err := run.WaitFor(decisionToken(f.Expense))
+	if err != nil {
+		return "", err
+	}
+	vote, err := run.Inbox(votes(f.Expense)).Next()
+	if err != nil {
+		return "", err
+	}
+
+	return fmt.Sprintf("%s by %d", d, vote), nil
+}
+
+func TestAWaitAndAnInboxReadWithoutATimeoutReturnTheirValues(t *testing.T) {
+	client := workflowClient(t, tallyFlow{})
+	ctx := client.Context()
+
+	run := workflowtest.Start(client, tallyFlow{Expense: 3}).AssertWaitingFor(decisionToken(3))
+	client.Travel(365 * 24 * time.Hour)
+	run.Advance().AssertWaitingFor(decisionToken(3))
+	run.Resume(decisionToken(3), "approved").AssertWaitingFor(votes(3))
+	run.Resume(votes(3), 2).AssertCompletedWith("approved by 2")
+
+	undecodable := workflowtest.Start(client, tallyFlow{Expense: 4})
+	if _, err := workflow.Resume(ctx, workflow.Token[int](decisionToken(4)), 5); err != nil {
+		t.Fatal(err)
+	}
+	undecodable.Advance().AssertFailedWith("the value resumed for the token `expenses.4.decision`")
+}
+
 // fanOutFlow runs two steps at the same time, and fails the second
 // FailSecond times first.
 type fanOutFlow struct {

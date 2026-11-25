@@ -416,7 +416,18 @@ func WaitingFor[S ~string](ctx context.Context, token S) ([]RunInfo, error) {
 // It reports false when the run doesn't exist or has already completed,
 // failed, or been cancelled.
 func Cancel(ctx context.Context, id RunID, reason string) (bool, error) {
-	return from(ctx, "workflow.Cancel").Cancel(ctx, id, reason)
+	w := from(ctx, "workflow.Cancel")
+	cancelled, err := w.store.Cancel(ctx, id, reason, scope.Now(ctx))
+	if err != nil || !cancelled {
+		return false, err
+	}
+	record, _, err := w.store.Find(ctx, id)
+	if err != nil {
+		return true, err
+	}
+	emit(ctx, RunCancelled{RunID: id, Workflow: record.Workflow, Reason: reason})
+
+	return true, nil
 }
 
 // A Recorder records the runs an application starts, in place of saving
