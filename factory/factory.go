@@ -59,7 +59,7 @@ type Factory[M any] struct {
 	children   []child[M]
 	making     []func(m *M)
 	after      []func(ctx context.Context, m *M) error
-	recycled   []reflect.Value
+	recycled   pool
 }
 
 // A parent is the model, or the factory of the model, that For gives a
@@ -76,14 +76,14 @@ type child[M any] struct {
 	// loads are the relationship paths that the work writes, which the
 	// created model is loaded with.
 	loads  []string
-	create func(ctx context.Context, fake *Faker, s scope, m *M) error
+	create func(ctx context.Context, fake *Faker, recycled pool, m *M) error
 }
 
 // A creator is a factory of another model type, which For creates a parent
 // with.
 type creator interface {
 	modelType() reflect.Type
-	createAny(ctx context.Context, fake *Faker, s scope) (any, error)
+	createAny(ctx context.Context, fake *Faker, recycled pool) (any, error)
 }
 
 // New returns a factory of the models that definition builds.
@@ -196,11 +196,11 @@ func (f *Factory[M]) has[R any](relation string, count int, children *Factory[R]
 	g := f.clone()
 	g.children = append(g.children, child[M]{
 		loads: append([]string{relation}, prefixed(relation, children.loads())...),
-		create: func(ctx context.Context, fake *Faker, s scope, m *M) error {
-			s = s.with(children.recycled)
+		create: func(ctx context.Context, fake *Faker, recycled pool, m *M) error {
+			recycled = recycled.with(children.recycled)
 			relate := func(r *R) error { return model.Relate(m, relation, r) }
 			for i := range count {
-				r, err := children.build(ctx, fake, s, i, nil, relate, creating)
+				r, err := children.build(ctx, fake, recycled, i, nil, relate, creating)
 				if err != nil {
 					return err
 				}
@@ -212,7 +212,7 @@ func (f *Factory[M]) has[R any](relation string, count int, children *Factory[R]
 				if err != nil {
 					return err
 				}
-				if err := children.finish(ctx, fake, s, &r); err != nil {
+				if err := children.finish(ctx, fake, recycled, &r); err != nil {
 					return err
 				}
 			}
@@ -259,7 +259,7 @@ func (f *Factory[M]) child(relation string, create func(ctx context.Context, m *
 	g := f.clone()
 	g.children = append(g.children, child[M]{
 		loads: []string{relation},
-		create: func(ctx context.Context, _ *Faker, _ scope, m *M) error {
+		create: func(ctx context.Context, _ *Faker, _ pool, m *M) error {
 			return create(ctx, m)
 		},
 	})
@@ -319,7 +319,7 @@ func (f *Factory[M]) AfterCreating(callback func(ctx context.Context, m *M) erro
 // parents or children, but a For with a model that exists sets its foreign
 // key. Its values come from ctx's [Faker].
 func (f *Factory[M]) Make(ctx context.Context, states ...func(m *M)) M {
-	m, _ := f.build(ctx, FakerOf(ctx), scope{f.recycled}, 0, states, nil, making)
+	m, _ := f.build(ctx, FakerOf(ctx), f.recycled, 0, states, nil, making)
 
 	return m
 }
@@ -345,16 +345,15 @@ func (f *Factory[M]) CreateMany(ctx context.Context, count int, states ...func(m
 	fake := FakerOf(ctx)
 	models := make([]M, count)
 	err := db.Transaction(ctx, func(ctx context.Context) error {
-		s := scope{f.recycled}
 		for i := range models {
-			m, err := f.build(ctx, fake, s, i, states, nil, creating)
+			m, err := f.build(ctx, fake, f.recycled, i, states, nil, creating)
 			if err != nil {
 				return err
 			}
 			if err := model.Create(ctx, &m); err != nil {
 				return err
 			}
-			if err := f.finish(ctx, fake, s, &m); err != nil {
+			if err := f.finish(ctx, fake, f.recycled, &m); err != nil {
 				return err
 			}
 			models[i] = m
@@ -388,7 +387,7 @@ func (f *Factory[M]) InsertMany(ctx context.Context, count int, states ...func(m
 	}
 	models := make([]M, count)
 	for i := range models {
-		m, err := f.build(ctx, fake, scope{f.recycled}, i, states, nil, inserting)
+		m, err := f.build(ctx, fake, f.recycled, i, states, nil, inserting)
 		if err != nil {
 			return err
 		}
@@ -414,7 +413,7 @@ const (
 // definition's, with the factory's states, its sequences, then states,
 // then before, such as setting the foreign key of a Has, then the parents
 // whose foreign keys aren't set yet, then the AfterMaking callbacks.
-func (f *Factory[M]) build(ctx context.Context, fake *Faker, s scope, i int, states []func(m *M), before func(m *M) error, how mode) (M, error) {
+func (f *Factory[M]) build(ctx context.Context, fake *Faker, recycled pool, i int, states []func(m *M), before func(m *M) error, how mode) (M, error) {
 	m := f.definition(fake)
 	for _, state := range f.states {
 		state(fake, &m)
@@ -435,7 +434,7 @@ func (f *Factory[M]) build(ctx context.Context, fake *Faker, s scope, i int, sta
 		if model.Associated(&m, p.relation) {
 			continue
 		}
-		parent, err := p.resolve(ctx, fake, s, how)
+		parent, err := p.resolve(ctx, fake, recycled, how)
 		if err != nil {
 			return m, err
 		}
@@ -453,12 +452,12 @@ func (f *Factory[M]) build(ctx context.Context, fake *Faker, s scope, i int, sta
 // resolve returns the parent to associate: the model, a recycled one, or
 // one that the parent's factory creates. It returns nil when making skips
 // the parent.
-func (p parent) resolve(ctx context.Context, fake *Faker, s scope, how mode) (any, error) {
+func (p parent) resolve(ctx context.Context, fake *Faker, recycled pool, how mode) (any, error) {
 	if p.factory == nil {
 		return p.model.Interface(), nil
 	}
-	if recycled, ok := s.pick(p.factory.modelType(), fake); ok {
-		return recycled, nil
+	if m, ok := recycled.pick(p.factory.modelType(), fake); ok {
+		return m, nil
 	}
 
 	switch how {
@@ -468,14 +467,14 @@ func (p parent) resolve(ctx context.Context, fake *Faker, s scope, how mode) (an
 		return nil, fmt.Errorf("factory: InsertMany can't create a %s for the %s relationship: pass For a model that exists, or Recycle one", p.factory.modelType(), p.relation)
 	}
 
-	return p.factory.createAny(ctx, fake, s)
+	return p.factory.createAny(ctx, fake, recycled)
 }
 
 // finish creates the model's children and calls its AfterCreating
 // callbacks, which see the relationships the children wrote.
-func (f *Factory[M]) finish(ctx context.Context, fake *Faker, s scope, m *M) error {
+func (f *Factory[M]) finish(ctx context.Context, fake *Faker, recycled pool, m *M) error {
 	for _, child := range f.children {
-		if err := child.create(ctx, fake, s, m); err != nil {
+		if err := child.create(ctx, fake, recycled, m); err != nil {
 			return err
 		}
 	}
@@ -502,16 +501,16 @@ func (f *Factory[M]) modelType() reflect.Type {
 
 // createAny creates a model as the parent of another factory's model, with
 // that factory's recycled models.
-func (f *Factory[M]) createAny(ctx context.Context, fake *Faker, s scope) (any, error) {
-	s = s.with(f.recycled)
-	m, err := f.build(ctx, fake, s, 0, nil, nil, creating)
+func (f *Factory[M]) createAny(ctx context.Context, fake *Faker, recycled pool) (any, error) {
+	recycled = recycled.with(f.recycled)
+	m, err := f.build(ctx, fake, recycled, 0, nil, nil, creating)
 	if err != nil {
 		return nil, err
 	}
 	if err := model.Create(ctx, &m); err != nil {
 		return nil, err
 	}
-	if err := f.finish(ctx, fake, s, &m); err != nil {
+	if err := f.finish(ctx, fake, recycled, &m); err != nil {
 		return nil, err
 	}
 
@@ -558,24 +557,22 @@ func (f *Factory[M]) clone() *Factory[M] {
 	}
 }
 
-// A scope is what one create shares with the factories it creates parents
-// and children with: the models to recycle.
-type scope struct {
-	recycled []reflect.Value
-}
+// A pool is the models to recycle that one create shares with the
+// factories it creates parents and children with.
+type pool []reflect.Value
 
-func (s scope) with(recycled []reflect.Value) scope {
-	if len(recycled) == 0 {
-		return s
+func (p pool) with(more pool) pool {
+	if len(more) == 0 {
+		return p
 	}
 
-	return scope{slices.Concat(s.recycled, recycled)}
+	return slices.Concat(p, more)
 }
 
-// pick returns one of the recycled models of type t, at random.
-func (s scope) pick(t reflect.Type, fake *Faker) (any, bool) {
+// pick returns one of the models of type t, at random.
+func (p pool) pick(t reflect.Type, fake *Faker) (any, bool) {
 	var models []reflect.Value
-	for _, v := range s.recycled {
+	for _, v := range p {
 		if v.Type() == t {
 			models = append(models, v)
 		}

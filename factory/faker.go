@@ -12,7 +12,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/hash"
-	appscope "github.com/laravel/go-framework/internal/scope"
+	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/numeric"
 )
 
@@ -32,9 +32,9 @@ func FakerOf(ctx context.Context) *Faker {
 		return fake
 	}
 	fake := &Faker{}
-	if app, ok := appscope.Find[interface{ Config() *config.Config }](ctx); ok {
+	if app, ok := scope.Find[interface{ Config() *config.Config }](ctx); ok {
 		fake.Hasher = hash.Hasher{Rounds: app.Config().Hashing.Rounds}
-		fake.Clock = func() time.Time { return appscope.Now(ctx) }
+		fake.Clock = func() time.Time { return scope.Now(ctx) }
 	}
 
 	return fake
