@@ -79,6 +79,9 @@ func createFeaturesTable(ctx context.Context) error {
 
 Keep the unique index on `name` and `scope`. When two requests check a feature for the same user at once, the index makes them agree on one value.
 
+> [!NOTE]
+> Inside a [database transaction](database.md#transactions), the first check of a feature stores its value in the transaction. When the transaction rolls back, the value goes with it, and the next check runs the feature's function again, which may draw a different lottery result. Check features before you start a transaction when their first value must stay.
+
 <a name="defining-features"></a>
 ## Defining features
 
