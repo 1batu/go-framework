@@ -59,12 +59,13 @@ type Middleware struct {
 	// manifest.
 	Version func(r *web.Request) string
 	// ErrorPage is the page component that renders error responses, such
-	// as Error. It receives status and message props along with the shared
-	// props. A request that expects JSON, and a server error in debug mode,
-	// render as they do on other routes. When the page itself fails, such as
-	// when a shared prop returns an error, the failure is reported and the
-	// error renders as it would without the page. Empty means errors render
-	// as they do on other routes.
+	// as Error. It receives an exception prop that holds the status and the
+	// message, along with the shared props. A request that expects JSON,
+	// and a server error in debug mode, render as they do on other routes.
+	// When the page itself fails, such as when a shared prop returns an
+	// error, the failure is reported and the error renders as it would
+	// without the page. Empty means errors render as they do on other
+	// routes.
 	ErrorPage string
 	// EncryptHistory encrypts every page's state in the browser's history.
 	EncryptHistory bool
@@ -203,7 +204,9 @@ func (m Middleware) errorPage(r *web.Request, res *web.Response) *web.Response {
 	// Outer middleware finish responses with a request that has no Inertia
 	// state, so the page renders here.
 	page := web.HTML("").WithStatus(res.Status)
-	props := Props{"status": res.Status, "message": web.PublicMessage(r, cause)}
+	// One nested prop leaves shared props named status or message, such as
+	// a flashed status, as they are.
+	props := Props{"exception": map[string]any{"status": res.Status, "message": web.PublicMessage(r, cause)}}
 	head.ErrorPage(r, res.Status)
 	if err := render(r, page, m.ErrorPage, props); err != nil {
 		r.Report(err)

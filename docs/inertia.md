@@ -534,7 +534,7 @@ Like `inertia.Flash`, `inertia.PreserveFragment` needs a session, so call it onl
 
 When a page fails, or a visitor follows a link to a page that doesn't exist, you want the error page to keep your application's layout. Name a page component in the `ErrorPage` field of `inertia.Middleware`, as new applications do with `ErrorPage: "Error"` in [`bootstrap/app.go`](#the-inertia-middleware). Errors then render as that Inertia page, from `resources/js/pages/Error.tsx`.
 
-The `Error` component receives `status` and `message` props, along with your shared props. Requests that expect JSON still get JSON, and server errors in [debug mode](errors.md#debug-mode) still show the debug page.
+The `Error` component receives an `exception` prop that holds the error's `status` and its `message` for the visitor, such as `{"status": 404, "message": "Not Found"}`, along with your shared props. Requests that expect JSON still get JSON, and server errors in [debug mode](errors.md#debug-mode) still show the debug page.
 
 On routes that run `inertia.Middleware`, the error page replaces your [error views](views.md#error-pages). A URL that matches no route doesn't run any route middleware, so new applications end `routes/web.go` with a [fallback route](routing.md#fallback-routes) that returns a `404`. "Not found" pages then render as the error page too:
 
@@ -576,7 +576,7 @@ func finishError(r *web.Request, res *web.Response, err error) *web.Response {
 	if res.Status == 419 && r.Header.Get("X-Inertia") != "" {
 		return web.Back().
 			WithStatus(http.StatusSeeOther).
-			With("notice", "The page expired. Please try again.")
+			With("status", "The page expired. Please try again.")
 	}
 
 	return res
@@ -588,13 +588,13 @@ Keep both the `X-Inertia` check and the `303`:
 - Checking the `X-Inertia` header limits the redirect to Inertia visits. A JSON client still gets the `419` with its message, and a form that another site submits still gets the error page rather than a redirect back to that site.
 - The `303` makes the browser follow the redirect with a `GET` request. `inertia.Middleware` turns a `302` into a `303` after a `PUT`, `PATCH`, or `DELETE` request, but CSRF protection runs before `inertia.Middleware` does. With a `302`, the browser would repeat a `PATCH` against the previous page.
 
-The message is [session flash data](session.md#flash-data) rather than Inertia flash data, because `inertia.Flash` also needs `inertia.Middleware` to have run. Share the message from your `share` function so the page can show it. Don't name the prop `status` or `message`, because your `Error` component receives the shared props along with its own:
+The message is [session flash data](session.md#flash-data) rather than Inertia flash data, because `inertia.Flash` also needs `inertia.Middleware` to have run. Share the message from your `share` function so the page can show it:
 
 ```go
 func share(r *web.Request) (inertia.Props, error) {
 	return inertia.Props{
 		// The application's name and user...
-		"notice": r.Session().Get("notice"),
+		"status": r.Session().Get("status"),
 	}, nil
 }
 ```
