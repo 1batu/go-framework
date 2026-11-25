@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/session"
@@ -916,12 +918,16 @@ func TestBindReportsATimeItCantReadAsAnInvalidDate(t *testing.T) {
 	var form struct {
 		StartsAt time.Time  `json:"starts_at"`
 		EndsAt   *time.Time `json:"ends_at"`
+		DueOn    date.Date  `json:"due_on"`
+		IP       netip.Addr `json:"ip"`
 	}
 
-	got := bindErrors(t, &form, url.Values{"starts_at": {"next tuesday"}, "ends_at": {"2030-01-01T21:00"}})
+	got := bindErrors(t, &form, url.Values{"starts_at": {"next tuesday"}, "ends_at": {"2030-01-01T21:00"}, "due_on": {"2030-02-30"}, "ip": {"300.1.1.1"}})
 	want := map[string][]string{
 		"starts_at": {"The starts at field must be a valid date."},
 		"ends_at":   {"The ends at field must be a valid date."},
+		"due_on":    {"The due on field must be a valid date."},
+		"ip":        {"The ip field must be a valid IP address."},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("errors differ (-want +got):\n%s", diff)

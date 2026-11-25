@@ -8,6 +8,7 @@ import (
 	"time"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/numeric"
 	"github.com/laravel/go-framework/view"
@@ -57,6 +58,9 @@ func TestFormattingFunctions(t *testing.T) {
 		{"date of a nil time", `[{{date .}}]`, (*time.Time)(nil), "[]"},
 		{"date of a time's pointer", `{{date .}}`, &createdAt, "October 5, 2026"},
 		{"forHumans", `{{forHumans .}}`, time.Now().Add(-3*time.Minute - time.Second), "3 minutes ago"},
+		{"date of a calendar date", `{{date .}}`, date.Of(createdAt), "October 5, 2026"},
+		{"date of a nil calendar date", `[{{date .}}]`, (*date.Date)(nil), "[]"},
+		{"forHumans of a calendar date", `{{forHumans .}}`, date.Of(time.Now().UTC().AddDate(0, 0, 3)), "in 3 days"},
 		{"default replaces an empty string", `{{. | default "Untitled"}}`, "", "Untitled"},
 		{"default replaces zero", `{{default "none" .}}`, 0, "none"},
 		{"default keeps a value", `{{. | default "Untitled"}}`, "Hello", "Hello"},
@@ -188,7 +192,7 @@ func TestListFunctionsExplainMistakes(t *testing.T) {
 		{"a field that doesn't exist", `{{pluck "Nope" .}}`, []author{{"Ada"}}, "view_test.author has no exported field Nope"},
 		{"a list that isn't one", `{{first .}}`, "text", "a list is needed, not string"},
 		{"seq with no step", `{{seq 1 0 5}}`, nil, "seq's step can't be 0"},
-		{"date of text", `{{date .}}`, "2026-10-05", "a time.Time is needed, not string"},
+		{"date of text", `{{date .}}`, "2026-10-05", "a time.Time or date.Date is needed, not string"},
 		{"sum of a decimal and a float", `{{sum .}}`, []any{numeric.MustParse("1.5"), 0.25}, "sum can't add a float to a numeric.Decimal exactly"},
 	}
 	for _, test := range tests {

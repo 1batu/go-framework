@@ -3,12 +3,14 @@ package web
 import (
 	"cmp"
 	"encoding"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/internal/dot"
 	"github.com/laravel/go-framework/numeric"
 	"github.com/laravel/go-framework/validation"
@@ -46,6 +48,8 @@ var (
 	filesType       = reflect.TypeFor[[]*Upload]()
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 	timeType        = reflect.TypeFor[time.Time]()
+	dateType        = reflect.TypeFor[date.Date]()
+	addrType        = reflect.TypeFor[netip.Addr]()
 	decimalType     = reflect.TypeFor[numeric.Decimal]()
 )
 
@@ -95,8 +99,10 @@ func (b *binder) decode(target reflect.Value, value any, path string) {
 		if err := target.Addr().Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(text)); err != nil {
 			rule := "invalid"
 			switch target.Type() {
-			case timeType:
+			case timeType, dateType:
 				rule = "date"
+			case addrType:
+				rule = "ip"
 			case decimalType:
 				rule = "numeric"
 			}
