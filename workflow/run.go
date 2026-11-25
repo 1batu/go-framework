@@ -238,7 +238,7 @@ func runStep[T any](r *Run, name string, recorded Entry, found bool, work func(c
 		return value, err
 	}
 	if err := json.Unmarshal([]byte(output), &value); err != nil {
-		return value, r.breakWith(fmt.Errorf("the step `%s` of the workflow %s recorded a value that doesn't decode as %s: %w", name, r.workflow, reflect.TypeFor[T](), err))
+		return value, r.end(broken, fmt.Errorf("the step `%s` of the workflow %s recorded a value that doesn't decode as %s: %w", name, r.workflow, reflect.TypeFor[T](), err))
 	}
 
 	return value, nil
@@ -611,7 +611,7 @@ func (r *Run) sleep(until func(now time.Time) time.Time, options []SleepOption) 
 	if name == "" {
 		r.mu.Lock()
 		if r.outstanding > 0 {
-			err := r.breakLocked(fmt.Errorf("the workflow %s sleeps without a name while a task is outstanding: name the sleep, as in run.Sleep(d, workflow.Named(\"..\")), or wait for the task first", r.workflow))
+			err := r.endLocked(broken, fmt.Errorf("the workflow %s sleeps without a name while a task is outstanding: name the sleep, as in run.Sleep(d, workflow.Named(\"..\")), or wait for the task first", r.workflow))
 			r.mu.Unlock()
 			return err
 		}
@@ -658,7 +658,7 @@ func (r *Run) WaitFor[T any](token Token[T]) (T, error) {
 		return value, err
 	}
 	if !ok {
-		return value, r.breakWith(fmt.Errorf("the wait for `%s` of the workflow %s has no timeout, but timed out: give it the timeout it had, with run.WaitWithin", token, r.workflow))
+		return value, r.end(broken, fmt.Errorf("the wait for `%s` of the workflow %s has no timeout, but timed out: give it the timeout it had, with run.WaitWithin", token, r.workflow))
 	}
 
 	return value, r.decodeValue(string(token), output, &value)
@@ -694,7 +694,7 @@ func NewToken[T any](r *Run) Token[T] {
 	defer r.mu.Unlock()
 
 	if r.outstanding > 0 {
-		_ = r.breakLocked(fmt.Errorf("the workflow %s generates a token while a task is outstanding: wait for the task first", r.workflow))
+		_ = r.endLocked(broken, fmt.Errorf("the workflow %s generates a token while a task is outstanding: wait for the task first", r.workflow))
 	}
 	r.tokens++
 
@@ -792,7 +792,7 @@ func (i *Inbox[T]) Next() (T, error) {
 		return value, err
 	}
 	if !ok {
-		return value, i.run.breakWith(fmt.Errorf("the inbox read `%s` of the workflow %s has no timeout, but timed out: give it the timeout it had, with NextWithin", name, i.run.workflow))
+		return value, i.run.end(broken, fmt.Errorf("the inbox read `%s` of the workflow %s has no timeout, but timed out: give it the timeout it had, with NextWithin", name, i.run.workflow))
 	}
 
 	return value, i.run.decodeValue(string(i.token), output, &value)
@@ -827,7 +827,7 @@ func (i *Inbox[T]) next() (string, int) {
 	}
 	i.reads++
 	if i.reads > inboxReads {
-		_ = r.breakLocked(fmt.Errorf("the workflow %s reads the inbox `%s` more than %d times: hand a long conversation to a new run", r.workflow, i.token, inboxReads))
+		_ = r.endLocked(broken, fmt.Errorf("the workflow %s reads the inbox `%s` more than %d times: hand a long conversation to a new run", r.workflow, i.token, inboxReads))
 	}
 
 	return readName(string(i.token), i.reads), i.received + 1
@@ -861,7 +861,7 @@ func (r *Run) reach(kind Kind, name string) (Entry, bool, error) {
 		default:
 			what = fmt.Sprintf("the inbox read `%s` is reached twice: read each token's inbox once", name)
 		}
-		err := r.breakLocked(fmt.Errorf("the workflow %s %s", r.workflow, what))
+		err := r.endLocked(broken, fmt.Errorf("the workflow %s %s", r.workflow, what))
 		r.mu.Unlock()
 		return Entry{}, false, err
 	}
@@ -903,27 +903,16 @@ func (r *Run) suspend(wakeAt time.Time) {
 	runtime.Goexit()
 }
 
-// breakWith fails the run with err, and returns it for Handle to see.
-func (r *Run) breakWith(err error) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	return r.breakLocked(err)
-}
-
-func (r *Run) breakLocked(err error) error {
-	if r.ending == nil {
-		r.ending = &ending{broken, err}
-	}
-
-	return err
-}
-
-// end ends the advance, and returns err for Handle to see.
+// end ends the advance as kind says, unless it already ends, and returns
+// err for Handle to see.
 func (r *Run) end(kind endingKind, err error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	return r.endLocked(kind, err)
+}
+
+func (r *Run) endLocked(kind endingKind, err error) error {
 	if r.ending == nil {
 		r.ending = &ending{kind, err}
 	}
