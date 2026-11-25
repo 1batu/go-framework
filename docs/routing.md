@@ -110,7 +110,7 @@ Routes: laravel.Routes{
 
 By default, the [CORS](#cors) middleware only answers other origins on paths under `/api`. If your prefix starts somewhere else, such as `/v1`, add its paths to the CORS middleware's `Paths` too.
 
-Some routes belong in neither file. For example, a payment provider's webhooks don't come from a browser, so they need no session or CSRF check, and the provider expects them at a path you choose, such as `/webhooks/stripe`, rather than under `/api`. Register these routes in a function of their own, and pass it to Laravel as `Bare`. Its routes run no middleware group and get no prefix, so you choose their middleware yourself:
+To register routes that run neither middleware group, such as webhook endpoints called by a payment provider, define them in a function of their own and pass it to Laravel as `Bare`. Because webhooks don't come from a browser, they need no session or CSRF check, and the provider expects them at a path you choose (such as `/webhooks/stripe`) rather than under `/api`. Bare routes get no middleware group and no prefix, so you choose their middleware yourself:
 
 ```go
 // bootstrap/app.go
@@ -437,7 +437,7 @@ link, err := urls.Route(r, "users.show", "user", 7) // http://localhost/users/7
 return web.RedirectRoute("users.show", "user", 7)
 ```
 
-You may pass a model in place of its ID. Laravel fills the parameter with the model's route key, which is its ID unless the model [finds itself by another column](models.md#finding-a-model-from-a-route), or with the column that the route names, such as the slug for `/blog/{post:slug}`:
+You may pass a model in place of its ID. Laravel fills the parameter with the model's route key, which is its ID unless the model [overrides `RouteKeyName`](models.md#finding-a-model-from-a-route), or with the column named in the route's placeholder, such as the slug for `/blog/{post:slug}`:
 
 ```go
 link, err := urls.Route(r, "posts.show", "post", &post) // http://localhost/posts/42
@@ -810,7 +810,7 @@ These are the settings `HandleCORS` takes:
 | `MaxAge` | How long a browser may remember a preflight's answer | The browser's default |
 | `AllowCredentials` | Whether requests may carry the visitor's cookies | `false` |
 
-Some origins follow a pattern that a `*` can't express, such as a preview deployment for each pull request at `https://pr-42.preview.example.com`. List a regular expression for them in `AllowedOriginPatterns`. Laravel allows an origin when the expression matches any part of it, so start the expression with `^` and end it with `$` to match the whole origin:
+If you need to allow origins that follow a pattern a `*` wildcard can't express, such as preview deployments for each pull request at `https://pr-42.preview.example.com`, add a regular expression to `AllowedOriginPatterns`. Because Laravel matches the expression against any part of the origin, anchor it with `^` and `$` to match the whole origin:
 
 ```go
 m.Replace(middleware.HandleCORS{

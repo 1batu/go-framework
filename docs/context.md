@@ -206,7 +206,7 @@ Use the context only for values that describe the whole request, such as the tea
 <a name="remembering-a-value-with-once"></a>
 ## Remembering a value with Once
 
-Sometimes several parts of a request need the same value, such as a count of users that a middleware shares with every page and that the dashboard's handler shows too. Rather than run the query twice, wrap the function that loads the value with `laravel.Once`. The function then runs once per request, and later calls in the same request get the first call's result. Declare the wrapped function as a package variable, such as beside your models:
+Sometimes several parts of a request need the same value, such as a user count shown in both a shared Inertia prop and the dashboard handler. Rather than run the query twice, wrap the function that loads the value with `laravel.Once`. Its body runs once per request, and later calls in the same request receive the first call's result. You may declare the wrapped function as a package variable, such as beside your models:
 
 ```go
 package models
@@ -223,11 +223,11 @@ var UserCount = laravel.Once(func(ctx context.Context) (int, error) {
 })
 ```
 
-A handler calls `models.UserCount(r)`, and a function it calls passes its `ctx`. The function runs once even when several goroutines ask at the same time, and [background work](#background-work) that the request starts shares the request's result. The result lasts only as long as the request, so the next request runs the function again. Each queued job attempt, command, and run of a scheduled task remembers its own results in the same way, and so does each `client.Context()` in a test.
+A handler calls `models.UserCount(r)`, and a function below the handler passes its `ctx`. The function runs once even when several goroutines ask at the same time, and [background work](#background-work) started by the request shares the request's result. The cached result lasts only for the current request, so the next request runs the function again. Each queued job attempt, command, scheduled task run, and test `client.Context()` keeps its own `Once` results for that run.
 
-`Once` remembers an error as it remembers a value, so a query that failed isn't run again during the same request. A call that panics, or that fails because its context ended, isn't remembered, and the next call runs the function again.
+`Once` caches an error alongside regular return values, so a failed query isn't retried until the next request. A call that panics, or fails because its context ended, isn't cached, so the next call runs the function again.
 
-When the function takes an argument, such as a user's ID, use `laravel.OnceFor`. It remembers a separate result for each argument, so `models.FindUser(ctx, 1)` twice in a request runs one query, and `models.FindUser(ctx, 2)` runs its own:
+When the function takes an argument, such as a user's ID, use `laravel.OnceFor`. It caches a separate result for each argument, so calling `models.FindUser(ctx, 1)` twice in a request runs one query, while `models.FindUser(ctx, 2)` runs its own query and caches its own result:
 
 ```go
 var FindUser = laravel.OnceFor(func(ctx context.Context, id int64) (User, error) {
@@ -235,7 +235,7 @@ var FindUser = laravel.OnceFor(func(ctx context.Context, id int64) (User, error)
 })
 ```
 
-The argument must be a value Go can compare, such as an ID or a string, so pass `user.ID` rather than a whole `User`. Each caller gets the same value, so return a value the callers don't change, or copy it before changing it.
+The argument must be comparable in Go, such as an ID or a string, so pass `user.ID` rather than a whole `User`. Because every caller receives the same value, return a value callers don't mutate, or copy it before mutating it.
 
 <a name="passing-the-context-on"></a>
 ## Passing the context on

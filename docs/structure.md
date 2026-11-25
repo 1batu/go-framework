@@ -279,7 +279,7 @@ func New(env *config.Env, app *laravel.App) Services {
 }
 ```
 
-Here `app/store` and `app/maps` stand for packages of your own, and `maps.Geocoder` is an interface with the methods your handlers call. A service is built once and shared, so its fields hold only what every request shares. Pass per-request values, such as the logged-in user or the request's tenant, to the service's methods as arguments, as in `services.From(r).Checkout.Pay(r, user, total)`.
+Here `app/store` and `app/maps` stand for packages of your own, and `maps.Geocoder` is an interface with the methods your handlers call. Because Laravel builds each service once and shares it across requests, store only shared state on the struct. Pass per-request values, such as the logged-in user or the current tenant, as method arguments (for example, `services.From(r).Checkout.Pay(r, user, total)`).
 
 `From` returns the services of the application that a [context carries](context.md#the-application). A [handler](handlers.md#handlers-with-dependencies) or a middleware passes its request, and a [job](queues.md#services-in-jobs), a command, a listener, or a scheduled task passes the `ctx` it received:
 

@@ -449,7 +449,7 @@ When you flash input yourself with `WithInput` on a [redirect](responses.md#redi
 <a name="errors-from-packages"></a>
 ### Errors from packages
 
-A [package](packages.md) you install may change error handling too, such as a billing package that keeps card numbers out of old input. Your application's `Errors` option applies after every package's, so your `Render` runs before a package's, and your `Respond` sees the response last. To learn how a package registers its error handling, check out the package development guide's section on [errors](packages.md#errors).
+Installed [packages](packages.md) can also configure error handling through `app.Errors` in their `Register` method, such as a billing package that keeps card numbers out of old input. Your application's `Errors` option applies after every package, so your `Render` runs before any package's renderer (returning `nil` falls back to the package's renderer), and your `Respond` sees the response last. To learn more about registering errors in a package, check out the package development guide's section on [errors](packages.md#errors).
 
 <a name="testing-errors"></a>
 ## Testing errors

@@ -143,9 +143,9 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-You may pass the model or a pointer to it, and a model works as a query parameter too, where it also stands for its route key.
+You may pass either the model value or a pointer to it. A model also works as a query parameter, where Laravel uses its route key as well.
 
-Laravel formats every other value as `fmt.Sprint` does, so numbers, strings, and UUIDs need no conversion. If you'd like to pass a type of your own, such as a category, give the type a `String` method that returns the text the URL should hold:
+Numbers, strings, and UUIDs all work as route parameters out of the box, formatted with `fmt.Sprint`. If you'd like to pass a custom type of your own, such as a category, give it a `String` method that returns the text for the URL:
 
 ```go
 type Category int
