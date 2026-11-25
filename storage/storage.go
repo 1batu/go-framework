@@ -188,7 +188,7 @@ func checkMount(mount string) error {
 // Disk returns the application's disk named name. It panics when
 // config.Filesystems.Disks has no disk of that name.
 func (d *Disk) Disk(name string) *Disk {
-	if d.disks == nil {
+	if d.driver == nil {
 		return Use(name)
 	}
 	opened, ok := d.disks.named[name]
@@ -204,7 +204,7 @@ func (d *Disk) Disk(name string) *Disk {
 // name the application's disks. A built disk isn't served, so it can't
 // have a mount or URLs, but web.DiskDownload can still send its files.
 func (d *Disk) Build(disk config.Disk) (*Disk, error) {
-	if d.disks == nil {
+	if d.driver == nil {
 		return nil, errUnresolved
 	}
 	if local, ok := disk.(config.LocalDisk); ok && local.Mount != "" {
@@ -264,14 +264,12 @@ func (d *Disk) WriteStream(ctx context.Context, path string, r io.Reader) error 
 
 // Put writes contents to path, replacing any file there.
 func (d *Disk) Put(ctx context.Context, path string, contents []byte) error {
-	d = d.in(ctx)
 	return d.WriteStream(ctx, path, bytes.NewReader(contents))
 }
 
 // Get reads a file of up to [MaxGet] bytes into memory. A larger file fails
 // with [ErrTooLarge]: read it with [Disk.GetWithLimit] or [Disk.ReadStream].
 func (d *Disk) Get(ctx context.Context, path string) ([]byte, error) {
-	d = d.in(ctx)
 	return d.GetWithLimit(ctx, path, MaxGet)
 }
 
@@ -279,7 +277,6 @@ func (d *Disk) Get(ctx context.Context, path string) ([]byte, error) {
 // file, or one that grows past limit as it's read, fails with
 // [ErrTooLarge].
 func (d *Disk) GetWithLimit(ctx context.Context, path string, limit int64) ([]byte, error) {
-	d = d.in(ctx)
 	file, err := d.ReadStream(ctx, path)
 	if err != nil {
 		return nil, err
@@ -302,7 +299,6 @@ func (d *Disk) GetWithLimit(ctx context.Context, path string, limit int64) ([]by
 
 // JSON decodes a JSON file of up to [MaxGet] bytes into dst.
 func (d *Disk) JSON(ctx context.Context, path string, dst any) error {
-	d = d.in(ctx)
 	contents, err := d.Get(ctx, path)
 	if err != nil {
 		return err
@@ -324,7 +320,6 @@ func (d *Disk) Metadata(ctx context.Context, path string) (Metadata, error) {
 
 // Exists reports whether there's a file at path.
 func (d *Disk) Exists(ctx context.Context, path string) (bool, error) {
-	d = d.in(ctx)
 	_, err := d.Metadata(ctx, path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -335,7 +330,6 @@ func (d *Disk) Exists(ctx context.Context, path string) (bool, error) {
 
 // Missing reports whether there's no file at path.
 func (d *Disk) Missing(ctx context.Context, path string) (bool, error) {
-	d = d.in(ctx)
 	exists, err := d.Exists(ctx, path)
 
 	return !exists, err
@@ -343,7 +337,6 @@ func (d *Disk) Missing(ctx context.Context, path string) (bool, error) {
 
 // Size returns a file's size in bytes.
 func (d *Disk) Size(ctx context.Context, path string) (int64, error) {
-	d = d.in(ctx)
 	metadata, err := d.Metadata(ctx, path)
 
 	return metadata.Size, err
@@ -351,7 +344,6 @@ func (d *Disk) Size(ctx context.Context, path string) (int64, error) {
 
 // LastModified returns when a file last changed.
 func (d *Disk) LastModified(ctx context.Context, path string) (time.Time, error) {
-	d = d.in(ctx)
 	metadata, err := d.Metadata(ctx, path)
 
 	return metadata.LastModified, err
@@ -360,7 +352,6 @@ func (d *Disk) LastModified(ctx context.Context, path string) (time.Time, error)
 // MimeType returns a file's content type, which comes from its name or the
 // storage service, not from its contents. It's "" when neither says.
 func (d *Disk) MimeType(ctx context.Context, path string) (string, error) {
-	d = d.in(ctx)
 	metadata, err := d.Metadata(ctx, path)
 
 	return metadata.ContentType, err
@@ -379,26 +370,22 @@ func (d *Disk) Delete(ctx context.Context, path string) error {
 
 // Files returns the files in a directory. "" is the disk's root.
 func (d *Disk) Files(ctx context.Context, directory string) iter.Seq2[string, error] {
-	d = d.in(ctx)
 	return d.list(ctx, directory, false, false)
 }
 
 // AllFiles returns the files in a directory and its subdirectories.
 func (d *Disk) AllFiles(ctx context.Context, directory string) iter.Seq2[string, error] {
-	d = d.in(ctx)
 	return d.list(ctx, directory, true, false)
 }
 
 // Directories returns the directories in a directory.
 func (d *Disk) Directories(ctx context.Context, directory string) iter.Seq2[string, error] {
-	d = d.in(ctx)
 	return d.list(ctx, directory, false, true)
 }
 
 // AllDirectories returns the directories in a directory and its
 // subdirectories.
 func (d *Disk) AllDirectories(ctx context.Context, directory string) iter.Seq2[string, error] {
-	d = d.in(ctx)
 	return d.list(ctx, directory, true, true)
 }
 
@@ -525,7 +512,6 @@ type SignedRequest struct {
 }
 
 func (d *Disk) sign(ctx context.Context, store driver, path string, lifetime time.Duration, upload bool) (SignedRequest, error) {
-	d = d.in(ctx)
 	method, operation := http.MethodGet, "download"
 	if upload {
 		method, operation = http.MethodPut, "upload"
