@@ -26,20 +26,21 @@ func Now(ctx context.Context) time.Time {
 	return scope.ClockOf(ctx, "date.Now").Now()
 }
 
-// Today returns the start of the current day, midnight in the location of
-// [Now]'s time, which is the server's, usually UTC. For a user's day, use
-// [TodayIn]: Today(ctx).In(loc) is the evening before in a location west
-// of UTC.
-func Today(ctx context.Context) time.Time {
-	return StartOfDay(Now(ctx))
+// Today returns the current date in the location of [Now]'s time, which is
+// the server's, usually UTC. For a user's day, use [TodayIn]: just after
+// midnight UTC, it's still yesterday in America/Chicago.
+func Today(ctx context.Context) Date {
+	return Of(Now(ctx))
 }
 
-// TodayIn returns the start of the current day in loc, such as a user's
-// time zone, as a time in loc:
+// TodayIn returns the current date in loc, such as a user's time zone:
 //
-//	today := date.TodayIn(r, user.Location())
+//	today := date.TodayIn(r, chicago)
+//	if invoice.DueOn.Before(today) {
+//		// The invoice is overdue...
+//	}
 //
 // It panics when ctx doesn't carry the application.
-func TodayIn(ctx context.Context, loc *time.Location) time.Time {
-	return StartOfDay(Now(ctx).In(loc))
+func TodayIn(ctx context.Context, loc *time.Location) Date {
+	return Of(Now(ctx).In(loc))
 }

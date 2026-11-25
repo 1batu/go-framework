@@ -25,7 +25,7 @@ import (
 func clockPage() laravel.Options {
 	return laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Get("/now", func(r *web.Request) *web.Response {
-			return web.Text(date.Now(r).Format(time.RFC3339Nano) + " " + date.Today(r).Format(time.RFC3339))
+			return web.Text(date.Now(r).Format(time.RFC3339Nano) + " " + date.Today(r).String())
 		})
 	}}}
 }
@@ -35,7 +35,7 @@ func TestTravelMovesTheApplicationsTimeAndStopsIt(t *testing.T) {
 	other := laraveltest.New(t, clockPage())
 	at := time.Date(2030, time.March, 4, 15, 30, 45, 500, time.Local)
 	stamp := func(t time.Time) string {
-		return t.Format(time.RFC3339Nano) + " " + date.StartOfDay(t).Format(time.RFC3339)
+		return t.Format(time.RFC3339Nano) + " " + date.Of(t).String()
 	}
 
 	client.TravelTo(at).Get("/now").AssertSee(stamp(at))
@@ -190,8 +190,8 @@ func TestTravelKeepsTheTimeInTheLocalZoneAsTimeNowDoes(t *testing.T) {
 
 	client.TravelTo(time.Date(2030, time.March, 4, 3, 0, 0, 0, time.UTC))
 
-	if got := date.Today(client.Context()); !got.Equal(time.Date(2030, time.March, 3, 0, 0, 0, 0, chicago)) {
-		t.Errorf("at 03:00 UTC, today in Chicago starts at %s, want March 3rd's midnight there", got)
+	if got := date.Today(client.Context()); got != (date.Date{Year: 2030, Month: time.March, Day: 3}) {
+		t.Errorf("at 03:00 UTC, today in Chicago is %s, want 2030-03-03", got)
 	}
 }
 
