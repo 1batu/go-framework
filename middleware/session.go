@@ -11,7 +11,6 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/internal/scope"
-	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/str"
 	"github.com/laravel/go-framework/web"
@@ -170,7 +169,7 @@ func (d *storeDriver) load(r *web.Request, id string) (*session.Session, error) 
 		d.found = id
 	}
 
-	if collector, ok := d.store.(session.GarbageCollector); ok && lottery.Odds(1, 50).Draw(r) {
+	if collector, ok := d.store.(session.GarbageCollector); ok && config.From(r).Session.Lottery.Draw(r) {
 		if err := collector.CollectGarbage(r.Context()); err != nil {
 			r.Report(err)
 		}

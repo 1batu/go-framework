@@ -7,7 +7,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Sometimes you want code to run on only a share of your requests, such as logging extra detail for 1 request in 100, or asking 1 visitor in 20 to fill in a feedback survey. A lottery decides whether that code runs, with odds that you choose. Laravel draws a lottery itself to clean up expired [database sessions](session.md#the-database-session-table) on 1 request in 50.
+Sometimes you want code to run on only a share of your requests, such as logging extra detail for 1 request in 100, or asking 1 visitor in 20 to fill in a feedback survey. A lottery decides whether that code runs, with odds that you choose. Laravel draws a lottery itself to clean up expired [database sessions](session.md#the-database-session-table) on 2 requests in 100.
 
 <a name="drawing"></a>
 ## Drawing
@@ -31,6 +31,17 @@ func Show(r *web.Request) *web.Response {
 ```
 
 Every call to `Draw` is a new draw, so the same user sees the survey on some visits and not on others. When each user should get one draw and keep its result, such as when you roll a new feature out to 1 user in 10, draw inside a [feature flag](feature-flags.md#defining-features) instead. Laravel stores the flag's result for each user.
+
+<a name="session-cleanup-odds"></a>
+### Session cleanup odds
+
+By default, Laravel cleans up expired sessions on 2 requests in 100. To change these odds, set `cfg.Session.Lottery` in the `configure` function in `bootstrap/app.go`:
+
+```go
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Session.Lottery = lottery.Odds(1, 50)
+}
+```
 
 <a name="testing"></a>
 ## Testing
