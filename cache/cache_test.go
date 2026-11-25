@@ -584,6 +584,47 @@ func TestAFailedRefreshKeepsTheStaleValue(t *testing.T) {
 	})
 }
 
+func TestAMemoizedStaleValueIsRefreshedOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := cache.New(cache.NewMemoryStore(), "app_")
+		kernel := &web.Kernel{Cache: c}
+		var calls atomic.Int64
+		release := make(chan struct{})
+		count := func(context.Context) (int64, error) {
+			n := calls.Add(1)
+			if n == 2 {
+				<-release
+			}
+			return n, nil
+		}
+		flexible := func(ctx context.Context) {
+			if _, err := c.Memo().Flexible(ctx, "posts:count", 5*time.Minute, 10*time.Minute, count); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+
+		flexible(kernel.Context(t.Context()))
+		time.Sleep(6 * time.Minute)
+
+		// The first request's refresh holds the lock while the second
+		// request finds the value stale too, and remembers it.
+		first, second := kernel.Context(t.Context()), kernel.Context(t.Context())
+		flexible(first)
+		flexible(second)
+		close(release)
+		synctest.Wait()
+
+		// The second request still reads the stale value from its memo,
+		// but the value was refreshed meanwhile, so nothing refreshes it
+		// again.
+		flexible(second)
+		if calls.Load() != 2 {
+			t.Errorf("the function ran %d times, want 2", calls.Load())
+		}
+	})
+}
+
 func TestPrefixesKeepApplicationsApart(t *testing.T) {
 	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
 		ctx := t.Context()
