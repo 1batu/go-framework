@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,6 +77,14 @@ func (c checkoutFlow) Handle(run *workflow.Run) (string, error) {
 	return charged.ID, nil
 }
 
+var noteKeys atomic.Int64
+
+// noteKey returns a key for note that no other test shares, nor another
+// run of the same test under go test -count.
+func noteKey(t *testing.T) string {
+	return fmt.Sprintf("%s#%d", t.Name(), noteKeys.Add(1))
+}
+
 func workflowClient(t *testing.T, workflows ...any) *laraveltest.Client {
 	t.Helper()
 
@@ -86,7 +95,7 @@ func workflowClient(t *testing.T, workflows ...any) *laraveltest.Client {
 
 func TestAWorkflowReplaysItsJournalAndRunsEachStepOnce(t *testing.T) {
 	client := workflowClient(t, checkoutFlow{})
-	key := t.Name()
+	key := noteKey(t)
 
 	run := workflowtest.Start(client, checkoutFlow{Key: key})
 	run.AssertSleeping().AssertStepRan("charge").AssertStepNotRan("ship")
@@ -103,7 +112,7 @@ func TestAWorkflowReplaysItsJournalAndRunsEachStepOnce(t *testing.T) {
 
 func TestAFailedStepWaitsForItsBackoffBeforeItsNextTry(t *testing.T) {
 	client := workflowClient(t, checkoutFlow{})
-	key := t.Name()
+	key := noteKey(t)
 
 	run := workflowtest.Start(client, checkoutFlow{Key: key, FailCharge: 2})
 	run.AssertRetrying("charge")
@@ -119,7 +128,7 @@ func TestAFailedStepWaitsForItsBackoffBeforeItsNextTry(t *testing.T) {
 
 func TestAStepThatRunsOutOfTriesFailsSoTheWorkflowCanCompensate(t *testing.T) {
 	client := workflowClient(t, checkoutFlow{})
-	key := t.Name()
+	key := noteKey(t)
 
 	run := workflowtest.Start(client, checkoutFlow{Key: key, FailCharge: 1, Fatal: true})
 	run.AssertFailedWith("the card was declined").AssertStepRan("release stock").AssertStepTries("charge", 1)
@@ -132,7 +141,7 @@ func TestAStepThatRunsOutOfTriesFailsSoTheWorkflowCanCompensate(t *testing.T) {
 
 func TestWithStepReplacesAStepsOutput(t *testing.T) {
 	client := workflowClient(t, checkoutFlow{})
-	key := t.Name()
+	key := noteKey(t)
 
 	run := workflowtest.Start(client, checkoutFlow{Key: key}, workflowtest.WithStep("charge", receipt{ID: "re_test"}))
 	client.Travel(25 * time.Hour)
@@ -180,7 +189,7 @@ func TestAResumedWaitReturnsItsValue(t *testing.T) {
 	client := workflowClient(t, approvalFlow{})
 	ctx := client.Context()
 
-	id, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 7})
+	id, err := workflow.Start(ctx, approvalFlow{Key: noteKey(t), Expense: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +220,7 @@ func TestAResumedWaitReturnsItsValue(t *testing.T) {
 func TestAWaitTimesOutAfterItsTimeout(t *testing.T) {
 	client := workflowClient(t, approvalFlow{})
 
-	run := workflowtest.Start(client, approvalFlow{Key: t.Name(), Expense: 8})
+	run := workflowtest.Start(client, approvalFlow{Key: noteKey(t), Expense: 8})
 	run.AssertWaitingFor(decisionToken(8))
 	client.Travel(71 * time.Hour)
 	run.Advance().AssertWaitingFor(decisionToken(8))
@@ -232,7 +241,7 @@ func TestAResumeBeforeTheWaitIsKeptForIt(t *testing.T) {
 	if err != nil || kept != workflow.ResumeKept {
 		t.Fatalf("Resume returned %v, %v, want ResumeKept", kept, err)
 	}
-	workflowtest.Start(client, approvalFlow{Key: t.Name(), Expense: 9}).AssertCompletedWith("approved")
+	workflowtest.Start(client, approvalFlow{Key: noteKey(t), Expense: 9}).AssertCompletedWith("approved")
 }
 
 // ballotFlow counts votes from its inbox until three arrive or a day
@@ -320,7 +329,7 @@ func (f fanOutFlow) Handle(run *workflow.Run) (int, error) {
 
 func TestParallelStepsRunAtTheSameTimeAndKeepTheirResultsAcrossARetry(t *testing.T) {
 	client := workflowClient(t, fanOutFlow{})
-	key := t.Name()
+	key := noteKey(t)
 
 	workflowtest.Start(client, fanOutFlow{Key: key + "ok"}).AssertCompletedWith(3)
 
@@ -393,7 +402,7 @@ func (s signupFlow) Failed(ctx context.Context, err error) error {
 func TestAFailedRunCallsFailedReportsAndDispatchesRunFailed(t *testing.T) {
 	client := workflowClient(t, signupFlow{})
 	dispatched := eventtest.New(client)
-	key := t.Name()
+	key := noteKey(t)
 
 	workflowtest.Start(client, signupFlow{Key: key, Fail: true}).AssertFailedWith("the account couldn't be created")
 
@@ -541,7 +550,7 @@ func TestAResumeURLResumesItsRunOnce(t *testing.T) {
 	client := workflowClient(t, approvalFlow{})
 	ctx := client.Context()
 
-	id, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 11})
+	id, err := workflow.Start(ctx, approvalFlow{Key: noteKey(t), Expense: 11})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +582,7 @@ func TestAWebhookURLResumesItsRunWithTheBody(t *testing.T) {
 	client := workflowClient(t, approvalFlow{})
 	ctx := client.Context()
 
-	id, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 12})
+	id, err := workflow.Start(ctx, approvalFlow{Key: noteKey(t), Expense: 12})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +619,7 @@ func TestAResumeURLThroughARouteOfYourOwnAnswersWithItsHandler(t *testing.T) {
 	})
 	ctx := client.Context()
 
-	if _, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 13}); err != nil {
+	if _, err := workflow.Start(ctx, approvalFlow{Key: noteKey(t), Expense: 13}); err != nil {
 		t.Fatal(err)
 	}
 	link, err := workflow.ResumeURL(ctx, decisionToken(13), "approved", workflow.Through("expenses.decided", "expense", 13))
@@ -638,7 +647,7 @@ func TestTheWorkflowCommandsListShowCancelRetryAndPruneRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waiting, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 20})
+	waiting, err := workflow.Start(ctx, approvalFlow{Key: noteKey(t), Expense: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +702,7 @@ func TestTheFakeRecordsStartsInPlaceOfRunningThem(t *testing.T) {
 	if _, err := workflow.OnQueue("onboarding").Start(ctx, signupFlow{Key: "a"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := workflow.Start(ctx, approvalFlow{Key: t.Name(), Expense: 30}); err != nil {
+	if _, err := workflow.Start(ctx, approvalFlow{Key: noteKey(t), Expense: 30}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -810,7 +819,7 @@ func TestARunInTheDatabaseStoreSurvivesANewApplication(t *testing.T) {
 				WorkflowStore: workflow.NewDatabaseStore(conn).WithPrefix("apptest_"),
 			}
 		}
-		key := t.Name()
+		key := noteKey(t)
 		client := laraveltest.New(t, options())
 		ctx := client.Context()
 
@@ -903,7 +912,7 @@ func TestAWorkerAdvancesARunThroughTheDatabaseQueue(t *testing.T) {
 			WorkflowStore: workflow.NewDatabaseStore(conn).WithPrefix("apptest_"),
 		})
 		ctx := client.Context()
-		key := t.Name()
+		key := noteKey(t)
 
 		id, err := workflow.Start(ctx, checkoutFlow{Key: key})
 		if err != nil {
@@ -946,8 +955,9 @@ func (s slowFlow) Handle(run *workflow.Run) error {
 func TestAStepFailsWhenItOutlivesItsTimeout(t *testing.T) {
 	client := workflowClient(t, slowFlow{})
 
-	workflowtest.Start(client, slowFlow{Key: t.Name()}).AssertFailedWith("the step ran longer than its timeout of 20ms")
-	if got := strings.Join(noted(t.Name()), ","); got != "call the slow API try 1" {
+	key := noteKey(t)
+	workflowtest.Start(client, slowFlow{Key: key}).AssertFailedWith("the step ran longer than its timeout of 20ms")
+	if got := strings.Join(noted(key), ","); got != "call the slow API try 1" {
 		t.Errorf("the step noted %q", got)
 	}
 }
@@ -956,7 +966,7 @@ func TestStartingAndResumingARunContinueTheCallersTrace(t *testing.T) {
 	options := laravel.Options{Workflows: []any{approvalFlow{}}}
 	options.Routes.Web = func(route *routing.Router, _ *config.Config) {
 		route.Post("/expenses", func(r *web.Request) *web.Response {
-			if _, err := workflow.Start(r, approvalFlow{Key: t.Name(), Expense: 9}); err != nil {
+			if _, err := workflow.Start(r, approvalFlow{Key: noteKey(t), Expense: 9}); err != nil {
 				return web.Fail(err)
 			}
 
