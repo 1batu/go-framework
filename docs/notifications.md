@@ -206,10 +206,10 @@ func Pay(r *web.Request) *web.Response {
 }
 ```
 
-`Send` delivers the messages immediately and waits for each provider to accept them. A [command](console.md), a job, or a listener passes the `ctx` it received in place of `r`. Both functions take any number of notifiables, so to notify several teams at once, spread a `[]*models.Team`:
+`Send` delivers the messages immediately and waits for each provider to accept them. A [command](console.md), a job, or a listener passes the `ctx` it received in place of `r`. Both functions take any number of notifiables, and when you have a slice of models from a query, such as `[]models.Team`, pass it directly to `notification.QueueAll` or `notification.SendAll`:
 
 ```go
-err := notification.Send(ctx, notifications.WeeklySummary{Report: report}, teams...)
+err := notification.SendAll(ctx, notifications.WeeklySummary{Report: report}, teams)
 ```
 
 <a name="queueing-notifications"></a>

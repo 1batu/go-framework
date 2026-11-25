@@ -303,7 +303,7 @@ if err := r.ValidateIn("login", &form); err != nil {
 }
 ```
 
-In your view, pass the bag's name to `error` or `errors` to read that form's messages. Without a name, they read the default bag, where `r.Validate` puts its errors:
+In your view, pass the bag's name to `error` or `errors` to read that form's messages. Without a name, they read the default bag, where `r.Validate` puts its errors. When a page repeats one form per item (such as an inline edit form for each comment), include a hidden `_form` input with a unique name like `comment-42`; `r.Validate` automatically uses `_form` as the error bag and leaves it out of old input:
 
 ```html
 {{with error "email" "login"}}<p class="error">{{.}}</p>{{end}}

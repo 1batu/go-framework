@@ -408,7 +408,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-If you'd rather get a `bool`, as `auth.Can` gives you, call `auth.Allows` with the value to check, as in `auth.Allows(&team, policies.CreateProject())`. `auth.Allows` also checks a user other than the logged-in one, such as each member of a team.
+You may also call `auth.AuthorizeFor(&team, policies.CreateProject())` to get the same denial error (handling a `nil` subject as a guest), or `auth.Allows(&team, policies.CreateProject())` if you'd rather get a `bool`. Both also check a user other than the logged-in one, such as each member of a team.
 
 Code outside a handler checks the user it receives as an argument by calling the ability with that user, as the handler above calls it with the team. The check then works in a job or a command as well as in a handler:
 

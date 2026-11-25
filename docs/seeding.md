@@ -185,7 +185,7 @@ If you need a reusable helper that runs more than once with different arguments,
 <a name="muting-model-events"></a>
 ### Muting model events
 
-When seeding development data, you typically don't want model events firing side effects such as welcome emails. To mute [model events](models.md#muting-events), pass the writes `event.Muted(ctx)` in place of `ctx`, so listeners for the `User` model's events won't run:
+When seeding development data, you typically don't want model events firing side effects such as welcome emails. Set `WithoutEvents: true` on a seeder in `database/seeders/seeders.go` to mute [model events](models.md#muting-events) for the whole seeder, or wrap individual writes with `event.Muted(ctx)`:
 
 ```go
 // database/seeders/users.go

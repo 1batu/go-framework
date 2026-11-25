@@ -481,7 +481,7 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 
 Laravel tells wrapped middleware apart by the function you wrapped. To [exclude](#excluding-middleware) or [remove](#customizing-the-defaults) a wrapped middleware, wrap the same function again, as in `Without(web.WrapMiddleware(headers.Handler))`.
 
-> [!WARNING]
-> A wrapped middleware can change the body of a response that your handler builds in memory, but it can change only the headers of a file or a streamed response. So don't wrap a compression middleware, which would mark a streamed response as compressed without compressing its body.
+> [!NOTE]
+> A wrapped middleware can change the body of a response that your handler builds in memory, and it can change the headers of a file or streamed response.
 
 If you'd like to serve a standard `http.Handler` from a route instead, check out the handlers guide's section on [standard handlers](handlers.md#standard-handlers).

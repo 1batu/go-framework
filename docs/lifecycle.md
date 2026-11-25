@@ -35,8 +35,8 @@ Your tests build the same application from the same options, through the `tests.
 
 Whether your application is serving requests or running a test, Laravel puts it together in this order:
 
-1. **Configuration.** Laravel finds your application's root directory and reads your [configuration](configuration.md) from the environment and your `.env` file.
-2. **Packages register.** Each of your [packages](packages.md) adds its routes, middleware, views, migrations, and commands. Then your [`Configure`](configuration.md#changing-laravels-configuration) function runs, if you have one, for the settings an environment variable can't hold well, such as a second database.
+1. **Configuration.** Laravel finds your application's root directory, reads your [configuration](configuration.md) from the environment and your `.env` file, and runs your [`Configure`](configuration.md#changing-laravels-configuration) function, if you have one, for settings an environment variable can't hold well, such as a second database.
+2. **Packages register.** Each of your [packages](packages.md) sees your final configuration and adds its routes, middleware, views, migrations, and commands.
 3. **Your application registers.** Laravel builds its [default middleware](middleware.md#laravels-default-middleware), lets your packages change the lists, and then passes them to your `Middleware` function, so your changes come last. Your route files in `routes/` run after your packages' routes. Laravel also prepares the [database](database.md), cache, sessions, and queue that your configuration describes, though it doesn't connect to the database until the first query.
 4. **Laravel checks the result.** A mistake such as an invalid environment variable or two routes that answer the same request stops the application. Laravel lists every problem at once, and `laravel.Run` prints them and exits before your application accepts a single request.
 

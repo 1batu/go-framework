@@ -135,8 +135,11 @@ The `configure` function reads variables through its `env` argument. The `String
 ```go
 lifetime := env.Int("SESSION_LIFETIME", 120)
 domain := env.String("SESSION_DOMAIN", "")
+key := env.Require("STRIPE_KEY")
 roles := env.List("ADMIN_ROLES") // ADMIN_ROLES=admin,editor gives ["admin", "editor"]
 ```
+
+Use `Require` for a variable your application can't start without; if it isn't set, Laravel reports it alongside any other invalid variables at startup.
 
 For a setting with a type of its own, such as a length of time, `config.Value` takes a function that parses the variable's text:
 

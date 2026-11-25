@@ -39,7 +39,7 @@ Laravel reads these environment variables when configuring logging:
 
 | Variable | What it sets | Default |
 | --- | --- | --- |
-| `LOG_LEVEL` | The [level](#log-levels) of messages to write | `info` |
+| `LOG_LEVEL` | The [level](#log-levels) of messages to write, with optional per-package overrides such as `info,sms=debug` | `info` |
 | `LOG_FORMAT` | The [format](#formats): `text` or `json` | `text` |
 | `LOG_CHANNEL` | The [channels](#channels) to write to, such as `stderr,daily` | `stderr` |
 | `LOG_DAILY_LEVEL`, `LOG_STDERR_LEVEL`, `LOG_STDOUT_LEVEL` | A [channel's own level](#channel-levels-and-formats) | `LOG_LEVEL` |

@@ -235,7 +235,15 @@ func TestUsersCanSignUp(t *testing.T) {
 }
 ```
 
-To send a raw body exactly as you wrote it, such as a signed webhook payload, build an `*http.Request` with the standard library's `httptest.NewRequest`, set its content type, and send it with `Do`:
+To send a raw body exactly as you wrote it, such as a signed webhook payload, use `PostBody`, `PutBody`, or `PatchBody` with the content type and bytes:
+
+```go
+client.WithHeader("Stripe-Signature", signature).
+	PostBody("/webhooks/stripe", "application/json", []byte(`{"type": "invoice.paid"}`)).
+	AssertOK()
+```
+
+For any other HTTP method or custom request setup, build an `*http.Request` with `httptest.NewRequest` and send it with `Do`:
 
 ```go
 request := httptest.NewRequest("POST", "/webhooks/stripe", strings.NewReader(`{"type": "invoice.paid"}`))

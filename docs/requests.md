@@ -375,15 +375,13 @@ To check input against rules, such as a required field or a maximum length, use 
 <a name="the-raw-body"></a>
 ### The raw body and JSON lists
 
-Input is always a map of fields. So a JSON body that's a list or a single value, such as `[{"sku": "A-1", "quantity": 2}]`, gives the request no input. To decode the whole body into any type, read `r.Body` with `encoding/json/v2`:
+Input is always a map of fields. So a JSON body that's a list or a single value, such as `[{"sku": "A-1", "quantity": 2}]`, gives the request no input. To decode the whole body into any type, call `r.JSON(&dst)`, which returns a `400` error for empty or malformed JSON and leaves `r.Body` readable again:
 
 ```go
 package orders
 
 import (
-	"encoding/json/v2"
 	"fmt"
-	"net/http"
 
 	"github.com/laravel/go-framework/web"
 )
@@ -395,8 +393,8 @@ type item struct {
 
 func Import(r *web.Request) *web.Response {
 	var items []item
-	if err := json.UnmarshalRead(r.Body, &items); err != nil {
-		return web.Abortf(http.StatusBadRequest, "Send the items as a JSON list.")
+	if err := r.JSON(&items); err != nil {
+		return web.Fail(err)
 	}
 
 	// Import the items...

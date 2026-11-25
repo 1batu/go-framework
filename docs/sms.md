@@ -27,10 +27,10 @@ Laravel reads its SMS configuration from these environment variables:
 | `SMS_FROM` | The number, short code, or sender ID that messages come from | None |
 | `SMS_QUEUE_CONNECTION`, `SMS_QUEUE` | Where [queued messages](#queueing-messages) go | The default queue connection and queue |
 
-By default, Laravel uses the `log` sender so new applications never send real text messages until you configure Telnyx. It logs each recipient at `info` and the message text at `debug`. To view message text locally, such as sign-in codes during development, lower the log level to `debug`:
+By default, Laravel uses the `log` sender so new applications never send real text messages until you configure Telnyx. It logs each recipient at `info` and the message text at `debug`. To view message text locally without turning on debug logs everywhere, raise the `sms` package's log level:
 
 ```ini
-LOG_LEVEL=debug
+LOG_LEVEL=info,sms=debug
 ```
 
 <a name="telnyx"></a>
