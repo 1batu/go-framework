@@ -77,7 +77,7 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 }
 ```
 
-`laraveltest.New` builds the application as `main.go` does, from [`bootstrap.Options`](structure.md#the-bootstrap-directory), including your [services](structure.md#the-services-directory). Each option in `with` changes the application for one test, such as [`laraveltest.FakeDisk`](filesystem.md#testing). Your application's `tests.New` adds [`RefreshDatabase`](#refreshing-the-database), so every test gets a database of its own. Keep what every test needs in `tests.New`, so each test only names what it changes.
+`laraveltest.New` builds the application as `main.go` does, from [`bootstrap.Options`](structure.md#the-bootstrap-directory), including your [services](structure.md#the-services-directory). Each option in `with` changes the application for one test, such as [`laraveltest.FakeDisk("public")`](filesystem.md#testing). Your application's `tests.New` adds [`RefreshDatabase`](#refreshing-the-database), so every test gets a database of its own. Keep what every test needs in `tests.New`, so each test only names what it changes.
 
 Tests of your jobs, listeners, and commands use `tests.New` too, so they belong in `tests/feature` as well. Only a test that doesn't need the application sits beside the code it tests, as [Testing without the application](#testing-without-the-application) shows.
 
@@ -966,7 +966,7 @@ func TestPlacingAnOrder(t *testing.T) {
 
 An application holds one fake of each kind. A second call to the same package's `New` for one client fails the test, because the first fake would stop recording without telling you. Keep the fake the first call returned, and give an `httpclienttest` fake a pattern for each API it answers.
 
-A few fakes change what a request reads rather than what it sends. The `laraveltest.FakeDisk` option replaces [storage disks](filesystem.md#testing) with temporary directories, and `feature.Fake(client.Context(), features.NewAPI, true)` pins a [feature flag](feature-flags.md#testing) to a value. `laraveltest.Queue("database")` sends jobs to a real queue in place of running them when they're dispatched, for [testing the worker](queues.md#testing-the-worker).
+A few fakes change what a request reads rather than what it sends. The `laraveltest.FakeDisk("public")` option replaces [storage disks](filesystem.md#testing) with temporary directories, and `feature.Fake(client.Context(), features.NewAPI, true)` pins a [feature flag](feature-flags.md#testing) to a value. `laraveltest.Queue("database")` sends jobs to a real queue in place of running them when they're dispatched, for [testing the worker](queues.md#testing-the-worker).
 
 <a name="time-travel"></a>
 ## Time travel

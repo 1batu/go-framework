@@ -12,7 +12,8 @@ import (
 
 // FakeDisk replaces each named disk with an empty directory that lasts as
 // long as the test, even a disk that keeps its files in S3, so the test
-// never touches real files:
+// never touches real files. Without names, it replaces the default disk,
+// the one FILESYSTEM_DISK names:
 //
 //	client := laraveltest.New(t, bootstrap.Options(), laraveltest.FakeDisk("public"))
 //
@@ -26,6 +27,9 @@ func FakeDisk(names ...string) Option {
 
 		cfg := *options.Config
 		cfg.Filesystems.Disks = maps.Clone(cfg.Filesystems.Disks)
+		if len(names) == 0 {
+			names = []string{cfg.Filesystems.Default}
+		}
 		for _, name := range names {
 			disk, ok := cfg.Filesystems.Disks[name]
 			if !ok {

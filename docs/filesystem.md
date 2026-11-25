@@ -543,7 +543,7 @@ err = storage.DeleteDirectory(r, "reports/2025")
 <a name="testing"></a>
 ## Testing
 
-A test shouldn't touch your real files. Pass `laraveltest.FakeDisk` when you build the client, and Laravel replaces the disks you name with empty temporary directories for the test, even disks that use S3. Then `client.Disk` returns a disk with assertions about its files. For example, this test uploads an avatar to the `UpdateFor` handler from [File uploads](#file-uploads):
+A test shouldn't touch your real files. Pass `laraveltest.FakeDisk` the disks to fake when you build the client, and Laravel replaces them with empty temporary directories for the test, even disks that use S3. `laraveltest.FakeDisk()` without names fakes the default disk. Then `client.Disk` returns a disk with assertions about its files. For example, this test uploads an avatar to the `UpdateFor` handler from [File uploads](#file-uploads):
 
 ```go
 package feature_test
