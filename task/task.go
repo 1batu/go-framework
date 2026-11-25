@@ -15,10 +15,9 @@
 // with a 500, rather than ending the process as a panic in a goroutine of
 // your own does.
 //
-// A transaction runs one query at a time, so inside one, such as in
-// db.Transaction or in a test with laraveltest.RefreshDatabase, the
-// functions here run one after another in the caller's goroutine, in the
-// order you pass them. They return the same results either way.
+// Inside a transaction, such as in db.Transaction or in a test with
+// laraveltest.RefreshDatabase, the functions still run concurrently, and
+// their queries run in the transaction, taking turns on its connection.
 //
 // For work that nobody waits for, use web.Request.Background or
 // laravel.Background, which the server waits for when it shuts down.
@@ -58,16 +57,6 @@ import (
 // writes its own results, as above, and Run returns only once every
 // function has returned, so the caller may read them after it.
 func Run(ctx context.Context, fns ...func(ctx context.Context) error) error {
-	if sequential(ctx) {
-		for _, fn := range fns {
-			if err := recovered(ctx, fn); err != nil {
-				return err
-			}
-		}
-
-		return nil
-	}
-
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
@@ -113,16 +102,6 @@ func Map[T, R any](ctx context.Context, items []T, limit int, fn func(ctx contex
 
 		return err
 	}
-	if sequential(ctx) {
-		for i := range items {
-			if err := call(ctx, i); err != nil {
-				return nil, err
-			}
-		}
-
-		return results, nil
-	}
-
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
@@ -174,10 +153,6 @@ func First[T any](ctx context.Context, fns ...func(ctx context.Context) (T, erro
 	if len(fns) == 0 {
 		panic("task.First: pass at least one function")
 	}
-	if sequential(ctx) {
-		return result(ctx, fns[0])
-	}
-
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -205,19 +180,11 @@ func First[T any](ctx context.Context, fns ...func(ctx context.Context) (T, erro
 //
 // A handler that fails with the error responds with a 504 Gateway Timeout.
 // Timeout returns when the limit passes, without waiting for fn, whose
-// context has ended by then, so fn's result is dropped. Inside a
-// transaction, fn runs in the caller's goroutine, and Timeout waits for it
-// to stop.
+// context has ended by then, so fn's result is dropped.
 func Timeout[T any](ctx context.Context, limit time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
 	timedOut := &TimeoutError{Limit: limit}
 	limited, cancel := context.WithTimeoutCause(ctx, limit, timedOut)
 	defer cancel()
-
-	if sequential(ctx) {
-		value, err := result(limited, fn)
-
-		return value, timeoutOf(limited, err)
-	}
 
 	finished := make(chan outcome[T], 1)
 	go func() {
@@ -315,16 +282,8 @@ type Task[T any] struct {
 // request ends. Nothing reports fn's error, so return it from Wait. A
 // task that nobody waits for keeps running, but the server doesn't wait
 // for it when it shuts down: for that, use web.Request.Background.
-// Inside a transaction, fn runs before Go returns.
 func Go[T any](ctx context.Context, fn func(ctx context.Context) (T, error)) *Task[T] {
 	t := &Task[T]{done: make(chan struct{})}
-	if sequential(ctx) {
-		t.value, t.err = result(ctx, fn)
-		close(t.done)
-
-		return t
-	}
-
 	go func() {
 		defer close(t.done)
 		t.value, t.err = result(ctx, fn)
@@ -342,18 +301,13 @@ func (t *Task[T]) Wait() (T, error) {
 	return t.value, t.err
 }
 
-// sequential reports whether work must run one piece at a time, because
-// ctx's queries run in a transaction.
-func sequential(ctx context.Context) bool {
-	return db.InTransaction(ctx)
-}
-
 type outcome[T any] struct {
 	value T
 	err   error
 }
 
-// result runs fn, and returns a panic in it as a [web.PanicError].
+// result runs fn as work of its own in ctx's transaction, if it has one,
+// and returns a panic in it as a [web.PanicError].
 func result[T any](ctx context.Context, fn func(ctx context.Context) (T, error)) (value T, err error) {
 	defer func() {
 		if panicked := recover(); panicked != nil {
@@ -361,7 +315,7 @@ func result[T any](ctx context.Context, fn func(ctx context.Context) (T, error))
 		}
 	}()
 
-	return fn(ctx)
+	return fn(db.Concurrent(ctx))
 }
 
 func recovered(ctx context.Context, fn func(ctx context.Context) error) error {

@@ -804,7 +804,7 @@ func Place(ctx context.Context, order models.Order, items []models.OrderItem) er
 }
 ```
 
-Here `app/inventory` stands for a package of your own whose `Reserve` runs its own queries and nested transactions. Taking turns doesn't make the queries faster, because they share one connection, but each goroutine's work between its queries, such as a call to another service, runs at the same time.
+Here `app/inventory` stands for a package of your own whose `Reserve` runs its own queries and nested transactions. Taking turns doesn't make the queries faster, because they share one connection, but each goroutine's work between its queries, such as a call to another service, runs at the same time. The [`task`](tasks.md#tasks-in-a-transaction) package's functions, such as `task.Run`, give each function a `db.Concurrent` context themselves.
 
 A query that would wait for its own work fails instead of waiting forever. Inside a nested `db.Transaction`, a query with the outer function's `ctx` fails with `db.ErrSavepointOpen`, so run the queries with the `ctx` that the inner function receives. A query from a goroutine without `db.Concurrent` fails the same way while another goroutine's nested transaction is open.
 

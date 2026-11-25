@@ -217,7 +217,7 @@ func TestGoReturnsItsResultToEachWait(t *testing.T) {
 	}
 }
 
-func TestInsideATransactionWorkRunsInOrder(t *testing.T) {
+func TestInsideATransactionWorkRunsConcurrentlyInTheTransaction(t *testing.T) {
 	conn, err := db.Open(db.Config{URL: "sqlite:" + filepath.Join(t.TempDir(), "app.db")}, sqlite.Driver)
 	if err != nil {
 		t.Fatal(err)
@@ -228,51 +228,50 @@ func TestInsideATransactionWorkRunsInOrder(t *testing.T) {
 	}
 
 	err = db.Transaction(conn.Context(t.Context()), func(ctx context.Context) error {
-		var order []string
+		// Each function waits for the other, so they finish only when they
+		// run at the same time.
+		var arrived sync.WaitGroup
+		arrived.Add(2)
+		met := make(chan struct{})
+		go func() { arrived.Wait(); close(met) }()
+		meet := func(ctx context.Context, title string) error {
+			arrived.Done()
+			select {
+			case <-met:
+			case <-time.After(5 * time.Second):
+				return errors.New("the other function didn't run at the same time")
+			}
+			_, err := db.Exec(ctx, "insert into posts (title) values (?)", title)
+			return err
+		}
 		err := task.Run(ctx,
-			func(ctx context.Context) error {
-				time.Sleep(10 * time.Millisecond)
-				order = append(order, "insert")
-				_, err := db.Exec(ctx, "insert into posts (title) values ('Hello')")
-				return err
-			},
-			func(ctx context.Context) error {
-				order = append(order, "count")
-				return nil
-			},
+			func(ctx context.Context) error { return meet(ctx, "Hello") },
+			func(ctx context.Context) error { return meet(ctx, "World") },
 		)
 		if err != nil {
 			return err
 		}
-		if !slices.Equal(order, []string{"insert", "count"}) {
-			t.Errorf("the functions ran in the order %v, want the order they were passed", order)
-		}
 
 		posts := task.Go(ctx, db.Table("posts").Count)
-		if n, err := posts.Wait(); n != 1 || err != nil {
-			t.Errorf("the task counted %d posts, %v, want the transaction's insert", n, err)
+		if n, err := posts.Wait(); n != 2 || err != nil {
+			t.Errorf("the task counted %d posts, %v, want the transaction's two inserts", n, err)
 		}
 
 		titles, err := task.Map(ctx, []string{"b", "a"}, 2, func(ctx context.Context, title string) (string, error) {
-			order = append(order, title)
-			return title, nil
+			n, err := db.Table("posts").Count(ctx)
+			return fmt.Sprintf("%s%d", title, n), err
 		})
-		if err != nil || !slices.Equal(titles, []string{"b", "a"}) || !slices.Equal(order[2:], []string{"b", "a"}) {
-			t.Errorf("Map returned %q, %v and ran in the order %v, want the items' order", titles, err, order)
-		}
-
-		first, err := task.First(ctx,
-			func(context.Context) (string, error) { return "first", nil },
-			func(context.Context) (string, error) { return "second", nil },
-		)
-		if first != "first" || err != nil {
-			t.Errorf("First returned %q, %v, want the first function's result", first, err)
+		if err != nil || !slices.Equal(titles, []string{"b2", "a2"}) {
+			t.Errorf("Map returned %q, %v, want each item's result in the items' order, read in the transaction", titles, err)
 		}
 
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if n, err := db.Table("posts").Count(conn.Context(t.Context())); n != 2 || err != nil {
+		t.Errorf("after the commit, %d posts, %v, want 2", n, err)
 	}
 }
 

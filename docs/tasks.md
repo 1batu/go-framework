@@ -188,7 +188,7 @@ func Show(r *web.Request) *web.Response {
 <a name="tasks-in-a-transaction"></a>
 ## Tasks in a transaction
 
-A transaction runs one query at a time. Inside one, such as inside `db.Transaction` or in a test that uses [`RefreshDatabase`](testing.md#refreshing-the-database), the functions you pass to the `task` package run one after another in your goroutine, in the order you pass them, and `task.Map` calls its function for each item in order. `task.Go` runs its function before it returns, and `task.First` returns the first function's result. Your code gets the same results as it does outside a transaction, so a handler that loads its data with `task.Run` works the same in your tests.
+Inside a transaction, such as inside `db.Transaction` or in a test that uses [`RefreshDatabase`](testing.md#refreshing-the-database), the functions you pass to the `task` package still run at the same time, and their queries run in the transaction. A transaction runs one query at a time, so the functions' queries take turns on its connection, while their other work, such as HTTP requests, runs at once. A handler that loads its data with `task.Run` works the same in your tests as it does in production. See [concurrent work in a transaction](database.md#concurrent-work-in-a-transaction) for goroutines of your own.
 
 <a name="background-work"></a>
 ## Background work
