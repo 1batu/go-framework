@@ -447,3 +447,27 @@ func TestAssertSchemaAndAssertLinkMissingReadTheHead(t *testing.T) {
 		t.Errorf("the failures are %q, want 3", failing.failures)
 	}
 }
+
+func TestOneBrowserSendsRequestsAtOnce(t *testing.T) {
+	var orders sync.Map
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "laravel_session", Value: "cart-7"})
+		if cookie, err := r.Cookie("laravel_session"); err == nil {
+			orders.Store(r.URL.Query().Get("attempt"), cookie.Value)
+		}
+	})
+	client := webtest.New(t, handler)
+	client.Get("/cart").AssertOK()
+
+	var submits sync.WaitGroup
+	for attempt := range 50 {
+		submits.Go(func() { client.Post(fmt.Sprintf("/checkout?attempt=%d", attempt), nil).AssertOK() })
+	}
+	submits.Wait()
+
+	for attempt := range 50 {
+		if session, _ := orders.Load(fmt.Sprint(attempt)); session != "cart-7" {
+			t.Errorf("checkout attempt %d carried the session %v, want cart-7", attempt, session)
+		}
+	}
+}
