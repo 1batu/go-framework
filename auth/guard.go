@@ -11,6 +11,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/laravel/go-framework/cookie"
@@ -74,7 +75,7 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 		username: username,
 		hasher:   hash.From(r),
 		session:  r.Session(),
-		keys:     encrypter.Keys(),
+		signer:   encrypter.Keys(),
 	}
 	if sent, err := r.Cookie(rememberCookie); err == nil {
 		var remembered remembered
@@ -116,8 +117,8 @@ type guard[U any] struct {
 	// session is nil when a request guard authenticated the user on a
 	// route without a session.
 	session *session.Session
-	// keys sign fingerprints, the current key first.
-	keys [][]byte
+	// signer signs password fingerprints and reset tokens.
+	signer signer
 	// sent is the remember cookie the browser sent, or nil.
 	sent *remembered
 
@@ -420,21 +421,29 @@ func (g *guard[U]) requireSession(operation string) error {
 // fingerprint signs the user's password hash, so a session or remember
 // cookie stops working once the hash changes.
 func (g *guard[U]) fingerprint(user *U) string {
-	return sign(g.keys[0], fieldsOf(user).password())
+	return g.signer.sign(fieldsOf(user).password())
 }
 
 func (g *guard[U]) fingerprintMatches(user *U, fingerprint string) bool {
-	password := fieldsOf(user).password()
-	for _, key := range g.keys {
-		if hmac.Equal([]byte(sign(key, password)), []byte(fingerprint)) {
-			return true
-		}
-	}
-
-	return false
+	return g.signer.verify(fieldsOf(user).password(), fingerprint)
 }
 
-func sign(key []byte, value string) string {
+// A signer holds the application's keys, the current key first. It signs
+// with the current key and accepts a signature from any key, so signatures
+// keep working after the key rotates.
+type signer [][]byte
+
+func (s signer) sign(value string) string {
+	return hmacSHA256(s[0], value)
+}
+
+func (s signer) verify(value, signature string) bool {
+	return slices.ContainsFunc(s, func(key []byte) bool {
+		return hmac.Equal([]byte(hmacSHA256(key, value)), []byte(signature))
+	})
+}
+
+func hmacSHA256(key []byte, value string) string {
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(value))
 

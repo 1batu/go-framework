@@ -2,8 +2,6 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"time"
 
 	"github.com/laravel/go-framework/cache"
@@ -84,12 +82,12 @@ func SendResetLinkWith[U any](r *web.Request, email string, send func(ctx contex
 		return nil
 	}
 
-	token := resetToken()
+	token := newToken()
 	link, err := urls.Route(r, "password.reset", "token", token, "email", email)
 	if err != nil {
 		return err
 	}
-	if err := cache.Put(ctx, key, resetEntry{Signature: sign(g.keys[0], token+"\n"+email), Created: scope.Now(ctx).UnixMilli()}, resetLifetime); err != nil {
+	if err := cache.Put(ctx, key, resetEntry{Signature: g.signer.sign(token + "\n" + email), Created: scope.Now(ctx).UnixMilli()}, resetLifetime); err != nil {
 		return err
 	}
 
@@ -188,24 +186,15 @@ func validReset[U any](r *web.Request, email, token string) (*U, resetEntry, err
 		return nil, resetEntry{}, err
 	}
 
-	for _, key := range g.keys {
-		if sign(key, token+"\n"+email) == entry.Signature {
-			return user, entry, nil
-		}
+	if !g.signer.verify(token+"\n"+email, entry.Signature) {
+		return nil, resetEntry{}, nil
 	}
 
-	return nil, resetEntry{}, nil
+	return user, entry, nil
 }
 
 func resetKey[U any](user *U) string {
 	return "password_reset:web:" + fieldsOf(user).id()
-}
-
-func resetToken() string {
-	bytes := make([]byte, 32)
-	rand.Read(bytes)
-
-	return base64.RawURLEncoding.EncodeToString(bytes)
 }
 
 func invalidResetError() error {
