@@ -20,7 +20,7 @@ Before you start, set up [authentication](authentication.md), so users can log i
 <a name="setting-up-verification"></a>
 ## Setting up verification
 
-Laravel reads the user's `Email` and `EmailVerifiedAt` fields, and sets the `email_verified_at` column when a user verifies. New applications already have both fields on `User`, and their `users` migration creates the nullable `email_verified_at` column. If you [wrote your own users](authentication.md#choosing-who-can-log-in) by embedding `auth.ModelUsers`, your users store verifications already.
+Laravel reads the user's `Email` and `EmailVerifiedAt` fields, and sets the `email_verified_at` column when a user verifies. New applications already have both fields on `User`, and their `users` migration creates the nullable `email_verified_at` column.
 
 Verification needs three routes, in your `routes/web.go`. Name the notice page `verification.notice` and the link's handler `verification.verify`, since Laravel sends users to them, and put them behind `Authenticate`, since only a logged-in user can verify:
 
