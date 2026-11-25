@@ -183,12 +183,15 @@ type transaction struct {
 	// Outside returns to. Nil for a transaction from AsCommitted, which
 	// code under test stays in.
 	outside *DB
+	// statements holds the statements that PrepareContext prepares.
+	statements *statements
 }
 
 // child returns the transaction or savepoint t, begun from d.
 func (d *DB) child(t transaction) *DB {
 	t.level = newLevel()
 	t.ended = new(atomic.Bool)
+	t.statements = new(statements)
 	t.outside = d
 	if d.tx != nil && d.tx.outside != nil {
 		t.outside = d.tx.outside
@@ -283,6 +286,7 @@ func (d *DB) Rollback(ctx context.Context) error {
 // its other work again.
 func (d *DB) end() {
 	d.tx.ended.Store(true)
+	d.tx.statements.close()
 	if d.tx.releaseParent != nil {
 		d.tx.releaseParent()
 	}

@@ -616,20 +616,19 @@ func (d *DB) QueryRowContext(ctx context.Context, query string, args ...any) *sq
 }
 
 // PrepareContext prepares a statement as written. In a transaction, the
-// statement's queries don't take turns with other work in the transaction,
-// as [Concurrent] describes, so run them from one goroutine at a time.
+// statement's queries take turns with the transaction's other work, as
+// [Concurrent] describes, and read every row before they return, as
+// [DB.QueryContext] does. The statement lasts until the transaction ends.
 func (d *DB) PrepareContext(ctx context.Context, query string) (*sql.Stmt, error) {
 	if err := d.usable(); err != nil {
 		return nil, err
 	}
 	if d.tx != nil {
-		release, err := d.hold(ctx, statementHold)
+		pool, err := d.tx.statements.open(d)
 		if err != nil {
 			return nil, err
 		}
-		defer release()
-		d.guard(ctx)
-		return d.tx.PrepareContext(ctx, query)
+		return pool.PrepareContext(ctx, query)
 	}
 	d.wrote(ctx)
 
