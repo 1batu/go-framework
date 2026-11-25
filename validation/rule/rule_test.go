@@ -356,6 +356,31 @@ func TestRules(t *testing.T) {
 			want:  map[string][]string{"preferences": {"The preferences field must contain entries for: theme."}},
 		},
 		{
+			name: "a prohibited rule that fails doesn't stop the field's later rules",
+			rules: validation.Rules{
+				"email":    {rule.Prohibited, rule.Email},
+				"street":   {rule.ProhibitedIf("delivery", "pickup"), rule.Email},
+				"name":     {rule.Prohibits("street"), rule.Email},
+				"password": {rule.Missing, rule.Email},
+			},
+			data: map[string]any{"delivery": "pickup", "email": "abc", "street": "abc", "name": "abc", "password": "abc"},
+			want: map[string][]string{
+				"email":    {"The email field is prohibited.", "The email field must be a valid email address."},
+				"street":   {"The street field is prohibited when delivery is pickup.", "The street field must be a valid email address."},
+				"name":     {"The name field prohibits street from being present.", "The name field must be a valid email address."},
+				"password": {"The password field must be missing."},
+			},
+		},
+		{
+			name:  "a field shows each message once",
+			rules: validation.Rules{"name": {rule.Max(3), rule.Max(3)}, "tags.*": {rule.Max(3)}, "tags.0": {rule.Max(3)}},
+			data:  map[string]any{"name": "Taylor", "tags": []any{"toolong"}},
+			want: map[string][]string{
+				"name":   {"The name field must not be greater than 3 characters."},
+				"tags.0": {"The tags.0 field must not be greater than 3 characters."},
+			},
+		},
+		{
 			name:  "accepted passes a checked box",
 			rules: validation.Rules{"agree": {rule.Accepted}},
 			data:  map[string]any{"agree": "on"},
@@ -520,7 +545,7 @@ func TestTodayRulesCompareWithTheApplicationsDateInUTC(t *testing.T) {
 		"earlier":  {rule.BeforeToday},
 		"until":    {rule.TodayOrBefore},
 		"until_at": {rule.TodayOrBefore},
-		"text":     {rule.AfterToday},
+		"text":     {rule.Date, rule.AfterToday},
 	}
 	data := map[string]any{
 		"later":    "2026-03-16",
@@ -542,7 +567,7 @@ func TestTodayRulesCompareWithTheApplicationsDateInUTC(t *testing.T) {
 		"later":   {"The later field must be a date after today."},
 		"earlier": {"The earlier field must be a date before today."},
 		"until":   {"The until field must be a date before or equal to today."},
-		"text":    {"The text field must be a valid date."},
+		"text":    {"The text field must be a valid date.", "The text field must be a date after today."},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("errors differ (-want +got):\n%s", diff)
@@ -571,7 +596,7 @@ func TestDateComparisonsNeedTwoValuesOfOneKind(t *testing.T) {
 	})
 	want := map[string][]string{
 		"ends_at": {"The ends at field must be a date after or equal to starts on."},
-		"bad":     {"The bad field must be a valid date."},
+		"bad":     {"The bad field must be a date before starts on."},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("errors differ (-want +got):\n%s", diff)
@@ -600,6 +625,174 @@ func TestDecimalAndMultipleOfReadTheNumberExactly(t *testing.T) {
 		"pairs": {"The pairs field must be a multiple of 2."},
 		"tiny":  {"The tiny field must be a multiple of 0.3."},
 	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
+
+type shipment struct {
+	Shipping address   `json:"shipping"`
+	Billing  *address  `json:"billing"`
+	Lines    []line    `json:"lines"`
+	Account  account   `json:"account"`
+	Note     string    `json:"note"`
+	Country  string    `json:"country"`
+	Gifts    []*line   `json:"gifts"`
+	Extra    *shipment `json:"extra"`
+}
+
+func (shipment) Rules() validation.Rules {
+	return validation.Rules{
+		"note":            {rule.Required},
+		"shipping.street": {rule.Max(5)},
+	}
+}
+
+type address struct {
+	Street     string `json:"street"`
+	Country    string `json:"country"`
+	PostalCode string `json:"postal_code"`
+}
+
+func (address) Rules() validation.Rules {
+	return validation.Rules{
+		"street":      {rule.Required, rule.Alpha},
+		"postal_code": {rule.RequiredIf("country", "US")},
+	}
+}
+
+func (address) Labels() validation.Labels {
+	return validation.Labels{"postal_code": "ZIP code"}
+}
+
+type line struct {
+	Quantity int     `json:"quantity"`
+	Price    float64 `json:"price"`
+	Cost     float64 `json:"cost"`
+}
+
+func (line) Rules() validation.Rules {
+	return validation.Rules{
+		"quantity": {rule.Between(1, 99)},
+		"price":    {rule.GT("cost")},
+	}
+}
+
+func (line) Messages() validation.Messages {
+	return validation.Messages{"quantity.between": "Order from :min to :max."}
+}
+
+type account struct {
+	Password     string `json:"password"`
+	Confirmation string `json:"password_confirmation"`
+}
+
+func (*account) Rules() validation.Rules {
+	return validation.Rules{"password": {rule.Confirmed}}
+}
+
+func (*account) Messages() validation.Messages {
+	return validation.Messages{"confirmed": "The passwords don't match."}
+}
+
+func TestNestedStructsCheckTheirFieldsWithTheirOwnRules(t *testing.T) {
+	got := validateAs(t, reflect.TypeFor[shipment](), shipment{}.Rules(), map[string]any{
+		"country":  "US",
+		"shipping": map[string]any{"country": "CA", "street": "Long Street"},
+		"lines": []any{
+			map[string]any{"quantity": 0.0, "price": 5.0, "cost": 8.0},
+			map[string]any{"quantity": 2.0, "price": 9.0, "cost": 3.0},
+		},
+		"account": map[string]any{"password": "secret", "password_confirmation": "secret"},
+		"gifts":   []any{nil, map[string]any{"quantity": 100.0}},
+	})
+	want := map[string][]string{
+		"shipping.street":  {"The shipping.street field must not be greater than 5 characters.", "The shipping.street field must only contain letters."},
+		"lines.0.quantity": {"Order from 1 to 99."},
+		"lines.0.price":    {"The lines.0.price field must be greater than 8."},
+		"note":             {"The note field is required."},
+		"gifts.1.quantity": {"Order from 1 to 99."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+
+	got = validateAs(t, reflect.TypeFor[shipment](), shipment{}.Rules(), map[string]any{
+		"note":     "Leave at the door.",
+		"shipping": map[string]any{"country": "US"},
+		"billing":  map[string]any{"street": "Main", "country": "US"},
+		"account":  map[string]any{"password": "secret"},
+	})
+	want = map[string][]string{
+		"shipping.street":      {"The shipping.street field is required."},
+		"shipping.postal_code": {"The ZIP code field is required when shipping.country is US."},
+		"billing.postal_code":  {"The ZIP code field is required when billing.country is US."},
+		"account.password":     {"The passwords don't match."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
+
+func TestConditionalRulesMatchBooleansAndNumbersAsFormsSendThem(t *testing.T) {
+	got := validateAs(t, nil, validation.Rules{
+		"checked":   {rule.RequiredIf("checked_box", true)},
+		"one":       {rule.RequiredIf("one_box", true)},
+		"json":      {rule.RequiredIf("json_box", true)},
+		"unchecked": {rule.RequiredIf("unchecked_box", true)},
+		"off":       {rule.ProhibitedIf("off_box", false)},
+		"count":     {rule.RequiredIf("count_text", 2)},
+		"text":      {rule.RequiredIf("text_box", "true")},
+	}, map[string]any{
+		"checked_box":   "on",
+		"one_box":       "1",
+		"json_box":      true,
+		"unchecked_box": "off",
+		"off_box":       "0",
+		"off":           "set",
+		"count_text":    "2",
+		"text_box":      "on",
+	})
+	want := map[string][]string{
+		"checked": {"The checked field is required when checked box is on."},
+		"one":     {"The one field is required when one box is 1."},
+		"json":    {"The json field is required when json box is true."},
+		"off":     {"The off field is prohibited when off box is 0."},
+		"count":   {"The count field is required when count text is 2."},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
+
+type invoice struct {
+	Currency string        `json:"currency"`
+	Lines    []invoiceLine `json:"lines"`
+}
+
+func (invoice) Rules() validation.Rules {
+	return validation.Rules{"currency": {rule.Required}}
+}
+
+type invoiceLine struct {
+	Currency string `json:"currency"`
+}
+
+func (invoiceLine) Rules() validation.Rules {
+	return validation.Rules{"currency": {rule.Func(func(_ context.Context, f validation.Field) error {
+		if f.Input()["currency"] != f.Value {
+			return f.Fail("The :attribute must be " + f.Input()["currency"].(string) + ".")
+		}
+		return nil
+	})}}
+}
+
+func TestANestedStructsRuleMayReadTheWholeInput(t *testing.T) {
+	got := validateAs(t, reflect.TypeFor[invoice](), invoice{}.Rules(), map[string]any{
+		"currency": "USD",
+		"lines":    []any{map[string]any{"currency": "USD"}, map[string]any{"currency": "EUR"}},
+	})
+	want := map[string][]string{"lines.1.currency": {"The lines.1.currency must be USD."}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("errors differ (-want +got):\n%s", diff)
 	}

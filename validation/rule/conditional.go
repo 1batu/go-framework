@@ -1,22 +1,25 @@
 package rule
 
 import (
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/laravel/go-framework/validation"
 )
 
 // RequiredIf makes a field required when another field holds one of the
-// values, such as RequiredIf("delivery", "ship").
-func RequiredIf(other string, values ...string) validation.Rule {
-	return when("required_if", other, func(o validation.Field) bool { return is(o, values) }, filled, otherAndValue(other))
+// values, such as RequiredIf("delivery", "ship"). A bool also matches a
+// checked box, so RequiredIf("gift", true) applies to "on" and "1" too.
+func RequiredIf[T Scalar](other string, values ...T) validation.Rule {
+	return when("required_if", other, holds(values), filled, otherAndValue(other))
 }
 
 // RequiredUnless makes a field required unless another field holds one of
 // the values.
-func RequiredUnless(other string, values ...string) validation.Rule {
-	return when("required_unless", other, func(o validation.Field) bool { return !is(o, values) }, filled, otherAndValues(other, values))
+func RequiredUnless[T Scalar](other string, values ...T) validation.Rule {
+	return when("required_unless", other, not(holds(values)), filled, otherAndValues(other, values))
 }
 
 // RequiredIfAccepted makes a field required when another field is
@@ -57,26 +60,26 @@ func RequiredWithoutAll(others ...string) validation.Rule {
 
 // ProhibitedIf makes a field [Prohibited] when another field holds one of
 // the values.
-func ProhibitedIf(other string, values ...string) validation.Rule {
-	return when("prohibited_if", other, func(o validation.Field) bool { return is(o, values) }, empty, otherAndValue(other))
+func ProhibitedIf[T Scalar](other string, values ...T) validation.Rule {
+	return prohibited(when("prohibited_if", other, holds(values), empty, otherAndValue(other)))
 }
 
 // ProhibitedUnless makes a field [Prohibited] unless another field holds one
 // of the values.
-func ProhibitedUnless(other string, values ...string) validation.Rule {
-	return when("prohibited_unless", other, func(o validation.Field) bool { return !is(o, values) }, empty, otherAndValues(other, values))
+func ProhibitedUnless[T Scalar](other string, values ...T) validation.Rule {
+	return prohibited(when("prohibited_unless", other, not(holds(values)), empty, otherAndValues(other, values)))
 }
 
 // ProhibitedIfAccepted makes a field [Prohibited] when another field is
 // [Accepted].
 func ProhibitedIfAccepted(other string) validation.Rule {
-	return when("prohibited_if_accepted", other, accepted, empty, otherLabel(other))
+	return prohibited(when("prohibited_if_accepted", other, accepted, empty, otherLabel(other)))
 }
 
 // ProhibitedIfDeclined makes a field [Prohibited] when another field is
 // [Declined].
 func ProhibitedIfDeclined(other string) validation.Rule {
-	return when("prohibited_if_declined", other, declined, empty, otherLabel(other))
+	return prohibited(when("prohibited_if_declined", other, declined, empty, otherLabel(other)))
 }
 
 // Prohibits requires the other fields to be empty when this one isn't.
@@ -92,27 +95,27 @@ func Prohibits(others ...string) validation.Rule {
 
 // AcceptedIf makes a field [Accepted] when another field holds one of the
 // values.
-func AcceptedIf(other string, values ...string) validation.Rule {
-	return when("accepted_if", other, func(o validation.Field) bool { return is(o, values) }, accepted, otherAndValue(other))
+func AcceptedIf[T Scalar](other string, values ...T) validation.Rule {
+	return when("accepted_if", other, holds(values), accepted, otherAndValue(other))
 }
 
 // DeclinedIf makes a field [Declined] when another field holds one of the
 // values.
-func DeclinedIf(other string, values ...string) validation.Rule {
-	return when("declined_if", other, func(o validation.Field) bool { return is(o, values) }, declined, otherAndValue(other))
+func DeclinedIf[T Scalar](other string, values ...T) validation.Rule {
+	return when("declined_if", other, holds(values), declined, otherAndValue(other))
 }
 
 // PresentIf makes a field [Present] when another field holds one of the
 // values. Unlike [RequiredIf], it passes a field that the request sends
 // empty.
-func PresentIf(other string, values ...string) validation.Rule {
-	return when("present_if", other, func(o validation.Field) bool { return is(o, values) }, present, otherAndValue(other))
+func PresentIf[T Scalar](other string, values ...T) validation.Rule {
+	return when("present_if", other, holds(values), present, otherAndValue(other))
 }
 
 // PresentUnless makes a field [Present] unless another field holds one of
 // the values.
-func PresentUnless(other string, values ...string) validation.Rule {
-	return when("present_unless", other, func(o validation.Field) bool { return !is(o, values) }, present, otherAndValueOf(other, values))
+func PresentUnless[T Scalar](other string, values ...T) validation.Rule {
+	return when("present_unless", other, not(holds(values)), present, otherAndValueOf(other, values))
 }
 
 // PresentWith makes a field [Present] when the request sends any of the
@@ -130,14 +133,14 @@ func PresentWithAll(others ...string) validation.Rule {
 // MissingIf makes a field [Missing] when another field holds one of the
 // values. Unlike [ProhibitedIf], it fails a field that the request sends
 // empty.
-func MissingIf(other string, values ...string) validation.Rule {
-	return when("missing_if", other, func(o validation.Field) bool { return is(o, values) }, missing, otherAndValue(other))
+func MissingIf[T Scalar](other string, values ...T) validation.Rule {
+	return when("missing_if", other, holds(values), missing, otherAndValue(other))
 }
 
 // MissingUnless makes a field [Missing] unless another field holds one of
 // the values.
-func MissingUnless(other string, values ...string) validation.Rule {
-	return when("missing_unless", other, func(o validation.Field) bool { return !is(o, values) }, missing, otherAndValueOf(other, values))
+func MissingUnless[T Scalar](other string, values ...T) validation.Rule {
+	return when("missing_unless", other, not(holds(values)), missing, otherAndValueOf(other, values))
 }
 
 // MissingWith makes a field [Missing] when the request sends any of the
@@ -154,7 +157,7 @@ func MissingWithAll(others ...string) validation.Rule {
 
 // when returns a rule that applies test to a field when condition holds for
 // the other field.
-func when(name, other string, condition, test func(validation.Field) bool, replace func(validation.Field) map[string]string) validation.Rule {
+func when(name, other string, condition, test func(validation.Field) bool, replace func(validation.Field) map[string]string) check {
 	return check{
 		name:     name,
 		implicit: true,
@@ -180,12 +183,52 @@ func withOthers(name string, others []string, test, applies func(validation.Fiel
 	}
 }
 
+// prohibited returns c as a rule that isn't implicit. An empty field passes
+// it anyway, and its failure doesn't stop the field's later rules, as in
+// Laravel, so a user who sent a field they shouldn't have also learns
+// what's wrong with its value.
+func prohibited(c check) check {
+	c.implicit = false
+
+	return c
+}
+
 func empty(f validation.Field) bool {
 	return f.Empty()
 }
 
-func is(f validation.Field, values []string) bool {
-	return slices.Contains(values, display(f))
+// holds returns a test of whether a field holds one of values. A bool
+// matches how forms send one too, so true matches a checked box's "on" and
+// "1", and a number matches the text a form sends for it, such as "2".
+func holds[T Scalar](values []T) func(validation.Field) bool {
+	wanted := texts(values)
+	if reflect.TypeFor[T]().Kind() == reflect.Bool {
+		return func(f validation.Field) bool {
+			truth, ok := truthOf(f)
+			return ok && slices.Contains(wanted, strconv.FormatBool(truth))
+		}
+	}
+
+	return func(f validation.Field) bool { return slices.Contains(wanted, display(f)) }
+}
+
+func not(test func(validation.Field) bool) func(validation.Field) bool {
+	return func(f validation.Field) bool { return !test(f) }
+}
+
+// truthOf reads a field as a bool, as JSON or a form's checkbox sends one.
+func truthOf(f validation.Field) (truth, ok bool) {
+	if value, ok := f.Value.(bool); ok {
+		return value, true
+	}
+	switch strings.ToLower(f.String()) {
+	case "1", "true", "on", "yes":
+		return true, true
+	case "0", "false", "off", "no":
+		return false, f.Value != nil
+	}
+
+	return false, false
 }
 
 func countFilled(f validation.Field, others []string) int {
@@ -224,16 +267,16 @@ func otherAndValue(other string) func(validation.Field) map[string]string {
 	}
 }
 
-func otherAndValues(other string, values []string) func(validation.Field) map[string]string {
+func otherAndValues[T Scalar](other string, values []T) func(validation.Field) map[string]string {
 	return func(f validation.Field) map[string]string {
-		return map[string]string{"other": f.Other(other).Label(), "values": strings.Join(values, ", ")}
+		return map[string]string{"other": f.Other(other).Label(), "values": joined(texts(values))}
 	}
 }
 
 // otherAndValueOf names the values in :value, for a rule whose message reads
 // "unless :other is :value".
-func otherAndValueOf(other string, values []string) func(validation.Field) map[string]string {
+func otherAndValueOf[T Scalar](other string, values []T) func(validation.Field) map[string]string {
 	return func(f validation.Field) map[string]string {
-		return map[string]string{"other": f.Other(other).Label(), "value": strings.Join(values, ", ")}
+		return map[string]string{"other": f.Other(other).Label(), "value": joined(texts(values))}
 	}
 }

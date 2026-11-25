@@ -20,8 +20,9 @@ var (
 	Present validation.Rule = check{name: "present", implicit: true, passes: present}
 	// Missing fails a field that the request sends, even as null.
 	Missing validation.Rule = check{name: "missing", implicit: true, passes: missing}
-	// Prohibited fails a field that isn't empty.
-	Prohibited validation.Rule = check{name: "prohibited", implicit: true, passes: func(f validation.Field) bool {
+	// Prohibited fails a field that isn't empty. Unlike the other
+	// presence rules, its failure doesn't stop the field's later rules.
+	Prohibited validation.Rule = check{name: "prohibited", passes: func(f validation.Field) bool {
 		return !filled(f)
 	}}
 	// Accepted passes "yes", "on", "1", 1, true, and "true", as a checked

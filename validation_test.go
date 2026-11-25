@@ -188,3 +188,86 @@ func TestDecimalFieldsAreValidatedAsNumbers(t *testing.T) {
 	client.Post("/api/prices", url.Values{"price": {"abc"}}).
 		AssertJSONPath("errors.price", []string{"The price field must be a number."})
 }
+
+type checkout struct {
+	Email    string          `json:"email"`
+	Shipping checkoutAddress `json:"shipping"`
+	Items    []checkoutItem  `json:"items"`
+}
+
+func (checkout) Rules() validation.Rules {
+	return validation.Rules{"items": {rule.Required}}
+}
+
+type checkoutAddress struct {
+	City    string `json:"city"`
+	Country string `json:"country"`
+	State   string `json:"state"`
+}
+
+func (checkoutAddress) Rules() validation.Rules {
+	return validation.Rules{
+		"city":  {rule.Required},
+		"state": {rule.RequiredIf("country", "US")},
+	}
+}
+
+type checkoutItem struct {
+	Quantity int `json:"quantity"`
+}
+
+func (checkoutItem) Rules() validation.Rules {
+	return validation.Rules{"quantity": {rule.Required, rule.Min(1)}}
+}
+
+func TestNestedStructsAreValidatedWithTheirOwnRules(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+		route.Post("/checkout", func(r *web.Request) *web.Response {
+			var form checkout
+			if err := r.Validate(&form); err != nil {
+				return web.Fail(err)
+			}
+			return web.NoContent()
+		})
+		route.Post("/bind", func(r *web.Request) *web.Response {
+			var form checkout
+			if err := r.Bind(&form); err != nil {
+				return web.Fail(err)
+			}
+			return web.NoContent()
+		})
+	}}})
+
+	client.Post("/api/checkout", url.Values{"shipping[country]": {"US"}, "items[0][quantity]": {"0"}, "items[1][quantity]": {"2"}}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("errors", map[string]any{
+			"shipping.city":    []string{"The shipping.city field is required."},
+			"shipping.state":   []string{"The shipping.state field is required when shipping.country is US."},
+			"items.0.quantity": []string{"The items.0.quantity field must be at least 1."},
+		})
+
+	client.PostJSON("/api/checkout", map[string]any{"shipping": map[string]any{"city": "Toronto", "country": "CA"}, "items": []any{map[string]any{"quantity": 1}}}).
+		AssertNoContent()
+
+	client.PostJSON("/api/bind", map[string]any{}).AssertNoContent()
+}
+
+func TestAHandlerMayCollectErrorsAsItGoes(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+		route.Post("/orders", func(r *web.Request) *web.Response {
+			var invalid validation.Errors
+			invalid.Add("password", "The password is too common.")
+			invalid.Add("items.0.quantity", "Only 3 are left in stock.")
+			invalid.Add("password", "The password appeared in a data breach.")
+			return web.Fail(&web.InputError{Fields: invalid})
+		})
+	}}})
+
+	client.PostJSON("/api/orders", map[string]any{}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("message", "The password is too common. (and 2 more errors)").
+		AssertJSONPath("errors", map[string]any{
+			"password":         []string{"The password is too common.", "The password appeared in a data breach."},
+			"items.0.quantity": []string{"Only 3 are left in stock."},
+		})
+}

@@ -25,6 +25,7 @@
     - [Current password](#current-password)
 - [Conditional rules](#conditional-rules)
 - [Nested objects and lists](#nested-objects-and-lists)
+    - [Rules on a nested struct](#rules-on-a-nested-struct)
 - [Custom messages and labels](#custom-messages-and-labels)
 - [Custom rules](#custom-rules)
     - [Validating data without a request](#validating-data-without-a-request)
@@ -474,17 +475,40 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-To reject a nested field, name the field by its path, such as `items.0.quantity`. If you need to reject several fields at once, or to put the errors in a form's bag on a page with [several forms](#pages-with-several-forms), fail with a `web.InputError` of your own:
+To reject a nested field, name the field by its path, such as `items.0.quantity`.
+
+If you'd like to collect errors as you go, declare a `validation.Errors` and call `Add` with a field's path and a message for each problem you find. A field may get several messages. When you fail with the errors, Laravel redirects the user back to the form with every error you added, or gives an API client a `422` JSON response that lists them. For example, this handler checks each item of an order against the stock of its product:
 
 ```go
-return web.Fail(&web.InputError{
-	Bag: "booking",
-	Fields: validation.Errors{
-		{Field: "starts_on", Messages: []string{"The arrival date can't be in the past."}},
-		{Field: "guests", Messages: []string{"Only 4 guests fit in this room."}},
-	},
-})
+func Store(r *web.Request) *web.Response {
+	var form StoreOrder
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	var invalid validation.Errors
+	for i, item := range form.Items {
+		product, err := model.Find[models.Product](r, item.ProductID)
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		if item.Quantity > product.Stock {
+			invalid.Add(fmt.Sprintf("items.%d.quantity", i), fmt.Sprintf("Only %d are left in stock.", product.Stock))
+		}
+	}
+
+	if len(invalid) > 0 {
+		return web.Fail(&web.InputError{Fields: invalid})
+	}
+
+	// Store the order...
+
+	return web.RedirectRoute("orders.index")
+}
 ```
+
+If the page has [several forms](#pages-with-several-forms), set the error's `Bag` to the form's bag, as in `&web.InputError{Bag: "booking", Fields: invalid}`.
 
 <a name="responding-to-invalid-input-yourself"></a>
 ### Responding to invalid input yourself
@@ -575,6 +599,8 @@ Most rules skip a field that's missing or empty. These rules check whether the f
 | `Prohibited` | Absent or empty |
 | `Accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"`, as a checked box sends |
 | `Declined` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
+
+When one of these rules fails, Laravel skips the field's later rules. The one rule that doesn't do this is `Prohibited`. If a field the user shouldn't have sent is also malformed, the user sees both errors.
 
 <a name="text-and-choices"></a>
 ### Text and choices
@@ -695,7 +721,7 @@ func (StoreBooking) Rules() validation.Rules {
 
 Laravel compares dates with today's date in UTC, from the application's clock, so a test may move today with the test client's `TravelTo`. For a user in another part of the world, today may already be tomorrow.
 
-A comparison such as `After` compares two dates, or two timestamps. When both fields hold timestamps, the rule compares the moments they describe, not the clock times as written, so `2026-02-28T09:30:00-05:00` is after `2026-02-28T10:00:00Z`. A field that isn't a date or a timestamp fails with "The ends on field must be a valid date.", and a comparison of a date with a timestamp fails, as does a comparison with a field that's missing.
+A comparison such as `After` compares two dates, or two timestamps. When both fields hold timestamps, the rule compares the moments they describe, not the clock times as written, so `2026-02-28T09:30:00-05:00` is after `2026-02-28T10:00:00Z`. A comparison fails with its own message, such as "The ends on field must be a date after or equal to starts on.", when either field isn't a date or a timestamp, when one is a date and the other a timestamp, and when the other field is missing. Add `rule.Date` before the comparison to also tell the user that the text isn't a date.
 
 A browser's `datetime-local` input sends local time without a UTC offset, such as `2026-02-28T09:30`, which a `time.Time` field can't read. Declare that field as a `string` with `rule.DateFormat("2006-01-02T15:04")`, and parse the text in the handler with `time.ParseInLocation`.
 
@@ -747,6 +773,21 @@ type UpdateAvatar struct {
 func (UpdateAvatar) Rules() validation.Rules {
 	return validation.Rules{
 		"avatar": {rule.Required, rule.Image, rule.Max(2048)},
+	}
+}
+```
+
+For an `<input type="file" name="photos[]" multiple>`, declare the field as a `[]*web.Upload`. Rules on `photos` count the files, and rules on `photos.*` check each file, so this form accepts up to 10 images of up to 5 MB each:
+
+```go
+type StoreAlbum struct {
+	Photos []*web.Upload `json:"photos"`
+}
+
+func (StoreAlbum) Rules() validation.Rules {
+	return validation.Rules{
+		"photos":   {rule.Required, rule.Max(10)},
+		"photos.*": {rule.Image, rule.Max(5120)},
 	}
 }
 ```
@@ -926,6 +967,23 @@ For example, this form requires an address only when the customer chooses shippi
 
 Laravel also has `Present` and `Missing` forms of these rules: `PresentIf`, `PresentUnless`, `PresentWith`, `PresentWithAll`, `MissingIf`, `MissingUnless`, `MissingWith`, and `MissingWithAll`. They check whether the request sent the field at all, rather than whether the field is empty.
 
+The text a rule compares with must match exactly, so `RequiredIf("country", "US")` doesn't apply when the request sends `"us"`.
+
+Booleans and numbers are more forgiving. HTML forms send every value as text, so a checked checkbox arrives as `"on"` rather than `true`. Laravel accounts for this, so `rule.RequiredIf("gift", true)` applies whether a JSON client sends `true` or a form sends `"on"` or `"1"`. A number matches the text a form sends for it too, so `rule.RequiredIf("guests", 2)` matches both `2` and `"2"`. For example, this form asks for a gift message only when the customer ticks the gift box:
+
+```go
+type StoreOrder struct {
+	Gift        bool   `json:"gift"`
+	GiftMessage string `json:"gift_message"`
+}
+
+func (StoreOrder) Rules() validation.Rules {
+	return validation.Rules{
+		"gift_message": {rule.RequiredIf("gift", true), rule.Max(500)},
+	}
+}
+```
+
 For a condition these rules don't cover, add the rule with an `if` in your `Rules` method. To learn more, check out [Rules from the request](#rules-from-the-request).
 
 <a name="nested-objects-and-lists"></a>
@@ -965,6 +1023,56 @@ func (StoreOrder) Rules() validation.Rules {
 Laravel keys each error by the path the request sent, such as `items.2.quantity`, and the message names the same path: "The items.2.quantity field must be between 1 and 99." To show a friendlier name in the message, give the field a [label](#custom-messages-and-labels).
 
 When a rule compares an item's field with another field of the same item, use a `*` in the other field's path too. Laravel matches the two `*`s to the same item, so `"items.*.price": {rule.GT("items.*.cost")}` compares each item's price with that item's own cost.
+
+<a name="rules-on-a-nested-struct"></a>
+### Rules on a nested struct
+
+Sometimes several forms share a struct, such as an `Address` that a checkout form sends for shipping and billing, and a profile form sends for the user's home. Rather than repeat the address's rules in every form, give the `Address` struct a `Rules` method of its own. Its keys name the address's own fields, and Laravel checks every `Address` inside a validated form with those rules:
+
+```go
+type Checkout struct {
+	Shipping Address     `json:"shipping"`
+	Billing  *Address    `json:"billing"`
+	Items    []OrderItem `json:"items"`
+}
+
+func (Checkout) Rules() validation.Rules {
+	return validation.Rules{
+		"items": {rule.Required, rule.Max(50)},
+	}
+}
+
+type Address struct {
+	Street  string `json:"street"`
+	Country string `json:"country"`
+	State   string `json:"state"`
+}
+
+func (Address) Rules() validation.Rules {
+	return validation.Rules{
+		"street":  {rule.Required, rule.Max(255)},
+		"country": {rule.Required, rule.Size(2)},
+		"state":   {rule.RequiredIf("country", "US")},
+	}
+}
+
+type OrderItem struct {
+	Quantity int     `json:"quantity"`
+	Price    float64 `json:"price"`
+	Cost     float64 `json:"cost"`
+}
+
+func (OrderItem) Rules() validation.Rules {
+	return validation.Rules{
+		"quantity": {rule.Required, rule.Between(1, 99)},
+		"price":    {rule.GT("cost")},
+	}
+}
+```
+
+If the shipping address is missing its street, Laravel reports the error under `shipping.street`, so your form can show it next to the right input. A rule that names another field, such as `RequiredIf("country", "US")` or `GT("cost")`, reads that field from the same struct, so each item's price compares with that item's own cost. `Billing` is a pointer, so a customer may leave out the billing address, such as to be billed at the shipping address. When the request sends a billing address, Laravel checks it with the same `Address` rules.
+
+A nested struct's `Labels` and `Messages` methods apply to its own fields, so the `Address` struct may name `state` "state or province" in every form that holds an address. The form's own rules still run first, so `"shipping.street": {rule.Max(100)}` in `Checkout` adds to the address's rules rather than replacing them.
 
 <a name="custom-messages-and-labels"></a>
 ## Custom messages and labels
@@ -1051,7 +1159,7 @@ For a check that only one form needs, you may write the check inline instead. `r
 
 Like the built-in rules, a custom rule doesn't run on a field that's missing or empty. To check missing and empty fields too, give the rule an `Implicit() bool` method that returns `true`.
 
-A number from an HTML form arrives as text, so read the field's value with `field.String`, `field.Number`, or `field.File` rather than by its Go type. To read another field of the same form, such as a start date, call `field.Other("starts_on")`.
+A number from an HTML form arrives as text, so read the field's value with `field.String`, `field.Number`, or `field.File` rather than by its Go type. To read another field of the same struct, such as a start date, call `field.Other("starts_on")`. In a [nested struct's rules](#rules-on-a-nested-struct), `field.Other("country")` reads the same address's country. To read a field outside the struct, such as a top-level `currency` from inside an order item's rules, read it from the whole input with `field.Input()["currency"]`.
 
 If you'd like forms to be able to replace your rule's message, return a `*validation.Failure` with the rule's name in `Rule`. A form's `Messages` method then finds the message by that name, as it does for a built-in rule, such as `"coupon.coupon"` or `"coupon"`. `Replace` fills in placeholders of your own:
 

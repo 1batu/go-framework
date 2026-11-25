@@ -53,7 +53,7 @@ var (
 	// Confirmed passes a field equal to its confirmation, the field whose
 	// name adds _confirmation, as password_confirmation does for password.
 	Confirmed validation.Rule = check{name: "confirmed", passes: func(f validation.Field) bool {
-		return equal(f.Value, f.Other(f.Path+"_confirmation").Value)
+		return equal(f.Value, f.Other(f.Name()+"_confirmation").Value)
 	}}
 )
 
