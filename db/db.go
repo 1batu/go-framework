@@ -39,7 +39,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/laravel/go-framework/crypt"
@@ -210,6 +209,14 @@ func cmpOr[T comparable](value, fallback T) T {
 // transaction runs one query at a time, so concurrent queries on it wait for
 // each other, as [Concurrent] describes.
 type DB struct {
+	*database
+	// tx is the transaction or savepoint that d runs on, or nil for the
+	// pool.
+	tx *transaction
+}
+
+// A database is what a pool shares with every transaction on it.
+type database struct {
 	pool *sql.DB
 	// readers are the read replicas' pools, or none.
 	readers  []*sql.DB
@@ -221,31 +228,23 @@ type DB struct {
 	name     string
 	// precision is how finely the connection keeps times, and digits is
 	// how many fractional digits of seconds that is.
-	precision time.Duration
-	digits    int
-	err       error
-
-	tx                  *sql.Tx
-	depth               int
+	precision           time.Duration
+	digits              int
 	statementSavepoints bool
-	// level is the transaction's or savepoint's hold on the connection,
-	// and releaseParent lets go of the parent's level that a savepoint
-	// holds while it's open.
-	level         *level
-	releaseParent func()
+	encrypter           *crypt.Encrypter
+	morphs              []any
+	// err is the error that every query fails with, for a database that
+	// [Unavailable] returns.
+	err error
+}
 
-	// frame holds the work waiting for the transaction to commit. A
-	// transaction without one runs that work at once.
-	frame *frame
-	// ended is set once the transaction or savepoint commits or rolls
-	// back.
-	ended *atomic.Bool
-	// outside is the connection the outermost transaction began on, which
-	// Outside returns to. Nil for a pool, and for a transaction from
-	// AsCommitted, which code under test stays in.
-	outside   *DB
-	encrypter *crypt.Encrypter
-	morphs    []any
+// with returns a copy of d, on the same transaction, with the database
+// settings that set changes.
+func (d *DB) with(set func(c *database)) *DB {
+	c := *d.database
+	set(&c)
+
+	return &DB{database: &c, tx: d.tx}
 }
 
 // Open returns the database that cfg.URL names, using the driver among
@@ -275,7 +274,7 @@ func Open(cfg Config, drivers ...Driver) (*DB, error) {
 				return nil, err
 			}
 
-			return &DB{
+			return &DB{database: &database{
 				pool:                pool,
 				readers:             readers,
 				sticky:              cfg.Sticky,
@@ -287,7 +286,7 @@ func Open(cfg Config, drivers ...Driver) (*DB, error) {
 				precision:           cmpOr(cfg.TimePrecision, time.Microsecond),
 				digits:              digits,
 				statementSavepoints: cfg.StatementSavepoints && dialect == Postgres,
-			}, nil
+			}}, nil
 		}
 		schemes = append(schemes, driver.Schemes()...)
 	}
@@ -317,7 +316,7 @@ func redact(rawURL string) string {
 // Unavailable returns a DB whose every query fails with err. An application
 // without a database URL gets one, so a query explains what's missing.
 func Unavailable(err error) *DB {
-	return &DB{err: err}
+	return &DB{database: &database{err: err}}
 }
 
 // failing is a connector whose connections fail with its error, for a
@@ -349,10 +348,21 @@ func (d *DB) Close() error {
 // as its ciphertext, and decrypts a column it scans into an Encrypted field.
 // The application gives its connections its encrypter this way.
 func (d *DB) WithEncrypter(encrypter *crypt.Encrypter) *DB {
-	with := *d
-	with.encrypter = encrypter
+	return d.with(func(c *database) { c.encrypter = encrypter })
+}
 
-	return &with
+// Morphs returns the models that the type columns of d's polymorphic
+// relationships may name, which [DB.WithMorphs] sets. The model package
+// reads them to find the model a type column names.
+func (d *DB) Morphs() []any {
+	return d.morphs
+}
+
+// WithMorphs returns a copy of d whose polymorphic relationships may refer
+// to models, such as models.Post{}. The application gives its databases
+// laravel.Options.Morphs this way.
+func (d *DB) WithMorphs(models ...any) *DB {
+	return d.with(func(c *database) { c.morphs = models })
 }
 
 // Dialect returns the SQL the database speaks.
@@ -494,7 +504,7 @@ func (d *DB) execHeld(ctx context.Context, release func(), query string, args ..
 // hold takes the transaction's level as kind, and fails as a query does when
 // the transaction has ended while it waited.
 func (d *DB) hold(ctx context.Context, kind holdKind) (func(), error) {
-	release, err := d.level.take(ctx, kind)
+	release, err := d.tx.level.take(ctx, kind)
 	if err != nil {
 		return nil, err
 	}

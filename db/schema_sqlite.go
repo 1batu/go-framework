@@ -380,8 +380,7 @@ func (d *DB) sqliteWithoutForeignKeys(ctx context.Context, check bool, fn func(t
 	if err != nil {
 		return d.wrap("begin", err)
 	}
-	tx := d.child(sqlTx, 1, &frame{})
-	tx.statementSavepoints = false
+	tx := d.child(transaction{Tx: sqlTx, depth: 1, frame: &frame{}})
 
 	defer func() {
 		if recovered := recover(); recovered != nil {

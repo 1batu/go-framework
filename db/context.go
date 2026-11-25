@@ -103,11 +103,11 @@ func Connection(ctx context.Context, name string) context.Context {
 // transaction this way.
 func Outside(ctx context.Context) context.Context {
 	conn := inside(ctx)
-	if conn == nil || conn.outside == nil {
+	if conn == nil || conn.tx == nil || conn.tx.outside == nil {
 		return ctx
 	}
 
-	return conn.outside.Context(ctx)
+	return conn.tx.outside.Context(ctx)
 }
 
 // Exec runs a statement on ctx's connection, as [From] finds it, and
