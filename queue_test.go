@@ -121,6 +121,19 @@ func (j waitingJob) Handle(ctx context.Context) error {
 	return errors.New("not yet")
 }
 
+// optionsJob carries its options in a field, so they travel in its payload.
+type optionsJob struct {
+	Key     string
+	Options queue.Options
+}
+
+func (j optionsJob) JobOptions() queue.Options { return j.Options }
+
+func (j optionsJob) Handle(ctx context.Context) error {
+	note(j.Key, "ran")
+	return errors.New("not yet")
+}
+
 // uploadJob releases itself until Uploaded, and deletes itself when Gone.
 type uploadJob struct {
 	Uploaded, Gone bool
@@ -281,7 +294,7 @@ type briefLimitedJob struct{ limitedJob }
 
 func (briefLimitedJob) JobOptions() queue.Options { return queue.Options{RetryFor: 30 * time.Second} }
 
-var testJobs = []any{noteJob{}, retriedJob{}, triedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, chainNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
+var testJobs = []any{noteJob{}, retriedJob{}, triedJob{}, waitingJob{}, optionsJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, chainNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
 
 func queueOptions(cfg *config.Config) laravel.Options {
 	return laravel.Options{Config: cfg, Jobs: testJobs, Drivers: databaseDrivers}
@@ -755,6 +768,27 @@ func TestEachJobRunsWithItsOwnValuesOptions(t *testing.T) {
 		}
 		if got := len(noted(thrice)); got != 3 {
 			t.Errorf("the job with 3 tries ran %d times", got)
+		}
+	})
+}
+
+func TestAJobCarriesOptionsWithLengthsOfTimeInItsFields(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		key := noteKey(t)
+		q := queue.From(client.Context())
+		job := optionsJob{Key: key, Options: queue.Options{Tries: 2, Backoff: []time.Duration{time.Hour}, Timeout: time.Minute}}
+		if _, err := q.Dispatch(t.Context(), job); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+		if got := noted(key); len(got) != 1 {
+			t.Errorf("the job ran %d times, want once before its backoff", len(got))
+		}
+		sizes, ok, err := q.Sizes(t.Context(), "database", "default")
+		if err != nil || !ok || sizes != (queue.Sizes{Delayed: 1}) {
+			t.Errorf("Sizes returned %+v, %t, %v, want one delayed job", sizes, ok, err)
 		}
 	})
 }

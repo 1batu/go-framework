@@ -70,6 +70,67 @@ type Options struct {
 	DeleteWhenMissingModels bool
 }
 
+// optionsJSON is Options as a job's payload holds them, with each length
+// of time as a string such as "1m30s", since JSON has no duration type.
+type optionsJSON struct {
+	Queue                   string   `json:"queue,omitzero"`
+	Tries                   int      `json:"tries,omitzero"`
+	Backoff                 []string `json:"backoff,omitzero"`
+	Timeout                 string   `json:"timeout,omitzero"`
+	RetryFor                string   `json:"retry_for,omitzero"`
+	MaxErrors               int      `json:"max_errors,omitzero"`
+	DebounceFor             string   `json:"debounce_for,omitzero"`
+	MaxWait                 string   `json:"max_wait,omitzero"`
+	DeleteWhenMissingModels bool     `json:"delete_when_missing_models,omitzero"`
+}
+
+// MarshalJSON encodes the options for a job that carries them in a field.
+func (o Options) MarshalJSON() ([]byte, error) {
+	duration := func(d time.Duration) string {
+		if d == 0 {
+			return ""
+		}
+		return d.String()
+	}
+	backoff := make([]string, len(o.Backoff))
+	for i, wait := range o.Backoff {
+		backoff[i] = wait.String()
+	}
+
+	return json.Marshal(optionsJSON{
+		Queue: o.Queue, Tries: o.Tries, Backoff: backoff, Timeout: duration(o.Timeout), RetryFor: duration(o.RetryFor),
+		MaxErrors: o.MaxErrors, DebounceFor: duration(o.DebounceFor), MaxWait: duration(o.MaxWait),
+		DeleteWhenMissingModels: o.DeleteWhenMissingModels,
+	})
+}
+
+// UnmarshalJSON decodes options that [Options.MarshalJSON] encoded.
+func (o *Options) UnmarshalJSON(data []byte) error {
+	var in optionsJSON
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	var errs []error
+	duration := func(s string) time.Duration {
+		if s == "" {
+			return 0
+		}
+		d, err := time.ParseDuration(s)
+		errs = append(errs, err)
+		return d
+	}
+	*o = Options{
+		Queue: in.Queue, Tries: in.Tries, Timeout: duration(in.Timeout), RetryFor: duration(in.RetryFor),
+		MaxErrors: in.MaxErrors, DebounceFor: duration(in.DebounceFor), MaxWait: duration(in.MaxWait),
+		DeleteWhenMissingModels: in.DeleteWhenMissingModels,
+	}
+	for _, wait := range in.Backoff {
+		o.Backoff = append(o.Backoff, duration(wait))
+	}
+
+	return errors.Join(errs...)
+}
+
 const (
 	defaultTimeout = 60 * time.Second
 	payloadVersion = 1
