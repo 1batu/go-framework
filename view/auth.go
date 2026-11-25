@@ -12,9 +12,8 @@ import (
 // naming the user's type.
 func loggedIn(ctx context.Context, helper string) bool {
 	request(ctx, helper)
-	user := reflect.ValueOf(user(ctx))
 
-	return user.IsValid() && !user.IsNil()
+	return user(ctx) != nil
 }
 
 // user returns the logged-in user, a *U, or nil for a guest.
