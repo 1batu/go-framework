@@ -3,12 +3,10 @@ package laravel
 import (
 	"context"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
-	"time"
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/mail"
@@ -59,24 +57,12 @@ func newMailer(cfg *config.Config, logger *slog.Logger, disks *storage.Disk, app
 // queueEmail dispatches a job that sends the email, encrypted with the
 // application key.
 func (a *App) queueEmail(ctx context.Context, email mail.QueuedEmail, encoded []byte) error {
-	encrypter, err := a.kernel.Encrypter()
+	sealed, err := a.seal(encoded)
 	if err != nil {
 		return err
 	}
-	encrypted, err := encrypter.EncryptString(string(encoded))
-	if err != nil {
-		return err
-	}
-	q := a.kernel.Queue.Delay(email.Delay)
-	if email.Connection != "" {
-		q = q.Connection(email.Connection)
-	}
-	if email.Queue != "" {
-		q = q.OnQueue(email.Queue)
-	}
-	_, err = q.Dispatch(ctx, deliverMail{Mailer: email.Mailer, Mailable: email.MailableName, Email: encrypted})
 
-	return err
+	return a.dispatchDelivery(ctx, email.Connection, email.Queue, email.Delay, deliverMail{Mailer: email.Mailer, Mailable: email.MailableName, Email: sealed})
 }
 
 // deliverMail is the job that sends a queued email through a mailer.
@@ -93,32 +79,14 @@ func (deliverMail) JobName() string { return "laravel.mail.deliver" }
 func (deliverMail) JobOptions() queue.Options { return deliveryOptions }
 
 func (j deliverMail) Handle(ctx context.Context) error {
-	decrypted, err := decryptDelivery(ctx, j.Email)
+	data, err := openDelivery(ctx, j.Email)
 	if err != nil {
 		return err
 	}
 	var email mail.Email
-	if err := json.Unmarshal([]byte(decrypted), &email); err != nil {
+	if err := json.Unmarshal(data, &email); err != nil {
 		return queue.Fail(err)
 	}
 
 	return settle(mail.Use(j.Mailer).SendEmail(ctx, &email))
 }
-
-// settle ends a delivery job: a provider's error whose Permanent method
-// reports true fails the job without another try, since sending again
-// can't succeed, and other errors retry.
-func settle(err error) error {
-	if permanent, ok := errors.AsType[interface {
-		error
-		Permanent() bool
-	}](err); ok && permanent.Permanent() {
-		return queue.Fail(err)
-	}
-
-	return err
-}
-
-// deliveryOptions are the options of a job that delivers a message to a
-// provider.
-var deliveryOptions = queue.Options{Tries: 3, Backoff: []time.Duration{10 * time.Second, time.Minute}}

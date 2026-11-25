@@ -80,9 +80,9 @@ func TestReverbSaysWhyItRefusedABroadcastAndWhetherARetryCanSucceed(t *testing.T
 		if err == nil || err.Error() != want {
 			t.Errorf("a %d failed with %v, want %q", test.status, err, want)
 		}
-		refused, ok := errors.AsType[*RefusedError](err)
+		refused, ok := errors.AsType[*RejectedError](err)
 		if !ok || refused.Status != test.status || refused.Permanent() != test.permanent {
-			t.Errorf("a %d failed with %#v, want a *RefusedError that's permanent: %v", test.status, err, test.permanent)
+			t.Errorf("a %d failed with %#v, want a *RejectedError that's permanent: %v", test.status, err, test.permanent)
 		}
 	}
 }

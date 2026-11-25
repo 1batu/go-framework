@@ -21,7 +21,7 @@ func from(ctx context.Context, function string) *Notifier {
 // It panics when ctx doesn't carry the application, such as
 // context.Background().
 func Send[N any](ctx context.Context, notification Notification[N], notifiables ...N) error {
-	return from(ctx, "notification.Send").Send(ctx, notification, notifiables...)
+	return new(Notifier).bind(ctx, "notification.Send").Send(ctx, notification, notifiables...)
 }
 
 // Queue queues notification for each notifiable through the notifier of
@@ -31,78 +31,39 @@ func Send[N any](ctx context.Context, notification Notification[N], notifiables 
 //
 // It panics when ctx doesn't carry the application.
 func Queue[N any](ctx context.Context, notification Notification[N], notifiables ...N) error {
-	return from(ctx, "notification.Queue").Queue(ctx, notification, notifiables...)
+	return new(Notifier).bind(ctx, "notification.Queue").Queue(ctx, notification, notifiables...)
 }
 
-// A PendingNotification chooses where and when the jobs of a queued
-// notification go, for a notification through the application that its ctx
-// carries. Start one with [OnConnection], [OnQueue], or [Delay], and chain
-// the others:
+// OnConnection starts a notifier whose [Notifier.Queue] pushes to the
+// queue connection named name, through the application that the ctx of its
+// Send or Queue carries:
 //
 //	err := notification.OnQueue("notifications").Delay(10*time.Minute).Queue(r, notifications.InvoicePaid{Invoice: invoice}, customer)
-//
-// Each method that chooses returns a copy.
-type PendingNotification struct {
-	connection, queue string
-	delay             time.Duration
+func OnConnection(name string) *Notifier {
+	return new(Notifier).OnConnection(name)
 }
 
-// OnConnection starts a notification whose jobs go to the queue connection
-// named name.
-func OnConnection(name string) *PendingNotification {
-	return (&PendingNotification{}).OnConnection(name)
+// OnQueue starts a notifier whose [Notifier.Queue] pushes to the queue
+// named name, as [OnConnection] does.
+func OnQueue(name string) *Notifier {
+	return new(Notifier).OnQueue(name)
 }
 
-// OnQueue starts a notification whose jobs go to the queue named name.
-func OnQueue(name string) *PendingNotification {
-	return (&PendingNotification{}).OnQueue(name)
+// Delay starts a notifier whose [Notifier.Queue] holds each message for d
+// before a worker may send it, as [OnConnection] does.
+func Delay(d time.Duration) *Notifier {
+	return new(Notifier).Delay(d)
 }
 
-// Delay starts a notification whose jobs wait d before a worker may send
-// them.
-func Delay(d time.Duration) *PendingNotification {
-	return (&PendingNotification{}).Delay(d)
-}
-
-// OnConnection returns a copy of the notification whose jobs go to the
-// queue connection named name.
-func (p *PendingNotification) OnConnection(name string) *PendingNotification {
-	copied := *p
-	copied.connection = name
-
-	return &copied
-}
-
-// OnQueue returns a copy of the notification whose jobs go to the queue
-// named name.
-func (p *PendingNotification) OnQueue(name string) *PendingNotification {
-	copied := *p
-	copied.queue = name
-
-	return &copied
-}
-
-// Delay returns a copy of the notification whose jobs wait d before a
-// worker may send them.
-func (p *PendingNotification) Delay(d time.Duration) *PendingNotification {
-	copied := *p
-	copied.delay = d
-
-	return &copied
-}
-
-// Queue queues notification as [Queue] does, where and when p chooses.
-func (p *PendingNotification) Queue[N any](ctx context.Context, notification Notification[N], notifiables ...N) error {
-	n := from(ctx, "notification.Queue")
-	if p.connection != "" {
-		n = n.OnConnection(p.connection)
+// bind returns n with the application that ctx carries, when n has none
+// yet. function names the exported function that needed it, for the panic
+// when ctx carries no application.
+func (n *Notifier) bind(ctx context.Context, function string) *Notifier {
+	if n.app != nil {
+		return n
 	}
-	if p.queue != "" {
-		n = n.OnQueue(p.queue)
-	}
-	if p.delay != 0 {
-		n = n.Delay(p.delay)
-	}
+	c := *n
+	c.app = from(ctx, function).app
 
-	return n.Queue(ctx, notification, notifiables...)
+	return &c
 }

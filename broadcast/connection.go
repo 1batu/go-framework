@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/laravel/go-framework/internal/delivery"
 )
 
 // Reverb publishes to a [Reverb] server, or another server that speaks the
@@ -121,33 +123,33 @@ func (r *Reverb) post(ctx context.Context, endpoint string, body []byte) error {
 		if body := strings.TrimSpace(string(body)); body != "" {
 			reason += ": " + body
 		}
-		return &RefusedError{Status: res.StatusCode, Err: errors.New(reason)}
+		return &RejectedError{Status: res.StatusCode, Err: errors.New(reason)}
 	}
 
 	return nil
 }
 
-// A RefusedError is the server's refusal of a broadcast, with the HTTP
+// A RejectedError is the server's refusal of a broadcast, with the HTTP
 // status it answered and the reason it gave, such as a 401 for a wrong
 // REVERB_APP_SECRET.
-type RefusedError struct {
+type RejectedError struct {
 	Status int
 	Err    error
 }
 
-func (e *RefusedError) Error() string {
+func (e *RejectedError) Error() string {
 	return e.Err.Error()
 }
 
-func (e *RefusedError) Unwrap() error {
+func (e *RejectedError) Unwrap() error {
 	return e.Err
 }
 
 // Permanent reports whether publishing again can't succeed: a 4xx status
 // other than 408, 409, and 429. A queued broadcast fails without another
 // try.
-func (e *RefusedError) Permanent() bool {
-	return e.Status >= 400 && e.Status < 500 && e.Status != 408 && e.Status != 409 && e.Status != 429
+func (e *RejectedError) Permanent() bool {
+	return delivery.PermanentStatus(e.Status)
 }
 
 // signedQuery returns the query string that authenticates a request to

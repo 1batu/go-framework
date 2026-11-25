@@ -33,7 +33,7 @@ type QueueFunc func(ctx context.Context, message QueuedMessage) error
 // queue connection named name.
 func (n *Notifier) OnConnection(name string) *Notifier {
 	c := *n
-	c.connection = name
+	c.placement.connection = name
 
 	return &c
 }
@@ -42,7 +42,7 @@ func (n *Notifier) OnConnection(name string) *Notifier {
 // named name.
 func (n *Notifier) OnQueue(name string) *Notifier {
 	c := *n
-	c.onQueue = name
+	c.placement.queue = name
 
 	return &c
 }
@@ -51,7 +51,7 @@ func (n *Notifier) OnQueue(name string) *Notifier {
 // before a worker may send it. Send doesn't wait.
 func (n *Notifier) Delay(d time.Duration) *Notifier {
 	c := *n
-	c.delay = d
+	c.placement.delay = d
 
 	return &c
 }
@@ -60,8 +60,8 @@ func (n *Notifier) Delay(d time.Duration) *Notifier {
 // named channel. The queue's worker calls it. It fails when no channel has
 // the name, such as one that a deploy renamed while messages waited.
 func (n *Notifier) Deliver(ctx context.Context, channel string, data []byte) error {
-	c, ok := n.channels[channel]
-	if !ok || c.deliver == nil {
+	c, ok := n.app.channels[channel]
+	if !ok {
 		return fmt.Errorf("notification: there's no channel named %q to send a queued message", channel)
 	}
 
@@ -70,10 +70,11 @@ func (n *Notifier) Deliver(ctx context.Context, channel string, data []byte) err
 
 // queueDelivery queues one notifiable's message on one channel.
 func (n *Notifier) queueDelivery(ctx context.Context, d delivery) error {
+	p := n.placement
 	if email, ok := d.message.(*mail.Email); ok {
-		return n.mailer.OnConnection(n.connection).OnQueue(n.onQueue).Delay(n.delay).QueueEmail(ctx, email)
+		return n.app.mailer.OnConnection(p.connection).OnQueue(p.queue).Delay(p.delay).QueueEmail(ctx, email)
 	}
-	if n.queue == nil {
+	if n.app.queue == nil {
 		return errors.New("notification: Queue needs Options.Queue, which laravel.New sets")
 	}
 	data, err := d.channel.encode(d.route, d.message)
@@ -81,11 +82,11 @@ func (n *Notifier) queueDelivery(ctx context.Context, d delivery) error {
 		return fmt.Errorf("the %s message can't be queued: %w", d.channel.name, err)
 	}
 
-	return n.queue(ctx, QueuedMessage{
+	return n.app.queue(ctx, QueuedMessage{
 		Channel:    d.channel.name,
 		Data:       data,
-		Connection: cmp.Or(n.connection, d.channel.connection),
-		Queue:      cmp.Or(n.onQueue, d.channel.queue),
-		Delay:      n.delay,
+		Connection: cmp.Or(p.connection, d.channel.connection),
+		Queue:      cmp.Or(p.queue, d.channel.queue),
+		Delay:      p.delay,
 	})
 }
