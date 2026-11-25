@@ -571,6 +571,26 @@ func TestTheWorkerRunsTheJobsOnADatabaseQueue(t *testing.T) {
 	})
 }
 
+func TestDelayedBulkJobsWaitOutTheirDelay(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		key := t.Name()
+		if _, err := queue.Delay(time.Hour).Bulk(client.Context(), noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		if got := noted(key); len(got) != 0 {
+			t.Errorf("the worker ran %q before the delay passed", got)
+		}
+
+		client.Travel(time.Hour + time.Minute)
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		if got := noted(key); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("the worker ran %q after the delay, want a and b", got)
+		}
+	})
+}
+
 func TestRetryForCountsOnTheApplicationsClock(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		key := t.Name()

@@ -337,9 +337,10 @@ func (q *Queue) DispatchSync(ctx context.Context, job any) error {
 }
 
 // Bulk dispatches the jobs in as few requests to the backend as it can,
-// and returns their IDs in order. When a job can't be pushed, the jobs
-// before it may be on the queue. To track the jobs together, use
-// [Queue.Batch].
+// and returns their IDs in order. Delayed jobs take a request each, since
+// a driver pushes a bulk of jobs without a delay. When a job can't be
+// pushed, the jobs before it may be on the queue. To track the jobs
+// together, use [Queue.Batch].
 func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
 	all := make([]pending, len(jobs))
 	ids := make([]JobID, len(jobs))
@@ -389,14 +390,14 @@ func (q *Queue) pushAll(ctx context.Context, all []pending) error {
 	}
 	for _, job := range all {
 		driver := q.shared.cfg.Connections[job.connection].Driver
-		if q.recorded(job.p, job.value, job.connection, job.queue, 0) {
+		if q.recorded(job.p, job.value, job.connection, job.queue, q.delay) {
 			continue
 		}
-		if job.p.DebounceID != "" || driver == SyncDriver {
+		if job.p.DebounceID != "" || driver == SyncDriver || q.delay > 0 {
 			if err := flush(); err != nil {
 				return err
 			}
-			if err := q.send(ctx, job.p, job.value, job.connection, job.queue, 0); err != nil {
+			if err := q.send(ctx, job.p, job.value, job.connection, job.queue, q.delay); err != nil {
 				return err
 			}
 			continue
