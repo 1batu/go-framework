@@ -281,9 +281,9 @@ func (s *BatchStore) prune(ctx context.Context, which Prune, before time.Time) (
 func (s *BatchStore) Find(ctx context.Context, id BatchID) (*Batch, bool, error) {
 	var rows []struct {
 		Name        *string
-		TotalJobs   int64
-		PendingJobs int64
-		FailedJobs  int64
+		TotalJobs   int
+		PendingJobs int
+		FailedJobs  int
 		CreatedAt   int64
 		CancelledAt *int64
 		FinishedAt  *int64

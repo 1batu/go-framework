@@ -18,9 +18,9 @@ import (
 type Batch struct {
 	ID          BatchID    `json:"id"`
 	Name        string     `json:"name"`
-	TotalJobs   int64      `json:"total_jobs"`
-	PendingJobs int64      `json:"pending_jobs"`
-	FailedJobs  int64      `json:"failed_jobs"`
+	TotalJobs   int        `json:"total_jobs"`
+	PendingJobs int        `json:"pending_jobs"`
+	FailedJobs  int        `json:"failed_jobs"`
 	CreatedAt   time.Time  `json:"created_at"`
 	CancelledAt *time.Time `json:"cancelled_at"`
 	FinishedAt  *time.Time `json:"finished_at"`
@@ -28,7 +28,7 @@ type Batch struct {
 
 // ProcessedJobs counts the jobs that have run and succeeded or were
 // skipped.
-func (b *Batch) ProcessedJobs() int64 {
+func (b *Batch) ProcessedJobs() int {
 	return b.TotalJobs - b.PendingJobs
 }
 
@@ -38,7 +38,7 @@ func (b *Batch) Progress() int {
 		return 100
 	}
 
-	return int(b.ProcessedJobs() * 100 / b.TotalJobs)
+	return b.ProcessedJobs() * 100 / b.TotalJobs
 }
 
 // MarshalJSON encodes the batch's fields with its processed jobs and its
@@ -47,8 +47,8 @@ func (b *Batch) MarshalJSON() ([]byte, error) {
 	type fields Batch
 	return json.Marshal(struct {
 		*fields
-		ProcessedJobs int64 `json:"processed_jobs"`
-		Progress      int   `json:"progress"`
+		ProcessedJobs int `json:"processed_jobs"`
+		Progress      int `json:"progress"`
 	}{(*fields)(b), b.ProcessedJobs(), b.Progress()})
 }
 
