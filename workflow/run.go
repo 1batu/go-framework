@@ -652,16 +652,12 @@ func (r *Run) sleep(until func(now time.Time) time.Time, options []SleepOption) 
 // A run waits for each token once. A resume that arrives before the run
 // reaches the wait is kept, and the wait returns it at once.
 func (r *Run) WaitFor[T any](token Token[T]) (T, error) {
-	var value T
-	output, ok, err := r.wait(KindWait, string(token), string(token), 1, 0)
-	if err != nil {
-		return value, err
-	}
-	if !ok {
-		return value, r.end(broken, fmt.Errorf("the wait for `%s` of the workflow %s has no timeout, but timed out: give it the timeout it had, with run.WaitWithin", token, r.workflow))
+	value, ok, err := receive[T](r, KindWait, string(token), string(token), 1, 0)
+	if err == nil && !ok {
+		err = r.end(broken, fmt.Errorf("the wait for `%s` of the workflow %s has no timeout, but timed out: give it the timeout it had, with run.WaitWithin", token, r.workflow))
 	}
 
-	return value, r.decodeValue(string(token), output, &value)
+	return value, err
 }
 
 // WaitWithin waits for the token as [Run.WaitFor] does, for at most
@@ -669,13 +665,7 @@ func (r *Run) WaitFor[T any](token Token[T]) (T, error) {
 //
 //	decision, decided, err := run.WaitWithin(Decision(o.ExpenseID), 3*24*time.Hour)
 func (r *Run) WaitWithin[T any](token Token[T], timeout time.Duration) (T, bool, error) {
-	var value T
-	output, ok, err := r.wait(KindWait, string(token), string(token), 1, timeout)
-	if err != nil || !ok {
-		return value, false, err
-	}
-
-	return value, true, r.decodeValue(string(token), output, &value)
+	return receive[T](r, KindWait, string(token), string(token), 1, timeout)
 }
 
 // NewToken returns a token that the run generates, for a wait or an inbox
@@ -744,12 +734,18 @@ func (r *Run) wait(kind Kind, name, token string, number int, timeout time.Durat
 	return value, ok, nil
 }
 
-func (r *Run) decodeValue(token, output string, value any) error {
-	if err := json.Unmarshal([]byte(output), value); err != nil {
-		return fmt.Errorf("the value resumed for the token `%s` of the workflow %s doesn't decode as %T: %w", token, r.workflow, value, err)
+// receive waits as wait does, and decodes the value as T.
+func receive[T any](r *Run, kind Kind, name, token string, number int, timeout time.Duration) (T, bool, error) {
+	var value T
+	output, ok, err := r.wait(kind, name, token, number, timeout)
+	if err != nil || !ok {
+		return value, false, err
+	}
+	if err := json.Unmarshal([]byte(output), &value); err != nil {
+		return value, true, fmt.Errorf("the value resumed for the token `%s` of the workflow %s doesn't decode as %s: %w", token, r.workflow, reflect.TypeFor[T](), err)
 	}
 
-	return nil
+	return value, true, nil
 }
 
 // An Inbox is a token that takes many values, which [Run.Inbox] opens.
@@ -785,31 +781,22 @@ func (r *Run) Inbox[T any](token Token[T]) *Inbox[T] {
 // it. The run records each read as the token and the read's number, as in
 // expenses.7.votes #2.
 func (i *Inbox[T]) Next() (T, error) {
-	var value T
 	name, number := i.next()
-	output, ok, err := i.run.wait(KindInbox, name, string(i.token), number, 0)
-	if err != nil {
-		return value, err
-	}
-	if !ok {
-		return value, i.run.end(broken, fmt.Errorf("the inbox read `%s` of the workflow %s has no timeout, but timed out: give it the timeout it had, with NextWithin", name, i.run.workflow))
+	value, ok, err := receive[T](i.run, KindInbox, name, string(i.token), number, 0)
+	if err == nil && !ok {
+		err = i.run.end(broken, fmt.Errorf("the inbox read `%s` of the workflow %s has no timeout, but timed out: give it the timeout it had, with NextWithin", name, i.run.workflow))
 	}
 
-	return value, i.run.decodeValue(string(i.token), output, &value)
+	return value, err
 }
 
 // NextWithin waits for the inbox's next value as [Inbox.Next] does, for at
 // most timeout, and reports false when the time passes first. A value that
 // arrives after a read timed out goes to the next read.
 func (i *Inbox[T]) NextWithin(timeout time.Duration) (T, bool, error) {
-	var value T
 	name, number := i.next()
-	output, ok, err := i.run.wait(KindInbox, name, string(i.token), number, timeout)
-	if err != nil || !ok {
-		return value, false, err
-	}
 
-	return value, true, i.run.decodeValue(string(i.token), output, &value)
+	return receive[T](i.run, KindInbox, name, string(i.token), number, timeout)
 }
 
 // next returns the journal name of the next read, and the number of the
