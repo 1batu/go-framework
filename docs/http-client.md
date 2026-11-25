@@ -501,13 +501,34 @@ func Invoice(r *web.Request) *web.Response {
 <a name="server-sent-events"></a>
 ### Server-sent events
 
-Many AI APIs stream their replies as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events). `httpclient.Events` reads the events from a body and gives you each event once it's complete. Each event holds its `Data`, and its `JSON` method decodes the data. For example, this handler reads a reply from OpenAI. Your services read the API key from `OPENAI_API_KEY`:
+Many AI APIs stream their replies as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events), so a chat page can show each word as the model writes it. `httpclient.Events` reads the events from a body and gives you each event once it's complete. Each event holds its `Data`, and its `JSON` method decodes the data.
+
+For example, this handler asks OpenAI for a haiku and passes each piece of the reply on to the browser as it arrives, as an [event stream](responses.md#event-streams) of its own. Your services read the API key from `OPENAI_API_KEY`. The handler returns before the events are sent, so the function it gives `web.Events` closes OpenAI's body once the reply is done:
 
 ```go
-func Chat(r *web.Request) *web.Response {
+package chat
+
+import (
+	"net/http"
+
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/web"
+
+	"app/services"
+)
+
+type completionChunk struct {
+	Choices []struct {
+		Delta struct {
+			Content string `json:"content"`
+		} `json:"delta"`
+	} `json:"choices"`
+}
+
+func Show(r *web.Request) *web.Response {
 	res, err := httpclient.Token(services.From(r).OpenAIKey).
 		JSON(map[string]any{
-			"model":    "gpt-4o-mini",
+			"model":    "gpt-6.2-sol",
 			"stream":   true,
 			"messages": []map[string]string{{"role": "user", "content": "Write a haiku about Go."}},
 		}).
@@ -516,29 +537,23 @@ func Chat(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	defer res.Body.Close()
 
-	var reply strings.Builder
-	for event, err := range httpclient.Events(res.Body) {
-		if err != nil {
-			return web.Fail(err)
-		}
-		if event.Data == "[DONE]" {
-			break
-		}
-		var delta struct {
-			Choices []struct {
-				Delta struct {
-					Content string `json:"content"`
-				} `json:"delta"`
-			} `json:"choices"`
-		}
-		if err := event.JSON(&delta); err == nil && len(delta.Choices) > 0 {
-			reply.WriteString(delta.Choices[0].Delta.Content)
-		}
-	}
+	return web.Events(func(yield func(web.Event) bool) {
+		defer res.Body.Close()
 
-	return web.Text(reply.String())
+		for event, err := range httpclient.Events(res.Body) {
+			if err != nil || event.Data == "[DONE]" {
+				return
+			}
+			var chunk completionChunk
+			if event.JSON(&chunk) != nil || len(chunk.Choices) == 0 {
+				continue
+			}
+			if !yield(web.Event{Data: chunk.Choices[0].Delta.Content}) {
+				return
+			}
+		}
+	})
 }
 ```
 
@@ -714,7 +729,7 @@ api := httpclienttest.New(client).Respond("api.example.com/*", httpclienttest.An
 <a name="faking-streamed-responses"></a>
 ### Faking streamed responses
 
-A fake answers `Stream` as it answers other requests, by sending the whole body at once. To fake a stream of server-sent events, give the response a body in the event stream format. For example, this test fakes OpenAI's reply for the [chat handler](#server-sent-events):
+A fake answers `Stream` as it answers other requests, by sending the whole body at once. To fake a stream of server-sent events, give the response a body in the event stream format. For example, this test fakes OpenAI's reply for the [chat handler](#server-sent-events). The handler sends each piece of the reply to the browser as an event of its own, so the test looks for each event's `data:` line:
 
 ```go
 client := tests.New(t)
@@ -724,7 +739,7 @@ httpclienttest.New(client).Respond("api.openai.com/*", httpclienttest.Text(
 		"data: [DONE]\n\n",
 ).WithHeader("Content-Type", "text/event-stream"))
 
-client.Get("/chat").AssertOK().AssertSee("Hello!")
+client.Get("/chat").AssertOK().AssertSee("data: Hel").AssertSee("data: lo!")
 ```
 
 To test a stream that stalls or breaks part way, send the request to a server your test starts, and allow it as a [stray request](#stray-requests).
