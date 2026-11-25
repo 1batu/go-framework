@@ -19,35 +19,19 @@ import (
 // video with the post's ID doesn't match. It panics when the relationship
 // is of another kind, or parent isn't the model it refers to.
 func (b *Builder[T]) WhereBelongsTo(relation string, parent any) *Builder[T] {
-	column, value, typ, name := b.schema.belongsTo(relation, parent, "WhereBelongsTo")
-
-	return b.with(b.query.WhereGroup(func(q *db.Query) *db.Query {
-		if typ != "" {
-			q = q.Where(typ, "=", name)
-		}
-
-		return q.Where(column, "=", value)
-	}))
+	return b.with(b.query.WhereGroup(b.schema.belongsTo(relation, parent, "WhereBelongsTo")))
 }
 
 // OrWhereBelongsTo keeps the models that [Builder.WhereBelongsTo] keeps,
 // joined to the conditions before it with or.
 func (b *Builder[T]) OrWhereBelongsTo(relation string, parent any) *Builder[T] {
-	column, value, typ, name := b.schema.belongsTo(relation, parent, "OrWhereBelongsTo")
-
-	return b.with(b.query.OrWhereGroup(func(q *db.Query) *db.Query {
-		if typ != "" {
-			q = q.Where(typ, "=", name)
-		}
-
-		return q.Where(column, "=", value)
-	}))
+	return b.with(b.query.OrWhereGroup(b.schema.belongsTo(relation, parent, "OrWhereBelongsTo")))
 }
 
-// belongsTo returns the column of s's relationship that holds parent's key,
-// that key, and for a morph_to relationship, the type column and parent's
-// morph name, each column qualified with s's table.
-func (s *schema) belongsTo(relation string, parent any, method string) (column string, value any, typ, name string) {
+// belongsTo returns the conditions that s's relationship refers to parent:
+// that its foreign key holds parent's key, and for a morph_to
+// relationship, that its type column holds parent's morph name.
+func (s *schema) belongsTo(relation string, parent any, method string) func(*db.Query) *db.Query {
 	r := s.relation(relation)
 	v := reflect.ValueOf(parent)
 	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
@@ -62,17 +46,19 @@ func (s *schema) belongsTo(relation string, parent any, method string) (column s
 		}
 		related := schemaFor(t)
 		k := r.keys(s, related)
-		owner := related.keyField(k.remote[len(related.table)+1:], r)
+		owner := related.keyField(k.remote[len(related.table)+1:], r).Value(v.Elem()).Interface()
 
-		return s.table + "." + k.local, owner.Value(v.Elem()).Interface(), "", ""
+		return func(q *db.Query) *db.Query { return q.Where(s.table+"."+k.local, "=", owner) }
 	case morphTo:
 		if !reflect.PointerTo(t).Implements(r.related) {
 			panic(fmt.Sprintf("model: %s's %s refers to a %s, which *%s doesn't implement", s.name, relation, r.related, t))
 		}
-		typField, keyField := s.morphColumns(r)
-		related := schemaFor(t)
+		typ, key := s.morphColumns(r)
+		value := schemaFor(t).keyOf(v.Elem())
 
-		return s.table + "." + keyField.Column, related.keyOf(v.Elem()), s.table + "." + typField.Column, morphNameOf(t)
+		return func(q *db.Query) *db.Query {
+			return q.Where(s.table+"."+typ.Column, "=", morphNameOf(t)).Where(s.table+"."+key.Column, "=", value)
+		}
 	}
 
 	panic(fmt.Sprintf("model: %s keeps models by a belongs_to or morph_to relationship, but %s's %s is %s: query the related models with model.Related", method, s.name, relation, r.kind))
