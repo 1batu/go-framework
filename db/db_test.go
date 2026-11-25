@@ -664,6 +664,37 @@ func TestTransactionsCommitRollBackAndNestAsSavepoints(t *testing.T) {
 	})
 }
 
+func TestWithinJoinsTheTransactionThatBeganOnTheConnection(t *testing.T) {
+	each(t, func(t *testing.T, conn *db.DB) {
+		ctx, cancel := context.WithTimeout(conn.Context(t.Context()), 10*time.Second)
+		defer cancel()
+		if conn.Within(ctx) != conn {
+			t.Error("outside a transaction, Within returned another connection")
+		}
+
+		other := conn.WithMorphs()
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			if other.Within(ctx) != other {
+				t.Error("Within joined a transaction that began on another connection")
+			}
+			err := db.Transaction(ctx, func(ctx context.Context) error {
+				return db.Table("dbtest_users").On(conn.Within(ctx)).Insert(ctx, db.Values{"name": "Within", "email": "within@example.com"})
+			})
+			if err != nil {
+				return err
+			}
+			return errors.New("roll back")
+		})
+		if err == nil || err.Error() != "roll back" {
+			t.Fatal(err)
+		}
+
+		if count, err := db.Table("dbtest_users").On(conn).Where("name", "=", "Within").Count(ctx); err != nil || count != 0 {
+			t.Errorf("%d rows that Within wrote outlived the rollback, %v, want none", count, err)
+		}
+	})
+}
+
 func TestAQueryOnAnEndedTransactionSaysTheWorkOutlivedIt(t *testing.T) {
 	each(t, func(t *testing.T, conn *db.DB) {
 		ctx := conn.Context(t.Context())

@@ -69,6 +69,28 @@ func (d *DB) Context(ctx context.Context) context.Context {
 	return context.WithValue(ctx, connectionKey{}, d)
 }
 
+// Within returns the transaction that ctx is in, when it began on d, and
+// otherwise d. A store that holds a connection, such as a cache's, runs
+// its queries on Within(ctx), so its writes commit and roll back with its
+// caller's transaction, rather than wait for the transaction's locks:
+//
+//	err := db.Table("cache").On(s.conn.Within(ctx)).Insert(ctx, values)
+func (d *DB) Within(ctx context.Context) *DB {
+	conn := inside(ctx)
+	if conn == nil || conn.tx == nil {
+		return d
+	}
+	began := conn.tx.outside
+	if began == nil {
+		began = conn
+	}
+	if began != d {
+		return d
+	}
+
+	return conn
+}
+
 // Connection returns a copy of ctx whose queries run on the application's
 // database connection named name, one of the connections in
 // config.Database.Connections:
