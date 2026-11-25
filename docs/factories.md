@@ -369,13 +369,15 @@ A factory needs values that look like real data, such as a person's name for a u
 | --- | --- |
 | `Name()`, `FirstName()`, `LastName()`, `UserName()` | A person's name, or part of one |
 | `Email()` | An address at `example.com`, `example.org`, or `example.net`, which can't receive mail |
-| `Word()`, `Words(5)`, `Sentence()`, `Paragraph()`, `Paragraphs(3)` | Lorem ipsum text |
-| `Number(1, 100)` | A whole number from 1 to 100 |
+| `Word()`, `Words(5)`, `Slug()`, `Sentence()`, `Paragraph()`, `Paragraphs(3)` | Lorem ipsum text, and three words joined by hyphens for a slug |
+| `Number(1, 100)`, `Decimal(1, 999, 2)`, `Float(0, 5)` | A whole number, a `numeric.Decimal` with two digits after its point, or a `float64` in the range |
 | `Boolean(25)` | `true` 25% of the time |
 | `Pick("draft", "review", "live")` | One of the values |
 | `Past(30 * 24 * time.Hour)`, `Future(7 * 24 * time.Hour)` | A `time.Time` within the span before or after the application's time |
-| `Company()`, `City()`, `StreetAddress()`, `PhoneNumber()`, `URL()` | Address book data |
-| `UUID()`, `Alphanumeric(10)` | Identifiers |
+| `Between(start, end)` | A `time.Time` from `start` to `end` |
+| `Company()`, `StreetAddress()`, `City()`, `State()`, `PostalCode()`, `Country()`, `CountryCode()`, `PhoneNumber()` | Address book data |
+| `URL()`, `IPv4()`, `IPv6()` | Web addresses at reserved example domains, and IP addresses in the ranges reserved for documentation |
+| `UUID()`, `ULID()`, `Alphanumeric(10)` | Identifiers |
 | `Password()` | A hash of `"password"` |
 
 `Past` and `Future` count from the application's clock, so in a test that [travels in time](testing.md#time-travel), a factory's `PublishedAt: fake.Past(7 * 24 * time.Hour)` is still a week before the test's time.
@@ -389,7 +391,7 @@ A column with a unique index, such as `email`, fails an insert when two rows get
 Email: fake.Unique().Email(),
 ```
 
-When `Unique()` runs short of new values, it adds a number to a value, as in `ayla.hirthe.2@example.net`. `Unique().Number(1, 10)` can't add a number, so it panics once it has given out every number in the range. `Unique()` only checks against the values it made, so a value can still match a row that's already in the table.
+A slug column usually has a unique index too, so a post's factory may set `Slug: fake.Unique().Slug()`. When `Unique()` runs short of new values, it adds a number to a value, as in `ayla.hirthe.2@example.net` or `dolor-sit-amet-2`. `Unique().Number(1, 10)` and `Unique().Alphanumeric(8)` can't add a number without changing the value's shape, so they panic once they have given out nearly every value they can make. `Unique()` only checks against the values it made, so a value can still match a row that's already in the table.
 
 <a name="passwords"></a>
 ### Passwords

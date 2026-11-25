@@ -292,12 +292,15 @@ func Save[T any](ctx context.Context, m *T) error {
 	})
 }
 
-// Update writes the columns that values names, and updated_at unless values
-// names it, then sets the model's fields for those columns to what the database stored. A value
-// may be a [db.Expr], which runs in the database:
+// Update writes the columns of values whose fields hold other values, and
+// updated_at unless values names it, then sets the model's fields for those
+// columns to what the database stored. A value may be a [db.Expr], which
+// runs in the database and is always written:
 //
 //	err := model.Update(ctx, &post, db.Values{"title": form.Title, "views": db.Raw("views + 1")})
 //
+// When every value equals its field, as when a form sends a post back
+// unchanged, Update runs no query and no hook, and dispatches no event.
 // The model's other fields keep the values they have. A model whose row is
 // gone is a [*db.NotFoundError]. A model with an Updating method runs it
 // first, as [UpdatingHook] describes. Update then dispatches an [Updated]
@@ -307,6 +310,10 @@ func Update[T any](ctx context.Context, m *T, values db.Values) error {
 	v := reflect.ValueOf(m).Elem()
 	if err := s.requireID(v, "Update"); err != nil {
 		return err
+	}
+	values = s.dirty(v, s.expand(values))
+	if len(values) == 0 {
+		return nil
 	}
 	values = s.touched(ctx, values)
 	if len(values) == 0 {

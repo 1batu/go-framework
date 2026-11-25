@@ -215,7 +215,7 @@ func factoryFields(model *ast.StructType, constants map[string]string) []factory
 			continue
 		}
 		for _, name := range field.Names {
-			foreignKey := strings.HasSuffix(name.Name, "ID") && name.Name != "UUID"
+			foreignKey := strings.HasSuffix(name.Name, "ID") && name.Name != "UUID" && name.Name != "ULID"
 			if !name.IsExported() || foreignKey || morphTypes[name.Name] || name.Name == "CreatedAt" || name.Name == "UpdatedAt" {
 				continue
 			}
@@ -276,8 +276,12 @@ func fakeValue(name, typ string) string {
 		}
 
 		return typ + "(fake.Number(1, 100))"
-	case "float32", "float64":
-		return typ + "(fake.Number(100, 10000)) / 100"
+	case "float64":
+		return "fake.Float(1, 100)"
+	case "float32":
+		return "float32(fake.Float(1, 100))"
+	case "numeric.Decimal":
+		return "fake.Decimal(1, 999, 2)"
 	case "bool":
 		return "fake.Boolean(50)"
 	case "time.Time":
@@ -296,14 +300,22 @@ func fakeText(column string) string {
 		return "fake.Password()"
 	case column == "name":
 		return "fake.Name()"
-	case column == "first_name", column == "last_name", column == "company", column == "city":
+	case column == "first_name", column == "last_name", column == "company", column == "city", column == "state", column == "country", column == "country_code", column == "postal_code":
 		return "fake." + str.Studly(column) + "()"
+	case column == "zip" || column == "zip_code" || column == "postcode":
+		return "fake.PostalCode()"
 	case column == "username" || column == "user_name":
 		return "fake.Unique().UserName()"
 	case column == "slug":
-		return "fake.Unique().Word()"
+		return "fake.Unique().Slug()"
 	case column == "uuid":
 		return "fake.UUID()"
+	case column == "ulid":
+		return "fake.ULID()"
+	case column == "ip" || column == "ip_address" || column == "ipv4":
+		return "fake.IPv4()"
+	case column == "ipv6":
+		return "fake.IPv6()"
 	case column == "title" || column == "subject" || column == "headline":
 		return "fake.Sentence()"
 	case column == "body" || column == "content" || column == "description" || column == "bio" || column == "summary":

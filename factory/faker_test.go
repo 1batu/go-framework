@@ -2,14 +2,18 @@ package factory_test
 
 import (
 	"fmt"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/laravel/go-framework/factory"
 	"github.com/laravel/go-framework/hash"
+	"github.com/laravel/go-framework/numeric"
 )
 
 func TestFakersWithTheSameSeedMakeTheSameValues(t *testing.T) {
@@ -51,6 +55,62 @@ func TestFakeValuesHaveTheirShape(t *testing.T) {
 	}
 }
 
+func TestFakeNumbersTimesAndAddressesStayInTheirRanges(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 123_000_000, time.UTC)
+	fake := &factory.Faker{Seed: 9, Clock: func() time.Time { return now }}
+	start, end := time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC), time.Date(2025, 6, 2, 0, 0, 0, 0, time.UTC)
+	low, high := numeric.FromInt(1), numeric.FromInt(999)
+	documentation := []netip.Prefix{
+		netip.MustParsePrefix("192.0.2.0/24"),
+		netip.MustParsePrefix("198.51.100.0/24"),
+		netip.MustParsePrefix("203.0.113.0/24"),
+		netip.MustParsePrefix("2001:db8::/32"),
+	}
+	documented := func(address string) bool {
+		ip, err := netip.ParseAddr(address)
+		return err == nil && slices.ContainsFunc(documentation, func(p netip.Prefix) bool { return p.Contains(ip) })
+	}
+
+	cents := false
+	for range 500 {
+		price := fake.Decimal(1, 999, 2)
+		if price.Scale() != 2 || price.Cmp(low) < 0 || price.Cmp(high) > 0 {
+			t.Fatalf("Decimal(1, 999, 2) returned %v, want 1.00 to 999.00", price)
+		}
+		cents = cents || !price.Equal(price.Round(0))
+		if rating := fake.Float(1.5, 2); rating < 1.5 || rating > 2 {
+			t.Fatalf("Float(1.5, 2) returned %v", rating)
+		}
+		if at := fake.Between(start, end); at.Before(start) || at.After(end) || at.Nanosecond() != 0 || at.Location() != time.UTC {
+			t.Fatalf("Between returned %v, want a whole second of June 1 in UTC", at)
+		}
+		if ip := fake.IPv4(); !documented(ip) || !strings.Contains(ip, ".") {
+			t.Fatalf("IPv4 returned %q, want an address reserved for documentation", ip)
+		}
+		if ip := fake.IPv6(); !documented(ip) {
+			t.Fatalf("IPv6 returned %q, want an address in 2001:db8::/32", ip)
+		}
+		if slug := fake.Slug(); strings.Count(slug, "-") != 2 || slug != strings.ToLower(slug) || strings.Contains(slug, " ") {
+			t.Fatalf("Slug returned %q, want three lowercase words joined by hyphens", slug)
+		}
+		if code := fake.PostalCode(); len(code) != 5 || strings.Trim(code, "0123456789") != "" {
+			t.Fatalf("PostalCode returned %q", code)
+		}
+		if code := fake.CountryCode(); len(code) != 2 || code != strings.ToUpper(code) {
+			t.Fatalf("CountryCode returned %q", code)
+		}
+	}
+	if !cents {
+		t.Error("Decimal(1, 999, 2) never returned a price with cents")
+	}
+
+	// 01KDVDNA3V is 2026-01-01T00:00:00.123Z in Crockford's base32.
+	first, second := fake.ULID(), fake.ULID()
+	if len(first) != 26 || !strings.HasPrefix(first, "01KDVDNA3V") || strings.Trim(first, "0123456789ABCDEFGHJKMNPQRSTVWXYZ") != "" || first == second {
+		t.Errorf("ULID returned %q and %q, want two ULIDs of the faker's time", first, second)
+	}
+}
+
 func TestUniqueValuesDontRepeat(t *testing.T) {
 	fake := &factory.Faker{Seed: 1}
 
@@ -63,6 +123,26 @@ func TestUniqueValuesDontRepeat(t *testing.T) {
 			t.Fatalf("Unique().Email returned %q twice", email)
 		}
 		seen[email] = true
+	}
+
+	// Three words from the list repeat soon, and so do phone numbers in the
+	// 555 range...
+	for name, next := range map[string]func() string{"Slug": fake.Unique().Slug, "PhoneNumber": fake.Unique().PhoneNumber, "URL": fake.Unique().URL} {
+		seen := map[string]bool{}
+		for range 5_000 {
+			value := next()
+			if seen[value] {
+				t.Fatalf("Unique().%s returned %q twice", name, value)
+			}
+			seen[value] = true
+		}
+	}
+	codes := map[string]bool{}
+	for range 62 * 2 {
+		codes[fake.Unique().Alphanumeric(2)] = true
+	}
+	if len(codes) != 124 {
+		t.Errorf("124 calls of Unique().Alphanumeric(2) returned %d different strings", len(codes))
 	}
 
 	numbers := map[int]bool{}

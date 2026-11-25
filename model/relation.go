@@ -749,6 +749,43 @@ func (s *schema) hasCount(q *db.Query, path []string, operator string, count int
 	})
 }
 
+// OrderByCount sorts the models by how many related models each has on the
+// relationship, fewest first. A model without related models counts 0.
+func (b *Builder[T]) OrderByCount(relation string) *Builder[T] {
+	return b.orderByCount(relation, "asc")
+}
+
+// OrderByCountDesc sorts the models by how many related models each has,
+// most first, such as the ten users who have written the most posts:
+//
+//	busiest, err := model.Query[User]().OrderByCountDesc("posts").Limit(10).Get(ctx)
+func (b *Builder[T]) OrderByCountDesc(relation string) *Builder[T] {
+	return b.orderByCount(relation, "desc")
+}
+
+// orderByCount joins the number of each model's related rows, counted in
+// one grouped subquery, and sorts by it. A join rather than a subquery per
+// row keeps a relationship of a model to its own table, such as a
+// category's children, from reading the inner table as the outer one.
+func (b *Builder[T]) orderByCount(relation, direction string) *Builder[T] {
+	s := b.schema
+	r := s.relation(relation)
+	if r.kind == morphTo {
+		panic(fmt.Sprintf("model: %s's %s is a morph_to relationship, which refers to one model, so it has no count to order by", s.name, relation))
+	}
+	related := schemaFor(r.related)
+	k := r.keys(s, related)
+	alias := "laravel_count_" + relation
+	counts := r.rows(s, related, nil).
+		Select(k.remote + " as laravel_parent").
+		SelectRaw("count(*) as laravel_count").
+		WhereNotNull(k.remote).
+		GroupBy(k.remote)
+	q := b.query.LeftJoinSub(counts, alias, alias+".laravel_parent", "=", s.table+"."+k.local)
+
+	return b.with(q.OrderByRaw("coalesce(" + alias + ".laravel_count, 0) " + direction))
+}
+
 // compareCount reports whether n compares with count by operator.
 func compareCount(n int, operator string, count int) bool {
 	switch operator {

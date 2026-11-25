@@ -52,6 +52,25 @@ var cities = []string{
 	"Oslo", "Portland", "Porto", "Raleigh", "Seattle", "Seoul", "Stockholm", "Toronto", "Vienna", "Zurich",
 }
 
+var states = []string{
+	"Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida", "Georgia",
+	"Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine", "Maryland",
+	"Massachusetts", "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey",
+	"New Mexico", "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania", "Rhode Island", "South Carolina",
+	"South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington", "West Virginia", "Wisconsin", "Wyoming",
+}
+
+var countries = []struct{ name, code string }{
+	{"Argentina", "AR"}, {"Australia", "AU"}, {"Austria", "AT"}, {"Belgium", "BE"}, {"Brazil", "BR"},
+	{"Canada", "CA"}, {"Chile", "CL"}, {"Colombia", "CO"}, {"Denmark", "DK"}, {"Egypt", "EG"},
+	{"Finland", "FI"}, {"France", "FR"}, {"Germany", "DE"}, {"Ghana", "GH"}, {"Greece", "GR"},
+	{"India", "IN"}, {"Indonesia", "ID"}, {"Ireland", "IE"}, {"Italy", "IT"}, {"Japan", "JP"},
+	{"Kenya", "KE"}, {"Mexico", "MX"}, {"Netherlands", "NL"}, {"New Zealand", "NZ"}, {"Nigeria", "NG"},
+	{"Norway", "NO"}, {"Peru", "PE"}, {"Philippines", "PH"}, {"Poland", "PL"}, {"Portugal", "PT"},
+	{"Singapore", "SG"}, {"South Africa", "ZA"}, {"South Korea", "KR"}, {"Spain", "ES"}, {"Sweden", "SE"},
+	{"Switzerland", "CH"}, {"Thailand", "TH"}, {"United Kingdom", "GB"}, {"United States", "US"}, {"Vietnam", "VN"},
+}
+
 var streetNames = []string{
 	"Ash", "Birch", "Cedar", "Cherry", "Chestnut", "Elm", "Hickory", "Lake", "Laurel", "Maple",
 	"Meadow", "Mill", "Oak", "Park", "Pine", "Ridge", "River", "Spruce", "Sunset", "Willow",

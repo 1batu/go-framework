@@ -547,6 +547,16 @@ To load relationships into a slice of models, use `model.LoadMany`. Like `With`,
 err := model.LoadMany(r, users, "posts")
 ```
 
+To [constrain the load](#constraining-eager-loads), pass `model.LoadQuery` or `model.LoadManyQuery` a function that adds clauses to the related models' query, as you would pass `WithQuery`. For example, a profile page might show only the user's five newest published posts:
+
+```go
+err := model.LoadQuery(r, &user, "posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+	return q.WhereNotNull("published_at").Latest("published_at").Limit(5)
+})
+```
+
+As with `WithQuery`, a `Limit` in `LoadManyQuery` applies to each model's related models, so every user in the slice gets up to five posts.
+
 `Load` and `LoadMany` run their queries every time and replace whatever the relationship fields already hold. If some of your models may already hold a relationship, use `model.LoadMissing` or `model.LoadManyMissing` instead. For example, a helper might prepare a feed of posts with their authors, while some of its callers already loaded the authors with `With`. `LoadManyMissing` loads authors only into the posts whose `User` field is nil, and runs no query when every post already holds its author:
 
 ```go
@@ -691,6 +701,18 @@ popular, err := model.Query[models.User]().
 
 The operator may be `=`, `<>`, `<`, `<=`, `>`, or `>=`. If zero meets the comparison, as in `HasCount("posts", "<", 3)`, the query also keeps the users who have no posts at all.
 
+A leaderboard also lists its most prolific authors first. `OrderByCountDesc` sorts the models by how many related models each one has, and `OrderByCount` sorts fewest first. A user without posts counts as zero. This query retrieves the ten users with the most posts, and sorts users with the same count by name:
+
+```go
+busiest, err := model.Query[models.User]().
+	OrderByCountDesc("posts").
+	OrderBy("name").
+	Limit(10).
+	Get(r)
+```
+
+A [filtered relationship](#filtered-relationships) counts only the rows its scope keeps, so `OrderByCountDesc("published_posts")` ranks users by their published posts.
+
 <a name="creating-related-models"></a>
 ## Creating related models
 
@@ -833,7 +855,7 @@ A handler that removes the tag looks the same, but calls `model.Detach(r, &post,
 
 `Attach` inserts a join row even when the tag is already linked, and that insert fails on the join table's unique index. If some of the tags may already be linked, use `Sync` instead. To detach every tag, sync an empty list.
 
-`Sync` and `Toggle` return a `model.Changes`, whose `Attached` and `Detached` fields list the IDs that the call linked and unlinked. For example, you might notify the followers of each newly added tag:
+`Sync` and `Toggle` return a `model.Changes`, whose `Attached` and `Detached` fields list the IDs that the call linked and unlinked. Its `Updated` field lists the already linked IDs whose join rows [`SyncWith`](#writing-join-row-columns) wrote. For example, you might notify the followers of each newly added tag:
 
 ```go
 changes, err := model.Sync(r, &post, "tags", form.TagIDs)
@@ -886,13 +908,20 @@ func Grant(r *web.Request) *web.Response {
 }
 ```
 
-`SyncWith` writes each ID's column values to the join rows it inserts and to the join rows it keeps. So a form that sends every role with its level both links the roles and updates their levels. Like `Sync`, `SyncWith` returns a `model.Changes`. In this example, `owner` and `editor` are `models.Role` values:
+`SyncWith` writes each ID's column values to the join rows it inserts and to the join rows it keeps. So a form that sends every role with its level both links the roles and updates their levels. Like `Sync`, `SyncWith` returns a `model.Changes`, and its `Updated` field lists the roles the user already held, whose levels it wrote. In this example, `owner` and `editor` are `models.Role` values:
 
 ```go
 changes, err := model.SyncWith(r, &user, "roles", map[int64]db.Values{
 	owner.ID:  {"level": "owner"},
 	editor.ID: {"level": "member"},
 })
+if err != nil {
+	return web.Fail(err)
+}
+
+for _, roleID := range changes.Updated {
+	// Record each level that was set in the audit log...
+}
 ```
 
 To change the columns of one join row, pass the related model's ID and the new column values to `model.UpdateJoinRow`. If the user doesn't hold the role, `UpdateJoinRow` changes nothing:

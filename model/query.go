@@ -327,6 +327,21 @@ func (b *Builder[T]) OrderByDesc(column string) *Builder[T] {
 	return b.with(b.query.OrderByDesc(b.orderColumn(column)))
 }
 
+// OrderBySub sorts the models by a subquery's value, which reads one
+// column of one row, smallest first, such as each user's most recent
+// login:
+//
+//	lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
+//	users, err := model.Query[User]().OrderBySub(lastLogin).Get(ctx)
+func (b *Builder[T]) OrderBySub(sub *db.Query) *Builder[T] {
+	return b.with(b.query.OrderBySub(sub, db.Asc))
+}
+
+// OrderBySubDesc sorts the models by a subquery's value, largest first.
+func (b *Builder[T]) OrderBySubDesc(sub *db.Query) *Builder[T] {
+	return b.with(b.query.OrderBySub(sub, db.Desc))
+}
+
 // orderColumn checks a column an order names, and qualifies it with the
 // table unless the query has a union, whose order applies to the rows of
 // every query in it.

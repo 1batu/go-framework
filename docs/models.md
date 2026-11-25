@@ -306,6 +306,14 @@ posts, err := model.Query[models.Post]().WhereIn("user_id", banned).Get(r)
 
 The subquery runs inside the outer query as part of one statement, so the users never load into your application. `Select` [checks its columns](#column-names-are-checked) against the model's fields, as every other clause does.
 
+A comparison takes a subquery too, when the subquery reads one value. For example, to list the posts with more votes than the site's average, pass `Where` a `db.Table` query that selects the average:
+
+```go
+average := db.Table("posts").SelectRaw("avg(votes)")
+
+popular, err := model.Query[models.Post]().Where("votes", ">", average).Get(r)
+```
+
 <a name="column-names-are-checked"></a>
 ### Column names are checked
 
@@ -364,6 +372,16 @@ To show the newest rows first, pass a timestamp column to `Latest`. `Oldest` sor
 ```go
 posts, err := model.Query[models.Post]().Latest("created_at").Limit(10).Get(r)
 ```
+
+Sometimes the order depends on another table's rows, such as listing users by when they last logged in. Pass `OrderBySub` a [`db.Table` query](queries.md) that reads one value for each model, and compare the subquery's column with the model's table to tie the two together. `OrderBySubDesc` sorts largest first:
+
+```go
+lastLogin := db.Table("logins").SelectRaw("max(created_at)").WhereColumn("logins.user_id", "=", "users.id")
+
+users, err := model.Query[models.User]().OrderBySubDesc(lastLogin).Get(r)
+```
+
+To sort by how many related models each model has, such as the users with the most posts, check out [ordering by a relationship count](model-relationships.md#filtering-by-the-number-of-related-models).
 
 To show a list a page at a time, with links to the other pages, [paginate](pagination.md) the query with `Paginate` in place of `Get`.
 
@@ -482,10 +500,10 @@ A blog may link to its posts by slug, such as `/blog/hello-world`, rather than b
 func (Post) RouteKeyName() string { return "slug" }
 ```
 
-To link to the post, pass `model.RouteKey`, which returns the value of the column that `RouteKeyName` names, or the ID for a model without the method:
+To link to the post, pass the post itself. The URL holds the column that `RouteKeyName` names, or the ID for a model without the method:
 
 ```go
-return web.RedirectRoute("posts.show", "post", model.RouteKey(&post)) // /posts/hello-world
+return web.RedirectRoute("posts.show", "post", &post) // /posts/hello-world
 ```
 
 Sometimes only one route finds the model by another column, such as a public blog page that finds posts by slug while the admin pages keep using the ID. Name the column after a colon in the route's path, and `model.FromRoute` finds the model by that column automatically:
@@ -784,7 +802,7 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-The model's other fields keep their current values, including changes you made to the struct and didn't write. When the row is gone, `Update` returns a `*db.NotFoundError`.
+`Update` compares each value with the model's field and writes only the columns whose values differ. When the author saves the form without changing the title, `Update` runs no query, no [`Updating` hook](#hooks), and no [`Updated` event](#events), and `updated_at` keeps its value. The model's other fields keep their current values, including changes you made to the struct and didn't write. When the row is gone, `Update` returns a `*db.NotFoundError`.
 
 Sometimes you need to change many rows at once, such as publishing every draft. Loading each post only to update it would run a query per post, so call `Update` on a query instead. The query's `Update` sets `updated_at` too, and returns how many rows it changed:
 

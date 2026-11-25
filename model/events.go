@@ -4,6 +4,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/laravel/go-framework/db"
 )
@@ -53,6 +54,54 @@ type Change struct {
 // row. Model is the model whose row is gone.
 type Deleted[T any] struct {
 	Model T
+}
+
+// dirty returns the entries of values that would change the model that v
+// holds: a [db.Expr], a key of a JSON column, a column without a field,
+// which the write's check rejects, and a value its field doesn't hold.
+func (s *schema) dirty(v reflect.Value, values db.Values) db.Values {
+	dirty := db.Values{}
+	for column, value := range values {
+		i := slices.IndexFunc(s.fields, func(f field) bool { return f.Column == column })
+		if _, expr := value.(db.Expr); expr || i < 0 || !holds(s.fields[i].Value(v), value) {
+			dirty[column] = value
+		}
+	}
+
+	return dirty
+}
+
+// holds reports whether the field already holds value, as assign would set
+// it. Times compare as instants, so a time in another location is the same.
+// An encrypted field that the previous key decrypted holds no value, so
+// writing it again moves it to the current key.
+func holds(field reflect.Value, value any) bool {
+	nilPointer := field.Kind() == reflect.Pointer && field.IsNil()
+	if rotated, ok := field.Interface().(interface{ UsesPreviousKey() bool }); ok && !nilPointer && rotated.UsesPreviousKey() {
+		return false
+	}
+	if value == nil {
+		switch field.Kind() {
+		case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
+			return field.IsNil()
+		}
+
+		return false
+	}
+	assigned := reflect.New(field.Type()).Elem()
+	if assign(assigned, value) != nil {
+		return false
+	}
+	current, next := field.Interface(), assigned.Interface()
+	if a, ok := current.(time.Time); ok {
+		return a.Equal(next.(time.Time))
+	}
+	if a, ok := current.(*time.Time); ok {
+		b := next.(*time.Time)
+		return a != nil && b != nil && a.Equal(*b)
+	}
+
+	return reflect.DeepEqual(current, next)
 }
 
 // changes returns the columns among values whose fields differ between
