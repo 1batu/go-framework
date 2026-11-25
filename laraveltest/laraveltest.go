@@ -20,9 +20,32 @@ import (
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/factory"
+	"github.com/laravel/go-framework/internal/fake"
+	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
+
+// An Option changes the application that [New] builds, such as
+// [RefreshDatabase] or [FakeDisk]:
+//
+//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.FakeDisk("public"))
+//
+// Fakes of the application's services, such as a queuetest.Fake or a
+// feature.Fake, aren't options: install them on the client New returns.
+type Option interface {
+	// Install changes the options that New builds the application from.
+	Install(t testing.TB, options *laravel.Options)
+}
+
+// OptionFunc adapts a function to an [Option].
+type OptionFunc func(t testing.TB, options *laravel.Options)
+
+// Install calls f.
+func (f OptionFunc) Install(t testing.TB, options *laravel.Options) {
+	f(t, options)
+}
 
 // New returns a client that sends requests to the application that options
 // describe. Each call builds a new application, so tests share no sessions
@@ -72,16 +95,46 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	t.Cleanup(func() { _ = app.Close() })
 
 	client := &Client{Client: webtest.New(t, waitingHandler{t, app}), t: t, cfg: app.Config(), sessions: sessions, app: app, reported: reported}
-	for _, option := range with {
-		if option, ok := option.(afterBuild); ok {
-			option.built(client)
-		}
-	}
 	if seeds != nil && seeds.once != nil && !seededOnce {
 		client.Seed(seeds.once.names...)
 	}
 
 	return client
+}
+
+// A Client sends requests to an application under test, as a
+// [webtest.Client] does, runs its commands, and checks what the application
+// wrote to its database.
+type Client struct {
+	*webtest.Client
+
+	t        testing.TB
+	cfg      *config.Config
+	sessions sessionMiddleware
+	app      *laravel.App
+	reported *reports
+	// contexts change Context's context as they change each request's,
+	// such as to log in the user that ActingAs names.
+	contexts []func(ctx context.Context) context.Context
+}
+
+// Context returns the test's context, carrying the application under test,
+// for code that the test calls itself, such as a job's Handle or a
+// function of your own:
+//
+//	posts, err := digest.PopularPosts(client.Context(), user)
+//
+// Its queries run in the client's transaction under [RefreshDatabase], and
+// its factories use the test's [Client.Faker]. A client from ActingAs gives
+// a context in which its user is logged in, for code that reads the user
+// with auth.User. It ends when the test does.
+func (c *Client) Context() context.Context {
+	ctx := fake.WithTest(factory.WithFaker(c.app.Context(c.t.Context()), c.Faker()), c.t)
+	for _, change := range c.contexts {
+		ctx = change(ctx)
+	}
+
+	return ctx
 }
 
 // waitingHandler waits for the background work a request starts before it
@@ -109,10 +162,10 @@ func (h waitingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 //	client := laraveltest.New(t, options, laraveltest.Env(map[string]string{"SLACK_WEBHOOK_URL": "https://hooks.slack.com/services/T0/B0/x"}))
 //
 // Laravel's own settings still come from options.Config.
-func Env(vars map[string]string) OptionFunc {
-	return func(t testing.TB, options *laravel.Options) {
+func Env(vars map[string]string) Option {
+	return OptionFunc(func(t testing.TB, options *laravel.Options) {
 		options.Env = config.NewEnv(vars)
-	}
+	})
 }
 
 // Queue makes the queue connection named name the default, in place of
@@ -121,8 +174,8 @@ func Env(vars map[string]string) OptionFunc {
 //	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.Queue("database"))
 //
 // The test fails when config.Queue.Connections has no such connection.
-func Queue(name string) OptionFunc {
-	return func(t testing.TB, options *laravel.Options) {
+func Queue(name string) Option {
+	return OptionFunc(func(t testing.TB, options *laravel.Options) {
 		t.Helper()
 
 		if _, ok := options.Config.Queue.Connections[name]; !ok {
@@ -131,7 +184,20 @@ func Queue(name string) OptionFunc {
 		cfg := *options.Config
 		cfg.Queue.Default = name
 		options.Config = &cfg
-	}
+	})
+}
+
+// Lottery decides the application's lottery draws in place of chance,
+// including the draw that cleans up expired sessions:
+//
+//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Lottery(lottery.AlwaysWin))
+//
+// Each test's application has its own results, so tests that run in
+// parallel don't decide each other's draws.
+func Lottery(results lottery.Results) Option {
+	return OptionFunc(func(t testing.TB, options *laravel.Options) {
+		options.Lottery = results
+	})
 }
 
 // Config returns the configuration of an application under test. It

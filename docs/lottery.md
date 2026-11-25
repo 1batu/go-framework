@@ -71,4 +71,4 @@ laraveltest.Lottery(lottery.Fix(true, false))
 
 Each test builds its own application, so one test's `AlwaysWin` doesn't change the draws in another test running in parallel.
 
-`lottery.Fix` gives its results to the application's draws in order, whichever code makes the draws. In an HTTP test, the session middleware may draw for cleanup before your handler runs. To decide a handler's draw, use `AlwaysWin` or `AlwaysLose`. To pin one feature's value, use [`laraveltest.FakeFeature`](feature-flags.md#testing).
+`lottery.Fix` gives its results to the application's draws in order, whichever code makes the draws. In an HTTP test, the session middleware may draw for cleanup before your handler runs. To decide a handler's draw, use `AlwaysWin` or `AlwaysLose`. To pin one feature's value, use [`feature.Fake`](feature-flags.md#testing).

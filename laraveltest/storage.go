@@ -20,8 +20,8 @@ import (
 // S3 disk is public, and serves its files at /<name>. A faked Laravel Cloud
 // bucket also serves its files at /<name>, and a private bucket's files
 // only through temporary URLs.
-func FakeDisk(names ...string) OptionFunc {
-	return func(t testing.TB, options *laravel.Options) {
+func FakeDisk(names ...string) Option {
+	return OptionFunc(func(t testing.TB, options *laravel.Options) {
 		t.Helper()
 
 		cfg := *options.Config
@@ -43,7 +43,7 @@ func FakeDisk(names ...string) OptionFunc {
 			cfg.Filesystems.Disks[name] = fake
 		}
 		options.Config = &cfg
-	}
+	})
 }
 
 // Disk returns the application's disk named name, with assertions about

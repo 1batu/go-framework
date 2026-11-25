@@ -20,7 +20,7 @@ import (
 //
 //	err := billing.ChargeCart(client.ActingAs(&user).Context())
 func (c *Client) ActingAs[U any](user *U) *Client {
-	return c.withContext(func(ctx context.Context) context.Context {
+	return c.WithContext(func(ctx context.Context) context.Context {
 		return auth.WithUser(ctx, user)
 	})
 }
@@ -35,7 +35,7 @@ func (c *Client) ActingAs[U any](user *U) *Client {
 //
 // It shares its cookies with c.
 func (c *Client) FakeSocial(provider social.Provider, profile *social.Profile) *Client {
-	return c.withContext(func(ctx context.Context) context.Context {
+	return c.WithContext(func(ctx context.Context) context.Context {
 		return social.Fake(ctx, provider, profile)
 	})
 }
@@ -44,7 +44,7 @@ func (c *Client) FakeSocial(provider social.Provider, profile *social.Profile) *
 // provider, and whose callback's social.User fails with social.ErrDenied, as
 // when the user cancels. It shares its cookies with c.
 func (c *Client) FakeSocialDenied(provider social.Provider) *Client {
-	return c.withContext(func(ctx context.Context) context.Context {
+	return c.WithContext(func(ctx context.Context) context.Context {
 		return social.FakeDenied(ctx, provider)
 	})
 }
@@ -87,6 +87,18 @@ func (c *Client) WithoutRedirects() *Client {
 	return c.with(c.Client.WithoutRedirects())
 }
 
+// WithContext returns a client that changes each request's context with
+// change, as webtest.Client.WithContext does, and changes its own
+// [Client.Context] the same way, so code the test calls itself sees the
+// change too. It shares its cookies with c.
+func (c *Client) WithContext(change func(ctx context.Context) context.Context) *Client {
+	clone := *c
+	clone.Client = c.Client.WithContext(change)
+	clone.contexts = append(slices.Clip(c.contexts), change)
+
+	return &clone
+}
+
 // with returns a copy of c that sends its requests with client.
 func (c *Client) with(client *webtest.Client) *Client {
 	clone := *c
@@ -109,14 +121,6 @@ func (c *Client) NewBrowser() *Client {
 	clone := *c
 	clone.Client = c.Client.NewBrowser()
 	clone.contexts = nil
-
-	return &clone
-}
-
-func (c *Client) withContext(change func(ctx context.Context) context.Context) *Client {
-	clone := *c
-	clone.Client = c.Client.WithContext(change)
-	clone.contexts = append(slices.Clip(c.contexts), change)
 
 	return &clone
 }
