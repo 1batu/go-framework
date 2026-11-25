@@ -577,6 +577,8 @@ Most rules skip a field that's missing or empty. These rules check whether the f
 | `Accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"`, as a checked box sends |
 | `Declined` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
 
+When one of these rules fails, Laravel skips the field's later rules. The one rule that doesn't do this is `Prohibited`. If a field the user shouldn't have sent is also malformed, the user sees both errors.
+
 <a name="text-and-choices"></a>
 ### Text and choices
 

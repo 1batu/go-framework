@@ -356,6 +356,22 @@ func TestRules(t *testing.T) {
 			want:  map[string][]string{"preferences": {"The preferences field must contain entries for: theme."}},
 		},
 		{
+			name: "a prohibited rule that fails doesn't stop the field's later rules",
+			rules: validation.Rules{
+				"email":    {rule.Prohibited, rule.Email},
+				"street":   {rule.ProhibitedIf("delivery", "pickup"), rule.Email},
+				"name":     {rule.Prohibits("street"), rule.Email},
+				"password": {rule.Missing, rule.Email},
+			},
+			data: map[string]any{"delivery": "pickup", "email": "abc", "street": "abc", "name": "abc", "password": "abc"},
+			want: map[string][]string{
+				"email":    {"The email field is prohibited.", "The email field must be a valid email address."},
+				"street":   {"The street field is prohibited when delivery is pickup.", "The street field must be a valid email address."},
+				"name":     {"The name field prohibits street from being present.", "The name field must be a valid email address."},
+				"password": {"The password field must be missing."},
+			},
+		},
+		{
 			name:  "accepted passes a checked box",
 			rules: validation.Rules{"agree": {rule.Accepted}},
 			data:  map[string]any{"agree": "on"},

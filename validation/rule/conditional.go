@@ -58,25 +58,25 @@ func RequiredWithoutAll(others ...string) validation.Rule {
 // ProhibitedIf makes a field [Prohibited] when another field holds one of
 // the values.
 func ProhibitedIf(other string, values ...string) validation.Rule {
-	return when("prohibited_if", other, func(o validation.Field) bool { return is(o, values) }, empty, otherAndValue(other))
+	return prohibited(when("prohibited_if", other, func(o validation.Field) bool { return is(o, values) }, empty, otherAndValue(other)))
 }
 
 // ProhibitedUnless makes a field [Prohibited] unless another field holds one
 // of the values.
 func ProhibitedUnless(other string, values ...string) validation.Rule {
-	return when("prohibited_unless", other, func(o validation.Field) bool { return !is(o, values) }, empty, otherAndValues(other, values))
+	return prohibited(when("prohibited_unless", other, func(o validation.Field) bool { return !is(o, values) }, empty, otherAndValues(other, values)))
 }
 
 // ProhibitedIfAccepted makes a field [Prohibited] when another field is
 // [Accepted].
 func ProhibitedIfAccepted(other string) validation.Rule {
-	return when("prohibited_if_accepted", other, accepted, empty, otherLabel(other))
+	return prohibited(when("prohibited_if_accepted", other, accepted, empty, otherLabel(other)))
 }
 
 // ProhibitedIfDeclined makes a field [Prohibited] when another field is
 // [Declined].
 func ProhibitedIfDeclined(other string) validation.Rule {
-	return when("prohibited_if_declined", other, declined, empty, otherLabel(other))
+	return prohibited(when("prohibited_if_declined", other, declined, empty, otherLabel(other)))
 }
 
 // Prohibits requires the other fields to be empty when this one isn't.
@@ -154,7 +154,7 @@ func MissingWithAll(others ...string) validation.Rule {
 
 // when returns a rule that applies test to a field when condition holds for
 // the other field.
-func when(name, other string, condition, test func(validation.Field) bool, replace func(validation.Field) map[string]string) validation.Rule {
+func when(name, other string, condition, test func(validation.Field) bool, replace func(validation.Field) map[string]string) check {
 	return check{
 		name:     name,
 		implicit: true,
@@ -178,6 +178,16 @@ func withOthers(name string, others []string, test, applies func(validation.Fiel
 			return map[string]string{"values": labels(f, others, " / ")}
 		},
 	}
+}
+
+// prohibited returns c as a rule that isn't implicit. An empty field passes
+// it anyway, and its failure doesn't stop the field's later rules, as in
+// Laravel, so a user who sent a field they shouldn't have also learns
+// what's wrong with its value.
+func prohibited(c check) check {
+	c.implicit = false
+
+	return c
 }
 
 func empty(f validation.Field) bool {
