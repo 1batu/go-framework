@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"html/template"
-	"log/slog"
 	"strings"
 
 	"github.com/laravel/go-framework/config"
@@ -43,7 +42,7 @@ func viteTags(ctx context.Context, entries []string) (template.HTML, error) {
 	assets := vite.From(ctx)
 	tags, err := assets.Tags(ctx, entries...)
 	if errors.Is(err, vite.ErrNoManifest) {
-		logger(ctx).WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
+		scope.Logger(ctx).WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
 		tags = "<!-- Vite manifest not found -->"
 	} else if err != nil {
 		return "", err
@@ -61,20 +60,10 @@ func viteTags(ctx context.Context, entries []string) (template.HTML, error) {
 func viteAsset(ctx context.Context, path string) (string, error) {
 	url, err := vite.From(ctx).Asset(path)
 	if errors.Is(err, vite.ErrNoManifest) {
-		logger(ctx).WarnContext(ctx, "Vite has no build, so the asset has no URL: run npm run build, or npm run dev", "asset", path, "error", err)
+		scope.Logger(ctx).WarnContext(ctx, "Vite has no build, so the asset has no URL: run npm run build, or npm run dev", "asset", path, "error", err)
 
 		return "", nil
 	}
 
 	return url, err
-}
-
-// logger returns the logger of ctx's application, which logs to the test in
-// a test, or the default logger outside an application.
-func logger(ctx context.Context) *slog.Logger {
-	if app, ok := scope.Find[interface{ Logger() *slog.Logger }](ctx); ok {
-		return app.Logger()
-	}
-
-	return slog.Default()
 }

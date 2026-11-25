@@ -2,8 +2,6 @@ package sms
 
 import (
 	"context"
-	"path"
-	"reflect"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -36,13 +34,6 @@ func driverName(sender Sender) string {
 	case Telnyx, *Telnyx:
 		return "telnyx"
 	}
-	typ := reflect.TypeOf(sender)
-	for typ.Kind() == reflect.Pointer {
-		typ = typ.Elem()
-	}
-	if typ.PkgPath() == "" {
-		return typ.String()
-	}
 
-	return path.Base(typ.PkgPath())
+	return telemetry.Provider(sender)
 }

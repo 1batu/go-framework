@@ -2,8 +2,6 @@ package mail
 
 import (
 	"context"
-	"path"
-	"reflect"
 
 	otelattr "go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -62,13 +60,6 @@ func transportName(transport Transport) string {
 	case failover:
 		return "failover"
 	}
-	typ := reflect.TypeOf(transport)
-	for typ.Kind() == reflect.Pointer {
-		typ = typ.Elem()
-	}
-	if typ.PkgPath() == "" {
-		return typ.String()
-	}
 
-	return path.Base(typ.PkgPath())
+	return telemetry.Provider(transport)
 }

@@ -135,10 +135,7 @@ func read(value []byte) string {
 // log logs message for the key, without its prefix, on the logger of the
 // application that ctx carries.
 func (t traced) log(ctx context.Context, message, key string) {
-	logger := slog.Default()
-	if app, found := scope.Find[interface{ Logger() *slog.Logger }](ctx); found {
-		logger = app.Logger()
-	}
+	logger := scope.Logger(ctx)
 	if !logger.Enabled(ctx, slog.LevelDebug) {
 		return
 	}
