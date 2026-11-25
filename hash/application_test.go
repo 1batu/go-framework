@@ -7,9 +7,14 @@ import (
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
 	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/validation"
+	"github.com/laravel/go-framework/validation/rule"
+	"github.com/laravel/go-framework/web"
 )
 
 // hashPassword is a command that hashes a password with the application's
@@ -57,4 +62,37 @@ func TestHashingWithoutTheApplicationsContextPanics(t *testing.T) {
 	}()
 
 	_, _ = hash.Make(t.Context(), "secret")
+}
+
+type signUp struct {
+	Password string `json:"password"`
+}
+
+func (signUp) Rules() validation.Rules {
+	return validation.Rules{"password": {rule.Required, rule.Max(72), hash.Password}}
+}
+
+func TestPasswordFieldsRejectWhatBcryptCantHash(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Config: laraveltest.Config(),
+		Routes: laravel.Routes{API: func(route *routing.Router, cfg *config.Config) {
+			route.Post("/sign-up", func(r *web.Request) *web.Response {
+				var form signUp
+				if err := r.Validate(&form); err != nil {
+					return web.Fail(err)
+				}
+				if _, err := hash.Make(r, form.Password); err != nil {
+					return web.Fail(err)
+				}
+
+				return web.NoContent()
+			})
+		}},
+	})
+
+	// 25 Japanese characters pass a 72-character limit, but take 75 bytes.
+	client.PostJSON("/api/sign-up", map[string]string{"password": strings.Repeat("あ", 25)}).
+		AssertUnprocessable().
+		AssertInvalidMessage("password", "The password field must not be greater than 72 bytes.")
+	client.PostJSON("/api/sign-up", map[string]string{"password": strings.Repeat("あ", 24)}).AssertNoContent()
 }

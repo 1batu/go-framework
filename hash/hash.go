@@ -10,6 +10,9 @@
 //		// The passwords match...
 //	}
 //
+// Give password fields the [Password] rule, so a password too long to hash
+// fails validation on its field.
+//
 // Hashes use bcrypt's $2y$ format. [Check] also verifies $2a$ and $2b$
 // hashes.
 package hash
@@ -18,11 +21,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/laravel/go-framework/internal/scope"
+	"github.com/laravel/go-framework/validation"
 )
 
 // MaxBytes is the longest password bcrypt hashes. It ignores the bytes
@@ -44,6 +49,31 @@ type tooLong struct{}
 
 func (tooLong) Error() string   { return "The password may not be longer than 72 bytes." }
 func (tooLong) StatusCode() int { return http.StatusUnprocessableEntity }
+
+// Password is the rule for a password field that [Make] hashes: the
+// password may be at most [MaxBytes] long. rule.Max counts characters, and
+// a character outside ASCII takes more than one byte, so a password that
+// passes rule.Max(72) may still be too long to hash:
+//
+//	"password": {rule.Required, rule.Min(8), hash.Password, rule.Confirmed},
+//
+// It fails with "The password field must not be greater than 72 bytes.",
+// which [validation.Messages] may replace under the max_bytes rule.
+var Password validation.Rule = password{}
+
+type password struct{}
+
+func (password) Validate(_ context.Context, f validation.Field) error {
+	if len(f.String()) <= MaxBytes {
+		return nil
+	}
+
+	return &validation.Failure{
+		Rule:    "max_bytes",
+		Message: "The :attribute field must not be greater than :max bytes.",
+		Replace: map[string]string{"max": strconv.Itoa(MaxBytes)},
+	}
+}
 
 // Make returns the bcrypt hash of password, made with the rounds of the
 // application that ctx carries, as [Hasher.Make] makes it. It panics when

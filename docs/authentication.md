@@ -215,7 +215,7 @@ func (SignUp) Rules() validation.Rules {
 	return validation.Rules{
 		"name":     {rule.Required, rule.Max(255)},
 		"email":    {rule.Required, rule.Email, rule.Unique("users", "email")},
-		"password": {rule.Required, rule.Min(8), rule.Max(72), rule.Confirmed},
+		"password": {rule.Required, rule.Min(8), hash.Password, rule.Confirmed},
 	}
 }
 
@@ -243,7 +243,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-[Hash](hashing.md) the password before you store it, so the plain text never reaches your database.
+[Hash](hashing.md) the password before you store it, so the plain text never reaches your database. The `hash.Password` rule fails validation for a password too long to hash, so the user sees an error on the password field instead of an error page.
 
 <a name="handling-a-failed-login-yourself"></a>
 ### Handling a failed login yourself
@@ -512,6 +512,7 @@ To change the logged-in user's password, call `auth.UpdatePassword`. It hashes t
 ```go
 import (
 	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/hash"
 	"github.com/laravel/go-framework/inertia"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
@@ -530,7 +531,7 @@ func (UpdatePassword) Authorize(r *web.Request) error {
 func (UpdatePassword) Rules() validation.Rules {
 	return validation.Rules{
 		"current_password": {rule.Required, auth.CurrentPassword},
-		"password":         {rule.Required, rule.Min(8), rule.Max(72), rule.Confirmed},
+		"password":         {rule.Required, rule.Min(8), hash.Password, rule.Confirmed},
 	}
 }
 
@@ -550,7 +551,7 @@ func Update(r *web.Request) *web.Response {
 }
 ```
 
-The form's [`Authorize`](validation.md#authorizing-the-request) method sends a guest to the login page before the form is validated, and `rule.Max(72)` keeps passwords within what bcrypt [reads](hashing.md#password-length).
+The form's [`Authorize`](validation.md#authorizing-the-request) method sends a guest to the login page before the form is validated, and `hash.Password` keeps passwords within what bcrypt [reads](hashing.md#password-length).
 
 Changing a password logs the user out of every other session and "remember me" cookie, including any an attacker is using. This happens whenever the stored hash changes, even when you store it another way, such as from a command.
 

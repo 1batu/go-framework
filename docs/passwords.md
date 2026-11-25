@@ -152,6 +152,8 @@ In this example, `mails.ResetPassword` is a [mailable](mail.md#writing-mailables
 The reset page shows a form with the email, a new password and its confirmation, and the token in a hidden field. When the user submits it, pass the form's values to `auth.ResetPassword`:
 
 ```go
+import "github.com/laravel/go-framework/hash"
+
 type NewPassword struct {
 	Token    string `json:"token"`
 	Email    string `json:"email"`
@@ -162,7 +164,7 @@ func (NewPassword) Rules() validation.Rules {
 	return validation.Rules{
 		"token":    {rule.Required},
 		"email":    {rule.Required, rule.Email},
-		"password": {rule.Required, rule.Min(8), rule.Max(72), rule.Confirmed},
+		"password": {rule.Required, rule.Min(8), hash.Password, rule.Confirmed},
 	}
 }
 
