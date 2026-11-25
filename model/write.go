@@ -281,9 +281,6 @@ func Save[T any](ctx context.Context, m *T) error {
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
 		before, err := Query[T]().Where(s.key.Column, "=", s.keyOf(v)).LockForUpdate().First(ctx)
-		if errors.Is(err, sql.ErrNoRows) {
-			return &db.NotFoundError{Table: s.table}
-		}
 		if err != nil {
 			return err
 		}
@@ -316,9 +313,6 @@ func Update[T any](ctx context.Context, m *T, values db.Values) error {
 		return nil
 	}
 	values = s.touched(ctx, values)
-	if len(values) == 0 {
-		return nil
-	}
 	before := *m
 
 	return updating(ctx, m, values, true, &before)
@@ -388,7 +382,7 @@ func updating[T any](ctx context.Context, m *T, values db.Values, named bool, be
 		}
 		values = s.expand(values)
 		for column := range values {
-			s.check(jsonColumn(column))
+			s.field(jsonColumn(column))
 		}
 
 		return write(ctx, values)
@@ -582,23 +576,6 @@ func Keys[T any](models []T) []any {
 // the second insert fails on the index, and FirstOrCreate returns the row
 // the first one inserted, with created false.
 func FirstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m T, created bool, err error) {
-	return firstOrCreate[T](ctx, attributes, values)
-}
-
-// UpdateOrCreate updates the first model whose columns equal attributes
-// with values, as [Update] does, or creates one from attributes and values
-// when none does, as [FirstOrCreate] does. created reports whether it
-// created the model.
-func UpdateOrCreate[T any](ctx context.Context, attributes, values db.Values) (m T, created bool, err error) {
-	m, created, err = firstOrCreate[T](ctx, attributes, values)
-	if err != nil || created || len(values) == 0 {
-		return m, created, err
-	}
-
-	return m, false, Update(ctx, &m, values)
-}
-
-func firstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m T, created bool, err error) {
 	s := schemaOf[T]()
 	query := Query[T]()
 	for _, column := range slices.Sorted(maps.Keys(attributes)) {
@@ -606,7 +583,7 @@ func firstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m 
 	}
 	values = s.expand(values)
 	for column := range values {
-		s.check(column)
+		s.field(column)
 	}
 
 	m, err = query.First(ctx)
@@ -660,6 +637,19 @@ func firstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m 
 	return m, err == nil, err
 }
 
+// UpdateOrCreate updates the first model whose columns equal attributes
+// with values, as [Update] does, or creates one from attributes and values
+// when none does, as [FirstOrCreate] does. created reports whether it
+// created the model.
+func UpdateOrCreate[T any](ctx context.Context, attributes, values db.Values) (m T, created bool, err error) {
+	m, created, err = FirstOrCreate[T](ctx, attributes, values)
+	if err != nil || created || len(values) == 0 {
+		return m, created, err
+	}
+
+	return m, false, Update(ctx, &m, values)
+}
+
 // Upsert inserts the models, and updates the rows that already exist
 // instead. unique names the columns that identify a row, which need a
 // unique index, and update names the columns to set from the model. With
@@ -673,7 +663,7 @@ func firstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m 
 func Upsert[T any](ctx context.Context, models []T, unique []string, update ...string) (int64, error) {
 	s := writeSchema[T]("Upsert")
 	for _, column := range slices.Concat(unique, update) {
-		s.check(column)
+		s.field(column)
 	}
 	if len(models) == 0 {
 		return 0, nil

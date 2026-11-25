@@ -102,3 +102,38 @@ func TestNestedRoutesFindTheParentsOwnChild(t *testing.T) {
 		}
 	})
 }
+
+func TestRouteKeyIsWhatALinkToTheModelHolds(t *testing.T) {
+	post := SluggedPost{ID: 3, Slug: "hello"}
+	for name, c := range map[string]struct {
+		value  any
+		column string
+		want   any
+	}{
+		"a model's ID":                  {Post{ID: 3}, "", int64(3)},
+		"a pointer to a model":          {&Post{ID: 3}, "", int64(3)},
+		"the column RouteKeyName names": {post, "", "hello"},
+		"the column the route names":    {post, "id", int64(3)},
+		"a value that isn't a model":    {"draft", "", "draft"},
+		"a struct without an ID":        {struct{ Name string }{"x"}, "", struct{ Name string }{"x"}},
+	} {
+		if got, err := model.RouteKey(c.value, c.column); err != nil || got != c.want {
+			t.Errorf("%s: RouteKey returned %#v (%v), want %#v", name, got, err, c.want)
+		}
+	}
+	if _, err := model.RouteKey(post, "permalink"); err == nil {
+		t.Error("RouteKey of a column the model doesn't have returned no error")
+	}
+}
+
+func TestRouteKeyOfAModelWithItsJoinRowIsItsModels(t *testing.T) {
+	tagging := ArticleTag{Tag: Tag{ID: 7, Name: "go"}, Join: Tagging{Pinned: true}}
+	for _, value := range []any{tagging, &tagging} {
+		if key, err := model.RouteKey(value, ""); err != nil || key != int64(7) {
+			t.Errorf("RouteKey of %T returned %#v (%v), want the tag's ID 7", value, key, err)
+		}
+	}
+	if name, err := model.RouteKey(tagging, "name"); err != nil || name != "go" {
+		t.Errorf("RouteKey of the tagging's name returned %#v (%v), want go", name, err)
+	}
+}

@@ -2,7 +2,6 @@ package model
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,8 +12,8 @@ import (
 // loading is what a read loads into the models it returns: relationships,
 // and counts and other aggregates of related models.
 type loading struct {
-	loads, counts []load
-	aggregates    []aggregateLoad
+	loads      []load
+	aggregates []aggregateLoad
 }
 
 // A load is a relationship to load, by a dotted path such as
@@ -84,55 +83,11 @@ func (b *Builder[T]) WithQuery[R any](relation string, query func(*Builder[R]) *
 	return b.withLoading(loading{loads: []load{{relation, constrain(query), reflect.TypeFor[R]()}}})
 }
 
-// WithCount counts each model's related models, without loading them,
-// into the field tagged model:"count" whose name is the relationship's
-// followed by Count:
-//
-//	type Post struct {
-//		// ...
-//		Comments      []Comment `json:"comments,omitzero" model:"has_many"`
-//		CommentsCount int       `json:"comments_count" model:"count"`
-//	}
-//
-//	posts, err := model.Query[Post]().WithCount("comments").Get(ctx)
-func (b *Builder[T]) WithCount(relations ...string) *Builder[T] {
-	counts := make([]load, len(relations))
-	for i, relation := range relations {
-		b.schema.counted(relation)
-		counts[i] = load{path: relation}
-	}
-
-	return b.withLoading(loading{counts: counts})
-}
-
-// WithCountQuery counts each model's related models that query's
-// conditions match, such as each post's approved comments.
-func (b *Builder[T]) WithCountQuery[R any](relation string, query func(*Builder[R]) *Builder[R]) *Builder[T] {
-	b.schema.counted(relation)
-	checkRelated[R](b.schema, relation, "WithCountQuery")
-
-	return b.withLoading(loading{counts: []load{{relation, constrain(query), reflect.TypeFor[R]()}}})
-}
-
 func (b *Builder[T]) withLoading(l loading) *Builder[T] {
 	c := *b
-	c.loading = loading{slices.Concat(b.loading.loads, l.loads), slices.Concat(b.loading.counts, l.counts), slices.Concat(b.loading.aggregates, l.aggregates)}
+	c.loading = loading{slices.Concat(b.loading.loads, l.loads), slices.Concat(b.loading.aggregates, l.aggregates)}
 
 	return &c
-}
-
-// counted returns the relationship called name, which must have a count
-// field.
-func (s *schema) counted(name string) *relation {
-	r := s.relation(name)
-	if r.kind == morphTo {
-		panic(fmt.Sprintf("model: %s's %s is a morph_to relationship, which refers to one model, so it has no count: filter with Has instead", s.name, name))
-	}
-	if r.count == nil {
-		panic(fmt.Sprintf("model: %s's %s has no count field: add %sCount int `model:\"count\"`", s.name, name, r.fieldName))
-	}
-
-	return r
 }
 
 // Load loads relationships into a model you already have, as [Builder.With]
@@ -192,13 +147,8 @@ func LoadMissing[T any](ctx context.Context, m *T, relations ...string) error {
 // models that need it.
 func LoadManyMissing[T any](ctx context.Context, models []T, relations ...string) error {
 	b := query[T]().With(relations...)
-	list := reflect.ValueOf(models)
-	values := make([]reflect.Value, len(models))
-	for i := range values {
-		values[i] = list.Index(i)
-	}
 
-	return b.schema.loadMissing(ctx, values, b.loading.loads)
+	return b.schema.loadMissing(ctx, elems(reflect.ValueOf(models)), b.loading.loads)
 }
 
 // loadMissing loads each relationship into the models whose field for it
@@ -239,13 +189,18 @@ func (s *schema) loadMissing(ctx context.Context, models []reflect.Value, loads 
 
 // loadAll loads the builder's relationships and counts into models.
 func (b *Builder[T]) loadAll(ctx context.Context, models []T) error {
-	list := reflect.ValueOf(models)
-	values := make([]reflect.Value, len(models))
+	return b.load(ctx, elems(reflect.ValueOf(models)))
+}
+
+// elems returns the elements of list, a slice, as addressable values to
+// load into.
+func elems(list reflect.Value) []reflect.Value {
+	values := make([]reflect.Value, list.Len())
 	for i := range values {
 		values[i] = list.Index(i)
 	}
 
-	return b.load(ctx, values)
+	return values
 }
 
 func (b *Builder[T]) load(ctx context.Context, models []reflect.Value) error {
@@ -259,11 +214,6 @@ func (s *schema) load(ctx context.Context, models []reflect.Value, l loading) er
 	}
 	for _, g := range groups(l.loads) {
 		if err := s.loadRelation(ctx, models, g); err != nil {
-			return err
-		}
-	}
-	for _, c := range l.counts {
-		if err := s.loadCount(ctx, models, c); err != nil {
 			return err
 		}
 	}
@@ -334,7 +284,7 @@ func (s *schema) loadRelation(ctx context.Context, models []reflect.Value, g *gr
 		if g.query != nil {
 			var more loading
 			q, more = g.query(q)
-			nested = loading{slices.Concat(nested.loads, more.loads), more.counts, more.aggregates}
+			nested = loading{slices.Concat(nested.loads, more.loads), more.aggregates}
 		}
 		if err := q.Get(ctx, rows.Addr().Interface()); err != nil {
 			return err
@@ -372,53 +322,6 @@ func (s *schema) loadRelation(ctx context.Context, models []reflect.Value, g *gr
 				list = reflect.Append(list, match)
 			}
 			target.Set(list)
-		}
-	}
-
-	return nil
-}
-
-// loadCount counts every model's related models in one query, and sets
-// each model's count field.
-func (s *schema) loadCount(ctx context.Context, models []reflect.Value, c load) error {
-	r := s.counted(c.path)
-	related := schemaFor(r.related)
-	k := r.keys(s, related)
-	local := s.keyField(k.local, r)
-
-	counts := map[string]int{}
-	if keys := keysOf(models, local); len(keys) > 0 {
-		q := r.rows(s, related, keys).WhereIn(k.remote, keys)
-		if c.query != nil {
-			q, _ = c.query(q)
-		}
-		var rows []struct {
-			LaravelParent any
-			LaravelCount  int
-		}
-		q = q.Select(k.remote + " as laravel_parent").SelectRaw("count(*) as laravel_count").GroupBy(k.remote)
-		if err := q.Get(ctx, &rows); err != nil {
-			return err
-		}
-		for _, row := range rows {
-			counts[keyString(row.LaravelParent)] = row.LaravelCount
-		}
-	}
-
-	for _, m := range models {
-		var n int
-		if key, ok := keyValue(local.Value(m)); ok {
-			n = counts[keyString(key)]
-		}
-		target := m.FieldByIndex(r.count)
-		if target.Kind() == reflect.Pointer {
-			target.Set(reflect.New(target.Type().Elem()))
-			target = target.Elem()
-		}
-		if target.CanInt() {
-			target.SetInt(int64(n))
-		} else {
-			target.SetUint(uint64(n))
 		}
 	}
 

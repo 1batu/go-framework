@@ -45,9 +45,6 @@ func WithoutRelations(m reflect.Value) reflect.Value {
 	copied.Set(m)
 	for _, r := range schemaFor(m.Type()).relations {
 		copied.FieldByIndex(r.index).SetZero()
-		if r.count != nil {
-			copied.FieldByIndex(r.count).SetZero()
-		}
 		for _, a := range r.aggregates {
 			copied.FieldByIndex(a.index).SetZero()
 		}

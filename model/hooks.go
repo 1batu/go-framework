@@ -54,6 +54,22 @@ type DeletingHook interface {
 	Deleting(ctx context.Context) error
 }
 
+// checkHooks panics when a pointer to t has a method named as a hook whose
+// signature isn't the hook's, which would otherwise never run.
+func checkHooks(t reflect.Type) {
+	ptr := reflect.PointerTo(t)
+	for name, hook := range map[string]reflect.Type{
+		"Creating": reflect.TypeFor[CreatingHook](),
+		"Updating": reflect.TypeFor[UpdatingHook](),
+		"Deleting": reflect.TypeFor[DeletingHook](),
+	} {
+		if m, ok := ptr.MethodByName(name); ok && !ptr.Implements(hook) {
+			want, _ := hook.MethodByName(name)
+			panic(fmt.Sprintf("model: %s's %s method is %s, but a hook is %s, so it would never run", t, name, m.Type, want.Type))
+		}
+	}
+}
+
 // creating runs the Creating hook of the model that v holds, when it has
 // one, on a model filled from row, and returns row with the columns whose
 // fields the hook changed. Without a hook, it returns row as it is.
@@ -64,7 +80,7 @@ func (s *schema) creating(ctx context.Context, v reflect.Value, row db.Values) (
 	}
 
 	for column, value := range row {
-		f := s.fields[s.fieldIndex(column)]
+		f := s.field(column)
 		if err := assign(f.Value(v), value); err != nil {
 			return nil, fmt.Errorf("model: %s's Creating hook needs a %s, but the value for %s can't fill it: %w", s.name, s.name, column, err)
 		}
@@ -89,19 +105,6 @@ func (s *schema) creating(ctx context.Context, v reflect.Value, row db.Values) (
 	}
 
 	return changed, nil
-}
-
-// fieldIndex returns the index in s.fields of column, which must be one of
-// the model's.
-func (s *schema) fieldIndex(column string) int {
-	s.check(column)
-	for i, f := range s.fields {
-		if f.Column == column {
-			return i
-		}
-	}
-
-	return -1
 }
 
 // assign sets the field to value: a value of its type, a value its pointer

@@ -243,10 +243,7 @@ func (s *schema) loadMorph(ctx context.Context, models []reflect.Value, r *relat
 		if err := q.Get(ctx, rows.Addr().Interface()); err != nil {
 			return err
 		}
-		values := make([]reflect.Value, rows.Len())
-		for i := range values {
-			values[i] = rows.Index(i)
-		}
+		values := elems(rows)
 		if err := related.load(ctx, values, nested); err != nil {
 			return err
 		}
@@ -303,8 +300,4 @@ func (g *group) queryFor(t reflect.Type) constraint {
 	}
 
 	return query
-}
-
-func joinedKinds() string {
-	return string(belongsToMany) + ", " + string(morphToMany) + ", or " + string(morphedByMany)
 }

@@ -197,6 +197,43 @@ func TestPasswordIsHashedOnceWithTheFakersHasher(t *testing.T) {
 	}
 }
 
+func TestFakersFromWithShareRandomValuesButKeepTheirClocksAndHashers(t *testing.T) {
+	base := &factory.Faker{Seed: 42}
+	morning := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
+	evening := time.Date(2030, 6, 1, 18, 0, 0, 0, time.UTC)
+	first := base.With(func() time.Time { return morning }, hash.Hasher{Rounds: 4})
+	second := base.With(func() time.Time { return evening }, hash.Hasher{Rounds: 5})
+
+	alone := &factory.Faker{Seed: 42}
+	want := []string{alone.Name(), alone.Name(), alone.Name()}
+	if got := []string{first.Name(), second.Name(), first.Name()}; !slices.Equal(got, want) {
+		t.Errorf("fakers from With made %q, want the next values of their base's seed, %q", got, want)
+	}
+
+	numbers := map[int]bool{}
+	for range 100 {
+		for _, fake := range []*factory.Faker{base, first, second} {
+			n := fake.Unique().Number(1, 300)
+			if numbers[n] {
+				t.Fatalf("Unique().Number gave out %d twice across fakers from one base", n)
+			}
+			numbers[n] = true
+		}
+	}
+
+	if got := first.Now(); !got.Equal(morning) {
+		t.Errorf("the first faker's Now is %v, want its clock's %v", got, morning)
+	}
+	if past := second.Past(time.Hour); past.Before(evening.Add(-time.Hour)) || past.After(evening) {
+		t.Errorf("the second faker's Past(time.Hour) is %v, want a time in the hour before %v", past, evening)
+	}
+	for fake, rounds := range map[*factory.Faker]int{first: 4, second: 5} {
+		if cost, err := bcrypt.Cost([]byte(fake.Password())); err != nil || cost != rounds {
+			t.Errorf("a faker's Password has cost %d (%v), want its own hasher's %d rounds", cost, err, rounds)
+		}
+	}
+}
+
 type draft struct {
 	Title string
 	Votes int

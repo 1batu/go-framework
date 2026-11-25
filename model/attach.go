@@ -205,8 +205,10 @@ func relink[T, K any](ctx context.Context, m *T, relation, operation string, cha
 		}
 		changes = change(linked)
 
-		if _, err := Detach(ctx, m, relation, changes.Detached...); err != nil {
-			return err
+		if len(changes.Detached) > 0 {
+			if _, err := rows.WhereIn(join.relatedColumn, changes.Detached).Delete(ctx); err != nil {
+				return err
+			}
 		}
 		if err := join.insert(ctx, changes.Attached, values); err != nil {
 			return err
@@ -387,7 +389,7 @@ func joinOf[T any](m *T, relation, operation string) (join, error) {
 	s := schemaOf[T]()
 	r := s.relation(relation)
 	if !r.kind.joined() {
-		panic(fmt.Sprintf("model: %s writes a join table, but %s's %s is a %s relationship, not %s", operation, s.name, relation, r.kind, joinedKinds()))
+		panic(fmt.Sprintf("model: %s writes a join table, but %s's %s is a %s relationship, not belongs_to_many, morph_to_many, or morphed_by_many", operation, s.name, relation, r.kind))
 	}
 	v := reflect.ValueOf(m).Elem()
 	if err := s.requireID(v, operation); err != nil {

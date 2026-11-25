@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"slices"
 
 	"github.com/laravel/go-framework/db"
 )
@@ -67,7 +66,37 @@ func (b *Builder[T]) FromRoute(r Request, param string) (T, error) {
 // parameter named param, as [FromRouteBy] does, with the builder's
 // clauses.
 func (b *Builder[T]) FromRouteBy(r Request, param, column string) (T, error) {
-	return b.findBy(r, b.schema.fields[b.schema.fieldIndex(column)], r.PathValue(param))
+	return b.findBy(r, b.schema.field(column), r.PathValue(param))
+}
+
+// RouteKey returns what a URL holds for value as a route parameter: the
+// model's column, when column isn't empty, or else its route key, which is
+// its ID unless it has a RouteKeyName method, as [FromRoute] reads it. A
+// value that isn't a model, or a pointer to one, is returned as it is. A
+// related model with its join row, such as a UserRole, links to the model
+// it embeds. It fails when the model has no column by that name.
+func RouteKey(value any, column string) (any, error) {
+	v := reflect.Indirect(reflect.ValueOf(value))
+	if v.Kind() != reflect.Struct {
+		return value, nil
+	}
+	if _, ok := v.Type().FieldByName("ID"); !ok {
+		return value, nil
+	}
+	s := schemaFor(v.Type())
+	f := s.routeKey()
+	if column != "" {
+		var ok bool
+		if f, ok = s.lookup(column); !ok {
+			return nil, fmt.Errorf("model: %s has no %s column", v.Type(), column)
+		}
+	}
+	// The copy lets Value allocate a nil embedded pointer without changing
+	// the caller's model.
+	copied := reflect.New(v.Type()).Elem()
+	copied.Set(v)
+
+	return f.Value(copied).Interface(), nil
 }
 
 // findBy returns the model whose field holds text, parsed to the field's
@@ -88,7 +117,7 @@ func (s *schema) routeKey() field {
 		return s.key
 	}
 
-	return s.fields[s.fieldIndex(s.routeColumn)]
+	return s.field(s.routeColumn)
 }
 
 // routeColumn reads the column that t's RouteKeyName method names, or "".
@@ -98,7 +127,7 @@ func routeColumn(t reflect.Type, s *schema) string {
 		return ""
 	}
 	column := named.RouteKeyName()
-	if !slices.ContainsFunc(s.fields, func(f field) bool { return f.Column == column }) {
+	if _, ok := s.lookup(column); !ok {
 		panic(fmt.Sprintf("model: %s's RouteKeyName names %q, which isn't one of its columns", s.name, column))
 	}
 
