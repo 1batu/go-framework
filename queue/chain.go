@@ -64,7 +64,7 @@ func (c *Chain) Dispatch(ctx context.Context) (JobID, error) {
 	}
 
 	return id, db.AfterCommit(ctx, func(ctx context.Context) error {
-		return q.dispatchChain(ctx, built, "", q.delay)
+		return q.dispatchChain(ctx, built, "", q.delayAt(ctx))
 	})
 }
 

@@ -83,8 +83,8 @@ func NewBatch(jobs ...any) *PendingBatch {
 
 // A PendingDispatch chooses where and when jobs go, for a dispatch on the
 // queue of the application that its ctx carries. Start one with
-// [OnConnection], [OnQueue], [Delay], [OnGroup], or [DeduplicationID],
-// and chain the others:
+// [OnConnection], [OnQueue], [Delay], [DelayUntil], [OnGroup], or
+// [DeduplicationID], and chain the others:
 //
 //	_, err := queue.OnConnection("reports").OnQueue("podcasts").Delay(10*time.Minute).Dispatch(r, job)
 //
@@ -109,6 +109,16 @@ func OnQueue(name string) *PendingDispatch {
 // connection runs them straight away.
 func Delay(d time.Duration) *PendingDispatch {
 	return (&PendingDispatch{}).Delay(d)
+}
+
+// DelayUntil starts a dispatch whose jobs wait until t, on the
+// application's clock, before they may run:
+//
+//	_, err := queue.DelayUntil(event.StartsAt.Add(-time.Hour)).Dispatch(r, jobs.SendReminder{EventID: event.ID})
+//
+// A t that has passed runs the jobs without waiting.
+func DelayUntil(t time.Time) *PendingDispatch {
+	return (&PendingDispatch{}).DelayUntil(t)
 }
 
 // OnGroup starts a dispatch whose jobs join the message group named group
@@ -145,7 +155,15 @@ func (p *PendingDispatch) OnQueue(name string) *PendingDispatch {
 // run.
 func (p *PendingDispatch) Delay(d time.Duration) *PendingDispatch {
 	copied := *p
-	copied.delay = d
+	copied.delay, copied.until = d, time.Time{}
+
+	return &copied
+}
+
+// DelayUntil returns a copy of the dispatch whose jobs wait until t.
+func (p *PendingDispatch) DelayUntil(t time.Time) *PendingDispatch {
+	copied := *p
+	copied.delay, copied.until = 0, t
 
 	return &copied
 }

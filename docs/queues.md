@@ -443,7 +443,14 @@ _, err := queue.OnConnection("reports").
 	Dispatch(r, jobs.ProcessPodcast{PodcastID: podcast.ID})
 ```
 
-The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead. When a dispatch calls `OnQueue`, Laravel uses the queue that `OnQueue` names.
+When the job should run at a certain time, such as a reminder an hour before an event starts, use `queue.DelayUntil` instead of working out the delay yourself. The delay counts down on your application's clock, so a test that [travels in time](testing.md#time-travel) sees the delay it expects:
+
+```go
+_, err := queue.DelayUntil(event.StartsAt.Add(-time.Hour)).
+	Dispatch(r, jobs.SendReminder{EventID: event.ID})
+```
+
+A time that has already passed runs the job without waiting. The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead. When a dispatch calls `OnQueue`, Laravel uses the queue that `OnQueue` names.
 
 <a name="running-a-job-straight-away"></a>
 ### Running a job straight away

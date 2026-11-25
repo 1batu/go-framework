@@ -614,6 +614,24 @@ func TestDelayedBulkJobsWaitOutTheirDelay(t *testing.T) {
 	})
 }
 
+func TestDelayUntilWaitsUntilATimeOnTheApplicationsClock(t *testing.T) {
+	client := syncClient(t)
+	fake := queuetest.New(client)
+	now := time.Date(2030, time.March, 4, 9, 0, 0, 0, time.UTC)
+	client.TravelTo(now)
+	ctx := client.Context()
+
+	if _, err := queue.DelayUntil(now.Add(2*time.Hour)).Dispatch(ctx, noteJob{Note: "later"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.DelayUntil(now.Add(-time.Hour)).Dispatch(ctx, noteJob{Note: "passed"}); err != nil {
+		t.Fatal(err)
+	}
+
+	fake.AssertPushed(func(job queuetest.Job[noteJob]) bool { return job.Job.Note == "later" && job.Delay == 2*time.Hour })
+	fake.AssertPushed(func(job queuetest.Job[noteJob]) bool { return job.Job.Note == "passed" && job.Delay == 0 })
+}
+
 func TestRetryForCountsOnTheApplicationsClock(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		key := t.Name()

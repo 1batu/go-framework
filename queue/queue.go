@@ -35,6 +35,7 @@ import (
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/fake"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // Config describes the queue that [New] builds. The laravel package builds
@@ -109,6 +110,7 @@ type settings struct {
 	connection      string
 	queue           string
 	delay           time.Duration
+	until           time.Time
 	group           string
 	deduplicationID string
 }
@@ -223,9 +225,28 @@ func (q *Queue) OnQueue(name string) *Queue {
 // The sync connection runs them straight away.
 func (q *Queue) Delay(d time.Duration) *Queue {
 	copied := *q
-	copied.delay = d
+	copied.delay, copied.until = d, time.Time{}
 
 	return &copied
+}
+
+// DelayUntil returns a copy of the queue whose jobs wait until t, on the
+// application's clock, before they may run, as [Queue.Delay] does.
+func (q *Queue) DelayUntil(t time.Time) *Queue {
+	copied := *q
+	copied.delay, copied.until = 0, t
+
+	return &copied
+}
+
+// delayAt returns how long q's jobs wait when they're pushed at the time
+// ctx's clock reads.
+func (q *Queue) delayAt(ctx context.Context) time.Duration {
+	if q.until.IsZero() {
+		return q.delay
+	}
+
+	return max(q.until.Sub(scope.Now(ctx)), 0)
 }
 
 // OnGroup returns a copy of the queue whose jobs join the message group
@@ -315,7 +336,7 @@ func (q *Queue) Dispatch(ctx context.Context, job any) (JobID, error) {
 	connection, queue := q.route(options)
 
 	return p.ID, db.AfterCommit(ctx, func(ctx context.Context) error {
-		return q.send(ctx, p, e.value, connection, queue, q.delay)
+		return q.send(ctx, p, e.value, connection, queue, q.delayAt(ctx))
 	})
 }
 
@@ -368,6 +389,7 @@ type pending struct {
 
 // pushAll pushes Bulk's jobs, grouping those of one connection and queue.
 func (q *Queue) pushAll(ctx context.Context, all []pending) error {
+	delay := q.delayAt(ctx)
 	var group [][]byte
 	var target [2]string
 	flush := func() error {
@@ -390,14 +412,14 @@ func (q *Queue) pushAll(ctx context.Context, all []pending) error {
 	}
 	for _, job := range all {
 		driver := q.shared.cfg.Connections[job.connection].Driver
-		if q.recorded(job.p, job.value, job.connection, job.queue, q.delay) {
+		if q.recorded(job.p, job.value, job.connection, job.queue, delay) {
 			continue
 		}
-		if job.p.DebounceID != "" || driver == SyncDriver || q.delay > 0 {
+		if job.p.DebounceID != "" || driver == SyncDriver || delay > 0 {
 			if err := flush(); err != nil {
 				return err
 			}
-			if err := q.send(ctx, job.p, job.value, job.connection, job.queue, q.delay); err != nil {
+			if err := q.send(ctx, job.p, job.value, job.connection, job.queue, delay); err != nil {
 				return err
 			}
 			continue
