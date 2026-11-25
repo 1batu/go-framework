@@ -228,16 +228,20 @@ func (c batchNotes) Then(ctx context.Context, batch *queue.Batch) error {
 }
 
 func (c batchNotes) Catch(ctx context.Context, batch *queue.Batch, err error) error {
-	if batch == nil {
-		note(c.Key, "chain catch: "+err.Error())
-		return nil
-	}
 	note(c.Key, fmt.Sprintf("catch %d failed: %v", batch.FailedJobs, err))
 	return nil
 }
 
 func (c batchNotes) Finally(ctx context.Context, batch *queue.Batch) error {
 	note(c.Key, fmt.Sprintf("finally cancelled=%t", batch.Cancelled()))
+	return nil
+}
+
+// chainNotes notes a chain's failure, with a Catch that takes no batch.
+type chainNotes struct{ Key string }
+
+func (c chainNotes) Catch(ctx context.Context, err error) error {
+	note(c.Key, "chain catch: "+err.Error())
 	return nil
 }
 
@@ -277,7 +281,7 @@ type briefLimitedJob struct{ limitedJob }
 
 func (briefLimitedJob) JobOptions() queue.Options { return queue.Options{RetryFor: 30 * time.Second} }
 
-var testJobs = []any{noteJob{}, retriedJob{}, triedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
+var testJobs = []any{noteJob{}, retriedJob{}, triedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, chainNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
 
 func queueOptions(cfg *config.Config) laravel.Options {
 	return laravel.Options{Config: cfg, Jobs: testJobs, Drivers: databaseDrivers}
@@ -401,18 +405,24 @@ func (contextMiddlewareJob) Middleware(context.Context) []queue.Middleware { ret
 
 func (contextMiddlewareJob) Handle(context.Context) error { return nil }
 
+// batchFirstCatch takes the error before the batch, which Catch doesn't.
+type batchFirstCatch struct{}
+
+func (batchFirstCatch) Catch(context.Context, error, *queue.Batch) error { return nil }
+
 func TestQueueConfigurationMistakesStopTheApplication(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Queue.Default = "database"
 	cfg.Queue.Connections["beanstalkd"] = config.QueueConnection{Driver: "beanstalkd"}
 	cfg.Queue.Connections["exports"] = config.QueueConnection{Driver: "sqs", Queue: "exports", SQS: config.SQS{Overflow: true, OverflowStore: "dynamo"}}
 
-	_, err := laravel.New(laravel.Options{Config: cfg, Jobs: []any{noteJob{}, struct{ Name string }{}, contextMiddlewareJob{}}})
+	_, err := laravel.New(laravel.Options{Config: cfg, Jobs: []any{noteJob{}, struct{ Name string }{}, contextMiddlewareJob{}, batchFirstCatch{}}})
 	for _, want := range []string{
 		"QUEUE_CONNECTION is set to database, but the application has no database",
 		`the queue connection beanstalkd has the driver "beanstalkd"`,
 		"isn't a job or a callback",
 		"the method laravel_test.contextMiddlewareJob.Middleware has the wrong signature: it takes no arguments",
+		"the method laravel_test.batchFirstCatch.Catch has the wrong signature: it takes (ctx context.Context, err error) or (ctx context.Context, batch *queue.Batch, err error)",
 		`the exports queue connection's OverflowStore can't be used: laravel: cache.Named is given "dynamo", which isn't a cache store`,
 	} {
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -877,7 +887,7 @@ func TestAChainRunsInOrderAndStopsAtAFailure(t *testing.T) {
 	}
 
 	key = t.Name() + "/failing"
-	_, err = q.Chain(noteJob{Key: key, Note: "one", Fail: 1}, noteJob{Key: key, Note: "two"}).Catch(batchNotes{Key: key}).Dispatch(t.Context())
+	_, err = q.Chain(noteJob{Key: key, Note: "one", Fail: 1}, noteJob{Key: key, Note: "two"}).Catch(chainNotes{Key: key}).Dispatch(t.Context())
 	if err == nil {
 		t.Error("Dispatch returned nil, want the first job's error")
 	}

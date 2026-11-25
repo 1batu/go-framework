@@ -762,7 +762,7 @@ type PodcastFailed struct {
 	PodcastID int64
 }
 
-func (c PodcastFailed) Catch(ctx context.Context, batch *queue.Batch, err error) error {
+func (c PodcastFailed) Catch(ctx context.Context, err error) error {
 	_, updateErr := db.Table("podcasts").Where("id", "=", c.PodcastID).
 		Update(ctx, db.Values{"failure": err.Error()})
 
@@ -776,7 +776,7 @@ _, err := queue.NewChain(jobs.ProcessPodcast{PodcastID: id}, jobs.OptimizePodcas
 	Dispatch(r)
 ```
 
-A chain's callback receives a nil `*queue.Batch`, because the chain isn't a [batch](#job-batches). The worker calls the callback once and logs its error without retrying it, so for work that must happen, or that takes a while, dispatch a job from the callback.
+The worker calls the callback once and logs its error without retrying it, so for work that must happen, or that takes a while, dispatch a job from the callback.
 
 If you [retry the failed job](#failed-jobs) and the retry succeeds, the chain continues with the next job.
 
@@ -821,9 +821,9 @@ A batch's callbacks are structs, as a [chain's callbacks](#chain-failures) are, 
 
 | Method | When the worker calls the method |
 | --- | --- |
-| `Then(ctx, batch *queue.Batch) error` | When every job has succeeded |
-| `Catch(ctx, batch *queue.Batch, err error) error` | When the first job fails for good |
-| `Finally(ctx, batch *queue.Batch) error` | When every job has run, whether it succeeded, failed, or was skipped |
+| `Then(ctx) error` | When every job has succeeded |
+| `Catch(ctx, err error) error` | When the first job fails for good |
+| `Finally(ctx) error` | When every job has run, whether it succeeded, failed, or was skipped |
 
 For example, this callback marks your application's import as complete, or records why the import failed:
 
@@ -832,20 +832,30 @@ type ImportFinished struct {
 	ImportID int64
 }
 
-func (c ImportFinished) Then(ctx context.Context, batch *queue.Batch) error {
+func (c ImportFinished) Then(ctx context.Context) error {
 	_, err := db.Table("imports").Where("id", "=", c.ImportID).Update(ctx, db.Values{"completed": true})
 
 	return err
 }
 
-func (c ImportFinished) Catch(ctx context.Context, batch *queue.Batch, err error) error {
+func (c ImportFinished) Catch(ctx context.Context, err error) error {
 	_, updateErr := db.Table("imports").Where("id", "=", c.ImportID).Update(ctx, db.Values{"failure": err.Error()})
 
 	return updateErr
 }
 ```
 
-The `*queue.Batch` that a callback receives holds the batch's job counts as they are when the worker calls the callback. You may call `Then`, `Catch`, and `Finally` more than once to add more callbacks.
+When a callback needs the batch's job counts, such as to log how many rows failed, its method may also take a `*queue.Batch` after `ctx`. The batch holds its counts as they are when the worker calls the callback:
+
+```go
+func (c ImportFinished) Finally(ctx context.Context, batch *queue.Batch) error {
+	slog.InfoContext(ctx, "The import finished.", "import", c.ImportID, "jobs", batch.TotalJobs, "failed", batch.FailedJobs)
+
+	return nil
+}
+```
+
+A chain's callback has no batch, so one that takes a `*queue.Batch` receives nil there. You may call `Then`, `Catch`, and `Finally` more than once to add more callbacks.
 
 <a name="chains-and-batches"></a>
 ### Chains and batches
@@ -1238,7 +1248,7 @@ queued.AssertBatched(func(batch queue.Batched) bool {
 })
 ```
 
-The `queue.Batched` value also holds the batch's `Then`, `Catch`, and `Finally` callbacks, and whether the batch allows failures. `queued.AssertBatchCount(n)` checks how many batches were dispatched, and `queued.AssertNothingBatched()` checks that no batch was. `AssertPushedWithoutChain[T]()` checks that a job of type `T` was dispatched on its own, without a chain after it. To test a callback, call its method with `client.Context()` and a `*queue.Batch` that you build.
+The `queue.Batched` value also holds the batch's `Then`, `Catch`, and `Finally` callbacks, and whether the batch allows failures. `queued.AssertBatchCount(n)` checks how many batches were dispatched, and `queued.AssertNothingBatched()` checks that no batch was. `AssertPushedWithoutChain[T]()` checks that a job of type `T` was dispatched on its own, without a chain after it. To test a callback, call its method with `client.Context()`, and a `*queue.Batch` that you build when the method takes one.
 
 To test a job that adds jobs to its chain or batch, run the job with `client.Attempt`. Pass `queuetest.InBatch()` for a job that adds jobs to its batch. The result's `Chained` and `AddedToBatch` list the jobs that the job added, without running them, and `AssertBatchCancelled` checks that the job cancelled its batch.
 

@@ -36,10 +36,10 @@ func (c *Chain) Then(jobs ...any) *Chain {
 
 // Catch returns a copy of the chain that calls the callbacks when one of
 // its jobs fails for good. A callback is a value of a type with a method
-// Catch(ctx, batch *queue.Batch, err error) error, listed in
-// laravel.Options.Jobs. A chain's callback receives a nil batch. The worker
-// calls it straight away, before the failed job's Failed method, and logs
-// its error without retrying it.
+// Catch(ctx context.Context, err error) error, listed in
+// laravel.Options.Jobs. A callback that also takes a *queue.Batch, as a
+// batch's may, receives nil. The worker calls it straight away, before the
+// failed job's Failed method, and logs its error without retrying it.
 func (c *Chain) Catch(callbacks ...any) *Chain {
 	copied := *c
 	copied.catch = append(append([]any(nil), c.catch...), callbacks...)
