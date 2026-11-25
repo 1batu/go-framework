@@ -248,7 +248,7 @@ _, err := rate.Attempt(r, fmt.Sprintf("comments:%d", user.ID), rate.PerMinute(5)
 
 Sometimes only some outcomes should count against a limit. On a login form, for example, you want to throttle repeated wrong passwords without counting the logins that succeed. Call `rate.Check` to check the limit without counting an attempt, call `rate.Hit` to count the attempt once it fails, and call `rate.Clear` to forget the key's attempts once the user succeeds.
 
-For example, this login handler allows 5 failed attempts a minute for each email address and IP address, and forgets the failures once the user logs in:
+For example, this login handler allows 5 failed attempts a minute for each email address and IP address, and forgets the failures once the user logs in. A visitor over the limit goes back to the form with the wait under the email field, as a validation error does:
 
 ```go
 package sessions
@@ -286,6 +286,10 @@ func Store(r *web.Request) *web.Response {
 
 	key := "login:" + strings.ToLower(form.Email) + "|" + r.IP()
 	if _, err := rate.Check(r, key, failedLogins); err != nil {
+		if tooMany, ok := errors.AsType[*rate.TooManyAttemptsError](err); ok {
+			return web.Fail(tooMany.On("email", "Too many login attempts. Please try again in :seconds seconds."))
+		}
+
 		return web.Fail(err)
 	}
 
