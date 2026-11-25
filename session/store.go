@@ -127,10 +127,16 @@ func (m *MemoryStore) CollectGarbage(ctx context.Context) error {
 	return nil
 }
 
-// FileStore keeps each session in a file named after its ID.
+// FileStore keeps each session in a file named after its ID. It keeps a
+// destroyed session destroyed against the writes of its own process, so
+// give each process its own directory.
 type FileStore struct {
 	dir      string
 	lifetime time.Duration
+
+	// mu holds a write's check that the session is stored together with
+	// its rename, so a Destroy can't land between them.
+	mu sync.Mutex
 }
 
 // NewFileStore returns a store that keeps sessions in dir, which it creates
@@ -172,9 +178,6 @@ func (f *FileStore) Write(_ context.Context, id string, payload []byte, write Wr
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(path); write.Existing && errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
 	if err := os.MkdirAll(f.dir, 0o700); err != nil {
 		return err
 	}
@@ -194,6 +197,13 @@ func (f *FileStore) Write(_ context.Context, id string, payload []byte, write Wr
 		return err
 	}
 
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if _, err := os.Stat(path); write.Existing && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
 	return os.Rename(temp.Name(), path)
 }
 
@@ -202,6 +212,10 @@ func (f *FileStore) Destroy(_ context.Context, id string) error {
 	if err != nil {
 		return nil
 	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
