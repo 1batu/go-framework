@@ -36,11 +36,7 @@ func endSpan(span trace.Span, r *Request, status int) {
 	if span == nil {
 		return
 	}
-	scheme := "http"
-	if r.state.secure {
-		scheme = "https"
-	}
-	span.SetAttributes(attribute.String("url.scheme", scheme), attribute.Int("http.response.status_code", status))
+	span.SetAttributes(attribute.String("url.scheme", scheme(r.state.secure)), attribute.Int("http.response.status_code", status))
 	if route := r.state.route.URI; route != "" {
 		span.SetName(telemetry.Method(r.Method) + " " + route)
 		span.SetAttributes(attribute.String("http.route", route))

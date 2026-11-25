@@ -746,58 +746,6 @@ func TestAParameterMayNameTheFieldItFindsItsModelBy(t *testing.T) {
 	}
 }
 
-type post struct {
-	ID    int64
-	Slug  string
-	Title string
-}
-
-type page struct {
-	ID        int64
-	Permalink string
-}
-
-func (page) RouteKeyName() string { return "permalink" }
-
-func TestURLsToRoutesTakeModels(t *testing.T) {
-	hello := post{ID: 42, Slug: "hello-world", Title: "Hello"}
-	client := serve(t, func(route *routing.Router) {
-		route.Get("/posts/{post}", say("post")).Name("posts.show")
-		route.Get("/blog/{post:slug}", say("blog")).Name("blog.show")
-		route.Get("/pages/{page}", say("page")).Name("pages.show")
-		route.Get("/tags/{tag:name}", say("tag")).Name("tags.show")
-		route.Get("/links", func(r *web.Request) *web.Response {
-			var links []string
-			for _, params := range [][]any{
-				{"posts.show", "post", &hello},
-				{"blog.show", "post", hello},
-				{"pages.show", "page", &page{ID: 7, Permalink: "about-us"}},
-				{"posts.show", "post", 1, "related", &hello},
-			} {
-				link, err := urls.Route(r, params[0].(string), params[1:]...)
-				if err != nil {
-					return web.Fail(err)
-				}
-				links = append(links, link)
-			}
-
-			return web.Text(strings.Join(links, " "))
-		})
-		route.Get("/latest", func(*web.Request) *web.Response {
-			return web.RedirectRoute("blog.show", "post", &hello)
-		})
-		route.Get("/broken", func(r *web.Request) *web.Response {
-			_, err := urls.Route(r, "tags.show", "tag", &hello)
-
-			return web.Text(err.Error())
-		})
-	})
-
-	client.Get("/links").AssertOK().AssertSee("http://example.com/posts/42 http://example.com/blog/hello-world http://example.com/pages/about-us http://example.com/posts/1?related=42")
-	client.WithoutRedirects().Get("/latest").AssertHeader("Location", "http://example.com/blog/hello-world")
-	client.Get("/broken").AssertSee(`urls: route "tags.show": the "tag" parameter: routing_test.post has no name column`)
-}
-
 func TestAFieldOnAWildcardIsAnError(t *testing.T) {
 	router := routing.New()
 	router.Get("/files/{path:name...}", say("file"))

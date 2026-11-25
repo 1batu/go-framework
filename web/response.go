@@ -103,28 +103,22 @@ func Redirect(location string) *Response {
 //
 // A name or parameters that match no route make the response a 500.
 func RedirectRoute(name string, params ...any) *Response {
-	res := Redirect("")
-	res.pending = append(res.pending, func(r *Request, res *Response) error {
+	return Redirect("").Then(func(r *Request, res *Response) error {
 		location, err := urls.Route(r, name, params...)
 		res.Header.Set("Location", location)
 
 		return err
 	})
-
-	return res
 }
 
 // Back returns a redirect to the page the visitor came from: the request's
 // Referer, or else the last page the session saw, or else the home page.
 func Back() *Response {
-	res := Redirect("")
-	res.pending = append(res.pending, func(r *Request, res *Response) error {
+	return Redirect("").Then(func(r *Request, res *Response) error {
 		res.Header.Set("Location", r.previousURL())
 
 		return nil
 	})
-
-	return res
 }
 
 func (r *Request) previousURL() string {
@@ -237,27 +231,23 @@ func (res *Response) With(key string, value any) *Response {
 // visitor typed once it's shown again. Password fields and the fields in
 // [Errors.DontFlash] are never kept.
 func (res *Response) WithInput(input map[string]any) *Response {
-	res.pending = append(res.pending, func(r *Request, _ *Response) error {
+	return res.Then(func(r *Request, _ *Response) error {
 		if r.HasSession() {
 			r.flashInput(input)
 		}
 
 		return nil
 	})
-
-	return res
 }
 
 // WithFragment sets the fragment of a redirect's URL, the part after #.
 func (res *Response) WithFragment(fragment string) *Response {
-	res.pending = append(res.pending, func(_ *Request, res *Response) error {
+	return res.Then(func(_ *Request, res *Response) error {
 		location, _, _ := strings.Cut(res.Header.Get("Location"), "#")
 		res.Header.Set("Location", location+"#"+strings.TrimPrefix(fragment, "#"))
 
 		return nil
 	})
-
-	return res
 }
 
 // finish settles what the response couldn't know until it met its request,
@@ -351,7 +341,7 @@ func fileResponse(path, kind, name string) *Response {
 		res.Header.Set("Content-Disposition", contentDisposition(kind, name))
 	}
 
-	res.pending = append(res.pending, func(r *Request, res *Response) error {
+	return res.Then(func(r *Request, res *Response) error {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(config.From(r).App.BasePath, path)
 		}
@@ -364,8 +354,6 @@ func fileResponse(path, kind, name string) *Response {
 
 		return nil
 	})
-
-	return res
 }
 
 func serveFile(w http.ResponseWriter, r *Request, path string) {

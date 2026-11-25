@@ -1224,8 +1224,8 @@ func TestStreamsSendTheirBodyAsItIsMade(t *testing.T) {
 					yield(web.Event{Name: "bad\nname", Data: "skipped"}) &&
 					yield(web.Event{Name: "task", Data: map[string]int{"id": 1}, ID: "7"})
 			})
-		case "/quiet":
-			return web.EventStream{Events: func(func(web.Event) bool) {}, NoEnd: true}.Response()
+		case "/ended":
+			return web.EventStream{Events: func(func(web.Event) bool) {}, End: &web.Event{Name: "done", Data: "bye"}}.Response()
 		}
 
 		return web.Stream(func(w io.Writer) error {
@@ -1247,8 +1247,8 @@ func TestStreamsSendTheirBodyAsItIsMade(t *testing.T) {
 		t.Errorf("events differ (-want +got):\n%s", diff)
 	}
 
-	if quiet := c.Get("/quiet"); quiet.Body != "" {
-		t.Errorf("a stream with NoEnd sent %q", quiet.Body)
+	if ended := c.Get("/ended"); ended.Body != "event: done\ndata: bye\n\n" {
+		t.Errorf("a stream with its own End sent %q", ended.Body)
 	}
 }
 

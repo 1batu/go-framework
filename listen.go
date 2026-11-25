@@ -17,17 +17,15 @@ import (
 //	var All = []laravel.Listener{
 //		laravel.Listen(SendReceipt),
 //	}
-type Listener struct {
-	bind func(l Listener) event.Listener
+type Listener interface {
+	listener() event.Listener
+}
 
-	// job is a value of a queued listener's job type, which the
-	// application's queue must know. Nil means the listener isn't queued.
-	job        any
-	connection string
-	delay      time.Duration
-	// misused names the queue setting given to a listener that isn't
-	// queued.
-	misused string
+// dispatched is a listener that the dispatch runs.
+type dispatched event.Listener
+
+func (l dispatched) listener() event.Listener {
+	return event.Listener(l)
 }
 
 // Listen returns a listener that calls handle with each event of type E
@@ -41,7 +39,7 @@ type Listener struct {
 // An event dispatched with a context in a transaction waits for the
 // commit, as event.Dispatcher.Dispatch describes.
 func Listen[E any](handle func(ctx context.Context, event E) error) Listener {
-	return Listener{bind: func(Listener) event.Listener { return event.Listen(handle) }}
+	return dispatched(event.Listen(handle))
 }
 
 // ListenAtDispatch returns a listener that runs as soon as its event is
@@ -53,7 +51,7 @@ func Listen[E any](handle func(ctx context.Context, event E) error) Listener {
 //		return model.Create(ctx, &models.Reservation{OrderID: e.OrderID})
 //	}
 func ListenAtDispatch[E any](handle func(ctx context.Context, event E) error) Listener {
-	return Listener{bind: func(Listener) event.Listener { return event.ListenAtDispatch(handle) }}
+	return dispatched(event.ListenAtDispatch(handle))
 }
 
 // ListenQueued returns a listener that a queue worker runs, rather than
@@ -85,57 +83,69 @@ func ListenAtDispatch[E any](handle func(ctx context.Context, event E) error) Li
 // job once the transaction commits, and a rollback drops it. The
 // push's error, and on the sync connection the job's, is the listener's
 // error.
-func ListenQueued[E, J any](job func(event E) J) Listener {
-	return Listener{
-		job: *new(J),
-		bind: func(l Listener) event.Listener {
-			return event.Listen(func(ctx context.Context, e E) error {
-				j := job(e)
-				if skip, ok := any(j).(interface{ ShouldQueue() bool }); ok && !skip.ShouldQueue() {
-					return nil
-				}
-				q := queue.From(ctx)
-				if l.connection != "" {
-					q = q.Connection(l.connection)
-				}
-				if l.delay > 0 {
-					q = q.Delay(l.delay)
-				}
-				_, err := q.Dispatch(ctx, j)
-
-				return err
-			})
-		},
-	}
+func ListenQueued[E, J any](job func(event E) J) QueuedListener[E, J] {
+	return QueuedListener[E, J]{job: job}
 }
 
-// Connection returns a copy of a queued listener that pushes its jobs to
-// the queue connection named name, in place of the default connection.
-func (l Listener) Connection(name string) Listener {
+// A QueuedListener is a [Listener] whose job a queue worker runs, which
+// [ListenQueued] makes.
+type QueuedListener[E, J any] struct {
+	job        func(event E) J
+	connection string
+	delay      time.Duration
+}
+
+// Connection returns a copy of l that pushes its jobs to the queue
+// connection named name, in place of the default connection.
+func (l QueuedListener[E, J]) Connection(name string) QueuedListener[E, J] {
 	l.connection = name
-	if l.job == nil {
-		l.misused = "Connection"
-	}
 
 	return l
 }
 
-// Delay returns a copy of a queued listener whose jobs wait d before a
-// worker may run them.
-func (l Listener) Delay(d time.Duration) Listener {
+// Delay returns a copy of l whose jobs wait d before a worker may run
+// them.
+func (l QueuedListener[E, J]) Delay(d time.Duration) QueuedListener[E, J] {
 	l.delay = d
-	if l.job == nil {
-		l.misused = "Delay"
-	}
 
 	return l
+}
+
+func (l QueuedListener[E, J]) listener() event.Listener {
+	return event.Listen(func(ctx context.Context, e E) error {
+		j := l.job(e)
+		if skip, ok := any(j).(interface{ ShouldQueue() bool }); ok && !skip.ShouldQueue() {
+			return nil
+		}
+		q := queue.From(ctx)
+		if l.connection != "" {
+			q = q.Connection(l.connection)
+		}
+		if l.delay > 0 {
+			q = q.Delay(l.delay)
+		}
+		_, err := q.Dispatch(ctx, j)
+
+		return err
+	})
+}
+
+func (l QueuedListener[E, J]) queued() (job any, connection string) {
+	return *new(J), l.connection
+}
+
+// queuedListener is a listener that pushes jobs. Its queued method returns
+// a value of its job type, which the application's queue must know, and
+// the connection it pushes to.
+type queuedListener interface {
+	queued() (job any, connection string)
 }
 
 // bind returns the event listeners that listeners make.
 func bind(listeners []Listener) []event.Listener {
 	bound := make([]event.Listener, len(listeners))
 	for i, l := range listeners {
-		bound[i] = l.bind(l)
+		bound[i] = l.listener()
 	}
 
 	return bound
@@ -145,28 +155,33 @@ func bind(listeners []Listener) []event.Listener {
 func queuedJobs(listeners []Listener) []any {
 	var jobs []any
 	for _, l := range listeners {
-		if l.job != nil {
-			jobs = append(jobs, l.job)
+		if q, ok := l.(queuedListener); ok {
+			job, _ := q.queued()
+			jobs = append(jobs, job)
 		}
 	}
 
 	return jobs
 }
 
-// checkListeners reports the queue settings of listeners that aren't
-// queued, and the connections that the queue doesn't have.
+// checkListeners reports the connections of queued listeners that the
+// queue doesn't have.
 func checkListeners(listeners []Listener, q *queue.Queue) error {
+	if q == nil {
+		return nil
+	}
 	var errs []error
 	for _, l := range listeners {
-		if l.misused != "" {
-			errs = append(errs, fmt.Errorf("laravel: %s applies to a queued listener, but this listener isn't one: make it with laravel.ListenQueued", l.misused))
+		listener, ok := l.(queuedListener)
+		if !ok {
 			continue
 		}
-		if l.connection == "" || q == nil {
+		job, connection := listener.queued()
+		if connection == "" {
 			continue
 		}
-		if err := q.CheckConnection(l.connection); err != nil {
-			errs = append(errs, fmt.Errorf("laravel: the queued listener %T can't push to the queue connection %q: %w", l.job, l.connection, err))
+		if err := q.CheckConnection(connection); err != nil {
+			errs = append(errs, fmt.Errorf("laravel: the queued listener %T can't push to the queue connection %q: %w", job, connection, err))
 		}
 	}
 

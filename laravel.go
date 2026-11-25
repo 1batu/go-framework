@@ -482,6 +482,7 @@ func New(options Options) (*App, error) {
 			Proxies:   proxies,
 			Health:    health,
 			Routes:    router.Lookup,
+			RouteKey:  routeKey,
 			AssetHash: router.AssetHash,
 			Views:     appViews,
 			Public:    public,

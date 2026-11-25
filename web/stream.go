@@ -188,8 +188,6 @@ type EventStream struct {
 	// End is sent once the events run out. Nil means an update event of
 	// </stream>, which tells the @laravel/stream hooks the stream is done.
 	End *Event
-	// NoEnd sends no event once the events run out.
-	NoEnd bool
 }
 
 // Events returns a response that sends server-sent events over one
@@ -249,7 +247,7 @@ func (s EventStream) send(out *flusher, r *Request) error {
 	}
 
 	switch {
-	case s.NoEnd || r.Context().Err() != nil:
+	case r.Context().Err() != nil:
 		return nil
 	case s.End != nil:
 		return writeEvent(out, r, *s.End)

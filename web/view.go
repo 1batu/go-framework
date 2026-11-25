@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 
 	"github.com/laravel/go-framework/head"
 	"github.com/laravel/go-framework/internal/reload"
@@ -38,7 +37,7 @@ type Views interface {
 func View(name string, data any) *Response {
 	res := HTML("")
 	res.view = &viewRender{name: name, data: data}
-	res.pending = append(res.pending, func(r *Request, res *Response) error {
+	return res.Then(func(r *Request, res *Response) error {
 		ctx := r.viewContext()
 		if invalid := res.view.errors; invalid != nil {
 			ctx = viewrequest.WithErrors(ctx, cmp.Or(invalid.Bag, session.DefaultBag), invalid.Fields)
@@ -57,8 +56,6 @@ func View(name string, data any) *Response {
 
 		return err
 	})
-
-	return res
 }
 
 // Fragment makes a view response render only the view's {{define}} blocks
@@ -243,31 +240,14 @@ func (k *Kernel) isReloadStream(r *Request) bool {
 }
 
 // reloadStream sends the application's version when the page connects,
-// and again whenever a view changes. A page rendered at
-// another version reloads.
+// and again whenever a view changes, until the page leaves or the server
+// stops. A page rendered at another version reloads.
 func (k *Kernel) reloadStream(r *Request) *Response {
-	base := k.config().App.BasePath
-
-	return EventStream{NoEnd: true, Events: func(yield func(Event) bool) {
-		version := reload.Version(base)
-		if !yield(Event{Name: "version", Data: version}) {
-			return
-		}
-
-		ticker := time.NewTicker(reload.Interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-r.Context().Done():
+	return Events(func(yield func(Event) bool) {
+		for version := range reload.Versions(r, k.config().App.BasePath) {
+			if !yield(Event{Name: "version", Data: version}) {
 				return
-			case <-ticker.C:
-				if latest := reload.Version(base); latest != version {
-					version = latest
-					if !yield(Event{Name: "version", Data: version}) {
-						return
-					}
-				}
 			}
 		}
-	}}.Response()
+	})
 }
