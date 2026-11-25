@@ -2,17 +2,18 @@
 
 - [Introduction](#introduction)
 - [Drawing](#drawing)
+    - [Session cleanup odds](#session-cleanup-odds)
 - [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
 
-Sometimes you want code to run on only a share of your requests, such as logging extra detail for 1 request in 100, or asking 1 visitor in 20 to fill in a feedback survey. A lottery decides whether that code runs, with odds that you choose. Laravel draws a lottery itself to clean up expired [database sessions](session.md#the-database-session-table) on 2 requests in 100.
+Sometimes you want code to run on only a fraction of your requests, such as logging extra diagnostics for 1 request in 100 or showing a feedback survey to 1 visitor in 20. A lottery decides whether an action runs based on the odds you specify. Laravel uses a lottery internally to prune expired [sessions](session.md#the-database-session-table) on 2 out of every 100 requests.
 
 <a name="drawing"></a>
 ## Drawing
 
-`lottery.Odds(wins, outOf)` returns the odds, and `Draw` reports whether this draw wins. `Draw` takes a context, as a query does, so that a test can decide the draw's result. You may draw anywhere in your application, such as in a handler, middleware, or a job. For example, this dashboard handler asks for feedback on 1 visit in 20:
+Define a lottery with `lottery.Odds(wins, outOf)` and call `Draw`, which returns `true` when the draw wins. `Draw` takes a context, such as the request `r`, so that a test can decide the draw's result. You may draw anywhere in your application, such as inside a handler or middleware. For example, this dashboard handler shows a survey on 1 visit in 20:
 
 ```go
 package dashboard
@@ -35,7 +36,7 @@ Every call to `Draw` is a new draw, so the same user sees the survey on some vis
 <a name="session-cleanup-odds"></a>
 ### Session cleanup odds
 
-By default, Laravel cleans up expired sessions on 2 requests in 100. To change these odds, set `cfg.Session.Lottery` in the `configure` function in `bootstrap/app.go`:
+The default odds of 2 in 100 suit most applications. If you'd like Laravel to clean up expired sessions more or less often, set `cfg.Session.Lottery` in your application's [`configure` function](configuration.md#changing-laravels-configuration) in `bootstrap/app.go`:
 
 ```go
 func configure(cfg *config.Config, env *config.Env) {
@@ -46,7 +47,7 @@ func configure(cfg *config.Config, env *config.Env) {
 <a name="testing"></a>
 ## Testing
 
-A random result makes a test flaky, so you may decide the result of every draw in a test. Pass `laraveltest.Lottery` when you build the client. This test makes every draw win, so the dashboard always asks for feedback:
+A random result makes a test flaky, so you may decide the result of every draw in a test. Pass `laraveltest.Lottery` when you build the test's client. This test makes every draw win, so the dashboard always asks for feedback:
 
 ```go
 package feature_test
@@ -57,13 +58,18 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/lottery"
 
+	"app/database/factories"
 	"app/tests"
 )
 
 func TestTheDashboardAsksForFeedback(t *testing.T) {
 	client := tests.New(t, laraveltest.Lottery(lottery.AlwaysWin))
+	user := client.Create(factories.User)
 
-	client.Get("/dashboard").AssertInertia("Dashboard").AssertProp("survey", true)
+	client.ActingAs(&user).
+		Get("/dashboard").
+		AssertInertia("Dashboard").
+		AssertProp("survey", true)
 }
 ```
 
@@ -80,6 +86,6 @@ laraveltest.Lottery(lottery.AlwaysLose)
 laraveltest.Lottery(lottery.Fix(true, false))
 ```
 
-Each test builds its own application, so one test's `AlwaysWin` doesn't change the draws in another test running in parallel.
+Each test builds its own application, so passing `AlwaysWin` to one test never affects draws in tests running in parallel.
 
-`lottery.Fix` gives its results to the application's draws in order, whichever code makes the draws. In an HTTP test, the session middleware may draw for cleanup before your handler runs. To decide a handler's draw, use `AlwaysWin` or `AlwaysLose`. To pin one feature's value, use [`feature.Fake`](feature-flags.md#testing).
+`lottery.Fix` supplies predetermined results to draws in the order they occur across the application. In an HTTP test, the session middleware may draw for cleanup before your handler runs, and a `share` function that [shares features with your pages](feature-flags.md#sharing-features-with-pages) may draw as well. To control a handler's draw reliably, use `AlwaysWin` or `AlwaysLose`, or use [`feature.Fake`](feature-flags.md#testing) to pin a specific feature flag.
