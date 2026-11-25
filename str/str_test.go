@@ -169,6 +169,7 @@ func TestExcerpt(t *testing.T) {
 		{"This is my name", "my", 100, "This is my name"},
 		{"This is my name", "", 4, "This..."},
 		{"This is my name", "my", 0, "...my..."},
+		{"This is my name", "my", -3, "...my..."},
 		{"Ölçü birimi", "birimi", 2, "...ü birimi"},
 	}
 	for _, test := range tests {
