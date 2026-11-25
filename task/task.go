@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/laravel/go-framework/db"
@@ -88,6 +89,75 @@ func Run(ctx context.Context, fns ...func(ctx context.Context) error) error {
 	wg.Wait()
 
 	return first
+}
+
+// Map calls fn for each item, with at most limit calls running at once,
+// and returns their results in the order of items, such as to fetch many
+// pages from an API without flooding it:
+//
+//	responses, err := task.Map(r, orgs, 5, func(ctx context.Context, org string) (*httpclient.Response, error) {
+//		return httpclient.URLParameters("org", org).Get(ctx, "https://api.github.com/orgs/{org}")
+//	})
+//
+// Map returns the first error a call returns, and then starts no more
+// calls and ends the context of those still running. It panics when limit
+// is less than 1.
+func Map[T, R any](ctx context.Context, items []T, limit int, fn func(ctx context.Context, item T) (R, error)) ([]R, error) {
+	if limit < 1 {
+		panic(fmt.Sprintf("task.Map: the limit is %d, but it must be at least 1, such as 5", limit))
+	}
+	results := make([]R, len(items))
+	call := func(ctx context.Context, i int) error {
+		var err error
+		results[i], err = result(ctx, func(ctx context.Context) (R, error) { return fn(ctx, items[i]) })
+
+		return err
+	}
+	if sequential(ctx) {
+		for i := range items {
+			if err := call(ctx, i); err != nil {
+				return nil, err
+			}
+		}
+
+		return results, nil
+	}
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	var (
+		wg    sync.WaitGroup
+		next  atomic.Int64
+		once  sync.Once
+		first error
+	)
+	fail := func(err error) {
+		once.Do(func() {
+			first = err
+			cancel(err)
+		})
+	}
+	for range min(limit, len(items)) {
+		wg.Go(func() {
+			for i := int(next.Add(1) - 1); i < len(items); i = int(next.Add(1) - 1) {
+				if ctx.Err() != nil {
+					fail(context.Cause(ctx))
+					return
+				}
+				if err := call(ctx, i); err != nil {
+					fail(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if first != nil {
+		return nil, first
+	}
+
+	return results, nil
 }
 
 // First runs the functions concurrently and returns the result of

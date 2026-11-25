@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [Running work concurrently](#running-work-concurrently)
     - [Taking the first result](#taking-the-first-result)
+    - [Limiting how many run at once](#limiting-how-many-run-at-once)
 - [Time limits and pauses](#time-limits-and-pauses)
 - [Starting a task](#starting-a-task)
 - [Tasks in a transaction](#tasks-in-a-transaction)
@@ -89,6 +90,38 @@ func Latest(r *web.Request) *web.Response {
 
 The first function to return wins, even when it returns an error. Once one function wins, `First` ends the other functions' contexts and returns without waiting for them, so their requests are canceled and their results are dropped.
 
+<a name="limiting-how-many-run-at-once"></a>
+### Limiting how many run at once
+
+Sometimes you have a list of things to fetch, such as the profile of each organization a user belongs to, and the API you call limits how many requests you may send at once. `task.Map` calls a function for each item, with at most the number of calls you give it running at the same time, and returns the results in the order of the items. For example, this handler fetches each organization, five at a time:
+
+```go
+package organizations
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/task"
+	"github.com/laravel/go-framework/web"
+)
+
+func Index(r *web.Request) *web.Response {
+	orgs := []string{"laravel", "golang", "kubernetes"}
+
+	responses, err := task.Map(r, orgs, 5, func(ctx context.Context, org string) (*httpclient.Response, error) {
+		return httpclient.URLParameters("org", org).Get(ctx, "https://api.github.com/orgs/{org}")
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	// Show the organizations...
+}
+```
+
+`responses[0]` is the response for `laravel`, whichever request finished first. When one call fails, `Map` returns that call's error, starts no more calls, and ends the context of the calls still running, as `task.Run` does.
+
 <a name="time-limits-and-pauses"></a>
 ## Time limits and pauses
 
@@ -155,7 +188,7 @@ func Show(r *web.Request) *web.Response {
 <a name="tasks-in-a-transaction"></a>
 ## Tasks in a transaction
 
-A transaction runs one query at a time. Inside one, such as inside `db.Transaction` or in a test that uses [`RefreshDatabase`](testing.md#refreshing-the-database), the functions you pass to the `task` package run one after another in your goroutine, in the order you pass them. `task.Go` runs its function before it returns, and `task.First` returns the first function's result. Your code gets the same results as it does outside a transaction, so a handler that loads its data with `task.Run` works the same in your tests.
+A transaction runs one query at a time. Inside one, such as inside `db.Transaction` or in a test that uses [`RefreshDatabase`](testing.md#refreshing-the-database), the functions you pass to the `task` package run one after another in your goroutine, in the order you pass them, and `task.Map` calls its function for each item in order. `task.Go` runs its function before it returns, and `task.First` returns the first function's result. Your code gets the same results as it does outside a transaction, so a handler that loads its data with `task.Run` works the same in your tests.
 
 <a name="background-work"></a>
 ## Background work
@@ -168,7 +201,7 @@ r.Background(func(ctx context.Context) error {
 })
 ```
 
-Laravel reports the work's error or panic, and the server waits for the work when it shuts down, up to `SERVER_SHUTDOWN_TIMEOUT`. To learn more, check out the context guide's section on [background work](context.md#background-work).
+Inside a transaction, the work starts once the transaction commits, so a webhook never hears about an order that was rolled back. Laravel reports the work's error or panic, and the server waits for the work when it shuts down, up to `SERVER_SHUTDOWN_TIMEOUT`. To learn more, check out the context guide's section on [background work](context.md#background-work).
 
 > [!WARNING]
 > Background work isn't a [queue](queues.md). Nothing retries it, and a crash loses it. For work that must happen, such as charging a card or sending a receipt, dispatch a queued job instead.
@@ -184,7 +217,7 @@ Ticks: []laravel.Tick{
 },
 ```
 
-Only `serve` runs ticks. In a test, run a tick by its name with the client's `Tick` method, then assert on what it did:
+Laravel [reports](errors.md#reporting-errors) a tick's error or panic, as it reports a handler's, and the next tick runs as usual. Only `serve` runs ticks. In a test, run a tick by its name with the client's `Tick` method, then assert on what it did:
 
 ```go
 if err := client.Tick("flush-view-counts"); err != nil {

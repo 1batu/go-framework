@@ -3,10 +3,12 @@ package task_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -251,6 +253,14 @@ func TestInsideATransactionWorkRunsInOrder(t *testing.T) {
 			t.Errorf("the task counted %d posts, %v, want the transaction's insert", n, err)
 		}
 
+		titles, err := task.Map(ctx, []string{"b", "a"}, 2, func(ctx context.Context, title string) (string, error) {
+			order = append(order, title)
+			return title, nil
+		})
+		if err != nil || !slices.Equal(titles, []string{"b", "a"}) || !slices.Equal(order[2:], []string{"b", "a"}) {
+			t.Errorf("Map returned %q, %v and ran in the order %v, want the items' order", titles, err, order)
+		}
+
 		first, err := task.First(ctx,
 			func(context.Context) (string, error) { return "first", nil },
 			func(context.Context) (string, error) { return "second", nil },
@@ -263,5 +273,69 @@ func TestInsideATransactionWorkRunsInOrder(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMapLimitsHowManyRunAtOnceAndKeepsTheOrder(t *testing.T) {
+	var running, most atomic.Int32
+	pages := []int{1, 2, 3, 4, 5, 6, 7}
+
+	got, err := task.Map(t.Context(), pages, 3, func(ctx context.Context, page int) (string, error) {
+		now := running.Add(1)
+		defer running.Add(-1)
+		for {
+			seen := most.Load()
+			if now <= seen || most.CompareAndSwap(seen, now) {
+				break
+			}
+		}
+		// Later pages finish first, so the results come back out of order.
+		time.Sleep(time.Duration(8-page) * time.Millisecond)
+
+		return fmt.Sprintf("page %d", page), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"page 1", "page 2", "page 3", "page 4", "page 5", "page 6", "page 7"}
+	if !slices.Equal(got, want) {
+		t.Errorf("Map returned %q, want the results in the order of the items", got)
+	}
+	if most.Load() != 3 {
+		t.Errorf("at most %d calls ran at once, want 3", most.Load())
+	}
+}
+
+func TestMapStopsStartingCallsAtTheFirstError(t *testing.T) {
+	limited := errors.New("the API answered 429")
+	var started atomic.Int32
+
+	got, err := task.Map(t.Context(), []int{1, 2, 3, 4, 5, 6}, 2, func(ctx context.Context, page int) (int, error) {
+		started.Add(1)
+		if page == 2 {
+			return 0, limited
+		}
+		<-ctx.Done()
+
+		return 0, ctx.Err()
+	})
+	if err != limited || got != nil {
+		t.Errorf("Map returned %v, %v, want the failing call's error and no results", got, err)
+	}
+	if n := started.Load(); n != 2 {
+		t.Errorf("%d calls started, want only the 2 running when the error came", n)
+	}
+}
+
+func TestMapReportsTheCallersCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	left := errors.New("the visitor left")
+
+	_, err := task.Map(ctx, []int{1, 2, 3}, 1, func(ctx context.Context, page int) (int, error) {
+		cancel(left)
+		return page, nil
+	})
+	if !errors.Is(err, left) {
+		t.Errorf("Map returned %v, want the caller's cause rather than partial results", err)
 	}
 }

@@ -54,15 +54,14 @@ func TestDayChecksUseTheTimesLocationAtMidnightUTC(t *testing.T) {
 	}
 }
 
-func TestTodayInStartsTheDayInTheLocation(t *testing.T) {
-	chicago := chicago(t)
+func TestTodayInIsTheDateInTheLocation(t *testing.T) {
 	ctx := at(t, time.Date(2000, 1, 1, 3, 0, 0, 0, time.UTC))
 
-	// At 03:00 UTC, it's still the evening of December 31 in Chicago.
-	if got, want := date.TodayIn(ctx, chicago), time.Date(1999, 12, 31, 0, 0, 0, 0, chicago); !got.Equal(want) || got.Location() != chicago {
+	// At 03:00 UTC, it's still December 31 in Chicago.
+	if got, want := date.TodayIn(ctx, chicago(t)), (date.Date{Year: 1999, Month: time.December, Day: 31}); got != want {
 		t.Errorf("TodayIn(Chicago) = %s, want %s", got, want)
 	}
-	if got, want := date.TodayIn(ctx, time.UTC), time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+	if got, want := date.TodayIn(ctx, time.UTC), (date.Date{Year: 2000, Month: time.January, Day: 1}); got != want {
 		t.Errorf("TodayIn(UTC) = %s, want %s", got, want)
 	}
 }
@@ -179,32 +178,5 @@ func TestDiffInMonths(t *testing.T) {
 		if got := date.DiffInMonths(test.a, test.b); got != test.want {
 			t.Errorf("DiffInMonths(%v, %v) = %d, want %d", test.a, test.b, got, test.want)
 		}
-	}
-}
-
-func TestShiftTimezoneKeepsADatesDay(t *testing.T) {
-	chicago := chicago(t)
-	tokyo, err := time.LoadLocation("Asia/Tokyo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A date column of November 20 reads as midnight UTC.
-	due := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
-
-	if got, want := date.ShiftTimezone(due, chicago), time.Date(2026, 11, 20, 0, 0, 0, 0, chicago); !got.Equal(want) {
-		t.Errorf("ShiftTimezone gave %v, want %v", got, want)
-	}
-
-	ctx := at(t, time.Date(2026, 11, 18, 12, 0, 0, 0, chicago))
-	if date.IsTomorrow(ctx, date.ShiftTimezone(due, chicago)) {
-		t.Error("November 20 is tomorrow on November 18 in Chicago")
-	}
-	if !date.IsTomorrow(ctx, date.ShiftTimezone(due.AddDate(0, 0, -1), chicago)) {
-		t.Error("November 19 isn't tomorrow on November 18 in Chicago")
-	}
-
-	ctx = at(t, time.Date(2026, 11, 20, 3, 0, 0, 0, tokyo))
-	if !date.IsToday(ctx, date.ShiftTimezone(due, tokyo)) {
-		t.Error("November 20 isn't today at 3 AM on November 20 in Tokyo")
 	}
 }

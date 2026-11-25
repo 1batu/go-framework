@@ -9,6 +9,7 @@
     - [Start and end of a period](#start-and-end-of-a-period)
     - [Comparing dates](#comparing-dates)
     - [The time between dates](#the-time-between-dates)
+- [Calendar dates](#calendar-dates)
 - [Lengths of time](#lengths-of-time)
 - [Parsing dates](#parsing-dates)
 - [Storing dates](#storing-dates)
@@ -17,7 +18,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Web applications work with dates all the time, from showing when a post was published to expiring invitations and trials. Dates in Laravel are the standard library's `time.Time` values, and lengths of time are `time.Duration` values, so they work with every Go library you already use. The `date` package adds what the standard library leaves out: the current time on a clock that your tests can move, calendar checks such as `date.IsToday`, month arithmetic that stops at the end of a short month, and relative times such as "3 minutes ago":
+Web applications work with dates all the time, from showing when a post was published to expiring invitations and trials. Dates in Laravel are the standard library's `time.Time` values, and lengths of time are `time.Duration` values, so they work with every Go library you already use. The `date` package adds what the standard library leaves out: the current time on a clock that your tests can move, calendar checks such as `date.IsToday`, month arithmetic that stops at the end of a short month, relative times such as "3 minutes ago", and a `date.Date` type for a day on the calendar without a time, such as a due date:
 
 ```go
 import "github.com/laravel/go-framework/date"
@@ -44,10 +45,10 @@ now.Weekday() // Monday
 
 Always read the current time with `date.Now`, not `time.Now`, so that your [tests](#testing) can move the clock. Laravel reads the current time with `date.Now` too wherever it checks a time, such as for sessions, cache expiry, signed URLs, rate limits, delayed jobs, and model timestamps.
 
-For the start of today, call `date.Today`, which returns midnight in the server's location, usually UTC. For the start of today in a user's location, call `date.TodayIn` with the location:
+For today's date, call `date.Today`, which returns a [`date.Date`](#calendar-dates) in the server's location, usually UTC. For today's date in a user's location, call `date.TodayIn` with the location:
 
 ```go
-today := date.Today(r)
+today := date.Today(r)                  // 2026-10-05
 todayInChicago := date.TodayIn(r, chicago)
 ```
 
@@ -168,16 +169,7 @@ func Show(r *web.Request) *web.Response {
 placedToday := date.IsToday(r, order.PlacedAt.In(chicago))
 ```
 
-A `date` column, such as an invoice's due date, holds a day rather than a moment, and reads as midnight UTC. Converting it with `In` would move November 20 to the evening of November 19 in Chicago. `date.ShiftTimezone` keeps the day and gives it the user's location, so the checks answer for their calendar:
-
-```go
-due := date.ShiftTimezone(invoice.DueOn, chicago)
-
-dueTomorrow := date.IsTomorrow(r, due)
-daysLeft := date.DiffInDays(date.TodayIn(r, chicago), due)
-```
-
-`date.Today` is midnight on the server's clock, which is usually UTC. Converting it with `In` gives the evening before in Chicago, so a form that defaults to `date.Today(r).In(chicago)` shows yesterday's date all morning. For a user's day, use `date.TodayIn`, which starts the day in their location, as `daysLeft` does above.
+A day without a time, such as an invoice's due date, is a [`date.Date`](#calendar-dates), which you compare with `date.TodayIn` instead.
 
 To compare two times with each other, use their `Before`, `After`, and `Equal` methods, or these functions, which need no context:
 
@@ -216,6 +208,49 @@ To describe a length of time instead, such as how long an outage lasted, pass a 
 date.DurationForHumans(incident.ResolvedAt.Sub(incident.StartedAt)) // 4 minutes
 ```
 
+<a name="calendar-dates"></a>
+## Calendar dates
+
+Some dates have no time of day, such as an invoice's due date or a user's birthday. A `time.Time` would give the date a time and a location, and converting it to a user's location could move November 20 to the evening of November 19. Use a `date.Date` instead, which holds only a year, a month, and a day:
+
+```go
+type Invoice struct {
+	ID     int64      `json:"id"`
+	DueOn  date.Date  `json:"due_on"`
+	PaidOn *date.Date `json:"paid_on"`
+}
+```
+
+A `date.Date` field reads and writes a `date` column, which the [schema builder](schema.md) creates with `table.Date("due_on")`, and a column that may be NULL is a `*date.Date`. It encodes to JSON as `"2026-11-20"`, and request input and route parameters written that way decode into it.
+
+To ask whether an invoice is overdue for a user, compare its date with today's date in the user's location. Compare dates with `==`, `Before`, and `After`, and count the days between them with `DaysUntil`, which is negative when the other date is earlier:
+
+```go
+today := date.TodayIn(r, chicago)
+
+overdue := invoice.DueOn.Before(today)
+dueToday := invoice.DueOn == today
+daysLeft := today.DaysUntil(invoice.DueOn)
+```
+
+A date has the arithmetic of a calendar. `AddDays` moves it by days, and `AddMonths` and `AddYears` stop at the end of a short month, as `date.AddMonths` does for a time. To show a date, call `Format` with a layout, or `String` for `2026-11-20`:
+
+```go
+remindOn := invoice.DueOn.AddDays(-3)
+nextDue := invoice.DueOn.AddMonths(1)
+
+invoice.DueOn.Format("January 2, 2006") // November 20, 2026
+invoice.DueOn.Weekday()                 // Friday
+```
+
+To describe a date relative to today, such as in a list of invoices, call its `ForHumans` method with the context:
+
+```go
+invoice.DueOn.ForHumans(r) // in 3 days, today, or 2 weeks ago
+```
+
+To get a date from a time, call `date.Of`, which takes the date in the time's own location, so pass `t.In(chicago)` for the date in Chicago. To go the other way, `d.In(chicago)` returns midnight at the start of the date in Chicago, such as to query the orders placed on a day.
+
 <a name="lengths-of-time"></a>
 ## Lengths of time
 
@@ -248,12 +283,17 @@ func configure(cfg *config.Config, env *config.Env) {
 <a name="parsing-dates"></a>
 ## Parsing dates
 
-When a date arrives as text, such as from a CSV file or another service's API, parse it with `time.Parse` and a layout. For a date without a time of day, or a time without a UTC offset, use `time.ParseInLocation` with the location the text was written in:
+When a date arrives as text, such as from a CSV file or another service's API, parse it with `time.Parse` and a layout. For a time without a UTC offset, use `time.ParseInLocation` with the location the text was written in:
 
 ```go
 publishedAt, err := time.Parse(time.RFC3339, "2026-10-05T19:30:00Z")
-dueOn, err := time.ParseInLocation(time.DateOnly, "2026-10-05", time.UTC)
 meetingAt, err := time.ParseInLocation("01/02/2006 3:04 PM", "10/05/2026 2:30 PM", chicago)
+```
+
+For a date without a time of day, use `date.Parse`, which reads `2026-10-05` into a [`date.Date`](#calendar-dates):
+
+```go
+dueOn, err := date.Parse("2026-10-05")
 ```
 
 To build a time from its parts, such as a meeting at 2:30 PM in Chicago, use `time.Date`:
@@ -262,12 +302,12 @@ To build a time from its parts, such as a meeting at 2:30 PM in Chicago, use `ti
 meeting := time.Date(2026, time.October, 5, 14, 30, 0, 0, chicago)
 ```
 
-Request input reads a `time.Time` field from a timestamp with a UTC offset, such as `2026-10-05T19:30:00Z`. In a form, check a field's text with the [date rules](validation.md#dates-and-times): `Date` for a calendar date, `DateTime` for a timestamp, and `DateFormat` for text in a layout of your own, which you then parse with `time.ParseInLocation`.
+Request input reads a `time.Time` field from a timestamp with a UTC offset, such as `2026-10-05T19:30:00Z`, and a `date.Date` field from a date such as `2026-10-05`. In a form, check a field's text with the [date rules](validation.md#dates-and-times): `Date` for a calendar date, `DateTime` for a timestamp, and `DateFormat` for text in a layout of your own, which you then parse with `time.ParseInLocation`.
 
 <a name="storing-dates"></a>
 ## Storing dates
 
-Store moments, such as a post's `created_at`, as `time.Time` fields, and convert them to a user's location only to show them. A model's `time.Time` field reads and writes the `timestamp` columns that the [schema builder](schema.md) creates, in UTC. A column that may be NULL, such as `published_at`, is a `*time.Time`, which reads NULL as `nil`:
+Store moments, such as a post's `created_at`, as `time.Time` fields, and convert them to a user's location only to show them. A model's `time.Time` field reads and writes the `timestamp` columns that the [schema builder](schema.md) creates, in UTC. A column that may be NULL, such as `published_at`, is a `*time.Time`, which reads NULL as `nil`. A `date` column, such as `due_on`, is a [`date.Date`](#calendar-dates):
 
 ```go
 type Post struct {

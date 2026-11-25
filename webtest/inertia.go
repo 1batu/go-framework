@@ -140,6 +140,20 @@ func (res *Response) AssertFlash(path string, want any) *Response {
 	return res
 }
 
+// AssertFlashMissing checks that the Inertia page has no flash data at a
+// dot path, such as a toast that only a successful save flashes.
+func (res *Response) AssertFlashMissing(path string) *Response {
+	res.t.Helper()
+
+	if page, ok := res.page(); ok {
+		if got, found := dot.Get(page.Flash, path); found {
+			res.fail("the Inertia page flashed %v at %q, want nothing", got, path)
+		}
+	}
+
+	return res
+}
+
 // assertAt checks the value at a dot path in the page's props or flash
 // data.
 func (res *Response) assertAt(kind string, values map[string]any, path string, want any) {
@@ -245,6 +259,31 @@ func (res *Response) AssertDeferred(props ...string) *Response {
 	}
 	if len(missing) > 0 {
 		res.fail("the Inertia page doesn't defer %q; it defers %v", missing, page.DeferredProps)
+	}
+
+	return res
+}
+
+// AssertDeferredIn checks that the Inertia page loads each prop after it
+// renders, in the group that [inertia.Defer] named, as the client loads
+// each group in a request of its own:
+//
+//	client.Get("/dashboard").AssertDeferredIn("sidebar", "teams", "projects")
+func (res *Response) AssertDeferredIn(group string, props ...string) *Response {
+	res.t.Helper()
+
+	page, ok := res.page()
+	if !ok {
+		return res
+	}
+	var missing []string
+	for _, prop := range props {
+		if !slices.Contains(page.DeferredProps[group], prop) {
+			missing = append(missing, prop)
+		}
+	}
+	if len(missing) > 0 {
+		res.fail("the Inertia page doesn't defer %q in the group %q; it defers %v", missing, group, page.DeferredProps)
 	}
 
 	return res

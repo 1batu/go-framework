@@ -97,6 +97,13 @@ func (c *Client) WithHeader(key, value string) *Client {
 	return &clone
 }
 
+// WithToken returns a client that sends token as a bearer token, in the
+// Authorization header, as an API client does. It shares its cookies with
+// c.
+func (c *Client) WithToken(token string) *Client {
+	return c.WithHeader("Authorization", "Bearer "+token)
+}
+
 // From returns a client whose requests say they came from page, a path or a
 // URL, in their Referer header, as a browser's form submissions do. Use it
 // to test a redirect back with [Response.AssertRedirectBack]. It shares its

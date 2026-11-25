@@ -405,3 +405,45 @@ func TestNewBrowserKeepsCookiesOfItsOwn(t *testing.T) {
 		t.Errorf("the laptop sent %q and the phone %q, want each its own cookie", laptopBody, phoneBody)
 	}
 }
+
+func TestAssertFlashMissingAndAssertDeferredIn(t *testing.T) {
+	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<script type="application/json" data-page="app">{"component":"Dashboard","props":{},"flash":{"toast":"Saved"},"deferredProps":{"default":["stats"],"sidebar":["teams","projects"]}}</script>`)
+	})
+
+	webtest.New(t, page).Get("/dashboard").
+		AssertFlashMissing("status").
+		AssertDeferredIn("sidebar", "teams", "projects").
+		AssertDeferredIn("default", "stats")
+
+	failing := &recorder{TB: t}
+	webtest.New(failing, page).Get("/dashboard").
+		AssertFlashMissing("toast").
+		AssertDeferredIn("default", "teams").
+		AssertDeferredIn("reports", "stats")
+
+	if len(failing.failures) != 3 {
+		t.Errorf("the failures are %q, want 3", failing.failures)
+	}
+}
+
+func TestAssertSchemaAndAssertLinkMissingReadTheHead(t *testing.T) {
+	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<html><head><title>Shoes</title>`+
+			`<link rel="canonical" href="https://example.com/products/1">`+
+			`<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Shoes"}</script>`+
+			`</head><body><script type="application/ld+json">{"@type":"Event"}</script></body></html>`)
+	})
+
+	webtest.New(t, page).Get("/products/1").AssertSchema("Product").AssertLinkMissing("alternate")
+
+	failing := &recorder{TB: t}
+	webtest.New(failing, page).Get("/products/1").
+		AssertSchema("Event").
+		AssertSchema("Organization").
+		AssertLinkMissing("canonical")
+
+	if len(failing.failures) != 3 {
+		t.Errorf("the failures are %q, want 3", failing.failures)
+	}
+}

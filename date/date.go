@@ -8,6 +8,9 @@
 //	date.StartOfDay(t), date.EndOfDay(t)         // the day's first and last moments
 //	date.DiffInDays(user.CreatedAt, trialEndsAt) // 30
 //
+// A [Date] is a day on the calendar without a time, such as a due date,
+// and [TodayIn] returns today's date in a user's location.
+//
 // The functions that compare a time with now take a context, and read the
 // application's clock from it. Calendar questions, such as which day a time
 // is on, are answered in the time's own location.

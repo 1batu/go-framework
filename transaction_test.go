@@ -3,7 +3,7 @@ package laravel_test
 import (
 	"context"
 	"errors"
-	"sync"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -78,7 +78,6 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 		}
 
 		key := t.Name()
-		var background sync.WaitGroup
 		cfg.Queue.Default = "sync"
 		options := laravel.Options{
 			Config:  cfg,
@@ -105,13 +104,12 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 							return err
 						}
 
-						background.Add(1)
+						// The work starts once the transaction commits, and
+						// the test client waits for it after the request.
 						laravel.Background(ctx, func(ctx context.Context) error {
-							defer background.Done()
 							note(key, "background in a transaction: "+yesNo(db.InTransaction(ctx)))
 							return nil
 						})
-						background.Wait()
 						if err := db.AfterCommit(ctx, func(ctx context.Context) error {
 							note(key, "after the commit in a transaction: "+yesNo(db.InTransaction(ctx)))
 							return audit(ctx, "committed "+name)
@@ -161,13 +159,14 @@ func TestWorkInATransactionJoinsItUnlessItOutlivesIt(t *testing.T) {
 			t.Errorf("after a commit, the audits are (-want +got):\n%s", diff)
 		}
 
+		// The rolled-back order starts no background work, and the paid
+		// order's work runs in a goroutine beside the commit's other work.
 		wantNotes := []string{
-			"background in a transaction: no",
-			"background in a transaction: no",
 			"after the commit in a transaction: no",
+			"background in a transaction: no",
 			"job in a transaction: no",
 		}
-		if diff := cmp.Diff(wantNotes, noted(key)); diff != "" {
+		if diff := cmp.Diff(wantNotes, noted(key), cmpopts.SortSlices(strings.Compare)); diff != "" {
 			t.Errorf("the detached work noted (-want +got):\n%s", diff)
 		}
 	})

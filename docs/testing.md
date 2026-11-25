@@ -160,15 +160,21 @@ client.Delete("/users/1")
 `WithHeader` returns a client that sends a header with every request:
 
 ```go
-client := tests.New(t).WithHeader("Authorization", "Bearer test-token")
+client.WithHeader("Accept-Language", "fr").Get("/").AssertSee("Bienvenue")
+```
+
+To send an API request with a bearer token, call `WithToken`, which sets the `Authorization` header:
+
+```go
+client := tests.New(t).WithToken("test-token")
 
 client.GetJSON("/api/user").AssertOK()
 ```
 
-The new client shares its cookies with the client it came from, so you may add a header for a single request without losing the session:
+The client that `WithHeader` or `WithToken` returns shares its cookies with the client it came from, so you may add a header for a single request without losing the session. It's a client of the same application, so you may chain `ActingAs` or `Travel` after it too:
 
 ```go
-client.WithHeader("X-Requested-With", "XMLHttpRequest").Get("/notifications").AssertOK()
+client.WithHeader("X-Requested-With", "XMLHttpRequest").ActingAs(&user).Get("/notifications").AssertOK()
 ```
 
 The client sends `Sec-Fetch-Site: same-origin` with each request, as a browser does for your own pages, so its requests pass [CSRF protection](csrf.md#testing) without a token.
@@ -627,7 +633,7 @@ client.Get("/posts/1").
 	AssertMetaMissing("robots")
 ```
 
-To learn about checking links, such as a canonical URL, check out the head guide's section on [testing the head](head.md#testing-the-head).
+For a product page with [structured data](head.md#structured-data), `AssertSchema` checks that the head has a JSON-LD schema of a type, such as `AssertSchema("Product")`. To learn about checking links, such as a canonical URL, check out the head guide's section on [testing the head](head.md#testing-the-head).
 
 <a name="testing-errors"></a>
 ## Testing errors
@@ -999,7 +1005,7 @@ func TestInvitationsExpireAfterADay(t *testing.T) {
 - `FreezeSecond()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
 - `TravelBack()` returns to the present.
 
-Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), [password reset links](passwords.md), delayed jobs and their [`RetryFor`](queues.md#job-options), model timestamps, and the minute that [`schedule:run`](scheduling.md#testing) runs the tasks of. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with [`date.Now(ctx)`](time.md#the-current-time), not `time.Now()`, so tests can move it. `date.Today(ctx)` returns the start of the current day, and `date.TodayIn(ctx, loc)` returns the start of the day in a user's location. In a factory's definition, `fake.Now()` reads the same clock:
+Laravel reads the moved time wherever it checks a time: sessions, cache values and locks, [signed URLs](urls.md#signed-urls), [rate limits](rate-limiting.md), [password reset links](passwords.md), delayed jobs and their [`RetryFor`](queues.md#job-options), model timestamps, and the minute that [`schedule:run`](scheduling.md#testing) runs the tasks of. Each test's application has its own clock, so tests running in parallel don't move each other's time. In your own code, read the time with [`date.Now(ctx)`](time.md#the-current-time), not `time.Now()`, so tests can move it. `date.Today(ctx)` returns today's date, and `date.TodayIn(ctx, loc)` returns today's date in a user's location. In a factory's definition, `fake.Now()` reads the same clock:
 
 ```go
 import "github.com/laravel/go-framework/date"
