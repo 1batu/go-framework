@@ -3,6 +3,7 @@ package laraveltest_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -91,13 +92,20 @@ func TestCreateManyKeepsNoneWhenOneFails(t *testing.T) {
 	})
 }
 
-func TestATestsClientsShareOneFaker(t *testing.T) {
+func TestATestsClientsShareRandomValuesButKeepTheirClocks(t *testing.T) {
 	first := laraveltest.New(t, flights("sqlite::memory:"), laraveltest.RefreshDatabase)
 	second := laraveltest.New(t, flights("sqlite::memory:"), laraveltest.RefreshDatabase)
 
-	if first.Faker() != second.Faker() {
-		t.Fatal("two clients of one test have different fakers, so Unique values could repeat between them")
+	// Each client's faker counts from its own application's clock...
+	second.TravelTo(time.Date(2030, time.January, 1, 9, 0, 0, 0, time.UTC))
+	if year := second.Faker().Now().Year(); year != 2030 {
+		t.Errorf("the second client's faker says it's %d after the client traveled to 2030", year)
 	}
+	if year := first.Faker().Now().Year(); year == 2030 {
+		t.Error("the first client's faker traveled with the second client")
+	}
+
+	// ...but the clients draw from one stream, so values don't repeat.
 	words := map[string]bool{}
 	for range 50 {
 		words[first.Make(flightFactory).Name] = true
