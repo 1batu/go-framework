@@ -440,24 +440,14 @@ func Show(r *web.Request) *web.Response {
 
 When one request fails, `task.Run` ends the other function's context, so a request that's still waiting stops early rather than finishing for nothing. `task.Run` then returns the failed request's error.
 
-When you send many requests, you may want to limit how many run at once, so you don't flood the API. Give each function a slot in a buffered channel. In this example, at most five requests run at the same time, and each response lands at its organization's index in `responses`:
+When you send many requests, you may want to limit how many run at once, so you don't flood the API. [`task.Map`](tasks.md#limiting-how-many-run-at-once) calls a function for each item, with at most the number you give it running at the same time, and returns the results in the order of the items. In this example, at most five requests run at the same time:
 
 ```go
 orgs := []string{"laravel", "golang", "kubernetes"}
-responses := make([]*httpclient.Response, len(orgs))
-slots := make(chan struct{}, 5)
-
-requests := make([]func(ctx context.Context) error, len(orgs))
-for i, org := range orgs {
-	requests[i] = func(ctx context.Context) (err error) {
-		slots <- struct{}{}
-		defer func() { <-slots }()
-
-		responses[i], err = httpclient.URLParameters("org", org).Get(ctx, "https://api.github.com/orgs/{org}")
-		return err
-	}
-}
-if err := task.Run(r, requests...); err != nil {
+responses, err := task.Map(r, orgs, 5, func(ctx context.Context, org string) (*httpclient.Response, error) {
+	return httpclient.URLParameters("org", org).Get(ctx, "https://api.github.com/orgs/{org}")
+})
+if err != nil {
 	return web.Fail(err)
 }
 ```

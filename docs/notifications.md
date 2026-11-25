@@ -289,7 +289,7 @@ r.Background(func(ctx context.Context) error {
 })
 ```
 
-Laravel reports a failed send. However, Laravel doesn't retry a notification sent in the background, and a crash loses it. A [queued notification](#queueing-notifications) has neither problem.
+Inside a [transaction](database.md#transactions), the send starts once the transaction commits, and a rollback discards it. Laravel reports a failed send. However, Laravel doesn't retry a notification sent in the background, and a crash loses it. A [queued notification](#queueing-notifications) has neither problem.
 
 <a name="on-demand-notifications"></a>
 ### On-demand notifications

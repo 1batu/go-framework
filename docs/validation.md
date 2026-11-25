@@ -932,12 +932,12 @@ type UpdatePassword struct {
 func (UpdatePassword) Rules() validation.Rules {
 	return validation.Rules{
 		"current_password": {rule.Required, auth.CurrentPassword},
-		"password":         {rule.Required, rule.Min(8), rule.Max(72), rule.Confirmed},
+		"password":         {rule.Required, rule.Min(8), hash.Password, rule.Confirmed},
 	}
 }
 ```
 
-The rule fails with "The password is incorrect." for a wrong password and for a guest. It reads the user from the session or a [request guard](authentication.md#authenticating-requests-without-a-session), so it works on routes that run either.
+The rule fails with "The password is incorrect." for a wrong password and for a guest. The [`hash.Password`](hashing.md#password-length) rule keeps the new password within the 72 bytes that bcrypt hashes. It reads the user from the session or a [request guard](authentication.md#authenticating-requests-without-a-session), so it works on routes that run either.
 
 <a name="conditional-rules"></a>
 ## Conditional rules

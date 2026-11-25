@@ -221,7 +221,7 @@ r.Background(func(ctx context.Context) error {
 })
 ```
 
-Because nobody waits for the listeners, Laravel reports their errors. The server waits for background work when it [shuts down](lifecycle.md#shutting-down), but nothing stores the event, so a crash loses it, and nothing retries a failed listener. For work that must happen, use a queued listener.
+Inside a [transaction](#database-transactions), the background work starts once the transaction commits, and a rollback discards it. Because nobody waits for the listeners, Laravel reports their errors. The server waits for background work when it [shuts down](lifecycle.md#shutting-down), but nothing stores the event, so a crash loses it, and nothing retries a failed listener. For work that must happen, use a queued listener.
 
 <a name="database-transactions"></a>
 ## Database transactions

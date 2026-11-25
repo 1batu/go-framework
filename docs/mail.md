@@ -544,7 +544,7 @@ r.Background(func(ctx context.Context) error {
 return web.Back()
 ```
 
-Laravel reports a failed send, and the server waits for background sends to finish when it shuts down. However, Laravel doesn't retry a failed background send, and a crash loses the email. A queued email has neither problem, so use `Queue` for email that must arrive.
+Inside a [transaction](database.md#transactions), the send starts once the transaction commits, and a rollback discards it. Laravel reports a failed send, and the server waits for background sends to finish when it shuts down. However, Laravel doesn't retry a failed background send, and a crash loses the email. A queued email has neither problem, so use `Queue` for email that must arrive.
 
 <a name="sending-after-a-commit"></a>
 ### Sending after a commit
