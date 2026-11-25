@@ -5,46 +5,44 @@
     - [Clusters](#clusters)
 - [Running commands](#running-commands)
     - [Choosing a connection](#choosing-a-connection)
-    - [Commands and jobs](#commands-and-jobs)
+    - [Other commands and return types](#other-commands-and-return-types)
 - [Pipelines and transactions](#pipelines-and-transactions)
     - [Lua scripts](#lua-scripts)
 - [Pub / Sub](#pubsub)
 - [Blocking commands](#blocking-commands)
 - [Lost connections](#lost-connections)
 - [Adding connections at runtime](#adding-connections-at-runtime)
-- [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
 
-Once your application runs on more than one server, a value that every request reads and writes, such as a post's view count, has to live somewhere every server can reach. [Redis](https://redis.io) is an open source, in-memory key-value store. Its keys hold strings, hashes, lists, sets, and sorted sets, so Redis is a good fit for shared counters, leaderboards, and locks.
+[Redis](https://redis.io) is an open source, in-memory key-value store that supports strings, hashes, lists, sets, and sorted sets, making it a great fit for shared counters, leaderboards, and distributed locks across multiple application servers. Laravel provides named Redis connections, configured similarly to [database connections](database.md), and gives you a [go-redis](https://redis.uptrace.dev) client for each one.
 
-Laravel gives you a [go-redis](https://redis.uptrace.dev) client for each Redis connection you configure. For example, a handler may ask for the `default` connection's client and call `Incr` on it to count a view. The client runs every Redis command, pipeline, script, and subscription. The same connections also let the [cache](cache.md#the-redis-store), [sessions](session.md#redis-sessions), and [queues](queues.md#redis) keep their data in Redis.
+The client runs every Redis command, pipeline, script, and subscription. The same connections also let the [cache](cache.md#the-redis-store), [sessions](session.md#redis-sessions), and [queues](queues.md#redis) store their data in Redis.
 
 <a name="connections"></a>
 ## Configuration
 
-Your application's Redis connections live in `cfg.Redis.Connections`, and work with Valkey too, including Laravel Valkey on [Laravel Cloud](https://laravel.com/cloud). New applications have two connections: `default`, which most of your code uses, and `cache`, which the cache store uses. Both connections read `REDIS_URL`, so the defaults suit a local Redis server. Laravel waits for a connection's first command before it connects, so an application that doesn't use Redis never connects:
+Your application's Redis settings live in `cfg.Redis.Connections`, which also works with Valkey, including managed Laravel Valkey on [Laravel Cloud](https://laravel.com/cloud). New applications have two connections: `default`, which most code uses, and `cache`, which the cache store uses. Both read the same environment variables, with defaults preconfigured for a local Redis server:
 
-| Connection | Server | Database, when the URL doesn't name one |
+| Connection | URL | Default database |
 | --- | --- | --- |
 | `default` | `REDIS_URL`, or `redis://127.0.0.1:6379` | `REDIS_DB`, or 0 |
 | `cache` | `REDIS_URL`, or `redis://127.0.0.1:6379` | `REDIS_CACHE_DB`, or 1 |
 
-The cache uses its own database, so clearing the cache doesn't erase your application's data. A database in the URL, such as the `2` in `redis://redis.internal:6379/2`, applies to both connections instead, so leave the database out of the URL unless you want both connections to share one database.
+The cache uses its own database, so clearing the cache doesn't erase your application's data. A database in the URL, such as the `2` in `redis://redis.internal:6379/2`, applies to both connections instead, so leave it out unless you want them to share one.
 
-The URL also holds the scheme, the host, and any credentials. `redis://` connects over TCP, `rediss://` connects over TLS, and `unix:///run/redis.sock` connects over a Unix socket. Percent-encode characters such as `@` and `:` in a password, so `p@ss` becomes `p%40ss`:
+The URL also holds the scheme, the host, and any credentials. `redis://` connects over TCP, `rediss://` over TLS, and `unix:///run/redis.sock` over a Unix socket:
 
 ```ini
-REDIS_URL=rediss://app:p%40ss@redis.internal:6380
+REDIS_URL=rediss://app:secret@redis.internal:6380
 ```
 
-The URL's query may set the client's other options, such as `?read_timeout=10s&pool_size=20`. By default, a command waits up to 5 seconds for its reply, which suits most applications.
+Percent-encode the characters that mean something in a URL, such as `@`, `:`, `/`, and `#`, so the password `p@ss` becomes `p%40ss`.
 
-When you need a connection beyond `default` and `cache`, such as a separate server for reports, add it to `cfg.Redis.Connections` in your options' [`configure` function](configuration.md#changing-laravels-configuration), as you'd add a [second database](database.md#using-more-than-one-database). For example, this function adds a `reports` connection on database 2 of another server:
+When you need an additional Redis connection beyond `default` and `cache`, add it to `cfg.Redis.Connections` in your options' [`Configure` function](configuration.md#changing-laravels-configuration) in `bootstrap/app.go`. This one adds a `reports` connection on database 2:
 
 ```go
-// bootstrap/app.go
 func configure(cfg *config.Config, env *config.Env) {
 	cfg.Redis.Connections["reports"] = config.RedisConnection{
 		URL: env.String("REDIS_REPORTS_URL", "redis://reports.internal:6379"),
@@ -53,31 +51,28 @@ func configure(cfg *config.Config, env *config.Env) {
 }
 ```
 
+By default, connections use a 5-second connect timeout and a 5-second response timeout. You can override either in the URL's query, such as `?read_timeout=10s`, which also accepts the client's other options, such as `pool_size=20`.
+
 > [!WARNING]
-> Queue keys, such as `queues:{default}`, and the keys you store yourself have no application prefix. If your production and staging environments share a Redis server, give each environment its own databases with `REDIS_DB` and `REDIS_CACHE_DB`. Otherwise one environment's queue workers run the other environment's jobs.
+> Queue keys, such as `queues:{default}`, and the keys you store yourself have no application prefix. If your production and staging environments share a Redis server, give each its own databases with `REDIS_DB` and `REDIS_CACHE_DB`. Otherwise one environment's queue workers run the other's jobs.
 
 <a name="clusters"></a>
 ### Clusters
 
-When one Redis server can't hold all your data, you may spread the data across a [Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/). List some of the cluster's nodes in the connection's `Cluster` field, in place of its `URL`, and the client discovers the other nodes. For example, this function keeps the cache in a cluster:
+If your application uses a [Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/), list one or more seed nodes in the connection's `Cluster` field, in place of its `URL`, and the client will discover the rest of the topology automatically:
 
 ```go
-// bootstrap/app.go
-func configure(cfg *config.Config, env *config.Env) {
-	cfg.Redis.Connections["cache"] = config.RedisConnection{
-		Cluster: []string{"redis://10.0.0.1:6379", "redis://10.0.0.2:6379"},
-	}
+cfg.Redis.Connections["sessions"] = config.RedisConnection{
+	Cluster: []string{"redis://10.0.0.1:6379", "redis://10.0.0.2:6379"},
 }
 ```
 
-The first node's credentials and query apply to every node. A cluster has only database 0, so a cluster connection that sets `DB` fails. Commands that touch several keys, and transactions, must keep their keys in one hash slot, so give related keys a hash tag, such as `{user:42}:name` and `{user:42}:email`. Laravel's [queue](queues.md#redis) keys already have a hash tag.
-
-`redis.Connection` returns a `redis.Client`, which runs the same commands on a single server and on a cluster. For a method that only a cluster has, such as `ForEachMaster`, assert the client to `*goredis.ClusterClient`.
+The first node's credentials and query apply to every node. Redis Cluster supports only database 0, so a cluster connection that sets `DB` fails. Multi-key commands and transactions require all involved keys to live in the same hash slot, so group related keys with a hash tag such as `{user:42}:name` and `{user:42}:email`.
 
 <a name="running-commands"></a>
 ## Running commands
 
-To run a Redis command, call `redis.Default` with a context. In a handler, pass the request as the context. `redis.Default` returns the `default` connection's client, which has a method for every Redis command. Each method also takes the context, and returns a command whose `Result` method waits for the reply. For example, this handler counts a post's views and returns the new count:
+Call `redis.Default` with a context to get your default connection's client, which has a method for every Redis command. In a handler, pass the request as the context. Each method takes the context too, and returns a command whose `Result` method waits for the reply. For example, this handler increments a post's view counter and returns the updated count:
 
 ```go
 package posts
@@ -104,9 +99,9 @@ func View(r *web.Request) *web.Response {
 }
 ```
 
-Every call returns the same client. The client keeps a pool of connections that every request shares, so you don't need to store the client or close it.
+Outside a request, such as in a [console command](console.md) or a [job](queues.md), pass the `ctx` that your `Run` or `Handle` method receives instead.
 
-Each command's reply has a Go type, such as `string` for `Get`, `int64` for `Incr`, and `[]string` for `LRange`. To read a reply as another type, call methods such as `Int`, `Bytes`, and `Bool` instead of `Result`. When a key has no value, `Get` returns the error `redis.Nil`, so check for `redis.Nil` when a missing key is expected. For example, this code falls back to a guest's name:
+Each command's reply has a Go type, such as `string` for `Get`, `[]string` for `LRange`, `int64` for `Incr`, and `map[string]string` for `HGetAll`. Looking up a missing list or hash returns an empty collection, but `Get` on a missing key returns the error `redis.Nil`, so check for it when a missing key is expected:
 
 ```go
 name, err := redis.Default(r).Get(r, "user:42:name").Result()
@@ -117,18 +112,77 @@ if errors.Is(err, redis.Nil) {
 }
 ```
 
-To make a key expire, pass a lifetime to `Set`, as in `Set(ctx, "report:42", data, 10*time.Minute)`, or call `Expire`. Redis stores strings, so encode structured values yourself, such as with `json.Marshal`. If you'd rather not encode values yourself, keep them in the [cache](cache.md), which encodes them for you.
+To expire a key automatically, pass a lifetime to `Set`, as in `Set(r, "report:42", data, 10*time.Minute)`, or call `Expire`. Pass `0` to `Set` to keep the key until you delete it.
 
-For a command the client has no method for, `Do` sends any command with its arguments:
+Because Redis values are stored as strings, encode structured values yourself when storing them. For example, these handlers store and retrieve a user's preferences as JSON:
 
 ```go
-info, err := redis.Default(r).Do(r, "CLIENT", "INFO").Text()
+package preferences
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+
+	"github.com/laravel/go-framework/redis"
+	"github.com/laravel/go-framework/web"
+)
+
+type Preferences struct {
+	Theme string `json:"theme"`
+}
+
+func Update(r *web.Request) *web.Response {
+	id, err := r.PathInt("user")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var preferences Preferences
+	if err := r.Bind(&preferences); err != nil {
+		return web.Fail(err)
+	}
+
+	data, err := json.Marshal(preferences)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := redis.Default(r).Set(r, fmt.Sprintf("user:%d:preferences", id), data, 0).Err(); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func Show(r *web.Request) *web.Response {
+	id, err := r.PathInt("user")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	data, err := redis.Default(r).Get(r, fmt.Sprintf("user:%d:preferences", id)).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return web.JSON(Preferences{Theme: "light"})
+	} else if err != nil {
+		return web.Fail(err)
+	}
+
+	var preferences Preferences
+	if err := json.Unmarshal(data, &preferences); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(preferences)
+}
 ```
+
+If you'd rather not encode values yourself, keep them in the [cache](cache.md), which encodes them for you.
 
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 
-When you've added a connection of your own, such as the `reports` connection from the [configuration](#connections) section, pass its name to `redis.Connection` to run commands on it. For example, this marks a report as done, and lets the report's status expire after an hour:
+Call `redis.Default` to access the default connection, or `redis.Connection` with a name to access another configured connection:
 
 ```go
 reports := redis.Connection(r, "reports")
@@ -141,49 +195,29 @@ if err := reports.Expire(r, "report:42", time.Hour).Err(); err != nil {
 }
 ```
 
-`redis.Connection(r, "default")` returns the same client as `redis.Default(r)`. Every call with the same name returns the same client, and `redis.Connection` panics for a name that `cfg.Redis.Connections` doesn't have.
+Every call with the same name returns the same client, which keeps a pool of connections that all requests share, so look clients up wherever you need them rather than storing them on structs, and don't close them. `redis.Connection` panics for a name that `cfg.Redis.Connections` doesn't have. Laravel waits until your first command to connect to Redis, so you won't see connection errors until a command actually runs.
 
-<a name="commands-and-jobs"></a>
-### Commands and jobs
+<a name="other-commands-and-return-types"></a>
+### Other commands and return types
 
-Code that runs outside a request, such as a [console command](console.md) or a [job](queues.md), passes the `ctx` it receives to `redis.Connection`, and gets the same clients that handlers get. For example, this command clears the trending posts:
+To decode a reply into a different type, such as raw bytes or a number, call a method such as `Bytes`, `Int`, or `Bool` in place of `Result`:
 
 ```go
-// commands/trending.go
-package commands
-
-import (
-	"context"
-
-	"github.com/laravel/go-framework/console"
-	"github.com/laravel/go-framework/redis"
-)
-
-// ResetTrending clears the trending posts.
-type ResetTrending struct{}
-
-func (*ResetTrending) Name() string        { return "posts:reset-trending" }
-func (*ResetTrending) Description() string { return "Clear the trending posts" }
-
-func (*ResetTrending) Run(ctx context.Context, c *console.Console) error {
-	return redis.Default(ctx).Del(ctx, "posts:trending").Err()
-}
+avatar, err := redis.Default(r).Get(r, "avatar:42").Bytes()
 ```
 
-A job's `Handle` method passes its own `ctx` to `redis.Default` too:
+For commands without a method on the client, pass the command and its arguments to `Do`, then read the reply with `Text`, `Int64`, `Slice`, or another of its methods:
 
 ```go
-func (j RecordView) Handle(ctx context.Context) error {
-	return redis.Default(ctx).ZIncrBy(ctx, "posts:trending", 1, strconv.FormatInt(j.PostID, 10)).Err()
-}
+info, err := redis.Default(r).Do(r, "CLIENT", "INFO").Text()
 ```
 
 <a name="pipelines-and-transactions"></a>
 ## Pipelines and transactions
 
-Sometimes you need to run hundreds of commands at once. Instead of waiting for a round trip to Redis for each command, `Pipelined` sends the commands together. Redis runs them in order, but other clients' commands may run between them.
+When you need to send many commands to Redis at once, use `Pipelined` to batch them into a single round trip instead of waiting for each command individually. Redis executes pipelined commands in order, though commands from other clients may interleave between them.
 
-A pipeline's function takes go-redis's `Pipeliner`, so import `github.com/redis/go-redis/v9`. Import the package as `goredis`, so the name doesn't clash with Laravel's `redis` package. For example, this command's `Run` method resets the view counts of a thousand posts:
+The pipeline's function receives go-redis's `Pipeliner`, so import `github.com/redis/go-redis/v9` as `goredis`, which keeps the name from clashing with Laravel's `redis` package. For example, this console command's `Run` method resets the view counters of a thousand posts:
 
 ```go
 import goredis "github.com/redis/go-redis/v9"
@@ -201,31 +235,30 @@ func (*ResetViews) Run(ctx context.Context, c *console.Console) error {
 }
 ```
 
-When no other client's command may run between yours, use `TxPipelined` instead. `TxPipelined` sends the commands in one `MULTI` and `EXEC` transaction, and each command holds its reply once `TxPipelined` returns. For example, this handler counts a user's visits and the total visits together:
+When your commands must execute atomically without other clients interleaving between them, use `TxPipelined` instead. It sends all commands in a single `MULTI` / `EXEC` block, and each command holds its reply once `TxPipelined` returns:
 
 ```go
-func Visit(r *web.Request) *web.Response {
-	var userVisits, totalVisits *goredis.IntCmd
-	_, err := redis.Default(r).TxPipelined(r, func(tx goredis.Pipeliner) error {
-		userVisits = tx.Incr(r, fmt.Sprintf("user:%d:visits", r.User[models.User]().ID))
-		totalVisits = tx.Incr(r, "visits")
+var userVisits, totalVisits *goredis.IntCmd
 
-		return nil
-	})
-	if err != nil {
-		return web.Fail(err)
-	}
+_, err := redis.Default(r).TxPipelined(r, func(tx goredis.Pipeliner) error {
+	userVisits = tx.Incr(r, "user_visits")
+	totalVisits = tx.Incr(r, "total_visits")
 
-	return web.JSON(map[string]int64{"yours": userVisits.Val(), "total": totalVisits.Val()})
+	return nil
+})
+if err != nil {
+	return web.Fail(err)
 }
+
+return web.JSON(map[string]int64{"user": userVisits.Val(), "total": totalVisits.Val()})
 ```
 
-Redis runs a transaction's commands only once it receives the whole transaction, so one command can't use an earlier command's result. When you need to decide what to do based on a value, use a Lua script instead.
+Because Redis executes every command in a transaction together after receiving the entire block, one command cannot inspect the result of an earlier command in the same transaction. Use a Lua script when you need conditional logic based on intermediate values.
 
 <a name="lua-scripts"></a>
 ### Lua scripts
 
-A Lua script runs as one atomic operation on the Redis server, and the script can read values and decide what to do next. Define the script once with `goredis.NewScript`, then run the script with its keys and arguments, which the script reads as `KEYS` and `ARGV`. For example, this script increments a counter, and increments a second counter once the first counter passes five:
+Lua scripts execute atomically on the Redis server while allowing you to read values and branch on the results. Define the script once with `goredis.NewScript`, then call its `Run` method with the client, the key names (exposed as `KEYS` in Lua), and any additional arguments (exposed as `ARGV`). For example, this script increments one counter and also increments a second counter once the first exceeds five:
 
 ```go
 var countVisit = goredis.NewScript(`
@@ -246,9 +279,13 @@ To learn more about writing Redis scripts, check out the [Redis Lua scripting do
 <a name="pubsub"></a>
 ## Pub / Sub
 
-Redis can pass messages from one process to any number of listening processes. For example, a handler may announce that an order shipped, and every process that listens on the `orders` channel receives the announcement. `Publish` sends a message as a string or bytes, so encode a struct of your own, such as `OrderShipped`, as JSON first:
+Redis Pub / Sub lets one process broadcast messages to any number of listening processes. For example, a handler may publish an event when an order ships so every process subscribed to the `orders` channel receives it. `Publish` sends a string or bytes, so encode a struct as JSON first:
 
 ```go
+type OrderShipped struct {
+	ID int64 `json:"id"`
+}
+
 message, err := json.Marshal(OrderShipped{ID: 42})
 if err != nil {
 	return web.Fail(err)
@@ -259,7 +296,7 @@ if err := redis.Default(r).Publish(r, "orders", message).Err(); err != nil {
 }
 ```
 
-`Subscribe` opens a separate connection and delivers the subscription's messages on a Go channel. A subscriber runs until you stop it, so subscribe from a console command, whose context ends when you press Ctrl+C:
+Calling `Subscribe` opens a dedicated connection and delivers incoming messages on a Go channel. Because a subscriber listens until stopped, run it inside a [console command](console.md), whose context ends when you press Ctrl+C:
 
 ```go
 func (*WatchOrders) Run(ctx context.Context, c *console.Console) error {
@@ -283,91 +320,53 @@ func (*WatchOrders) Run(ctx context.Context, c *console.Console) error {
 }
 ```
 
-To subscribe to several channels, pass each name, as in `Subscribe(ctx, "orders", "refunds")`. To subscribe to every channel that matches a pattern, call `PSubscribe(ctx, "users.*")`.
+Each message has these fields:
 
-If a subscription loses its connection, the client reconnects for you. Redis doesn't keep messages for disconnected subscribers, though, so a message published while the subscriber reconnects is lost. For messages that must arrive, use a [queue](queues.md) instead.
+| Field | Holds |
+| --- | --- |
+| `Channel` | The channel the message was published on |
+| `Pattern` | The pattern it matched for a pattern subscription, or an empty string |
+| `Payload` | The message as published, as a string |
+
+You may pass several names to subscribe to multiple channels at once, as in `Subscribe(ctx, "orders", "refunds")`, or call `PSubscribe(ctx, "users.*")` to subscribe to every channel matching a glob pattern. Closing the subscription unsubscribes and closes its connection.
+
+If a subscription loses its connection, the client reconnects for you. Because Redis does not buffer messages while a subscriber is disconnected, messages published during a reconnect are lost. For guaranteed delivery, use a [queue](queues.md) instead.
 
 <a name="blocking-commands"></a>
 ## Blocking commands
 
-A blocking command such as `BLPOP` waits until a value arrives. The command holds one of the client's pooled connections while it waits, so other requests' commands keep running on the other connections. For example, this call waits up to 5 seconds for an item on the `uploads` list. It returns the list's name and the item, or `redis.Nil` when the 5 seconds run out:
+A blocking command such as `BLPOP` waits until a value arrives. The command holds one of the client's pooled connections while it waits, so other requests keep running their commands on the pool's other connections, and you don't need to open a connection of your own.
+
+For example, this worker waits up to 5 seconds for an item on the `uploads` list, returning the list name and the item, or `redis.Nil` on timeout:
 
 ```go
 upload, err := redis.Default(ctx).BLPop(ctx, 5*time.Second, "uploads").Result()
 ```
 
-A blocking command waits for as long as you ask, even past the client's read timeout, and stops waiting when its context ends.
+A blocking command waits for as long as you ask, even past the client's response timeout, and stops waiting when its context ends.
 
 <a name="lost-connections"></a>
 ## Lost connections
 
-When Redis restarts or fails over, the client opens new connections for the commands that follow, so you don't need to reconnect yourself. The client retries a command whose connection fails up to three times, so a write that reached Redis just before the connection dropped may run twice. Where a double count would matter, prefer writes that are safe to repeat, such as `SET` over `INCR`.
+When Redis restarts or fails over, the client automatically opens fresh connections for the commands that follow. A command whose connection fails is retried up to three times, including writes, so a write that reached Redis before the connection dropped may run twice. Where a double count would matter, prefer writes that are safe to repeat, such as `SET` over `INCR`.
 
 <a name="adding-connections-at-runtime"></a>
 ## Adding connections at runtime
 
-Sometimes you won't know a connection's URL until your application runs, such as when each team in your application has its own Redis server, and you load the URL from your database. `redis.From` returns your application's connections, and `Add` adds a connection or replaces the connection with the same name:
+When a Redis connection's URL is not known until your application runs, such as a team's own server loaded from your database, you may add or replace connections with `Add` on `redis.From`. You can call it from handlers, console commands, or jobs:
 
 ```go
-redis.From(ctx).Add("reports", config.RedisConnection{URL: team.RedisURL})
+redis.From(ctx).Add("team:"+team.Slug, config.RedisConnection{URL: team.RedisURL})
 
-count, err := redis.Connection(ctx, "reports").DBSize(ctx).Result()
+keys, err := redis.Connection(ctx, "team:"+team.Slug).DBSize(ctx).Result()
 ```
 
-Later calls to `redis.Connection` use the new settings. A client you received earlier keeps talking to the old server until your application closes, and so do the cache and session stores, which Laravel connects when your application starts.
+Later calls to `redis.Connection` use the new settings. A client you received earlier keeps talking to the old server until your application closes, and so do the cache and session stores. Adding a connection with the settings it already has keeps the existing client, so you may add a team's connection on every request that needs it without opening a new pool each time. Give each server its own connection name, because reusing one name for different servers opens a new pool whenever the settings change.
 
-If you add a connection with the settings it already has, Laravel keeps the existing client. So you may add a team's connection in every request that needs it, without opening a new pool of connections each time. Give each server's connection its own name, such as `"team:" + team.Slug`, because reusing one name for different servers opens a new pool each time the settings change.
-
-To add a cluster, list its nodes in `Cluster`:
-
-```go
-redis.From(ctx).Add("warehouse:"+warehouse.Code, config.RedisConnection{Cluster: strings.Split(warehouse.RedisNodes, ",")})
-```
-
-Your application keeps each connection you add, and the connection's pool, until the application closes. When a team leaves, so that you no longer need its connection, remove the connection with `Remove`, which closes the connection's client:
+Because added connections stay in memory until removed, be sure to call `Remove` when retiring dynamic connections, such as after you delete a team. `Remove` closes the connection's client, and any command still running on it fails:
 
 ```go
 if err := redis.From(ctx).Remove("team:" + team.Slug); err != nil {
 	return err
 }
 ```
-
-A command that's still running on the removed client fails, so remove a connection once nothing uses it, such as after you delete the team.
-
-<a name="testing"></a>
-## Testing
-
-Tests that run Redis commands need a Redis server. Point the connection at a database that your application doesn't use, so a test may clear that database, and pass the configuration in the test's options. For example, this test clears database 15 and checks that a view is counted:
-
-```go
-// tests/feature/views_test.go
-package feature_test
-
-import (
-	"testing"
-
-	"github.com/laravel/go-framework/config"
-	"github.com/laravel/go-framework/laraveltest"
-	"github.com/laravel/go-framework/redis"
-
-	"app/bootstrap"
-)
-
-func TestAViewIsCounted(t *testing.T) {
-	cfg := laraveltest.Config()
-	cfg.Redis.Connections["default"] = config.RedisConnection{URL: "redis://127.0.0.1:6379", DB: 15}
-	options := bootstrap.Options()
-	options.Config = cfg
-
-	client := laraveltest.New(t, options)
-	ctx := client.Context()
-
-	if err := redis.Default(ctx).FlushDB(ctx).Err(); err != nil {
-		t.Fatal(err)
-	}
-
-	client.Post("/posts/42/views", nil).AssertOK().AssertSee("1")
-}
-```
-
-When the test ends, `laraveltest.New` closes the application, which also closes its Redis clients.
