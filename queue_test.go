@@ -1020,6 +1020,36 @@ func TestEveryJobOfAChainJoinsItsMessageGroup(t *testing.T) {
 	})
 }
 
+func TestADeduplicationIDNamesOneJob(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		ctx, key := client.Context(), noteKey(t)
+		dedup := queue.DeduplicationID("import-7")
+
+		_, err := dedup.Bulk(ctx, noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"})
+		if err == nil || !strings.Contains(err.Error(), "dispatch each job with an ID of its own") {
+			t.Errorf("Bulk returned %v, want an error, since a FIFO queue keeps only the first job with the ID", err)
+		}
+		_, err = dedup.Batch(noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}).Dispatch(ctx)
+		if err == nil || !strings.Contains(err.Error(), "dispatch each job with an ID of its own") {
+			t.Errorf("the batch's Dispatch returned %v, want an error", err)
+		}
+		_, err = dedup.Chain(queue.NewBatch(noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}), noteJob{Key: key, Note: "c"}).Dispatch(ctx)
+		if err == nil || !strings.Contains(err.Error(), "dispatch each job with an ID of its own") {
+			t.Errorf("the chain's Dispatch returned %v, want an error, since its first step is a batch of two", err)
+		}
+		if got := queuedGroups(t, conn); len(got) > 0 {
+			t.Errorf("the jobs were pushed as %q, want none pushed", got)
+		}
+
+		if _, err := dedup.Bulk(ctx, noteJob{Key: key, Note: "alone"}); err != nil {
+			t.Errorf("Bulk of one job returned %v, want it pushed with the ID", err)
+		}
+		if got, want := queuedGroups(t, conn), []string{"/import-7"}; !slices.Equal(got, want) {
+			t.Errorf("the job was pushed as %q, want %q", got, want)
+		}
+	})
+}
+
 func TestAChainContinuesOnTheWorker(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		key := noteKey(t)
