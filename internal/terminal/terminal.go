@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -152,6 +153,21 @@ func Marked(marker, message string) string {
 	return b.String()
 }
 
+// escapes matches terminal escape sequences: CSI sequences such as colors,
+// and OSC sequences such as links and titles.
+var escapes = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?`)
+
+// StripEscapes returns text without its terminal escape sequences.
+func StripEscapes(text string) string {
+	return escapes.ReplaceAllString(text, "")
+}
+
+// Width returns how many columns text takes on a terminal, leaving out
+// its escape sequences.
+func Width(text string) int {
+	return utf8.RuneCountInString(StripEscapes(text))
+}
+
 // A Column is one column of a table: its header, and the tone of its
 // cells.
 type Column struct {
@@ -164,17 +180,17 @@ const Default Tone = -1
 
 // Table returns rows as aligned columns two spaces apart, under muted
 // headers, each line ending in a newline. Each row has a cell for each
-// column.
+// column. A cell may be painted already, and lines up by the text it shows.
 func Table(columns []Column, rows [][]string, colors Colors) string {
 	headers := make([]string, len(columns))
 	widths := make([]int, len(columns))
 	for i, column := range columns {
 		headers[i] = column.Header
-		widths[i] = utf8.RuneCountInString(column.Header)
+		widths[i] = Width(column.Header)
 	}
 	for _, row := range rows {
 		for i, cell := range row {
-			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
+			widths[i] = max(widths[i], Width(cell))
 		}
 	}
 
@@ -183,7 +199,7 @@ func Table(columns []Column, rows [][]string, colors Colors) string {
 		var line strings.Builder
 		for i, cell := range cells {
 			if i > 0 {
-				line.WriteString(strings.Repeat(" ", widths[i-1]-utf8.RuneCountInString(cells[i-1])+2))
+				line.WriteString(strings.Repeat(" ", widths[i-1]-Width(cells[i-1])+2))
 			}
 			if t := tone(i); t != Default && cell != "" {
 				cell = t.Paint(cell, colors)

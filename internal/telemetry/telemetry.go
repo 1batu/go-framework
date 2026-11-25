@@ -4,6 +4,8 @@ package telemetry
 
 import (
 	"context"
+	"path"
+	"reflect"
 
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
@@ -81,4 +83,19 @@ func Method(method string) string {
 	}
 
 	return "_OTHER"
+}
+
+// Provider returns the name of the package that defines v's type, such as
+// resend for a *resend.Transport, for the span attribute that names the
+// service a driver talks to. A type without a package is its own name.
+func Provider(v any) string {
+	typ := reflect.TypeOf(v)
+	for typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	if typ.PkgPath() == "" {
+		return typ.String()
+	}
+
+	return path.Base(typ.PkgPath())
 }

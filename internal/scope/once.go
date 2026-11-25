@@ -9,14 +9,14 @@ import (
 
 type unitKey struct{}
 
-// computingKey carries the keys whose values the calls that led to ctx are
+// computingKey carries the values that the calls that led to ctx are
 // computing, innermost first.
 type computingKey struct{}
 
-// A computing is one key whose value is being computed, and the key whose
-// computation called it.
+// A computing is one value being computed, and the value whose computation
+// called it.
 type computing struct {
-	key    any
+	memo   *memo
 	parent *computing
 }
 
@@ -24,6 +24,10 @@ type computing struct {
 type unit struct {
 	mu     sync.Mutex
 	values map[any]*memo
+	// waits counts, for each value being computed, the waits of its calls
+	// for other values, so a wait that would close a cycle panics instead
+	// of hanging.
+	waits map[*memo]map[*memo]int
 }
 
 // A memo is one remembered value. done closes once value and err are set,
@@ -43,43 +47,101 @@ type memo struct {
 // forgotten, so the next call computes the value again. compute receives
 // ctx with key marked as computing, so it passes that ctx on. Once panics,
 // naming function, when ctx carries no unit of work, and when computing
-// key needs key's own value, which would wait for itself forever.
+// key needs key's own value, directly or through values that other
+// goroutines are computing, which would wait for itself forever.
 func Once(ctx context.Context, function string, key any, compute func(ctx context.Context) (any, error)) (any, error) {
 	u, ok := ctx.Value(unitKey{}).(*unit)
 	if !ok {
 		missing(function)
 	}
 	chain, _ := ctx.Value(computingKey{}).(*computing)
-	for c := chain; c != nil; c = c.parent {
-		if c.key == key {
-			panic(fmt.Sprintf("%s: the function calls itself with the same key while it computes the value, so it would wait for itself forever; compute the inner value with another function or key", function))
-		}
-	}
 
 	for {
 		u.mu.Lock()
 		m, found := u.values[key]
-		if !found {
+		switch {
+		case !found:
 			m = &memo{done: make(chan struct{})}
 			if u.values == nil {
 				u.values = map[any]*memo{}
 			}
 			u.values[key] = m
+		case !isDone(m) && u.cycles(m, chain):
+			u.mu.Unlock()
+			panic(fmt.Sprintf("%s: the function calls itself with the same key while it computes the value, directly or through another value it needs, so it would wait for itself forever; compute the inner value with another function or key", function))
+		default:
+			u.count(chain, m, 1)
 		}
 		u.mu.Unlock()
 
 		if !found {
-			u.compute(context.WithValue(ctx, computingKey{}, &computing{key, chain}), key, m, compute)
+			u.compute(context.WithValue(ctx, computingKey{}, &computing{m, chain}), key, m, compute)
 
 			return m.value, m.err
 		}
+
+		ended := false
 		select {
 		case <-m.done:
-			if !m.forgotten {
-				return m.value, m.err
-			}
 		case <-ctx.Done():
+			ended = true
+		}
+		u.mu.Lock()
+		u.count(chain, m, -1)
+		u.mu.Unlock()
+		switch {
+		case ended:
 			return nil, ctx.Err()
+		case !m.forgotten:
+			return m.value, m.err
+		}
+	}
+}
+
+func isDone(m *memo) bool {
+	select {
+	case <-m.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// cycles reports whether waiting for m from a call that computes chain's
+// values would wait forever: m is one of them, or m's computation waits,
+// through other values, for one of them. u.mu is held.
+func (u *unit) cycles(m *memo, chain *computing) bool {
+	for c := chain; c != nil; c = c.parent {
+		if c.memo == m {
+			return true
+		}
+	}
+	for waited := range u.waits[m] {
+		if u.cycles(waited, chain) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// count adds delta to the waits for m of each value that chain computes,
+// since each of them waits for m too. u.mu is held.
+func (u *unit) count(chain *computing, m *memo, delta int) {
+	for c := chain; c != nil; c = c.parent {
+		waits := u.waits[c.memo]
+		if waits == nil {
+			waits = map[*memo]int{}
+			if u.waits == nil {
+				u.waits = map[*memo]map[*memo]int{}
+			}
+			u.waits[c.memo] = waits
+		}
+		if waits[m] += delta; waits[m] == 0 {
+			delete(waits, m)
+		}
+		if len(waits) == 0 {
+			delete(u.waits, c.memo)
 		}
 	}
 }

@@ -312,9 +312,8 @@ type App struct {
 	// background is the work that Background and r.Background start.
 	background group
 
-	// tracer starts the spans of commands, or is nil when the application
-	// exports no traces. stopTracing exports the spans still waiting.
-	tracer      trace.Tracer
+	// stopTracing exports the spans still waiting, or is nil when the
+	// tracer provider has no Shutdown.
 	stopTracing func(ctx context.Context) error
 }
 
@@ -381,60 +380,11 @@ func New(options Options) (*App, error) {
 	}
 	proxies, proxiesErr := web.ParseProxies(m.Proxies...)
 
-	router := routing.New()
-	webRoutes, apiRoutes := slices.Clone(packages.web), slices.Clone(packages.api)
-	if options.Routes.Web != nil {
-		webRoutes = append(webRoutes, options.Routes.Web)
-	}
-	if options.Routes.API != nil {
-		apiRoutes = append(apiRoutes, options.Routes.API)
-	}
-	if len(webRoutes) > 0 {
-		group := router.Middleware(m.Web...)
-		for _, routes := range webRoutes {
-			routes(group, cfg)
-		}
-	}
-	if len(apiRoutes) > 0 {
-		prefix := "/" + strings.Trim(cmp.Or(options.Routes.APIPrefix, "/api"), "/")
-		api := router.Prefix(prefix).Middleware(m.API...).JSON()
-		for _, routes := range apiRoutes {
-			routes(api, cfg)
-		}
-		// A path under the prefix that matches no route is a JSON 404, as the
-		// errors of matched API routes are. A fallback of the app's own
-		// comes first.
-		api.Fallback(notFound)
-	}
-	if options.Routes.Bare != nil {
-		options.Routes.Bare(router, cfg)
-	}
-
-	channelRoutes := slices.Clone(packages.channels)
-	if options.Routes.Channels != nil {
-		channelRoutes = append(channelRoutes, options.Routes.Channels)
-	}
-	if len(channelRoutes) > 0 {
-		channels := &routing.Channels{}
-		for _, routes := range channelRoutes {
-			routes(channels)
-		}
-		router.Middleware(m.Web...).Post("/broadcasting/auth", channels.Authorize)
-	}
-	mountDisks(router, cfg.Filesystems)
-	if len(packages.workflows)+len(options.Workflows) > 0 {
-		workflow.Routes(router)
-	}
-
+	router := newRouter(cfg, m, packages, options)
 	public := cfg.App.PublicPath()
-	router.Static(public)
-	for namespace, files := range packages.assets {
-		router.Assets(namespace, files)
-	}
 
-	// Only the names of Laravel's commands are needed here.
-	builtIn := (&App{}).commands("")
-	ownCommands, commandsErr := checkCommands(packages.commands, options.Commands, builtIn)
+	// app has no commands of its own yet, so these are Laravel's.
+	ownCommands, commandsErr := checkCommands(packages.commands, options.Commands, app.commands(""))
 
 	health := options.Routes.Health
 	if health != "" {
@@ -442,7 +392,15 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, namedCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, workflow.Jobs(), packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	jobs := slices.Concat(
+		[]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}},
+		workflow.Jobs(),
+		packages.jobs,
+		options.Jobs,
+		queuedJobs(listeners),
+	)
+	built := base{cfg: cfg, logger: logger, db: conn, connections: connections, redis: redisConnections, cache: appCache, namedCache: namedCache}
+	jobQueue, queueErr := newQueue(built, app, jobs, packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
 	workflows, workflowsErr := newWorkflows(cfg, conn, connections, jobQueue, packages, options, logger)
 	namespaces := viewNamespaces(packages.views)
@@ -461,7 +419,36 @@ func New(options Options) (*App, error) {
 	}
 	ticks := slices.Concat(packages.ticks, options.Ticks)
 	ticksErr := checkTicks(ticks)
-	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), authguard.CheckPages(router.Lookup), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, workflowsErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	err := errors.Join(
+		ticksErr,
+		prepareErr,
+		loggerErr,
+		dbErr,
+		connectionsErr,
+		cacheConnErr,
+		cacheErr,
+		sessionConnErr,
+		sessionsErr,
+		proxiesErr,
+		routesErr,
+		hiddenByHealth(router, health),
+		authguard.CheckPages(router.Lookup),
+		commandsErr,
+		featureConnErr,
+		featuresErr,
+		broadcastErr,
+		storageErr,
+		viewsErr,
+		mailErr,
+		smsErr,
+		slackErr,
+		queueErr,
+		notifierErr,
+		listenersErr,
+		workflowsErr,
+		checkQueueConnections(cfg, jobQueue),
+	)
+	if err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
@@ -530,9 +517,6 @@ func New(options Options) (*App, error) {
 		return nil, err
 	}
 	if options.Services != nil {
-		if env == nil {
-			env = config.NewEnv(nil)
-		}
 		// The environment's problems before now stopped New above, so any
 		// problem now is a variable that the services read.
 		app.kernel.Services = append(app.kernel.Services, options.Services(env, app))
@@ -627,6 +611,25 @@ func ServicesOf[T any](ctx context.Context) T {
 	panic(fmt.Sprintf("laravel: the application has no services of type %s: build them in laravel.Options.Services, or install the package that registers them in laravel.Options.Packages", reflect.TypeFor[T]()))
 }
 
+// A base is what New builds first, for the services that it builds on
+// them: the configuration, the logger, the databases, Redis, and the
+// cache.
+type base struct {
+	cfg         *config.Config
+	logger      *slog.Logger
+	db          *db.DB
+	connections map[string]*db.DB
+	redis       *redis.Connections
+	cache       *cache.Cache
+	namedCache  func(name string) (*cache.Cache, error)
+}
+
+// connection returns the database that variable names, as storeConnection
+// does.
+func (b base) connection(variable, name string) (*db.DB, error) {
+	return storeConnection(b.db, b.connections, variable, name)
+}
+
 // errNoDatabase is the error of every query in an application without
 // DATABASE_URL.
 var errNoDatabase = errors.New("laravel: the application has no database: set DATABASE_URL, such as postgres://postgres@127.0.0.1/laravel")
@@ -681,25 +684,6 @@ func openConnections(cfg *config.Config, logger *slog.Logger, drivers []db.Drive
 	return connections, errors.Join(errs...)
 }
 
-// hiddenByHealth reports the routes that the health check answers in place
-// of, since it runs before routing.
-func hiddenByHealth(router *routing.Router, health string) error {
-	var hidden []error
-	for _, route := range router.Routes() {
-		methods := strings.Join(route.Methods, "|")
-		answersGet := methods == "" || slices.Contains(route.Methods, http.MethodGet) || slices.Contains(route.Methods, http.MethodHead)
-		if route.URI == health && answersGet {
-			hidden = append(hidden, fmt.Errorf("laravel: %s %s can't be reached, since the health check answers %s: give one of them another path", cmp.Or(methods, "ANY"), health, health))
-		}
-	}
-
-	return errors.Join(hidden...)
-}
-
-func notFound(*web.Request) *web.Response {
-	return web.Abort(http.StatusNotFound)
-}
-
 // Migrations returns the migrations of the application that options
 // describe: its own and those its packages add. Packages register to find
 // them, as they do in [New]. laraveltest.RefreshDatabase uses it to build
@@ -718,8 +702,10 @@ func Migrations(options Options) ([]db.Migration, error) {
 // error lists the environment's invalid variables, which keep their
 // defaults, and every package that failed to register.
 func prepare(options Options, root string) (*config.Config, *config.Env, *Registrar, error) {
+	// The environment is read only when something reads it: Laravel for a
+	// configuration of its own, and the options that receive it.
 	env := options.Env
-	if env == nil && (options.Config == nil || len(options.Packages) > 0 || options.Services != nil || options.Configure != nil) {
+	if env == nil && (options.Config == nil || len(options.Packages) > 0 || options.Services != nil || options.Configure != nil || options.LogHandler != nil) {
 		env = config.ReadEnv(root)
 	}
 
@@ -850,96 +836,6 @@ func storeConnection(conn *db.DB, connections map[string]*db.DB, variable, name 
 	}
 
 	return conn, fmt.Errorf("laravel: %s is set to %q, which isn't a connection in config.Database.Connections", variable, name)
-}
-
-// cacheStore returns the cache with the application's own store, or else
-// the store CACHE_STORE names, which may be one of packages. A nil conn
-// means the application has no database.
-func cacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]cache.Store, own cache.Store) (*cache.Cache, error) {
-	if own != nil {
-		return cache.New(own, cfg.Cache.Prefix), nil
-	}
-	if cfg.Cache.Store != "failover" {
-		store, err := namedCacheStore(cfg, conn, redisConnections, packages, cfg.Cache.Store, "CACHE_STORE is set to")
-		return cache.New(store, cfg.Cache.Prefix), err
-	}
-
-	if len(cfg.Cache.FailoverStores) == 0 {
-		return nil, errors.New("laravel: CACHE_STORE is set to failover, but config.Cache.FailoverStores lists no stores")
-	}
-	var stores []cache.Store
-	var errs []error
-	for _, name := range cfg.Cache.FailoverStores {
-		store, err := namedCacheStore(cfg, conn, redisConnections, packages, name, "CACHE_FAILOVER_STORES lists")
-		stores = append(stores, store)
-		errs = append(errs, err)
-	}
-	if err := errors.Join(errs...); err != nil {
-		return nil, err
-	}
-
-	return cache.New(cache.NewFailoverStore(stores...), cfg.Cache.Prefix), nil
-}
-
-// namedCaches returns the function behind cache.Named. It opens each store
-// once, the first time it's named, and gives appCache for the store that
-// CACHE_STORE names, so both reach the same values.
-func namedCaches(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]cache.Store, appCache *cache.Cache) func(name string) (*cache.Cache, error) {
-	var mu sync.Mutex
-	opened := map[string]*cache.Cache{cfg.Cache.Store: appCache}
-
-	return func(name string) (*cache.Cache, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if c, ok := opened[name]; ok {
-			return c, nil
-		}
-		var c *cache.Cache
-		if name == "failover" {
-			failover := *cfg
-			failover.Cache.Store = name
-			var err error
-			if c, err = cacheStore(&failover, conn, redisConnections, packages, nil); err != nil {
-				return nil, err
-			}
-		} else {
-			store, err := namedCacheStore(cfg, conn, redisConnections, packages, name, "cache.Named is given")
-			if err != nil {
-				return nil, err
-			}
-			c = cache.New(store, cfg.Cache.Prefix)
-		}
-		opened[name] = c
-
-		return c, nil
-	}
-}
-
-// namedCacheStore returns the store called name. Setting says where the
-// name came from, such as "CACHE_STORE is set to", for the error.
-func namedCacheStore(cfg *config.Config, conn *db.DB, redisConnections *redis.Connections, packages map[string]cache.Store, name, setting string) (cache.Store, error) {
-	switch {
-	case packages[name] != nil:
-		return packages[name], nil
-	case name == "memory":
-		return cache.NewMemoryStore(), nil
-	case name == "database" && conn == nil:
-		return nil, fmt.Errorf("laravel: %s database, but the application has no database: set DATABASE_URL", setting)
-	case name == "database":
-		return cache.NewDatabaseStore(conn, cfg.Cache.Table, cfg.Cache.LockTable), nil
-	case name == "redis":
-		values, valuesErr := redisConnections.Client(cfg.Cache.RedisConnection)
-		locks, locksErr := redisConnections.Client(cfg.Cache.RedisLockConnection)
-		if err := errors.Join(valuesErr, locksErr); err != nil {
-			return nil, fmt.Errorf("laravel: %s redis, but REDIS_CACHE_CONNECTION or REDIS_CACHE_LOCK_CONNECTION can't be used: %w", setting, err)
-		}
-
-		return redis.NewCacheStore(values, locks), nil
-	case name == "discard":
-		return cache.DiscardStore{}, nil
-	default:
-		return nil, fmt.Errorf("laravel: %s %q, which isn't a cache store: use %s, or set Options.Cache to a store of your own", setting, name, storeNames([]string{"memory", "database", "redis", "failover", "discard"}, packages))
-	}
 }
 
 // newFeatures returns the application's features, in its own store or else

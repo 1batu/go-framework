@@ -157,7 +157,13 @@ func (c *Console) NewLine() { c.Line("") }
 func (c *Console) Linef(format string, args ...any) { c.Line(fmt.Sprintf(format, args...)) }
 
 // Table writes rows to standard output as aligned columns under the
-// headers. Each row has a cell for each header.
+// headers. Each row has a cell for each header. A cell that
+// [Console.Paint] colored lines up by the text it shows:
+//
+//	c.Table([]string{"Invoice", "Status"}, [][]string{
+//		{"1024", c.Paint(console.Success, "Paid")},
+//		{"1025", c.Paint(console.Warning, "Overdue")},
+//	})
 func (c *Console) Table(headers []string, rows [][]string) {
 	columns := make([]terminal.Column, len(headers))
 	for i, header := range headers {
@@ -165,6 +171,34 @@ func (c *Console) Table(headers []string, rows [][]string) {
 	}
 
 	c.above(func() { io.WriteString(c.Stdout(), terminal.Table(columns, rows, c.colors.stdout)) })
+}
+
+// A Tone is a role in a command's output, with one color that Laravel's
+// own commands use too, such as [Success] for the migrations that
+// migrate:status shows as ran.
+type Tone = terminal.Tone
+
+const (
+	// Info is neutral status, the color of [Console.Info]'s marker.
+	Info = terminal.Info
+	// Success is completed work, the color of [Console.Success]'s marker.
+	Success = terminal.Success
+	// Warning is work that needs attention, the color of [Console.Warn]'s
+	// marker.
+	Warning = terminal.Warning
+	// Error is failed work, the color of [Console.Error]'s marker.
+	Error = terminal.Error
+	// Accent is what the reader acts on, such as command names and options.
+	Accent = terminal.Accent
+	// Muted is supporting detail, such as table headers and durations.
+	Muted = terminal.Muted
+)
+
+// Paint returns text in the tone, as standard output shows it: colored on
+// a terminal, and unchanged otherwise. Pass the result to [Console.Line]
+// or [Console.Table], such as for a status that's colored by its value.
+func (c *Console) Paint(tone Tone, text string) string {
+	return tone.Paint(text, c.colors.stdout)
 }
 
 // Info writes a neutral message to standard output, marked with ●.

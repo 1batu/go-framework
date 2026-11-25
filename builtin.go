@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"flag"
-	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -273,15 +272,15 @@ func (a *App) listRoutes(c *console.Console, filter routeFilter, asJSON, withMid
 		label = func(name string, _ []string) string { return name }
 	}
 
-	columns := []terminal.Column{{Header: "Method", Tone: terminal.Accent}}
+	headers := []string{"Method"}
 	if domains {
-		columns = append(columns, terminal.Column{Header: "Domain", Tone: terminal.Default})
+		headers = append(headers, "Domain")
 	}
-	columns = append(columns, terminal.Column{Header: "URI", Tone: terminal.Default})
+	headers = append(headers, "URI")
 	if names {
-		columns = append(columns, terminal.Column{Header: "Name", Tone: terminal.Default})
+		headers = append(headers, "Name")
 	}
-	columns = append(columns, terminal.Column{Header: "Handler", Tone: terminal.Default})
+	headers = append(headers, "Handler")
 
 	var cells [][]string
 	for _, row := range rows {
@@ -290,7 +289,7 @@ func (a *App) listRoutes(c *console.Console, filter routeFilter, asJSON, withMid
 			methods = strings.Join(row.Methods, "|")
 		}
 
-		cell := []string{methods}
+		cell := []string{c.Paint(console.Accent, methods)}
 		if domains {
 			cell = append(cell, row.Domain)
 		}
@@ -303,16 +302,15 @@ func (a *App) listRoutes(c *console.Console, filter routeFilter, asJSON, withMid
 		// Each middleware gets a line of its own under the handler.
 		if withMiddleware {
 			for _, name := range row.Middleware {
-				line := make([]string, len(columns))
+				line := make([]string, len(headers))
 				line[len(line)-1] = "⇂ " + label(name, middleware)
 				cells = append(cells, line)
 			}
 		}
 	}
+	c.Table(headers, cells)
 
-	_, err := io.WriteString(c.Stdout(), terminal.Table(columns, cells, terminal.Detect(c.Stdout())))
-
-	return err
+	return nil
 }
 
 // closure matches the name Go gives a function literal, such as

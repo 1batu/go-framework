@@ -30,7 +30,8 @@ type onceKey[K comparable] struct {
 // that panics, or that fails because its ctx ended, isn't remembered. The
 // returned function panics when ctx doesn't carry the application, and
 // when fn needs its own value, such as by calling the returned function
-// with the ctx it received, since it would wait for itself forever.
+// with the ctx it received, or through another value that a goroutine is
+// computing at the same time, since it would wait for itself forever.
 func Once[T any](fn func(ctx context.Context) (T, error)) func(ctx context.Context) (T, error) {
 	id := new(onceID)
 

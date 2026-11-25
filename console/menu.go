@@ -183,7 +183,7 @@ func (c *Console) drawMenu(m *picker, p *prompt) {
 	if m.searchable {
 		lines[0] += " " + string(m.search)
 	}
-	column := visibleWidth(lines[0])
+	column := terminal.Width(lines[0])
 	if m.searchable && len(m.search) == 0 && p.placeholder != "" {
 		lines[0] += muted(p.placeholder)
 	}

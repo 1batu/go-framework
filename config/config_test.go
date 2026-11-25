@@ -15,6 +15,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/crypt"
+	"github.com/laravel/go-framework/lottery"
 )
 
 func TestDefault(t *testing.T) {
@@ -37,6 +38,7 @@ func TestDefault(t *testing.T) {
 		Session: config.Session{
 			Driver:   "cookie",
 			Table:    "sessions",
+			Lottery:  lottery.Odds(2, 100),
 			Lifetime: 2 * time.Hour,
 			Cookie:   "laravel_session",
 			Path:     "/",
@@ -94,7 +96,7 @@ func TestDefault(t *testing.T) {
 		Tracing: config.Tracing{Sampler: "parentbased_always_on", SamplerRatio: 1},
 	}
 
-	if diff := cmp.Diff(want, config.Default()); diff != "" {
+	if diff := cmp.Diff(want, config.Default(), cmp.AllowUnexported(lottery.Lottery{})); diff != "" {
 		t.Errorf("Default() mismatch (-want +got):\n%s", diff)
 	}
 }
@@ -241,6 +243,7 @@ func TestFromEnv(t *testing.T) {
 			Driver:        "file",
 			Connection:    "sessions",
 			Table:         "web_sessions",
+			Lottery:       lottery.Odds(2, 100),
 			Lifetime:      30 * time.Minute,
 			ExpireOnClose: true,
 			Encrypt:       true,
@@ -341,7 +344,7 @@ func TestFromEnv(t *testing.T) {
 		Tracing: config.Tracing{Sampler: "parentbased_always_on", SamplerRatio: 1},
 	}
 
-	if diff := cmp.Diff(want, config.FromEnv(env)); diff != "" {
+	if diff := cmp.Diff(want, config.FromEnv(env), cmp.AllowUnexported(lottery.Lottery{})); diff != "" {
 		t.Errorf("FromEnv() mismatch (-want +got):\n%s", diff)
 	}
 	if err := env.Err(); err != nil {
