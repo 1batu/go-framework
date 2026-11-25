@@ -372,6 +372,15 @@ func TestRules(t *testing.T) {
 			},
 		},
 		{
+			name:  "a field shows each message once",
+			rules: validation.Rules{"name": {rule.Max(3), rule.Max(3)}, "tags.*": {rule.Max(3)}, "tags.0": {rule.Max(3)}},
+			data:  map[string]any{"name": "Taylor", "tags": []any{"toolong"}},
+			want: map[string][]string{
+				"name":   {"The name field must not be greater than 3 characters."},
+				"tags.0": {"The tags.0 field must not be greater than 3 characters."},
+			},
+		},
+		{
 			name:  "accepted passes a checked box",
 			rules: validation.Rules{"agree": {rule.Accepted}},
 			data:  map[string]any{"agree": "on"},

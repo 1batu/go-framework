@@ -243,8 +243,12 @@ func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 			if err != nil {
 				return nil, err
 			}
-			if len(messages) > 0 {
-				failed[found.path] = append(failed[found.path], messages...)
+			for _, message := range messages {
+				// A field shows each message once, as in Laravel, even when
+				// two rules or two keys give it the same one.
+				if !slices.Contains(failed[found.path], message) {
+					failed[found.path] = append(failed[found.path], message)
+				}
 			}
 		}
 	}
