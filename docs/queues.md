@@ -193,6 +193,8 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
+A [chain](#job-chains) or [batch](#job-batches) dispatched with `OnGroup` puts every one of its jobs in the group.
+
 A FIFO queue drops a job whose deduplication ID matches the ID of another job from the last five minutes. Laravel gives each job a unique ID by default, so two dispatches of the same job both run. To keep a job from running twice, such as when a customer clicks the ship button twice, give it an ID of your own with `DeduplicationID`:
 
 ```go

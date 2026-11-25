@@ -434,9 +434,11 @@ func runSafely(ctx context.Context, fn func(ctx context.Context) error) (err err
 }
 
 // continueChain dispatches the next step of the job's chain, with the jobs
-// it added, and records its success in its batch.
+// it added, in the job's message group, and records its success in its
+// batch.
 func (q *Queue) continueChain(ctx context.Context, p *payload, a *Attempt) error {
 	rest := p.Chain
+	rest.Group = p.Group
 	var added []link
 	cancel := false
 	if a != nil {
@@ -461,7 +463,7 @@ func (q *Queue) continueChain(ctx context.Context, p *payload, a *Attempt) error
 			if l.Batch != nil {
 				return errors.New("queue: a batch can't hold another batch")
 			}
-			addedMembers = append(addedMembers, chain{Jobs: []link{l}, Connection: p.Chain.Connection, Queue: p.Chain.Queue})
+			addedMembers = append(addedMembers, chain{Jobs: []link{l}, Connection: p.Chain.Connection, Queue: p.Chain.Queue, Group: p.Group})
 		}
 		if len(addedMembers) > 0 {
 			ids := make([]string, len(addedMembers))

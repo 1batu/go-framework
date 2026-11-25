@@ -21,8 +21,9 @@ type Chain struct {
 }
 
 // Chain returns a chain of the jobs, in order, on q, as [NewChain] does on
-// the application's queue. The queue's connection and queue, when it names
-// them, apply to every job in the chain, and its delay to the first.
+// the application's queue. The queue's connection, queue, and message
+// group, when it names them, apply to every job in the chain, and its delay
+// and deduplication ID to the first.
 func (q *Queue) Chain(jobs ...any) *Chain {
 	return &Chain{q: q, steps: jobs}
 }
@@ -75,7 +76,7 @@ func (c *Chain) build(q *Queue) (chain, error) {
 	if err != nil {
 		return chain{}, err
 	}
-	built := chain{Jobs: links, Connection: q.connection, Queue: q.queue}
+	built := chain{Jobs: links, Connection: q.connection, Queue: q.queue, Group: q.group}
 	for _, callback := range c.catch {
 		e, err := q.encodeCallback(callback)
 		if err != nil {
@@ -146,13 +147,14 @@ func (q *Queue) dispatchChain(ctx context.Context, c chain, batch BatchID, delay
 
 	if first.Batch != nil {
 		spec := *first.Batch
+		spec.Group = cmp.Or(spec.Group, c.Group)
 		spec.Options.Next = &rest
 
 		return q.dispatchBatch(ctx, &spec)
 	}
 
 	p := q.payload(ctx, *first.Job)
-	p.Chain, p.Batch = rest, batch
+	p.Chain, p.Batch, p.Group = rest, batch, c.Group
 	options := q.options(first.Job.Job, first.Job.Data)
 	connection, queue := q.routeTo(c.Connection, cmp.Or(c.Queue, options.Queue))
 

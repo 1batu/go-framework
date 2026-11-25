@@ -251,9 +251,10 @@ func (q *Queue) delayAt(ctx context.Context) time.Duration {
 }
 
 // OnGroup returns a copy of the queue whose jobs join the message group
-// named group on an SQS queue. A FIFO queue runs a group's jobs one at a
-// time, in the order they were dispatched, and a standard queue shares
-// itself fairly between groups. Other drivers ignore the group.
+// named group on an SQS queue, including every job of a chain or batch it
+// dispatches. A FIFO queue runs a group's jobs one at a time, in the order
+// they were dispatched, and a standard queue shares itself fairly between
+// groups. Other drivers ignore the group.
 func (q *Queue) OnGroup(group string) *Queue {
 	copied := *q
 	copied.group = group
