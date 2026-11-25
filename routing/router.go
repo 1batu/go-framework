@@ -422,6 +422,7 @@ func (route *Route) info() web.Route {
 		Middleware: route.stack().Names(),
 		Standard:   route.raw,
 		Fields:     fields(route.uri),
+		JSON:       route.json,
 	}
 }
 

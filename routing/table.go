@@ -252,7 +252,7 @@ func (route *Route) pipeline() web.Handler {
 	info := route.info()
 
 	return func(r *web.Request) *web.Response {
-		r.SetRoute(info, route.json)
+		r.SetRoute(info)
 		r.SetLimits(override(r.Limits(), route.limits))
 		for _, h := range route.heads {
 			head.Merge(r, h)
@@ -382,7 +382,7 @@ func methodNotAllowed(r *web.Request, allowed []string, asJSON bool) *web.Respon
 		return web.NoContent().WithStatus(http.StatusOK).WithHeader("Allow", allow)
 	}
 
-	r.SetRoute(web.Route{}, asJSON)
+	r.SetRoute(web.Route{JSON: asJSON})
 
 	return web.Fail(&web.Error{Status: http.StatusMethodNotAllowed, Header: http.Header{"Allow": {allow}}})
 }

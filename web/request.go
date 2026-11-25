@@ -47,7 +47,6 @@ type state struct {
 	ip           string
 	secure       bool
 	route        Route
-	api          bool
 	limits       *Limits
 	input        input
 	cookies      []*http.Cookie
@@ -114,6 +113,9 @@ type Route struct {
 	// route's path writes it after a colon: {post:slug} maps post to slug.
 	// A parameter without one isn't listed.
 	Fields map[string]string
+	// JSON reports whether the route answers errors as JSON whatever the
+	// request accepts, as API routes do.
+	JSON bool
 }
 
 // Limits bound what a request may send. A limit below zero means no limit.
@@ -173,7 +175,8 @@ func (r *Request) Value(key any) any {
 }
 
 // Route returns the route that matched, or a zero Route in global middleware
-// and when none matched.
+// and when none matched. A path that only API routes answer, with another
+// method, has a Route with only JSON set.
 func (r *Request) Route() Route {
 	return r.state.route
 }
@@ -186,8 +189,8 @@ func (r *Request) RouteField(param string) string {
 }
 
 // SetRoute records the route that matched. The router calls it.
-func (r *Request) SetRoute(route Route, api bool) {
-	r.state.route, r.state.api = route, api
+func (r *Request) SetRoute(route Route) {
+	r.state.route = route
 }
 
 // RouteIs reports whether the matched route's name matches one of the
@@ -364,7 +367,7 @@ func (r *Request) IsPrefetch() bool {
 // API route, the request asks for JSON, or a script made it and accepts
 // anything.
 func (r *Request) ExpectsJSON() bool {
-	return r.state.api || r.WantsJSON() || r.IsAJAX() && r.acceptsAnything()
+	return r.state.route.JSON || r.WantsJSON() || r.IsAJAX() && r.acceptsAnything()
 }
 
 // WantsJSON reports whether JSON is the response type the request prefers.
