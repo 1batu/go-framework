@@ -529,9 +529,6 @@ func New(options Options) (*App, error) {
 		return nil, err
 	}
 	if options.Services != nil {
-		if env == nil {
-			env = config.NewEnv(nil)
-		}
 		// The environment's problems before now stopped New above, so any
 		// problem now is a variable that the services read.
 		app.kernel.Services = append(app.kernel.Services, options.Services(env, app))
@@ -717,8 +714,10 @@ func Migrations(options Options) ([]db.Migration, error) {
 // error lists the environment's invalid variables, which keep their
 // defaults, and every package that failed to register.
 func prepare(options Options, root string) (*config.Config, *config.Env, *Registrar, error) {
+	// The environment is read only when something reads it: Laravel for a
+	// configuration of its own, and the options that receive it.
 	env := options.Env
-	if env == nil && (options.Config == nil || len(options.Packages) > 0 || options.Services != nil || options.Configure != nil) {
+	if env == nil && (options.Config == nil || len(options.Packages) > 0 || options.Services != nil || options.Configure != nil || options.LogHandler != nil) {
 		env = config.ReadEnv(root)
 	}
 
