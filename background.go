@@ -22,8 +22,10 @@ import (
 //		return webhooks.PostPublished(ctx, post.ID)
 //	})
 //
-// The work's context keeps ctx's values, but not its cancellation or its
-// transaction, so the work carries on after the code that started it
+// In a transaction, the work starts once the outermost transaction
+// commits, so it reads what the transaction wrote, and a rollback discards
+// it. The work's context keeps ctx's values, but not its cancellation or
+// its transaction, so the work carries on after the code that started it
 // returns. The application logs the work's error, and recovers and logs a
 // panic.
 //

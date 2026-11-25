@@ -14,11 +14,12 @@ import (
 //		return webhooks.OrderShipped(ctx, order.ID)
 //	})
 //
-// The work starts at once. Its context keeps the request's values, such as
-// its ID for the log, but not its cancellation or its transaction, so the
-// work carries on once the response has been sent. Read what the work needs from the request
-// before you start it, since the request's body and uploads are gone once
-// the handler returns.
+// The work starts at once, or, in a transaction, once the outermost
+// transaction commits, and a rollback discards it. Its context keeps the
+// request's values, such as its ID for the log, but not its cancellation or
+// its transaction, so the work carries on once the response has been sent.
+// Read what the work needs from the request before you start it, since the
+// request's body and uploads are gone once the handler returns.
 //
 // An error the work returns is reported as a handler's is, and a panic is
 // recovered and reported. The server waits for the work when it shuts down,
@@ -29,8 +30,8 @@ func (r *Request) Background(work func(ctx context.Context) error) {
 	r.state.kernel.background(r.Context(), work, r.Report)
 }
 
-// background runs work in a goroutine, with ctx's values but not its
-// cancellation or its transaction, and passes the work's error, or its
+// background runs work in a goroutine, once ctx's transaction commits, with
+// ctx's values but not its cancellation or its transaction, and passes the work's error, or its
 // panic, to report, unless the shutdown deadline ended the work.
 func (k *Kernel) background(ctx context.Context, work func(ctx context.Context) error, report func(err error)) {
 	run := func(ctx context.Context) {
@@ -48,10 +49,20 @@ func (k *Kernel) background(ctx context.Context, work func(ctx context.Context) 
 		}
 	}
 
-	ctx = context.WithoutCancel(db.Outside(ctx))
-	if start := k.Background; start != nil {
-		start(ctx, run)
-	} else {
-		go run(ctx)
+	// In a transaction, the work starts once the outermost transaction
+	// commits, so it reads what the transaction wrote, and a rollback
+	// discards it.
+	err := db.AfterCommit(ctx, func(ctx context.Context) error {
+		ctx = context.WithoutCancel(ctx)
+		if start := k.Background; start != nil {
+			start(ctx, run)
+		} else {
+			go run(ctx)
+		}
+
+		return nil
+	})
+	if err != nil {
+		report(err)
 	}
 }

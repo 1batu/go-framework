@@ -311,7 +311,7 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
-Here `app/webhooks` stands for code of your own that calls another service. The work starts right away, in a goroutine of its own. Its `ctx` carries the application and the request's ID, but not the request's cancellation or an open transaction, so the work keeps running after the response is sent. Pass that `ctx` to the work, not `r`. Read what the work needs from the request before you start it, as the handler loads `order` here, because Laravel closes the request's body and removes its uploaded files once the handler returns.
+Here `app/webhooks` stands for code of your own that calls another service. The work starts right away, in a goroutine of its own. If you start it inside a [transaction](database.md#transactions), it starts once the transaction commits, so it sees the rows the transaction wrote, and a rollback discards it. Its `ctx` carries the application and the request's ID, but not the request's cancellation or an open transaction, so the work keeps running after the response is sent. Pass that `ctx` to the work, not `r`. Read what the work needs from the request before you start it, as the handler loads `order` here, because Laravel closes the request's body and removes its uploaded files once the handler returns.
 
 When the work returns an error, Laravel [reports](errors.md#reporting-errors) the error, as it reports a handler's. When the work panics, Laravel recovers and reports the panic, which would otherwise end the whole process. When the server [shuts down](lifecycle.md#shutting-down), it waits for background work, up to `SERVER_SHUTDOWN_TIMEOUT`, and cancels the context of any work still running at that deadline.
 

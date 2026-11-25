@@ -17,6 +17,8 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/console"
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/db/sqlite"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
 )
@@ -116,6 +118,74 @@ func TestBackgroundPanicsAreReported(t *testing.T) {
 
 	if log := logs.String(); !strings.Contains(log, "panic: the export broke") {
 		t.Errorf("the panic wasn't logged:\n%s", log)
+	}
+}
+
+func TestBackgroundWorkInATransactionStartsAfterTheCommit(t *testing.T) {
+	app, _ := backgroundApp(t, nil, func(options *Options) {
+		options.Drivers = []db.Driver{sqlite.Driver}
+		options.Config.Database.URL = "sqlite::memory:"
+	})
+	ctx := app.Context(t.Context())
+	if _, err := db.Exec(ctx, "create table orders (id integer primary key)"); err != nil {
+		t.Fatal(err)
+	}
+
+	var ran atomic.Int32
+	var counted atomic.Int64
+	started := make(chan struct{})
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		if _, err := db.Exec(ctx, "insert into orders (id) values (1)"); err != nil {
+			return err
+		}
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			Background(ctx, func(ctx context.Context) error {
+				close(started)
+				ran.Add(1)
+				count, err := db.Table("orders").Count(ctx)
+				counted.Store(int64(count))
+
+				return err
+			})
+
+			return nil
+		})
+
+		select {
+		case <-started:
+			t.Error("the work started before the outermost transaction committed")
+		case <-time.After(50 * time.Millisecond):
+		}
+
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.WaitBackground(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if ran.Load() != 1 || counted.Load() != 1 {
+		t.Errorf("the work ran %d times and counted %d orders, want once after the commit, seeing the committed order", ran.Load(), counted.Load())
+	}
+
+	rolledBack := errors.New("the card was declined")
+	err = db.Transaction(ctx, func(ctx context.Context) error {
+		Background(ctx, func(context.Context) error {
+			ran.Add(1)
+			return nil
+		})
+
+		return rolledBack
+	})
+	if !errors.Is(err, rolledBack) {
+		t.Fatal(err)
+	}
+	if err := app.WaitBackground(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if ran.Load() != 1 {
+		t.Error("the work of a rolled-back transaction ran")
 	}
 }
 

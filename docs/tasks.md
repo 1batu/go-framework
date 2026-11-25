@@ -168,7 +168,7 @@ r.Background(func(ctx context.Context) error {
 })
 ```
 
-Laravel reports the work's error or panic, and the server waits for the work when it shuts down, up to `SERVER_SHUTDOWN_TIMEOUT`. To learn more, check out the context guide's section on [background work](context.md#background-work).
+Inside a transaction, the work starts once the transaction commits, so a webhook never hears about an order that was rolled back. Laravel reports the work's error or panic, and the server waits for the work when it shuts down, up to `SERVER_SHUTDOWN_TIMEOUT`. To learn more, check out the context guide's section on [background work](context.md#background-work).
 
 > [!WARNING]
 > Background work isn't a [queue](queues.md). Nothing retries it, and a crash loses it. For work that must happen, such as charging a card or sending a receipt, dispatch a queued job instead.
