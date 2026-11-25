@@ -198,15 +198,17 @@ func (f Field) Empty() bool {
 
 // Items returns the fields inside a list or map field, in order.
 func (f Field) Items() []Field {
+	var typ reflect.Type
+	if f.typ != nil {
+		place, _ := walk(f.typ, "*")
+		typ = place.typ
+	}
+
 	keys := keysOf(f.Value)
 	items := make([]Field, len(keys))
 	for i, key := range keys {
 		value, _ := childOf(f.Value, key)
-		items[i] = Field{Path: f.Path + "." + key, Value: value, Present: true, pattern: f.pattern + ".*", stars: append(f.stars[:len(f.stars):len(f.stars)], key), scope: f.scope, run: f.run}
-		if f.typ != nil {
-			place, _ := walk(f.typ, "*")
-			items[i].typ = place.typ
-		}
+		items[i] = Field{Path: f.Path + "." + key, Value: value, Present: true, pattern: f.pattern + ".*", stars: append(f.stars[:len(f.stars):len(f.stars)], key), scope: f.scope, typ: typ, run: f.run}
 	}
 
 	return items
@@ -218,18 +220,14 @@ func (f Field) Items() []Field {
 // is items.2.cost. A rule of an OrderItem's own Rules method names its
 // fields, so from items.2.price, cost is items.2.cost.
 func (f Field) Other(path string) Field {
-	prefix, stars := "", f.stars
-	if f.scope != "" {
-		prefix = strings.Join(strings.Split(f.Path, ".")[:strings.Count(f.scope, ".")+1], ".")
-		stars = stars[min(strings.Count(f.scope, "*"), len(stars)):]
-	}
+	stars := f.stars[min(strings.Count(f.scope, "*"), len(f.stars)):]
 	segments := strings.Split(path, ".")
 	for i, segment := range segments {
 		if segment == "*" && len(stars) > 0 {
 			segments[i], stars = stars[0], stars[1:]
 		}
 	}
-	concrete := join(prefix, strings.Join(segments, "."))
+	concrete := join(f.base(), strings.Join(segments, "."))
 
 	other := Field{Path: concrete, pattern: join(f.scope, path), stars: f.stars, scope: f.scope, run: f.run}
 	if f.run != nil {
@@ -261,11 +259,24 @@ func (f Field) Name() string {
 		return f.Path
 	}
 
-	return strings.Join(strings.Split(f.Path, ".")[strings.Count(f.scope, ".")+1:], ".")
+	return strings.TrimPrefix(f.Path, f.base()+".")
+}
+
+// base returns the path of the struct whose Rules method checks the field,
+// such as items.2 for an OrderItem's rule at items.2.quantity, or "" for
+// the form's own rules.
+func (f Field) base() string {
+	if f.scope == "" {
+		return ""
+	}
+
+	return strings.Join(strings.Split(f.Path, ".")[:strings.Count(f.scope, ".")+1], ".")
 }
 
 // Repeated reports whether another field that the same rule key names holds
-// the same value, such as another items.*.sku for items.2.sku. Text and
+// the same value, such as another items.*.sku for items.2.sku. A key of a
+// nested struct's Rules method names the fields of the same struct, so a
+// track's artists.* compares only with that track's artists. Text and
 // numbers compare by how they read, so "1" and 1 repeat each other, and
 // lists and objects compare in full.
 func (f Field) Repeated() bool {
@@ -273,13 +284,17 @@ func (f Field) Repeated() bool {
 		return false
 	}
 
-	counts, ok := f.run.counts[f.pattern]
+	pattern := f.pattern
+	if f.scope != "" {
+		pattern = f.base() + strings.TrimPrefix(f.pattern, f.scope)
+	}
+	counts, ok := f.run.counts[pattern]
 	if !ok {
 		counts = map[string]int{}
-		for _, found := range expand(f.run.data, f.pattern) {
+		for _, found := range expand(f.run.data, pattern) {
 			counts[sameness(found.value)]++
 		}
-		f.run.counts[f.pattern] = counts
+		f.run.counts[pattern] = counts
 	}
 
 	return counts[sameness(f.Value)] > 1
@@ -303,7 +318,7 @@ func sameness(value any) string {
 func (f Field) Label() string {
 	var labels Labels
 	if f.run != nil {
-		labels = f.run.validator.Labels
+		labels = f.run.labels
 	}
 
 	return labels.of(f.Path)

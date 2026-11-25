@@ -1,5 +1,122 @@
 package validation
 
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+func (r *run) message(field Field, failure *Failure) string {
+	text, ok := r.messages.find(field.Path, failure.Rule)
+	if !ok {
+		text = cmp.Or(failure.Message, defaultMessage(failure.Rule, field.Kind()))
+	}
+
+	label := field.Label()
+	values := map[string]string{
+		"attribute": label,
+		"Attribute": upperFirst(label),
+		"ATTRIBUTE": strings.ToUpper(label),
+	}
+	if len(field.stars) > 0 {
+		first := field.stars[0]
+		if index, err := strconv.Atoi(first); err == nil {
+			values["index"], values["position"] = first, strconv.Itoa(index+1)
+		}
+	}
+	maps.Copy(values, failure.Replace)
+
+	// The longest placeholder goes first, so :values isn't read as :value.
+	// One pass replaces them all, so a value that holds a placeholder, such
+	// as a key named :values, stays as it is.
+	names := slices.SortedFunc(maps.Keys(values), func(a, b string) int {
+		return cmp.Or(len(b)-len(a), strings.Compare(a, b))
+	})
+	pairs := make([]string, 0, 2*len(names))
+	for _, name := range names {
+		pairs = append(pairs, ":"+name, values[name])
+	}
+
+	return strings.NewReplacer(pairs...).Replace(text)
+}
+
+func defaultMessage(rule string, kind Kind) string {
+	if text, ok := messages[rule+"."+kind.messageKey()]; ok {
+		return text
+	}
+	if text, ok := messages[rule]; ok {
+		return text
+	}
+
+	return "The :attribute field is invalid."
+}
+
+func upperFirst(text string) string {
+	for i := range text {
+		if i > 0 {
+			return strings.ToUpper(text[:i]) + text[i:]
+		}
+	}
+
+	return strings.ToUpper(text)
+}
+
+func (m Messages) find(path, rule string) (string, bool) {
+	if rule == "" {
+		return "", false
+	}
+	if text, ok := m[path+"."+rule]; ok {
+		return text, true
+	}
+	for _, key := range slices.Sorted(maps.Keys(m)) {
+		at := strings.LastIndex(key, ".")
+		if at > 0 && key[at+1:] == rule && matches(key[:at], path) {
+			return m[key], true
+		}
+	}
+	text, ok := m[rule]
+
+	return text, ok
+}
+
+// of returns the label of the field at path: its label, or else its path
+// in lowercase words, so last_name and lastName read "last name". A path
+// into a list, such as items.2.quantity, stays as it is, as in Laravel.
+func (l Labels) of(path string) string {
+	if label, ok := l[path]; ok {
+		return label
+	}
+	for _, pattern := range slices.Sorted(maps.Keys(l)) {
+		if matches(pattern, path) {
+			return l[pattern]
+		}
+	}
+	if slices.ContainsFunc(strings.Split(path, "."), isIndex) {
+		return path
+	}
+
+	var label strings.Builder
+	for i, r := range path {
+		if i > 0 && 'A' <= r && r <= 'Z' {
+			label.WriteByte(' ')
+		}
+		if r == '_' {
+			r = ' '
+		}
+		label.WriteRune(r)
+	}
+
+	return strings.ToLower(label.String())
+}
+
+func isIndex(segment string) bool {
+	_, err := strconv.ParseUint(segment, 10, 64)
+
+	return err == nil
+}
+
 // messages are the default messages, by rule, copied from the English
 // messages of Laravel's PHP framework. A size rule has one message for each
 // kind of field, such as max.string.

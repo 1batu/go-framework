@@ -12,8 +12,8 @@ import (
 	"github.com/laravel/go-framework/validation"
 )
 
-// A Scalar is a value that [In], [NotIn], [Contains], and [DoesntContain]
-// compare with: a string, a bool, or a number, or a type built on one, such
+// A Scalar is a value that rules such as [In] and [RequiredIf] compare a
+// field with: a string, a bool, or a number, or a type built on one, such
 // as an enum's. The values in one call share a type, so pass a []string
 // rather than a []any:
 //

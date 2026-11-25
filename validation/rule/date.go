@@ -110,23 +110,18 @@ func parseMoment(value any) (moment, bool) {
 // field's. A field that isn't a date or a timestamp fails, with the rule's
 // own message, as in Laravel.
 func dated(name, other string, passes func(order int) bool) validation.Rule {
-	return dateComparison{name: name, other: other, passes: passes}
-}
-
-type dateComparison struct {
-	name, other string
-	passes      func(order int) bool
-}
-
-func (d dateComparison) Validate(_ context.Context, f validation.Field) error {
-	o := f.Other(d.other)
-	value, ok := parseMoment(f.Value)
-	limit, otherOK := parseMoment(o.Value)
-	if ok && otherOK && limit.instant == value.instant && d.passes(value.t.Compare(limit.t)) {
-		return nil
+	return check{
+		name: name,
+		passes: func(f validation.Field) bool {
+			value, ok := parseMoment(f.Value)
+			limit, otherOK := parseMoment(f.Other(other).Value)
+			return ok && otherOK && limit.instant == value.instant && passes(value.t.Compare(limit.t))
+		},
+		replace: func(f validation.Field) map[string]string {
+			label := f.Other(other).Label()
+			return map[string]string{"date": label, "other": label}
+		},
 	}
-
-	return &validation.Failure{Rule: d.name, Replace: map[string]string{"date": o.Label(), "other": o.Label()}}
 }
 
 // today returns a rule that compares a field's date with today's.
