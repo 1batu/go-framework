@@ -476,7 +476,7 @@ func New(options Options) (*App, error) {
 		kernel: &web.Kernel{
 			Config:    cfg,
 			Handler:   handler.Through(m.Global...),
-			Errors:    options.Errors,
+			Errors:    packages.errors(options.Errors),
 			Head:      options.Head,
 			Logger:    logger,
 			Proxies:   proxies,

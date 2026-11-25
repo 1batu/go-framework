@@ -24,6 +24,7 @@ import (
 	"github.com/laravel/go-framework/schedule"
 	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/slack"
+	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/workflow"
 )
 
@@ -80,6 +81,7 @@ type Registrar struct {
 	featureStores map[string]feature.Store
 	logHandlers   []func(next slog.Handler) slog.Handler
 	viewFuncs     []func(ctx context.Context) template.FuncMap
+	errorHandlers []web.Errors
 
 	workflows      []any
 	workflowStores map[string]workflow.Store
@@ -335,6 +337,72 @@ func storeNames[S any](laravel []string, packages map[string]S) string {
 // packages receive the records first.
 func (r *Registrar) LogHandler(wrap func(next slog.Handler) slog.Handler) {
 	r.logHandlers = append(r.logHandlers, wrap)
+}
+
+// Errors customizes how the application reports and renders errors, as
+// [Options.Errors] does, such as to keep a card number out of old input or
+// to render a declined card as JSON:
+//
+//	app.Errors(web.Errors{
+//		Ignore:    func(err error) bool { return errors.Is(err, ErrCardDeclined) },
+//		DontFlash: []string{"card.number", "card.cvc"},
+//	})
+//
+// The application's own Errors apply after every package's: its Render
+// runs first, and a nil response falls back to each package's Render in
+// turn, while its Respond sees the response that the packages' Respond
+// returned. Every Report runs, an error that any Ignore matches isn't
+// reported, and every DontFlash field stays out of old input.
+func (r *Registrar) Errors(errs web.Errors) {
+	r.errorHandlers = append(r.errorHandlers, errs)
+}
+
+// errors returns the application's error handling, after the packages'.
+func (r *Registrar) errors(own web.Errors) web.Errors {
+	all := append(slices.Clone(r.errorHandlers), own)
+	if len(all) == 1 {
+		return own
+	}
+	// Render asks the application first, so it reads the list backwards.
+	slices.Reverse(all)
+
+	combined := web.Errors{
+		Ignore: func(err error) bool {
+			return slices.ContainsFunc(all, func(e web.Errors) bool { return e.Ignore != nil && e.Ignore(err) })
+		},
+		Report: func(ctx context.Context, err error) {
+			for _, e := range slices.Backward(all) {
+				if e.Report != nil {
+					e.Report(ctx, err)
+				}
+			}
+		},
+		Render: func(req *web.Request, err error) *web.Response {
+			for _, e := range all {
+				if e.Render != nil {
+					if res := e.Render(req, err); res != nil {
+						return res
+					}
+				}
+			}
+
+			return nil
+		},
+		Respond: func(req *web.Request, res *web.Response, err error) *web.Response {
+			for _, e := range slices.Backward(all) {
+				if e.Respond != nil {
+					res = e.Respond(req, res, err)
+				}
+			}
+
+			return res
+		},
+	}
+	for _, e := range all {
+		combined.DontFlash = append(combined.DontFlash, e.DontFlash...)
+	}
+
+	return combined
 }
 
 // ViewFuncs adds functions to every view, such as the application's and

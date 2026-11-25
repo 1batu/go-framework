@@ -19,6 +19,7 @@
     - [Rendering errors](#rendering-errors)
     - [Adjusting every error response](#adjusting-every-error-response)
     - [Keeping input out of old input](#keeping-input-out-of-old-input)
+    - [Errors from packages](#errors-from-packages)
 - [Testing errors](#testing-errors)
 
 <a name="introduction"></a>
@@ -444,6 +445,11 @@ Errors: web.Errors{
 ```
 
 When you flash input yourself with `WithInput` on a [redirect](responses.md#redirecting-with-flashed-session-data), Laravel leaves out the same fields.
+
+<a name="errors-from-packages"></a>
+### Errors from packages
+
+A [package](packages.md) you install may change error handling too, such as a billing package that keeps card numbers out of old input. Your application's `Errors` option applies after every package's, so your `Render` runs before a package's, and your `Respond` sees the response last. To learn how a package registers its error handling, check out the package development guide's section on [errors](packages.md#errors).
 
 <a name="testing-errors"></a>
 ## Testing errors

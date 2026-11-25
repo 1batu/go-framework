@@ -435,7 +435,25 @@ if err != nil {
 roles, err := c.MultiChoice(ctx, "Which roles?", []string{"admin", "editor", "viewer"}, console.Defaults("editor"))
 ```
 
-A default must be one of the choices. `console.Defaults` lists the choices that `MultiChoice` starts with picked, and `console.Required()` makes `MultiChoice` refuse an answer with no choices. For a long list, add `console.Searchable()`, so the person can filter the menu by typing.
+A default must be one of the choices. `console.Defaults` lists the choices that `MultiChoice` starts with picked, and `console.Required()` makes `MultiChoice` refuse an answer with no choices. For a long list, add `console.Searchable()`, so the person can filter the menu by typing. `console.Validate` checks the choice that the person picks, as it checks a typed answer.
+
+Sometimes the value your command needs isn't the text that the person should read, such as an environment constant of your own, or a record's ID beside its name. A plain list of strings would make you match the person's answer back to the value. Pass `console.Item` values to `console.Select` instead. Each item has the `Value` that `Select` returns, the `Label` the menu shows, and a `Hint` that appears dimmed beside the label:
+
+```go
+type Environment int
+
+const (
+	Production Environment = iota + 1
+	Staging
+)
+
+env, err := console.Select(ctx, c, "Which environment?", []console.Item[Environment]{
+	{Value: Production, Label: "Production", Hint: "Live customer traffic"},
+	{Value: Staging, Label: "Staging", Hint: "Testing environment"},
+}, console.Default(Staging))
+```
+
+`console.MultiSelect` does the same for several choices and returns their values. `console.Default`, `console.Defaults`, and the function you pass to `console.Validate` take the items' values, such as `Staging`, rather than their labels. Off a terminal, and in your tests, the answer is an item's label, such as `"Staging"`, or its number in the list.
 
 <a name="suggestions-and-multiline-answers"></a>
 ### Suggestions and multiline answers
@@ -770,7 +788,7 @@ client.Command("user:create",
 ).AssertSuccessful()
 ```
 
-The test fails when the command asks a question that the next answer isn't for, or never asks a question that you answered. Without any answers, each prompt takes its default, as with `-n`. Answer a prompt with suggestions as you'd answer any other prompt. Answer a multiline prompt with the lines joined by `\n`, and a `MultiChoice` with the choices separated by commas, such as `"admin, editor"`.
+The test fails when the command asks a question that the next answer isn't for, or never asks a question that you answered. Without any answers, each prompt takes its default, as with `-n`. Answer a prompt with suggestions as you'd answer any other prompt. Answer a multiline prompt with the lines joined by `\n`, and a `MultiChoice` with the choices separated by commas, such as `"admin, editor"`. Answer a `Select` or `MultiSelect` menu with the items' labels, such as `"Staging"`.
 
 To test a command that [handles signals](#handling-signals), send a signal with `laraveltest.Signal`. The command receives the signal as soon as it reads `c.Signals`, and the test fails if the command never reads the signal:
 

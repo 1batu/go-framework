@@ -259,6 +259,28 @@ func From(ctx context.Context) *Services {
 
 Here `app/billing` stands for a package of your own. `bootstrap/app.go` passes `New` to Laravel through `laravel.BuildServices`, and Laravel calls `New` once, while it builds your application. Every request shares the services that `New` built, so each service must be safe to use from several goroutines at once.
 
+When one service needs another, such as a checkout that charges cards through the billing client, build the first service in `New` and pass it to the second. When your code shouldn't depend on which provider it calls, such as a geocoder that uses Mapbox today and might use Google Maps later, give the field an interface type of your own. Switching providers then changes one line in `New`, and a test may set the field to a fake that implements the interface:
+
+```go
+type Services struct {
+	Billing  *billing.Client
+	Checkout *store.Checkout
+	Geocoder maps.Geocoder
+}
+
+func New(env *config.Env, app *laravel.App) Services {
+	payments := billing.NewClient(env.String("STRIPE_KEY", ""), env.String("BILLING_CURRENCY", "usd"))
+
+	return Services{
+		Billing:  payments,
+		Checkout: store.NewCheckout(payments),
+		Geocoder: maps.NewMapbox(env.String("MAPBOX_TOKEN", "")),
+	}
+}
+```
+
+Here `app/store` and `app/maps` stand for packages of your own, and `maps.Geocoder` is an interface with the methods your handlers call. A service is built once and shared, so its fields hold only what every request shares. Pass per-request values, such as the logged-in user or the request's tenant, to the service's methods as arguments, as in `services.From(r).Checkout.Pay(r, user, total)`.
+
 `From` returns the services of the application that a [context carries](context.md#the-application). A [handler](handlers.md#handlers-with-dependencies) or a middleware passes its request, and a [job](queues.md#services-in-jobs), a command, a listener, or a scheduled task passes the `ctx` it received:
 
 ```go

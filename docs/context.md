@@ -8,6 +8,7 @@
     - [Values for log lines and jobs](#values-for-log-lines-and-jobs)
     - [Hidden values](#hidden-values)
     - [Adding values of your own](#adding-values-of-your-own)
+- [Remembering a value with Once](#remembering-a-value-with-once)
 - [Passing the context on](#passing-the-context-on)
 - [When a request ends](#when-a-request-ends)
     - [Finding out why](#finding-out-why)
@@ -201,6 +202,40 @@ func FromContext(ctx context.Context) (models.Team, bool) {
 A handler behind the `Resolve` middleware calls `teams.FromContext(r)`, and so does any function the handler passes its context to.
 
 Use the context only for values that describe the whole request, such as the team. When only one function needs a value, pass the value as an argument. A function's signature can't show what the function reads from the context, so each value you add there is one more thing a caller has to know about.
+
+<a name="remembering-a-value-with-once"></a>
+## Remembering a value with Once
+
+Sometimes several parts of a request need the same value, such as a count of users that a middleware shares with every page and that the dashboard's handler shows too. Rather than run the query twice, wrap the function that loads the value with `laravel.Once`. The function then runs once per request, and later calls in the same request get the first call's result. Declare the wrapped function as a package variable, such as beside your models:
+
+```go
+package models
+
+import (
+	"context"
+
+	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/model"
+)
+
+var UserCount = laravel.Once(func(ctx context.Context) (int, error) {
+	return model.Query[User]().Count(ctx)
+})
+```
+
+A handler calls `models.UserCount(r)`, and a function it calls passes its `ctx`. The function runs once even when several goroutines ask at the same time, and [background work](#background-work) that the request starts shares the request's result. The result lasts only as long as the request, so the next request runs the function again. Each queued job attempt, command, and run of the scheduler remembers its own results in the same way, and so does each `client.Context()` in a test.
+
+`Once` remembers an error as it remembers a value, so a query that failed isn't run again during the same request. A call that panics, or that fails because its context ended, isn't remembered, and the next call runs the function again.
+
+When the function takes an argument, such as a user's ID, use `laravel.OnceFor`. It remembers a separate result for each argument, so `models.FindUser(ctx, 1)` twice in a request runs one query, and `models.FindUser(ctx, 2)` runs its own:
+
+```go
+var FindUser = laravel.OnceFor(func(ctx context.Context, id int64) (User, error) {
+	return model.Find[User](ctx, id)
+})
+```
+
+The argument must be a value Go can compare, such as an ID or a string, so pass `user.ID` rather than a whole `User`. Each caller gets the same value, so return a value the callers don't change, or copy it before changing it.
 
 <a name="passing-the-context-on"></a>
 ## Passing the context on

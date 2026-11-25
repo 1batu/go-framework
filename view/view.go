@@ -394,7 +394,7 @@ func viteTags(ctx context.Context, entries []string) (template.HTML, error) {
 	}
 
 	if _, hot := assets.HotURL(); hot && config.From(ctx).App.Debug {
-		tags += template.HTML(reload.Script(config.From(ctx).App.BasePath))
+		tags += template.HTML(reload.Script(config.From(ctx).App.BasePath, ""))
 	}
 
 	return tags, nil

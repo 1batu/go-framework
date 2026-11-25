@@ -15,6 +15,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"html"
 	"io/fs"
 	"path/filepath"
 	"time"
@@ -59,9 +60,15 @@ func viewsChanged(base string) time.Time {
 }
 
 // Script returns the script that reloads the page, with the version the
-// page renders at.
-func Script(base string) string {
-	return `<script type="module">
+// page renders at. A nonce that isn't empty goes in the script's nonce
+// attribute, so a Content Security Policy that names it allows the script.
+func Script(base, nonce string) string {
+	attributes := ""
+	if nonce != "" {
+		attributes = ` nonce="` + html.EscapeString(nonce) + `"`
+	}
+
+	return `<script type="module"` + attributes + `>
 if (!window.__laravelReload) {
     window.__laravelReload = true;
     let version = "` + Version(base) + `";

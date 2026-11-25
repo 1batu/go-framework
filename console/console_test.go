@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -72,6 +73,67 @@ func TestChoiceTakesANameOrANumber(t *testing.T) {
 	}
 	if !strings.HasPrefix(stderr.String(), "  1) production\n  2) staging\nWhich environment?   Choose one") {
 		t.Errorf("Choice printed %q", stderr.String())
+	}
+}
+
+type environment int
+
+const (
+	production environment = iota + 1
+	staging
+)
+
+var environments = []console.Item[environment]{
+	{Value: production, Label: "Production", Hint: "Live customer traffic"},
+	{Value: staging, Label: "Staging", Hint: "Testing environment"},
+}
+
+func TestSelectReturnsTheValueOfTheItemPicked(t *testing.T) {
+	c, _, stderr := answering("staging\n1\nStaging\n\n")
+	noProduction := console.Validate(func(env environment) error {
+		if env == production {
+			return errors.New("Use staging for this.")
+		}
+
+		return nil
+	})
+
+	env, err := console.Select(t.Context(), c, "Which environment?", environments, noProduction)
+	if err != nil || env != staging {
+		t.Errorf("Select returned %v, %v; want staging by its label, after a rejected value and a rejected pick", env, err)
+	}
+	env, err = console.Select(t.Context(), c, "Which environment?", environments, console.Default(production))
+	if err != nil || env != production {
+		t.Errorf("Select returned %v, %v; want the default", env, err)
+	}
+	want := "  1) Production  Live customer traffic\n  2) Staging  Testing environment\n" +
+		"Which environment?   Choose one of the options, by its name or its number.\n" +
+		"Which environment?   Use staging for this.\n"
+	if !strings.HasPrefix(stderr.String(), want) || !strings.Contains(stderr.String(), "Which environment? [Production]") {
+		t.Errorf("Select printed %q, want it to start with %q and show the default's label", stderr.String(), want)
+	}
+}
+
+func TestMultiSelectReturnsTheValuesPickedInTheItemsOrder(t *testing.T) {
+	c, _, _ := answering("Staging, 1\n\n")
+	both, err := console.MultiSelect(t.Context(), c, "Where?", environments)
+	if err != nil || !slices.Equal(both, []environment{production, staging}) {
+		t.Errorf("MultiSelect returned %v, %v; want both, in the items' order", both, err)
+	}
+	picked, err := console.MultiSelect(t.Context(), c, "Where?", environments, console.Defaults(staging))
+	if err != nil || !slices.Equal(picked, []environment{staging}) {
+		t.Errorf("MultiSelect returned %v, %v; want the default", picked, err)
+	}
+}
+
+func TestAnOptionOfTheWrongTypeIsAnError(t *testing.T) {
+	c := console.New(nil, &bytes.Buffer{}, &bytes.Buffer{})
+	if _, err := c.Choice(t.Context(), "Which environment?", []string{"production", "staging"}, console.Default(staging)); err == nil || !strings.Contains(err.Error(), "is a console_test.environment, but its answers are string") {
+		t.Errorf("Choice returned %v, want an error naming both types", err)
+	}
+	validate := console.Validate(func(n int) error { return nil })
+	if _, err := c.Ask(t.Context(), "How many?", console.Default("3"), validate); err == nil || !strings.Contains(err.Error(), "validates its answers as int, but they're string") {
+		t.Errorf("Ask returned %v, want an error naming both types", err)
 	}
 }
 

@@ -3,8 +3,10 @@ package laravel_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"html/template"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -528,5 +530,60 @@ func TestALogHandlerThatFailsStopsTheApplication(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "Options.LogHandler: the tracker's DSN isn't valid") {
 		t.Errorf("New returned %v, want the log handler's error", err)
+	}
+}
+
+var errCardDeclined = errors.New("the card was declined")
+
+func TestAPackagesErrorsApplyBeforeTheApplications(t *testing.T) {
+	var reports []string
+	billing := registerFunc(func(app *laravel.Registrar) {
+		app.Errors(web.Errors{
+			Ignore: func(err error) bool { return errors.Is(err, errCardDeclined) },
+			Report: func(ctx context.Context, err error) { reports = append(reports, "package") },
+			Render: func(r *web.Request, err error) *web.Response {
+				if errors.Is(err, errCardDeclined) {
+					return web.Text("declined by the package").WithStatus(http.StatusPaymentRequired)
+				}
+
+				return nil
+			},
+			Respond: func(r *web.Request, res *web.Response, err error) *web.Response {
+				return res.WithHeader("X-Handled-By", "package")
+			},
+		})
+	})
+	client := laraveltest.New(t, laravel.Options{
+		Packages: []laravel.Package{billing},
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Get("/checkout", func(r *web.Request) *web.Response { return web.Fail(errCardDeclined) })
+			route.Get("/renew", func(r *web.Request) *web.Response { return web.Fail(fmt.Errorf("renewing: %w", errCardDeclined)) })
+			route.Get("/broken", func(r *web.Request) *web.Response { return web.Fail(errors.New("broken")) })
+		}},
+		Errors: web.Errors{
+			Report: func(ctx context.Context, err error) { reports = append(reports, "application") },
+			Render: func(r *web.Request, err error) *web.Response {
+				if r.URL.Path == "/api/renew" {
+					return web.Text("declined by the application").WithStatus(http.StatusPaymentRequired)
+				}
+
+				return nil
+			},
+			Respond: func(r *web.Request, res *web.Response, err error) *web.Response {
+				return res.WithHeader("X-Handled-By", res.Header.Get("X-Handled-By")+", application")
+			},
+		},
+	})
+
+	client.Get("/api/checkout").
+		AssertStatus(http.StatusPaymentRequired).
+		AssertSee("declined by the package").
+		AssertHeader("X-Handled-By", "package, application").
+		AssertNothingReported()
+	client.Get("/api/renew").AssertSee("declined by the application")
+	client.Get("/api/broken").AssertStatus(http.StatusInternalServerError)
+
+	if want := []string{"package", "application"}; !slices.Equal(reports, want) {
+		t.Errorf("the report hooks ran %v, want %v for the one error that isn't ignored", reports, want)
 	}
 }

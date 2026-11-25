@@ -213,6 +213,15 @@ func TestMenusOnATerminal(t *testing.T) {
 		{"a search that filters the choices", []string{"bil", "\r"}, func(ctx context.Context, c *console.Console) (string, error) {
 			return c.Choice(ctx, "Which role?", roles, console.Searchable(), console.Placeholder("Type to search"))
 		}, "billing", "› Which role? Type to search"},
+		{"a choice that Validate rejects", []string{"\r", "\x1b[B", "\r"}, func(ctx context.Context, c *console.Console) (string, error) {
+			return c.Choice(ctx, "Which role?", roles, console.Validate(func(role string) error {
+				if role == "admin" {
+					return errors.New("Pick a role without full access.")
+				}
+
+				return nil
+			}))
+		}, "editor", "Pick a role without full access."},
 		{"several choices with the space bar", []string{" ", "\x1b[B", "\x1b[B", " ", "\r"}, func(ctx context.Context, c *console.Console) (string, error) {
 			picked, err := c.MultiChoice(ctx, "Which roles?", roles, console.Defaults("editor"))
 			return strings.Join(picked, ", "), err
@@ -238,6 +247,27 @@ func TestMenusOnATerminal(t *testing.T) {
 				t.Errorf("the terminal shows %q, want %q and then the answer", out, tt.showing)
 			}
 		})
+	}
+}
+
+func TestSelectShowsLabelsAndHintsOnATerminal(t *testing.T) {
+	s := openScreen(t)
+	c := console.New(s.tty, s.tty, s.tty)
+	go s.typeKeys("\x1b[B", "\r")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	type plan struct{ seats int }
+	answer, err := console.Select(ctx, c, "Which plan?", []console.Item[plan]{
+		{Value: plan{1}, Label: "Solo", Hint: "One seat"},
+		{Value: plan{10}, Label: "Team", Hint: "Ten seats"},
+	})
+	if err != nil || answer.seats != 10 {
+		t.Errorf("Select returned %v, %v; want the Team plan's value", answer, err)
+	}
+	out := s.output()
+	if !strings.Contains(out, "○ Solo  One seat") || !strings.HasSuffix(out, "› Which plan? Team\r\n\r\n") {
+		t.Errorf("the terminal shows %q, want each label with its hint, then the label picked", out)
 	}
 }
 
