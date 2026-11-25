@@ -63,6 +63,8 @@ func (c *Chain) Dispatch(ctx context.Context) (JobID, error) {
 	var id JobID
 	if first := built.Jobs[0]; first.Job != nil {
 		id = first.Job.ID
+	} else if err := q.deduplicates(len(first.Batch.Jobs)); err != nil {
+		return "", err
 	}
 
 	return id, db.AfterCommit(ctx, func(ctx context.Context) error {

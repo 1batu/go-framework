@@ -131,6 +131,9 @@ func (b *PendingBatch) AllowFailures() *PendingBatch {
 func (b *PendingBatch) Dispatch(ctx context.Context) (BatchID, error) {
 	q := b.q.in(ctx, "a queue.NewBatch dispatch")
 	spec, err := b.build(q)
+	if err == nil {
+		err = q.deduplicates(len(spec.Jobs))
+	}
 	if err != nil {
 		return "", err
 	}

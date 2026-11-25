@@ -203,6 +203,8 @@ _, err := queue.OnQueue("orders.fifo").
 	Dispatch(r, jobs.ShipOrder{OrderID: order.ID})
 ```
 
+The ID names one job. A chain dispatched with `DeduplicationID` gives it to its first job, and `Bulk` or a batch of more than one job fails, since the queue would keep only the first of them.
+
 A FIFO queue can't delay a job, so dispatch delayed jobs to a standard queue. Other drivers ignore `OnGroup` and `DeduplicationID`.
 
 <a name="large-payloads"></a>

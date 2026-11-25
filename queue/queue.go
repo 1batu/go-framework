@@ -266,11 +266,25 @@ func (q *Queue) OnGroup(group string) *Queue {
 // deduplication ID id on an SQS FIFO queue, which drops a job dispatched
 // with the same ID in the next five minutes. Without one, each job gets an
 // ID of its own. Other queues ignore it.
+//
+// The ID names one job: a chain's first job has it, and a bulk dispatch
+// or batch of more than one job fails, since a FIFO queue would keep only
+// the first of them.
 func (q *Queue) DeduplicationID(id string) *Queue {
 	copied := *q
 	copied.deduplicationID = id
 
 	return &copied
+}
+
+// deduplicates fails when q would give its deduplication ID to more than
+// one of the jobs it dispatches together.
+func (q *Queue) deduplicates(jobs int) error {
+	if q.deduplicationID == "" || jobs <= 1 {
+		return nil
+	}
+
+	return fmt.Errorf("queue: the deduplication ID %s would go to %d jobs, and a FIFO queue keeps only the first: dispatch each job with an ID of its own", q.deduplicationID, jobs)
 }
 
 // payload stores the job e, in the message group and with the
@@ -364,6 +378,9 @@ func (q *Queue) DispatchSync(ctx context.Context, job any) error {
 // pushed, the jobs before it may be on the queue. To track the jobs
 // together, use [Queue.Batch].
 func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
+	if err := q.deduplicates(len(jobs)); err != nil {
+		return nil, err
+	}
 	all := make([]routed, len(jobs))
 	ids := make([]JobID, len(jobs))
 	for i, job := range jobs {
