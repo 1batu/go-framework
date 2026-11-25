@@ -40,7 +40,7 @@ func diskResponse(disk *storage.Disk, file, kind, name string) *Response {
 	res := newResponse("", nil)
 	res.Header.Set("Content-Disposition", contentDisposition(kind, name))
 
-	res.pending = append(res.pending, func(r *Request, res *Response) error {
+	return res.Then(func(r *Request, res *Response) error {
 		opened, err := disk.ReadStream(r.Context(), file)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
 			return &Error{Status: http.StatusNotFound, Err: err}
@@ -61,6 +61,4 @@ func diskResponse(disk *storage.Disk, file, kind, name string) *Response {
 
 		return nil
 	})
-
-	return res
 }

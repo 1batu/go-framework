@@ -38,7 +38,7 @@ type Views interface {
 func View(name string, data any) *Response {
 	res := HTML("")
 	res.view = &viewRender{name: name, data: data}
-	res.pending = append(res.pending, func(r *Request, res *Response) error {
+	return res.Then(func(r *Request, res *Response) error {
 		ctx := r.viewContext()
 		if invalid := res.view.errors; invalid != nil {
 			ctx = viewrequest.WithErrors(ctx, cmp.Or(invalid.Bag, session.DefaultBag), invalid.Fields)
@@ -57,8 +57,6 @@ func View(name string, data any) *Response {
 
 		return err
 	})
-
-	return res
 }
 
 // Fragment makes a view response render only the view's {{define}} blocks
