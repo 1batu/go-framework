@@ -155,7 +155,7 @@ func (rs *resolver) props(ctx context.Context, props map[string]any, prefix stri
 		if err := prop.checkLive(path); err != nil {
 			return nil, err
 		}
-		if rs.reload != nil && !prop.always && !parentResolved && !rs.reload.wants(path) {
+		if rs.reload != nil && prop.load != loadAlways && !parentResolved && !rs.reload.wants(path) {
 			continue
 		}
 
@@ -223,13 +223,14 @@ func (rs *resolver) prop(ctx context.Context, prop Prop, path string, parentReso
 	return value, true, nil
 }
 
-// asProp returns value as a Prop, which has no behaviors for a plain value.
+// asProp returns value as a Prop. A plain value loads with the page and has
+// no other behaviors.
 func asProp(value any) Prop {
 	if prop, ok := value.(*Prop); ok {
 		return *prop
 	}
 
-	return Prop{value: value}
+	return Prop{value: value, load: loadEager}
 }
 
 // asFunc returns value as a Func when it's a function that takes a context
@@ -279,8 +280,8 @@ func asMap(value any) (map[string]any, bool) {
 // records what the client needs to know about it.
 func (rs *resolver) skipsFullVisit(prop Prop, path string) bool {
 	switch {
-	case prop.optional || prop.deferred:
-		if prop.deferred && !rs.alreadyLoaded(prop, path) {
+	case prop.load == loadOptional || prop.load == loadDeferred:
+		if prop.load == loadDeferred && !rs.alreadyLoaded(prop, path) {
 			rs.meta.DeferredProps[prop.group] = append(rs.meta.DeferredProps[prop.group], path)
 		}
 		rs.collect(prop, path)
@@ -354,7 +355,7 @@ func (rs *resolver) collectLive(prop Prop, path string, parentResolved bool) {
 	if prop.live == nil {
 		return
 	}
-	if rs.reload != nil && !prop.always && !parentResolved && !rs.reload.asksFor(path) {
+	if rs.reload != nil && prop.load != loadAlways && !parentResolved && !rs.reload.asksFor(path) {
 		return
 	}
 
