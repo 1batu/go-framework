@@ -9,7 +9,7 @@
 //			slog.InfoContext(ctx, "Order placed.", "order", e.OrderID)
 //			return nil
 //		}),
-//	}, nil)
+//	})
 //
 //	err := events.Dispatch(ctx, OrderPlaced{OrderID: 42})
 //
@@ -101,10 +101,6 @@ type Fake interface {
 // A Dispatcher runs the listeners of each event it dispatches. A nil
 // *Dispatcher dispatches every event to no listener.
 type Dispatcher struct {
-	*listeners
-}
-
-type listeners struct {
 	all  []Listener
 	fake fake.Slot[Fake]
 	// byType holds each event type's listeners, in registration order,
@@ -114,7 +110,7 @@ type listeners struct {
 
 // New returns a dispatcher with these listeners.
 func New(all []Listener) *Dispatcher {
-	return &Dispatcher{listeners: &listeners{all: all}}
+	return &Dispatcher{all: all}
 }
 
 // Fake makes f record the events it selects, in place of running their
@@ -260,18 +256,18 @@ func (d *Dispatcher) run(ctx context.Context, listeners []Listener, event any) e
 }
 
 // of returns the listeners of events of type t.
-func (l *listeners) of(t reflect.Type) []Listener {
-	if cached, ok := l.byType.Load(t); ok {
+func (d *Dispatcher) of(t reflect.Type) []Listener {
+	if cached, ok := d.byType.Load(t); ok {
 		return cached.([]Listener)
 	}
 
 	var matching []Listener
-	for _, listener := range l.all {
+	for _, listener := range d.all {
 		if listener.receives(t) {
 			matching = append(matching, listener)
 		}
 	}
-	l.byType.Store(t, matching)
+	d.byType.Store(t, matching)
 
 	return matching
 }
