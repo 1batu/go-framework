@@ -336,6 +336,9 @@ func throttledRoutes(route *routing.Router, _ *config.Config) {
 	route.Middleware(middleware.Throttle{Limit: minute, Bucket: "uploads"}).Get("/uploads", ok)
 	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(10), Bucket: "signups", Global: true}).Get("/signups", ok)
 	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(10), And: []rate.Limit{rate.PerHour(2)}}).Get("/exports", ok)
+	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(3), Bucket: "reports"}).Get("/reports/free", ok)
+	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(30), Bucket: "reports"}).Get("/reports/pro", ok)
+	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(5), By: "team:42"}).Get("/team", ok)
 	route.Middleware(middleware.Throttle{Limit: rate.PerMinute(10)}).Get("/invites", func(r *web.Request) *web.Response {
 		if _, err := rate.Attempt(r, "invites", rate.PerHour(1)); err != nil {
 			return web.Fail(err)
@@ -381,6 +384,28 @@ func TestAGlobalThrottleCountsEveryClientTogether(t *testing.T) {
 
 	client.GetJSON("/api/signups").AssertHeader("X-RateLimit-Remaining", "9")
 	from(client.Client, "203.0.113.7", "/api/signups").AssertHeader("X-RateLimit-Remaining", "8")
+}
+
+func TestABucketKeepsItsCountWhenItsLimitChanges(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: throttledRoutes}})
+
+	client.GetJSON("/api/reports/free").AssertOK()
+	client.GetJSON("/api/reports/free").AssertOK().AssertHeader("X-RateLimit-Remaining", "1")
+
+	// The client's plan grew tenfold, and the client had used two thirds
+	// of its limit, so it carries over as two thirds of the new limit
+	// rather than a count that starts again from zero.
+	res := client.GetJSON("/api/reports/pro").AssertOK()
+	if remaining := res.Header.Get("X-RateLimit-Remaining"); remaining == "29" {
+		t.Errorf("%s requests remain, as if the bucket started a new count when its limit changed", remaining)
+	}
+}
+
+func TestAThrottleByAKeyCountsEveryoneWithTheKeyTogether(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: throttledRoutes}})
+
+	client.GetJSON("/api/team").AssertHeader("X-RateLimit-Remaining", "4")
+	from(client.Client, "203.0.113.7", "/api/team").AssertHeader("X-RateLimit-Remaining", "3")
 }
 
 func TestARequestMustBeWithinEveryLimitOfAThrottle(t *testing.T) {

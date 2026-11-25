@@ -148,13 +148,15 @@ func Throttle(r *web.Request, next web.Next) *web.Response {
 
 	throttle := middleware.Throttle{
 		Limit:  rate.PerMinute(key.RequestsPerMinute),
-		Bucket: "api-key:" + key.ID,
-		Global: true,
+		Bucket: "api",
+		By:     "api-key:" + key.ID,
 	}
 
 	return throttle.Handle(r, next)
 }
 ```
+
+`By` chooses whose requests count together, in place of the user or IP address, and `Bucket` names what they're counted for. A bucket names its count without its limits, so when a key's plan changes, the share of the limit that the key has used carries over to the new limit.
 
 `apikeys.Throttle` is a plain function, so wrap it in `web.MiddlewareFunc` when you attach it to your routes:
 

@@ -34,11 +34,17 @@ type Throttle struct {
 	// them counts against none.
 	And []rate.Limit
 	// Bucket gives the routes a count of their own, apart from other
-	// routes with the same limits.
+	// routes with the same limits. A bucket alone names its count, so the
+	// count carries over when its limits change, such as when they come
+	// from a team's plan.
 	Bucket string
+	// By counts requests by this key in place of the user or IP address,
+	// such as "team:42" for every member of a team.
+	By string
 	// Global counts every client's requests together, rather than each
-	// client's on its own. Give a global throttle a Bucket too, so it
-	// doesn't share its count with another route's.
+	// client's on its own, and takes the place of By. Give a global
+	// throttle a Bucket too, so it doesn't share its count with another
+	// route's.
 	Global bool
 }
 
@@ -69,17 +75,21 @@ func (m Throttle) Handle(r *web.Request, next web.Next) *web.Response {
 // key names whose requests count together.
 func (m Throttle) key(r *web.Request, limit rate.Limit) string {
 	var key strings.Builder
-	key.WriteString("throttle:" + limit.String())
-	for _, more := range m.And {
-		key.WriteString(":" + more.String())
-	}
+	key.WriteString("throttle")
 	if m.Bucket != "" {
 		key.WriteString("|bucket:" + strconv.Quote(m.Bucket))
+	} else {
+		key.WriteString(":" + limit.String())
+		for _, more := range m.And {
+			key.WriteString(":" + more.String())
+		}
 	}
 	user := auth.ID(r)
 	switch {
 	case m.Global:
 		key.WriteString("|global")
+	case m.By != "":
+		key.WriteString("|by:" + strconv.Quote(m.By))
 	case user != "":
 		key.WriteString("|user:" + user)
 	default:
