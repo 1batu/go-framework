@@ -961,16 +961,26 @@ func TestABatchThatAllowsFailuresSucceedsOnceItsFailedJobsAreRetried(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
+		other := key + "/other"
+		otherID, err := q.Batch(noteJob{Key: other, Note: "c", Fail: 1}).AllowFailures().Then(batchNotes{Key: other}).Dispatch(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
 		if want := []string{"a", "failed: a failed", "b", "finally cancelled=false"}; !slices.Equal(noted(key), want) {
 			t.Errorf("noted %q, want b to run despite a's failure", noted(key))
 		}
 
-		client.Command("queue:retry-batch " + string(id)).AssertSuccessful().AssertOutputContains("1 failed job of batch")
+		client.Command("queue:retry-batch " + string(id) + " " + string(otherID)).AssertSuccessful().
+			AssertOutputContains("1 failed job of batch `" + string(id) + "` retried.").
+			AssertOutputContains("1 failed job of batch `" + string(otherID) + "` retried.")
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
 		got := noted(key)
 		if want := []string{"a", "then 2/2"}; !slices.Equal(got[4:], want) {
 			t.Errorf("noted %q after the retry, want then to run once the retry succeeds", got)
+		}
+		if got := noted(other); !slices.Contains(got, "then 1/1") {
+			t.Errorf("noted %q for the other batch, want its then once its retry succeeds", got)
 		}
 	})
 }

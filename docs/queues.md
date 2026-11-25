@@ -938,7 +938,7 @@ _, err := queue.NewBatch(
 	Dispatch(r)
 ```
 
-A batch that allows failures calls its `Catch` callbacks after its first failure, and calls its `Then` callbacks only once a retry of each failed job succeeds. To retry every failed job of a batch, pass the batch's ID to `queue:retry-batch`. A batch that doesn't allow failures was cancelled at its first failure, so it can't be retried this way:
+A batch that allows failures calls its `Catch` callbacks after its first failure, and calls its `Then` callbacks only once a retry of each failed job succeeds. To retry every failed job of a batch, pass the batch's ID to `queue:retry-batch`, which also takes several IDs at once. A batch that doesn't allow failures was cancelled at its first failure, so it can't be retried this way:
 
 ```shell
 go run . queue:retry-batch 01a1cd68-56b9-78a0-97cb-35ffb6a41b05
