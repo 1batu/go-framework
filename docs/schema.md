@@ -95,7 +95,7 @@ return schema.Alter(ctx, "users", func(table *schema.Blueprint) {
 })
 ```
 
-SQLite can't change a column, drop a column, or add a foreign key in place. For those changes, Laravel rebuilds the table and copies its rows for you. Make these changes in a [migration](migrations.md), so SQLite can rebuild a table that other tables refer to.
+SQLite can't make some changes in place, such as changing or dropping a column or adding a foreign key. For those changes, Laravel rebuilds the table for you and keeps its rows and indexes.
 
 <a name="renaming-and-dropping-tables"></a>
 ### Renaming and dropping tables
@@ -146,7 +146,7 @@ The blueprint has a method for each common column type. Unless the method is sho
 | `Enum(name, "draft", "published")` | Text that must be one of the listed values |
 | `Set(name, "parking", "wifi")` | Any number of the listed values, on MySQL and MariaDB |
 | `JSON`, `JSONB` | A JSON document. Only PostgreSQL distinguishes `JSONB` |
-| `Date`, `Time`, `TimeTZ`, `DateTime`, `DateTimeTZ`, `Timestamp`, `TimestampTZ` | Dates and times. Only PostgreSQL stores the time zone of the `TZ` types |
+| `Date`, `Time`, `TimeTZ`, `DateTime`, `DateTimeTZ`, `Timestamp`, `TimestampTZ` | Dates and times. Time columns keep the connection's [time precision](database.md#time-precision) (microseconds by default), and only PostgreSQL stores the time zone of the `TZ` types |
 | `Timestamps()`, `TimestampsTZ()` | Nullable `created_at` and `updated_at` columns |
 | `SoftDeletes()`, `SoftDeletesTZ()` | A nullable `deleted_at` column |
 | `Year` | A year |
@@ -155,8 +155,8 @@ The blueprint has a method for each common column type. Unless the method is sho
 | `ForeignID`, `ForeignUUID`, `ForeignULID` | A key of another table, ready for [a foreign key](#foreign-keys) |
 | `IPAddress`, `MACAddress` | A network address |
 | `Geometry`, `Geography` | A spatial value. PostgreSQL needs the PostGIS extension |
-| `Vector(name, dimensions)` | An embedding, on PostgreSQL with pgvector and on MariaDB 11.7 or later. See [Vector columns](#vector-columns) |
-| `Morphs`, `UUIDMorphs`, `ULIDMorphs`, and their `Nullable` forms | `{name}_type` and `{name}_id` columns, with an index on both, for a row of any of several tables |
+| `Vector(name, dimensions)` | A fixed-length embedding for [vector columns](#vector-columns) |
+| `Morphs`, `UUIDMorphs`, `ULIDMorphs`, and their `Nullable` forms | `{name}_type` and `{name}_id` columns with an index on both |
 | `RememberToken()` | A nullable `remember_token` of 100 characters |
 
 Each column reads into the same Go type on every database, whether you scan it into a [model](models.md) or your own struct:
@@ -194,24 +194,23 @@ return schema.Alter(ctx, "users", func(table *schema.Blueprint) {
 | Modifier | Effect |
 | --- | --- |
 | `.Nullable()` | Allows NULL |
-| `.Default(value)` | Sets the value an insert gets when it doesn't set the column. See [Defaults](#defaults) |
+| `.Default(value)` | Sets the column's [default value](#defaults) for an insert that leaves it out |
 | `.UseCurrent()` | Defaults a date or time column to the current time |
 | `.UseCurrentOnUpdate()` | On MySQL and MariaDB, sets a timestamp to the current time whenever its row changes |
-| `.StoredAs(expr)`, `.VirtualAs(expr)` | Generates the column. See [Generated columns](#generated-columns) |
+| `.StoredAs(expr)`, `.VirtualAs(expr)` | Defines a [generated column](#generated-columns) |
 | `.Unsigned()` | Makes a number unsigned on MySQL and MariaDB |
 | `.AutoIncrement()` | Makes an integer auto-incrementing, which also makes it the primary key |
 | `.StartingValue(1000)` | Sets the first value of an auto-incrementing column on PostgreSQL, MySQL, and MariaDB |
 | `.Length(n)` | Sets the length of a `String`, `Char`, or `Binary` column |
 | `.Precision(n)` | Sets the fractional digits of seconds a time column keeps, in place of the connection's [time precision](database.md#time-precision), or the bits of a `Float` |
-| `.Fixed()` | Makes a `Binary` column hold exactly its `.Length(n)` bytes on MySQL and MariaDB |
 | `.Comment(text)` | Adds a comment on PostgreSQL, MySQL, and MariaDB |
 | `.Charset(name)`, `.Collation(name)` | Sets a text column's character set on MySQL and MariaDB, or its collation |
 | `.After(column)`, `.First()` | Places a new column on MySQL and MariaDB |
 | `.Invisible()` | Leaves the column out of `select *` on MySQL and MariaDB |
 | `.Instant()`, `.Lock(schema.LockNone)` | On MySQL and MariaDB, changes a [large table](#changing-large-tables) without copying its rows or blocking writes |
-| `.Primary()`, `.Unique()`, `.Index()`, `.FullText()`, `.SpatialIndex()` | Adds an index on the column. See [Indexes](#indexes) |
+| `.Primary()`, `.Unique()`, `.Index()`, `.FullText()`, `.SpatialIndex()` | Adds an [index](#indexes) on the column |
 
-When you add several columns to the middle of a MySQL or MariaDB table, such as the lines of an address after `password`, put them inside `table.After`. Each column goes after the one before it, so the columns keep the order you write them in. Other databases add the columns at the end of the table:
+To add several columns after a given column on MySQL or MariaDB, such as the lines of an address after `password`, define them inside `table.After`. Each column goes right after the column before it, so the columns keep the order you write them in. Other databases add the columns at the end of the table:
 
 ```go
 return schema.Alter(ctx, "users", func(table *schema.Blueprint) {
@@ -223,11 +222,10 @@ return schema.Alter(ctx, "users", func(table *schema.Blueprint) {
 })
 ```
 
-
 <a name="defaults"></a>
 ### Defaults
 
-A default fills a column when an insert leaves the column out. `.Default` takes a string, a number, a bool, or an expression from `db.Raw`. Laravel writes a string, number, or bool as a literal that each database understands. Laravel copies an expression into the SQL exactly as you wrote it, so write an expression that runs on each of your databases:
+A default fills a column when an insert leaves the column out. `.Default` takes a string, a number, a bool, or a raw expression from `db.Raw`. Laravel escapes a string, number, or bool as a literal for your database, and copies a `db.Raw` expression into the SQL exactly as you wrote it:
 
 ```go
 return schema.Create(ctx, "flights", func(table *schema.Blueprint) {
@@ -237,11 +235,12 @@ return schema.Create(ctx, "flights", func(table *schema.Blueprint) {
 	table.Boolean("international").Default(false)
 	table.JSON("movies").Default("[]")
 	table.Date("booked_on").Default(db.Raw("(current_date)"))
-	table.Timestamp("checked_at").UseCurrent()
 })
 ```
 
-MySQL needs an expression default in parentheses, such as `(current_date)` in this example. PostgreSQL and SQLite accept the parentheses too.
+MySQL accepts an expression default only in parentheses, such as `(current_date)` in this example, and PostgreSQL and SQLite accept the parentheses too.
+
+For a [model](models.md) to leave a column out of its insert so the database's default applies, tag the model's field [`db:",default"`](models.md#database-defaults).
 
 <a name="generated-columns"></a>
 ### Generated columns
@@ -332,13 +331,7 @@ To choose an index algorithm, such as `gin` for a PostgreSQL `JSONB` column, cal
 table.Index("attributes").Algorithm("gin")
 ```
 
-On PostgreSQL, a full-text index uses the `english` text search configuration. To use another configuration, call `.Language("simple")` on the index, and give your [full-text search](queries.md#full-text-search) the same language so the search uses the index.
-
-On PostgreSQL, building an index blocks writes to the table until the index is ready, which can stall a busy production table for minutes. Call `.Online()` to build the index while writes continue. PostgreSQL can't build an index this way inside a transaction, so put the index in a [migration that runs without a transaction](migrations.md#running-a-migration-without-a-transaction). Other databases ignore `.Online()`:
-
-```go
-table.Index("last_seen_at").Online()
-```
+On PostgreSQL, a full-text index uses the `english` text search configuration by default. To use another configuration, call `.Language("simple")` on the index, and give your [full-text search](queries.md#full-text-search) the same language so the search can use the index.
 
 <a name="renaming-and-dropping-indexes"></a>
 ### Renaming and dropping indexes
@@ -353,7 +346,7 @@ return schema.Alter(ctx, "users", func(table *schema.Blueprint) {
 })
 ```
 
-Use the drop method that matches the kind of index: `DropUnique` for a unique index, `DropFullText`, `DropSpatialIndex`, or `DropVectorIndex` for those kinds, and `DropIndex` for any other index. `DropPrimary()` takes no arguments, because a table has only one primary key.
+Use the drop method that matches the kind of index: `DropUnique` for a unique index, `DropFullText`, `DropSpatialIndex`, or `DropVectorIndex` for those kinds, and `DropIndex` for a plain index. `DropPrimary()` takes no arguments, because a table has only one primary key.
 
 <a name="foreign-keys"></a>
 ## Foreign keys
@@ -452,12 +445,31 @@ func createDocumentsTable(ctx context.Context) error {
 }
 ```
 
-Calling `.Index()` on a vector column adds a cosine-distance index, so similarity searches don't read every row. To index a vector column that already exists, call `table.VectorIndex("embedding")` in `Alter`.
+Calling `.Index()` on a vector column adds a cosine-distance index, so similarity searches don't read every row. To index a vector column that already exists, call `table.VectorIndex("embedding")` in `Alter` rather than `table.Index("embedding")`. MariaDB indexes at most one vector column per table, and the column must be `not null`.
 
 <a name="changing-large-tables"></a>
 ## Changing large tables
 
-A change that finishes at once on a new table can block a busy production table for minutes, while the database copies its rows or holds a lock on it. On PostgreSQL, build indexes with [`.Online()`](#creating-indexes).
+A change that finishes at once on a new table can block a busy production table for minutes, while the database copies its rows or holds a lock on it. PostgreSQL, MySQL, and MariaDB each offer options that keep a table available while you change it.
+
+On PostgreSQL, building an index blocks writes to the table until the index is ready. Call `.Online()` to build the index concurrently, so writes continue. PostgreSQL can't build an index concurrently inside a transaction, so set `NoTransaction` on the migration's entry in `All` to [run the migration without a transaction](migrations.md#running-a-migration-without-a-transaction). Other databases ignore `.Online()`:
+
+```go
+// database/migrations/migrations.go
+var All = []db.Migration{
+	// ...
+	{Name: "2026_11_12_090000_index_users_last_seen_at", Run: indexUsersLastSeenAt, NoTransaction: true},
+}
+```
+
+```go
+// database/migrations/2026_11_12_090000_index_users_last_seen_at.go
+func indexUsersLastSeenAt(ctx context.Context) error {
+	return schema.Alter(ctx, "users", func(table *schema.Blueprint) {
+		table.Index("last_seen_at").Online()
+	})
+}
+```
 
 On MySQL and MariaDB, `.Instant()` adds, changes, or drops a column by changing only the table's metadata, without copying its rows. `.Lock(...)` on a column, an index, or a foreign key sets the strongest lock the database may take while it makes the change: `schema.LockNone` lets reads and writes go on, and `schema.LockShared` lets reads go on while writes wait. If the database can't make the change within those limits, the statement fails rather than copy or lock the table, so you find out before a deploy stalls. Other databases ignore both:
 
@@ -499,11 +511,5 @@ The `schema` package has these functions for reading the database's schema:
 | `Tables(ctx)`, `Views(ctx)` | The database's tables and views |
 | `Columns(ctx, table)`, `Indexes(ctx, table)`, `ForeignKeys(ctx, table)` | The table's columns, indexes, and foreign keys |
 | `Types(ctx)` | A PostgreSQL database's own types, such as its enums |
-
-`HasIndex` takes either an index's name or the columns it covers, in order:
-
-```go
-indexed, err := schema.HasIndex(ctx, "orders", "user_id", "created_at")
-```
 
 `Columns` returns each column's type and default as the database reports them, so the same column reads differently on PostgreSQL, MySQL, MariaDB, and SQLite.
