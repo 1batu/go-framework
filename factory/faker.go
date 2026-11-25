@@ -3,6 +3,7 @@ package factory
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/hash"
 	appscope "github.com/laravel/go-framework/internal/scope"
+	"github.com/laravel/go-framework/numeric"
 )
 
 type fakerKey struct{}
@@ -150,6 +152,12 @@ func wordsOf(r *rand.Rand, count int) string {
 	return strings.Join(picked, " ")
 }
 
+// Slug returns three lorem ipsum words joined by hyphens, such as
+// dolor-sit-amet, for a column that a URL holds.
+func (f *Faker) Slug() string {
+	return draw(f, func(r *rand.Rand) string { return strings.ReplaceAll(wordsOf(r, 3), " ", "-") })
+}
+
 // Sentence returns a lorem ipsum sentence of four to ten words.
 func (f *Faker) Sentence() string {
 	return draw(f, sentence)
@@ -192,6 +200,22 @@ func (f *Faker) Number(low, high int) int {
 	return draw(f, func(r *rand.Rand) int { return low + r.IntN(high-low+1) })
 }
 
+// Decimal returns a number from low to high, including both, with scale
+// digits after its point, such as a price from Decimal(1, 999, 2).
+func (f *Faker) Decimal(low, high int64, scale int) numeric.Decimal {
+	factor := int64(math.Pow10(scale))
+
+	return draw(f, func(r *rand.Rand) numeric.Decimal {
+		return numeric.New(low*factor+r.Int64N((high-low)*factor+1), int32(scale))
+	})
+}
+
+// Float returns a number from low to high, such as a rating from
+// Float(0, 5).
+func (f *Faker) Float(low, high float64) float64 {
+	return draw(f, func(r *rand.Rand) float64 { return low + r.Float64()*(high-low) })
+}
+
 // Boolean returns true percent percent of the time, so Boolean(25) is true
 // about once in four calls.
 func (f *Faker) Boolean(percent int) bool {
@@ -211,6 +235,14 @@ func (f *Faker) Past(d time.Duration) time.Time {
 // Future returns a time within d after [Faker.Now], to the second.
 func (f *Faker) Future(d time.Duration) time.Time {
 	return draw(f, func(r *rand.Rand) time.Time { return f.Now().Add(randomSpan(r, d)) })
+}
+
+// Between returns a time from start to end, including both, to the second,
+// such as a date in last year's season.
+func (f *Faker) Between(start, end time.Time) time.Time {
+	return draw(f, func(r *rand.Rand) time.Time {
+		return time.Unix(start.Unix()+r.Int64N(end.Unix()-start.Unix()+1), 0).In(start.Location())
+	})
 }
 
 // Now returns the current time on the faker's clock, for a definition's
@@ -243,6 +275,26 @@ func (f *Faker) City() string {
 	return draw(f, func(r *rand.Rand) string { return pick(r, cities) })
 }
 
+// State returns the name of a US state, such as Texas.
+func (f *Faker) State() string {
+	return draw(f, func(r *rand.Rand) string { return pick(r, states) })
+}
+
+// PostalCode returns a five-digit postal code, such as 04102.
+func (f *Faker) PostalCode() string {
+	return draw(f, func(r *rand.Rand) string { return fmt.Sprintf("%05d", 501+r.IntN(99000)) })
+}
+
+// Country returns a country's name, such as Portugal.
+func (f *Faker) Country() string {
+	return draw(f, func(r *rand.Rand) string { return pick(r, countries).name })
+}
+
+// CountryCode returns a country's two-letter ISO 3166 code, such as PT.
+func (f *Faker) CountryCode() string {
+	return draw(f, func(r *rand.Rand) string { return pick(r, countries).code })
+}
+
 // StreetAddress returns a street address, such as 4120 Maple Avenue.
 func (f *Faker) StreetAddress() string {
 	return draw(f, func(r *rand.Rand) string {
@@ -265,6 +317,27 @@ func (f *Faker) URL() string {
 	})
 }
 
+// IPv4 returns an IPv4 address in a range reserved for documentation, such
+// as 198.51.100.24, so it never names a real host.
+func (f *Faker) IPv4() string {
+	return draw(f, func(r *rand.Rand) string {
+		return pick(r, []string{"192.0.2", "198.51.100", "203.0.113"}) + "." + strconv.Itoa(1+r.IntN(254))
+	})
+}
+
+// IPv6 returns an IPv6 address in 2001:db8::/32, the range reserved for
+// documentation, such as 2001:db8:85a3:8d3:1319:8a2e:370:7348.
+func (f *Faker) IPv6() string {
+	return draw(f, func(r *rand.Rand) string {
+		groups := []string{"2001", "db8"}
+		for range 6 {
+			groups = append(groups, strconv.FormatUint(r.Uint64N(1<<16), 16))
+		}
+
+		return strings.Join(groups, ":")
+	})
+}
+
 // UUID returns a random version 4 UUID, such as
 // 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed.
 func (f *Faker) UUID() string {
@@ -279,6 +352,28 @@ func (f *Faker) UUID() string {
 		return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 	})
 }
+
+// ULID returns a random ULID whose time is [Faker.Now], such as
+// 01JD4V9Q8Y6X0F3W2K7RNC5MZB.
+func (f *Faker) ULID() string {
+	ms := uint64(f.Now().UnixMilli())
+
+	return draw(f, func(r *rand.Rand) string {
+		hi, lo := ms<<16|r.Uint64N(1<<16), r.Uint64()
+		var b [26]byte
+		for i := len(b) - 1; i >= 0; i-- {
+			b[i] = crockford[lo&31]
+			lo = lo>>5 | hi<<59
+			hi >>= 5
+		}
+
+		return string(b[:])
+	})
+}
+
+// crockford is the alphabet of Crockford's base32, which a ULID is written
+// in.
+const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 const alphanumerics = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
@@ -371,9 +466,40 @@ func (u Unique) Word() string {
 	return u.text("word", u.f.Word, func(word string, n int) string { return fmt.Sprintf("%s%d", word, n) })
 }
 
+// Slug returns a slug that Unique hasn't given out, such as
+// dolor-sit-amet-2.
+func (u Unique) Slug() string {
+	return u.text("slug", u.f.Slug, func(slug string, n int) string { return fmt.Sprintf("%s-%d", slug, n) })
+}
+
 // Company returns a company's name that Unique hasn't given out.
 func (u Unique) Company() string {
 	return u.text("company", u.f.Company, func(name string, n int) string { return fmt.Sprintf("%s %d", name, n) })
+}
+
+// PhoneNumber returns a phone number that Unique hasn't given out, such as
+// (412) 555-0187 x2.
+func (u Unique) PhoneNumber() string {
+	return u.text("phone_number", u.f.PhoneNumber, func(phone string, n int) string { return fmt.Sprintf("%s x%d", phone, n) })
+}
+
+// URL returns a website's address that Unique hasn't given out.
+func (u Unique) URL() string {
+	return u.text("url", u.f.URL, func(url string, n int) string { return fmt.Sprintf("%s/%d", url, n) })
+}
+
+// Alphanumeric returns length letters and digits that Unique hasn't given
+// out. A number would change the length, so it panics once a thousand draws
+// in a row repeat, such as after it gave out most of the 62 strings of
+// length 1.
+func (u Unique) Alphanumeric(length int) string {
+	for range 1000 {
+		if text := u.f.Alphanumeric(length); u.claim("alphanumeric", text) {
+			return text
+		}
+	}
+
+	panic(fmt.Sprintf("factory: Unique().Alphanumeric(%d) gave out nearly every string of %[1]d characters", length))
 }
 
 // Number returns a whole number from low to high that Unique hasn't given
