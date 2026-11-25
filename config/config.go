@@ -28,6 +28,7 @@ import (
 
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/internal/scope"
+	"github.com/laravel/go-framework/lottery"
 )
 
 // Config is an application's configuration. Every request shares it, so
@@ -179,6 +180,10 @@ type Session struct {
 	Connection string
 	// Table is the database driver's table, from SESSION_TABLE.
 	Table string
+	// Lottery is the odds that a request also deletes the sessions that
+	// have been idle longer than Lifetime, for a store that keeps them
+	// until then, such as the database driver's. The default is 2 in 100.
+	Lottery lottery.Lottery
 	// Lifetime is how long an idle session lasts, from SESSION_LIFETIME in
 	// minutes.
 	Lifetime time.Duration
@@ -265,6 +270,7 @@ func FromEnv(env *Env) *Config {
 			Driver:        strings.ToLower(env.String("SESSION_DRIVER", "cookie")),
 			Connection:    env.String("SESSION_CONNECTION", ""),
 			Table:         env.String("SESSION_TABLE", "sessions"),
+			Lottery:       lottery.Odds(2, 100),
 			Lifetime:      time.Duration(Value(env, "SESSION_LIFETIME", 120, parseCount)) * time.Minute,
 			ExpireOnClose: env.Bool("SESSION_EXPIRE_ON_CLOSE", false),
 			Encrypt:       env.Bool("SESSION_ENCRYPT", false),
