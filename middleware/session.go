@@ -62,12 +62,21 @@ func (m StartSession) Handle(r *web.Request, next web.Next) *web.Response {
 		return web.Fail(err)
 	}
 
-	sessionCookie := &http.Cookie{Name: cfg.Cookie, Value: value, HttpOnly: cfg.HTTPOnly}
-	if !cfg.ExpireOnClose {
-		sessionCookie.MaxAge = int(cfg.Lifetime / time.Second)
-	}
+	sessionCookie := lastingAsSession(cfg, cfg.Cookie, value)
+	sessionCookie.HttpOnly = cfg.HTTPOnly
 
 	return res.WithCookie(sessionCookie)
+}
+
+// lastingAsSession returns a cookie that the browser keeps as long as the
+// session lasts: until the browser closes, or for the session's lifetime.
+func lastingAsSession(cfg config.Session, name, value string) *http.Cookie {
+	c := &http.Cookie{Name: name, Value: value}
+	if !cfg.ExpireOnClose {
+		c.MaxAge = int(cfg.Lifetime / time.Second)
+	}
+
+	return c
 }
 
 // A driver keeps sessions between requests, and the session cookie carries

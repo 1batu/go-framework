@@ -3,7 +3,6 @@ package middleware
 import (
 	"crypto/subtle"
 	"net/http"
-	"time"
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
@@ -64,13 +63,7 @@ func (m ValidateCSRFToken) Handle(r *web.Request, next web.Next) *web.Response {
 
 	// The token read here is the one after the handler ran, which may have
 	// signed the visitor in and replaced it.
-	session := config.From(r).Session
-	token := &http.Cookie{Name: csrfCookie, Value: r.Session().Token()}
-	if !session.ExpireOnClose {
-		token.MaxAge = int(session.Lifetime / time.Second)
-	}
-
-	return res.WithCookie(token)
+	return res.WithCookie(lastingAsSession(config.From(r).Session, csrfCookie, r.Session().Token()))
 }
 
 func (m ValidateCSRFToken) check(r *web.Request) error {
