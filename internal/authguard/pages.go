@@ -3,7 +3,7 @@ package authguard
 import (
 	"errors"
 	"fmt"
-	"strings"
+	"slices"
 
 	"github.com/laravel/go-framework/urls"
 )
@@ -29,26 +29,11 @@ func CheckPages(lookup func(name string) (urls.NamedRoute, bool)) error {
 			continue
 		}
 		for _, param := range page.params {
-			if !hasParam(route.Domain, param) && !hasParam(route.URI, param) {
+			if !slices.Contains(route.Params(), param) {
 				problems = append(problems, fmt.Errorf("auth: the route named %s is %s, so %s can't fill its {%s} parameter: give it a path such as %s", page.name, route.URI, page.links, param, page.example))
 			}
 		}
 	}
 
 	return errors.Join(problems...)
-}
-
-// hasParam reports whether pattern, a route's path or domain, has the
-// parameter name in any of its forms: {name}, {name?}, {name...}, or
-// {name:field}.
-func hasParam(pattern, name string) bool {
-	for _, part := range strings.Split(pattern, "{")[1:] {
-		part, _, _ = strings.Cut(part, "}")
-		part = strings.TrimSuffix(strings.TrimSuffix(part, "?"), "...")
-		if param, _, _ := strings.Cut(part, ":"); param == name {
-			return true
-		}
-	}
-
-	return false
 }
