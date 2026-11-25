@@ -169,7 +169,8 @@ func (c *Client) invalid(err error) *Client {
 
 // BaseURL returns a client whose relative URLs resolve against base: with
 // https://api.example.com/v1, Get(ctx, "/users") requests
-// https://api.example.com/v1/users. A URL that starts with http:// or
+// https://api.example.com/v1/users. A query string in base, such as an API
+// key, comes before the URL's own. A URL that starts with http:// or
 // https:// is used as it is.
 func (c *Client) BaseURL(base string) *Client {
 	return c.with(func(c *Client) { c.baseURL = base })
