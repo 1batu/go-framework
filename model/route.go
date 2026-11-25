@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"reflect"
-	"slices"
 
 	"github.com/laravel/go-framework/db"
 )
@@ -67,7 +66,7 @@ func (b *Builder[T]) FromRoute(r Request, param string) (T, error) {
 // parameter named param, as [FromRouteBy] does, with the builder's
 // clauses.
 func (b *Builder[T]) FromRouteBy(r Request, param, column string) (T, error) {
-	return b.findBy(r, b.schema.fields[b.schema.fieldIndex(column)], r.PathValue(param))
+	return b.findBy(r, b.schema.field(column), r.PathValue(param))
 }
 
 // findBy returns the model whose field holds text, parsed to the field's
@@ -88,7 +87,7 @@ func (s *schema) routeKey() field {
 		return s.key
 	}
 
-	return s.fields[s.fieldIndex(s.routeColumn)]
+	return s.field(s.routeColumn)
 }
 
 // routeColumn reads the column that t's RouteKeyName method names, or "".
@@ -98,7 +97,7 @@ func routeColumn(t reflect.Type, s *schema) string {
 		return ""
 	}
 	column := named.RouteKeyName()
-	if !slices.ContainsFunc(s.fields, func(f field) bool { return f.Column == column }) {
+	if _, ok := s.lookup(column); !ok {
 		panic(fmt.Sprintf("model: %s's RouteKeyName names %q, which isn't one of its columns", s.name, column))
 	}
 

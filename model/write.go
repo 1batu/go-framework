@@ -382,7 +382,7 @@ func updating[T any](ctx context.Context, m *T, values db.Values, named bool, be
 		}
 		values = s.expand(values)
 		for column := range values {
-			s.check(jsonColumn(column))
+			s.field(jsonColumn(column))
 		}
 
 		return write(ctx, values)
@@ -583,7 +583,7 @@ func FirstOrCreate[T any](ctx context.Context, attributes, values db.Values) (m 
 	}
 	values = s.expand(values)
 	for column := range values {
-		s.check(column)
+		s.field(column)
 	}
 
 	m, err = query.First(ctx)
@@ -663,7 +663,7 @@ func UpdateOrCreate[T any](ctx context.Context, attributes, values db.Values) (m
 func Upsert[T any](ctx context.Context, models []T, unique []string, update ...string) (int64, error) {
 	s := writeSchema[T]("Upsert")
 	for _, column := range slices.Concat(unique, update) {
-		s.check(column)
+		s.field(column)
 	}
 	if len(models) == 0 {
 		return 0, nil

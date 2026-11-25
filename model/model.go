@@ -281,12 +281,24 @@ func (s *schema) fromRow(row reflect.Value) reflect.Value {
 	return m
 }
 
-// check panics when column isn't one of the model's, naming the columns it
-// has. Column names are part of the program, so a typo is a bug that the
-// first test to run the query finds.
-func (s *schema) check(column string) {
-	if slices.ContainsFunc(s.fields, func(f field) bool { return f.Column == column }) {
-		return
+// lookup returns the model's field for column, and false when it has
+// none.
+func (s *schema) lookup(column string) (field, bool) {
+	i := slices.IndexFunc(s.fields, func(f field) bool { return f.Column == column })
+	if i < 0 {
+		return field{}, false
+	}
+
+	return s.fields[i], true
+}
+
+// field returns the model's field for column. It panics when column isn't
+// one of the model's, naming the columns it has. Column names are part of
+// the program, so a typo is a bug that the first test to run the query
+// finds.
+func (s *schema) field(column string) field {
+	if f, ok := s.lookup(column); ok {
+		return f
 	}
 
 	columns := make([]string, len(s.fields))
@@ -311,7 +323,7 @@ func (s *schema) column(column string) string {
 	} else if table != s.table {
 		return column + path
 	}
-	s.check(name)
+	s.field(name)
 
 	return s.table + "." + name + path
 }

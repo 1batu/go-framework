@@ -64,7 +64,7 @@ func (s *schema) creating(ctx context.Context, v reflect.Value, row db.Values) (
 	}
 
 	for column, value := range row {
-		f := s.fields[s.fieldIndex(column)]
+		f := s.field(column)
 		if err := assign(f.Value(v), value); err != nil {
 			return nil, fmt.Errorf("model: %s's Creating hook needs a %s, but the value for %s can't fill it: %w", s.name, s.name, column, err)
 		}
@@ -89,19 +89,6 @@ func (s *schema) creating(ctx context.Context, v reflect.Value, row db.Values) (
 	}
 
 	return changed, nil
-}
-
-// fieldIndex returns the index in s.fields of column, which must be one of
-// the model's.
-func (s *schema) fieldIndex(column string) int {
-	s.check(column)
-	for i, f := range s.fields {
-		if f.Column == column {
-			return i
-		}
-	}
-
-	return -1
 }
 
 // assign sets the field to value: a value of its type, a value its pointer

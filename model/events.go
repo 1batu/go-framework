@@ -62,8 +62,8 @@ type Deleted[T any] struct {
 func (s *schema) dirty(v reflect.Value, values db.Values) db.Values {
 	dirty := db.Values{}
 	for column, value := range values {
-		i := slices.IndexFunc(s.fields, func(f field) bool { return f.Column == column })
-		if _, expr := value.(db.Expr); expr || i < 0 || !holds(s.fields[i].Value(v), value) {
+		f, ok := s.lookup(column)
+		if _, expr := value.(db.Expr); expr || !ok || !holds(f.Value(v), value) {
 			dirty[column] = value
 		}
 	}

@@ -306,7 +306,7 @@ func isInteger(t reflect.Type) bool {
 }
 
 // relation returns the relationship called name. It panics when the model
-// has none by that name, naming the ones it has, as check does for columns.
+// has none by that name, naming the ones it has, as field does for columns.
 func (s *schema) relation(name string) *relation {
 	i := slices.IndexFunc(s.relations, func(r *relation) bool { return r.name == name })
 	if i >= 0 {
@@ -540,12 +540,12 @@ func (r *relation) columns(parent, related *schema) []string {
 // keyField returns the model's field for column, which a relationship needs
 // to read its keys.
 func (s *schema) keyField(column string, r *relation) field {
-	i := slices.IndexFunc(s.fields, func(f field) bool { return f.Column == column })
-	if i < 0 {
+	f, ok := s.lookup(column)
+	if !ok {
 		panic(fmt.Sprintf("model: the %s relationship reads %s's %s column, but %s has no field for it", r.name, s.name, column, s.name))
 	}
 
-	return s.fields[i]
+	return f
 }
 
 // keyValue returns the value a key field holds, following pointers and
