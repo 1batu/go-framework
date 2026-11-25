@@ -35,7 +35,6 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/inertia"
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/web"
 )
@@ -274,7 +273,7 @@ type pendingLogin struct {
 // callback's code.
 func callback(r *web.Request, provider Provider) (pendingLogin, string, error) {
 	s := r.Session()
-	login, ok := session.Value[pendingLogin](s, sessionKey(provider))
+	login, ok := s.Value[pendingLogin](sessionKey(provider))
 	s.Forget(sessionKey(provider))
 	query := r.URL.Query()
 

@@ -218,7 +218,7 @@ func (d *storeDriver) save(r *web.Request, s *session.Session) (string, error) {
 		IP:        r.IP(),
 		UserAgent: str.Take(r.UserAgent(), 500),
 	}
-	write.UserID, _ = session.Value[string](s, session.UserIDKey)
+	write.UserID, _ = s.Value[string](session.UserIDKey)
 
 	return s.ID(), d.store.Write(r.Context(), s.ID(), payload, write)
 }

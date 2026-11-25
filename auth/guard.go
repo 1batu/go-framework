@@ -172,8 +172,8 @@ func (g *guard[U]) currentUser() *U {
 // load finds the user whose ID the session holds, or else the one the
 // remember cookie names.
 func (g *guard[U]) load(ctx context.Context) (*U, error) {
-	if id, ok := session.Value[string](g.session, session.UserIDKey); ok {
-		fingerprint, _ := session.Value[string](g.session, fingerprintKey)
+	if id, ok := g.session.Value[string](session.UserIDKey); ok {
+		fingerprint, _ := g.session.Value[string](fingerprintKey)
 		user, err := g.users.Find(ctx, id)
 		if err != nil {
 			return nil, err

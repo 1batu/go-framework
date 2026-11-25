@@ -212,12 +212,12 @@ Redirecting to a new page and [flashing data to the session](session.md#flash-da
 return web.RedirectRoute("profile.edit").With("status", "Profile saved.")
 ```
 
-The flashed value is available only for the next request. A view may read it from the session, and a handler may read it with `session.Value`:
+The flashed value is available only for the next request. A view may read it from the session, and a handler may read it with the session's `Value` method:
 
 ```go
 import "github.com/laravel/go-framework/session"
 
-status, _ := session.Value[string](r.Session(), "status")
+status, _ := r.Session().Value[string]("status")
 ```
 
 If a check of your own fails and you send the user back to the form, chain `WithInput` with the request's input, so the form can [fill itself back in](requests.md#old-input) with what the user typed:

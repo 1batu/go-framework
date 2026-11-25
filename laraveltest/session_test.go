@@ -11,7 +11,6 @@ import (
 	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
@@ -20,14 +19,14 @@ import (
 func orders() laravel.Options {
 	return laravel.Options{Routes: laravel.Routes{Web: func(route *routing.Router, _ *config.Config) {
 		route.Post("/orders", func(r *web.Request) *web.Response {
-			coupon, _ := session.Value[string](r.Session(), "coupon")
+			coupon, _ := r.Session().Value[string]("coupon")
 			r.Session().Forget("coupon")
 
 			return web.Redirect("/orders").With("status", "Order placed with "+coupon)
 		})
 		route.Get("/cart", func(r *web.Request) *web.Response {
-			items, _ := session.Value[int](r.Session(), "cart.items")
-			coupon, _ := session.Value[string](r.Session(), "coupon")
+			items, _ := r.Session().Value[int]("cart.items")
+			coupon, _ := r.Session().Value[string]("coupon")
 
 			return web.Text(fmt.Sprintf("items=%d coupon=%s", items, coupon))
 		})

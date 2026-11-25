@@ -30,8 +30,8 @@ func carts(stack ...web.Middleware) func(route *routing.Router) {
 			return web.Redirect("/cart").With("status", "Saved.")
 		})
 		route.Get("/cart", func(r *web.Request) *web.Response {
-			items, _ := session.Value[string](r.Session(), "cart.items")
-			status, _ := session.Value[string](r.Session(), "status")
+			items, _ := r.Session().Value[string]("cart.items")
+			status, _ := r.Session().Value[string]("status")
 			if r.Query("keep") != "" {
 				r.Session().Reflash()
 			}

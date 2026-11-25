@@ -22,7 +22,6 @@ import (
 	"github.com/laravel/go-framework/middleware"
 	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/routing"
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
@@ -209,7 +208,7 @@ func TestTheDatabaseSessionDriverKeepsSessionsInTheTable(t *testing.T) {
 					return web.Text("remembered")
 				})
 				route.Get("/recall", func(r *web.Request) *web.Response {
-					locale, _ := session.Value[string](r.Session(), "locale")
+					locale, _ := r.Session().Value[string]("locale")
 					return web.Text("locale: " + locale)
 				})
 			}},

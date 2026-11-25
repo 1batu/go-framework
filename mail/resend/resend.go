@@ -164,7 +164,7 @@ func body(ctx context.Context, email *mail.Email) (*payload, error) {
 		p.Attachments = append(p.Attachments, entry)
 	}
 
-	template, ok, err := mail.Option[Template](email)
+	template, ok, err := email.Option[Template]()
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func body(ctx context.Context, email *mail.Email) (*payload, error) {
 		}
 		p.Template = &template
 	}
-	topic, _, err := mail.Option[Topic](email)
+	topic, _, err := email.Option[Topic]()
 	if err != nil {
 		return nil, err
 	}

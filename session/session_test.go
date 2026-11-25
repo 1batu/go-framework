@@ -35,14 +35,14 @@ func TestValueConvertsStoredJSONTypes(t *testing.T) {
 	s.Put("user_id", 7)
 	s.Put("name", "Taylor")
 
-	id, ok := session.Value[int](s, "user_id")
+	id, ok := s.Value[int]("user_id")
 	if !ok || id != 7 {
 		t.Errorf("Value[int] = %v, %v, want 7, true", id, ok)
 	}
-	if _, ok := session.Value[int](s, "name"); ok {
+	if _, ok := s.Value[int]("name"); ok {
 		t.Error("Value[int] of a string should report false")
 	}
-	if _, ok := session.Value[string](s, "missing"); ok {
+	if _, ok := s.Value[string]("missing"); ok {
 		t.Error("Value of a missing key should report false")
 	}
 }
@@ -55,7 +55,7 @@ func TestValuesReadFromTheSessionAreCopies(t *testing.T) {
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		cart, _ := session.Value[map[string]any](s, "cart")
+		cart, _ := s.Value[map[string]any]("cart")
 		cart["coupon"] = "SAVE10"
 	})
 	wg.Go(func() {

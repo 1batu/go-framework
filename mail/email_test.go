@@ -242,7 +242,7 @@ func TestAnEmailRoundTripsThroughJSON(t *testing.T) {
 	if diff := cmp.Diff(rendered, sent, opts, cmpopts.IgnoreFields(mail.Email{}, "Mailable", "Options")); diff != "" {
 		t.Errorf("the decoded email differs (-rendered +sent):\n%s", diff)
 	}
-	if topic, ok, err := mail.Option[resend.Topic](sent); !ok || err != nil || topic.ID != "contracts" {
+	if topic, ok, err := sent.Option[resend.Topic](); !ok || err != nil || topic.ID != "contracts" {
 		t.Errorf("the decoded topic is %+v, %v, %v", topic, ok, err)
 	}
 	for i, want := range []string{"a,b", "%PDF terms", "%PDF contract"} {

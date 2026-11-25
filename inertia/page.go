@@ -18,7 +18,6 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/head"
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/view"
 	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
@@ -128,7 +127,7 @@ func (st *state) page(r *web.Request, component string, props Props) (*page, err
 		if s.Pull(preserveFragmentKey) != nil {
 			p.PreserveFragment = true
 		}
-		if flashed, ok := session.Value[map[string]string](s, flashKey); ok && len(flashed) > 0 {
+		if flashed, ok := s.Value[map[string]string](flashKey); ok && len(flashed) > 0 {
 			s.Forget(flashKey)
 			values := make(map[string]jsontext.Value, len(flashed))
 			for key, value := range flashed {
@@ -268,7 +267,7 @@ func Flash(r *web.Request, key string, value any) {
 	}
 
 	s := r.Session()
-	flashed, _ := session.Value[map[string]string](s, flashKey)
+	flashed, _ := s.Value[map[string]string](flashKey)
 	if flashed == nil {
 		flashed = map[string]string{}
 	}

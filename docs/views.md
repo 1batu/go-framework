@@ -204,7 +204,7 @@ import (
 
 // ShareCurrent shares the team whose ID the session holds with every view.
 func ShareCurrent(r *web.Request, next web.Next) *web.Response {
-	id, ok := session.Value[int64](r.Session(), "team_id")
+	id, ok := r.Session().Value[int64]("team_id")
 	if !ok {
 		return next(r)
 	}

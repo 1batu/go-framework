@@ -66,7 +66,7 @@ func (res *Response) loggedIn() (id string, ok bool) {
 	if !res.hasSession() {
 		return "", false
 	}
-	id, _ = session.Value[string](res.sent().Request.Session(), session.UserIDKey)
+	id, _ = res.sent().Request.Session().Value[string](session.UserIDKey)
 
 	return id, true
 }

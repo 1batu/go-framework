@@ -44,7 +44,6 @@ import (
 	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/internal/viewrequest"
 	"github.com/laravel/go-framework/mail"
-	"github.com/laravel/go-framework/session"
 	"github.com/laravel/go-framework/str"
 	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
@@ -202,7 +201,7 @@ func sessionValue(ctx context.Context, key string) any {
 	if !r.HasSession() {
 		return nil
 	}
-	value, _ := session.Value[any](r.Session(), key)
+	value, _ := r.Session().Value[any](key)
 
 	return value
 }

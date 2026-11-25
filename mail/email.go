@@ -60,7 +60,7 @@ type TransportOption interface {
 // Option returns the email's option of type T, and reports whether it has
 // one. It decodes the option of an email that was decoded from JSON, and
 // fails when that option doesn't decode as a T.
-func Option[T TransportOption](e *Email) (T, bool, error) {
+func (e *Email) Option[T TransportOption]() (T, bool, error) {
 	var zero T
 	for _, option := range e.Options {
 		switch option := option.(type) {

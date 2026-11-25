@@ -392,7 +392,7 @@ func share(r *web.Request) (inertia.Props, error) {
 		"name":      config.From(r).App.Name,
 		"auth.user": models.CurrentUser(r),
 		"cartCount": inertia.Lazy(func(context.Context) (int, error) {
-			cart, _ := session.Value[[]string](r.Session(), "cart")
+			cart, _ := r.Session().Value[[]string]("cart")
 
 			return len(cart), nil
 		}),

@@ -121,7 +121,7 @@ func Update(r *web.Request) *web.Response {
 }
 
 func Show(r *web.Request) *web.Response {
-	locale, ok := session.Value[string](r.Session(), "locale")
+	locale, ok := r.Session().Value[string]("locale")
 	if !ok {
 		locale = "en"
 	}
@@ -135,12 +135,12 @@ func Show(r *web.Request) *web.Response {
 <a name="retrieving-data"></a>
 ### Retrieving data
 
-The session keeps its data as JSON, so a value you read has the type JSON gave it: a number you stored as an `int` comes back as a `float64`, and a struct comes back as a map. `session.Value` converts the value back to the type you ask for, and reports `false` when the key is missing or holds something else:
+The session keeps its data as JSON, so a value you read has the type JSON gave it: a number you stored as an `int` comes back as a `float64`, and a struct comes back as a map. The session's `Value` method converts the value back to the type you ask for, and reports `false` when the key is missing or holds something else:
 
 ```go
-visits, ok := session.Value[int](r.Session(), "visits")
+visits, ok := r.Session().Value[int]("visits")
 
-cart, ok := session.Value[store.Cart](r.Session(), "cart")
+cart, ok := r.Session().Value[store.Cart]("cart")
 ```
 
 `Get` returns the value with its JSON type, or `nil` when there is none, which is enough for a string you only print:
@@ -195,7 +195,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-On the next request, read the flashed message with `Get` or `session.Value`, as you would read a value you stored with `Put`. You may also flash data as part of the redirect, with [`With`](responses.md#redirecting-with-flashed-session-data):
+On the next request, read the flashed message with `Get` or `Value`, as you would read a value you stored with `Put`. You may also flash data as part of the redirect, with [`With`](responses.md#redirecting-with-flashed-session-data):
 
 ```go
 return web.Redirect("/posts").With("status", "Post published!")

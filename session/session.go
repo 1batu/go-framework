@@ -4,7 +4,7 @@
 // saves it afterward. A handler reads it from the request:
 //
 //	r.Session().Put("locale", "fr")
-//	locale, _ := session.Value[string](r.Session(), "locale")
+//	locale, _ := r.Session().Value[string]("locale")
 //
 // Session data is kept as JSON, so a value read back has its JSON type: a
 // number is a float64 and a struct is a map. [Value] converts it back to the
@@ -151,7 +151,7 @@ func (s *Session) Get(key string) any {
 
 // Value returns the session's value at key as a T. It reports false when the
 // key is missing or its value isn't a T.
-func Value[T any](s *Session, key string) (T, bool) {
+func (s *Session) Value[T any](key string) (T, bool) {
 	var zero T
 
 	value := s.Get(key)
@@ -364,7 +364,7 @@ func (s *Session) Errors(bag string) validation.Errors {
 
 // ErrorBags returns every bag of flashed errors, by name.
 func (s *Session) ErrorBags() map[string]validation.Errors {
-	stored, _ := Value[map[string][]validation.FieldError](s, errorsKey)
+	stored, _ := s.Value[map[string][]validation.FieldError](errorsKey)
 	bags := make(map[string]validation.Errors, len(stored))
 	for name, fields := range stored {
 		bags[name] = fields

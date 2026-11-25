@@ -732,10 +732,10 @@ type MessageStream struct {
 func (MessageStream) TransportOption() string { return "postmark.message_stream" }
 ```
 
-An email that waits in a queue holds its options as JSON, so the option's type must encode to JSON. In the transport's `Send`, read the option with `mail.Option`, which also reports whether the email has one:
+An email that waits in a queue holds its options as JSON, so the option's type must encode to JSON. In the transport's `Send`, read the option with the email's `Option` method, which also reports whether the email has one:
 
 ```go
-stream, ok, err := mail.Option[MessageStream](email)
+stream, ok, err := email.Option[MessageStream]()
 if err != nil {
 	return err
 }
