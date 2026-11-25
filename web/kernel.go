@@ -77,6 +77,9 @@ type Kernel struct {
 	Health string
 	// Routes finds a route by name, for URL generation.
 	Routes func(name string) (urls.NamedRoute, bool)
+	// RouteKey returns what a URL holds for a route parameter's value, as
+	// [urls.Generator.RouteKey] does. Nil leaves every value as it is.
+	RouteKey func(value any, column string) (any, error)
 	// AssetHash returns a hash of a package's file that the application
 	// serves at /vendor/<namespace>/<name>, for view.VendorAsset.
 	AssetHash func(namespace, name string) (string, bool)
@@ -434,7 +437,7 @@ func (k *Kernel) init() {
 			PreviousKeys: app.PreviousKeys,
 			Ignore:       app.SignedURLIgnore,
 			Lookup:       k.Routes,
-			RouteKey:     routeKey,
+			RouteKey:     k.RouteKey,
 			Now:          k.clock.Now,
 		}
 
