@@ -2,7 +2,6 @@ package console
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,10 +51,6 @@ func Escape(text string) string {
 	return b.String()
 }
 
-// escapes matches terminal escape sequences: CSI sequences such as colors,
-// and OSC sequences such as links and titles.
-var escapes = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?`)
-
 // clean removes escape sequences, and control characters other than
 // newlines and tabs, so text can't style the terminal itself.
 func clean(text string) string {
@@ -65,7 +60,7 @@ func clean(text string) string {
 		}
 
 		return r
-	}, escapes.ReplaceAllString(text, ""))
+	}, terminal.StripEscapes(text))
 }
 
 // style is the style that a run of markup text shows in.

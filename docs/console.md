@@ -295,6 +295,15 @@ c.Table([]string{"Name", "Email"}, [][]string{
 })
 ```
 
+To color a cell by its value, such as a status, pass it through `Paint` with one of the tones that Laravel's own commands use: `console.Success`, `console.Warning`, `console.Error`, `console.Info`, `console.Accent`, or `console.Muted`. The columns still line up:
+
+```go
+c.Table([]string{"Invoice", "Status"}, [][]string{
+	{"1024", c.Paint(console.Success, "Paid")},
+	{"1025", c.Paint(console.Warning, "Overdue")},
+})
+```
+
 Each method has a version ending in `f` that formats its message as `fmt.Sprintf` does:
 
 ```go
