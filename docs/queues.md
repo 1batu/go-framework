@@ -8,26 +8,30 @@
     - [Redis](#redis)
     - [Amazon SQS](#amazon-sqs)
     - [Laravel Cloud](#laravel-cloud)
+    - [Defining your own connections](#defining-your-own-connections)
 - [Creating jobs](#creating-jobs)
     - [Models in jobs](#models-in-jobs)
     - [Services in jobs](#services-in-jobs)
     - [Job names](#job-names)
-    - [Debounced jobs](#debounced-jobs)
 - [Dispatching jobs](#dispatching-jobs)
     - [Connections, queues, and delays](#connections-queues-and-delays)
-    - [Running a job straight away](#running-a-job-straight-away)
+    - [Database transactions](#jobs-and-database-transactions)
+    - [Synchronous dispatching](#synchronous-dispatching)
     - [Dispatching jobs in bulk](#dispatching-jobs-in-bulk)
-    - [Jobs and database transactions](#jobs-and-database-transactions)
+    - [Debounced jobs](#debounced-jobs)
 - [Retries and timeouts](#job-options)
     - [Limiting errors](#limiting-errors)
 - [Inside a job](#inside-a-job)
     - [Releasing, deleting, and failing](#releasing-deleting-and-failing)
     - [Handling failures](#handling-failures)
 - [Job middleware](#job-middleware)
+    - [Defining middleware](#defining-middleware)
+    - [Assigning middleware to jobs](#assigning-middleware-to-jobs)
 - [Job chains](#job-chains)
     - [Adding jobs to the chain](#adding-jobs-to-the-chain)
     - [Chain failures](#chain-failures)
 - [Job batches](#job-batches)
+    - [The batches tables](#the-batches-tables)
     - [Batch callbacks](#batch-callbacks)
     - [Chains and batches](#chains-and-batches)
     - [Adding jobs and cancelling batches](#adding-jobs-and-cancelling-batches)
@@ -36,34 +40,37 @@
     - [Pruning batches](#pruning-batches)
 - [Running the worker](#running-the-worker)
     - [Worker options](#worker-options)
+    - [Worker concurrency](#worker-concurrency)
     - [Running workers in production](#running-workers-in-production)
+    - [Running workers on Laravel Cloud](#laravel-cloud-workers)
     - [Restarting workers](#restarting-workers)
     - [Pausing queues](#pausing-queues)
     - [Counting jobs](#counting-jobs)
 - [Failed jobs](#failed-jobs)
-    - [Queue events](#queue-events)
+- [Events](#events)
 - [Writing a driver](#writing-a-driver)
 - [Testing](#testing)
     - [Faking the queue](#faking-the-queue)
     - [Testing a job](#testing-a-job)
-    - [Testing chains and batches](#testing-chains-and-batches)
+    - [Testing chains](#testing-chains)
+    - [Testing batches](#testing-batches)
     - [Testing the worker](#testing-the-worker)
 
 <a name="introduction"></a>
 ## Introduction
 
-While building your web application, you may have work that takes too long to do while a user waits, such as transcoding an uploaded podcast or sending a batch of emails. Queues let you hand that work to a worker as a job, so your application responds right away and the worker does the work a moment later, in another process.
+While building your web application, you may have work that takes too long to do while a user waits, such as transcoding an uploaded podcast or sending a batch of emails. Queues let you defer that work as a job, so your application responds right away while a separate queue worker process handles it in the background.
 
-A job is a struct with a `Handle` method that does the work, and its fields hold the data that the work needs. Your handler dispatches the job with `queue.Dispatch`, and a worker that you start with `laravel queue:work` runs it. Laravel can keep queued jobs in your database, Redis, Amazon SQS, or Laravel Cloud's managed queues, and your jobs need no changes when you move from one to another.
+Laravel provides one queueing API across your database, Redis, Amazon SQS, and Laravel Cloud's managed queues, so your jobs need no changes when you move from one to another. Each job is a struct with a `Handle` method that runs when a worker started with `laravel queue:work` picks it up.
 
-For quick work that you can afford to lose in a crash, [`r.Background`](context.md#background-work) runs the work in the same process without a queue. Some features also queue their work for you. [Mail](mail.md#queueing-mail) and [notifications](notifications.md#queueing-notifications) send from a worker when you call `Queue` in place of `Send`, and a [queued listener](events.md#queued-listeners) runs an event's listener on the queue.
+For quick work that you can afford to lose in a crash, [`r.Background`](context.md#background-work) runs in the current process without a queue. Some features also queue their work for you: [mail](mail.md#queueing-mail) and [notifications](notifications.md#queueing-notifications) send from a worker when you call `Queue` in place of `Send`, and a [queued listener](events.md#queued-listeners) runs an event's listener on the queue.
 
 <a name="connections-and-queues"></a>
 ### Connections and queues
 
-Before you dispatch a job, you need to know the difference between connections and queues. A connection is a backend that keeps jobs, such as your database or a Redis server. A queue is a named list of jobs on a connection, and a connection may have any number of them.
+Before you dispatch a job, it's important to know the difference between connections and queues. A connection is a backend that keeps jobs, such as your database or a Redis server. A queue is a named list of jobs on a connection, and a connection may have any number of them.
 
-Every connection has a default queue, named `default`, and a job joins it unless you send the job to another queue. Separate queues let you prioritize work. For example, you may send urgent jobs to a `high` queue and have the worker run them first:
+When you dispatch a job without specifying a queue, it's pushed onto the connection's `default` queue. Using separate queues lets you prioritize work. For example, you may push urgent jobs onto a `high` queue and instruct your worker to process them first:
 
 ```shell
 laravel queue:work --queue=high,default
@@ -72,78 +79,73 @@ laravel queue:work --queue=high,default
 <a name="configuration"></a>
 ## Configuration
 
-`QUEUE_CONNECTION` in your `.env` file chooses the default connection. When `DATABASE_URL` is set, it defaults to `database`, so jobs go into a `jobs` table on your database. Without a database, it defaults to `sync`. You may choose another default connection, or move a connection's jobs to another table, database, or Redis server, with these variables:
+By default, Laravel uses the `database` queue connection and stores queued jobs in a `jobs` table on your default database connection. An application without `DATABASE_URL` uses the `sync` connection instead, which runs each job as soon as it's dispatched. You may choose a different connection or customize the defaults through your environment variables:
 
 | Variable | Sets | Default |
 | --- | --- | --- |
 | `QUEUE_CONNECTION` | The default connection | `database`, or `sync` without a database |
 | `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE`, `DB_QUEUE` | The `database` connection's [database connection](database.md#using-more-than-one-database), table, and default queue | The default database, `jobs`, and `default` |
-| `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | Where [failed jobs](#failed-jobs) are kept | The default database and `failed_jobs` |
-| `REDIS_QUEUE_CONNECTION`, `REDIS_QUEUE` | The `redis` connection's [Redis connection](#redis) and default queue | `default` and `default` |
-| `SQS_QUEUE` and the [SQS variables](#amazon-sqs) | The `sqs` connection's default queue and its SQS queues | `default` |
+| `REDIS_QUEUE_CONNECTION`, `REDIS_QUEUE` | The `redis` connection's Redis connection and default queue | `default` and `default` |
+| `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | Where [failed jobs](#failed-jobs) are stored | The default database and `failed_jobs` |
 
-Laravel keeps the connections in `cfg.Queue.Connections`. You may add your own, and several connections may use the same driver with different settings. Change them in your options' [`configure` function](configuration.md#changing-laravels-configuration), which Laravel runs for your application and its tests. For example, this `reports` connection keeps its jobs in a `report_jobs` table on the `reporting` [database connection](database.md#using-more-than-one-database):
-
-```go
-// bootstrap/app.go
-func configure(cfg *config.Config, env *config.Env) {
-	cfg.Queue.Connections["reports"] = config.QueueConnection{
-		Driver:     "database",
-		Connection: "reporting",
-		Table:      "report_jobs",
-		Queue:      "reports",
-	}
-}
-```
-
-The other Go examples in this section also go in `configure`, where they change `cfg` and read `env`.
+The [Amazon SQS](#amazon-sqs) and [Laravel Cloud](#laravel-cloud) connections have their own environment variables.
 
 <a name="drivers"></a>
 ### Drivers
 
-Laravel includes a driver for each place it can keep jobs, and each connection uses one of them:
+Laravel includes several built-in queue drivers:
 
-| Driver | Keeps jobs |
+| Driver | Behavior |
 | --- | --- |
-| `database` | In a [table](#the-jobs-table) on one of your database connections |
-| `redis` | In [Redis](#redis) |
-| `sqs` | In [Amazon SQS](#amazon-sqs) queues |
-| `cloud` | In [Laravel Cloud](#laravel-cloud)'s managed queues, which Laravel Cloud configures |
-| `sync` | Nowhere. Each job runs as soon as you dispatch it, in the same process, and the dispatch returns its error |
-| `discard` | Nowhere. The driver discards each job |
+| `database` | Stores jobs in a [table](#the-jobs-table) on one of your [database connections](database.md) |
+| `redis` | Stores jobs in [Redis](#redis) |
+| `sqs` | Pushes jobs to [Amazon SQS](#amazon-sqs) queues |
+| `cloud` | Pushes jobs to [Laravel Cloud's managed queues](#laravel-cloud) |
+| `sync` | Runs each job as soon as you dispatch it, in the current process, and returns its error from the dispatch |
+| `discard` | Discards dispatched jobs without running them |
 
-The `sync` connection is handy in local development when you don't want to run a worker, and tests use it by default. To turn queued work off, set `QUEUE_CONNECTION=discard`.
+The `sync` driver is useful during local development when you don't want to run a separate worker, and Laravel uses it by default in tests. To turn queued work off entirely, set `QUEUE_CONNECTION=discard`.
 
 <a name="the-jobs-table"></a>
 ### The jobs table
 
-The `database` driver keeps jobs in a `jobs` table, and moves the jobs that [fail for good](#failed-jobs) to a `failed_jobs` table, so you can retry them later. Your application's `create_jobs_table` migration creates both tables. The migration also creates the `job_batches` and `job_batch_jobs` tables, where [batches](#job-batches) keep their progress. Run your migrations before you dispatch jobs:
+The `database` driver stores queued jobs in a `jobs` table and moves permanently [failed jobs](#failed-jobs) to a `failed_jobs` table, so you can inspect and retry them later. Your application's `create_jobs_table` migration creates both tables, so run your migrations before dispatching jobs:
 
 ```shell
 laravel migrate
 ```
 
-If you change `DB_QUEUE_TABLE` or `DB_QUEUE_FAILED_TABLE`, change the table names in that migration too. If you'd rather not keep failed jobs at all, set `cfg.Queue.Failed.Discard = true`.
+If you customize `DB_QUEUE_TABLE` or `DB_QUEUE_FAILED_TABLE`, update the table names in that migration to match. Permanently failed jobs are written to `failed_jobs` whichever queue driver you use, except on [Laravel Cloud](#laravel-cloud), where managed queues keep failed jobs in the Laravel Cloud dashboard so you can inspect, retry, or delete them there instead. If you'd rather discard failed jobs than store them, set `cfg.Queue.Failed.Discard` in your options' [`configure` function](configuration.md#changing-laravels-configuration):
+
+```go
+// bootstrap/app.go
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Queue.Failed.Discard = true
+}
+```
 
 <a name="redis"></a>
 ### Redis
 
-When your workers take thousands of jobs a minute, or you'd rather not have them poll your database, you may keep jobs in Redis. Set `QUEUE_CONNECTION=redis`.
+To store queued jobs in Redis, configure a [Redis connection](redis.md#connections) and set `QUEUE_CONNECTION=redis`. The `redis` queue connection uses the `default` Redis connection, which `REDIS_URL` and `REDIS_DB` set, and which defaults to database 0 of `redis://127.0.0.1:6379`.
 
-The `redis` connection uses the `default` [Redis connection](redis.md#connections), which `REDIS_URL` and `REDIS_DB` set. It defaults to `redis://127.0.0.1:6379` and database 0.
-
-You may want your jobs on a Redis server of their own, apart from your cache. To keep jobs on another Redis server, add a Redis connection in `cfg.Redis.Connections` and set `REDIS_QUEUE_CONNECTION` to its name:
+Store queued jobs in a separate Redis database from your [cache](cache.md), since flushing the cache clears every key in that database. By default, the `default` Redis connection uses database 0 and the `cache` connection uses database 1. If your `REDIS_URL` names a database number, both connections share it, so you should add a dedicated Redis connection for queues and set `REDIS_QUEUE_CONNECTION` to its name:
 
 ```go
-cfg.Redis.Connections["queues"] = config.RedisConnection{URL: env.String("REDIS_QUEUES_URL", "redis://queues.internal:6379")}
+// bootstrap/app.go
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Redis.Connections["queues"] = config.RedisConnection{
+		URL: env.String("REDIS_QUEUES_URL", "redis://queues.internal:6379"),
+	}
+}
 ```
 
-Laravel doesn't prefix the queue's keys, so applications that share a Redis server need different databases. Failed jobs and [batches](#job-batches) still go to your database, so keep the [jobs table migration](#the-jobs-table) if you use them.
+Because Laravel doesn't prefix queue keys, separate applications should use their own Redis servers or databases. Failed jobs and [batches](#job-batches) still go to your database, so keep the [jobs table migration](#the-jobs-table) if you use them.
 
 <a name="blocking"></a>
 #### Blocking
 
-By default, a worker that finds no job waits for `--sleep` seconds before it checks again, so a job pushed in the meantime waits too. With `BlockFor`, the worker instead waits on Redis for up to that long, and takes a job the moment it's pushed. Set `BlockFor` on the `redis` connection in `configure`:
+By default, an idle worker sleeps for `--sleep` seconds before polling for new jobs. With `BlockFor`, the worker instead waits on Redis for up to that long, and claims a job the moment one is pushed. Set `BlockFor` on the `redis` connection in your `configure` function:
 
 ```go
 redisQueue := cfg.Queue.Connections["redis"]
@@ -154,26 +156,26 @@ cfg.Queue.Connections["redis"] = redisQueue
 <a name="amazon-sqs"></a>
 ### Amazon SQS
 
-If your application runs on AWS, you may keep jobs in [Amazon SQS](https://aws.amazon.com/sqs/) queues, so you have no queue server to run. Set `QUEUE_CONNECTION=sqs`. The `sqs` connection reads these variables:
+To use [Amazon SQS](https://aws.amazon.com/sqs/) for your queues, set `QUEUE_CONNECTION=sqs`. You may configure the `sqs` connection using these environment variables:
 
-| Variable | Sets | Default |
+| Variable | Description | Default |
 | --- | --- | --- |
 | `AWS_DEFAULT_REGION` | The AWS region | The [region AWS finds](filesystem.md#aws-credentials), such as `AWS_REGION` |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | An access key | The [default credential chain](filesystem.md#aws-credentials), such as the server's IAM role |
-| `SQS_PREFIX` | The start of every queue's URL, such as `https://sqs.us-east-1.amazonaws.com/123456789012` | Look each queue's URL up by its name |
-| `SQS_SUFFIX` | Appended to every queue's name, such as `-production` | None |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS credentials | The [default credential chain](filesystem.md#aws-credentials), such as a container's IAM role |
+| `SQS_PREFIX` | Base URL for your queues, such as `https://sqs.us-east-1.amazonaws.com/123456789012` | Look up each queue's URL by name |
+| `SQS_SUFFIX` | Suffix appended to every queue name, such as `-production` | None |
 | `SQS_QUEUE` | The connection's default queue | `default` |
-| `AWS_ENDPOINT_URL_SQS` | Another SQS endpoint, such as a local emulator's | AWS's endpoint for the region |
-| `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE` | Whether [payloads too large for SQS](#large-payloads) go into your cache, and the cache store they go into | Off, in your default cache store |
+| `AWS_ENDPOINT_URL_SQS` | Custom SQS endpoint, such as a local emulator | AWS's endpoint for the region |
+| `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE` | Stores payloads that exceed SQS limits in a cache store | Off, using the default cache store |
 
-Each queue name is an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Laravel doesn't create SQS queues, so create them in AWS first. To have an idle worker wait for jobs on a long poll, set each queue's receive message wait time in AWS, up to 20 seconds.
+Each queue name maps directly to an SQS queue. With the prefix and suffix above, the `emails` queue resolves to `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Because Laravel doesn't create SQS queues, create them in AWS first. To enable long polling so idle workers wait for new jobs efficiently, set each queue's receive message wait time in AWS, up to 20 seconds.
 
-SQS delays a message by at most 15 minutes, but you may still dispatch a job with a longer delay, and Laravel holds the job until it's due. Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so keep that migration unless you discard failed jobs.
+You may dispatch jobs with delays longer than SQS's 15-minute limit, and Laravel holds them until they're due. Because failed jobs from SQS are written to the [`failed_jobs` table](#the-jobs-table), keep that migration unless you discard failed jobs.
 
 <a name="fifo-queues"></a>
 #### FIFO queues
 
-A queue whose name ends in `.fifo` is an SQS FIFO queue, which runs each message group's jobs one at a time, in the order you dispatched them. Laravel puts `SQS_SUFFIX` before `.fifo`, so `orders.fifo` becomes `orders-production.fifo`. Choose a job's group with `OnGroup`. Without `OnGroup`, every job on the queue shares one group. For example, this handler gives each customer a group of their own, so one customer's orders ship in the order they were placed while other customers' orders ship alongside them:
+Any queue name ending in `.fifo` is treated as an SQS FIFO queue, which processes the jobs within each message group one at a time, in dispatch order. When `SQS_SUFFIX` is set, Laravel inserts it before `.fifo`, so `orders.fifo` becomes `orders-production.fifo`. Use `OnGroup` to assign a message group; jobs dispatched without one share a single group. For example, this handler gives each customer a group of their own, so one customer's orders ship in the order they were placed while other customers' orders ship alongside them:
 
 ```go
 func Ship(r *web.Request) *web.Response {
@@ -195,7 +197,7 @@ func Ship(r *web.Request) *web.Response {
 
 A [chain](#job-chains) or [batch](#job-batches) dispatched with `OnGroup` puts every one of its jobs in the group.
 
-A FIFO queue drops a job whose deduplication ID matches the ID of another job from the last five minutes. Laravel gives each job a unique ID by default, so two dispatches of the same job both run. To keep a job from running twice, such as when a customer clicks the ship button twice, give it an ID of your own with `DeduplicationID`:
+SQS FIFO queues drop any job whose deduplication ID matches another job dispatched within the last five minutes. By default, Laravel generates a unique ID for each dispatch, so duplicate dispatches run separately. To deduplicate jobs instead, such as when a customer clicks the ship button twice, pass your own `DeduplicationID`:
 
 ```go
 _, err := queue.OnQueue("orders.fifo").
@@ -203,21 +205,40 @@ _, err := queue.OnQueue("orders.fifo").
 	Dispatch(r, jobs.ShipOrder{OrderID: order.ID})
 ```
 
-The ID names one job. A chain dispatched with `DeduplicationID` gives it to its first job, and `Bulk` or a batch of more than one job fails, since the queue would keep only the first of them.
+A deduplication ID names one job. A chain dispatched with `DeduplicationID` gives it to its first job, while `Bulk` or a batch of more than one job fails to dispatch, since the queue would keep only the first of them.
 
-A FIFO queue can't delay a job, so dispatch delayed jobs to a standard queue. Other drivers ignore `OnGroup` and `DeduplicationID`.
+SQS FIFO queues don't support per-message delays, so dispatch delayed jobs to a standard queue. Other drivers ignore `OnGroup` and `DeduplicationID`.
 
 <a name="large-payloads"></a>
 #### Large payloads
 
-An SQS message holds at most 1 MiB, and dispatching a larger job fails. To dispatch larger jobs, set `SQS_OVERFLOW_ENABLED=true`. Laravel then keeps each payload that's too large for SQS in your application's [cache](cache.md), and the worker reads the payload from there. Use a cache store that every process shares, such as `database`. If your default cache store is one that only one process sees, such as `memory`, set `SQS_OVERFLOW_STORE` to the name of a shared store, such as `SQS_OVERFLOW_STORE=redis`.
+SQS messages are limited to 1 MiB, and dispatching a larger job returns an error. To support larger payloads, set `SQS_OVERFLOW_ENABLED=true`. Oversized payloads are then stored in your [cache](cache.md) while the SQS message carries only the cache key. Set `SQS_OVERFLOW_STORE` to choose a specific store, or omit it to use your default store. Make sure you use a cache store that every process shares, such as `database` or `redis`, so all workers can read the payload.
 
 <a name="laravel-cloud"></a>
 ### Laravel Cloud
 
-On [Laravel Cloud](https://cloud.laravel.com), managed queues give you queues that scale with your jobs, without SQS queues or credentials of your own to set up. An application with managed queues gets a `cloud` connection with no configuration. Set `QUEUE_CONNECTION=cloud` to use it for every job.
+On [Laravel Cloud](https://cloud.laravel.com), managed queues provide fully managed, auto-scaling queue infrastructure with no AWS setup. Because managed queues scale automatically to absorb sudden bursts of jobs, you don't need to provision SQS queues, manage IAM credentials, or size queue servers yourself. Applications with managed queues receive a preconfigured `cloud` connection automatically; set `QUEUE_CONNECTION=cloud` to use it as your default connection.
 
-Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). You may turn on large payloads in Laravel Cloud's queue settings, or with `CLOUD_QUEUE_OVERFLOW_ENABLED=true`, and choose their cache store with `CLOUD_QUEUE_OVERFLOW_STORE`. The Laravel Cloud dashboard shows each job's progress. It also keeps the jobs that fail for good, in place of your `failed_jobs` table, so you retry and delete those jobs from the dashboard.
+Managed queues are backed by SQS, so they support every [`sqs` driver](#amazon-sqs) feature, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). You may turn on payload overflow from Laravel Cloud's queue settings, or with `CLOUD_QUEUE_OVERFLOW_ENABLED` and `CLOUD_QUEUE_OVERFLOW_STORE`. The Laravel Cloud dashboard tracks each job's progress and stores permanently failed jobs instead of writing them to your `failed_jobs` table, so you can inspect, retry, or delete failed jobs directly from the dashboard.
+
+<a name="defining-your-own-connections"></a>
+### Defining your own connections
+
+When you need an additional connection, such as a `reports` connection that stores its jobs in a `report_jobs` table on the `reporting` [database connection](database.md#using-more-than-one-database), add it to `cfg.Queue.Connections` in your options' [`configure` function](configuration.md#changing-laravels-configuration). Laravel calls `configure` with the default connections already in place, for your application and its tests, and several connections may share the same driver with different settings:
+
+```go
+// bootstrap/app.go
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Queue.Connections["reports"] = config.QueueConnection{
+		Driver:     "database",
+		Connection: "reporting",
+		Table:      "report_jobs",
+		Queue:      "reports",
+	}
+}
+```
+
+You may then dispatch jobs to the connection by name, as [Connections, queues, and delays](#connections-queues-and-delays) shows.
 
 <a name="creating-jobs"></a>
 ## Creating jobs
@@ -228,7 +249,7 @@ A job is a struct with a `Handle(ctx context.Context) error` method. New applica
 laravel make:job ProcessPodcast
 ```
 
-For example, consider a podcast publishing application that processes each uploaded podcast before it's published. This job receives a podcast's ID, and reads the `models.Podcast` when it runs:
+For example, consider a podcast publishing application that processes each uploaded episode before publishing it. This job receives a podcast's ID and reads the `models.Podcast` when it runs:
 
 ```go
 // jobs/process_podcast.go
@@ -276,14 +297,14 @@ laravel make:job store.FulfillOrder
 
 The command writes `store/fulfill_order.go` and lists `store.FulfillOrder{}` in `jobs.All`. To learn more about where this code goes, check out the structure guide's section on [business logic](structure.md#business-logic).
 
-The queue stores the job's exported fields as JSON until a worker runs it, so a job carries plain data and [models](#models-in-jobs), not database connections or open files. `ProcessPodcast` carries the podcast's ID and reads the podcast when it runs, so it sees the row as it is then, not as it was when you dispatched the job. A `json` tag renames a field, and `json:"-"` leaves one out.
+Because the queue stores a job's exported fields as JSON until a worker runs it, a job should carry plain data or [models](#models-in-jobs) rather than database connections or open files. A `json` tag renames a field, and `json:"-"` leaves one out.
 
-`Handle`'s `ctx` carries the application, so the job reaches the database, the cache, the queue, and your configuration through `ctx`, as a command does.
+`Handle` returns `nil` when the job succeeds, or an error to fail it. Its `ctx` carries your application, so the job reaches the database, the cache, the queue, and your configuration through `ctx`, as a command does, though there is no HTTP request, session, or logged-in user. Laravel carries the [log values](context.md#values-for-log-lines-and-jobs) of the context that dispatched the job, such as the active tenant, into the job's `ctx`.
 
 <a name="models-in-jobs"></a>
 ### Models in jobs
 
-A job's fields may hold [models](models.md). Tag a model field `queue:"model"`, and the queue stores only the model's ID. Before `Handle` runs, the worker reads the row again, so the job sees the row as it is then, not as it was when you dispatched the job:
+Instead of storing an ID and reading the record yourself, a job may store [models](models.md) directly as fields. Tag a model field `queue:"model"`, and the queue stores only the model's ID. Before `Handle` runs, the worker reads the row again, so your job always works with fresh data:
 
 ```go
 // jobs/send_welcome_email.go
@@ -306,7 +327,7 @@ func (j SendWelcomeEmail) Handle(ctx context.Context) error {
 }
 ```
 
-Dispatch the job with a model you've saved, as in `jobs.SendWelcomeEmail{User: user}`, because a model without an ID fails the dispatch. A `*models.User` field also stores only the user's ID, and may be nil. A `[]models.User` field stores each user's ID. The worker reads the models without their relationships, so load the relationships that `Handle` needs, as in `model.Load(ctx, &j.User, "posts")`.
+Pass a model you've saved when dispatching, as in `jobs.SendWelcomeEmail{User: user}`, because a model without an ID fails the dispatch. A `*models.User` field also stores only the user's ID and may be nil, and a `[]models.User` field stores each user's ID. Relationships aren't stored, so load any relationships `Handle` needs, such as `model.Load(ctx, &j.User, "posts")`.
 
 If a model lives in [another database](database.md#using-more-than-one-database), such as a reporting database, name its connection in the tag:
 
@@ -316,7 +337,7 @@ type SummarizeRegion struct {
 }
 ```
 
-If a model's row is gone by the time the job runs, the job fails for good with a `*queue.MissingModelsError`, because a retry can't bring the row back. The job's `Failed` method doesn't run. A slice field is more forgiving: the worker leaves out the models whose rows are gone, and the job runs with the rest. When a missing row means the work no longer matters, such as a welcome email for a user who has already deleted their account, set the `DeleteWhenMissingModels` option to delete the job instead:
+If a model's row no longer exists when the job runs, the job fails permanently with a `*queue.MissingModelsError`, since retrying can't restore the deleted row, and its `Failed` method doesn't run. For a slice field, the worker leaves out the models whose rows are gone, and the job runs with the rest. When a deleted row means the job no longer matters, such as a welcome email for a user who has already deleted their account, set the `DeleteWhenMissingModels` option to discard the job silently instead:
 
 ```go
 func (SendWelcomeEmail) JobOptions() queue.Options {
@@ -357,55 +378,27 @@ A job runs without the user who dispatched it, so give the job the user in a mod
 <a name="job-names"></a>
 ### Job names
 
-The queue stores each job under a name, and finds the job's type by that name when it runs. The name defaults to the type's package path and name, such as `app/jobs.ProcessPodcast`, so if you move or rename the type, the jobs already on the queue have no type to run. To keep a job's name stable, give it a `JobName` method:
+Laravel records each job's name in the queue payload and finds the job's type by that name when a worker runs it. By default, the name is the type's package path and name, such as `app/jobs.ProcessPodcast`. If you rename or move the type, jobs already sitting on the queue have no type to run. To keep a job's name stable across refactors, give it a `JobName` method:
 
 ```go
 func (ProcessPodcast) JobName() string { return "podcasts.process" }
 ```
 
-Jobs already on the queue keep the fields you dispatched them with. A field you add reads as its zero value from those jobs, so make the zero value mean what the old jobs meant. A model field you add needs a pointer or a slice, which reads as nil or empty from those jobs.
-
-<a name="debounced-jobs"></a>
-### Debounced jobs
-
-Sometimes only the latest of many quick dispatches needs to run. For example, a post that's edited three times in a few seconds needs its search index updated once, not three times. Give the job a `DebounceFor` option, and a `DebounceID` method that says which dispatches replace each other:
+Jobs already on the queue keep the fields they were stored with. A field you add reads as its zero value from those jobs, so choose a zero value that means what the old jobs meant. When renaming a field, keep its old name in a `json` tag so previously queued jobs still decode. For example, this job renamed `PodcastID` to `EpisodeID`, and added `IncludeTimestamps`, which is false for the jobs queued before it:
 
 ```go
-type UpdateSearchIndex struct {
-	PostID int64
-}
-
-func (UpdateSearchIndex) JobOptions() queue.Options {
-	return queue.Options{DebounceFor: 30 * time.Second}
-}
-
-func (j UpdateSearchIndex) DebounceID() string {
-	return strconv.FormatInt(j.PostID, 10)
-}
-
-func (j UpdateSearchIndex) Handle(ctx context.Context) error {
-	// Update the post's search index...
-
-	return nil
+type TranscribeEpisode struct {
+	EpisodeID         int64 `json:"PodcastID"`
+	IncludeTimestamps bool
 }
 ```
 
-Each dispatch waits 30 seconds before it may run. When a dispatch's turn comes, the worker removes it without running it if a later dispatch for the same post is waiting. Without `DebounceID`, every dispatch of the job replaces the ones before it.
-
-A post that's edited all day would never have its index updated, because each edit replaces the waiting dispatch. To cap the wait, add a `MaxWait` option:
-
-```go
-return queue.Options{DebounceFor: 30 * time.Second, MaxWait: 2 * time.Minute}
-```
-
-Once the oldest waiting dispatch is 2 minutes old, the next dispatch runs without waiting.
-
-The queue records each debounce ID's latest dispatch in your [cache](cache.md), so use a store that every process shares, such as `database`. The `sync` connection runs every dispatch straight away, so it doesn't debounce.
+If you add a new model field to a job, make it a pointer or a slice, which reads as nil or empty from the jobs already on the queue.
 
 <a name="dispatching-jobs"></a>
 ## Dispatching jobs
 
-Once you've written a job, dispatch it from the code that has the work to hand off. `queue.Dispatch` pushes the job to the default connection. For example, this handler creates a podcast, then queues the podcast for processing:
+Once you've written a job, dispatch it by passing it to `queue.Dispatch`, which pushes the job onto your default queue connection. This handler creates a podcast and queues it for background processing:
 
 ```go
 package podcasts
@@ -433,12 +426,12 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-`Dispatch` returns the job's `queue.JobID`, which is the ID that the [failed jobs](#failed-jobs) commands show. You may also dispatch jobs from commands, listeners, and other jobs. A handler passes `r`, and a command, listener, or job passes the `ctx` it received.
+`Dispatch` returns the job's `queue.JobID`, matching the ID that `queue.AttemptOf(ctx).ID()` returns and the [failed jobs](#failed-jobs) commands show. You may dispatch jobs from handlers, commands, scheduled tasks, listeners, or other jobs. A handler passes `r`, and the others pass the `ctx` they received.
 
 <a name="connections-queues-and-delays"></a>
 ### Connections, queues, and delays
 
-Sometimes a job belongs on another connection or queue, or shouldn't run until later. To choose where and when a job runs, start the dispatch with `queue.OnConnection`, `queue.OnQueue`, or `queue.Delay`, and chain the others before `Dispatch`:
+Sometimes a job belongs on another connection or queue, or shouldn't run until later. Start the dispatch with `queue.OnConnection`, `queue.OnQueue`, or `queue.Delay`, and chain the others before `Dispatch`:
 
 ```go
 _, err := queue.OnConnection("reports").
@@ -454,46 +447,14 @@ _, err := queue.DelayUntil(event.StartsAt.Add(-time.Hour)).
 	Dispatch(r, jobs.SendReminder{EventID: event.ID})
 ```
 
-A time that has already passed runs the job without waiting. The `sync` connection runs jobs straight away, whatever their delay. To send every dispatch of a job to one queue, give the job a [`Queue` option](#job-options) instead. When a dispatch calls `OnQueue`, Laravel uses the queue that `OnQueue` names.
+A time that has already passed runs the job without waiting. The `sync` connection ignores delays and runs the job immediately.
 
-<a name="running-a-job-straight-away"></a>
-### Running a job straight away
-
-Sometimes you'd rather run a job now, in the current process, such as in a command that you run by hand and want to watch finish. Call `DispatchSync`:
-
-```go
-err := queue.DispatchSync(r, jobs.ProcessPodcast{PodcastID: podcast.ID})
-```
-
-The job runs as a worker would run it, through its middleware, and `DispatchSync` returns its error.
-
-<a name="dispatching-jobs-in-bulk"></a>
-### Dispatching jobs in bulk
-
-When you have many jobs to dispatch at once, such as one for each of a podcast's subscribers, a `Dispatch` for each job makes a write for each job. Pass the jobs to `Bulk` instead, which pushes them in as few writes as it can:
-
-```go
-subscriberIDs, err := db.Table("subscribers").Where("podcast_id", "=", podcast.ID).Pluck[int64](r, "id")
-if err != nil {
-	return web.Fail(err)
-}
-
-notify := make([]any, len(subscriberIDs))
-for i, id := range subscriberIDs {
-	notify[i] = jobs.NotifySubscriber{PodcastID: podcast.ID, SubscriberID: id}
-}
-
-if _, err := queue.OnQueue("notifications").Bulk(r, notify...); err != nil {
-	return web.Fail(err)
-}
-```
-
-`Bulk` returns the jobs' IDs in order. To track the jobs together, or to run code once they've all finished, use a [batch](#job-batches).
+To route every dispatch of a job to a specific queue by default, set the [`Queue` option](#job-options) on the job itself, such as `queue.Options{Queue: "podcasts"}`. Calling `OnQueue` at dispatch time overrides that default.
 
 <a name="jobs-and-database-transactions"></a>
-### Jobs and database transactions
+### Database transactions
 
-When you dispatch a job inside a database [transaction](database.md#transactions), a worker may pick the job up before the transaction commits, or after it rolls back. The job then finds no podcast, or processes one that never existed. To prevent this, dispatch the job with the transaction's `ctx`. The queue then pushes the job once the outermost transaction commits, and drops it on a rollback:
+When you dispatch a job inside a [database transaction](database.md#transactions) with the transaction's `ctx`, Laravel waits until the outermost transaction commits before pushing the job onto the queue, and discards it if the transaction rolls back. This ensures a worker never tries to process a job before its database records are visible:
 
 ```go
 err := db.Transaction(r, func(ctx context.Context) error {
@@ -508,12 +469,85 @@ err := db.Transaction(r, func(ctx context.Context) error {
 })
 ```
 
-`Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too. `DispatchSync` doesn't wait, and runs the job straight away, inside the transaction. If the push fails after the commit, your data stays committed, and `Transaction` reports the error rather than returning it, as with other [work after the commit](database.md#after-commit-work).
+Inside the transaction, `Dispatch` returns the `JobID` immediately and pushes the job once the transaction commits. `Bulk`, [chains](#job-chains), and [batches](#job-batches) wait for the commit too. If pushing to the queue fails after the commit, your data stays committed, and `db.Transaction` reports the error rather than returning it, as described in [work after the commit](database.md#after-commit-work).
+
+[Events](events.md#database-transactions) dispatched inside a transaction also wait until the transaction commits before running.
+
+<a name="synchronous-dispatching"></a>
+### Synchronous dispatching
+
+If you want to execute a job immediately within the current process instead of pushing it to a queue, such as in a command that you run by hand and want to watch finish, call `queue.DispatchSync`:
+
+```go
+err := queue.DispatchSync(r, jobs.ProcessPodcast{PodcastID: podcast.ID})
+```
+
+The job runs through its normal lifecycle, including its [middleware](#job-middleware), and `DispatchSync` returns any error from `Handle`. Unlike `Dispatch`, it runs immediately even inside an open database transaction, so the job sees uncommitted writes from that transaction.
+
+<a name="dispatching-jobs-in-bulk"></a>
+### Dispatching jobs in bulk
+
+To enqueue many jobs at once, such as one for each of a podcast's subscribers, pass them to `queue.Bulk`. Laravel sends them in as few backend requests as possible rather than pushing each job individually:
+
+```go
+subscriberIDs, err := db.Table("subscribers").
+	Where("podcast_id", "=", podcast.ID).
+	Pluck[int64](r, "id")
+if err != nil {
+	return web.Fail(err)
+}
+
+notify := make([]any, len(subscriberIDs))
+for i, id := range subscriberIDs {
+	notify[i] = jobs.NotifySubscriber{PodcastID: podcast.ID, SubscriberID: id}
+}
+
+if _, err := queue.OnQueue("notifications").Bulk(r, notify...); err != nil {
+	return web.Fail(err)
+}
+```
+
+`Bulk` returns the jobs' IDs in order. If pushing fails partway through, earlier jobs may already be queued. When you need to track a group of jobs together or run callbacks once they complete, use a [job batch](#job-batches) instead.
+
+<a name="debounced-jobs"></a>
+### Debounced jobs
+
+When a job may be dispatched repeatedly in quick succession, you may only want the latest dispatch to execute. For example, if a post is edited three times in a few seconds, its search index only needs to be updated once. Set the `DebounceFor` option and add a `DebounceID` method to group dispatches that should supersede each other:
+
+```go
+type UpdateSearchIndex struct {
+	PostID int64
+}
+
+func (UpdateSearchIndex) JobOptions() queue.Options {
+	return queue.Options{DebounceFor: 30 * time.Second}
+}
+
+func (j UpdateSearchIndex) DebounceID() string {
+	return strconv.FormatInt(j.PostID, 10)
+}
+
+func (j UpdateSearchIndex) Handle(ctx context.Context) error {
+	// Update the post's search index...
+
+	return nil
+}
+```
+
+Each dispatch waits 30 seconds before becoming eligible to run. When its turn arrives, the worker discards it if a newer dispatch for the same post is still pending. Without a `DebounceID` method, every dispatch of that job type supersedes earlier ones.
+
+If edits arrive continuously, each dispatch would reset the window indefinitely. To cap the total delay, set `MaxWait`. Once the oldest pending dispatch reaches that age, the next dispatch runs immediately:
+
+```go
+return queue.Options{DebounceFor: 30 * time.Second, MaxWait: 2 * time.Minute}
+```
+
+Laravel tracks debounce state in your default [cache](cache.md) store, so make sure you use a shared store such as `database` or `redis`. Because the `sync` connection executes jobs immediately, it doesn't debounce dispatches.
 
 <a name="job-options"></a>
 ## Retries and timeouts
 
-By default, a job runs only once, and a job that returns an error or panics fails for good. A job that calls another service may succeed on a second try, so you may give it a `JobOptions` method that sets how many times it may run, how long it waits between runs, and how long one run may take:
+By default, a job that returns an error or panics is attempted once and not retried. A job that calls another service may succeed on a second try, so you may configure retries, backoff delays, and execution timeouts in a `JobOptions` method:
 
 ```go
 func (ProcessPodcast) JobOptions() queue.Options {
@@ -526,28 +560,29 @@ func (ProcessPodcast) JobOptions() queue.Options {
 }
 ```
 
-With these options, a job that keeps failing waits 10 seconds before its second run and a minute before its third, then fails for good. Each retry takes the next wait in `Backoff`, and the last one repeats.
+With these options, a failing job waits 10 seconds before its second attempt and one minute before its third before failing permanently. Each entry in `Backoff` sets the wait before the corresponding retry, and the final duration repeats for any later retries.
 
-| Option | Meaning | Default |
+| Option | Description | Default |
 | --- | --- | --- |
-| `Queue` | The queue the job joins, unless its dispatch names another | The connection's queue |
-| `Tries` | How many times the job may run, releases included | `1` |
-| `Backoff` | How long to wait before each retry | No wait |
-| `Timeout` | How long one run may take | 60 seconds |
-| `RetryFor` | How long after its dispatch the job may keep running again. Replaces `Tries` | No limit |
-| `MaxErrors` | How many runs may fail before the job [fails for good](#limiting-errors) | No limit besides `Tries` |
-| `DebounceFor`, `MaxWait` | How long a dispatch waits for a later dispatch to [replace it](#debounced-jobs) | Not debounced |
+| `Queue` | Default queue when the dispatch doesn't call `OnQueue` | The connection's default queue |
+| `Tries` | Maximum number of attempts, including releases | `1` |
+| `Backoff` | Wait before each retry | No delay |
+| `Timeout` | Maximum duration for a single attempt | 60 seconds |
+| `RetryFor` | Time window after dispatch during which the job may be retried, replacing `Tries` | No limit |
+| `MaxErrors` | Maximum failed attempts before [stopping retries](#limiting-errors) | Governed by `Tries` |
+| `DebounceFor`, `MaxWait` | Deduplication window for [debounced jobs](#debounced-jobs) | Not debounced |
+| `DeleteWhenMissingModels` | Discards the job when [a model row is missing](#models-in-jobs) | Fails the job |
 
-The worker calls `JobOptions` on the job it reads from the queue, so a change to the method applies to the jobs already waiting on the queue once you deploy it. Because the method receives the job, it may also return options from the job's fields, such as a `Tries` that the code dispatching the job chose.
+The worker calls `JobOptions` on the job it reads from the queue, so updating the method applies to jobs already sitting on the queue once you deploy the new code. Because the method receives the job, it may also return options from the job's fields, such as a `Tries` that the dispatching code chose.
 
-A timeout ends the run's context and fails the run. Go can't stop a goroutine from outside, so pass `ctx` to the queries and requests your job makes, and those queries and requests stop when the context ends.
+When a job exceeds its `Timeout`, the worker ends the attempt's `ctx` and fails the attempt with a `*queue.TimeoutError`. Go can't stop a goroutine from outside, so pass `ctx` to the queries and requests your job makes, and they stop when the context ends.
 
-When a job fails for good, the worker moves it to the [failed jobs table](#failed-jobs), runs its [`Failed` method](#handling-failures), and logs the error.
+Once a job fails permanently, the worker records it in the [failed jobs table](#failed-jobs), calls its [`Failed` method](#handling-failures), and logs the error.
 
 <a name="limiting-errors"></a>
 ### Limiting errors
 
-A job that [releases itself](#releasing-deleting-and-failing) often, such as one waiting on a rate limit, needs many runs, but should still give up if it keeps failing. Give it a `RetryFor`, so it may release itself for as long as that allows, and a `MaxErrors`, so it fails for good after that many errors:
+A job that [releases itself](#releasing-deleting-and-failing) repeatedly, such as one waiting on an external rate limit, may need many attempts while still failing quickly if unexpected errors occur. Pair `RetryFor` with `MaxErrors`, so the job can keep releasing within the time window while failing permanently after a set number of errors:
 
 ```go
 func (SyncContacts) JobOptions() queue.Options {
@@ -555,12 +590,12 @@ func (SyncContacts) JobOptions() queue.Options {
 }
 ```
 
-The worker counts each job's errors in your [cache](cache.md), so use a store that all your workers share, such as `database`.
+Workers track error counts in your default [cache](cache.md) store, so use a shared store such as `database` or `redis`.
 
 <a name="inside-a-job"></a>
 ## Inside a job
 
-Sometimes a job needs to know about its own run, such as to log which run this is. `queue.AttemptOf(ctx)` describes the current run. `Number()` counts the runs, starting at 1, and `ID()` returns the ID that the dispatch returned:
+A job may call `queue.AttemptOf(ctx)` to inspect the current execution. `Number()` returns the attempt count, starting at 1, and `ID()` returns the job's `JobID`:
 
 ```go
 func (j ProcessPodcast) Handle(ctx context.Context) error {
@@ -573,12 +608,12 @@ func (j ProcessPodcast) Handle(ctx context.Context) error {
 }
 ```
 
-The attempt's `Name()`, `Connection()`, and `Queue()` methods return the job's name, and the connection and queue that the job came from.
+You may also inspect the current job's name, connection, and queue with `Name()`, `Connection()`, and `Queue()`.
 
 <a name="releasing-deleting-and-failing"></a>
 ### Releasing, deleting, and failing
 
-A job may also decide what happens to it next by returning one of the queue's errors. For example, this job deletes itself if its podcast was deleted, and puts itself back on the queue while the podcast's audio is still uploading:
+A job may also control its own lifecycle by returning one of the queue's errors from `Handle`. For example, this job deletes itself if its podcast was deleted, and releases itself back onto the queue if the audio upload is still in progress:
 
 ```go
 func (ProcessPodcast) JobOptions() queue.Options {
@@ -602,34 +637,38 @@ func (j ProcessPodcast) Handle(ctx context.Context) error {
 }
 ```
 
-- `queue.Release(delay)` puts the job back on its queue, to run again once the delay passes. The next run counts toward the job's `Tries`, so a job that releases itself often needs a `RetryFor` instead, as [Limiting errors](#limiting-errors) shows.
-- `queue.Delete()` removes the job without running it again.
-- `queue.Fail(err)` fails the job for good with `err`, without retrying it.
+- `queue.Release(delay)` pushes the job back onto its queue to run again after the given delay. Releases count toward `Tries`, so jobs that release frequently should use `RetryFor` instead, as shown in [Limiting errors](#limiting-errors).
+- `queue.Delete()` removes the job from the queue without retrying it.
+- `queue.Fail(err)` fails the job permanently with `err`, without further retries.
 
-Any other error fails the run, and the worker retries the job if its options allow. The one exception is a [rate limit](rate-limiting.md#outside-a-request)'s `*rate.TooManyAttemptsError`: the worker puts the job back on its queue until the limit allows another attempt, as `queue.Release` would. If the wait would run past the job's `RetryFor`, the job fails for good instead.
+Any other error fails the attempt, and the worker retries the job if its options allow. The one exception is a [rate limit](rate-limiting.md#outside-a-request)'s `*rate.TooManyAttemptsError`: returning it releases the job back onto the queue until the rate limit allows it to run, and fails the job permanently if that wait would run past its `RetryFor`.
 
 <a name="handling-failures"></a>
 ### Handling failures
 
-When a job fails for good, you may want to tell the user or undo work the job had started. Add a `Failed` method next to `Handle`, and the worker calls `Failed` with the error that failed the job. For example, this method records the error on the podcast, so your application can show the podcast's owner what went wrong:
+When a job fails permanently, you may want to notify the user or clean up partial work. Add a `Failed` method alongside `Handle`, and the worker calls it with the error that failed the job. For example, this method records the error on the podcast, so your application can show the podcast's owner what went wrong:
 
 ```go
 func (j ProcessPodcast) Failed(ctx context.Context, err error) error {
-	_, updateErr := db.Table("podcasts").Where("id", "=", j.PodcastID).
+	_, updateErr := db.Table("podcasts").
+		Where("id", "=", j.PodcastID).
 		Update(ctx, db.Values{"failure": err.Error()})
 
 	return updateErr
 }
 ```
 
-`Failed` receives a fresh copy of the job, read back from its stored data, so changes that `Handle` made to its own copy are gone. The worker logs the error that `Failed` returns.
+`Failed` receives a fresh copy of the job decoded from the stored payload, with any model fields read again, so changes `Handle` made to its own copy are not carried over. The worker logs any error that `Failed` returns.
 
 <a name="job-middleware"></a>
 ## Job middleware
 
-Some checks apply to many jobs, such as staying within your mail provider's sending limit, or skipping work for a user who never verified their email address. Rather than repeat the check in each `Handle`, you may write it once as job middleware, which wraps code around a job's `Handle`.
+When multiple jobs share the same guard or rate-limiting logic, such as staying within a mail provider's sending limit or skipping unverified users, extract it into job middleware instead of repeating it in every `Handle` method. To stop a job from overlapping with itself, build a middleware around a [cache lock](cache.md#atomic-locks).
 
-A `queue.Middleware` is a function that takes the run's context and a `next` function, which runs the rest of the job. For example, this middleware [rate limits](rate-limiting.md#outside-a-request) the jobs that send mail to 14 a second across every worker. When a job is over the limit, `rate.Attempt` returns a `*rate.TooManyAttemptsError`, and the worker puts the job back on its queue until the limit allows it:
+<a name="defining-middleware"></a>
+### Defining middleware
+
+A job middleware is a `queue.Middleware`: a function that receives the attempt's `ctx` and a `next` function representing the rest of the job. For example, this middleware [rate limits](rate-limiting.md#outside-a-request) mail jobs to 14 per second across all workers. When a job is over the limit, `rate.Attempt` returns a `*rate.TooManyAttemptsError`, and the worker releases the job back onto the queue until capacity is available:
 
 ```go
 // jobs/middleware.go
@@ -650,9 +689,9 @@ func MailRateLimit(ctx context.Context, next func(ctx context.Context) error) er
 }
 ```
 
-Each release counts toward the job's `Tries`, so give a rate-limited job a `RetryFor` instead, as [Limiting errors](#limiting-errors) shows.
+`next(ctx)` runs the rest of the job and returns its error, allowing your middleware to run code before and after `Handle`, or skip it altogether. The middleware's `ctx` is the job's, so it may call `queue.AttemptOf(ctx)` and return `queue.Release`, `queue.Delete`, or `queue.Fail` as `Handle` would.
 
-Sometimes a middleware needs data from the job it wraps, such as the ID of the user that a newsletter goes to. Write a function that takes the data and returns a `queue.Middleware`. For example, `SkipUnverifiedUsers` deletes the job when the user hasn't verified their email address:
+To pass data from the job into a middleware, such as a user ID, write a function that takes the data and returns a `queue.Middleware`. You then call it with the job's fields when [assigning the middleware to a job](#assigning-middleware-to-jobs), such as `SkipUnverifiedUsers(j.UserID)`. For example, this middleware deletes the job when the user hasn't verified their email address:
 
 ```go
 func SkipUnverifiedUsers(userID int64) queue.Middleware {
@@ -672,26 +711,12 @@ func SkipUnverifiedUsers(userID int64) queue.Middleware {
 }
 ```
 
-To give a job middleware, add a `Middleware` method that lists the middleware. The worker calls the method on the job it read from the queue, so the method may pass the job's fields to the middleware:
-
-```go
-type SendNewsletter struct {
-	UserID int64
-}
-
-func (j SendNewsletter) Middleware() []queue.Middleware {
-	return []queue.Middleware{SkipUnverifiedUsers(j.UserID), MailRateLimit}
-}
-```
-
-The middleware run in the order you list them, so `SkipUnverifiedUsers` runs first and wraps `MailRateLimit`, which wraps `Handle`. The job's `Timeout` covers its middleware and `Handle` together, and the middleware run wherever the job runs, including on the `sync` connection, with `DispatchSync`, and in [tests](#testing-a-job).
-
-Each middleware runs with the job's `ctx`, so a middleware reaches the application as `Handle` does. A middleware may also handle the error that `next` returns. For example, this middleware puts a job back on its queue for a minute when its `Handle` fails, in place of failing the run:
+Middleware may also intercept errors returned by the job. For example, this middleware releases the job back onto the queue when `Handle` fails rather than failing the attempt:
 
 ```go
 func ReleaseOnError(ctx context.Context, next func(ctx context.Context) error) error {
 	if err := next(ctx); err != nil {
-		slog.WarnContext(ctx, "Releasing the job after an error.", "error", err)
+		slog.WarnContext(ctx, "releasing the job after an error", "error", err)
 
 		return queue.Release(time.Minute)
 	}
@@ -700,25 +725,77 @@ func ReleaseOnError(ctx context.Context, next func(ctx context.Context) error) e
 }
 ```
 
-Because `Middleware` returns a slice, you may build the list as you would any other slice. To add a middleware only for some jobs, append it in an `if`. To share a list among several jobs, return it from a function of your own, such as `func Mail() []queue.Middleware { return []queue.Middleware{MailRateLimit, ReleaseOnError} }`, and call that function from each job's `Middleware` method.
+<a name="assigning-middleware-to-jobs"></a>
+### Assigning middleware to jobs
+
+To attach middleware to a job, add a `Middleware` method that returns them. The worker calls the method on the job it read from the queue, so the method may pass the job's fields to the middleware:
+
+```go
+type SendNewsletter struct {
+	UserID      int64
+	RetryErrors bool
+}
+
+func (j SendNewsletter) JobOptions() queue.Options {
+	return queue.Options{RetryFor: time.Hour}
+}
+
+func (j SendNewsletter) Middleware() []queue.Middleware {
+	return []queue.Middleware{SkipUnverifiedUsers(j.UserID), MailRateLimit}
+}
+
+func (j SendNewsletter) Handle(ctx context.Context) error {
+	// Send the newsletter...
+
+	return nil
+}
+```
+
+Job middleware runs in the order listed, so here `SkipUnverifiedUsers` runs first, wrapping `MailRateLimit`, which wraps `Handle`.
+
+Because `Middleware` returns a slice, you may build the list as you would any other slice. To apply a middleware only when a condition is met, append it in an `if`:
+
+```go
+func (j SendNewsletter) Middleware() []queue.Middleware {
+	middleware := []queue.Middleware{SkipUnverifiedUsers(j.UserID)}
+	if j.RetryErrors {
+		middleware = append(middleware, ReleaseOnError)
+	}
+
+	return middleware
+}
+```
+
+To share a set of middleware across multiple jobs, return it from a function of your own and call that function from each job's `Middleware` method:
+
+```go
+func Mail() []queue.Middleware {
+	return []queue.Middleware{MailRateLimit, ReleaseOnError}
+}
+
+func (j SendNewsletter) Middleware() []queue.Middleware {
+	return Mail()
+}
+```
+
+A job's [`Timeout`](#job-options) applies to its middleware and `Handle` together. Middleware runs wherever the job executes, including on the `sync` connection, with `DispatchSync`, and in [test attempts](#testing-a-job).
 
 <a name="job-chains"></a>
 ## Job chains
 
-Some work has to happen in steps. Before a podcast goes live, your application processes its audio, then optimizes the audio, then releases the podcast, and each step needs the previous step to have finished. A chain is a list of jobs that run one after another. Laravel dispatches each job only after the previous job succeeds, so if a job fails, the rest of the chain doesn't run. Pass the jobs to `queue.NewChain` in order, and dispatch the chain:
+Job chaining lets you specify a sequence of jobs that run one after another. For example, before a podcast goes live, your application processes its audio, then optimizes it, then releases the podcast. Each job is dispatched only after the previous job succeeds; if any job fails, the remaining jobs in the chain won't run. Pass the jobs to `queue.NewChain` in order and dispatch the chain:
 
 ```go
 func Publish(r *web.Request) *web.Response {
-	podcast, err := r.PathInt("podcast")
+	podcast, err := model.FromRoute[models.Podcast](r, "podcast")
 	if err != nil {
 		return web.Fail(err)
 	}
-	id := int64(podcast)
 
 	_, err = queue.NewChain(
-		jobs.ProcessPodcast{PodcastID: id},
-		jobs.OptimizePodcast{PodcastID: id},
-		jobs.ReleasePodcast{PodcastID: id},
+		jobs.ProcessPodcast{PodcastID: podcast.ID},
+		jobs.OptimizePodcast{PodcastID: podcast.ID},
+		jobs.ReleasePodcast{PodcastID: podcast.ID},
 	).Dispatch(r)
 	if err != nil {
 		return web.Fail(err)
@@ -728,76 +805,109 @@ func Publish(r *web.Request) *web.Response {
 }
 ```
 
-When you only know a chain's jobs at runtime, you may build the chain in steps. The chain's `Then` method returns a copy of the chain with more jobs at its end. For example, this handler adds a transcript step only when the form asks for one:
+When you only know a chain's jobs at runtime, you may append more jobs with the chain's `Then` method, which returns a copy of the chain with the jobs added at its end. For example, this handler adds a transcript step only when the podcast hasn't been transcribed:
 
 ```go
-chain := queue.NewChain(jobs.ProcessPodcast{PodcastID: id})
-if r.Bool("transcribe") {
-	chain = chain.Then(jobs.TranscribePodcast{PodcastID: id})
+chain := queue.NewChain(jobs.ProcessPodcast{PodcastID: podcast.ID})
+if !podcast.Transcribed {
+	chain = chain.Then(jobs.TranscribePodcast{PodcastID: podcast.ID})
 }
 
-_, err := chain.Then(jobs.ReleasePodcast{PodcastID: id}).Dispatch(r)
+_, err := chain.Then(jobs.ReleasePodcast{PodcastID: podcast.ID}).Dispatch(r)
 ```
 
-Each job uses its own [options](#job-options), so the worker retries a failed job as its options allow before the chain continues. A job that [releases itself](#releasing-deleting-and-failing) holds the chain back until it succeeds, and a job that deletes itself lets the chain continue. A job deleted because [a model's row is gone](#models-in-jobs) ends the chain.
+Each job keeps its configured [options](#job-options), so it's retried on its own before the chain continues. A job that [releases itself](#releasing-deleting-and-failing) pauses the chain until it succeeds, while a job that deletes itself lets the chain continue. A job deleted because [a model's row is gone](#models-in-jobs) ends the chain without running the jobs after it.
 
-To choose where the chain goes, start it with `queue.OnConnection` or `queue.OnQueue`, as in `queue.OnQueue("podcasts").Chain(...)`. The connection and queue apply to every job in the chain, and a `Delay` applies to the first job.
+By default, each job in the chain uses its own connection and queue. To send every job in the chain to the same connection or queue, start the chain with `queue.OnConnection` or `queue.OnQueue`. A `Delay` delays the first job in the chain:
 
-Make each job in a chain safe to run twice. If a job succeeds but the worker can't dispatch the next job, the worker retries the job that succeeded.
+```go
+_, err := queue.OnConnection("redis").
+	OnQueue("podcasts").
+	Chain(
+		jobs.ProcessPodcast{PodcastID: podcast.ID},
+		jobs.OptimizePodcast{PodcastID: podcast.ID},
+	).
+	Dispatch(r)
+```
+
+> [!NOTE]
+> Design each job in a chain to be idempotent. If a job succeeds but the worker fails to enqueue the next job in the chain, the worker will retry the completed job.
 
 <a name="adding-jobs-to-the-chain"></a>
 ### Adding jobs to the chain
 
-Sometimes a job only learns while it runs that more work is needed, such as a podcast that turns out to need a transcript. A running job may add jobs to its chain through its attempt. `PrependToChain` runs jobs next, and `AppendToChain` runs jobs at the end of the chain:
+A running job may add more jobs to its active chain through its [attempt](#inside-a-job). `PrependToChain` inserts one or more jobs to run immediately next, while `AppendToChain` adds them to the end of the chain:
 
 ```go
 func (j ProcessPodcast) Handle(ctx context.Context) error {
 	// ...
 
 	attempt := queue.AttemptOf(ctx)
+
+	// Run next...
 	attempt.PrependToChain(TranscribePodcast{PodcastID: j.PodcastID})
-	attempt.AppendToChain(NotifyHosts{PodcastID: j.PodcastID})
+
+	// Run at the end of the chain...
+	attempt.AppendToChain(
+		NotifyHosts{PodcastID: j.PodcastID},
+		UpdatePodcastFeed{PodcastID: j.PodcastID},
+	)
 
 	return nil
 }
 ```
 
-The added jobs join the chain only if the job succeeds or deletes itself. A job that isn't in a chain may add jobs too, and the added jobs start a new chain.
+When you pass several jobs to `PrependToChain`, they run in the order listed before any remaining jobs in the chain. Added jobs are only enqueued if the current job succeeds or deletes itself. If the current job wasn't part of a chain, adding jobs starts a new chain.
 
 <a name="chain-failures"></a>
 ### Chain failures
 
-When a job in a chain fails for good, the rest of the chain doesn't run. To respond to the failure, such as by recording it on the podcast, pass a callback to the chain's `Catch`. A callback is a struct with a `Catch` method. The chain stores the callback until the worker needs it, as the queue stores a job, so list each callback in `jobs.All` with your jobs:
+When a job in a chain fails permanently, the remaining jobs don't run. To react to a chain failure, pass a callback to the chain's `Catch`:
 
 ```go
+_, err := queue.NewChain(
+	jobs.ProcessPodcast{PodcastID: podcast.ID},
+	jobs.OptimizePodcast{PodcastID: podcast.ID},
+).
+	Catch(jobs.PodcastFailed{PodcastID: podcast.ID}).
+	Dispatch(r)
+```
+
+Like a job, a callback is a struct that Laravel stores alongside the chain until the worker needs it, so list each callback in `jobs.All` with your jobs. Give it a `Catch` method that receives the failing error:
+
+```go
+// jobs/podcast_failed.go
+package jobs
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/db"
+)
+
 type PodcastFailed struct {
 	PodcastID int64
 }
 
 func (c PodcastFailed) Catch(ctx context.Context, err error) error {
-	_, updateErr := db.Table("podcasts").Where("id", "=", c.PodcastID).
+	_, updateErr := db.Table("podcasts").
+		Where("id", "=", c.PodcastID).
 		Update(ctx, db.Values{"failure": err.Error()})
 
 	return updateErr
 }
 ```
 
-```go
-_, err := queue.NewChain(jobs.ProcessPodcast{PodcastID: id}, jobs.OptimizePodcast{PodcastID: id}).
-	Catch(jobs.PodcastFailed{PodcastID: id}).
-	Dispatch(r)
-```
+The worker calls `Catch` immediately, before running the failed job's [`Failed` method](#handling-failures). Because callbacks run inline rather than as queued jobs, they aren't retried, and the worker logs any error they return. For long-running or retryable cleanup, dispatch a job from the callback instead.
 
-The worker calls the callback once and logs its error without retrying it, so for work that must happen, or that takes a while, dispatch a job from the callback.
-
-If you [retry the failed job](#failed-jobs) and the retry succeeds, the chain continues with the next job.
+If you later [retry the failed job](#failed-jobs) and it succeeds, the chain resumes with the remaining jobs.
 
 <a name="job-batches"></a>
 ## Job batches
 
-Say a user uploads a CSV file of 300 contacts. You may split the import into jobs of 100 rows each, run the jobs in parallel, and mark the import as complete once they've all run. A batch is a group of jobs like these, which run in parallel on your workers and which you track as one. When the batch's jobs have run, the worker calls the callbacks you gave the batch.
+Laravel's job batching lets you execute a group of jobs in parallel and then run callbacks once the entire batch has completed. For example, if a user uploads a CSV file of 300 contacts, you may split the import into three jobs of 100 rows each, process them concurrently across your workers, and mark the import complete once all three finish.
 
-To start a batch, pass the jobs to `queue.NewBatch` and dispatch the batch. For example, this handler starts the import, where `ImportCsv` is a job that imports a range of rows:
+Pass the jobs to `queue.NewBatch` and dispatch the batch. Here, `ImportCsv` is a job that imports a range of rows:
 
 ```go
 func Start(r *web.Request) *web.Response {
@@ -824,55 +934,79 @@ func Start(r *web.Request) *web.Response {
 }
 ```
 
-`Dispatch` stores the batch, dispatches every job, and returns the batch's `queue.BatchID`, which you may use to [check the batch's progress](#inspecting-batches). The jobs may finish in any order. To choose where the jobs go, start the batch with `queue.OnConnection` or `queue.OnQueue`, as in `queue.OnQueue("imports").Batch(...)`.
+`Dispatch` stores the batch, dispatches every job, and returns the batch's `queue.BatchID`, which you may use to [inspect its progress](#inspecting-batches). Jobs in a batch may finish in any order. To route every job in the batch to a specific connection and queue, start the batch with `queue.OnConnection` or `queue.OnQueue`, as in `queue.OnQueue("imports").Batch(...)`.
+
+<a name="the-batches-tables"></a>
+### The batches tables
+
+Laravel tracks batch progress in two database tables, `job_batches` and `job_batch_jobs`. Your application's `create_jobs_table` migration creates them alongside the [jobs table](#the-jobs-table), so run your migrations before dispatching your first batch.
+
+Batch records are stored on your default database connection whichever queue driver runs the jobs.
 
 <a name="batch-callbacks"></a>
 ### Batch callbacks
 
-A batch's callbacks are structs, as a [chain's callbacks](#chain-failures) are, so list each callback in `jobs.All` with your jobs. A batch takes callbacks at three points, and the worker calls the callback's method with the same name as the point:
+You may register [callbacks](#chain-failures) for three points in a batch's lifecycle. Like a chain's callbacks, they're structs listed in `jobs.All`, and the worker calls the method with the same name as the point:
 
-| Method | When the worker calls the method |
+| Method | Called when |
 | --- | --- |
-| `Then(ctx) error` | When every job has succeeded |
-| `Catch(ctx, err error) error` | When the first job fails for good |
-| `Finally(ctx) error` | When every job has run, whether it succeeded, failed, or was skipped |
+| `Then(ctx context.Context) error` | Every job in the batch succeeds |
+| `Catch(ctx context.Context, err error) error` | The first job in the batch fails permanently |
+| `Finally(ctx context.Context) error` | Every job has finished, whether it succeeded, failed, or was skipped |
 
-For example, this callback marks your application's import as complete, or records why the import failed:
+For example, this callback marks the import complete or records the failure reason:
 
 ```go
+// jobs/import_finished.go
+package jobs
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/db"
+)
+
 type ImportFinished struct {
 	ImportID int64
 }
 
 func (c ImportFinished) Then(ctx context.Context) error {
-	_, err := db.Table("imports").Where("id", "=", c.ImportID).Update(ctx, db.Values{"completed": true})
+	_, err := db.Table("imports").
+		Where("id", "=", c.ImportID).
+		Update(ctx, db.Values{"completed": true})
 
 	return err
 }
 
 func (c ImportFinished) Catch(ctx context.Context, err error) error {
-	_, updateErr := db.Table("imports").Where("id", "=", c.ImportID).Update(ctx, db.Values{"failure": err.Error()})
+	_, updateErr := db.Table("imports").
+		Where("id", "=", c.ImportID).
+		Update(ctx, db.Values{"failure": err.Error()})
 
 	return updateErr
 }
 ```
 
-When a callback needs the batch's job counts, such as to log how many jobs failed, its method may also take a `*queue.Batch` after `ctx`. The batch holds its counts as they are when the worker calls the callback:
+When a callback needs the batch's job counts, such as to log how many jobs failed, its method may also take a `*queue.Batch` after `ctx`. The batch reflects its state at the moment the callback runs:
 
 ```go
 func (c ImportFinished) Finally(ctx context.Context, batch *queue.Batch) error {
-	slog.InfoContext(ctx, "The import finished.", "import", c.ImportID, "jobs", batch.TotalJobs, "failed", batch.FailedJobs)
+	slog.InfoContext(ctx, "import finished",
+		"import", c.ImportID,
+		"jobs", batch.TotalJobs,
+		"failed", batch.FailedJobs,
+	)
 
 	return nil
 }
 ```
 
-A chain's callback has no batch, so one that takes a `*queue.Batch` receives nil there. You may call `Then`, `Catch`, and `Finally` more than once to add more callbacks.
+A chain's callback has no batch, so a `Catch` method that takes a `*queue.Batch` receives nil there. You may call `Then`, `Catch`, and `Finally` more than once to register additional callbacks.
 
 <a name="chains-and-batches"></a>
 ### Chains and batches
 
-Sometimes each item in a batch needs steps of its own, such as releasing each podcast and then notifying its subscribers. A batch may hold [chains](#job-chains) for this. Each chain's jobs run one after another, in parallel with the batch's other jobs:
+A batch may contain [job chains](#job-chains). Each chain runs its jobs one after another while running in parallel with the other items in the batch:
 
 ```go
 _, err := queue.NewBatch(
@@ -881,22 +1015,41 @@ _, err := queue.NewBatch(
 ).Then(jobs.ReleaseFinished{}).Dispatch(r)
 ```
 
-A batch may also be a step of a chain. The chain continues when every job of the batch has run, unless the batch is cancelled:
+A batch may also be a step inside a chain. The chain advances once every job in the batch finishes:
 
 ```go
 _, err := queue.NewChain(
 	jobs.FlushPodcastCache{},
 	queue.NewBatch(jobs.ReleasePodcast{PodcastID: 1}, jobs.ReleasePodcast{PodcastID: 2}),
-	queue.NewBatch(jobs.SendReleaseNotification{PodcastID: 1}, jobs.SendReleaseNotification{PodcastID: 2}),
+	queue.NewBatch(
+		jobs.SendReleaseNotification{PodcastID: 1},
+		jobs.SendReleaseNotification{PodcastID: 2},
+	),
 ).Dispatch(r)
 ```
+
+If the batch is cancelled, such as when one of its jobs fails, the outer chain stops as well.
 
 <a name="adding-jobs-and-cancelling-batches"></a>
 ### Adding jobs and cancelling batches
 
-A job of a batch may add jobs to its batch through its attempt. For a large import, the handler may dispatch a batch of one job that splits the file, rather than reading the file to build every job up front:
+A job inside a batch may add more jobs to its batch through its [attempt](#inside-a-job). For a large import, your handler may dispatch a batch with a single starter job that splits the file in the background, rather than building thousands of jobs during the HTTP request:
 
 ```go
+// jobs/split_import.go
+package jobs
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/queue"
+)
+
+type SplitImport struct {
+	ImportID int64
+}
+
 func (j SplitImport) Handle(ctx context.Context) error {
 	total, err := db.Table("imports").Where("id", "=", j.ImportID).Value[int64](ctx, "total_rows")
 	if err != nil {
@@ -912,12 +1065,12 @@ func (j SplitImport) Handle(ctx context.Context) error {
 }
 ```
 
-The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.CancelBatch()`. The worker then skips the batch's jobs that haven't run yet, and the batch's `Then` callbacks never run. Outside a job, call `queue.CancelBatch(ctx, batchID)`.
+The batch remains open until all added jobs finish as well. To cancel the batch from within a job, call `attempt.CancelBatch()`; workers skip any remaining pending jobs, and the batch's `Then` callbacks won't run. Outside a job, cancel a batch with `queue.CancelBatch(ctx, batchID)`.
 
 <a name="inspecting-batches"></a>
 ### Inspecting batches
 
-While a batch runs, you may want to show the user its progress, such as on the import's page. `queue.FindBatch` reads a batch by its ID, and reports false when the batch doesn't exist:
+Use `queue.FindBatch` to look up a batch by ID and report its progress, such as on the import's page. It reports false if no matching batch exists:
 
 ```go
 func Show(r *web.Request) *web.Response {
@@ -933,35 +1086,32 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-A `*queue.Batch` encodes as JSON and includes `processed_jobs` and `progress` next to its fields, so a page that polls the batch can show a progress bar. Its fields include `TotalJobs`, `PendingJobs`, and `FailedJobs`. Its `Progress` method returns a percentage from 0 to 100, and its `Finished` and `Cancelled` methods report whether the batch has finished or was cancelled.
+A `*queue.Batch` encodes as JSON with `processed_jobs` and `progress` alongside its fields, so you may return it directly to a page that polls for a progress bar. It holds `TotalJobs`, `PendingJobs`, and `FailedJobs`, and provides `Progress()` as a percentage from 0 to 100, along with `Finished()` and `Cancelled()`.
 
 <a name="batch-failures"></a>
 ### Batch failures
 
-When a job of a batch fails for good, the worker cancels the batch, calls its `Catch` callbacks, and skips the jobs that haven't run yet. Sometimes the rest of the batch should still run, such as an import that should keep every row that imports cleanly. To keep a batch running after a failure, call `AllowFailures`:
+By default, when any job in a batch fails permanently, Laravel cancels the batch, calls its `Catch` callbacks, and skips the remaining jobs. To keep processing the remaining jobs even if some fail, such as an import that should keep every row that imports cleanly, call `AllowFailures`:
 
 ```go
-_, err := queue.NewBatch(
-	jobs.ImportCsv{ImportID: importID, From: 1, To: 100},
-	jobs.ImportCsv{ImportID: importID, From: 101, To: 200},
-).
+_, err := queue.NewBatch(importJobs...).
 	AllowFailures().
 	Catch(jobs.ImportFinished{ImportID: importID}).
 	Dispatch(r)
 ```
 
-A batch that allows failures calls its `Catch` callbacks after its first failure, and calls its `Then` callbacks only once a retry of each failed job succeeds. To retry every failed job of a batch, pass the batch's ID to `queue:retry-batch`, which also takes several IDs at once. A batch that doesn't allow failures was cancelled at its first failure, so it can't be retried this way:
+With `AllowFailures`, `Catch` callbacks run on the first failure, while `Then` callbacks run only after every failed job has been retried and succeeded. You may retry all failed jobs in a batch with `queue:retry-batch`. Batches without `AllowFailures` are cancelled on their first failure and can't be retried this way:
 
 ```shell
 laravel queue:retry-batch 01a1cd68-56b9-78a0-97cb-35ffb6a41b05
 ```
 
-A retried job may add jobs to its finished batch, or continue its chain. The batch then stays open until those jobs finish, and calls its `Finally` callbacks again, so write `Finally` callbacks that are safe to run twice.
+A retried job may add new jobs to a finished batch or resume its chain. In that case, the batch stays open until those jobs finish and then runs its `Finally` callbacks again, so write `Finally` callbacks to be idempotent.
 
 <a name="pruning-batches"></a>
 ### Pruning batches
 
-The batches tables keep every batch until you delete it. The `queue:prune-batches` command deletes the batches that finished more than 24 hours ago, and `--hours` sets how many hours to keep them instead. To prune batches every day, [schedule](scheduling.md) the command in `commands/schedule.go`:
+Completed batch records stay in the database until you prune them. `queue:prune-batches` removes batches that finished more than 24 hours ago. Pass `--hours` to keep them longer, and [schedule](scheduling.md) the command daily in `commands/schedule.go`:
 
 ```go
 func Schedule(ctx context.Context, s *schedule.Schedule) {
@@ -969,18 +1119,18 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 }
 ```
 
-`--unfinished=N` also deletes unfinished batches created more than N hours ago, and `--cancelled=N` deletes cancelled batches created more than N hours ago. Delete an unfinished batch only when you've given up on it, because its callbacks will never run.
+Pass `--unfinished=N` to also prune unfinished batches older than `N` hours, or `--cancelled=N` for cancelled batches. Only prune unfinished batches you no longer plan to retry, since their callbacks will never run once deleted.
 
 <a name="running-the-worker"></a>
 ## Running the worker
 
-A dispatched job waits on its queue until a worker takes it. The `queue:work` command starts a worker, which runs jobs as they become available:
+Start a queue worker with the `queue:work` command to begin processing queued jobs:
 
 ```shell
 laravel queue:work
 ```
 
-The worker keeps running until you stop it. After each run of a job, the worker prints the job's name and how long the run took. When the run didn't succeed, the worker also prints how the run ended and its error:
+The worker runs continuously until you stop it, printing each job's name without the leading `app/`, its outcome, and its duration:
 
 ```text
 ◆ jobs.ProcessPodcast  412.4ms
@@ -988,34 +1138,49 @@ The worker keeps running until you stop it. After each run of a job, the worker 
   the payment service timed out
 ```
 
-The worker runs the code it was built with, so restart the worker after you change your code. In development, `npm run dev` runs a worker alongside your application, and restarts the worker when your code changes.
+Because workers are long-lived processes, they keep running the code they started with until restarted. During local development, you may use `npm run dev` instead of managing a separate worker terminal. It starts your web server, queue worker, scheduler, and Vite dev server together, and restarts the server and worker whenever your Go code or `.env` file changes:
+
+```shell
+npm run dev
+```
 
 <a name="worker-options"></a>
 ### Worker options
 
-By default, the worker takes jobs from the default connection's queue. You may name another connection, or list several queues in priority order. In the second command below, the worker takes a job from `default` only when `high` is empty:
+By default, the worker processes the default queue on your default connection. You may pass a specific connection name or list multiple queues in priority order. When listing multiple queues, the worker drains higher-priority queues before pulling from lower-priority ones:
 
 ```shell
-laravel queue:work reports
+laravel queue:work redis
 laravel queue:work --queue=high,default
 ```
 
-| Option | Meaning | Default |
+| Option | Description | Default |
 | --- | --- | --- |
-| `CONNECTION` | The connection to take jobs from | The default connection |
-| `--queue=high,default` | The queues to take jobs from, in priority order | The connection's queue |
-| `--concurrency=4` | How many jobs to run at the same time | `1` |
-| `--sleep=3` | How many seconds to wait before checking again when no job is available | `3` |
-| `--max-jobs=1000` | Stop after this many jobs | No limit |
-| `--max-time=3600` | Stop after this many seconds | No limit |
-| `--stop-when-empty` | Stop once the queues are empty | Off |
+| `CONNECTION` | The queue connection to process | The default connection |
+| `--queue=high,default` | Queues to process, in priority order | The connection's default queue |
+| `--concurrency=4` | Number of jobs to process concurrently | `1` |
+| `--sleep=3` | Seconds to wait before polling again when no jobs are available | `3` |
+| `--max-jobs=1000` | Exit after processing this many jobs | No limit |
+| `--max-time=3600` | Exit after running for this many seconds | No limit |
+| `--stop-when-empty` | Exit once all monitored queues are empty | Off |
 
-Each job runs in a goroutine of its own, so `--concurrency` helps most when your jobs spend their time waiting on the network or the database. You may also run several workers, on one server or many, and only one worker takes each job.
+Before exiting, the worker finishes any jobs currently in flight.
+
+<a name="worker-concurrency"></a>
+### Worker concurrency
+
+To process multiple jobs concurrently within a single worker process, pass `--concurrency`:
+
+```shell
+laravel queue:work --concurrency=8
+```
+
+Each job runs in a goroutine of its own, so concurrency works best for jobs that spend their time waiting on the network or the database. You may also run multiple worker processes across one or more servers; each job is claimed by only one worker.
 
 <a name="running-workers-in-production"></a>
 ### Running workers in production
 
-In production, run the worker under a process manager, such as systemd or Supervisor, that starts it again when it exits:
+In production, run your queue workers under a process supervisor such as systemd or Supervisor, so they restart automatically if they exit:
 
 ```ini
 # /etc/systemd/system/app-worker.service
@@ -1034,150 +1199,369 @@ TimeoutStopSec=150
 WantedBy=multi-user.target
 ```
 
-On `SIGTERM`, the worker stops taking jobs and waits for its running jobs to finish. Set the process manager's stop timeout to more than twice your longest job's `Timeout`, so that a job that times out on its last try still has time to run its `Failed` method.
+When the worker receives `SIGTERM`, it stops claiming new jobs and waits for in-flight jobs to finish. Set your supervisor's stop timeout to more than twice your longest job's `Timeout`, so a job timing out on its final attempt still has time to run its `Failed` method.
 
-If a worker is killed, or its server shuts down, another worker takes the killed worker's jobs about a minute later. The interrupted run counts as one of the job's tries.
+If a worker is killed abruptly or its server crashes, another worker reclaims its in-flight jobs roughly a minute later. The interrupted run counts as one attempt.
 
-On [Laravel Cloud](#laravel-cloud), managed queues run your workers for you, so you don't need a process manager. Laravel Cloud adds and removes workers as your queues grow and shrink, and restarts the workers on each deploy.
+<a name="laravel-cloud-workers"></a>
+### Running workers on Laravel Cloud
+
+When deploying to [Laravel Cloud](https://cloud.laravel.com) with [managed queues](#laravel-cloud), you don't need to configure systemd or Supervisor, or size worker clusters by hand. Laravel Cloud continuously monitors your queues and scales worker concurrency automatically based on queue depth, job latency, and throughput.
+
+During traffic spikes, Laravel Cloud starts additional workers to drain backlogs before wait times build up. When your queues are idle, workers may scale down to zero, so you aren't paying for idle compute between bursts. Workers also roll over automatically on every deployment, and the Laravel Cloud dashboard shows queue depth, throughput, and failed jobs in real time.
 
 <a name="restarting-workers"></a>
 ### Restarting workers
 
-Workers keep running the code they started with, so restart them on each deploy. The `queue:restart` command tells every worker to finish its running jobs and exit, and your process manager then starts each worker again with the new code:
+Because workers keep running the code they started with, restart them on every deploy. Running `queue:restart` signals all running workers to finish their current jobs and exit gracefully, so your process supervisor can start them with the new release:
 
 ```shell
 laravel queue:restart
 ```
 
-The command reaches the workers through your [cache](cache.md), so use a store that every worker can reach, such as `database`.
+Restart signals are coordinated through your default [cache](cache.md) store, so use a shared store such as `database` or `redis`.
 
 <a name="pausing-queues"></a>
 ### Pausing queues
 
-To stop workers from taking a queue's jobs without stopping the workers, such as during maintenance, pause the queue. Name the connection and the queue, or only the queue to use the default connection:
+To stop workers from claiming jobs from a specific queue without shutting the workers down, such as during maintenance, pause the queue. Specify `connection:queue`, or pass only the queue name to target the default connection:
 
 ```shell
 laravel queue:pause database:emails
 laravel queue:pause emails
 ```
 
-The workers finish the jobs they're running, then leave the paused queue's jobs waiting. To resume the queue, run `queue:continue`:
+Workers finish any jobs already running and leave new jobs on the paused queue untouched until you resume it with `queue:continue`:
 
 ```shell
 laravel queue:continue database:emails
 ```
 
-`queue:pause --all` pauses every queue on every connection, and `queue:continue --all` resumes every queue. Like `queue:restart`, pauses reach the workers through your cache.
+Pass `--all` to `queue:pause` or `queue:continue` to pause or resume every queue across all connections. Like `queue:restart`, pause state is shared through your default cache store.
 
 <a name="counting-jobs"></a>
 ### Counting jobs
 
-To see how far behind your workers are, count a queue's jobs with `Sizes`, such as in a command that alerts you when a queue backs up:
+To monitor queue depth, call `Sizes` on the application's queue, such as from a scheduled health check that alerts you when a queue backs up:
 
 ```go
 sizes, ok, err := queue.From(ctx).Sizes(ctx, "database", "emails")
 if err != nil {
 	return err
 }
-if ok && sizes.Pending > 1000 {
-	slog.WarnContext(ctx, "the emails queue is backing up", "pending", sizes.Pending, "running", sizes.Reserved)
+
+if ok {
+	slog.InfoContext(ctx, "emails",
+		"pending", sizes.Pending,
+		"running", sizes.Reserved,
+		"total", sizes.Total(),
+	)
 }
 ```
 
-`Pending` counts the jobs a worker can take now, `Delayed` counts the jobs waiting out a delay, and `Reserved` counts the jobs that workers are running. `ok` is false for a driver that can't count its jobs.
+`Pending` reports jobs ready to run, `Delayed` reports jobs waiting out a delay, and `Reserved` reports jobs currently being processed. `ok` is false for drivers that can't count their jobs.
 
 <a name="failed-jobs"></a>
 ## Failed jobs
 
-Things don't always go as planned. When a job fails for good, the worker keeps it in the `failed_jobs` table. The `queue:failed` command lists those jobs, the most recent first:
+Things don't always go as planned. When a job fails permanently, Laravel records it in the `failed_jobs` table. Run `queue:failed` to inspect failed jobs, ordered with the most recent first:
 
 ```shell
 laravel queue:failed
 ```
 
-To run a failed job again, pass its ID to `queue:retry`, or pass `all` to retry every failed job. The job goes back onto its connection and queue with all its tries:
+To retry a failed job, pass its ID to `queue:retry`, or pass `all` to retry every failed job. Retried jobs are pushed back onto their original connection and queue with a fresh attempt count:
 
 ```shell
 laravel queue:retry 01a1cd68-56b9-7d71-b378-e1ee2d238aa1
 laravel queue:retry all
 ```
 
-To delete a failed job, pass its ID to `queue:forget`. The `queue:flush` command deletes every failed job. With `--hours=48`, `queue:flush` deletes only the jobs that failed more than 48 hours ago:
+To delete a single failed job, pass its ID to `queue:forget`. To clear the entire table, run `queue:flush`, or pass `--hours=48` to delete only jobs that failed more than 48 hours ago. You may [schedule](scheduling.md) `queue:flush` to keep the table manageable:
 
 ```shell
 laravel queue:forget 01a1cd68-56b9-7d71-b378-e1ee2d238aa1
 laravel queue:flush --hours=48
 ```
 
-Sometimes you'll want to throw away jobs that haven't run yet, such as emails queued by mistake. To delete the jobs waiting on a queue, pass the connection and the `--queue` to `queue:clear`:
+To delete all pending jobs from a queue, such as emails queued by mistake, run `queue:clear`:
 
 ```shell
 laravel queue:clear database --queue=emails
 ```
 
-<a name="queue-events"></a>
-### Queue events
+> [!NOTE]
+> When using [Laravel Cloud managed queues](#laravel-cloud), permanently failed jobs are tracked in the Laravel Cloud dashboard rather than your database's `failed_jobs` table. You can inspect error details and payloads, retry individual or bulk failed jobs, and delete failed records directly from the dashboard without running commands against your server.
 
-You may want to report failed jobs to a service of your own, or record how long jobs take. The worker dispatches a `queue.JobProcessed` [event](events.md) after each run of a job, and a `queue.JobFailed` event after a job fails for good. `JobProcessed` holds the run's `Duration` and its `Outcome`, which is `queue.Succeeded`, `queue.Released`, `queue.Deleted`, `queue.Debounced`, `queue.Retrying`, or `queue.Failed`. `JobFailed` holds the error in `Err`. Both events hold the job's `ID`, `Name`, `Connection`, `Queue`, and `Attempt` in their `Job` field. For example, this listener logs each job that fails for good:
+<a name="events"></a>
+## Events
+
+Workers dispatch [events](events.md) as they process jobs, so you may record how long jobs take or report failed jobs to a service of your own. Both `queue.JobProcessed` and `queue.JobFailed` have a `Job` field of type `queue.JobInfo` describing the job: its `ID`, `Name`, `Connection`, `Queue`, and `Attempt` number, starting at 1.
+
+`JobProcessed` fires after every attempt with `Duration` and `Outcome`, which is one of `queue.Succeeded`, `queue.Released`, `queue.Deleted`, `queue.Debounced`, `queue.Retrying`, or `queue.Failed`. For example, this listener logs a warning whenever a job takes longer than 30 seconds:
 
 ```go
-func ReportFailedJob(ctx context.Context, e queue.JobFailed) error {
-	slog.ErrorContext(ctx, "A job failed for good.", "job", e.Job.Name, "id", e.Job.ID, "error", e.Err)
+// listeners/warn_about_slow_jobs.go
+package listeners
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/laravel/go-framework/queue"
+)
+
+func WarnAboutSlowJobs(ctx context.Context, e queue.JobProcessed) error {
+	if e.Duration > 30*time.Second {
+		slog.WarnContext(ctx, "slow job",
+			"job", e.Job.Name,
+			"queue", e.Job.Queue,
+			"duration", e.Duration,
+		)
+	}
 
 	return nil
 }
 ```
 
-Register the listener in `listeners.All` with `laravel.Listen(ReportFailedJob)`. Nothing waits for these listeners, so the worker logs their errors. Jobs on the `sync` connection run without a worker, so they dispatch neither event.
+Register the listener in `listeners.All` with `laravel.Listen(WarnAboutSlowJobs)`. Nothing waits for these listeners, so the worker logs any error they return.
 
-You may check `e.Err` with `errors.As` to tell why a job failed. These are the queue's own errors, alongside the errors that your jobs return:
+`JobFailed` fires once a job fails permanently, after its `Failed` method has run. Because the worker already logs failed jobs, listen for `JobFailed` when you want custom alerting or metrics. Along with `Job`, it provides `Err`, which you may inspect with `errors.AsType` or `errors.Is`:
 
-| Error | Why the job failed |
+```go
+func NotifyOnJobFailure(ctx context.Context, e queue.JobFailed) error {
+	if _, ok := errors.AsType[*queue.MissingModelsError](e.Err); ok {
+		return nil
+	}
+
+	reason := "failed"
+	if _, ok := errors.AsType[*queue.TimeoutError](e.Err); ok {
+		reason = "timed out"
+	}
+
+	slog.ErrorContext(ctx, "job "+reason,
+		"id", e.Job.ID,
+		"job", e.Job.Name,
+		"queue", e.Job.Queue,
+		"attempt", e.Job.Attempt,
+		"error", e.Err,
+	)
+
+	return nil
+}
+```
+
+Common error types you may match on `Err` include:
+
+| Error type | Cause |
 | --- | --- |
-| `*queue.TimeoutError` | A run took longer than the job's `Timeout` |
-| `*queue.MissingModelsError` | The row of a [model field](#models-in-jobs) was gone when the job ran |
+| `*queue.TimeoutError` | The attempt exceeded the job's configured `Timeout` |
+| `*queue.MissingModelsError` | A [model field](#models-in-jobs)'s database row was deleted before the job ran |
 | `*queue.PanicError` | The job panicked |
-| `*rate.TooManyAttemptsError` | A [rate limit](rate-limiting.md#outside-a-request) didn't allow the job before its `RetryFor` ended |
+| `*rate.TooManyAttemptsError` | A rate-limited job couldn't run before its `RetryFor` window expired |
+| Application errors | Any error returned from `Handle` or passed to `queue.Fail(err)` |
+
+The `sync` connection and `DispatchSync` don't dispatch these events.
 
 <a name="writing-a-driver"></a>
 ## Writing a driver
 
-A package may keep jobs somewhere else, such as Beanstalkd, by adding a driver. A driver implements `queue.Driver`, which pushes and reserves jobs, and the driver's reserved jobs implement `queue.Reserved`. The worker handles retries, timeouts, and failed jobs, so a driver only stores jobs and hands them out, following the rules in the `queue.Driver` docs.
+Packages may support additional queue backends, such as Cloudflare Queues, by adding a custom driver. Implement `queue.Driver` to push, reserve, and clear jobs, and `queue.Reserved` to manage each reserved job's lease and completion. Laravel's worker handles retries, timeouts, and failed job recording, renewing active reservations every `queue.Heartbeat` against a `queue.Lease` duration, so a driver only manages job storage and reservation.
 
-Your application adds a connection with a driver of its own in `Options.QueueConnections`. A package adds one from its `Register` method with `Registrar.QueueConnection`:
+Here is an example driver for Cloudflare Queues' HTTP pull API, using Laravel's [HTTP client](http-client.md):
 
 ```go
+// cloudflare/driver.go
+package cloudflare
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/queue"
+)
+
+type Driver struct {
+	accountID string
+	token     string
+	http      *httpclient.Client
+}
+
+func New(accountID, token string) *Driver {
+	return &Driver{accountID: accountID, token: token, http: httpclient.New(httpclient.Options{})}
+}
+
+func (d *Driver) queueAPI(queue string) *httpclient.Client {
+	return d.http.
+		BaseURL(fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/queues/%s", d.accountID, queue)).
+		Token(d.token).
+		AcceptJSON().
+		EnsureSuccessful()
+}
+
+type pullResult struct {
+	Result struct {
+		Messages []struct {
+			Body     string `json:"body"`
+			Attempts int    `json:"attempts"`
+			LeaseID  string `json:"lease_id"`
+		} `json:"messages"`
+	} `json:"result"`
+}
+
+type ackResult struct {
+	Result struct {
+		AckCount   int `json:"ackCount"`
+		RetryCount int `json:"retryCount"`
+	} `json:"result"`
+}
+
+func (d *Driver) Push(ctx context.Context, queue string, payload []byte, delay time.Duration) error {
+	_, err := d.queueAPI(queue).
+		JSON(map[string]any{
+			"body":          string(payload),
+			"content_type":  "text",
+			"delay_seconds": int(delay.Seconds()),
+		}).
+		Post(ctx, "/messages")
+
+	return err
+}
+
+func (d *Driver) Reserve(ctx context.Context, queues []string) (queue.Reserved, error) {
+	for _, name := range queues {
+		res, err := d.queueAPI(name).
+			JSON(map[string]any{
+				"batch_size":            1,
+				"visibility_timeout_ms": queue.Lease.Milliseconds(),
+			}).
+			Post(ctx, "/messages/pull")
+		if err != nil {
+			return nil, err
+		}
+
+		var pulled pullResult
+		if err := res.JSON(&pulled); err != nil {
+			return nil, err
+		}
+
+		if len(pulled.Result.Messages) > 0 {
+			message := pulled.Result.Messages[0]
+
+			return &Job{
+				driver:   d,
+				queue:    name,
+				payload:  []byte(message.Body),
+				attempts: message.Attempts,
+				leaseID:  message.LeaseID,
+			}, nil
+		}
+	}
+
+	return nil, nil
+}
+
+func (d *Driver) Clear(ctx context.Context, queue string) (int64, error) {
+	_, err := d.queueAPI(queue).
+		JSON(map[string]any{"delete_messages_permanently": true}).
+		Post(ctx, "/purge")
+
+	return 0, err
+}
+
+type Job struct {
+	driver   *Driver
+	queue    string
+	payload  []byte
+	attempts int
+	leaseID  string
+}
+
+func (j *Job) Queue() string   { return j.queue }
+func (j *Job) Payload() []byte { return j.payload }
+func (j *Job) Attempts() int   { return j.attempts }
+
+func (j *Job) Renew(ctx context.Context) (bool, error) {
+	// Cloudflare Queues sets the visibility window on pull rather than renewing per lease...
+	return true, nil
+}
+
+func (j *Job) Delete(ctx context.Context) (bool, error) {
+	acked, err := j.ack(ctx, map[string]any{
+		"acks": []map[string]any{{"lease_id": j.leaseID}},
+	})
+
+	return acked.Result.AckCount > 0, err
+}
+
+func (j *Job) Release(ctx context.Context, delay time.Duration) (bool, error) {
+	acked, err := j.ack(ctx, map[string]any{
+		"retries": []map[string]any{{
+			"lease_id":      j.leaseID,
+			"delay_seconds": int(delay.Seconds()),
+		}},
+	})
+
+	return acked.Result.RetryCount > 0, err
+}
+
+func (j *Job) ack(ctx context.Context, body map[string]any) (ackResult, error) {
+	var acked ackResult
+
+	res, err := j.driver.queueAPI(j.queue).JSON(body).Post(ctx, "/messages/ack")
+	if err != nil {
+		return acked, err
+	}
+
+	return acked, res.JSON(&acked)
+}
+```
+
+Return false from `Renew`, `Delete`, or `Release` if the reservation lapsed and another worker claimed the job, which tells the current worker to stop touching it. You may also implement `queue.BulkPusher` for batched pushes, `queue.Sizer` to report `queue.Sizes`, and `queue.Failer` on reserved jobs if your backend records failed jobs itself.
+
+Add a connection that uses your driver from the package's `Register` method with `Registrar.QueueConnection`, reading any settings your driver expects from the package's environment:
+
+```go
+// cloudflare/package.go
 func (p *Package) Register(app *laravel.Registrar) error {
-	app.QueueConnection("beanstalkd", queue.Connection{
-		Driver: beanstalkd.New(app.Env().String("BEANSTALKD_HOST", "127.0.0.1:11300")),
-		Queue:  "default",
+	env := app.Env()
+
+	app.QueueConnection("cloudflare", queue.Connection{
+		Driver: New(env.String("CLOUDFLARE_ACCOUNT_ID", ""), env.String("CLOUDFLARE_API_TOKEN", "")),
+		Queue:  "emails-queue-id",
 	})
 
 	return nil
 }
 ```
 
-Set `QUEUE_CONNECTION=beanstalkd` to make it the default. A package's jobs go in `Registrar.Jobs`, alongside the application's `Options.Jobs`.
+Set `QUEUE_CONNECTION=cloudflare` to make it the default connection. An application may add a connection with a driver of its own in `Options.QueueConnections` instead, and a package lists its own job types with `Registrar.Jobs`, alongside the application's `Options.Jobs`.
 
-`queuetest.TestDriver` checks that a driver keeps the contract that the worker relies on. Run `TestDriver` against a real server in your driver's tests:
+To check that your driver keeps the contract the worker relies on, run `queuetest.TestDriver` against a real backend in your driver's tests:
 
 ```go
 func TestTheDriverKeepsTheContract(t *testing.T) {
-	queuetest.TestDriver(t, beanstalkd.New("127.0.0.1:11300"))
+	queuetest.TestDriver(t, cloudflare.New(os.Getenv("CLOUDFLARE_ACCOUNT_ID"), os.Getenv("CLOUDFLARE_API_TOKEN")))
 }
 ```
+
+> [!NOTE]
+> Laravel shares each connection's driver value across every dispatch and every worker goroutine for the lifetime of the application, so its methods must be safe for concurrent use. Drivers built on TCP protocols should hold a connection pool or a reconnecting client, and drivers built on the HTTP client should hold one client from `httpclient.New`, as the example does, which reuses its connections across requests.
 
 <a name="testing"></a>
 ## Testing
 
-When you test code that dispatches jobs, you'll usually check that the code dispatched the right job without running the job, then test the job on its own.
+When testing code that dispatches jobs, you typically want to verify that the right job was queued without executing it, and then test the job's logic independently.
 
-Tests run every job on the `sync` connection, even a job, chain, or batch that names another connection, so a job that you don't fake runs as soon as it's dispatched. To [test against a real queue](#testing-the-worker), give the test a queue connection with `laraveltest.Queue`, and every job goes there instead.
+In tests, Laravel routes all jobs to the `sync` connection by default, even when a job, chain, batch, or queued notification names another connection. Unless you fake the queue, dispatched jobs execute immediately. To [test against a real queue](#testing-the-worker), give the test a queue connection with `laraveltest.Queue`.
 
 <a name="faking-the-queue"></a>
 ### Faking the queue
 
-`queuetest.New` installs a fake queue in your test's application that records dispatched jobs without pushing or running them. Build the client, pass the client to `queuetest.New`, then make assertions on the fake. For example, this test uploads a podcast and checks that the upload queued one `ProcessPodcast` job for the new podcast:
+Call `queuetest.New` with your test's client to intercept dispatched jobs without pushing or executing them, then assert against the returned fake:
 
 ```go
 package feature_test
@@ -1205,25 +1589,35 @@ func TestUploadingAPodcastQueuesItForProcessing(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	queued.AssertPushed[jobs.ProcessPodcast]()
 	queued.AssertPushedTimes[jobs.ProcessPodcast](1)
+
 	queued.AssertPushed(func(job queuetest.Job[jobs.ProcessPodcast]) bool {
-		return job.Job.PodcastID == podcast.ID
+		return job.Job.PodcastID == podcast.ID && job.Delay == 0
 	})
 }
 ```
 
-The match function receives a `queuetest.Job`, which holds the job in `Job` along with its `ID`, `Connection`, `Queue`, and `Delay`. The job's fields read as a worker would read them after the queue stores them, so a job that the queue can't store fails your test. Inside a [transaction](#jobs-and-database-transactions), the fake records a job once the transaction commits, and records nothing on a rollback. The fake also has `AssertNotPushed` and `AssertNothingPushed()`, and `Pushed[T]()` returns the recorded jobs of a type.
+The match function receives a `queuetest.Job`, which holds the job in `Job` along with its `ID`, `Connection`, `Queue`, and `Delay`. `Connection` reflects the connection requested at dispatch, and `Delay` is a `time.Duration`, so you may compare it directly, as in `job.Delay == 10*time.Minute`. You may also assert with `AssertNotPushed[T]()`, which takes the same optional match function, and `AssertNothingPushed()`, and `Pushed[T]()` returns the recorded jobs of a type.
 
-Sometimes a test should run most jobs and fake only a few, such as a job that calls a payment provider. To fake only some jobs, pass `queuetest.Only(jobs.ProcessPodcast{})`, or fake every job except some with `queuetest.Except(jobs.SendInvoice{})`. The jobs that the fake doesn't record dispatch as usual.
+The fake respects database transactions and records jobs only after commit. It also stores and reads back each job as the queue would, so a job the queue can't store fails your test immediately.
+
+To fake only specific job types, or fake everything except certain jobs, pass `queuetest.Only` or `queuetest.Except` with a value of each type. Unfaked jobs dispatch normally:
+
+```go
+queued := queuetest.New(client, queuetest.Only(jobs.ProcessPodcast{}))
+queued := queuetest.New(client, queuetest.Except(jobs.SendInvoice{}))
+```
 
 <a name="testing-a-job"></a>
 ### Testing a job
 
-To test a job's `Handle`, run one attempt on the application under test with `client.Attempt`, and assert how the attempt ended. For example, this test checks that the [`ProcessPodcast` job](#releasing-deleting-and-failing) waits for a podcast that's still uploading:
+To test a job's `Handle` method directly, execute a single attempt with `client.Attempt` and assert on the outcome. For example, this test verifies that the [`ProcessPodcast` job](#releasing-deleting-and-failing) releases itself when the upload hasn't finished:
 
 ```go
 func TestUploadingPodcastsAreReleased(t *testing.T) {
 	client := tests.New(t)
+
 	podcast := models.Podcast{Title: "Episode 1"}
 	if err := model.Create(client.Context(), &podcast); err != nil {
 		t.Fatal(err)
@@ -1234,7 +1628,7 @@ func TestUploadingPodcastsAreReleased(t *testing.T) {
 }
 ```
 
-The job runs through its [middleware](#job-middleware), as a worker would run it, and reaches the test application's [services](#services-in-jobs). To test a job that charges an invoice without charging anyone, replace the billing client with one that talks to a fake provider, as [Replacing dependencies](testing.md#replacing-dependencies) shows:
+The job runs through its [middleware](#job-middleware) as it would on a worker, and reaches the test application's [services](#services-in-jobs). To test a job that charges an invoice without charging anyone, replace the billing client with one that talks to a fake provider, as [Replacing dependencies](testing.md#replacing-dependencies) shows:
 
 ```go
 client := tests.New(t)
@@ -1243,44 +1637,100 @@ services.From(client.Context()).Billing = fakeBilling
 client.Attempt(jobs.ChargeInvoice{InvoiceID: 42}).AssertSucceeded()
 ```
 
-To test how a job behaves on a later try, such as a job that gives up on its third run, pass `queuetest.Number(3)` to set the run's number. The result that `client.Attempt` returns has `AssertSucceeded`, `AssertReleased`, `AssertReleasedAfter`, `AssertDeleted`, and `AssertFailed`, and `AssertFailedWith(target)` checks the error with `errors.Is`. A job that a [rate limit](#job-middleware) refuses releases until the limit allows it, as on a worker, unless its `RetryFor` ends first. An attempt doesn't retry the job or run its `Failed` method.
+Pass `queuetest.Number(3)` to simulate a specific retry count for `Number()`. Available outcome assertions include `AssertSucceeded`, `AssertReleased`, `AssertReleasedAfter`, `AssertDeleted`, `AssertFailed`, and `AssertFailedWith(target)`, which checks the error with `errors.Is`. Test attempts run once without retrying or calling `Failed`.
 
-<a name="testing-chains-and-batches"></a>
-### Testing chains and batches
+<a name="testing-chains"></a>
+### Testing chains
 
-The fake records the first job of a chain, together with the rest of the chain. To check a chain's jobs, pass `AssertChained` the first job's type and a value of each chained job's type, in order:
+The [queue fake](#faking-the-queue) records each chain alongside its first job. Use `AssertChained` with the first job's type and a value of each chained job's type to verify the chain's order:
 
 ```go
-queued.AssertChained[jobs.ProcessPodcast](jobs.OptimizePodcast{}, jobs.ReleasePodcast{})
+queued := queuetest.New(client)
+
+client.Post("/orders/42/ship", nil).AssertRedirect("/orders/42")
+
+queued.AssertChained[jobs.ShipOrder](jobs.RecordShipment{}, jobs.UpdateInventory{})
 ```
 
-To check the chained jobs' data, read the recorded job's `Chain`, which holds the chained jobs themselves. The fake also records each batch without storing the batch or running its jobs. To check a batch, pass `AssertBatched` a function that matches it:
+To inspect the payloads of later jobs in the chain, read the recorded job's `Chain` inside `AssertPushed`:
 
 ```go
-queued.AssertBatched(func(batch queue.Batched) bool {
-	return batch.Name == "Import CSV" && len(batch.Jobs) == 3
+queued.AssertPushed(func(job queuetest.Job[jobs.ShipOrder]) bool {
+	if len(job.Chain) == 0 {
+		return false
+	}
+
+	next, ok := job.Chain[0].(jobs.RecordShipment)
+
+	return ok && next.OrderID == 42
 })
 ```
 
-The `queue.Batched` value also holds the batch's `Then`, `Catch`, and `Finally` callbacks, and whether the batch allows failures. `queued.AssertBatchCount(n)` checks how many batches were dispatched, and `queued.AssertNothingBatched()` checks that no batch was. `AssertPushedWithoutChain[T]()` checks that a job of type `T` was dispatched on its own, without a chain after it. To test a callback, call its method with `client.Context()`, and a `*queue.Batch` that you build when the method takes one.
+`AssertPushedWithoutChain[T]()` checks that a job was dispatched on its own, without a chain after it.
 
-To test a job that [adds jobs to its chain](#adding-jobs-to-the-chain), run the job with `client.Attempt`, and pass `AssertChained` a value of each added job's type, in the order they would run:
+To test a job that [dynamically modifies its chain](#adding-jobs-to-the-chain), run it with [`client.Attempt`](#testing-a-job) and call `AssertChained` with a value of each added job's type, in the order they would run. The result's `Chained` field holds the added jobs themselves, so you may check their fields:
 
 ```go
 client.Attempt(jobs.ProcessPodcast{PodcastID: podcast.ID}).
 	AssertSucceeded().
-	AssertChained(jobs.TranscribePodcast{}, jobs.NotifyHosts{})
+	AssertChained(jobs.TranscribePodcast{}, jobs.NotifyHosts{}, jobs.UpdatePodcastFeed{})
 ```
 
-The result's `Chained` holds the added jobs themselves, so you may check their fields, and the jobs don't run. For a job that adds jobs to its batch, pass `queuetest.InBatch()` to `client.Attempt`. The result's `AddedToBatch` then lists the jobs that the job added, and `AssertBatchCancelled` checks that the job cancelled its batch.
+<a name="testing-batches"></a>
+### Testing batches
+
+The [queue fake](#faking-the-queue) intercepts dispatched batches without writing to the batch tables or executing their jobs. Assert on dispatched batches with `AssertBatched`:
+
+```go
+queued := queuetest.New(client)
+
+client.Post("/imports/7/start", nil)
+
+queued.AssertBatched(func(batch queue.Batched) bool {
+	if batch.Name != "Import CSV" || len(batch.Jobs) != 3 {
+		return false
+	}
+
+	first, ok := batch.Jobs[0].(jobs.ImportCsv)
+
+	return ok && first.From == 1 && first.To == 100
+})
+```
+
+Inside the match function, you may also inspect the batch's `Then`, `Catch`, and `Finally` callbacks and `AllowFailures`. Call `queued.AssertBatchCount(n)` to check how many batches were dispatched, or `queued.AssertNothingBatched()` to verify no batches were.
+
+Because the fake doesn't run batch callbacks, you may test a callback by calling its method directly with `client.Context()`, building a `*queue.Batch` when the method takes one:
+
+```go
+batch := &queue.Batch{TotalJobs: 3}
+
+if err := (jobs.ImportFinished{ImportID: 7}).Finally(client.Context(), batch); err != nil {
+	t.Fatal(err)
+}
+```
+
+To test a job that adds jobs to its batch or cancels it, pass `queuetest.InBatch()` to `client.Attempt`, then read the result's `AddedToBatch` or call `AssertBatchCancelled()`. For example, this test checks that [`SplitImport`](#adding-jobs-and-cancelling-batches) adds three jobs for an import of 300 rows, and that `ImportCsv` cancels its batch when its import has been deleted:
+
+```go
+// Import 7 has 300 rows...
+
+result := client.Attempt(jobs.SplitImport{ImportID: 7}, queuetest.InBatch()).AssertSucceeded()
+
+if len(result.AddedToBatch) != 3 {
+	t.Fatalf("SplitImport added %d jobs, want 3", len(result.AddedToBatch))
+}
+
+client.Attempt(jobs.ImportCsv{ImportID: 404, From: 1, To: 100}, queuetest.InBatch()).
+	AssertBatchCancelled()
+```
 
 <a name="testing-the-worker"></a>
 ### Testing the worker
 
-To test jobs end to end, run your migrations in the test database, and send jobs to the `database` connection with `laraveltest.Queue`. Jobs then wait in the `jobs` table, in place of running when they're dispatched, until the test runs the worker:
+To test jobs end to end, run your migrations in the test database and send jobs to the `database` connection with `laraveltest.Queue`. Jobs then wait in the `jobs` table instead of running when they're dispatched, until the test runs the worker:
 
 ```go
-func TestImportedPodcastsAreProcessed(t *testing.T) {
+func TestQueuedPodcastsAreProcessed(t *testing.T) {
 	client := tests.New(t, laraveltest.Queue("database"))
 
 	if _, err := queue.Dispatch(client.Context(), jobs.ProcessPodcast{PodcastID: 42}); err != nil {
