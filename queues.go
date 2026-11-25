@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"sync"
 	"time"
 
-	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/authguard"
@@ -23,24 +21,16 @@ import (
 // connection keeps its jobs on its database connection, and failed jobs
 // and batches go to the database. Options.QueueConnections and the
 // packages' connections add their own.
-func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, redisConnections *redis.Connections, appCache *cache.Cache, namedCache func(name string) (*cache.Cache, error), logger *slog.Logger, app *App, jobs []any, packages map[string]queue.Connection, options Options) (*queue.Queue, error) {
+func newQueue(b base, app *App, jobs []any, packages map[string]queue.Connection, options Options) (*queue.Queue, error) {
+	cfg, logger := b.cfg, b.logger
 	hasDB := options.DB != nil || cfg.Database.URL != ""
-	database := func(variable, name string) (*db.DB, error) {
-		if name == "" {
-			return conn, nil
-		}
-		if named, ok := connections[name]; ok {
-			return named, nil
-		}
-
-		return conn, fmt.Errorf("laravel: %s is set to %q, which isn't a connection in config.Database.Connections", variable, name)
-	}
+	database := b.connection
 
 	var errs []error
 	sqsOptions := func(name string, c config.QueueConnection) sqsqueue.Options {
-		options := sqsqueue.Options{Cache: appCache, Logger: logger}
+		options := sqsqueue.Options{Cache: b.cache, Logger: logger}
 		if c.SQS.OverflowStore != "" {
-			store, err := namedCache(c.SQS.OverflowStore)
+			store, err := b.namedCache(c.SQS.OverflowStore)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("laravel: the %s queue connection's OverflowStore can't be used: %w", name, err))
 			}
@@ -74,7 +64,7 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, re
 				queueConnections[name] = queue.Connection{Driver: queue.Unavailable(err), Queue: c.Queue}
 				continue
 			}
-			queueConnections[name] = queue.Connection{Driver: newRedisQueue(redisConnections, c.Connection, c.BlockFor), Queue: c.Queue}
+			queueConnections[name] = queue.Connection{Driver: newRedisQueue(b.redis, c.Connection, c.BlockFor), Queue: c.Queue}
 		default:
 			if _, ok := options.QueueConnections[name]; ok {
 				continue
@@ -97,8 +87,8 @@ func newQueue(cfg *config.Config, conn *db.DB, connections map[string]*db.DB, re
 		Connections: queueConnections,
 		Testing:     cfg.App.Env == config.Testing,
 		Jobs:        jobs,
-		Cache:       appCache,
-		Databases:   databases(conn, connections),
+		Cache:       b.cache,
+		Databases:   databases(b.db, b.connections),
 		Logger:      logger,
 		// A job runs without the dispatcher's user, on every connection.
 		Context: func(ctx context.Context) context.Context {

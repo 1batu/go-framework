@@ -399,7 +399,8 @@ func New(options Options) (*App, error) {
 		options.Jobs,
 		queuedJobs(listeners),
 	)
-	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, namedCache, logger, app, jobs, packages.queueConnections, options)
+	built := base{cfg: cfg, logger: logger, db: conn, connections: connections, redis: redisConnections, cache: appCache, namedCache: namedCache}
+	jobQueue, queueErr := newQueue(built, app, jobs, packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
 	workflows, workflowsErr := newWorkflows(cfg, conn, connections, jobQueue, packages, options, logger)
 	namespaces := viewNamespaces(packages.views)
@@ -607,6 +608,25 @@ func ServicesOf[T any](ctx context.Context) T {
 		}
 	}
 	panic(fmt.Sprintf("laravel: the application has no services of type %s: build them in laravel.Options.Services, or install the package that registers them in laravel.Options.Packages", reflect.TypeFor[T]()))
+}
+
+// A base is what New builds first, for the services that it builds on
+// them: the configuration, the logger, the databases, Redis, and the
+// cache.
+type base struct {
+	cfg         *config.Config
+	logger      *slog.Logger
+	db          *db.DB
+	connections map[string]*db.DB
+	redis       *redis.Connections
+	cache       *cache.Cache
+	namedCache  func(name string) (*cache.Cache, error)
+}
+
+// connection returns the database that variable names, as storeConnection
+// does.
+func (b base) connection(variable, name string) (*db.DB, error) {
+	return storeConnection(b.db, b.connections, variable, name)
 }
 
 // errNoDatabase is the error of every query in an application without
