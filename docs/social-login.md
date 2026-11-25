@@ -21,7 +21,7 @@
 
 Someone trying your application for the first time may not want to make up yet another password. For example, a **Continue with Google** button lets them sign up with an account they already have, and log back in later with one click. The `auth/social` package lets your users log in with their Google, GitHub, or Microsoft accounts. It sends the user to the provider, checks the response that comes back, and gives you the user's ID, name, and email address. You decide what to store, then log the user in with [`auth.Login`](authentication.md#logging-in-a-user-you-already-have), as you would after any other login.
 
-Social login keeps each login's state in the [session](session.md), so put its routes in your `web` routes.
+Because social login keeps each login's state in the [session](session.md), add its routes to `routes/web.go`, whose routes run in the `web` middleware group.
 
 <a name="configuration"></a>
 ## Configuration
@@ -109,6 +109,8 @@ Then add the fields to your `User` model, and make its password a pointer, which
 
 ```go
 // models/user.go
+package models
+
 import (
 	"time"
 
@@ -140,10 +142,23 @@ Your login form keeps working for users who have a password. A user who signed u
 To log users in with a provider, you need two routes: one that sends the user to the provider, and one that receives them when they come back. A `{provider}` parameter lets one pair of routes serve every provider. Add them to `routes/web.go` in a [`RedirectIfAuthenticated`](authentication.md#pages-for-guests-only) group, with your other guest-only pages:
 
 ```go
-route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
-	route.Get("/auth/{provider}/redirect", sociallogin.Redirect)
-	route.Get("/auth/{provider}/callback", sociallogin.Callback)
-})
+// routes/web.go
+package routes
+
+import (
+	"github.com/laravel/go-framework/auth"
+	"github.com/laravel/go-framework/config"
+	"github.com/laravel/go-framework/routing"
+
+	"app/handlers/sociallogin"
+)
+
+func Web(route *routing.Router, cfg *config.Config) {
+	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
+		route.Get("/auth/{provider}/redirect", sociallogin.Redirect)
+		route.Get("/auth/{provider}/callback", sociallogin.Callback)
+	})
+}
 ```
 
 The redirect handler, in a `sociallogin` package of your own, passes the provider to `social.Redirect`, which sends the user to the provider's login page:
@@ -222,7 +237,10 @@ func Callback(r *web.Request) *web.Response {
 }
 
 func findOrCreateUser(ctx context.Context, profile *social.Profile) (*models.User, error) {
-	linked, err := model.Query[models.User]().Where("provider", "=", profile.Provider).Where("provider_id", "=", profile.ID).First(ctx)
+	linked, err := model.Query[models.User]().
+		Where("provider", "=", profile.Provider).
+		Where("provider_id", "=", profile.ID).
+		First(ctx)
 	if err == nil {
 		return &linked, nil
 	}
@@ -238,7 +256,13 @@ func findOrCreateUser(ctx context.Context, profile *social.Profile) (*models.Use
 	user, err := model.Query[models.User]().Where("email", "=", email).First(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		now := date.Now(ctx)
-		user = models.User{Name: cmp.Or(profile.Name, email), Email: email, EmailVerifiedAt: &now, Provider: &profile.Provider, ProviderID: &profile.ID}
+		user = models.User{
+			Name:            cmp.Or(profile.Name, email),
+			Email:           email,
+			EmailVerifiedAt: &now,
+			Provider:        &profile.Provider,
+			ProviderID:      &profile.ID,
+		}
 
 		return &user, model.Create(ctx, &user)
 	}
@@ -247,12 +271,14 @@ func findOrCreateUser(ctx context.Context, profile *social.Profile) (*models.Use
 	}
 
 	if user.EmailVerifiedAt == nil {
-		if err := model.Update(ctx, &user, db.Values{"password": nil, "email_verified_at": date.Now(ctx)}); err != nil {
+		values := db.Values{"password": nil, "email_verified_at": date.Now(ctx)}
+		if err := model.Update(ctx, &user, values); err != nil {
 			return nil, err
 		}
 	}
 	if user.Provider == nil {
-		if err := model.Update(ctx, &user, db.Values{"provider": profile.Provider, "provider_id": profile.ID}); err != nil {
+		values := db.Values{"provider": profile.Provider, "provider_id": profile.ID}
+		if err := model.Update(ctx, &user, values); err != nil {
 			return nil, err
 		}
 	}
@@ -263,7 +289,7 @@ func findOrCreateUser(ctx context.Context, profile *social.Profile) (*models.Use
 
 The handler finds a returning user by their ID at the provider, which stays the same when they change their email address there. Always look users up by `profile.Provider` and `profile.ID` first, and never by email alone.
 
-The provider confirmed the new user's email address, so the handler marks it verified, and the user doesn't get a [verification email](verification.md). When the provider sends no verified address, `findOrCreateUser` returns no user, and the handler sends the user back to the login page with a message instead, which it flashes with [`inertia.Flash`](inertia.md#flash-data) so the Inertia login page receives it.
+The provider confirmed the new user's email address, so the handler marks it verified, and the user doesn't get a [verification email](verification.md). When the provider sends no verified address, `findOrCreateUser` returns no user, and the handler sends the user back to the login page with a message instead. The handler flashes the message with [`inertia.Flash`](inertia.md#flash-data), so the login page receives it.
 
 <a name="linking-existing-accounts"></a>
 ### Linking existing accounts
@@ -272,7 +298,7 @@ Someone who signed up with a password may later click **Continue with Google**. 
 
 Before it links an account whose email address your application never verified, the handler removes the account's password and marks the address verified. Otherwise, someone could sign up with another person's address and a password of their own, and keep using that password after the address's owner links their Google account. Removing the password also logs out every session and remember cookie made with it. If the owner wants a password, they can set one with a [password reset](passwords.md).
 
-Only link accounts by an email address that `VerifiedEmail` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's: the administrator of any Microsoft organization can give one of their accounts your user's address.
+Only link accounts by an email address that `VerifiedEmail` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's. For example, the administrator of any Microsoft organization can give one of their accounts your user's email address. Linking by that address would let them log in as your user.
 
 When you need the address for something else, such as a contact address, read `profile.Email`. It holds the address even when the provider didn't verify it, and `profile.EmailVerified` says whether the provider did.
 
@@ -329,7 +355,36 @@ Don't put `state`, `scope`, or `redirect_uri` in `Params`. Social login sets the
 | `Token` | `social.Token` | The access token, for calling the provider's API on the user's behalf |
 | `Raw` | `map[string]any` | Everything the provider said about the user |
 
-A field the provider didn't send is empty. The `social.Token` in the `Token` field holds the access token itself in `Access`. Its `Refresh` and `ExpiresAt` fields are set when the provider sends them, and `Scopes` lists the scopes the user granted. Printing a `social.Token` hides the access token, but encoding it as JSON doesn't. If you call the provider's API later, store the `social.Token` in an [encrypted column](encryption.md#encrypting-model-columns).
+A field the provider didn't send is empty. The `social.Token` in the `Token` field holds the access token itself in `Access`. Its `Refresh` and `ExpiresAt` fields are set when the provider sends them, and `Scopes` lists the scopes the user granted. Printing a `social.Token` hides the access token, but encoding it as JSON doesn't. If you need to call the provider's API later, store the `social.Token` in an [encrypted column](encryption.md#encrypted-lists-and-structs), which needs a `text` column in its migration, such as `table.Text("github_token").Nullable()`:
+
+```go
+// models/user.go
+package models
+
+import (
+	"github.com/laravel/go-framework/auth/social"
+	"github.com/laravel/go-framework/crypt"
+)
+
+type User struct {
+	ID int64 `json:"id"`
+	// ...
+	GitHubToken *crypt.Encrypted[social.Token] `json:"-" db:"github_token"`
+}
+```
+
+The `db` tag names the column, since the field's name in snake case would be `git_hub_token`. Save `profile.Token` in your callback, then read the token's `Access` whenever you need to call the provider's API through the [HTTP client](http-client.md):
+
+```go
+// Store the encrypted token in your callback...
+err := model.Update(r, user, db.Values{"github_token": profile.Token})
+
+// Later, read the decrypted token to call the provider's API...
+if user.GitHubToken != nil {
+	repos, err := httpclient.Token(user.GitHubToken.Value.Access).
+		Get(r, "https://api.github.com/user/repos")
+}
+```
 
 For anything else the provider sends, read `Raw` in your callback. For Google and Microsoft, `Raw` holds the claims of the user's ID token. For GitHub, it holds the response of GitHub's `/user` API, which includes the user's company:
 
@@ -383,7 +438,16 @@ func TestPeopleCanSignUpWithGoogle(t *testing.T) {
 
 The fake client shares its cookies with `client`, so the user it logged in stays logged in for `client`'s requests.
 
-A fake profile's `Raw` is `nil`, so code that reads it, such as the [`hd` check](#restricting-logins-to-your-organization), finds no claims. Give the fake profile the claims the provider would send, as in `Raw: map[string]any{"hd": "example.com"}`.
+A fake profile's `Raw` is `nil`, so code that reads it, such as the [`hd` check](#restricting-logins-to-your-organization), finds no claims and refuses the user. Give the fake profile the claims the provider would send in `Raw`:
+
+```go
+google := client.FakeSocial(social.Google, &social.Profile{
+	ID:            "google-123",
+	Email:         "taylor@example.com",
+	EmailVerified: true,
+	Raw:           map[string]any{"hd": "example.com"},
+})
+```
 
 To test a user who arrives with an unverified email address, leave `EmailVerified` false. To test a user who cancels, use `FakeSocialDenied`. This test expects the callback from [When the user cancels](#when-the-user-cancels), which sends them back to the login page:
 
