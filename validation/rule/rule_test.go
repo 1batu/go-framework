@@ -520,7 +520,7 @@ func TestTodayRulesCompareWithTheApplicationsDateInUTC(t *testing.T) {
 		"earlier":  {rule.BeforeToday},
 		"until":    {rule.TodayOrBefore},
 		"until_at": {rule.TodayOrBefore},
-		"text":     {rule.AfterToday},
+		"text":     {rule.Date, rule.AfterToday},
 	}
 	data := map[string]any{
 		"later":    "2026-03-16",
@@ -542,7 +542,7 @@ func TestTodayRulesCompareWithTheApplicationsDateInUTC(t *testing.T) {
 		"later":   {"The later field must be a date after today."},
 		"earlier": {"The earlier field must be a date before today."},
 		"until":   {"The until field must be a date before or equal to today."},
-		"text":    {"The text field must be a valid date."},
+		"text":    {"The text field must be a valid date.", "The text field must be a date after today."},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("errors differ (-want +got):\n%s", diff)
@@ -571,7 +571,7 @@ func TestDateComparisonsNeedTwoValuesOfOneKind(t *testing.T) {
 	})
 	want := map[string][]string{
 		"ends_at": {"The ends at field must be a date after or equal to starts on."},
-		"bad":     {"The bad field must be a valid date."},
+		"bad":     {"The bad field must be a date before starts on."},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("errors differ (-want +got):\n%s", diff)

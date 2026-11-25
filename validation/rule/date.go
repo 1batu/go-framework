@@ -107,8 +107,8 @@ func parseMoment(value any) (moment, bool) {
 }
 
 // dated returns a rule that compares a field's moment with another
-// field's. A field that isn't a date or a timestamp fails with the date
-// message.
+// field's. A field that isn't a date or a timestamp fails, with the rule's
+// own message, as in Laravel.
 func dated(name, other string, passes func(order int) bool) validation.Rule {
 	return dateComparison{name: name, other: other, passes: passes}
 }
@@ -119,13 +119,10 @@ type dateComparison struct {
 }
 
 func (d dateComparison) Validate(_ context.Context, f validation.Field) error {
-	value, ok := parseMoment(f.Value)
-	if !ok {
-		return &validation.Failure{Rule: "date"}
-	}
 	o := f.Other(d.other)
-	limit, ok := parseMoment(o.Value)
-	if ok && limit.instant == value.instant && d.passes(value.t.Compare(limit.t)) {
+	value, ok := parseMoment(f.Value)
+	limit, otherOK := parseMoment(o.Value)
+	if ok && otherOK && limit.instant == value.instant && d.passes(value.t.Compare(limit.t)) {
 		return nil
 	}
 
@@ -145,7 +142,7 @@ type todayComparison struct {
 func (c todayComparison) Validate(ctx context.Context, f validation.Field) error {
 	value, ok := parseMoment(f.Value)
 	if !ok {
-		return &validation.Failure{Rule: "date"}
+		return &validation.Failure{Rule: c.name}
 	}
 	year, month, day := value.t.UTC().Date()
 	now := date.Now(ctx).UTC()
