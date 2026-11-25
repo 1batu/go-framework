@@ -219,7 +219,7 @@ func TestInvalidBroadcastsFailBeforeTheyArePublished(t *testing.T) {
 		{"a reserved event name", b.Send(ctx, broadcast.Public("orders"), "pusher:subscribe", map[string]any{}), http.StatusInternalServerError},
 		{"a payload that isn't an object", b.Send(ctx, broadcast.Public("orders"), "OrderShipped", []int{1}), http.StatusInternalServerError},
 		{"a socket that isn't digits.digits", b.Send(broadcast.ExceptSocket(ctx, "123.abc"), broadcast.Public("orders"), "OrderShipped", map[string]any{}), http.StatusBadRequest},
-		{"a connection that isn't configured", b.Connection("pusher").Send(ctx, broadcast.Public("orders"), "OrderShipped", map[string]any{}), http.StatusInternalServerError},
+		{"a connection that isn't configured", b.Via("pusher").Send(ctx, broadcast.Public("orders"), "OrderShipped", map[string]any{}), http.StatusInternalServerError},
 	}
 	for _, test := range tests {
 		if test.err == nil {

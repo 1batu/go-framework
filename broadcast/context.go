@@ -41,91 +41,25 @@ func SendNow(ctx context.Context, channel Channel, name string, payload any) err
 	return from(ctx, "broadcast.SendNow").SendNow(ctx, channel, name, payload)
 }
 
-// A PendingBroadcast chooses the connection that a broadcast publishes
-// through, or the queue connection and queue of its job, for a broadcast
-// through the application that its ctx carries. Start one with [Via],
-// [OnConnection], or [OnQueue], and chain the others:
+// Via starts a broadcaster that publishes through the connection named
+// name, as an event's BroadcastVia method does, through the application
+// that its ctx carries:
+//
+//	err := broadcast.Via("reverb").Send(ctx, broadcast.Private("exports.42"), "export.progress", progress)
+func Via(name string) *Broadcaster {
+	return new(Broadcaster).Via(name)
+}
+
+// OnConnection starts a broadcaster that queues broadcasts on the queue
+// connection named name, unless an event's BroadcastQueue names another.
+func OnConnection(name string) *Broadcaster {
+	return new(Broadcaster).OnConnection(name)
+}
+
+// OnQueue starts a broadcaster that queues broadcasts on the queue named
+// name, unless an event's BroadcastQueue names another:
 //
 //	err := broadcast.OnQueue("exports").Send(ctx, broadcast.Private("exports.42"), "export.progress", progress)
-//
-// Each method that chooses returns a copy.
-type PendingBroadcast struct {
-	via, queueConnection, queue string
-}
-
-// Via starts a broadcast that publishes through the connection named name,
-// as an event's BroadcastVia method does.
-func Via(name string) *PendingBroadcast {
-	return (&PendingBroadcast{}).Via(name)
-}
-
-// OnConnection starts a broadcast that's queued on the queue connection
-// named name, unless an event's BroadcastQueue names another.
-func OnConnection(name string) *PendingBroadcast {
-	return (&PendingBroadcast{}).OnConnection(name)
-}
-
-// OnQueue starts a broadcast that's queued on the queue named name, unless
-// an event's BroadcastQueue names another.
-func OnQueue(name string) *PendingBroadcast {
-	return (&PendingBroadcast{}).OnQueue(name)
-}
-
-// Via returns a copy of the broadcast that publishes through the
-// connection named name.
-func (p *PendingBroadcast) Via(name string) *PendingBroadcast {
-	copied := *p
-	copied.via = name
-
-	return &copied
-}
-
-// OnConnection returns a copy of the broadcast that's queued on the queue
-// connection named name.
-func (p *PendingBroadcast) OnConnection(name string) *PendingBroadcast {
-	copied := *p
-	copied.queueConnection = name
-
-	return &copied
-}
-
-// OnQueue returns a copy of the broadcast that's queued on the queue named
-// name.
-func (p *PendingBroadcast) OnQueue(name string) *PendingBroadcast {
-	copied := *p
-	copied.queue = name
-
-	return &copied
-}
-
-// Event broadcasts event as [Broadcaster.Event] does, where p chooses,
-// without running the event's listeners.
-func (p *PendingBroadcast) Event(ctx context.Context, event Event) error {
-	return p.on(from(ctx, "broadcast.PendingBroadcast.Event")).Event(ctx, event)
-}
-
-// Send queues a message as [Send] does, where p chooses.
-func (p *PendingBroadcast) Send(ctx context.Context, channel Channel, name string, payload any) error {
-	return p.on(from(ctx, "broadcast.Send")).Send(ctx, channel, name, payload)
-}
-
-// SendNow publishes a message as [SendNow] does, through the connection p
-// chooses.
-func (p *PendingBroadcast) SendNow(ctx context.Context, channel Channel, name string, payload any) error {
-	return p.on(from(ctx, "broadcast.SendNow")).SendNow(ctx, channel, name, payload)
-}
-
-// on returns a copy of b with p's choices.
-func (p *PendingBroadcast) on(b *Broadcaster) *Broadcaster {
-	if p.via != "" {
-		b = b.Connection(p.via)
-	}
-	if p.queueConnection != "" {
-		b = b.OnConnection(p.queueConnection)
-	}
-	if p.queue != "" {
-		b = b.OnQueue(p.queue)
-	}
-
-	return b
+func OnQueue(name string) *Broadcaster {
+	return new(Broadcaster).OnQueue(name)
 }

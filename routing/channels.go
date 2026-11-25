@@ -191,7 +191,7 @@ func (c *Channels) authorize(r *web.Request) *web.Response {
 
 	broadcaster := broadcast.From(r)
 	if c.connection != "" {
-		broadcaster = broadcaster.Connection(c.connection)
+		broadcaster = broadcaster.Via(c.connection)
 	}
 	grant, err := broadcaster.Authorize(socket, channel, member)
 	if err != nil {
