@@ -1144,7 +1144,7 @@ For a check that only one form needs, you may write the check inline instead. `r
 
 Like the built-in rules, a custom rule doesn't run on a field that's missing or empty. To check missing and empty fields too, give the rule an `Implicit() bool` method that returns `true`.
 
-A number from an HTML form arrives as text, so read the field's value with `field.String`, `field.Number`, or `field.File` rather than by its Go type. To read another field of the same struct, such as a start date, call `field.Other("starts_on")`. In a [nested struct's rules](#rules-on-a-nested-struct), `field.Other("country")` reads the same address's country.
+A number from an HTML form arrives as text, so read the field's value with `field.String`, `field.Number`, or `field.File` rather than by its Go type. To read another field of the same struct, such as a start date, call `field.Other("starts_on")`. In a [nested struct's rules](#rules-on-a-nested-struct), `field.Other("country")` reads the same address's country. To read a field outside the struct, such as a top-level `currency` from inside an order item's rules, read it from the whole input with `field.Input()["currency"]`.
 
 If you'd like forms to be able to replace your rule's message, return a `*validation.Failure` with the rule's name in `Rule`. A form's `Messages` method then finds the message by that name, as it does for a built-in rule, such as `"coupon.coupon"` or `"coupon"`. `Replace` fills in placeholders of your own:
 

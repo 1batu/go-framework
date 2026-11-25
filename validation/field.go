@@ -241,6 +241,17 @@ func (f Field) Other(path string) Field {
 	return other
 }
 
+// Input returns the whole input, with uploads at their paths, for a rule
+// that reads a field outside the struct that holds this one, such as a
+// top-level currency from inside an OrderItem's rules.
+func (f Field) Input() map[string]any {
+	if f.run == nil {
+		return nil
+	}
+
+	return f.run.data
+}
+
 // Name returns the field's path from the struct whose Rules method checks
 // it, as [Field.Other] names fields: quantity for an OrderItem's rule at
 // items.2.quantity, and items.2.quantity for a rule that the form's own

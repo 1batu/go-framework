@@ -755,3 +755,36 @@ func TestConditionalRulesMatchBooleansAndNumbersAsFormsSendThem(t *testing.T) {
 		t.Errorf("errors differ (-want +got):\n%s", diff)
 	}
 }
+
+type invoice struct {
+	Currency string        `json:"currency"`
+	Lines    []invoiceLine `json:"lines"`
+}
+
+func (invoice) Rules() validation.Rules {
+	return validation.Rules{"currency": {rule.Required}}
+}
+
+type invoiceLine struct {
+	Currency string `json:"currency"`
+}
+
+func (invoiceLine) Rules() validation.Rules {
+	return validation.Rules{"currency": {rule.Func(func(_ context.Context, f validation.Field) error {
+		if f.Input()["currency"] != f.Value {
+			return f.Fail("The :attribute must be " + f.Input()["currency"].(string) + ".")
+		}
+		return nil
+	})}}
+}
+
+func TestANestedStructsRuleMayReadTheWholeInput(t *testing.T) {
+	got := validateAs(t, reflect.TypeFor[invoice](), invoice{}.Rules(), map[string]any{
+		"currency": "USD",
+		"lines":    []any{map[string]any{"currency": "USD"}, map[string]any{"currency": "EUR"}},
+	})
+	want := map[string][]string{"lines.1.currency": {"The lines.1.currency must be USD."}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+}
