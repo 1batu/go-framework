@@ -547,6 +547,16 @@ To load relationships into a slice of models, use `model.LoadMany`. Like `With`,
 err := model.LoadMany(r, users, "posts")
 ```
 
+To [constrain the load](#constraining-eager-loads), pass `model.LoadQuery` or `model.LoadManyQuery` a function that adds clauses to the related models' query, as you would pass `WithQuery`. For example, a profile page might show only the user's five newest published posts:
+
+```go
+err := model.LoadQuery(r, &user, "posts", func(q *model.Builder[models.Post]) *model.Builder[models.Post] {
+	return q.WhereNotNull("published_at").Latest("published_at").Limit(5)
+})
+```
+
+As with `WithQuery`, a `Limit` in `LoadManyQuery` applies to each model's related models, so every user in the slice gets up to five posts.
+
 `Load` and `LoadMany` run their queries every time and replace whatever the relationship fields already hold. If some of your models may already hold a relationship, use `model.LoadMissing` or `model.LoadManyMissing` instead. For example, a helper might prepare a feed of posts with their authors, while some of its callers already loaded the authors with `With`. `LoadManyMissing` loads authors only into the posts whose `User` field is nil, and runs no query when every post already holds its author:
 
 ```go

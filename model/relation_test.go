@@ -836,6 +836,28 @@ func TestLoadLoadsIntoModelsYouHave(t *testing.T) {
 			t.Errorf("LoadMany of no users returned %v", err)
 		}
 
+		// LoadQuery and LoadManyQuery apply the clauses, and the Limit, to
+		// each model's articles.
+		topArticle := func(q *model.Builder[Article]) *model.Builder[Article] { return q.OrderByDesc("votes").Limit(1) }
+		taylorsTop := b.taylor
+		if err := model.LoadQuery(ctx, &taylorsTop, "articles", topArticle); err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{"Second"}, titlesOf(taylorsTop.Articles, articleTitle)); diff != "" {
+			t.Errorf("LoadQuery loaded Taylor's articles (-want +got):\n%s", diff)
+		}
+		tops := []User{b.taylor, b.abigail, b.nuno}
+		if err := model.LoadManyQuery(ctx, tops, "articles", topArticle); err != nil {
+			t.Fatal(err)
+		}
+		var got [][]string
+		for _, u := range tops {
+			got = append(got, titlesOf(u.Articles, articleTitle))
+		}
+		if diff := cmp.Diff([][]string{{"Second"}, {"Guest"}, {}}, got); diff != "" {
+			t.Errorf("LoadManyQuery loaded each user's top article (-want +got):\n%s", diff)
+		}
+
 		taylor := b.taylor
 		for _, err := range []error{
 			model.LoadCount(ctx, &taylor, "articles", "popular_articles"),

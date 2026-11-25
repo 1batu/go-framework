@@ -151,6 +151,24 @@ func LoadMany[T any](ctx context.Context, models []T, relations ...string) error
 	return query[T]().With(relations...).loadAll(ctx, models)
 }
 
+// LoadQuery loads a relationship into a model you already have, with the
+// clauses that clauses adds, as [Builder.WithQuery] does, such as a
+// user's five newest posts:
+//
+//	err := model.LoadQuery(ctx, &user, "posts", func(q *model.Builder[Post]) *model.Builder[Post] {
+//		return q.Latest("id").Limit(5)
+//	})
+func LoadQuery[T, R any](ctx context.Context, m *T, relation string, clauses func(*Builder[R]) *Builder[R]) error {
+	return query[T]().WithQuery(relation, clauses).load(ctx, values(m))
+}
+
+// LoadManyQuery loads a relationship into each of the models, as
+// [LoadQuery] does, with one query. A Limit applies to each model's
+// related models.
+func LoadManyQuery[T, R any](ctx context.Context, models []T, relation string, clauses func(*Builder[R]) *Builder[R]) error {
+	return query[T]().WithQuery(relation, clauses).loadAll(ctx, models)
+}
+
 // LoadMissing loads the relationships that the model doesn't hold yet, as
 // [Load] does, and keeps the ones it holds. A helper that renders a post
 // with its author can call it whether or not its caller loaded the author,
