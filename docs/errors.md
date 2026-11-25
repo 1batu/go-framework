@@ -3,9 +3,10 @@
 - [Introduction](#introduction)
 - [Debug mode](#debug-mode)
 - [Returning errors](#returning-errors)
-    - [Adding context](#adding-context)
+    - [Defining your own errors](#defining-your-own-errors)
     - [Errors with their own status](#errors-with-their-own-status)
     - [Errors that build their own response](#errors-that-build-their-own-response)
+    - [Adding context](#adding-context)
 - [HTTP errors](#http-errors)
     - [Headers](#headers)
 - [Invalid input](#invalid-input)
@@ -20,33 +21,34 @@
     - [Adjusting every error response](#adjusting-every-error-response)
     - [Keeping input out of old input](#keeping-input-out-of-old-input)
     - [Errors from packages](#errors-from-packages)
+    - [Inspecting errors](#inspecting-errors)
 - [Testing errors](#testing-errors)
 
 <a name="introduction"></a>
 ## Introduction
 
-Things go wrong in every application. A database goes away, a visitor asks for a post that doesn't exist, or a form arrives half filled in. When something goes wrong in a handler or a middleware, return `web.Fail(err)`. Laravel turns the error into a response, such as an error page for a browser or JSON for an API client. When the fault is your application's, Laravel also logs the error and keeps its details away from visitors.
+When you create a new Laravel project, error handling is already configured for you. Whenever a handler fails with an error, such as when a requested post doesn't exist or a database query fails, Laravel converts the error into an HTTP response: JSON for API clients and an error page for browsers. When an error is a server [failure](#failures-and-expected-outcomes), Laravel also logs it so you can investigate what went wrong.
 
-The code your handlers call returns errors as ordinary Go code does. Only the handler, which answers the request, turns an error into a response. New applications handle errors this way with no setup. When you need to change how your application reports or renders errors, use the `Errors` option in `bootstrap/app.go`.
+Whenever you need to customize how your application reports or renders errors, set the `Errors` option in `bootstrap/app.go`.
 
 <a name="debug-mode"></a>
 ## Debug mode
 
-The `APP_DEBUG` variable in your `.env` file decides how much an error response tells the visitor. With debug mode on, a server error's response shows the error's message and its Go type, and a panic's response shows its stack. With debug mode off, the response says only "Server Error":
+The `APP_DEBUG` environment variable controls how much detail Laravel exposes when a server failure occurs. When `APP_DEBUG=true`, a failure's error page shows the error's message and its Go type, along with the stack for a panic, while JSON responses include the type in an `exception` key and a panic's stack in a `trace` key.
+
+When `APP_DEBUG=false`, Laravel replaces every failure's message with "Server Error", so internal messages written for your logs never leak to users. Whatever the setting, Laravel [logs](logging.md) the full error. Debug mode is off unless you turn it on, and new applications enable it in `.env` for local development:
 
 ```ini
 APP_DEBUG=true
 ```
 
-Debug mode is off unless you turn it on. Whatever the setting, Laravel [logs](logging.md) the full error.
-
 > [!WARNING]
-> Always set `APP_DEBUG` to `false` in production. An error's message can reveal a query, a file path, or a credential to your visitors.
+> Always set `APP_DEBUG` to `false` in production. The debug page exposes stack traces and internal error messages, such as a query or a file path, to your users.
 
 <a name="returning-errors"></a>
 ## Returning errors
 
-When a handler gets an error back from the code it calls, such as a failed database query, the handler passes the error to `web.Fail`. An error that doesn't choose an HTTP status is a server error, so Laravel answers with a `500` and reports the error:
+Handlers and middleware return a `*web.Response`. When a handler gets an error back from the code it calls, it fails with the error by returning `web.Fail(err)`. Unless the error chooses a status code, Laravel responds with `500 Internal Server Error`:
 
 ```go
 package users
@@ -58,68 +60,100 @@ import (
 	"app/models"
 )
 
-func Index(r *web.Request) *web.Response {
-	users, err := model.Query[models.User]().OrderBy("name").Get(r)
+func Show(r *web.Request) *web.Response {
+	user, err := model.FromRoute[models.User](r, "user")
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	return web.JSON(users)
+	return web.JSON(user)
 }
 ```
 
-Failing with the error is better than building an error response yourself. Laravel answers a browser with a page and an API client with JSON, sends the error to your log and your error tracker, and passes every failure through your application's [error handler](#customizing-the-error-handler).
+If the database query fails, `model.FromRoute` returns an error that responds with a `500`. If no user matches the route's ID, it returns a `*db.NotFoundError`, which responds with a `404` because it carries a [status of its own](#errors-with-their-own-status).
 
-<a name="adding-context"></a>
-### Adding context
-
-A bare error such as `connection refused` doesn't say what your application was doing when it happened. To add that context for your logs, wrap the error with `fmt.Errorf` and `%w` before you return it:
+Only the handler turns an error into a response. The code your handlers call, such as a function in your [business logic](structure.md#business-logic) that a job also calls, returns an ordinary `error`. When you want to return a one-off error, create one with `errors.New` or `fmt.Errorf`:
 
 ```go
-users, err := model.Query[models.User]().OrderBy("name").Get(r)
-if err != nil {
-	return web.Fail(fmt.Errorf("listing users for the directory: %w", err))
+func headerRow(contents string) (string, error) {
+	header, _, _ := strings.Cut(contents, "\n")
+	if header == "" {
+		return "", errors.New("the import file has no header row")
+	}
+
+	return header, nil
 }
 ```
 
-`errors.Is` and `errors.As` still find the original error inside the wrapped one, and the wrapped error keeps the original error's status.
+When a handler fails with this error, Laravel treats it as a `500` failure, logging the message while showing "Server Error" to users outside debug mode.
 
-Context is for you, not your visitors. Laravel logs the whole message, but a response shows only the message of the error that chose the status. So a wrapped `404` still tells the visitor "Not Found", and your context may safely name IDs and tenants.
+<a name="defining-your-own-errors"></a>
+### Defining your own errors
+
+When the code that calls yours needs to tell one failure from another, such as a declined card from a database outage, give the failure an error of its own. For a failure that needs no details, declare a sentinel error with `errors.New`. For a failure that carries details, such as the reason a card was declined, define a type with an `Error` method:
+
+```go
+package billing
+
+import "errors"
+
+// ErrBelowMinimum means the amount is too small to charge.
+var ErrBelowMinimum = errors.New("The amount is below the minimum.")
+
+// A DeclinedError means the card issuer declined the charge.
+type DeclinedError struct {
+	Reason string
+}
+
+func (e *DeclinedError) Error() string {
+	return "The card was declined: " + e.Reason
+}
+```
+
+Callers check for a sentinel error with `errors.Is`, and for an error type with `errors.As` or `errors.AsType`. Both look through every error [wrapped](#adding-context) around the error they're looking for:
+
+```go
+if declined, ok := errors.AsType[*billing.DeclinedError](err); ok {
+	// Show declined.Reason to the customer...
+}
+```
 
 <a name="errors-with-their-own-status"></a>
 ### Errors with their own status
 
-When a failure is the visitor's to see, such as a record that doesn't exist, the response should carry a status other than `500`. The [database](database.md#handling-errors) handles the most common case for you. A query that finds no row returns a `*db.NotFoundError`, which responds with a `404`, so a handler that loads a model from its route passes the error on as it is:
+To associate an HTTP status code with an error, such as `402 Payment Required` for a declined card, give the error a `StatusCode` method. Every handler that fails with the error then responds with that status, without translating the error itself:
 
 ```go
-user, err := model.FromRoute[models.User](r, "user")
-if err != nil {
-	return web.Fail(err) // a 404 when no user has the ID
+func (e *DeclinedError) StatusCode() int {
+	return http.StatusPaymentRequired
 }
 ```
 
-An error of your own chooses its status with a `StatusCode` method. For example, a store's checkout code might return an error for an expired coupon. Give that error a `StatusCode` method, and every handler that passes it to `web.Fail` answers with your status, without translating the error itself:
+A sentinel error from `errors.New` has no methods of its own, so a sentinel that needs a status is a value of an unexported type instead:
 
 ```go
-package store
+// ErrBelowMinimum means the amount is too small to charge.
+var ErrBelowMinimum = belowMinimum{}
 
-import "net/http"
+type belowMinimum struct{}
 
-// ErrCouponExpired means the coupon's end date has passed.
-var ErrCouponExpired = couponExpired{}
-
-type couponExpired struct{}
-
-func (couponExpired) Error() string   { return "This coupon has expired." }
-func (couponExpired) StatusCode() int { return http.StatusUnprocessableEntity }
+func (belowMinimum) Error() string   { return "The amount is below the minimum." }
+func (belowMinimum) StatusCode() int { return http.StatusUnprocessableEntity }
 ```
 
-A response with a status below `500` shows the message of the error that chose the status, so write that message for the visitor.
+An error from a library has no `StatusCode` method, and you can't add one. To give such an error a status at the point you return it, wrap it in a `web.Error` with the status and the error as its `Err` field. For example, this handler responds with a `503` when the search service is down:
+
+```go
+results, err := search.Posts(r, r.String("q"))
+if err != nil {
+	return web.Fail(&web.Error{Status: http.StatusServiceUnavailable, Err: err})
+}
+```
 
 <a name="errors-that-build-their-own-response"></a>
 ### Errors that build their own response
 
-Some failures always send the visitor to the same place. For example, when a feature requires a subscription, you might send a browser to the plans page and give an API client a `402`. An error may build its whole response by implementing `web.Responder`, so every handler that fails with the error sends the same response:
+Some failures always send the user to the same place. For example, when a feature requires a subscription, you might redirect a browser to the plans page and give an API client a `402`. An error may build its whole response by implementing `web.Responder`, so every handler that fails with the error sends the same response:
 
 ```go
 package billing
@@ -130,12 +164,12 @@ import (
 	"github.com/laravel/go-framework/web"
 )
 
-// ErrSubscriptionRequired sends the visitor to the plans page.
+// ErrSubscriptionRequired sends the user to the plans page.
 var ErrSubscriptionRequired = subscriptionRequired{}
 
 type subscriptionRequired struct{}
 
-func (subscriptionRequired) Error() string { return "a subscription is required" }
+func (subscriptionRequired) Error() string { return "A subscription is required." }
 
 func (subscriptionRequired) Respond(r *web.Request) *web.Response {
 	if r.ExpectsJSON() {
@@ -146,10 +180,28 @@ func (subscriptionRequired) Respond(r *web.Request) *web.Response {
 }
 ```
 
+If your application uses Inertia, a `Respond` method may also render an error as a page of its own. To learn more, check out the Inertia guide's section on [rendering an error as a page](inertia.md#rendering-an-error-as-a-page).
+
+<a name="adding-context"></a>
+### Adding context
+
+Low-level errors such as `connection refused` rarely explain what your application was doing when they happened. To attach context for your logs, wrap the error with `fmt.Errorf` and `%w`:
+
+```go
+post, err := model.FromRoute[models.Post](r, "post")
+if err != nil {
+	return web.Fail(fmt.Errorf("loading post %s for editing: %w", r.PathValue("post"), err))
+}
+```
+
+The context becomes the start of the message, so your logs read `loading post 42 for editing: ...` followed by the original error's message. The wrapped error keeps the original error's status, so a `404` with context is still a `404`, and `errors.Is` and `errors.As` still find the original error.
+
+Context is meant for developers, not end users. Laravel logs and reports the whole message, but a response shows only the message of the error that chose the status, so you can safely include IDs or tenant names. A `404` with context still responds with "Not Found". To customize the page users see, customize your [error pages](#error-pages).
+
 <a name="http-errors"></a>
 ## HTTP errors
 
-Sometimes a handler needs to stop and answer with a status directly, such as `403 Forbidden`. `web.Abort` returns the error response for a status code. For example, this handler lets only a post's author delete it:
+Sometimes a handler needs to stop and respond with an HTTP status directly, such as `404 Not Found` or `403 Forbidden`. `web.Abort` returns the error response for the status code you give it. For example, this handler allows only a post's author to delete it:
 
 ```go
 package posts
@@ -169,7 +221,7 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if post.UserID != r.User[models.User]().ID {
+	if post.UserID != models.CurrentUser(r).ID {
 		return web.Abort(http.StatusForbidden)
 	}
 
@@ -179,18 +231,16 @@ func Destroy(r *web.Request) *web.Response {
 }
 ```
 
-The visitor sees the status's standard text, such as "Forbidden". To show a message of your own instead, use `web.Abortf`, which formats the message as `fmt.Errorf` does:
+The user sees the status's standard text, such as "Forbidden". To show a message of your own instead, use `web.Abortf`, which formats the message as `fmt.Errorf` does:
 
 ```go
-return web.Abortf(http.StatusForbidden, "Only the author of %q may delete it.", post.Title)
+return web.Abortf(http.StatusConflict, "The name %q is taken.", user.Name)
 ```
 
-If you pass an error with `%w`, Laravel keeps that error as the cause, so `errors.Is` and your log can find it.
-
-`web.Abort` and `web.Abortf` return a response, so only a handler or a middleware can return them. Code below the handler, such as a function in your [business logic](structure.md#business-logic) that a job also calls, returns an `error`. For example, resolving a ticket that's already resolved is a conflict. Return `web.Errorf`, which takes the same status and message as `web.Abortf`:
+`web.Abort` and `web.Abortf` return a response, so only a handler or a middleware can return them. Code below the handler returns an `error` instead. For example, resolving a ticket that's already resolved is a conflict. Return `web.Errorf`, which takes the same status and message as `web.Abortf`:
 
 ```go
-func Resolve(ctx context.Context, agent *models.User, ticket *models.Ticket) error {
+func Resolve(ctx context.Context, ticket *models.Ticket) error {
 	if ticket.Status == models.StatusResolved {
 		return web.Errorf(http.StatusConflict, "Ticket #%d is already resolved.", ticket.ID)
 	}
@@ -201,29 +251,20 @@ func Resolve(ctx context.Context, agent *models.User, ticket *models.Ticket) err
 }
 ```
 
-The handler passes the error to `web.Fail`, as it passes any other error, and the visitor gets a `409` with the message. The error keeps its status when you wrap it with `fmt.Errorf` and `%w`. A job that calls `Resolve` gets an ordinary error, whose text is the message.
+The handler passes the error to `web.Fail`, as it would any other error, and the user gets a `409` with the message. A job that calls `Resolve` gets an ordinary error whose text is the message.
 
-An HTTP error is a status you chose, not a fault, so Laravel doesn't report it, even a `503`. When something went wrong behind the status, give the HTTP error its cause with `%w` or with a `web.Error`'s `Err` field, and Laravel reports the server error with its cause.
-
-The `Err` field also gives a status to an error from a library, which has no `StatusCode` method of its own. For example, this handler answers with a `503` when the search service is down:
-
-```go
-results, err := store.SearchPosts(r, r.String("q"))
-if err != nil {
-	return web.Fail(&web.Error{Status: http.StatusServiceUnavailable, Err: err})
-}
-```
+For reusable permission checks across multiple handlers, a [policy](authorization.md) is usually clearer than repeating conditions in each handler.
 
 <a name="headers"></a>
 ### Headers
 
-When you answer with a `503` during maintenance, you may want to tell clients when to try again with a `Retry-After` header. Chain `WithHeader` onto the error's response, and Laravel sends the header with the error page or JSON:
+Any error response may carry headers, such as `Retry-After` on a `503 Service Unavailable` response, and Laravel includes them whether the error renders as JSON or HTML. In a handler, chain `WithHeader` onto the response that `web.Abort` returns:
 
 ```go
 return web.Abort(http.StatusServiceUnavailable).WithHeader("Retry-After", "60")
 ```
 
-Code below the handler returns an error rather than a response, so that code puts the header on the error itself. For example, an export function might limit how often a user may export their data. Build a `web.Error` and set its `Header` field, and the handler passes the error to `web.Fail` as usual:
+Code below the handler returns an error rather than a response, so it puts the header on the error itself. For example, an export function might limit how often a user may export their data. Build a `web.Error` and set its `Header` field, and the handler passes the error to `web.Fail` as usual:
 
 ```go
 return &web.Error{
@@ -233,110 +274,132 @@ return &web.Error{
 }
 ```
 
-Outside debug mode, a server error's response always says "Server Error", so give a `Message` only to an error with a status below `500`.
-
 <a name="invalid-input"></a>
 ## Invalid input
 
-When input fails [validation](validation.md), or is the wrong type for [`r.Bind`](requests.md#binding-input-to-a-struct), you get a `web.InputError` that names each field and what is wrong with it. Pass the error to `web.Fail` as you would any other error.
-
-Sometimes your handler finds a problem that rules can't express, such as an email address that's already registered with another team. To reject the field yourself, return `web.Invalid` with the field's name and its message:
+Validation rules catch most invalid input before your handler acts on it. When your handler discovers a problem that rules can't express, such as an email address that has already been invited, return `web.Invalid` with the field's name and its message:
 
 ```go
-return web.Invalid("email", "That email is already registered.")
+return web.Invalid("email", "That email is already invited.")
 ```
 
-A client that expects JSON receives a `422` with the messages by field, in the shape that Laravel's frontend libraries read:
+Laravel treats this error as a failed [validation](validation.md#adding-errors-after-validation). For browser form submissions, Laravel redirects back to the form with the errors and old input. For API requests, Laravel responds with `422 Unprocessable Content` and a JSON payload listing each field's errors:
 
 ```json
 {
-    "message": "That email is already registered.",
+    "message": "That email is already invited.",
     "errors": {
-        "email": ["That email is already registered."]
+        "email": ["That email is already invited."]
     }
 }
 ```
 
-A browser form on a route with a session redirects back to the page it came from. Laravel puts the errors and the form's input in the session, so the form can [show the errors and old input](validation.md#errors-and-old-input). To learn more about rejecting input from a handler, check out the validation guide's section on [adding errors after validation](validation.md#adding-errors-after-validation).
+To learn more about defining validation rules and returning validation errors, check out the [validation guide](validation.md).
 
 <a name="failures-and-expected-outcomes"></a>
 ## Failures and expected outcomes
 
-Return an error only when your application can't answer the request. An outcome your application expects, such as a search with no results or an empty cart, is a normal response, so build that response and return it.
+Laravel handles errors differently depending on their HTTP status code:
 
-Laravel treats errors differently depending on their status:
+- **Failures** have a `5xx` server status, such as `500` or `503`. Laravel reports them by logging the error and passing it to your [report hook](#reporting-errors), and hides their message from users outside debug mode.
+- **Expected outcomes** have any other status, usually a `4xx` client status such as `404`, `403`, or `422`. Laravel doesn't report them, and both JSON responses and HTML error pages show the error's message.
 
-- An error whose status is `5xx`, such as `500` or `503`, is a failure. Laravel reports the failure, and outside debug mode it hides the failure's message from visitors.
-- An error with any other status, usually a `4xx` client status such as `404`, `403`, or `422`, is an expected outcome. Laravel doesn't report the error, and shows its message to the visitor.
+A status you chose with `web.Abort`, `web.Abortf`, or a `web.Error` without an `Err` field isn't a fault, so Laravel doesn't report it, even a `503`. When something went wrong behind the status, give the error its cause with `%w` or the `Err` field, and Laravel reports the failure with its cause.
 
 <a name="reporting-and-carrying-on"></a>
 ### Reporting and carrying on
 
-Sometimes a failure shouldn't fail the whole request. For example, if the search index can't be updated, the post is still saved, but you want to know that indexing failed. `r.Report` logs the error and passes it to your [report hook](#reporting-errors), and then the handler carries on. `r.Report` reports only the errors that `web.Fail` would report, so reporting a `404` does nothing:
+Sometimes a failure shouldn't break the entire request. For example, a product page can still render without its recommendations, even though you want to know that the recommendation service is down. Call `r.Report` to log and report the error while your handler continues.
+
+This handler fetches recommendations with the [HTTP client](http-client.md). If the request fails, it reports the error and renders the page with an empty list:
 
 ```go
-if err := store.IndexPost(r, post); err != nil {
-	r.Report(fmt.Errorf("indexing post %d for search: %w", post.ID, err))
-}
-
-return web.Created(post)
-```
-
-Code below the handler, such as a job or a function that a handler and a command both call, has a `ctx` rather than a request. That code reports with `laravel.Report`, which works in a request, a job, a command, a listener, or a scheduled task:
-
-```go
-package store
+package products
 
 import (
-	"context"
 	"fmt"
 
-	laravel "github.com/laravel/go-framework"
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/web"
 
 	"app/models"
 )
 
-func Publish(ctx context.Context, post *models.Post) error {
-	// Publish the post...
-
-	if err := IndexPost(ctx, post); err != nil {
-		laravel.Report(ctx, fmt.Errorf("indexing post %d for search: %w", post.ID, err))
+func Show(r *web.Request) *web.Response {
+	product, err := model.FromRoute[models.Product](r, "product")
+	if err != nil {
+		return web.Fail(err)
 	}
 
-	return nil
+	var recommendations []map[string]any
+
+	url := fmt.Sprintf("https://recommendations.example.com/products/%d", product.ID)
+	res, err := httpclient.EnsureSuccessful().Get(r, url)
+	if err == nil {
+		err = res.JSON(&recommendations)
+	}
+	if err != nil {
+		r.Report(err)
+	}
+
+	return web.View("products.show", map[string]any{
+		"Product":         product,
+		"Recommendations": recommendations,
+	})
+}
+```
+
+`r.Report` logs the error with the request's [context](logging.md#adding-context) and passes it to your report hook. It skips expected outcomes, so reporting a `404` does nothing.
+
+Code below the handler, such as a job or a function that a handler and a command both call, has a `ctx` rather than a request. That code reports with `laravel.Report`, which works in a request, a job, a command, a listener, or a scheduled task:
+
+```go
+if err := search.Index(ctx, post); err != nil {
+	laravel.Report(ctx, fmt.Errorf("indexing post %d for search: %w", post.ID, err))
 }
 ```
 
 <a name="panics"></a>
 ### Panics
 
-Laravel recovers a panic in a handler or a middleware, answers with a `500`, and reports a `*web.PanicError` that holds the panic's value and its stack. The server keeps serving other requests.
+If a handler or a middleware panics, Laravel recovers the panic, reports a `*web.PanicError` that holds the panic's value and its stack, and renders a `500` response while your application continues serving other requests. Even so, return errors for failures you anticipate and reserve panics for bugs.
 
-Laravel doesn't recover a panic in a goroutine that you start yourself, so that panic ends the process. Recover in any goroutine whose work may panic, or start the work with [`r.Background`](context.md#background-work).
-
-Even so, panic only for a bug, such as an index that can't be out of range. For anything that can happen while your application runs correctly, return an error.
+> [!WARNING]
+> Laravel doesn't recover a panic in a goroutine that you start yourself, so that panic ends the whole process. Start the work with [`r.Background`](context.md#background-work), which recovers and reports a panic, or recover in the goroutine yourself.
 
 <a name="error-pages"></a>
 ## Error pages
 
-Laravel renders each error in the form the client asked for. A request that [expects JSON](requests.md#content-negotiation) receives an object with a `message`:
+Requests that [expect JSON](requests.md#content-negotiation), along with every request to a route in `routes/api.go`, receive errors as JSON, such as `{"message": "Not Found"}`. All other requests receive an HTML error page.
 
-```json
-{
-    "message": "Not Found"
-}
+In both forms, the message comes from the error that set the status code, whether passed to `web.Abortf` or `web.Errorf`, or returned by the `Error` method of an error with a [`StatusCode` method](#errors-with-their-own-status):
+
+```go
+return web.Abortf(http.StatusNotFound, "That post doesn't exist.")
 ```
 
-Every other request receives a small HTML page with the status and the message. For a server error outside debug mode, both forms say "Server Error" and nothing more.
+For example, failing with a `*billing.DeclinedError` (`402`) produces "The card was declined: insufficient funds", even if you wrapped context around it. `web.Abort` produces the status's standard text, such as "Not Found" or "Page Expired", and a missing database row produces "Not Found" outside debug mode. Server failures produce "Server Error" unless debug mode is on, in which case they render the debug page instead.
 
-To show error pages in your application's own design, add a view for a status in `resources/views/errors`, such as `errors/404.html`, or a view for a whole class of statuses, such as `errors/5xx.html`. To learn more, check out the views guide's section on [error pages](views.md#error-pages).
+To customize your error pages, create a [view](views.md) named after the status code, such as `resources/views/errors/404.html`. You may also create fallback views at `errors/4xx.html` and `errors/5xx.html` for any status without a dedicated view. Each view receives a `web.ErrorPage` with the `Status`, its `Title`, such as "Not Found", and the `Message`:
 
-If your application uses Inertia, you may render errors as a page component instead, by naming the component in the Inertia middleware's `ErrorPage` field. To learn more, check out the Inertia guide's section on [error pages](inertia.md#error-pages). For any other change, [render errors yourself](#rendering-errors).
+```html
+{{template "layout" .}}
+
+{{define "content"}}
+	<h1>{{.Status}}</h1>
+	<p>{{.Message}}</p>
+{{end}}
+```
+
+If your application uses [Inertia](inertia.md), you may render errors with a frontend page component instead. Name the component in the `ErrorPage` field of `inertia.Middleware` in `bootstrap/app.go`, as new applications do with `ErrorPage: "Error"`. To learn more, check out the Inertia guide's section on [error pages](inertia.md#error-pages).
+
+To learn more about setting titles and other metadata on error pages, check out the head metadata guide's section on [error pages](head.md#error-pages).
 
 <a name="customizing-the-error-handler"></a>
 ## Customizing the error handler
 
-To customize how your application reports and renders errors, set the `Errors` option in `bootstrap/app.go`. Each field of `web.Errors` is optional, and you may set only the ones you need. This example sets all four of its functions:
+To customize how your application reports and renders errors, set the `Errors` option in `bootstrap/app.go`. Each field of `web.Errors` is optional, so you may set only the ones you need:
 
 ```go
 package bootstrap
@@ -360,14 +423,12 @@ func Options() laravel.Options {
 }
 ```
 
-The sections below define each function in the `bootstrap` package.
+The sections below define each of these functions in the `bootstrap` package.
 
 <a name="reporting-errors"></a>
 ### Reporting errors
 
-Laravel reports server errors, which are those with a status of `500` or above, and doesn't report client errors such as a `404`. Laravel also skips an [HTTP error](#http-errors) without a cause, because the handler chose that status on purpose, and an error caused by the visitor leaving, such as a query that [stopped with the request](context.md#when-a-request-ends).
-
-To report an error, Laravel logs it at the `error` level, then calls your `Report` function with the error and the context it was reported in. Your `Report` function is where you send the error to an error tracker. During a request, the context is the `*web.Request` itself, so you may read the request's route. An error that `laravel.Report` reports from a job or a command has no request, and neither does the error that a [command](console.md#exit-status) fails with, which Laravel reports too:
+Laravel logs every server failure automatically, at the `error` level. To also send failures to an external service, set the `Report` function. Laravel calls it with each reported error and the context it was reported in. During a request, the context is the `*web.Request` itself, so you may read the request's route. An error that `laravel.Report` reports from a job or a command has no request, and neither does the error a [command](console.md#exit-status) fails with, which Laravel reports too:
 
 ```go
 func reportError(ctx context.Context, err error) {
@@ -375,38 +436,39 @@ func reportError(ctx context.Context, err error) {
 		// Tag the error with r.Route().Name...
 	}
 
-	// Send err to your error tracker, tagged with web.RequestID(ctx)...
+	// Send the error to your error tracker...
 }
 ```
+
+If your error tracker integrates with `slog`, such as Sentry, you don't need a `Report` function. Laravel logs every failure at the `error` level, so [adding the tracker's `slog` handler](logging.md#sentry) captures them automatically.
 
 A Go error carries no stack trace. To help you find where a failure happened, Laravel adds a `location` field to the log line, holding the file and line where a handler or middleware called `web.Fail`, `web.Abort`, or `web.Abortf`. A panic's log line has its whole stack instead:
 
 ```text
-level=ERROR msg="charge declined" method=POST path=/orders location=/srv/app/handlers/orders/orders.go:42 request_id=6f1c0a9d2b3e4f5a8c7d9e0f1a2b3c4d
+level=ERROR msg="charge failed: connection refused" method=POST path=/orders location=/srv/app/handlers/orders/orders.go:42 request_id=6f1c0a9d2b3e4f5a8c7d9e0f1a2b3c4d
 ```
 
 <a name="ignoring-errors"></a>
 ### Ignoring errors
 
-Sometimes you may want to keep a server error out of your logs and your error tracker, such as a failure from a search service that you already monitor elsewhere. Return `true` from `Ignore` for each error that Laravel shouldn't report. The visitor still receives the error response:
+To keep expected failures out of your logs and your error tracker, return `true` from `Ignore` for each error that Laravel shouldn't report. For example, an application that already monitors its search service elsewhere might ignore that service's errors:
 
 ```go
 func ignoreError(err error) bool {
-	return errors.Is(err, store.ErrSearchUnavailable)
+	return errors.Is(err, search.ErrUnavailable)
 }
 ```
+
+Ignored errors still render responses as usual.
 
 <a name="rendering-errors"></a>
 ### Rendering errors
 
-`Render` returns the response for an error, or `nil` to let Laravel render the error. Laravel calls `Render` for every error, including a `404` for a path that no route matches. For example, say your blog moved to its own domain. This function redirects the old `/blog/` addresses to the new domain and leaves every other error to Laravel:
+To render some errors your own way, set the `Render` function. It receives the request and the error, and returns the response to send, or `nil` to fall back to Laravel's default rendering. Laravel calls `Render` for every error, including a `404` for a path that no route matches, and before an error's own [`Respond` method](#errors-that-build-their-own-response).
+
+For example, if your blog moved to its own domain, this function redirects the old `/blog/` addresses to the new domain and leaves every other error to Laravel:
 
 ```go
-import (
-	"net/http"
-	"strings"
-)
-
 func renderError(r *web.Request, err error) *web.Response {
 	if web.StatusOf(err) == http.StatusNotFound && strings.HasPrefix(r.URL.Path, "/blog/") {
 		return web.Redirect("https://blog.example.com" + strings.TrimPrefix(r.URL.Path, "/blog"))
@@ -416,12 +478,12 @@ func renderError(r *web.Request, err error) *web.Response {
 }
 ```
 
-`web.StatusOf` returns the status an error responds with, such as `404` for a missing record or `500` for a plain error. When `Render` builds a page of its own, show `web.PublicMessage(r, err)` rather than `err.Error()`. Like Laravel's own error page, `web.PublicMessage` leaves out the context you wrapped around the error, and returns "Server Error" for a server error outside debug mode.
+Laravel sends whatever response `Render` returns, so set its status with `WithStatus` when it shows an error, or the response will be `200 OK`. When `Render` builds a page of its own, show the error with `web.PublicMessage(r, err)` rather than `err.Error()`, so the page leaves out your context and says "Server Error" for a failure outside debug mode.
 
 <a name="adjusting-every-error-response"></a>
 ### Adjusting every error response
 
-Laravel calls `Respond` with every error response, whether `Render` built the response or Laravel did, and sends the response that `Respond` returns. Use `Respond` for a change that applies to every error response. For example, this function adds a header that keeps browsers and proxies from caching error pages:
+To modify every rendered error response, set the `Respond` function. It receives the request, the rendered response, and the error, and returns the response to send, whether `Render` built the response or Laravel did. For example, this function prevents browsers and proxies from caching error pages:
 
 ```go
 func finishError(r *web.Request, res *web.Response, err error) *web.Response {
@@ -429,14 +491,12 @@ func finishError(r *web.Request, res *web.Response, err error) *web.Response {
 }
 ```
 
-`Respond` may also return a new response, such as a redirect. If that response fails to finish, such as a redirect to a URL that isn't valid, Laravel sends the error's own response instead.
-
-If your application uses Inertia, you may also use `Respond` to send visitors whose page expired back to their form with a message, instead of showing the `419` page. To learn more, check out the Inertia guide's section on [expired pages](inertia.md#expired-pages).
+If your application uses Inertia, you may also use `Respond` to redirect users back to their form with a message when a `419` page-expired error occurs. To learn more, check out the Inertia guide's section on [expired pages](inertia.md#expired-pages).
 
 <a name="keeping-input-out-of-old-input"></a>
 ### Keeping input out of old input
 
-When an invalid form redirects back, Laravel flashes the submitted fields to the session as [old input](validation.md#errors-and-old-input). Laravel never flashes `password`, `password_confirmation`, or `current_password`. To keep other sensitive fields out of the session, such as a card number, list them in the `Errors` option's `DontFlash` field. Name a nested field with dots between its levels:
+When an invalid form redirects back, Laravel flashes the submitted fields to the session as [old input](validation.md#errors-and-old-input). Laravel never flashes `password`, `password_confirmation`, or `current_password`. To exclude additional sensitive fields, list them in the `DontFlash` field, using "dot" notation for nested fields:
 
 ```go
 Errors: web.Errors{
@@ -444,94 +504,90 @@ Errors: web.Errors{
 },
 ```
 
-When you flash input yourself with `WithInput` on a [redirect](responses.md#redirecting-with-flashed-session-data), Laravel leaves out the same fields.
+Laravel also leaves out these fields when you flash input yourself with `WithInput` on a [redirect](responses.md#redirecting-with-flashed-session-data).
 
 <a name="errors-from-packages"></a>
 ### Errors from packages
 
-A [package](packages.md) you install may change error handling too, such as a billing package that keeps card numbers out of old input. Your application's `Errors` option applies after every package's, so your `Render` runs before a package's, and your `Respond` sees the response last. To learn how a package registers its error handling, check out the package development guide's section on [errors](packages.md#errors).
+Packages configure their own errors by passing a `web.Errors` to `app.Errors` in their service provider's `Register` method. Your application's `Errors` option applies after every package's, so your `Render` runs before a package's, and your `Respond` sees the response last. To learn more about registering errors in a package, check out the package development guide's section on [errors](packages.md#errors).
+
+<a name="inspecting-errors"></a>
+### Inspecting errors
+
+Inside your error handler's functions and your tests, you may inspect an error with these functions:
+
+| Function | Returns |
+| --- | --- |
+| `web.StatusOf(err)` | The status the error responds with, such as `402`, or `500` for an error that chooses none. |
+| `web.PublicMessage(r, err)` | The message the error's response shows the user. |
+| `errors.Is(err, billing.ErrBelowMinimum)` | Whether the error is or wraps `billing.ErrBelowMinimum`. |
+| `errors.AsType[*billing.DeclinedError](err)` | The underlying `*billing.DeclinedError`, if there is one. |
+| `err.Error()` | Its whole message, including any context you wrapped around it. |
 
 <a name="testing-errors"></a>
 ## Testing errors
 
-The [test client](testing.md) returns an error response as it returns any other response, so you may assert on its status and body. The application under test runs in debug mode and logs to the test, so when a request fails with a `500` you didn't expect, the test's output shows the error that caused it:
+In [HTTP tests](testing.md), each response retains the error it was rendered from, so you may assert directly on errors rather than matching HTML text. Use `AssertError` to check the rendered error with `errors.Is`, `AssertReportedWhere` to check that the request reported an error of a given type (including one passed to `r.Report`), and `AssertNothingReported` to verify that no failures were reported at all:
 
 ```go
 package feature_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/httpclient"
+	"github.com/laravel/go-framework/httpclienttest"
+	"github.com/laravel/go-framework/model"
 
-	"app/bootstrap"
-	"app/store"
+	"app/billing"
+	"app/models"
 	"app/tests"
 )
 
-func TestAMissingUserIsNotFound(t *testing.T) {
+func TestASmallChargeIsRejected(t *testing.T) {
 	client := tests.New(t)
 
-	client.Get("/users/999").AssertNotFound()
-
-	client.GetJSON("/api/users/999").
-		AssertNotFound().
-		AssertJSON(map[string]any{"message": "Not Found"})
-}
-
-func TestARegisteredEmailIsRejected(t *testing.T) {
-	client := tests.New(t)
-
-	client.PostJSON("/api/users", map[string]string{"email": "taylor@example.com"}).
-		AssertInvalid("email")
-}
-```
-
-A test response also keeps the error it was rendered from and the errors its request reported, so you may assert on the error itself rather than on the page's text. For example, say your `/checkout` handler fails with `store.ErrCardDeclined` when a card is declined. `AssertError` checks the response's error with `errors.Is`. `AssertReported` checks that the request reported a matching error, including one passed to `r.Report`, and `AssertNothingReported` checks that the request reported no errors at all:
-
-```go
-func TestADeclinedCardIsAPaymentError(t *testing.T) {
-	client := tests.New(t)
-
-	client.Post("/checkout", url.Values{"card": {"4000000000000002"}}).
-		AssertStatus(http.StatusPaymentRequired).
-		AssertError(store.ErrCardDeclined).
+	client.Post("/checkout", url.Values{"amount": {"10"}}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertError(billing.ErrBelowMinimum).
 		AssertNothingReported()
 }
+
+func TestProductsShowWithoutRecommendations(t *testing.T) {
+	client := tests.New(t)
+	httpclienttest.New(client).
+		Respond("recommendations.example.com/*", httpclienttest.FailedConnection())
+
+	product := models.Product{Name: "Desk lamp"}
+	if err := model.Create(client.Context(), &product); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Get(fmt.Sprintf("/products/%d", product.ID)).
+		AssertOK().
+		AssertReportedWhere(func(err *httpclient.ConnectionError) bool {
+			return strings.HasPrefix(err.URL, "https://recommendations.example.com/")
+		})
+}
 ```
 
-When `laravel.Report` reports an error outside a request, such as from a job that the test runs with `client.Attempt`, no response holds that error. Check for the error on the client instead, which records every error the application reported during the test:
+`AssertReportedWhere` finds a reported error of the type its function takes, as `errors.AsType` does, and passes when the function returns `true`. To check the type and fields of the error the response was rendered from, use `AssertErrorWhere`. To check a reported error with `errors.Is`, use `AssertReported`, or `AssertNotReported` for an error that shouldn't be reported:
+
+```go
+client.Post("/checkout", url.Values{"card": {"4000000000000002"}}).
+	AssertErrorWhere(func(err *billing.DeclinedError) bool { return err.Reason == "insufficient funds" }).
+	AssertNotReported(billing.ErrBelowMinimum)
+```
+
+When `laravel.Report` reports an error outside a request, such as from a job that the test runs with `client.Attempt`, no response holds that error. Call `AssertReported` on the test client instead, which records every error the application reported during the test:
 
 ```go
 client.Attempt(jobs.PublishPost{PostID: post.ID}).AssertSucceeded()
 client.AssertReported(search.ErrUnavailable)
 ```
 
-To check an error's type and fields, use `AssertErrorWhere`, which finds the error as `errors.AsType` does. For example, if the handler wraps the declined card in a `*store.DeclinedError` with a `Reason` field, this test checks the reason. `AssertNotReported` checks that the request didn't report a matching error, such as an error your application handles as an expected outcome:
-
-```go
-client.Post("/checkout", url.Values{"card": {"4000000000000002"}}).
-	AssertErrorWhere(func(err *store.DeclinedError) bool { return err.Reason == "insufficient funds" }).
-	AssertNotReported(store.ErrCardDeclined)
-```
-
-`AssertReportedWhere` checks the type and fields of a reported error, as `AssertErrorWhere` does for the response's error. If you'd like to write a check of your own, the response's `Cause` field holds the error it was rendered from, and its `Reported` field holds every error the request reported.
-
-To test what visitors see in production, turn debug mode off in the test's [configuration](configuration.md#configuration-in-tests):
-
-```go
-func TestServerErrorsHideTheirDetails(t *testing.T) {
-	options := bootstrap.Options()
-	options.Config = laraveltest.Config()
-	options.Config.App.Debug = false
-
-	client := laraveltest.New(t, options)
-
-	client.Get("/reports/broken").
-		AssertStatus(500).
-		AssertSee("Server Error").
-		AssertDontSee("connection refused")
-}
-```
+The application under test runs in debug mode and logs to the test, so when a request fails with a `500` you didn't expect, the test's output shows the error that caused it.
