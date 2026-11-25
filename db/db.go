@@ -344,6 +344,17 @@ func (d *DB) Close() error {
 	return errors.Join(errs...)
 }
 
+// WithEncrypter returns a copy of d that encrypts and decrypts
+// [crypt.Encrypted] values with encrypter. A query binds an Encrypted value
+// as its ciphertext, and decrypts a column it scans into an Encrypted field.
+// The application gives its connections its encrypter this way.
+func (d *DB) WithEncrypter(encrypter *crypt.Encrypter) *DB {
+	with := *d
+	with.encrypter = encrypter
+
+	return &with
+}
+
 // Dialect returns the SQL the database speaks.
 func (d *DB) Dialect() Dialect {
 	return d.dialect

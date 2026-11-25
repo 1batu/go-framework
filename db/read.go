@@ -15,8 +15,15 @@ import (
 func (q *Query) ToSQL(ctx context.Context) (string, []any, error) {
 	conn := q.conn(ctx)
 	sql, args, err := q.compileSelect(conn)
+	values := make([]any, len(args))
+	for i, arg := range args {
+		if c, ok := arg.(clock); ok {
+			arg = c.value(ctx)
+		}
+		values[i] = arg
+	}
 
-	return conn.rebind(sql), clocked(ctx, args), err
+	return conn.rebind(sql), values, err
 }
 
 // compileSelect writes the select statement with ? placeholders.
