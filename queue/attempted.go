@@ -40,23 +40,9 @@ func (q *Queue) Attempt(ctx context.Context, job any, number int, batch BatchID)
 	p.DebounceID, p.Batch = "", batch
 	connection, queue := q.route(options)
 	res, a := q.run(ctx, p, place{connection: connection, queue: queue, number: max(number, 1)}, options)
+	res = res.waitForLimit(ctx, p, options)
 
-	out := Attempted{Delay: res.delay, Err: res.err, Retryable: res.retry}
-	switch res.kind {
-	case ranSucceeded:
-		out.Outcome = Succeeded
-	case ranReleased:
-		out.Outcome = Released
-	case ranDeleted, ranSkipped, ranDebounced:
-		out.Outcome = Deleted
-	case ranFailed:
-		out.Outcome = Failed
-		// A rate limit's refusal waits for the limit, as the worker's
-		// settle does.
-		if delay, limited := rateLimited(res.err); limited && res.retry && !expiresWithin(ctx, p, options, delay) {
-			out.Outcome, out.Delay, out.Err = Released, delay, nil
-		}
-	}
+	out := Attempted{Outcome: res.kind.outcome(), Delay: res.delay, Err: res.err, Retryable: res.retry}
 	if a != nil {
 		a.mu.Lock()
 		defer a.mu.Unlock()

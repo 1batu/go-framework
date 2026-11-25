@@ -109,6 +109,7 @@ func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
 		if counted != nil {
 			counted.finished(ctx)
 		}
+		ran = ran.waitForLimit(ctx, p, options)
 		res = &ran
 	}
 
@@ -117,7 +118,7 @@ func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
 		return Processed{}, err
 	}
 	processed := Processed{Name: p.Job, Outcome: outcome, Duration: time.Since(started)}
-	if res.kind == ranFailed && outcome != Released {
+	if res.kind == ranFailed {
 		processed.Err = res.err
 	}
 	w.q.emit(ctx, JobProcessed{Job: info(p, pl), Outcome: outcome, Duration: processed.Duration})
@@ -194,26 +195,12 @@ func (w *Worker) heartbeat(ctx context.Context, job Reserved) (stop func()) {
 // settle carries out how the run ended.
 func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place, options Options, counted *errorCount, res result) (Outcome, error) {
 	ctx = context.WithoutCancel(ctx)
-	var outcome Outcome
 	switch res.kind {
-	case ranSucceeded:
-		outcome = Succeeded
-	case ranDeleted, ranSkipped:
-		outcome = Deleted
-	case ranDebounced:
-		outcome = Debounced
 	case ranReleased:
 		_, err := job.Release(ctx, res.delay)
 		return Released, err
 	case ranFailed:
-		// A rate limit's refusal waits for the limit, as a release would,
-		// unless the wait runs past the job's RetryFor.
-		if delay, limited := rateLimited(res.err); limited && res.retry {
-			if !expiresWithin(ctx, p, options, delay) {
-				_, err := job.Release(ctx, delay)
-				return Released, err
-			}
-		} else if res.retry && !w.outOfRetries(ctx, job, p, options, counted) {
+		if res.retry && !w.outOfRetries(ctx, job, p, options, counted) {
 			w.q.shared.logger.ErrorContext(ctx, res.err.Error(), "attempt", pl.number)
 			_, err := job.Release(ctx, options.backoff(job.Attempts()))
 			return Retrying, err
@@ -239,7 +226,7 @@ func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place,
 		counted.forget(ctx)
 	}
 
-	return outcome, err
+	return res.kind.outcome(), err
 }
 
 func (w *Worker) outOfRetries(ctx context.Context, job Reserved, p *payload, options Options, counted *errorCount) bool {
