@@ -781,11 +781,6 @@ func (r *Run) Inbox[T any](token Token[T]) *Inbox[T] {
 	return &Inbox[T]{run: r, token: token}
 }
 
-// Token returns the inbox's token.
-func (i *Inbox[T]) Token() Token[T] {
-	return i.token
-}
-
 // Next suspends the run until the inbox's next value arrives, and returns
 // it. The run records each read as the token and the read's number, as in
 // expenses.7.votes #2.
