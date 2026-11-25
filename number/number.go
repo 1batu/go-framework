@@ -34,10 +34,7 @@ func Format[N Number](n N, decimals ...int) string {
 	if len(decimals) > 0 {
 		places = decimals[0]
 	}
-	// Halves round away from zero, as PHP's number_format does, not to even
-	// as strconv does, so 1234.5 is 1,235.
-	scale := math.Pow10(places)
-	text := strconv.FormatFloat(math.Round(float64(n)*scale)/scale, 'f', places, 64)
+	text := strconv.FormatFloat(round(float64(n), places), 'f', places, 64)
 
 	sign := ""
 	if text[0] == '-' {
@@ -77,10 +74,10 @@ var zeroDecimal = map[string]bool{
 // "¥1,999". For an amount in cents, as most models store money, use Cents.
 func Currency[N Number](amount N, currency string) string {
 	currency = strings.ToUpper(currency)
-	text := Format(math.Abs(float64(amount)), decimals(currency))
+	text := Format(amount, decimals(currency))
 	sign := ""
-	if amount < 0 {
-		sign = "-"
+	if unsigned, ok := strings.CutPrefix(text, "-"); ok {
+		sign, text = "-", unsigned
 	}
 	if symbol, ok := symbols[currency]; ok {
 		return sign + symbol + text
@@ -124,9 +121,21 @@ func scaled(n, step float64, units []string) string {
 		n /= step
 		unit++
 	}
-	text := strconv.FormatFloat(math.Round(n*10)/10, 'f', -1, 64)
 
-	return text + units[unit]
+	return strconv.FormatFloat(round(n, 1), 'f', -1, 64) + units[unit]
+}
+
+// round rounds n to places decimals. Halves round away from zero, as PHP's
+// number_format does, not to even as strconv does, so 1234.5 is 1,235. A
+// negative number that rounds to zero is zero, without a minus sign.
+func round(n float64, places int) float64 {
+	scale := math.Pow10(places)
+	rounded := math.Round(n*scale) / scale
+	if rounded == 0 {
+		return 0
+	}
+
+	return rounded
 }
 
 // Percentage returns a percentage, rounded to the number of decimals given,
