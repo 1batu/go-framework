@@ -8,6 +8,7 @@
     - [Amazon SES](#amazon-ses)
     - [SMTP](#smtp)
     - [Failing over](#failing-over)
+    - [Adding mailers](#adding-mailers)
 - [Writing mailables](#writing-mailables)
     - [The message](#the-message)
 - [Mail views](#mail-views)
@@ -158,6 +159,27 @@ func configure(cfg *config.Config, env *config.Env) {
 ```
 
 When every mailer fails, `Send` returns all of their errors together.
+
+<a name="adding-mailers"></a>
+### Adding mailers
+
+Sometimes one provider account isn't enough, such as when marketing email goes through a second Resend account so that its complaints don't affect your receipts. Add a mailer for the second account to your options' `Mailers` in `bootstrap/app.go`, under the name you'll send through. This example reads the second account's API key from a `RESEND_MARKETING_KEY` variable:
+
+```go
+// bootstrap/app.go
+func Options() laravel.Options {
+	env := config.ReadEnv(config.Root())
+
+	return laravel.Options{
+		Mailers: map[string]mail.Transport{
+			"marketing": &resend.Transport{Key: env.String("RESEND_MARKETING_KEY", "")},
+		},
+		// ...
+	}
+}
+```
+
+Then send through the mailer by its name, as in `mail.Use("marketing").To(user).Queue(r, mails.Changelog{})`. To add a mailer for a provider that Laravel doesn't include, write a [transport](#writing-a-transport) of your own.
 
 <a name="writing-mailables"></a>
 ## Writing mailables
