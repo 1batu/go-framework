@@ -1,6 +1,7 @@
 package queuetest_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -65,5 +66,26 @@ func TestChainAndBatchAssertions(t *testing.T) {
 		if !strings.Contains(failing.failures[i], text) {
 			t.Errorf("failure %d is %q, want it to contain %q", i, failing.failures[i], text)
 		}
+	}
+}
+
+type chainingJob struct{}
+
+func (chainingJob) Handle(ctx context.Context) error {
+	queue.AttemptOf(ctx).AppendToChain(sendReceipt{})
+	return nil
+}
+
+func (sendReceipt) Handle(context.Context) error { return nil }
+
+func TestAssertChainedNamesTheJobsTheAttemptChained(t *testing.T) {
+	failing := &recorder{TB: t}
+	client := laraveltest.New(failing, laravel.Options{Jobs: []any{chainingJob{}, sendReceipt{}}})
+
+	client.Attempt(chainingJob{}).AssertChained(sendReceipt{})
+	client.Attempt(chainingJob{}).AssertChained(shipOrder{})
+
+	if len(failing.failures) != 1 || !strings.Contains(failing.failures[0], "expected the job to chain [queuetest_test.shipOrder], but it chained [queuetest_test.sendReceipt]") {
+		t.Errorf("the failures are %q, want one for the wrong chain", failing.failures)
 	}
 }

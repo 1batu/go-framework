@@ -1006,7 +1006,7 @@ func TestAttemptReportsHowAJobEnded(t *testing.T) {
 	}
 
 	key := t.Name()
-	result = queuetest.Attempt(t, ctx, numberJob{Key: key, Chain: true}, queuetest.Number(3)).AssertSucceeded()
+	result = queuetest.Attempt(t, ctx, numberJob{Key: key, Chain: true}, queuetest.Number(3)).AssertSucceeded().AssertChained(noteJob{}, noteJob{})
 	if want := []any{noteJob{Key: key, Note: "prepended"}, noteJob{Key: key, Note: "appended"}}; !slices.Equal(result.Chained, want) {
 		t.Errorf("Chained = %v, want %v", result.Chained, want)
 	}

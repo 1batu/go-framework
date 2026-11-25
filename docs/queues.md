@@ -1250,7 +1250,15 @@ queued.AssertBatched(func(batch queue.Batched) bool {
 
 The `queue.Batched` value also holds the batch's `Then`, `Catch`, and `Finally` callbacks, and whether the batch allows failures. `queued.AssertBatchCount(n)` checks how many batches were dispatched, and `queued.AssertNothingBatched()` checks that no batch was. `AssertPushedWithoutChain[T]()` checks that a job of type `T` was dispatched on its own, without a chain after it. To test a callback, call its method with `client.Context()`, and a `*queue.Batch` that you build when the method takes one.
 
-To test a job that adds jobs to its chain or batch, run the job with `client.Attempt`. Pass `queuetest.InBatch()` for a job that adds jobs to its batch. The result's `Chained` and `AddedToBatch` list the jobs that the job added, without running them, and `AssertBatchCancelled` checks that the job cancelled its batch.
+To test a job that [adds jobs to its chain](#adding-jobs-to-the-chain), run the job with `client.Attempt`, and pass `AssertChained` a value of each added job's type, in the order they would run:
+
+```go
+client.Attempt(jobs.ProcessPodcast{PodcastID: podcast.ID}).
+	AssertSucceeded().
+	AssertChained(jobs.TranscribePodcast{}, jobs.NotifyHosts{})
+```
+
+The result's `Chained` holds the added jobs themselves, so you may check their fields, and the jobs don't run. For a job that adds jobs to its batch, pass `queuetest.InBatch()` to `client.Attempt`. The result's `AddedToBatch` then lists the jobs that the job added, and `AssertBatchCancelled` checks that the job cancelled its batch.
 
 <a name="testing-the-worker"></a>
 ### Testing the worker

@@ -394,6 +394,23 @@ func (r *Result) AssertFailedWith(target error) *Result {
 	return r
 }
 
+// AssertChained checks that the job added jobs of the given values' types
+// to its chain, in the order they would run:
+//
+//	client.Attempt(jobs.ProcessPodcast{PodcastID: 42}).
+//		AssertSucceeded().
+//		AssertChained(jobs.TranscribePodcast{})
+//
+// Read Chained to check the added jobs' fields.
+func (r *Result) AssertChained(next ...any) *Result {
+	r.t.Helper()
+	if got, want := types(r.Chained), types(next); !slices.Equal(got, want) {
+		r.t.Errorf("queuetest: expected the job to chain %v, but it chained %v", want, got)
+	}
+
+	return r
+}
+
 // AssertBatchCancelled checks that the job cancelled its batch.
 func (r *Result) AssertBatchCancelled() *Result {
 	r.t.Helper()
