@@ -73,16 +73,14 @@ func (g *Generator) TemporarySignedURLUntil(path string, expires time.Time, quer
 	}
 	values := url.Values{}
 	for name, value := range query {
-		if name == "signature" || name == "expires" {
-			return "", fmt.Errorf("urls: %q is reserved in signed URLs, so rename the parameter", name)
+		if err := reserved(name); err != nil {
+			return "", fmt.Errorf("urls: %w", err)
 		}
 		values[name] = value
 	}
 	values.Set("expires", strconv.FormatInt(expires.Unix(), 10))
 
-	link := join(g.Root, "/"+strings.TrimLeft(path, "/")) + "?" + values.Encode()
-
-	return link + "&signature=" + hex.EncodeToString(mac(g.Key, link)), nil
+	return g.sign(join(g.Root, "/"+strings.TrimLeft(path, "/")) + "?" + values.Encode()), nil
 }
 
 // signedRoute signs the URL to a named route with params and the signed
@@ -95,9 +93,9 @@ func (g *Generator) signedRoute(name string, given []any, signed Params) (string
 	if err != nil {
 		return "", fmt.Errorf("urls: route %q: %w", name, err)
 	}
-	for _, reserved := range []string{"signature", "expires"} {
-		if _, ok := params[reserved]; ok {
-			return "", fmt.Errorf("urls: route %q: %q is reserved in signed URLs, so rename the parameter", name, reserved)
+	for param := range params {
+		if err := reserved(param); err != nil {
+			return "", fmt.Errorf("urls: route %q: %w", name, err)
 		}
 	}
 	maps.Copy(signed, params)
@@ -107,12 +105,26 @@ func (g *Generator) signedRoute(name string, given []any, signed Params) (string
 		return "", err
 	}
 
+	return g.sign(link), nil
+}
+
+// reserved reports a parameter that a signed URL keeps for itself.
+func reserved(name string) error {
+	if name == "signature" || name == "expires" {
+		return fmt.Errorf("%q is reserved in signed URLs, so rename the parameter", name)
+	}
+
+	return nil
+}
+
+// sign returns link with its signature added to its query string.
+func (g *Generator) sign(link string) string {
 	separator := "?"
 	if strings.Contains(link, "?") {
 		separator = "&"
 	}
 
-	return link + separator + "signature=" + hex.EncodeToString(mac(g.Key, link)), nil
+	return link + separator + "signature=" + hex.EncodeToString(mac(g.Key, link))
 }
 
 // Verify checks the signature of the URL a request arrived with, its path
