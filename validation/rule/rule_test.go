@@ -463,6 +463,50 @@ func TestMessagesAndLabelsReplaceTheDefaults(t *testing.T) {
 	}
 }
 
+type importedUser struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+func (importedUser) Rules() validation.Rules {
+	return validation.Rules{"name": {rule.Required}, "email": {rule.Required}}
+}
+
+func (importedUser) Labels() validation.Labels { return validation.Labels{"email": "email address"} }
+
+func (importedUser) Messages() validation.Messages {
+	return validation.Messages{"name.required": "Every row needs a name."}
+}
+
+func TestAValidatorReadsTheRulesLabelsAndMessagesOfItsType(t *testing.T) {
+	in := validation.Input{Data: map[string]any{}, Type: reflect.TypeFor[importedUser]()}
+
+	failed, err := validation.Validator{}.Validate(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := validation.Errors{
+		{Field: "name", Messages: []string{"Every row needs a name."}},
+		{Field: "email", Messages: []string{"The email address field is required."}},
+	}
+	if diff := cmp.Diff(want, failed); diff != "" {
+		t.Errorf("errors differ (-want +got):\n%s", diff)
+	}
+
+	// The validator's own fields replace the type's.
+	failed, err = validation.Validator{
+		Rules:  validation.Rules{"email": {rule.Required}},
+		Labels: validation.Labels{"email": "work email"},
+	}.Validate(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = validation.Errors{{Field: "email", Messages: []string{"The work email field is required."}}}
+	if diff := cmp.Diff(want, failed); diff != "" {
+		t.Errorf("errors with the validator's own rules and labels differ (-want +got):\n%s", diff)
+	}
+}
+
 func TestAllowedKeysNamesTheUnexpectedKeys(t *testing.T) {
 	failed, err := validation.Validator{
 		Rules:    validation.Rules{"preferences": {rule.AllowedKeys("theme")}},

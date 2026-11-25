@@ -184,6 +184,11 @@ type Input struct {
 }
 
 // A Validator checks input against rules.
+//
+// A Validator without Rules uses the Rules method of the input's Type, and
+// the Type's Labels and Messages methods name its fields and replace its
+// messages, as Request.Validate in package web does for a form. Labels and Messages
+// set on the Validator replace the Type's.
 type Validator struct {
 	Rules    Rules
 	Messages Messages
@@ -205,7 +210,20 @@ type Validator struct {
 // misspelled field, because the rules can never pass as written.
 func (v Validator) Validate(ctx context.Context, in Input) (Errors, error) {
 	run := newRun(in)
-	for pattern, rules := range v.Rules {
+	own := v.Rules
+	if in.Type != nil {
+		form := reflect.New(in.Type).Interface()
+		if form, ok := form.(interface{ Rules() Rules }); ok && own == nil {
+			own = form.Rules()
+		}
+		if form, ok := form.(interface{ Labels() Labels }); ok {
+			maps.Copy(run.labels, form.Labels())
+		}
+		if form, ok := form.(interface{ Messages() Messages }); ok {
+			maps.Copy(run.messages, form.Messages())
+		}
+	}
+	for pattern, rules := range own {
 		run.rules[pattern] = []group{{rules: rules}}
 	}
 	if in.Type != nil {

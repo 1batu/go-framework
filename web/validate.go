@@ -88,12 +88,6 @@ func (r *Request) ValidateIn(bag string, dst any) error {
 			}
 			v.Rules = rules
 		}
-		if form, ok := dst.(interface{ Messages() validation.Messages }); ok {
-			v.Messages = form.Messages()
-		}
-		if form, ok := dst.(interface{ Labels() validation.Labels }); ok {
-			v.Labels = form.Labels()
-		}
 
 		return v, nil
 	})

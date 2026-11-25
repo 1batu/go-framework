@@ -1174,7 +1174,7 @@ return &validation.Failure{
 <a name="validating-data-without-a-request"></a>
 ### Validating data without a request
 
-Sometimes you'll need to check input that didn't come from a request, such as each row of a CSV file that a console command imports. Build a `validation.Validator` with the rules, and pass it the data. Set `Type` to the struct the data binds to, so Laravel checks the rules' keys against the struct's fields. `Unique` and `Exists` query the database that `ctx` carries:
+Sometimes you'll need to check input that didn't come from a request, such as each row of a CSV file that a console command imports. Pass the data to a `validation.Validator`, and set `Type` to the struct the data binds to. The validator uses the struct's `Rules`, `Labels`, and `Messages` methods, as `r.Validate` does for a form, and checks the rules' keys against the struct's fields. `Unique` and `Exists` query the database that `ctx` carries:
 
 ```go
 package imports
@@ -1200,16 +1200,14 @@ func (ImportedUser) Rules() validation.Rules {
 }
 
 func checkRow(ctx context.Context, row []string) (validation.Errors, error) {
-	validator := validation.Validator{Rules: ImportedUser{}.Rules()}
-
-	return validator.Validate(ctx, validation.Input{
+	return validation.Validator{}.Validate(ctx, validation.Input{
 		Data: map[string]any{"name": row[0], "email": row[1]},
 		Type: reflect.TypeFor[ImportedUser](),
 	})
 }
 ```
 
-`Validate` returns the fields that failed, in the order the struct declares them, and an empty list when the row passes. Each `validation.FieldError` holds a field's path and messages. `Validate` doesn't fill the struct, so build the struct from the data once the row passes.
+To use other rules, labels, or messages than the struct's, set the validator's `Rules`, `Labels`, or `Messages` fields. `Validate` returns the fields that failed, in the order the struct declares them, and an empty list when the row passes. Each `validation.FieldError` holds a field's path and messages. `Validate` doesn't fill the struct, so build the struct from the data once the row passes.
 
 <a name="testing"></a>
 ## Testing
