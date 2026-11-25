@@ -4,6 +4,7 @@
 - [Configuration](#connections)
     - [Clusters](#clusters)
 - [Running commands](#running-commands)
+    - [Choosing a connection](#choosing-a-connection)
     - [Commands and jobs](#commands-and-jobs)
 - [Pipelines and transactions](#pipelines-and-transactions)
     - [Lua scripts](#lua-scripts)
@@ -76,7 +77,7 @@ The first node's credentials and query apply to every node. A cluster has only d
 <a name="running-commands"></a>
 ## Running commands
 
-To run a Redis command, call `redis.Connection` with a context and a connection's name, such as `"default"`. In a handler, pass the request as the context. `redis.Connection` returns the connection's client, which has a method for every Redis command. Each method also takes the context, and returns a command whose `Result` method waits for the reply. For example, this handler counts a post's views and returns the new count:
+To run a Redis command, call `redis.Default` with a context. In a handler, pass the request as the context. `redis.Default` returns the `default` connection's client, which has a method for every Redis command. Each method also takes the context, and returns a command whose `Result` method waits for the reply. For example, this handler counts a post's views and returns the new count:
 
 ```go
 package posts
@@ -94,7 +95,7 @@ func View(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	views, err := redis.Connection(r, "default").Incr(r, fmt.Sprintf("post:%d:views", id)).Result()
+	views, err := redis.Default(r).Incr(r, fmt.Sprintf("post:%d:views", id)).Result()
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -103,12 +104,12 @@ func View(r *web.Request) *web.Response {
 }
 ```
 
-Every call with the same name returns the same client, with a pool of connections that every request shares, so you don't need to store the client or close it. `redis.Connection` panics for a name that `cfg.Redis.Connections` doesn't have.
+Every call returns the same client. The client keeps a pool of connections that every request shares, so you don't need to store the client or close it.
 
 Each command's reply has a Go type, such as `string` for `Get`, `int64` for `Incr`, and `[]string` for `LRange`. To read a reply as another type, call methods such as `Int`, `Bytes`, and `Bool` instead of `Result`. When a key has no value, `Get` returns the error `redis.Nil`, so check for `redis.Nil` when a missing key is expected. For example, this code falls back to a guest's name:
 
 ```go
-name, err := redis.Connection(r, "default").Get(r, "user:42:name").Result()
+name, err := redis.Default(r).Get(r, "user:42:name").Result()
 if errors.Is(err, redis.Nil) {
 	name = "Guest"
 } else if err != nil {
@@ -121,8 +122,26 @@ To make a key expire, pass a lifetime to `Set`, as in `Set(ctx, "report:42", dat
 For a command the client has no method for, `Do` sends any command with its arguments:
 
 ```go
-info, err := redis.Connection(r, "default").Do(r, "CLIENT", "INFO").Text()
+info, err := redis.Default(r).Do(r, "CLIENT", "INFO").Text()
 ```
+
+<a name="choosing-a-connection"></a>
+### Choosing a connection
+
+When you've added a connection of your own, such as the `reports` connection from the [configuration](#connections) section, pass its name to `redis.Connection` to run commands on it. For example, this marks a report as done, and lets the report's status expire after an hour:
+
+```go
+reports := redis.Connection(r, "reports")
+
+if err := reports.HSet(r, "report:42", "status", "done").Err(); err != nil {
+	return web.Fail(err)
+}
+if err := reports.Expire(r, "report:42", time.Hour).Err(); err != nil {
+	return web.Fail(err)
+}
+```
+
+`redis.Connection(r, "default")` returns the same client as `redis.Default(r)`. Every call with the same name returns the same client, and `redis.Connection` panics for a name that `cfg.Redis.Connections` doesn't have.
 
 <a name="commands-and-jobs"></a>
 ### Commands and jobs
@@ -147,7 +166,7 @@ func (*ResetTrending) Name() string        { return "posts:reset-trending" }
 func (*ResetTrending) Description() string { return "Clear the trending posts" }
 
 func (*ResetTrending) Run(ctx context.Context, c *console.Console) error {
-	return redis.Connection(ctx, "default").Del(ctx, "posts:trending").Err()
+	return redis.Default(ctx).Del(ctx, "posts:trending").Err()
 }
 ```
 
@@ -155,7 +174,7 @@ A job's `Handle` method passes its own `ctx` to `redis.Connection` too:
 
 ```go
 func (j RecordView) Handle(ctx context.Context) error {
-	return redis.Connection(ctx, "default").ZIncrBy(ctx, "posts:trending", 1, strconv.FormatInt(j.PostID, 10)).Err()
+	return redis.Default(ctx).ZIncrBy(ctx, "posts:trending", 1, strconv.FormatInt(j.PostID, 10)).Err()
 }
 ```
 
@@ -170,7 +189,7 @@ A pipeline's function takes go-redis's `Pipeliner`, so import `github.com/redis/
 import goredis "github.com/redis/go-redis/v9"
 
 func (*ResetViews) Run(ctx context.Context, c *console.Console) error {
-	_, err := redis.Connection(ctx, "default").Pipelined(ctx, func(pipe goredis.Pipeliner) error {
+	_, err := redis.Default(ctx).Pipelined(ctx, func(pipe goredis.Pipeliner) error {
 		for id := 1; id <= 1000; id++ {
 			pipe.Set(ctx, fmt.Sprintf("post:%d:views", id), 0, 0)
 		}
@@ -187,7 +206,7 @@ When no other client's command may run between yours, use `TxPipelined` instead.
 ```go
 func Visit(r *web.Request) *web.Response {
 	var userVisits, totalVisits *goredis.IntCmd
-	_, err := redis.Connection(r, "default").TxPipelined(r, func(tx goredis.Pipeliner) error {
+	_, err := redis.Default(r).TxPipelined(r, func(tx goredis.Pipeliner) error {
 		userVisits = tx.Incr(r, fmt.Sprintf("user:%d:visits", r.User[models.User]().ID))
 		totalVisits = tx.Incr(r, "visits")
 
@@ -219,7 +238,7 @@ end
 return counter
 `)
 
-counter, err := countVisit.Run(r, redis.Connection(r, "default"), []string{"first-counter", "second-counter"}).Int64()
+counter, err := countVisit.Run(r, redis.Default(r), []string{"first-counter", "second-counter"}).Int64()
 ```
 
 To learn more about writing Redis scripts, check out the [Redis Lua scripting documentation](https://redis.io/docs/latest/develop/programmability/eval-intro/).
@@ -235,7 +254,7 @@ if err != nil {
 	return web.Fail(err)
 }
 
-if err := redis.Connection(r, "default").Publish(r, "orders", message).Err(); err != nil {
+if err := redis.Default(r).Publish(r, "orders", message).Err(); err != nil {
 	return web.Fail(err)
 }
 ```
@@ -244,7 +263,7 @@ if err := redis.Connection(r, "default").Publish(r, "orders", message).Err(); er
 
 ```go
 func (*WatchOrders) Run(ctx context.Context, c *console.Console) error {
-	subscription := redis.Connection(ctx, "default").Subscribe(ctx, "orders")
+	subscription := redis.Default(ctx).Subscribe(ctx, "orders")
 	defer subscription.Close()
 
 	messages := subscription.Channel()
@@ -274,7 +293,7 @@ If a subscription loses its connection, the client reconnects for you. Redis doe
 A blocking command such as `BLPOP` waits until a value arrives. The command holds one of the client's pooled connections while it waits, so other requests' commands keep running on the other connections. For example, this call waits up to 5 seconds for an item on the `uploads` list. It returns the list's name and the item, or `redis.Nil` when the 5 seconds run out:
 
 ```go
-upload, err := redis.Connection(ctx, "default").BLPop(ctx, 5*time.Second, "uploads").Result()
+upload, err := redis.Default(ctx).BLPop(ctx, 5*time.Second, "uploads").Result()
 ```
 
 A blocking command waits for as long as you ask, even past the client's read timeout, and stops waiting when its context ends.
@@ -305,6 +324,16 @@ To add a cluster, list its nodes in `Cluster`:
 redis.From(ctx).Add("warehouse:"+warehouse.Code, config.RedisConnection{Cluster: strings.Split(warehouse.RedisNodes, ",")})
 ```
 
+Your application keeps each connection you add, and the connection's pool, until the application closes. When a team leaves, so that you no longer need its connection, remove the connection with `Remove`, which closes the connection's client:
+
+```go
+if err := redis.From(ctx).Remove("team:" + team.Slug); err != nil {
+	return err
+}
+```
+
+A command that's still running on the removed client fails, so remove a connection once nothing uses it, such as after you delete the team.
+
 <a name="testing"></a>
 ## Testing
 
@@ -333,7 +362,7 @@ func TestAViewIsCounted(t *testing.T) {
 	client := laraveltest.New(t, options)
 	ctx := client.Context()
 
-	if err := redis.Connection(ctx, "default").FlushDB(ctx).Err(); err != nil {
+	if err := redis.Default(ctx).FlushDB(ctx).Err(); err != nil {
 		t.Fatal(err)
 	}
 
