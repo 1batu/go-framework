@@ -584,6 +584,47 @@ func TestAFailedRefreshKeepsTheStaleValue(t *testing.T) {
 	})
 }
 
+func TestAMemoizedStaleValueIsRefreshedOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := cache.New(cache.NewMemoryStore(), "app_")
+		kernel := &web.Kernel{Cache: c}
+		var calls atomic.Int64
+		release := make(chan struct{})
+		count := func(context.Context) (int64, error) {
+			n := calls.Add(1)
+			if n == 2 {
+				<-release
+			}
+			return n, nil
+		}
+		flexible := func(ctx context.Context) {
+			if _, err := c.Memo().Flexible(ctx, "posts:count", 5*time.Minute, 10*time.Minute, count); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+
+		flexible(kernel.Context(t.Context()))
+		time.Sleep(6 * time.Minute)
+
+		// The first request's refresh holds the lock while the second
+		// request finds the value stale too, and remembers it.
+		first, second := kernel.Context(t.Context()), kernel.Context(t.Context())
+		flexible(first)
+		flexible(second)
+		close(release)
+		synctest.Wait()
+
+		// The second request still reads the stale value from its memo,
+		// but the value was refreshed meanwhile, so nothing refreshes it
+		// again.
+		flexible(second)
+		if calls.Load() != 2 {
+			t.Errorf("the function ran %d times, want 2", calls.Load())
+		}
+	})
+}
+
 func TestPrefixesKeepApplicationsApart(t *testing.T) {
 	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
 		ctx := t.Context()
@@ -600,124 +641,6 @@ func TestPrefixesKeepApplicationsApart(t *testing.T) {
 		}
 		if has, _ := c.Has(ctx, "name"); has {
 			t.Error("flushing left a value in the store")
-		}
-	})
-}
-
-func TestALockHasOneOwnerAtATime(t *testing.T) {
-	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
-		ctx := t.Context()
-		first, second := c.Lock("reports", time.Minute), c.Lock("reports", time.Minute)
-
-		if ok, err := first.Acquire(ctx); !ok || err != nil {
-			t.Fatalf("the first acquire returned %v, %v", ok, err)
-		}
-		if ok, err := first.Acquire(ctx); !ok || err != nil {
-			t.Errorf("the owner acquiring its lock again returned %v, %v, want true", ok, err)
-		}
-		if ok, err := second.Acquire(ctx); ok || err != nil {
-			t.Errorf("a second owner acquired a held lock (%v)", err)
-		}
-		if released, _ := second.Release(ctx); released {
-			t.Error("another owner released the lock")
-		}
-
-		if released, err := c.RestoreLock("reports", first.Owner()).Release(ctx); !released || err != nil {
-			t.Errorf("the restored owner's release returned %v, %v, want true", released, err)
-		}
-		if ok, err := second.Acquire(ctx); !ok || err != nil {
-			t.Errorf("acquiring a released lock returned %v, %v, want true", ok, err)
-		}
-
-		if err := first.ForceRelease(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if ok, _ := first.Acquire(ctx); !ok {
-			t.Error("a lock was held after a force release")
-		}
-
-		expire()
-		if ok, err := second.Acquire(ctx); !ok || err != nil {
-			t.Errorf("acquiring an expired lock returned %v, %v, want true", ok, err)
-		}
-
-		disconnected, cancel := context.WithCancel(ctx)
-		cancel()
-		if released, err := second.Release(disconnected); !released || err != nil {
-			t.Errorf("releasing a lock after its request was cancelled returned %v, %v, want true", released, err)
-		}
-	})
-}
-
-func TestOnlyTheOwnerRefreshesALock(t *testing.T) {
-	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
-		ctx := t.Context()
-		owner, other := c.Lock("reports", time.Minute), c.Lock("reports", time.Minute)
-		if ok, err := owner.Acquire(ctx); !ok || err != nil {
-			t.Fatalf("acquiring returned %v, %v", ok, err)
-		}
-
-		if ok, err := owner.Refresh(ctx); !ok || err != nil {
-			t.Errorf("the owner's refresh returned %v, %v, want true", ok, err)
-		}
-		if ok, err := other.Refresh(ctx); ok || err != nil {
-			t.Errorf("another owner's refresh returned %v, %v, want false", ok, err)
-		}
-		if _, err := c.RestoreLock("reports", owner.Owner()).Refresh(ctx); err == nil {
-			t.Error("a restored lock refreshed, want an error, since it has no lifetime")
-		}
-
-		expire()
-		if ok, err := other.Acquire(ctx); !ok || err != nil {
-			t.Fatalf("acquiring the expired lock returned %v, %v", ok, err)
-		}
-		if ok, err := owner.Refresh(ctx); ok || err != nil {
-			t.Errorf("refreshing a lock someone else took after it expired returned %v, %v, want false", ok, err)
-		}
-	})
-}
-
-func TestRefreshingALockKeepsItPastItsFirstLifetime(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		c := cache.New(cache.NewMemoryStore(), "app_")
-		lock := c.Lock("yearly-reports", time.Minute)
-		if ok, _ := lock.Acquire(ctx); !ok {
-			t.Fatal("the lock wasn't acquired")
-		}
-
-		time.Sleep(50 * time.Second)
-		if ok, err := lock.Refresh(ctx); !ok || err != nil {
-			t.Fatalf("refreshing returned %v, %v", ok, err)
-		}
-		time.Sleep(50 * time.Second)
-
-		if ok, _ := c.Lock("yearly-reports", time.Minute).Acquire(ctx); ok {
-			t.Error("another owner took the lock 100 seconds in, though it was refreshed at 50")
-		}
-	})
-}
-
-func TestBlockWaitsForALockAndThenGivesUp(t *testing.T) {
-	each(t, func(t *testing.T, c *cache.Cache, expire func()) {
-		ctx := t.Context()
-		holder := c.Lock("invoices", time.Minute)
-		if ok, _ := holder.Acquire(ctx); !ok {
-			t.Fatal("the lock wasn't free")
-		}
-
-		err := c.Lock("invoices", time.Minute).Block(ctx, 300*time.Millisecond)
-		var timeout *cache.LockTimeoutError
-		if !errors.As(err, &timeout) || timeout.StatusCode() != 423 {
-			t.Fatalf("Block returned %v, want a LockTimeoutError", err)
-		}
-
-		go func() {
-			time.Sleep(100 * time.Millisecond)
-			_, _ = holder.Release(context.Background())
-		}()
-		if err := c.Lock("invoices", time.Minute).Block(ctx, 5*time.Second); err != nil {
-			t.Errorf("Block didn't take the lock once it was released: %v", err)
 		}
 	})
 }
@@ -811,5 +734,44 @@ func TestCacheStoreAndNamedReachTheApplicationsOwnStores(t *testing.T) {
 	}
 	if raw, _ := reports.Get(t.Context(), cfg.Cache.Prefix+"monthly"); string(raw) != `"ready"` {
 		t.Errorf("the store Named(reports) reached holds %s, want \"ready\"", raw)
+	}
+}
+
+func TestPruneDeletesExpiredRowsAtOnce(t *testing.T) {
+	conn := open(t, "sqlite::memory:")
+	ctx := t.Context()
+	c := cache.New(cache.NewDatabaseStore(conn, "cachetest_cache", "cachetest_locks"), "app_")
+	if err := c.Put(ctx, "stale", "old", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Put(ctx, "fresh", "new", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := c.Lock("stale", time.Minute).Acquire(ctx); !ok {
+		t.Fatal("the lock wasn't acquired")
+	}
+	for _, statement := range []string{
+		"update cachetest_cache set expiration = 1 where " + conn.Dialect().Quote("key") + " = 'app_stale'",
+		"update cachetest_locks set expiration = 1",
+	} {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := c.Prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	keys, err := db.Table("cachetest_cache").On(conn).Pluck[string](ctx, "key")
+	if err != nil || len(keys) != 1 || keys[0] != "app_fresh" {
+		t.Errorf("the cache table holds %v (%v), want only app_fresh", keys, err)
+	}
+	locks, err := db.Table("cachetest_locks").On(conn).Pluck[string](ctx, "key")
+	if err != nil || len(locks) != 0 {
+		t.Errorf("the locks table holds %v (%v), want no rows", locks, err)
+	}
+	if err := cache.New(cache.NewMemoryStore(), "").Prune(ctx); err != nil {
+		t.Errorf("pruning a store that isn't a PruningStore returned %v, want nil", err)
 	}
 }

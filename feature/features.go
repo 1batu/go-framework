@@ -101,9 +101,9 @@ func Find(ctx context.Context, name string) (Definition, bool) {
 
 // own panics when the application doesn't list the flag, since listing it
 // is part of the program.
-func own[S Scope, V any](f *Features, flag *Flag[S, V]) {
-	if f.shared.flags[flag.name] != Definition(flag) {
-		panic(fmt.Sprintf("feature: %s isn't one of the application's features: add it to laravel.Options.Features, or to Registrar.Features in the package that defines it", flag.name))
+func own(f *Features, flag Definition) {
+	if f.shared.flags[flag.Name()] != flag {
+		panic(fmt.Sprintf("feature: %s isn't one of the application's features: add it to laravel.Options.Features, or to Registrar.Features in the package that defines it", flag.Name()))
 	}
 }
 
@@ -296,11 +296,21 @@ func (s Scoped[S]) ActivateWith[V any](ctx context.Context, flag *Flag[S, V], va
 }
 
 func activateWith[S Scope, V any](ctx context.Context, f *Features, scope S, flag *Flag[S, V], value V) error {
-	if isZero(value) {
-		return fmt.Errorf("feature: %s can't activate with the zero value, which is inactive: call Deactivate", flag.name)
+	if err := activating(flag.name, value); err != nil {
+		return err
 	}
 
 	return flag.write(ctx, f, scope, value)
+}
+
+// activating fails for the zero value, which is inactive, so activating
+// with it would deactivate the feature.
+func activating[V any](name string, value V) error {
+	if isZero(value) {
+		return fmt.Errorf("feature: %s can't activate with the zero value, which is inactive: call Deactivate", name)
+	}
+
+	return nil
 }
 
 // Deactivate stores the inactive value for the scope: false, or the zero
@@ -407,9 +417,7 @@ func (s Scoped[S]) Set(ctx context.Context, flag Definition, value any) error {
 }
 
 func fits[S Scope](f *Features, flag Definition) error {
-	if f.shared.flags[flag.Name()] != flag {
-		panic(fmt.Sprintf("feature: %s isn't one of the application's features: add it to laravel.Options.Features, or to Registrar.Features in the package that defines it", flag.Name()))
-	}
+	own(f, flag)
 	if want := flag.scope(); want != reflect.TypeFor[S]() {
 		return fmt.Errorf("feature: %s is checked for %s, not %s", flag.Name(), want, reflect.TypeFor[S]())
 	}
@@ -432,8 +440,8 @@ func (Everyone) Activate[S Scope](ctx context.Context, flag *Flag[S, bool]) erro
 // feature.
 func (Everyone) ActivateWith[S Scope, V any](ctx context.Context, flag *Flag[S, V], value V) error {
 	f := owned(ctx, "feature.Everyone.ActivateWith", flag)
-	if isZero(value) {
-		return fmt.Errorf("feature: %s can't activate with the zero value, which is inactive: call Deactivate", flag.name)
+	if err := activating(flag.name, value); err != nil {
+		return err
 	}
 
 	return updateAll(ctx, f, flag.name, value)

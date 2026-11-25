@@ -95,10 +95,10 @@ type Quota struct {
 	Remaining int
 }
 
-// TooManyAttempts is the error of an attempt over its limit. It responds
+// TooManyAttemptsError is the error of an attempt over its limit. It responds
 // with a 429, with a Retry-After header that says how many seconds the
 // client must wait.
-type TooManyAttempts struct {
+type TooManyAttemptsError struct {
 	// Limit is the number of attempts the limit allows.
 	Limit int
 	// RetryAfter is how long until the next attempt is allowed.
@@ -109,12 +109,12 @@ type TooManyAttempts struct {
 	refused time.Time
 }
 
-func (e *TooManyAttempts) Error() string {
+func (e *TooManyAttemptsError) Error() string {
 	return "Too Many Attempts."
 }
 
 // StatusCode returns 429.
-func (e *TooManyAttempts) StatusCode() int { return http.StatusTooManyRequests }
+func (e *TooManyAttemptsError) StatusCode() int { return http.StatusTooManyRequests }
 
 // On returns the error as a validation error on a form's field, so a form
 // that's over its limit sends the visitor back with their input instead of
@@ -122,24 +122,24 @@ func (e *TooManyAttempts) StatusCode() int { return http.StatusTooManyRequests }
 // rounded up:
 //
 //	_, err := rate.Attempt(r, key, rate.PerMinute(3))
-//	if tooMany, ok := errors.AsType[*rate.TooManyAttempts](err); ok {
+//	if tooMany, ok := errors.AsType[*rate.TooManyAttemptsError](err); ok {
 //		return web.Fail(tooMany.On("body", "You're commenting too often. Try again in :seconds seconds."))
 //	}
-func (e *TooManyAttempts) On(field, message string) *web.InputError {
+func (e *TooManyAttemptsError) On(field, message string) *web.InputError {
 	message = strings.ReplaceAll(message, ":seconds", strconv.FormatInt(e.seconds(), 10))
 
 	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
 }
 
 // seconds returns the wait in whole seconds, rounded up and at least 1.
-func (e *TooManyAttempts) seconds() int64 {
+func (e *TooManyAttemptsError) seconds() int64 {
 	return int64(max((e.RetryAfter+time.Second-1)/time.Second, 1))
 }
 
 // Header returns the response's rate limit headers: Retry-After, in whole
 // seconds and at least 1, and X-RateLimit-Limit, X-RateLimit-Remaining, and
 // X-RateLimit-Reset, the Unix time when the next attempt is allowed.
-func (e *TooManyAttempts) Header() http.Header {
+func (e *TooManyAttemptsError) Header() http.Header {
 	seconds := e.seconds()
 	refused := e.refused
 	if refused.IsZero() {
@@ -156,7 +156,7 @@ func (e *TooManyAttempts) Header() http.Header {
 }
 
 // Attempt counts an attempt for key when it's within limit. It returns the
-// quota that's left, or a [*TooManyAttempts] when the attempt is over the
+// quota that's left, or a [*TooManyAttemptsError] when the attempt is over the
 // limit. Pass that to web.Fail, and the client gets a 429.
 //
 // With more limits, the attempt must be within every one, such as
@@ -176,7 +176,7 @@ func Check(ctx context.Context, key string, limit Limit) (Quota, error) {
 // Hit counts an attempt for key, even when it's over limit.
 func Hit(ctx context.Context, key string, limit Limit) error {
 	_, err := count(ctx, cacheOf(ctx, "rate.Hit"), key, []Limit{limit}, always)
-	if _, over := err.(*TooManyAttempts); over {
+	if _, over := err.(*TooManyAttemptsError); over {
 		return nil
 	}
 
@@ -242,55 +242,62 @@ func count(ctx context.Context, c *cache.Cache, key string, limits []Limit, take
 			return Quota{}, err
 		}
 
-		// A bucket that's full again is the same as none.
-		buckets := slices.DeleteFunc(slices.Clone(stored), func(b bucket) bool { return b.Full <= now })
-		var fewest Quota
-		var refused *TooManyAttempts
-		for i, limit := range limits {
-			span := limit.span.Milliseconds()
-			at, ok := slices.BinarySearchFunc(buckets, span, func(b bucket, span int64) int { return cmp.Compare(b.Span, span) })
-			if !ok {
-				buckets = slices.Insert(buckets, at, bucket{Span: span, Full: now})
+		buckets, quota, refused := tally(stored, limits, now, take != never)
+		if take == always || take == ifAllowed && refused == nil {
+			var old any
+			if found {
+				old = stored
 			}
-
-			full, wait := limit.decide(buckets[at].Full, now)
-			if wait > 0 && (refused == nil || wait > refused.RetryAfter) {
-				refused = &TooManyAttempts{Limit: limit.max, RetryAfter: wait, refused: time.Unix(0, now)}
+			swapped, err := c.CompareAndSwap(ctx, key, old, buckets, lifetime(buckets, now))
+			if err != nil {
+				return Quota{}, err
 			}
-			if take != never {
-				buckets[at].Full = full
+			if !swapped {
+				if err := backOff(ctx, lost); err != nil {
+					return Quota{}, err
+				}
+				continue
 			}
-			if quota := limit.quota(buckets[at].Full, now); i == 0 || quota.Remaining < fewest.Remaining {
-				fewest = quota
-			}
-		}
-		if take == never || take == ifAllowed && refused != nil {
-			if refused != nil {
-				return Quota{}, refused
-			}
-			return fewest, nil
 		}
 
-		var old any
-		if found {
-			old = stored
+		if refused != nil {
+			return Quota{}, refused
 		}
-		swapped, err := c.CompareAndSwap(ctx, key, old, buckets, lifetime(buckets, now))
-		if err != nil {
-			return Quota{}, err
-		}
-		if swapped {
-			if refused != nil {
-				return Quota{}, refused
-			}
-			return fewest, nil
-		}
-		if err := backOff(ctx, lost); err != nil {
-			return Quota{}, err
-		}
+		return quota, nil
 	}
 
 	return Quota{}, fmt.Errorf("rate: the count %s kept changing while it was counted", key)
+}
+
+// tally returns a copy of the stored buckets, with one for each of the
+// limits, and the attempt counted in each when take is true. It also returns
+// the quota with the fewest attempts left, and the refusal with the longest
+// wait, or nil when every limit allows the attempt.
+func tally(stored []bucket, limits []Limit, now int64, take bool) ([]bucket, Quota, *TooManyAttemptsError) {
+	// A bucket that's full again is the same as none.
+	buckets := slices.DeleteFunc(slices.Clone(stored), func(b bucket) bool { return b.Full <= now })
+	var fewest Quota
+	var refused *TooManyAttemptsError
+	for i, limit := range limits {
+		span := limit.span.Milliseconds()
+		at, ok := slices.BinarySearchFunc(buckets, span, func(b bucket, span int64) int { return cmp.Compare(b.Span, span) })
+		if !ok {
+			buckets = slices.Insert(buckets, at, bucket{Span: span, Full: now})
+		}
+
+		full, wait := limit.decide(buckets[at].Full, now)
+		if wait > 0 && (refused == nil || wait > refused.RetryAfter) {
+			refused = &TooManyAttemptsError{Limit: limit.max, RetryAfter: wait, refused: time.Unix(0, now)}
+		}
+		if take {
+			buckets[at].Full = full
+		}
+		if quota := limit.quota(buckets[at].Full, now); i == 0 || quota.Remaining < fewest.Remaining {
+			fewest = quota
+		}
+	}
+
+	return buckets, fewest, refused
 }
 
 // decide returns when a bucket that's full again at stored is full again

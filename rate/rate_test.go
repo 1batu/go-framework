@@ -43,7 +43,7 @@ func burst(t *testing.T, ctx context.Context, key string, limit rate.Limit) (int
 
 	for allowed := 0; ; allowed++ {
 		_, err := rate.Attempt(ctx, key, limit)
-		var tooMany *rate.TooManyAttempts
+		var tooMany *rate.TooManyAttemptsError
 		if errors.As(err, &tooMany) {
 			return allowed, tooMany.RetryAfter
 		}
@@ -152,7 +152,7 @@ func TestCheckHitAndClearCountOnlySomeAttempts(t *testing.T) {
 			}
 		}
 		_, err := rate.Check(ctx, "login", limit)
-		var tooMany *rate.TooManyAttempts
+		var tooMany *rate.TooManyAttemptsError
 		if !errors.As(err, &tooMany) || tooMany.RetryAfter != time.Minute {
 			t.Errorf("after three hits Check returned %v, want a wait of 1m: the third hit is one interval past the two the limit allows", err)
 		}
@@ -178,7 +178,7 @@ func TestAnAttemptOverOneOfSeveralLimitsCountsAgainstNone(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = rate.Attempt(ctx, "export", perSecond, perMinute)
-		var tooMany *rate.TooManyAttempts
+		var tooMany *rate.TooManyAttemptsError
 		if !errors.As(err, &tooMany) || tooMany.Limit != 2 {
 			t.Fatalf("the third attempt returned %v, want the minute's limit to refuse it", err)
 		}
@@ -191,7 +191,7 @@ func TestAnAttemptOverOneOfSeveralLimitsCountsAgainstNone(t *testing.T) {
 
 func TestTooManyAttemptsSaysWhenToRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		err := &rate.TooManyAttempts{Limit: 60, RetryAfter: 1500 * time.Millisecond}
+		err := &rate.TooManyAttemptsError{Limit: 60, RetryAfter: 1500 * time.Millisecond}
 		header := err.Header()
 
 		want := map[string]string{
@@ -229,7 +229,7 @@ func TestAttemptsThatRaceAllowExactlyTheLimit(t *testing.T) {
 			for range 40 {
 				wg.Go(func() {
 					_, err := rate.Attempt(ctx, "signups", rate.PerMinute(15))
-					var tooMany *rate.TooManyAttempts
+					var tooMany *rate.TooManyAttemptsError
 					switch {
 					case err == nil:
 						allowed.Add(1)
@@ -283,7 +283,7 @@ func TestOnReportsTheWaitAsAFieldError(t *testing.T) {
 		{10 * time.Second, "Try again in 10 seconds."},
 		{300 * time.Millisecond, "Try again in 1 seconds."},
 	} {
-		tooMany := &rate.TooManyAttempts{Limit: 3, RetryAfter: tc.wait}
+		tooMany := &rate.TooManyAttemptsError{Limit: 3, RetryAfter: tc.wait}
 
 		got := tooMany.On("body", "Try again in :seconds seconds.")
 		want := validation.Errors{{Field: "body", Messages: []string{tc.want}}}

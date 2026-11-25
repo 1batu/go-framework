@@ -50,10 +50,10 @@ func (l Lottery) Draw(ctx context.Context) bool {
 type Results func() (won, decided bool)
 
 // AlwaysWin makes every draw win, whatever its odds.
-var AlwaysWin Results = func() (bool, bool) { return true, true }
+func AlwaysWin() (won, decided bool) { return true, true }
 
 // AlwaysLose makes every draw lose, whatever its odds.
-var AlwaysLose Results = func() (bool, bool) { return false, true }
+func AlwaysLose() (won, decided bool) { return false, true }
 
 // Fix gives its results to the next draws in order, whichever code makes
 // them, and then leaves draws to chance:

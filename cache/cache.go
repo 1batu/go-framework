@@ -17,13 +17,11 @@ package cache
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/http"
 	"slices"
 	"strconv"
 	"time"
@@ -138,16 +136,14 @@ func (c *Cache) Store() Store {
 // Get returns the key's value as a T. It reports false when the key has no
 // value. A value that doesn't decode as a T is an error.
 func (c *Cache) Get[T any](ctx context.Context, key string) (T, bool, error) {
-	var value T
 	raw, err := c.read(ctx, key)
 	if err != nil || raw == nil {
-		return value, false, err
+		var zero T
+		return zero, false, err
 	}
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return value, false, fmt.Errorf("cache: the value of %s isn't a %T: %w", key, value, err)
-	}
+	value, err := decode[T](key, raw)
 
-	return value, true, nil
+	return value, err == nil, err
 }
 
 // Many returns the values of the keys that have one, as Ts, by key. A key
@@ -167,9 +163,9 @@ func (c *Cache) Many[T any](ctx context.Context, keys ...string) (map[string]T, 
 		if raw == nil {
 			continue
 		}
-		var value T
-		if err := json.Unmarshal(raw, &value); err != nil {
-			return nil, fmt.Errorf("cache: the value of %s isn't a %T: %w", keys[i], value, err)
+		value, err := decode[T](keys[i], raw)
+		if err != nil {
+			return nil, err
 		}
 		values[keys[i]] = value
 	}
@@ -177,80 +173,29 @@ func (c *Cache) Many[T any](ctx context.Context, keys ...string) (map[string]T, 
 	return values, nil
 }
 
-// readMany returns the keys' values in the order of keys, with nil for
-// each key without one, from the memo when c has one, and in one round
-// trip when the store is a [ManyStore].
-func (c *Cache) readMany(ctx context.Context, keys []string) ([][]byte, error) {
-	raws := make([][]byte, len(keys))
-	var memos *Memos
-	missing := make([]int, 0, len(keys))
-	for i, key := range keys {
-		if c.memo {
-			if memos == nil {
-				memos = memosOf(ctx)
-			}
-			if raw, ok := memos.get(c.root, key); ok {
-				raws[i] = raw
-				continue
-			}
-		}
-		missing = append(missing, i)
-	}
-	if len(missing) == 0 {
-		return raws, nil
-	}
-
-	if _, ok := c.store.(ManyStore); ok {
-		prefixed := make([]string, len(missing))
-		for j, i := range missing {
-			prefixed[j] = c.prefix + keys[i]
-		}
-		read, err := c.ops().GetMany(ctx, prefixed)
-		if err != nil {
-			return nil, err
-		}
-		for j, i := range missing {
-			raws[i] = read[j]
-		}
-	} else {
-		for _, i := range missing {
-			raw, err := c.ops().Get(ctx, c.prefix+keys[i])
-			if err != nil {
-				return nil, err
-			}
-			raws[i] = raw
-		}
-	}
-	if memos != nil {
-		for _, i := range missing {
-			memos.put(c.root, keys[i], raws[i])
-		}
-	}
-
-	return raws, nil
-}
-
 // PutMany stores each value under its key for ttl. A ttl of zero or less
 // removes the keys.
 func (c *Cache) PutMany(ctx context.Context, values map[string]any, ttl time.Duration) error {
-	defer c.forgetMemo(ctx, slices.Collect(maps.Keys(values))...)
-	raws := make(map[string][]byte, len(values))
-	for key, value := range values {
-		if ttl <= 0 {
+	if ttl <= 0 {
+		for key := range values {
 			if err := c.Forget(ctx, key); err != nil {
 				return err
 			}
-			continue
 		}
+
+		return nil
+	}
+
+	raws := make(map[string][]byte, len(values))
+	for key, value := range values {
 		raw, err := encode(key, value)
 		if err != nil {
 			return err
 		}
 		raws[c.prefix+key] = raw
 	}
-	if len(raws) == 0 {
-		return nil
-	}
+	defer c.forgetMemo(ctx, slices.Collect(maps.Keys(values))...)
+
 	if _, ok := c.store.(ManyStore); ok {
 		return c.ops().PutMany(ctx, raws, ttl)
 	}
@@ -394,16 +339,8 @@ func (c *Cache) IncrementOrAdd(ctx context.Context, key string, by int64, ttl ti
 // When several requests miss at once, each of them calls fn. When the work
 // must happen once, take a [Cache.Lock].
 func (c *Cache) Remember[T any](ctx context.Context, key string, ttl time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
-	raw, err := c.read(ctx, key)
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	if raw != nil {
-		var value T
-		if json.Unmarshal(raw, &value) == nil {
-			return value, nil
-		}
+	if value, ok, err := c.decoded[T](ctx, key); err != nil || ok {
+		return value, err
 	}
 
 	value, err := fn(ctx)
@@ -434,18 +371,18 @@ func (c *Cache) Flexible[T any](ctx context.Context, key string, fresh, stale ti
 	}
 
 	if found {
-		raw, err := c.read(ctx, key)
+		value, ok, err := c.decoded[T](ctx, key)
 		if err != nil {
-			var zero T
-			return zero, err
+			return value, err
 		}
-		var value T
-		if raw != nil && json.Unmarshal(raw, &value) == nil {
+		if ok {
 			if scope.Now(ctx).Before(time.UnixMilli(created).Add(fresh)) {
 				return value, nil
 			}
 
-			go c.refreshFlexible(db.Outside(context.WithoutCancel(ctx)), key, created, stale, fn)
+			// The refresh reads past the memo, which may still remember
+			// the creation time another caller's refresh replaced.
+			go c.root.refreshFlexible(db.Outside(context.WithoutCancel(ctx)), key, created, stale, fn)
 
 			return value, nil
 		}
@@ -511,7 +448,7 @@ func (c *Cache) Forget(ctx context.Context, key string) error {
 
 // Flush removes every value in the store, whatever its prefix.
 func (c *Cache) Flush(ctx context.Context) error {
-	defer c.forgetMemo(ctx)
+	defer c.forgetMemos(ctx)
 
 	return c.ops().Flush(ctx)
 }
@@ -528,6 +465,29 @@ func (c *Cache) Prune(ctx context.Context) error {
 	return nil
 }
 
+// decoded returns the key's value as a T, and reports false when the key
+// has no value or its value doesn't decode as a T, which [Cache.Remember]
+// and [Cache.Flexible] treat as missing.
+func (c *Cache) decoded[T any](ctx context.Context, key string) (T, bool, error) {
+	raw, err := c.read(ctx, key)
+	if err != nil || raw == nil {
+		var zero T
+		return zero, false, err
+	}
+	value, err := decode[T](key, raw)
+
+	return value, err == nil, nil
+}
+
+func decode[T any](key string, raw []byte) (T, error) {
+	var value T
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return value, fmt.Errorf("cache: the value of %s isn't a %T: %w", key, value, err)
+	}
+
+	return value, nil
+}
+
 func encode(key string, value any) ([]byte, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -536,150 +496,6 @@ func encode(key string, value any) ([]byte, error) {
 
 	return raw, nil
 }
-
-// Lock returns the named lock, which is held for ttl once it's taken. A
-// lock lets one process claim work that others must not do at the same
-// time. Lock panics when ttl isn't positive.
-func (c *Cache) Lock(name string, ttl time.Duration) *AtomicLock {
-	if ttl <= 0 {
-		panic(fmt.Sprintf("cache: the lock %s needs a positive lifetime, but it was given %s", name, ttl))
-	}
-
-	return &AtomicLock{cache: c, name: name, owner: rand.Text(), ttl: ttl}
-}
-
-// RestoreLock returns the named lock as owner holds it, so a process other
-// than the one that took the lock can release it. Owner comes from
-// [AtomicLock.Owner].
-func (c *Cache) RestoreLock(name, owner string) *AtomicLock {
-	return &AtomicLock{cache: c, name: name, owner: owner}
-}
-
-// An AtomicLock is a lock in a cache's store, from [Lock]. Every process that uses a database
-// or Redis store shares its locks. A memory store's locks cover one
-// process, and a discard store's locks exclude nothing.
-type AtomicLock struct {
-	cache *Cache
-	name  string
-	owner string
-	ttl   time.Duration
-}
-
-// Owner returns the token that identifies this holder of the lock.
-func (l *AtomicLock) Owner() string {
-	return l.owner
-}
-
-// Acquire takes the lock, unless someone else holds it, and reports
-// whether it took it. Release a lock you take: it otherwise stays held
-// until its lifetime runs out.
-func (l *AtomicLock) Acquire(ctx context.Context) (bool, error) {
-	if l.ttl <= 0 {
-		return false, fmt.Errorf("cache: the lock %s was restored, so it has no lifetime to be acquired for", l.name)
-	}
-
-	return l.cache.store.AcquireLock(ctx, l.cache.prefix+l.name, l.owner, l.ttl)
-}
-
-// Block waits up to wait for the lock, and takes it. When the lock isn't
-// free in time, Block returns a [*LockTimeoutError], which responds with a
-// 423.
-func (l *AtomicLock) Block(ctx context.Context, wait time.Duration) error {
-	deadline := time.Now().Add(wait)
-	for {
-		ok, err := l.Acquire(ctx)
-		if err != nil || ok {
-			return err
-		}
-		if !time.Now().Before(deadline) {
-			return &LockTimeoutError{Name: l.name}
-		}
-
-		timer := time.NewTimer(min(250*time.Millisecond, time.Until(deadline)))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
-}
-
-// Refresh extends the lock by its lifetime from now, for work that takes a
-// short lock and keeps it while it makes progress. It reports false when
-// someone else holds the lock. A lock that expired, and that nobody else
-// took meanwhile, is taken again and reports true, so check the result
-// before each step that the lock protects:
-//
-//	for _, month := range months {
-//		if ok, err := lock.Refresh(ctx); err != nil || !ok {
-//			return err
-//		}
-//		// Generate the month's report...
-//	}
-//
-// A restored lock has no lifetime, so Refresh fails for it, as
-// [AtomicLock.Acquire] does. Refresh a restored lock with
-// [AtomicLock.RefreshFor].
-func (l *AtomicLock) Refresh(ctx context.Context) (bool, error) {
-	return l.Acquire(ctx)
-}
-
-// RefreshFor extends the lock to ttl from now, as [AtomicLock.Refresh]
-// extends it by its own lifetime. A restored lock refreshes with it:
-//
-//	refreshed, err := cache.RestoreLock(ctx, "processing", owner).RefreshFor(ctx, time.Minute)
-//
-// RefreshFor panics when ttl isn't positive, as [Cache.Lock] does.
-func (l *AtomicLock) RefreshFor(ctx context.Context, ttl time.Duration) (bool, error) {
-	if ttl <= 0 {
-		panic(fmt.Sprintf("cache: the lock %s needs a positive lifetime, but it was given %s", l.name, ttl))
-	}
-
-	return l.cache.store.AcquireLock(ctx, l.cache.prefix+l.name, l.owner, ttl)
-}
-
-// IsLocked reports whether anyone holds the lock.
-func (l *AtomicLock) IsLocked(ctx context.Context) (bool, error) {
-	owner, err := l.cache.store.LockOwner(ctx, l.cache.prefix+l.name)
-
-	return owner != "", err
-}
-
-// IsOwned reports whether this owner holds the lock.
-func (l *AtomicLock) IsOwned(ctx context.Context) (bool, error) {
-	owner, err := l.cache.store.LockOwner(ctx, l.cache.prefix+l.name)
-
-	return owner != "" && owner == l.owner, err
-}
-
-// Release releases the lock when this owner holds it, and reports whether
-// it did. It ignores ctx's cancellation, so a deferred Release still
-// releases the lock after the client disconnects.
-func (l *AtomicLock) Release(ctx context.Context) (bool, error) {
-	return l.cache.store.ReleaseLock(context.WithoutCancel(ctx), l.cache.prefix+l.name, l.owner)
-}
-
-// ForceRelease releases the lock, whoever holds it. Like [AtomicLock.Release],
-// it ignores ctx's cancellation.
-func (l *AtomicLock) ForceRelease(ctx context.Context) error {
-	_, err := l.cache.store.ReleaseLock(context.WithoutCancel(ctx), l.cache.prefix+l.name, "")
-
-	return err
-}
-
-// LockTimeoutError is the error of a [AtomicLock.Block] that gave up waiting. It
-// responds with a 423.
-type LockTimeoutError struct {
-	Name string
-}
-
-func (e *LockTimeoutError) Error() string {
-	return "cache: the lock " + e.Name + " is held by someone else"
-}
-
-// StatusCode returns 423.
-func (e *LockTimeoutError) StatusCode() int { return http.StatusLocked }
 
 // ErrNotInteger is the error of incrementing a key whose value isn't an
 // integer.
