@@ -139,6 +139,34 @@ func TestAQueuedEmailFailsForGoodOnlyWhenTheProviderRejectsItForGood(t *testing.
 	})
 }
 
+func TestAQueuedEmailThroughTheFailoverMailerRetriesWhileAMailerMayStillSendIt(t *testing.T) {
+	eachDatabase(t, func(t *testing.T, cfg *config.Config, conn *db.DB) {
+		for _, second := range []int{503, 422} {
+			useQueueTables(t, cfg, conn)
+			cfg.Mail.Mailer = "failover"
+			cfg.Mail.Failover = []string{"resend", "ses"}
+			options := queueOptions(cfg)
+			options.Mailers = map[string]mail.Transport{
+				"resend": &outbox{err: &mail.RejectedError{Status: 403, Err: errors.New("resend: the API key is suspended")}},
+				"ses":    &outbox{err: &mail.RejectedError{Status: second, Err: errors.New("ses: SES refused the email")}},
+			}
+			client := laraveltest.New(t, options)
+
+			if err := mail.To(mail.Address{Email: "taylor@laravel.com"}).Queue(client.Context(), orderShipped{}); err != nil {
+				t.Fatal(err)
+			}
+			client.Command("queue:work --stop-when-empty").AssertSuccessful()
+
+			failed, waiting := 0, 1
+			if second == 422 {
+				failed, waiting = 1, 0
+			}
+			client.AssertDatabaseCount("apptest_failed_jobs", failed)
+			client.AssertDatabaseCount("apptest_jobs", waiting)
+		}
+	})
+}
+
 func TestTheMailFakeRecordsQueuedEmailWithWhereItWent(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Mail.Queue = "mail"
