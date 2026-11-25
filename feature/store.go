@@ -155,26 +155,13 @@ func NewDatabaseStore(conn *db.DB, table string) *DatabaseStore {
 	return &DatabaseStore{conn: conn, table: table}
 }
 
-// on returns the connection a call runs on: the transaction ctx is in,
-// when it began on the store's connection, so a value decided inside the
-// transaction commits and rolls back with it; otherwise the store's
-// connection. Writing outside the transaction would wait on its locks,
-// which on SQLite never come free until it ends.
-func (d *DatabaseStore) on(ctx context.Context) *db.DB {
-	if db.InTransaction(ctx) && db.From(db.Outside(ctx)) == d.conn {
-		return db.From(ctx)
-	}
-
-	return d.conn
-}
-
 func (d *DatabaseStore) Get(ctx context.Context, features, scopes []string) (map[Pair][]byte, error) {
 	var rows []struct {
 		Name  string
 		Scope string
 		Value string
 	}
-	err := db.Table(d.table).On(d.on(ctx)).Select("name", "scope", "value").WhereIn("name", features).WhereIn("scope", scopes).Get(ctx, &rows)
+	err := db.Table(d.table).On(d.conn.Within(ctx)).Select("name", "scope", "value").WhereIn("name", features).WhereIn("scope", scopes).Get(ctx, &rows)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +179,7 @@ func (d *DatabaseStore) Add(ctx context.Context, feature, scope string, value []
 	for range 3 {
 		now := appscope.Now(ctx)
 		row := db.Values{"name": feature, "scope": scope, "value": string(value), "created_at": now, "updated_at": now}
-		inserted, err := db.Table(d.table).On(d.on(ctx)).InsertOrIgnore(ctx, row)
+		inserted, err := db.Table(d.table).On(d.conn.Within(ctx)).InsertOrIgnore(ctx, row)
 		if err != nil || inserted > 0 {
 			return nil, err
 		}
@@ -214,13 +201,13 @@ func (d *DatabaseStore) Add(ctx context.Context, feature, scope string, value []
 func (d *DatabaseStore) Set(ctx context.Context, feature, scope string, value []byte) error {
 	now := appscope.Now(ctx)
 	row := db.Values{"name": feature, "scope": scope, "value": string(value), "created_at": now, "updated_at": now}
-	_, err := db.Table(d.table).On(d.on(ctx)).Upsert(ctx, []db.Values{row}, []string{"name", "scope"}, []string{"value", "updated_at"})
+	_, err := db.Table(d.table).On(d.conn.Within(ctx)).Upsert(ctx, []db.Values{row}, []string{"name", "scope"}, []string{"value", "updated_at"})
 
 	return err
 }
 
 func (d *DatabaseStore) UpdateAll(ctx context.Context, feature string, value []byte) error {
-	_, err := db.Table(d.table).On(d.on(ctx)).Where("name", "=", feature).Update(ctx, db.Values{"value": string(value), "updated_at": appscope.Now(ctx)})
+	_, err := db.Table(d.table).On(d.conn.Within(ctx)).Where("name", "=", feature).Update(ctx, db.Values{"value": string(value), "updated_at": appscope.Now(ctx)})
 
 	return err
 }
@@ -235,15 +222,15 @@ func (d *DatabaseStore) Purge(ctx context.Context, features ...string) error {
 	if len(features) == 0 {
 		return nil
 	}
-	_, err := db.Table(d.table).On(d.on(ctx)).WhereIn("name", features).Delete(ctx)
+	_, err := db.Table(d.table).On(d.conn.Within(ctx)).WhereIn("name", features).Delete(ctx)
 
 	return err
 }
 
 func (d *DatabaseStore) Names(ctx context.Context) ([]string, error) {
-	return db.Table(d.table).On(d.on(ctx)).Distinct().Pluck[string](ctx, "name")
+	return db.Table(d.table).On(d.conn.Within(ctx)).Distinct().Pluck[string](ctx, "name")
 }
 
 func (d *DatabaseStore) pair(ctx context.Context, feature, scope string) *db.Query {
-	return db.Table(d.table).On(d.on(ctx)).Where("name", "=", feature).Where("scope", "=", scope)
+	return db.Table(d.table).On(d.conn.Within(ctx)).Where("name", "=", feature).Where("scope", "=", scope)
 }
