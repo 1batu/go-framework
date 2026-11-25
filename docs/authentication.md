@@ -26,14 +26,14 @@
 
 Most web applications let their users log in, and keep some pages, such as a dashboard or account settings, for logged-in users. Laravel checks passwords, keeps users logged in with the [session](session.md) and a "remember me" cookie, [resets forgotten passwords](passwords.md), and [verifies email addresses](verification.md). Your application provides the pages and the forms. If you'd like users to log in with Google, GitHub, or Microsoft, check out the [social login guide](social-login.md).
 
-The `auth` package finds the user for each request. Its `Session` middleware reads the user's ID from the session and loads the user, usually from your `users` table. For API clients that send a token instead of a session cookie, you may write a [request guard](#authenticating-requests-without-a-session).
+Authentication works through middleware and a set of user queries. The `auth.Session` middleware identifies the user for each request from the session cookie on `web` routes, while the queries load that user from storage, typically your `users` table. For API clients that send a token instead of a session cookie, you may write a [request guard](#authenticating-requests-without-a-session).
 
-Once you know who the user is, [authorization](authorization.md) decides what they may do.
+Once authentication determines who the user is, [authorization](authorization.md) decides which actions they may perform.
 
 <a name="setting-up"></a>
 ## Setting up
 
-New applications include a `User` model, a migration for the `users` table, and the session middleware in `bootstrap/app.go`, while leaving the login, registration, and logout routes up to your application. The sections below explain each piece, in case you need to change it, such as to log users in by username instead of email.
+New applications include a `User` model, a migration for the `users` table, and the session middleware in `bootstrap/app.go`, while leaving the login, registration, and logout routes up to your application. The sections below walk through each piece so you can customize them, such as logging users in by username instead of email.
 
 <a name="your-user-type"></a>
 ### Your user type
@@ -57,7 +57,7 @@ type User struct {
 }
 ```
 
-The `json:"-"` tags keep the password hash and the remember token out of every page and JSON response that holds a user, so keep them.
+The `json:"-"` tags keep the password hash and the remember token out of every page and JSON response that holds a user, so keep them when you add fields of your own.
 
 The `users` table needs a `password` column and a nullable `remember_token` column. The [migration](migrations.md) in new applications creates both:
 
@@ -102,9 +102,15 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 },
 ```
 
-The type parameter names your user type. Without other settings, `auth.Session` finds users in that model's table, and users log in with their email address. To log them in by another column, such as a username, set `Username`: `auth.Session[models.User]{Username: "username"}`. If you need to keep specific accounts out of your application, such as suspended users, you may [find users yourself](#finding-users-yourself).
+The type parameter names your user type. Without other settings, `auth.Session` finds users in that model's table, and users log in with their email address. To log them in by another column, such as a username, set `Username`:
 
-An application has one `auth.Session` middleware, for one user type. For roles, such as administrators, store the role on your `User` and check it in an [ability](authorization.md).
+```go
+m.Web.Append(auth.Session[models.User]{Username: "username"})
+```
+
+If you need to keep specific accounts out of your application, such as suspended users, you may [find users yourself](#finding-users-yourself) or check their account status during [login](#handling-a-failed-login-yourself).
+
+An application has one `auth.Session` middleware, for one user type. For roles such as administrators, store the role on your `User` model and check it in an [ability](authorization.md).
 
 <a name="finding-users-yourself"></a>
 ### Finding users yourself
@@ -144,12 +150,12 @@ Then register the type in `bootstrap/app.go` with your user type as the type par
 Users: []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
 ```
 
-Laravel then uses your type on every route: logins through `auth.Session`, routes authenticated by a [request guard](#authenticating-requests-without-a-session), [password resets](passwords.md), and [email verification](verification.md). A suspended user who was logged in is logged out on their next request. If your application has more than one user type, such as customers and staff, add one entry for each type that needs custom queries. Laravel refuses to start when two entries name the same type.
+Laravel then uses your type everywhere it finds users: logins through `auth.Session`, routes authenticated by a [request guard](#authenticating-requests-without-a-session), [password resets](passwords.md), and [email verification](verification.md). A suspended user who was already logged in is logged out on their next request.
 
 <a name="naming-pages"></a>
 ### Naming pages
 
-Laravel sends users to a few of your pages. A guest who visits a protected page goes to your login page, and password reset emails link to your reset form. Laravel finds each of these pages by its [route name](routing.md#named-routes), so give the routes your application has these names:
+Laravel needs to know which routes serve a few core authentication pages, so it can redirect guests to your login form and build password reset and email verification links. Laravel finds each of these pages by its [route name](routing.md#named-routes), so give the routes your application has these names:
 
 | Route name | Page | Who sends users there |
 | --- | --- | --- |
@@ -159,11 +165,13 @@ Laravel sends users to a few of your pages. A guest who visits a protected page 
 | `verification.notice` | The page that asks the user to verify their email | [`EnsureEmailIsVerified`](verification.md#requiring-a-verified-email) |
 | `verification.verify` | The handler that verifies the email | The link in [verification emails](verification.md#sending-verification-links) |
 
+For example, this route in `routes/web.go` names your login page:
+
 ```go
 route.Get("/login", sessions.Create).Name("login")
 ```
 
-Name only the pages your application has. For example, leave out `verification.notice` and `verification.verify` if your users don't verify their email. The links in Laravel's emails fill some parameters of their routes, so the `password.reset` route needs a `{token}` parameter, and the `verification.verify` route needs `{id}` and `{hash}`. If one of these routes lacks a parameter, the application refuses to start and reports the route and the missing parameter.
+You don't need to name every page, only the ones your application has. For example, leave out `verification.notice` and `verification.verify` if your users don't verify their email. The links in Laravel's emails fill some parameters of their routes, so the `password.reset` route needs a `{token}` parameter, and the `verification.verify` route needs `{id}` and `{hash}`.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -212,7 +220,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-When the email or password is wrong, `Attempt` returns a [validation](validation.md) error. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. If you set the middleware's `Username`, the error goes on that field instead, so give the form field the same name.
+When the email or password is wrong, `Attempt` returns a [validation](validation.md) error. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. If you set `Username` on `auth.Session`, the error goes on that field instead, so give the form field the same name.
 
 On success, `Attempt` gives the session a new ID and stores the user in it. `auth.RedirectIntended` sends the user to the page they tried to visit before [`Authenticate`](#redirecting-guests) sent them to log in, or else to the path you give it.
 
@@ -237,7 +245,7 @@ A remembered user gets an encrypted cookie, `remember_web`, that lasts 400 days.
 <a name="logging-in-a-user-you-already-have"></a>
 ### Logging in a user you already have
 
-To log in a user without checking a password, such as one who just signed up, pass them to `auth.Login`. The last argument says whether to remember them:
+To log in a user without checking a password, such as immediately after registration, pass them to `auth.Login`. The last argument says whether to remember them:
 
 ```go
 package registrations
@@ -359,9 +367,9 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-On a route that [`Authenticate`](#protecting-routes) protects, the user is never nil. The session middleware loads the user before your handler runs, so `r.User` returns no error.
+On a route that [`Authenticate`](#protecting-routes) protects, the user is never nil. The session middleware loads the user once, before your handler runs, so `r.User` returns no error, and every call during the request shares that one lookup.
 
-Code below the handler reads the user from its `ctx` with `auth.User`, so it doesn't need the user as an argument:
+Code below the handler reads the user from its `ctx` with `auth.User`, so it doesn't need the user as an argument. On pages that guests can see too, check for nil:
 
 ```go
 package dashboard
@@ -383,7 +391,7 @@ func greeting(ctx context.Context) string {
 }
 ```
 
-New applications wrap this call in `models.CurrentUser`, in `models/user.go`, so code that reads the user doesn't repeat the type in brackets:
+A handler would call `greeting(r)`. The same call works in a [listener](events.md), where `auth.User` returns the user who dispatched the event. New applications wrap `auth.User` in `models.CurrentUser`, in `models/user.go`, so code that reads the user doesn't repeat the type in brackets:
 
 ```go
 func CurrentUser(ctx context.Context) *User {
@@ -391,57 +399,7 @@ func CurrentUser(ctx context.Context) *User {
 }
 ```
 
-Pass it the request in a handler, as in `models.CurrentUser(r)`, or the `ctx` of the code below it.
-
-The dashboard's handler would call `greeting(r)`. The same call works in a [listener](events.md), where `auth.User` returns the user who dispatched the event.
-
-A [queued job](queues.md), a command, and a scheduled task have no logged-in user, so `auth.User` panics there. Code that they share with your handlers takes the user as an argument instead, as [Business logic](structure.md#business-logic) shows, so its signature says whose behalf it acts on. For example, this job publishes a post through the same `posts.Publish` function that the post's handler calls:
-
-```go
-package jobs
-
-import (
-	"context"
-
-	"app/models"
-	"app/posts"
-)
-
-type PublishPost struct {
-	Author models.User `queue:"model"`
-	Post   models.Post `queue:"model"`
-}
-
-func (j PublishPost) Handle(ctx context.Context) error {
-	return posts.Publish(ctx, &j.Author, &j.Post)
-}
-```
-
-Here `app/posts` stands for a package of your own. `posts.Publish` checks that the author may publish the post by calling the [ability](authorization.md#checking-types-other-than-users) with them, so the check works the same in the handler and in the job.
-
-Some code reads the logged-in user from the context rather than taking one, such as a [listener](events.md) that records who published a post in an activity log. When a job or a command runs code like that, log the user in with `auth.WithUser`. It returns a copy of the context in which the user is logged in, so `auth.User`, `auth.Check`, and `auth.Authorize` work as they do in a request:
-
-```go
-func (j PublishPost) Handle(ctx context.Context) error {
-	ctx = auth.WithUser(ctx, &j.Author)
-
-	return posts.Publish(ctx, &j.Author, &j.Post)
-}
-```
-
-In a [view](templates.md), `user` returns the logged-in user, or nothing for a guest, so a layout can show the user without each handler passing it in. The `auth` and `guest` functions report whether the visitor is logged in or a guest:
-
-```html
-{{with user}}
-    <span>Signed in as {{.Name}}</span>
-{{else}}
-    <a href="{{route "login"}}">Log in</a>
-{{end}}
-```
-
-To learn more about checking the user and their abilities in a view, check out the templates guide's section on [users and abilities](templates.md#users-and-abilities).
-
-When you only need to know whether someone is logged in, without the user, call `auth.Check`. `auth.ID` returns the logged-in user's ID as text, or `""` for a guest and for a job that hasn't called `auth.WithUser`:
+When you only need to know whether someone is logged in, without the user, call `auth.Check`. `auth.ID` returns the logged-in user's ID as text, or `""` for a guest:
 
 ```go
 if auth.Check(r) {
@@ -453,7 +411,37 @@ if id := auth.ID(r); id != "" {
 }
 ```
 
-Both take the context too, so they work in [middleware](middleware.md), in your Inertia middleware's `Share` function, and in the code they call.
+Both take the context too, so they work in [middleware](middleware.md) and in the code your handlers call.
+
+Your pages' layout usually shows the user too, such as in a navigation bar. New applications share the logged-in user with every Inertia page from the `share` function in `bootstrap/app.go`, as the `auth.user` prop, so each handler doesn't pass it in. To learn more, check out the Inertia guide's section on [shared data](inertia.md#shared-data). In a [view](templates.md), the `user` function returns the logged-in user, as the templates guide's section on [users and abilities](templates.md#users-and-abilities) describes.
+
+A [queued job](queues.md), a command, and a scheduled task have no logged-in user, so `auth.User` panics there. Give a job the user it acts for in a [model field](queues.md#models-in-jobs) instead. If the job runs code that reads the logged-in user from its context, such as a listener that records who published a post, log the user in with `auth.WithUser`. It returns a copy of the context in which the user is logged in, so `auth.User`, `auth.Check`, and `auth.Authorize` work as they do in a request:
+
+```go
+package jobs
+
+import (
+	"context"
+
+	"github.com/laravel/go-framework/auth"
+
+	"app/models"
+	"app/posts"
+)
+
+type PublishPost struct {
+	Author models.User `queue:"model"`
+	Post   models.Post `queue:"model"`
+}
+
+func (j PublishPost) Handle(ctx context.Context) error {
+	ctx = auth.WithUser(ctx, &j.Author)
+
+	return posts.Publish(ctx, &j.Author, &j.Post)
+}
+```
+
+Here `app/posts` stands for a package of your own, which takes the author as an argument, as [Business logic](structure.md#business-logic) recommends.
 
 <a name="protecting-routes"></a>
 ## Protecting routes
@@ -522,7 +510,15 @@ func Destroy(r *web.Request) *web.Response {
 }
 ```
 
-After a logout, the browser's back button can still show pages the user saw while logged in. With [Inertia](inertia.md#history-encryption), turn on history encryption in your Inertia middleware and call `inertia.ClearHistory`, as above, so the back button can't restore those pages.
+After a logout, the browser's back button can still show pages the user saw while logged in. With [Inertia](inertia.md#history-encryption), turn on history encryption in `inertia.Middleware` in `bootstrap/app.go`, and call `inertia.ClearHistory` when the user logs out, as above. The back button then can't restore those pages:
+
+```go
+m.Web.Append(inertia.Middleware{
+	Share:          share,
+	ErrorPage:      "Error",
+	EncryptHistory: true,
+})
+```
 
 <a name="logging-out-other-devices"></a>
 ### Logging out other devices
@@ -564,7 +560,7 @@ func LogoutOthers(r *web.Request) *web.Response {
 
 The [`auth.CurrentPassword`](validation.md#current-password) rule rejects the form when the field doesn't match the logged-in user's password.
 
-Laravel stores a signed fingerprint of the user's password hash in each session and "remember me" cookie, and checks it on every request. Bcrypt makes a new random salt each time it hashes a password, so `UpdatePassword` stores a different hash even for the same password. Laravel gives the current device the new fingerprint, so it stays logged in, while every other device's session and "remember me" cookie fails the check on its next request and is logged out.
+Under the hood, Laravel stores a signed fingerprint of the user's password hash in each session and "remember me" cookie, and checks it on every request. Bcrypt makes a new random salt each time it hashes a password, so `UpdatePassword` stores a different hash even for the same password. Laravel gives the current device the new fingerprint, so it stays logged in, while every other device's session and "remember me" cookie fails the check on its next request and is logged out.
 
 <a name="changing-a-password"></a>
 ## Changing a password
@@ -667,7 +663,7 @@ func Me(r *web.Request) *web.Response {
 }
 ```
 
-A request guard needs no session, so it works on routes in the `api` group. Because there's no session there, `Attempt`, `Login`, `Logout`, and `UpdatePassword` fail on those routes. [Password resets](passwords.md) and [email verification](verification.md) work there, and find users with the [`auth.Users` type you registered](#finding-users-yourself), or with `auth.ModelUsers` if you haven't registered one.
+A request guard needs no session, so it works on routes in the `api` group. Because there's no session there, `Attempt`, `Login`, `Logout`, and `UpdatePassword` return an error on those routes.
 
 <a name="testing"></a>
 ## Testing
@@ -692,7 +688,7 @@ func TestTheDashboardGreetsTheUser(t *testing.T) {
 }
 ```
 
-`ActingAs` works on routes that a [request guard](#authenticating-requests-without-a-session) protects too, without running the guard. To call code of your own as the user, without a request, pass it the client's context, such as `greeting(client.ActingAs(&user).Context())`.
+`ActingAs` works on routes that a [request guard](#authenticating-requests-without-a-session) protects too, without running the guard.
 
 The [`User` factory](factories.md) in new applications creates a user whose password is `password`. To test logging in itself, create a user with the factory and post their credentials to your login route. The client keeps the response's cookies, and with them the session, for its next request:
 
@@ -711,4 +707,7 @@ func TestUsersCanLogIn(t *testing.T) {
 }
 ```
 
-`AssertAuthenticated` checks that the session has a logged-in user once the request has finished, `AssertAuthenticatedAs(&user)` checks which user, by ID, and `AssertGuest` checks that it has none, such as after logging out or a failed login. To check that a login remembered the user, use `AssertCookiePresent("remember_web")`. The three authentication assertions read the session. `ActingAs` logs its user in without the session, so a request from `ActingAs` counts as a guest in these assertions unless the handler logs a user in.
+`AssertAuthenticated` checks that the session has a logged-in user once the request has finished, `AssertAuthenticatedAs(&user)` checks which user, and `AssertGuest` checks that it has none, such as after a failed login. To check that a login remembered the user, use `AssertCookiePresent("remember_web")`.
+
+> [!NOTE]
+> The authentication assertions read the session, and `ActingAs` logs its user in without it. A request sent with `ActingAs` counts as a guest in these assertions unless the handler logs a user in.
