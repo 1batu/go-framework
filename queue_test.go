@@ -973,6 +973,53 @@ func TestAChainRunsInOrderAndStopsAtAFailure(t *testing.T) {
 	}
 }
 
+// queuedGroups returns the message group and deduplication ID of each job
+// in the jobs table, as group/id, in the order the jobs were pushed.
+func queuedGroups(t *testing.T, conn *db.DB) []string {
+	t.Helper()
+	payloads, err := db.Table("apptest_jobs").On(conn).OrderBy("id").Pluck[string](t.Context(), "payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := make([]string, len(payloads))
+	for i, payload := range payloads {
+		var p struct {
+			Group           string `json:"group"`
+			DeduplicationID string `json:"deduplication_id"`
+		}
+		if err := json.Unmarshal([]byte(payload), &p); err != nil {
+			t.Fatal(err)
+		}
+		groups[i] = p.Group + "/" + p.DeduplicationID
+	}
+
+	return groups
+}
+
+func TestEveryJobOfAChainJoinsItsMessageGroup(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		key := noteKey(t)
+		_, err := queue.OnGroup("customer-7").DeduplicationID("order-1").
+			Chain(noteJob{Key: key, Note: "one"}, queue.NewBatch(noteJob{Key: key, Note: "batched"}), noteJob{Key: key, Note: "last"}).
+			Dispatch(client.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got []string
+		for range 3 {
+			got = append(got, queuedGroups(t, conn)...)
+			client.Command("queue:work --stop-when-empty --max-jobs 1").AssertSuccessful()
+		}
+		if want := []string{"customer-7/order-1", "customer-7/", "customer-7/"}; !slices.Equal(got, want) {
+			t.Errorf("the chain's jobs were pushed as %q, want each in the chain's group, and the deduplication ID on the first only", got)
+		}
+		if want := []string{"one", "batched", "last"}; !slices.Equal(noted(key), want) {
+			t.Errorf("noted %q, want %q", noted(key), want)
+		}
+	})
+}
+
 func TestAChainContinuesOnTheWorker(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		key := noteKey(t)
