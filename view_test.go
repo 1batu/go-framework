@@ -517,3 +517,20 @@ func TestAssertRendersComparesTheViewAndItsData(t *testing.T) {
 		t.Errorf("the failure doesn't show where the views differ: %s", failing.reported[0])
 	}
 }
+
+func TestTheLiveReloadScriptGetsTheRequestsNonce(t *testing.T) {
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "public", "hot"), []byte("http://localhost:5173"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(base)
+
+	options := viewApp(true)
+	options.Config.App.BasePath = base
+	client := laraveltest.New(t, options)
+	client.Get("/secure").AssertOK().AssertSee(`<script type="module" nonce="r4nd0m">`)
+	client.Get("/assets").AssertOK().AssertSee(`<script type="module">`).AssertDontSee("nonce")
+}
