@@ -29,8 +29,10 @@ import (
 // no parameter become the URL's query string. A nil value is left out, as
 // if it weren't given, and so is an empty value for an optional parameter.
 //
-// Each value is formatted as [fmt.Sprint] does, so a type with a String
-// method decides how it appears, and then escaped, so a value with a space
+// A model stands for its route key, or for the column that the route's
+// parameter names, as slug in {post:slug}, as [Generator.RouteKey] decides.
+// Every other value is formatted as [fmt.Sprint] does, so a type with a
+// String method decides how it appears. Values are then escaped, so a value with a space
 // or a slash can't change the URL's shape. A wildcard parameter keeps its
 // slashes. A slice in the query string repeats its key, as in
 // tags[]=go&tags[]=web. A domain parameter appears in lowercase.
@@ -60,6 +62,11 @@ type Generator struct {
 	Ignore []string
 	// Lookup finds a route by its name.
 	Lookup func(name string) (NamedRoute, bool)
+	// RouteKey returns what a URL holds for a parameter's value: for a
+	// model, its route key, or the column that the route's parameter
+	// names, such as slug in {post:slug}, which column is "" without. It
+	// returns any other value as it is. Nil leaves every value as it is.
+	RouteKey func(value any, column string) (any, error)
 	// Now returns the current time, which temporary signed URLs expire
 	// from. Nil means time.Now.
 	Now func() time.Time
@@ -91,7 +98,7 @@ func To(ctx context.Context, path string) string {
 // Route returns the URL to the named route, as [Generator.Route] does,
 // with the generator of the application that ctx carries:
 //
-//	link, err := urls.Route(r, "posts.show", "post", post.ID)
+//	link, err := urls.Route(r, "posts.show", "post", &post)
 func Route(ctx context.Context, name string, params ...any) (string, error) {
 	return scope.Get[application](ctx, "urls.Route").URLs().Route(name, params...)
 }
@@ -182,8 +189,9 @@ func (g *Generator) To(path string) string {
 //
 // It fails when no route has the name, when the parameters aren't pairs,
 // when a required parameter is missing or empty, when an optional
-// parameter has a value and one before it doesn't, or when a domain
-// parameter isn't one host label.
+// parameter has a value and one before it doesn't, when a domain
+// parameter isn't one host label, or when RouteKey fails, as for a model
+// without the column the route names.
 func (g *Generator) Route(name string, params ...any) (string, error) {
 	values, err := paramsOf(params)
 	if err != nil {
@@ -227,6 +235,10 @@ func (g *Generator) route(name string, params Params) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("urls: no route is named %q", name)
 	}
+	params, err := g.keys(route.Domain+route.URI, params)
+	if err != nil {
+		return "", fmt.Errorf("urls: route %q: %w", name, err)
+	}
 
 	query := url.Values{}
 	for key, value := range params {
@@ -255,6 +267,41 @@ func (g *Generator) route(name string, params Params) (string, error) {
 	}
 
 	return link, nil
+}
+
+// keys returns params with each value replaced by what the URL holds for
+// it, as RouteKey decides.
+func (g *Generator) keys(pattern string, params Params) (Params, error) {
+	if g.RouteKey == nil {
+		return params, nil
+	}
+
+	keyed := make(Params, len(params))
+	for name, value := range params {
+		if value == nil {
+			continue
+		}
+		key, err := g.RouteKey(value, column(pattern, name))
+		if err != nil {
+			return nil, fmt.Errorf("the %q parameter: %w", name, err)
+		}
+		keyed[name] = key
+	}
+
+	return keyed, nil
+}
+
+// column returns the column that a route's parameter names, as slug in
+// {post:slug}, or "".
+func column(pattern, name string) string {
+	for _, part := range placeholders.FindAllString(pattern, -1) {
+		param, field, _ := strings.Cut(strings.TrimRight(part[1:len(part)-1], "?."), ":")
+		if param == name {
+			return field
+		}
+	}
+
+	return ""
 }
 
 // normalizeRoot lowercases the scheme and host and drops the scheme's default

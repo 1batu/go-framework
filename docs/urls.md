@@ -5,7 +5,7 @@
 - [URLs for routes](#urls-for-routes)
     - [Route parameters](#route-parameters)
     - [Domain parameters](#domain-parameters)
-    - [Parameter values](#parameter-values)
+    - [Models and your own types](#models-and-your-own-types)
 - [URLs for paths](#urls-for-paths)
     - [Package assets](#package-assets)
 - [URLs outside a request](#urls-outside-a-request)
@@ -110,13 +110,56 @@ When a route has a [domain](routing.md#domain-routing), its URL uses that domain
 urls.Route(r, "users.show", "account", "acme", "user", 1) // "http://acme.example.com/users/1"
 ```
 
-<a name="parameter-values"></a>
-### Parameter values
+<a name="models-and-your-own-types"></a>
+### Models and your own types
 
-Laravel formats each value as `fmt.Sprint` does, so numbers, strings, and UUIDs need no conversion, and a type of your own decides how it appears with a `String` method. Pass the value the route reads, such as `post.ID`, and not the model itself, which would print all of its fields:
+Since you'll often link to a [model](models.md)'s page, you may pass the model itself as a route parameter. Laravel fills the parameter with the model's route key, which is its ID unless the model has a [`RouteKeyName` method](models.md#finding-a-model-from-a-route). When the route names a column after a colon, as in `/blog/{post:slug}`, Laravel fills the parameter with that column instead. For example, this API handler returns a post along with the URL of its comments:
 
 ```go
-urls.Route(r, "posts.show", "post", post.ID) // "http://example.com/posts/7"
+package posts
+
+import (
+	"github.com/laravel/go-framework/model"
+	"github.com/laravel/go-framework/urls"
+	"github.com/laravel/go-framework/web"
+
+	"app/models"
+)
+
+func Show(r *web.Request) *web.Response {
+	post, err := model.FromRoute[models.Post](r, "post")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	comments, err := urls.Route(r, "posts.comments.index", "post", &post)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	// comments is "http://example.com/posts/42/comments"
+
+	return web.JSON(map[string]any{"title": post.Title, "comments_url": comments})
+}
+```
+
+You may pass the model or a pointer to it, and a model works as a query parameter too, where it also stands for its route key.
+
+Laravel formats every other value as `fmt.Sprint` does, so numbers, strings, and UUIDs need no conversion. If you'd like to pass a type of your own, such as a category, give the type a `String` method that returns the text the URL should hold:
+
+```go
+type Category int
+
+const (
+	Engineering Category = iota
+	Design
+)
+
+func (c Category) String() string {
+	return [...]string{"engineering", "design"}[c]
+}
+
+urls.Route(r, "articles.category", "category", Design) // "http://example.com/articles/design"
 ```
 
 <a name="urls-for-paths"></a>

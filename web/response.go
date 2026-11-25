@@ -99,7 +99,7 @@ func Redirect(location string) *Response {
 // its parameters as names and values in pairs, as [urls.Route]
 // takes them:
 //
-//	return web.RedirectRoute("posts.show", "post", post.ID)
+//	return web.RedirectRoute("posts.show", "post", &post)
 //
 // A name or parameters that match no route make the response a 500.
 func RedirectRoute(name string, params ...any) *Response {

@@ -406,6 +406,14 @@ link, err := urls.Route(r, "users.show", "user", 7) // http://localhost/users/7
 return web.RedirectRoute("users.show", "user", 7)
 ```
 
+You may pass a model in place of its ID. Laravel fills the parameter with the model's route key, which is its ID unless the model [finds itself by another column](models.md#finding-a-model-from-a-route), or with the column that the route names, such as the slug for `/blog/{post:slug}`:
+
+```go
+link, err := urls.Route(r, "posts.show", "post", &post) // http://localhost/posts/42
+
+return web.RedirectRoute("blog.show", "post", &post) // http://localhost/blog/hello-world
+```
+
 Because your links name the route rather than its path, you may change the route's path later without touching any code that links to it. To learn more, including adding query strings and creating signed URLs, check out the [URL generation guide](urls.md).
 
 <a name="route-groups"></a>

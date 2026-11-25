@@ -434,6 +434,7 @@ func (k *Kernel) init() {
 			PreviousKeys: app.PreviousKeys,
 			Ignore:       app.SignedURLIgnore,
 			Lookup:       k.Routes,
+			RouteKey:     routeKey,
 			Now:          k.clock.Now,
 		}
 
