@@ -225,6 +225,28 @@ type result struct {
 	retry bool
 }
 
+// outcome is how the worker reports a run that ended as k, unless it
+// failed and is retried.
+func (k resultKind) outcome() Outcome {
+	return [...]Outcome{ranSucceeded: Succeeded, ranReleased: Released, ranDeleted: Deleted, ranFailed: Failed, ranSkipped: Deleted, ranDebounced: Debounced}[k]
+}
+
+// waitForLimit turns a rate limit's refusal into a release until the limit
+// allows the job, as [Release] would, or into a failure for good when that
+// wait runs past the job's RetryFor.
+func (r result) waitForLimit(ctx context.Context, p *payload, options Options) result {
+	delay, limited := rateLimited(r.err)
+	switch {
+	case r.kind != ranFailed || !r.retry || !limited:
+		return r
+	case expiresWithin(ctx, p, options, delay):
+		r.retry = false
+		return r
+	}
+
+	return result{kind: ranReleased, delay: delay}
+}
+
 func failure(err error, retry bool) result {
 	return result{kind: ranFailed, err: err, retry: retry}
 }

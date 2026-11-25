@@ -67,6 +67,7 @@ type chain struct {
 	Jobs       []link    `json:"jobs,omitempty"`
 	Connection string    `json:"connection,omitempty"`
 	Queue      string    `json:"queue,omitempty"`
+	Group      string    `json:"group,omitempty"`
 	Catch      []encoded `json:"catch,omitempty"`
 }
 

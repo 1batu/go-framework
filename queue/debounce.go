@@ -19,8 +19,7 @@ func debounceKeys(job, id string) (latest, waitingSince string) {
 // the delay it waits. Once the oldest waiting dispatch has waited MaxWait,
 // p runs without waiting and replaces none. The returned release undoes
 // the claim when the push fails.
-func (q *Queue) claimDebounce(ctx context.Context, p *payload, delay time.Duration) (time.Duration, func(ctx context.Context), error) {
-	options := q.options(p.Job, p.Data)
+func (q *Queue) claimDebounce(ctx context.Context, p *payload, options Options, delay time.Duration) (time.Duration, func(ctx context.Context), error) {
 	if p.DebounceID == "" || options.DebounceFor <= 0 {
 		return delay, nil, nil
 	}
@@ -39,7 +38,7 @@ func (q *Queue) claimDebounce(ctx context.Context, p *payload, delay time.Durati
 			return 0, nil, err
 		}
 		if !added {
-			since, ok, err := cacheGet[int64](ctx, q, waitingSince)
+			since, ok, err := c.Get[int64](ctx, waitingSince)
 			if err != nil {
 				return 0, nil, err
 			}
@@ -58,7 +57,7 @@ func (q *Queue) claimDebounce(ctx context.Context, p *payload, delay time.Durati
 		delay = options.DebounceFor
 	}
 	release := func(ctx context.Context) {
-		if current, ok, _ := cacheGet[JobID](ctx, q, latest); ok && current == p.ID {
+		if current, ok, _ := c.Get[JobID](ctx, latest); ok && current == p.ID {
 			_ = c.Forget(ctx, latest)
 		}
 	}
@@ -73,7 +72,7 @@ func (q *Queue) superseded(ctx context.Context, p *payload) bool {
 		return false
 	}
 	latest, waitingSince := debounceKeys(p.Job, p.DebounceID)
-	current, ok, err := cacheGet[JobID](ctx, q, latest)
+	current, ok, err := q.shared.cache.Get[JobID](ctx, latest)
 	if err != nil {
 		q.shared.logger.WarnContext(ctx, "queue: a debounced job couldn't be checked in the cache", "error", err)
 		return false
@@ -84,8 +83,4 @@ func (q *Queue) superseded(ctx context.Context, p *payload) bool {
 	_ = q.shared.cache.Forget(ctx, waitingSince)
 
 	return false
-}
-
-func cacheGet[T any](ctx context.Context, q *Queue, key string) (T, bool, error) {
-	return q.shared.cache.Get[T](ctx, key)
 }

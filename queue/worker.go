@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -108,6 +109,7 @@ func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
 		if counted != nil {
 			counted.finished(ctx)
 		}
+		ran = ran.waitForLimit(ctx, p, options)
 		res = &ran
 	}
 
@@ -116,7 +118,7 @@ func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
 		return Processed{}, err
 	}
 	processed := Processed{Name: p.Job, Outcome: outcome, Duration: time.Since(started)}
-	if res.kind == ranFailed && outcome != Released {
+	if res.kind == ranFailed {
 		processed.Err = res.err
 	}
 	w.q.emit(ctx, JobProcessed{Job: info(p, pl), Outcome: outcome, Duration: processed.Duration})
@@ -193,26 +195,12 @@ func (w *Worker) heartbeat(ctx context.Context, job Reserved) (stop func()) {
 // settle carries out how the run ended.
 func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place, options Options, counted *errorCount, res result) (Outcome, error) {
 	ctx = context.WithoutCancel(ctx)
-	var outcome Outcome
 	switch res.kind {
-	case ranSucceeded:
-		outcome = Succeeded
-	case ranDeleted, ranSkipped:
-		outcome = Deleted
-	case ranDebounced:
-		outcome = Debounced
 	case ranReleased:
 		_, err := job.Release(ctx, res.delay)
 		return Released, err
 	case ranFailed:
-		// A rate limit's refusal waits for the limit, as a release would,
-		// unless the wait runs past the job's RetryFor.
-		if delay, limited := rateLimited(res.err); limited && res.retry {
-			if !expiresWithin(ctx, p, options, delay) {
-				_, err := job.Release(ctx, delay)
-				return Released, err
-			}
-		} else if res.retry && !w.outOfRetries(ctx, job, p, options, counted) {
+		if res.retry && !w.outOfRetries(ctx, job, p, options, counted) {
 			w.q.shared.logger.ErrorContext(ctx, res.err.Error(), "attempt", pl.number)
 			_, err := job.Release(ctx, options.backoff(job.Attempts()))
 			return Retrying, err
@@ -225,7 +213,7 @@ func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place,
 			if !kept {
 				w.q.recordFailed(ctx, FailedJob{ID: p.ID, Connection: pl.connection, Queue: pl.queue, Payload: job.Payload(), Error: res.err.Error(), FailedAt: scope.Now(ctx)})
 			}
-			w.q.failForGood(ctx, p, pl, res.err)
+			w.q.failForGood(ctx, p, pl, options, res.err)
 		}
 		if counted != nil {
 			counted.forget(ctx)
@@ -238,7 +226,7 @@ func (w *Worker) settle(ctx context.Context, job Reserved, p *payload, pl place,
 		counted.forget(ctx)
 	}
 
-	return outcome, err
+	return res.kind.outcome(), err
 }
 
 func (w *Worker) outOfRetries(ctx context.Context, job Reserved, p *payload, options Options, counted *errorCount) bool {
@@ -260,7 +248,7 @@ func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, starte
 		Job string `json:"job"`
 	}
 	_ = json.Unmarshal(job.Payload(), &stored)
-	name := cmpOr(stored.Job, "an unreadable job")
+	name := cmp.Or(stored.Job, "an unreadable job")
 	ctx = values.WithEntry(ctx, slog.String("job", name))
 	held, kept, deleteErr := remove(ctx, job, err)
 	if deleteErr != nil {
@@ -268,7 +256,7 @@ func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, starte
 	}
 	if held && !kept {
 		w.q.recordFailed(ctx, FailedJob{
-			ID: JobID(cmpOr(string(stored.ID), NewID())), Connection: w.connection, Queue: job.Queue(),
+			ID: JobID(cmp.Or(string(stored.ID), NewID())), Connection: w.connection, Queue: job.Queue(),
 			Payload: job.Payload(), Error: err.Error(), FailedAt: scope.Now(ctx),
 		})
 	}
@@ -281,9 +269,9 @@ func (w *Worker) unreadable(ctx context.Context, job Reserved, err error, starte
 
 // failForGood ends the chain and batch of a job that failed for good, runs
 // its Failed method, and reports the error.
-func (q *Queue) failForGood(ctx context.Context, p *payload, pl place, err error) {
+func (q *Queue) failForGood(ctx context.Context, p *payload, pl place, options Options, err error) {
 	q.failChainAndBatch(ctx, p, err)
-	q.runFailed(ctx, p, pl, err)
+	q.runFailed(ctx, p, pl, options, err)
 	q.emit(ctx, JobFailed{Job: info(p, pl), Err: err})
 	q.shared.logger.ErrorContext(ctx, err.Error(), "attempt", pl.number)
 }
@@ -311,12 +299,12 @@ func (q *Queue) failChainAndBatch(ctx context.Context, p *payload, err error) {
 }
 
 // runFailed runs the job's Failed method, within the job's timeout.
-func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) {
+func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, options Options, err error) {
 	d, ok := q.shared.byName[p.Job]
 	if !ok || !d.failed.IsValid() {
 		return
 	}
-	timeout := q.options(p.Job, p.Data).timeout()
+	timeout := options.timeout()
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, &TimeoutError{Timeout: timeout})
 	defer cancel()
 	ctx = q.runContext(context.WithValue(ctx, attemptKey{}, &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}))
@@ -329,10 +317,10 @@ func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) 
 	}
 }
 
-// runContext returns the context of a job's run, as Config.Context makes it.
+// runContext returns the context of a job's run, as Config.Unit makes it.
 func (q *Queue) runContext(ctx context.Context) context.Context {
-	if scoped := q.shared.cfg.Context; scoped != nil {
-		return scoped(ctx)
+	if unit := q.shared.cfg.Unit; unit != nil {
+		return unit(ctx)
 	}
 
 	return ctx
@@ -446,9 +434,11 @@ func runSafely(ctx context.Context, fn func(ctx context.Context) error) (err err
 }
 
 // continueChain dispatches the next step of the job's chain, with the jobs
-// it added, and records its success in its batch.
+// it added, in the job's message group, and records its success in its
+// batch.
 func (q *Queue) continueChain(ctx context.Context, p *payload, a *Attempt) error {
 	rest := p.Chain
+	rest.Group = p.Group
 	var added []link
 	cancel := false
 	if a != nil {
@@ -473,7 +463,7 @@ func (q *Queue) continueChain(ctx context.Context, p *payload, a *Attempt) error
 			if l.Batch != nil {
 				return errors.New("queue: a batch can't hold another batch")
 			}
-			addedMembers = append(addedMembers, chain{Jobs: []link{l}, Connection: p.Chain.Connection, Queue: p.Chain.Queue})
+			addedMembers = append(addedMembers, chain{Jobs: []link{l}, Connection: p.Chain.Connection, Queue: p.Chain.Queue, Group: p.Group})
 		}
 		if len(addedMembers) > 0 {
 			ids := make([]string, len(addedMembers))
@@ -538,15 +528,16 @@ func (q *Queue) recordMember(ctx context.Context, p *payload, to memberStatus, r
 
 // runOnce runs a job on the sync connection: one attempt, then its Failed
 // method when it fails. It returns the job's error.
-func (q *Queue) runOnce(ctx context.Context, p *payload, connection, queue string) error {
+func (q *Queue) runOnce(ctx context.Context, job routed) error {
+	p := job.p
 	ctx = p.entry(ctx)
-	pl := place{connection: connection, queue: queue, number: 1}
-	res := q.attempt(ctx, p, pl, q.options(p.Job, p.Data))
+	pl := place{connection: job.connection, queue: job.queue, number: 1}
+	res := q.attempt(ctx, p, pl, job.options)
 	if res.kind != ranFailed {
 		return nil
 	}
 	q.failChainAndBatch(ctx, p, res.err)
-	q.runFailed(ctx, p, pl, res.err)
+	q.runFailed(ctx, p, pl, job.options, res.err)
 
 	return res.err
 }

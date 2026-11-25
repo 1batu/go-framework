@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -261,7 +262,7 @@ func (t *Task) check(commands []string) error {
 		problem = "only commands, programs, and shell commands have output to send to a file: log from a function or job instead"
 	case t.kind == runCommand && strings.HasPrefix(t.command, "schedule:"):
 		problem = "the scheduler's commands can't be scheduled"
-	case t.kind == runCommand && !contains(commands, t.command):
+	case t.kind == runCommand && !slices.Contains(commands, t.command):
 		problem = fmt.Sprintf("the application has no command named %s", t.command)
 	}
 	if problem == "" {
@@ -274,16 +275,6 @@ func (t *Task) check(commands []string) error {
 	}
 
 	return nil
-}
-
-func contains(list []string, s string) bool {
-	for _, item := range list {
-		if item == s {
-			return true
-		}
-	}
-
-	return false
 }
 
 func (t *Task) expression() string {
@@ -299,7 +290,7 @@ func (t *Task) parsed() expression {
 
 // due reports whether the task runs in the minute that starts at minute.
 func (t *Task) due(minute time.Time, environment string) bool {
-	if len(t.environments) > 0 && !contains(t.environments, environment) {
+	if len(t.environments) > 0 && !slices.Contains(t.environments, environment) {
 		return false
 	}
 

@@ -403,6 +403,27 @@ func TestTheSyncConnectionRunsAJobAndReturnsItsError(t *testing.T) {
 	}
 }
 
+func TestDelaysReportsWhetherAConnectionsJobsWaitForAWorker(t *testing.T) {
+	connections := map[string]queue.Connection{"inline": {Driver: queue.SyncDriver}, "later": {Driver: queue.DiscardDriver}}
+	cfg := laraveltest.Config()
+	cfg.App.Env = config.Production
+	app, err := laravel.New(laravel.Options{Config: cfg, QueueConnections: connections})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := queue.From(app.Context(t.Context()))
+	for connection, want := range map[string]bool{"": false, "sync": false, "inline": false, "later": true, "discard": true} {
+		if got := q.Delays(connection); got != want {
+			t.Errorf("Delays(%q) = %t, want %t", connection, got, want)
+		}
+	}
+
+	inTests := queue.From(laraveltest.New(t, laravel.Options{QueueConnections: connections}).Context())
+	if inTests.Delays("later") {
+		t.Error(`Delays("later") = true in testing, want false: the job goes to the default, sync, connection`)
+	}
+}
+
 func TestAJobTypeThatIsntListedDoesntDispatch(t *testing.T) {
 	type unlisted struct{}
 	_, err := queue.Dispatch(syncClient(t).Context(), unlisted{})
@@ -714,7 +735,9 @@ func TestAnAttemptOverItsRateLimitIsReleasedAsTheWorkerReleasesIt(t *testing.T) 
 
 	brief := briefLimitedJob{limitedJob{Key: t.Name() + "-brief"}}
 	client.Attempt(brief).AssertSucceeded()
-	client.Attempt(brief).AssertFailed()
+	if client.Attempt(brief).AssertFailed().Retryable {
+		t.Error("the attempt past its RetryFor is Retryable, but the worker fails it for good")
+	}
 }
 
 func TestTheDatabaseDriverKeepsTheDriverContract(t *testing.T) {
@@ -948,6 +971,83 @@ func TestAChainRunsInOrderAndStopsAtAFailure(t *testing.T) {
 	if want := []string{"one", "chain catch: one failed", "failed: one failed"}; !slices.Equal(noted(key), want) {
 		t.Errorf("noted %q, want %q", noted(key), want)
 	}
+}
+
+// queuedGroups returns the message group and deduplication ID of each job
+// in the jobs table, as group/id, in the order the jobs were pushed.
+func queuedGroups(t *testing.T, conn *db.DB) []string {
+	t.Helper()
+	payloads, err := db.Table("apptest_jobs").On(conn).OrderBy("id").Pluck[string](t.Context(), "payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := make([]string, len(payloads))
+	for i, payload := range payloads {
+		var p struct {
+			Group           string `json:"group"`
+			DeduplicationID string `json:"deduplication_id"`
+		}
+		if err := json.Unmarshal([]byte(payload), &p); err != nil {
+			t.Fatal(err)
+		}
+		groups[i] = p.Group + "/" + p.DeduplicationID
+	}
+
+	return groups
+}
+
+func TestEveryJobOfAChainJoinsItsMessageGroup(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		key := noteKey(t)
+		_, err := queue.OnGroup("customer-7").DeduplicationID("order-1").
+			Chain(noteJob{Key: key, Note: "one"}, queue.NewBatch(noteJob{Key: key, Note: "batched"}), noteJob{Key: key, Note: "last"}).
+			Dispatch(client.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got []string
+		for range 3 {
+			got = append(got, queuedGroups(t, conn)...)
+			client.Command("queue:work --stop-when-empty --max-jobs 1").AssertSuccessful()
+		}
+		if want := []string{"customer-7/order-1", "customer-7/", "customer-7/"}; !slices.Equal(got, want) {
+			t.Errorf("the chain's jobs were pushed as %q, want each in the chain's group, and the deduplication ID on the first only", got)
+		}
+		if want := []string{"one", "batched", "last"}; !slices.Equal(noted(key), want) {
+			t.Errorf("noted %q, want %q", noted(key), want)
+		}
+	})
+}
+
+func TestADeduplicationIDNamesOneJob(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		ctx, key := client.Context(), noteKey(t)
+		dedup := queue.DeduplicationID("import-7")
+
+		_, err := dedup.Bulk(ctx, noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"})
+		if err == nil || !strings.Contains(err.Error(), "dispatch each job with an ID of its own") {
+			t.Errorf("Bulk returned %v, want an error, since a FIFO queue keeps only the first job with the ID", err)
+		}
+		_, err = dedup.Batch(noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}).Dispatch(ctx)
+		if err == nil || !strings.Contains(err.Error(), "dispatch each job with an ID of its own") {
+			t.Errorf("the batch's Dispatch returned %v, want an error", err)
+		}
+		_, err = dedup.Chain(queue.NewBatch(noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}), noteJob{Key: key, Note: "c"}).Dispatch(ctx)
+		if err == nil || !strings.Contains(err.Error(), "dispatch each job with an ID of its own") {
+			t.Errorf("the chain's Dispatch returned %v, want an error, since its first step is a batch of two", err)
+		}
+		if got := queuedGroups(t, conn); len(got) > 0 {
+			t.Errorf("the jobs were pushed as %q, want none pushed", got)
+		}
+
+		if _, err := dedup.Bulk(ctx, noteJob{Key: key, Note: "alone"}); err != nil {
+			t.Errorf("Bulk of one job returned %v, want it pushed with the ID", err)
+		}
+		if got, want := queuedGroups(t, conn), []string{"/import-7"}; !slices.Equal(got, want) {
+			t.Errorf("the job was pushed as %q, want %q", got, want)
+		}
+	})
 }
 
 func TestAChainContinuesOnTheWorker(t *testing.T) {

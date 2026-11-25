@@ -139,7 +139,7 @@ func (q *Queue) Retry(ctx context.Context, job FailedJob) error {
 		return err
 	}
 	if conn.Driver == SyncDriver {
-		err = q.runOnce(ctx, p, job.Connection, job.Queue)
+		err = q.runOnce(ctx, routed{p: p, options: q.options(p.Job, p.Data), connection: job.Connection, queue: job.Queue})
 	} else {
 		err = conn.Driver.Push(ctx, job.Queue, data, 0)
 	}

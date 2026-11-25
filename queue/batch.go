@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -130,6 +131,9 @@ func (b *PendingBatch) AllowFailures() *PendingBatch {
 func (b *PendingBatch) Dispatch(ctx context.Context) (BatchID, error) {
 	q := b.q.in(ctx, "a queue.NewBatch dispatch")
 	spec, err := b.build(q)
+	if err == nil {
+		err = q.deduplicates(len(spec.Jobs))
+	}
 	if err != nil {
 		return "", err
 	}
@@ -148,6 +152,7 @@ type batchSpec struct {
 	Options    batchOptions `json:"options"`
 	Connection string       `json:"connection,omitempty"`
 	Queue      string       `json:"queue,omitempty"`
+	Group      string       `json:"group,omitempty"`
 }
 
 // batchOptions are kept with the batch's row, for the worker that finishes
@@ -182,6 +187,7 @@ func (b *PendingBatch) build(q *Queue) (*batchSpec, error) {
 		Options:    batchOptions{AllowFailures: b.allowFailures},
 		Connection: q.connection,
 		Queue:      q.queue,
+		Group:      q.group,
 	}
 	for _, callbacks := range []struct {
 		from   []any
@@ -236,8 +242,9 @@ func (q *Queue) dispatchBatch(ctx context.Context, spec *batchSpec) error {
 		return q.continueAfter(ctx, spec.Options)
 	}
 	for _, member := range spec.Jobs {
-		member.Connection = cmpOr(member.Connection, spec.Connection)
-		member.Queue = cmpOr(member.Queue, spec.Queue)
+		member.Connection = cmp.Or(member.Connection, spec.Connection)
+		member.Queue = cmp.Or(member.Queue, spec.Queue)
+		member.Group = cmp.Or(member.Group, spec.Group)
 		if err := q.dispatchChain(ctx, member, spec.ID, 0); err != nil {
 			return err
 		}
