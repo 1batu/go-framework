@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -501,6 +502,47 @@ func TestFlexibleRefreshesOutsideTheCallersTransaction(t *testing.T) {
 
 	if <-refreshed {
 		t.Error("the refresh ran in the caller's transaction, which ends before it")
+	}
+}
+
+func TestDatabaseCacheWritesJoinTheCallersTransaction(t *testing.T) {
+	for _, u := range []struct{ name, url string }{
+		{"sqlite", "sqlite:" + t.TempDir() + "/database.sqlite"},
+		{"postgres", os.Getenv("LARAVEL_TEST_POSTGRES_URL")},
+		{"mysql", os.Getenv("LARAVEL_TEST_MYSQL_URL")},
+	} {
+		t.Run(u.name, func(t *testing.T) {
+			if u.url == "" {
+				t.Skip("no database URL is set")
+			}
+			conn := open(t, u.url)
+			c := cache.New(cache.NewDatabaseStore(conn, "cachetest_cache", "cachetest_locks"), "app_")
+			rolledBack := errors.New("rolled back")
+
+			err := db.Transaction(conn.Context(t.Context()), func(ctx context.Context) error {
+				if _, err := db.Exec(ctx, "insert into cachetest_locks values ('held', 'someone', 0)"); err != nil {
+					return err
+				}
+				if err := c.Put(ctx, "user:1", "Taylor", time.Minute); err != nil {
+					return err
+				}
+				if hits, err := c.IncrementOrAdd(ctx, "hits", 1, time.Minute); err != nil || hits != 1 {
+					return fmt.Errorf("hits = %d, %v; want 1", hits, err)
+				}
+				if has, err := c.Has(ctx, "user:1"); err != nil || !has {
+					return fmt.Errorf("the transaction doesn't see its own write (%v)", err)
+				}
+
+				return rolledBack
+			})
+			if !errors.Is(err, rolledBack) {
+				t.Fatal(err)
+			}
+
+			if has, err := c.Has(t.Context(), "user:1"); err != nil || has {
+				t.Errorf("the value outlived the rolled back transaction (%v)", err)
+			}
+		})
 	}
 }
 

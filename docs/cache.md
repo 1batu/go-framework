@@ -123,6 +123,9 @@ go run . cache:prune
 go run . cache:prune database
 ```
 
+> [!NOTE]
+> Inside a [database transaction](database.md#transactions) on the store's database, cache writes join the transaction, so they roll back when the transaction fails. To keep cache writes apart from your transactions, keep the cache on another database with `DB_CACHE_CONNECTION`.
+
 <a name="the-redis-store"></a>
 ### The Redis store
 
