@@ -314,6 +314,9 @@ func TestNamedReachesAnotherCacheStoreBesideTheDefault(t *testing.T) {
 		if got, ok, _ := cache.Named(ctx, "database").Get[string](ctx, "report"); got != "ready" || !ok {
 			t.Errorf("a second Named(database) read %q, %t, want ready", got, ok)
 		}
+		if got, ok, _ := cache.Named(ctx, "failover").Get[string](ctx, "report"); got != "ready" || !ok {
+			t.Errorf("Named(failover) read %q, %t, want the database store's ready, the first that CACHE_FAILOVER_STORES lists", got, ok)
+		}
 
 		defer func() {
 			want := `laravel: cache.Named is given "memcached", which isn't a cache store: use memory, database, redis, failover, or discard`
