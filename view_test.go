@@ -26,6 +26,7 @@ import (
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/view"
+	"github.com/laravel/go-framework/vite"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -53,6 +54,20 @@ func (book) Rules() validation.Rules {
 		"author": {rule.Required},
 		"blurb":  {rule.Required},
 	}
+}
+
+func contentSecurityPolicy(r *web.Request, next web.Next) *web.Response {
+	res := next(r.WithContext(vite.WithCSPNonce(r.Context(), "r4nd0m")))
+
+	return res.WithHeader("Content-Security-Policy", "script-src 'nonce-r4nd0m'")
+}
+
+func shareTeam(r *web.Request, next web.Next) *web.Response {
+	return next(view.Share(view.Share(r, "team", "Acme"), "plan", "Free"))
+}
+
+func upgradePlan(r *web.Request, next web.Next) *web.Response {
+	return next(view.Share(r, "plan", "Pro"))
 }
 
 func shareUser(r *web.Request, next web.Next) *web.Response {
@@ -107,6 +122,9 @@ func viewApp(debug bool) laravel.Options {
 			route.View("/books/new", "books.form", testviews.Book{})
 			route.Get("/posts/{post}", func(*web.Request) *web.Response { return web.Text("post") }).Name("posts.show")
 			route.View("/about", "about", nil).Middleware(web.MiddlewareFunc(shareUser))
+			route.View("/team", "team", nil).Middleware(web.MiddlewareFunc(shareTeam))
+			route.View("/team/upgraded", "team", nil).Middleware(web.MiddlewareFunc(shareTeam), web.MiddlewareFunc(upgradePlan))
+			route.View("/team/none", "team", nil)
 			route.View("/greeting", "greeting", nil).Middleware(auth.Session[testviews.Member]{})
 			route.View("/toolbar", "toolbar", int64(1)).Middleware(auth.Session[testviews.Member]{})
 			route.Get("/pages", func(r *web.Request) *web.Response {
@@ -118,6 +136,7 @@ func viewApp(debug bool) laravel.Options {
 			})
 			route.View("/broken", "broken", nil)
 			route.View("/assets", "assets", nil)
+			route.View("/secure", "secure", nil).Middleware(web.MiddlewareFunc(contentSecurityPolicy))
 			route.Get("/forbidden", func(*web.Request) *web.Response { return web.Abort(http.StatusForbidden) })
 			route.Get("/teapot", func(*web.Request) *web.Response { return web.Abort(http.StatusTeapot) })
 			route.Get("/fails", func(*web.Request) *web.Response { return web.Fail(os.ErrPermission) })
@@ -156,6 +175,14 @@ func TestViewsGreetTheLoggedInUser(t *testing.T) {
 		AssertOK().
 		AssertSee(`<p>Signed in as Taylor</p>`).
 		AssertDontSee("Log in")
+}
+
+func TestViewsShowWhatAMiddlewareShared(t *testing.T) {
+	client := laraveltest.New(t, viewApp(false))
+
+	client.Get("/team").AssertOK().AssertSee("Acme on Free")
+	client.Get("/team/upgraded").AssertOK().AssertSee("Acme on Pro")
+	client.Get("/team/none").AssertOK().AssertSee("No team on").AssertDontSee("no value")
 }
 
 func TestViewsShowWhatTheUserMayDo(t *testing.T) {
@@ -312,6 +339,24 @@ func TestViewsLoadTheViteBuild(t *testing.T) {
 	if _, err := view.Render(client.Context(), "asset", "resources/images/missing.png"); err == nil {
 		t.Error("for a file the build doesn't have, viteAsset returned no error")
 	}
+}
+
+func TestViewsGiveTheirScriptsTheRequestsNonce(t *testing.T) {
+	dir := t.TempDir()
+	manifest := filepath.Join(dir, "public", "build", "manifest.json")
+	if err := os.MkdirAll(filepath.Dir(manifest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte(`{"resources/js/app.tsx": {"file": "assets/app.js"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+
+	client := laraveltest.New(t, viewApp(false))
+	client.Get("/secure").AssertOK().
+		AssertHeader("Content-Security-Policy", "script-src 'nonce-r4nd0m'").
+		AssertSee(`<script type="module" src="/build/assets/app.js" nonce="r4nd0m"></script><script nonce="r4nd0m">start()</script>`)
+	client.Get("/assets").AssertOK().AssertDontSee("nonce")
 }
 
 func TestPagesReloadWhenTheApplicationOrAViewChanges(t *testing.T) {

@@ -510,8 +510,9 @@ func TestErrorsRenderAsTheErrorPage(t *testing.T) {
 	}
 	client := inertiaApp(t, inertiaOptions{middleware: inertia.Middleware{ErrorPage: "Error"}, routes: routes})
 
-	client.Get("/nowhere").AssertNotFound().AssertInertia("Error").AssertProp("status", 404).AssertProp("message", "Not Found")
-	visit(client).Get("/forbidden").AssertForbidden().AssertHeader("X-Inertia", "true").AssertProp("status", 403)
+	client.Get("/nowhere").AssertNotFound().AssertInertia("Error").
+		AssertProp("exception", map[string]any{"status": 404, "message": "Not Found"})
+	visit(client).Get("/forbidden").AssertForbidden().AssertHeader("X-Inertia", "true").AssertProp("exception.status", 403)
 	client.WithHeader("Accept", "application/json").Get("/forbidden").AssertForbidden().AssertJSONPath("message", "Forbidden")
 
 	// An error that renders its own page keeps it.
@@ -528,11 +529,28 @@ func TestErrorsRenderAsTheErrorPage(t *testing.T) {
 		routes:     routes,
 	})
 	production.Get("/broken").AssertStatus(http.StatusInternalServerError).
-		AssertProp("message", "Server Error").
+		AssertProp("exception.message", "Server Error").
 		AssertDontSee("the disk is full")
 
 	// Without an error page, errors render as on other routes.
 	inertiaApp(t, inertiaOptions{routes: routes}).Get("/forbidden").AssertForbidden().AssertDontSee(`data-page`)
+}
+
+func TestTheErrorPageKeepsSharedPropsNamedStatusAndMessage(t *testing.T) {
+	share := func(*web.Request) (inertia.Props, error) {
+		return inertia.Props{"status": "The page expired.", "message": "Welcome back"}, nil
+	}
+	client := inertiaApp(t, inertiaOptions{
+		middleware: inertia.Middleware{ErrorPage: "Error", Share: share},
+		routes: func(route *routing.Router, _ *config.Config) {
+			route.Fallback(func(*web.Request) *web.Response { return web.Abort(http.StatusNotFound) })
+		},
+	})
+
+	visit(client).Get("/nowhere").AssertNotFound().AssertInertia("Error").
+		AssertProp("status", "The page expired.").
+		AssertProp("message", "Welcome back").
+		AssertProp("exception", map[string]any{"status": 404, "message": "Not Found"})
 }
 
 type cardDeclined struct{ code string }

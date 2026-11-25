@@ -93,8 +93,9 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"vite":        func(entries ...string) (template.HTML, error) { return viteTags(ctx, entries) },
 		"viteAsset":   func(path string) (string, error) { return viteAsset(ctx, path) },
 		"viteReactRefresh": func() template.HTML {
-			return vite.From(ctx).ReactRefresh()
+			return vite.From(ctx).ReactRefresh(ctx)
 		},
+		"cspNonce":    func() string { return vite.CSPNonce(ctx) },
 		"head":        func(title ...string) (template.HTML, error) { return headTags(ctx, title) },
 		"csrfToken":   func() string { return csrfToken(ctx, "csrfToken") },
 		"csrfField":   func() template.HTML { return csrfField(ctx) },
@@ -109,6 +110,7 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"error":   func(field string, bag ...string) string { return firstError(ctx, field, bag...) },
 		"errors":  func(bag ...string) validation.Errors { return fieldErrors(ctx, bag...) },
 		"session": func(key string) any { return sessionValue(ctx, key) },
+		"shared":  func(key string) any { return shared(ctx)[key] },
 		"auth":    func() bool { return loggedIn(ctx, "auth") },
 		"guest":   func() bool { return !loggedIn(ctx, "guest") },
 		"user":    func() any { return user(ctx) },
@@ -148,6 +150,32 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"max":     func(args ...any) (any, error) { return extreme(1, args) },
 		"seq":     seq,
 	}
+}
+
+type sharedKey struct{}
+
+// Share returns a copy of r whose views may read value under key with
+// shared, such as the team the user works in, which a layout shows. A
+// middleware shares the value and passes the copy on:
+//
+//	return next(view.Share(r, "team", team))
+//
+// A view reads it as {{with shared "team"}}{{.Name}}{{end}}. shared returns
+// nil for a key the request didn't share.
+func Share(r *web.Request, key string, value any) *web.Request {
+	values := maps.Clone(shared(r))
+	if values == nil {
+		values = map[string]any{}
+	}
+	values[key] = value
+
+	return r.WithContext(context.WithValue(r.Context(), sharedKey{}, values))
+}
+
+func shared(ctx context.Context) map[string]any {
+	values, _ := ctx.Value(sharedKey{}).(map[string]any)
+
+	return values
 }
 
 // Exists reports whether there's a view named name, such as to render a
@@ -357,7 +385,7 @@ func logger(ctx context.Context) *slog.Logger {
 // when the application restarts or a view changes.
 func viteTags(ctx context.Context, entries []string) (template.HTML, error) {
 	assets := vite.From(ctx)
-	tags, err := assets.Tags(entries...)
+	tags, err := assets.Tags(ctx, entries...)
 	if errors.Is(err, vite.ErrNoManifest) {
 		logger(ctx).WarnContext(ctx, "Vite has no build, so pages load no assets: run npm run build, or npm run dev", "error", err)
 		tags = "<!-- Vite manifest not found -->"
