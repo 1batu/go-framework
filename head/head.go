@@ -19,8 +19,8 @@
 //		return web.View(views.PostsShow(post))
 //	}
 //
-// Layouts render the head with view.Head, and Inertia's root view with
-// the root's Head.
+// Layouts render the head with the head view function, as in {{head}},
+// and Inertia's root view with the root's Head.
 package head
 
 import (

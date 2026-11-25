@@ -12,12 +12,13 @@ import (
 //go:embed mail auth pagination
 var files embed.FS
 
-// Namespaces returns the framework's views, by namespace.
+// Namespaces returns the framework's views, by namespace, one for each
+// directory.
 func Namespaces() map[string]fs.FS {
-	namespaces := map[string]fs.FS{}
-	for _, namespace := range []string{"mail", "auth", "pagination"} {
-		sub, _ := fs.Sub(files, namespace)
-		namespaces[namespace] = sub
+	dirs, _ := fs.ReadDir(files, ".")
+	namespaces := make(map[string]fs.FS, len(dirs))
+	for _, dir := range dirs {
+		namespaces[dir.Name()], _ = fs.Sub(files, dir.Name())
 	}
 
 	return namespaces

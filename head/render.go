@@ -31,8 +31,8 @@ type Page struct {
 
 // Render returns the head of the page that ctx's request renders, as HTML
 // tags, with the heads in above over what routes and handlers merged.
-// view.Head calls it, and a response of your own may too. It panics for a
-// context that isn't a request's that Laravel handles.
+// A view's head function calls it, and a response of your own may too. It
+// panics for a context that isn't a request's that Laravel handles.
 //
 // It fails when the title template doesn't hold %s once.
 func Render(ctx context.Context, above ...Head) (string, error) {
@@ -52,8 +52,8 @@ func Render(ctx context.Context, above ...Head) (string, error) {
 // Tags returns the tags that Render renders, each with the data-inertia
 // attribute that Inertia's client finds it by, as Inertia's head prop
 // carries them.
-func Tags(ctx context.Context, above ...Head) ([]string, error) {
-	tags, err := from(ctx, "Tags").tags(above)
+func Tags(ctx context.Context) ([]string, error) {
+	tags, err := from(ctx, "Tags").tags(nil)
 	if err != nil {
 		return nil, err
 	}

@@ -97,13 +97,26 @@ type state struct {
 	viewData map[string]any
 }
 
-func from(r *web.Request) (*state, error) {
+// from returns the state of the request's pages, and fails, naming the
+// caller, on a route without the middleware.
+func from(r *web.Request, caller string) (*state, error) {
 	st, ok := r.Context().Value(contextKey{}).(*state)
 	if !ok {
-		return nil, fmt.Errorf("inertia: %s %s has no Inertia: add inertia.Middleware to its route's middleware", r.Method, r.URL.Path)
+		return nil, fmt.Errorf("inertia.%s: %s %s has no Inertia: add inertia.Middleware to its route's middleware", caller, r.Method, r.URL.Path)
 	}
 
 	return st, nil
+}
+
+// mustFrom returns the state of the request's pages, for a function that
+// changes them, and panics on a route without the middleware.
+func mustFrom(r *web.Request, caller string) *state {
+	st, err := from(r, caller)
+	if err != nil {
+		panic(err)
+	}
+
+	return st
 }
 
 // Handle shares the middleware's props and settings with the request's

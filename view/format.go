@@ -21,7 +21,7 @@ const defaultDateLayout = "January 2, 2006"
 
 // formatDate formats the time that comes last in args, with the layout and
 // the location that may come before it.
-func formatDate(args []any) (string, error) {
+func formatDate(args ...any) (string, error) {
 	if len(args) == 0 || len(args) > 3 {
 		return "", fmt.Errorf("date takes a time, after an optional layout and location, as in {{date .CreatedAt}} or {{date \"Jan 2, 15:04\" .CreatedAt}}, but has %d arguments", len(args))
 	}
@@ -283,4 +283,25 @@ func indirect(v reflect.Value) reflect.Value {
 	}
 
 	return v
+}
+
+// display returns a value as a form shows it: text as it is, nil and a nil
+// pointer as "", a pointer as what it points to, and anything else as
+// fmt.Sprint formats it.
+func display(value any) string {
+	switch value := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return value
+	}
+	if v := reflect.ValueOf(value); v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return ""
+		}
+
+		return display(v.Elem().Interface())
+	}
+
+	return fmt.Sprint(value)
 }

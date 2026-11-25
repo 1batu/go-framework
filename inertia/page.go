@@ -61,7 +61,7 @@ func Render(component string, props Props) *web.Response {
 }
 
 func render(r *web.Request, res *web.Response, component string, props Props) error {
-	st, err := from(r)
+	st, err := from(r, "Render")
 	if err != nil {
 		return err
 	}
@@ -280,11 +280,7 @@ func Flash(r *web.Request, key string, value any) {
 // EncryptHistory encrypts the state of the page this request renders in
 // the browser's history. It panics on a route without the [Middleware].
 func EncryptHistory(r *web.Request) {
-	st, err := from(r)
-	if err != nil {
-		panic(err)
-	}
-	st.encrypt = true
+	mustFrom(r, "EncryptHistory").encrypt = true
 }
 
 // ViewData passes a value to the root view of the page this request
@@ -298,11 +294,7 @@ func EncryptHistory(r *web.Request) {
 // An Inertia visit receives no root view, so it ignores the data. It
 // panics on a route without the [Middleware].
 func ViewData(r *web.Request, key string, value any) {
-	st, err := from(r)
-	if err != nil {
-		panic(err)
-	}
-	st.viewData[key] = value
+	mustFrom(r, "ViewData").viewData[key] = value
 }
 
 // WithoutSSR renders the page this request renders in the browser alone,
@@ -310,11 +302,7 @@ func ViewData(r *web.Request, key string, value any) {
 // the browser's window as it renders. It panics on a route without the
 // [Middleware].
 func WithoutSSR(r *web.Request) {
-	st, err := from(r)
-	if err != nil {
-		panic(err)
-	}
-	st.noSSR = true
+	mustFrom(r, "WithoutSSR").noSSR = true
 }
 
 // PreserveBigIntegers sends the integers of the page this request renders
@@ -322,11 +310,7 @@ func WithoutSSR(r *web.Request) {
 // [Middleware]'s PreserveBigIntegers does for every page. It panics on a
 // route without the Middleware.
 func PreserveBigIntegers(r *web.Request) {
-	st, err := from(r)
-	if err != nil {
-		panic(err)
-	}
-	st.bigInts = true
+	mustFrom(r, "PreserveBigIntegers").bigInts = true
 }
 
 // PreserveFragment makes the client carry the fragment of the URL the

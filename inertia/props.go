@@ -42,11 +42,9 @@ func lazy[T any](fn func(ctx context.Context) (T, error)) Func {
 type Prop struct {
 	value any
 
-	always   bool
-	optional bool
-	deferred bool
-	group    string
-	rescue   bool
+	load   loading
+	group  string
+	rescue bool
 
 	merge      merging
 	appendsAt  []string
@@ -65,6 +63,22 @@ type Prop struct {
 	throttle *int64
 }
 
+// loading is when a page receives a prop.
+type loading int
+
+const (
+	// loadEager props load with the page, and with a partial reload that
+	// asks for them.
+	loadEager loading = iota
+	// loadAlways props load with every partial reload too.
+	loadAlways
+	// loadOptional props load only when a partial reload asks for them.
+	loadOptional
+	// loadDeferred props load in a request of their own, right after the
+	// page renders.
+	loadDeferred
+)
+
 type merging int
 
 const (
@@ -77,7 +91,7 @@ const (
 // Always returns a prop that a partial reload includes even when it doesn't
 // ask for it.
 func Always(value any) *Prop {
-	return &Prop{value: value, always: true}
+	return &Prop{value: value, load: loadAlways}
 }
 
 // Optional returns a prop that a page receives only when a partial reload
@@ -86,7 +100,7 @@ func Always(value any) *Prop {
 //
 //	"posts": inertia.Optional(model.Query[models.Post]().Latest("id").Get),
 func Optional[T any](fn func(ctx context.Context) (T, error)) *Prop {
-	return &Prop{value: lazy(fn), optional: true}
+	return &Prop{value: lazy(fn), load: loadOptional}
 }
 
 // Defer returns a prop that the page loads in a request of its own, right
@@ -95,7 +109,7 @@ func Optional[T any](fn func(ctx context.Context) (T, error)) *Prop {
 //
 //	"posts": inertia.Defer(model.Query[models.Post]().Latest("id").Get),
 func Defer[T any](fn func(ctx context.Context) (T, error), group ...string) *Prop {
-	p := &Prop{value: lazy(fn), deferred: true, group: "default"}
+	p := &Prop{value: lazy(fn), load: loadDeferred, group: "default"}
 	if len(group) > 0 {
 		p.group = group[0]
 	}
