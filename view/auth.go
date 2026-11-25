@@ -10,8 +10,8 @@ import (
 
 // loggedIn reports whether the request has a logged-in user, without
 // naming the user's type.
-func loggedIn(ctx context.Context, helper string) bool {
-	request(ctx, helper)
+func loggedIn(ctx context.Context) bool {
+	request(ctx)
 
 	return user(ctx) != nil
 }
@@ -31,13 +31,13 @@ func user(ctx context.Context) any {
 
 // can reports whether the logged-in user may do what an auth.Ability or
 // auth.GuestAbility decides.
-func can(ctx context.Context, helper string, ability any) (bool, error) {
-	request(ctx, helper)
+func can(ctx context.Context, ability any) (bool, error) {
+	request(ctx)
 	a, ok := ability.(interface {
 		Allowed(ctx context.Context) (bool, error)
 	})
 	if !ok {
-		return false, fmt.Errorf("view: %s takes an auth.Ability or an auth.GuestAbility, such as a policy returns, not a %T", helper, ability)
+		return false, fmt.Errorf("view: the ability must be an auth.Ability or an auth.GuestAbility, such as a policy returns, not a %T", ability)
 	}
 
 	return a.Allowed(ctx)

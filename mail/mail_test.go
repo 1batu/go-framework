@@ -185,7 +185,7 @@ func TestMailViewsReadTheApplicationWithoutARequest(t *testing.T) {
 	}
 
 	_, err = mail.Render(ctx, mail.Message{View: "mails.csrf"})
-	if err == nil || !strings.Contains(err.Error(), "csrfField needs the request") || !strings.Contains(err.Error(), "leave it out of mail views") {
+	if err == nil || !strings.Contains(err.Error(), "error calling csrfField: view: the function needs the request") || !strings.Contains(err.Error(), "leave it out of mail views") {
 		t.Errorf("csrfField in a mail view returned %v, want an error that says to leave it out", err)
 	}
 }

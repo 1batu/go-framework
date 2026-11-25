@@ -13,8 +13,8 @@ import (
 
 // csrfToken returns the session's CSRF token. It's empty on a route without
 // a session.
-func csrfToken(ctx context.Context, helper string) string {
-	r := request(ctx, helper)
+func csrfToken(ctx context.Context) string {
+	r := request(ctx)
 	if !r.HasSession() {
 		return ""
 	}
@@ -25,7 +25,7 @@ func csrfToken(ctx context.Context, helper string) string {
 // csrfField renders the hidden _token field that a form posting to the
 // application needs, or nothing on a route without a session.
 func csrfField(ctx context.Context) template.HTML {
-	token := csrfToken(ctx, "csrfField")
+	token := csrfToken(ctx)
 	if token == "" {
 		return ""
 	}
@@ -42,7 +42,7 @@ func methodField(method string) template.HTML {
 // old returns the value the user submitted for a field before a failed
 // validation, or else the fallback. A field the user emptied stays empty.
 func old(ctx context.Context, field string, fallback ...any) string {
-	if value, ok := oldInput(ctx, "old", field); ok {
+	if value, ok := oldInput(ctx, field); ok {
 		return display(value)
 	}
 	if len(fallback) > 0 {
@@ -53,8 +53,8 @@ func old(ctx context.Context, field string, fallback ...any) string {
 }
 
 // chosen reports whether value is the field's old input, or else current.
-func chosen(ctx context.Context, helper, field string, value, current any) bool {
-	choice, ok := oldInput(ctx, helper, field)
+func chosen(ctx context.Context, field string, value, current any) bool {
+	choice, ok := oldInput(ctx, field)
 	if !ok {
 		if checked, isBool := current.(bool); isBool {
 			return checked
@@ -78,8 +78,8 @@ func chosen(ctx context.Context, helper, field string, value, current any) bool 
 
 // oldInput returns the field's old input, and whether the previous request
 // flashed the field.
-func oldInput(ctx context.Context, helper, field string) (any, bool) {
-	r := request(ctx, helper)
+func oldInput(ctx context.Context, field string) (any, bool) {
+	r := request(ctx)
 	if !r.HasSession() {
 		return nil, false
 	}
@@ -99,7 +99,7 @@ func firstError(ctx context.Context, field string, bag ...string) string {
 // fieldErrors returns every field's validation errors, from the default
 // bag or the one named, in the order the form declares its fields.
 func fieldErrors(ctx context.Context, bag ...string) validation.Errors {
-	r := request(ctx, "errors")
+	r := request(ctx)
 	name := session.DefaultBag
 	if len(bag) > 0 {
 		name = cmp.Or(bag[0], session.DefaultBag)

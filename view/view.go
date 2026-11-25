@@ -33,7 +33,6 @@ package view
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"html/template"
 	"maps"
 	"strings"
@@ -104,14 +103,14 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"head":        func(title ...string) (template.HTML, error) { return headTags(ctx, title) },
 
 		"csrfField":   func() template.HTML { return csrfField(ctx) },
-		"csrfToken":   func() string { return csrfToken(ctx, "csrfToken") },
+		"csrfToken":   func() string { return csrfToken(ctx) },
 		"methodField": methodField,
 		"old":         func(field string, fallback ...any) string { return old(ctx, field, fallback...) },
 		"selected": func(field string, value, current any) bool {
-			return chosen(ctx, "selected", field, value, current)
+			return chosen(ctx, field, value, current)
 		},
 		"checked": func(field string, value, current any) bool {
-			return chosen(ctx, "checked", field, value, current)
+			return chosen(ctx, field, value, current)
 		},
 		"error":  func(field string, bag ...string) string { return firstError(ctx, field, bag...) },
 		"errors": func(bag ...string) validation.Errors { return fieldErrors(ctx, bag...) },
@@ -119,11 +118,11 @@ func Funcs(ctx context.Context) template.FuncMap {
 		"session": func(key string) any { return sessionValue(ctx, key) },
 		"shared":  func(key string) any { return shared(ctx)[key] },
 		"user":    func() any { return user(ctx) },
-		"auth":    func() bool { return loggedIn(ctx, "auth") },
-		"guest":   func() bool { return !loggedIn(ctx, "guest") },
-		"can":     func(ability any) (bool, error) { return can(ctx, "can", ability) },
+		"auth":    func() bool { return loggedIn(ctx) },
+		"guest":   func() bool { return !loggedIn(ctx) },
+		"can":     func(ability any) (bool, error) { return can(ctx, ability) },
 		"cannot": func(ability any) (bool, error) {
-			allowed, err := can(ctx, "cannot", ability)
+			allowed, err := can(ctx, ability)
 			return !allowed, err
 		},
 
@@ -186,11 +185,12 @@ func shared(ctx context.Context) map[string]any {
 	return values
 }
 
-// request returns the request ctx renders a view for.
-func request(ctx context.Context, helper string) *web.Request {
+// request returns the request ctx renders a view for. Its panic reaches the
+// template as the error of the function the view called, which names it.
+func request(ctx context.Context) *web.Request {
 	r, ok := viewrequest.From(ctx).(*web.Request)
 	if !ok {
-		panic(fmt.Sprintf("view: %s needs the request, but the view isn't rendering for one: render it with web.View, or view.Render with the request, and leave it out of mail views", helper))
+		panic("view: the function needs the request, but the view isn't rendering for one: render it with web.View, or view.Render with the request, and leave it out of mail views")
 	}
 
 	return r
@@ -198,7 +198,7 @@ func request(ctx context.Context, helper string) *web.Request {
 
 // sessionValue returns the session's value at key, or nil.
 func sessionValue(ctx context.Context, key string) any {
-	r := request(ctx, "session")
+	r := request(ctx)
 	if !r.HasSession() {
 		return nil
 	}
@@ -210,7 +210,7 @@ func sessionValue(ctx context.Context, key string) any {
 // headTags renders the page's head metadata, with title over what the
 // routes and handlers merged.
 func headTags(ctx context.Context, title []string) (template.HTML, error) {
-	request(ctx, "head")
+	request(ctx)
 	var above []head.Head
 	if len(title) > 0 {
 		above = append(above, head.Head{Title: title[0]})
