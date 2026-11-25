@@ -627,7 +627,7 @@ client.Get("/posts/1").
 	AssertMetaMissing("robots")
 ```
 
-To learn about checking links, such as a canonical URL, check out the head guide's section on [testing the head](head.md#testing-the-head).
+For a product page with [structured data](head.md#structured-data), `AssertSchema` checks that the head has a JSON-LD schema of a type, such as `AssertSchema("Product")`. To learn about checking links, such as a canonical URL, check out the head guide's section on [testing the head](head.md#testing-the-head).
 
 <a name="testing-errors"></a>
 ## Testing errors

@@ -1,8 +1,10 @@
 package webtest
 
 import (
+	"encoding/json/v2"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -10,6 +12,7 @@ var (
 	headElement  = regexp.MustCompile(`(?is)<head\b[^>]*>(.*?)</head>`)
 	titleElement = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title>`)
 	headTag      = regexp.MustCompile(`(?is)<(meta|link)\b([^>]*)>`)
+	schemaScript = regexp.MustCompile(`(?is)<script\b[^>]*\btype\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>`)
 	attribute    = regexp.MustCompile(`([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 )
 
@@ -147,6 +150,49 @@ func (res *Response) AssertLink(rel, href string) *Response {
 		}
 	}
 	res.fail("the head has no <link rel=%q> to %q; its links with that rel go to %q", rel, href, found)
+
+	return res
+}
+
+// AssertLinkMissing checks that the head has no <link> with the rel, such
+// as canonical on a page that search engines shouldn't index.
+func (res *Response) AssertLinkMissing(rel string) *Response {
+	res.t.Helper()
+
+	head, ok := res.head()
+	if !ok {
+		return res
+	}
+	for _, tag := range headTags(head) {
+		if tag.element == "link" && tag.attributes["rel"] == rel {
+			res.fail("the head has a <link rel=%q> to %q, want none", rel, tag.attributes["href"])
+		}
+	}
+
+	return res
+}
+
+// AssertSchema checks that the head has JSON-LD structured data whose
+// @type is schemaType, such as Product, as head.Head's Schemas render it.
+func (res *Response) AssertSchema(schemaType string) *Response {
+	res.t.Helper()
+
+	head, ok := res.head()
+	if !ok {
+		return res
+	}
+	var types []string
+	for _, match := range schemaScript.FindAllStringSubmatch(head, -1) {
+		var schema struct {
+			Type string `json:"@type"`
+		}
+		if json.Unmarshal([]byte(match[1]), &schema) == nil {
+			types = append(types, schema.Type)
+		}
+	}
+	if !slices.Contains(types, schemaType) {
+		res.fail("the head has no %s schema; its schemas are of the types %q", schemaType, types)
+	}
 
 	return res
 }
