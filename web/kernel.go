@@ -180,16 +180,6 @@ func (k *Kernel) Encrypter() (*crypt.Encrypter, error) {
 	return k.appEncrypter, k.encrypterErr
 }
 
-// URLs returns a generator for URLs rooted at the application's URL,
-// APP_URL. A handler should use [urls.Route] and the other functions of
-// package urls with the request, which root its URLs at the host the visitor
-// used.
-func (k *Kernel) URLs() *urls.Generator {
-	k.init()
-
-	return k.generator
-}
-
 // Context returns a copy of ctx that carries the kernel's application, so
 // the framework's packages find it, as in config.From(ctx). Each request's
 // context carries it already. The copy starts a unit of work, with fresh
@@ -197,11 +187,18 @@ func (k *Kernel) URLs() *urls.Generator {
 func (k *Kernel) Context(ctx context.Context) context.Context {
 	k.init()
 
-	return scope.With(ctx, application{k: k, features: k.Features.Fresh(), memos: &cache.Memos{}})
+	return scope.With(ctx, k.application())
+}
+
+// application returns the application for one unit of work, with fresh
+// features and cache memos. It needs k initialized.
+func (k *Kernel) application() application {
+	return application{k: k, features: k.Features.Fresh(), memos: &cache.Memos{}}
 }
 
 // application is what a context carries for the framework's packages to
-// read, each through an interface of its own.
+// read, each through an interface of its own. Its kernel is initialized, so
+// its methods read the kernel's fields as they are.
 type application struct {
 	k        *Kernel
 	features *feature.Features
@@ -209,7 +206,7 @@ type application struct {
 }
 
 func (a application) Config() *config.Config {
-	return a.k.config()
+	return a.k.Config
 }
 
 func (a application) Clock() *scope.Clock {
@@ -232,7 +229,7 @@ func (a application) NamedCache(name string) (*cache.Cache, error) {
 	if a.k.NamedCache != nil {
 		return a.k.NamedCache(name)
 	}
-	if name == a.k.config().Cache.Store {
+	if name == a.k.Config.Cache.Store {
 		return a.k.Cache, nil
 	}
 
@@ -268,15 +265,15 @@ func (a application) Events() *event.Dispatcher {
 }
 
 func (a application) HTTP() *httpclient.Client {
-	return a.k.HTTPClient()
+	return a.k.HTTP
 }
 
 func (a application) Process() *process.Runner {
-	return a.k.ProcessRunner()
+	return a.k.Process
 }
 
 func (a application) Hasher() hash.Hasher {
-	return hash.Hasher{Rounds: a.k.config().Hashing.Rounds}
+	return hash.Hasher{Rounds: a.k.Config.Hashing.Rounds}
 }
 
 func (a application) Encrypter() (*crypt.Encrypter, error) {
@@ -284,8 +281,6 @@ func (a application) Encrypter() (*crypt.Encrypter, error) {
 }
 
 func (a application) Vite() *vite.Vite {
-	a.k.init()
-
 	return a.k.assets
 }
 
@@ -303,7 +298,7 @@ func (a application) AssetHash(namespace, name string) (string, bool) {
 
 // URLs returns a generator for URLs on APP_URL.
 func (a application) URLs() *urls.Generator {
-	return a.k.URLs()
+	return a.k.generator
 }
 
 // Storage returns the application's default disk, whose local disks' URLs
@@ -313,20 +308,14 @@ func (a application) Storage() *storage.Disk {
 }
 
 func (a application) Mailer() *mail.Mailer {
-	a.k.init()
-
 	return a.k.Mailer
 }
 
 func (a application) Slack() *slack.Bot {
-	a.k.init()
-
 	return a.k.Slack
 }
 
 func (a application) SMS() *sms.Texter {
-	a.k.init()
-
 	return a.k.SMS
 }
 
@@ -340,7 +329,7 @@ type requestApplication struct {
 }
 
 func (a requestApplication) URLs() *urls.Generator {
-	return a.k.URLs().WithRoot(a.root)
+	return a.k.generator.WithRoot(a.root)
 }
 
 func (a requestApplication) Storage() *storage.Disk {
@@ -348,20 +337,14 @@ func (a requestApplication) Storage() *storage.Disk {
 }
 
 func (a application) Queue() *queue.Queue {
-	a.k.init()
-
 	return a.k.Queue
 }
 
 func (a application) Broadcast() *broadcast.Broadcaster {
-	a.k.init()
-
 	return a.k.Broadcast
 }
 
 func (a application) Notifier() *notification.Notifier {
-	a.k.init()
-
 	return a.k.Notifier
 }
 
@@ -474,25 +457,10 @@ func (k *Kernel) init() {
 	})
 }
 
-// HTTPClient returns the application's HTTP client.
-func (k *Kernel) HTTPClient() *httpclient.Client {
-	k.init()
-
-	return k.HTTP
-}
-
-// ProcessRunner returns the application's process runner.
-func (k *Kernel) ProcessRunner() *process.Runner {
-	k.init()
-
-	return k.Process
-}
-
 // storage returns the application's default disk. It panics when the
 // configuration's disks are invalid, which the laravel package reports
 // before the application starts.
 func (k *Kernel) storage() *storage.Disk {
-	k.init()
 	if k.storageErr != nil {
 		panic(k.storageErr)
 	}
@@ -610,13 +578,10 @@ func (k *Kernel) request(hr *http.Request) *Request {
 	hr = hr.WithContext(context.WithValue(ctx, requestIDKey{}, id))
 	ip, secure := k.Proxies.apply(hr)
 	k.trimTrailingSlashes(hr)
-	scheme := "http"
-	if secure {
-		scheme = "https"
-	}
 	r := &Request{}
-	hr = hr.WithContext(scope.With(hr.Context(), requestApplication{application{k: k, features: k.Features.Fresh(), memos: &cache.Memos{}}, scheme + "://" + hr.Host, r}))
-	hr = hr.WithContext(head.NewContext(hr.Context(), k.Head, head.Page{Name: cfg.App.Name, Root: scheme + "://" + hr.Host, URL: hr.URL}))
+	root := scheme(secure) + "://" + hr.Host
+	hr = hr.WithContext(scope.With(hr.Context(), requestApplication{k.application(), root, r}))
+	hr = hr.WithContext(head.NewContext(hr.Context(), k.Head, head.Page{Name: cfg.App.Name, Root: root, URL: hr.URL}))
 	if socket := hr.Header.Get(broadcast.SocketHeader); socket != "" {
 		hr = hr.WithContext(broadcast.WithRequestSocket(hr.Context(), socket))
 	}

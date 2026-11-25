@@ -275,12 +275,17 @@ func (r *Request) Hostname() string {
 // Root returns the scheme and host of the request, such as
 // https://example.com.
 func (r *Request) Root() string {
-	scheme := "http"
-	if r.IsSecure() {
-		scheme = "https"
+	return scheme(r.IsSecure()) + "://" + r.Host
+}
+
+// scheme returns https for a request that arrived over HTTPS, and http
+// otherwise.
+func scheme(secure bool) string {
+	if secure {
+		return "https"
 	}
 
-	return scheme + "://" + r.Host
+	return "http"
 }
 
 // FullURL returns the request's URL with its query string.
