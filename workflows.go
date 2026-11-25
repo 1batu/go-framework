@@ -402,7 +402,7 @@ func (k *workflowCancelCommand) Run(ctx context.Context, c *console.Console) err
 
 	failing := false
 	for _, id := range ids {
-		cancelled, err := workflows.Cancel(ctx, id, k.reason)
+		cancelled, err := workflow.Cancel(ctx, id, k.reason)
 		if err != nil {
 			return err
 		}

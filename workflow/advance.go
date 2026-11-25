@@ -248,21 +248,6 @@ func (d *definition) callFailed(ctx context.Context, input string, cause error) 
 	return nil
 }
 
-// Cancel cancels the run, as [Cancel] does.
-func (w *Workflows) Cancel(ctx context.Context, id RunID, reason string) (bool, error) {
-	cancelled, err := w.store.Cancel(ctx, id, reason, scope.Now(ctx))
-	if err != nil || !cancelled {
-		return false, err
-	}
-	record, _, err := w.store.Find(ctx, id)
-	if err != nil {
-		return true, err
-	}
-	emit(ctx, RunCancelled{RunID: id, Workflow: record.Workflow, Reason: reason})
-
-	return true, nil
-}
-
 // Retry continues a failed run from the step that failed, keeping the steps
 // it recorded before, and queues its next advance. It reports false when
 // the run doesn't exist, hasn't failed, or lost its data.
