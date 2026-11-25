@@ -296,7 +296,7 @@ The message stores the action's fields as JSON, and Slack limits how much data a
 
 The action runs in a queued job, so an error that `Handle` returns fails the job as other jobs fail. If a click names an action type that your options don't list, Laravel logs a warning and the click does nothing.
 
-An action may give its job the same [options](queues.md#retries-and-timeouts) as other jobs with a `JobOptions` method, such as its own queue and a few tries for a call that may fail:
+An action can configure its queued job with the same [options](queues.md#retries-and-timeouts) as other jobs by defining a `JobOptions` method, such as routing it to a dedicated queue with retries:
 
 ```go
 func (Refund) JobOptions() queue.Options {
