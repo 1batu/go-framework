@@ -136,16 +136,14 @@ func (c *Cache) Store() Store {
 // Get returns the key's value as a T. It reports false when the key has no
 // value. A value that doesn't decode as a T is an error.
 func (c *Cache) Get[T any](ctx context.Context, key string) (T, bool, error) {
-	var value T
 	raw, err := c.read(ctx, key)
 	if err != nil || raw == nil {
-		return value, false, err
+		var zero T
+		return zero, false, err
 	}
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return value, false, fmt.Errorf("cache: the value of %s isn't a %T: %w", key, value, err)
-	}
+	value, err := decode[T](key, raw)
 
-	return value, true, nil
+	return value, err == nil, err
 }
 
 // Many returns the values of the keys that have one, as Ts, by key. A key
@@ -165,9 +163,9 @@ func (c *Cache) Many[T any](ctx context.Context, keys ...string) (map[string]T, 
 		if raw == nil {
 			continue
 		}
-		var value T
-		if err := json.Unmarshal(raw, &value); err != nil {
-			return nil, fmt.Errorf("cache: the value of %s isn't a %T: %w", keys[i], value, err)
+		value, err := decode[T](keys[i], raw)
+		if err != nil {
+			return nil, err
 		}
 		values[keys[i]] = value
 	}
@@ -341,16 +339,8 @@ func (c *Cache) IncrementOrAdd(ctx context.Context, key string, by int64, ttl ti
 // When several requests miss at once, each of them calls fn. When the work
 // must happen once, take a [Cache.Lock].
 func (c *Cache) Remember[T any](ctx context.Context, key string, ttl time.Duration, fn func(ctx context.Context) (T, error)) (T, error) {
-	raw, err := c.read(ctx, key)
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	if raw != nil {
-		var value T
-		if json.Unmarshal(raw, &value) == nil {
-			return value, nil
-		}
+	if value, ok, err := c.decoded[T](ctx, key); err != nil || ok {
+		return value, err
 	}
 
 	value, err := fn(ctx)
@@ -381,13 +371,11 @@ func (c *Cache) Flexible[T any](ctx context.Context, key string, fresh, stale ti
 	}
 
 	if found {
-		raw, err := c.read(ctx, key)
+		value, ok, err := c.decoded[T](ctx, key)
 		if err != nil {
-			var zero T
-			return zero, err
+			return value, err
 		}
-		var value T
-		if raw != nil && json.Unmarshal(raw, &value) == nil {
+		if ok {
 			if scope.Now(ctx).Before(time.UnixMilli(created).Add(fresh)) {
 				return value, nil
 			}
@@ -475,6 +463,29 @@ func (c *Cache) Prune(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// decoded returns the key's value as a T, and reports false when the key
+// has no value or its value doesn't decode as a T, which [Cache.Remember]
+// and [Cache.Flexible] treat as missing.
+func (c *Cache) decoded[T any](ctx context.Context, key string) (T, bool, error) {
+	raw, err := c.read(ctx, key)
+	if err != nil || raw == nil {
+		var zero T
+		return zero, false, err
+	}
+	value, err := decode[T](key, raw)
+
+	return value, err == nil, nil
+}
+
+func decode[T any](key string, raw []byte) (T, error) {
+	var value T
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return value, fmt.Errorf("cache: the value of %s isn't a %T: %w", key, value, err)
+	}
+
+	return value, nil
 }
 
 func encode(key string, value any) ([]byte, error) {
