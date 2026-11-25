@@ -7,7 +7,6 @@ import (
 
 	"github.com/laravel/go-framework/cookie"
 	"github.com/laravel/go-framework/crypt"
-	"github.com/laravel/go-framework/internal/scope"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -22,20 +21,8 @@ type EncryptCookies struct {
 
 type encryptedCookiesKey struct{}
 
-// encrypting is what the middleware read from the application that a
-// request carries.
-type encrypting interface {
-	Encrypter() (*crypt.Encrypter, error)
-}
-
-// encrypterOf returns the encrypter of r's application. function names the
-// middleware that needed it, for the panic.
-func encrypterOf(r *web.Request, function string) (*crypt.Encrypter, error) {
-	return scope.Get[encrypting](r, function).Encrypter()
-}
-
 func (m EncryptCookies) Handle(r *web.Request, next web.Next) *web.Response {
-	encrypter, err := encrypterOf(r, "middleware.EncryptCookies")
+	encrypter, err := crypt.From(r)
 	if err != nil {
 		return web.Fail(err)
 	}

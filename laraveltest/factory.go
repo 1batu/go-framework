@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/date"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/factory"
@@ -126,7 +125,7 @@ func (c *Client) Faker() *factory.Faker {
 	name.Write([]byte(c.t.Name()))
 	ctx := c.app.Context(c.t.Context())
 	fake, loaded := fakers.LoadOrStore(c.t, &factory.Faker{
-		Hasher: hash.Hasher{Rounds: config.From(ctx).Hashing.Rounds},
+		Hasher: hash.From(ctx),
 		Seed:   name.Sum64(),
 		Clock:  func() time.Time { return date.Now(ctx) },
 	})

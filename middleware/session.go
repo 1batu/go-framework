@@ -107,7 +107,7 @@ func (m StartSession) driver(r *web.Request) (driver, error) {
 	if !cfg.Encrypt {
 		return &storeDriver{store: m.Store}, nil
 	}
-	encrypter, err := encrypterOf(r, "middleware.StartSession")
+	encrypter, err := crypt.From(r)
 	if err != nil {
 		return nil, err
 	}

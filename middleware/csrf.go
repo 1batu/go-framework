@@ -6,6 +6,7 @@ import (
 
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/cookie"
+	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/web"
 )
 
@@ -110,7 +111,7 @@ func csrfToken(r *web.Request) (string, error) {
 		return "", nil
 	}
 
-	encrypter, err := encrypterOf(r, "middleware.ValidateCSRFToken")
+	encrypter, err := crypt.From(r)
 	if err != nil {
 		return "", err
 	}

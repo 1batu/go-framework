@@ -406,7 +406,7 @@ When a test fails on a fake value, you want the next run to fail on that value a
 To make the same values outside a test, such as in a seeder that builds a demo database, give the factories a faker with a `Seed` of your own through `factory.WithFaker`:
 
 ```go
-ctx = factory.WithFaker(ctx, &factory.Faker{Hasher: hash.Hasher{Rounds: config.From(ctx).Hashing.Rounds}, Seed: 42})
+ctx = factory.WithFaker(ctx, &factory.Faker{Hasher: hash.From(ctx), Seed: 42})
 ```
 
 <a name="testing-with-factories"></a>
