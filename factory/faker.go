@@ -64,34 +64,59 @@ type Faker struct {
 	// clock, so a test that travels in time moves these values too.
 	Clock func() time.Time
 
-	mu   sync.Mutex
-	rand *rand.Rand
-	// unique holds the values that Unique gave out, by the method that made
-	// them.
-	unique   map[string]map[string]bool
+	// once makes source, which fakers from With share.
+	once   sync.Once
+	source *source
+
+	mu       sync.Mutex
 	password string
 }
 
-// generator returns the faker's random source, which the caller uses while
-// it holds f.mu.
-func (f *Faker) generator() *rand.Rand {
-	if f.rand == nil {
+// A source is the random values of a faker, and the values that its Unique
+// gave out, by the method that made them.
+type source struct {
+	mu     sync.Mutex
+	rand   *rand.Rand
+	unique map[string]map[string]bool
+}
+
+// With returns a faker that draws from f's random values and remembers the
+// values that f's Unique gave out, so the two never give out the same
+// unique value, but reads its time from clock and hashes its password with
+// hasher. A test that runs two applications gives each one a faker from
+// one seeded faker this way:
+//
+//	fake := base.With(func() time.Time { return date.Now(ctx) }, hash.Hasher{Rounds: 4})
+//
+// The new faker's Seed is f's.
+func (f *Faker) With(clock func() time.Time, hasher hash.Hasher) *Faker {
+	return &Faker{Hasher: hasher, Seed: f.Seed, Clock: clock, source: f.shared()}
+}
+
+// shared returns the faker's source, made from its Seed on first use.
+func (f *Faker) shared() *source {
+	f.once.Do(func() {
+		if f.source != nil {
+			return
+		}
 		seed := f.Seed
 		if seed == 0 {
 			seed = rand.Uint64()
 		}
-		f.rand = rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
-	}
+		f.source = &source{rand: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))}
+	})
 
-	return f.rand
+	return f.source
 }
 
-// draw calls value with the faker's random source, while it holds the lock.
+// draw calls value with the faker's random values, while it holds their
+// lock.
 func draw[T any](f *Faker, value func(r *rand.Rand) T) T {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	s := f.shared()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-	return value(f.generator())
+	return value(s.rand)
 }
 
 func pick[T any](r *rand.Rand, items []T) T {
@@ -229,12 +254,16 @@ func (f *Faker) Pick[T any](items ...T) T {
 
 // Past returns a time within d before [Faker.Now], to the second.
 func (f *Faker) Past(d time.Duration) time.Time {
-	return draw(f, func(r *rand.Rand) time.Time { return f.Now().Add(-randomSpan(r, d)) })
+	now := f.Now()
+
+	return draw(f, func(r *rand.Rand) time.Time { return now.Add(-randomSpan(r, d)) })
 }
 
 // Future returns a time within d after [Faker.Now], to the second.
 func (f *Faker) Future(d time.Duration) time.Time {
-	return draw(f, func(r *rand.Rand) time.Time { return f.Now().Add(randomSpan(r, d)) })
+	now := f.Now()
+
+	return draw(f, func(r *rand.Rand) time.Time { return now.Add(randomSpan(r, d)) })
 }
 
 // Between returns a time from start to end, including both, to the second,
@@ -416,7 +445,8 @@ func (f *Faker) Password() string {
 //
 //	Email: fake.Unique().Email(),
 //
-// It knows the values that this faker's Unique gave out, not the rows in
+// It knows the values that this faker's Unique gave out, and the Unique of
+// each faker that shares its values through [Faker.With], not the rows in
 // the table.
 func (f *Faker) Unique() Unique {
 	return Unique{f}
@@ -538,16 +568,17 @@ func (u Unique) text(method string, next func() string, vary func(value string, 
 
 // claim records value for method, and reports whether it's new.
 func (u Unique) claim(method, value string) bool {
-	u.f.mu.Lock()
-	defer u.f.mu.Unlock()
+	s := u.f.shared()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-	if u.f.unique == nil {
-		u.f.unique = map[string]map[string]bool{}
+	if s.unique == nil {
+		s.unique = map[string]map[string]bool{}
 	}
-	given := u.f.unique[method]
+	given := s.unique[method]
 	if given == nil {
 		given = map[string]bool{}
-		u.f.unique[method] = given
+		s.unique[method] = given
 	}
 	if given[value] {
 		return false
