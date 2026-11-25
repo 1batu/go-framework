@@ -607,3 +607,24 @@ func TestAPackagesErrorsApplyBeforeTheApplications(t *testing.T) {
 		t.Errorf("the report hooks ran %v, want %v for the one error that isn't ignored", reports, want)
 	}
 }
+
+func TestConfigureRunsBeforePackageRegister(t *testing.T) {
+	var seenName string
+	_, err := laravel.New(laravel.Options{
+		Config: config.Default(),
+		Configure: func(cfg *config.Config, _ *config.Env) {
+			cfg.App.Name = "ConfiguredApp"
+		},
+		Packages: []laravel.Package{
+			registerFunc(func(app *laravel.Registrar) {
+				seenName = app.Config().App.Name
+			}),
+		},
+	})
+	if err != nil {
+		t.Fatalf("New returned %v", err)
+	}
+	if seenName != "ConfiguredApp" {
+		t.Errorf("package Register saw App.Name = %q, want ConfiguredApp", seenName)
+	}
+}

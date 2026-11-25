@@ -368,3 +368,25 @@ func TestFilesWithIndexedKeysBindInIndexOrder(t *testing.T) {
 		webtest.File{Field: "attachments[2]", Name: "c.txt", Content: []byte("c")},
 	).AssertStatus(http.StatusUnprocessableEntity).AssertSee("The attachments field must not have more than 2 items.")
 }
+
+func TestValidateUsesFormFieldAsErrorBag(t *testing.T) {
+	var bag string
+	k := &web.Kernel{Handler: func(r *web.Request) *web.Response {
+		var form struct {
+			Name string `json:"name"`
+		}
+		err := r.Bind(&form)
+		if err != nil {
+			if invalid, ok := errors.AsType[*web.InputError](err); ok {
+				bag = invalid.Bag
+			}
+			return web.Fail(err)
+		}
+		return web.Text("ok")
+	}}
+	c := webtest.New(t, k)
+	c.PostJSON("/", map[string]any{"_form": "item-7", "name": 123}).AssertStatus(http.StatusUnprocessableEntity)
+	if bag != "item-7" {
+		t.Errorf("InputError.Bag = %q, want %q", bag, "item-7")
+	}
+}

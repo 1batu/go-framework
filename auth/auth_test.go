@@ -829,7 +829,7 @@ func TestAuthPagesNeedTheParametersTheirLinksFill(t *testing.T) {
 
 	for _, want := range []string{
 		"the route named password.reset is /reset-password, so password reset links can't fill its {token} parameter: give it a path such as /reset-password/{token}",
-		"the route named verification.verify is /email/verify/{id}, so verification links can't fill its {hash} parameter: give it a path such as /email/verify/{id}/{hash}",
+		"the route named verification.verify is /email/verify/{id}, so verification links can't fill its {hash} parameter: give it a path such as /verify-email/{id}/{hash}",
 	} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("New returned %v, want an error that says:\n%s", err, want)
@@ -941,4 +941,25 @@ func TestDatabaseSessionsRecordTheUserAndEndWithAPasswordChange(t *testing.T) {
 		t.Errorf("%d guest sessions are left, want the guest's", n)
 	}
 	laptop.Get("/whoami").AssertSee("Taylor")
+}
+
+func TestAuthorizeForChecksAnySubject(t *testing.T) {
+	type team struct{ ownerID int64 }
+	manage := func(tm *team) error {
+		if tm.ownerID == 1 {
+			return nil
+		}
+		return auth.Deny("only the owner can manage the team")
+	}
+
+	if err := auth.AuthorizeFor(&team{ownerID: 1}, manage); err != nil {
+		t.Fatalf("AuthorizeFor returned %v, want nil", err)
+	}
+	err := auth.AuthorizeFor(&team{ownerID: 2}, manage)
+	if web.StatusOf(err) != http.StatusForbidden {
+		t.Errorf("status = %d (%v), want 403", web.StatusOf(err), err)
+	}
+	if err := auth.AuthorizeFor((*team)(nil), manage); web.StatusOf(err) != http.StatusForbidden {
+		t.Errorf("nil subject status = %d (%v), want 403", web.StatusOf(err), err)
+	}
 }

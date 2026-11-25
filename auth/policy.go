@@ -128,6 +128,14 @@ func Allows[U any, A ~func(user *U) error](user *U, ability A) (bool, error) {
 	return allowed(decide(user, ability))
 }
 
+// AuthorizeFor returns nil when user may do what ability decides, and
+// otherwise the denial, which responds with a 403 and its message. Use it
+// for a user other than the logged-in one, or for another type that a
+// policy checks, such as a team. A nil user is a guest.
+func AuthorizeFor[U any, A ~func(user *U) error](user *U, ability A) error {
+	return decide(user, ability)
+}
+
 // decide runs the ability for user. A guest is denied unless the ability is
 // a GuestAbility.
 func decide[U any, A ~func(user *U) error](user *U, ability A) error {

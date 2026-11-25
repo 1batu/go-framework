@@ -69,6 +69,12 @@ func (m wrapped) Handle(r *Request, next Next) *Response {
 	if inner != nil {
 		res.cookies = inner.cookies
 		if inner.stream != nil {
+			// A stream writes directly to the connection after standard
+			// middleware returns, so drop any Content-Encoding the
+			// middleware added for a body it never encoded.
+			if inner.Header.Get("Content-Encoding") == "" {
+				res.Header.Del("Content-Encoding")
+			}
 			res.Status, res.Body, res.stream = inner.Status, nil, inner.stream
 		}
 	}

@@ -231,6 +231,29 @@ func (n *Notifier) Queue[N any](ctx context.Context, notification Notification[N
 	return nil
 }
 
+// SendAll delivers notification to each element of a slice when the
+// notification's Messages method takes a pointer, such as a slice of models
+// returned by a query.
+func (n *Notifier) SendAll[N any](ctx context.Context, notification Notification[*N], notifiables []N) error {
+	return n.Send(ctx, notification, pointers(notifiables)...)
+}
+
+// QueueAll queues notification for each element of a slice when the
+// notification's Messages method takes a pointer, such as a slice of models
+// returned by a query.
+func (n *Notifier) QueueAll[N any](ctx context.Context, notification Notification[*N], notifiables []N) error {
+	return n.Queue(ctx, notification, pointers(notifiables)...)
+}
+
+func pointers[N any](items []N) []*N {
+	ptrs := make([]*N, len(items))
+	for i := range items {
+		ptrs[i] = &items[i]
+	}
+
+	return ptrs
+}
+
 func prepareAll[N any](ctx context.Context, n *app, notification Notification[N], notifiables []N) ([]Sent, error) {
 	var outgoing []Sent
 	for _, notifiable := range notifiables {

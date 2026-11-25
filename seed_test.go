@@ -12,6 +12,7 @@ import (
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/db/sqlite"
+	"github.com/laravel/go-framework/event"
 )
 
 // seeded replaces the time db:seed prints after each seeder with <time>.
@@ -261,4 +262,50 @@ func TestACalledSeederRunsOnceInEachRun(t *testing.T) {
 		}
 	}()
 	_ = CallSeeder(ctx, "admins")
+}
+
+func TestSeederWithoutEventsMutesEvents(t *testing.T) {
+	var fired int
+	type seededEvent struct{}
+	app, err := New(Options{
+		Config: config.Default(),
+		Listeners: []Listener{
+			Listen(func(context.Context, seededEvent) error {
+				fired++
+				return nil
+			}),
+		},
+		Seeders: []Seeder{
+			{
+				Name:          "quiet",
+				WithoutEvents: true,
+				Run: func(ctx context.Context) error {
+					return event.Dispatch(ctx, seededEvent{})
+				},
+			},
+			{
+				Name: "loud",
+				Run: func(ctx context.Context) error {
+					return event.Dispatch(ctx, seededEvent{})
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("New returned %v", err)
+	}
+	defer app.Close()
+
+	if err := app.Seed(app.Context(t.Context()), "quiet"); err != nil {
+		t.Fatalf("Seed(quiet) returned %v", err)
+	}
+	if fired != 0 {
+		t.Errorf("WithoutEvents seeder fired %d events, want 0", fired)
+	}
+	if err := app.Seed(app.Context(t.Context()), "loud"); err != nil {
+		t.Fatalf("Seed(loud) returned %v", err)
+	}
+	if fired != 1 {
+		t.Errorf("normal seeder fired %d events, want 1", fired)
+	}
 }

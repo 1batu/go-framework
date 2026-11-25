@@ -621,3 +621,26 @@ func TestTickRunsATickInTheClientsTransaction(t *testing.T) {
 		}
 	})
 }
+
+func TestRefreshDatabaseMigrationsCanReadConfigFromContext(t *testing.T) {
+	var appName string
+	cfg := config.Default()
+	cfg.Database.URL = "sqlite::memory:"
+	options := laravel.Options{
+		Config:  cfg,
+		Drivers: []db.Driver{sqlite.Driver},
+		Migrations: []db.Migration{
+			{
+				Name: "001_read_config",
+				Run: func(ctx context.Context) error {
+					appName = config.From(ctx).App.Name
+					return nil
+				},
+			},
+		},
+	}
+	laraveltest.New(t, options, laraveltest.RefreshDatabase)
+	if appName == "" {
+		t.Error("migration did not receive config from ctx")
+	}
+}

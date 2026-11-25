@@ -15,7 +15,7 @@ var pages = []struct {
 	params               []string
 }{
 	{"password.reset", "password reset links", "/reset-password/{token}", []string{"token"}},
-	{"verification.verify", "verification links", "/email/verify/{id}/{hash}", []string{"id", "hash"}},
+	{"verification.verify", "verification links", "/verify-email/{id}/{hash}", []string{"id", "hash"}},
 }
 
 // CheckPages returns an error for each page route that lacks a parameter

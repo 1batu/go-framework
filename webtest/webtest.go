@@ -252,6 +252,21 @@ func (c *Client) PatchJSON(path string, body any) *Response {
 	return c.json(http.MethodPatch, path, body)
 }
 
+// PostBody sends raw bytes with contentType in a POST request.
+func (c *Client) PostBody(path, contentType string, body []byte) *Response {
+	return c.send(http.MethodPost, path, contentType, bytes.NewReader(body))
+}
+
+// PutBody sends raw bytes with contentType in a PUT request.
+func (c *Client) PutBody(path, contentType string, body []byte) *Response {
+	return c.send(http.MethodPut, path, contentType, bytes.NewReader(body))
+}
+
+// PatchBody sends raw bytes with contentType in a PATCH request.
+func (c *Client) PatchBody(path, contentType string, body []byte) *Response {
+	return c.send(http.MethodPatch, path, contentType, bytes.NewReader(body))
+}
+
 // GetJSON sends a GET request that asks for JSON back.
 func (c *Client) GetJSON(path string) *Response {
 	return c.WithHeader("Accept", "application/json").Get(path)

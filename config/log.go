@@ -10,11 +10,15 @@ import (
 
 // Log holds the logger's settings.
 type Log struct {
-	// Level is the lowest level that is logged, unless a channel has a
-	// level of its own, from LOG_LEVEL: debug, info, warning, or error. It
-	// also accepts warn for warning, notice for info, and critical, alert,
-	// and emergency for error.
+	// Level is the lowest level that is logged, unless a channel or package
+	// has a level of its own, from LOG_LEVEL: debug, info, warning, or
+	// error. It also accepts warn for warning, notice for info, and
+	// critical, alert, and emergency for error.
 	Level slog.Level
+	// Levels overrides Level for named packages, such as "sms" or
+	// "app/orders", from comma-separated entries in LOG_LEVEL like
+	// "info,sms=debug".
+	Levels map[string]slog.Level
 	// Format is text or json, unless a channel has a format of its own,
 	// from LOG_FORMAT.
 	Format string
@@ -54,12 +58,60 @@ func logFromEnv(env *Env) Log {
 		channels[i].Format = Value(env, prefix+"_FORMAT", "", parseLogFormat)
 	}
 
+	levelSpec := Value(env, "LOG_LEVEL", parsedLevels{base: slog.LevelInfo}, parseLogLevels)
+
 	return Log{
-		Level:    Value(env, "LOG_LEVEL", slog.LevelInfo, parseLevel),
+		Level:    levelSpec.base,
+		Levels:   levelSpec.packages,
 		Format:   Value(env, "LOG_FORMAT", "text", parseLogFormat),
 		Channels: channels,
 		Days:     Value(env, "LOG_DAILY_DAYS", 14, parseCount),
 	}
+}
+
+type parsedLevels struct {
+	base     slog.Level
+	packages map[string]slog.Level
+}
+
+func parseLogLevels(value string) (parsedLevels, error) {
+	out := parsedLevels{base: slog.LevelInfo}
+	var baseSet bool
+	for part := range strings.SplitSeq(value, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if pkg, lvl, ok := strings.Cut(part, "="); ok {
+			pkg = strings.TrimSpace(pkg)
+			if pkg == "" {
+				return parsedLevels{}, errors.New("isn't a log level: debug, info, warning, or error")
+			}
+			parsed, err := parseLevel(strings.TrimSpace(lvl))
+			if err != nil {
+				return parsedLevels{}, err
+			}
+			if out.packages == nil {
+				out.packages = map[string]slog.Level{}
+			}
+			out.packages[pkg] = parsed
+			continue
+		}
+		if baseSet {
+			return parsedLevels{}, errors.New("isn't a log level: debug, info, warning, or error")
+		}
+		parsed, err := parseLevel(part)
+		if err != nil {
+			return parsedLevels{}, err
+		}
+		out.base = parsed
+		baseSet = true
+	}
+	if !baseSet && len(out.packages) == 0 {
+		return parsedLevels{}, errors.New("isn't a log level: debug, info, warning, or error")
+	}
+
+	return out, nil
 }
 
 var errChannels = errors.New("isn't a list of the log channels stderr, stdout, and daily")

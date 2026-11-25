@@ -204,6 +204,11 @@ func (r *Request) check(bag string, dst any, validator func() (validation.Valida
 	if len(failed) == 0 {
 		return nil
 	}
+	if bag == "" {
+		if form, ok := in.data["_form"].(string); ok {
+			bag = form
+		}
+	}
 
 	return &InputError{Fields: failed, Bag: bag}
 }

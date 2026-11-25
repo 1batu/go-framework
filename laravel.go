@@ -167,6 +167,10 @@ type Options struct {
 	// cache.Named may name one, and one with the name of a built-in store,
 	// such as redis, replaces it.
 	CacheStores map[string]cache.Store
+	// SessionStores are the application's own session stores, by name, such
+	// as a Memcached store. SESSION_DRIVER may name one, and one with the
+	// name of a built-in driver, such as file, replaces it.
+	SessionStores map[string]session.Store
 	// Migrations are the application's migrations, which the migrate
 	// commands run. The skeleton lists them in database/migrations.
 	Migrations []db.Migration
@@ -372,7 +376,10 @@ func New(options Options) (*App, error) {
 	appCache, cacheErr := cacheStore(cfg, cacheConn, redisConnections, cacheStores, options.Cache)
 	namedCache := namedCaches(cfg, cacheConn, redisConnections, cacheStores, appCache)
 	sessionConn, sessionConnErr := storeConnection(conn, connections, "SESSION_CONNECTION", cfg.Session.Connection)
-	m, sessionsErr := newMiddleware(cfg, sessionConn, redisConnections, packages.sessionStores, packages.middleware, options.Middleware)
+	sessionStores := map[string]session.Store{}
+	maps.Copy(sessionStores, packages.sessionStores)
+	maps.Copy(sessionStores, options.SessionStores)
+	m, sessionsErr := newMiddleware(cfg, sessionConn, redisConnections, sessionStores, packages.middleware, options.Middleware)
 	featureConn, featureConnErr := storeConnection(conn, connections, "DB_FEATURE_CONNECTION", cfg.Features.Connection)
 	appFeatures, featuresErr := newFeatures(cfg, featureConn, slices.Concat(packages.features, options.Features), packages.featureStores, options.FeatureStore)
 	disks, storageErr := storage.New(cfg.Filesystems, cfg.App.BasePath, logger)
@@ -733,10 +740,10 @@ func prepare(options Options, root string) (*config.Config, *config.Env, *Regist
 		own.App.BasePath = filepath.Join(root, own.App.BasePath)
 	}
 
-	packages, packagesErr := register(options.Packages, env, &own)
 	if options.Configure != nil {
 		options.Configure(&own, env)
 	}
+	packages, packagesErr := register(options.Packages, env, &own)
 	var envErr error
 	if env != nil {
 		envErr = env.Err()

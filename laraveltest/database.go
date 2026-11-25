@@ -18,6 +18,7 @@ import (
 	laravel "github.com/laravel/go-framework"
 	"github.com/laravel/go-framework/config"
 	"github.com/laravel/go-framework/db"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // RefreshDatabase gives the client a database that the application's
@@ -175,7 +176,7 @@ func refresh(t testing.TB, options *laravel.Options, seeds *seeding) (seededOnce
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	if sqlite {
-		if _, err := (db.Migrator{DB: conn, Migrations: migrations}).Migrate(context.Background()); err != nil {
+		if _, err := (db.Migrator{DB: conn, Migrations: migrations}).Migrate(migrationContext(options.Config, conn)); err != nil {
 			t.Fatalf("laraveltest: migrating the test database: %v", err)
 		}
 	}
@@ -285,8 +286,26 @@ func migrateOnce(databaseURL string, options *laravel.Options) error {
 			return
 		}
 		defer conn.Close()
-		s.err = migrate(context.Background(), db.Migrator{DB: conn, Migrations: options.Migrations}, databaseURL, options.Drivers)
+		s.err = migrate(migrationContext(options.Config, conn), db.Migrator{DB: conn, Migrations: options.Migrations}, databaseURL, options.Drivers)
 	}).err
+}
+
+// migrationScope lets migrations run by laraveltest read config.From(ctx)
+// and db.From(ctx) before the full application is built.
+type migrationScope struct {
+	cfg *config.Config
+	db  *db.DB
+}
+
+func (s migrationScope) Config() *config.Config { return s.cfg }
+func (s migrationScope) DB() *db.DB             { return s.db }
+
+func migrationContext(cfg *config.Config, conn *db.DB) context.Context {
+	if cfg == nil {
+		cfg = config.Default()
+	}
+
+	return scope.With(context.Background(), migrationScope{cfg: cfg, db: conn})
 }
 
 // migrate runs the pending migrations, creating the database first when it
@@ -485,7 +504,7 @@ func rebuild(ctx context.Context, copyURL string, options *laravel.Options, seed
 	}
 	defer conn.Close()
 
-	if _, err := (db.Migrator{DB: conn, Migrations: options.Migrations}).Fresh(ctx); err != nil {
+	if _, err := (db.Migrator{DB: conn, Migrations: options.Migrations}).Fresh(migrationContext(options.Config, conn)); err != nil {
 		return err
 	}
 	if seeds.once != nil {
