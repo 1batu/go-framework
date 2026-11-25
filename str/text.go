@@ -259,10 +259,11 @@ func Excerpt(s, phrase string, radius int) (string, bool) {
 	if !found {
 		return "", false
 	}
+	radius = max(radius, 0)
 
 	before := []rune(strings.TrimLeftFunc(s[:start], unicode.IsSpace))
 	kept := strings.TrimLeftFunc(string(before[max(len(before)-radius, 0):]), unicode.IsSpace)
-	if radius <= 0 {
+	if radius == 0 {
 		kept = ""
 	}
 	if kept != string(before) {
@@ -270,7 +271,7 @@ func Excerpt(s, phrase string, radius int) (string, bool) {
 	}
 
 	after := []rune(strings.TrimRightFunc(s[end:], unicode.IsSpace))
-	tail := strings.TrimRightFunc(string(after[:min(max(radius, 0), len(after))]), unicode.IsSpace)
+	tail := strings.TrimRightFunc(string(after[:min(radius, len(after))]), unicode.IsSpace)
 	if tail != string(after) {
 		tail += "..."
 	}
