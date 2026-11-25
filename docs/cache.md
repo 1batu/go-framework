@@ -129,7 +129,7 @@ laravel cache:prune database
 <a name="the-redis-store"></a>
 ### The Redis store
 
-The `redis` store keeps cached values on the `cache` [Redis connection](redis.md#connections), which uses database 1 unless you set `REDIS_CACHE_DB`, and keeps locks on the `default` connection. It also works with Valkey, including managed Valkey on [Laravel Cloud](https://laravel.com/cloud). Once your Redis connections are configured, select the `redis` store in your `.env` file:
+The `redis` store keeps cached values on the `cache` [Redis connection](redis.md#configuration), which uses database 1 unless you set `REDIS_CACHE_DB`, and keeps locks on the `default` connection. It also works with Valkey, including managed Valkey on [Laravel Cloud](https://laravel.com/cloud). Once your Redis connections are configured, select the `redis` store in your `.env` file:
 
 ```ini
 CACHE_STORE=redis

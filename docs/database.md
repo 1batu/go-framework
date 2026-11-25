@@ -399,7 +399,7 @@ if err != nil {
 id, err := result.LastInsertId()
 ```
 
-To get whole rows back from an insert, update, or delete, including the defaults and keys the database filled in, use the query builder's [returning writes](queries.md#returning-the-rows-a-write-changes).
+To get whole rows back from an insert, update, or delete, including the defaults and keys the database filled in, use the query builder's `InsertReturning`, `UpdateReturning`, or `DeleteReturning` methods (supported on PostgreSQL, SQLite, and, for inserts and deletes, MariaDB).
 
 <a name="json-columns-and-types-of-your-own"></a>
 ### JSON columns and types of your own
@@ -686,7 +686,7 @@ func Transfer(ctx context.Context, from, to, amount int64) error {
 
 `Transaction` returns the function's error as it is, so a `*db.NotFoundError` inside still responds with a `404`, and `errors.Is` still matches your own errors. To run a transaction on a named connection, pass `Transaction` the context that [`db.Connection`](#using-more-than-one-database) returns.
 
-Inside the function, everything that runs with its context joins the transaction: raw queries, the [query builder](queries.md), [model](models.md) writes and their hooks, [factories](factories.md), and any function of yours that you pass the context to. Writes to the [database cache store](cache.md#the-database-store) join it too, when the cache lives on the same database.
+Inside the function, everything that runs with its context joins the transaction: raw queries, the [query builder](queries.md), [model](models.md) writes and their hooks, [factories](factories.md), the [`Unique` and `Exists`](validation.md#database-records) validation rules, and any function of yours that you pass the context to. Writes to the [database cache store](cache.md#the-database-store) join it too, when the cache lives on the same database.
 
 Calling `db.Transaction` with a context that's already in a transaction creates a savepoint. When the inner function fails, only its writes roll back, and the outer transaction carries on. So a function such as `accounts.Transfer` may wrap its own writes in `db.Transaction`, and it works the same whether or not its caller is in a transaction.
 
@@ -876,7 +876,7 @@ ctx = conn.Context(ctx)
 unpaid, err := db.Table("invoices").Where("paid", "=", false).Count(ctx)
 ```
 
-A `*db.DB` is a pool of connections, and `db.Open` doesn't connect until the first query. Open each customer's database once, such as in a map that one of your [services](structure.md#the-services-directory) keeps behind a mutex, and reuse it, because opening one for each request would leave its connections open. Call `Close` on a `*db.DB` you no longer need to close its pool.
+A `*db.DB` is a pool of connections, and `db.Open` doesn't connect until the first query. Open each customer's database once, such as in a map that one of your [services](structure.md#services-and-settings) keeps behind a mutex, and reuse it, because opening one for each request would leave its connections open. Call `Close` on a `*db.DB` you no longer need to close its pool.
 
 <a name="read-and-write-connections"></a>
 ## Read and write connections

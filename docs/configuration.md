@@ -88,7 +88,7 @@ Each part of the framework has a section of `config.Config`, and each of its fie
 | `Log.Channels` | `LOG_CHANNEL` | `stderr` | Where Laravel writes [log lines](logging.md#channels): `stderr`, `stdout`, `daily`, or a comma-separated list of them. |
 | `Mail.Mailer` | `MAIL_MAILER` | `log` | The [mailer](mail.md#mailers) that sends your email. |
 | `Queue.Default` | `QUEUE_CONNECTION` | `database` when `DATABASE_URL` is set, otherwise `sync` | The connection that Laravel pushes [jobs](queues.md#connections-and-queues) to. |
-| `Redis.Connections["default"]` | `REDIS_URL` | `redis://127.0.0.1:6379` | The [Redis connection](redis.md#connections) that your code, sessions, and queues use. |
+| `Redis.Connections["default"]` | `REDIS_URL` | `redis://127.0.0.1:6379` | The [Redis connection](redis.md#configuration) that your code, sessions, and queues use. |
 | `Inertia.SSR` | `INERTIA_SSR` | `false` | Whether Inertia pages [render on the server](inertia.md#server-side-rendering) first. |
 
 The `config` package's documentation lists every field with the variable it reads, and each feature's guide covers its own settings.
@@ -191,7 +191,7 @@ Every request shares the same `config.Config`, so treat it as read-only once you
 
 When your application calls a third-party service such as Stripe, it needs the service's key, and perhaps settings of its own, such as how long to wait for a response. Read those settings from the same environment Laravel reads, so they come from `.env` on your machine and from the process's environment on your servers.
 
-Laravel passes that environment to `services.New`, the function in `services/services.go` that builds your application's [services](structure.md#the-services-directory). Read each setting where you build the service that uses it. To add Stripe, add a field to `Services` and set it from the environment:
+Laravel passes that environment to `services.New`, the function in `services/services.go` that builds your application's [services](structure.md#services-and-settings). Read each setting where you build the service that uses it. To add Stripe, add a field to `Services` and set it from the environment:
 
 ```go
 // services/services.go

@@ -9,7 +9,6 @@
     - [Sharing data with all views](#sharing-data-with-all-views)
     - [Passing markup](#passing-markup)
 - [Rendering fragments](#rendering-fragments)
-- [Error pages](#error-pages)
 - [Reloading and deploying views](#reloading-and-deploying-views)
 - [Views from packages](#views-from-packages)
 - [Testing views](#testing-views)
@@ -331,21 +330,6 @@ func Store(r *web.Request) *web.Response {
 ```
 
 Because the handler doesn't redirect, Laravel flashes no old input. Pass what the user typed to the view yourself, as this handler does with `form.Title`, and the view gives it to `old` as the default value. By default, htmx doesn't swap in a `422` response, so [configure it to](https://htmx.org/docs/#response-handling).
-
-<a name="error-pages"></a>
-## Error pages
-
-To show your own page for an error, add a view named after its status in `resources/views/errors`, such as `errors/404.html`. You may also add `errors/4xx.html` and `errors/5xx.html` for any status without a view of its own. Each view receives a `web.ErrorPage` with the `Status`, its `Title`, such as "Not Found", and the `Message` for the visitor:
-
-```html
-<!-- resources/views/errors/4xx.html -->
-
-{{template "layout" .}}
-
-{{define "content"}}<h1>{{.Status}}: {{.Message}}</h1>{{end}}
-```
-
-If a status has no view, or its view fails to render, Laravel shows its built-in error page. A request that expects JSON still receives JSON, and in debug mode a server error still shows Laravel's debug page. If your application uses Inertia, its [error page](inertia.md#error-pages) takes the place of these views on the routes that run `inertia.Middleware`.
 
 <a name="reloading-and-deploying-views"></a>
 ## Reloading and deploying views

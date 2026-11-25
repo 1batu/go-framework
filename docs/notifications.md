@@ -10,7 +10,7 @@
     - [Queueing notifications](#queueing-notifications)
     - [On-demand notifications](#on-demand-notifications)
 - [Choosing channels for each notifiable](#choosing-channels)
-- [Package channels](#channels-of-your-own)
+- [Package channels](#package-channels)
     - [Sending through a package channel](#sending-through-a-package-channel)
     - [Writing a channel](#writing-a-channel)
 - [Testing](#testing)
@@ -20,7 +20,7 @@
 
 When a customer pays an invoice, you might email them, send a text message, and post the payment to their team's Slack channel. A notification describes that event once and builds a message for each channel, and Laravel delivers those messages to every user or team you specify.
 
-Laravel delivers notifications over email, SMS, Slack, and [package channels](#channels-of-your-own) such as Discord. Email uses [mail](mail.md) and text messages use [SMS](sms.md). Both channels use the configuration and queues from those guides, so configure each channel you plan to use first.
+Laravel delivers notifications over email, SMS, Slack, and [package channels](#package-channels) such as Discord. Email uses [mail](mail.md) and text messages use [SMS](sms.md). Both channels use the configuration and queues from those guides, so configure each channel you plan to use first.
 
 Keep notifications short and informational. To send one email with its own layout and attachments, such as an order receipt, send a [mailable](mail.md) directly.
 
@@ -276,7 +276,7 @@ func (n InvoicePaid) Messages(user *models.User) (notification.Messages, error) 
 
 In this example, every user gets the email, and only users who turned on text alerts get a text, and only for invoices of $100 or more.
 
-<a name="channels-of-your-own"></a>
+<a name="package-channels"></a>
 ## Package channels
 
 Your users may want notifications where Laravel has no channel, such as Discord. A package can add that channel, and your notifications build its messages next to their email and text messages.

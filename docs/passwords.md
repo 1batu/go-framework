@@ -44,8 +44,6 @@ Name the reset form's route `password.reset`, because the links in reset emails 
 ```go
 import (
 	"github.com/laravel/go-framework/auth"
-	"github.com/laravel/go-framework/middleware"
-	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/routing"
 
 	"app/handlers/passwords"
@@ -53,14 +51,11 @@ import (
 
 route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
 	route.Get("/forgot-password", passwords.ShowForgotPassword)
-	route.Post("/forgot-password", passwords.SendResetLink).
-		Middleware(middleware.Throttle{Limit: rate.PerMinute(6)})
+	route.Post("/forgot-password", passwords.SendResetLink)
 	route.Get("/reset-password/{token}", passwords.ShowResetPassword).Name("password.reset")
 	route.Post("/reset-password", passwords.ResetPassword)
 })
 ```
-
-Laravel ignores repeat requests for the same user, but without the throttle on `POST /forgot-password`, one client could send reset emails to thousands of addresses.
 
 <a name="sending-reset-links"></a>
 ## Sending reset links

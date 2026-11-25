@@ -40,7 +40,7 @@ Whether your application is serving requests or running a test, Laravel puts it 
 3. **Your application registers.** Laravel builds its [default middleware](middleware.md#laravels-default-middleware), lets your packages change the lists, and then passes them to your `Middleware` function, so your changes come last. Your route files in `routes/` run after your packages' routes. Laravel also prepares the [database](database.md), cache, sessions, and queue that your configuration describes, though it doesn't connect to the database until the first query.
 4. **Laravel checks the result.** A mistake such as an invalid environment variable or two routes that answer the same request stops the application. Laravel lists every problem at once, and `laravel.Run` prints them and exits before your application accepts a single request.
 
-Finally, Laravel calls `services.New`, which builds your application's own [services](structure.md#the-services-directory), such as the clients for the APIs it calls. It builds them once, and every request, job, and command shares them from then on.
+Finally, Laravel calls `services.New`, which builds your application's own [services](structure.md#services-and-settings), such as the clients for the APIs it calls. It builds them once, and every request, job, and command shares them from then on.
 
 Laravel keeps none of the application's state in global variables. Instead, it puts the application in the [context](context.md) of each request, job, and command it runs. That's why each of your tests may build an application of its own, with its own routes, sessions, and configuration, and run in parallel with the others.
 
@@ -57,7 +57,7 @@ With no command name, `laravel.Run` runs `serve`, which serves your application 
 <a name="the-kernel"></a>
 ### The kernel
 
-Every request first enters Laravel's HTTP kernel. Go's HTTP server calls your application with a standard `*http.Request`, and the kernel wraps it in a [`web.Request`](requests.md). The kernel reads the visitor's address and scheme from the `X-Forwarded-*` headers only when the request came through a [trusted proxy](middleware.md#trusting-proxies). It gives the request a [request ID](logging.md#request-ids) for your logs, and drops a trailing slash from the path, so `/users/` reaches the route for `/users`. It also puts the application in the request's [context](context.md#the-application), so the code you pass `r` to reaches your configuration, database, and services.
+Every request first enters Laravel's HTTP kernel. Go's HTTP server calls your application with a standard `*http.Request`, and the kernel wraps it in a [`web.Request`](requests.md). The kernel reads the visitor's address and scheme from the `X-Forwarded-*` headers only when the request came through a [trusted proxy](middleware.md#trusting-proxies). It gives the request a [request ID](logging.md#request-ids) for your logs, and drops a trailing slash from the path, so `/users/` reaches the route for `/users`. It also puts the application in the request's [context](context.md#where-each-context-comes-from), so the code you pass `r` to reaches your configuration, database, and services.
 
 If your application has a [health route](routing.md#the-health-route), such as `/up`, the kernel answers it at this point, before any middleware runs.
 
@@ -89,17 +89,7 @@ Once the outermost middleware returns, the kernel writes the response. The sessi
 <a name="shutting-down"></a>
 ## Shutting down
 
-A deploy replaces your running application, and the visitors in the middle of a request shouldn't notice. When the process receives `SIGTERM`, or you press Ctrl+C, the server stops accepting new connections, closes its [event streams](responses.md#event-streams) so browsers reconnect to the new server, and waits for the requests in progress to finish.
-
-The server waits up to 20 seconds. To change that limit, set `SERVER_SHUTDOWN_TIMEOUT` to a number of seconds a little below the time your platform waits before it kills the process:
-
-```ini
-SERVER_SHUTDOWN_TIMEOUT=30
-```
-
-Within the same limit, the server stops starting new runs of your [ticks](scheduling.md#ticks), and waits for the ticks and [background work](context.md#background-work) already running. Then it runs each tick marked `RunOnShutdown` one last time, so the tick can save what the requests left in memory, such as view counts it hasn't written yet.
-
-If a request is still running at the deadline, Laravel [cancels its context](context.md#when-a-request-ends) and answers with a `503`, then cancels the contexts of any background work and ticks still running. Pressing Ctrl+C a second time ends the process at once.
+When the server receives `SIGTERM`, or you press Ctrl+C, it stops accepting new connections, closes open [event streams](responses.md#event-streams), and waits up to `SERVER_SHUTDOWN_TIMEOUT` (20 seconds by default) for requests, [ticks](tasks.md#ticks), and [background work](context.md#background-work) to finish before running ticks marked `RunOnShutdown`. To learn more, check out the deployment guide's section on [stopping gracefully](deployment.md#stopping-gracefully).
 
 <a name="where-your-startup-code-goes"></a>
 ## Where your startup code goes

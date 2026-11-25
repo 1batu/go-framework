@@ -24,7 +24,6 @@
     - [Upserts](#upserts)
 - [Updates](#updates)
 - [Deletes](#deletes)
-- [Returning the rows a write changes](#returning-the-rows-a-write-changes)
 - [Connections and transactions](#connections-and-transactions)
     - [Pessimistic locking](#pessimistic-locking)
 - [Debugging](#debugging)
@@ -903,24 +902,6 @@ err = db.Table("sessions").Truncate(ctx)
 ```
 
 On PostgreSQL and MySQL, `Truncate` fails on a table that another table's foreign key refers to, so empty such a table with `Delete` instead.
-
-<a name="returning-the-rows-a-write-changes"></a>
-## Returning the rows a write changes
-
-After a write, you'll sometimes need the rows as the database stored them, with their defaults and generated keys, such as to return a new post as JSON. `InsertReturning`, `UpdateReturning`, and `DeleteReturning` run the write and scan the rows it changed in one statement. Pass a pointer to a struct for the first row, or to a slice for every row. They scan every column unless you name the columns with `Select`:
-
-```go
-var post Post
-err := db.Table("posts").InsertReturning(ctx, &post, db.Values{"title": "Hello", "user_id": 42})
-
-var archived []int64
-err = db.Table("posts").
-	Select("id").
-	Where("votes", "<", 10).
-	UpdateReturning(ctx, &archived, db.Values{"archived": true})
-```
-
-PostgreSQL and SQLite support all three. MariaDB supports `InsertReturning` and `DeleteReturning`, and MySQL supports none of them, so on MySQL run the write, then read the rows.
 
 <a name="connections-and-transactions"></a>
 ## Connections and transactions

@@ -78,7 +78,7 @@ route.Get("/status", status.Show).Without(middleware.Throttle{})
 
 A throttle keeps a separate count for each client. For a logged-in user, Laravel counts by the user's ID, so all of the user's requests share one limit across devices and IP addresses. For a guest, Laravel counts by IP address, as your [trusted proxies](middleware.md#trusting-proxies) report it.
 
-Laravel finds the logged-in user from the session, or from a [request guard](authentication.md#authenticating-requests-without-a-session) such as an `apitokens.User` guard that reads API tokens. Because a request guard logs the user in inside `auth.Via`, put the throttle after `auth.Via`, so the throttle can identify the user rather than falling back to their IP address:
+Laravel finds the logged-in user from the session, or from a [request guard](authentication.md#stateless-authentication) such as an `apitokens.User` guard that reads API tokens. Because a request guard logs the user in inside `auth.Via`, put the throttle after `auth.Via`, so the throttle can identify the user rather than falling back to their IP address:
 
 ```go
 import "github.com/laravel/go-framework/auth"

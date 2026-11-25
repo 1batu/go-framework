@@ -178,7 +178,7 @@ Work running outside an HTTP request is tagged too. Every line logged with a [co
 time=2026-11-10T04:00:00.112Z level=INFO msg="Generating the monthly report." command=reports:generate
 ```
 
-[Long-running commands](console.md#long-running-commands) such as `serve`, `schedule:work`, and `queue:work` don't tag their lines with their own name. Instead, each individual request, [scheduled task](scheduling.md), [tick](scheduling.md#ticks), or [queued job](queues.md) they run tags its own lines: a scheduled task records its name as `task`, a tick records its name as `tick`, and a job records its name and ID as `job` and `job_id`.
+[Long-running commands](console.md#long-running-commands) such as `serve`, `schedule:work`, and `queue:work` don't tag their lines with their own name. Instead, each individual request, [scheduled task](scheduling.md), [tick](tasks.md#ticks), or [queued job](queues.md) they run tags its own lines: a scheduled task records its name as `task`, a tick records its name as `tick`, and a job records its name and ID as `job` and `job_id`.
 
 <a name="adding-context"></a>
 ### Adding context
@@ -208,7 +208,7 @@ The value reaches the lines of the code the request calls, the errors the reques
 time=2026-11-10T03:53:15.478Z level=INFO msg="Order placed." order=1042 total=4999 request_id=ab42b08da41e7b2ddd21a1bf552b06d7 tenant=acme
 ```
 
-Laravel writes the line for each finished request with the context the request started with, so that line carries the request's ID but not a value that a middleware adds. To store a value without writing it to your logs, use [`log.WithHidden`](context.md#hidden-values) instead. To learn more, check out the context guide's section on [values for log lines and jobs](context.md#values-for-log-lines-and-jobs).
+Laravel writes the line for each finished request with the context the request started with, so that line carries the request's ID but not a value that a middleware adds. To store a value without writing it to your logs, use [`log.WithHidden`](context.md#hidden-values) instead. To learn more, check out the context guide's section on [values for log lines and jobs](context.md#adding-to-the-context).
 
 <a name="errors-and-panics"></a>
 ## Errors and panics

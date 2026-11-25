@@ -1,7 +1,7 @@
 # Redis
 
 - [Introduction](#introduction)
-- [Configuration](#connections)
+- [Configuration](#configuration)
     - [Clusters](#clusters)
 - [Running commands](#running-commands)
     - [Choosing a connection](#choosing-a-connection)
@@ -20,7 +20,7 @@
 
 The client runs every Redis command, pipeline, script, and subscription. The same connections also let the [cache](cache.md#the-redis-store), [sessions](session.md#redis-sessions), and [queues](queues.md#redis) store their data in Redis.
 
-<a name="connections"></a>
+<a name="configuration"></a>
 ## Configuration
 
 Your application's Redis settings live in `cfg.Redis.Connections`, which also works with Valkey, including managed Laravel Valkey on [Laravel Cloud](https://laravel.com/cloud). New applications have two connections: `default`, which most code uses, and `cache`, which the cache store uses. Both read the same environment variables, with defaults preconfigured for a local Redis server:

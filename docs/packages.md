@@ -100,12 +100,12 @@ Inside `Register`, the `*laravel.Registrar` has a method for each of the options
 | `Commands` | [Console commands](#commands) | `Commands` |
 | `Jobs`, `Schedule` | [Queued jobs and scheduled tasks](#commands) | `Jobs`, `Schedule` |
 | `Listeners` | [Event listeners](events.md#listeners-from-packages) | `Listeners` |
-| `Ticks` | [Ticks](scheduling.md#ticks) that repeat inside each server process | `Ticks` |
+| `Ticks` | [Ticks](tasks.md#ticks) that repeat inside each server process | `Ticks` |
 | `Features` | [Feature flags](#feature-flags) | `Features` |
 | `Errors` | Custom [error](#errors) reporting and rendering | `Errors` |
 | `LogHandler` | A [log handler](#logging) that sees every record | `LogHandler` |
 | `CacheStore`, `SessionStore`, `FeatureStore`, `WorkflowStore` | Custom stores, such as a [cache store](cache.md#cache-stores-of-your-own) or [session store](session.md#session-stores-of-your-own), that the application selects by name | `CacheStores`, `FeatureStore`, `WorkflowStore` |
-| `Mailer`, `QueueConnection`, `NotificationChannels`, `SlackActions` | A [mailer](mail.md#writing-a-transport), a [queue connection](queues.md#writing-a-driver), [notification channels](notifications.md#channels-of-your-own), or [Slack actions](slack.md#writing-actions) | `Mailers`, `QueueConnections`, `NotificationChannels`, `SlackActions` |
+| `Mailer`, `QueueConnection`, `NotificationChannels`, `SlackActions` | A [mailer](mail.md#writing-a-transport), a [queue connection](queues.md#writing-a-driver), [notification channels](notifications.md#package-channels), or [Slack actions](slack.md#writing-actions) | `Mailers`, `QueueConnections`, `NotificationChannels`, `SlackActions` |
 
 When your package adds a store, give it a name of its own, such as `vault`. An application then selects it with the same setting that selects one of Laravel's stores, such as `CACHE_STORE=vault`.
 

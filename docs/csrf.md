@@ -7,7 +7,6 @@
     - [JavaScript and Inertia](#javascript-and-inertia)
 - [Excluding URIs from protection](#excluding-uris-from-protection)
 - [Accepting requests from subdomains](#accepting-requests-from-subdomains)
-- [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
@@ -127,8 +126,3 @@ Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 	m.Replace(middleware.ValidateCSRFToken{AllowSameSite: true})
 },
 ```
-
-<a name="testing"></a>
-## Testing
-
-Your tests don't need CSRF tokens. Laravel's [test client](testing.md) marks each request as coming from your application's own origin, as a browser does for requests from your own pages, so every request passes the `Sec-Fetch-Site` check.

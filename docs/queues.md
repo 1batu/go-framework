@@ -127,7 +127,7 @@ func configure(cfg *config.Config, env *config.Env) {
 <a name="redis"></a>
 ### Redis
 
-To store queued jobs in Redis, configure a [Redis connection](redis.md#connections) and set `QUEUE_CONNECTION=redis`. The `redis` queue connection uses the `default` Redis connection, which `REDIS_URL` and `REDIS_DB` set, and which defaults to database 0 of `redis://127.0.0.1:6379`.
+To store queued jobs in Redis, configure a [Redis connection](redis.md#configuration) and set `QUEUE_CONNECTION=redis`. The `redis` queue connection uses the `default` Redis connection, which `REDIS_URL` and `REDIS_DB` set, and which defaults to database 0 of `redis://127.0.0.1:6379`.
 
 Store queued jobs in a separate Redis database from your [cache](cache.md), since flushing the cache clears every key in that database. By default, the `default` Redis connection uses database 0 and the `cache` connection uses database 1. If your `REDIS_URL` names a database number, both connections share it, so you should add a dedicated Redis connection for queues and set `REDIS_QUEUE_CONNECTION` to its name:
 
@@ -295,11 +295,11 @@ A job may also live in your own package, beside the code that dispatches it. For
 laravel make:job store.FulfillOrder
 ```
 
-The command writes `store/fulfill_order.go` and lists `store.FulfillOrder{}` in `jobs.All`. To learn more about where this code goes, check out the structure guide's section on [business logic](structure.md#business-logic).
+The command writes `store/fulfill_order.go` and lists `store.FulfillOrder{}` in `jobs.All`. To learn more about organizing your application's packages, check out the structure guide's section on [adding your own packages](structure.md#adding-your-own-packages).
 
 Because the queue stores a job's exported fields as JSON until a worker runs it, a job should carry plain data or [models](#models-in-jobs) rather than database connections or open files. A `json` tag renames a field, and `json:"-"` leaves one out.
 
-`Handle` returns `nil` when the job succeeds, or an error to fail it. Its `ctx` carries your application, so the job reaches the database, the cache, the queue, and your configuration through `ctx`, as a command does, though there is no HTTP request, session, or logged-in user. Laravel carries the [log values](context.md#values-for-log-lines-and-jobs) of the context that dispatched the job, such as the active tenant, into the job's `ctx`.
+`Handle` returns `nil` when the job succeeds, or an error to fail it. Its `ctx` carries your application, so the job reaches the database, the cache, the queue, and your configuration through `ctx`, as a command does, though there is no HTTP request, session, or logged-in user. Laravel carries the [log values](context.md#adding-to-the-context) of the context that dispatched the job, such as the active tenant, into the job's `ctx`.
 
 <a name="models-in-jobs"></a>
 ### Models in jobs
@@ -350,7 +350,7 @@ The job of a [queued listener](events.md#queued-listeners) may hold models in `q
 <a name="services-in-jobs"></a>
 ### Services in jobs
 
-A job's fields hold data and models, so a job that needs a service of your own, such as a payment provider's client, can't carry it. It reaches your application's [services](structure.md#the-services-directory) from its `ctx` instead, with `services.From`:
+A job's fields hold data and models, so a job that needs a service of your own, such as a payment provider's client, can't carry it. It reaches your application's [services](structure.md#services-and-settings) from its `ctx` instead, with `services.From`:
 
 ```go
 // jobs/charge_invoice.go

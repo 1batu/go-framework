@@ -1220,7 +1220,7 @@ A write that receives `r` instead of `ctx` runs outside the transaction and does
 <a name="serializing-models"></a>
 ## Serializing models
 
-You may return a model from a handler with `web.JSON`, or pass it to an [Inertia](inertia.md) page, and every field encodes under its `json` tag. A [relationship](model-relationships.md#relationships-in-json) encodes only when you load it, as long as its tag has `omitzero`.
+You may return a model from a handler with `web.JSON`, or pass it to an [Inertia](inertia.md) page, and every field encodes under its `json` tag. A [relationship](model-relationships.md#serializing-relationships) encodes only when you load it, as long as its tag has `omitzero`.
 
 To keep a column on the server, such as a password hash, a remember token, or an internal note, tag its field `json:"-"`. A [`crypt.Encrypted`](encryption.md#encrypting-model-columns) field without that tag makes the model fail to encode, so an encrypted secret can't reach the browser by accident:
 

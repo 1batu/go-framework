@@ -2,10 +2,10 @@
 
 - [Introduction](#introduction)
 - [Configuration](#configuration)
-- [Broadcasting events](#dispatching-broadcast-events)
+- [Broadcasting events](#broadcasting-events)
     - [Channels](#channels)
     - [The payload](#the-payload)
-    - [Custom broadcasts](#inertia-live-props)
+    - [Custom broadcasts](#custom-broadcasts)
 - [Authorizing subscriptions](#authorizing-subscriptions)
 - [Receiving broadcasts](#receiving-broadcasts)
     - [Installing Echo](#installing-echo)
@@ -13,7 +13,7 @@
     - [Public and presence channels](#public-and-presence-channels)
     - [Client events](#client-events)
     - [Connection status](#connection-status)
-- [Dispatch options](#only-to-others)
+- [Dispatch options](#dispatch-options)
 - [One-off broadcasts](#one-off-broadcasts)
 - [Queues and transactions](#delivery-and-transactions)
 - [Testing](#testing)
@@ -56,7 +56,7 @@ Keep `REVERB_APP_SECRET` on the server. The browser only needs the application k
 
 Laravel delivers broadcasts through your [queue](queues.md), so make sure a [queue worker](queues.md#running-the-worker) is running whenever you expect broadcasts to reach the browser, including in local development. You may choose a dedicated queue connection or queue name using `BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE`, which default to your application's default queue connection and queue. If a broadcast needs to reach browsers without waiting for a worker, you may [publish it immediately](#delivery-and-transactions).
 
-<a name="dispatching-broadcast-events"></a>
+<a name="broadcasting-events"></a>
 ## Broadcasting events
 
 Any [event](events.md#defining-events) can be broadcast by giving it a `BroadcastOn` method that returns its channels. For example, this `OrderShipped` event in your application's `events` package broadcasts on a private channel for its order:
@@ -151,7 +151,7 @@ In this example, `order_id` and `trackingNumber` are sent to the browser, while 
 
 Every subscriber on the channel receives the same payload, so only include data that every authorized subscriber is allowed to see.
 
-<a name="inertia-live-props"></a>
+<a name="custom-broadcasts"></a>
 ### Custom broadcasts
 
 Sometimes the event's fields aren't the right payload, such as when you need a custom payload shape or want to broadcast only under certain conditions. Laravel looks for a few optional methods on the event: `BroadcastWith` returns the payload, `BroadcastAs` returns the event name, and `BroadcastWhen` returns `false` to skip broadcasting:
@@ -435,7 +435,7 @@ export function ConnectionIndicator() {
 }
 ```
 
-<a name="only-to-others"></a>
+<a name="dispatch-options"></a>
 ## Dispatch options
 
 Often, the browser that triggered an action already reflects the change and doesn't need to receive the broadcast. To exclude the current user's browser tab, dispatch the event with the context that `broadcast.ToOthers` returns:

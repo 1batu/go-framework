@@ -1,8 +1,8 @@
 # The context
 
 - [Introduction](#introduction)
-    - [Where each context comes from](#the-application)
-- [Adding to the context](#values-for-log-lines-and-jobs)
+    - [Where each context comes from](#where-each-context-comes-from)
+- [Adding to the context](#adding-to-the-context)
     - [Hidden values](#hidden-values)
     - [Adding values of your own](#adding-values-of-your-own)
 - [Memoizing with Once](#memoizing-with-once)
@@ -36,7 +36,7 @@ func (u *User) ProfileURL(ctx context.Context) (string, error) {
 
 A handler calls `user.ProfileURL(r)`, and code that runs outside a request passes the `ctx` it received. Since `r` is the same context that `r.Context()` returns, you may also pass `r` to any other Go library that takes a context, such as an HTTP client.
 
-<a name="the-application"></a>
+<a name="where-each-context-comes-from"></a>
 ### Where each context comes from
 
 Laravel hands your code a context that carries the application wherever it runs that code. A handler and a [middleware](middleware.md) receive the request, `r`. A [queued job](queues.md), a [listener](events.md), a [command](console.md), and a [scheduled task](scheduling.md) each receive a `ctx` of their own, and so do your [tests](testing.md#calling-your-code-directly), through `client.Context()`. A job, a command, or a scheduled task has no logged-in user, so give a job the user it acts for in a [model field](queues.md#models-in-jobs).
@@ -51,7 +51,7 @@ urls.Route needs the application's context, but ctx doesn't carry it: pass the r
 
 In code that holds the application but runs outside all of these places, such as a `main` function of your own, `app.Context(ctx)` returns a context that carries the application.
 
-<a name="values-for-log-lines-and-jobs"></a>
+<a name="adding-to-the-context"></a>
 ## Adding to the context
 
 When you're reading logs, you often want to know which tenant or user a line came from. The `log` package adds values like these to the context, and every line you log with that context carries them, so you can find every line a tenant's request logged. A [middleware](middleware.md) is a good place to add them:
@@ -259,7 +259,7 @@ func Ship(r *web.Request) *web.Response {
 }
 ```
 
-Here `app/store` and `app/webhooks` stand for code of your own. The work's `ctx` carries the application and the values you've [added](#values-for-log-lines-and-jobs), and it shares the request's `Once` results, but it doesn't end when the response is sent, so pass that `ctx` to the work, not `r`. If you start the work inside a [transaction](database.md#transactions), it starts once the transaction commits, and a rollback discards it. Read what the work needs from the request before you start it, as the handler loads `order` here, because Laravel closes the request's body and removes its uploaded files once the handler returns.
+Here `app/store` and `app/webhooks` stand for code of your own. The work's `ctx` carries the application and the values you've [added](#adding-to-the-context), and it shares the request's `Once` results, but it doesn't end when the response is sent, so pass that `ctx` to the work, not `r`. If you start the work inside a [transaction](database.md#transactions), it starts once the transaction commits, and a rollback discards it. Read what the work needs from the request before you start it, as the handler loads `order` here, because Laravel closes the request's body and removes its uploaded files once the handler returns.
 
 When the work returns an error or panics, Laravel [reports](errors.md#reporting-errors) it, as it reports a handler's. When the server [shuts down](lifecycle.md#shutting-down), it waits for background work, up to `SERVER_SHUTDOWN_TIMEOUT`. In your tests, a request returns only once the background work it started has finished, so your assertions see what the work did.
 

@@ -154,7 +154,7 @@ Head: head.Config{
 },
 ```
 
-Error metadata overrides any route or handler metadata and applies to [error views](views.md#error-pages) and the [Inertia error page](inertia.md#error-pages). If your [`Render` function](errors.md#rendering-errors) builds an error page of its own, call `head.ErrorPage(r, status)` before returning the response so that page gets the same metadata. Error pages leave out the canonical link unless your error metadata sets one.
+Error metadata overrides any route or handler metadata and applies to [error views](errors.md#error-pages) and the [Inertia error page](inertia.md#error-pages). If your [`Render` function](errors.md#rendering-errors) builds an error page of its own, call `head.ErrorPage(r, status)` before returning the response so that page gets the same metadata. Error pages leave out the canonical link unless your error metadata sets one.
 
 <a name="metadata-for-routes"></a>
 ## Metadata for routes

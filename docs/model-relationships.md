@@ -31,7 +31,7 @@
     - [Filtering by the model a relationship refers to](#filtering-polymorphic-relationships)
     - [Writing polymorphic relationships](#writing-polymorphic-relationships)
     - [Many-to-many polymorphic relationships](#many-to-many-polymorphic-relationships)
-- [Serializing relationships](#relationships-in-json)
+- [Serializing relationships](#serializing-relationships)
 
 <a name="introduction"></a>
 ## Introduction
@@ -104,8 +104,6 @@ func Show(r *web.Request) *web.Response {
 ```
 
 Reading a relationship field never runs a query behind the scenes. You load the relationships you need up front with `With`, or query them directly with `model.Related`, and every query takes a context such as `r`. So you can always see where your code talks to the database, and a loop over posts can't quietly run a query for each post.
-
-The shorter examples below run in a handler like `Show` and use the same imports. Examples with a form struct also import `validation` and `validation/rule`, examples that name `db.Values` import `db`, and examples that print import `fmt`.
 
 <a name="declaring-relationships"></a>
 ## Declaring relationships
@@ -1504,7 +1502,7 @@ if err := model.Attach(r, &video, "tags", tag.ID); err != nil {
 }
 ```
 
-<a name="relationships-in-json"></a>
+<a name="serializing-relationships"></a>
 ## Serializing relationships
 
 When you return a model as JSON, such as with `web.JSON` or in [Inertia](inertia.md) props, each loaded relationship encodes under its field's `json` name. So a page gets the related models without a response struct of its own. Because an unloaded relationship is nil, `omitzero` in the `json` tag leaves it out, and the response contains only the relationships you loaded:

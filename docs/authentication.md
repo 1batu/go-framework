@@ -18,7 +18,7 @@
 - [Logging out](#logging-out)
     - [Logging out other devices](#logging-out-other-devices)
 - [Changing a password](#changing-a-password)
-- [Stateless authentication](#authenticating-requests-without-a-session)
+- [Stateless authentication](#stateless-authentication)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -26,7 +26,7 @@
 
 Most web applications let their users log in, and keep some pages, such as a dashboard or account settings, for logged-in users. Laravel checks passwords, keeps users logged in with the [session](session.md) and a "remember me" cookie, [resets forgotten passwords](passwords.md), and [verifies email addresses](verification.md). Your application provides the pages and the forms. If you'd like users to log in with Google, GitHub, or Microsoft, check out the [social login guide](social-login.md).
 
-Authentication works through middleware and a set of user queries. The `auth.Session` middleware identifies the user for each request from the session cookie on `web` routes, while the queries load that user from storage, typically your `users` table. For API clients that send a token instead of a session cookie, you may write a [request guard](#authenticating-requests-without-a-session).
+Authentication works through middleware and a set of user queries. The `auth.Session` middleware identifies the user for each request from the session cookie on `web` routes, while the queries load that user from storage, typically your `users` table. For API clients that send a token instead of a session cookie, you may write a [request guard](#stateless-authentication).
 
 Once authentication determines who the user is, [authorization](authorization.md) decides which actions they may perform.
 
@@ -150,7 +150,7 @@ Then register the type in `bootstrap/app.go` with your user type as the type par
 Users: []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
 ```
 
-Laravel then uses your type everywhere it finds users: logins through `auth.Session`, routes authenticated by a [request guard](#authenticating-requests-without-a-session), [password resets](passwords.md), and [email verification](verification.md). A suspended user who was already logged in is logged out on their next request.
+Laravel then uses your type everywhere it finds users: logins through `auth.Session`, routes authenticated by a [request guard](#stateless-authentication), [password resets](passwords.md), and [email verification](verification.md). A suspended user who was already logged in is logged out on their next request.
 
 <a name="naming-pages"></a>
 ### Naming pages
@@ -441,7 +441,7 @@ func (j PublishPost) Handle(ctx context.Context) error {
 }
 ```
 
-Here `app/posts` stands for a package of your own, which takes the author as an argument, as [Business logic](structure.md#business-logic) recommends.
+Here `app/posts` stands for a [package of your own](structure.md#adding-your-own-packages) that takes the author as an argument.
 
 <a name="protecting-routes"></a>
 ## Protecting routes
@@ -613,7 +613,7 @@ The form's [`Authorize`](validation.md#authorizing-the-request) method sends a g
 
 Changing a password logs the user out of every other session and "remember me" cookie, including any an attacker is using. This happens whenever the stored hash changes, even when you store it another way, such as from a command.
 
-<a name="authenticating-requests-without-a-session"></a>
+<a name="stateless-authentication"></a>
 ## Stateless authentication
 
 API clients, such as mobile apps or other servers, usually authenticate each request with a bearer token, an API key header, or a signed credential instead of a session cookie. To authenticate these stateless requests, write a request guard. A request guard is a function that inspects the incoming request and returns the matching user, or `nil` when the request can't be authenticated.
@@ -688,7 +688,7 @@ func TestTheDashboardGreetsTheUser(t *testing.T) {
 }
 ```
 
-`ActingAs` works on routes that a [request guard](#authenticating-requests-without-a-session) protects too, without running the guard.
+`ActingAs` works on routes that a [request guard](#stateless-authentication) protects too, without running the guard.
 
 The [`User` factory](factories.md) in new applications creates a user whose password is `password`. To test logging in itself, create a user with the factory and post their credentials to your login route. The client keeps the response's cookies, and with them the session, for its next request:
 

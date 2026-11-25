@@ -6,15 +6,14 @@
     - [The `storage` directory](#the-storage-directory)
     - [The `tests` directory](#the-tests-directory)
 - [Your application's packages](#your-applications-packages)
-    - [Configuring your application](#the-bootstrap-directory)
+    - [Configuring your application](#configuring-your-application)
     - [Routes, handlers, and middleware](#routes-handlers-and-middleware)
     - [Models](#models)
-    - [Services and settings](#the-services-directory)
+    - [Services and settings](#services-and-settings)
     - [Console commands and the schedule](#console-commands-and-the-schedule)
     - [Events and listeners](#events-and-listeners)
     - [Jobs and feature flags](#jobs-and-feature-flags)
     - [Adding your own packages](#adding-your-own-packages)
-    - [Business logic](#business-logic)
 
 <a name="introduction"></a>
 ## Introduction
@@ -78,7 +77,7 @@ The `tests` directory holds your [tests](testing.md). They live in `tests/featur
 
 Most of your code lives in Go packages at the root of your application. Each package holds one kind of code, such as `routes` for your route files and `models` for your models.
 
-<a name="the-bootstrap-directory"></a>
+<a name="configuring-your-application"></a>
 ### Configuring your application
 
 `bootstrap/app.go` configures your application. Its `Options` function names your route files, your views, your [database drivers](database.md#drivers), and your services, and it adds [session authentication](authentication.md) and the [Inertia middleware](inertia.md#the-inertia-middleware) to your web routes. It also collects the lists that your other packages keep, such as `migrations.All` and `commands.All`. You'll come back to it whenever you [change the default middleware](middleware.md#customizing-the-defaults) or [customize error handling](errors.md#customizing-the-error-handler).
@@ -101,7 +100,7 @@ Your application has no package for [middleware](middleware.md). Put each middle
 
 The `models` directory holds your [models](models.md). A model is a struct that reads and writes one of your database tables. Your application starts with a `User` model in `models/user.go` for its `users` table, which [authentication](authentication.md) uses to log users in.
 
-<a name="the-services-directory"></a>
+<a name="services-and-settings"></a>
 ### Services and settings
 
 Most settings come from your `.env` file, so a new application has no configuration files. When you need to change something environment variables can't express, such as adding a storage disk, you add a `Configure` function to your options in `bootstrap/app.go`, as [Changing Laravel's configuration](configuration.md#changing-laravels-configuration) describes.
@@ -190,64 +189,3 @@ var All = []any{
 
 > [!WARNING]
 > If you forget to list a job, dispatching it returns an error that tells you to add it. If you forget to list a listener, though, Laravel never calls the listener, and nothing warns you.
-
-<a name="business-logic"></a>
-### Business logic
-
-When a handler's work grows past reading input and returning a response, such as placing an order, move the work into a function in a package named for that part of your business. Write it as a plain function that takes `ctx` first, and pass it everything else it needs as arguments. For example, this `PlaceOrder` function creates the order and queues the `FulfillOrder` job in one transaction:
-
-```go
-// store/orders.go
-package store
-
-import (
-	"context"
-
-	"github.com/laravel/go-framework/db"
-	"github.com/laravel/go-framework/model"
-	"github.com/laravel/go-framework/queue"
-
-	"app/models"
-)
-
-func PlaceOrder(ctx context.Context, customer models.User, productID, quantity int) (models.Order, error) {
-	order := models.Order{UserID: customer.ID, ProductID: productID, Quantity: quantity}
-	err := db.Transaction(ctx, func(ctx context.Context) error {
-		if err := model.Create(ctx, &order); err != nil {
-			return err
-		}
-		_, err := queue.Dispatch(ctx, FulfillOrder{OrderID: order.ID})
-
-		return err
-	})
-
-	return order, err
-}
-```
-
-The handler reads the request, then passes the logged-in user and the form's values on to `PlaceOrder`:
-
-```go
-// handlers/orders/orders.go
-package orders
-
-import (
-	"github.com/laravel/go-framework/web"
-
-	"app/models"
-	"app/store"
-)
-
-func Store(r *web.Request) *web.Response {
-	order, err := store.PlaceOrder(r, *r.User[models.User](), r.Int("product"), r.Int("quantity"))
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	return web.Created(order)
-}
-```
-
-A job, a command, or a test calls `store.PlaceOrder` with its own `ctx`, as the handler passes `r`. The function reaches the database, the queue, and your services through `ctx`, so it works from each of them. It takes the customer as an argument because a job or a command has no logged-in user. To check what that user may do, call the [ability](authorization.md#checking-types-other-than-users) with the user, as in `policies.UpdatePost(&post)(&user)`.
-
-Keep the jobs a package dispatches in that package, as `FulfillOrder` lives in `store` beside `PlaceOrder`. If `FulfillOrder` lived in `jobs`, the `jobs` package would import `store` to do the work while `store` imported `jobs` to dispatch it, and Go doesn't allow that cycle. Name the package for the business, too, such as `store` rather than `orders`, so it doesn't share a name with the handlers in `handlers/orders`.

@@ -112,7 +112,7 @@ To store sessions in Redis, select the `redis` driver in your `.env` file:
 SESSION_DRIVER=redis
 ```
 
-The driver uses your `default` [Redis connection](redis.md#connections), which reads `REDIS_URL`, or the connection named by `SESSION_CONNECTION`. Redis expires idle sessions automatically, and sessions use a separate Redis database from your [cache](cache.md#the-redis-store) by default so clearing your cache doesn't sign users out.
+The driver uses your `default` [Redis connection](redis.md#configuration), which reads `REDIS_URL`, or the connection named by `SESSION_CONNECTION`. Redis expires idle sessions automatically, and sessions use a separate Redis database from your [cache](cache.md#the-redis-store) by default so clearing your cache doesn't sign users out.
 
 <a name="interacting-with-the-session"></a>
 ## Interacting with the session

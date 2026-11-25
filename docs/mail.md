@@ -16,13 +16,11 @@
     - [Plain text versions](#plain-text-versions)
     - [Customizing the layout](#customizing-the-layout)
     - [Customizing the components](#customizing-the-components)
-    - [Outlook](#outlook)
     - [Previewing mail](#previewing-mail)
 - [Sending mail](#sending-mail)
     - [Recipients](#recipients)
     - [Queueing mail](#queueing-mail)
     - [Sending in the background](#sending-in-the-background)
-    - [Sending after a commit](#sending-after-a-commit)
 - [Attachments](#attachments)
     - [Inline images](#inline-images)
 - [Tracing and logging](#tracing-and-logging)
@@ -417,18 +415,8 @@ Run the command without a component's name to copy every component and the layou
 Each component's view has an `{{if isText}}` branch, which writes the component's markup for the text render, such as the button's label and URL. Keep that branch when you change the component's HTML.
 
 <a name="outlook"></a>
-### Outlook
-
-Outlook on Windows draws email with Word, so emails often give Outlook markup of its own in conditional comments, such as a fixed-width table. `html/template` drops every comment that a view writes, so write conditional comments with `mso`, which wraps your markup in `<!--[if mso]>` and `<![endif]-->`:
-
-```html
-{{mso `<table width="560"><tr><td>`}}
-<p>Only Outlook sees the table around this paragraph.</p>
-{{mso `</td></tr></table>`}}
-```
-
-> [!WARNING]
-> `mso` writes its markup without escaping it, so give it only text you write in the view, never data.
+> [!NOTE]
+> Because `html/template` strips HTML comments, use `{{mso ...}}` to emit Outlook conditional comments (`<!--[if mso]>...<![endif]-->`). `mso` writes unescaped markup, so pass only literal strings written in the view, never user data.
 
 <a name="previewing-mail"></a>
 ### Previewing mail
@@ -621,24 +609,8 @@ return web.RedirectRoute("orders.show", "order", order.ID)
 
 Inside a [transaction](database.md#transactions), the background send starts once the transaction commits, and a rollback discards it. Laravel reports a failed send, and the server waits for background sends to finish when it shuts down. However, background work isn't stored anywhere, so a failed send isn't retried and a crash loses the email. Use [`Queue`](#queueing-mail) for email that must arrive.
 
-<a name="sending-after-a-commit"></a>
-### Sending after a commit
-
-An email about data that you write in a [transaction](database.md#transactions) should only go out once the transaction commits, so a rollback doesn't tell the customer about an order that doesn't exist. `Queue` already waits when you pass it the transaction's `ctx`, but `Send` sends right away. To send after the commit, call `Send` from `db.AfterCommit`, which runs the function after the commit and skips it on a rollback:
-
-```go
-err := db.Transaction(r, func(ctx context.Context) error {
-	if err := model.Create(ctx, &order); err != nil {
-		return err
-	}
-
-	return db.AfterCommit(ctx, func(ctx context.Context) error {
-		return mail.To(customer).Send(ctx, mails.OrderPlaced{Order: order})
-	})
-})
-```
-
-When the send fails, the order stays saved. `Transaction` [reports](errors.md#reporting-and-carrying-on) the error to your report hook and returns `nil`.
+> [!NOTE]
+> `Queue` automatically waits for an active [database transaction](database.md#transactions) to commit before dispatching, whereas `Send` delivers immediately. If you call `Send` inside a transaction, wrap it in [`db.AfterCommit`](database.md#after-commit-work).
 
 <a name="attachments"></a>
 ## Attachments

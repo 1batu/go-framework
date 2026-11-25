@@ -823,9 +823,9 @@ func (e OrderUpdated) BroadcastProps() any {
 }
 ```
 
-Inertia's client updates those props directly in the browser without making an extra HTTP request. A listening prop that the event carries no value for refreshes with a partial reload as usual. To learn more about the event's payload, check out the broadcasting guide's section on [Inertia live props](broadcasting.md#inertia-live-props).
+Inertia's client updates those props directly in the browser without making an extra HTTP request. A listening prop that the event carries no value for refreshes with a partial reload as usual. To learn more about the event's payload, check out the broadcasting guide's section on [Inertia live props](broadcasting.md#custom-broadcasts).
 
-Inertia's client sends the page's socket ID on every request, so broadcasting the event with a context from [`broadcast.ToOthers`](broadcasting.md#only-to-others) skips refreshing the tab that triggered the change.
+Inertia's client sends the page's socket ID on every request, so broadcasting the event with a context from [`broadcast.ToOthers`](broadcasting.md#dispatch-options) skips refreshing the tab that triggered the change.
 
 > [!WARNING]
 > Every subscriber on a channel receives the exact same broadcast payload. Only broadcast prop values that every subscriber is allowed to see, and let per-user data refresh with a normal partial reload.
@@ -844,7 +844,7 @@ m.Web.Append(inertia.Middleware{
 
 Your `Error` component in `resources/js/pages/Error.tsx` receives an `exception` prop holding the error's `status` and `message`, such as `{"status": 404, "message": "Not Found"}`, along with your shared props. Requests that expect JSON still receive JSON, and server errors in [debug mode](errors.md#debug-mode) still display the debug page.
 
-On routes that run `inertia.Middleware`, this component replaces your HTML [error views](views.md#error-pages). Because an unmatched URL doesn't run route middleware, new applications end `routes/web.go` with a [fallback route](routing.md#fallback-routes) so `404` pages render through your Inertia `Error` component as well:
+On routes that run `inertia.Middleware`, this component replaces your HTML [error views](errors.md#error-pages). Because an unmatched URL doesn't run route middleware, new applications end `routes/web.go` with a [fallback route](routing.md#fallback-routes) so `404` pages render through your Inertia `Error` component as well:
 
 ```go
 route.Fallback(func(*web.Request) *web.Response {

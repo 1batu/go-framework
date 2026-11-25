@@ -407,41 +407,7 @@ Here, `GenerateReport` is the package's command. To learn more about writing pac
 <a name="ticks"></a>
 ## Ticks
 
-Some state lives in each server's memory, such as view counts you buffer so that you don't write to the database on every request. A tick runs a function at an interval inside each server process, so you may flush that state on a timetable. List your ticks in `Options.Ticks` in `bootstrap/app.go`:
-
-```go
-Ticks: []laravel.Tick{
-	{Name: "flush-view-counts", Every: 10 * time.Second, Run: counts.Flush, RunOnShutdown: true},
-},
-```
-
-`counts.Flush` stands for a function of your own, `func(ctx context.Context) error`. Laravel logs a tick's errors and panics, and the next tick runs as usual. A package adds ticks with `app.Ticks` in its `Register` method.
-
-The interval counts from when the previous tick finishes, so ticks never overlap. You may adjust a tick with these fields:
-
-| Field | Effect |
-| --- | --- |
-| `Name` | Names the tick in its log lines. Every tick needs a name of its own |
-| `Immediately` | Runs the first tick as soon as the server starts, rather than one interval later |
-| `Jitter` | Waits up to this much longer or shorter than the interval, at random, so servers started together don't tick at once |
-| `RunOnShutdown` | Runs the tick once more when the server stops, after the requests and [background work](context.md#background-work) in progress finish, so what they buffered isn't lost |
-
-Only `serve` runs ticks. Other commands, the scheduler, and tests don't, so to run a tick in a test, call the client's `Tick` with the tick's name. `Tick` returns the tick's error, and with [`RefreshDatabase`](testing.md#refreshing-the-database), the tick's queries run in the client's transaction:
-
-```go
-func TestFlushingSavesViewCounts(t *testing.T) {
-	client := tests.New(t)
-
-	if err := client.Tick("flush-view-counts"); err != nil {
-		t.Fatal(err)
-	}
-
-	// Assert on what the tick saved...
-}
-```
-
-> [!NOTE]
-> Every server process runs every tick. For work that should run once across all your servers, or at a time of day, schedule a task instead.
+For work that repeats every few seconds inside each server process, such as flushing buffered view counts from memory, use a tick instead of the scheduler. To learn more, check out the concurrency and tasks guide's section on [ticks](tasks.md#ticks).
 
 <a name="testing"></a>
 ## Testing
@@ -475,5 +441,3 @@ func TestRecentUsersArePrunedAtMidnight(t *testing.T) {
 ```
 
 Functions, jobs, and programs run as usual. Scheduled commands run in the test's own process instead of a new one, so they use the test's database.
-
-A sub-minute task repeats in real time for the rest of the minute, so a test of an `EveryTenSeconds` task would wait up to a minute. To skip the wait, run that test inside a `testing/synctest` bubble, where `time.Sleep` moves the clock forward at once. The bubble's clock starts at midnight UTC on January 1st, 2000, so instead of calling `TravelTo`, sleep until the minute you want to test, as in `time.Sleep(time.Until(time.Date(2000, 1, 2, 0, 0, 0, 0, time.UTC)))`.

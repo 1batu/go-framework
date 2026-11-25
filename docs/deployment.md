@@ -100,7 +100,7 @@ SERVER_SHUTDOWN_TIMEOUT=30
 
 If a request is still running when the limit runs out, Laravel cancels the request's context and answers with a `503`.
 
-While the server stops, it closes your [event streams](responses.md#event-streams) right away so browsers reconnect to the new server. Your [ticks](scheduling.md#ticks) stop starting new runs, and any tick marked `RunOnShutdown` runs one last time after the requests and [background work](context.md#background-work) in progress finish. To learn more, check out the request lifecycle guide's section on [shutting down](lifecycle.md#shutting-down).
+While the server stops, it closes your [event streams](responses.md#event-streams) right away so browsers reconnect to the new server. Your [ticks](tasks.md#ticks) stop starting new runs, and any tick marked `RunOnShutdown` runs one last time after the requests and [background work](context.md#background-work) in progress finish.
 
 <a name="behind-a-load-balancer"></a>
 ### Behind a load balancer
@@ -143,7 +143,7 @@ Run your [migrations](migrations.md) as part of each deploy, before the new vers
 ./app migrate --force
 ```
 
-If you deploy to several servers, run `migrate` from only one of them. On [Laravel Cloud](#deploying-to-laravel-cloud), you don't need to arrange this yourself: put `./app migrate --force` in your deploy commands, and Cloud runs them once for each deploy, however many instances you have.
+If you deploy to several servers, run `migrate` from one server or deploy step. Laravel holds a database lock while migrating, so each migration still runs once if two servers run it at the same time. On [Laravel Cloud](#deploying-to-laravel-cloud), put `./app migrate --force` in your deploy commands, and Cloud runs them once for each deploy, however many instances you have.
 
 <a name="maintenance-mode"></a>
 ## Maintenance mode

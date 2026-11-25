@@ -156,11 +156,11 @@ func (ContentSecurityPolicy) Handle(r *web.Request, next web.Next) *web.Response
 }
 ```
 
-Then add `security.ContentSecurityPolicy` to the `web` middleware group in the `Middleware` option of `bootstrap/app.go`:
+Then add `security.ContentSecurityPolicy` to your [global middleware](middleware.md#global-middleware) in the `Middleware` option of `bootstrap/app.go`:
 
 ```go
 Middleware: func(m *laravel.Middleware, cfg *config.Config) {
-	m.Web.Append(security.ContentSecurityPolicy{})
+	m.Append(security.ContentSecurityPolicy{})
 },
 ```
 

@@ -249,7 +249,7 @@ func Show(r *web.Request) *web.Response {
 <a name="base-urls-and-reusable-clients"></a>
 ### Base URLs and reusable clients
 
-When you call the same API from several places, configure the client once. Each option returns a new client and leaves the client you called it on unchanged, so a configured client is a template that every request to the API starts from. A client is safe to share between goroutines, so you may build it once in your [services](structure.md#the-services-directory) with its base URL, token, and error handling:
+When you call the same API from several places, configure the client once. Each option returns a new client and leaves the client you called it on unchanged, so a configured client is a template that every request to the API starts from. A client is safe to share between goroutines, so you may build it once in your [services](structure.md#services-and-settings) with its base URL, token, and error handling:
 
 ```go
 // services/services.go
@@ -328,20 +328,7 @@ res, err = httpclient.Retry(5, 100*time.Millisecond, 200*time.Millisecond, 400*t
 
 When every attempt fails, the request returns the last attempt's error.
 
-A rate-limited or overloaded service often says when to come back. When a `429` or `503` response has a `Retry-After` header, in seconds or as a date, the client waits at least that long before the next attempt, as long as the wait fits within the request's [timeout](#timeouts) or `TotalTimeout`. Otherwise, the client stops retrying and returns the response's error, so you may handle it or try again later. For example, a [queued job](queues.md#releasing-deleting-and-failing) may read the header with the response's `RetryAfter` method and release itself for as long as the service asked:
-
-```go
-func (j ReserveStock) Handle(ctx context.Context) error {
-	_, err := httpclient.JSON(j).Retry(3, time.Second).Post(ctx, "https://warehouse.example.com/reservations")
-	if status, ok := errors.AsType[*httpclient.StatusError](err); ok {
-		if wait, ok := status.Response.RetryAfter(ctx); ok {
-			return queue.Release(wait)
-		}
-	}
-
-	return err
-}
-```
+A rate-limited or overloaded service often says when to come back. When a `429` or `503` response has a `Retry-After` header, in seconds or as a date, the client waits at least that long before the next attempt, as long as the wait fits within the request's [timeout](#timeouts) or `TotalTimeout`. Otherwise, the client stops retrying and returns the response's error, so you may handle it or try again later.
 
 Each attempt gets its own [timeout](#timeouts), so several retries can keep a page waiting far longer than you'd like. To limit the attempts and the waits between them together, use `TotalTimeout`:
 
@@ -401,14 +388,6 @@ case errors.As(err, &status) && status.Response.Status == http.StatusNotFound:
 	// ...
 case err != nil:
 	return web.Fail(err)
-}
-```
-
-Some failures won't go away when you try again, such as a `404` from a webhook that someone deleted. A `*httpclient.StatusError`'s `Permanent` method reports `true` for a 4xx status other than `408`, `409`, and `429`, which mean a timeout, a conflict, and a rate limit. You may check it to stop retrying a job of your own:
-
-```go
-if status, ok := errors.AsType[*httpclient.StatusError](err); ok && status.Permanent() {
-	return queue.Fail(err)
 }
 ```
 
@@ -637,7 +616,7 @@ A client with a transport of its own keeps its own connections, apart from the r
 
 Sometimes a single integration needs its own `User-Agent`, a longer timeout, private certificates, or a redirect policy that you don't want on every request. In those cases, build a dedicated client from a function of the `httpclient` package, and send that integration's requests from it.
 
-Because a client with its own transport keeps its own connections, don't build one inside each handler. Instead, build it once in your [services](structure.md#the-services-directory), and read it wherever you need it:
+Because a client with its own transport keeps its own connections, don't build one inside each handler. Instead, build it once in your [services](structure.md#services-and-settings), and read it wherever you need it:
 
 ```go
 // services/services.go

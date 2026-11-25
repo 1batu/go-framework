@@ -72,7 +72,7 @@ func Show(r *web.Request) *web.Response {
 
 If the database query fails, `model.FromRoute` returns an error that responds with a `500`. If no user matches the route's ID, it returns a `*db.NotFoundError`, which responds with a `404` because it carries a [status of its own](#errors-with-their-own-status).
 
-Only the handler turns an error into a response. The code your handlers call, such as a function in your [business logic](structure.md#business-logic) that a job also calls, returns an ordinary `error`. When you want to return a one-off error, create one with `errors.New` or `fmt.Errorf`:
+Only the handler turns an error into a response. The code your handlers call, such as a function in one of [your own packages](structure.md#adding-your-own-packages) that a job also calls, returns an ordinary `error`. When you want to return a one-off error, create one with `errors.New` or `fmt.Errorf`:
 
 ```go
 func headerRow(contents string) (string, error) {

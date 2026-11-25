@@ -315,7 +315,7 @@ The [social login](social-login.md) `social.Token` type also works inside a `cry
 <a name="querying-encrypted-columns"></a>
 ### Querying encrypted columns
 
-Because encrypting the same value twice gives two different ciphertexts, the database can't find a row by an encrypted value. A condition such as `Where("github_token", "=", token)` matches no row, though `WhereNull` and `WhereNotNull` still work. When you need to look up a row by a secret, such as an API key a client sends, store a [hash](authentication.md#authenticating-requests-without-a-session) of it in a separate indexed column and query that column instead.
+Because encrypting the same value twice gives two different ciphertexts, the database can't find a row by an encrypted value. A condition such as `Where("github_token", "=", token)` matches no row, though `WhereNull` and `WhereNotNull` still work. When you need to look up a row by a secret, such as an API key a client sends, store a [hash](authentication.md#stateless-authentication) of it in a separate indexed column and query that column instead.
 
 <a name="re-encrypting-columns"></a>
 ### Re-encrypting columns with a new key
