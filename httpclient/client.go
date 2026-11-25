@@ -425,33 +425,33 @@ func (c *Client) AfterResponse(hook func(res *Response)) *Client {
 
 // Get sends a GET request.
 func (c *Client) Get(ctx context.Context, url string) (*Response, error) {
-	return c.sender(ctx, "httpclient.Get").Send(ctx, http.MethodGet, url)
+	return c.in(ctx, "httpclient.Get").Send(ctx, http.MethodGet, url)
 }
 
 // Head sends a HEAD request.
 func (c *Client) Head(ctx context.Context, url string) (*Response, error) {
-	return c.sender(ctx, "httpclient.Head").Send(ctx, http.MethodHead, url)
+	return c.in(ctx, "httpclient.Head").Send(ctx, http.MethodHead, url)
 }
 
 // Post sends a POST request. Give it a body with [Client.JSON],
 // [Client.Form], or [Client.Body] first.
 func (c *Client) Post(ctx context.Context, url string) (*Response, error) {
-	return c.sender(ctx, "httpclient.Post").Send(ctx, http.MethodPost, url)
+	return c.in(ctx, "httpclient.Post").Send(ctx, http.MethodPost, url)
 }
 
 // Put sends a PUT request.
 func (c *Client) Put(ctx context.Context, url string) (*Response, error) {
-	return c.sender(ctx, "httpclient.Put").Send(ctx, http.MethodPut, url)
+	return c.in(ctx, "httpclient.Put").Send(ctx, http.MethodPut, url)
 }
 
 // Patch sends a PATCH request.
 func (c *Client) Patch(ctx context.Context, url string) (*Response, error) {
-	return c.sender(ctx, "httpclient.Patch").Send(ctx, http.MethodPatch, url)
+	return c.in(ctx, "httpclient.Patch").Send(ctx, http.MethodPatch, url)
 }
 
 // Delete sends a DELETE request.
 func (c *Client) Delete(ctx context.Context, url string) (*Response, error) {
-	return c.sender(ctx, "httpclient.Delete").Send(ctx, http.MethodDelete, url)
+	return c.in(ctx, "httpclient.Delete").Send(ctx, http.MethodDelete, url)
 }
 
 // Send sends a request with any method, and reads its whole response. It
@@ -459,7 +459,7 @@ func (c *Client) Delete(ctx context.Context, url string) (*Response, error) {
 // [Client.EnsureSuccessful] or [Client.Retry]. It fails with a
 // [*ConnectionError] when no response arrived, after any retries.
 func (c *Client) Send(ctx context.Context, method, url string) (*Response, error) {
-	res, err := c.sender(ctx, "httpclient.Send").send(ctx, method, url, false)
+	res, err := c.in(ctx, "httpclient.Send").send(ctx, method, url, false)
 	if err != nil {
 		return nil, err
 	}
@@ -474,7 +474,7 @@ func (c *Client) Send(ctx context.Context, method, url string) (*Response, error
 // do for [Client.Send]. A failed status's error holds up to 8 KiB of the
 // body.
 func (c *Client) Stream(ctx context.Context, method, url string) (*http.Response, error) {
-	res, err := c.sender(ctx, "httpclient.Stream").send(ctx, method, url, true)
+	res, err := c.in(ctx, "httpclient.Stream").send(ctx, method, url, true)
 	if err != nil {
 		return nil, err
 	}
@@ -482,11 +482,11 @@ func (c *Client) Stream(ctx context.Context, method, url string) (*http.Response
 	return res.stream, nil
 }
 
-// sender returns the client that sends c's requests: c, or the client of
+// in returns the client that sends c's requests: c, or the client of
 // ctx's application with c's options when a package function started c.
 // function names the exported function that sends, for the panic when ctx
 // carries no application.
-func (c *Client) sender(ctx context.Context, function string) *Client {
+func (c *Client) in(ctx context.Context, function string) *Client {
 	if !c.app {
 		return c
 	}
