@@ -39,11 +39,16 @@ func Associate[T any](m *T, relation string, parent any) {
 
 	v := reflect.ValueOf(m).Elem()
 	k := r.keys(s, related)
-	owner, _ := keyValue(related.keyField(strings.TrimPrefix(k.remote, related.table+"."), r).Value(p))
+	owner := related.keyField(strings.TrimPrefix(k.remote, related.table+"."), r).Value(p)
+	for owner.Kind() == reflect.Pointer && !owner.IsNil() {
+		owner = owner.Elem()
+	}
 	foreign := s.keyField(k.local, r).Value(v)
 	foreign.SetZero()
-	if err := assign(foreign, owner); err != nil {
-		panic(fmt.Sprintf("model: Associate sets %s.%s to the %s's key: %v", s.name, k.local, related.name, err))
+	if owner.Kind() != reflect.Pointer {
+		if err := assign(foreign, owner.Interface()); err != nil {
+			panic(fmt.Sprintf("model: Associate sets %s.%s to the %s's key: %v", s.name, k.local, related.name, err))
+		}
 	}
 	copied := reflect.New(related.model)
 	copied.Elem().Set(p)
