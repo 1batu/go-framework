@@ -36,10 +36,10 @@ func (c *Chain) Then(jobs ...any) *Chain {
 
 // Catch returns a copy of the chain that calls the callbacks when one of
 // its jobs fails for good. A callback is a value of a type with a method
-// Catch(ctx, batch *queue.Batch, err error) error, listed in
-// laravel.Options.Jobs. A chain's callback receives a nil batch. The worker
-// calls it straight away, before the failed job's Failed method, and logs
-// its error without retrying it.
+// Catch(ctx context.Context, err error) error, listed in
+// laravel.Options.Jobs. A callback that also takes a *queue.Batch, as a
+// batch's may, receives nil. The worker calls it straight away, before the
+// failed job's Failed method, and logs its error without retrying it.
 func (c *Chain) Catch(callbacks ...any) *Chain {
 	copied := *c
 	copied.catch = append(append([]any(nil), c.catch...), callbacks...)
@@ -64,7 +64,7 @@ func (c *Chain) Dispatch(ctx context.Context) (JobID, error) {
 	}
 
 	return id, db.AfterCommit(ctx, func(ctx context.Context) error {
-		return q.dispatchChain(ctx, built, "", q.delay)
+		return q.dispatchChain(ctx, built, "", q.delayAt(ctx))
 	})
 }
 
@@ -152,10 +152,7 @@ func (q *Queue) dispatchChain(ctx context.Context, c chain, batch BatchID, delay
 
 	p := q.payload(ctx, *first.Job)
 	p.Chain, p.Batch = rest, batch
-	var own string
-	if d, ok := q.shared.byName[first.Job.Job]; ok {
-		own = d.options.Queue
-	}
+	own := q.options(first.Job.Job, first.Job.Data).Queue
 	connection, queue := q.routeTo(c.Connection, cmpOr(c.Queue, own))
 
 	return q.send(ctx, p, first.Job.value, connection, queue, delay)

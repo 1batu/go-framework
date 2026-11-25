@@ -100,6 +100,9 @@ The `schedule:run` command starts every task that's due in the current minute. O
 
 Due tasks run at the same time, and `schedule:run` waits for all of them to finish before it exits. If a task fails, the scheduler logs the error, still runs the other tasks, and then exits with status 1. The scheduler doesn't catch up on minutes it missed, such as while the server was down.
 
+> [!NOTE]
+> On [Laravel Cloud](https://cloud.laravel.com), Laravel Cloud runs the scheduler for your application, so you don't need a cron entry.
+
 <a name="running-the-scheduler-locally"></a>
 ### Running the scheduler locally
 
@@ -241,11 +244,11 @@ s.Job(jobs.SendDigest{Plan: "free"}).Name("free-digest").Daily().OnOneRunner()
 <a name="running-tasks-in-order"></a>
 ## Running tasks in order
 
-Due tasks start in the order you defined them, but they run at the same time, so they may finish in any order. Sometimes a later task needs an earlier one's results, such as sending statements only after the accounts are reconciled. Mark the earlier task `Sequential`, and the tasks defined after it wait for it to finish:
+Due tasks start in the order you defined them, but they run at the same time, so they may finish in any order. Sometimes a later task needs an earlier one's results, such as sending statements only after the accounts are reconciled. Mark the earlier task `Blocking`, and the tasks defined after it wait for it to finish:
 
 ```go
 s.Command("reports:generate").Hourly()
-s.Command("accounts:reconcile").Hourly().Sequential()
+s.Command("accounts:reconcile").Hourly().Blocking()
 s.Command("statements:send").Hourly()
 ```
 
@@ -295,6 +298,24 @@ s.Command("emails:send").Daily().
 ```
 
 Here, `notifications.TaskFailed` and `admin` stand for a notification and a notifiable of your own. Hooks run in the order you add them, and a hook that fails doesn't stop the hooks after it.
+
+When a task sends its output to a file with `SendOutputTo` or `AppendOutputTo`, `result.Output` holds the file's path, joined to your application's base directory, so a hook may read the file. For example, this hook copies a report's output to [file storage](filesystem.md), streaming the file rather than reading it into memory:
+
+```go
+s.Command("reports:generate").Daily().
+	SendOutputTo("storage/logs/report.log").
+	OnSuccess(func(ctx context.Context, result schedule.Result) error {
+		output, err := os.Open(result.Output)
+		if err != nil {
+			return err
+		}
+		defer output.Close()
+
+		return storage.Use("s3").WriteStream(ctx, "logs/report.log", output)
+	})
+```
+
+To attach the output to an email instead, pass the path to [`mail.AttachFile`](mail.md#attachments). `result.Succeeded()` reports whether the task finished cleanly, for an `After` hook that handles both outcomes.
 
 <a name="events"></a>
 ## Events

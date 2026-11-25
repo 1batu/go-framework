@@ -96,6 +96,19 @@ func (j retriedJob) Failed(ctx context.Context, err error) error {
 	return nil
 }
 
+// triedJob always fails, and may run Tries times.
+type triedJob struct {
+	Key   string
+	Tries int
+}
+
+func (j triedJob) JobOptions() queue.Options { return queue.Options{Tries: j.Tries} }
+
+func (j triedJob) Handle(ctx context.Context) error {
+	note(j.Key, "ran")
+	return errors.New("the service timed out")
+}
+
 // waitingJob fails, then waits an hour before its second try.
 type waitingJob struct{ Key string }
 
@@ -215,16 +228,20 @@ func (c batchNotes) Then(ctx context.Context, batch *queue.Batch) error {
 }
 
 func (c batchNotes) Catch(ctx context.Context, batch *queue.Batch, err error) error {
-	if batch == nil {
-		note(c.Key, "chain catch: "+err.Error())
-		return nil
-	}
 	note(c.Key, fmt.Sprintf("catch %d failed: %v", batch.FailedJobs, err))
 	return nil
 }
 
 func (c batchNotes) Finally(ctx context.Context, batch *queue.Batch) error {
 	note(c.Key, fmt.Sprintf("finally cancelled=%t", batch.Cancelled()))
+	return nil
+}
+
+// chainNotes notes a chain's failure, with a Catch that takes no batch.
+type chainNotes struct{ Key string }
+
+func (c chainNotes) Catch(ctx context.Context, err error) error {
+	note(c.Key, "chain catch: "+err.Error())
 	return nil
 }
 
@@ -264,7 +281,7 @@ type briefLimitedJob struct{ limitedJob }
 
 func (briefLimitedJob) JobOptions() queue.Options { return queue.Options{RetryFor: 30 * time.Second} }
 
-var testJobs = []any{noteJob{}, retriedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
+var testJobs = []any{noteJob{}, retriedJob{}, triedJob{}, waitingJob{}, uploadJob{}, slowJob{}, numberJob{}, debouncedJob{}, guardedJob{}, batchNotes{}, chainNotes{}, pollJob{}, limitedJob{}, briefLimitedJob{}}
 
 func queueOptions(cfg *config.Config) laravel.Options {
 	return laravel.Options{Config: cfg, Jobs: testJobs, Drivers: databaseDrivers}
@@ -388,18 +405,24 @@ func (contextMiddlewareJob) Middleware(context.Context) []queue.Middleware { ret
 
 func (contextMiddlewareJob) Handle(context.Context) error { return nil }
 
+// batchFirstCatch takes the error before the batch, which Catch doesn't.
+type batchFirstCatch struct{}
+
+func (batchFirstCatch) Catch(context.Context, error, *queue.Batch) error { return nil }
+
 func TestQueueConfigurationMistakesStopTheApplication(t *testing.T) {
 	cfg := laraveltest.Config()
 	cfg.Queue.Default = "database"
 	cfg.Queue.Connections["beanstalkd"] = config.QueueConnection{Driver: "beanstalkd"}
 	cfg.Queue.Connections["exports"] = config.QueueConnection{Driver: "sqs", Queue: "exports", SQS: config.SQS{Overflow: true, OverflowStore: "dynamo"}}
 
-	_, err := laravel.New(laravel.Options{Config: cfg, Jobs: []any{noteJob{}, struct{ Name string }{}, contextMiddlewareJob{}}})
+	_, err := laravel.New(laravel.Options{Config: cfg, Jobs: []any{noteJob{}, struct{ Name string }{}, contextMiddlewareJob{}, batchFirstCatch{}}})
 	for _, want := range []string{
 		"QUEUE_CONNECTION is set to database, but the application has no database",
 		`the queue connection beanstalkd has the driver "beanstalkd"`,
 		"isn't a job or a callback",
 		"the method laravel_test.contextMiddlewareJob.Middleware has the wrong signature: it takes no arguments",
+		"the method laravel_test.batchFirstCatch.Catch has the wrong signature: it takes (ctx context.Context, err error) or (ctx context.Context, batch *queue.Batch, err error)",
 		`the exports queue connection's OverflowStore can't be used: laravel: cache.Named is given "dynamo", which isn't a cache store`,
 	} {
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -571,6 +594,44 @@ func TestTheWorkerRunsTheJobsOnADatabaseQueue(t *testing.T) {
 	})
 }
 
+func TestDelayedBulkJobsWaitOutTheirDelay(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		key := t.Name()
+		if _, err := queue.Delay(time.Hour).Bulk(client.Context(), noteJob{Key: key, Note: "a"}, noteJob{Key: key, Note: "b"}); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		if got := noted(key); len(got) != 0 {
+			t.Errorf("the worker ran %q before the delay passed", got)
+		}
+
+		client.Travel(time.Hour + time.Minute)
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		if got := noted(key); !slices.Equal(got, []string{"a", "b"}) {
+			t.Errorf("the worker ran %q after the delay, want a and b", got)
+		}
+	})
+}
+
+func TestDelayUntilWaitsUntilATimeOnTheApplicationsClock(t *testing.T) {
+	client := syncClient(t)
+	fake := queuetest.New(client)
+	now := time.Date(2030, time.March, 4, 9, 0, 0, 0, time.UTC)
+	client.TravelTo(now)
+	ctx := client.Context()
+
+	if _, err := queue.DelayUntil(now.Add(2*time.Hour)).Dispatch(ctx, noteJob{Note: "later"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.DelayUntil(now.Add(-time.Hour)).Dispatch(ctx, noteJob{Note: "passed"}); err != nil {
+		t.Fatal(err)
+	}
+
+	fake.AssertPushed(func(job queuetest.Job[noteJob]) bool { return job.Job.Note == "later" && job.Delay == 2*time.Hour })
+	fake.AssertPushed(func(job queuetest.Job[noteJob]) bool { return job.Job.Note == "passed" && job.Delay == 0 })
+}
+
 func TestRetryForCountsOnTheApplicationsClock(t *testing.T) {
 	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
 		key := t.Name()
@@ -678,6 +739,23 @@ func TestAJobRetriesThenFailsForGoodAndQueueRetryRunsItAgain(t *testing.T) {
 		}
 		client.AssertDatabaseCount("apptest_jobs", 0)
 		client.Command("queue:retry " + string(id)).AssertFailed().AssertErrorOutputContains(fmt.Sprintf("no failed job has the ID `%s`", id))
+	})
+}
+
+func TestEachJobRunsWithItsOwnValuesOptions(t *testing.T) {
+	eachQueueDatabase(t, func(t *testing.T, client *laraveltest.Client, conn *db.DB) {
+		once, thrice := t.Name()+"/once", t.Name()+"/thrice"
+		if _, err := queue.Bulk(client.Context(), triedJob{Key: once, Tries: 1}, triedJob{Key: thrice, Tries: 3}); err != nil {
+			t.Fatal(err)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		if got := len(noted(once)); got != 1 {
+			t.Errorf("the job with 1 try ran %d times", got)
+		}
+		if got := len(noted(thrice)); got != 3 {
+			t.Errorf("the job with 3 tries ran %d times", got)
+		}
 	})
 }
 
@@ -827,7 +905,7 @@ func TestAChainRunsInOrderAndStopsAtAFailure(t *testing.T) {
 	}
 
 	key = t.Name() + "/failing"
-	_, err = q.Chain(noteJob{Key: key, Note: "one", Fail: 1}, noteJob{Key: key, Note: "two"}).Catch(batchNotes{Key: key}).Dispatch(t.Context())
+	_, err = q.Chain(noteJob{Key: key, Note: "one", Fail: 1}, noteJob{Key: key, Note: "two"}).Catch(chainNotes{Key: key}).Dispatch(t.Context())
 	if err == nil {
 		t.Error("Dispatch returned nil, want the first job's error")
 	}
@@ -901,16 +979,26 @@ func TestABatchThatAllowsFailuresSucceedsOnceItsFailedJobsAreRetried(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
+		other := key + "/other"
+		otherID, err := q.Batch(noteJob{Key: other, Note: "c", Fail: 1}).AllowFailures().Then(batchNotes{Key: other}).Dispatch(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
 		if want := []string{"a", "failed: a failed", "b", "finally cancelled=false"}; !slices.Equal(noted(key), want) {
 			t.Errorf("noted %q, want b to run despite a's failure", noted(key))
 		}
 
-		client.Command("queue:retry-batch " + string(id)).AssertSuccessful().AssertOutputContains("1 failed job of batch")
+		client.Command("queue:retry-batch " + string(id) + " " + string(otherID)).AssertSuccessful().
+			AssertOutputContains("1 failed job of batch `" + string(id) + "` retried.").
+			AssertOutputContains("1 failed job of batch `" + string(otherID) + "` retried.")
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
 		got := noted(key)
 		if want := []string{"a", "then 2/2"}; !slices.Equal(got[4:], want) {
 			t.Errorf("noted %q after the retry, want then to run once the retry succeeds", got)
+		}
+		if got := noted(other); !slices.Contains(got, "then 1/1") {
+			t.Errorf("noted %q for the other batch, want its then once its retry succeeds", got)
 		}
 	})
 }
@@ -946,7 +1034,7 @@ func TestAttemptReportsHowAJobEnded(t *testing.T) {
 	}
 
 	key := t.Name()
-	result = queuetest.Attempt(t, ctx, numberJob{Key: key, Chain: true}, queuetest.Number(3)).AssertSucceeded()
+	result = queuetest.Attempt(t, ctx, numberJob{Key: key, Chain: true}, queuetest.Number(3)).AssertSucceeded().AssertChained(noteJob{}, noteJob{})
 	if want := []any{noteJob{Key: key, Note: "prepended"}, noteJob{Key: key, Note: "appended"}}; !slices.Equal(result.Chained, want) {
 		t.Errorf("Chained = %v, want %v", result.Chained, want)
 	}

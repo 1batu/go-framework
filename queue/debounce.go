@@ -20,21 +20,21 @@ func debounceKeys(job, id string) (latest, waitingSince string) {
 // p runs without waiting and replaces none. The returned release undoes
 // the claim when the push fails.
 func (q *Queue) claimDebounce(ctx context.Context, p *payload, delay time.Duration) (time.Duration, func(ctx context.Context), error) {
-	d := q.shared.byName[p.Job]
-	if p.DebounceID == "" || d == nil || d.options.DebounceFor <= 0 {
+	options := q.options(p.Job, p.Data)
+	if p.DebounceID == "" || options.DebounceFor <= 0 {
 		return delay, nil, nil
 	}
 	c := q.shared.cache
 	latest, waitingSince := debounceKeys(p.Job, p.DebounceID)
-	ttl := max(10*d.options.DebounceFor, minDebounceTTL)
+	ttl := max(10*options.DebounceFor, minDebounceTTL)
 	if err := c.Put(ctx, latest, p.ID, ttl); err != nil {
 		return 0, nil, err
 	}
 
 	waited := false
-	if maxWait := d.options.MaxWait; maxWait > 0 {
+	if maxWait := options.MaxWait; maxWait > 0 {
 		now := scope.Now(ctx).Unix()
-		added, err := c.Add(ctx, waitingSince, now, max(ttl, maxWait+d.options.DebounceFor))
+		added, err := c.Add(ctx, waitingSince, now, max(ttl, maxWait+options.DebounceFor))
 		if err != nil {
 			return 0, nil, err
 		}
@@ -55,7 +55,7 @@ func (q *Queue) claimDebounce(ctx context.Context, p *payload, delay time.Durati
 		p.DebounceID = ""
 	}
 	if delay == 0 && !waited {
-		delay = d.options.DebounceFor
+		delay = options.DebounceFor
 	}
 	release := func(ctx context.Context) {
 		if current, ok, _ := cacheGet[JobID](ctx, q, latest); ok && current == p.ID {

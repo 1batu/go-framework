@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/laravel/go-framework/str"
@@ -31,8 +32,11 @@ func NewID() string {
 //		return queue.Options{Queue: "podcasts", Tries: 3, Backoff: []time.Duration{10 * time.Second, time.Minute}}
 //	}
 //
-// A job's options are part of its type, so changing them also changes the
-// jobs already on the queue.
+// The worker calls JobOptions on the job it reads from the queue, so a
+// change to the method also changes the jobs already on the queue, and two
+// values of one type may have different options, such as from a field:
+//
+//	func (j RunAction) JobOptions() queue.Options { return j.Options }
 type Options struct {
 	// Queue is the queue the job joins, unless its dispatch names another.
 	// Empty means the connection's queue.
@@ -119,16 +123,17 @@ type Middleware func(ctx context.Context, next func(ctx context.Context) error) 
 // A definition is a job or callback type that the queue may store: how to
 // find it by name, and how to call its methods.
 type definition struct {
-	name    string
-	typ     reflect.Type
-	options Options
+	name string
+	typ  reflect.Type
+	// hasOptions reports whether the type has a JobOptions method.
+	hasOptions bool
 
-	handle     reflect.Value // func(ctx) error, a method expression
-	failed     reflect.Value // func(ctx, error) error
-	then       reflect.Value // func(ctx, *Batch) error
-	catch      reflect.Value // func(ctx, *Batch, error) error
-	finally    reflect.Value // func(ctx, *Batch) error
-	middleware reflect.Value // func() []Middleware
+	handle     reflect.Value  // func(ctx) error, a method expression
+	failed     reflect.Value  // func(ctx, error) error
+	then       callbackMethod // func(ctx[, *Batch]) error
+	catch      callbackMethod // func(ctx[, *Batch], error) error
+	finally    callbackMethod // func(ctx[, *Batch]) error
+	middleware reflect.Value  // func() []Middleware
 	debounceID func(job any) string
 	// models are the job's fields tagged queue:"model", or nil.
 	models *jobModels
@@ -153,31 +158,43 @@ func define(job any) (*definition, error) {
 	if named, ok := job.(interface{ JobName() string }); ok {
 		d.name = named.JobName()
 	}
-	if with, ok := job.(interface{ JobOptions() Options }); ok {
-		d.options = with.JobOptions()
-	}
+	_, d.hasOptions = job.(interface{ JobOptions() Options })
+	options := d.optionsOf(job)
 	if _, ok := job.(interface{ DebounceID() string }); ok {
 		d.debounceID = func(job any) string { return job.(interface{ DebounceID() string }).DebounceID() }
 	}
 
 	var errs []error
-	method := func(name string, params ...reflect.Type) reflect.Value {
+	// method returns the method named name, which takes ctx and then the
+	// params of one of the forms, and the index of the form it takes.
+	method := func(name string, forms ...[]reflect.Type) (reflect.Value, int) {
 		m, ok := typ.MethodByName(name)
 		if !ok {
-			return reflect.Value{}
+			return reflect.Value{}, 0
 		}
-		want := append([]reflect.Type{typ, contextType}, params...)
 		ft := m.Func.Type()
-		matches := ft.NumIn() == len(want) && ft.NumOut() == 1 && ft.Out(0) == errorType
-		for i := 0; matches && i < len(want); i++ {
-			matches = ft.In(i) == want[i]
+		for i, params := range forms {
+			want := append([]reflect.Type{typ, contextType}, params...)
+			matches := ft.NumIn() == len(want) && ft.NumOut() == 1 && ft.Out(0) == errorType
+			for i := 0; matches && i < len(want); i++ {
+				matches = ft.In(i) == want[i]
+			}
+			if matches {
+				return m.Func, i
+			}
 		}
-		if !matches {
-			errs = append(errs, fmt.Errorf("the method %s.%s has the wrong signature: it takes (ctx context.Context%s) and returns an error", typ, name, paramList(params)))
-			return reflect.Value{}
+		signatures := make([]string, len(forms))
+		for i, params := range forms {
+			signatures[i] = "(ctx context.Context" + paramList(params) + ")"
 		}
+		errs = append(errs, fmt.Errorf("the method %s.%s has the wrong signature: it takes %s and returns an error", typ, name, strings.Join(signatures, " or ")))
 
-		return m.Func
+		return reflect.Value{}, 0
+	}
+	callback := func(name string, params ...reflect.Type) callbackMethod {
+		fn, form := method(name, params, append([]reflect.Type{batchType}, params...))
+
+		return callbackMethod{fn: fn, batch: form == 1}
 	}
 	if m, ok := typ.MethodByName("Middleware"); ok {
 		ft := m.Func.Type()
@@ -187,11 +204,11 @@ func define(job any) (*definition, error) {
 			d.middleware = m.Func
 		}
 	}
-	d.handle = method("Handle")
-	d.failed = method("Failed", errorType)
-	d.then = method("Then", batchType)
-	d.catch = method("Catch", batchType, errorType)
-	d.finally = method("Finally", batchType)
+	d.handle, _ = method("Handle", nil)
+	d.failed, _ = method("Failed", []reflect.Type{errorType})
+	d.then = callback("Then")
+	d.catch = callback("Catch", errorType)
+	d.finally = callback("Finally")
 	elem := typ
 	if typ.Kind() == reflect.Pointer {
 		elem = typ.Elem()
@@ -206,16 +223,60 @@ func define(job any) (*definition, error) {
 	case len(errs) > 0:
 	case d.name == "":
 		errs = append(errs, fmt.Errorf("the job %s has an empty JobName", typ))
-	case !d.handle.IsValid() && !d.then.IsValid() && !d.catch.IsValid() && !d.finally.IsValid():
+	case !d.handle.IsValid() && !d.then.fn.IsValid() && !d.catch.fn.IsValid() && !d.finally.fn.IsValid():
 		errs = append(errs, fmt.Errorf("%s isn't a job or a callback: give it a method Handle(ctx context.Context) error", typ))
-	case d.handle.IsValid() && (d.then.IsValid() || d.catch.IsValid() || d.finally.IsValid()):
+	case d.handle.IsValid() && (d.then.fn.IsValid() || d.catch.fn.IsValid() || d.finally.fn.IsValid()):
 		errs = append(errs, fmt.Errorf("%s is a job and a callback: give its Then, Catch, or Finally to a type of its own", typ))
 	}
-	if d.options.DebounceFor > 0 && d.options.MaxWait > 0 && d.options.MaxWait < d.options.DebounceFor {
-		errs = append(errs, fmt.Errorf("the job %s waits at most %s, less than it debounces for", typ, d.options.MaxWait))
+	if options.DebounceFor > 0 && options.MaxWait > 0 && options.MaxWait < options.DebounceFor {
+		errs = append(errs, fmt.Errorf("the job %s waits at most %s, less than it debounces for", typ, options.MaxWait))
 	}
 
 	return d, errors.Join(errs...)
+}
+
+// A callbackMethod is a callback's Then, Catch, or Finally, which may take
+// the batch after ctx.
+type callbackMethod struct {
+	fn    reflect.Value
+	batch bool
+}
+
+// call calls the method on callback, with the batch when it takes one, and
+// then args.
+func (m callbackMethod) call(callback any, ctx context.Context, batch *Batch, args ...reflect.Value) error {
+	if !m.fn.IsValid() {
+		return nil
+	}
+	if m.batch {
+		args = append([]reflect.Value{reflect.ValueOf(batch)}, args...)
+	}
+
+	return call(m.fn, callback, ctx, args...)
+}
+
+// optionsOf returns the options of job, a value of d's type.
+func (d *definition) optionsOf(job any) Options {
+	if with, ok := job.(interface{ JobOptions() Options }); ok {
+		return with.JobOptions()
+	}
+
+	return Options{}
+}
+
+// storedOptions returns the options of the job that data stores, read
+// without its models. A job that doesn't decode has the zero options, and
+// fails for good when it runs.
+func (d *definition) storedOptions(data []byte) Options {
+	if !d.hasOptions {
+		return Options{}
+	}
+	job, _, err := d.read(data)
+	if err != nil {
+		return Options{}
+	}
+
+	return d.optionsOf(d.value(job))
 }
 
 func paramList(params []reflect.Type) string {

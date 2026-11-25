@@ -669,26 +669,33 @@ func (f *queueFlushCommand) Run(ctx context.Context, c *console.Console) error {
 type queueRetryBatchCommand struct{ app *App }
 
 func (*queueRetryBatchCommand) Name() string        { return "queue:retry-batch" }
-func (*queueRetryBatchCommand) Description() string { return "Retry the failed jobs of a batch" }
+func (*queueRetryBatchCommand) Description() string { return "Retry the failed jobs of batches" }
 
 func (*queueRetryBatchCommand) Arguments() []Argument {
-	return []Argument{{Name: "ID", Description: "The ID of the batch", Required: true}}
+	return []Argument{{Name: "ID", Description: "The IDs of the batches", Required: true, Many: true}}
 }
 
 func (q *queueRetryBatchCommand) Run(ctx context.Context, c *console.Console) error {
 	if len(c.Args) == 0 {
 		return errors.New("missing required argument `ID`")
 	}
-	retried, err := queue.From(ctx).RetryBatch(ctx, queue.BatchID(c.Args[0]))
-	switch {
-	case err != nil:
-		return err
-	case retried == 0:
-		c.Infof("Batch `%s` has no failed jobs.", c.Args[0])
-	case retried == 1:
-		c.Successf("1 failed job of batch `%s` retried.", c.Args[0])
-	default:
-		c.Successf("%d failed jobs of batch `%s` retried.", retried, c.Args[0])
+	failing := false
+	for _, id := range c.Args {
+		retried, err := queue.From(ctx).RetryBatch(ctx, queue.BatchID(id))
+		switch {
+		case err != nil:
+			c.Error(err.Error())
+			failing = true
+		case retried == 0:
+			c.Infof("Batch `%s` has no failed jobs.", id)
+		case retried == 1:
+			c.Successf("1 failed job of batch `%s` retried.", id)
+		default:
+			c.Successf("%d failed jobs of batch `%s` retried.", retried, id)
+		}
+	}
+	if failing {
+		return console.Exit(1)
 	}
 
 	return nil

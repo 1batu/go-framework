@@ -35,6 +35,7 @@ import (
 	"github.com/laravel/go-framework/cache"
 	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/internal/fake"
+	"github.com/laravel/go-framework/internal/scope"
 )
 
 // Config describes the queue that [New] builds. The laravel package builds
@@ -109,6 +110,7 @@ type settings struct {
 	connection      string
 	queue           string
 	delay           time.Duration
+	until           time.Time
 	group           string
 	deduplicationID string
 }
@@ -223,9 +225,28 @@ func (q *Queue) OnQueue(name string) *Queue {
 // The sync connection runs them straight away.
 func (q *Queue) Delay(d time.Duration) *Queue {
 	copied := *q
-	copied.delay = d
+	copied.delay, copied.until = d, time.Time{}
 
 	return &copied
+}
+
+// DelayUntil returns a copy of the queue whose jobs wait until t, on the
+// application's clock, before they may run, as [Queue.Delay] does.
+func (q *Queue) DelayUntil(t time.Time) *Queue {
+	copied := *q
+	copied.delay, copied.until = 0, t
+
+	return &copied
+}
+
+// delayAt returns how long q's jobs wait when they're pushed at the time
+// ctx's clock reads.
+func (q *Queue) delayAt(ctx context.Context) time.Duration {
+	if q.until.IsZero() {
+		return q.delay
+	}
+
+	return max(q.until.Sub(scope.Now(ctx)), 0)
 }
 
 // OnGroup returns a copy of the queue whose jobs join the message group
@@ -307,28 +328,28 @@ func (q *Queue) DefaultConnection() string {
 // same debounce ID is waiting, so only the latest of many quick dispatches
 // runs.
 func (q *Queue) Dispatch(ctx context.Context, job any) (JobID, error) {
-	e, d, err := q.encode(job)
+	e, options, err := q.encode(job)
 	if err != nil {
 		return "", err
 	}
 	p := q.payload(ctx, e)
-	connection, queue := q.route(d)
+	connection, queue := q.route(options)
 
 	return p.ID, db.AfterCommit(ctx, func(ctx context.Context) error {
-		return q.send(ctx, p, e.value, connection, queue, q.delay)
+		return q.send(ctx, p, e.value, connection, queue, q.delayAt(ctx))
 	})
 }
 
 // DispatchSync runs the job now, in this process, as a worker would run it,
 // and returns its error.
 func (q *Queue) DispatchSync(ctx context.Context, job any) error {
-	e, d, err := q.encode(job)
+	e, options, err := q.encode(job)
 	if err != nil {
 		return err
 	}
 	p := newPayload(ctx, e)
 	p.DebounceID = ""
-	queue := cmpOr(q.queue, d.options.Queue, "default")
+	queue := cmpOr(q.queue, options.Queue, "default")
 	if q.recorded(p, e.value, "sync", queue, 0) {
 		return nil
 	}
@@ -337,18 +358,19 @@ func (q *Queue) DispatchSync(ctx context.Context, job any) error {
 }
 
 // Bulk dispatches the jobs in as few requests to the backend as it can,
-// and returns their IDs in order. When a job can't be pushed, the jobs
-// before it may be on the queue. To track the jobs together, use
-// [Queue.Batch].
+// and returns their IDs in order. Delayed jobs take a request each, since
+// a driver pushes a bulk of jobs without a delay. When a job can't be
+// pushed, the jobs before it may be on the queue. To track the jobs
+// together, use [Queue.Batch].
 func (q *Queue) Bulk(ctx context.Context, jobs ...any) ([]JobID, error) {
 	all := make([]pending, len(jobs))
 	ids := make([]JobID, len(jobs))
 	for i, job := range jobs {
-		e, d, err := q.encode(job)
+		e, options, err := q.encode(job)
 		if err != nil {
 			return nil, err
 		}
-		connection, queue := q.route(d)
+		connection, queue := q.route(options)
 		all[i] = pending{q.payload(ctx, e), e.value, connection, queue}
 		ids[i] = e.ID
 	}
@@ -367,6 +389,7 @@ type pending struct {
 
 // pushAll pushes Bulk's jobs, grouping those of one connection and queue.
 func (q *Queue) pushAll(ctx context.Context, all []pending) error {
+	delay := q.delayAt(ctx)
 	var group [][]byte
 	var target [2]string
 	flush := func() error {
@@ -389,14 +412,14 @@ func (q *Queue) pushAll(ctx context.Context, all []pending) error {
 	}
 	for _, job := range all {
 		driver := q.shared.cfg.Connections[job.connection].Driver
-		if q.recorded(job.p, job.value, job.connection, job.queue, 0) {
+		if q.recorded(job.p, job.value, job.connection, job.queue, delay) {
 			continue
 		}
-		if job.p.DebounceID != "" || driver == SyncDriver {
+		if job.p.DebounceID != "" || driver == SyncDriver || delay > 0 {
 			if err := flush(); err != nil {
 				return err
 			}
-			if err := q.send(ctx, job.p, job.value, job.connection, job.queue, 0); err != nil {
+			if err := q.send(ctx, job.p, job.value, job.connection, job.queue, delay); err != nil {
 				return err
 			}
 			continue
@@ -460,28 +483,30 @@ func (q *Queue) Failed() *FailedJobs {
 	return q.shared.cfg.Failed
 }
 
-// encode finds the job's type and encodes its data.
-func (q *Queue) encode(job any) (encoded, *definition, error) {
+// encode finds the job's type and encodes its data, and returns the job's
+// options.
+func (q *Queue) encode(job any) (encoded, Options, error) {
 	d, err := q.definitionOf(job)
 	if err != nil {
-		return encoded{}, nil, err
+		return encoded{}, Options{}, err
 	}
 	if !d.handle.IsValid() {
-		return encoded{}, nil, fmt.Errorf("queue: %s is a callback, not a job: give it to a batch's Then, Catch, or Finally, or a chain's Catch", d.typ)
+		return encoded{}, Options{}, fmt.Errorf("queue: %s is a callback, not a job: give it to a batch's Then, Catch, or Finally, or a chain's Catch", d.typ)
 	}
 	data, err := d.marshal(job)
 	if err != nil {
-		return encoded{}, nil, fmt.Errorf("queue: the job %s couldn't be encoded: %w", d.name, err)
+		return encoded{}, Options{}, fmt.Errorf("queue: the job %s couldn't be encoded: %w", d.name, err)
 	}
 	e := encoded{ID: JobID(NewID()), Job: d.name, Data: data, value: job}
-	if d.options.DebounceFor > 0 {
+	options := d.optionsOf(job)
+	if options.DebounceFor > 0 {
 		e.DebounceID = d.name
 		if d.debounceID != nil {
 			e.DebounceID = d.debounceID(job)
 		}
 	}
 
-	return e, d, nil
+	return e, options, nil
 }
 
 // encodeCallback encodes a batch's or chain's callback.
@@ -507,9 +532,18 @@ func (q *Queue) definitionOf(job any) (*definition, error) {
 	return d, nil
 }
 
-// route returns the connection and queue a job goes to.
-func (q *Queue) route(d *definition) (connection, queue string) {
-	return q.routeTo(q.connection, cmpOr(q.queue, d.options.Queue))
+// route returns the connection and queue a job with options goes to.
+func (q *Queue) route(options Options) (connection, queue string) {
+	return q.routeTo(q.connection, cmpOr(q.queue, options.Queue))
+}
+
+// options returns the options of the job named name that data stores.
+func (q *Queue) options(name string, data []byte) Options {
+	if d, ok := q.shared.byName[name]; ok {
+		return d.storedOptions(data)
+	}
+
+	return Options{}
 }
 
 // routeTo returns the connection a job named for connection goes to, and

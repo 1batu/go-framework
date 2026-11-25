@@ -94,10 +94,7 @@ func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
 		return w.unreadable(ctx, job, err, started)
 	}
 	pl := place{connection: w.connection, queue: job.Queue(), number: job.Attempts()}
-	var options Options
-	if d, ok := w.q.shared.byName[p.Job]; ok {
-		options = d.options
-	}
+	options := w.q.options(p.Job, p.Data)
 	var counted *errorCount
 	if options.MaxErrors > 0 {
 		counted = &errorCount{q: w.q, max: options.MaxErrors, id: p.ID}
@@ -106,7 +103,7 @@ func (w *Worker) Process(ctx context.Context, job Reserved) (Processed, error) {
 	res := w.exhausted(ctx, job, p, options, counted)
 	if res == nil {
 		stop := w.heartbeat(ctx, job)
-		ran := w.q.attempt(ctx, p, pl, options.timeout())
+		ran := w.q.attempt(ctx, p, pl, options)
 		stop()
 		if counted != nil {
 			counted.finished(ctx)
@@ -319,7 +316,8 @@ func (q *Queue) runFailed(ctx context.Context, p *payload, pl place, err error) 
 	if !ok || !d.failed.IsValid() {
 		return
 	}
-	ctx, cancel := context.WithTimeoutCause(ctx, d.options.timeout(), &TimeoutError{Timeout: d.options.timeout()})
+	timeout := q.options(p.Job, p.Data).timeout()
+	ctx, cancel := context.WithTimeoutCause(ctx, timeout, &TimeoutError{Timeout: timeout})
 	defer cancel()
 	ctx = q.runContext(context.WithValue(ctx, attemptKey{}, &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}))
 	job, decodeErr := q.decode(ctx, d, p.Data)
@@ -342,7 +340,7 @@ func (q *Queue) runContext(ctx context.Context) context.Context {
 
 // attempt runs one attempt of the job: its middleware and Handle, then the
 // rest of its chain and its batch's bookkeeping.
-func (q *Queue) attempt(ctx context.Context, p *payload, pl place, timeout time.Duration) (res result) {
+func (q *Queue) attempt(ctx context.Context, p *payload, pl place, options Options) (res result) {
 	ctx, span := startSpan(ctx, p, pl)
 	defer func() { endSpan(span, res) }()
 
@@ -361,7 +359,7 @@ func (q *Queue) attempt(ctx context.Context, p *payload, pl place, timeout time.
 		}
 	}
 
-	res, a := q.run(ctx, p, pl, timeout)
+	res, a := q.run(ctx, p, pl, options)
 	if res.kind == ranSkipped && p.Batch != "" {
 		if err := q.recordMember(ctx, p, memberSkipped, p.Chain.memberIDs(), nil, nil); err != nil {
 			return failure(err, true)
@@ -378,7 +376,7 @@ func (q *Queue) attempt(ctx context.Context, p *payload, pl place, timeout time.
 }
 
 // run decodes the job and runs its middleware and Handle.
-func (q *Queue) run(ctx context.Context, p *payload, pl place, timeout time.Duration) (result, *Attempt) {
+func (q *Queue) run(ctx context.Context, p *payload, pl place, options Options) (result, *Attempt) {
 	d, ok := q.shared.byName[p.Job]
 	if !ok {
 		return failure(&UnknownJobError{Job: p.Job}, false), nil
@@ -386,13 +384,14 @@ func (q *Queue) run(ctx context.Context, p *payload, pl place, timeout time.Dura
 	if q.superseded(ctx, p) {
 		return result{kind: ranDebounced}, nil
 	}
+	timeout := options.timeout()
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, &TimeoutError{Timeout: timeout})
 	defer cancel()
 	a := &Attempt{id: p.ID, name: p.Job, connection: pl.connection, queue: pl.queue, number: pl.number, batch: p.Batch, q: q}
 	ctx = q.runContext(context.WithValue(ctx, attemptKey{}, a))
 	job, err := q.decode(ctx, d, p.Data)
 	if err != nil {
-		return unrestorable(d, err), nil
+		return unrestorable(options, err), nil
 	}
 
 	err = runSafely(ctx, func(ctx context.Context) error {
@@ -423,11 +422,11 @@ func (q *Queue) run(ctx context.Context, p *payload, pl place, timeout time.Dura
 // unrestorable is how a job ends when it couldn't be read back: deleted
 // when its models are gone and its options allow it, failed for good when
 // they're gone or its data doesn't decode, and retried when a query failed.
-func unrestorable(d *definition, err error) result {
+func unrestorable(options Options, err error) result {
 	_, missing := errors.AsType[*MissingModelsError](err)
 	_, undecodable := errors.AsType[*UndecodableError](err)
 	switch {
-	case missing && d.options.DeleteWhenMissingModels:
+	case missing && options.DeleteWhenMissingModels:
 		return result{kind: ranSkipped}
 	case missing || undecodable:
 		return failure(err, false)
@@ -542,11 +541,7 @@ func (q *Queue) recordMember(ctx context.Context, p *payload, to memberStatus, r
 func (q *Queue) runOnce(ctx context.Context, p *payload, connection, queue string) error {
 	ctx = p.entry(ctx)
 	pl := place{connection: connection, queue: queue, number: 1}
-	var timeout time.Duration = defaultTimeout
-	if d, ok := q.shared.byName[p.Job]; ok {
-		timeout = d.options.timeout()
-	}
-	res := q.attempt(ctx, p, pl, timeout)
+	res := q.attempt(ctx, p, pl, q.options(p.Job, p.Data))
 	if res.kind != ranFailed {
 		return nil
 	}
