@@ -11,17 +11,12 @@ import (
 // queueSlackAction dispatches a job that runs a Slack action, encrypted
 // with the application key, since its interaction holds the reply's URL.
 func (a *App) queueSlackAction(ctx context.Context, action slack.QueuedAction) error {
-	encrypter, err := a.kernel.Encrypter()
+	sealed, err := a.seal(action.Data)
 	if err != nil {
 		return err
 	}
-	encrypted, err := encrypter.EncryptString(string(action.Data))
-	if err != nil {
-		return err
-	}
-	_, err = a.kernel.Queue.Dispatch(ctx, runSlackAction{Action: action.Action, Payload: encrypted, Options: action.Options})
 
-	return err
+	return a.dispatchDelivery(ctx, "", "", 0, runSlackAction{Action: action.Action, Payload: sealed, Options: action.Options})
 }
 
 // runSlackAction is the job that runs the action behind a Slack button or
@@ -39,11 +34,11 @@ func (runSlackAction) JobName() string { return "laravel.slack.action" }
 func (j runSlackAction) JobOptions() queue.Options { return j.Options }
 
 func (j runSlackAction) Handle(ctx context.Context) error {
-	decrypted, err := decryptDelivery(ctx, j.Payload)
+	data, err := openDelivery(ctx, j.Payload)
 	if err != nil {
 		return err
 	}
 	bot := scope.Get[interface{ Slack() *slack.Bot }](ctx, "laravel.runSlackAction").Slack()
 
-	return bot.Run(ctx, j.Action, []byte(decrypted))
+	return bot.Run(ctx, j.Action, data)
 }

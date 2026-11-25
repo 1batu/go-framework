@@ -57,16 +57,7 @@ func newBroadcaster(cfg *config.Config, logger *slog.Logger, app *App) (*broadca
 
 // queueBroadcast dispatches a job that publishes the message.
 func (a *App) queueBroadcast(ctx context.Context, message broadcast.QueuedMessage) error {
-	q := a.kernel.Queue
-	if message.QueueConnection != "" {
-		q = q.Connection(message.QueueConnection)
-	}
-	if message.Queue != "" {
-		q = q.OnQueue(message.Queue)
-	}
-	_, err := q.Dispatch(ctx, deliverBroadcast{Message: message.Message})
-
-	return err
+	return a.dispatchDelivery(ctx, message.QueueConnection, message.Queue, 0, deliverBroadcast{Message: message.Message})
 }
 
 // deliverBroadcast is the job that publishes a queued broadcast. It holds

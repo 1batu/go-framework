@@ -19,24 +19,12 @@ func newTexter(cfg *config.Config, logger *slog.Logger, app *App) (*sms.Texter, 
 // queueSMS dispatches a job that sends the message, encrypted with the
 // application key.
 func (a *App) queueSMS(ctx context.Context, message sms.QueuedMessage, encoded []byte) error {
-	encrypter, err := a.kernel.Encrypter()
+	sealed, err := a.seal(encoded)
 	if err != nil {
 		return err
 	}
-	encrypted, err := encrypter.EncryptString(string(encoded))
-	if err != nil {
-		return err
-	}
-	q := a.kernel.Queue.Delay(message.Delay)
-	if message.Connection != "" {
-		q = q.Connection(message.Connection)
-	}
-	if message.Queue != "" {
-		q = q.OnQueue(message.Queue)
-	}
-	_, err = q.Dispatch(ctx, deliverSMS{Sender: message.Sender, Message: encrypted})
 
-	return err
+	return a.dispatchDelivery(ctx, message.Connection, message.Queue, message.Delay, deliverSMS{Sender: message.Sender, Message: sealed})
 }
 
 // deliverSMS is the job that sends a queued text message through a
@@ -52,11 +40,11 @@ func (deliverSMS) JobName() string { return "laravel.sms.deliver" }
 func (deliverSMS) JobOptions() queue.Options { return deliveryOptions }
 
 func (j deliverSMS) Handle(ctx context.Context) error {
-	decrypted, err := decryptDelivery(ctx, j.Message)
+	data, err := openDelivery(ctx, j.Message)
 	if err != nil {
 		return err
 	}
 	texter := scope.Get[interface{ SMS() *sms.Texter }](ctx, "laravel.deliverSMS").SMS()
 
-	return settle(texter.Deliver(ctx, j.Sender, []byte(decrypted)))
+	return settle(texter.Deliver(ctx, j.Sender, data))
 }
