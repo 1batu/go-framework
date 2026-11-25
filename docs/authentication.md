@@ -123,6 +123,8 @@ Laravel sends users to a few of your pages. A guest who visits a protected page 
 route.Get("/login", sessions.Create).Name("login")
 ```
 
+Name only the pages your application has. For example, leave out `verification.notice` and `verification.verify` if your users don't verify their email. The links in Laravel's emails fill some parameters of their routes, so the `password.reset` route needs a `{token}` parameter, and the `verification.verify` route needs `{id}` and `{hash}`. If one of these routes lacks a parameter, the application refuses to start, with an error that names the route and the parameter.
+
 <a name="logging-users-in"></a>
 ## Logging users in
 

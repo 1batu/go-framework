@@ -35,8 +35,8 @@ type resetEntry struct {
 //
 //	err := auth.SendResetLink[models.User](r, form.Email)
 //
-// The route takes a {token} parameter, and the link puts the email in the
-// query string. The email is queued to the user's MailAddress through the
+// The route takes a {token} parameter, without which the application fails
+// to start, and the link puts the email in the query string. The email is queued to the user's MailAddress through the
 // application's mailer, so a worker sends it and the request doesn't wait
 // for the mail provider.
 //

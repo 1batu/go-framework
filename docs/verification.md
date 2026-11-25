@@ -45,7 +45,7 @@ route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 })
 ```
 
-Each link carries the user's ID and a hash of their email address, so the `verification.verify` route needs the `{id}` and `{hash}` parameters. The throttle on the resend route keeps one user from sending themselves thousands of emails, and the throttle on the link's route stops someone from guessing links. Each throttle has a [bucket](rate-limiting.md#throttling-routes) of its own, so a user who has asked for six new links may still open the latest one.
+Each link carries the user's ID and a hash of their email address, so the `verification.verify` route needs the `{id}` and `{hash}` parameters. If the route lacks either one, the application refuses to start, with an error that names the missing parameter. The throttle on the resend route keeps one user from sending themselves thousands of emails, and the throttle on the link's route stops someone from guessing links. Each throttle has a [bucket](rate-limiting.md#throttling-routes) of its own, so a user who has asked for six new links may still open the latest one.
 
 <a name="sending-verification-links"></a>
 ## Sending verification links

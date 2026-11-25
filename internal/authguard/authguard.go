@@ -1,6 +1,6 @@
 // Package authguard carries a request's authentication from package auth,
 // which logs users in, to Request.User in package web, which returns the
-// logged-in user.
+// logged-in user. It also checks the routes that auth's emails link to.
 package authguard
 
 import "context"
