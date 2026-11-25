@@ -193,7 +193,7 @@ func RedirectWith(r *web.Request, provider Provider, options Options) *web.Respo
 			panic(fmt.Sprintf("social: social login sets the %s parameter itself", name))
 		}
 	}
-	if _, ok := endpoints[provider]; !ok {
+	if _, ok := providers[provider]; !ok {
 		return web.Abort(http.StatusNotFound)
 	}
 	if _, faked := fakeOf(r.Context(), provider); faked {
@@ -205,7 +205,7 @@ func RedirectWith(r *web.Request, provider Provider, options Options) *web.Respo
 	}
 
 	login := pendingLogin{State: rand.Text(), Verifier: rand.Text() + rand.Text(), CallbackURL: callbackURL(r, provider, client)}
-	scopes := slices.Clone(endpoints[provider].scopes)
+	scopes := slices.Clone(providers[provider].scopes)
 	for _, scope := range options.Scopes {
 		if !slices.Contains(scopes, scope) {
 			scopes = append(scopes, scope)
@@ -227,7 +227,7 @@ func RedirectWith(r *web.Request, provider Provider, options Options) *web.Respo
 
 	r.Session().Put(sessionKey(provider), login)
 
-	return inertia.Location(endpoints[provider].authorizeURL(config.From(r).Social) + "?" + query.Encode())
+	return inertia.Location(providers[provider].authorizeURL(config.From(r).Social) + "?" + query.Encode())
 }
 
 // User returns the profile of the user the provider sent back to the
@@ -239,7 +239,7 @@ func RedirectWith(r *web.Request, provider Provider, options Options) *web.Respo
 // [*ProviderError] when the provider reports an error or its response
 // doesn't check out. It panics on a route without a session.
 func User(r *web.Request, provider Provider) (*Profile, error) {
-	if _, ok := endpoints[provider]; !ok {
+	if _, ok := providers[provider]; !ok {
 		return nil, &web.Error{Status: http.StatusNotFound}
 	}
 	if fake, faked := fakeOf(r.Context(), provider); faked {
@@ -300,8 +300,7 @@ func callback(r *web.Request, provider Provider) (pendingLogin, string, error) {
 // clientOf returns the provider's OAuth client, or ErrNotConfigured with a
 // warning that names the variables to set.
 func clientOf(r *web.Request, provider Provider) (*config.OAuthClient, error) {
-	social := config.From(r).Social
-	client := map[Provider]*config.OAuthClient{Google: social.Google, GitHub: social.GitHub, Microsoft: social.Microsoft}[provider]
+	client := providers[provider].client(config.From(r).Social)
 	if client == nil {
 		prefix := strings.ToUpper(string(provider))
 		slog.WarnContext(r, fmt.Sprintf("set %s_CLIENT_ID and %s_CLIENT_SECRET to log in with %s", prefix, prefix, provider.label()))
