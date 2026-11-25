@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -322,4 +323,17 @@ func TestFakesSkipTheProvider(t *testing.T) {
 	both.Get("/auth/microsoft/callback").AssertForbidden().AssertSee("The login was cancelled.")
 	both.Get("/auth/google/callback").AssertOK()
 	google.Get("/auth/microsoft/callback").AssertNotFound()
+}
+
+func TestTokensExpireByTheApplicationsClock(t *testing.T) {
+	provider := &fakeProvider{claims: map[string]any{"iss": "https://accounts.google.com", "aud": "google-client", "sub": "google-123"}}
+	app, client := newClient(t, "common", provider)
+	at := time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC)
+	app.TravelTo(at)
+
+	profile := profileOf(t, logIn(t, client, provider, "/auth/google/redirect", "/auth/google/callback"))
+
+	if want := at.Add(time.Hour); !profile.Token.ExpiresAt.Equal(want) {
+		t.Errorf("ExpiresAt = %s, want %s, an hour after the application's clock", profile.Token.ExpiresAt, want)
+	}
 }
