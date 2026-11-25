@@ -89,7 +89,7 @@ func TestDecryptsLaravelCookies(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	prefix := hmac.New(sha1.New, e.Key())
+	prefix := hmac.New(sha1.New, e.Keys()[0])
 	prefix.Write([]byte("themev2"))
 	if want := hex.EncodeToString(prefix.Sum(nil)) + "|dark"; got != want {
 		t.Errorf("DecryptString = %q, want %q", got, want)

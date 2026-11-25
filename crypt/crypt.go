@@ -182,15 +182,10 @@ func (e *Encrypter) Cipher() Cipher {
 	return e.cipher
 }
 
-// Key returns the current key's bytes.
-func (e *Encrypter) Key() []byte {
-	return e.keys[0]
-}
-
-// PreviousKeys returns the keys the application used before, which still
-// decrypt.
-func (e *Encrypter) PreviousKeys() [][]byte {
-	return e.keys[1:]
+// Keys returns the encrypter's keys: the current key, which encrypts, then
+// the previous keys, which still decrypt.
+func (e *Encrypter) Keys() [][]byte {
+	return e.keys
 }
 
 // EncryptString encrypts a string.
@@ -298,7 +293,7 @@ func (e *Encrypter) encrypt(plaintext []byte) (string, error) {
 	iv := make([]byte, e.cipher.ivSize())
 	rand.Read(iv)
 
-	block, err := aes.NewCipher(e.Key())
+	block, err := aes.NewCipher(e.keys[0])
 	if err != nil {
 		return "", err
 	}
@@ -319,7 +314,7 @@ func (e *Encrypter) encrypt(plaintext []byte) (string, error) {
 		padded := pad(plaintext)
 		cipher.NewCBCEncrypter(block, iv).CryptBlocks(padded, padded)
 		p.Value = base64.StdEncoding.EncodeToString(padded)
-		p.MAC = hex.EncodeToString(mac(e.Key(), p.IV, p.Value))
+		p.MAC = hex.EncodeToString(mac(e.keys[0], p.IV, p.Value))
 	}
 
 	encoded, err := json.Marshal(p)

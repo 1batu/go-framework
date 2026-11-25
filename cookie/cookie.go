@@ -60,7 +60,7 @@ func Forget(name string) *http.Cookie {
 // derived from the cookie's name and the key, so a value copied into
 // another cookie doesn't decrypt there.
 func Encrypt(encrypter *crypt.Encrypter, name, value string) (string, error) {
-	return encrypter.EncryptString(prefix(name, encrypter.Key()) + value)
+	return encrypter.EncryptString(prefix(name, encrypter.Keys()[0]) + value)
 }
 
 // Decrypt returns the value [Encrypt] encrypted for the cookie called name.
@@ -72,10 +72,7 @@ func Decrypt(encrypter *crypt.Encrypter, name, value string) (string, bool) {
 		return "", false
 	}
 
-	if plain, ok := strings.CutPrefix(decrypted, prefix(name, encrypter.Key())); ok {
-		return plain, true
-	}
-	for _, key := range encrypter.PreviousKeys() {
+	for _, key := range encrypter.Keys() {
 		if plain, ok := strings.CutPrefix(decrypted, prefix(name, key)); ok {
 			return plain, true
 		}

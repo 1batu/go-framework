@@ -82,7 +82,7 @@ func (m Session[U]) Handle(r *web.Request, next web.Next) *web.Response {
 		username: username,
 		hasher:   hash.Hasher{Rounds: config.From(r).Hashing.Rounds},
 		session:  r.Session(),
-		keys:     append([][]byte{encrypter.Key()}, encrypter.PreviousKeys()...),
+		keys:     encrypter.Keys(),
 	}
 	if sent, err := r.Cookie(rememberCookie); err == nil {
 		var remembered remembered
