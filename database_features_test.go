@@ -115,12 +115,24 @@ func (joinActiveTeam) Rules() validation.Rules {
 	return validation.Rules{
 		// The filter's or stays in parentheses, or it would match user 2
 		// whatever the email.
-		"email": {rule.Required, rule.Email, rule.Unique("apptest_users", "email").Where(func(q *db.Query) *db.Query {
+		"email": {rule.Required, rule.Email, rule.Unique("apptest_users", "email").WhereGroup(func(q *db.Query) *db.Query {
 			return q.Where("id", "=", 3).OrWhere("id", "=", 2)
 		})},
-		"team_id": {rule.Required, rule.Exists("apptest_teams", "id").Where(func(q *db.Query) *db.Query {
-			return q.WhereNull("archived_at")
-		})},
+		"team_id": {rule.Required, rule.Exists("apptest_teams", "id").Where("archived_at", nil)},
+	}
+}
+
+// joinTeamByName names an active team in any case, by an email address
+// that user 2 doesn't have in any case.
+type joinTeamByName struct {
+	Email string `json:"email"`
+	Team  string `json:"team"`
+}
+
+func (joinTeamByName) Rules() validation.Rules {
+	return validation.Rules{
+		"email": {rule.Required, rule.Unique("apptest_users", "email").IgnoreCase().Where("id", 2)},
+		"team":  {rule.Required, rule.Exists("apptest_teams", "name").IgnoreCase().Where("archived_at", nil)},
 	}
 }
 
@@ -147,6 +159,13 @@ func membershipRoutes(route *routing.Router, _ *config.Config) {
 	})
 	route.Post("/active-members", func(r *web.Request) *web.Response {
 		var form joinActiveTeam
+		if err := r.Validate(&form); err != nil {
+			return web.Fail(err)
+		}
+		return web.NoContent()
+	})
+	route.Post("/members-by-name", func(r *web.Request) *web.Response {
+		var form joinTeamByName
 		if err := r.Validate(&form); err != nil {
 			return web.Fail(err)
 		}
@@ -188,6 +207,17 @@ func TestUniqueAndExistsQueryTheRequestsDatabase(t *testing.T) {
 			AssertInvalidMessage("team_id", "The selected team id is invalid.")
 		client.PostJSON("/api/active-members", map[string]any{"email": "abigail@laravel.com", "team_id": 1}).
 			AssertInvalidMessage("email", "The email has already been taken.")
+
+		// IgnoreCase finds a value in any case, and Where compares a column
+		// with a value, or with null.
+		client.PostJSON("/api/members-by-name", map[string]any{"email": "Abigail@Laravel.com", "team": "LARAVEL"}).
+			AssertStatus(422).
+			AssertInvalidMessage("email", "The email has already been taken.").
+			AssertValid("team")
+		client.PostJSON("/api/members-by-name", map[string]any{"email": "Taylor@Laravel.com", "team": "forge"}).
+			AssertStatus(422).
+			AssertValid("email").
+			AssertInvalidMessage("team", "The selected team is invalid.")
 
 		// Each user's own address is ignored, but not another user's.
 		client.PutJSON("/api/users/1/email", map[string]any{"email": "taylor@laravel.com"}).AssertNoContent()

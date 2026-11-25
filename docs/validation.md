@@ -818,7 +818,13 @@ func (StoreMember) Rules() validation.Rules {
 
 Both rules query the request's [database](database.md). When they fail, the user sees messages such as "The email has already been taken." and "The selected team id is invalid." To check each ID in a list, give the rule to the list's items, as `tag_ids.*` does in this example.
 
-PostgreSQL and SQLite compare text exactly, so `Unique` lets `Taylor@example.com` sign up when `taylor@example.com` already has an account. Lowercase email addresses with `strings.ToLower` before you validate and store them.
+PostgreSQL and SQLite compare text exactly, so `Unique` lets `Taylor@example.com` sign up when `taylor@example.com` already has an account. To compare in any case on every database, call `IgnoreCase` on the rule:
+
+```go
+"email": {rule.Required, rule.Email, rule.Unique("users", "email").IgnoreCase()},
+```
+
+`Exists` has `IgnoreCase` too.
 
 <a name="ignoring-a-row"></a>
 #### Ignoring a row
@@ -865,15 +871,18 @@ func Update(r *web.Request) *web.Response {
 <a name="filtering-rows"></a>
 #### Filtering rows
 
-Sometimes only some rows of a table should count, such as the categories that haven't been archived. `Where` limits a `Unique` or `Exists` rule to the rows that match a [query's conditions](queries.md). For example, this rule accepts only categories that aren't archived:
+Sometimes only some rows of a table should count, such as the categories that haven't been archived. `Where` limits a `Unique` or `Exists` rule to the rows whose column holds a value, or is null when the value is `nil`. For example, this rule accepts only categories that aren't archived:
 
 ```go
-"category_id": {
-	rule.Required,
-	rule.Exists("categories", "id").Where(func(q *db.Query) *db.Query {
-		return q.WhereNull("archived_at")
-	}),
-},
+"category_id": {rule.Required, rule.Exists("categories", "id").Where("archived_at", nil)},
+```
+
+For conditions that `Where` can't express, `WhereGroup` takes a function that adds them to a [query](queries.md). Laravel puts the conditions in parentheses, so an `OrWhere` stays inside them:
+
+```go
+rule.Exists("categories", "id").WhereGroup(func(q *db.Query) *db.Query {
+	return q.Where("visibility", "=", "public").OrWhere("owner_id", "=", user.ID)
+})
 ```
 
 When the condition needs a value from the request, build the rules from the request. For example, an invitation's email address must be unique within the team in the URL, not across all teams:
@@ -882,7 +891,6 @@ When the condition needs a value from the request, build the rules from the requ
 package invitations
 
 import (
-	"github.com/laravel/go-framework/db"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
@@ -899,9 +907,7 @@ func (StoreInvitation) Rules(r *web.Request) (validation.Rules, error) {
 	}
 
 	return validation.Rules{
-		"email": {rule.Required, rule.Email, rule.Unique("members", "email").Where(func(q *db.Query) *db.Query {
-			return q.Where("team_id", "=", team)
-		})},
+		"email": {rule.Required, rule.Email, rule.Unique("members", "email").Where("team_id", team)},
 	}, nil
 }
 
