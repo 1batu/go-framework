@@ -251,3 +251,23 @@ func TestNestedStructsAreValidatedWithTheirOwnRules(t *testing.T) {
 
 	client.PostJSON("/api/bind", map[string]any{}).AssertNoContent()
 }
+
+func TestAHandlerMayCollectErrorsAsItGoes(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+		route.Post("/orders", func(r *web.Request) *web.Response {
+			var invalid validation.Errors
+			invalid.Add("password", "The password is too common.")
+			invalid.Add("items.0.quantity", "Only 3 are left in stock.")
+			invalid.Add("password", "The password appeared in a data breach.")
+			return web.Fail(&web.InputError{Fields: invalid})
+		})
+	}}})
+
+	client.PostJSON("/api/orders", map[string]any{}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertJSONPath("message", "The password is too common. (and 2 more errors)").
+		AssertJSONPath("errors", map[string]any{
+			"password":         []string{"The password is too common.", "The password appeared in a data breach."},
+			"items.0.quantity": []string{"Only 3 are left in stock."},
+		})
+}

@@ -123,6 +123,24 @@ func (e Errors) Messages(path string) []string {
 	return nil
 }
 
+// Add adds a message to the field at path, after any messages it has, such
+// as for a handler that collects the problems it finds:
+//
+//	var invalid validation.Errors
+//	invalid.Add("items.0.quantity", "Only 3 are left in stock.")
+//
+// A field that has no messages yet goes at the end.
+func (e *Errors) Add(path, message string) {
+	for i := range *e {
+		if (*e)[i].Field == path {
+			(*e)[i].Messages = append((*e)[i].Messages, message)
+			return
+		}
+	}
+
+	*e = append(*e, FieldError{Field: path, Messages: []string{message}})
+}
+
 // All returns each field's path and messages, in order.
 func (e Errors) All() iter.Seq2[string, []string] {
 	return func(yield func(string, []string) bool) {

@@ -475,17 +475,40 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-To reject a nested field, name the field by its path, such as `items.0.quantity`. If you need to reject several fields at once, or to put the errors in a form's bag on a page with [several forms](#pages-with-several-forms), fail with a `web.InputError` of your own:
+To reject a nested field, name the field by its path, such as `items.0.quantity`.
+
+If you'd like to collect errors as you go, declare a `validation.Errors` and call `Add` with a field's path and a message for each problem you find. A field may get several messages. When you fail with the errors, Laravel redirects the user back to the form with every error you added, or gives an API client a `422` JSON response that lists them. For example, this handler checks each item of an order against the stock of its product:
 
 ```go
-return web.Fail(&web.InputError{
-	Bag: "booking",
-	Fields: validation.Errors{
-		{Field: "starts_on", Messages: []string{"The arrival date can't be in the past."}},
-		{Field: "guests", Messages: []string{"Only 4 guests fit in this room."}},
-	},
-})
+func Store(r *web.Request) *web.Response {
+	var form StoreOrder
+	if err := r.Validate(&form); err != nil {
+		return web.Fail(err)
+	}
+
+	var invalid validation.Errors
+	for i, item := range form.Items {
+		product, err := model.Find[models.Product](r, item.ProductID)
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		if item.Quantity > product.Stock {
+			invalid.Add(fmt.Sprintf("items.%d.quantity", i), fmt.Sprintf("Only %d are left in stock.", product.Stock))
+		}
+	}
+
+	if len(invalid) > 0 {
+		return web.Fail(&web.InputError{Fields: invalid})
+	}
+
+	// Store the order...
+
+	return web.RedirectRoute("orders.index")
+}
 ```
+
+If the page has [several forms](#pages-with-several-forms), set the error's `Bag` to the form's bag, as in `&web.InputError{Bag: "booking", Fields: invalid}`.
 
 <a name="responding-to-invalid-input-yourself"></a>
 ### Responding to invalid input yourself
