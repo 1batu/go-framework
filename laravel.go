@@ -383,9 +383,8 @@ func New(options Options) (*App, error) {
 	router := newRouter(cfg, m, packages, options)
 	public := cfg.App.PublicPath()
 
-	// Only the names of Laravel's commands are needed here.
-	builtIn := (&App{}).commands("")
-	ownCommands, commandsErr := checkCommands(packages.commands, options.Commands, builtIn)
+	// app has no commands of its own yet, so these are Laravel's.
+	ownCommands, commandsErr := checkCommands(packages.commands, options.Commands, app.commands(""))
 
 	health := options.Routes.Health
 	if health != "" {
@@ -393,7 +392,14 @@ func New(options Options) (*App, error) {
 	}
 
 	handler, routesErr := router.Handler()
-	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, namedCache, logger, app, slices.Concat([]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}}, workflow.Jobs(), packages.jobs, options.Jobs, queuedJobs(listeners)), packages.queueConnections, options)
+	jobs := slices.Concat(
+		[]any{deliverBroadcast{}, deliverMail{}, deliverNotification{}, deliverSMS{}, runSlackAction{}},
+		workflow.Jobs(),
+		packages.jobs,
+		options.Jobs,
+		queuedJobs(listeners),
+	)
+	jobQueue, queueErr := newQueue(cfg, conn, connections, redisConnections, appCache, namedCache, logger, app, jobs, packages.queueConnections, options)
 	listenersErr := checkListeners(listeners, jobQueue)
 	workflows, workflowsErr := newWorkflows(cfg, conn, connections, jobQueue, packages, options, logger)
 	namespaces := viewNamespaces(packages.views)
@@ -412,7 +418,36 @@ func New(options Options) (*App, error) {
 	}
 	ticks := slices.Concat(packages.ticks, options.Ticks)
 	ticksErr := checkTicks(ticks)
-	if err := errors.Join(ticksErr, prepareErr, loggerErr, dbErr, connectionsErr, cacheConnErr, cacheErr, sessionConnErr, sessionsErr, proxiesErr, routesErr, hiddenByHealth(router, health), authguard.CheckPages(router.Lookup), commandsErr, featureConnErr, featuresErr, broadcastErr, storageErr, viewsErr, mailErr, smsErr, slackErr, queueErr, notifierErr, listenersErr, workflowsErr, checkQueueConnections(cfg, jobQueue)); err != nil {
+	err := errors.Join(
+		ticksErr,
+		prepareErr,
+		loggerErr,
+		dbErr,
+		connectionsErr,
+		cacheConnErr,
+		cacheErr,
+		sessionConnErr,
+		sessionsErr,
+		proxiesErr,
+		routesErr,
+		hiddenByHealth(router, health),
+		authguard.CheckPages(router.Lookup),
+		commandsErr,
+		featureConnErr,
+		featuresErr,
+		broadcastErr,
+		storageErr,
+		viewsErr,
+		mailErr,
+		smsErr,
+		slackErr,
+		queueErr,
+		notifierErr,
+		listenersErr,
+		workflowsErr,
+		checkQueueConnections(cfg, jobQueue),
+	)
+	if err != nil {
 		_ = conn.Close()
 		for _, other := range connections {
 			_ = other.Close()
