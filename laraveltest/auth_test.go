@@ -1,6 +1,7 @@
 package laraveltest_test
 
 import (
+	"reflect"
 	"testing"
 
 	laravel "github.com/laravel/go-framework"
@@ -10,6 +11,7 @@ import (
 	"github.com/laravel/go-framework/laraveltest"
 	"github.com/laravel/go-framework/routing"
 	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
 )
 
 func TestRequestOptionsKeepTheApplicationsClient(t *testing.T) {
@@ -35,4 +37,17 @@ func TestRequestOptionsKeepTheApplicationsClient(t *testing.T) {
 		Get("/whoami").
 		AssertOK().
 		AssertSee("Taylor 203.0.113.7 acme /teams tok_123 dark")
+}
+
+func TestEveryWayToChangeTheClientKeepsTheApplication(t *testing.T) {
+	web, app := reflect.TypeFor[*webtest.Client](), reflect.TypeFor[*laraveltest.Client]()
+	for i := range web.NumMethod() {
+		method := web.Method(i)
+		if method.Type.NumOut() != 1 || method.Type.Out(0) != web {
+			continue
+		}
+		if own, ok := app.MethodByName(method.Name); !ok || own.Type.Out(0) != app {
+			t.Errorf("laraveltest.Client.%s returns the embedded *webtest.Client, so a chain such as client.%s(...).ActingAs(&user) loses the application: give laraveltest.Client a %s that returns c.with(c.Client.%s(...))", method.Name, method.Name, method.Name, method.Name)
+		}
+	}
 }
