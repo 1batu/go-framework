@@ -179,7 +179,7 @@ func (r *Request) check(bag string, dst any, validator func() (validation.Valida
 
 	in := r.state.input
 	b := binder{files: in.files, failed: map[string]validation.Failure{}}
-	b.decode(target.Elem(), in.data, "")
+	b.decode(target.Elem(), shaped(in.data, in.files), "")
 
 	files := make(map[string][]validation.File, len(in.files))
 	for path, uploads := range in.files {

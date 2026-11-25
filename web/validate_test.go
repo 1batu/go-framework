@@ -354,6 +354,13 @@ func TestFilesWithIndexedKeysBindInIndexOrder(t *testing.T) {
 		webtest.File{Field: "replies[0][files][0]", Name: "c.txt", Content: []byte("c")},
 	).AssertOK().AssertSee("a.txt b.txt c.txt")
 
+	// A list whose items hold only files gets an item for each index.
+	c.Upload("/", nil,
+		webtest.File{Field: "replies[1][files][0]", Name: "d.txt", Content: []byte("d")},
+		webtest.File{Field: "replies[0][files][0]", Name: "c.txt", Content: []byte("c")},
+		webtest.File{Field: "replies[1][files][1]", Name: "e.txt", Content: []byte("e")},
+	).AssertOK().AssertSee("c.txt d.txt e.txt")
+
 	// ...and the list's rules see every file.
 	c.Upload("/", nil,
 		webtest.File{Field: "attachments[0]", Name: "a.txt", Content: []byte("a")},

@@ -206,6 +206,35 @@ func (b *binder) decodeStruct(target reflect.Value, fields map[string]any, path 
 	}
 }
 
+// shaped returns data with an empty object at each step of a file's path
+// that the text input leaves out, so a list or struct that holds only
+// files, such as photos.0.file, has an item to bind each file into.
+func shaped(data map[string]any, files map[string][]*Upload) map[string]any {
+	cloned := false
+	for key := range files {
+		steps := strings.Split(key, ".")
+		if len(steps) == 1 {
+			continue
+		}
+		if !cloned {
+			data, cloned = dot.Clone(data), true
+		}
+		level := data
+		for _, step := range steps[:len(steps)-1] {
+			if _, ok := level[step]; !ok {
+				level[step] = map[string]any{}
+			}
+			next, ok := level[step].(map[string]any)
+			if !ok {
+				break
+			}
+			level = next
+		}
+	}
+
+	return data
+}
+
 func fieldsOrNil(fields map[string]any) any {
 	if fields == nil {
 		return nil
