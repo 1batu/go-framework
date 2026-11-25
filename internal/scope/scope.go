@@ -9,9 +9,10 @@ import "context"
 
 type key struct{}
 
-// With returns a copy of ctx that carries app.
+// With returns a copy of ctx that carries app, and starts a unit of work,
+// whose values [Once] remembers.
 func With(ctx context.Context, app any) context.Context {
-	return context.WithValue(ctx, key{}, app)
+	return context.WithValue(context.WithValue(ctx, key{}, app), unitKey{}, &unit{})
 }
 
 // Get returns the application that ctx carries, as T, the interface of what
@@ -20,10 +21,14 @@ func With(ctx context.Context, app any) context.Context {
 func Get[T any](ctx context.Context, function string) T {
 	app, ok := ctx.Value(key{}).(T)
 	if !ok {
-		panic(function + " needs the application's context, but ctx doesn't carry it: pass the request, the ctx that your job, listener, or command received, or client.Context() in a test, not context.Background() or t.Context()")
+		missing(function)
 	}
 
 	return app
+}
+
+func missing(function string) {
+	panic(function + " needs the application's context, but ctx doesn't carry it: pass the request, the ctx that your job, listener, or command received, or client.Context() in a test, not context.Background() or t.Context()")
 }
 
 // Find returns the application that ctx carries, as T, and whether it
