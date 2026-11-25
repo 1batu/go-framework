@@ -818,13 +818,7 @@ func (StoreMember) Rules() validation.Rules {
 
 Both rules query the request's [database](database.md). When they fail, the user sees messages such as "The email has already been taken." and "The selected team id is invalid." To check each ID in a list, give the rule to the list's items, as `tag_ids.*` does in this example.
 
-PostgreSQL and SQLite compare text exactly, so `Unique` lets `Taylor@example.com` sign up when `taylor@example.com` already has an account. To compare in any case on every database, call `IgnoreCase` on the rule:
-
-```go
-"email": {rule.Required, rule.Email, rule.Unique("users", "email").IgnoreCase()},
-```
-
-`Exists` has `IgnoreCase` too.
+PostgreSQL and SQLite compare text exactly, so `Unique` lets `Taylor@example.com` sign up when `taylor@example.com` already has an account. Lowercase email addresses before they're validated and stored, such as with a middleware that [transforms the input](requests.md#input-in-middleware).
 
 <a name="ignoring-a-row"></a>
 #### Ignoring a row

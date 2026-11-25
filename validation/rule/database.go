@@ -17,7 +17,7 @@ import (
 // r.Validate sets to the request. The comparison follows the column's
 // collation, so a MySQL column that ignores case finds Taylor@example.com in
 // a row that holds taylor@example.com, while PostgreSQL compares text
-// exactly. [UniqueRule.IgnoreCase] ignores case on every database.
+// exactly.
 //
 // Unique reads the table before the handler writes to it, so two requests
 // with one email address that arrive at the same moment may both pass. A
@@ -74,17 +74,8 @@ func (u UniqueRule) WhereGroup(filter func(q *db.Query) *db.Query) UniqueRule {
 	return u
 }
 
-// IgnoreCase returns the rule that compares text in any case, so
-// Billing is taken when a row holds billing, whatever the column's
-// collation.
-func (u UniqueRule) IgnoreCase() UniqueRule {
-	u.ignoreCase = true
-
-	return u
-}
-
 func (u UniqueRule) Validate(ctx context.Context, f validation.Field) error {
-	q, ok := u.query(ctx, f)
+	q, ok := u.query(f)
 	if !ok {
 		return &validation.Failure{Rule: "unique"}
 	}
@@ -141,17 +132,8 @@ func (e ExistsRule) WhereGroup(filter func(q *db.Query) *db.Query) ExistsRule {
 	return e
 }
 
-// IgnoreCase returns the rule that compares text in any case, so a field
-// with BILLING finds a row that holds billing, whatever the column's
-// collation.
-func (e ExistsRule) IgnoreCase() ExistsRule {
-	e.ignoreCase = true
-
-	return e
-}
-
 func (e ExistsRule) Validate(ctx context.Context, f validation.Field) error {
-	q, ok := e.query(ctx, f)
+	q, ok := e.query(f)
 	if !ok {
 		return &validation.Failure{Rule: "exists"}
 	}
@@ -166,7 +148,6 @@ func (e ExistsRule) Validate(ctx context.Context, f validation.Field) error {
 // lookup is the query that Unique and Exists share.
 type lookup struct {
 	table, column string
-	ignoreCase    bool
 	filters       []func(q *db.Query) *db.Query
 }
 
@@ -189,19 +170,14 @@ func (l lookup) whereGroup(filter func(q *db.Query) *db.Query) lookup {
 // query returns the query for the rows whose column holds the field's value.
 // It reports false for a list, an object, or an upload, which have no value
 // to compare with a column.
-func (l lookup) query(ctx context.Context, f validation.Field) (*db.Query, bool) {
+func (l lookup) query(f validation.Field) (*db.Query, bool) {
 	switch f.Value.(type) {
 	case string, float64, int64, bool:
 	default:
 		return nil, false
 	}
 
-	q := db.Table(l.table)
-	if text, ok := f.Value.(string); ok && l.ignoreCase {
-		q = q.WhereRaw("lower("+db.From(ctx).Dialect().Quote(l.column)+") = lower(?)", text)
-	} else {
-		q = q.Where(l.column, "=", f.Value)
-	}
+	q := db.Table(l.table).Where(l.column, "=", f.Value)
 	for _, filter := range l.filters {
 		q = q.WhereGroup(filter)
 	}

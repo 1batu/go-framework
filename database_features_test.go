@@ -122,8 +122,8 @@ func (joinActiveTeam) Rules() validation.Rules {
 	}
 }
 
-// joinTeamByName names an active team in any case, by an email address
-// that user 2 doesn't have in any case.
+// joinTeamByName names an active team, by an email address that user 2
+// doesn't have.
 type joinTeamByName struct {
 	Email string `json:"email"`
 	Team  string `json:"team"`
@@ -131,8 +131,8 @@ type joinTeamByName struct {
 
 func (joinTeamByName) Rules() validation.Rules {
 	return validation.Rules{
-		"email": {rule.Required, rule.Unique("apptest_users", "email").IgnoreCase().Where("id", 2)},
-		"team":  {rule.Required, rule.Exists("apptest_teams", "name").IgnoreCase().Where("archived_at", nil)},
+		"email": {rule.Required, rule.Unique("apptest_users", "email").Where("id", 2)},
+		"team":  {rule.Required, rule.Exists("apptest_teams", "name").Where("archived_at", nil)},
 	}
 }
 
@@ -208,13 +208,12 @@ func TestUniqueAndExistsQueryTheRequestsDatabase(t *testing.T) {
 		client.PostJSON("/api/active-members", map[string]any{"email": "abigail@laravel.com", "team_id": 1}).
 			AssertInvalidMessage("email", "The email has already been taken.")
 
-		// IgnoreCase finds a value in any case, and Where compares a column
-		// with a value, or with null.
-		client.PostJSON("/api/members-by-name", map[string]any{"email": "Abigail@Laravel.com", "team": "LARAVEL"}).
+		// Where compares a column with a value, or with null.
+		client.PostJSON("/api/members-by-name", map[string]any{"email": "abigail@laravel.com", "team": "Laravel"}).
 			AssertStatus(422).
 			AssertInvalidMessage("email", "The email has already been taken.").
 			AssertValid("team")
-		client.PostJSON("/api/members-by-name", map[string]any{"email": "Taylor@Laravel.com", "team": "forge"}).
+		client.PostJSON("/api/members-by-name", map[string]any{"email": "taylor@laravel.com", "team": "Forge"}).
 			AssertStatus(422).
 			AssertValid("email").
 			AssertInvalidMessage("team", "The selected team is invalid.")
