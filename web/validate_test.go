@@ -10,6 +10,7 @@ import (
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
+	"github.com/laravel/go-framework/webtest"
 )
 
 type updateProfile struct {
@@ -313,4 +314,50 @@ func TestInvalidAnswersAsAFailedValidation(t *testing.T) {
 			"message": "The arrival date can't be in the past.",
 			"errors":  map[string]any{"starts_on": []string{"The arrival date can't be in the past."}},
 		})
+}
+
+type newTicket struct {
+	Attachments []*web.Upload `json:"attachments"`
+	Replies     []struct {
+		Body  string        `json:"body"`
+		Files []*web.Upload `json:"files"`
+	} `json:"replies"`
+}
+
+func (newTicket) Rules() validation.Rules {
+	return validation.Rules{"attachments": {rule.Max(2)}, "attachments.*": {rule.File}}
+}
+
+func TestFilesWithIndexedKeysBindInIndexOrder(t *testing.T) {
+	c := client(t, func(r *web.Request) *web.Response {
+		var form newTicket
+		if err := r.Validate(&form); err != nil {
+			return web.Fail(err)
+		}
+		var names []string
+		for _, upload := range form.Attachments {
+			names = append(names, upload.Name)
+		}
+		for _, reply := range form.Replies {
+			for _, upload := range reply.Files {
+				names = append(names, upload.Name)
+			}
+		}
+
+		return web.Text(strings.Join(names, " "))
+	})
+
+	// Inertia sends a list of files with indexed keys by default.
+	c.Upload("/", url.Values{"replies[0][body]": {"Here's the log."}},
+		webtest.File{Field: "attachments[1]", Name: "b.txt", Content: []byte("b")},
+		webtest.File{Field: "attachments[0]", Name: "a.txt", Content: []byte("a")},
+		webtest.File{Field: "replies[0][files][0]", Name: "c.txt", Content: []byte("c")},
+	).AssertOK().AssertSee("a.txt b.txt c.txt")
+
+	// ...and the list's rules see every file.
+	c.Upload("/", nil,
+		webtest.File{Field: "attachments[0]", Name: "a.txt", Content: []byte("a")},
+		webtest.File{Field: "attachments[1]", Name: "b.txt", Content: []byte("b")},
+		webtest.File{Field: "attachments[2]", Name: "c.txt", Content: []byte("c")},
+	).AssertStatus(http.StatusUnprocessableEntity).AssertSee("The attachments field must not have more than 2 items.")
 }
