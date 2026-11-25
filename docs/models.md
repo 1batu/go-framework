@@ -306,6 +306,14 @@ posts, err := model.Query[models.Post]().WhereIn("user_id", banned).Get(r)
 
 The subquery runs inside the outer query as part of one statement, so the users never load into your application. `Select` [checks its columns](#column-names-are-checked) against the model's fields, as every other clause does.
 
+A comparison takes a subquery too, when the subquery reads one value. For example, to list the posts with more votes than the site's average, pass `Where` a `db.Table` query that selects the average:
+
+```go
+average := db.Table("posts").SelectRaw("avg(votes)")
+
+popular, err := model.Query[models.Post]().Where("votes", ">", average).Get(r)
+```
+
 <a name="column-names-are-checked"></a>
 ### Column names are checked
 
