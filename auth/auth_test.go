@@ -2,6 +2,8 @@ package auth_test
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,6 +29,7 @@ import (
 	"github.com/laravel/go-framework/model"
 	"github.com/laravel/go-framework/rate"
 	"github.com/laravel/go-framework/routing"
+	"github.com/laravel/go-framework/urls"
 	"github.com/laravel/go-framework/validation"
 	"github.com/laravel/go-framework/validation/rule"
 	"github.com/laravel/go-framework/web"
@@ -297,6 +300,31 @@ func apiRoutes(route *routing.Router, cfg *config.Config) {
 
 		return web.JSON(user)
 	})
+	route.Middleware(tokens).Group(func(route *routing.Router) {
+		route.Post("/password/reset-link", func(r *web.Request) *web.Response {
+			if err := auth.SendResetLink[User](r, r.User[User]().Email); err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Text("sent")
+		})
+		route.Post("/password/reset", func(r *web.Request) *web.Response {
+			user, err := auth.ResetPassword[User](r, r.String("email"), r.String("token"), r.String("password"))
+			if err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Text("reset " + user.Name)
+		})
+		route.Get("/email/verify/{id}/{hash}", func(r *web.Request) *web.Response {
+			user, err := auth.VerifyEmail[User](r)
+			if err != nil {
+				return web.Fail(err)
+			}
+
+			return web.Text("verified " + user.Name)
+		}).Name("api.verification.verify")
+	})
 }
 
 // options describes an application with users in SQLite.
@@ -518,6 +546,34 @@ func TestRequestGuardsAuthenticateAPIRequests(t *testing.T) {
 	client.GetJSON("/api/me").AssertUnauthorized()
 	client.WithHeader("Authorization", "Bearer token-1").GetJSON("/api/me").AssertOK().AssertJSONPath("name", "Taylor")
 	client.ActingAs(&User{ID: 9, Name: "Abigail"}).GetJSON("/api/me").AssertOK().AssertJSONPath("name", "Abigail")
+}
+
+func TestRequestGuardRoutesResetPasswordsAndVerifyEmails(t *testing.T) {
+	client, fake := newClient(t)
+	user := createUser(t, client, "Taylor", "taylor@laravel.com", "secret")
+	if _, err := db.Table("users").Where("id", "=", user.ID).Update(client.Context(), db.Values{"api_token": "token-1"}); err != nil {
+		t.Fatal(err)
+	}
+	api := client.WithToken("token-1")
+
+	api.PostJSON("/api/password/reset-link", nil).AssertOK().AssertSee("sent")
+	links := resetLinks(fake)
+	if len(links) != 1 {
+		t.Fatalf("sent %d reset links, want one", len(links))
+	}
+	link, _ := url.Parse(links[0])
+	token := strings.TrimPrefix(link.Path, "/reset-password/")
+	api.PostJSON("/api/password/reset", map[string]string{"email": "taylor@laravel.com", "token": token, "password": "new-secret"}).
+		AssertOK().AssertSee("reset Taylor")
+	client.Post("/login", url.Values{"email": {"taylor@laravel.com"}, "password": {"new-secret"}}).AssertRedirect("/dashboard")
+
+	emailHash := sha1.Sum([]byte(user.Email))
+	verify, err := urls.TemporarySignedRoute(client.Context(), "api.verification.verify", time.Hour, "id", itoa(user.ID), "hash", hex.EncodeToString(emailHash[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.GetJSON(verify).AssertOK().AssertSee("verified Taylor")
+	client.AssertDatabaseMissing("users", db.Values{"id": user.ID, "email_verified_at": nil})
 }
 
 func TestThrottlesCountEachUserRatherThanTheirAddress(t *testing.T) {
