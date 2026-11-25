@@ -394,7 +394,7 @@ When a handler returns `web.Fail(err)`, Laravel [reports](errors.md) the error a
 httpclient: the request to https://api.example.com/users returned 404 Not Found: {"message":"Not found"}
 ```
 
-Some failures won't go away when you try again, such as a `404` from a webhook that someone deleted. A `*httpclient.StatusError`'s `Permanent` method reports `true` for a 4xx status other than `408`, `409`, and `429`, which mean a timeout, a conflict, and a rate limit. When a [notification channel of your own](notifications.md#writing-a-channel) returns that error, the queued notification fails at once rather than trying twice more. You may also check it yourself, such as to stop retrying a job of your own:
+Some failures won't resolve on retry, such as a `404` from a deleted webhook. A `*httpclient.StatusError`'s `Permanent` method returns `true` for any 4xx status other than `408` (timeout), `409` (conflict), and `429` (rate limit). When a [custom notification channel](notifications.md#writing-a-channel) returns a permanent error, the queued notification fails immediately instead of retrying. You can also check `Permanent` in your own queued jobs to stop retrying:
 
 ```go
 if status, ok := errors.AsType[*httpclient.StatusError](err); ok && status.Permanent() {
@@ -405,7 +405,7 @@ if status, ok := errors.AsType[*httpclient.StatusError](err); ok && status.Perma
 <a name="concurrent-requests"></a>
 ## Concurrent requests
 
-Sometimes you need several responses that don't depend on each other, such as a repository and its latest release. Sending the requests one after another makes your user wait for each in turn. Instead, pass a function for each request to [`task.Run`](tasks.md#running-work-concurrently), which runs the functions at once and returns when they've all returned. Each function sends its request with the `ctx` it receives:
+Sometimes you need several independent responses, such as a repository and its latest release. Sending them one after another makes the user wait for each request in turn. Instead, pass a function for each request to [`task.Run`](tasks.md#running-work-concurrently), which runs them concurrently and waits for all of them to finish. Each function sends its request using the `ctx` it receives:
 
 ```go
 package releases
@@ -438,9 +438,9 @@ func Show(r *web.Request) *web.Response {
 }
 ```
 
-When one request fails, `task.Run` ends the other function's context, so a request that's still waiting stops early rather than finishing for nothing. `task.Run` then returns the failed request's error.
+If one request fails, `task.Run` cancels the other function's context so any in-flight request stops early instead of finishing to waste, and returns the failed request's error.
 
-When you send many requests, you may want to limit how many run at once, so you don't flood the API. [`task.Map`](tasks.md#limiting-how-many-run-at-once) calls a function for each item, with at most the number you give it running at the same time, and returns the results in the order of the items. In this example, at most five requests run at the same time:
+When sending many requests, you may want to cap how many run concurrently so you don't overwhelm the upstream API. [`task.Map`](tasks.md#limiting-how-many-run-at-once) runs a function for each item with at most the given number of calls in flight at once, returning the results in the original order. In this example, at most five requests run at a time:
 
 ```go
 orgs := []string{"laravel", "golang", "kubernetes"}
@@ -491,9 +491,9 @@ func Invoice(r *web.Request) *web.Response {
 <a name="server-sent-events"></a>
 ### Server-sent events
 
-Many AI APIs stream their replies as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events), so a chat page can show each word as the model writes it. `httpclient.Events` reads the events from a body and gives you each event once it's complete. Each event holds its `Data`, and its `JSON` method decodes the data.
+Many AI APIs stream replies as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events), letting a chat page show each word as the model generates it. `httpclient.Events` reads the stream and yields each completed event, exposing its `Data` and a `JSON` method to decode it.
 
-For example, this handler asks OpenAI for a haiku and passes each piece of the reply on to the browser as it arrives, as an [event stream](responses.md#event-streams) of its own. Your services read the API key from `OPENAI_API_KEY`. The handler returns before the events are sent, so the function it gives `web.Events` closes OpenAI's body once the reply is done:
+For example, this handler asks OpenAI for a haiku and forwards each chunk to the browser as an [event stream](responses.md#event-streams) of its own. Your services read the API key from `OPENAI_API_KEY`. Because the handler returns before the events finish streaming, the function passed to `web.Events` closes OpenAI's response body once the stream ends:
 
 ```go
 package chat
@@ -719,7 +719,7 @@ api := httpclienttest.New(client).Respond("api.example.com/*", httpclienttest.An
 <a name="faking-streamed-responses"></a>
 ### Faking streamed responses
 
-A fake answers `Stream` as it answers other requests, by sending the whole body at once. To fake a stream of server-sent events, give the response a body in the event stream format. For example, this test fakes OpenAI's reply for the [chat handler](#server-sent-events). The handler sends each piece of the reply to the browser as an event of its own, so the test looks for each event's `data:` line:
+A fake answers `Stream` as it answers other requests, sending the whole body at once. To fake a stream of server-sent events, return a response formatted as an event stream. For example, this test fakes OpenAI's reply for the [chat handler](#server-sent-events). Because the handler forwards each piece of the reply as its own event, the test asserts on each event's `data:` line:
 
 ```go
 client := tests.New(t)

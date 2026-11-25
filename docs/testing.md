@@ -171,7 +171,7 @@ client := tests.New(t).WithToken("test-token")
 client.GetJSON("/api/user").AssertOK()
 ```
 
-The client that `WithHeader` or `WithToken` returns shares its cookies with the client it came from, so you may add a header for a single request without losing the session. It's a client of the same application, so you may chain `ActingAs` or `Travel` after it too:
+The client returned by `WithHeader` or `WithToken` shares cookies with the original client, so you can attach a header for a single request without losing the session. Because it targets the same application, you can chain `ActingAs` or `Travel` on it as well:
 
 ```go
 client.WithHeader("X-Requested-With", "XMLHttpRequest").ActingAs(&user).Get("/notifications").AssertOK()
@@ -633,7 +633,7 @@ client.Get("/posts/1").
 	AssertMetaMissing("robots")
 ```
 
-For a product page with [structured data](head.md#structured-data), `AssertSchema` checks that the head has a JSON-LD schema of a type, such as `AssertSchema("Product")`. To learn about checking links, such as a canonical URL, check out the head guide's section on [testing the head](head.md#testing-the-head).
+For a page with [structured data](head.md#structured-data), `AssertSchema` verifies that the head includes a JSON-LD schema of a given type, such as `AssertSchema("Product")`. To learn about checking links, such as a canonical URL, check out the head guide's section on [testing the head](head.md#testing-the-head).
 
 <a name="testing-errors"></a>
 ## Testing errors

@@ -169,7 +169,7 @@ func Show(r *web.Request) *web.Response {
 placedToday := date.IsToday(r, order.PlacedAt.In(chicago))
 ```
 
-A day without a time, such as an invoice's due date, is a [`date.Date`](#calendar-dates), which you compare with `date.TodayIn` instead.
+For a day without a time, such as an invoice's due date, use [`date.Date`](#calendar-dates) and compare it with `date.TodayIn`.
 
 To compare two times with each other, use their `Before`, `After`, and `Equal` methods, or these functions, which need no context:
 
@@ -211,7 +211,7 @@ date.DurationForHumans(incident.ResolvedAt.Sub(incident.StartedAt)) // 4 minutes
 <a name="calendar-dates"></a>
 ## Calendar dates
 
-Some dates have no time of day, such as an invoice's due date or a user's birthday. A `time.Time` would give the date a time and a location, and converting it to a user's location could move November 20 to the evening of November 19. Use a `date.Date` instead, which holds only a year, a month, and a day:
+When a value represents a calendar day without a time of day, such as an invoice's due date or a user's birthday, a `time.Time` attaches a clock time and timezone where converting to a user's location can shift November 20 to the evening of November 19. Use `date.Date` instead, which holds only a year, a month, and a day:
 
 ```go
 type Invoice struct {
@@ -221,9 +221,9 @@ type Invoice struct {
 }
 ```
 
-A `date.Date` field reads and writes a `date` column, which the [schema builder](schema.md) creates with `table.Date("due_on")`, and a column that may be NULL is a `*date.Date`. It encodes to JSON as `"2026-11-20"`, and request input and route parameters written that way decode into it.
+A `date.Date` field reads and writes a `date` column created with `table.Date("due_on")` in the [schema builder](schema.md), and a nullable column uses `*date.Date`. It encodes to JSON as `"2026-11-20"`, and request input and route parameters in that format decode directly into it.
 
-To ask whether an invoice is overdue for a user, compare its date with today's date in the user's location. Compare dates with `==`, `Before`, and `After`, and count the days between them with `DaysUntil`, which is negative when the other date is earlier:
+To check whether an invoice is overdue for a user, compare its date against today's date in the user's location. Compare dates with `==`, `Before`, and `After`, and count the days between them with `DaysUntil` (which returns a negative number when the target date is earlier):
 
 ```go
 today := date.TodayIn(r, chicago)
@@ -233,7 +233,7 @@ dueToday := invoice.DueOn == today
 daysLeft := today.DaysUntil(invoice.DueOn)
 ```
 
-A date has the arithmetic of a calendar. `AddDays` moves it by days, and `AddMonths` and `AddYears` stop at the end of a short month, as `date.AddMonths` does for a time. To show a date, call `Format` with a layout, or `String` for `2026-11-20`:
+`date.Date` supports calendar arithmetic: `AddDays` shifts by days, while `AddMonths` and `AddYears` clamp to the end of a shorter month, as `date.AddMonths` does for `time.Time`. To format a date, call `Format` with a layout, or `String` for `2026-11-20`:
 
 ```go
 remindOn := invoice.DueOn.AddDays(-3)
@@ -243,13 +243,13 @@ invoice.DueOn.Format("January 2, 2006") // November 20, 2026
 invoice.DueOn.Weekday()                 // Friday
 ```
 
-To describe a date relative to today, such as in a list of invoices, call its `ForHumans` method with the context:
+To describe a date relative to today, such as in a list of invoices, call `ForHumans` with the context:
 
 ```go
 invoice.DueOn.ForHumans(r) // in 3 days, today, or 2 weeks ago
 ```
 
-To get a date from a time, call `date.Of`, which takes the date in the time's own location, so pass `t.In(chicago)` for the date in Chicago. To go the other way, `d.In(chicago)` returns midnight at the start of the date in Chicago, such as to query the orders placed on a day.
+To extract a `date.Date` from a `time.Time`, call `date.Of`, which uses the time's current location (so pass `t.In(chicago)` for the date in Chicago). Going the other way, `d.In(chicago)` returns midnight at the start of that date in Chicago, useful when querying orders placed on a given day.
 
 <a name="lengths-of-time"></a>
 ## Lengths of time
@@ -290,7 +290,7 @@ publishedAt, err := time.Parse(time.RFC3339, "2026-10-05T19:30:00Z")
 meetingAt, err := time.ParseInLocation("01/02/2006 3:04 PM", "10/05/2026 2:30 PM", chicago)
 ```
 
-For a date without a time of day, use `date.Parse`, which reads `2026-10-05` into a [`date.Date`](#calendar-dates):
+For a calendar date without a time of day, use `date.Parse`, which parses `2026-10-05` into a [`date.Date`](#calendar-dates):
 
 ```go
 dueOn, err := date.Parse("2026-10-05")
