@@ -179,7 +179,7 @@ func (c *Console) drawEditor(e *editor, p *prompt) {
 		lines[0] += " " + answer[0]
 	}
 	cursor := len(lines) - 1
-	column := visibleWidth(lines[cursor])
+	column := terminal.Width(lines[cursor])
 	if len(e.answer) == 0 && p.placeholder != "" {
 		lines[cursor] += terminal.Muted.Paint(p.placeholder, colors)
 	}
@@ -269,25 +269,8 @@ func (c *Console) rows(lines []string) int {
 	width := c.width()
 	rows := 0
 	for _, line := range lines {
-		rows += max(1, (visibleWidth(line)+width-1)/width)
+		rows += max(1, (terminal.Width(line)+width-1)/width)
 	}
 
 	return rows
-}
-
-// visibleWidth counts a line's characters, leaving out color codes.
-func visibleWidth(line string) int {
-	width, escaped := 0, false
-	for _, r := range line {
-		switch {
-		case r == '\x1b':
-			escaped = true
-		case escaped:
-			escaped = !unicode.IsLetter(r)
-		default:
-			width++
-		}
-	}
-
-	return width
 }

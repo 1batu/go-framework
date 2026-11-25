@@ -162,8 +162,9 @@ func StripEscapes(text string) string {
 	return escapes.ReplaceAllString(text, "")
 }
 
-// width returns how many columns text takes on a terminal.
-func width(text string) int {
+// Width returns how many columns text takes on a terminal, leaving out
+// its escape sequences.
+func Width(text string) int {
 	return utf8.RuneCountInString(StripEscapes(text))
 }
 
@@ -185,11 +186,11 @@ func Table(columns []Column, rows [][]string, colors Colors) string {
 	widths := make([]int, len(columns))
 	for i, column := range columns {
 		headers[i] = column.Header
-		widths[i] = width(column.Header)
+		widths[i] = Width(column.Header)
 	}
 	for _, row := range rows {
 		for i, cell := range row {
-			widths[i] = max(widths[i], width(cell))
+			widths[i] = max(widths[i], Width(cell))
 		}
 	}
 
@@ -198,7 +199,7 @@ func Table(columns []Column, rows [][]string, colors Colors) string {
 		var line strings.Builder
 		for i, cell := range cells {
 			if i > 0 {
-				line.WriteString(strings.Repeat(" ", widths[i-1]-width(cells[i-1])+2))
+				line.WriteString(strings.Repeat(" ", widths[i-1]-Width(cells[i-1])+2))
 			}
 			if t := tone(i); t != Default && cell != "" {
 				cell = t.Paint(cell, colors)
