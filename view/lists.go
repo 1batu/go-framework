@@ -13,14 +13,14 @@ import (
 	"github.com/laravel/go-framework/numeric"
 )
 
-// A Group is the items of a list that share a field's value, as a view's
+// A group is the items of a list that share a field's value, as a view's
 // groupBy returns them:
 //
 //	{{range groupBy "Status" .Orders}}
 //		<h2>{{.Key}}</h2>
 //		{{range .Items}}<p>{{.Number}}</p>{{end}}
 //	{{end}}
-type Group struct {
+type group struct {
 	// Key is the field's value that the items share.
 	Key any
 	// Items are the list's items with that value, in the list's order.
@@ -260,12 +260,12 @@ func pluck(path string, list any) ([]any, error) {
 
 // groupBy groups a list's items by a field, with the groups in the order
 // their first items appear.
-func groupBy(path string, list any) ([]Group, error) {
+func groupBy(path string, list any) ([]group, error) {
 	_, items, err := elements(list)
 	if err != nil {
 		return nil, err
 	}
-	var groups []Group
+	var groups []group
 	index := map[any]int{}
 	for _, item := range items {
 		v, err := field(item, path)
@@ -281,7 +281,7 @@ func groupBy(path string, list any) ([]Group, error) {
 		if !ok {
 			i = len(groups)
 			index[key] = i
-			groups = append(groups, Group{Key: interfaceOf(v)})
+			groups = append(groups, group{Key: interfaceOf(v)})
 		}
 		groups[i].Items = append(groups[i].Items, item.Interface())
 	}
