@@ -579,7 +579,7 @@ When you set the `FeatureStore` option, Laravel ignores `FEATURE_STORE`.
 
 Tests use the `memory` store, and each test builds its own application, so every test starts with no stored values and needs no features table.
 
-To control a feature's value in a test, pass `laraveltest.FakeFeature` when you build the client. `FakeFeature` pins the feature's value for every scope, for the whole test:
+To control a feature's value in a test, call `feature.Fake` with the client's context. `feature.Fake` pins the feature's value for every scope, for the rest of the test:
 
 ```go
 package feature_test
@@ -587,23 +587,22 @@ package feature_test
 import (
 	"testing"
 
-	"github.com/laravel/go-framework/laraveltest"
+	"github.com/laravel/go-framework/feature"
 
 	"app/features"
 	"app/tests"
 )
 
 func TestTheNewAPIListsServers(t *testing.T) {
-	client := tests.New(t,
-		laraveltest.FakeFeature(features.NewAPI, true),
-		laraveltest.FakeFeature(features.PurchaseButton, features.TartOrange),
-	)
+	client := tests.New(t)
+	feature.Fake(client.Context(), features.NewAPI, true)
+	feature.Fake(client.Context(), features.PurchaseButton, features.TartOrange)
 
 	client.Get("/api/servers").AssertOK()
 }
 ```
 
-To change a value partway through a test, call `feature.Fake` with the client's context, as in `feature.Fake(client.Context(), features.NewAPI, false)`. To give each user a different value, call `feature.FakeUsing` with a function that takes the feature's scope and returns the scope's value:
+To change a value partway through a test, call `feature.Fake` again, as in `feature.Fake(client.Context(), features.NewAPI, false)`. To give each user a different value, call `feature.FakeUsing` with a function that takes the feature's scope and returns the scope's value:
 
 ```go
 feature.FakeUsing(client.Context(), features.NewAPI, func(user *models.User) bool {

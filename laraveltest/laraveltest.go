@@ -22,6 +22,7 @@ import (
 	"github.com/laravel/go-framework/crypt"
 	"github.com/laravel/go-framework/factory"
 	"github.com/laravel/go-framework/internal/fake"
+	"github.com/laravel/go-framework/lottery"
 	"github.com/laravel/go-framework/web"
 	"github.com/laravel/go-framework/webtest"
 )
@@ -31,8 +32,8 @@ import (
 //
 //	client := laraveltest.New(t, bootstrap.Options(), laraveltest.RefreshDatabase, laraveltest.FakeDisk("public"))
 //
-// Fakes of the application's services, such as a queuetest.Fake, aren't
-// options: install them on the client New returns.
+// Fakes of the application's services, such as a queuetest.Fake or a
+// feature.Fake, aren't options: install them on the client New returns.
 type Option interface {
 	// Install changes the options that New builds the application from.
 	Install(t testing.TB, options *laravel.Options)
@@ -44,12 +45,6 @@ type OptionFunc func(t testing.TB, options *laravel.Options)
 // Install calls f.
 func (f OptionFunc) Install(t testing.TB, options *laravel.Options) {
 	f(t, options)
-}
-
-// afterBuild is an [Option] that also changes the application once New
-// has built it, as [FakeFeature] does to pin a flag.
-type afterBuild interface {
-	built(client *Client)
 }
 
 // New returns a client that sends requests to the application that options
@@ -100,11 +95,6 @@ func New(t testing.TB, options laravel.Options, with ...Option) *Client {
 	t.Cleanup(func() { _ = app.Close() })
 
 	client := &Client{Client: webtest.New(t, waitingHandler{t, app}), t: t, cfg: app.Config(), sessions: sessions, app: app, reported: reported}
-	for _, option := range with {
-		if option, ok := option.(afterBuild); ok {
-			option.built(client)
-		}
-	}
 	if seeds != nil && seeds.once != nil && !seededOnce {
 		client.Seed(seeds.once.names...)
 	}
@@ -194,6 +184,19 @@ func Queue(name string) Option {
 		cfg := *options.Config
 		cfg.Queue.Default = name
 		options.Config = &cfg
+	})
+}
+
+// Lottery decides the application's lottery draws in place of chance,
+// including the draw that cleans up expired sessions:
+//
+//	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Lottery(lottery.AlwaysWin))
+//
+// Each test's application has its own results, so tests that run in
+// parallel don't decide each other's draws.
+func Lottery(results lottery.Results) Option {
+	return OptionFunc(func(t testing.TB, options *laravel.Options) {
+		options.Lottery = results
 	})
 }
 

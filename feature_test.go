@@ -430,8 +430,8 @@ func TestFakesPinValuesWithoutTheStore(t *testing.T) {
 		decided.Add(1)
 		return "", nil
 	})
-	client, store := flagAppWith(t, []feature.Definition{newAPI, button}, laraveltest.FakeFeature(button, "tart-orange"))
-
+	client, store := flagAppWith(t, []feature.Definition{newAPI, button})
+	feature.Fake(client.Context(), button, "tart-orange")
 	feature.FakeUsing(client.Context(), newAPI, func(user *flagUser) bool { return user.ID == 1 })
 
 	client.WithHeader("X-User", "1").Get("/features").AssertJSON(map[string]any{"new_api": true, "purchase-button": "tart-orange"})
@@ -602,9 +602,10 @@ func (l launchCommand) Run(ctx context.Context, c *console.Console) error {
 func TestFeaturesAreReachedFromACommandAndATestsContext(t *testing.T) {
 	maintenance := feature.Define("maintenance_banner", func(ctx context.Context, _ feature.Global) (bool, error) { return true, nil })
 	newAPI := feature.Define("new_api", func(ctx context.Context, user *flagUser) (bool, error) { return false, nil })
-	client, store := flagAppWith(t, []feature.Definition{maintenance, newAPI}, laraveltest.FakeFeature(newAPI, true), laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+	client, store := flagAppWith(t, []feature.Definition{maintenance, newAPI}, laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
 		options.Commands = []laravel.Command{launchCommand{maintenance, newAPI}}
 	}))
+	feature.Fake(client.Context(), newAPI, true)
 
 	client.Command("features:launch").AssertSuccessful().AssertOutputContains("new_api: true")
 
