@@ -287,7 +287,9 @@ func statusText(status int) string {
 // left before the response was ready. It is nginx's, and no client reads it.
 const statusClientClosed = 499
 
-func (k *Kernel) renderError(r *Request, err error) *Response {
+// renderError returns the response for err, and reports err when it is a
+// fault. location is the file and line that called Fail, or "".
+func (k *Kernel) renderError(r *Request, err error, location string) *Response {
 	r.state.captured.record(func() { r.state.captured.Cause = err })
 
 	if ctx := r.Context(); ctx.Err() != nil && (errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))) {
@@ -303,7 +305,11 @@ func (k *Kernel) renderError(r *Request, err error) *Response {
 		}
 		err = &Error{Status: http.StatusServiceUnavailable, Err: cause}
 	} else if isFault(err) {
-		k.report(r, err)
+		var attrs []any
+		if location != "" {
+			attrs = append(attrs, "location", location)
+		}
+		k.report(r, err, attrs...)
 	}
 
 	res := k.errorResponse(r, err)
@@ -346,22 +352,17 @@ func (r *Request) Report(err error) {
 	}
 }
 
-// report logs err and passes it to the report hook. ctx is a *Request
-// during a request, which adds the request's method and path to the log
-// line and records err for a test.
-func (k *Kernel) report(ctx context.Context, err error) {
+// report logs err with attrs and passes it to the report hook. ctx is a
+// *Request during a request, which adds the request's method and path to
+// the log line and records err for a test.
+func (k *Kernel) report(ctx context.Context, err error, attrs ...any) {
 	if k.Errors.Ignore != nil && k.Errors.Ignore(err) {
 		return
 	}
 
-	var attrs []any
 	if r, ok := ctx.(*Request); ok {
 		r.state.captured.record(func() { r.state.captured.Reported = append(r.state.captured.Reported, err) })
-		attrs = append(attrs, "method", r.Method, "path", r.URL.Path)
-		if r.state.failedAt != "" {
-			attrs = append(attrs, "location", r.state.failedAt)
-			r.state.failedAt = ""
-		}
+		attrs = append([]any{"method", r.Method, "path", r.URL.Path}, attrs...)
 	}
 	var panicked *PanicError
 	if errors.As(err, &panicked) {

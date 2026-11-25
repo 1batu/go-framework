@@ -504,12 +504,12 @@ func (k *Kernel) ServeHTTP(w http.ResponseWriter, hr *http.Request) {
 	case k.isReloadStream(r):
 		res, level = k.reloadStream(r), slog.LevelDebug
 	case k.Handler == nil:
-		res = k.renderError(r, &Error{Status: http.StatusNotFound})
+		res = k.renderError(r, &Error{Status: http.StatusNotFound}, "")
 	default:
 		res = k.Handler.Respond(r)
 	}
 	if err := r.ensureBrowsersKeep(res.cookies); err != nil {
-		res = k.renderError(r, err)
+		res = k.renderError(r, err, "")
 	}
 
 	if res.Header.Get(RequestIDHeader) == "" {
