@@ -156,7 +156,7 @@ func Throttle(r *web.Request, next web.Next) *web.Response {
 }
 ```
 
-`By` chooses whose requests count together, in place of the user or IP address, and `Bucket` names what they're counted for. A bucket names its count without its limits, so when a key's plan changes, the share of the limit that the key has used carries over to the new limit.
+`By` chooses who the counter tracks in place of the authenticated user or IP address, while `Bucket` names the feature or group of routes being counted. Because a bucket identifies the counter independently of its limit, changing an API key's plan carries over the share of its allowance it has already used.
 
 `apikeys.Throttle` is a plain function, so wrap it in `web.MiddlewareFunc` when you attach it to your routes:
 
@@ -201,7 +201,7 @@ Errors: web.Errors{
 
 Not every limit belongs on a whole route. You might limit how often a user may post comments inside a handler, or how often a job calls another service's API. For these cases, call the functions in the `rate` package. Each function takes a context, a key, and a `rate.Limit`, and counts in the cache of the application that the context carries. In a handler, pass the request. The key is any string that names what you're limiting, such as `comments:` followed by the user's ID.
 
-Each key keeps one count, so when the key's limit changes, the key keeps the share of its limit it has used. For example, say a team's plan allows 4 imports a minute, and the team has used 2 of them. When the team moves to a plan that allows 2 imports a minute, the team has used 1 of those 2, rather than starting again with a fresh count.
+Each key tracks one counter, so when a key's limit changes, its used share carries over. For example, if a team's plan allows 4 imports per minute and they have used 2 of them, moving to a plan that allows 2 imports per minute leaves them with 1 remaining rather than resetting the counter.
 
 `rate.Attempt` counts an attempt. It returns the quota that's left when the attempt is within the limit, or a `*rate.TooManyAttempts` error when it isn't. Pass that error to `web.Fail`, and the client gets the same `429` response that `Throttle` sends.
 
@@ -237,7 +237,7 @@ func Store(r *web.Request) *web.Response {
 }
 ```
 
-To require several limits at once, as a throttle's `And` does, pass the other limits after the first. The attempt counts against every limit, or, when one of them refuses it, against none. Give each limit a different span, because a key keeps one count for each span:
+To require several limits at once, as `Throttle.And` does, pass the additional limits after the first. An attempt counts against every limit, or against none if any limit rejects it. Give each limit a distinct span, because a key maintains one counter per span:
 
 ```go
 _, err := rate.Attempt(r, fmt.Sprintf("comments:%d", user.ID), rate.PerMinute(5), rate.PerDay(100))
@@ -310,7 +310,7 @@ func Store(r *web.Request) *web.Response {
 <a name="outside-a-request"></a>
 ### Outside a request
 
-Sometimes the code you limit runs in a [queued job](queues.md), such as a job that sends a newsletter through a mail provider that allows 14 sends a second. A job has no client to send a `429` to, so when the job returns a `*rate.TooManyAttempts`, the worker puts the job back on the queue until the limit allows it to run. This job stays within the provider's limit, however many workers run it:
+Inside a [queued job](queues.md), returning `*rate.TooManyAttempts` automatically releases the job back onto the queue until the rate limit allows it to run instead of failing the job. For example, this job stays within a mail provider's limit of 14 sends per second across all workers:
 
 ```go
 // jobs/send_newsletter.go
@@ -343,9 +343,9 @@ func (j SendNewsletter) Handle(ctx context.Context) error {
 }
 ```
 
-Because a rate-limited job may be released many times before it runs, give the job a `RetryFor` rather than a number of tries. When the limit's wait would run past the job's `RetryFor`, the worker fails the job instead of releasing it. To learn more, check out the queues guide's section on [limiting errors](queues.md#limiting-errors). When several kinds of job share one limit, put the check in [job middleware](queues.md#job-middleware) instead.
+Because a rate-limited job may be released many times before it runs, set `RetryFor` rather than a fixed number of tries. If the next available slot falls past `RetryFor`, the worker fails the job instead of releasing it. To learn more, check out the queues guide's section on [limiting errors](queues.md#limiting-errors). When several job types share one limit, enforce it in [job middleware](queues.md#job-middleware) instead.
 
-If you'd rather handle the limit yourself, such as to drop a newsletter that can't go out right away, check for the error with `errors.AsType`:
+If you'd rather handle the limit yourself, such as dropping a newsletter that can't go out right away, check for `*rate.TooManyAttempts` with `errors.AsType`:
 
 ```go
 _, err := rate.Attempt(ctx, "newsletter", rate.PerSecond(14))

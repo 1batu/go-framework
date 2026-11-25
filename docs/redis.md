@@ -128,7 +128,7 @@ info, err := redis.Default(r).Do(r, "CLIENT", "INFO").Text()
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 
-When you've added a connection of your own, such as the `reports` connection from the [configuration](#connections) section, pass its name to `redis.Connection` to run commands on it. For example, this marks a report as done, and lets the report's status expire after an hour:
+When you've configured another connection, such as the `reports` connection from the [configuration](#connections) section, pass its name to `redis.Connection` to run commands on it. For example, this handler marks a report as done and expires its status after an hour:
 
 ```go
 reports := redis.Connection(r, "reports")
@@ -141,7 +141,7 @@ if err := reports.Expire(r, "report:42", time.Hour).Err(); err != nil {
 }
 ```
 
-`redis.Connection(r, "default")` returns the same client as `redis.Default(r)`. Every call with the same name returns the same client, and `redis.Connection` panics for a name that `cfg.Redis.Connections` doesn't have.
+`redis.Connection(r, "default")` returns the same client as `redis.Default(r)`. Calling `redis.Connection` with the same name always returns the same pooled client, and passing a name not defined in `cfg.Redis.Connections` panics.
 
 <a name="commands-and-jobs"></a>
 ### Commands and jobs
@@ -170,7 +170,7 @@ func (*ResetTrending) Run(ctx context.Context, c *console.Console) error {
 }
 ```
 
-A job's `Handle` method passes its own `ctx` to `redis.Connection` too:
+A job's `Handle` method passes its own `ctx` to `redis.Default` too:
 
 ```go
 func (j RecordView) Handle(ctx context.Context) error {
@@ -324,7 +324,7 @@ To add a cluster, list its nodes in `Cluster`:
 redis.From(ctx).Add("warehouse:"+warehouse.Code, config.RedisConnection{Cluster: strings.Split(warehouse.RedisNodes, ",")})
 ```
 
-Your application keeps each connection you add, and the connection's pool, until the application closes. When a team leaves, so that you no longer need its connection, remove the connection with `Remove`, which closes the connection's client:
+Connections you add at runtime stay in memory with their pools until the application shuts down. When a dynamic connection is no longer needed, such as when a team leaves, remove it with `Remove` to close its client:
 
 ```go
 if err := redis.From(ctx).Remove("team:" + team.Slug); err != nil {
@@ -332,7 +332,7 @@ if err := redis.From(ctx).Remove("team:" + team.Slug); err != nil {
 }
 ```
 
-A command that's still running on the removed client fails, so remove a connection once nothing uses it, such as after you delete the team.
+Any command still running on a removed client fails, so remove a connection once nothing is using it (for example, after deleting the team).
 
 <a name="testing"></a>
 ## Testing

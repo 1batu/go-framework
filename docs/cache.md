@@ -125,7 +125,7 @@ go run . cache:prune database
 ```
 
 > [!NOTE]
-> Inside a [database transaction](database.md#transactions) on the store's database, cache writes join the transaction, so they roll back when the transaction fails. To keep cache writes apart from your transactions, keep the cache on another database with `DB_CACHE_CONNECTION`.
+> Inside a [database transaction](database.md#transactions) on the store's database, cache writes join the transaction and roll back if the transaction fails. To keep cache writes independent of your transactions, point `DB_CACHE_CONNECTION` to a separate database connection.
 
 <a name="the-redis-store"></a>
 ### The Redis store
@@ -472,7 +472,7 @@ When a page is slower than you expect, or a value you cached doesn't show up, it
 LOG_LEVEL=debug
 ```
 
-Each line names the store and the key without `CACHE_PREFIX`, and leaves out the value, so cached tokens stay out of your log. A line that a handler writes carries the request's ID, so you can find every key that one request read:
+Each line names the store and unprefixed key, omitting the cached value so secrets and tokens stay out of your logs. Entries written during a request include the request ID so you can trace every cache key a single request touched:
 
 ```text
 time=2026-11-10T14:03:27.512Z level=DEBUG msg="cache missed" store=redis key=users:count request_id=6f1c0a9d2b3e4f5a8c7d9e0f1a2b3c4d
@@ -509,7 +509,7 @@ type Store interface {
 
 Each method's Go doc comment says what the method must do. `CompareAndSwap` must check and write in one step, because `Add` and [rate limiting](rate-limiting.md) depend on it. If your backend can read and write several keys in one round trip, you may also implement the `GetMany` and `PutMany` methods of `cache.ManyStore`, and the cache's `Many` and `PutMany` functions will use them. If your backend keeps expired values until something deletes them, implement the `Prune` method of `cache.PruningStore`, and `cache:prune` will call it.
 
-Give the store a name in the `CacheStores` option of `bootstrap/app.go`. In this example, `stores` is a package of your own that holds the Memcached store:
+Register the store under a name in the `CacheStores` option of `bootstrap/app.go`. In this example, `stores` is a package of your own that provides a Memcached store:
 
 ```go
 return laravel.Options{
@@ -521,13 +521,13 @@ return laravel.Options{
 }
 ```
 
-Then choose the store in your `.env` file, as you'd choose a built-in store. Laravel adds `CACHE_PREFIX` in front of every key, and the `cache` package's functions use your store:
+Then select the store in your `.env` file, as you would any built-in store. Laravel prepends `CACHE_PREFIX` to every key, and the `cache` package's functions use your store:
 
 ```ini
 CACHE_STORE=memcached
 ```
 
-The name also works everywhere else a store's name does. `cache.Named(r, "memcached")` reaches the store while `CACHE_STORE` names another store, and `CACHE_FAILOVER_STORES=memcached,memory` fails over from your store to the `memory` store. A store with the name of a built-in store, such as `redis`, replaces the built-in store.
+You can use the name anywhere Laravel accepts a store name. `cache.Named(r, "memcached")` targets the store while `CACHE_STORE` points elsewhere, and `CACHE_FAILOVER_STORES=memcached,memory` fails over from your store to the `memory` store. Registering a store under a built-in name, such as `redis`, replaces that built-in store.
 
 <a name="testing"></a>
 ## Testing

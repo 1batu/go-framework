@@ -354,7 +354,7 @@ The MIME type comes from the file's name or from the storage service, not from t
 err := storage.Put(r, "reports/monthly.csv", []byte("name,total\nTaylor,42\n"))
 ```
 
-The contents may come from anywhere, such as an avatar that the [HTTP client](http-client.md) fetched from another site. A response's `Body` holds its bytes:
+The contents can come from anywhere, such as an avatar fetched from another site with the [HTTP client](http-client.md). Pass the response's `Body` bytes directly to `storage.Put`:
 
 ```go
 avatar, err := httpclient.EnsureSuccessful().Get(r, "https://example.com/avatars/taylor.png")
