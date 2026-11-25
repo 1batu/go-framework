@@ -394,6 +394,14 @@ When a handler returns `web.Fail(err)`, Laravel [reports](errors.md) the error a
 httpclient: the request to https://api.example.com/users returned 404 Not Found: {"message":"Not found"}
 ```
 
+Some failures won't go away when you try again, such as a `404` from a webhook that someone deleted. A `*httpclient.StatusError`'s `Permanent` method reports `true` for a 4xx status other than `408`, `409`, and `429`, which mean a timeout, a conflict, and a rate limit. When a [notification channel of your own](notifications.md#writing-a-channel) returns that error, the queued notification fails at once rather than trying twice more. You may also check it yourself, such as to stop retrying a job of your own:
+
+```go
+if status, ok := errors.AsType[*httpclient.StatusError](err); ok && status.Permanent() {
+	return queue.Fail(err)
+}
+```
+
 <a name="concurrent-requests"></a>
 ## Concurrent requests
 
